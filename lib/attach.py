@@ -41,7 +41,7 @@ def git_bytes(d, *args):
 
 
 def git(d, *args):
-    return git_bytes(d, *args).decode("utf-8", "surrogateescape").strip()
+    return git_bytes(d, *args).decode("utf-8", "surrogateescape").removesuffix("\n")
 
 
 class Tree:
@@ -174,8 +174,8 @@ def integration_ref(d, long_lived, branches):
 def holds_sign_in(url):
     """An http address with a user name counts too (often a token), and a password with an unescaped /, at which a parser ends the host. Only ssh and scp-like
     addresses may name a user. TRANSPORT::ADDRESS hands git's helper an address of any form, so it counts whole."""
-    url = "".join(c for c in url if c.isprintable()).strip()
-    if re.match(r"[a-z][a-z0-9+.-]*::", url, re.I):
+    url = re.sub("%3a", ":", "".join(c for c in url if c.isprintable()).strip(), flags=re.I)
+    if re.match(r"[a-z][a-z0-9+.-]*::|[^/@:]*:[^/@]*@", url, re.I):
         return True
     m = re.match(r"([a-z][a-z0-9+.-]*)://([^/?#]*)(.*)", url, re.I) or re.match(r"(https?|ftps?):/*([^/?#]*)(.*)", url, re.I)
     if not m:

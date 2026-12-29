@@ -61,7 +61,10 @@ class Place:
         up = os.path.dirname(self.top)
         while True:
             with contextlib.suppress(FileNotFoundError):
-                if os.stat(up).st_mode & (stat.S_IWOTH | stat.S_ISVTX) == stat.S_IWOTH:
+                st = os.stat(up)
+                if st.st_uid not in (0, os.getuid()):
+                    raise Stop("%s, a directory above %s, belongs to another user, who may rename what is in it: nothing was made or removed. Set XDG_CACHE_HOME to a place of your own" % (up, self.top))
+                if st.st_mode & (stat.S_IWOTH | stat.S_ISVTX) == stat.S_IWOTH:
                     raise Stop("every user may rename what is in %s, a directory above %s: nothing was made or removed. Set XDG_CACHE_HOME to a place of your own" % (up, self.top))
             if up == os.path.dirname(up):
                 break

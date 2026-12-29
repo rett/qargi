@@ -159,6 +159,9 @@ for d in "$T/lines" "$odd"; do
     && ok "an address or a path with line breaks is refused by setup and by attach" || no "line breaks (rc=$ra $rc): $a $out"
 done
 
+repo "$T/near" a x; repo "$T/near " b x; su h codex "$T/near "; out=$(QARGI_HOME=$T/i $DA project attach "$T/near " 2>&1)
+{ [ "$(head -1 <<<"$OUT")" != "" ] && grep -qF "$T/near ." <<<"$OUT" && grep -qF "\"path\": \"$T/near \"" <<<"$out"; } && ok "a directory whose name ends in a space is not taken for its neighbour" || no "near: $OUT $out"
+
 # box COMMAND: in a sandbox with one writable directory, no home and no network, since the repository there names programs to run
 B=$T/box; mkdir -p "$B/bin"; cp "$T/codex/codex" "$B/bin/"; printf '#!/bin/sh\necho "$*" >> /box/ran\nexit 1\n' > "$B/marker"; chmod 755 "$B/marker"
 base=(); for d in /bin /lib /lib64 /sbin; do if [ -L "$d" ]; then base+=(--symlink "$(readlink "$d")" "$d"); elif [ -d "$d" ]; then base+=(--ro-bind "$d" "$d"); fi; done
@@ -184,6 +187,8 @@ EOF
   out=$(box bash /box/make); rm -f "$B/ran"
   box git -C /box/r status >/dev/null; box git -C /box/r cat-file blob HEAD:VERSION >/dev/null
   { grep -q "^core.fsmonitor" "$B/ran" && grep -q "^filter.x" "$B/ran" && grep -q "^transport" "$B/ran"; } && ok "the programs that repository names do run when git is asked for them" || no "marker: $out $(cat "$B/ran" 2>&1)"
+  out=$(box env XDG_CACHE_HOME=/usr/none "$DA" try --clean); rc=$?
+  { [ $rc = 1 ] && grep -q "^qargi try: /usr, a directory above .* belongs to another user" <<<"$out"; } && ok "qargi try refuses a place below a directory of another user" || no "parent of another user: rc=$rc $out"
   for v in "setup /box/r --agent codex" "project attach /box/r --name r --methodology plain" "try --clean"; do
     rm -f "$B/ran"; read -ra w <<<"$v"; out=$(box env -C /box/r "$DA" "${w[@]}"); rc=$?
     { [ $rc = 0 ] && [ ! -e "$B/ran" ]; } && ok "qargi ${v%% /*} starts none of them" || no "qargi $v (rc=$rc) ran: $(cat "$B/ran" 2>&1); $out"

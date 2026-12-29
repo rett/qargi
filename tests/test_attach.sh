@@ -75,14 +75,14 @@ K=$T/signed; git init -q -b main "$K"; $G -C "$K" commit -q --allow-empty -m x; 
 clean() { ! grep -q s3cr3t <<<"$out" && ! grep -rqs s3cr3t "$T/c" "$T/s" "$HOME"; }
 refused() { [ $rc = 1 ] && grep -qF "[repo-url-sign-in]" <<<"$out" && ! grep -q "^plan token" <<<"$out" && clean; }
 for u in https://me:s3cr3t@example.net/acme/x.git https://s3cr3t@example.net/acme/x HTTPS://me:s3cr3t@example.net https://me:s3cr3t/a@example.net/x 'https://example.net/x?private_token=s3cr3t' ssh://me:s3cr3t@example.net/x \
-         https::https://me:s3cr3t@example.net/x ftp://s3cr3t@example.net/x https://example.net/x#s3cr3t; do
+         https::https://me:s3cr3t@example.net/x ftp://s3cr3t@example.net/x https://example.net/x#s3cr3t ssh://me%3As3cr3t@example.net/x me:s3cr3t@example.net:acme/x me:s3cr3t@example.net/acme/x; do
   git -C "$K" remote set-url origin "$u"; w=${u//s3cr3t/SECRET}
   out=$($DA project attach "$K" 2>&1); rc=$?; refused && ok "origin $w is refused, and not shown" || no "origin $w: rc=$rc $out"
   out=$($DA project attach "$K" --name signed --plan 0123456789ab --approved go 2>&1); rc=$?; refused && [ ! -e "$T/c/projects/signed.json" ] && ok "with words too, and nothing is stored" || no "origin $w, approved: rc=$rc $out"
   git -C "$K" remote set-url origin https://example.net/acme/x
   out=$($DA project attach "$K" --name signed --url "$u" 2>&1); rc=$?; refused && ok "--url $w is refused, and not shown" || no "--url $w: rc=$rc $out"
 done
-for u in git@example.net:acme/x.git ssh://git@example.net/acme/x git+ssh://git@example.net/x 'ssh://[::1]/x' https://example.net:8443/@scope/x /srv/x@y.git; do
+for u in git@example.net:acme/x.git ssh://git@example.net/acme/x git+ssh://git@example.net/x 'ssh://[::1]/x' https://example.net:8443/@scope/x /srv/x@y.git example.net:/srv/x@y example.net:x/y@z '[::1]:x' ../x; do
   git -C "$K" remote set-url origin "$u"; out=$($DA project attach "$K" --name signed 2>&1); grep -q "^plan token" <<<"$out" && ok "$u holds none" || no "$u: $out"
 done
 git -C "$K" remote set-url origin https://me:s3cr3t@example.net/acme/x
