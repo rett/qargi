@@ -85,6 +85,16 @@ class Usage(Exception):
     """Exit 2: the call or its configuration is invalid; nothing is written and no status line is printed."""
 
 
+class PathRefused(Usage):
+    """The call itself is right, only a PATH is not: the refusal says what to change and does not print the usage."""
+
+    def __init__(self, fault, remedy):
+        super().__init__('the PATH entry %s: the tree under test could supply the shell or a tool; %s' % (fault, remedy))
+
+
+CALLER_PATH = 'start the gate with a PATH without it (leave the virtual environment, or `env PATH=... qargi gate ...`)'
+
+
 class Stop(Exception):
     """The end of a verb with a status word (exit 0 for pass and merged, else 1)."""
 
@@ -243,11 +253,15 @@ class Repo:
         paths = [os.path.normpath(os.fsdecode(f[len(b'worktree '):])) for f in out.split(b'\0') if f.startswith(b'worktree /')]
         return None if b'bare' in first[1:] else paths[0], paths
 
-    def refuse_path(self, value, private_root, overlays=()):
-        """Usage when an entry of VALUE, a PATH, lets the tree or a step name a program (gate_sandbox.path_fault)."""
-        fault = GS.path_fault(value, [self.top, self.common, *self.worktrees], [os.path.join(private_root, CR.PRIVATE_PREFIX)], overlays)
+    def refuse_path(self, value, private_root, overlays=(), remedy=CALLER_PATH):
+        """PathRefused when an entry of VALUE, a PATH, lets the tree or a step name a program (gate_sandbox.path_fault)."""
+        places = [self.top, self.common, *self.worktrees], [os.path.join(private_root, CR.PRIVATE_PREFIX)]
+        fault = GS.path_fault(value, *places)
         if fault:
-            raise Usage('the PATH entry %s: the tree under test could supply the shell or a tool' % fault)
+            raise PathRefused(fault, remedy)
+        fault = GS.path_fault(value, *places, overlays)
+        if fault:
+            raise PathRefused(fault, 'bind only the part of the cache that holds no programs')
 
     def commit(self, rev):
         c = self.gr.commit(rev) if rev and not rev.startswith('-') else None
@@ -548,7 +562,7 @@ class Gate:
         self.profile, _, self.profile_sha = GS.load_profile(o.get('--sandbox') or 'default', self.profiles_dir)
         self.trust.require_profile(self.profile['id'], self.profile_sha)
         path = next((e['value'] for e in self.profile['env']['set'] if e['name'] == 'PATH'), os.environ.get('PATH'))
-        self.repo.refuse_path(path, root, GS.overlay_binds(self.profile))
+        self.repo.refuse_path(path, root, GS.overlay_binds(self.profile), 'take it out of the PATH in env.set of the profile %s' % self.profile['id'])
         self.xdg = os.environ.get('XDG_RUNTIME_DIR') or None
         self.protected = GS.protected_paths(key_file=self.keyfile, ledger=self.ledger_root, profiles_dir=self.profiles_dir,
                                             private_dir=self.priv.dir, repo_worktree=self.repo.top, worktrees=self.repo.worktrees,
@@ -1042,7 +1056,7 @@ def main(argv):
         verb, o, tail = parse(list(argv))
         fault = GS.path_fault(os.environ.get('PATH'))        # before the first git or ssh-keygen, which are looked up there too
         if fault:
-            raise Usage('the PATH entry %s: the tree under test could supply the shell or a tool' % fault)
+            raise PathRefused(fault, CALLER_PATH)
         if verb == 'run':
             return verb_run(o)
         if verb == 'check':
@@ -1054,7 +1068,8 @@ def main(argv):
         return verb_merge(o, tail)
     except (Usage, CR.UsageError, GS.Refused) as e:
         say(str(e))
-        sys.stderr.write(USAGE + '\n')
+        if not isinstance(e, PathRefused):
+            sys.stderr.write(USAGE + '\n')
         return 2
 
 

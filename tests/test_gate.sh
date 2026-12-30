@@ -200,17 +200,18 @@ run runner --commit "$S1" --checks "$T/pass" --trust "$T/trust" --sandbox dot
 SHA_SETP=$(python3 -I "$CRD/profile.py" write setp --dir "$P" --set "PATH=$PATH")
 printf 'none %s\nsetp %s\n' "$SHA_NONE" "$SHA_SETP" > "$T/trust/sandbox_profiles"
 mkdir "$T/cwd"; for f in git ssh-keygen; do printf '#!/bin/sh\necho "$0" >> "%s"\nexec "%s" "$@"\n' "$T/ran" "$(command -v "$f")" > "$T/cwd/$f"; chmod 755 "$T/cwd/$f"; done
+says_how() { grep -qF 'start the gate with a PATH without it (leave the virtual environment, or `env PATH=... qargi gate ...`)' "$T/e" && ! grep -q '^usage' "$T/e"; }
 incwd() { (cd "$T/cwd" && PATH=.:$PATH python3 -I "$ROOT/lib/gate.py" "$@"); }
 for v in "run --commit $S1 --checks $T/pass --key $KEY --profiles $P --trust $T/trust --sandbox setp" "check --commit $S1 --checks $T/pass" gc-subjects \
          "merge --into main --from main --checks $T/pass --key $KEY -- true {expect-tree}"; do
   rm -f "$T/ran"
   # shellcheck disable=SC2046,SC2086
   run incwd ${v%% *} --repo "$R" --ledger "$L" $(cut -s -d' ' -f2- <<<"$v")
-  { [ "$RC" = 2 ] && grep -q "PATH entry '\.' " "$T/e" && [ ! -e "$T/ran" ]; } && ok "PATH=.:... with gate ${v%% *}: exit 2 before a program is started from there" \
+  { [ "$RC" = 2 ] && grep -q "PATH entry '\.' " "$T/e" && says_how && [ ! -e "$T/ran" ]; } && ok "PATH=.:... with gate ${v%% *}: exit 2 before a program is started from there" \
     || { no "PATH=. with ${v%% *} (rc=$RC, started: $(sort "$T/ran" 2>/dev/null | uniq -c | tr '\n' ' '))"; shown; }
 done
 rm -f "$T/ran"; run incwd key --key "$KEY"
-{ [ "$RC" = 2 ] && [ ! -e "$T/ran" ]; } && ok "and with gate key" || { no "PATH=. with key (rc=$RC)"; shown; }
+{ [ "$RC" = 2 ] && says_how && [ ! -e "$T/ran" ]; } && ok "and with gate key" || { no "PATH=. with key (rc=$RC)"; shown; }
 
 # --- 9d. an error between the pending record and the first step that is not an OSError (a ValueError planted in the making of the
 # private clone) is an aborted run as well: error, exit 1, an aborted record, so the key has no verdict and the next run passes
@@ -248,7 +249,23 @@ printf 'none %s\ndefault %s\nwb %s\n' "$SHA_NONE" "$SHA_DEFAULT" "$SHA_WB" > "$T
 run gate run --repo "$WT" --ledger "$T/LW2" --private-root "$PR" --key "$KEY" --profiles "$P" --trust "$T/trust2" --commit "$S1" --checks "$T/pass" --sandbox wb
 { [ "$RC" = 2 ] && grep -q "lies inside the protected path .*/r$" "$T/e" && [ ! -e "$T/LW2" ]; } \
   && ok "the main working tree of a linked worktree is protected: a bind inside it is refused, exit 2, nothing written" || { no "bind inside the main working tree (rc=$RC)"; shown; }
-g worktree remove --force "$WT"; rm -rf "$R/bindme" "$P/wb.json"
+# the refusal of a PATH says what to do: for the caller's, for the profile's and for an overlay bind
+mkdir -p "$WT/.venv/bin"
+for v in "run --key $KEY --profiles $P --sandbox none" check; do
+  # shellcheck disable=SC2046,SC2086
+  run env PATH="$WT/.venv/bin:$PATH" python3 -I "$ROOT/lib/gate.py" ${v%% *} --repo "$R" --ledger "$T/LW3" --commit "$S1" --checks "$T/pass" $(cut -s -d' ' -f2- <<<"$v")
+  { [ "$RC" = 2 ] && grep -qF "PATH entry '$WT/.venv/bin' " "$T/e" && says_how && [ ! -e "$T/LW3" ]; } \
+    && ok "gate ${v%% *} with the virtual environment of a worktree on PATH: the refusal says to leave it" || { no "PATH advice of ${v%% *} (rc=$RC)"; shown; }
+done
+SHA_WP=$(python3 -I "$CRD/profile.py" write wp --dir "$P" --set "PATH=$WT/.venv/bin:$PATH")
+SHA_OP=$(python3 -I "$CRD/profile.py" write op --dir "$P" --bind "overlay:$T/cache" --set "PATH=$T/cache:$PATH")
+printf 'none %s\nwp %s\nop %s\n' "$SHA_NONE" "$SHA_WP" "$SHA_OP" > "$T/trust2/sandbox_profiles"
+for v in "wp take it out of the PATH in env.set of the profile wp" "op bind only the part of the cache that holds no programs"; do
+  run gate run --repo "$R" --ledger "$T/LW3" --private-root "$PR" --key "$KEY" --profiles "$P" --trust "$T/trust2" --commit "$S1" --checks "$T/pass" --sandbox "${v%% *}"
+  { [ "$RC" = 2 ] && grep -qF "a tool; ${v#* }" "$T/e" && ! grep -q '^usage' "$T/e" && [ ! -e "$T/LW3" ]; } \
+    && ok "a PATH of the profile ${v%% *}: the refusal says '${v#* }'" || { no "PATH advice for the profile ${v%% *} (rc=$RC)"; shown; }
+done
+g worktree remove --force "$WT"; rm -rf "$R/bindme" "$P"/{wb,wp,op}.json
 
 # --- 10. sandboxed runs, where unprivileged namespaces work
 if command -v bwrap >/dev/null && bwrap --unshare-user --unshare-pid --dev-bind / / true 2>/dev/null; then
