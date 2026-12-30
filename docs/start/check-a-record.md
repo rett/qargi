@@ -26,18 +26,18 @@ example below. The file itself is one line; here it is split over several, and l
  "seq":1,"prev":"206c6a56...","ledger_seq":3,"ledger_prev":"206c6a56...","tree_prev":"206c6a56..."}
 ```
 
-The record claims this: the steps of this checks file ran on this tree, on top of this parent, in this sandbox, and all of
-them passed.
+The record claims this: the steps of this checks file ran on this tree, made on top of this base, in this sandbox, and all
+of them passed.
 
 | Field | Meaning |
 |---|---|
 | `tree` | git's id for one exact set of files. Change one byte of one file and the id changes. |
-| `base` | the first parent of the commit that was checked, that is, what the change was made on top of. |
+| `base` | the commit the change was made on top of. It is the first one in `parents`. The commit that `qargi try` checks is a merge, so its record lists two parents: the first is the base (`main` before the merge), the second is the change. |
 | `checks_digest`, `file_sha256` | hashes of the **checks file**, the list of commands to run. |
-| `env` | a name for the kind of machine, chosen by the project. |
+| `env` | the **environment name**: a name the project chose for the kind of machine, `none` when it does not tell them apart. |
 | `signer` | the name of the key that signed. |
-| `sandbox` | the profile of the closed-off environment the commands ran in: no network, and most of the machine hidden or read-only. |
-| `seq`, `prev`, `ledger_seq`, `ledger_prev`, `tree_prev` | links to earlier records, each by number or by hash. Together they form a chain. |
+| `sandbox` | the closed-off place the commands ran in: no network, and most of the machine hidden or read-only. Its **sandbox profile** is the file with these rules; the record holds the name and hash of that file. |
+| `seq`, `prev`, `ledger_seq`, `ledger_prev`, `tree_prev` | links to earlier records, each by number or by hash. Together they form a chain. The **ledger** is the directory that holds all of a project's records. |
 
 Before the checks start, a `pending` record is written, so that a run that dies leaves a trace. The run ends with a `pass`
 or a `fail` record, or with `aborted` when it broke before the first check started.
@@ -108,7 +108,12 @@ ok 0001.pass.json
 verdict pass
 ```
 
-`--require-objects` makes a commit that is missing from the repository an error. `--trust .` says where your lists are.
+`--require-objects` makes a commit that is missing from the repository an error. `--trust .` names the directory that holds
+the three lists of what you accept: `allowed_signers`, `sandbox_profiles` and `envs`. Here that is the current directory.
+
+The lines that `qargi try --verify-lines` prints have no `--trust`. The verifier then reads the lists from the project itself,
+from `.check-record/` in the base commit. `qargi try` made that project, its lists and the signing key a moment before, so
+that check shows only that the record fits together, not that somebody you trust signed it.
 
 **4. Do the same for the failed run.** The record is genuine, and what it says is `fail`.
 
@@ -169,7 +174,7 @@ purpose (`check-record/1`) and no other. It does not read the record.
 **The verifier**, called as above, also checks that:
 
 - the record is well formed;
-- its tree and parent are those of the commit in your repository;
+- its tree and base are those of the commit in your repository;
 - the checks file you hold has the hash the record names, and the same steps;
 - each record of the run follows the one before it;
 - the signer, the sandbox profile and the environment name are on your lists.

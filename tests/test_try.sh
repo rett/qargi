@@ -90,8 +90,8 @@ grep -q '"verb":"project:attach".*"approved":"qargi try: throwaway project"' "$W
 out=$("$DA" try --commands 2>&1)
 { [ "$(grep -cE '^[0-9]+  qargi ' <<<"$out")" = 16 ] && [ "$(grep -cE '^[0-9]+  ' <<<"$out")" = "$(find "$W/log" -name '[0-9]*.txt' | wc -l)" ]; } && ok "--commands lists the 16 commands of qargi among all it ran, one log each" || no "--commands: $out"
 out=$("$DA" try --verify-lines); rc=$?
-{ [ $rc = 0 ] && [ "$(wc -l <<<"$out")" = 3 ] && got=$(bash -e <<<"$out" 2>&1) && grep -q '^Good "check-record/1" signature for try-signer' <<<"$got" && [ "$(tail -n 1 <<<"$got")" = "verdict pass" ]; } \
-  && ok "--verify-lines prints three commands, and they verify the record" || no "--verify-lines: rc=$rc $out ${got:-}"
+{ [ $rc = 0 ] && [ "$(grep -vc "^#" <<<"$out")" = 3 ] && grep -q "^# .*no --trust DIR" <<<"$out" && got=$(bash -e <<<"$out" 2>&1) && grep -q '^Good "check-record/1" signature for try-signer' <<<"$got" && [ "$(tail -n 1 <<<"$got")" = "verdict pass" ]; } \
+  && ok "--verify-lines prints three commands, which verify the record, and says whose lists they trust" || no "--verify-lines: rc=$rc $out ${got:-}"
 same "a first task with every variable set and a link at its first name"
 
 # --- an outcome other than the expected one is no first task
