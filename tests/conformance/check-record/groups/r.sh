@@ -431,7 +431,7 @@ fx_R21() {
 r_entry_named() {
   local re
   re=$(printf '%s' "$1" | sed 's/[][\\.*^$+?(){}|]/\\&/g')
-  { [ -s "$ERR" ] && { [ -z "$1" ] || grep -qE "(^|[^[:alnum:]_./-])$re([^[:alnum:]_/-]|\$)" "$ERR"; }; } || fail "stderr does not name the PATH entry '$1': $(cr_tail "$ERR")"
+  { [ -s "$ERR" ] && { [ -z "$1" ] || grep -qE "(^|[^[:alnum:]_./-])$re([^[:alnum:]_./-]|\\.?\$|\\.[[:space:]])" "$ERR"; }; } || fail "stderr does not name the PATH entry '$1': $(cr_tail "$ERR")"
 }
 
 # ERRATA.md E4 condition 9: an empty or relative entry of the step's PATH, or one below /proc, lets the tree supply bash (S2 holds an

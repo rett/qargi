@@ -19,7 +19,7 @@ In force since 2026-12-10.
 
 1. A skip for want of overlay is decided by a capability probe, a real overlay bind under bwrap, never by a version string. The skip line prints the probe's reason: `skip Z05: bwrap cannot overlay (probe: <stderr>)`. Namespaces blocked by AppArmor or by a sysctl fall under the existing namespace clause, with the probe's reason in the skip line.
 2. On such a host an implementation refuses a run whose profile needs an overlay: exit 2, no ledger change, no degraded bind (ro, rw or none) in its place (the no-fallback rule of T19). A new fixture checks this. It is scored where the implementation documents a way to make overlay unavailable (qargi: a test-only switch that forces the overlay probe to fail).
-3. "Every sandbox fixture ran" means zero skips in groups Z and T and in every fixture that uses a sandbox profile. One overlay skip gives `conformant without sandbox`.
+3. "Every sandbox fixture ran" means zero skips in groups Z and T and in every fixture that uses a sandbox profile. One overlay skip gives `conformant without sandbox`. The exceptions are Z31 and R25 (E5, conditions 2 and 1): where the machine cannot show the rule, they are skipped and the skip does not count.
 4. This file has its own sha256 in `ERRATA.sha256`. Each erratum names the frozen text it narrows and states that it adds no new pass path. Errata only narrow; a widening needs a revision.
 
 **No new pass path.** Before the erratum, a host without overlay either failed Z05 (`not ok`) or, if its implementation skipped the fixture, reported `conformant` with a skipped sandbox fixture. After it, such a host reports `skip` with the probe's reason and the result is `conformant without sandbox` at best. No fixture that failed before passes now, no skip that counted before stops counting, and the result that qualifies an implementation (`conformant`, with every sandbox fixture run) needs strictly more than before.
@@ -93,8 +93,8 @@ Fixtures were added for safety rules that a program could leave out while every 
 
 **Conditions**, all binding:
 
-1. **No attributes of the machine.** git reads no attributes file of the machine or the user in the private clone (`GIT_ATTR_NOSYSTEM=1`, `core.attributesFile=/dev/null`). Else the same tree is checked out differently on two machines. Fixture R25.
-2. **The home directory of the account.** A step sees neither `$HOME` nor the home directory that the user database gives for the caller, also when the two differ. Fixture Z31.
+1. **No attributes of the machine.** git reads no attributes file of the machine or the user in the private clone (`GIT_ATTR_NOSYSTEM=1`, `core.attributesFile=/dev/null`). Else the same tree is checked out differently on two machines. Fixture R25. It gives the implementation another attributes file in a mount namespace of `bwrap`; without one it is skipped, and the skip does not count (E1, condition 3).
+2. **The home directory of the account.** A step sees neither `$HOME` nor the home directory that the user database gives for the caller, also when the two differ. Fixture Z31. It is skipped where the user database gives no home directory, or one that is empty or lies in an area that is hidden anyway, and the skip does not count (E1, condition 3).
 3. **An interrupted fail has the signer of its pending record.** A `run` that signs as another principal does not write one: it gives `fail`, exit 1, and the pending record stays as it is. Fixture L13.
 4. **The any-digest refusal, twice.** `merge` applies section 11.3 again right before it starts the merger. A verdict under another checks digest that appeared during the gate gives `refused`. Fixture M23.
 

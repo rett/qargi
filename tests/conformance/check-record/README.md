@@ -55,7 +55,7 @@ After a `not ok` line come the last lines of the fixture's log, each starting wi
   - the fixture is in group Z or T and called `skip`, or
   - the fixture uses a sandbox profile (every fixture does unless it called `fx_unsandboxed`) and called `skip`.
 
-  A skip never counts for C02 and T24, which skip by design for one kind of uid ("skipped as root", "skipped otherwise"): read literally, the rule of `ERRATA.md` (any skip in group T) would make `conformant` unreachable for a normal user, because T24 always skips for a user that is not root. This reading is the harness's, not an erratum; it is the one place where the suite counts fewer skips than the erratum's words. `skip_na` also never counts.
+  A skip never counts for C02 and T24, which skip by design for one kind of uid ("skipped as root", "skipped otherwise"): read literally, the rule of `ERRATA.md` (any skip in group T) would make `conformant` unreachable for a normal user, because T24 always skips for a user that is not root. This reading is the harness's, not an erratum; it is the one place where the suite counts fewer skips than the erratum's words. `skip_na` also never counts: besides C02 and T24 only R25 and Z31 use it, the exceptions that `ERRATA.md` E1, condition 3, names.
 - The overlay skip line is `skip Z05: bwrap cannot overlay (probe: <stderr>)`. The probes are real runs of bwrap (or, with no bwrap, of `unshare`), never version strings. `CR_FORCE_NS=0|1` and `CR_FORCE_OVERLAY=0|1` override a probe.
 
 ## What a pass does not show
@@ -70,7 +70,7 @@ After a `not ok` line come the last lines of the fixture's log, each starting wi
 
 The list names what matters most. It does not say that each other rule has a fixture for every case.
 
-R25 needs `bwrap`, and Z31 a home directory that is not empty and lies outside the areas that are hidden anyway. Without them they are skipped, and such a skip does not count.
+R25 needs `bwrap`, and Z31 a home directory that is not empty and lies outside the areas that are hidden anyway. Without them they are skipped, and such a skip does not count (`ERRATA.md` E1, condition 3). Z06 and Z30 need a directory that a step could see: the scratch directory, else the suite's own, else a scratch directory that `bwrap` mounts at an empty directory such as `/mnt`. Without one they are skipped, and that skip counts.
 
 ## Writing a fixture group
 

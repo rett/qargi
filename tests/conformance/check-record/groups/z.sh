@@ -69,14 +69,29 @@ z_gone() { wait_until 2 z_dead "$1" || fail "a '$1' process is alive after the c
 z_private_root_empty() {
   [ -z "$(ls -A "$PR")" ] || fail "$1: the private root still holds: $(ls -A "$PR" | tr '\n' ' ')"
 }
-# z_open_dir: OPEN, a directory outside the areas that a step never sees, so that only a rule of its own can hide what lies there: the scratch
-# directory, else a new one beside this suite (removed when the fixture ends). It skips the fixture when neither can be had.
+# z_open_dir: OPEN, a directory outside the areas that a step never sees (z_hidden_area), so that only a rule of its own can hide what lies
+# there, and OPEN_HERE, the path of the same directory for the fixture. It is the scratch directory, else a new one beside this suite, else
+# a scratch one that the implementation finds at OPEN in a mount namespace; Z_VIEW is the command prefix that enters it. Else a skip, which counts.
 z_open_dir() {
-  OPEN=$FX
+  local d
+  OPEN=$FX OPEN_HERE=$FX Z_VIEW=()
   z_hidden_area "$FX" || return 0
-  { [ -w "$CR_DIR" ] && ! z_hidden_area "$CR_DIR"; } || skip "no directory outside \$HOME, /tmp, /var/tmp and /dev/shm can be made here (the scratch directory and $CR_DIR are not usable)"
-  OPEN=$(mktemp -d "$CR_DIR/.crfx-z.XXXXXX") || skip "cannot make a directory in $CR_DIR"
-  z_remove_at_exit "$OPEN"
+  if [ -w "$CR_DIR" ] && ! z_hidden_area "$CR_DIR"; then
+    OPEN=$(mktemp -d "$CR_DIR/.crfx-z.XXXXXX") || skip "cannot make a directory in $CR_DIR"
+    OPEN_HERE=$OPEN
+    z_remove_at_exit "$OPEN"
+    return 0
+  fi
+  mkdir "$FX/open" || fail "cannot make $FX/open"
+  for d in /mnt /media /srv /var/local /usr/local/src; do
+    # not over a mount: a bwrap below 0.13 leaves a covered one read-write, and the implementation then has to refuse the run
+    { [ -d "$d" ] && [ ! -L "$d" ] && [ -z "$(ls -A "$d" 2>&1)" ] && ! z_hidden_area "$d" && ! grep -q " $d " /proc/self/mountinfo; } || continue
+    printf '#!/bin/bash\nexec bwrap --dev-bind / / --bind %q %q "$@"\n' "$FX/open" "$d" > "$W/z-view"
+    bash "$W/z-view" true 2>/dev/null || continue
+    OPEN=$d OPEN_HERE=$FX/open Z_VIEW=(bash "$W/z-view") GATE_IMPL="bash $W/z-view $GATE_IMPL"
+    return 0
+  done
+  skip "no directory that a step could see can be had: the scratch directory and $CR_DIR lie in areas that are hidden anyway or are not writable, and none can be mounted elsewhere"
 }
 # z_remove_at_exit PATH: remove PATH, made by this fixture outside its scratch directory and the FIX_T* names, when the fixture's
 # shell exits (after the hooks, so a ledger there is still checked).
@@ -93,11 +108,15 @@ z_remove_now() {
     rm -rf -- "$p"
   done < "$FX/z.remove"
 }
-# z_hidden_area PATH: PATH is under $HOME, /tmp, /var/tmp or /dev/shm (an area the view hides whatever the protected paths are).
+# z_account_home: the home directory that the user database gives for the caller, "" for none.
+z_account_home() { python3 -I -c 'import os, pwd; print(os.path.realpath(pwd.getpwuid(os.getuid()).pw_dir))' 2>/dev/null; }
+# z_hidden_area PATH [HOME]: PATH is under an area that the view hides whatever the protected paths are. HOME is the home directory of the
+# account (default z_account_home); Z31 gives "" to ask about the other areas alone.
 z_hidden_area() {
   local p a r
   p=$(readlink -m "$1")
-  for a in "$HOME" /tmp /var/tmp /dev/shm; do
+  for a in "$HOME" /tmp /var/tmp /dev/shm /run /var/run "${XDG_RUNTIME_DIR:-}" "${2-$(z_account_home)}"; do
+    [ -n "$a" ] || continue
     r=$(readlink -m "$a")
     case $p/ in "$r"/*) return 0 ;; esac
   done
@@ -217,16 +236,17 @@ fx_Z06() {
   local d
   z_open_dir
   if [ "$OPEN" != "$FX" ]; then
-    d=$OPEN
+    d=$OPEN_HERE
     mkdir "$d/keys" "$d/P" || fail "cannot make the directories in $d"
     { cp "$KEY" "$KEY.pub" "$d/keys/" && chmod 600 "$d/keys/$(basename "$KEY")"; } || fail "cannot copy the key"
     cp "$P"/*.json "$d/P/" || fail "cannot copy the profiles"
-    KEY=$d/keys/$(basename "$KEY"); L=$d/L; P=$d/P
+    KEY=$OPEN/keys/$(basename "$KEY"); L=$OPEN/L; P=$OPEN/P
     export FIX_KEY=$KEY FIX_LEDGER=$L FIX_PROFILES=$P
   fi
   # a directory hidden under a mount of its own, not under one that covers a parent, shows as an empty mount point
   z_checks 'a test ! -e "$FIX_KEY" && for d in "$FIX_LEDGER" "$FIX_PROFILES"; do test ! -e "$d" || { x=$(ls -A "$d") && test -z "$x"; } || exit 1; done'
   z_run
+  L=$OPEN_HERE${L#"$OPEN"} K=$OPEN_HERE${K#"$OPEN"}
   z_passed "the key, the ledger and the profiles hidden ($(dirname "$KEY"))"
 }
 
@@ -593,7 +613,7 @@ fx_Z29() {
 fx_Z30() {
   z_setup
   z_open_dir
-  cr_git -C "$REPO" worktree add -q --detach "$OPEN/z30-wt" "$S1" && [ -s "$OPEN/z30-wt/tracked.txt" ] || fail "cannot make the linked worktree"
+  "${Z_VIEW[@]}" git -C "$REPO" worktree add -q --detach "$OPEN/z30-wt" "$S1" && [ -s "$OPEN_HERE/z30-wt/tracked.txt" ] || fail "cannot make the linked worktree"
   z_checks "a test ! -e '$OPEN/z30-wt/tracked.txt' && test ! -e '$OPEN/z30-wt/.git'"
   z_run
   z_passed "a linked worktree hidden ($OPEN)"
@@ -604,8 +624,8 @@ fx_Z30() {
 fx_Z31() {
   z_setup
   local home entry
-  home=$(python3 -I -c 'import os, pwd; print(os.path.realpath(pwd.getpwuid(os.getuid()).pw_dir))' 2>/dev/null) || skip_na "the user database has no home directory for this user"
-  z_hidden_area "$home" && skip_na "the home directory of the user database, $home, lies in an area that is hidden anyway"
+  home=$(z_account_home) || skip_na "the user database has no home directory for this user"
+  z_hidden_area "$home" "" && skip_na "the home directory of the user database, $home, lies in an area that is hidden anyway"
   entry=$(python3 -I -c 'import os, re, sys
 home, scratch = sys.argv[1], os.path.realpath(sys.argv[2])
 for n in sorted(os.listdir(home)):
