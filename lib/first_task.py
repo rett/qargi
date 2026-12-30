@@ -170,6 +170,10 @@ def preflight(place):
     import doctor as D
     import gate_sandbox as GS
     import member_sandbox as MS
+    fault = GS.path_fault(os.environ.get("PATH"))        # first, since the checks below start programs from there
+    if fault:
+        return [D.check("path", "fail", "the PATH entry %s: the tree under test could supply the shell or a tool" % fault,
+                        ["fix: start qargi try with a PATH without it (`env PATH=... qargi try`)"])], D
     rows = [D.check_tools(), D.check_git(), D.check_gitleaks()]
     for name in ("jq", "ssh-keygen"):
         if not shutil.which(name):
