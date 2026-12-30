@@ -32,6 +32,7 @@ of them passed.
 | Field | Meaning |
 |---|---|
 | `tree` | git's id for one exact set of files. Change one byte of one file and the id changes. |
+| `subject` | the commit that was checked, and its parents. When qargi merges after the check, it makes a new commit with the same files and parents, so your branch shows another commit id. |
 | `base` | the commit the change was made on top of. It is the first one in `parents`. The commit that `qargi try` checks is a merge, so its record lists two parents: the first is the base (`main` before the merge), the second is the change. |
 | `checks_digest`, `file_sha256` | hashes of the **checks file**, the list of commands to run. |
 | `env` | the **environment name**: a name the project chose for the kind of machine, `none` when it does not tell them apart. |

@@ -8,7 +8,8 @@ Your project can have that check: a merge made through it needs a pass, and no o
 
 ## Try it first, without any account
 
-Linux only. You need git, python3 3.11 or newer, jq, bubblewrap and gitleaks. The installer says how to get what is missing.
+Linux only. You need git, jq, bubblewrap, python3 3.11+ and gitleaks 8.27+. Run the installer first: it says how to
+get what is missing.
 
 ```sh
 git clone https://github.com/rett/qargi && ./qargi/install.sh --user

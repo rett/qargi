@@ -359,7 +359,7 @@ def first_task(place):
     where = place.show(t.dir)
     say("qargi try: a first task with a prepared stand-in in place of an agent. No account, no network.")
     say("Made in %s, with its own data directory: nothing is written to your ~/.qargi." % where)
-    say("Two steps of the set-up need the owner's approval. qargi gives both itself here, for this throwaway project only.\n")
+    say("In a project of yours, two steps of this set-up wait for your approval. Here qargi approves them itself, for this throwaway project only.\n")
     t.project(member.TASKS[TASK])
     row("the project     " + ", ".join(member.TASKS[TASK]["files"]), "one check: " + CHECK)
     row('the task        "Add a function sub(a, b) to calc.py."')
