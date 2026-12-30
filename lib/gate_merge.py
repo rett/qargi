@@ -18,7 +18,7 @@ The commit M that is tested is the commit that lands. The order (spec 12):
      commit of each. Nothing is run, recorded or landed, and no key directory is made.
   4. Gate. gate.Gate configured on M and executed as run is. The refusal of another commit is applied again under the per-key lock
      (Gate.guard). A verdict other than pass is that word (exit 1), and nothing is merged.
-  5. Re-check. Both refnames are resolved again, the key's verdict is verified again,
+  5. Re-check. With --remote, what CI will say of M (ci_look). Then both refnames are resolved again, the key's verdict is verified again,
      and both refusals of step 3 are applied again: anything but a pass of M is `refused`. The pass of (T, O) stays in the ledger.
   6. Land. Every argument {expect-commit} of the merger is replaced by M and every {expect-base} by O. The merger builds nothing: it
      moves the target from O to M with a compare-and-swap. It runs outside the sandbox with the caller's environment minus every GIT_* and
@@ -38,6 +38,8 @@ MAX_AHEAD = 86400      # seconds that the source's committer date may lie ahead 
 MAX_DATE = (1 << 63) - 1     # git writes no commit object with a later one (fsck: badDateOverflow)
 # The settings of the trial merge in its worktree: no hook (gate.git adds core.hooksPath=/dev/null), no rerere, no fsmonitor.
 TRIAL_CONFIG = ['-c', 'rerere.enabled=false', '-c', 'rerere.autoUpdate=false', '-c', 'core.fsmonitor=false', '-c', 'merge.autoStash=false']
+NONE_REMOTE = 'CI accepts no pass under the sandbox profile none: merge without --remote, or with a sandboxed profile (a key that has its pass stays as ' \
+              'it is: then a new commit is needed)'
 
 
 def read_message(G, path):
@@ -232,6 +234,28 @@ class Merge:
         """other_commit over the records of the ledger under (T, O, env)."""
         return self.other_commit(self.G.CR.subject_commits(g.ledger, g.tree, g.base, g.env), M, 'the ledger')
 
+    def ci_look(self, g, M, checks):
+        """With --remote, before the landing: the missing records pushed, the ref fetched again, and CI's own decision -> why CI would refuse M, or None."""
+        G, CR = self.G, self.G.CR
+        res = G.remote_push(self.repo, g.remote, g.ledger, g.tree)
+        if not res.ok:
+            return 'the records of %s were not pushed to %s (%s: %s), and CI looks for them there' % (g.tree, g.remote, res.status, res.detail)
+        try:
+            fetched = G.remote_fetch(self.repo, g.remote, g.tree)
+            if fetched.tip is None:             # GitRepo.ci would look at the local ref then
+                return '%s has no refs/check-record/1/%s' % (g.remote, g.tree)
+            ci, _, _ = self.repo.gr.ci(M, g.key.digest, g.env, self.base, ref=fetched.tip, checks=checks)
+            if ci.accepted:                     # GitRepo.ci finds a commit that only this repository holds, and CI does not
+                return self.other_commit(CR.mirror_subject_commits(fetched.mirror, g.base, g.env), M, 'the record ref of %s' % g.remote)
+        except (G.RemoteError, CR.UsageError, ValueError, OSError) as e:
+            return 'CI\'s decision cannot be made: %s' % e
+        out = 'CI would refuse %s: %s' % (M, '; '.join(ci.reasons + ci.notes)[:2000])
+        if any(r.startswith('item 5:') for r in ci.reasons):
+            out += '. ' + NONE_REMOTE
+        if CR.trust_dir(self.o.get('--trust')):
+            out += '. CI reads the trust set of the target %s, whatever --trust or CHECK_RECORD_TRUST says' % self.base
+        return out
+
     def run(self):
         G, CR, GS = self.G, self.G.CR, self.G.GS
         O, F = self.base, self.source
@@ -261,6 +285,9 @@ class Merge:
         try:
             word, digest = self.any_digest(g)
             other = None if word else self.ledger_other(g, M)
+            if not (word or other) and g.remote is not None and g.profile['id'] == 'none' \
+                    and CR.verify_key(g.ledger, key, g.trust, objects=g.repo.gr.subject, checks=g.priv).verdict != 'pass':
+                other = NONE_REMOTE           # before the key gets a pass that no profile can replace
         except (OSError, ValueError) as e:
             g.close()
             self.gate = None
@@ -277,11 +304,15 @@ class Merge:
             return self.end('refused', key, other + '. Nothing is run, recorded or landed')
         # step 4: the gate
         g.guard = lambda: self.ledger_other(g, M)
+        checks = g.priv.as_item10()           # execute removes the private copies
         word = g.execute()
         self.gate = None
         if word != 'pass':
             return self.end(word, key, 'the gate of %s gave %s: nothing is merged' % (M, word))
-        # step 5: the re-check
+        # step 5: what CI will say (it uses the network, so it comes first), then the re-check
+        why = self.ci_look(g, M, checks) if g.remote is not None else None
+        if why:
+            return self.end('refused', key, '%s. Nothing is merged' % why)
         O2, F2 = resolve(G, self.repo, self.into), resolve(G, self.repo, self.frm)
         if O2 != O or F2 != F:
             moved = ['%s moved from %s to %s' % (r, a, b or '(gone)') for r, a, b in ((self.into, O, O2), (self.frm, F, F2)) if a != b]

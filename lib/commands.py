@@ -1214,8 +1214,8 @@ COMMANDS = {
                                 "(replaced with the tested commit) and {expect-base} (with the head of the target it was made on); it builds no merge, moves the target with a "
                                 "compare-and-swap (git update-ref refs/heads/INTO COMMIT BASE), and exits non-zero when it moves nothing. The same call makes the same commit, so a "
                                 "merge that did not land can be called again. It is refused when a fail of the same tree, base and env stands under any checks digest, "
-                                "when a record of them names another commit, or when a branch moved. "
-                                "A wrong call or configuration is exit 2 with nothing made. The word is merged "
+                                "when a record of them names another commit, or when a branch moved. With --remote the gate pushes the records and asks what CI will say before the merger "
+                                "starts: CI accepts no pass under the profile none. A wrong call or configuration is exit 2 with nothing made. The word is merged "
                                 "(exit 0) when the target then is the tested commit; otherwise refused, error, the gate's verdict, or mismatch when the target holds something else "
                                 "(exit 1). After a signal while the merger runs, look at the target: it may have moved."),
                           examples=["qargi gate merge --repo . --into dev --from x --checks c -- ./m.sh {expect-commit} {expect-base}"]),

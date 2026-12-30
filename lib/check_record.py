@@ -1371,6 +1371,16 @@ def subject_commits(ledger, tree, base, env):
     return out
 
 
+def mirror_subject_commits(mirror, base, env):
+    """subject_commits of a Mirror."""
+    out = {}
+    for (b, d, e), principals in sorted(mirror.keys.items()):
+        for entries in principals.values() if (b, e) == (base or 'root', env) else ():
+            for name in sorted(filter(REC_NAME_RE.fullmatch, entries)):
+                out.setdefault(_subject_of(name, entries[name]), set()).add(d)
+    return out
+
+
 def any_digest(ledger, tree, base, env, trust, objects=None, lock=None):
     """Spec 11.3: the verdicts of every checks digest of (tree, base, env) in the ledger -> ('fail', digest) when any is fail, else
     ('invalid', digest), else ('busy', digest), else (None, None). The digest named is the one that decided."""

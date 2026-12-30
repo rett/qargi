@@ -1,5 +1,5 @@
 # shellcheck shell=bash source=../lib.sh
-# Group M of the check-record/1 conformance suite: merge (spec 11.3 and 12; fixtures-plan section 17). M01 to M32, M05b and M07b; M14 is
+# Group M of the check-record/1 conformance suite: merge (spec 11.3 and 12; fixtures-plan section 17). M01 to M35, M05b and M07b; M14 is
 # M14a and M14b. ERRATA.md E6 says which of them differ from the plan or go beyond it.
 #
 # Setup of every fixture (m_setup): the repository of mkfixrepo, branch refs/heads/dev at D = S1 (it holds the trust set of B0), branch
@@ -83,6 +83,13 @@ m_abort() {
   mv "$W/blob" "$p" || fail "cannot put the blob of f.txt back"
   expect_status 1 error
   find "$L" "$L2" -name '*.aborted.json' 2>/dev/null | grep -q . || fail "the run left no aborted record"
+}
+# m_setup_k: m_setup on a trust set that lists both principals.
+m_setup_k() {
+  m_setup
+  mkbk || fail "mkbk failed"
+  m_refs "$SK" "$(mkc "$REPO" "$SK" 'feature' 'f.txt=feature\n')"
+  m_tree
 }
 # m_ci COMMIT: the verifier's decision on COMMIT in ci mode with --require-objects, in a repository that holds only that commit and the record
 # refs of rem.git: accepted or rejected.
@@ -803,5 +810,72 @@ SH
   gate_wait m
   m_expect_refused
   [ -z "$(find "$(m_key "$DGB")" -name '*.json' 2>/dev/null)" ] || fail "the merge wrote a record under B's digest"
+  return 0
+}
+
+# M33 --remote asks what CI will say. An aborted run of one principal and then the pass of another make a ledger that verifies, and a record
+# ref that CI refuses: `refused`, and the merger never ran.
+fx_M33() {
+  m_setup_k
+  mkremote || fail "mkremote failed"
+  mkchecks 'a true\n'
+  printf "Merge branch 'feat' into dev\n" > "$W/msg"
+  m_make "$W/msg" "$(m_seconds)"
+  cr_git -C "$REPO" update-ref refs/heads/tested "$M" || fail "cannot hold the commit"
+  m_abort "$M"
+  m_merger conforming
+  m_merge --key "$KEY2" --remote "$REM"
+  m_expect_refused
+  gate check --commit "$M" --checks "$CHECKS"
+  expect_status 0 pass
+  expect_eq "$(m_ci "$M")" rejected "CI on the commit"
+  return 0
+}
+
+# M34 --remote pushes the records that the record ref lacks, also when the call writes none: a first merge without it, whose merger refuses, and
+# a second one with it. `merged`, and CI accepts. When the push fails, the merge is `refused`.
+fx_M34() {
+  m_setup
+  mkremote || fail "mkremote failed"
+  mkchecks 'a true\n'
+  m_merger refusing
+  m_merge
+  expect_status 1 refused
+  rm -f "$W/marker"
+  m_merger conforming
+  printf '#!/bin/sh\nexit 1\n' > "$REM/hooks/pre-receive" && chmod 755 "$REM/hooks/pre-receive" || fail "cannot make the hook"
+  m_merge --remote "$REM"
+  m_expect_refused
+  rm -f "$REM/hooks/pre-receive"
+  m_merge --remote "$REM"
+  expect_status 0 merged
+  expect_eq "$(m_ci "$(m_rev refs/heads/dev)")" accepted "CI on the new dev"
+  return 0
+}
+
+# M35 what --remote refuses besides: a pass under the profile none; a trust set given by --trust that is not the target's; and a record of
+# another principal that names another commit, also when this repository holds that commit.
+fx_M35() {
+  local tr=$W/trust
+  m_setup
+  mkremote || fail "mkremote failed"
+  mkchecks 'a true\n'
+  m_merger conforming
+  m_merge --sandbox none --remote "$REM"
+  m_expect_refused
+  mkdir "$tr" && for f in allowed_signers sandbox_profiles envs; do cr_git -C "$REPO" show "$D:.check-record/$f" > "$tr/$f" || fail "cannot copy the trust set"; done
+  cr_signers_line k-other >> "$tr/allowed_signers"; echo >> "$tr/allowed_signers"
+  mkchecks 'a true\n# trust\n'
+  m_merge --trust "$tr" --key "$KEY2" --remote "$REM"
+  m_expect_refused
+  rm -rf "$REPO" "$REM" "$L"
+  m_setup_k
+  mkremote || fail "mkremote failed"
+  m_other
+  gate run --commit "$X" --checks "$CHECKS" --ledger "$L2" --key "$KEY2" --remote "$REM"
+  expect_status 0 pass
+  m_merge --remote "$REM"
+  m_expect_refused
+  expect_eq "$(m_subjects | wc -l | tr -d ' ')" 1 "the number of commits that the records of this ledger name"
   return 0
 }
