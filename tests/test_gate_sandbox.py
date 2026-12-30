@@ -23,7 +23,7 @@ FIX_NAMES = ["FIX_CACHE", "FIX_GID", "FIX_GONE", "FIX_HARNESS_PID", "FIX_HOME", 
              "FIX_SECRET", "FIX_SOCK", "FIX_T1", "FIX_T2", "FIX_T3", "FIX_UID"]
 FIX_SHA = "569d11e4ea606c12f78748ccbcaf9352c45a6117594cdbc477d2d0b42c8674a3"
 SYS_PATH = "/usr/bin:/bin"
-# hermetic: allow tmp,lock (the expose roots of rev 3 D1: profile text the parser judges; the live tests write under them only in a directory they make)
+# hermetic: allow tmp,lock (the expose roots: profile text the parser judges; the live tests write under them only in a directory they make)
 RUN, VAR_RUN, TMP = "/run", "/var/run", "/tmp"
 # How the helper reads a wait status, for a test that replaces its os module.
 WAIT_STATUS = {n: getattr(os, n) for n in ("WIFEXITED", "WEXITSTATUS", "WIFSTOPPED", "WSTOPSIG", "WTERMSIG")}
@@ -139,7 +139,7 @@ class Builtins(unittest.TestCase):
         self.assertEqual(G.parse_profile(G.NONE_BYTES)["network"], "host")
         self.assertEqual(G.parse_profile(G.DEFAULT_BYTES)["unshare"], ["ipc", "net", "pid"])
 
-    def test_an_absent_or_empty_expose_keeps_every_sha256(self):                                     # rev 3 D1
+    def test_an_absent_or_empty_expose_keeps_every_sha256(self):
         for data, sha in ((G.NONE_BYTES, NONE_SHA), (G.DEFAULT_BYTES, DEFAULT_SHA), (BUILD, BUILD_SHA), (prof(passed=FIX_NAMES, pid="fix"), FIX_SHA)):
             obj = json.loads(data)
             self.assertEqual(G.expose_paths(G.parse_profile(data)), [])
@@ -197,12 +197,12 @@ class Refusals(unittest.TestCase):
         self.refused(prof(unshare=("mnt", "net", "pid")), why="names")
         self.refused(prof(unshare=("ipc", "pid")), why="loopback")                     # T13
         self.refused(prof(network="host"), why="host network")
-        self.refused(prof(network="host", unshare=("pid",)), why="host network")      # rev 3 D1: no sandboxed profile has the host network
+        self.refused(prof(network="host", unshare=("pid",)), why="host network")      # no sandboxed profile has the host network
         self.refused(prof(network="host", unshare=("ipc", "pid"), pid="default"), "default", why="host network")
         G.parse_profile(prof(unshare=("cgroup", "ipc", "net", "pid", "uts")))
         G.parse_profile(G.NONE_BYTES)                                                  # none runs no sandbox: it keeps host
 
-    def test_expose(self):                                                                         # rev 3 D1
+    def test_expose(self):
         a, b = RUN + "/a", RUN + "/b"
         G.parse_profile(prof(expose=[a]))
         G.parse_profile(prof(expose=[a, a + "b", TMP + "/x", VAR_RUN + "/y"]))         # a prefix is not a parent
@@ -339,7 +339,7 @@ class RunChecks(unittest.TestCase):
         with self.assertRaises(G.Refused):
             self.check(os.path.join(self.d, "opt", "up"))                                          # an ancestor of $HOME through a link
 
-    def test_expose_paths_need_the_run(self):                                                      # rev 3 D1
+    def test_expose_paths_need_the_run(self):
         # The test's own runtime directory is the only root: the test directory may lie under a fixed root (where TMPDIR is) as well.
         with mock.patch.object(G, "EXPOSE_ROOTS", ()):
             self.expose_paths_need_the_run()
@@ -493,6 +493,12 @@ class LinkedWorktree(unittest.TestCase):
         self.assertIn("protected path %s" % self.main, str(c.exception))
         self.assertEqual(self.protected(self.wt), self.protected(None))           # not a linked worktree: nothing more
 
+    def test_every_worktree_of_the_list_is_protected(self):
+        self.assertEqual(self.gate.Repo(self.main).worktrees, [self.main, self.wt])
+        self.assertEqual(self.gate.Repo(self.wt).worktrees, [self.main, self.wt])
+        self.assertEqual(self.gate.Repo(self.bwt).worktrees, [self.bare, self.bwt])
+        self.assertIn(self.wt, G.protected_paths(repo_worktree=self.main, worktrees=self.gate.Repo(self.main).worktrees))
+
     def test_the_view_hides_it_wherever_it_lies(self):
         """With no shared area and no home above it (mocked: where the test directory lies would otherwise hide it), the main working
         tree gets a tmpfs of its own; without main_worktree it would stay visible."""
@@ -526,6 +532,26 @@ class Environment(unittest.TestCase):
         self.assertNotIn("PATH", G.step_env(G.parse_profile(G.NONE_BYTES), {}, "/h", "/t", gate_vars()))
         with self.assertRaises(ValueError):
             G.step_env(p, caller, "/h", "/t", dict(gate_vars(), GATE_EXTRA="x"))
+
+    def test_path_fault(self):
+        d = os.path.realpath(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, d)
+        for n in ("tree/bin", "tools/bin", "ov/bin", "a/ovl"):
+            os.makedirs(os.path.join(d, n))
+        for name, to in (("cwd", "/proc/self/cwd"), ("in", "tree/bin"), ("up", d + "/tools/../in"), ("a/hop", "../tree/out"), ("tree/out", d + "/tools/bin"),
+                         ("fine", "tools/bin"), ("loop", "loop"), ("o", "ov/out"), ("ov/out", "../tools/bin")):
+            os.symlink(to, os.path.join(d, name))
+        for good in (None, "/usr/bin", "/usr/bin:/bin/", "/process/bin", "/usr/../bin", "/dev/fdx", d + "/fine", d + "/tree/../tools/bin", d + "/tree-2/bin", d + "/loop", d + "/none"):
+            self.assertIsNone(G.path_fault(good, [d + "/tree"], [d + "/run."], [d + "/ov"]), good)
+        for path, bad, why in (("", "", "empty"), (":/bin", "", "empty"), ("/bin:", "", "empty"), ("/a::/b", "", "empty"), (".:/bin", ".", "relative"),
+                               ("/bin:bin", "bin", "relative"), ("~/bin:/bin", "~/bin", "relative"), ("/proc/self/cwd", "/proc/self/cwd", "/proc"),
+                               ("/bin://proc/1/cwd", "//proc/1/cwd", "/proc"), ("/usr/../proc/self/cwd/b", "/usr/../proc/self/cwd/b", "/proc"), ("/proc", "/proc", "/proc"),
+                               ("/dev/fd/../cwd", "/dev/fd/../cwd", "/proc"), (d + "/cwd/bin", d + "/cwd/bin", "/proc"),
+                               (d + "/tree", d + "/tree", "inside"), ("/bin:" + d + "/tree/bin/", d + "/tree/bin/", "inside"), (d + "/up", d + "/up", "inside"),
+                               (d + "/a/hop", d + "/a/hop", "inside"), (d + "/run.x/clone/bin", d + "/run.x/clone/bin", "inside"),
+                               (d + "/ov", d + "/ov", "overlay"), (d + "/ov/bin", d + "/ov/bin", "overlay"), (d, d, "overlay"), (d + "/o", d + "/o", "overlay")):
+            fault = G.path_fault(path, [d + "/tree"], [d + "/run."], [d + "/ov"])
+            self.assertTrue(fault and fault.startswith(ascii(bad) + " (") and why in fault, (path, fault))
 
     def test_shell(self):
         self.assertEqual(G.shell(SYS_PATH)[1], "bash -e -o pipefail -c" if shutil.which("bash", path=SYS_PATH) else "sh -e -c")
@@ -728,7 +754,7 @@ class ViewArgv(unittest.TestCase):
         self.assertEqual(a[i + 2], "--overlay")
         self.assertTrue(a[i + 3].startswith(priv) and a[i + 4].startswith(priv) and a[i + 5] == os.path.join(self.d, "cache"), a[i:i + 6])
 
-    def test_every_step_gets_a_network_namespace(self):                                            # rev 3 D1
+    def test_every_step_gets_a_network_namespace(self):
         """Even a profile object that never went through parse_profile (host network, net not unshared) gets a new network namespace."""
         p = dict(G.parse_profile(prof()), network="host", unshare=["pid"])
         priv = os.path.join(self.d, "priv")
@@ -739,7 +765,7 @@ class ViewArgv(unittest.TestCase):
         self.assertEqual(self.argv(prof()).count("--unshare-net"), 1)
         self.assertIn("net", G._ns_of_gate(p))                                                    # the helper compares it with the gate's
 
-    def test_runtime_dirs_are_hidden_and_expose_paths_bound_on_top(self):                         # rev 3 D1
+    def test_runtime_dirs_are_hidden_and_expose_paths_bound_on_top(self):
         xdg = os.path.join(self.d, "xdg")
         os.makedirs(os.path.join(xdg, "sock-dir"))
         a = self.argv(prof(expose=[os.path.join(xdg, "sock-dir")]))
@@ -1293,7 +1319,7 @@ class NoneRunner(StepBase):
 
 def runtime_dir():
     """The caller's runtime directory when it is set to a writable directory, else "". The live tests that need it make a directory of their
-    own in it and remove it at the end: a socket there is what rev 3 D1 is about."""
+    own in it and remove it at the end: a step must not reach a socket there."""
     # hermetic: allow lock (read only here; the tests make their own directory under it and remove it)
     d = os.environ.get("XDG_RUNTIME_DIR") or ""
     return d if d and os.path.isdir(d) and os.access(d, os.W_OK | os.X_OK) else ""
@@ -1447,7 +1473,7 @@ class Live(StepBase):
         with self.assertRaises(BlockingIOError):
             srv.accept()
 
-    def test_host_network_is_no_choice(self):                                                     # Z15, rev 3 D1
+    def test_host_network_is_no_choice(self):                                                     # Z15
         """A profile asking for the host network is refused; a profile object that bypassed the parser still gets loopback only."""
         with self.assertRaises(G.Refused):
             G.parse_profile(prof(network="host", unshare=("pid",)))
@@ -1489,7 +1515,7 @@ class Live(StepBase):
         with self.assertRaises(BlockingIOError):
             srv.accept()
 
-    def test_a_unix_socket_under_run_is_unreachable(self):                                        # rev 3 D1, group Z
+    def test_a_unix_socket_under_run_is_unreachable(self):                                        # group Z
         xdg = runtime_dir()
         where = None
         if os.path.isdir(RUN):
@@ -1507,7 +1533,7 @@ class Live(StepBase):
         path = os.path.join(d, "s")
         self.unix_unreachable(path, self.unix_listener(path))
 
-    def test_a_unix_socket_under_xdg_runtime_dir_is_unreachable(self):                            # rev 3 D1, group Z
+    def test_a_unix_socket_under_xdg_runtime_dir_is_unreachable(self):                            # group Z
         xdg = runtime_dir()
         if not xdg:
             self.skipTest("the caller's runtime directory is not set to a writable directory here")
@@ -1516,11 +1542,11 @@ class Live(StepBase):
         path = os.path.join(d, "s")
         self.unix_unreachable(path, self.unix_listener(path))
 
-    def test_an_abstract_unix_socket_of_the_host_is_unreachable(self):                            # rev 3 D1, group Z
+    def test_an_abstract_unix_socket_of_the_host_is_unreachable(self):                            # group Z
         name = ("\0qargi-gate-test-%d-%s" % (os.getpid(), os.urandom(6).hex())).encode()
         self.unix_unreachable(name, self.unix_listener(name))
 
-    def test_an_expose_path_is_visible_read_only(self):                                           # rev 3 D1, group Z
+    def test_an_expose_path_is_visible_read_only(self):                                           # group Z
         """A directory named in expose, with a file and a listening unix socket in it, is seen read-only through the tmpfs over its root; a
         directory beside it is not. Made under the test directory when that lies under an expose root (TMPDIR in the shared temporary
         directory), else under the caller's runtime directory."""
@@ -1634,7 +1660,7 @@ class Live(StepBase):
             self.assertEqual(r["reason"], "no-containment", (key, r))
             self.assertIn(said, r["detail"], key)
             self.assertFalse(os.path.exists(marker), "the step ran although the helper refused (%s)" % key)
-        # rev 3 D1: a bwrap line without the new network namespace, or without the tmpfs over /run, is refused from inside
+        # a bwrap line without the new network namespace, or without the tmpfs over /run, is refused from inside
         real_prefix, real_base = G.bwrap_prefix, G.view_base
 
         def no_net(*a, **kw):

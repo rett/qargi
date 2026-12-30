@@ -14,11 +14,9 @@
 # identity of the preview is the implementation's own, so the fixtures never rely on the preview's oid, only on its tree and parents
 # (the key is (tree, base, digest, env); spec 3). This is the reading used for M14 and M18 ("a preview-equal commit", "builds M").
 #
-# rev3-delta.md (it wins over rev 2 where they differ): item D7 makes it normative that a record agrees with its own definitions, among
-# them key.base = the subject's first parent. M14 and M18 build their own commit with the preview's key, so that commit has D as its
+# A record agrees with its own definitions, among them key.base = the subject's first parent. M14 and M18 build their own commit with the preview's key, so that commit has D as its
 # first parent (and F as its second), as the preview commit has; a commit with another first parent would have another base, and
-# its records would be invalid under D7. No other item of the delta changes a rule of group M (the sandbox items D1 to D3 and D8 are
-# in groups T and Z; D4 and D5 are CI rules).
+# its records would be invalid.
 
 # ---- helpers (not fixtures: their names do not match fx_<ID>) ------------------------------------------------------------------------
 
@@ -249,16 +247,19 @@ fx_M08() {
   return 0
 }
 
-# M09 lying merger, non-conforming: the merger adds a file and moves dev anyway. `mismatch`, and the message says that the branch holds
-# an ungated tree.
+# M09 lying merger, non-conforming: the merger adds a file and moves dev anyway. `mismatch`, and the gate itself moves nothing: dev stays
+# where the merger put it, feat is unchanged and no preview ref is left.
 fx_M09() {
   m_setup
   mkchecks 'a true\n'
   m_merger lying-moving
   m_merge
   expect_status 1 mismatch
-  [ "$(m_rev refs/heads/dev)" != "$D" ] || fail "the lying merger did not move dev (it never ran?)"
-  grep -qi 'ungated tree' "$OUT" "$ERR" || fail "no message says that the branch holds an ungated tree (stdout: $(cr_tail "$OUT"); stderr: $(cr_tail "$ERR"))"
+  N=$(sed -n 's/^outcome=landed //p' "$W/merger.log")
+  [ -n "$N" ] && [ "$N" != "$D" ] || fail "the lying merger did not move dev (it never ran?)"
+  m_expect_dev "$N" "refs/heads/dev (where the merger put it)"
+  expect_eq "$(m_rev refs/heads/feat)" "$F" "refs/heads/feat"
+  m_expect_no_previews
   return 0
 }
 
@@ -330,7 +331,7 @@ fx_M13() {
 }
 
 # M14 earlier pass reused: `run` on a commit with the preview's key first (tree T, parents D and F; the first parent is D, as
-# rev3-delta D7 requires), then merge. Merged, and no new record in the key directory.
+# the key requires), then merge. Merged, and no new record in the key directory.
 fx_M14() {
   m_setup
   mkchecks 'a true\n'; DG=$(digest "$CHECKS")
@@ -393,7 +394,7 @@ fx_M17() {
 
 # M18 busy under another digest: a run of a commit with the preview's key under checks A (`a sleep 5`) is in progress; a merge with
 # checks B is `busy` and writes nothing under B's digest. (The harness builds its own commit with the preview's tree and base: the key
-# is (tree, base, digest, env), so it does not matter that its oid is not the preview's; its first parent is D, rev3-delta D7.)
+# is (tree, base, digest, env), so it does not matter that its oid is not the preview's; its first parent is D.)
 fx_M18() {
   m_setup
   mkchecks 'a sleep 5\n' "$W/checks-a"; DGA=$(digest "$CHECKS")
@@ -478,5 +479,28 @@ fx_M22() {
   expect_eq "$(m_parents "$(m_rev refs/heads/dev)")" "$D $F" "parents of the new dev"
   expect_eq "$(m_rev refs/check-record/1/x)" "$D" "the harness's ref refs/check-record/1/x"
   expect_eq "$(m_rev "$sref")" "$D" "the harness's ref $sref"
+  return 0
+}
+
+# M23 a fail under another digest that appears during the gate: while the gate of checks B runs, a commit with the preview's key fails under
+# checks A. The gate of B passes, and the merge is `refused` all the same: the any-digest refusal (spec 11.3) is applied again before the landing.
+fx_M23() {
+  local dur; dur=$(cr_dur 8)
+  m_setup
+  mkchecks 'a false\n' "$W/checks-a"; CHECKS_A=$CHECKS
+  mkchecks "a sleep $dur\n" "$W/checks-b"; DGB=$(digest "$CHECKS")
+  X=$(mkct "$REPO" "$T" 'a commit with the preview key' "$D" "$F") || fail "cannot make the commit"
+  m_merger conforming
+  gate_bg m merge --into "$M_INTO" --from "$M_FROM" --checks "$CHECKS" -- "${MGR[@]}"
+  wait_until 20 alive "sleep $dur" || fail "the step of the merge did not start within 20 seconds"
+  gate run --commit "$X" --checks "$CHECKS_A"
+  expect_status 1 fail
+  alive "sleep $dur" || fail "the step of the merge ended before the fail under checks A was written: this host is too slow for the fixture"
+  gate_wait m
+  expect_status 1 refused
+  m_expect_record "$(m_key "$DGB")" pass
+  m_expect_merger_not_run
+  m_expect_dev "$D"
+  m_expect_no_previews
   return 0
 }

@@ -8,10 +8,10 @@
 # commit under test) and verifies exactly it with the reference verifier of TRUSTED (the checkout of a trusted revision: the base of a
 # pull request, the branch before a push, master on a manual run; never the change under test):
 #
-#   verify-record.py bootstrap --repo DIR --commit T --owner-signers FILE --policy qargi-owner --principal P --application A --pins PINS
+#   verify-record.py bootstrap --repo DIR --commit T --target T^1 --owner-signers FILE --policy qargi-owner --principal P --application A --pins PINS
 #
-# with P and A fixed (owner-trust.sh), FILE written from OWNER_SIGNERS and PINS from OWNER_BOOTSTRAP (the owner's pinned bootstrap commits,
-# rev 3 D9 of the check-record spec). A bootstrap transition is a commit reachable from C whose
+# with P and A fixed (owner-trust.sh), FILE from OWNER_SIGNERS and PINS from OWNER_BOOTSTRAP (pinned commits). T^1
+# ties nothing: this asks only who signed T. A bootstrap transition is a commit reachable from C whose
 # tree has a .check-record entry while none of its parents' trees has one (a root commit with the entry is one); every such commit is
 # verified, so a trust set that was removed and added again, or two added on two branches, is each the owner's. The history is read
 # whole (a shallow repository or a grafts file is refused) with replacement objects off. No transition: nothing to verify, exit 0.
@@ -82,7 +82,8 @@ fi
 
 failed=0 pinned=0 unpinned=()
 for c in "${transitions[@]}"; do
-  out=$(python3 -I "$reference" bootstrap --repo "$OT_REPO" --commit "$c" --owner-signers "$OT_SIGNERS" \
+  target=$(ot_git rev-parse --verify --quiet "$c^1") || target=$c
+  out=$(python3 -I "$reference" bootstrap --repo "$OT_REPO" --commit "$c" --target "$target" --owner-signers "$OT_SIGNERS" \
           --policy qargi-owner --principal "$OWNER_PRINCIPAL" --application "$OWNER_APPLICATION" --pins "$OT_PINS" 2>&1 </dev/null)
   rc=$?
   # the verifier prints the subject's path names escaped (ascii()); its output is echoed as one line all the same, a CR or LF written

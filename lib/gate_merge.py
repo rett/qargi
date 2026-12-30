@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """qargi gate merge: the merge flow of check-record/1 (spec section 12, with the any-digest refusal of 11.3), the verb behind
 `qargi gate merge`. lib/gate.py parses the command line and calls merge(gate_module, opts, merger_argv) -> the exit status; the gate
-phase runs through gate.Gate, exactly as `run` does (spec 6.1), with the preview commit as its subject.
+phase runs through gate.Gate, as `run` does (spec 6.1), with the preview commit as its subject.
 
   merge --repo DIR --into BRANCH --from BRANCH --checks FILE [--pin FILE]... [the options of run] -- MERGER ARGV...
 
@@ -28,14 +28,15 @@ The order (spec 12):
      sandbox with the caller's environment minus every GIT_* and CHECK_RECORD_* variable; its standard output goes to this verb's
      standard error, so that the last line of standard output stays the status line.
   7. Confirm. When the merger exited non-zero and the target is still O, `refused`. Otherwise the target must be a commit N with
-     tree(N) = T and parents exactly (O, F): `merged`, exit 0. Anything else is `mismatch`, exit 1: the branch holds an ungated tree.
+     tree(N) = T and parents exactly (O, F): `merged`, exit 0. Anything else is `mismatch`, exit 1.
 
 Refs under refs/check-record/ of the real repository never take part in the re-check or the confirm (spec 6.2): only the two branch
 refs are read. Every git command on the real repository runs with every GIT_* variable removed, --no-replace-objects and
 core.hooksPath=/dev/null (gate.git): the preview merges and the confirm reads the commits as stored, never a replacement.
-A gate stopped by SIGTERM, SIGINT or SIGHUP exits 128 + the signal with no status line; the preview ref and the worktree are removed,
-and the gate phase leaves what run leaves (its pending record, which a later run turns into an interrupted fail)."""
-import os, shutil, subprocess, sys, tempfile  # noqa: E401
+A gate stopped by SIGTERM, SIGINT or SIGHUP exits 128 + the signal with no status line; a started merger may have
+moved the target. The preview ref and the worktree are removed;
+the gate phase leaves what run leaves (its pending record, which a later run turns into an interrupted fail)."""
+import contextlib, os, shutil, subprocess, sys, tempfile  # noqa: E401
 
 PREVIEW_PREFIX = 'refs/check-record/preview/'
 EXPECT_TREE, EXPECT_BASE = '{expect-tree}', '{expect-base}'
@@ -81,6 +82,7 @@ class Merge:
         self.wt_parent = self.wt = self.wt_admin = None
         self.preview_ref = self.preview = None
         self.gate = None
+        self.landing, self.ended = None, False
 
     def say(self, msg):
         self.G.say(msg)
@@ -88,7 +90,9 @@ class Merge:
     def end(self, word, key=None, why=None):
         if why:
             self.say(why)
-        self.G.status(word, key)
+        with self.G.SIGNALS.held():
+            self.G.status(word, key)
+            self.ended = True
         return 0 if word == 'merged' else 1
 
     # -- step 2: the preview --------------------------------------------------------------------------------------------------------
@@ -187,10 +191,10 @@ class Merge:
         self.gate = g
         try:
             g.configure(commit=M)
-        except (G.Usage, CR.UsageError, GS.Refused) as e:
+        except (G.Usage, CR.UsageError, GS.Refused):
             g.close()
             self.gate = None
-            raise G.Usage(str(e))
+            raise
         key, T = g.key, g.tree
         if g.base != O or g.parents != [O, F]:
             g.close()
@@ -234,11 +238,13 @@ class Merge:
         argv = [T if a == EXPECT_TREE else O if a == EXPECT_BASE else a for a in self.merger]
         env = {k: v for k, v in os.environ.items() if not k.startswith('GIT_') and not k.startswith('CHECK_RECORD_')}
         sys.stdout.flush()
+        self.landing = T
         try:
             rc = subprocess.run(argv, env=env, stdout=sys.stderr.fileno()).returncode
         except OSError as e:
             self.say('the merger %s cannot be started: %s' % (argv[0], e.strerror or e))
             rc = 127
+            self.landing = None
         # step 7: the confirm
         N = resolve(G, self.repo, self.into)
         if rc != 0 and N == O:
@@ -251,9 +257,25 @@ class Merge:
         elif N == O:
             what = 'the merger exited 0 but %s is still %s' % (self.into, O)
         else:
-            what = '%s is now %s, with the tree %s and the parents (%s), not the gated tree %s with the parents (%s, %s): ' \
-                   'the branch holds an ungated tree' % (self.into, N, s[1] if s else '?', ', '.join(s[2]) if s else '?', T, O, F)
+            what = '%s is now %s, with the tree %s and the parents (%s), not the gated tree %s with the parents (%s, %s): %s' \
+                   % (self.into, N, s[1] if s else '?', ', '.join(s[2]) if s else '?', T, O, F,
+                      'the commit cannot be read' if s is None else 'this tree was not gated here' if s[1] != T else
+                      'the tree is the gated one, but on another base' if s[2][:1] != [O] else 'tree and base are the gated ones, but this is not the merge asked for')
         return self.end('mismatch', key, 'mismatch: %s (the merger exited %d)' % (what, rc))
+
+    def stopped(self):
+        """What a signal left of the target. The merger is killed with the gate, but not when the signal came in the moment of its start, and not
+        a program that it started."""
+        if self.ended:
+            return 'the status line was printed before, and it holds'
+        if self.landing is None:
+            return 'nothing is merged'
+        now = None
+        with contextlib.suppress(self.G.Terminated), self.G.SIGNALS.held():
+            now = resolve(self.G, self.repo, self.into)
+        where = 'cannot be read, it was %s' % self.base if now is None else 'is still %s' % now if now == self.base else 'moved from %s to %s' % (self.base, now)
+        return 'the landing had begun, and nothing is confirmed. %s %s. Look at it before you go on (the merge has the tree %s and the parents %s, %s); ' \
+               'the merger, or a program that it started, may still move it' % (self.into, where, self.landing, self.base, self.source)
 
     def abandon(self):
         """After a signal: the gate phase stopped as run stops it."""
@@ -291,7 +313,7 @@ def merge(G, o, merger):
     except G.Terminated as t:
         if m is not None:
             m.abandon()
-        G.say('stopped by signal %d: nothing is merged' % t.signum)
+        G.say('stopped by signal %d: %s' % (t.signum, m.stopped() if m is not None else 'nothing is merged'))
         rc = 128 + t.signum
     finally:
         if m is not None:

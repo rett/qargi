@@ -303,7 +303,7 @@
 1 python3 tests/test_prose_lint.py
 10 python3 tests/test_attempts.py Attempts
 1 python3 tests/test_seat_contract.py
-0 bash tests/test_check_record_conformance.sh second
+0 bash tests/test_check_record_conformance.sh other
 1 python3 tests/test_gates.py
 18 python3 tests/test_help_json.py
 1 python3 tests/test_json_registry.py

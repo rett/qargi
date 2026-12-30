@@ -10,7 +10,7 @@
 # Helper functions are named y_* and only used here.
 #
 # Y08 to Y28 are not in the frozen plan: they test the reference verifier's policy mode, `bootstrap --policy qargi-owner` (ERRATA.md
-# E2; Y25 to Y28 its pins, `--pins FILE`, rev 3 D9), which CI runs on the commit that first establishes .check-record/. Item 3 there takes one fixed principal (check-record-test-owner),
+# E2; Y25 to Y28 its pins, `--pins FILE`), which CI runs on the commit that first establishes .check-record/. Item 3 there takes one fixed principal (check-record-test-owner),
 # the application ssh:qargi-owner, owner keys of three types (sk-ed25519 and sk-ecdsa with touch and PIN, flags 0x05; software
 # ssh-ed25519) and the strict grammar of the owner signers file. The sk signatures are made by skforge.py (test-only credentials derived
 # from public labels: no device, no private key in the repository); ssh-keygen authenticates them. The mode without --policy is the
@@ -40,11 +40,15 @@ y_commit() {
   cr_git -C "$REPO" -c gpg.format=ssh -c "user.signingkey=$key" commit-tree -S "$(treeof "$c")" -p "$parent" -m "$msg" 2>"$FX/y-sign.err" ||
     fail "cannot sign the commit $msg: $(cr_tail "$FX/y-sign.err")"
 }
+# y_target COMMIT: the target the helpers below name: $Y_TARGET, else the first parent of COMMIT (a target that has not moved).
+y_target() {
+  if [ -n "${Y_TARGET:-}" ]; then printf '%s' "$Y_TARGET"; else cr_git -C "$REPO" --no-replace-objects rev-parse -q --verify "$1^1" || printf '%s' "$1"; fi
+}
 # y_bootstrap COMMIT: the verifier's bootstrap decision on COMMIT with the owner signers file. Sets Y_RC and Y_OUT (a file); a
 # verifier that cannot decide (exit 2) fails the fixture.
 y_bootstrap() {
   Y_OUT=$FX/y-bootstrap.out
-  python3 -I "$CR_VERIFY" bootstrap --repo "$REPO" --commit "$1" --owner-signers "$FX/owner.signers" >"$Y_OUT" 2>&1 </dev/null
+  python3 -I "$CR_VERIFY" bootstrap --repo "$REPO" --commit "$1" --target "$(y_target "$1")" --owner-signers "$FX/owner.signers" >"$Y_OUT" 2>&1 </dev/null
   Y_RC=$?
   [ "$Y_RC" != 2 ] || fail "the bootstrap verifier could not decide (exit 2, a usage error): $(cr_tail "$Y_OUT")"
 }
@@ -99,7 +103,7 @@ y_signers() { printf '%s\n' "$@" > "$FX/owner.signers" || fail "cannot write the
 # Sets Y_RC and Y_OUT; exit 2 fails the fixture (y_usage expects a usage error).
 y_policy() {
   Y_OUT=$FX/y-policy.out
-  python3 -I "$CR_VERIFY" bootstrap --repo "$REPO" --commit "$1" --owner-signers "$FX/owner.signers" --policy qargi-owner \
+  python3 -I "$CR_VERIFY" bootstrap --repo "$REPO" --commit "$1" --target "$(y_target "$1")" --owner-signers "$FX/owner.signers" --policy qargi-owner \
     --principal check-record-test-owner --application ssh:qargi-owner >"$Y_OUT" 2>&1 </dev/null
   Y_RC=$?
   [ "$Y_RC" != 2 ] || fail "the bootstrap verifier could not decide (exit 2): $(cr_tail "$Y_OUT")"
@@ -114,14 +118,14 @@ y_accepted() {
   [ "$Y_RC" = 0 ] && grep -q "^bootstrap accepted signer=check-record-test-owner policy=qargi-owner $1" "$Y_OUT" ||
     fail "policy: not accepted as '$1' (exit $Y_RC): $(cr_tail "$Y_OUT")"
 }
-# y_pins LINE...: the pins file $FX/pins (rev 3 D9), one line each; with no LINE an empty file.
+# y_pins LINE...: the pins file $FX/pins, one line each; with no LINE an empty file.
 y_pins() {
   if [ $# -eq 0 ]; then : > "$FX/pins"; else printf '%s\n' "$@" > "$FX/pins"; fi || fail "cannot write the pins file"
 }
 # y_pinned COMMIT: y_policy with --pins $FX/pins. Sets Y_RC and Y_OUT; exit 2 fails the fixture.
 y_pinned() {
   Y_OUT=$FX/y-policy.out
-  python3 -I "$CR_VERIFY" bootstrap --repo "$REPO" --commit "$1" --owner-signers "$FX/owner.signers" --policy qargi-owner \
+  python3 -I "$CR_VERIFY" bootstrap --repo "$REPO" --commit "$1" --target "$(y_target "$1")" --owner-signers "$FX/owner.signers" --policy qargi-owner \
     --principal check-record-test-owner --application ssh:qargi-owner --pins "$FX/pins" >"$Y_OUT" 2>&1 </dev/null
   Y_RC=$?
   [ "$Y_RC" != 2 ] || fail "the bootstrap verifier could not decide with --pins (exit 2): $(cr_tail "$Y_OUT")"
@@ -464,13 +468,13 @@ fx_Y23() {
     fail "the policy did not read the commit's own bytes (exit $Y_RC): $(cr_tail "$Y_OUT")"
   cr_git -C "$REPO" replace -d "$c" >/dev/null || fail "cannot remove the replacement ref"
   cr_git -C "$REPO" update-ref refs/heads/boot "$s" || fail "cannot make the ref boot"
-  y_usage 'a ref for --commit' --repo "$REPO" --commit boot --owner-signers "$FX/owner.signers" --policy qargi-owner \
+  y_usage 'a ref for --commit' --repo "$REPO" --commit boot --target "$R0" --owner-signers "$FX/owner.signers" --policy qargi-owner \
     --principal check-record-test-owner --application ssh:qargi-owner
   y_policy "$s"
   y_accepted 'type=ssh-ed25519 '
   grafts=$(cr_git -C "$REPO" rev-parse --path-format=absolute --git-path info/grafts) || fail "cannot find the grafts file"
   mkdir -p "${grafts%/*}" && printf '%s\n' "$s" > "$grafts" || fail "cannot write the grafts file"
-  y_usage 'a grafts file' --repo "$REPO" --commit "$s" --owner-signers "$FX/owner.signers" --policy qargi-owner \
+  y_usage 'a grafts file' --repo "$REPO" --commit "$s" --target "$R0" --owner-signers "$FX/owner.signers" --policy qargi-owner \
     --principal check-record-test-owner --application ssh:qargi-owner
 }
 
@@ -481,7 +485,7 @@ fx_Y24() {
   fx_unsandboxed
   y_setup
   c=$(y_commit "$R0" 'bootstrap the trust set' "$KEYDIR/owner" "${Y_TRUST[@]}")
-  set -- --repo "$REPO" --commit "$c" --owner-signers "$FX/owner.signers"
+  set -- --repo "$REPO" --commit "$c" --target "$R0" --owner-signers "$FX/owner.signers"
   y_usage 'another policy' "$@" --policy other --principal check-record-test-owner --application ssh:qargi-owner
   y_usage '--principal alone' "$@" --principal check-record-test-owner
   y_usage '--application alone' "$@" --application ssh:qargi-owner
@@ -490,7 +494,7 @@ fx_Y24() {
   y_usage 'a pattern principal' "$@" --policy qargi-owner --principal 'check-record-*' --application ssh:qargi-owner
 }
 
-# ---- the pins of the policy (rev 3 D9) ------------------------------------------------------------------------------------------
+# ---- the pins of the policy ------------------------------------------------------------------------------------------
 
 # Y25 a pinned commit after its key was retired: Y08's commit (keys/owner) with an empty pins file, and one of blank lines, is decided by
 # its signature (accepted, as without --pins). With the owner's line removed (the file lists another key) it is refused (sig-key), and
@@ -570,7 +574,7 @@ fx_Y28() {
   y_setup
   [ "$(cr_git -C "$REPO" rev-parse --show-object-format)" = sha1 ] || fail "the fixture repository is not sha1"
   c=$(y_commit "$R0" 'bootstrap the trust set' "$KEYDIR/owner" "${Y_TRUST[@]}")
-  set -- --repo "$REPO" --commit "$c" --owner-signers "$FX/owner.signers" --policy qargi-owner --principal check-record-test-owner \
+  set -- --repo "$REPO" --commit "$c" --target "$R0" --owner-signers "$FX/owner.signers" --policy qargi-owner --principal check-record-test-owner \
     --application ssh:qargi-owner --pins "$FX/pins"
   for bad in "${c:0:12}" "${c:0:39}" "$(sha256_str "$c")" "${c:0:30}*" '*' '# the bootstrap' "$c # the bootstrap" \
              "$(printf '%s' "$c" | tr a-f A-F)" " $c" "$c " "$c"$'\r'; do
@@ -578,7 +582,7 @@ fx_Y28() {
     y_usage "the pin '$bad'" "$@"
   done
   y_pins "$c"
-  y_usage '--pins without --policy' --repo "$REPO" --commit "$c" --owner-signers "$FX/owner.signers" --pins "$FX/pins"
+  y_usage '--pins without --policy' --repo "$REPO" --commit "$c" --target "$R0" --owner-signers "$FX/owner.signers" --pins "$FX/pins"
   rm -f "$FX/pins" || fail "cannot remove the pins file"
   y_usage 'a pins file that does not exist' "$@"
 }
@@ -617,7 +621,7 @@ fx_Y30() {
   y_expect accepted
   grafts=$(cr_git -C "$REPO" rev-parse --path-format=absolute --git-path info/grafts) || fail "cannot find the graft file"
   mkdir -p "${grafts%/*}" && printf '%s %s\n' "$a" "$R0" > "$grafts" || fail "cannot write the graft file"
-  y_usage 'a graft file' --repo "$REPO" --commit "$a" --owner-signers "$FX/owner.signers"
+  y_usage 'a graft file' --repo "$REPO" --commit "$a" --target "$R0" --owner-signers "$FX/owner.signers"
   rm -f "$grafts"
 }
 
@@ -648,4 +652,67 @@ fx_Y31() {
   y_pins "$g"
   y_pinned "$g"
   y_expect rejected
+}
+
+# Y32 (E4 condition 11) the bootstrap commit lands on the target: C is signed by the owner on R1, an ungated child of R0. With the target
+# R0 item 1 rejects it (R1 would land with it), and so it does when the branch has moved on past R1. The same holds under the policy and
+# for a pinned commit. With the target R1 it is accepted.
+fx_Y32() {
+  local r1 r2 c
+  fx_unsandboxed
+  y_setup
+  r1=$(mkc "$REPO" "$R0" 'not gated' 'evil.txt=evil\n') && r2=$(mkc "$REPO" "$r1" 'the branch moved on' 'more.txt=more\n') || fail "cannot make the commits"
+  c=$(y_commit "$r1" 'bootstrap the trust set' "$KEYDIR/owner" "${Y_TRUST[@]}")
+  y_pins "$c"
+  for Y_TARGET in "$R0" "$r2" "$c"; do
+    y_bootstrap "$c"
+    y_expect rejected
+    grep -q "^bootstrap rejected: item 1: the commit's one parent $r1 is not the target $Y_TARGET" "$Y_OUT" || fail "item 1 does not name the target: $(cr_tail "$Y_OUT")"
+    y_policy "$c"
+    y_expect rejected
+    y_pinned "$c"
+    y_expect rejected
+  done
+  Y_TARGET=$r1
+  y_bootstrap "$c"
+  y_expect accepted
+  y_policy "$c"
+  y_expect accepted
+  y_pinned "$c"
+  y_expect accepted
+}
+
+# Y33 (E4 condition 11) --target is required: a call without it, or with one that is no commit, is a usage error with no decision, with and
+# without --policy.
+fx_Y33() {
+  local c
+  fx_unsandboxed
+  y_setup
+  c=$(y_commit "$R0" 'bootstrap the trust set' "$KEYDIR/owner" "${Y_TRUST[@]}")
+  set -- --repo "$REPO" --commit "$c" --owner-signers "$FX/owner.signers"
+  y_usage 'no --target' "$@"
+  grep -q -e '--target is missing' "$FX/y-usage.out" || fail "the message does not name --target: $(cr_tail "$FX/y-usage.out")"
+  y_usage 'an empty --target' "$@" --target ''
+  y_usage 'a target that is no commit' "$@" --target refs/heads/no-such-branch
+  y_usage 'no --target under the policy' "$@" --policy qargi-owner --principal check-record-test-owner --application ssh:qargi-owner
+  grep -q -e '--target is missing' "$FX/y-usage.out" || fail "the message does not name --target: $(cr_tail "$FX/y-usage.out")"
+}
+
+# Y34 (E4 condition 13) a first trust set that lists no signer, no env or no profile but none is no valid one: the owner's signature or a pin
+# would put a set in place under which nothing can be gated for CI, and which no later bootstrap commit can replace.
+fx_Y34() {
+  local c i
+  fx_unsandboxed
+  y_setup
+  for i in "allowed_signers=" "allowed_signers=# nobody\n" "envs=# none\n" "sandbox_profiles=" "sandbox_profiles=none $SHA_NONE\n"; do
+    c=$(y_commit "$R0" "bootstrap without ${i%%=*}" "$KEYDIR/owner" "${Y_TRUST[@]}" ".check-record/$i")
+    y_bootstrap "$c"
+    y_expect rejected
+    grep -q "^bootstrap rejected: item 2: .check-record/${i%%=*} lists no " "$Y_OUT" || fail "item 2 does not name ${i%%=*}: $(cr_tail "$Y_OUT")"
+    y_policy "$c"
+    y_expect rejected
+    y_pins "$c"
+    y_pinned "$c"
+    y_expect rejected
+  done
 }

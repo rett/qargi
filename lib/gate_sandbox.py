@@ -2,7 +2,7 @@
 """The step sandbox of check-record/1 (spec sections 6.3 and 6.4): sandbox profiles, the view a step runs in under bubblewrap, the runner of a
 step under a sandboxed profile and under `none`, and the checks a run makes before its first step. Standard library, bwrap and python3.
 
-Profiles (spec 6.4, with rev 3 D1). A profile is the canonical JSON (spec 7, marshal_sign.canonical_json) of an object with exactly the
+Profiles (spec 6.4). A profile is the canonical JSON (spec 7, marshal_sign.canonical_json) of an object with exactly the
 fields schema ("check-record-sandbox/1"), id, network, unshare, binds and env, and the optional field expose: a list of at most 16 absolute paths
 under /run, /var/run, /tmp or $XDG_RUNTIME_DIR, sorted bytewise, that the step sees read-only through the tmpfs over those roots. expose is
 left out of the canonical form when it is empty (profile_bytes), so a profile that exposes nothing keeps its bytes and its sha256 (none,
@@ -325,15 +325,14 @@ def overlay_binds(profile):
 
 
 def protected_paths(key_file=None, ledger=None, profiles_dir=None, private_dir=None, repo_worktree=None, common_git_dir=None,
-                    xdg_runtime_dir=None, state_dirs=(), main_worktree=None):
+                    xdg_runtime_dir=None, state_dirs=(), main_worktree=None, worktrees=()):
     """The protected paths of spec 6.4: the directory holding the signing key, the ledger, the profiles directory, the implementation's state and
     configuration directories, the private directory, the real repository's working tree and common git directory, $XDG_RUNTIME_DIR, and the
-    main working tree (main_worktree) when --repo is a linked worktree: the main working tree lies beside the common git directory, outside the
-    linked one, and is hidden like it wherever it lies (each protected path gets a tmpfs of its own in the view unless a hidden area holds it).
-    Absolute, normalised; empty values are left out."""
+    main working tree (main_worktree) and every linked one (worktrees), wherever it lies (each protected path gets a tmpfs of its own in the view
+    unless a hidden area holds it). Absolute, normalised; empty values are left out."""
     out = []
     for p in [os.path.dirname(os.path.abspath(key_file)) if key_file else None, ledger, profiles_dir, private_dir, repo_worktree, main_worktree,
-              common_git_dir, xdg_runtime_dir, *state_dirs]:
+              *worktrees, common_git_dir, xdg_runtime_dir, *state_dirs]:
         if p:
             p = os.path.normpath(os.path.abspath(p))
             if p not in out:
@@ -405,6 +404,50 @@ def refuse_root(profile):
 
 
 # ------------------------------------------------------------------------------------------------------------------------------- environment
+
+def _places(path):
+    """Each link on the way to PATH, and the place PATH ends in, as a step's view has them (/dev/fd is a link there on every host). It stops at a
+    place below /proc: what its links lead to depends on the process that looks."""
+    cur, todo, links = "/", path.split("/")[::-1], 0
+    while todo and links <= 40 and not inside(cur, "/proc"):
+        name = todo.pop()
+        if name in ("", "."):
+            continue
+        p = os.path.dirname(cur) if name == ".." else os.path.join(cur, name)
+        try:
+            to = "/proc/self/fd" if p == "/dev/fd" else os.readlink(p)
+        except OSError:
+            cur = p
+            continue
+        yield p
+        links += 1
+        todo += to.split("/")[::-1]
+        cur = "/" if to.startswith("/") else cur
+    if links <= 40:                        # else the kernel gives up too, and finds nothing
+        yield cur
+
+
+def path_fault(path_value, trees=(), private=(), overlays=()):
+    """The first entry of PATH that lets the tree under test, or an earlier step, name the shell or a tool of a step, with the reason, or None.
+    trees are directories that hold files of the repository, private is what the names of private clones start with, overlays the paths of
+    the overlay binds, which keep for every later step what one step writes. An unset PATH (None) has no entry; an empty one is one empty entry."""
+    trees = {q for p in trees if p for q in _forms(p)} - {"/"}
+    overlays = {q for p in overlays for q in _forms(p)}
+    for e in (path_value.split(":") if path_value is not None else ()):
+        if not e.startswith("/"):
+            return "%s (%s: it is looked up in the directory of the step)" % (ascii(e), "relative" if e else "empty")
+        places = [os.path.normpath("/" + e.lstrip("/")), *_places(e)]
+        for p in places:
+            if p == "/proc" or inside(p, "/proc"):
+                return "%s (it leads through /proc, which has links to the directory of the step)" % ascii(e)
+            root = next((r for r in trees if p == r or inside(p, r)), None) or next((r + "*" for r in private if p.startswith(r)), None)
+            if root:
+                return "%s (inside %s, which holds files of the repository)" % (ascii(e), ascii(root))
+            o = next((o for o in overlays if p == o or inside(p, o) or p in (places[0], places[-1]) and inside(o, p)), None)
+            if o:
+                return "%s (it is, contains or lies in the overlay bind %s, where a step can leave a tool for the next)" % (ascii(e), ascii(o))
+    return None
+
 
 def shell(path_value):
     """(argv prefix, the runner.shell string) of spec 4.3, decided on the step's PATH."""
@@ -525,7 +568,7 @@ def remove_tree(path):
 
 def hidden_areas(view):
     """Item 3 of the view: an empty tmpfs over each of $HOME, /tmp, /var/tmp, /dev/shm, /run, /var/run, /run/user and $XDG_RUNTIME_DIR that
-    exists (rev 3 D1 adds /run and /var/run), and every protected path that is not already under one of them. The caller's home of the password
+    exists, and every protected path that is not already under one of them. The caller's home of the password
     database is hidden as well when it differs from $HOME. Real paths (/var/run, a link to /run on most hosts, is /run once); /dev/shm is
     handled with /dev (see bwrap_argv)."""
     want = []
@@ -626,7 +669,7 @@ def _writable_mounts(view, profile, step=True):
 def bwrap_argv(bwrap, profile, view, command, *, expect=None):
     """The bwrap command line for one step: the options of bwrap_prefix, then the view of spec 6.4, each item over the ones before:
     1 / read-only; 2 a new /proc and a minimal /dev (null, zero, full, random, urandom, the fd links; no tty, no pts); 3 the hidden areas, and
-    the profile's expose paths read-only over them (rev 3 D1); 4 the object directories read-only at their own paths; 5 the clone's working
+    the profile's expose paths read-only over them; 4 the object directories read-only at their own paths; 5 the clone's working
     tree read-write and its .git read-only; 6 the private HOME and TMPDIR read-write; 7 the pins read-only; 8 the profile's binds (ro read-only
     at their own path, overlay with this run's upper directory).
     command is the argv run inside."""

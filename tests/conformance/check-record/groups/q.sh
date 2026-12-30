@@ -2,12 +2,10 @@
 # Group Q of the check-record/1 conformance suite: gc-subjects (spec 6.2, 13.1; fixtures-plan section 18a). The q_* functions are
 # helpers of these fixtures; nothing runs when the file is sourced.
 #
-# A step whose process the fixture must find sleeps for a duration whose text is unique to the fixture (q_dur), and `alive` scans
+# A step whose process the fixture must find sleeps for a duration whose text is unique to the fixture (cr_dur), and `alive` scans
 # /proc for it. Q02 needs gc-subjects to end while run A's step still sleeps; it checks that afterwards, and when the step had
 # already ended the round proves nothing and it tries once more with a longer step (a new key).
 
-# q_dur SECONDS: a sleep duration of about SECONDS whose text is unique to this fixture.
-q_dur() { printf '%s.%07d%05d' "$1" "$$" "$RANDOM"; }
 # q_running PID: the process exists and is not a zombie.
 q_running() { local s; s=$(cat "/proc/$1/stat" 2>/dev/null) || return 1; s=${s##*) }; [ "${s%% *}" != Z ]; }
 q_gone() { ! alive "$1"; }
@@ -44,7 +42,7 @@ q_start() {
 # q_dead: L04's setup: run A, killed with SIGKILL (the gate only) while its step runs; its pending record and its subject ref are
 # left. Sets CHECKS, K, RID (the run id of the pending record) and REF (its subject ref, which must point at S1).
 q_dead() {
-  local dur; dur=$(q_dur 30)
+  local dur; dur=$(cr_dur 30)
   mkfixrepo
   q_start "$dur"
   expect_file "$K/0000.pending.json" "the pending record of run A while its step runs"
@@ -80,7 +78,7 @@ fx_Q02() {
   local round dur
   mkfixrepo
   for round in 5 15; do
-    dur=$(q_dur "$round")
+    dur=$(cr_dur "$round")
     q_start "$dur"
     q_wait "$BG_PID" 10 q_has_ref || fail "run A's subject ref did not appear while its step ran"
     gate gc-subjects
