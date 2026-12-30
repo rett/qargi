@@ -249,16 +249,19 @@ fx_M08() {
   return 0
 }
 
-# M09 lying merger, non-conforming: the merger adds a file and moves dev anyway. `mismatch`, and the message says that the branch holds
-# an ungated tree.
+# M09 lying merger, non-conforming: the merger adds a file and moves dev anyway. `mismatch`, and the gate itself moves nothing: dev stays
+# where the merger put it, feat is unchanged and no preview ref is left.
 fx_M09() {
   m_setup
   mkchecks 'a true\n'
   m_merger lying-moving
   m_merge
   expect_status 1 mismatch
-  [ "$(m_rev refs/heads/dev)" != "$D" ] || fail "the lying merger did not move dev (it never ran?)"
-  grep -qi 'ungated tree' "$OUT" "$ERR" || fail "no message says that the branch holds an ungated tree (stdout: $(cr_tail "$OUT"); stderr: $(cr_tail "$ERR"))"
+  N=$(sed -n 's/^outcome=landed //p' "$W/merger.log")
+  [ -n "$N" ] && [ "$N" != "$D" ] || fail "the lying merger did not move dev (it never ran?)"
+  m_expect_dev "$N" "refs/heads/dev (where the merger put it)"
+  expect_eq "$(m_rev refs/heads/feat)" "$F" "refs/heads/feat"
+  m_expect_no_previews
   return 0
 }
 

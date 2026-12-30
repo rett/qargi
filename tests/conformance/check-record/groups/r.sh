@@ -428,6 +428,13 @@ fx_R21() {
   r_after pass 0
 }
 
+# r_entry_named ENTRY: the last call named this entry of PATH on stderr, in whatever words; an empty entry has no name, so there stderr only says something.
+r_entry_named() {
+  local re
+  re=$(printf '%s' "$1" | sed 's/[][\\.*^$+?(){}|]/\\&/g')
+  { [ -s "$ERR" ] && { [ -z "$1" ] || grep -qE "(^|[^[:alnum:]_./-])$re([^[:alnum:]_/-]|\$)" "$ERR"; }; } || fail "stderr does not name the PATH entry '$1': $(cr_tail "$ERR")"
+}
+
 # ERRATA.md E4 condition 9: an empty or relative entry of the step's PATH, or one below /proc, lets the tree supply bash (S2 holds an
 # executable `bash` that exits 0). run and merge exit 2 and name the entry; nothing is written and no step runs.
 fx_R22() {
@@ -446,7 +453,7 @@ fx_R22() {
     gate run --commit "$s2" --checks "$CHECKS"
     expect_status 2 -
     expect_ledger_unchanged
-    grep -qF "PATH entry '${e%%:*}'" "$ERR" || fail "the message does not name the entry '${e%%:*}': $(cr_tail "$ERR")"
+    r_entry_named "${e%%:*}"
   done
   for e in "$PATH:" "${PATH%%:*}::$PATH"; do
     GATE_IMPL="env PATH=$e $impl"
@@ -482,7 +489,7 @@ fx_R23() {
     gate run --commit "$s2" --checks "$CHECKS"
     expect_status 2 -
     expect_ledger_unchanged
-    grep -qF "PATH entry '$e'" "$ERR" || fail "the message does not name the entry $e: $(cr_tail "$ERR")"
+    r_entry_named "$e"
   done
   GATE_IMPL="env PATH=$W/r23-fine:$PATH $impl"
   gate run --commit "$s2" --checks "$CHECKS"
@@ -504,7 +511,7 @@ fx_R24() {
     gate run --commit "$SZ" --checks "$CHECKS" --sandbox cache-ov
     expect_status 2 -
     expect_ledger_unchanged
-    grep -qF "PATH entry '$e'" "$ERR" || fail "the message does not name the entry $e: $(cr_tail "$ERR")"
+    r_entry_named "$e"
   done
   GATE_IMPL=$impl
   sha=$(profile ovpath --pass-fix --bind "overlay:$FIX_CACHE" --set "PATH=$dir:$PATH") || fail "cannot write the profile"

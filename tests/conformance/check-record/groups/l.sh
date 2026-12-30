@@ -3,13 +3,11 @@
 # fixtures-plan section 9). The l_* functions are helpers of these fixtures; nothing runs when the file is sourced.
 #
 # Timing. A fixture that needs a step to be running while it acts finds the step's process by its command line: the step sleeps for
-# a duration whose text is unique to the fixture (l_dur), and `alive` scans /proc for it, so no fixed sleep decides an order. Where
+# a duration whose text is unique to the fixture (cr_dur), and `alive` scans /proc for it, so no fixed sleep decides an order. Where
 # the order still depends on the host's speed (a second call must end while the first run's step still sleeps), the fixture checks
 # afterwards that the step was still running; when it was not, the round proves nothing and the fixture tries once more with a
 # longer step (a new key, since the checks file differs), and fails when no round held.
 
-# l_dur SECONDS: a sleep duration of about SECONDS whose text is unique to this fixture.
-l_dur() { printf '%s.%07d%05d' "$1" "$$" "$RANDOM"; }
 # l_running PID: the process exists and is not a zombie.
 l_running() { local s; s=$(cat "/proc/$1/stat" 2>/dev/null) || return 1; s=${s##*) }; [ "${s%% *}" != Z ]; }
 l_ended() { ! l_running "$1"; }
@@ -50,7 +48,7 @@ l_start() {
 # l_dead: the setup of L04: run A with "a sleep 30", killed with SIGKILL (the gate process only) while its step runs. Then no
 # process of the step may be alive within 5 s (spec 6.4: the sandbox is bound to the gate's life). Sets K and CHECKS.
 l_dead() {
-  local dur; dur=$(l_dur 30)
+  local dur; dur=$(cr_dur 30)
   mkfixrepo
   l_start "$dur"
   kill -9 "$BG_PID" 2>/dev/null
@@ -170,7 +168,7 @@ fx_L01() {
   local round dur
   mkfixrepo
   for round in 5 15; do
-    dur=$(l_dur "$round")
+    dur=$(cr_dur "$round")
     l_start "$dur"
     snap_ledger
     gate run --commit "$S1" --checks "$CHECKS"
@@ -194,7 +192,7 @@ fx_L02() {
   local round dur mt
   mkfixrepo
   for round in 5 15; do
-    dur=$(l_dur "$round")
+    dur=$(cr_dur "$round")
     l_start "$dur"
     snap_ledger
     mt=$(stat -c %y "$K/lock" 2>/dev/null)
@@ -219,7 +217,7 @@ fx_L03() {
   local round dur snap rel
   mkfixrepo
   for round in 2 10; do
-    dur=$(l_dur "$round")
+    dur=$(cr_dur "$round")
     l_start "$dur"
     snap=$FX/snap.$round
     rel=${K#"$L"/}
@@ -279,7 +277,7 @@ fx_L06() {
 # interrupted fail of L05 (spec 14: a killed gate leaves an interrupted fail).
 fx_L07() {
   local dur f p
-  dur=$(l_dur 30)
+  dur=$(cr_dur 30)
   mkfixrepo
   l_start "$dur"
   kill -TERM "$BG_PID" 2>/dev/null
@@ -384,7 +382,7 @@ fx_L12() {
   mkfixrepo
   l_forge
   for round in 3 10; do
-    dur=$(l_dur "$round")
+    dur=$(cr_dur "$round")
     l_start "$dur"
     python3 -I "$FX/forge.py" interrupt "$L" "$KEY" "$K"; rc=$?
     case $rc in 0|3) ;; *) fail "the harness could not plant the fail record (forge.py exit $rc)" ;; esac

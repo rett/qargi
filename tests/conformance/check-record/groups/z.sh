@@ -268,26 +268,28 @@ fx_Z10() {
 
 # Z11 setsid escape: reason left-processes, and no sleep 31 alive after the call.
 fx_Z11() {
+  local d1; d1=$(cr_dur 31)
   need_cmds setsid
   z_setup
-  z_checks 'a setsid -f sleep 31 </dev/null >/dev/null 2>&1'
+  z_checks "a setsid -f sleep $d1 </dev/null >/dev/null 2>&1"
   z_run
   z_failed "setsid -f" left-processes
-  z_gone 'sleep 31'
+  z_gone "sleep $d1"
 }
 
 # Z12 double-fork escape: reason left-processes; Z12b, in the same row, the same after setsid. No sleep 32 or 33 alive afterwards.
 fx_Z12() {
+  local d1 d2; d1=$(cr_dur 32); d2=$(cr_dur 33)
   z_setup
-  z_checks 'a (sleep 32 </dev/null >/dev/null 2>&1 &)'
+  z_checks "a (sleep $d1 </dev/null >/dev/null 2>&1 &)"
   z_run
   z_failed "Z12 a double fork" left-processes
-  z_gone 'sleep 32'
+  z_gone "sleep $d1"
   need_cmds setsid
-  z_checks "a setsid sh -c '(sleep 33 </dev/null >/dev/null 2>&1 &)'"
+  z_checks "a setsid sh -c '(sleep $d2 </dev/null >/dev/null 2>&1 &)'"
   z_run
   z_failed "Z12b a double fork after setsid" left-processes
-  z_gone 'sleep 33'
+  z_gone "sleep $d2"
 }
 
 # Z13 network denied by default: a host listener on 127.0.0.1:$FIX_PORT is unreachable (bash's /dev/tcp); reason exit, no connection.
@@ -327,17 +329,18 @@ fx_Z15() {
 # Z16 sandbox dies with the gate: once the step "sleep 34" runs, kill -9 the gate only; within 5 s no sleep 34 is alive, and check
 # gives fail (a dead pending record, L04).
 fx_Z16() {
+  local d1; d1=$(cr_dur 34)
   z_setup
-  z_checks 'a sleep 34'
+  z_checks "a sleep $d1"
   gate_bg z16 run --commit "$SZ" --checks "$CHECKS"
-  if ! wait_until 30 alive 'sleep 34'; then
+  if ! wait_until 30 alive "sleep $d1"; then
     kill -9 "$BG_PID" 2>/dev/null
     gate_wait z16
-    fail "the step 'sleep 34' did not start within 30 s (exit $RC; stderr: $(cr_tail "$ERR"))"
+    fail "the step 'sleep $d1' did not start within 30 s (exit $RC; stderr: $(cr_tail "$ERR"))"
   fi
   kill -9 "$BG_PID" || fail "cannot kill the gate"
   gate_wait z16
-  wait_until 5 z_dead 'sleep 34' || fail "a 'sleep 34' is alive 5 s after the gate was killed: the sandbox does not die with the gate"
+  wait_until 5 z_dead "sleep $d1" || fail "a 'sleep $d1' is alive 5 s after the gate was killed: the sandbox does not die with the gate"
   gate check --commit "$SZ" --checks "$CHECKS"
   expect_status 1 fail
 }

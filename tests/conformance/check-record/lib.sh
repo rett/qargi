@@ -145,6 +145,8 @@ wait_until() {
   while [ "$n" -gt 0 ]; do "$@" && return 0; sleep 0.05; n=$((n - 1)); done
   return 1
 }
+# cr_dur SECONDS: a sleep duration of about SECONDS whose text no other process on this host has, so that `alive` finds only this fixture's step.
+cr_dur() { printf '%s.%07d%05d' "$1" "$$" "$RANDOM"; }
 # alive STRING: a process whose command line holds STRING is running (a scan of /proc, no pgrep; this call's own process is not counted).
 alive() {
   python3 -I -c '
