@@ -1,0 +1,35 @@
+{
+  "schema": 2,
+  "kind": "provider",
+  "provider": "stand-in",
+  "family": null,
+  "surface": "local",
+  "description": "A prepared stand-in for an agent, for `qargi try` and for tests. It knows only the prepared tasks of its own script and does no other work; it is defined only in the data directory that `qargi try` makes.",
+  "models": {
+    "pattern": "^prepared$",
+    "effort": null,
+    "tiers": {
+      "*": {
+        "model": "prepared",
+        "alias": null,
+        "verified_on": null,
+        "source": "no model: a script that applies prepared changes"
+      }
+    }
+  },
+  "capabilities": {},
+  "resources": {},
+  "agents": null,
+  "dispatch": {
+    "mode": "command",
+    "argv": ["python3", "--clone", "{clone}", "--out", "{out_dir}"],
+    "sandbox": {"net": "private", "userns": "nested", "dev": "full"},
+    "prompt": {"via": "stdin"},
+    "cwd": "{clone}",
+    "env_pass": [],
+    "timeout_s": 60,
+    "output": {"format": "text"},
+    "exit": {"0": "ok", "3": "refused", "*": "failed"}
+  },
+  "barrier": {"kind": "none"}
+}

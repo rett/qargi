@@ -55,7 +55,7 @@ compares them with that page.
 | [`import-tree-entry`](#import-tree-entry) | acquisition | 1 | live | A source holds only regular files and directories |
 | [`import-too-large`](#import-too-large) | acquisition | 1 | live | A source stays within the limits of a pack |
 | [`always-ask`](#always-ask) | approval | 1 | live | A verb of the owner's rule always_ask runs only with the owner's words |
-| [`approval-missing`](#approval-missing) | approval | 1 | planned | An apply that the owner must approve is given the owner's own words with --approved |
+| [`approval-missing`](#approval-missing) | approval | 1 | live | An apply that the owner must approve is given the owner's own words with --approved |
 | [`approval-inside-run`](#approval-inside-run) | approval | 1 | planned | A member run, or a verb called inside an approved apply, never gives --approved |
 | [`finish-needs-review`](#finish-needs-review) | approval | 1 | live | feature finish needs a sign-off of exactly the head it merges, or the owner's words for a finish without a review |
 | [`finish-needs-words`](#finish-needs-words) | approval | 1 | live | feature finish goes without the owner's words only when all of its conditions hold |
@@ -260,6 +260,8 @@ compares them with that page.
 | [`push-answer-unapproved`](#push-answer-unapproved) | project-rule | 1 | live | A widening of a push answer takes a plan token and the owner's words |
 | [`check-answer-unapproved`](#check-answer-unapproved) | project-rule | 1 | live | Changing what a whole-suite run checks takes a plan token and the owner's words |
 | [`trailer-rule-unapproved`](#trailer-rule-unapproved) | project-rule | 1 | live | Weakening the attribution rule takes a plan token and the owner's words |
+| [`repo-url-sign-in`](#repo-url-sign-in) | project-rule | 1 | live | The stored address of a repository holds no sign-in |
+| [`project-no-url`](#project-no-url) | project-rule | 1 | live | A verb that needs the repository's address on a host runs only on a project that has one |
 | [`release-notes-empty`](#release-notes-empty) | release | 1 | live | A release has notes |
 | [`release-notes-too-long`](#release-notes-too-long) | release | 1 | live | Notes the lead wrote for a release fit the page they are sent to |
 | [`release-fragments-unfolded`](#release-fragments-unfolded) | release | 1 | live | A release branch holds no unfolded changelog fragment when it is pushed or finished |
@@ -436,7 +438,7 @@ compares them with that page.
 
 - Rule: An apply that the owner must approve is given the owner's own words with --approved.
 - Why: the owner's words are the approval: a verb that needs them cannot be told they were given.
-- Exit 1, planned.
+- Exit 1, live.
 - Fields: `verb` (verb), `token` (token).
 - Message: `{verb} needs --approved with the owner's own words`
 - Next, for a lead: show the plan to the owner, wait for the answer, then apply with --plan {token} --approved and the owner's words
@@ -2415,6 +2417,24 @@ compares them with that page.
 - Message: `the weakening of the attribution rule has no plan token and owner's words that cover it`
 - Next, for a lead: show the plan of the four answers of the rule to the owner, then apply with qargi project set|unset PROJECT PATH --plan TOKEN --approved and the owner's own words; switching the rule on or making it stricter takes neither; a whole answers file (project init, new, attach) holds the rule as stored or stricter
 - Printed at 2 sites; the catalogue lists them.
+
+### repo-url-sign-in
+
+- Rule: The stored address of a repository holds no sign-in.
+- Why: the answers are printed, logged and handed on, and what stands before the @ of an address, or in its query, is often a token or a password.
+- Exit 1, live.
+- Fields: `verb` (verb), `from` (enum:origin,option,answers,value,stored,archive).
+- Message: `{verb}: the address of the repository ({from}) holds a sign-in; it is not shown, and nothing was stored`
+- Next, for a lead: run it again with the plain address, https://HOST/OWNER/REPO, as --url, in the answers file or as the value of repo.url. For one in the stored answers, first: qargi project set NAME repo.url https://HOST/OWNER/REPO. For one in an archive: that same command where the archive was made, then a new export, or an import that names the other projects with --project. A sign-in belongs in a credential helper of git
+
+### project-no-url
+
+- Rule: A verb that needs the repository's address on a host runs only on a project that has one.
+- Why: a cloud agent clones the repository from its URL and a release is published at it; a project whose repo.url is empty is on this machine only.
+- Exit 1, live.
+- Fields: `verb` (verb), `project` (label).
+- Message: `{verb} needs the URL of the repository, and {project} has none stored (repo.url is empty)`
+- Next, for a lead: give it one, then run the verb again: qargi project set {project} repo.url URL (the https address of the repository on its host)
 
 ## Class release
 

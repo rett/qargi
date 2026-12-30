@@ -1121,6 +1121,30 @@ class ProjectId(Env):
                 self.assertEqual(got["id"], ID_B)
                 self.assertEqual(got["repo"], {"path": "/x/alpha"}, "the rest of the archive's answers came in")
 
+    def test_an_address_project_attach_would_refuse_stops_the_import(self):
+        path = os.path.join(self.conf, "projects", "alpha.json")
+        plain = jd(path)
+        for n, (url, said) in enumerate((("https://me:s3cr3t@example.net/a", "[repo-url-sign-in]"), ("ssh://me%3As3cr3t@example.net/a", "[repo-url-sign-in]"),
+                                         ("https://example.net/a?t=s3cr3t", "[repo-url-sign-in]"), ("https://example.net/s3cr3t\nplan:", "is not printable"))):
+            self.write(path, json.dumps(dict(plain, repo={"path": "/x/alpha", "url": url})))
+            a = self.export("url%d.tar.gz" % n)
+            for mode in ("merge", "overwrite", "replace"):
+                with self.subTest(url=url, mode=mode):
+                    t, conf = self.machine(stored=ID_A)
+                    before = rd(os.path.join(conf, "projects", "alpha.json"))
+                    r = self.run_import(a, t, mode)
+                    self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+                    self.assertIn(said, r.stderr)
+                    self.assertNotIn("s3cr3t", r.stdout + r.stderr)
+                    self.assertEqual(rd(os.path.join(conf, "projects", "alpha.json")), before)
+                    self.assertFalse(os.path.isdir(os.path.join(t["QARGI_STATE"], "backups")))
+        t, conf = self.machine(stored=ID_A)
+        r = self.qargi(["import", a, "--only", "config", "--project", "beta", "--mode", "merge"], answers=["y"], env=t)
+        self.assertNotIn("is not printable", r.stderr, "a project the import does not take is not looked at")
+        self.write(path, json.dumps(dict(plain, repo={"path": "/x/alpha", "url": "git@example.net:a/x.git"})))
+        r = self.run_import(self.export("plain.tar.gz"), t)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
     def test_where_no_id_is_stored_the_archives_id_is_kept(self):
         a = self.export()
         for label, stored in (("stored answers without an id", "none"), ("no stored project", "absent")):

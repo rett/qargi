@@ -20,6 +20,7 @@ BIN = os.path.join(ROOT, "bin", "qargi")
 sys.path.insert(0, LIB)
 import secret_scan as S  # noqa: E402
 
+VERSIONED = '[ "$1" = version ] && { echo 8.30.1; exit 0; }\n'    # for a fake scanner the version check accepts
 GITLEAKS = shutil.which("gitleaks")
 NEEDS = unittest.skipUnless(GITLEAKS, "gitleaks is not on PATH (test_gitleaks_is_installed fails for it)")
 IDENT = ["-c", "user.name=t", "-c", "user.email=t@example.invalid"]
@@ -772,13 +773,25 @@ class Scan(Base):
             self.assertTrue(any(a.startswith("--config=") for a in argv), args)
             self.assertTrue(any(a.startswith("--report-path=") and a.endswith("/report.json") for a in argv), args)
         # a gitleaks that ignores --redact: the report is refused and the secret is still not printed
-        self.put("gitleaks", ('#!/bin/sh\nfor a; do case $a in --report-path=*) p=${a#--report-path=};; esac; done\n'
+        self.put("gitleaks", ('#!/bin/sh\n' + VERSIONED + 'for a; do case $a in --report-path=*) p=${a#--report-path=};; esac; done\n'
                               'printf \'[{"RuleID":"aws-access-token","File":"conf.py","StartLine":1,"Commit":"%s",'
                               '"Fingerprint":"%s:conf.py:aws-access-token:1","Secret":"%s"}]\' > "$p"\nexit 42\n'
                               % (head, head, secret)).encode(), where=tools)
         r = self.run_cli("--commit", head, env=env)
         self.assertEqual((r.returncode, r.stdout.splitlines()[-1]), (1, "secret-scan fail: the gitleaks report holds a secret that is not redacted"))
         self.assertNotIn(secret, r.stdout + r.stderr)
+
+    def test_an_older_gitleaks_scans_nothing_and_never_passes(self):
+        tools = os.path.join(self.t, "tools")
+        os.makedirs(tools)
+        head = self.commit("empty")
+        env = {"PATH": tools + os.pathsep + os.environ["PATH"]}
+        self.put("gitleaks", b'#!/bin/sh\n[ "$1" = version ] && { echo 8.26.0; exit 0; }\necho scanned >&2; exit 0\n', where=tools)
+        os.chmod(os.path.join(tools, "gitleaks"), 0o755)
+        for args in (["--commit", head], ["--range", "%s..%s" % (self.base, head)], ["--tree", self.repo]):
+            r = self.run_cli(*args, env=env)
+            self.assertEqual(r.returncode, 1, (args, r.stdout))
+            self.assertRegex(r.stdout.splitlines()[-1], r"^secret-scan fail: gitleaks 8\.26\.0 \(.*\) is older than 8\.27\.0, .*so nothing was scanned\. Replace it")
 
     def test_a_gitleaks_error_or_a_report_that_disagrees_fails(self):
         tools = os.path.join(self.t, "tools")
@@ -792,7 +805,7 @@ class Scan(Base):
                  ("#!/bin/sh\nfor a; do case $a in --report-path=*) p=${a#--report-path=};; esac; done\necho '{' > \"$p\"\nexit 0\n",
                   "secret-scan fail: the gitleaks report cannot be read: "))
         for script, want in cases:
-            self.put("gitleaks", script.encode(), where=tools)
+            self.put("gitleaks", script.replace("\n", "\n" + VERSIONED, 1).encode(), where=tools)
             os.chmod(os.path.join(tools, "gitleaks"), 0o755)
             r = self.run_cli("--commit", head, env=env)
             self.assertEqual(r.returncode, 1, script)
@@ -846,7 +859,7 @@ class Scan(Base):
         self.assertEqual(S.GIT_MIN, (2, 36))
         os.remove(os.path.join(tools, "git"))
         # a gitleaks that writes on standard error, as gitleaks does when its git log fails, with an empty report and exit 0: a fail, in every mode
-        self.put("gitleaks", b"#!/bin/sh\nfor a; do case $a in --report-path=*) p=${a#--report-path=};; esac; done\necho '[]' > \"$p\"\n"
+        self.put("gitleaks", b"#!/bin/sh\n" + VERSIONED.encode() + b"for a; do case $a in --report-path=*) p=${a#--report-path=};; esac; done\necho '[]' > \"$p\"\n"
                              b"echo '[git] fatal: invalid value' >&2\necho 'stderr is not empty' >&2\nexit 0\n", where=tools)
         os.chmod(os.path.join(tools, "gitleaks"), 0o755)
         for args in modes + (["--tree", self.repo],):
