@@ -389,7 +389,15 @@ run merge
 lands() { # WHAT-IT-LANDS SCRIPT: the merge into tgtm, which is S1, with a merger of that script; $C is the commit
   C=$1; g update-ref refs/heads/tgtm "$S1"
   run gate merge --repo "$R" --ledger "$T/LM" --private-root "$PR" --key "$KEY" --profiles "$P" --checks "$T/pass" --sandbox none --into tgtm --from src \
-    -- sh -c "$2" sh "$R" "$C" "$S1" '{expect-tree}'
+    -- sh -c "$2" sh "$R" "$C" "$S1" '{expect-tree}' "$T/left"
+}
+# what a merger of that kind started outlives the gate: it is ended here, and gone before the next case
+hang='sleep 20 & echo $! > "$5"; kill -TERM $PPID; wait'
+end_left() {
+  local p; p=$(cat "$T/left" 2>/dev/null); rm -f "$T/left"
+  [ -n "$p" ] || { no "the merger left no process id"; return; }
+  kill "$p" 2>/dev/null
+  wait_until "! kill -0 $p 2>/dev/null" 5 || no "the merger's sleep ($p) is still there"
 }
 mv='git -C "$1" update-ref refs/heads/tgtm "$2" "$3"'
 while IFS='|' read -r c want; do
@@ -401,10 +409,10 @@ $(g commit-tree "$S1^{tree}" -p "$S1" -p "$SRC" -m other)|this tree was not gate
 $(g commit-tree "$MT" -p "$S1" -m squash)|tree and base are the gated ones, but this is not the merge asked for
 $(g commit-tree "$MT" -p "$SRC" -p "$S1" -m turned)|the tree is the gated one, but on another base
 EOF
-lands "$(g commit-tree "$MT" -p "$S1" -p "$SRC" -m cut)" "$mv; kill -TERM \$PPID; sleep 20"
+lands "$(g commit-tree "$MT" -p "$S1" -p "$SRC" -m cut)" "$mv; $hang"; end_left
 { [ "$RC" = 143 ] && [ -z "$LAST" ] && grep -qF "refs/heads/tgtm moved from $S1 to $C. Look at it" "$T/e" && ! grep -q 'nothing is merged' "$T/e"; } \
   && ok "a signal after the merger moved the target: the message says where it is, and not that nothing is merged" || { no "signal after the move (rc=$RC)"; shown; }
-lands "$C" 'kill -TERM $PPID; sleep 20'
+lands "$C" "$hang"; end_left
 { [ "$RC" = 143 ] && grep -qF "refs/heads/tgtm is still $S1. Look at it" "$T/e" && grep -q 'may still move it' "$T/e" && [ "$(tool_refs preview/)" = 0 ]; } \
   && ok "a signal before the merger moved it: the target is where it was, and may still move" || { no "signal before the move (rc=$RC)"; shown; }
 # a record ref with a merge commit in its history: the run says that CI takes no pass of the tree while it is there, and its word stays
