@@ -2,13 +2,16 @@
 """qargi doctor, lib/doctor.py: the read-only check of the host. logind and loginctl are fakes (QARGI_BUSCTL, QARGI_LOGINCTL) that record what they
 were asked; the run temporary parent is a directory of the test (QARGI_RUN_TMP), never the real one; the project is invented. Nothing waits for a
 fixed time. Offline. Run: python3 tests/test_doctor.py"""
-import hermetic  # noqa: F401  (first: scrubs the caller's environment)
+import hermetic  # (first: scrubs the caller's environment)
 import copy, hashlib, json, os, re, shutil, stat, subprocess, sys, tempfile, threading, time, unittest
 from concurrent import futures
 from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-BIN = os.path.join(ROOT, "bin", "qargi")
+MANAGED = os.path.join(hermetic.ROOT, "managed")   # where the copy of the tool that BIN runs looks for the administrator's settings; a test puts them there
+TOOL = hermetic.copy_tool(os.path.join(hermetic.ROOT, "tool"))
+hermetic.managed_settings_below(TOOL, MANAGED)
+BIN = os.path.join(TOOL, "bin", "qargi")
 sys.path.insert(0, os.path.join(ROOT, "lib"))
 import doctor as D  # noqa: E402
 import member_sandbox as MS  # noqa: E402
@@ -137,14 +140,14 @@ class Base(unittest.TestCase):
         if self.default_gitleaks:
             # The restricted PATHs below omit tools installed in /usr/local/bin.
             script(os.path.join(self.fakes, "gitleaks"), GITLEAKS)
-        os.symlink(BIN, os.path.join(self.fakes, "qargi"))                    # the guard a member calls from PATH is this checkout's
+        os.symlink(BIN, os.path.join(self.fakes, "qargi"))                    # the guard a member calls from PATH is this tool's
         self.env = dict(os.environ, PATH=os.pathsep.join((self.fakes, self.sd, os.environ["PATH"])), FAKE_LOG=self.log, FAKE_IPC="false", FAKE_LINGER="no",
                         QARGI_BWRAP=bwrap, FAKE_SYSTEMD="255",
                         QARGI_BUSCTL=os.path.join(self.fakes, "busctl"), QARGI_LOGINCTL=os.path.join(self.fakes, "loginctl"),
                         QARGI_RUN_TMP=self.shm, QARGI_DOCTOR_MIN_FREE="0")
         if OS.KEYGEN_REFUSAL and not self.real_owner_probe:
             script(os.path.join(self.fakes, "python3"), NO_KEYGEN)
-            self.env.update(TEST_PYTHON=sys.executable, DOCTOR_ENTRY=D.__file__)
+            self.env.update(TEST_PYTHON=sys.executable, DOCTOR_ENTRY=os.path.join(TOOL, "lib", "doctor.py"))
 
     def tearDown(self):
         shutil.rmtree(self.t, ignore_errors=True)
@@ -3417,6 +3420,24 @@ class Managed(unittest.TestCase):
 
 
 class Command(Base):
+    def test_managed_settings_of_the_host_are_a_warning_of_the_program(self):
+        """The doctor as it is run, at the places its definition names (here below MANAGED): no file, no warning; a file that lets only managed hooks run, a warning."""
+        self.assertEqual(self.lines(self.doctor()[1])["managed-hooks"][0], "ok")
+        with open(os.path.join(ROOT, "lib", "providers", "claude-code.json")) as f:
+            places = [s["path"] for s in json.load(f)["barrier"]["hook_settings"]["sources"]["managed"] if s.get("os") == sys.platform and "path" in s]
+        self.assertTrue(places)
+        at = MANAGED + places[0]
+        os.makedirs(os.path.dirname(at))
+        self.addCleanup(shutil.rmtree, MANAGED)
+        with open(at, "w") as f:
+            f.write('{"allowManagedHooksOnly": true}')
+        rc, out, err = self.doctor()
+        self.assertEqual(rc, 0, err)
+        status, text = self.lines(out)["managed-hooks"]
+        self.assertEqual(status, "warn", text)
+        self.assertIn(at, text)
+        self.assertEqual(self.doctor("--strict")[0], 1)
+
     def client_rows(self, out):
         """The client-version rows of the text output, each with its fix lines."""
         return [text for name, text in self.blocks(out) if name == "client-version"]
