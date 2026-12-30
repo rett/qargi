@@ -633,6 +633,16 @@
       "next": {"lead": "read the log named above; send the task back, or commit a fix, then run the qargi review done that the line above names, and {verb} again: with --at BRANCH the check of the run is run where the fix is. When the check cannot run in the sandbox, docs/flow/task-check.md says how it is made to; nothing was merged or changed, and no option passes this",
                "host": "read the log named above; send the task back, or commit a fix, then run the qargi review done that the line above names, and {verb} again: with --at BRANCH the check of the run is run where the fix is. When the check cannot run in the sandbox, docs/flow/task-check.md says how it is made to; nothing was merged or changed, and no option passes this"}
     },
+    "task-check-path": {
+      "rule": "A task check is run with a PATH that names no directory of the task",
+      "why": "an executable of the task with the name of the shell or of a tool would be run in its place and could give the verdict",
+      "class": "guard",
+      "exit": 2,
+      "status": "live",
+      "fields": {"verb": "verb"},
+      "message": "{verb}: PATH has an entry in which a file of the task could be found as a command; nothing was changed or run",
+      "next": {"lead": "call it with a PATH of absolute directories outside the repository and the runs, for example PATH=/usr/bin:/bin, or set PATH in the sandbox profile of the project (docs/flow/task-check.md)", "host": "call it with a PATH of absolute directories outside the repository and the runs, for example PATH=/usr/bin:/bin, or set PATH in the sandbox profile of the project (docs/flow/task-check.md)"}
+    },
     "task-check-kept": {
       "rule": "A task check that failed is not replaced by another one for the same content",
       "why": "a check that says no would otherwise be answered with an easier one; the lead may correct a check, and then the work it judges is a commit with other content",

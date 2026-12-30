@@ -313,6 +313,26 @@ class NoVerdict(Base):
             self.assertIn("%s.json has the name of a profile that is built into qargi" % name, self.said)
         self.assertEqual(self.check(run), 3, self.said)                                 # terminal is what a project without the answer has
 
+    def test_a_path_that_a_file_of_the_task_is_found_in(self):
+        tip = self.commit("a shell", {"bash": "#!/bin/sh\nexit 0\n", "bin/bash": "#!/bin/sh\nexit 0\n"})
+        self.git("update-index", "--chmod=+x", "bash", "bin/bash")
+        self.git("commit", "-q", "-m", "it runs")
+        tip = self.git("rev-parse", "HEAD").strip()
+        run = self.run_line(done="exit 1")
+        os.makedirs(os.path.join(run, "clone", "bin"))
+        link = os.path.join(self.d, "link")
+        os.symlink(os.path.join(self.repo, "bin"), link)
+        os.makedirs(os.path.join(self.d, "apart"))
+        for entry, why in (("", "an empty entry"), (".", "., a relative path"), ("bin", "bin, a relative path"), (self.repo + "/bin", self.repo + "/bin, inside " + self.repo),
+                           (link, link + ", inside " + self.repo), (run + "/clone/bin", run + "/clone/bin, inside ")):
+            for path in (entry + ":/usr/bin:/bin", "/usr/bin:/bin:" + entry):
+                self.assertEqual(self.check(run, tip, PATH=path), 2, (path, self.said))
+                self.assertIn("PATH has " + why, self.said)
+                self.assertFalse(os.path.exists(os.path.join(self.state, "task-checks")), path)
+        own = "own@" + self.profile("own", env={"pass": [], "set": [{"name": "PATH", "value": ".:/usr/bin:/bin"}]})
+        self.assertEqual(self.check(run, tip, "--sandbox", own), 2, self.said)
+        self.assertEqual(self.check(run, tip, PATH=os.path.join(self.d, "apart") + ":/usr/bin:/bin"), 1, self.said)
+
     def test_a_partial_clone_without_the_files_gives_no_verdict(self):
         self.git("config", "uploadpack.allowFilter", "true")
         part = os.path.join(self.d, "part")

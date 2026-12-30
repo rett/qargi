@@ -3,6 +3,7 @@
   run, status  the check, or its stored verdict: exit 0 pass, 1 fail. Without --run the lead names --done
   gate   what HEAD brings into TARGET: missing|failed|note, run or branch, branch, text, tab separated. Exit 1 when one is no note
   owner  the run of a task branch and its DONE
+  path   the entry of PATH that a check cannot be run with (exit 1)
   bars   the fail that keeps --done from standing in for another check (exit 1)
   unchecked  the runs of --project whose work TARGET holds without a pass, as gate prints them
   block  what of the task block FILE differs from the registry line on standard input
@@ -35,6 +36,7 @@ SCHEMA = "qargi-task-check/1"
 PAGE = "docs/flow/task-check.md"
 DEFAULT_PROFILE = "terminal"
 BUILT_IN = ("default", "none", "terminal")
+PRIVATE = "qargi-task-check."
 MAKEFILES = ("GNUmakefile", "Makefile", "makefile")
 TAIL = 20
 MAX_RECORD = 1 << 20
@@ -43,6 +45,10 @@ HEX = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?\Z")
 
 
 class NoVerdict(Exception):
+    pass
+
+
+class BadPath(Exception):
     pass
 
 
@@ -277,11 +283,37 @@ def history(a, tree, done, result, exit_status, started, seconds, load):
     subprocess.run(cmd, stdin=subprocess.DEVNULL, check=False)
 
 
+def path_fault(profile, repo, run):
+    """The entry of the step's PATH that could name a file of the task, with the reason, or None: a `bash` found there would be the shell that gives the verdict."""
+    path = next((e["value"] for e in profile["env"]["set"] if e["name"] == "PATH"), os.environ.get("PATH"))
+    if path is None:
+        return None
+    trees = [t[len("worktree "):] for t in git(repo.path, "worktree", "list", "--porcelain", "-z").split("\0") if t.startswith("worktree ")]
+    roots = {q for p in [repo.top, repo.main_top, repo.common, run, *trees, *rows()] if p for q in (os.path.normpath(p), os.path.realpath(p))} - {"/"}
+    own = os.path.join(os.path.realpath(GA.CR.private_root()), PRIVATE)
+    for entry in path.split(":"):
+        if not entry:
+            return "an empty entry, which means the directory that the check runs in"
+        if not entry.startswith("/"):
+            return "%s, a relative path" % entry
+        for p in (os.path.normpath(entry), os.path.realpath(entry)):
+            root = next((r for r in roots if p == r or p.startswith(r + "/")), None) or (own + "*" if p.startswith(own) else None)
+            if root:
+                return "%s, inside %s" % (entry, root)
+    return None
+
+
+def missing(repo, commit):
+    """What a partial clone lacks of COMMIT, with the way to fetch it, or ''."""
+    n = sum(line.startswith(b"?") for line in GA.git(repo.path, "rev-list", "--objects", "--missing=print", "--no-walk", commit)[1].splitlines())
+    return "; %d object(s) of it are not in this repository, a partial or damaged clone: git -C %s fetch --refetch --no-filter REMOTE" % (n, repo.path) if n else ""
+
+
 def execute(a, repo, tree, done, profile, log_path):
     profiles = profiles_dir()
     xdg = os.environ.get("XDG_RUNTIME_DIR") or None
     root = GA.CR.check_private_root(GA.CR.private_root(), [repo.top, repo.main_top, repo.common])
-    d = tempfile.mkdtemp(prefix="qargi-task-check.", dir=root)
+    d = tempfile.mkdtemp(prefix=PRIVATE, dir=root)
     try:
         d = os.path.realpath(d)
         protected = GS.protected_paths(profiles_dir=profiles, private_dir=d, repo_worktree=repo.top, main_worktree=repo.main_top,
@@ -292,6 +324,9 @@ def execute(a, repo, tree, done, profile, log_path):
         GS.check_available(profile, d, home=os.environ.get("HOME"), xdg_runtime_dir=xdg or "")
         clone, home, tmp, pins = (os.path.join(d, n) for n in ("clone", "home", "tmp", "pins"))
         GA.private_clone(repo.source, clone, a.commit)
+        clean = GA.clean_check(clone, a.commit, tree, [])          # git checkout exits 0 with files missing whose objects a partial clone lacks
+        if clean.reason or clean.count:
+            raise NoVerdict("the clone made for the check does not hold the files of the commit %s%s" % (a.commit[:12], missing(repo, a.commit)))
         for p in (home, tmp, pins):
             os.mkdir(p, 0o700)
         view = GS.View(clone, home, tmp, pins, objects=GS.object_dirs(repo.objects), protected=protected,
@@ -384,6 +419,9 @@ def verb_run(a):
     sig = GA.SIGNALS
     repo, tree, done, row = subject(a)
     box = Box(a.sandbox)
+    fault = path_fault(box.profile, repo, a.run)
+    if fault:
+        raise BadPath(fault)
     for line in notes(row):
         out(shown(line))
     old = bar(a, tree, done, row, box)
@@ -434,6 +472,16 @@ def verb_run(a):
     if begun:
         history(a, tree, done, "interrupted", None, begun[0], int(round(time.monotonic() - begun[1])), begun[2])
     raise NoVerdict(why)
+
+
+def verb_path(a):
+    try:
+        fault = path_fault(Box(a.sandbox).profile, GA.Repo(a.repo), a.run)
+    except NoVerdict:
+        return 0                                               # the run says why it has no verdict
+    if fault:
+        out(shown(fault))
+    return 1 if fault else 0
 
 
 def verb_status(a):
@@ -625,7 +673,7 @@ def verb_block(a):
 def main(argv):
     p = argparse.ArgumentParser(prog="task_check.py", allow_abbrev=False)
     sub = p.add_subparsers(dest="verb", required=True)
-    for verb, wants in (("run", "repo branch commit"), ("status", "repo commit"), ("gate", "repo branch target head"), ("owner", "repo branch"), ("bars", "repo commit done"),
+    for verb, wants in (("run", "repo branch commit"), ("status", "repo commit"), ("gate", "repo branch target head"), ("owner", "repo branch"), ("path", "repo"), ("bars", "repo commit done"),
                         ("unchecked", "repo target project")):
         s = sub.add_parser(verb)
         for o in ("repo", "branch", "target", "head", "run", "commit", "done", "project", "sandbox", "base", "at"):
@@ -634,7 +682,10 @@ def main(argv):
     a = p.parse_args(argv)
     try:
         return {"run": verb_run, "status": verb_status, "gate": verb_gate, "block": verb_block, "owner": verb_owner, "bars": verb_bars,
-                "unchecked": verb_unchecked}[a.verb](a)
+                "unchecked": verb_unchecked, "path": verb_path}[a.verb](a)
+    except BadPath as e:
+        print("qargi: task check: PATH has %s: no check was run and nothing was recorded" % shown(str(e)), file=sys.stderr)
+        return 2
     except (NoVerdict, GA.Usage, GA.CR.UsageError) as e:
         print("qargi: %s" % ("task check: no verdict: %s; nothing was recorded" % shown(str(e)) if a.verb == "run" else shown(str(e))), file=sys.stderr)
         return 3

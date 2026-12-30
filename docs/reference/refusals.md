@@ -129,6 +129,7 @@ compares them with that page.
 | [`develop-next-moved`](#develop-next-moved) | feature | 1 | live | develop here goes forward to the merge that origin took, and is never reset |
 | [`finish-request-waits`](#finish-request-waits) | feature | 1 | live | while a finish waits for origin, its record stays where it is, under a version that can read it |
 | [`develop-run-failed`](#develop-run-failed) | feature | 1 | live | while the run of a merge that origin holds has failed, only the feature that mends develop is finished |
+| [`task-check-path`](#task-check-path) | guard | 2 | live | A task check is run with a PATH that names no directory of the task |
 | [`ro-write-outside`](#ro-write-outside) | guard | 2 | live | A read-only run writes only OUT and TMP |
 | [`ro-second-tree`](#ro-second-tree) | guard | 2 | live | A read-only run makes no second tree of the clone inside the clone |
 | [`ro-env-restricted`](#ro-env-restricted) | guard | 2 | live | A read-only run does not assign the variables that decide what runs |
@@ -1126,6 +1127,15 @@ compares them with that page.
 - Next, for a lead: mend it on a feature that contains that commit, with the usual review, verify and request, and finish that one with --fixes-develop; no question to the owner, who gets a report
 
 ## Class guard
+
+### task-check-path
+
+- Rule: A task check is run with a PATH that names no directory of the task.
+- Why: an executable of the task with the name of the shell or of a tool would be run in its place and could give the verdict.
+- Exit 2, live.
+- Fields: `verb` (verb).
+- Message: `{verb}: PATH has an entry in which a file of the task could be found as a command; nothing was changed or run`
+- Next, for a lead: call it with a PATH of absolute directories outside the repository and the runs, for example PATH=/usr/bin:/bin, or set PATH in the sandbox profile of the project (docs/flow/task-check.md)
 
 ### ro-write-outside
 

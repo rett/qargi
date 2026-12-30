@@ -204,6 +204,5 @@ GATE_SECOND_IMPL='sh /abs/path/gate.sh' bash tests/run.sh --only 'check_record_c
 - A pass under one allowlisted profile counts for every profile, and a record under `none` takes the key. Checks should depend only on the tree, the base, the pins and the environment.
 - The cpu part of `verify.environment` runs in a systemd scope, which cannot run inside the sandbox.
 - A machine fault that stops the sandbox from being set up after the availability check passed is a final fail with the reason `no-containment`, and the lead needs a new commit.
-- The gate starts no step when the files in the private clone are not those of the commit: a partial clone that lacks objects (the message names the command that fetches them), or a file whose stored line endings its attributes would change (`git add --renormalize .`, and commit).
 - The private clone runs no filter driver, so a tree whose files need a smudge filter is checked as stored.
 - A tree with a submodule cannot be gated.

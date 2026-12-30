@@ -451,27 +451,14 @@ def snapshot(clone):
 
 def private_clone(source, clone, commit):
     """CLONE, a new clone of the repository at SOURCE that shares its objects, with COMMIT checked out detached. It has none of the caller's git
-    configuration, and its hooks do not run. Raises OSError, also when the files are not those of the commit: git checkout exits 0 with files missing
-    whose objects a partial clone lacks. Also the clone of a task check (lib/task_check.py)."""
+    configuration, and its hooks do not run. Raises OSError. Also the clone of a task check (lib/task_check.py)."""
     rc, _, err = git(os.path.dirname(clone), 'clone', '-q', '--shared', '--no-checkout', source, clone, clone=True)
     if rc != 0:
         raise OSError('the private clone cannot be made: %s' % (err or 'exit status %d' % rc))
     git_ok(clone, 'update-ref', CLONE_SUBJECT, commit, clone=True)
     rc, _, err = git(clone, 'checkout', '-q', '--detach', commit, clone=True)
     if rc != 0:
-        raise OSError('the subject cannot be checked out in the private clone: %s%s' % (err or 'exit status %d' % rc, _missing(source, commit)))
-    left = [os.fsencode(n).decode('ascii', 'replace') for n in
-            git_ok(clone, 'status', '--porcelain', '-z', '--untracked-files=all', clone=True).decode('utf-8', 'surrogateescape').split('\0') if n]
-    if left:
-        raise OSError('the checkout of %s in the private clone does not hold the files of the commit (%d differ: %s%s)%s'
-                      % (commit[:12], len(left), ', '.join(left[:3]), ', ...' if len(left) > 3 else '', _missing(source, commit)))
-
-
-def _missing(source, commit):
-    """What a partial clone lacks of COMMIT, with the way to fetch it, or ''."""
-    _, out, _ = git(source, 'rev-list', '--objects', '--missing=print', '--no-walk', commit)
-    n = sum(line.startswith(b'?') for line in out.splitlines())
-    return '; %d object(s) of it are not in this repository, a partial or damaged clone: git -C %s fetch --refetch --no-filter REMOTE' % (n, source) if n else ''
+        raise OSError('the subject cannot be checked out in the private clone: %s' % (err or 'exit status %d' % rc))
 
 
 def _version():

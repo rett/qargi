@@ -19,6 +19,9 @@ A verdict belongs to the tree of the commit, the command and the sandbox profile
 nothing, so **a fail is final**: a commit with other content gets a new run, and a commit with another message only does not. A run
 that was stopped, a sandbox that could not start or a log that could not be written gives no verdict, and nothing is stored.
 
+The check finds its shell and tools with your `PATH`, or the one that the sandbox profile sets. A `PATH` with an empty or relative entry (such as `.`), or an
+entry inside the repository, a worktree of it or a run, is refused before anything is written (`task-check-path`): a file `bash` of the task would be the shell.
+
 A command that is the project's `test_command` or a declared gate, as the same text, waits its turn in the [suite queue](../reference/suite-queue.md). Any
 other starts at once.
 

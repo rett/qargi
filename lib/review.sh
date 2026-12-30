@@ -726,6 +726,18 @@ done_base() {
   done < <(g for-each-ref --format='%(refname)' refs/heads/feature/ refs/heads/develop refs/heads/master refs/heads/main)
   printf '%s' "$best"
 }
+# done_path_gate RUN -> refuses a PATH in which a file of the task could be found as a command, before anything is written
+done_path_gate() {
+  local sb out rc=0
+  sb=$(task_check_box) || fail "could not read task_check.sandbox of $PROJ"
+  out=$(python3 -I "$QARGI_TOOL/lib/task_check.py" path --repo "$REPO" --run "$1" --sandbox "$sb" </dev/null 7>&-) || rc=$?
+  # shellcheck disable=SC2034  # refuse prints REFUSE_MORE
+  case $rc in
+    0) ;;
+    1) REFUSE_MORE="PATH has $out"; refuse task-check-path verb="$QARGI_VERB";;
+    *) fail "the PATH for the task check could not be examined: nothing was changed or run";;
+  esac
+}
 # done_is_suite DONE -> is it, as a string, the test command of the project or the command of a gate it declares? Those wait their turn in the suite queue
 done_is_suite() { jq -e --arg d "$1" '.test_command == $d or any((.gates // [])[]; .command == $d)' "$af" >/dev/null 2>&1; }
 # done_check_run RUN BRANCH BASE [TIP] -> the task check of RUN (empty: the lead's --done) on the tip of BRANCH, or on TIP when the branch is gone; its exit status is that of
@@ -733,6 +745,7 @@ done_is_suite() { jq -e --arg d "$1" '.test_command == $d or any((.gates // [])[
 done_check_run() {
   local t sb rc=0 d; local -a tc
   t=$(sha_of "$2"); [ -n "$t" ] || t=$(g rev-parse -q --verify "${4:-}^{commit}") || fail "no local branch $2, so there is nothing to check${1:+: apply the run first (qargi review apply)}"
+  done_path_gate "$1"
   [ -z "$DCMD" ] || done_name "$1" "$2" "$t"
   sb=$(task_check_box) || fail "could not read task_check.sandbox of $PROJ"
   tc=(--repo "$REPO" --run "$1" --commit "$t" --branch "$2" --base "${3:-$([ -n "$1" ] || done_base "$t")}" --project "$PROJ" --sandbox "$sb" "--done=$DCMD" "--at=$DAT")
@@ -939,6 +952,7 @@ case $verb in
     # one apply of a run at a time: a second one finds the lock of the first (a pid lock, like the finishing verbs') and stops before it touches the record,
     # the branch or the worktree; the lock of an apply that was killed is taken over
     pid_lock "$amark.run" "apply of $RUN"
+    done_path_gate "$RUN"
     if [ -e "$amark" ] || [ -L "$amark" ]; then apply_resume; fi   # a record of an earlier apply of this run: refuse, finish it or clear what it left
     [ ! -L "$SRC/applied" ] && { [ ! -e "$SRC/applied" ] || [ -f "$SRC/applied" ]; } || die "$SRC/applied is a link or not a plain file: a member put it there (look at the run; nothing was applied)"
     [ ! -f "$SRC/applied" ] || die "this run was applied already ($(cut -d' ' -f1 "$SRC/applied")): qargi $([ -n "$(plain_branch)" ] && echo review || echo feature) merge, then qargi local clean $RUN"
