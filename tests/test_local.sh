@@ -863,6 +863,10 @@ for u in https://user@example.invalid/x.git https://user:pw@example.invalid/x.gi
   out=$("$ROOT/bin/qargi" local prepare --done true --repo-url "$u" --base main --slug ui --scratch "$T" 2>&1); rcu=$?
   { [ $rcu != 0 ] && grep -q "must not carry a user name" <<<"$out" && ! grep -q "pw@\|user@" <<<"$out" && [ "$(wc -l < "$T/s/local-runs.jsonl")" = "$nreg" ]; } && ok "--repo-url $u is refused, without echoing it and with no run made" || no "userinfo URL $u (rc=$rcu): $out"
 done
+for u in 'https://example.invalid/x?private_token=s3cr3t' https://example.invalid/x#s3cr3t; do
+  out=$("$ROOT/bin/qargi" local prepare --repo-url "$u" --base main --slug ui --scratch "$T" 2>&1); rcu=$?
+  { [ $rcu = 2 ] && grep -q "must be the plain address" <<<"$out" && ! grep -q s3cr3t <<<"$out" && [ "$(wc -l < "$T/s/local-runs.jsonl")" = "$nreg" ]; } && ok "--repo-url ${u/s3cr3t/SECRET} is refused, without echoing it and with no run made" || no "token URL ${u/s3cr3t/SECRET} (rc=$rcu): $out"
+done
 # a Claude Code render of the project (packs apply --target claude-code): prepare warns about drift, never fails, never changes the block
 git init -q -b main "$T/r4" && $LC -C "$T/r4" commit -q --allow-empty -m one
 mkdir -p "$T/c/projects"

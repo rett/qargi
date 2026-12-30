@@ -15,9 +15,10 @@ cd "$(dirname "$0")/.." || exit 1
 . tests/hermetic.sh
 unset XDG_DATA_HOME
 ROOT=$PWD; T=$(mktemp -d); fail=0
-trap 'kill_bg; rm -rf "$T"; rm -rf "$HERMETIC"' EXIT
+trap 'kill_bg; rm -rf "$T" "$HERMETIC"' EXIT
 # shellcheck source=fixtures.sh
 . tests/fixtures.sh
+PATH=$(python3 -I tests/hermetic.py hide "$T/nocodex" codex) || exit 1   # a first install takes claude alone
 INSTALL="$ROOT/install.sh"
 NSKILLS=$(sed -n 's/^skills="\(.*\)"$/\1/p' "$INSTALL" | wc -w)
 
@@ -45,7 +46,7 @@ out=$(inst --user 2>&1); rc=$?
   && ok "install --user installs the lead skills of Claude Code and records them in install.d" || no "first install (rc=$rc): $out"
 
 # --- side by side
-out=$(inst --user --runtime codex 2>&1); rc=$?
+out=$(inst --user --runtime codex --verbose 2>&1); rc=$?
 { [ "$rc" = 0 ] && echo "$out" | grep -q "installed runtimes: claude-code, codex"; } && ok "install --user --runtime codex beside it, and says which runtimes are installed" || no "install codex: rc=$rc $out"
 shared=0; for p in "$H/.local/bin/qargi" "$H/.local/share/man/man1/qargi.1" "$H/.local/share/bash-completion/completions/qargi" "$H/.local/share/zsh/site-functions/_qargi" "$H/.config/fish/completions/qargi.fish"; do
   [ -L "$p" ] && shared=$((shared + 1))

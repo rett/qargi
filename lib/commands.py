@@ -262,6 +262,7 @@ TAG_NOTE = ("When the tag VERSION exists it also warns about a tag that has no G
 HOTFIX_OPT = opt("--hotfix", "a hotfix: branch from master, finish into master and the open release branch (or develop)")
 
 GROUPS = [
+    ("Start here", ["try", "setup"]),
     ("Set up", ["project", "methodology", "cloud", "agent", "role", "provider", "provision", "env", "doctor", "paths", "instances", "skill", "tool", "packs", "medium", "generator", "discover", "capability"]),
     ("Run a task", ["feature", "marshal", "release", "branch", "changelog", "upstream", "backlog", "flow", "history", "suite", "gate", "campaign", "ref", "push-request", "start", "send", "status", "report", "noticed", "plan", "watch", "collect", "stop", "close", "mark", "track", "local", "render", "supervise"]),
     ("Review and apply", ["review", "secret-scan", "team", "artifact"]),
@@ -272,6 +273,48 @@ GROUPS = [
 ]
 
 COMMANDS = {
+    "try": {
+        "summary": "See a first task from start to end, with a prepared stand-in for the agent: no account, no network",
+        "desc": ("It makes a throwaway directory, ~/.cache/qargi-try/N (below XDG_CACHE_HOME when that is set), with a small repository, a signing key and a data directory of its own, and runs the "
+                 "verbs of a task there. The stand-in answers with prepared patches. The first one breaks a function and reports success all the same: qargi runs the check on the exact tree, "
+                 "and main does not move. The second one is right, and its merge is let in by the signed record of the pass. It takes well under a minute. "
+                 "Nothing is written to your ~/.qargi, and QARGI_HOME, QARGI_CONF, QARGI_STATE and the other variables of qargi are not handed on, but for QARGI_BWRAP, which names the program of the sandbox and no data. "
+                 "Two of the verbs take the owner's words; qargi gives them itself (qargi try: throwaway project), for the project in the directory it has just made and for no other. "
+                 "The stand-in is a runtime in such a directory only: elsewhere qargi does not know its name. "
+                 "First it checks this machine as qargi doctor does (git, gitleaks, the tools, bubblewrap and the sandboxes). When something is missing it prints that row with its fix and exits 1, "
+                 "with nothing made: there is no mode without the sandbox or the secret scan. "
+                 "Exit 0 only when the first patch was stopped and the second one merged; anything else prints the command that went another way, its output and the place of the logs, and exits 1. "
+                 "Refused in a member run (member-lead-verb, exit 2)."),
+        "scripts": ["first_task.py"],
+        "usage": [],
+        "global_opts": False,
+        "opts": [opt("--commands", "print the commands the newest first task ran, in their order; the output of each is in the directory log/ beside them"),
+                 opt("--verify-lines", "print the three commands that check the signed record of the newest first task with ssh-keygen and a program that shares no code with qargi"),
+                 opt("--clean", "remove every directory qargi try made and recorded, and nothing else: one that was replaced, one whose qargi try still runs and what it did not make are left alone, and named")],
+        "examples": ["qargi try", "qargi try --commands", "qargi try --verify-lines", "qargi try --clean"],
+    },
+    "setup": {
+        "summary": "Set qargi up for your own repository: one plan, one approval",
+        "desc": ("Run it in the repository, or give its directory. It reads the repository and the programs on PATH, prints what it found with the option that changes each line, and changes nothing. "
+                 "The plan names every command that the one approval stands for: qargi project attach (the answers, stored outside the repository) and, for a runtime that keeps member files, "
+                 "qargi agent add worker and reviewer, whose files in the checkout are hidden from git through .git/info/exclude; for a project stored before without a runtime for its members, qargi project set. "
+                 "It gives no approval itself: --plan with the printed token and --approved with your words run those commands, and the words are recorded with each that takes them. "
+                 "The token covers the commit read, the answers, the agent program (its path and content) and the commands: when one of them changes the token is refused (plan-stale). "
+                 "It asks no question at the terminal. What it cannot decide (two agent programs, a name that another project has, a repository without a commit) is listed under needed with the option to add, "
+                 "there is no token, and the exit status is 1. A missing test command or a missing agent program does not hold the plan back. "
+                 "The flow is gitflow when there is a develop branch, else plain. Only a program whose definition gives a version command is asked for its version. "
+                 "When a command fails after an earlier one stored something, it says what is stored and what is left, and exits 1; run it again and the plan holds only what is left. "
+                 "It changes no answer that is stored: with everything there it says so and prints the first task. Refused in a member run (member-lead-verb, exit 2)."),
+        "scripts": ["setup_project.py"],
+        "usage": [("[DIR]", "dir", True)],
+        "global_opts": False,
+        "opts": [opt("--name", "the project name (default: from the remote or the directory)", "NAME"),
+                 opt("--url", "the repository URL, when origin is missing or not the one to store", "URL"),
+                 opt("--flow", "plain (tasks start from the main branch) or gitflow", "plain|gitflow"),
+                 opt("--test", "the command that runs the whole test suite, when none or a wrong one was recognised", "COMMAND"),
+                 opt("--agent", "the runtime of the members, one that qargi ships and whose program is on PATH", "NAME"), PLAN, APPROVED],
+        "examples": ["qargi setup", "qargi setup --agent codex --test 'make check'", "qargi setup --plan TOKEN --approved \"store it\""],
+    },
     "project": {
         "summary": "Store the answers about a project, once, outside the repository",
         "desc": ("The answers are the repository, its long-lived branches, the roles that exist (build, write, review, test) "
@@ -314,11 +357,13 @@ COMMANDS = {
             "attach": verb("Attach to an existing repository: read it, show the answers and the gaps, store on approval", [("[DIR]", "dir")],
                            [opt("--name", "the project name (default: from the remote or the directory)", "NAME"),
                             opt("--methodology", "the methodology to compare with (default gitflow)", "NAME", "methodology"),
-                            opt("--url", "the repository URL, when it has no origin remote", "URL"),
+                            opt("--url", "the repository URL, when it has no origin remote. Without one the project is of this machine only: no cloud runtime can be set, and the cloud verbs and release publish refuse it (project-no-url). An address that holds a sign-in, here or as origin, is refused and not shown (repo-url-sign-in)", "URL"),
+                            opt("--test", "the command that runs the whole test suite (test_command), instead of the one recognised", "COMMAND"),
                             opt("--provider", "the provider the project's agents run on (models.provider, with its models); not stored when omitted (qargi provider list)", "NAME"),
                          opt("--provider-local", "the runtime of the local surface (models.provider.local); use it with --provider-cloud instead of --provider", "NAME"),
                          opt("--provider-cloud", "the runtime of the cloud surface (models.provider.cloud)", "NAME"),
-                            PLAN, APPROVED, opt("--force", "replace the detected answers, keep the rest")],
+                            PLAN, APPROVED, opt("--force", "replace the detected answers, keep the rest"),
+                            opt("--data", "print the token and the answers of the plan as one JSON object and no text, as qargi setup reads them")],
                            desc=("Reads the repository (branches, tags, version and changelog files, test command, CI) and changes nothing in it. Prints the answers it "
                                  "would store, the gaps against the methodology and what it could not determine, and a plan token. With --plan and --approved it "
                                  "stores the answers outside the repository. The safe gaps are closed by qargi project adopt, the rest by hand. It reads the tree of the "
@@ -1635,7 +1680,7 @@ COMMANDS = {
     "doctor": {
         "summary": "Check this host for what makes qargi fail quietly: logind, the guard, /dev/shm, the tools, the install records, the window table",
         "desc": ("Read-only, and a member may run it (not with --stored). It prints one line per check, `ok|warn|fail|unknown  name: detail`, and after a warning or a failure the indented lines that say what you can do; "
-                 "it changes nothing and runs none of the fixes. A check qargi requires that cannot pass is a failure (`fail`: gitleaks missing, or git missing or older than 2.36), and the exit status is then 1 "
+                 "it changes nothing and runs none of the fixes. A check qargi requires that cannot pass is a failure (`fail`: gitleaks missing or too old, or git missing or older than 2.36), and the exit status is then 1 "
                  "whatever the options; otherwise it does not fail on a finding: the exit status is 0, or 1 with --strict when any check warns (2 for a usage error "
                  "or a project that is not stored). A check that cannot be made (no logind, a tool that is missing, no project) says unknown, never warn. The project is the one "
                  "named, else the one in effect; without one the checks that need it say unknown. The checks: "
@@ -1662,8 +1707,8 @@ COMMANDS = {
                  "any project, which qargi's old flat registry left behind: the runtime may load it in a session that has no project agents (a git worktree), so it drifts unseen. A warning names "
                  "the file, says whether it differs from the member file of each project that holds the member (or is equal now), and gives the two ways out as commands: back it up and "
                  "refresh it from the member file, or move it aside. Nothing is written or run. "
-                 "tools: flock (the locks of the finishing verbs and the ref journal) and timeout (the bound on a question put to a remote) are on PATH; a missing one warns and names what it is for and "
-                 "the package that has it (util-linux, coreutils; make bootstrap installs both). "
+                 "tools: flock (the locks of the finishing verbs and the ref journal), timeout (the bound on a question put to a remote) and cmp (review apply) are on PATH; a missing one warns and names what it is for and "
+                 "the package that has it (util-linux, coreutils, diffutils; make bootstrap installs them). "
                  "client-version: one row per runtime whose definition declares dispatch.version_argv and the pin dispatch.qualify.client_version (with a project, its enabled local runtimes; without one, every shipped runtime whose command is on PATH). "
                  "With a project, the program its runs start is asked its version: the owner's pin models.runtime_exec.local.RUNTIME, with its script, when there is one (PATH is not searched), else the program the ladder of lib/runtime_exec.py finds on PATH; without a project, the first program PATH names for the command, or the native program that entry launches (no pin is read). "
                  "Only a shipped runtime is asked, bounded at 5 seconds; a library runtime's command runs only at dispatch, so its row is unknown, not asked. VERSION, the second word of the line NAME VERSION, is compared exactly with the pin: "
@@ -1671,8 +1716,8 @@ COMMANDS = {
                  "It is shown only: a run with another version goes on. "
                  "git: git is on PATH and at least 2.36, the first git with git log --diff-merges=remerge, which the secret scan reads a merge commit "
                  "with; ok with its version, fail when it is missing, older or its version cannot be read, since with an older git every scan of commits fails. "
-                 "gitleaks: the secret scanner of qargi secret-scan is on PATH, ok with its version (the package manager's when the build prints none, else 'present, "
-                 "version unknown'); a missing one is fail, never a warning or expected, since a scan that cannot run is a failed check. "
+                 "gitleaks: the secret scanner of qargi secret-scan is on PATH and 8.27.0 or newer, ok with its version (the package manager's when the build prints none, else 'present, "
+                 "version unknown', after a probe for what 8.27.0 added); a missing or too old one is fail, never a warning or expected, since a scan that cannot run is a failed check. "
                  "task-check: with a project, whether its task checks (qargi review done) can run here: the sandbox profile task_check.sandbox names is the approved one, its paths exist and bwrap sets it up. "
                  "fail, exit 1, when they cannot: no task branch can then be merged. "
                  "owner-sk: whether the ssh-keygen that verifies the owner's signatures (the first of /usr/bin/ssh-keygen and /bin/ssh-keygen, never one from PATH) verifies a security-key signature: ok with its OpenSSH version "
@@ -1686,7 +1731,7 @@ COMMANDS = {
                  "and what is wrong with the path, never the path itself, and for a path that cannot be resolved the fix offers to make it reachable again; it does not cover a checkout that contains a run's directories or TMP; unknown when the registered checkouts cannot be read. "
                  "install: the install records of install.sh (install.d, install.json), read only: the installed tool with its source and version and every runtime installed for the user and in a project; "
                  "it warns on a recorded link or copy that is missing, dangling or now points elsewhere, on a recorded version other than the tool's VERSION, on a record that cannot be read, on a record that lacks the tool "
-                 "(install.json without a tool_root, or runtimes recorded with no install.json) or its runtimes (install.json names the tool but no user runtime is in install.d), and on a leftover "
+                 "(install.json without a tool_root, or runtimes recorded with no install.json) or its runtimes (install.json names the tool but no user runtime is in install.d), not counting a command installed without skills, and on a leftover "
                  "install.manifest or project-N.manifest from 0.3.1 or earlier, which is no longer read and can be removed by hand after checking install.d (unknown when nothing is installed). "
                  "project-env: the last qargi env check recorded for the project in state/env/PROJECT.json, as 'last env check VERDICT at TIME' (a warning when the verdict is not ENV OK; "
                  "unknown, 'never run', when none was recorded). It only reads that record and never runs the project's code: qargi env check is what runs the project's doctor and records the result. "
@@ -2126,7 +2171,7 @@ COMMANDS = {
                  "With the owner's rule upgrade_signed set to required, a target other than a tag signed with a key in use on this host is refused, with words too (upgrade-unsigned, exit 1; upgrade-rules-unread when the rule reads so because the rules file holds something that is not understood: the refusal names it and its repair). "
                  "An apply takes a lock (a second apply waits for the first, then reads everything anew), checks that the installed checkout has not moved and "
                  "moves it to exactly the commit the plan named: a branch on the current branch goes forward only (fast-forward), another branch is checked out at that commit, a tag is "
-                 "checked out detached. If the checkout is then not exactly there, it stops, says where it is and runs nothing of it. install.sh --user then runs as you; an apply with no runtime recorded for the install is refused before anything is fetched. "
+                 "checked out detached. If the checkout is then not exactly there, it stops, says where it is and runs nothing of it. install.sh --user then runs as you; an apply with neither a runtime nor the command recorded for the install is refused before anything is fetched (a command installed without skills is relinked and gets none). "
                  "When the installed tool is already at the target, the line that says so names the command that finishes an install that was cut short. "
                  "The git commands that write into the checkout run through sudo (QARGI_SUDO names another command). So does the compile of its lib/ to bytecode. install.sh --user also adds missing baseline packs to your library, unlinked; a constant line of the plan says what approving runs. Then the version now installed checks every stored project (qargi doctor --stored, offline, for at most 5 minutes) and prints its rows, "
                  "each warning with the command that clears it; when that check cannot run, a note says so and the upgrade has still succeeded. It is not part of the plan or its token. Last come, one line each, "
@@ -2439,7 +2484,7 @@ COMMANDS = {
                               "The run starts on the runtime it was prepared for (the runtime of its registry line; for a run whose project had no extra runtimes at prepare, the project's own): it is refused with runtime-drift, nothing started, when that runtime is no longer enabled for the project, no longer sealed, local and started by a command, or when its definition, catalog, composition, profile or policy changed since prepare; prepare the run again. --runtime is not an option here. "
                               "Exit status: 0 the command succeeded, 1 it failed (or a usage error, such as no task block, or a private sign-in that ends inside the run's bound: runtime-signin-expiring), 2 refused (a barrier the run cannot have, a refused definition), 3 the runtime cannot be run this way (not a command runtime, its command is not on PATH), 4 transport (the definition maps the command's exit to it).")),
             "prepare": verb("Make the clone and the wrapper for a local agent", [],
-                            [opt("--repo", "the local repository", "DIR", "dir"), opt("--repo-url", "clone a private repository from this https URL (no user name or password in it: that is --credential-file)", "URL"),
+                            [opt("--repo", "the local repository", "DIR", "dir"), opt("--repo-url", "clone a private repository from this https URL (no user name, password, query or # in it: a token goes in --credential-file)", "URL"),
                              opt("--credential-file", "token file for --repo-url", "FILE", "file"), opt("--base", "the base branch", "BRANCH", "branch"),
                              opt("--slug", "the task slug (branch agent/<slug>)", "SLUG"), opt("--scratch", "where to put the run", "DIR", "dir"),
                              opt("--role", "the task's role, written to RUN/ability, with its class in RUN/class and in your registry (the registry's decides); a read-only role keeps the clone unchanged (default build)", "ROLE", "workrole"),
@@ -2846,7 +2891,7 @@ COMMANDS = {
                  "The last line of standard output is the verdict: 'secret-scan pass N commits, K allowed' ('tree' in place of N commits for --tree), "
                  "'secret-scan fail N commits, K allowed, U not allowed: RULE FILE COMMIT LINE; ...', or 'secret-scan fail: REASON' when the scan did not run "
                  "or its result cannot be trusted. A finding is never shown with its secret. Exit 0 pass; 1 fail: a finding that is not allowed, gitleaks missing "
-                 "from PATH (a scan that did not run is a fail, never a skip), a gitleaks error, anything on its standard error or a report that cannot be read, "
+                 "from PATH or older than 8.27.0 (a scan that did not run is a fail, never a skip), a gitleaks error, anything on its standard error or a report that cannot be read, "
                  "a git older than 2.36 or a git log that fails, a graft file, a path of a tree that cannot be read or that gitleaks dir passes over unread, an allowlist that cannot be read "
                  "or is malformed, or a key entry whose file no longer matches its fingerprint or sha256; 2 a wrong call (no mode or two, a revision or a "
                  "directory that does not exist). It only reads: a member may run it; a member's guard refuses a write in CONF/secret-scan, so a member cannot allow its own finding."),
@@ -4194,10 +4239,13 @@ FILES = [
 ]
 
 WORKFLOW = [
-    ("Once per project", ["qargi project template acme > acme.json   # edit it", "qargi project init acme --answers acme.json",
-                          "qargi provision plan acme-build    # then apply it with --plan and --approved"]),
-    ("One task, cloud", ['qargi send acme-build "$BRIEF" --label rename-verb --asked "use the cloud builder"',
-                         "qargi watch SID    # in the background", "qargi collect SID ./out", "qargi review check ./out"]),
+    ("See it work", ["qargi try                                 # no account, no network"]),
+    ("Your repository", ["qargi setup                               # in it; then with --plan and --approved"]),
+    ("One task, local", ["RUN=$(qargi local prepare --repo . --base main --slug rename-verb --role build --task-file task.md --done \"make test\" | sed -n 's/^RUN=//p')",
+                         "qargi local run $RUN && qargi local verify $RUN", "qargi review check $RUN/out && qargi review apply $RUN"]),
     ("A team", ["qargi team brief acme code-docs --task \"rename the verb\" --done \"make test\" --base develop",
                 "qargi lead status acme", "qargi team check ./run"]),
+    ("One task, cloud", ["qargi provision plan acme-build    # once; then apply it with --plan and --approved",
+                         'qargi send acme-build "$BRIEF" --label rename-verb --asked "use the cloud builder"',
+                         "qargi watch SID    # in the background", "qargi collect SID ./out", "qargi review check ./out"]),
 ]

@@ -56,6 +56,7 @@ export PLAN_ARG
 split_instance "$NAME"
 # The project's stored answers (qargi project init) give the defaults; flags win.
 PCFG=$DA_CONF/projects/$PROJECT.json
+need_repo_url "$PROJECT" "provision $verb"
 MEMBERS=''   # the role agents a lead may spawn, as a YAML list (only for ROLE=lead)
 if [ -f "$PCFG" ] && [ "$ROLE" = lead ]; then
   jq -e '(.teams // {}) | length > 0' "$PCFG" >/dev/null || die "project $PROJECT defines no teams (qargi project show $PROJECT); a lead needs at least one"

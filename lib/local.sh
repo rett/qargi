@@ -2238,6 +2238,7 @@ case $verb in
       case $URL in https://*) ;; *) usage_die "--repo-url must be an https URL";; esac
       uauth=${URL#https://}; uauth=${uauth%%[/?#]*}
       case $uauth in *@*) usage_die "--repo-url must not carry a user name or a password (https://USER@host): the URL is recorded and put in commands; give the token with --credential-file";; esac
+      ! url_signed_in "$URL" || usage_die "--repo-url must be the plain address, without a query, a # or a password: the URL is recorded and put in commands; give the token with --credential-file"
       [ -z "$CRED" ] || { CRED=${CRED/#\~/$HOME}; [ -f "$CRED" ] || usage_die "--credential-file: no such file"; CRED=$(readlink -f -- "$CRED"); }
     else
       [ -n "$REPO" ] || usage_die "prepare needs --repo DIR (a git working tree) or --repo-url URL"

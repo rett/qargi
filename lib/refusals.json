@@ -366,7 +366,7 @@
       "why": "the owner's words are the approval: a verb that needs them cannot be told they were given",
       "class": "approval",
       "exit": 1,
-      "status": "planned",
+      "status": "live",
       "fields": {"verb": "verb", "token": "token"},
       "message": "{verb} needs --approved with the owner's own words",
       "next": {"lead": "show the plan to the owner, wait for the answer, then apply with --plan {token} --approved and the owner's words", "host": "show the plan to the owner, wait for the answer, then apply with --plan {token} --approved and the owner's words"}
@@ -4009,6 +4009,35 @@
       "next": {
         "lead": "mend it on a feature that contains that commit, with the usual review, verify and request, and finish that one with --fixes-develop; no question to the owner, who gets a report",
         "host": "mend it on a feature that contains that commit, with the usual review, verify and request, and finish that one with --fixes-develop; no question to the owner, who gets a report"
+      }
+    },
+    "repo-url-sign-in": {
+      "rule": "The stored address of a repository holds no sign-in",
+      "why": "the answers are printed, logged and handed on, and what stands before the @ of an address, or in its query, is often a token or a password",
+      "class": "project-rule",
+      "exit": 1,
+      "status": "live",
+      "fields": {"verb": "verb", "from": "enum:origin,option,answers,value,stored,archive"},
+      "message": "{verb}: the address of the repository ({from}) holds a sign-in; it is not shown, and nothing was stored",
+      "next": {
+        "lead": "run it again with the plain address, https://HOST/OWNER/REPO, as --url, in the answers file or as the value of repo.url. For one in the stored answers, first: qargi project set NAME repo.url https://HOST/OWNER/REPO. For one in an archive: that same command where the archive was made, then a new export, or an import that names the other projects with --project. A sign-in belongs in a credential helper of git",
+        "host": "run it again with the plain address, https://HOST/OWNER/REPO, as --url, in the answers file or as the value of repo.url. For one in the stored answers, first: qargi project set NAME repo.url https://HOST/OWNER/REPO. For one in an archive: that same command where the archive was made, then a new export, or an import that names the other projects with --project. A sign-in belongs in a credential helper of git"
+      }
+    },
+    "project-no-url": {
+      "rule": "A verb that needs the repository's address on a host runs only on a project that has one",
+      "why": "a cloud agent clones the repository from its URL and a release is published at it; a project whose repo.url is empty is on this machine only",
+      "class": "project-rule",
+      "exit": 1,
+      "status": "live",
+      "fields": {
+        "verb": "verb",
+        "project": "label"
+      },
+      "message": "{verb} needs the URL of the repository, and {project} has none stored (repo.url is empty)",
+      "next": {
+        "lead": "give it one, then run the verb again: qargi project set {project} repo.url URL (the https address of the repository on its host)",
+        "host": "give it one, then run the verb again: qargi project set {project} repo.url URL (the https address of the repository on its host)"
       }
     }
   }

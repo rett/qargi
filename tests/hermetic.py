@@ -86,16 +86,16 @@ def native_stop(directory, names=None):
     return directory
 
 
-def hide_tool(directory, path):
-    """The search path PATH without a qargi of the host: a directory of it that has one is replaced by a directory below DIRECTORY that links everything else in it.
+def hide_tool(directory, path, names=("qargi",)):
+    """The search path PATH without the programs NAMES (a qargi of the host): a directory of it that has one is replaced by a directory below DIRECTORY that links everything else in it.
     So a step that relies on an installed qargi fails on every host as it does on one without; a decoy that fails when it is called would still be found by a lookup."""
     out = []
     for i, d in enumerate(path.split(os.pathsep)):
-        if os.path.isabs(d) and os.path.lexists(os.path.join(d, "qargi")):
+        if os.path.isabs(d) and any(os.path.lexists(os.path.join(d, n)) for n in names):
             links = os.path.join(directory, str(i))
             os.makedirs(links)
             for name in os.listdir(d):
-                if name != "qargi":
+                if name not in names:
                     os.symlink(os.path.join(d, name), os.path.join(links, name))
             d = links
         out.append(d)
@@ -103,6 +103,10 @@ def hide_tool(directory, path):
 
 
 if __name__ == "__main__":
+    # python3 -I tests/hermetic.py hide DIR NAME...: PATH without those programs, the stops of them included
+    if sys.argv[1:2] == ["hide"] and len(sys.argv) > 3:
+        print(hide_tool(sys.argv[2], os.environ.get("PATH", ""), tuple(sys.argv[3:])))
+        raise SystemExit(0)
     # python3 -I tests/hermetic.py stop DIR LINKS: the native stops of tests/hermetic.sh, and PATH without the host's qargi on standard output; nothing else of this file runs
     if sys.argv[1:2] != ["stop"] or len(sys.argv) != 4:
         raise SystemExit("usage: hermetic.py stop DIR LINKS")

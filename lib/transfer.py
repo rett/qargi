@@ -13,6 +13,7 @@ import contextlib, datetime, getpass, hashlib, io, json, os, re, shutil, subproc
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import gated_answers as GA  # noqa: E402  the answers of the attribution rule and what weakens it
+import attach  # noqa: E402  what an address of a repository may hold
 import answers_lock  # noqa: E402  the lock of the stored answers of a project (the one helper of the Python writers)
 import prefs  # noqa: E402  the owner's lasting rules: what of them an archive may bring
 import paths as P  # noqa: E402  where the data lives
@@ -1220,6 +1221,26 @@ def refuse_id(refused):
     return refusal.refuse("project-id-change", pairs, verb="import", project=project)
 
 
+def refuse_addresses(archive, comps, projects):
+    """Prints the refusal of an address in the project answers the import takes that project attach would refuse too, and returns its exit status; 0 when there is none."""
+    for path in sorted(archive) if "config" in comps else ():
+        m = ANSWERS_PATH.fullmatch(path)
+        if not m or not (archive[path][1] in projects or archive[path][1] is None):
+            continue
+        try:
+            url = json.loads(archive[path][0])["repo"]["url"]
+        except (ValueError, TypeError, KeyError):
+            continue
+        if not isinstance(url, str):
+            continue
+        if attach.holds_sign_in(url):
+            return refusal.refuse("repo-url-sign-in", [("verb", "import"), ("from", "archive")], verb="import", project=m.group(1))
+        if not url.isprintable():
+            die("the address of the repository in the answers of project %s holds a line break or another character that is not printable, so it is not shown and nothing was imported. "
+                "Correct it where the archive was made and export again, or name the other projects with --project" % m.group(1))
+    return 0
+
+
 def lock_answers(stack, names):
     """Takes the machine-wide lock of an import (lib/answers_lock.py import_held), then the lock of the answers of each project (the lock of lib/project.sh
     answers_lock) in name order, on the ExitStack stack: the locks are held until the stack is closed. The order cannot deadlock with the other writers: nothing
@@ -1418,6 +1439,8 @@ def cmd_import(args):
     ids, refused = check_ids(archive, comps, projects)
     if refused:
         return refuse_id(refused)
+    if refuse_addresses(archive, comps, projects):
+        return 1
     if "config" in comps:   # a skill or tool name another kind holds stops the import (looked at again under the library lock)
         refuse_clashes(archive)
     # the plan is shown for the archive with the stored ids, its pack origins marked restored and the approvals of its packs and the acceptances

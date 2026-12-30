@@ -95,6 +95,7 @@
 135 bash tests/test_check_record_conformance.sh Z
 136 bash tests/test_session_profiles.sh
 309 bash tests/test_install_runtimes.sh
+54 bash tests/test_install_shows.sh
 333 bash tests/test_release_master_merge.sh
 816 python3 tests/test_attempt_integration.py ApplyAndSignals
 66 bash tests/test_marshal_sign.sh review-b
@@ -199,6 +200,8 @@
 1 python3 tests/test_finish_request.py
 2 python3 tests/test_owner_first.py
 17 bash tests/test_gate.sh
+5 bash tests/test_example_record.sh
+2 python3 tests/test_start_pages.py
 26 python3 tests/test_sign_check.py
 23 bash tests/test_check_record_conformance.sh G
 11 bash tests/test_audit_lock.sh
@@ -307,6 +310,8 @@
 18 python3 tests/test_help_json.py
 1 python3 tests/test_json_registry.py
 6 python3 tests/test_docs_links.py
+1 python3 tests/test_readme.py
+1 python3 tests/test_security_policy.py
 41 python3 tests/test_review_check_red.py
 72 bash tests/conformance.sh codex
 267 python3 tests/test_guard.py Review RefusalCodes Skills RenderTree Campaign Capabilities JudgeState GateState Marshal RefJournal MemoryTiers ProviderHook ProviderRoots RuntimeRender ProviderVerbs BashText StdinPrograms TextIsData ReviewedReading Segments OldReading UnreadConstructs RunRecord MoveBeside MoveBesideUnderTmp MoveBesideUnderShm BraceBudget GlobsAndProtectedRoots LibraryScripts InstallScript InstallRecordScript HistoryScripts SuiteScripts InterpreterOptions InterpreterOptionValues WrapperOptions ShellStringRedirection ThirdReview FifthReview Differential ShellSetupFiles ExtglobWriteTargets SplitWriters HardLinks HandedStrings StartedPrograms ProgramTexts GitPathspecs GitPathspecMatching ParentsOfProtected UnresolvedTargets OtherRunGlobs LinkDirectory LeadScriptsDirect LeadStateIsTheLeads ParameterSubscripts SubstitutionInPrefix LeadVerbText Envelope SandboxPaths
@@ -342,3 +347,6 @@
 6 python3 tests/test_comment_lint.py
 1 python3 tests/test_tree_clean.py
 1 python3 tests/test_lead_hooks.py
+38 bash tests/test_stand_in.sh
+84 bash tests/test_try.sh
+60 bash tests/test_setup.sh

@@ -287,6 +287,8 @@ trap rel_exit EXIT
 gh_release_state() {
   local out rc=0
   GHWHY='' GHS_FOR=$1
+  # an empty -R would make gh ask about the repository of the current directory
+  [ -n "$(repo_slug)" ] || { GHS=unchecked GHWHY="the project has no repo.url"; return 0; }
   command -v "$GH" >/dev/null 2>&1 || { GHS=nogh; return 0; }
   out=$(ghq -R "$(repo_slug)" release view "$1" 2>&1 </dev/null) || rc=$?
   if [ "$rc" = 0 ]; then GHS=found
@@ -4079,6 +4081,7 @@ case $verb in
       *) fail "signing failed: nothing is recorded as signed";;
     esac;;
   publish)
+    [ -n "$(repo_slug)" ] || refuse project-no-url verb="release publish" project="$PROJ"
     tc=$(g rev-parse -q --verify "refs/tags/$VER^{commit}" 2>/dev/null) || die "$(tag_none)"
     tag_owner_check publish   # under release.tag_sign: the owner's signed tag, by its id, and below the same id at the publication repository
     [ -z "$TAG_OID" ] || tc=$(g rev-parse "$TAG_OID^{commit}")
