@@ -2557,8 +2557,8 @@ COMMANDS = {
             "reassign": verb("Free a run for a new agent when the one that worked in it is gone", [("RUN_DIR", "dir")],
                              desc=("For members that work in the lead's own session, on a runtime whose hook names the agent of a call: the first call that names a run ties the run and the agent to each other, "
                                    "and the guard then refuses the run to every other agent and every other run to that agent (member-run-owner). An agent that is resumed keeps its id and its run. When it is gone, "
-                                   "this lets go of it: the next agent whose call names the run takes it, and the old one reaches this run and any other one no more. Nothing in the run changes. "
-                                   "It also clears a record of the run that is damaged. Writes an audit line. qargi local clean forgets who worked in the run by itself. Not available in a member run."),
+                                   "this lets go of it: the next agent whose call names the run takes it, and the old one reaches no run until this one is cleaned. Nothing in the run changes. "
+                                   "It also clears a damaged record of the run or of the agent that held it, and names each other damaged record of an agent. Writes an audit line. qargi local clean forgets who worked in the run by itself. Not available in a member run."),
                              examples=["qargi local reassign ./run"]),
             "clean": verb("Remove a collected, verified run and its temporary directory", [("RUN_DIR", "dir", True)],
                           [opt("--discard", "drop the run on purpose, including untracked files and uncommitted tracked changes, once all of it is archived in <state>/runs-archive. Also drops a run whose output holds no manifest, whose commits were never merged or whose ref comparison fails (verify's outcome is printed as a warning)"),

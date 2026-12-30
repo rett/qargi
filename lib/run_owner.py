@@ -121,10 +121,10 @@ def held(path, agent, run):
     doc = read(path)
     if doc is None:
         return False
+    if "released" in doc:
+        raise Taken("the lead took the run %s from this agent (qargi local reassign)" % doc["run"])
     if doc["run"] != run:
         raise Taken("this agent works in the run %s, and an agent works in one run" % doc["run"])
-    if "released" in doc:
-        raise Taken("the lead took the run %s from this agent (qargi local reassign)" % run)
     return True
 
 
@@ -174,36 +174,64 @@ def agents_of(run):
     return out
 
 
+def holder(run):
+    try:
+        return read(half("runs", run))
+    except Unusable:
+        return None
+
+
+def unusable():
+    out, d = [], os.path.join(base(), "agents")
+    for name in sorted(os.listdir(d)) if directories(make=False) else []:
+        if name.endswith(".json"):
+            try:
+                read(os.path.join(d, name))
+            except Unusable as e:
+                out.append(str(e))
+    return out
+
+
 def reassign(run):
     """The agents that let go now. Their files stay, marked, so that none comes back to this run or takes another."""
     if not directories(make=False):
         return []
-    tied, its = agents_of(run), half("runs", run)
-    try:
-        doc = read(its)
-    except Unusable:
-        doc = None
+    tied, doc, damaged = agents_of(run), holder(run), None
     if doc:
         path = half("agents", doc["agent"])
         try:
             if read(path) is None:
                 tied[path] = doc
         except Unusable:
-            pass
+            tied[path], damaged = doc, path                    # it named this run too: claim() writes it first
     gone = []
-    for path, doc in sorted(tied.items()):
+    for path, doc in tied.items():
         if "released" not in doc:
-            write(path, dict(doc, released=True), replace=True)
+            try:
+                write(path, dict(doc, released=True), replace=True)
+            except Unusable:
+                if path != damaged:
+                    raise
             gone.append(doc["agent"])
-    remove(its)                                                # last: nobody takes the run before
-    return gone
+    remove(half("runs", run))                                  # last: nobody takes the run before
+    return sorted(gone)
 
 
 def forget(run):
     if not directories(make=False):
         return
+    doc = holder(run)
     for path in agents_of(run):
         remove(path)
+    if doc:
+        path = half("agents", doc["agent"])
+        try:
+            read(path)
+        except Unusable:
+            try:
+                remove(path)
+            except Unusable:                                   # a directory in its place keeps no run from being cleaned
+                pass
     remove(half("runs", run))
     for d in ("agents", "runs"):
         d = os.path.join(base(), d)
@@ -226,6 +254,9 @@ def main(argv):
             forget(run)
             return 0
         gone = reassign(os.path.realpath(run))
+        for what in unusable():
+            print("note: %s: its agent is refused in every run. qargi local reassign or clean of that agent's run settles it; else remove the file once the agent has ended" % what,
+                  file=sys.stderr)
     except Unusable as e:
         print("the record of the agents and their runs: %s" % e, file=sys.stderr)
         return 1

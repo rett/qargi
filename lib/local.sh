@@ -3347,10 +3347,13 @@ print(*result)' "$(dirname "$0")" "$RUN/clone" </dev/null); then
     RUN=$(readlink -m -- "$1")
     reg_val rcl "$RUN" cleaned; [ -z "$rcl" ] || fail "$RUN was cleaned already"
     gone=$(QARGI_STATE=$DA_STATE python3 -I "$QARGI_TOOL/lib/run_owner.py" reassign "$RUN") || exit 1
-    gone=${gone//$'\n'/ }
+    gone=${gone//$'\n'/, }
     audit_log "local:reassign" "$RUN ${gone:-no agent}"
-    if [ -n "$gone" ]; then echo "$RUN is free: the agent $gone reaches it no more, and no other run either; a command it already started goes on"
-    else echo "$RUN is free: no agent held it"; fi
+    case $gone in
+      '') echo "$RUN is free: the record names no agent for it";;
+      *,*) echo "$RUN is free: the agents $gone reach it no more, and no other run until this one is cleaned; a command they already started goes on";;
+      *) echo "$RUN is free: the agent $gone reaches it no more, and no other run until this one is cleaned; a command it already started goes on";;
+    esac
     echo "the next agent of the same member role whose call names it takes it";;
   close)
     # the lead took a verified run's patches in by hand (git am): the run is closed, so it is no longer open (compact-check, feature finish, marshal status). The
@@ -3675,5 +3678,5 @@ $vout}"
     fi
     # the run by its real path: a later start or clean tells this runner by its command line, from whatever directory it runs in
     exec python3 -I "$(dirname "$0")/local_run.py" "$(realpath -- "$RUN")" --project "$RPJ" --runtime "$RPROV" --class "$RCLASS" "$@";;
-  *) usage_die "usage: local.sh prepare|verify|close|clean|report|list|run ...";;
+  *) usage_die "usage: local.sh prepare|verify|close|reassign|clean|report|list|run ...";;
 esac
