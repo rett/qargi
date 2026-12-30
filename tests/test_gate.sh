@@ -449,6 +449,17 @@ printf 'another message\n' > "$T/msg"; MSG=(--message-file "$T/msg"); again "$T/
 gate run --repo "$R" --ledger "$T/LA" --private-root "$PR" --key "$KEY" --profiles "$P" --checks "$T/other" --sandbox none --commit "$M" > /dev/null 2>&1; MSG=(); again "$T/merger"
 { [ "$RC" = 1 ] && word refused && ! grep -q 'git update-ref' "$T/e" && grep -q 'a new commit on either branch' "$T/e"; } && ok "when the records name two commits the message does not say to land one" || { no "two commits (rc=$RC)"; shown; }
 
+# a commit whose message was changed after its gate has the pass of the old one, and run and check say that CI looks for that one
+reworded=$(g commit-tree "$TREE_S1" -p "$B0" -m reworded)
+gate run --repo "$R" --ledger "$T/LW9" --private-root "$PR" --key "$KEY" --profiles "$P" --checks "$T/pass" --sandbox none --commit "$S1" > "$T/o" 2> "$T/e"
+! grep -q 'names the commit' "$T/e" && ok "(setup) a pass that names the commit asked about says nothing more" || { no "a line about another commit"; shown; }
+for v in "run --key $KEY --profiles $P --sandbox none" check; do
+  # shellcheck disable=SC2086
+  run gate $v --repo "$R" --ledger "$T/LW9" --private-root "$PR" --checks "$T/pass" --commit "$reworded"
+  { [ "$RC" = 0 ] && word pass && grep -qF "names the commit $S1, not $reworded: CI accepts neither of them unless it finds $S1" "$T/e"; } \
+    && ok "gate ${v%% *} on a reworded commit: pass, and a line names the commit that was tested" || { no "gate ${v%% *} on a reworded commit (rc=$RC)"; shown; }
+done
+
 # usage errors of merge: exit 2, no record, no ref, no status line
 usage2() { # WHAT WORDS-OF-THE-MESSAGE
   { [ "$RC" = 2 ] && grep -qF -- "$2" "$T/e" && [ -z "$LAST" ] && [ ! -e "$T/LU" ] && [ "$(tool_refs preview/)" = 0 ] && [ -z "$(ls -A "$PR")" ]; } && ok "$1: exit 2, nothing written" || { no "$1 (rc=$RC)"; shown; }

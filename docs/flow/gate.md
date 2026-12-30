@@ -195,6 +195,8 @@ A signal that stops the gate while the merger runs (exit 128 plus the signal) ca
 
 The verdict of a key is the first row that holds: `fail` (a valid fail record, whatever else the directory holds), `invalid` (a record that is not valid, or a name that is not one), `busy` (an unfinished pending record whose lock is held), `fail` (an unfinished pending record whose lock is free: a dead run), `pass` (the last record is a valid pass), `none` (no record, or the last is `aborted`). `invalid` is no verdict: a person inspects the ledger.
 
+A pass names the commit that was tested. When another commit has the same tree and base, for example after its message was changed, `run` and `check` give it the same `pass`, and a line on standard error names the tested commit. CI looks for that one, so land it, or make a new commit with another tree or on another base.
+
 On exit 0 or 1 the last line of standard output is `check-record/1 WORD tree=TREE base=BASE|root digest=DIGEST env=ENV`, with a word of `pass`, `fail`, `busy`, `none`, `invalid`, `refused`, `error`, `merged` or `mismatch`.
 
 | Exit | Meaning |

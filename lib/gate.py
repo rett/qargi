@@ -958,6 +958,16 @@ def parse(argv):
     return verb, o, tail
 
 
+def name_others(ledger, key, commit):
+    """After a pass: a line for each other commit that a record of the same tree, base and env names. The word stays."""
+    try:
+        others = sorted(set(CR.subject_commits(ledger, key.tree, key.base, key.env)) - {commit})
+    except (OSError, ValueError) as e:
+        return say('the commits that the records of this tree name cannot be read: %s' % e)
+    for c in others:
+        say('a record of this tree, base and env names the commit %s, not %s: CI accepts neither of them unless it finds %s' % (c, commit, c))
+
+
 def verb_run(o):
     SIGNALS.install()
     g = Gate(o)
@@ -973,6 +983,8 @@ def verb_run(o):
         say('stopped by signal %d: %s' % (t.signum, 'the pending record stays, and a later run of the key writes its interrupted fail'
                                           if g.pending_written else 'nothing was recorded'))
         return 128 + t.signum
+    if word == 'pass':
+        name_others(g.ledger, g.key, g.commit)
     status(word, g.key)
     return 0 if word == 'pass' else 1
 
@@ -1004,6 +1016,8 @@ def verb_check(o):
         for line in res.lines():
             if not line.startswith('ok ') and not line.startswith('verdict '):
                 say(line)
+    if res.verdict == 'pass':
+        name_others(CR.Ledger(ledger_root), key, commit)
     status(res.verdict, key)
     return 0 if res.verdict == 'pass' else 1
 
