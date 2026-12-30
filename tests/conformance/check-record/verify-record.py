@@ -27,12 +27,14 @@ Every mode reads --repo without replacement objects; a graft file that is not em
 audit (spec 11.5): checks the ledger chain of LEDGER (the directory that holds check-record-1/). Prints `audit intact N` or one
 `broken: why` line per problem and `audit broken N`. Exit 0 intact, 1 broken, 2 usage.
 
-ci (spec 11.4, items 1 to 8): decides whether CI accepts commit C. The trust set is read from --target, the head of
-the target branch before the push or the base of the pull request (never an override). The record ref (--ref, default refs/check-record/1/<tree of C>) is read from --repo
-with its first-parent history, which item 8 (late roots) needs. Prints `reject: why` lines, then `ci accepted|rejected
+ci (spec 11.4, items 1 to 8): decides whether CI accepts commit C. The trust set is read from --target, the head of the target
+branch before the push or, for a pull request, the present head of its target branch (never an override). The decision holds for C on that
+target alone: the branch moves from T to exactly C, or it is void. The record ref (--ref, default
+refs/check-record/1/<tree of C>) is read from --repo with its first-parent history, which item 8 (late roots) needs. --env (default none) comes from
+the project, not from trying the listed ones. Prints `reject: why` lines, then `ci accepted|rejected
 verdict=WORD tree=... base=... digest=... env=...` where WORD is the key's mirror verdict. Exit 0 accepted, 1 rejected, 2 usage.
 --target and --require-objects are required, and what is refused beyond items 1 to 8 is in ERRATA.md E4. With --digest a trusted signer's
-record is taken at its word for the steps that ran: the digest covers the bytes of the checks file only.
+record is taken at its word for the steps that ran.
 
 bootstrap (spec 10.4): decides whether commit C lands under the owner-signed bootstrap rule. FILE is the owner signers file
 (an ssh allowed signers file, held outside the repository); C's signature must be an SSH signature (namespace git) of one of
@@ -1257,7 +1259,7 @@ def principal_audit(mirror):
 
 def cmd_ci(a, workdir):
     if not a.target:
-        raise Usage("ci: --target is missing: give the head of the target branch before the push, or the base of the pull request. The trust "
+        raise Usage("ci: --target is missing: give the head of the target branch before the push or, for a pull request, the present head of its target branch. The trust "
                     "set is read there; read from the commit's own parent, a push of two commits could bring its own signer, and so could one for which the caller computes COMMIT^")
     if not a.require_objects:
         raise Usage('ci: --require-objects is missing: a CI must find the subject commit of every record in --repo (spec 11.4, rev 3 D4), or a '
@@ -1884,7 +1886,7 @@ def cmd_bootstrap(a, workdir):
     elif a.principal is not None or a.application is not None or a.pins is not None:
         raise Usage('--principal, --application and --pins belong to --policy %s' % OWNER_POLICY)
     if not a.target:
-        raise Usage('bootstrap: --target is missing: give the head of the target branch before the push, or the base of the pull request. '
+        raise Usage('bootstrap: --target is missing: give the head of the target branch before the push or, for a pull request, the present head of its target branch. '
                     'Without it nothing says that the signed commit is the only one that lands')
     git = Git(a.repo)
     c = git.commit(a.commit)

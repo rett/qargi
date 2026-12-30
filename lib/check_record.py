@@ -2192,8 +2192,8 @@ class GitRepo:
 
     def ci(self, commit, digest, env, target, ref=None, checks=None):
         """CI acceptance (spec 11.4) of COMMIT against the record ref (default refs/check-record/1/<tree>) as this repository holds
-        it -> (CiResult, tree, base). The trust set is read from target, the head of the target branch before the push or the base of the
-        pull request, never from the commit's own parent: a push of two commits could then bring its own signer."""
+        it -> (CiResult, tree, base). The trust set is read from target, the head of the target branch before the push or, for a pull request,
+        the present head of its target branch, never from the commit's own parent: a push of two commits could then bring its own signer."""
         if not target:
             raise UsageError('CI needs the target: the trust set is read there, not from the parent of the commit it judges')
         g = self.graft_file()
