@@ -1680,6 +1680,56 @@
         {"verbs": ["guard"], "text": "[member-hook-stale] qargi guard: the hook command names no project (--project P --roles a,b) and this call is made in a member's run (QARGI_MEMBER_RUN is set), so the guard cannot tell whether the member sandbox holds the member; refusing every call until the member is refreshed (qargi agent refresh NAME --project P), which writes its project and roles into the hook command."}
       ]
     },
+    "member-run-owner": {
+      "rule": "One agent works in one run, and one run has one agent",
+      "why": "members of a session all start in the project's directory, so the run is known only by the path a call names; the first call that names a run ties the agent to it, and without that a member could reach the run of another one of its role",
+      "class": "guard",
+      "exit": 2,
+      "status": "live",
+      "fields": {},
+      "message": "the run is another agent's, or the agent has another run",
+      "next": {"lead": "work in your own run only, the RUN of your task block, or stop and report it: when you were sent into a second run, the lead starts a new agent for that one (a reassign does not help); when another agent holds your run, the lead frees it with qargi local reassign RUN", "host": "work in your own run only, the RUN of your task block, or stop and report it: when you were sent into a second run, the lead starts a new agent for that one (a reassign does not help); when another agent holds your run, the lead frees it with qargi local reassign RUN"},
+      "sites": [
+        {"verbs": ["guard"], "text": "[member-run-owner] qargi guard: the run RUN belongs to another agent."},
+        {"verbs": ["guard"], "text": "[member-run-owner] qargi guard: this agent works in the run RUN, and an agent works in one run."},
+        {"verbs": ["guard"], "text": "[member-run-owner] qargi guard: the lead took the run RUN from this agent (qargi local reassign)."},
+        {"verbs": ["guard"], "text": "[member-run-owner] qargi guard: the run RUN was just taken from this agent."},
+        {"verbs": ["guard"], "text": "[member-run-owner] qargi guard: the call reaches more than one run (RUN, RUN), and an agent works in one run."}
+      ]
+    },
+    "member-run-owner-record": {
+      "rule": "The record of the agents and their runs is readable and writable, and by its owner alone",
+      "why": "a call that cannot be tied to one agent and one run could be a call in another member's run",
+      "class": "guard",
+      "exit": 2,
+      "status": "live",
+      "fields": {},
+      "message": "the record of the agents and their runs cannot be used",
+      "next": {"lead": "report it in your task output; the lead looks at the file the text names, and starts a new agent for the run after qargi local reassign RUN", "host": "report it in your task output; the lead looks at the file the text names, and starts a new agent for the run after qargi local reassign RUN"},
+      "sites": [
+        {"verbs": ["guard"], "text": "[member-run-owner-record] qargi guard: the record of the agents and their runs: FILE cannot be read (WHY); refusing the call."},
+        {"verbs": ["guard"], "text": "[member-run-owner-record] qargi guard: the record of the agents and their runs: FILE cannot be written (WHY); refusing the call."},
+        {"verbs": ["guard"], "text": "[member-run-owner-record] qargi guard: the record of the agents and their runs: FILE cannot be removed (WHY); refusing the call."},
+        {"verbs": ["guard"], "text": "[member-run-owner-record] qargi guard: the record of the agents and their runs: DIR cannot be made (No such file or directory); refusing the call."},
+        {"verbs": ["guard"], "text": "[member-run-owner-record] qargi guard: the record of the agents and their runs: DIR cannot be used (WHY); refusing the call."},
+        {"verbs": ["guard"], "text": "[member-run-owner-record] qargi guard: the record of the agents and their runs: DIR is no directory that only its owner writes; refusing the call."}
+      ]
+    },
+    "member-agent-id": {
+      "rule": "The hook's input names the agent that makes the call",
+      "why": "two agents of one member differ in nothing else, so without the id nothing keeps them apart; a session that was itself started as an agent has the member's name and no id",
+      "class": "guard",
+      "exit": 2,
+      "status": "live",
+      "fields": {},
+      "message": "the hook's input names no agent",
+      "next": {"lead": "report it in your task output; the administrator corrects the managed hook or the runtime's definition, a client too old to name the agent in the hook's input is updated, and a member is started as an agent of a session, not as the session itself", "host": "report it in your task output; the administrator corrects the managed hook or the runtime's definition, a client too old to name the agent in the hook's input is updated, and a member is started as an agent of a session, not as the session itself"},
+      "sites": [
+        {"verbs": ["guard"], "text": "[member-agent-id] qargi guard: the hook's input names no agent (/agent_id is missing, empty or no id); refusing the call."},
+        {"verbs": ["guard"], "text": "[member-agent-id] qargi guard: the definition of the runtime RUNTIME does not say where its hook names the agent (barrier.hook.agent_pointer); refusing the call."},
+        {"verbs": ["guard"], "text": "[member-agent-id] qargi guard: the hook's input names no agent, and the call works in the run RUN; refusing the call."}
+      ]
+    },
     "member-managed": {
       "rule": "Under a managed hook every call is tied to one registered member, or refused",
       "why": "where managed settings let only the administrator's hooks run, the member's own hook command, which names its project, roles and class, does not run; the managed hook knows the member by name and by the directory of its session, and members of several projects have the same name",

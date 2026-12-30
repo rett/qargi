@@ -51,6 +51,7 @@
     "local clean": {"class": "ask", "group": "loss", "why": "what cannot be archived is gone when it is removed", "undo": "unpack the archive in STATE/runs-archive, which the output names; none for what was removed without one", "go": "cleaning up merged runs and branches (branch prune), and a discarded run once archived"},
     "local close": {"class": "go", "say": "members on this machine: their files, runs and work", "why": "the work stays on task branches", "undo": "drop the task branch"},
     "local prepare": {"class": "go", "say": "members on this machine: their files, runs and work", "why": "the work stays on task branches", "undo": "drop the task branch"},
+    "local reassign": {"class": "go", "say": "members on this machine: their files, runs and work", "why": "the run goes to a new agent; nothing in it changes", "undo": "none: the agent that was let go gets no run again; start a new agent for the run"},
     "local report": {"class": "go", "say": "members on this machine: their files, runs and work", "why": "the work stays on task branches", "undo": "drop the task branch"},
     "local run": {"class": "go", "say": "members on this machine: their files, runs and work", "why": "the work stays on task branches", "undo": "drop the task branch"},
     "local verify": {"class": "go", "say": "members on this machine: their files, runs and work", "why": "the work stays on task branches", "undo": "drop the task branch"},
