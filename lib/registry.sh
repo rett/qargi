@@ -57,6 +57,7 @@ init_cloud() {
   local d name rec run sid pj
   d=$(ant beta:deployments retrieve --deployment-id "$DEP" 2>/dev/null) || die "cannot read deployment $DEP"
   [ "$(jq -r '.archived_at' <<<"$d")" = null ] || die "deployment is archived"
+  name=${NAME:-$(slug "$(jq -r '.name' <<<"$d")")}; need_repo_url "${name%%-*}" "instances init"
   local ag aid aver cur_m cur_e new_m new_e
   if [ -n "$BUDGET" ]; then
     ant beta:deployments update --deployment-id "$DEP" \
@@ -81,7 +82,6 @@ init_cloud() {
     ag=$(ant beta:agents retrieve --agent-id "$aid" 2>/dev/null)
     echo "agent updated to v$(jq -r .version <<<"$ag"); deployment now pins v$(jq -r .agent.version <<<"$d")"
   fi
-  name=${NAME:-$(slug "$(jq -r '.name' <<<"$d")")}
   [ -n "$name" ] || usage_die "empty instance name; pass --name"
   split_instance "$name"
   rec=$(jq -n --argjson d "$d" --argjson ag "$ag" --arg t "$(now)" '{

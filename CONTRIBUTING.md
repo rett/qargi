@@ -1,5 +1,7 @@
 # Contributing
 
+Report a security problem in private, not in an issue: [SECURITY.md](SECURITY.md) says how.
+
 ## Branching (git-flow)
 
 - `master` holds released versions only; every release is a tag.

@@ -821,6 +821,11 @@ die() { echo "qargi: $*" >&2; exit 1; }
 # fail MESSAGE...: a failure that is not a rule (a tool that did not run, a file that cannot be written): the output and the exit status of die. tests/refusal-sites.txt
 # counts the die calls that are not yet either this or a refusal, and the count may only go down.
 fail() { echo "qargi: $*" >&2; exit 1; }
+url_signed_in() { # URL
+  local rc=0
+  printf '%s' "$1" | python3 -I "$(dirname "$0")/attach.py" holds-sign-in || rc=$?
+  case $rc in 0) return 0;; 3) return 1;; *) fail "whether the address of the repository holds a sign-in could not be told; nothing was done";; esac
+}
 # no_commit_why GIT OID -> for a caller that could not get the commit OID leads to (GIT is its function that runs git in the repository): `points at no commit`
 # only when git reads every object on the way and the last one, a tree or a blob; else `cannot be read: REASON`, git's own reason in printable ASCII. An object that is
 # corrupt or missing is thus never said to be of another kind, or a tag that is not there
@@ -1147,6 +1152,12 @@ except OSError as e:
 }
 
 now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
+
+# need_repo_url PROJECT VERB: for a verb that hands the repository to a cloud agent or asks its host about it, before it calls either. A name with no stored
+# answers passes: the verb says that itself.
+need_repo_url() {
+  if jq -e '.repo.url == ""' "$DA_CONF/projects/$1.json" >/dev/null 2>&1; then refuse project-no-url verb="$2" project="$1"; fi
+}
 
 # A cloud call that fails on an expired login should say so.
 ant_ok() {

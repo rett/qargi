@@ -908,12 +908,12 @@ class ProjectEnv(Base):
 
 
 class Tools(Base):
-    """flock and timeout: a host without one is told so, since the locks of the finishing verbs and the bound on a remote question depend on them."""
+    """flock, timeout and cmp: a host without one is told so."""
 
     def test_both_found_is_ok(self):
         rc, out, err = self.doctor()
         self.assertEqual(self.lines(out)["tools"][0], "ok", out)
-        self.assertIn("flock and timeout found on PATH", out)
+        self.assertIn("flock, timeout, cmp found on PATH", out)
 
     def test_a_missing_tool_warns_and_says_what_it_is_for(self):
         for gone in ("flock", "timeout"):
@@ -936,7 +936,9 @@ class Tools(Base):
         self.assertIn("timeout is not on PATH", c["detail"])
 
 
-UNSET_VERSION_GITLEAKS = '#!/bin/sh\necho "version is set by build process"\n'      # what some builds print for `gitleaks version`
+# what some builds print for `gitleaks version`, with the help of a `dir` the scan can use
+UNSET_VERSION_GITLEAKS = ('#!/bin/sh\ncase "$1" in dir) echo "      --max-archive-depth int";; '
+                          '*) echo "version is set by build process";; esac\n')
 
 
 class Gitleaks(Base):
@@ -996,19 +998,52 @@ class Gitleaks(Base):
         with mock.patch.object(D.shutil, "which", return_value=None):
             c = D.check_gitleaks()
         self.assertEqual(c["status"], "fail")
+        import gitleaks as GL
         with mock.patch.object(D.shutil, "which", side_effect=lambda n, **k: "/x/gitleaks" if n == "gitleaks" else None), \
-                mock.patch.object(D, "run", return_value=(0, "gitleaks version 9.8.7\n", "")):
+                mock.patch.object(GL, "_run", return_value=(0, "gitleaks version 9.8.7\n", "")):
             c = D.check_gitleaks()
         self.assertEqual((c["status"], c["detail"]), ("ok", "9.8.7 (/x/gitleaks)"))
+
+    def test_an_older_gitleaks_fails_with_the_lines_that_replace_it(self):
+        c = self.found(("gitleaks",) + self.PKG, gitleaks='#!/bin/sh\necho "gitleaks version 8.26.0"\n')
+        self.assertEqual(c["status"], "fail", c)
+        self.assertIn("8.26.0", c["detail"])
+        self.assertIn("older than 8.27.0", c["detail"])
+        self.assertIn("sha256sum -c -", "\n".join(c["fix"]))
+
+    def test_a_good_gitleaks_behind_an_older_one_is_named(self):
+        import gitleaks as GL
+        with tempfile.TemporaryDirectory() as home:
+            old, good = os.path.join(home, "old"), os.path.join(home, ".local/bin")
+            for d, v in ((old, "8.26.0"), (good, "8.30.1")):
+                os.makedirs(d)
+                script(os.path.join(d, "gitleaks"), '#!/bin/sh\necho "gitleaks version %s"\n' % v)
+            with mock.patch.dict(os.environ, HOME=home, PATH=os.pathsep.join((old, good, "/usr/bin"))):
+                c = D.check_gitleaks()
+                self.assertEqual(GL.problem(os.path.join(good, "gitleaks")), None)
+            self.assertEqual(c["status"], "fail", c)
+            self.assertIn("~/.local/bin/gitleaks is new enough, but PATH finds the older one first and that one is used", c["detail"])
+            self.assertIn("export PATH=", c["fix"][-1])
+
+    def test_a_build_without_a_version_that_lacks_what_the_scan_needs_fails(self):
+        c = self.found(("gitleaks",) + self.PKG, gitleaks='#!/bin/sh\necho "version is set by build process"\n',
+                       pacman='#!/bin/sh\necho "gitleaks 8.30.1-1"\n')
+        self.assertEqual(c["status"], "fail", c)
+        self.assertIn("tells no version", c["detail"])
+
+    def test_the_minimum_itself_is_usable(self):
+        c = self.found(("gitleaks",) + self.PKG, gitleaks='#!/bin/sh\necho "gitleaks version 8.27.0"\n')
+        self.assertEqual(c["status"], "ok", c)
 
     def test_the_package_managers_are_asked_in_turn(self):
         asked = []
 
-        def fake_run(argv, **k):
+        def fake_run(argv):
             asked.append(os.path.basename(argv[0]))
             return (0, "version is set by build process\n", "") if argv[1:] == ["version"] else (1, "", "") if argv[0] == "pacman" else (0, "1:8.16.0-1\n", "")
-        with mock.patch.object(D.shutil, "which", return_value="/x/prog"), mock.patch.object(D, "run", side_effect=fake_run):
-            self.assertEqual(D.gitleaks_version("/x/gitleaks"), "8.16.0")
+        import gitleaks as GL
+        with mock.patch.object(GL.shutil, "which", return_value="/x/prog"), mock.patch.object(GL, "_run", side_effect=fake_run):
+            self.assertEqual(GL.shown_version("/x/gitleaks"), "8.16.0")
         self.assertEqual(asked, ["gitleaks", "pacman", "dpkg-query"])
 
 
@@ -2158,6 +2193,12 @@ class Install(Base):
         self.assertEqual(c["status"], "warn", c)
         self.assertIn("no user runtime is recorded in install.d", c["detail"])
 
+    def test_the_command_installed_alone_is_ok(self):
+        self.install()
+        c = self.check()
+        self.assertEqual(c["status"], "ok", c)
+        self.assertIn("no user runtime recorded (the command alone", c["detail"])
+
     def test_a_project_install_alone_is_ok(self):
         proj = os.path.join(self.t, "proj")
         self.install("claude-code", project=proj)
@@ -2205,7 +2246,8 @@ class Checkout(unittest.TestCase):
         self.assertEqual(len(installs), 3)
         for l in installs:
             self.assertIn("bubblewrap", l)
-            self.assertRegex(l, r"\bgitleaks\b")
+            # Debian's and Ubuntu's gitleaks is too old: the bootstrap then prints the lines that fetch one (lib/gitleaks.py)
+            self.assertRegex(l, r"\bcurl ca-certificates\b" if "apt-get" in l else r"\bgitleaks\b")
             self.assertIn("util-linux", l)
             self.assertIn("coreutils", l)
 
@@ -2253,6 +2295,10 @@ class Checkout(unittest.TestCase):
         withpkg = farm(gone - {"pacman"}, {"gitleaks": UNSET_VERSION_GITLEAKS, "pacman": '#!/bin/sh\necho "gitleaks 8.1.2-3"\n'})
         r = subprocess.run(["make", "-s", "doctor"], cwd=ROOT, capture_output=True, text=True, stdin=subprocess.DEVNULL, env=dict(os.environ, PATH=withpkg))
         self.assertRegex(r.stdout, r"(?m)^ok: gitleaks 8\.1\.2$")
+        old = farm(gone, {"gitleaks": '#!/bin/sh\necho "gitleaks version 8.26.0"\n'})
+        r = subprocess.run(["make", "-s", "doctor"], cwd=ROOT, capture_output=True, text=True, stdin=subprocess.DEVNULL, env=dict(os.environ, PATH=old))
+        self.assertRegex(r.stdout, r"(?m)^fail: gitleaks 8\.26\.0 \(.*\) is older than 8\.27\.0")
+        self.assertNotEqual(r.returncode, 0, "a too old scanner fails make doctor")
         absent = farm(gone, {})
         r = subprocess.run(["make", "-s", "doctor"], cwd=ROOT, capture_output=True, text=True, stdin=subprocess.DEVNULL, env=dict(os.environ, PATH=absent))
         self.assertRegex(r.stdout, r"(?m)^missing: gitleaks is not installed$")

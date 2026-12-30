@@ -30,6 +30,10 @@ Eleven skills, all prefixed `qargi-`, drive one `qargi` command. A lead loads a 
 | `/qargi-team` | a team on one task: a lead coordinating members for build, write and review; led by this session, a cloud lead, or a lead started in the console |
 | `/qargi-session` | the lead's handoff to a fresh session: `qargi marshal handoff` writes the note from stored state, the new session reports what it believes before it does anything |
 
+`/qargi-task` is the Claude Code slash command of the `qargi-task` skill; another lead loads that skill by name or runs the verbs
+it describes (`qargi local prepare`, `qargi local run`, `qargi local verify`); a Codex lead's setup is in
+[Codex as the lead](../members-and-providers/codex.md#codex-as-the-lead).
+
 ## Answers and verbs the lead reaches for
 
 The skills drive the verbs above; these answers and verbs are the lead's too (a member's guard refuses them), and their pages hold the detail:

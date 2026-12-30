@@ -16,6 +16,16 @@ chk() { # name expected(0|1) jq-filter
 }
 chk "valid template"                0 '.'
 chk "placeholder repo url"          1 '.repo.url="https://github.com/OWNER/REPO"'
+L='.repo.path="/srv/demo" | .repo.url=""'
+chk "no repo url: a local repository"         0 "$L"
+chk "no repo url: a local runtime only"       0 "$L"' | .models.provider={local:"claude-code"}'
+chk "no repo url: a name that serves local only" 0 "$L"' | .models.provider="claude-code"'
+chk "no repo url: a cloud runtime"            1 "$L"' | .models.provider={local:"claude-code",cloud:"claude-platform"}'
+chk "no repo url: a family that serves cloud" 1 "$L"' | .models.provider="claude"'
+chk "no repo url: a provider that is not known" 1 "$L"' | .models.provider="nosuch"'
+chk "no repo url: and no repo.path"           1 "$L"' | .repo.path=""'
+chk "repo.url: null"                          1 "$L"' | .repo.url=null'
+chk "repo.url: absent"                        1 "$L"' | del(.repo.url)'
 chk "no long-lived branches"        1 '.repo.long_lived=[]'
 chk "repo.detached: a branch name"  0 '.repo.detached=["docs-site","site/pages"]'
 chk "repo.detached: not a list"     1 '.repo.detached="docs-site"'
@@ -1505,4 +1515,38 @@ out=$(BASH_ENV=$T/reap.sh $DA project remove rmw --plan "$tok" --approved "retir
   && [ -z "$(find "$T/c" -maxdepth 1 -name 'agents.json.tmp*')" ]; } \
   && ok "project remove: a shell that has lost the status of a reader that ended early still removes the members' entries, every other line of agents.json written back byte for byte" \
   || no "project remove, reaped reader: rc=$rc $out; $(cmp "$T/agents.without" "$T/c/agents.json" 2>&1)"
+
+# --- a repository without a remote: stored without --url, and refused by what needs a URL before anything outside is asked
+NR=$T/norem; git init -q -b main "$NR"; $G -C "$NR" commit -q --allow-empty -m one
+tok=$($DA project attach "$NR" --name norem --methodology plain --provider-local fakelink | tokp)
+out=$($DA project attach "$NR" --name norem --methodology plain --provider-local fakelink --plan "$tok" --approved test 2>&1); rc=$?
+{ [ $rc = 0 ] && [ "$(jq -c .repo.url "$T/c/projects/norem.json")" = '""' ] && $DA project validate norem >/dev/null 2>&1; } \
+  && ok "attach stores a repository that has no origin without --url, and the project is valid" || no "attach without origin: rc=$rc $out"
+mkdir -p "$T/noant"; printf '#!/bin/sh\necho called >> %q\nexit 1\n' "$T/ant.called" > "$T/noant/ant"; cp "$T/noant/ant" "$T/noant/gh"; chmod 755 "$T/noant/ant" "$T/noant/gh"
+nourl() { # VERB ARG...
+  local v=$1 out rc; shift
+  out=$(cd "$T" && PATH=$T/noant:$PATH $DA "$@" 2>&1); rc=$?
+  { [ $rc = 1 ] && grep -qF "[project-no-url]" <<<"$out" && grep -qF "$v needs the URL" <<<"$out" && grep -qF "qargi project set norem repo.url URL" <<<"$out" && [ ! -e "$T/ant.called" ]; } \
+    && ok "without a URL $v is refused, and names the answer to set" || no "no url, $v: rc=$rc $out"
+}
+nourl "provision plan" provision plan norem-build
+nourl "provision apply" provision apply norem-build --asked "use norem-build" --plan x --approved test
+nourl send send norem-build "do it" --label one --asked "use norem-build"
+nourl start start norem-build --asked "use norem-build"
+nourl "credential check" credential check norem
+echo y > "$T/tty.in"; : > "$T/tty.out"
+QARGI_TTY_IN=$T/tty.in QARGI_TTY_OUT=$T/tty.out nourl "lead grant" lead grant norem
+[ ! -s "$T/tty.out" ] && ok "and lead grant put no question first" || no "lead grant asked: $(cat "$T/tty.out")"
+# instances init learns the project from the deployment's name, so it reads that one record first: the stub answers it, and records every call
+mkdir -p "$T/depant"; printf '#!/bin/sh\necho "$*" >> %q\ncase $* in "auth status") ;; *"deployments retrieve"*) echo %q;; *) exit 1;; esac\n' "$T/dep.log" '{"id": "depl_x", "name": "norem-build", "archived_at": null}' > "$T/depant/ant"; chmod 755 "$T/depant/ant"
+cp "$T/c/instances.json" "$T/inst.before"
+out=$(cd "$T" && PATH=$T/depant:$PATH $DA instances init --location cloud --deployment depl_x --asked "use norem-build" 2>&1); rc=$?
+{ [ $rc = 1 ] && grep -qF "[project-no-url]" <<<"$out" && grep -qF "instances init needs the URL" <<<"$out" && [ "$(grep -vc 'auth status\|deployments retrieve' "$T/dep.log")" = 0 ] && cmp -s "$T/inst.before" "$T/c/instances.json"; } \
+  && ok "instances init is refused after the read of the deployment: nothing registered, nothing else called" || no "instances init: rc=$rc $out; $(cat "$T/dep.log")"
+out=$($DA project set norem models.provider.cloud claude-platform 2>&1); rc=$?
+{ [ $rc != 0 ] && grep -q "repo.url is required while the project has a cloud runtime (claude-platform)" <<<"$out" && ! jq -e .models.provider.cloud "$T/c/projects/norem.json" >/dev/null; } \
+  && ok "a cloud runtime cannot be set while the project has no URL" || no "cloud without url: rc=$rc $out"
+$DA project set norem repo.url https://github.com/example/norem >/dev/null 2>&1 && $DA project set norem models.provider.cloud claude-platform >/dev/null 2>&1 || no "setup: a URL, then the cloud runtime"
+out=$($DA project set norem repo.url '""' 2>&1); rc=$?
+{ [ $rc != 0 ] && [ "$(jq -r .repo.url "$T/c/projects/norem.json")" = https://github.com/example/norem ]; } && ok "nor can the URL be taken away while it has one" || no "url taken away: rc=$rc $out"
 exit $fail
