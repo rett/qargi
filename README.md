@@ -38,7 +38,7 @@ tasks need a coding agent of your own: Claude Code and Codex are included, and a
   [Safety and its limits](docs/members-and-providers/README.md#what-the-guard-is).
 - `qargi setup` does not set up that check. Until you do, you or your agent session run the checks before a merge
   ([how to set it up](docs/flow/gate.md)).
-- A passing record says that the checks you declared passed on that exact tree, and nothing about other checks.
+- A passing record says that your declared checks passed on exactly the files it was made for, and nothing about other checks.
 - qargi is before version 1.0: commands can still change between releases ([changelog](CHANGELOG.md)).
 
 ## Read more
