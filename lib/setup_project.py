@@ -1,7 +1,7 @@
 """`qargi setup [DIR]`: a front for `project attach`, `project set` of the members' runtime and `agent add`, with one plan, one token and one approval.
 
-It approves nothing itself: each verb it runs gets the owner's words of the call, and the plan names every one of them, since the token stands for all. It stores
-nothing on its own, so a set-up that stopped half way is seen from what is stored: the next plan holds what is left."""
+It approves nothing itself: `project attach`, the one verb of them that asks, gets the owner's words of the call with a token of its own, and the plan names every
+verb, since the token stands for all. It stores nothing on its own, so a set-up that stopped half way is seen from what is stored: the next plan holds what is left."""
 import hashlib
 import json
 import os

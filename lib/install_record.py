@@ -450,7 +450,7 @@ def parse_plan(text, records):
             (parts[-1].dirs if k == "D" else parts[-1].cdirs).append(norm(f[1]))
         elif k == "L" and len(f) == 3:
             parts[-1].links.append((norm(f[1]), norm(f[2])))
-        elif k == "C" and len(f) >= 3 and all(x and "/" not in x and x not in (".", "..") for x in f[3:]):
+        elif k == "C" and len(f) >= 3 and all(x and not {"", ".", ".."} & set(x.split("/")) for x in f[3:]):
             parts[-1].copies.append((norm(f[1]), norm(f[2]), f[3:]))
         else:
             raise Refused("plan line %d: a malformed %s item" % (n, k))
@@ -474,12 +474,14 @@ def contents(src, dest):
 
 
 def copy_lines(path, src, names):
-    """The lines of a copy of src (or of the names inside src) at path, from the source tree: known before anything is copied."""
+    """The lines of a copy of src (or of the names inside src, paths below it) at path, from the source tree: known before anything is copied."""
     out = [("C", path, None)]
     for n in names:
         s = os.path.join(src, n)
         if not os.path.lexists(s):
             raise Refused("cannot copy %s: it is not there" % s)
+        for i in (i for i, c in enumerate(n) if c == "/"):
+            out.append(("d", os.path.join(path, n[:i]), None))
         if os.path.isdir(s) and not os.path.islink(s):
             out += [("d", os.path.join(path, n), None)] + contents(s, os.path.join(path, n))
         else:
@@ -616,7 +618,7 @@ def apply(conf, text, force, say=None):
         for p, src, names in part.copies:
             if names:
                 os.mkdir(p)
-                run(["cp", "-r", "--"] + [os.path.join(src, n) for n in names] + [p + "/"])
+                run(["cp", "-r", "--parents", "--"] + names + [p + "/"], cwd=src)
             else:
                 run(["cp", "-r", "--", src, p])
         write(part.path, part.header, part.final)
@@ -723,8 +725,8 @@ def programs(definitions):
     return out
 
 
-def run(argv):
-    r = subprocess.run(argv, capture_output=True, text=True)
+def run(argv, cwd=None):
+    r = subprocess.run(argv, capture_output=True, text=True, cwd=cwd)
     if r.returncode:
         raise Refused("%s failed: %s" % (" ".join(argv[:3]), r.stderr.strip()))
 

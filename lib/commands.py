@@ -278,7 +278,7 @@ COMMANDS = {
         "desc": ("It makes a throwaway directory, ~/.cache/qargi-try/N (below XDG_CACHE_HOME when that is set), with a small repository, a signing key and a data directory of its own, and runs the "
                  "verbs of a task there. The stand-in answers with prepared patches. The first one breaks a function and reports success all the same: qargi runs the check on the exact tree, "
                  "and main does not move. The second one is right, and its merge is let in by the signed record of the pass. It takes well under a minute. "
-                 "Nothing is written to your ~/.qargi, and QARGI_HOME, QARGI_CONF, QARGI_STATE and the other variables of qargi are not handed on. "
+                 "Nothing is written to your ~/.qargi, and QARGI_HOME, QARGI_CONF, QARGI_STATE and the other variables of qargi are not handed on, but for QARGI_BWRAP, which names the program of the sandbox and no data. "
                  "Two of the verbs take the owner's words; qargi gives them itself (qargi try: throwaway project), for the project in the directory it has just made and for no other. "
                  "The stand-in is a runtime in such a directory only: elsewhere qargi does not know its name. "
                  "First it checks this machine as qargi doctor does (git, gitleaks, the tools, bubblewrap and the sandboxes). When something is missing it prints that row with its fix and exits 1, "

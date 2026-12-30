@@ -388,7 +388,7 @@ if [ "$mode" = user ]; then
   if [ -n "$copy" ]; then
     item D "$(dirname "$data")"
     # shellcheck disable=SC2086  # the list is words
-    item C "$data" "$here" $tool_dirs
+    item C "$data" "$here" $tool_dirs tests/conformance/check-record/verify-record.py   # qargi try --verify-lines names that program
     item L "$cmd" "$data/bin/qargi"
     item C "$manpage" "$here/man/qargi.1"; item C "$completion" "$here/completions/qargi.bash"
     item C "$zshcomp" "$here/completions/_qargi"; item C "$fishcomp" "$here/completions/qargi.fish"

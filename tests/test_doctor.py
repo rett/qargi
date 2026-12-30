@@ -1022,7 +1022,7 @@ class Gitleaks(Base):
                 c = D.check_gitleaks()
                 self.assertEqual(GL.problem(os.path.join(good, "gitleaks")), None)
             self.assertEqual(c["status"], "fail", c)
-            self.assertIn("%s/gitleaks is new enough, but PATH finds the older one first and that one is used" % good, c["detail"])
+            self.assertIn("~/.local/bin/gitleaks is new enough, but PATH finds the older one first and that one is used", c["detail"])
             self.assertIn("export PATH=", c["fix"][-1])
 
     def test_a_build_without_a_version_that_lacks_what_the_scan_needs_fails(self):
