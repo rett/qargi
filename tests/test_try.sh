@@ -103,7 +103,7 @@ out=$(XDG_CACHE_HOME=$T/x3 "$T2/bin/qargi" try 2>&1); rc=$?
 # --- killed while a command of it still works, and a place that others may rename
 T3=$T/tool3; cp -r "$TOOL" "$T3"; sed -i 's/^if __name__ == "__main__":/&\n    __import__("time").sleep(6)/' "$T3/lib/first-task/stand-in/member.py"
 XDG_CACHE_HOME=$T/x4 "$T3/bin/qargi" try >/dev/null 2>&1 & pid=$!
-for _ in $(seq 600); do grep -qs "qargi local run" "$T/x4/qargi-try/1/log/commands.txt" && break; sleep 0.1; done; sleep 1
+for _ in $(seq 600); do compgen -G "$T/x4/qargi-try/1/runs/*/dispatch.json" >/dev/null && break; sleep 0.1; done
 kill -9 "$pid"; wait "$pid" 2>/dev/null
 out=$(XDG_CACHE_HOME=$T/x4 "$DA" try --clean 2>&1); rc=$?
 { [ $rc = 1 ] && [ -d "$T/x4/qargi-try/1/home" ] && grep -q "still runs: left alone" <<<"$out"; } && ok "after a kill --clean leaves the directory while a command works in it" || no "clean, killed: rc=$rc $out"
