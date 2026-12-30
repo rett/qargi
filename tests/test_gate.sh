@@ -196,6 +196,22 @@ run runner --commit "$S1" --checks "$T/pass" --trust "$T/trust" --sandbox dot
 { [ "$RC" = 2 ] && grep -q "PATH entry '' " "$T/e" && [ "$(records)" = "$before" ] && [ "$(subjects)" = 0 ] && [ -z "$(ls -A "$PR")" ]; } \
   && ok "a PATH with an empty entry in the profile: exit 2, nothing written" || { no "profile PATH (rc=$RC)"; shown; }
 
+# --- 9c-3. the caller's PATH is judged before git, ssh-keygen or anything else is looked up there, in every verb and also when the profile has a PATH of its own
+SHA_SETP=$(python3 -I "$CRD/profile.py" write setp --dir "$P" --set "PATH=$PATH")
+printf 'none %s\nsetp %s\n' "$SHA_NONE" "$SHA_SETP" > "$T/trust/sandbox_profiles"
+mkdir "$T/cwd"; for f in git ssh-keygen; do printf '#!/bin/sh\necho "$0" >> "%s"\nexec "%s" "$@"\n' "$T/ran" "$(command -v "$f")" > "$T/cwd/$f"; chmod 755 "$T/cwd/$f"; done
+incwd() { (cd "$T/cwd" && PATH=.:$PATH python3 -I "$ROOT/lib/gate.py" "$@"); }
+for v in "run --commit $S1 --checks $T/pass --key $KEY --profiles $P --trust $T/trust --sandbox setp" "check --commit $S1 --checks $T/pass" gc-subjects \
+         "merge --into main --from main --checks $T/pass --key $KEY -- true {expect-tree}"; do
+  rm -f "$T/ran"
+  # shellcheck disable=SC2046,SC2086
+  run incwd ${v%% *} --repo "$R" --ledger "$L" $(cut -s -d' ' -f2- <<<"$v")
+  { [ "$RC" = 2 ] && grep -q "PATH entry '\.' " "$T/e" && [ ! -e "$T/ran" ]; } && ok "PATH=.:... with gate ${v%% *}: exit 2 before a program is started from there" \
+    || { no "PATH=. with ${v%% *} (rc=$RC, started: $(sort "$T/ran" 2>/dev/null | uniq -c | tr '\n' ' '))"; shown; }
+done
+rm -f "$T/ran"; run incwd key --key "$KEY"
+{ [ "$RC" = 2 ] && [ ! -e "$T/ran" ]; } && ok "and with gate key" || { no "PATH=. with key (rc=$RC)"; shown; }
+
 # --- 9d. an error between the pending record and the first step that is not an OSError (a ValueError planted in the making of the
 # private clone) is an aborted run as well: error, exit 1, an aborted record, so the key has no verdict and the next run passes
 printf 'a true\nb true\n' > "$T/abort"
@@ -351,6 +367,14 @@ tgt=$(g rev-parse tgt)
 run merge
 { [ "$RC" = 1 ] && word refused && grep -q 'already merged' "$T/e" && [ "$(g rev-parse tgt)" = "$tgt" ]; } \
   && ok "the same merge again is refused, exit 1, and the target stays" || { no "second merge (rc=$RC)"; shown; }
+# a record ref with a merge commit in its history: the run says that CI takes no pass of the tree while it is there, and its word stays
+BRG=$T/remg.git; mkbare "$BRG" || no "cannot make the bare remote $BRG"
+rungm() { gate run --repo "$R" --ledger "$T/LG" --private-root "$PR" --key "$KEY" --profiles "$P" --checks "$T/pass" --sandbox none --commit "$S1" --remote "$BRG"; }
+run rungm; ref=refs/check-record/1/$TREE_S1; tip=$(git -C "$BRG" rev-parse "$ref")
+{ [ "$RC" = 0 ] && ! grep -q 'more than one parent' "$T/e"; } && ok "(setup) a record ref with no merge gives no warning" || { no "run --remote (rc=$RC)"; shown; }
+two=$(g commit-tree "$tip^{tree}" -m 'another root') && mc=$(g commit-tree "$tip^{tree}" -p "$tip" -p "$two" -m 'a merge') && g push -q "$BRG" "$mc:$ref"
+run rungm
+{ [ "$RC" = 0 ] && word pass && grep -q "more than one parent in its history ($mc)" "$T/e"; } && ok "a merge commit in the record ref is named on standard error" || { no "merge in the record ref (rc=$RC)"; shown; }
 # merge --remote: a merge of its own (tgt2 gets src2 = S1 plus side2.txt) against a bare remote that holds main and a tag: it lands
 # locally, and the remote gets the records of the merge tree as one new root commit of refs/check-record/1/<merge tree>, a fast-forward
 # from nothing, with no branch or tag of the remote changed or added (the merged branch is not pushed)

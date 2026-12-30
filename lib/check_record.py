@@ -134,6 +134,7 @@ MAX_RECORD = 1048576
 MAX_SIG = 2048
 MAX_LOCK_WAIT = 60
 TRUST_FILES = ('allowed_signers', 'sandbox_profiles', 'envs')
+PRIVATE_PREFIX = 'check-record.'
 RESULTS = ('pending', 'pass', 'fail', 'aborted')
 STEP_REASONS = ('no-containment', 'exit', 'left-processes', 'worktree-changed', 'ignored-outside', 'ignored-special', 'repo-changed',
                 'error')
@@ -470,7 +471,7 @@ def make_private(root, checks_path, pin_paths=()):
         if name in names:
             raise UsageError('two pins are named %s' % name)
         names.append(name)
-    d = tempfile.mkdtemp(prefix='check-record.', dir=root)
+    d = tempfile.mkdtemp(prefix=PRIVATE_PREFIX, dir=root)
     try:
         os.chmod(d, 0o700)
         copy = os.path.join(d, 'checks')

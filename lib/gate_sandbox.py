@@ -325,15 +325,14 @@ def overlay_binds(profile):
 
 
 def protected_paths(key_file=None, ledger=None, profiles_dir=None, private_dir=None, repo_worktree=None, common_git_dir=None,
-                    xdg_runtime_dir=None, state_dirs=(), main_worktree=None):
+                    xdg_runtime_dir=None, state_dirs=(), main_worktree=None, worktrees=()):
     """The protected paths of spec 6.4: the directory holding the signing key, the ledger, the profiles directory, the implementation's state and
     configuration directories, the private directory, the real repository's working tree and common git directory, $XDG_RUNTIME_DIR, and the
-    main working tree (main_worktree) when --repo is a linked worktree: the main working tree lies beside the common git directory, outside the
-    linked one, and is hidden like it wherever it lies (each protected path gets a tmpfs of its own in the view unless a hidden area holds it).
-    Absolute, normalised; empty values are left out."""
+    main working tree (main_worktree) and every linked one (worktrees), wherever it lies (each protected path gets a tmpfs of its own in the view
+    unless a hidden area holds it). Absolute, normalised; empty values are left out."""
     out = []
     for p in [os.path.dirname(os.path.abspath(key_file)) if key_file else None, ledger, profiles_dir, private_dir, repo_worktree, main_worktree,
-              common_git_dir, xdg_runtime_dir, *state_dirs]:
+              *worktrees, common_git_dir, xdg_runtime_dir, *state_dirs]:
         if p:
             p = os.path.normpath(os.path.abspath(p))
             if p not in out:
@@ -406,12 +405,47 @@ def refuse_root(profile):
 
 # ------------------------------------------------------------------------------------------------------------------------------- environment
 
-def bad_path_entry(path_value):
-    """The first entry of PATH that leads into the directory of the step, or None: an empty or relative one is looked up there, and /proc
-    holds links to it (/proc/self/cwd). An unset PATH (None) has no entry; an empty one is one empty entry."""
+def _places(path):
+    """Each link on the way to PATH, and the place PATH ends in, as a step's view has them (/dev/fd is a link there on every host). It stops at a
+    place below /proc: what its links lead to depends on the process that looks."""
+    cur, todo, links = "/", path.split("/")[::-1], 0
+    while todo and links <= 40 and not inside(cur, "/proc"):
+        name = todo.pop()
+        if name in ("", "."):
+            continue
+        p = os.path.dirname(cur) if name == ".." else os.path.join(cur, name)
+        try:
+            to = "/proc/self/fd" if p == "/dev/fd" else os.readlink(p)
+        except OSError:
+            cur = p
+            continue
+        yield p
+        links += 1
+        todo += to.split("/")[::-1]
+        cur = "/" if to.startswith("/") else cur
+    if links <= 40:                        # else the kernel gives up too, and finds nothing
+        yield cur
+
+
+def path_fault(path_value, trees=(), private=(), overlays=()):
+    """The first entry of PATH that lets the tree under test, or an earlier step, name the shell or a tool of a step, with the reason, or None.
+    trees are directories that hold files of the repository, private is what the names of private clones start with, overlays the paths of
+    the overlay binds, which keep for every later step what one step writes. An unset PATH (None) has no entry; an empty one is one empty entry."""
+    trees = {q for p in trees if p for q in _forms(p)} - {"/"}
+    overlays = {q for p in overlays for q in _forms(p)}
     for e in (path_value.split(":") if path_value is not None else ()):
-        if not e.startswith("/") or (os.path.normpath(e).lstrip("/") + "/").startswith("proc/"):
-            return e
+        if not e.startswith("/"):
+            return "%s (%s: it is looked up in the directory of the step)" % (ascii(e), "relative" if e else "empty")
+        places = [os.path.normpath("/" + e.lstrip("/")), *_places(e)]
+        for p in places:
+            if p == "/proc" or inside(p, "/proc"):
+                return "%s (it leads through /proc, which has links to the directory of the step)" % ascii(e)
+            root = next((r for r in trees if p == r or inside(p, r)), None) or next((r + "*" for r in private if p.startswith(r)), None)
+            if root:
+                return "%s (inside %s, which holds files of the repository)" % (ascii(e), ascii(root))
+            o = next((o for o in overlays if p == o or inside(p, o) or p in (places[0], places[-1]) and inside(o, p)), None)
+            if o:
+                return "%s (it is, contains or lies in the overlay bind %s, where a step can leave a tool for the next)" % (ascii(e), ascii(o))
     return None
 
 

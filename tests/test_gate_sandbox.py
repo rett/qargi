@@ -493,6 +493,12 @@ class LinkedWorktree(unittest.TestCase):
         self.assertIn("protected path %s" % self.main, str(c.exception))
         self.assertEqual(self.protected(self.wt), self.protected(None))           # not a linked worktree: nothing more
 
+    def test_every_worktree_of_the_list_is_protected(self):
+        self.assertEqual(self.gate.Repo(self.main).worktrees, [self.main, self.wt])
+        self.assertEqual(self.gate.Repo(self.wt).worktrees, [self.main, self.wt])
+        self.assertEqual(self.gate.Repo(self.bwt).worktrees, [self.bare, self.bwt])
+        self.assertIn(self.wt, G.protected_paths(repo_worktree=self.main, worktrees=self.gate.Repo(self.main).worktrees))
+
     def test_the_view_hides_it_wherever_it_lies(self):
         """With no shared area and no home above it (mocked: where the test directory lies would otherwise hide it), the main working
         tree gets a tmpfs of its own; without main_worktree it would stay visible."""
@@ -527,12 +533,25 @@ class Environment(unittest.TestCase):
         with self.assertRaises(ValueError):
             G.step_env(p, caller, "/h", "/t", dict(gate_vars(), GATE_EXTRA="x"))
 
-    def test_bad_path_entry(self):
-        for good in (None, "/usr/bin", "/usr/bin:/bin/", "/process/bin", "/usr/../bin"):
-            self.assertIsNone(G.bad_path_entry(good), good)
-        for path, bad in (("", ""), (":/bin", ""), ("/bin:", ""), ("/a::/b", ""), (".:/bin", "."), ("/bin:bin", "bin"), ("~/bin:/bin", "~/bin"),
-                          ("/proc/self/cwd", "/proc/self/cwd"), ("/bin://proc/1/cwd", "//proc/1/cwd"), ("/usr/../proc/self/cwd/b", "/usr/../proc/self/cwd/b"), ("/proc", "/proc")):
-            self.assertEqual(G.bad_path_entry(path), bad, path)
+    def test_path_fault(self):
+        d = os.path.realpath(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, d)
+        for n in ("tree/bin", "tools/bin", "ov/bin", "a/ovl"):
+            os.makedirs(os.path.join(d, n))
+        for name, to in (("cwd", "/proc/self/cwd"), ("in", "tree/bin"), ("up", d + "/tools/../in"), ("a/hop", "../tree/out"), ("tree/out", d + "/tools/bin"),
+                         ("fine", "tools/bin"), ("loop", "loop"), ("o", "ov/out"), ("ov/out", "../tools/bin")):
+            os.symlink(to, os.path.join(d, name))
+        for good in (None, "/usr/bin", "/usr/bin:/bin/", "/process/bin", "/usr/../bin", "/dev/fdx", d + "/fine", d + "/tree/../tools/bin", d + "/tree-2/bin", d + "/loop", d + "/none"):
+            self.assertIsNone(G.path_fault(good, [d + "/tree"], [d + "/run."], [d + "/ov"]), good)
+        for path, bad, why in (("", "", "empty"), (":/bin", "", "empty"), ("/bin:", "", "empty"), ("/a::/b", "", "empty"), (".:/bin", ".", "relative"),
+                               ("/bin:bin", "bin", "relative"), ("~/bin:/bin", "~/bin", "relative"), ("/proc/self/cwd", "/proc/self/cwd", "/proc"),
+                               ("/bin://proc/1/cwd", "//proc/1/cwd", "/proc"), ("/usr/../proc/self/cwd/b", "/usr/../proc/self/cwd/b", "/proc"), ("/proc", "/proc", "/proc"),
+                               ("/dev/fd/../cwd", "/dev/fd/../cwd", "/proc"), (d + "/cwd/bin", d + "/cwd/bin", "/proc"),
+                               (d + "/tree", d + "/tree", "inside"), ("/bin:" + d + "/tree/bin/", d + "/tree/bin/", "inside"), (d + "/up", d + "/up", "inside"),
+                               (d + "/a/hop", d + "/a/hop", "inside"), (d + "/run.x/clone/bin", d + "/run.x/clone/bin", "inside"),
+                               (d + "/ov", d + "/ov", "overlay"), (d + "/ov/bin", d + "/ov/bin", "overlay"), (d, d, "overlay"), (d + "/o", d + "/o", "overlay")):
+            fault = G.path_fault(path, [d + "/tree"], [d + "/run."], [d + "/ov"])
+            self.assertTrue(fault and fault.startswith(ascii(bad) + " (") and why in fault, (path, fault))
 
     def test_shell(self):
         self.assertEqual(G.shell(SYS_PATH)[1], "bash -e -o pipefail -c" if shutil.which("bash", path=SYS_PATH) else "sh -e -c")
