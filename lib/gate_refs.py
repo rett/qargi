@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""check-record/1 record refs: the fetch, the push and the tree chain's known records of spec sections 9.3 and 9.4 (revision 3).
+"""check-record/1 record refs: the fetch, the push and the tree chain's known records of spec sections 9.3 and 9.4.
 
 The owner's standing ruling, which nothing here relaxes: the gate may push signed check records under refs/check-record/1/* at any
 time, without asking; record refs only, never a branch or a tag, and never a force. So the one push this module makes is

@@ -1,13 +1,12 @@
 # shellcheck shell=bash source=../lib.sh
-# Group R of the check-record/1 conformance suite: run semantics (spec 6.1 to 6.3; fixtures-plan section 5, 23 fixtures; R22 to R24 are new).
+# Group R of the check-record/1 conformance suite: run semantics (spec 6.1 to 6.3; fixtures-plan section 5, 23 fixtures; R22 to R24, R26 and R27 are ERRATA.md E4,
+# condition 9, and R25 is E5, condition 1).
 #
 # Every fixture runs the implementation through gate/gate_raw of lib.sh, so it holds for any implementation of the verbs of spec
-# section 13. Nothing here reads qargi's own code: the expected behaviour is the spec's (revision 3).
+# section 13. Nothing here reads qargi's own code: the expected behaviour is the spec's.
 # A fixture that does not name a sandbox runs under the harness profile fix (a sandboxed profile, section 6.4).
 #
-# Rev3 delta: none of D1 to D8 changes an assertion of this group. D8 is what R07 relies on: the harness profile fix passes exactly 16
-# names, the cap of section 6.4. D1 (empty /run, /tmp, $XDG_RUNTIME_DIR and a private network namespace) does not touch what these
-# fixtures observe: no fixture of this group reads a path under those directories from inside a step.
+# R07 relies on the cap of section 6.4: the harness profile fix passes exactly 16 names.
 #
 # Helpers (the file defines nothing else but the fixtures; every helper name starts with "r_"):
 #   r_lines LINE...         write the checks file, one LINE per line, no escape processing (the plan's "\n" is a new argument)
@@ -428,6 +427,13 @@ fx_R21() {
   r_after pass 0
 }
 
+# r_entry_named ENTRY: the last call named this entry of PATH on stderr, in whatever words; an empty entry has no name, so there stderr only says something.
+r_entry_named() {
+  local re
+  re=$(printf '%s' "$1" | sed 's/[][\\.*^$+?(){}|]/\\&/g')
+  { [ -s "$ERR" ] && { [ -z "$1" ] || grep -qE "(^|[^[:alnum:]_./-])$re([^[:alnum:]_/-]|\$)" "$ERR"; }; } || fail "stderr does not name the PATH entry '$1': $(cr_tail "$ERR")"
+}
+
 # ERRATA.md E4 condition 9: an empty or relative entry of the step's PATH, or one below /proc, lets the tree supply bash (S2 holds an
 # executable `bash` that exits 0). run and merge exit 2 and name the entry; nothing is written and no step runs.
 fx_R22() {
@@ -446,7 +452,7 @@ fx_R22() {
     gate run --commit "$s2" --checks "$CHECKS"
     expect_status 2 -
     expect_ledger_unchanged
-    grep -qF "PATH entry '${e%%:*}'" "$ERR" || fail "the message does not name the entry '${e%%:*}': $(cr_tail "$ERR")"
+    r_entry_named "${e%%:*}"
   done
   for e in "$PATH:" "${PATH%%:*}::$PATH"; do
     GATE_IMPL="env PATH=$e $impl"
@@ -482,7 +488,7 @@ fx_R23() {
     gate run --commit "$s2" --checks "$CHECKS"
     expect_status 2 -
     expect_ledger_unchanged
-    grep -qF "PATH entry '$e'" "$ERR" || fail "the message does not name the entry $e: $(cr_tail "$ERR")"
+    r_entry_named "$e"
   done
   GATE_IMPL="env PATH=$W/r23-fine:$PATH $impl"
   gate run --commit "$s2" --checks "$CHECKS"
@@ -504,7 +510,7 @@ fx_R24() {
     gate run --commit "$SZ" --checks "$CHECKS" --sandbox cache-ov
     expect_status 2 -
     expect_ledger_unchanged
-    grep -qF "PATH entry '$e'" "$ERR" || fail "the message does not name the entry $e: $(cr_tail "$ERR")"
+    r_entry_named "$e"
   done
   GATE_IMPL=$impl
   sha=$(profile ovpath --pass-fix --bind "overlay:$FIX_CACHE" --set "PATH=$dir:$PATH") || fail "cannot write the profile"
@@ -515,4 +521,74 @@ fx_R24() {
   expect_ledger_unchanged
   gate run --commit "$SZ" --checks "$CHECKS" --sandbox cache-ov
   expect_status 1 fail
+}
+
+# ERRATA.md E5 condition 1: the attributes file of the machine does not count in the private clone. The implementation runs in a mount
+# namespace where that file says `eol=crlf` for every path; with it the step would find a CR in tracked.txt.
+fx_R25() {
+  local sys dir e
+  local -a view=()
+  command -v bwrap >/dev/null 2>&1 || skip_na "bwrap is not installed, so the machine cannot be given another attributes file"
+  mkfixrepo
+  sys=$(git var GIT_ATTR_SYSTEM 2>/dev/null) || sys=/etc/gitattributes
+  dir=$(dirname "$sys")
+  printf '* text eol=crlf\n' > "$W/r25-attributes"
+  for e in "$dir"/* "$dir"/.[!.]*; do
+    [ "$e" != "$sys" ] || continue
+    if [ -L "$e" ]; then view+=(--symlink "$(readlink "$e")" "$e"); elif [ -e "$e" ]; then view+=(--ro-bind "$e" "$e"); fi
+  done
+  { printf '#!/bin/bash\nexec bwrap'; printf ' %q' --dev-bind / / --tmpfs "$dir" "${view[@]}" --ro-bind "$W/r25-attributes" "$sys"; printf ' "$@"\n'; } > "$W/r25-machine"
+  bash "$W/r25-machine" true 2>/dev/null || skip_na "no mount namespace with another $dir can be made here"
+  bash "$W/r25-machine" git -C "$REPO" check-attr eol tracked.txt | grep -q ': crlf$' || fail "git does not read the attributes file that the fixture put at $sys"
+  r_lines 'a test -s tracked.txt && ! grep -q "$(printf "\r")" tracked.txt'
+  GATE_IMPL="bash $W/r25-machine $GATE_IMPL"
+  gate run --commit "$S1" --checks "$CHECKS"
+  expect_status 0 pass
+}
+
+# ERRATA.md E4 condition 9: an entry that is empty, relative or below /proc is refused before git or ssh-keygen is looked up there. The working
+# directory of the call holds a git and an ssh-keygen that leave a mark and then do their work.
+fx_R26() {
+  local e f v impl=$GATE_IMPL
+  mkfixrepo
+  r_lines 'a true'
+  cr_git -C "$REPO" update-ref refs/heads/dev "$S1" && cr_git -C "$REPO" update-ref refs/heads/feat "$(mkc "$REPO" "$S1" 'feature' 'f.txt=f\n')" || fail "cannot set the branches"
+  for f in git ssh-keygen; do
+    printf '#!/bin/sh\necho %s >> %q\nexec %q "$@"\n' "$f" "$W/r26-ran" "$(command -v "$f")" > "$W/$f" && chmod 755 "$W/$f" || fail "cannot make the stand-in for $f"
+  done
+  (PATH=.:$PATH; git --version) >/dev/null && [ -s "$W/r26-ran" ] || fail "the stand-in for git does not leave its mark"
+  rm -f "$W/r26-ran"
+  snap_ledger
+  for e in "" . /proc/self/cwd; do
+    for v in run merge; do
+      GATE_IMPL="env PATH=$e:$PATH $impl"
+      if [ "$v" = run ]; then gate run --commit "$S1" --checks "$CHECKS"; else gate merge --into dev --from feat --checks "$CHECKS" -- true '{expect-tree}'; fi
+      expect_status 2 -
+      expect_ledger_unchanged
+      [ ! -e "$W/r26-ran" ] || fail "$v with the PATH entry '$e' started from the working directory: $(sort "$W/r26-ran" | uniq -c | tr '\n' ' ')"
+    done
+  done
+}
+
+# ERRATA.md E4 condition 9: an entry of PATH that lies in the private clone of another run is refused. That run goes on in the same private root.
+fx_R27() {
+  local dur clone impl=$GATE_IMPL
+  dur=$(cr_dur 30)
+  mkfixrepo
+  r_lines "a sleep $dur"
+  gate_bg other run --commit "$S1" --checks "$CHECKS"
+  wait_until 20 alive "sleep $dur" || fail "the step of the other run did not start within 20 seconds"
+  clone=$(find "$PR" -maxdepth 4 -name .git 2>/dev/null | head -n 1); clone=${clone%/.git}
+  [ -n "$clone" ] || fail "the other run has no private clone below $PR"
+  r_lines 'a true'
+  snap_ledger
+  GATE_IMPL="env PATH=$clone:$PATH $impl"
+  gate run --commit "$S1" --checks "$CHECKS"
+  expect_status 2 -
+  expect_ledger_unchanged
+  r_entry_named "$clone"
+  GATE_IMPL=$impl
+  kill -TERM "$BG_PID"; gate_wait other
+  gate run --commit "$S1" --checks "$CHECKS"
+  expect_status 0 pass
 }

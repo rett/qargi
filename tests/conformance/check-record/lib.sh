@@ -145,6 +145,8 @@ wait_until() {
   while [ "$n" -gt 0 ]; do "$@" && return 0; sleep 0.05; n=$((n - 1)); done
   return 1
 }
+# cr_dur SECONDS: a sleep duration of about SECONDS whose text no other process on this host has, so that `alive` finds only this fixture's step.
+cr_dur() { printf '%s.%07d%05d' "$1" "$$" "$RANDOM"; }
 # alive STRING: a process whose command line holds STRING is running (a scan of /proc, no pgrep; this call's own process is not counted).
 alive() {
   python3 -I -c '
@@ -287,7 +289,7 @@ mkbk() {
 }
 # mkz: the scratch-path profiles of group Z. Writes tool, cache-ro, cache-ov, net-host, envp, path and gone to $P and builds BZ (a
 # child of B0 whose sandbox_profiles also lists them) and SZ (a child of BZ). Their oids depend on the scratch paths, so no golden
-# file may hold them. Since rev 3 D1 every sandboxed step runs in a private network namespace and a profile that asks for the host
+# file may hold them. Every sandboxed step runs in a private network namespace and a profile that asks for the host
 # network is refused: net-host (network host, unshare ipc and pid) exists only for Z15, which expects that refusal. Also makes
 # $HOME/tool/t.sh (exit 0) for the profile tool. envp passes Y, Z and 14 FIX_* names (not FIX_T2 and FIX_T3): a profile may pass 16
 # names at most (spec 6.4), so Y and Z do not fit beside all 16.

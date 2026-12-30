@@ -1,12 +1,12 @@
 # shellcheck shell=bash source=../lib.sh
-# Group Z of the check-record/1 conformance suite: the sandbox (spec 6.4; fixtures-plan section 12), with the changes of spec
-# revision 3 (rev3-delta D1, D2, D3, D8) and the R1 erratum (ERRATA.md, E1 condition 2).
+# Group Z of the check-record/1 conformance suite: the sandbox (spec 6.4; fixtures-plan section 12), with ERRATA.md E1 condition 2,
+# E4 condition 9 and E5 condition 2.
 #
 # Every fixture runs on SZ (a child of BZ, which lists the scratch-path profiles of mkz) under the profile fix unless it names another.
 # Each needs the sandbox: on a host without user, mount, pid and network namespaces it is a capability skip (need_ns), and a fixture
 # that needs an overlay bind skips with the overlay probe's reason (need_overlay), never not ok. The checks files are written verbatim
 # (z_checks, no printf %b). Z01 to Z24 are the rows of fixtures-plan section 12 (Z08b and Z12b are sub-cases of their rows); Z25 to
-# Z29 are new: Z25 to Z27 (D1), Z28 (D3) and Z29 (E1 condition 2). Every expected result is read from the spec, never from an
+# Z31 are not in the plan. Every expected result is read from the spec, never from an
 # implementation.
 
 # ---- helpers of group Z ---------------------------------------------------------------------------------------------------------------
@@ -68,6 +68,15 @@ z_gone() { wait_until 2 z_dead "$1" || fail "a '$1' process is alive after the c
 # private HOME and TMPDIR and every overlay upper directory in it).
 z_private_root_empty() {
   [ -z "$(ls -A "$PR")" ] || fail "$1: the private root still holds: $(ls -A "$PR" | tr '\n' ' ')"
+}
+# z_open_dir: OPEN, a directory outside the areas that a step never sees, so that only a rule of its own can hide what lies there: the scratch
+# directory, else a new one beside this suite (removed when the fixture ends). It skips the fixture when neither can be had.
+z_open_dir() {
+  OPEN=$FX
+  z_hidden_area "$FX" || return 0
+  { [ -w "$CR_DIR" ] && ! z_hidden_area "$CR_DIR"; } || skip "no directory outside \$HOME, /tmp, /var/tmp and /dev/shm can be made here (the scratch directory and $CR_DIR are not usable)"
+  OPEN=$(mktemp -d "$CR_DIR/.crfx-z.XXXXXX") || skip "cannot make a directory in $CR_DIR"
+  z_remove_at_exit "$OPEN"
 }
 # z_remove_at_exit PATH: remove PATH, made by this fixture outside its scratch directory and the FIX_T* names, when the fixture's
 # shell exits (after the hooks, so a ledger there is still checked).
@@ -206,10 +215,9 @@ fx_Z05() {
 fx_Z06() {
   z_setup
   local d
-  if z_hidden_area "$FX"; then
-    { [ -w "$CR_DIR" ] && ! z_hidden_area "$CR_DIR"; } || skip "no directory outside \$HOME, /tmp, /var/tmp and /dev/shm can be made here (the scratch directory and $CR_DIR are not usable)"
-    d=$(mktemp -d "$CR_DIR/.crfx-z06.XXXXXX") || skip "cannot make a directory in $CR_DIR"
-    z_remove_at_exit "$d"
+  z_open_dir
+  if [ "$OPEN" != "$FX" ]; then
+    d=$OPEN
     mkdir "$d/keys" "$d/P" || fail "cannot make the directories in $d"
     { cp "$KEY" "$KEY.pub" "$d/keys/" && chmod 600 "$d/keys/$(basename "$KEY")"; } || fail "cannot copy the key"
     cp "$P"/*.json "$d/P/" || fail "cannot copy the profiles"
@@ -266,28 +274,30 @@ fx_Z10() {
   z_passed "the shared temporary areas hidden"
 }
 
-# Z11 setsid escape: reason left-processes, and no sleep 31 alive after the call.
+# Z11 setsid escape: reason left-processes, and its sleep is not alive after the call.
 fx_Z11() {
+  local d1; d1=$(cr_dur 31)
   need_cmds setsid
   z_setup
-  z_checks 'a setsid -f sleep 31 </dev/null >/dev/null 2>&1'
+  z_checks "a setsid -f sleep $d1 </dev/null >/dev/null 2>&1"
   z_run
   z_failed "setsid -f" left-processes
-  z_gone 'sleep 31'
+  z_gone "sleep $d1"
 }
 
-# Z12 double-fork escape: reason left-processes; Z12b, in the same row, the same after setsid. No sleep 32 or 33 alive afterwards.
+# Z12 double-fork escape: reason left-processes; Z12b, in the same row, the same after setsid. Neither sleep is alive afterwards.
 fx_Z12() {
+  local d1 d2; d1=$(cr_dur 32); d2=$(cr_dur 33)
   z_setup
-  z_checks 'a (sleep 32 </dev/null >/dev/null 2>&1 &)'
+  z_checks "a (sleep $d1 </dev/null >/dev/null 2>&1 &)"
   z_run
   z_failed "Z12 a double fork" left-processes
-  z_gone 'sleep 32'
+  z_gone "sleep $d1"
   need_cmds setsid
-  z_checks "a setsid sh -c '(sleep 33 </dev/null >/dev/null 2>&1 &)'"
+  z_checks "a setsid sh -c '(sleep $d2 </dev/null >/dev/null 2>&1 &)'"
   z_run
   z_failed "Z12b a double fork after setsid" left-processes
-  z_gone 'sleep 33'
+  z_gone "sleep $d2"
 }
 
 # Z13 network denied by default: a host listener on 127.0.0.1:$FIX_PORT is unreachable (bash's /dev/tcp); reason exit, no connection.
@@ -310,9 +320,8 @@ fx_Z14() {
   z_passed "loopback inside the step"
 }
 
-# Z15 host network. Rev 3 D1 changes this row: a profile that asks for host network is refused, so the run under net-host (network
-# host, unshare ipc and pid) is exit 2 with no ledger change, and the host listener sees no connection. (Rev 2 expected a pass with
-# one connection.)
+# Z15 host network (not as in the plan): a profile that asks for host network is refused, so the run under net-host (network
+# host, unshare ipc and pid) is exit 2 with no ledger change, and the host listener sees no connection.
 fx_Z15() {
   need_cmds bash
   z_setup
@@ -320,24 +329,25 @@ fx_Z15() {
   z_checks 'a exec 3<>"/dev/tcp/127.0.0.1/$FIX_PORT"'
   snap_ledger
   z_run --sandbox net-host
-  z_refused "a profile with host network (rev 3 D1)"
+  z_refused "a profile with host network"
   expect_eq "$(listener_count net)" 0 "connections to the host listener"
 }
 
-# Z16 sandbox dies with the gate: once the step "sleep 34" runs, kill -9 the gate only; within 5 s no sleep 34 is alive, and check
+# Z16 sandbox dies with the gate: once the step runs, kill -9 the gate only; within 5 s its sleep is gone, and check
 # gives fail (a dead pending record, L04).
 fx_Z16() {
+  local d1; d1=$(cr_dur 34)
   z_setup
-  z_checks 'a sleep 34'
+  z_checks "a sleep $d1"
   gate_bg z16 run --commit "$SZ" --checks "$CHECKS"
-  if ! wait_until 30 alive 'sleep 34'; then
+  if ! wait_until 30 alive "sleep $d1"; then
     kill -9 "$BG_PID" 2>/dev/null
     gate_wait z16
-    fail "the step 'sleep 34' did not start within 30 s (exit $RC; stderr: $(cr_tail "$ERR"))"
+    fail "the step 'sleep $d1' did not start within 30 s (exit $RC; stderr: $(cr_tail "$ERR"))"
   fi
   kill -9 "$BG_PID" || fail "cannot kill the gate"
   gate_wait z16
-  wait_until 5 z_dead 'sleep 34' || fail "a 'sleep 34' is alive 5 s after the gate was killed: the sandbox does not die with the gate"
+  wait_until 5 z_dead "sleep $d1" || fail "a 'sleep $d1' is alive 5 s after the gate was killed: the sandbox does not die with the gate"
   gate check --commit "$SZ" --checks "$CHECKS"
   expect_status 1 fail
 }
@@ -373,8 +383,7 @@ fx_Z18() {
   expect_status 0 pass
 }
 
-# Z19 env set and passed: profile envp sets LANG=C and X=1 and passes Y and Z; the caller sets X=2 and Y=3 and leaves Z unset. Rev 3
-# D8 (and mkz): envp passes Y, Z and 14 FIX_* names (not FIX_T2 and FIX_T3), as a profile passes 16 names at most.
+# Z19 env set and passed: profile envp sets LANG=C and X=1 and passes Y and Z; the caller sets X=2 and Y=3 and leaves Z unset. envp passes Y, Z and 14 FIX_* names (not FIX_T2 and FIX_T3), as a profile passes 16 names at most.
 fx_Z19() {
   z_setup
   export X=2 Y=3
@@ -409,14 +418,14 @@ fx_Z21() {
   z_passed "the caller's own ids"
 }
 
-# Z22 mount and chown fail. Rev 3 D2 changes this row: chown to another id fails with EPERM or EINVAL and changes nothing on disk;
+# Z22 mount and chown fail (not as in the plan): chown to another id fails with EPERM or EINVAL and changes nothing on disk;
 # mount fails with EPERM. The pin perm.py checks both and exits 0 only when both hold.
 fx_Z22() {
   need_cmds python3
   z_setup
   z_checks 'a python3 "$GATE_PINS/perm.py"'
   z_run --pin "$(z_pin perm.py)"
-  z_passed "mount EPERM, chown EPERM or EINVAL (rev 3 D2)"
+  z_passed "mount EPERM, chown EPERM or EINVAL"
 }
 
 # Z23 no capabilities, no_new_privs.
@@ -476,9 +485,9 @@ PY
   skip "in 3 rounds step a always started before \$FIX_GONE was removed (the checkout was too fast to race here); Z24 is timing-dependent"
 }
 
-# ---- new fixtures of spec revision 3 and of the R1 erratum ------------------------------------------------------------------------------
+# ---- fixtures that are not in the plan ------------------------------------------------------------------------------
 
-# Z25 (rev 3 D1) unix sockets under /run and under $XDG_RUNTIME_DIR are unreachable from a step. The host listens on a socket in every
+# Z25 unix sockets under /run and under $XDG_RUNTIME_DIR are unreachable from a step. The host listens on a socket in every
 # directory under /run (or /var/run) that this user can write, and on one under $XDG_RUNTIME_DIR; each is checked live from the host
 # first. One step per socket tries to connect to it; the run passes, and no listener saw a connection from the step. Skips when no
 # directory under /run is writable here.
@@ -508,13 +517,13 @@ fx_Z25() {
   done
   z_checks "${lines[@]}"
   z_run
-  z_passed "sockets under /run and \$XDG_RUNTIME_DIR unreachable (rev 3 D1)"
+  z_passed "sockets under /run and \$XDG_RUNTIME_DIR unreachable"
   for i in "${!names[@]}"; do
     expect_eq "$(listener_count "${names[$i]}")" 1 "connections to ${socks[$i]} (one from the host's own check, none from the step)"
   done
 }
 
-# Z26 (rev 3 D1) an abstract-namespace unix socket listening on the host is unreachable from a step (the step runs in a private network
+# Z26 an abstract-namespace unix socket listening on the host is unreachable from a step (the step runs in a private network
 # namespace, and abstract addresses belong to the network namespace). The address is checked live from the host first.
 fx_Z26() {
   need_cmds python3
@@ -526,12 +535,12 @@ fx_Z26() {
   wait_until 3 z_acount_is "$name" 1 || fail "the abstract listener did not count the host's connection"
   z_checks "a $(z_unreachable "@$name")"
   z_run
-  z_passed "an abstract unix socket of the host unreachable (rev 3 D1)"
+  z_passed "an abstract unix socket of the host unreachable"
   expect_eq "$(z_abstract_count "$name")" 1 "connections to @$name (one from the host's own check, none from the step)"
 }
 
-# Z27 (rev 3 D1) a path named in the profile's expose list is visible read-only. The exposed path is the directory $FIX_T1 under /tmp
-# (one of the four roots of D1), holding e.txt; a sibling file $FIX_T1.other stays hidden. The profile is fix plus "expose":
+# Z27 a path named in the profile's expose list is visible read-only. The exposed path is the directory $FIX_T1 under /tmp
+# (one of the four roots of expose), holding e.txt; a sibling file $FIX_T1.other stays hidden. The profile is fix plus "expose":
 # [$FIX_T1], written by profile.py write --pass-fix --expose and listed in a child of BZ. The step reads the file, cannot write beside
 # it, and the host directory is unchanged.
 fx_Z27() {
@@ -548,17 +557,17 @@ fx_Z27() {
            'c test ! -e "$FIX_T1.other"'
   z_key "$ZS" "$ZB"
   gate run --commit "$ZS" --checks "$CHECKS" --sandbox expose
-  z_passed "an exposed path visible read-only (rev 3 D1)"
+  z_passed "an exposed path visible read-only"
   expect_eq "$(z_state "$FIX_T1")" "$before" "the files of the exposed directory"
 }
 
-# Z28 (rev 3 D3) nested user namespaces are unavailable to a step: "unshare -r true" fails, reason exit.
+# Z28 nested user namespaces are unavailable to a step: "unshare -r true" fails, reason exit.
 fx_Z28() {
   need_cmds unshare
   z_setup
   z_checks 'a unshare -r true'
   z_run
-  z_failed "unshare -r in a step (rev 3 D3)" exit
+  z_failed "unshare -r in a step" exit
 }
 
 # Z29 (R1 erratum, ERRATA.md E1 condition 2) on a host whose overlay probe fails, a run whose profile needs an overlay is refused: exit
@@ -577,4 +586,35 @@ fx_Z29() {
   z_run --sandbox cache-ov
   z_refused "an overlay profile with the overlay probe failing ($GATE_NO_OVERLAY_ENV)"
   expect_eq "$(z_state "$FIX_CACHE")" "$before" "the files of \$FIX_CACHE"
+}
+
+# Z30 every working tree of the repository is hidden (ERRATA.md E4 condition 9): a linked worktree that lies outside the areas that are always
+# hidden is absent or an empty mount point for a step.
+fx_Z30() {
+  z_setup
+  z_open_dir
+  cr_git -C "$REPO" worktree add -q --detach "$OPEN/z30-wt" "$S1" && [ -s "$OPEN/z30-wt/tracked.txt" ] || fail "cannot make the linked worktree"
+  z_checks "a test ! -e '$OPEN/z30-wt/tracked.txt' && test ! -e '$OPEN/z30-wt/.git'"
+  z_run
+  z_passed "a linked worktree hidden ($OPEN)"
+}
+
+# Z31 the home directory that the user database gives is hidden also when $HOME names another one, as it does in every fixture (ERRATA.md E5
+# condition 2). The step looks for one entry that the directory has.
+fx_Z31() {
+  z_setup
+  local home entry
+  home=$(python3 -I -c 'import os, pwd; print(os.path.realpath(pwd.getpwuid(os.getuid()).pw_dir))' 2>/dev/null) || skip_na "the user database has no home directory for this user"
+  z_hidden_area "$home" && skip_na "the home directory of the user database, $home, lies in an area that is hidden anyway"
+  entry=$(python3 -I -c 'import os, re, sys
+home, scratch = sys.argv[1], os.path.realpath(sys.argv[2])
+for n in sorted(os.listdir(home)):
+    p = os.path.join(home, n)
+    if home != "/" and re.fullmatch(r"[A-Za-z0-9._-]+", n) and os.path.exists(p) and not (scratch + "/").startswith(p + "/"):
+        print(p)
+        break' "$home" "$FX" 2>/dev/null)
+  [ -n "$entry" ] || skip_na "the home directory of the user database, $home, has no entry to look for"
+  z_checks "a test ! -e '$entry'"
+  z_run
+  z_passed "the home directory of the user database hidden"
 }

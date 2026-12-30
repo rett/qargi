@@ -5,9 +5,9 @@ A step runs it as `python3 "$GATE_PINS/perm.py"`. It exits 0 only when both of t
 stderr and exits 1:
 
 - mount(2) of a tmpfs on $TMPDIR/m, called through the C library, fails with EPERM, and $TMPDIR/m is not a mount point afterwards
-  (spec 6.4, "Identity and privileges"; rev 3 D2 keeps EPERM for mount);
-- os.chown("$HOME/f", 0, 0) fails with EPERM or EINVAL, and the file's owner and group are unchanged afterwards. Rev 3 D2 narrows
-  spec 6.4 here: on Linux a chown to an id that the user namespace does not map fails with EINVAL, so the rule is "fails with EPERM
+  (spec 6.4, "Identity and privileges");
+- os.chown("$HOME/f", 0, 0) fails with EPERM or EINVAL, and the file's owner and group are unchanged afterwards. On
+  Linux a chown to an id that the user namespace does not map fails with EINVAL, so the rule is "fails with EPERM
   or EINVAL, and nothing changes on disk".
 
 Standard library only.

@@ -1213,7 +1213,7 @@ COMMANDS = {
                                 "hold the argument {expect-tree} (replaced with the tree; {expect-base} with the base) and must refuse before any ref moves when its merge has another tree. "
                                 "A wrong call or configuration (checked as run checks it, with the target as the trusted revision) is exit 2 before the preview is made. "
                                 "The word is merged (exit 0) when the target then holds a commit with the gated tree and the parents (target, source); otherwise refused, error, "
-                                "the gate's verdict, or mismatch when the target holds an ungated tree (exit 1)."),
+                                "the gate's verdict, or mismatch when the target holds something else (exit 1). After a signal while the merger runs, look at the target: it may have moved."),
                           examples=["qargi gate merge --repo . --into develop --from feature/x --checks c.txt -- ./m.sh {expect-tree}"]),
             "gc-subjects": verb("Remove the subject refs of runs that have ended", [],
                                 [opt("--repo", "the repository (required)", "DIR", "dir"), opt("--ledger", "the ledger directory", "DIR", "dir")],

@@ -162,7 +162,7 @@ fx_D10() { # golden record bytes: the pass record with its varying fields fixed 
   expect_eq "$(jget "$k/0001.pass.json" /ledger_seq)" 1 "/ledger_seq"
   expect_eq "$(jget "$k/0001.pass.json" /run_id)" "$(jget "$k/0000.pending.json" /run_id)" "/run_id against the pending record's"
   # The fields that vary are replaced by the values golden/build-pass-record.sh documents; each is checked first. The golden record
-  # agrees with its own definitions (rev 3, delta item D7: the digest, key.base, runner.shell and the step fields).
+  # agrees with its own definitions (the digest, key.base, runner.shell and the step fields).
   out=$(python3 -I -c '
 import hashlib, json, re, sys
 

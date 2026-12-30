@@ -50,6 +50,10 @@ nothing() { # NAME PATTERN: after a run that gave $out and $rc
 nogl=$T/nogl; mkdir "$nogl"
 while IFS= read -r -d : d; do for f in "$d"/*; do b=${f##*/}; [ "$b" = gitleaks ] || [ -e "$nogl/$b" ] || [ ! -x "$f" ] || ln -s "$f" "$nogl/$b"; done; done <<<"$PATH:"
 out=$(PATH=$nogl "$DA" try 2>&1); rc=$?; nothing "without gitleaks" '^fail  gitleaks: gitleaks is not on PATH'
+for p in "$PATH:" "bin:$PATH" "/proc/self/cwd:$PATH"; do
+  out=$(PATH=$p "$DA" try 2>&1); rc=$?; nothing "a PATH that the gate refuses (${p//"$PATH"/...})" '^fail  path: the PATH entry .*the tree under test could supply the shell or a tool'
+  grep -qF 'fix: start qargi try with a PATH without it' <<<"$out" || no "no remedy for the PATH: $out"
+done
 out=$(QARGI_BWRAP=$T/none "$DA" try 2>&1); rc=$?; nothing "without bwrap" '^warn  bwrap: .*is not installed'
 out=$(XDG_CACHE_HOME=$HOME/.qargi "$DA" try 2>&1); rc=$?; nothing "a cache directory in the data directory" '^fail  place: .*inside a data directory'
 out=$(env "QARGI_MEMBER_""RUN=1" "$DA" try 2>&1); rc=$?
