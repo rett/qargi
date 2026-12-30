@@ -19,7 +19,7 @@ qargi: refused [plan-stale] ...
 lines only; in `detail` it is a digest of 12 hex digits. A list prints three items and `+N`. The line stays under 4 KiB. The object names
 its document with `schema` (an integer, 1; equal to the number in the prefix) and `kind` (`qargi-refusal`), its last two keys; a new field
 after them keeps the integer. `exit` is the exit status of the process: 1 for a refusal, 2 for a guard's deny, a verb that does not
-apply or an owner signature asked outside the owner's own session (the class `owner-context`), 3 for a remote of the shared records that
+apply, an owner signature asked outside the owner's own session (the class `owner-context`) or a PATH that reaches the files of a task (the class `path-lookup`), 3 for a remote of the shared records that
 could not be asked (the class `marshal-remote`), for a push request whose remote the relay could not ask (the class `seat-push`)
 and for a local run that finds no native program to start for a runtime's command (the class `runtime-lookup`),
 77 for a refusal of the lead seat. `notice`
@@ -129,7 +129,6 @@ compares them with that page.
 | [`develop-next-moved`](#develop-next-moved) | feature | 1 | live | develop here goes forward to the merge that origin took, and is never reset |
 | [`finish-request-waits`](#finish-request-waits) | feature | 1 | live | while a finish waits for origin, its record stays where it is, under a version that can read it |
 | [`develop-run-failed`](#develop-run-failed) | feature | 1 | live | while the run of a merge that origin holds has failed, only the feature that mends develop is finished |
-| [`task-check-path`](#task-check-path) | guard | 2 | live | A task check is run with a PATH that names no directory of the task |
 | [`ro-write-outside`](#ro-write-outside) | guard | 2 | live | A read-only run writes only OUT and TMP |
 | [`ro-second-tree`](#ro-second-tree) | guard | 2 | live | A read-only run makes no second tree of the clone inside the clone |
 | [`ro-env-restricted`](#ro-env-restricted) | guard | 2 | live | A read-only run does not assign the variables that decide what runs |
@@ -234,6 +233,7 @@ compares them with that page.
 | [`medium-role`](#medium-role) | packs | 1 | live | A medium is produced only by the roles its pack names |
 | [`medium-mode`](#medium-mode) | packs | 1 | live | A task takes a medium only by a mode this build has |
 | [`tool-unlisted-unattended`](#tool-unlisted-unattended) | packs | 1 | live | A tool of a pack the owner did not create has a recorded listing before its policy is always_allow or auto |
+| [`task-check-path`](#task-check-path) | path-lookup | 2 | live | A task check is run with a PATH that names no directory of the task |
 | [`plan-missing`](#plan-missing) | plan | 1 | live | A token covers the plan the person saw |
 | [`plan-stale`](#plan-stale) | plan | 1 | live | A token covers the plan the person saw |
 | [`plan-unknown`](#plan-unknown) | plan | 1 | live | qargi plan show answers for a plan that this build kept a record of |
@@ -1127,15 +1127,6 @@ compares them with that page.
 - Next, for a lead: mend it on a feature that contains that commit, with the usual review, verify and request, and finish that one with --fixes-develop; no question to the owner, who gets a report
 
 ## Class guard
-
-### task-check-path
-
-- Rule: A task check is run with a PATH that names no directory of the task.
-- Why: an executable of the task with the name of the shell or of a tool would be run in its place and could give the verdict.
-- Exit 2, live.
-- Fields: `verb` (verb).
-- Message: `{verb}: PATH has an entry in which a file of the task could be found as a command; nothing was changed or run`
-- Next, for a lead: call it with a PATH of absolute directories outside the repository and the runs, for example PATH=/usr/bin:/bin, or set PATH in the sandbox profile of the project (docs/flow/task-check.md)
 
 ### ro-write-outside
 
@@ -2169,6 +2160,17 @@ compares them with that page.
 - Message: `{verb}: tool {tool} of pack {name} has no recorded listing and a policy of always_allow or auto`
 - Next, for a lead: record the listing with qargi tool seal {name} --tool-list FILE (its review shows the tools), or set the policy to always_ask
 - Printed at 1 site; the catalogue lists them.
+
+## Class path-lookup
+
+### task-check-path
+
+- Rule: A task check is run with a PATH that names no directory of the task.
+- Why: an executable of the task with the name of the shell or of a tool would be run in its place and could give the verdict.
+- Exit 2, live.
+- Fields: `verb` (verb).
+- Message: `{verb}: PATH has an entry in which a file of the task could be found as a command; nothing was changed or run`
+- Next, for a lead: call it with a PATH of absolute directories outside the repository and the runs, for example PATH=/usr/bin:/bin, or set PATH in the sandbox profile of the project (docs/flow/task-check.md)
 
 ## Class plan
 

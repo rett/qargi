@@ -636,7 +636,7 @@
     "task-check-path": {
       "rule": "A task check is run with a PATH that names no directory of the task",
       "why": "an executable of the task with the name of the shell or of a tool would be run in its place and could give the verdict",
-      "class": "guard",
+      "class": "path-lookup",
       "exit": 2,
       "status": "live",
       "fields": {"verb": "verb"},
