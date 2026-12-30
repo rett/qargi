@@ -3,8 +3,8 @@
 **Hand a task to a coding agent. Check what comes back before it is merged.**
 
 A coding agent says "done, the tests pass". Do not take its word for it. It works in its own copy of your repository
-and returns patches. qargi can run your checks itself on the exact result, in a sandbox, and keep a signed record.
-Your project can have that check: a merge made through it needs a pass, and no option overrides a failure.
+and returns patches. qargi runs the task's own check itself, in a sandbox, before it merges the task, and no option
+overrides a failure. A [signed record](docs/flow/gate.md) that others can check is a further step.
 
 ## Try it first, without any account
 
@@ -37,8 +37,8 @@ tasks need a coding agent of your own: Claude Code and Codex are included, and a
 
 - The agent's copy stops an ordinary push. That is an obstacle, not a proof: the agent runs as your user.
   [Safety and its limits](docs/members-and-providers/README.md#what-the-guard-is).
-- `qargi setup` does not set up that check. Until you do, you or your agent session run the checks before a merge
-  ([how to set it up](docs/flow/gate.md)).
+- The task check runs without network, and sees none of your files but the committed ones
+  ([how to make a check run there](docs/flow/task-check.md#the-sandbox)).
 - A passing record says that your declared checks passed on exactly the files it was made for, and nothing about other checks.
 - qargi is before version 1.0: commands can still change between releases ([changelog](CHANGELOG.md)).
 

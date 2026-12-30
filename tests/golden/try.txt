@@ -11,11 +11,11 @@ attempt 1
   your repository after the run                          refs unchanged
   the form of what came back                             0 fail, 0 warn   (form only: nobody has run the check yet)
   the patch, on a branch of its own                      agent/sub-1   (nothing is merged)
-  qargi runs the check on that exact tree                FAIL  step "test", exit 1
+  qargi runs the task's check itself, on that commit     FAIL  exit 1
         assert add(2, 3) == 5
         AssertionError
   merge into main                                        refused: main is unchanged
-  The report said pass; the check says fail. A fail is final for this tree: the way on is a new patch.
+  The report said pass; the check says fail. A fail is final for this content: the way on is a new patch.
 
 attempt 2
   the stand-in works in its own copy of the repository   sandboxed, no network, cannot push
@@ -23,12 +23,14 @@ attempt 2
   your repository after the run                          refs unchanged
   the form of what came back                             0 fail, 0 warn
   the patch, on a branch of its own                      agent/sub-2
-  qargi runs the check on that exact tree                pass
+  qargi runs the task's check itself, on that commit     pass
+  and once more on the exact tree of the merge, signed   pass
   merge into main                                        merged, because of that pass
   the signed record                                      ~/.cache/qargi-try/1/records/KEY/0001.pass.json
 
 what you saw
-  An agent's report is a claim. qargi ran the check itself, on the exact tree, in a sandbox, and signed the result.
+  An agent's report is a claim. qargi ran the check itself, in a sandbox: no task is merged without that.
+  The second attempt was checked again on the exact tree of the merge, and that result is signed.
   Every line above was a real qargi command:  qargi try --commands   (16 commands, with their full output in
   ~/.cache/qargi-try/1/log)
 

@@ -1,6 +1,6 @@
 ---
 name: qargi-verify
-description: "Take in the patches a member or cloud agent returned: verify every open run, scrub, apply on a scratch branch, re-run the gates and the DONE check yourself, report, and merge what the approval rules allow. Use when a dispatched run has finished or the user asks to review, apply or merge returned work."
+description: "Take in the patches a member or cloud agent returned: verify every open run, scrub, apply on a scratch branch, have DONE checked, re-run the gates, report, and merge what the approval rules allow. Use when a dispatched run has finished or the user asks to review, apply or merge returned work."
 argument-hint: <run directory with patches/ and manifest.json>
 ---
 
@@ -19,8 +19,8 @@ For each run:
 
 ## 2. Apply and check
 
-- Local: `qargi review apply RUN_DIR` makes `agent/<slug>` (the slug it prints) in a temporary base worktree. Cloud: `git am --3way --keep-cr` the patches in name order on a scratch base checkout (no `agent/SLUG`: rerun there without `--at`).
-- Rebuild the profile's generated files and commit them on `agent/SLUG`: `qargi suite run --at agent/SLUG -- COMMAND` reruns the gates and DONE on its committed tree, queued, as the official run does, with a history line. Trust only verdict lines; DONE is `RUN_DIR/task.md`'s, verbatim. Check each commit builds.
+- Local: `qargi review apply RUN_DIR` makes `agent/<slug>` (the slug it prints) and ends with the task check, qargi's own run of DONE. Cloud: `git am --3way --keep-cr` the patches in name order on a scratch base checkout as `agent/SLUG`, then `qargi review done --branch agent/SLUG --done DONE`.
+- Rebuild the profile's generated files, commit them: `qargi review done RUN_DIR` checks DONE again; `qargi suite run --at agent/SLUG -- COMMAND` the gates on its committed tree, queued, with a history line. Trust only verdict lines. Check each commit builds.
 - No whole-suite run here: `feature verify` is the one (`qargi-flow`).
 - Anything the profile marks for a second-model review gets one first.
 
