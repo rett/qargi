@@ -251,9 +251,10 @@ run gate run --repo "$WT" --ledger "$T/LW2" --private-root "$PR" --key "$KEY" --
   && ok "the main working tree of a linked worktree is protected: a bind inside it is refused, exit 2, nothing written" || { no "bind inside the main working tree (rc=$RC)"; shown; }
 # the refusal of a PATH says what to do: for the caller's, for the profile's and for an overlay bind
 mkdir -p "$WT/.venv/bin"
-for v in "run --key $KEY --profiles $P --sandbox none" check; do
+for v in "run --commit $S1 --key $KEY --profiles $P --sandbox none" "check --commit $S1" \
+         "merge --into main --from main --key $KEY --profiles $P --sandbox none -- true {expect-tree}"; do
   # shellcheck disable=SC2046,SC2086
-  run env PATH="$WT/.venv/bin:$PATH" python3 -I "$ROOT/lib/gate.py" ${v%% *} --repo "$R" --ledger "$T/LW3" --commit "$S1" --checks "$T/pass" $(cut -s -d' ' -f2- <<<"$v")
+  run env PATH="$WT/.venv/bin:$PATH" python3 -I "$ROOT/lib/gate.py" ${v%% *} --repo "$R" --ledger "$T/LW3" --checks "$T/pass" $(cut -s -d' ' -f2- <<<"$v")
   { [ "$RC" = 2 ] && grep -qF "PATH entry '$WT/.venv/bin' " "$T/e" && says_how && [ ! -e "$T/LW3" ]; } \
     && ok "gate ${v%% *} with the virtual environment of a worktree on PATH: the refusal says to leave it" || { no "PATH advice of ${v%% *} (rc=$RC)"; shown; }
 done

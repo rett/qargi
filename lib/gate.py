@@ -954,9 +954,9 @@ def verb_run(o):
     try:
         try:
             g.configure()
-        except (Usage, CR.UsageError, GS.Refused) as e:
+        except (Usage, CR.UsageError, GS.Refused):
             g.close()
-            raise Usage(str(e))
+            raise
         word = g.execute()
     except Terminated as t:
         g.abandon()
