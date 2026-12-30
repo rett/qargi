@@ -683,8 +683,10 @@ class Keep(Base):
 
     def test_in_qargis_own_repository_the_brief_names_what_decides_what_is_asked(self):
         self.feature("f", {"lib/feature.sh": "x\n", "lib/approvals.json": "{}\n", "lib/other.py": "x\n"})
-        self.assertNotIn("of qargi", self.brief())                       # another project may have files of these names
+        for want, there in (("of qargi", False), ("GateState", False), ("A check that cannot run in your box is not run, not failed: name it and the reason. Never leave out a red result", True)):
+            self.assertEqual(want in self.brief(), there, want)          # another project may have files of these names
         self.commit("the tool", {"bin/qargi": "x\n"})
+        self.assertIn("In this repository those are the tests that prepare a run (a box holds no second one) and the class GateState of tests/test_guard.py", self.brief())
         self.assertIn("Changed files of qargi that decide what is asked or finished: 3\n- bin/qargi\n- lib/approvals.json\n- lib/feature.sh\nSay for each of these whether", self.brief())
         for path in S.ASKS + S.FINISHES:
             self.assertTrue(os.path.isfile(os.path.join(os.path.dirname(LIB), path)), path)
