@@ -202,19 +202,22 @@ The guard therefore ties the agent to the run by the id in the hook's input (`ba
 - The first call that names a run and passes every other rule ties the two to each other. From then on that agent reaches no other run, and no other agent reaches that run (`member-run-owner`). A call that is refused ties nothing.
 - `QARGI_MEMBER_RUN` and a directory inside a run come first: a call made in a run is a call in that run. When the agent is tied to another one it is refused.
 - The record lies in `run-owners/` of the state directory. Only the hook, `qargi local reassign` and `qargi local clean` write it. The guard refuses a member what would change it, `lib/run_owner.py` and `qargi __guard` run by hand too, and no box shows it. A record that cannot be read or written refuses the call (`member-run-owner-record`).
-- An agent that is resumed keeps its id, and so its run. When it is gone for good, `qargi local reassign RUN` frees the run for a new agent; the old one gets no run any more, though a command it already started goes on. `qargi local clean` forgets who worked in the run.
+- An agent that is resumed keeps its id, and so its run. When it is gone for good, `qargi local reassign RUN` frees the run for a new agent; the old one gets no run until this one is cleaned, though a command it already started goes on. `qargi local clean` forgets who worked in the run.
 - Give every run an agent of its own. An agent that is sent into a second run is refused until the first is cleaned; `qargi local reassign` does not help it, a new agent does.
-- A search counts for every open run inside its path, a glob for those below the directory its fixed part names: one above the runs is refused when it would reach another run than the agent's.
+- A search counts for every run inside its path that is not cleaned, a closed one too, a glob for those below the directory its fixed part names: one above the runs is refused when it would reach another run than the agent's.
 - A call without an id is refused when it names a run, and under `--managed` always (`member-agent-id`). A client too old to send the id has every such call of its members refused: update it.
 
 The rule holds for the envelope, for the file tools and for every tool called from a directory in a run. A writer whom the owner's exception leaves outside the sandbox is held to it only there: a bare shell command
-can still read another run. On a runtime whose definition names no `agent_pointer` members are not kept apart, and `qargi doctor` says so in the row `member-runs`.
+made outside a run can still read, write, change and remove the files of another run (its clone, `OUT` and `TMP`). On a runtime whose definition names no `agent_pointer` members are not kept apart, and `qargi doctor`
+says so in the row `member-runs`; where a managed hook runs the guard, every call of such members is refused instead (`member-agent-id`).
 
 Known limits:
 
 - A run that no agent has begun can be taken by the first call of the wrong member. The rightful one is then refused at its first call, so it shows; `qargi local reassign` frees the run.
 - A call that an agent makes while `qargi local clean` removes its run can leave the agent tied to the cleaned run. It gets no other run; start a new agent.
 - A `qargi local reassign` at the moment of a new agent's first call can leave the run held by an agent that was released already. The next agent is refused; run `qargi local reassign` once more and start a new agent.
+- A hook that is stopped between the two files of its agent's first call leaves the agent tied and the run free. The agent's next call in that run finishes the tie. When another agent takes the run before that, the first one is refused there and in every other run. Start a new agent in its place, for a run of its own; `qargi local reassign` of the taken run would let go of both.
+- An agent whose file in `run-owners/agents/` is damaged is refused in every run. `qargi local reassign` and `qargi local clean` settle it when the file of the run still names the agent. Any other damaged file is named by `qargi local reassign` and stays, because nothing says whose it is: remove it by hand once its agent has ended.
 - The record needs hard links. On a state directory whose file system has none, every call in a run is refused (`member-run-owner-record`).
 - An id that came back in a later session would still be tied to its old run until `qargi local clean` removes that run. Start another agent then.
 

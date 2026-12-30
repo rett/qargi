@@ -229,6 +229,33 @@ out=$(XDG_CACHE_HOME=$T/x6 "$DA" try --clean 2>&1); rc2=$?; touch "$T/step2.go";
 { [ $rc = 0 ] && [ $rc2 = 0 ] && [ ! -e "$X" ]; } && ok "two calls of --clean at one time both end well" || no "two cleans: rc=$rc $(cat "$T/slow") rc=$rc2 $out"
 slow_clean; touch "$T/step1.go"; until_ [ -e "$T/step2.at" ]; echo mine > "$X/notes"; touch "$T/step2.go"; wait "$pid"; rc=$?
 { [ $rc = 0 ] && [ "$(cat "$X/notes")" = mine ]; } && ok "what appears in the directory at the last moment stays, and --clean ends well" || no "clean, late file: rc=$rc $(cat "$T/slow")"
+rm -r "$X"
+
+# --- a whole --clean between the mkdir and the open of a first task: the copy with the broken report, which stops there
+python3 -I - "$T5/lib/first_task.py" "$T/step3" <<'PY' || no "the copy that stops before the open was not made"
+import re, sys
+path, step = sys.argv[1:]
+text = open(path, encoding="utf-8").read()
+stop = '\\1if make:\n\\1    open("%s.at", "w").close()\n\\1    while not os.path.exists("%s.go"):\n\\1        __import__("time").sleep(0.05)\n\\g<0>' % (step, step)
+text, found = re.subn(r"(?m)^( +)fd = os\.open\(self\.top, .*$", stop, text)
+assert found == 1
+open(path, "w", encoding="utf-8").write(text)
+PY
+mkdir "$T/here"; rm -f "$T"/step?.*
+(cd "$T/here" && XDG_CACHE_HOME=$T/x6 exec "$T5/bin/real" try) >"$T/o" 2>&1 & second=$!
+until_ [ -e "$T/step3.at" ]
+XDG_CACHE_HOME=$T/x6 "$DA" try --clean >"$T/slow" 2>&1; rc=$?; gone=1; [ -e "$X" ] || gone=0; touch "$T/step3.go"; wait "$second"
+{ [ $rc = 0 ] && [ $gone = 0 ] && [ -d "$X/1/home" ] && grep -q "^attempt 1" "$T/o"; } && ok "a first task whose new directory a --clean removes before it is opened makes it again" \
+  || no "try, removed before the open: rc=$rc gone=$gone $(cat "$T/slow" "$T/o")"
+[ -z "$(ls -A "$T/here")" ] && ok "and makes nothing in the current directory" || no "in the current directory: $(ls -A "$T/here")"
+XDG_CACHE_HOME=$T/x6 "$DA" try --clean >/dev/null 2>&1
+
+# --- NFS renames a removed file that is open and keeps its link count: a lock under another name is none
+mkdir -p "$X"; chmod 700 "$X"; exec 9<>"$X/lock"; flock 9; n=$(stat -c %i "$X/lock")
+XDG_CACHE_HOME=$T/x6 "$DA" try --clean >"$T/o" 2>&1 9>&- & second=$!
+until_ waits "$n"; mv "$X/lock" "$X/.nfs1"; exec 8<>"$X/lock"; flock 8; n=$(stat -c %i "$X/lock"); exec 9>&-
+until_ waits "$n" && ok "a call that waited for a lock with another name now waits for the one that has the name"
+exec 8>&-; wait "$second"; rc=$?; [ $rc = 0 ] && ok "and ends well" || no "clean, renamed lock: rc=$rc $(cat "$T/o")"
 
 "$DA" help | awk '/^Usage:/ { getline; getline; t = $0; getline; print t ": " $1 }' | grep -qx "Start here: try" && ok "the overview of the help starts with it" || no "help: $("$DA" help | head -20)"
 

@@ -58,7 +58,7 @@ class Place:
         return "~" + path[len(self.home):] if below(path, self.home) else path
 
     def open(self, make=False):
-        """A descriptor of the directory, or None when it is not there: what is in it is named through that, so a link put in the way later is not followed."""
+        """A descriptor of the directory; None when it is not there, never with make: what is in it is named through that, so a link put in the way later is not followed."""
         up = os.path.dirname(self.top)
         while True:
             with contextlib.suppress(FileNotFoundError):
@@ -70,16 +70,19 @@ class Place:
             if up == os.path.dirname(up):
                 break
             up = os.path.dirname(up)
-        if make:
-            os.makedirs(os.path.dirname(self.top), exist_ok=True)
-            with contextlib.suppress(FileExistsError):
-                os.mkdir(self.top, 0o700)
-        try:
-            fd = os.open(self.top, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-        except FileNotFoundError:
-            return None
-        except OSError:
-            raise Stop("%s is not a directory of its own (a symbolic link or a file): nothing was made or removed. Look at it, and move it away" % self.top) from None
+        while True:
+            if make:
+                os.makedirs(os.path.dirname(self.top), exist_ok=True)
+                with contextlib.suppress(FileExistsError):
+                    os.mkdir(self.top, 0o700)
+            try:
+                fd = os.open(self.top, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+                break
+            except FileNotFoundError:
+                if not make:            # with make a --clean removed it since the mkdir; None as a dir_fd would be the current directory
+                    return None
+            except OSError:
+                raise Stop("%s is not a directory of its own (a symbolic link or a file): nothing was made or removed. Look at it, and move it away" % self.top) from None
         st = os.fstat(fd)
         if st.st_uid != os.getuid() or st.st_mode & 0o022:
             os.close(fd)
@@ -94,7 +97,7 @@ def below(path, root):
 @contextlib.contextmanager
 def locked(place, make=False):
     """The descriptor of the directory, with its lock held, or None when it is not there. A --clean that had the lock before may have removed both, so a lock
-    counts only while its file still has a name."""
+    counts only while the name is still that of its file (NFS keeps the link count of a removed file that is open)."""
     while True:
         top = place.open(make)
         if top is None:
@@ -106,8 +109,9 @@ def locked(place, make=False):
             os.close(top)
             continue
         fcntl.flock(fd, fcntl.LOCK_EX)
-        if os.fstat(fd).st_nlink:
-            break
+        with contextlib.suppress(FileNotFoundError):
+            if os.path.samestat(os.fstat(fd), os.stat(LOCK, dir_fd=top, follow_symlinks=False)):
+                break
         os.close(fd)
         os.close(top)
     try:

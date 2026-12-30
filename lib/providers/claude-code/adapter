@@ -10,14 +10,14 @@ Verbs served here (claude-code serves the local surface only):
   dispatch-local {member, abilities[], class, model, effort, project} -> {definition: {path, text}, spawn: {agent_type, model_alias, effort}}
                  (project_dir, when given, puts the definition in that repository's .claude/agents; project, when given, is the
                  project the member belongs to: the hook command then names it and the abilities, as qargi agent add writes it)
-  barrier-check  {surface, class, tool_call: {tool, command|path, cwd}} -> {decision: allow|deny, reason}
-Rendering the member definition moves into the definition as data later; resolve and dispatch-local stay until then.
+  barrier-check  {surface, class, tool_call: {tool, command|path, cwd}} -> {decision: allow|deny, reason}; names no agent: denied in a registered run
+resolve and dispatch-local stay until the definition holds the rendering as data.
 Its models are the claude catalog (lib/providers/catalogs/claude.json), read through lib/provider.py. The cloud surface is
 claude-platform; its adapter builds the session request.
 Verbs provision, status, collect, stop and cost are not implemented, and start-session is a cloud verb: exit 3. Any other verb: exit 1.
 
-Stdlib only. It runs isolated (python3 -I) and finds lib/ and agents/ relative to itself, so it works from a checkout and
-from an installed copy."""
+Stdlib only. It runs isolated (python3 -I) and finds lib/ and agents/ relative to itself, so a checkout
+and an installed copy both work."""
 import os
 import sys
 

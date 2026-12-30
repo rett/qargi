@@ -1467,6 +1467,7 @@ class MemberSandbox(Base):
             self.assertIsNone(D.member_runs("codex"), "a command runtime has a run of its own")
         self.assertEqual(row["status"], "warn")
         self.assertIn("two members of one role are not kept apart", row["detail"])
+        self.assertIn("every call of its members is refused (member-agent-id)", row["detail"])
 
     def test_command_only_requires_its_process_view_even_without_nesting(self):
         import provider as P
