@@ -11,12 +11,12 @@
   "since": "2026-12-30T18:39:30Z",
   "worktree": "2cdb56d93550c225"
  },
- "renewed_at": "2026-12-30T19:41:25Z",
+ "renewed_at": "2026-12-30T20:23:32Z",
  "finished_at": null,
  "updated_by": "a7bf2a62-2df1-5135-b8d3-b051b6556e4d",
  "record": 2,
- "rev": 5,
- "updated_at": "2026-12-30T19:41:25Z",
+ "rev": 6,
+ "updated_at": "2026-12-30T20:23:32Z",
  "feature": "gate-publication",
  "project": "qargi"
 }
