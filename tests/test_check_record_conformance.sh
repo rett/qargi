@@ -34,6 +34,7 @@ repo=$PWD
 SUITE=$repo/tests/conformance/check-record
 
 if [ "$IMPL" = other ] && [ -z "${GATE_OTHER_IMPL:-}" ]; then
+  [ -z "${GATE_SECOND_IMPL:-}" ] || { echo "FAIL: GATE_SECOND_IMPL is not read any more: name the implementation in GATE_OTHER_IMPL" >&2; exit 1; }
   echo "skip: GATE_OTHER_IMPL is not set; there is no other implementation to run the check-record/1 conformance suite against"
   exit 0
 fi
