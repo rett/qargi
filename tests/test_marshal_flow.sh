@@ -34,7 +34,7 @@ commit_on() { # BRANCH FILE: one commit on BRANCH (in a temporary worktree)
   local w; w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R" worktree add -q "$w" "$1"
   echo "$1" > "$w/$2"; git -C "$w" add -A; git -C "$w" commit -q -m "$1 $2"; git -C "$R" worktree remove --force "$w"
 }
-task() { git -C "$R" branch "agent/$1" develop; commit_on "agent/$1" "$1.txt"; }   # a task branch with one commit
+task() { git -C "$R" branch "agent/$1" develop; commit_on "agent/$1" "$1.txt"; task_pass "$R" "agent/$1"; }   # a task branch with one commit
 mkfeat() { # NAME LEAD: branch feature/NAME and, for a LEAD, a record led by it, made with the marshal itself (not by the verbs under test)
   git -C "$R" branch "feature/$1" develop
   if [ -n "$2" ]; then "$DA" marshal claim "$1" --as "$2" >/dev/null 2>&1; fi

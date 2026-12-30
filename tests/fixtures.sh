@@ -50,7 +50,7 @@ wait_until() {
 # task_pass REPO BRANCH...: records a pass of the task check for the tree at the tip of each BRANCH, in $QARGI_STATE, with no run and no sandbox: for a test
 # that merges task branches made by hand and is about something else. A commit with other content needs another call.
 task_pass() {
-  PYTHONPATH=${ROOT:-$PWD}/lib python3 -B - "$@" <<'EOF' || no "task_pass $*"
+  PYTHONPATH=${DA%/bin/qargi}/lib python3 -B - "$@" <<'EOF' || no "task_pass $*"
 import os, sys
 import task_check as T
 box, repo = T.Box(""), T.GA.Repo(sys.argv[1])

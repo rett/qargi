@@ -57,7 +57,7 @@ tree() { GIT_NO_REPLACE_OBJECTS=1 git -C "$R" rev-parse "$1^{tree}"; }
 rec() { echo "$T/s/releases/app-$1.json"; }   # the whole-suite record of a branch (feature/x is feature_x)
 task() { # NAME: agent/NAME with one commit, cut from develop
   git -C "$R" branch "agent/$1" develop; local w; w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R" worktree add -q "$w" "agent/$1"
-  echo "$1" > "$w/$1.txt"; git -C "$w" add -A; git -C "$w" commit -q -m "task $1"; git -C "$R" worktree remove --force "$w"
+  echo "$1" > "$w/$1.txt"; git -C "$w" add -A; git -C "$w" commit -q -m "task $1"; git -C "$R" worktree remove --force "$w"; task_pass "$R" "agent/$1"
 }
 feat() { $F start "$1" >/dev/null 2>&1; task "t$1"; $F merge "$1" "agent/t$1" >/dev/null 2>&1; $F verify "$1" >/dev/null 2>&1; }   # NAME: a feature with one task, verified
 refs() { { git -C "$R" for-each-ref --format='%(refname) %(objectname)'; git -C "$O" for-each-ref --format='origin %(refname) %(objectname)'; } | sort; }   # every ref here and on origin

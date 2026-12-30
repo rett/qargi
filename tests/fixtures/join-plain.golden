@@ -274,3 +274,5 @@ rc=0
 ./suite-logs/runs
 ./suite-queue
 ./suite-queue/lock
+./task-checks
+./task-checks/SHA

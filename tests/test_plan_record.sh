@@ -33,7 +33,7 @@ mkproj() { # NAME: a repository with master, develop and a bare origin, the proj
 }
 task() { # NAME [BASE]: a task branch with one commit, cut from BASE (develop)
   git -C "$R" branch "agent/$1" "${2:-develop}"; local w; w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R" worktree add -q "$w" "agent/$1"
-  echo "$1" > "$w/$1.txt"; git -C "$w" add -A; git -C "$w" commit -q -m "task $1"; git -C "$R" worktree remove --force "$w"
+  echo "$1" > "$w/$1.txt"; git -C "$w" add -A; git -C "$w" commit -q -m "task $1"; git -C "$R" worktree remove --force "$w"; task_pass "$R" "agent/$1"
 }
 # chk TOKEN VERB TARGET LABELS [WHAT]: the record of the plan the verb printed under TOKEN. LABELS are the labels with their kinds in order, `label:kind`, a label that takes several lines once.
 chk() {

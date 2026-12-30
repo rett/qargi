@@ -106,10 +106,10 @@ grep -q "agent/othertask" "$T/o" && ! grep -q "agent/derivedtask" "$T/o" && grep
 git -C "$R" update-ref -d refs/heads/agent/othertask; git -C "$R" update-ref -d refs/heads/agent/ondev
 # task lines tell the truth: the registry's marks (verified by local verify, cleaned by local clean) and the run directory decide what a task reads
 mkdir -p "$T/run-open" "$T/run-ver"; : > "$T/run-ver/verified"
-printf '%s\n' "{\"run\":\"$T/run-open\",\"slug\":\"opentask\",\"base\":\"feature/f5\",\"ability\":\"build\",\"started\":\"2026-01-01T00:00:00Z\"}" \
-  "{\"run\":\"$T/run-ver\",\"slug\":\"vertask\",\"base\":\"feature/f5\",\"ability\":\"build\",\"started\":\"2026-01-01T00:00:00Z\"}" \
-  "{\"run\":\"$T/run-gone\",\"slug\":\"donetask\",\"base\":\"feature/f5\",\"ability\":\"build\",\"started\":\"2026-01-01T00:00:00Z\",\"verified\":\"2026-01-01T01:00:00Z\",\"cleaned\":\"2026-01-01T02:00:00Z\"}" \
-  "{\"run\":\"$T/run-regver\",\"slug\":\"regvertask\",\"base\":\"feature/f5\",\"ability\":\"build\",\"started\":\"2026-01-01T00:00:00Z\",\"verified\":\"2026-01-01T01:00:00Z\"}" >> "$S/local-runs.jsonl"
+printf '%s\n' "{\"run\":\"$T/run-open\",\"slug\":\"opentask\",\"base\":\"feature/f5\",\"ability\":\"build\",\"done\":\"true\",\"started\":\"2026-01-01T00:00:00Z\"}" \
+  "{\"run\":\"$T/run-ver\",\"slug\":\"vertask\",\"base\":\"feature/f5\",\"ability\":\"build\",\"done\":\"true\",\"started\":\"2026-01-01T00:00:00Z\"}" \
+  "{\"run\":\"$T/run-gone\",\"slug\":\"donetask\",\"base\":\"feature/f5\",\"ability\":\"build\",\"done\":\"true\",\"started\":\"2026-01-01T00:00:00Z\",\"verified\":\"2026-01-01T01:00:00Z\",\"cleaned\":\"2026-01-01T02:00:00Z\"}" \
+  "{\"run\":\"$T/run-regver\",\"slug\":\"regvertask\",\"base\":\"feature/f5\",\"ability\":\"build\",\"done\":\"true\",\"started\":\"2026-01-01T00:00:00Z\",\"verified\":\"2026-01-01T01:00:00Z\"}" >> "$S/local-runs.jsonl"
 M $t0 status f5
 grep -q "opentask (build) started 2026-01-01T00:00:00Z, not verified$" "$T/o" && ok "status: a run with no passing verify reads not verified" || no "SPEC not verified: $(out)"
 grep -q "vertask (build) .*, verified$" "$T/o" && ok "status: RUN/verified reads verified" || no "SPEC verified file: $(out)"
@@ -117,7 +117,7 @@ grep -q "regvertask (build) .*, verified, directory gone$" "$T/o" && ok "status:
 ! grep -q "donetask (build)" "$T/o" && grep -q "^  cleaned: donetask$" "$T/o" && ok "status: a cleaned run is no open task: listed only on the cleaned line" || no "SPEC cleaned: $(out)"
 M $t0 status f5 --json; jq -e '.features[0] | [.tasks[] | select(.slug == "donetask") | .state] == ["cleaned"] and ([.tasks[] | select(.slug == "vertask") | .verified] == [true]) and ([.tasks[] | select(.slug == "opentask") | .state] == ["not verified"])' "$T/o" >/dev/null 2>&1 && ok "status --json: each task has state, verified, applied, cleaned" || no "SPEC json tasks: $(out)"
 # feature merge refuses a branch whose run exists and has no passing verify, and only that one
-agent_from opentask feature/f5; agent_from vertask feature/f5; agent_from donetask feature/f5
+agent_from opentask feature/f5; agent_from vertask feature/f5; agent_from donetask feature/f5; task_pass "$R" agent/opentask agent/vertask agent/donetask
 h5=$(git -C "$R" rev-parse feature/f5)
 "$DA" feature merge f5 agent/opentask >"$T/o" 2>"$T/e"; rc=$?
 [ $rc = 1 ] && grep -q '"code":"feature-merge-unverified","exit":1,"verb":"feature merge"' "$T/e" && grep -q "^qargi: refused \[feature-merge-unverified\] 1 run(s) of agent/opentask have no passing verify: run-open$" "$T/e" \

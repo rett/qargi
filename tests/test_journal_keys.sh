@@ -41,7 +41,7 @@ fresh() {
 hand() { git -C "$A" commit-tree -p "$1" -m "by hand" "$1^{tree}"; }
 task() { # branch file text: a branch of one commit cut from develop, made with git
   local w; git -C "$A" branch "$1" develop; w=$(mktemp -d "$T/w.XXXXXX"); git -C "$A" worktree add -q "$w" "$1"
-  echo "$3" > "$w/$2"; git -C "$w" add -A; git -C "$w" commit -q -m "task $1"; git -C "$A" worktree remove --force "$w"
+  echo "$3" > "$w/$2"; git -C "$w" add -A; git -C "$w" commit -q -m "task $1"; git -C "$A" worktree remove --force "$w"; task_pass "$A" "$1"
 }
 byhand() { # branch file: a commit on the branch, made with git
   local w; w=$(mktemp -d "$T/w.XXXXXX"); git -C "$A" worktree add -q "$w" "$1"

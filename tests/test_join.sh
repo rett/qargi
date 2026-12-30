@@ -43,7 +43,7 @@ tip() { git -C "$R" rev-parse -q --verify "$1" 2>/dev/null || echo none; }
 commit_on() { # BRANCH FILE: one commit on BRANCH, made in a temporary worktree
   local w; w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R" worktree add -q "$w" "$1"; echo "$2" > "$w/$2"; git -C "$w" add -A; git -C "$w" commit -q -m "add $2"; git -C "$R" worktree remove --force "$w"
 }
-task() { git -C "$R" branch "agent/$1" develop; commit_on "agent/$1" "$1.txt"; }
+task() { git -C "$R" branch "agent/$1" develop; commit_on "agent/$1" "$1.txt"; task_pass "$R" "agent/$1"; }
 feat() { $F start "$1" >/dev/null 2>&1; task "$2"; $F merge "$1" "agent/$2" >/dev/null 2>&1; }   # NAME TASK: a feature with one task merged
 mrec() { printf '%s' "$T/s/features/app-$1.json"; }   # the marshal's local record of a feature
 HF=$T/s/history/app.jsonl
@@ -219,7 +219,7 @@ saw '^  finish refuses it: it holds a member that is a join itself .*\(join-othe
 
 # --- 10. the work of a third feature that reaches a join through a task branch, or by a merge with another subject, is refused
 feat sa xa; feat sc xc; $F start sj >/dev/null 2>&1; $F merge sj feature/sa >/dev/null 2>&1; sj0=$(tip feature/sj)
-git -C "$R" branch agent/xs feature/sc; commit_on agent/xs xs.txt
+git -C "$R" branch agent/xs feature/sc; commit_on agent/xs xs.txt; task_pass "$R" agent/xs
 run $F merge sj agent/xs
 { [ "$rc" = 1 ] && contract | grep -q '"code":"join-other-feature","exit":1,"verb":"feature merge"' \
     && saw '^qargi: refused \[join-other-feature\] feature merge: feature/sj would hold the work of feature/sc, ' && saw '^  more: feature/sj holds the work of feature/sc, which reached it other than as a member ' \
@@ -252,7 +252,7 @@ run $F finish --without-review jk --plan "$t2" --approved "go ahead"
   && ok "a member reset after the plan to a head develop holds is kept with its lease and named, the other lands" || no "reset member: rc=$rc t2=$t2 $(out)"
 
 # --- 12. a member whose conflict was resolved and committed by hand with a subject of its own is still a member: the merge gets the subject feature merge writes
-ctask() { git -C "$R" branch "agent/$1" develop; local w; w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R" worktree add -q "$w" "agent/$1"; echo "$1" > "$w/conf.txt"; git -C "$w" add -A; git -C "$w" commit -q -m "conf $1"; git -C "$R" worktree remove --force "$w"; }
+ctask() { git -C "$R" branch "agent/$1" develop; local w; w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R" worktree add -q "$w" "agent/$1"; echo "$1" > "$w/conf.txt"; git -C "$w" add -A; git -C "$w" commit -q -m "conf $1"; git -C "$R" worktree remove --force "$w"; task_pass "$R" "agent/$1"; }
 $F start qj >/dev/null 2>&1; ctask cj; $F merge qj agent/cj >/dev/null 2>&1; $F start qa >/dev/null 2>&1; ctask ca; $F merge qa agent/ca >/dev/null 2>&1; hqa=$(tip feature/qa)
 run $F merge qj feature/qa; cdir=$T/s/conflicts/app-feature-qj-merge-feature_qa
 if [ "$rc" = 3 ] && [ -d "$cdir" ]; then echo both > "$cdir/conf.txt"; git -C "$cdir" add conf.txt; git -C "$cdir" commit -q -m "resolve conf with qa"; fi
