@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""qargi gate: the reference implementation of check-record/1, the exact-tree gate (spec revision 3).
+"""qargi gate: the reference implementation of check-record/1, the exact-tree gate. "Spec" and its section
+numbers name the text of check-record/1, which is not published; docs/flow/gate.md, the conformance suite and its ERRATA.md describe the rules.
 A gate runs the declared steps of a checks file on one exact tree, in a private clone and a sandbox, and writes a signed record of the result;
 the first failed step stops the run and a fail is final. bin/qargi execs this module (no wrapper process stays between the caller and the gate,
 so a signal or a kill reaches the gate itself).
@@ -537,7 +538,8 @@ class Gate:
             refuse_gitlinks(self.repo, self.tree)
             why = self.repo.gr.broken_trust(self.commit)
             if why:
-                raise Usage('%s has a .check-record entry and no valid trust set (%s): no commit on it could be gated' % (self.commit, why))
+                raise Usage('%s has a .check-record entry and no valid trust set (%s): CI accepts no commit on it. A commit that puts a valid '
+                            'set in place is gated with --trust DIR, where DIR holds that set (docs/flow/gate.md)' % (self.commit, why))
         self.ledger_root = os.path.abspath(o.get('--ledger') or default_ledger())
         root = CR.private_root(o.get('--private-root'))
         self.private_root = root = CR.check_private_root(root, [self.ledger_root, self.repo.top, self.repo.common, *self.repo.worktrees])

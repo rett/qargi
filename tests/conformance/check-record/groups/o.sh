@@ -4,7 +4,7 @@
 #
 # The CI rows are decided by the reference verifier in ci mode, in a scratch CI repository that holds the pushed commit, its
 # target and the record refs fetched from rem.git with their whole history (item 8 needs it). Every CI call passes
-# --require-objects: rev 3 delta D4 makes a CI that does not check the subject commits as present non-conformant.
+# --require-objects: a CI that does not check the subject commits as present does not conform.
 #
 # Readings of the plan, each against the spec:
 # - O03 and O09 run on SK, the child of BK whose trust set lists k-other: the other principal's records can be written (spec 10.3,
@@ -161,7 +161,7 @@ o_hold() {
 }
 o_release() { rm -f "$FX/o-hold"; }
 # o_ci COMMIT TARGET DIGEST [ENV [COMMIT...]]: CI's decision (spec 11.4) on COMMIT pushed to a target whose head is TARGET, by the
-# reference verifier in ci mode with --require-objects (rev 3 D4). The CI repository is made afresh: it holds COMMIT, TARGET and the
+# reference verifier in ci mode with --require-objects. The CI repository is made afresh: it holds COMMIT, TARGET and the
 # further COMMITs (the subjects of the mirror's records), pushed from the real repository, and every record ref of rem.git fetched
 # with its history. Sets CI_RC, CI_OUT (a file), CI_LINE (the `ci accepted|rejected ...` line), CI_WORD (accepted or rejected) and
 # CI_VERDICT (the key's mirror verdict). A verifier that cannot decide (exit 2) fails the fixture.
@@ -368,7 +368,7 @@ fx_O10() {
 }
 
 # O11 the principal directory must match: after O01 the mirror's records are moved under qargi-00000000000000b2/; the records'
-# runner.signer then differs from the directory's name (spec 11.4; rev 3 D7: such a record is invalid).
+# runner.signer then differs from the directory's name (spec 11.4: such a record is invalid).
 fx_O11() {
   local d
   o_setup

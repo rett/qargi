@@ -2,7 +2,7 @@
 """The step sandbox of check-record/1 (spec sections 6.3 and 6.4): sandbox profiles, the view a step runs in under bubblewrap, the runner of a
 step under a sandboxed profile and under `none`, and the checks a run makes before its first step. Standard library, bwrap and python3.
 
-Profiles (spec 6.4, with rev 3 D1). A profile is the canonical JSON (spec 7, marshal_sign.canonical_json) of an object with exactly the
+Profiles (spec 6.4). A profile is the canonical JSON (spec 7, marshal_sign.canonical_json) of an object with exactly the
 fields schema ("check-record-sandbox/1"), id, network, unshare, binds and env, and the optional field expose: a list of at most 16 absolute paths
 under /run, /var/run, /tmp or $XDG_RUNTIME_DIR, sorted bytewise, that the step sees read-only through the tmpfs over those roots. expose is
 left out of the canonical form when it is empty (profile_bytes), so a profile that exposes nothing keeps its bytes and its sha256 (none,
@@ -568,7 +568,7 @@ def remove_tree(path):
 
 def hidden_areas(view):
     """Item 3 of the view: an empty tmpfs over each of $HOME, /tmp, /var/tmp, /dev/shm, /run, /var/run, /run/user and $XDG_RUNTIME_DIR that
-    exists (rev 3 D1 adds /run and /var/run), and every protected path that is not already under one of them. The caller's home of the password
+    exists, and every protected path that is not already under one of them. The caller's home of the password
     database is hidden as well when it differs from $HOME. Real paths (/var/run, a link to /run on most hosts, is /run once); /dev/shm is
     handled with /dev (see bwrap_argv)."""
     want = []
@@ -669,7 +669,7 @@ def _writable_mounts(view, profile, step=True):
 def bwrap_argv(bwrap, profile, view, command, *, expect=None):
     """The bwrap command line for one step: the options of bwrap_prefix, then the view of spec 6.4, each item over the ones before:
     1 / read-only; 2 a new /proc and a minimal /dev (null, zero, full, random, urandom, the fd links; no tty, no pts); 3 the hidden areas, and
-    the profile's expose paths read-only over them (rev 3 D1); 4 the object directories read-only at their own paths; 5 the clone's working
+    the profile's expose paths read-only over them; 4 the object directories read-only at their own paths; 5 the clone's working
     tree read-write and its .git read-only; 6 the private HOME and TMPDIR read-write; 7 the pins read-only; 8 the profile's binds (ro read-only
     at their own path, overlay with this run's upper directory).
     command is the argv run inside."""

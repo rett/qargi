@@ -4,7 +4,7 @@ canonical JSON (7), the record and its consistency rules (8), the ledger and its
 (10.3), verification and the verdict of a key (11.1, 11.2), the any-digest refusal (11.3), the mirror verdict and CI acceptance (11.4),
 the ledger audit (11.5) and the ending record that gc-subjects looks for (13.1).
 
-The spec is check-record/1 revision 3. Where it leaves a choice to the verifier, this library reads
+The text of the spec is not published: docs/flow/gate.md, the conformance suite and its ERRATA.md describe the rules. Where it leaves a choice to the verifier, this library reads
 it as the reference verifier (tests/conformance/check-record/verify-record.py) does: a record must also agree with its own definitions
 (its digest is the spec 5 digest of its checks, key.base is the subject's first parent, runner.shell is one of the two strings of 4.3,
 each step's fields match its result, a pass lists no ignored entry outside the declared paths); a mirror path outside the layout of 9.3
@@ -109,7 +109,7 @@ Verification (spec 11)
   mirror_key_verdict(mirror, tree, (base, digest, env), trust, objects, late=None, checks=None) -> (word, {principal: KeyResult})
   ci_accept(tree, parents, target, trust, digest, env, mirror, first, objects, *, broken, merges, checks=None) -> CiResult
                                              spec 11.4 items 1 to 8; trust is a Trust or the TrustError of the trusted revision; mirror is
-                                             None when there is no record ref; the subject commits must be present (rev 3 D4)
+                                             None when there is no record ref; the subject commits must be present
   ending_record(ledger_root, tree, run_id, commit) -> relpath or None  spec 13.1 step 2
   status_line(word, key=None) -> the last line of a verb (spec 13)
 
@@ -407,8 +407,8 @@ def _inside(child, parent):
 
 
 def check_private_root(root, forbidden=()):
-    """UsageError unless `root` is an existing directory that is not, and does not lie inside, a forbidden directory (the ledger, the
-    real repository's working tree and its common git directory), each compared with symlinks resolved."""
+    """UsageError unless `root` is an existing directory that is not, and does not lie inside, a forbidden directory (the ledger,
+    every working tree of the real repository and its common git directory), each compared with symlinks resolved."""
     if not root or not os.path.isdir(root):
         raise UsageError('the private root %s is not an existing directory' % root)
     real = os.path.realpath(root)
@@ -1914,10 +1914,10 @@ class CiResult:
 def ci_accept(tree, parents, target, trust, digest, env, mirror, first, objects, *, broken, merges, checks=None):
     """Spec 11.4 items 1 to 8 for a commit of tree `tree` and parents `parents`: target is the trusted revision, trust its Trust or the
     TrustError it gave, mirror the Mirror of the record ref or None, first its first root (first_root), objects the subject lookup (the
-    subjects must be present: rev 3 D4), broken and merges what GitRepo.broken_trust and record_merges say, checks as Ctx takes it:
+    subjects must be present), broken and merges what GitRepo.broken_trust and record_merges say, checks as Ctx takes it:
     the digest covers the bytes of the file, not the steps a record names. -> CiResult."""
     if objects is None:
-        raise UsageError('CI checks the subject commits: it needs the objects (spec 11.4, rev 3 D4)')
+        raise UsageError('CI checks the subject commits: it needs the objects (spec 11.4)')
     reasons, notes = [], []
     first_parent = parents[0] if parents else None
     base = first_parent or 'root'
@@ -1956,7 +1956,7 @@ def ci_accept(tree, parents, target, trust, digest, env, mirror, first, objects,
         reasons.append('item 4: the mirror verdict of the key is %s' % word)
     else:
         deciding = []
-        for principal, res in sorted(results.items()):   # item 5, rev 3 D5: one principal's pass and its own pending record
+        for principal, res in sorted(results.items()):   # item 5: one principal's pass and its own pending record
             if res.verdict != 'pass':
                 continue
             pend = res.pending_of(res.last)

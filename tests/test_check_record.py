@@ -1149,7 +1149,7 @@ class LedgerChain(unittest.TestCase):
         """A write interrupted after its .sig: the .sig alone is ignored by readers, and the next write of that name replaces it."""
         key, out = self.w.run('pending')
         write(os.path.join(self.L.keydir(key), '0001.pass.json.sig'), b'stale\n')
-        self.w.both(key, 'fail', lock='free')     # the lone .sig is no unexpected name (rev 3 D7)
+        self.w.both(key, 'fail', lock='free')     # the lone .sig is no unexpected name
         pend = json.loads(out[0][1])
         write(self.L.log_path(key, 0), b'x')
         self.L.append(key, C.final_record(pend, out[0][2], 'pass', [C.step_entry('a', 'true', 'pass', 0, 1)], ENDED,
@@ -1367,7 +1367,7 @@ class Verdicts(unittest.TestCase):
             self.w.put(k, '0000.pending.json', dict(p, subject=dict(p['subject'], parents=[self.w.b0, self.w.b1]))),
             self.w.put(k, '0001.pass.json', dict(f, prev=C.sha256(self.w.load(k, '0000.pending.json')),
                                                  subject=dict(f['subject'], parents=[self.w.b0, self.w.b1])))))
-        case('subject missing, objects required (rev 3 D4)', 'invalid', lambda k, p, ps, f: (
+        case('subject missing, objects required', 'invalid', lambda k, p, ps, f: (
             self.w.put(k, '0000.pending.json', dict(p, subject=dict(p['subject'], commit='e' * 40))),
             self.w.put(k, '0001.pass.json', dict(f, prev=C.sha256(self.w.load(k, '0000.pending.json')),
                                                  subject=dict(f['subject'], commit='e' * 40)))))
@@ -1524,7 +1524,7 @@ class CiAcceptance(unittest.TestCase):
             with self.assertRaisesRegex(C.UsageError, 'needs the target'):
                 self.w.git.ci(self.w.s1, key.digest, 'none', none)
         with self.assertRaises(C.UsageError):
-            C.ci_accept(self.tree, [self.w.b0], self.w.b0, None, key.digest, 'none', None, None, None, broken=None, merges=[])   # rev 3 D4
+            C.ci_accept(self.tree, [self.w.b0], self.w.b0, None, key.digest, 'none', None, None, None, broken=None, merges=[])
 
     def test_the_steps_of_the_checks_file(self):
         """O32: the digest covers the bytes of the file; what steps a record names is compared with the file when CI has it."""
@@ -1576,7 +1576,7 @@ class CiAcceptance(unittest.TestCase):
         kb, _ = self.w.run('pass', principal=B, sandbox=('none', NONE_SHA),
                            known=list(C.Mirror(self.files(A, key)).records.values()))
         self.w.push(self.tree, dict(self.files(A, key), **self.files(B, kb)))
-        self.w.ci_both(self.w.s1, key.digest, accepted=False, verdict='pass')         # rev 3 D5: no principal qualifies
+        self.w.ci_both(self.w.s1, key.digest, accepted=False, verdict='pass')         # no principal qualifies
 
     def test_o09_other_signer_fail(self):
         key, outa = self.w.run('pass')

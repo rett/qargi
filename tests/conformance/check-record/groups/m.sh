@@ -14,11 +14,9 @@
 # identity of the preview is the implementation's own, so the fixtures never rely on the preview's oid, only on its tree and parents
 # (the key is (tree, base, digest, env); spec 3). This is the reading used for M14 and M18 ("a preview-equal commit", "builds M").
 #
-# rev3-delta.md (it wins over rev 2 where they differ): item D7 makes it normative that a record agrees with its own definitions, among
-# them key.base = the subject's first parent. M14 and M18 build their own commit with the preview's key, so that commit has D as its
+# A record agrees with its own definitions, among them key.base = the subject's first parent. M14 and M18 build their own commit with the preview's key, so that commit has D as its
 # first parent (and F as its second), as the preview commit has; a commit with another first parent would have another base, and
-# its records would be invalid under D7. No other item of the delta changes a rule of group M (the sandbox items D1 to D3 and D8 are
-# in groups T and Z; D4 and D5 are CI rules).
+# its records would be invalid.
 
 # ---- helpers (not fixtures: their names do not match fx_<ID>) ------------------------------------------------------------------------
 
@@ -333,7 +331,7 @@ fx_M13() {
 }
 
 # M14 earlier pass reused: `run` on a commit with the preview's key first (tree T, parents D and F; the first parent is D, as
-# rev3-delta D7 requires), then merge. Merged, and no new record in the key directory.
+# the key requires), then merge. Merged, and no new record in the key directory.
 fx_M14() {
   m_setup
   mkchecks 'a true\n'; DG=$(digest "$CHECKS")
@@ -396,7 +394,7 @@ fx_M17() {
 
 # M18 busy under another digest: a run of a commit with the preview's key under checks A (`a sleep 5`) is in progress; a merge with
 # checks B is `busy` and writes nothing under B's digest. (The harness builds its own commit with the preview's tree and base: the key
-# is (tree, base, digest, env), so it does not matter that its oid is not the preview's; its first parent is D, rev3-delta D7.)
+# is (tree, base, digest, env), so it does not matter that its oid is not the preview's; its first parent is D.)
 fx_M18() {
   m_setup
   mkchecks 'a sleep 5\n' "$W/checks-a"; DGA=$(digest "$CHECKS")

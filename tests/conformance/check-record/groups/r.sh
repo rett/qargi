@@ -1,13 +1,12 @@
 # shellcheck shell=bash source=../lib.sh
-# Group R of the check-record/1 conformance suite: run semantics (spec 6.1 to 6.3; fixtures-plan section 5, 23 fixtures; R22 to R24 are new).
+# Group R of the check-record/1 conformance suite: run semantics (spec 6.1 to 6.3; fixtures-plan section 5, 23 fixtures; R22 to R24, R26 and R27 are ERRATA.md E4,
+# condition 9, and R25 is E5, condition 1).
 #
 # Every fixture runs the implementation through gate/gate_raw of lib.sh, so it holds for any implementation of the verbs of spec
-# section 13. Nothing here reads qargi's own code: the expected behaviour is the spec's (revision 3).
+# section 13. Nothing here reads qargi's own code: the expected behaviour is the spec's.
 # A fixture that does not name a sandbox runs under the harness profile fix (a sandboxed profile, section 6.4).
 #
-# Rev3 delta: none of D1 to D8 changes an assertion of this group. D8 is what R07 relies on: the harness profile fix passes exactly 16
-# names, the cap of section 6.4. D1 (empty /run, /tmp, $XDG_RUNTIME_DIR and a private network namespace) does not touch what these
-# fixtures observe: no fixture of this group reads a path under those directories from inside a step.
+# R07 relies on the cap of section 6.4: the harness profile fix passes exactly 16 names.
 #
 # Helpers (the file defines nothing else but the fixtures; every helper name starts with "r_"):
 #   r_lines LINE...         write the checks file, one LINE per line, no escape processing (the plan's "\n" is a new argument)

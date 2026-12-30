@@ -170,8 +170,8 @@ fx_T12() {
   t_refused "a profile without pid in unshare" --commit "$TS" --checks "$CHECKS" --sandbox nopid
 }
 
-# T13 net and network disagree: network loopback with no net in unshare; and network host with net. Rev 3 D1 refuses every profile
-# that asks for host network, so the second case is refused for two reasons; the expectation (exit 2) is the same under rev 2.
+# T13 net and network disagree: network loopback with no net in unshare; and network host with net. Every profile
+# that asks for host network is refused, so the second case is refused for two reasons.
 fx_T13() {
   t_setup
   local a b
@@ -327,7 +327,7 @@ fx_T23() {
   t_refused "17 pass-through names" --commit "$TS" --checks "$CHECKS" --sandbox many
 }
 
-# T24 caller is root: only as uid 0 ("skipped otherwise"; C02 and T24 are the one exclusive pair, rev 3 D6). A sandboxed run of S1
+# T24 caller is root: only as uid 0 ("skipped otherwise"; C02 and T24 are the one exclusive pair). A sandboxed run of S1
 # is refused, and run S1 under none is not refused. The first call is gate_raw: the uid refusal does not wait for namespaces.
 fx_T24() {
   is_root || skip_na "skipped otherwise: T24 needs uid 0"

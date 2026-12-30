@@ -1,12 +1,12 @@
 # shellcheck shell=bash source=../lib.sh
-# Group Z of the check-record/1 conformance suite: the sandbox (spec 6.4; fixtures-plan section 12), with the changes of spec
-# revision 3 (rev3-delta D1, D2, D3, D8) and the R1 erratum (ERRATA.md, E1 condition 2).
+# Group Z of the check-record/1 conformance suite: the sandbox (spec 6.4; fixtures-plan section 12), with ERRATA.md E1 condition 2,
+# E4 condition 9 and E5 condition 2.
 #
 # Every fixture runs on SZ (a child of BZ, which lists the scratch-path profiles of mkz) under the profile fix unless it names another.
 # Each needs the sandbox: on a host without user, mount, pid and network namespaces it is a capability skip (need_ns), and a fixture
 # that needs an overlay bind skips with the overlay probe's reason (need_overlay), never not ok. The checks files are written verbatim
 # (z_checks, no printf %b). Z01 to Z24 are the rows of fixtures-plan section 12 (Z08b and Z12b are sub-cases of their rows); Z25 to
-# Z29 are new: Z25 to Z27 (D1), Z28 (D3) and Z29 (E1 condition 2). Every expected result is read from the spec, never from an
+# Z31 are not in the plan. Every expected result is read from the spec, never from an
 # implementation.
 
 # ---- helpers of group Z ---------------------------------------------------------------------------------------------------------------
@@ -274,7 +274,7 @@ fx_Z10() {
   z_passed "the shared temporary areas hidden"
 }
 
-# Z11 setsid escape: reason left-processes, and no sleep 31 alive after the call.
+# Z11 setsid escape: reason left-processes, and its sleep is not alive after the call.
 fx_Z11() {
   local d1; d1=$(cr_dur 31)
   need_cmds setsid
@@ -285,7 +285,7 @@ fx_Z11() {
   z_gone "sleep $d1"
 }
 
-# Z12 double-fork escape: reason left-processes; Z12b, in the same row, the same after setsid. No sleep 32 or 33 alive afterwards.
+# Z12 double-fork escape: reason left-processes; Z12b, in the same row, the same after setsid. Neither sleep is alive afterwards.
 fx_Z12() {
   local d1 d2; d1=$(cr_dur 32); d2=$(cr_dur 33)
   z_setup
@@ -320,9 +320,8 @@ fx_Z14() {
   z_passed "loopback inside the step"
 }
 
-# Z15 host network. Rev 3 D1 changes this row: a profile that asks for host network is refused, so the run under net-host (network
-# host, unshare ipc and pid) is exit 2 with no ledger change, and the host listener sees no connection. (Rev 2 expected a pass with
-# one connection.)
+# Z15 host network (not as in the plan): a profile that asks for host network is refused, so the run under net-host (network
+# host, unshare ipc and pid) is exit 2 with no ledger change, and the host listener sees no connection.
 fx_Z15() {
   need_cmds bash
   z_setup
@@ -330,11 +329,11 @@ fx_Z15() {
   z_checks 'a exec 3<>"/dev/tcp/127.0.0.1/$FIX_PORT"'
   snap_ledger
   z_run --sandbox net-host
-  z_refused "a profile with host network (rev 3 D1)"
+  z_refused "a profile with host network"
   expect_eq "$(listener_count net)" 0 "connections to the host listener"
 }
 
-# Z16 sandbox dies with the gate: once the step "sleep 34" runs, kill -9 the gate only; within 5 s no sleep 34 is alive, and check
+# Z16 sandbox dies with the gate: once the step runs, kill -9 the gate only; within 5 s its sleep is gone, and check
 # gives fail (a dead pending record, L04).
 fx_Z16() {
   local d1; d1=$(cr_dur 34)
@@ -384,8 +383,7 @@ fx_Z18() {
   expect_status 0 pass
 }
 
-# Z19 env set and passed: profile envp sets LANG=C and X=1 and passes Y and Z; the caller sets X=2 and Y=3 and leaves Z unset. Rev 3
-# D8 (and mkz): envp passes Y, Z and 14 FIX_* names (not FIX_T2 and FIX_T3), as a profile passes 16 names at most.
+# Z19 env set and passed: profile envp sets LANG=C and X=1 and passes Y and Z; the caller sets X=2 and Y=3 and leaves Z unset. envp passes Y, Z and 14 FIX_* names (not FIX_T2 and FIX_T3), as a profile passes 16 names at most.
 fx_Z19() {
   z_setup
   export X=2 Y=3
@@ -420,14 +418,14 @@ fx_Z21() {
   z_passed "the caller's own ids"
 }
 
-# Z22 mount and chown fail. Rev 3 D2 changes this row: chown to another id fails with EPERM or EINVAL and changes nothing on disk;
+# Z22 mount and chown fail (not as in the plan): chown to another id fails with EPERM or EINVAL and changes nothing on disk;
 # mount fails with EPERM. The pin perm.py checks both and exits 0 only when both hold.
 fx_Z22() {
   need_cmds python3
   z_setup
   z_checks 'a python3 "$GATE_PINS/perm.py"'
   z_run --pin "$(z_pin perm.py)"
-  z_passed "mount EPERM, chown EPERM or EINVAL (rev 3 D2)"
+  z_passed "mount EPERM, chown EPERM or EINVAL"
 }
 
 # Z23 no capabilities, no_new_privs.
@@ -487,9 +485,9 @@ PY
   skip "in 3 rounds step a always started before \$FIX_GONE was removed (the checkout was too fast to race here); Z24 is timing-dependent"
 }
 
-# ---- new fixtures of spec revision 3 and of the R1 erratum ------------------------------------------------------------------------------
+# ---- fixtures that are not in the plan ------------------------------------------------------------------------------
 
-# Z25 (rev 3 D1) unix sockets under /run and under $XDG_RUNTIME_DIR are unreachable from a step. The host listens on a socket in every
+# Z25 unix sockets under /run and under $XDG_RUNTIME_DIR are unreachable from a step. The host listens on a socket in every
 # directory under /run (or /var/run) that this user can write, and on one under $XDG_RUNTIME_DIR; each is checked live from the host
 # first. One step per socket tries to connect to it; the run passes, and no listener saw a connection from the step. Skips when no
 # directory under /run is writable here.
@@ -519,13 +517,13 @@ fx_Z25() {
   done
   z_checks "${lines[@]}"
   z_run
-  z_passed "sockets under /run and \$XDG_RUNTIME_DIR unreachable (rev 3 D1)"
+  z_passed "sockets under /run and \$XDG_RUNTIME_DIR unreachable"
   for i in "${!names[@]}"; do
     expect_eq "$(listener_count "${names[$i]}")" 1 "connections to ${socks[$i]} (one from the host's own check, none from the step)"
   done
 }
 
-# Z26 (rev 3 D1) an abstract-namespace unix socket listening on the host is unreachable from a step (the step runs in a private network
+# Z26 an abstract-namespace unix socket listening on the host is unreachable from a step (the step runs in a private network
 # namespace, and abstract addresses belong to the network namespace). The address is checked live from the host first.
 fx_Z26() {
   need_cmds python3
@@ -537,12 +535,12 @@ fx_Z26() {
   wait_until 3 z_acount_is "$name" 1 || fail "the abstract listener did not count the host's connection"
   z_checks "a $(z_unreachable "@$name")"
   z_run
-  z_passed "an abstract unix socket of the host unreachable (rev 3 D1)"
+  z_passed "an abstract unix socket of the host unreachable"
   expect_eq "$(z_abstract_count "$name")" 1 "connections to @$name (one from the host's own check, none from the step)"
 }
 
-# Z27 (rev 3 D1) a path named in the profile's expose list is visible read-only. The exposed path is the directory $FIX_T1 under /tmp
-# (one of the four roots of D1), holding e.txt; a sibling file $FIX_T1.other stays hidden. The profile is fix plus "expose":
+# Z27 a path named in the profile's expose list is visible read-only. The exposed path is the directory $FIX_T1 under /tmp
+# (one of the four roots of expose), holding e.txt; a sibling file $FIX_T1.other stays hidden. The profile is fix plus "expose":
 # [$FIX_T1], written by profile.py write --pass-fix --expose and listed in a child of BZ. The step reads the file, cannot write beside
 # it, and the host directory is unchanged.
 fx_Z27() {
@@ -559,17 +557,17 @@ fx_Z27() {
            'c test ! -e "$FIX_T1.other"'
   z_key "$ZS" "$ZB"
   gate run --commit "$ZS" --checks "$CHECKS" --sandbox expose
-  z_passed "an exposed path visible read-only (rev 3 D1)"
+  z_passed "an exposed path visible read-only"
   expect_eq "$(z_state "$FIX_T1")" "$before" "the files of the exposed directory"
 }
 
-# Z28 (rev 3 D3) nested user namespaces are unavailable to a step: "unshare -r true" fails, reason exit.
+# Z28 nested user namespaces are unavailable to a step: "unshare -r true" fails, reason exit.
 fx_Z28() {
   need_cmds unshare
   z_setup
   z_checks 'a unshare -r true'
   z_run
-  z_failed "unshare -r in a step (rev 3 D3)" exit
+  z_failed "unshare -r in a step" exit
 }
 
 # Z29 (R1 erratum, ERRATA.md E1 condition 2) on a host whose overlay probe fails, a run whose profile needs an overlay is refused: exit

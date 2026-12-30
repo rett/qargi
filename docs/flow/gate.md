@@ -80,7 +80,7 @@ Every step runs in a private clone of the repository (`git clone --shared`), nev
 - lies in the repository, in any of its worktrees or in the private clone of a run,
 - is, contains or lies in an overlay bind of the profile: what one step writes there is there for the next.
 
-Links are followed, and one that lies in such a place counts as well. So start the gate from a shell whose `PATH` holds no `node_modules/.bin` or `.venv/bin` of a worktree. Every verb of the gate checks the caller's `PATH` for the first two before it starts git or ssh-keygen, also when the profile sets a `PATH`, and `check` checks for the worktrees too. To know the worktrees the gate has to run git first, the one that `PATH` finds. An unset `PATH` is allowed.
+Links are followed, and one that lies in such a place counts as well. So start the gate from a shell whose `PATH` holds no `node_modules/.bin` or `.venv/bin` of a worktree. Tools that a step needs are installed outside the repository and its worktrees, or the step builds them in its clone and calls them by their path. Every verb of the gate checks the caller's `PATH` for the first two before the gate itself starts git or ssh-keygen, also when the profile sets a `PATH`, and `check` checks for the worktrees too. To know the worktrees the gate has to run git first, the one that `PATH` finds. An unset `PATH` is allowed. The command `qargi` has by then started bash, `readlink`, `dirname` and `python3` through the same `PATH`: such a `PATH` is unsafe for any command, and the refusal only keeps the gate from going on with it.
 
 The gate does not recognise these, so keep them off the `PATH`:
 
