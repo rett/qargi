@@ -2,7 +2,7 @@
 # Group L of the check-record/1 conformance suite: the per-key lock, pending, aborted and interrupted records (spec 6.7, 6.8, 6.9;
 # fixtures-plan section 9). The l_* functions are helpers of these fixtures; nothing runs when the file is sourced.
 #
-# Timing. A fixture that needs a step to be running while it acts finds the step's process by its command line: the step sleeps for
+# Timing. A fixture that needs a step to be running while it acts finds its process by the command line: the step sleeps for
 # a duration whose text is unique to the fixture (cr_dur), and `alive` scans /proc for it, so no fixed sleep decides an order. Where
 # the order still depends on the host's speed (a second call must end while the first run's step still sleeps), the fixture checks
 # afterwards that the step was still running; when it was not, the round proves nothing and the fixture tries once more with a

@@ -10,8 +10,8 @@
 #
 #   verify-record.py bootstrap --repo DIR --commit T --target T^1 --owner-signers FILE --policy qargi-owner --principal P --application A --pins PINS
 #
-# with P and A fixed (owner-trust.sh), FILE from OWNER_SIGNERS and PINS from OWNER_BOOTSTRAP (the owner's pinned bootstrap commits). T^1
-# ties nothing: this asks who signed T, not if it can land. A bootstrap transition is a commit reachable from C whose
+# with P and A fixed (owner-trust.sh), FILE from OWNER_SIGNERS and PINS from OWNER_BOOTSTRAP (pinned commits). T^1
+# ties nothing: this asks only who signed T. A bootstrap transition is a commit reachable from C whose
 # tree has a .check-record entry while none of its parents' trees has one (a root commit with the entry is one); every such commit is
 # verified, so a trust set that was removed and added again, or two added on two branches, is each the owner's. The history is read
 # whole (a shallow repository or a grafts file is refused) with replacement objects off. No transition: nothing to verify, exit 0.

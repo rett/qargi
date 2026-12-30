@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """qargi gate merge: the merge flow of check-record/1 (spec section 12, with the any-digest refusal of 11.3), the verb behind
 `qargi gate merge`. lib/gate.py parses the command line and calls merge(gate_module, opts, merger_argv) -> the exit status; the gate
-phase runs through gate.Gate, exactly as `run` does (spec 6.1), with the preview commit as its subject.
+phase runs through gate.Gate, as `run` does (spec 6.1), with the preview commit as its subject.
 
   merge --repo DIR --into BRANCH --from BRANCH --checks FILE [--pin FILE]... [the options of run] -- MERGER ARGV...
 
@@ -28,14 +28,14 @@ The order (spec 12):
      sandbox with the caller's environment minus every GIT_* and CHECK_RECORD_* variable; its standard output goes to this verb's
      standard error, so that the last line of standard output stays the status line.
   7. Confirm. When the merger exited non-zero and the target is still O, `refused`. Otherwise the target must be a commit N with
-     tree(N) = T and parents exactly (O, F): `merged`, exit 0. Anything else is `mismatch`, exit 1, and the message says what differs.
+     tree(N) = T and parents exactly (O, F): `merged`, exit 0. Anything else is `mismatch`, exit 1.
 
 Refs under refs/check-record/ of the real repository never take part in the re-check or the confirm (spec 6.2): only the two branch
 refs are read. Every git command on the real repository runs with every GIT_* variable removed, --no-replace-objects and
 core.hooksPath=/dev/null (gate.git): the preview merges and the confirm reads the commits as stored, never a replacement.
-A gate stopped by SIGTERM, SIGINT or SIGHUP exits 128 + the signal with no status line. When the merger had started, the target may have
-moved, and the message says where it is; before that nothing is merged. The preview ref and the worktree are removed,
-and the gate phase leaves what run leaves (its pending record, which a later run turns into an interrupted fail)."""
+A gate stopped by SIGTERM, SIGINT or SIGHUP exits 128 + the signal with no status line; a started merger may have
+moved the target. The preview ref and the worktree are removed;
+the gate phase leaves what run leaves (its pending record, which a later run turns into an interrupted fail)."""
 import contextlib, os, shutil, subprocess, sys, tempfile  # noqa: E401
 
 PREVIEW_PREFIX = 'refs/check-record/preview/'

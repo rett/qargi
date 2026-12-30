@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""qargi gate: the reference implementation of check-record/1, the exact-tree gate. "Spec" and its section
-numbers name the text of check-record/1, which is not published; docs/flow/gate.md, the conformance suite and its ERRATA.md describe the rules.
+"""qargi gate: the reference implementation of check-record/1, the exact-tree gate. "Spec" is its unpublished
+text; docs/flow/gate.md describes the rules.
 A gate runs the declared steps of a checks file on one exact tree, in a private clone and a sandbox, and writes a signed record of the result;
 the first failed step stops the run and a fail is final. bin/qargi execs this module (no wrapper process stays between the caller and the gate,
 so a signal or a kill reaches the gate itself).
@@ -39,9 +39,9 @@ on the real repository with every GIT_* variable removed and core.hooksPath=/dev
 lib/check_record.py and of lib/gate_refs.py also has --no-replace-objects (git passes it on to the git processes it starts): a replace ref
 never makes git read another object for a commit, so the key, the subject and the trust set are those of the objects as stored. A
 repository with a graft file that is not empty (which changes the parents git reads, replace objects off or on) is refused with exit 2
-by every verb, as `feature finish` refuses it. A fresh clone is checked with the clean check of spec 6.5, never by the exit status of git
-checkout (which can report success for a blob it could not read). bwrap is started from this process's main thread (no thread is ever
-made), since its --die-with-parent follows the thread that started it. There is no step timeout (spec 14).
+by every verb, as `feature finish` refuses it. A fresh clone is checked as spec 6.5 says, never by the exit status of git
+checkout (0 even for a blob it could not read). bwrap is started from this process's main thread (no thread is ever
+made), since its --die-with-parent follows the thread that started it. No step timeout (spec 14).
 
 Switches (tests only): QARGI_GATE_TEST_NO_OVERLAY=1 makes the overlay probe of lib/gate_sandbox.py fail, so a profile with an overlay bind
 is refused with exit 2 (no other bind is used in its place); QARGI_BWRAP names the bwrap to run."""
