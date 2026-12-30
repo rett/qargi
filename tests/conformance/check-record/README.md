@@ -25,7 +25,7 @@ Standalone, against any implementation (it needs bash, git, ssh-keygen, python3,
 
     GATE_IMPL='sh /path/gate.sh' bash tests/conformance/check-record/run.sh [-j N] [--group C,D] [--only C05] [--list] [--selftest]
 
-- `GATE_IMPL` is the command prefix; every fixture calls `$GATE_IMPL VERB ...` with the options of spec section 13 and nothing else. The harness removes `GATE_SECOND_IMPL` and the setup-only `GIT_CONFIG_GLOBAL` and `GIT_CONFIG_NOSYSTEM` from the environment of every call.
+- `GATE_IMPL` is the command prefix; every fixture calls `$GATE_IMPL VERB ...` with the options of spec section 13 and nothing else. The harness removes `GATE_OTHER_IMPL` and the setup-only `GIT_CONFIG_GLOBAL` and `GIT_CONFIG_NOSYSTEM` from the environment of every call.
 - `--group` takes group letters; without it every group runs, and a missing `groups/<letter>.sh` is an error (a full run never passes with a group absent). `--only` takes fixture ids. An empty selection exits 2.
 - `--list` prints the selected ids, one per line, and needs no `GATE_IMPL`.
 - `-j N` runs N fixtures at once (default 1). A fixture has 60 seconds (`CR_TIMEOUT`) and then 5 more (`CR_KILL_AFTER`).
@@ -35,7 +35,7 @@ Standalone, against any implementation (it needs bash, git, ssh-keygen, python3,
 Inside qargi's suite, `bash tests/test_check_record_conformance.sh IMPL GROUP` runs one group:
 
 - `IMPL=qargi` sets `GATE_IMPL="$repo/bin/qargi gate"` under a scratch `QARGI_HOME` (and a hermetic `HOME`, `QARGI_CONF`, `QARGI_STATE`), and `GATE_NO_OVERLAY_ENV=QARGI_GATE_TEST_NO_OVERLAY=1` passed to the fixtures through `CR_PASS_ENV`, so that Z29 runs.
-- `IMPL=second` uses `GATE_SECOND_IMPL`, and prints a skip and exits 0 when it is unset.
+- `IMPL=other` uses `GATE_OTHER_IMPL`, and prints a skip and exits 0 when it is unset.
 - `GROUP` is a letter, a comma list, or `all`.
 - It fails when bwrap's probe passes on the machine but a sandbox fixture was skipped (a skip for want of an overlay bind is accepted when the overlay probe fails).
 

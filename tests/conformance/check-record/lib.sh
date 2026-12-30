@@ -409,13 +409,13 @@ cr_impl_env() {
   [ -n "${GATE_IMPL:-}" ] || fail "GATE_IMPL is not set"
   read -r -a IMPL <<<"$GATE_IMPL"
 }
-# gate_raw ARGS...: call the implementation with exactly ARGS (GATE_SECOND_IMPL and the setup-only GIT_CONFIG_* variables are removed,
+# gate_raw ARGS...: call the implementation with exactly ARGS (GATE_OTHER_IMPL and the setup-only GIT_CONFIG_* variables are removed,
 # stdin is /dev/null). Sets RC, OUT and ERR (files), STATUS (the last line of stdout) and WORD, ST_TREE, ST_BASE, ST_DIGEST, ST_ENV
 # (its fields), GC_REMOVED and GC_KEPT; returns RC.
 gate_raw() {
   cr_impl_env
   CALLN=$((CALLN + 1)); OUT=$FX/out.$CALLN; ERR=$FX/err.$CALLN
-  env -u GIT_CONFIG_GLOBAL -u GIT_CONFIG_NOSYSTEM -u GATE_SECOND_IMPL -u GATE_IMPL "${IMPL[@]}" "$@" >"$OUT" 2>"$ERR" </dev/null
+  env -u GIT_CONFIG_GLOBAL -u GIT_CONFIG_NOSYSTEM -u GATE_OTHER_IMPL -u GATE_IMPL "${IMPL[@]}" "$@" >"$OUT" 2>"$ERR" </dev/null
   RC=$?
   cr_status
   return "$RC"
@@ -440,7 +440,7 @@ gate_bg() {
     [ "$sb" = none ] || need_ns
   fi
   cr_impl_env
-  ( exec env -u GIT_CONFIG_GLOBAL -u GIT_CONFIG_NOSYSTEM -u GATE_SECOND_IMPL -u GATE_IMPL "${IMPL[@]}" "${GA[@]}" >"$FX/bg.$name.out" 2>"$FX/bg.$name.err" </dev/null ) &
+  ( exec env -u GIT_CONFIG_GLOBAL -u GIT_CONFIG_NOSYSTEM -u GATE_OTHER_IMPL -u GATE_IMPL "${IMPL[@]}" "${GA[@]}" >"$FX/bg.$name.out" 2>"$FX/bg.$name.err" </dev/null ) &
   BG_PID=$!
   echo "$BG_PID" > "$FX/bg.$name.pid"
 }

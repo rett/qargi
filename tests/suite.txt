@@ -509,7 +509,7 @@ fast | par | 300 | 9 | python3 tests/test_gate_refs.py | lib/gate_refs.py lib/ch
 full | par | 300 | 35 | python3 tests/test_check_record.py | lib/check_record.py lib/marshal_sign.py tests/conformance/check-record/verify-record.py tests/conformance/check-record/skforge.py tests/owner_sig_harness.py lib/owner_sig.py
 full | par | 300 | 90 | python3 tests/test_check_record_verifier.py | tests/conformance/check-record/verify-record.py tests/conformance/check-record/keys/* tests/conformance/check-record/skforge.py lib/owner_sig.py tests/fixtures/owner-sig/*
 full | par | 300 | 16 | bash tests/test_gate.sh | lib/gate*.py lib/check_record.py lib/commands.py bin/qargi lib/guard.py
-# The conformance suite, one full-tier step for each group (its fixtures need bwrap and user namespaces; a sandbox fixture that is skipped where bwrap passes its probe fails the step), then the run against a second implementation, which skips and passes while GATE_SECOND_IMPL is unset.
+# The conformance suite, one full-tier step for each group (its fixtures need bwrap and user namespaces; a sandbox fixture that is skipped where bwrap passes its probe fails the step), then the run against another implementation, which skips and passes while GATE_OTHER_IMPL is unset.
 full | par | 300 | 17 | bash tests/test_check_record_conformance.sh C | lib/gate*.py lib/check_record.py lib/marshal_sign.py tests/conformance/check-record/*
 full | par | 300 | 13 | bash tests/test_check_record_conformance.sh D | lib/gate*.py lib/check_record.py lib/marshal_sign.py tests/conformance/check-record/*
 full | par | 300 | 10 | bash tests/test_check_record_conformance.sh K | lib/gate*.py lib/check_record.py lib/marshal_sign.py tests/conformance/check-record/*
@@ -528,7 +528,7 @@ full | par | 300 | 29 | bash tests/test_check_record_conformance.sh V | lib/gate
 full | par | 300 | 50 | bash tests/test_check_record_conformance.sh M | lib/gate*.py lib/check_record.py lib/marshal_sign.py tests/conformance/check-record/*
 full | par | 300 | 10 | bash tests/test_check_record_conformance.sh X | lib/gate*.py lib/check_record.py lib/marshal_sign.py tests/conformance/check-record/*
 full | par | 300 | 15 | bash tests/test_check_record_conformance.sh Q | lib/gate*.py lib/check_record.py lib/marshal_sign.py tests/conformance/check-record/*
-full | par | 300 | 1 | bash tests/test_check_record_conformance.sh second | tests/conformance/check-record/*
+full | par | 300 | 1 | bash tests/test_check_record_conformance.sh other | tests/conformance/check-record/*
 # qargi secret-scan (lib/secret_scan.py): gitleaks over a range, a commit or a tree with keys and tokens made at test time, the allowlist outside the repository and its key and pin entries, and the guard's protection of the allowlists; measured 7s alone.
 fast | par | 300 | 8 | python3 tests/test_secret_scan.py | lib/secret_scan.py lib/secret-scan/gitleaks.toml lib/guard.py bin/qargi lib/commands.py
 # feature finish and release finish refuse unless the secret scan of the commits they put on a branch passes (finish-secret-scan): a planted key, a PATH without gitleaks, the range from origin's tip; measured 57s alone.

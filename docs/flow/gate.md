@@ -175,7 +175,7 @@ The conformance suite is `tests/conformance/check-record`: one fixture for each 
 GATE_IMPL='sh /abs/path/gate.sh' bash tests/conformance/check-record/run.sh -j 4
 ```
 
-- `GATE_IMPL` is the command prefix, and its path must be absolute: the suite runs each fixture in a directory of its own, so a relative path finds nothing. Each fixture calls `$GATE_IMPL VERB ...` with the options of the specification and nothing else, and the suite removes `GATE_SECOND_IMPL` from the environment of every call.
+- `GATE_IMPL` is the command prefix, and its path must be absolute: the suite runs each fixture in a directory of its own, so a relative path finds nothing. Each fixture calls `$GATE_IMPL VERB ...` with the options of the specification and nothing else, and the suite removes `GATE_OTHER_IMPL` from the environment of every call.
 - `--group C,D` and `--only C05` select fixtures, `--list` prints their ids and needs no implementation, and `--selftest` checks the harness itself (the repositories, the digest, the profile hashes, the hooks).
 - `GATE_NO_OVERLAY_ENV=NAME=VALUE` names the implementation's switch that makes its overlay probe fail (qargi's is `QARGI_GATE_TEST_NO_OVERLAY=1`), and `CR_PASS_ENV=GATE_NO_OVERLAY_ENV` passes it on to the fixtures. Fixture Z29 needs it; without it Z29 is skipped and the skip counts.
 - Fixture Z06 needs a directory that the sandbox does not hide, and takes the suite's own directory when the scratch directory lies under `/tmp`, `/var/tmp` or `/dev/shm` (or the fixture's home). Keep the checkout of the suite out of those directories: from there Z06 is skipped, and the skip counts.
@@ -185,7 +185,7 @@ GATE_IMPL='sh /abs/path/gate.sh' bash tests/conformance/check-record/run.sh -j 4
 Inside qargi's own suite, `bash tests/test_check_record_conformance.sh qargi GROUP` runs one group against `bin/qargi gate` (one step of `tests/suite.txt` for each group) and fails when bwrap passes its probe on the machine but a sandbox fixture was skipped. Another implementation is run through the same wrapper, which prints a skip and passes when the variable is not set:
 
 ```sh
-GATE_SECOND_IMPL='sh /abs/path/gate.sh' bash tests/run.sh --only 'check_record_conformance.sh second'
+GATE_OTHER_IMPL='sh /abs/path/gate.sh' bash tests/run.sh --only 'check_record_conformance.sh other'
 ```
 
 ## Stated limits

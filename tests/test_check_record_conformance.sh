@@ -3,10 +3,10 @@
 # Run: bash tests/test_check_record_conformance.sh PART
 #      bash tests/test_check_record_conformance.sh IMPL GROUP
 #   PART   what the suite runs as one step each (tests/suite.txt; tests/test_ci.py checks that it names each once): a group letter
-#          (the group against this checkout's `bin/qargi gate`), or second (every group against the command in GATE_SECOND_IMPL, for
+#          (the group against this checkout's `bin/qargi gate`), or other (every group against the command in GATE_OTHER_IMPL, for
 #          example 'sh /path/gate.sh'; with the variable unset or empty the test prints a skip and exits 0, so the step is harmless
-#          where no second implementation is configured); all runs every group against this checkout
-#   IMPL   qargi (this checkout's `bin/qargi gate`, under a scratch QARGI_HOME) or second (as above)
+#          where no other implementation is configured); all runs every group against this checkout
+#   IMPL   qargi (this checkout's `bin/qargi gate`, under a scratch QARGI_HOME) or other (as above)
 #   GROUP  group letters, comma-separated (C or C,D,K), or "all"; the two-word form is for a run by hand, the suite uses PART
 # The result is that of tests/conformance/check-record/run.sh: exit 0 for "conformant" and "conformant without sandbox", 1 for "not
 # conformant". The test also fails when bwrap's probe passes on this machine but a sandbox fixture was skipped (a skip for want of an
@@ -14,12 +14,12 @@
 # Standalone use of the suite, without this wrapper:
 # tests/conformance/check-record/README.md.
 set -u
-PARTS="C D K R P W G L S T Z N O Y V M X Q second"
-usage() { echo "usage: bash tests/test_check_record_conformance.sh [all|${PARTS// /|}]   or   ... qargi|second GROUP[,GROUP...]|all" >&2; exit 2; }
+PARTS="C D K R P W G L S T Z N O Y V M X Q other"
+usage() { echo "usage: bash tests/test_check_record_conformance.sh [all|${PARTS// /|}]   or   ... qargi|other GROUP[,GROUP...]|all" >&2; exit 2; }
 if [ $# -eq 1 ]; then
   PART=$1
   case $PART in C|D|K|R|P|W|G|L|S|T|Z|N|O|Y|V|M|X|Q) IMPL=qargi GROUP=$PART ;; esac   # tests/test_ci.py reads the parts off these lines
-  [ "$PART" = second ] && { IMPL=second GROUP=all; }
+  [ "$PART" = other ] && { IMPL=other GROUP=all; }
   [ "$PART" = all ] && { IMPL=qargi GROUP=all; }
   [ -n "${IMPL:-}" ] || usage
 elif [ $# -eq 2 ]; then
@@ -27,14 +27,14 @@ elif [ $# -eq 2 ]; then
 else
   usage
 fi
-case $IMPL in qargi|second) ;; *) usage ;; esac
+case $IMPL in qargi|other) ;; *) usage ;; esac
 [ "$GROUP" = all ] || [[ $GROUP =~ ^[A-Za-z](,[A-Za-z])*$ ]] || usage
 cd "$(dirname "$0")/.." || exit 1
 repo=$PWD
 SUITE=$repo/tests/conformance/check-record
 
-if [ "$IMPL" = second ] && [ -z "${GATE_SECOND_IMPL:-}" ]; then
-  echo "skip: GATE_SECOND_IMPL is not set; there is no second implementation to run the check-record/1 conformance suite against"
+if [ "$IMPL" = other ] && [ -z "${GATE_OTHER_IMPL:-}" ]; then
+  echo "skip: GATE_OTHER_IMPL is not set; there is no other implementation to run the check-record/1 conformance suite against"
   exit 0
 fi
 # shellcheck source=hermetic.sh
@@ -48,10 +48,10 @@ if [ "$IMPL" = qargi ]; then
   export GATE_NO_OVERLAY_ENV=QARGI_GATE_TEST_NO_OVERLAY=1
   export CR_PASS_ENV="QARGI_HOME QARGI_CONF QARGI_STATE GATE_NO_OVERLAY_ENV"
 else
-  GATE_IMPL=$GATE_SECOND_IMPL
+  GATE_IMPL=$GATE_OTHER_IMPL
 fi
 export GATE_IMPL
-unset GATE_SECOND_IMPL
+unset GATE_OTHER_IMPL
 
 args=(-j "${CR_JOBS:-1}")
 [ "$GROUP" = all ] || args+=(--group "$GROUP")

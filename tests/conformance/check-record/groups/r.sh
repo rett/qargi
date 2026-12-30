@@ -61,7 +61,7 @@ r_bg() {
   local name=$1; shift
   cr_impl_env
   need_ns
-  ( exec env -u GIT_CONFIG_GLOBAL -u GIT_CONFIG_NOSYSTEM -u GATE_SECOND_IMPL -u GATE_IMPL "${R_ENV[@]}" "${IMPL[@]}" "$@" >"$FX/bg.$name.out" 2>"$FX/bg.$name.err" </dev/null ) &
+  ( exec env -u GIT_CONFIG_GLOBAL -u GIT_CONFIG_NOSYSTEM -u GATE_OTHER_IMPL -u GATE_IMPL "${R_ENV[@]}" "${IMPL[@]}" "$@" >"$FX/bg.$name.out" 2>"$FX/bg.$name.err" </dev/null ) &
   BG_PID=$!
   echo "$BG_PID" > "$FX/bg.$name.pid"
 }

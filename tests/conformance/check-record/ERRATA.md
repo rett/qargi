@@ -28,7 +28,7 @@ Where the harness realises it: `lib.sh` (`cr_probe`, `need_overlay`, `skip_cap`)
 
 ## E2: the owner policy of the bootstrap rule (`bootstrap --policy qargi-owner`)
 
-Part of qargi's owner hardware-keys work: CI verifies the commit that first establishes `.check-record/` with the reference verifier from a trusted revision, under qargi's owner rules.
+CI verifies the commit that first establishes `.check-record/` with the reference verifier from a trusted revision, under qargi's owner rules.
 
 **Frozen text it narrows.** `spec.md` section 10.4 item 3 (the commit carries an SSH signature, namespace `git`, by a key of the owner signers file, an OpenSSH allowed signers file held outside the repository) and `fixtures-plan.md` section 15 (group Y). The frozen text admits any principal of the file, any key type OpenSSH verifies, any option OpenSSH reads, and does not read the authenticator flags of a security key. This erratum adds an opt-in mode of the reference verifier that reads item 3 more strictly, and fixtures Y08 to Y24 that test it. It narrows: a commit the mode accepts satisfies items 1 to 3 as the frozen text words them.
 
