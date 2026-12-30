@@ -123,6 +123,22 @@ checks() {
   echo "  missing  $(commas "${miss[@]}")"
   how_to_install "${miss[@]}"
 }
+usage() {
+  cat <<'EOF'
+usage: install.sh --user|--project DIR [--runtime NAME] [--copy] [--force] [--verbose] [--uninstall | --dry-run]
+
+  --user          install for your user: the qargi command in ~/.local/bin, its manual page, the completions and the skills
+  --project DIR   install the skills in the repository DIR only, without the command
+  --runtime NAME  the agent program to install the skills for, such as claude-code or codex (a first --user install finds it itself)
+  --copy          copy the files; without it the installer makes links to this directory, which must then stay
+  --force         replace a file or a link that is in the way and that the installer did not make
+  --verbose       say more: each part installed and, with --dry-run, each compiled file
+  --dry-run       write nothing: list every path that the same command without --dry-run would write or remove
+  --uninstall     remove what the installer wrote, and nothing else
+  --help          show this text
+EOF
+}
+for a in "$@"; do case $a in --help|-h) usage; exit 0;; esac; done
 python_ok || { { echo "qargi: install.sh needs python3 3.11 or newer; nothing was written"; checks; echo "then run this again: $0 $*"; } >&2; exit 1; }
 # what --copy puts in the data directory: the tool's directories and files (tests/test_tool_copy.sh keeps this list covering TOOL_DIRS of
 # tests/hermetic.sh, the directories a modified copy of the tool needs to run, and the end of tests/test_install.sh runs the copy)
@@ -143,7 +159,7 @@ while [ $# -gt 0 ]; do
     --uninstall) uninstall=1; shift;;
     --dry-run) dry=1; shift;;
     --verbose) verbose=1; shift;;
-    *) echo "usage: install.sh --user|--project DIR [--runtime NAME] [--copy] [--force] [--verbose] [--uninstall | --dry-run]" >&2; exit 2;;
+    *) usage | head -n 1 >&2; exit 2;;
   esac
 done
 [ -n "$mode" ] || { echo "choose --user or --project DIR" >&2; exit 2; }
@@ -399,10 +415,13 @@ how_found() {
 }
 
 if [ -n "$dry" ]; then
-  echo "dry run of install.sh --$mode from $here ($how); nothing is written"
+  what="The skills"; [ "$mode" != user ] || what="The command, its manual page, the completions and the skills"
+  echo "dry run of install.sh --$mode: this lists what it would write, and writes nothing"
+  if [ -n "$copy" ]; then echo "$what would be copies of the files in $here"
+  else echo "$what would be symbolic links to the files in $here, so keep that directory"; fi
   how_found
   state=''; [ "$mode" != user ] || state=${QARGI_STATE:-${QARGI_HOME:-$HOME/.qargi}/state}
-  printf '%s' "$plan" | records apply --conf "$liveconf" ${force:+--force} --dry-run --from "$here" --tool "$src" ${state:+--state "$state"} || exit 1
+  printf '%s' "$plan" | records apply --conf "$liveconf" ${force:+--force} --dry-run --from "$here" --tool "$src" ${state:+--state "$state"} ${verbose:+--verbose} || exit 1
   d=$proj; while [ "$mode" = project ] && [ ! -d "$d" ] && [ "$d" != / ]; do echo "would write $d"; d=$(dirname "$d"); done
   if [ -n "$exclude_file" ] && [ -n "$runs" ]; then
     [ -d "$(dirname "$exclude_file")" ] || echo "would write $(dirname "$exclude_file")"

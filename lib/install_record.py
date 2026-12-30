@@ -30,7 +30,7 @@ left as it is. An uninstall removes the paths, then the manifest.
 Verbs (install.sh runs them as python3 -I lib/install_record.py VERB; status 1 is a refusal, its reason on stderr):
   state --conf CONF [--data DIR] [--project-key N]
         the records, a line each: runtime NAME FILE, shared FILE, project NAME FILE (of project N), record TOOL_ROOT SOURCE
-  apply --conf CONF [--force] [--dry-run --from DIR --tool DIR [--state DIR]] < PLAN
+  apply --conf CONF [--force] [--dry-run --from DIR --tool DIR [--state DIR] [--verbose]] < PLAN
         install the parts of PLAN, all checked first; with --dry-run only list the paths
   programs --definitions DIR
         RUNTIME PROGRAM yes|no: the shipped local runtimes with a user skills directory, and whether PATH has their program
@@ -669,6 +669,25 @@ def would_compile(src, dest):
     return out
 
 
+def summed(lines):
+    """LINES with the bytecode files in one line for each verb, which gives their number and directories."""
+    out, groups = [], {}
+    for x in lines:
+        verb, path = x.split(" ", 2)[1:]
+        d, n = os.path.split(path)
+        if os.path.basename(d) == "__pycache__" and n.endswith(".pyc"):
+            if verb not in groups:
+                groups[verb] = (len(out), [])
+                out.append("")
+            groups[verb][1].append(d)
+        else:
+            out.append(x)
+    for verb, (at, dirs) in groups.items():
+        out[at] = "would %s %d compiled copies of qargi's own Python files (.pyc, which make it start faster) in %s; --verbose lists each" % (verb, len(dirs), ", ".join(unique(dirs)))
+    named = {"would %s %s" % (verb, d) for verb, (_, dirs) in groups.items() for d in dirs}
+    return [x for x in out if x not in named]
+
+
 def would_seed(ship, conf, state):
     """What `qargi packs seed --install` writes: the baseline packs the library lacks, and the files qargi makes on its first run."""
     with open(os.path.join(ship, "baseline.json"), encoding="utf-8") as f:
@@ -821,6 +840,7 @@ def main(argv):
     a.add_argument("--dry-run", action="store_true")
     a.add_argument("--from", dest="here", help="with --dry-run: the checkout installed from")
     a.add_argument("--tool", help="with --dry-run: the tool the install runs from")
+    a.add_argument("--verbose", action="store_true", help="with --dry-run: list each bytecode file, not their number")
     a.add_argument("--state", help="with --dry-run of a user install: the state directory qargi uses")
     g = sub.add_parser("programs")
     g.add_argument("--definitions", required=True)
@@ -847,7 +867,8 @@ def main(argv):
             more = would_compile(o.here, o.tool)
             if o.state:                                # a user install: a project one records no tool and seeds no packs
                 more += [os.path.join(conf, "install.json")] + would_seed(os.path.join(o.here, "packs"), conf, norm(os.path.abspath(o.state)))
-            for x in unique(listed + ["would write " + p for p in more]):
+            lines = unique(listed + ["would write " + p for p in more])
+            for x in lines if o.verbose else summed(lines):
                 print(x)
         elif o.verb == "apply":
             apply(conf, sys.stdin.read(), o.force)
