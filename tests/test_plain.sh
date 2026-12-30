@@ -313,6 +313,10 @@ out=$($DA report 2>&1); mv "$T/notes.keep" "$T/c/projects/notes.json"
 grep -q "$(basename "$RUNH")" <<<"$(sed -n '/without a passing task check/,/^$/p' <<<"$out")" && ! grep -q "could not be checked" <<<"$out" && ok "also with an approved profile of the project" || no "report with a profile: $out"
 out=$($DA review merge agent/failing 2>&1)
 grep -q "\[review-merge-behind\]" <<<"$out" && ok "a branch cut from an earlier main is refused before its check is looked at" || no "behind: $out"
+cp "$T/c/projects/notes.json" "$T/notes.keep"
+jq --arg s "$(sha256sum < "$T/c/check-record/profiles/mine.json" | cut -d' ' -f1)" '.task_check = {sandbox: "mine", sandbox_sha256: $s}' "$T/notes.keep" > "$T/c/projects/notes.json"
+out=$($DA local clean "$RUNH" 2>&1); rc=$?; mv "$T/notes.keep" "$T/c/projects/notes.json"
+[ "$rc" = 1 ] && grep -q "\[task-check-missing\]" <<<"$out" && ok "with an approved profile of the project clean reads the verdicts too" || no "clean with a profile: rc=$rc $out"
 $DA review "done" "$RUNH" >/dev/null 2>&1; out=$($DA local clean "$RUNH" 2>&1); rc=$?
 [ "$rc" = 0 ] && [ ! -d "$RUNH" ] && ok "with the verdict the run is cleaned" || no "clean with a verdict: rc=$rc $out"
 out=$($DA report 2>&1); rc=$?

@@ -948,7 +948,7 @@ plain_check_gate() {
   main=$(plain_main_of "$RUN") || fail "whether $RUN is of a plain project could not be read: nothing was removed"
   [ -n "$main" ] || return 0
   pj=$(run_project "$RUN"); af=$DA_CONF/projects/$pj.json
-  sb=$(jq -r '(.task_check? // {}) | objects | .sandbox // ""' "$af" 2>/dev/null) || fail "could not read task_check.sandbox of ${pj:-the project of $RUN}: nothing was removed"
+  sb=$(jq -r '(.task_check? // {}) | objects | (.sandbox // "") + (if .sandbox_sha256 then "@" + .sandbox_sha256 else "" end)' "$af" 2>/dev/null) || fail "could not read task_check.sandbox of ${pj:-the project of $RUN}: nothing was removed"
   out=$(python3 -I "$(dirname "$0")/task_check.py" unchecked --repo "$1" --target "$main" --project "$pj" --run "$RUN" --sandbox "$sb" </dev/null) || rc=$?
   case $rc:$out in
     0:*|1:failed*) return 0;;
