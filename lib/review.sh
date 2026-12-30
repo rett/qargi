@@ -601,7 +601,7 @@ if [ "$verb" = "done" ]; then
   QARGI_VERB="review done"
   case ${RUN_ARG:+run}:$BRANCH in
     run:) [ -z "$PROJ$SAVED" ] && { [ -z "$DSET" ] || [ -n "$DCMD" ]; } && { [ -z "$DAT" ] || [ -z "$DWHY" ]; } || usage_die "$DUSE";;
-    :agent/?*) [ -z "$SAVED$DWHY$DAT" ] && [ -n "$DCMD" ] || usage_die "$DUSE";;
+    :agent/?*) [ -z "$SAVED$DAT" ] && [ -n "$DCMD" ] || usage_die "$DUSE";;
     *) usage_die "$DUSE";;
   esac
   mcrc=0; member_call || mcrc=$?
@@ -695,24 +695,32 @@ done_line() {
     (if (.done // "") == "" then . else .done_replaced = ((.done_replaced // []) + [{old: .done, new: $n, why: $w, by: $by, tree: $t, at: $at}]) end)
     | .done = $n | .done_from = "lead"' <<<"$line") && hit=1
 }
-# done_name RUN BRANCH TIP: the lead's --done ($DCMD, $DWHY) becomes the check of RUN (empty: of a branch without a run), unless another one failed on the content of TIP
+# done_why OLD WHAT: a check that replaces OLD needs a reason ($DWHY), and one that replaces nothing takes none
+done_why() {
+  if [ -z "$1" ]; then [ -z "$DWHY" ] || usage_die "--why goes with a check that is replaced, and $2 has none yet"; return 0; fi
+  [[ $DWHY =~ [^[:space:]] ]] && [[ $DWHY != *[[:cntrl:]]* ]] && [ "${#DWHY}" -le 500 ] || usage_die "replacing the check '${1%%$'\n'*}' needs --why TEXT: the reason in one line, at most 500 characters"
+}
+# done_name RUN BRANCH TIP BASE: the lead's --done ($DCMD, $DWHY) becomes the check of RUN (empty: of a branch without a run), unless another one failed on the content of TIP
 # shellcheck disable=SC2034  # REFUSE_MORE is read by refuse (lib/gitflow.sh)
 done_name() {
   local old='' sb out rc=0 who=${QARGI_LEAD:-$(id -un 2>/dev/null || echo unknown)}
   [ -z "$1" ] || old=$(reg_get "$1" "done")
   [ "$old" != "$DCMD" ] || fail "'$DCMD' is the check of $1 already: qargi review done $1 runs it"
-  if [ -n "$old" ]; then
-    [[ $DWHY =~ [^[:space:]] ]] && [[ $DWHY != *[[:cntrl:]]* ]] && [ "${#DWHY}" -le 500 ] || usage_die "replacing the check '$old' needs --why TEXT: the reason in one line, at most 500 characters"
-  else [ -z "$DWHY" ] || usage_die "--why goes with a check that is replaced, and $1 has none yet"; fi
-  if branch_exists "$2"; then done_check "$DCMD" "$REPO" "$2"; else done_check "$DCMD" '' ''; fi
   sb=$(task_check_box) || fail "could not read task_check.sandbox of $PROJ"
+  [ -z "$1" ] || done_why "$old" "$1"
+  if branch_exists "$2"; then done_check "$DCMD" "$REPO" "$2"; else done_check "$DCMD" '' ''; fi
   out=$(python3 -I "$QARGI_TOOL/lib/task_check.py" bars --repo "$REPO" --run "$1" --commit "$3" --sandbox "$sb" "--done=$DCMD" </dev/null) || rc=$?
   case $rc in
     0) ;;
     1) REFUSE_MORE="failed on this content, with its log: $out"; refuse task-check-kept branch="$(refusal_text "$2")" commit="${3:0:12}";;
     *) fail "whether another check failed on ${3:0:12} could not be read: nothing was changed or run";;
   esac
-  [ -n "$1" ] || return 0
+  if [ -z "$1" ]; then
+    # without a run nothing is replaced before the first failure, so what failed is what a new command stands in for
+    rc=0; old=$(python3 -I "$QARGI_TOOL/lib/task_check.py" failed --repo "$REPO" --branch "$2" --commit "$3" --base "$4" --sandbox "$sb" "--done=$DCMD" </dev/null) || rc=$?
+    case $rc in 0) done_why "$old" "$2";; 4) ;; *) fail "whether another check of $2 failed could not be read: nothing was changed or run";; esac
+    return 0
+  fi
   reg_rewrite --hit done_line "$1" "$DCMD" "$DWHY" "$who" "$(g rev-parse "$3^{tree}")" || fail "could not record the check in the lead's registry: nothing was changed or run"
   audit_log "review:done-named" "$1 ${old:+$old -> }$DCMD${DWHY:+: $DWHY}"
 }
@@ -743,12 +751,13 @@ done_is_suite() { jq -e --arg d "$1" '.test_command == $d or any((.gates // [])[
 # done_check_run RUN BRANCH BASE [TIP] -> the task check of RUN (empty: the lead's --done) on the tip of BRANCH, or on TIP when the branch is gone; its exit status is that of
 # lib/task_check.py run
 done_check_run() {
-  local t sb rc=0 d; local -a tc
+  local t sb rc=0 d base; local -a tc
   t=$(sha_of "$2"); [ -n "$t" ] || t=$(g rev-parse -q --verify "${4:-}^{commit}") || fail "no local branch $2, so there is nothing to check${1:+: apply the run first (qargi review apply)}"
   done_path_gate "$1"
-  [ -z "$DCMD" ] || done_name "$1" "$2" "$t"
+  base=${3:-$([ -n "$1" ] || done_base "$t")}
+  [ -z "$DCMD" ] || done_name "$1" "$2" "$t" "$base"
   sb=$(task_check_box) || fail "could not read task_check.sandbox of $PROJ"
-  tc=(--repo "$REPO" --run "$1" --commit "$t" --branch "$2" --base "${3:-$([ -n "$1" ] || done_base "$t")}" --project "$PROJ" --sandbox "$sb" "--done=$DCMD" "--at=$DAT")
+  tc=(--repo "$REPO" --run "$1" --commit "$t" --branch "$2" --base "$base" --project "$PROJ" --sandbox "$sb" "--done=$DCMD" "--at=$DAT" "--why=$DWHY")
   d=$DCMD; [ -n "$d" ] || d=$(reg_get "$1" "done")
   # status exits 3 when there is no verdict yet; a stored one is printed without waiting
   if done_is_suite "$d" && { python3 -I "$QARGI_TOOL/lib/task_check.py" status "${tc[@]}" </dev/null >/dev/null 2>&1 7>&-; [ $? = 3 ]; }; then

@@ -41,11 +41,19 @@ After a failure the way on is a fix. When it comes as another run, on a branch t
 check where the fix is: `qargi review done RUN --at agent/NEW`, or `--at feature/NAME` once the fix is merged. It takes a branch or commit that contains the
 work of the run, and the command stays the one of the run. The refusal of a merge names this command.
 
+### A replaced check
+
 You may replace the check of a run, with a reason: `qargi review done RUN --done 'COMMAND' --why TEXT`. The registry and the record keep the old command, the
 new one and the reason, and the plans of `feature merge` and `feature finish` say `check replaced by the lead: OLD -> NEW (REASON)`. After a check failed, no
 other command stands in for it on the same content (`task-check-kept`): commit a fix, which is new content, and check that. Every exit status but 0 is
-such a failure, also one that the sandbox caused: when the check needs a tool or a cache, show it with a profile, as below. These are the lead's acts; a
-member is refused.
+such a failure, also one that the sandbox caused: when the check needs a tool or a cache, show it with a profile, as below. The same goes for 127 and 126,
+with which the shell says that a program was not found or could not be run: the message says so, and it counts as a failure, since a program of the task can
+end the same way. These are the lead's acts; a member is refused.
+
+A replaced check counts as a weaker one, also when the new command passed and the content had changed. So `feature finish` of a feature that holds such a
+task is never automatic: it takes the owner's words (the condition [`tasks`](git-flow.md#without-your-words)), and the plan shows the old command, the new
+one and the reason. It takes none for it once the run has its first command again (`--done` with that command, `--why`) and passed it. For a branch without
+a run, another command after a failed one needs `--why` too, and counts the same. `qargi review merge` on a plain project always takes the owner's words.
 
 In a project without features (the [plain](plain.md#work-on-a-document) methodology) `qargi review merge` asks for the pass. A merge by hand is caught
 afterwards: `qargi local clean` refuses a run without a verdict, and `qargi report` lists the runs whose work is in the long-lived branch without a pass.

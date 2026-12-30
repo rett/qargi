@@ -246,7 +246,7 @@ RELEASE_TAG_LINE_NOTE = ("The tag line says whether the tag is or will be signed
                          "and changes no refusal. ")
 FINISH_AUTO_NOTE = ("--plan TOKEN with no --approved applies the plan without the owner's words when all of these hold; the plan prints each with its state and says whether words are needed, and the apply reads them "
                     "again once the token fits and once more right before anything moves: review, the head has a sign-off (qargi feature review), its own or, for a clean join, one of each member; suite, the history holds a pass of the head made on this host and at most "
-                    "one run of it that did not pass, a cut-off one included; skips, that pass left out no line that develop's last pass on this host ran (with no such list yet: none, or the suite never reported any); paths, the feature changes no submodule, no path of the owner's ask_paths and, in qargi's own repository, no file that decides what is asked; rule, finish is auto and autonomy "
+                    "one run of it that did not pass, a cut-off one included; skips, that pass left out no line that develop's last pass on this host ran (with no such list yet: none, or the suite never reported any); tasks, the lead replaced the check of no task in it (qargi review done --why); paths, the feature changes no submodule, no path of the owner's ask_paths and, in qargi's own repository, no file that decides what is asked; rule, finish is auto and autonomy "
                     "is act for the person and every stored project of the repository (qargi help prefs); seat, no managed seat leads the project; checks, no other stored project of the repository has another test_command, gates or "
                     "release.test_command; deploy, the answer branches.develop_deploys is false; origin, origin's develop, asked live, is the develop the feature is merged into, so the push sends the feature and the merge and nothing else, and a push goes to the repository of the answer repo.url; data and tool, the installed qargi judges with its own configuration and state. CI definitions are not asked about: the sign-off names and accepts each. "
                     "With no sign-off it is refused as finish-needs-review: get the review, which is no question to the owner. Anything else that fails refuses it as finish-needs-words (both exit 1, nothing moved), with each reason named. "
@@ -276,8 +276,8 @@ COMMANDS = {
     "try": {
         "summary": "See a first task from start to end, with a prepared stand-in for the agent: no account, no network",
         "desc": ("It makes a throwaway directory, ~/.cache/qargi-try/N (below XDG_CACHE_HOME when that is set), with a small repository, a signing key and a data directory of its own, and runs the "
-                 "verbs of a task there. The stand-in answers with prepared patches. The first one breaks a function and reports success all the same: qargi runs the check on the exact tree, "
-                 "and main does not move. The second one is right, and its merge is let in by the signed record of the pass. It takes well under a minute. "
+                 "verbs of a task there. The stand-in answers with prepared patches. The first one breaks a function and reports success all the same: qargi review apply runs the task's check itself, "
+                 "which fails, and the merge is refused. The second one passes, and its merge is let in by the signed record of the exact tree. It takes well under a minute. "
                  "Nothing is written to your ~/.qargi, and QARGI_HOME, QARGI_CONF, QARGI_STATE and the other variables of qargi are not handed on, but for QARGI_BWRAP, which names the program of the sandbox and no data. "
                  "Two of the verbs take the owner's words; qargi gives them itself (qargi try: throwaway project), for the project in the directory it has just made and for no other. "
                  "The stand-in is a runtime in such a directory only: elsewhere qargi does not know its name. "
@@ -2811,7 +2811,7 @@ COMMANDS = {
             "done": verb("Run the task check: the --done command of a run, in a sandbox, on the tip of its task branch", [("RUN", "dir", False)],
                          [opt("--branch", "instead of RUN: the task branch agent/SLUG that no run stands behind (cloud work, or made by hand)", "BRANCH"),
                           opt("--done", "the check, one command line: for such a branch, for a run that has none, or in place of the one the run has", "COMMAND"),
-                          opt("--why", "with a check that is replaced: the reason, one line of at most 500 characters", "TEXT"),
+                          opt("--why", "with a check that is replaced, and with --branch after another command failed: the reason, one line of at most 500 characters", "TEXT"),
                           opt("--at", "run the check of RUN at this branch or commit, which contains the work of the run: where a rework of the task ended", "BRANCH-OR-COMMIT"),
                           opt("--project", "with --branch: the project (default: the one of the current directory)", "PROJECT")],
                          desc=("review apply runs this check as its last step; run it by itself after an interruption, or after you added a commit to the task branch. RUN is the run directory, or its "
@@ -2820,7 +2820,7 @@ COMMANDS = {
                                "The verdict is stored for the tree, the command and the sandbox profile: a second run prints it and starts nothing, so a fail stays until the branch has other content. "
                                "Every branch agent/SLUG needs a pass to be merged. For one that no run stands behind, --branch and --done name its check; --done alone names the check of a run that was prepared "
                                "before the task check existed. With --why it replaces the check of a run: the old command, the new one and the reason are kept in the registry and the record, and the plans of feature merge and "
-                               "feature finish show them. After a check failed, another command does not stand in for it on the same content (task-check-kept): commit a fix first. "
+                               "feature finish show them; such a feature finish takes the owner's words. After a check failed, another command does not stand in for it on the same content (task-check-kept): commit a fix first. "
                                "When the rework of a failed task came as another run, --at runs the check of the first run, unchanged, where its work now is: a pass there clears it. "
                                "A check that is the test_command or a declared gate of the project, as the same text, waits its turn in the queue of the whole-suite runs (qargi suite status); any other starts at once. "
                                "Exit status: 0 pass, 1 fail, 2 a PATH that a file of the task could be found in (task-check-path), 3 no verdict (stopped, or no working sandbox: nothing is stored and it can be run again). feature merge and feature finish ask for a pass. Not available in a member run."),

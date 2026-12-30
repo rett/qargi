@@ -24,7 +24,7 @@ import prefs  # noqa: E402
 import signoff as S  # noqa: E402
 import suite_remote as R  # noqa: E402
 
-CHECKS = ("review", "suite", "skips", "paths", "rule", "seat", "checks", "deploy", "origin", "data", "tool")
+CHECKS = ("review", "suite", "skips", "tasks", "paths", "rule", "seat", "checks", "deploy", "origin", "data", "tool")
 SHOWN = 5                                      # the most paths, runs or projects that one text names
 FAILED_RUNS = 1                                # the most runs of the head that did not pass
 ADDRESS = re.compile(r"(?:(?P<scheme>https|ssh)://(?:[\w.~+:=!$&-]*@)?(?P<host>\w(?:[\w.-]*\w)?)(?::(?P<port>[0-9]{1,5}))?/|(?:[\w.~+-]+@)?(?P<scp>\w(?:[\w.-]*\w)?):(?!:|//))"
@@ -153,6 +153,15 @@ class Finish:
         if got["sha"] and not S.holds(self.a.repo, got["sha"], self.a.head):
             return False, "the list of the lines that develop did not run is of %s, which this head does not hold" % got["sha"][:7]
         return got["ok"], got["text"]
+
+    def tasks(self):
+        """A check that the lead put in the place of the one a task was given is a weaker check, which the owner is asked about."""
+        import gate
+        import task_check as T
+        box = T.Box(gated_answers.sandbox_spec(self.answers(self.a.project).get("task_check")))
+        got = T.problems(gate.Repo(self.a.repo), self.a.develop, self.a.head, self.a.branch.removeprefix("refs/heads/"), self.a.project, box)
+        why = ["%s (%s): %s" % (os.path.basename(run), branch, text) for kind, run, branch, text in got if kind != "note"]
+        return (False, some(why)) if why else (True, "no task check was replaced by the lead")
 
     def elsewhere(self, line):
         """Does a line that cannot be read say that it is of another head, or no whole-suite run?"""

@@ -5,7 +5,7 @@ Run: python3 tests/test_task_check.py"""
 import os
 REQUIRE = os.environ.get("QARGI_TEST_REQUIRE_SANDBOX") == "1"
 import hermetic  # noqa: E402,F401  (before anything else: scrubs the caller's environment)
-import json, shutil, signal, socket, subprocess, sys, tempfile, time, unittest  # noqa: E401
+import json, shutil, signal, socket, subprocess, sys, tempfile, time, unittest, unittest.mock  # noqa: E401
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "lib"))
@@ -126,6 +126,36 @@ class Verdicts(Base):
         self.assertEqual(self.check(run, self.git("rev-parse", "HEAD"), QARGI_BWRAP="/bin/false"), 0, self.said)
         new = self.commit("a fix", {"tracked.txt": "fixed\n"})
         self.assertEqual(self.check(run, new, QARGI_BWRAP="/bin/false"), 3, self.said)
+
+    def test_a_program_that_is_not_there_is_named_and_is_a_fail(self):
+        for done, text in (("no-such-program x", "exit 127: a program was not found"), ("./tracked.txt", "exit 126: a program was found and could not be run"), ("exit 3", None)):
+            self.assertEqual(self.check(self.run_line(done=done)), 1, self.said)
+            self.assertEqual(self.record(done)["result"], "fail")
+            self.assertIn(text or "FAIL (exit 3", self.said)
+            self.assertEqual("a program was" in self.said, bool(text), self.said)
+
+    def test_a_check_named_for_a_branch_remembers_the_one_that_failed(self):
+        def hand(done, commit, *more, branch="agent/x"):
+            return self.check("", commit, "--done", done, "--branch", branch, *more)
+        self.assertEqual(hand("false", self.tip), 1, self.said)
+        new = self.commit("a fix", {"tracked.txt": "fixed\n"})
+        for branch in ("agent/x", "agent/other"):                                      # by the name, and by the commit under another name
+            self.assertEqual(hand("true", new, branch=branch), 3, self.said)
+            self.assertIn("false failed on this branch before", self.said)
+        self.assertIsNone(self.record("true", new))
+        self.assertEqual(hand("true", new, "--why", "false never passes"), 0, self.said)
+        self.assertEqual(self.record("true", new)["replaced"], [{"old": "false", "new": "true", "why": "false never passes"}])
+        self.assertEqual(hand("true", new), 0, self.said)
+        text = "check replaced by the lead: false -> true (false never passes)"
+        repo, box = T.GA.Repo(self.repo), T.Box("")
+        with unittest.mock.patch.dict(os.environ, self.env):
+            for branch in ("agent/x", "feature/f"):
+                self.assertEqual(T.problems(repo, self.base, new, branch, "app", box), [("replaced", "agent/x", "agent/x", text)])
+        self.git("checkout", "-q", self.base)                                          # an old branch of the same name, whose work is in the base
+        self.git("checkout", "-q", "-B", "later", new)
+        later = self.commit("later", {"tracked.txt": "later\n"})
+        self.assertEqual(self.check("", later, "--done", "test -s tracked.txt", "--base", new), 0, self.said)
+        self.assertEqual(self.record("test -s tracked.txt", later)["replaced"], [])
 
     def test_the_network_is_off(self):
         srv = socket.socket()
@@ -402,8 +432,8 @@ class Merge(Base):
                             "--branch", branch, *more], env=self.env, capture_output=True, text=True)
         self.assertEqual(p.stderr, "")
         rows = [line.split("\t") for line in p.stdout.splitlines()]
-        self.notes = [r[3] for r in rows if r[0] == "note"]
-        rows = [r for r in rows if r[0] != "note"]
+        self.notes = [r[3] for r in rows if r[0] in T.SAID]
+        rows = [r for r in rows if r[0] not in T.SAID]
         self.whys = [r[3] for r in rows]
         self.assertEqual(p.returncode, 1 if rows else 0)
         return [(r[0], os.path.basename(r[1]), r[2]) for r in rows]

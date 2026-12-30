@@ -250,7 +250,7 @@ task_check_rows() {
   case $rc:$out in 0:) return 0;; [01]:*) ;; *) fail "the task checks could not be read (${out#qargi: }); nothing was changed";; esac
   while IFS=$'\t' read -r kind run br why; do
     case $kind in
-      note) TC_NOTES+="  $run ($br): $why"$'\n'; continue;;
+      note|replaced) TC_NOTES+="  $run ($br): $why"$'\n'; continue;;
       failed) TC_CODE=task-check-failed; TC_LINES+=$'\n'"  $run ($br): failed, $why";;
       missing) TC_CODE=${TC_CODE:-task-check-missing}; TC_LINES+=$'\n'"  $run ($br): $why";;
       *) fail "the task checks could not be read ($out); nothing was changed";;
@@ -1161,8 +1161,8 @@ auto_conditions() {
   [ "${#sent[@]}" = 0 ] || dests=$(g remote get-url --push --all origin 2>/dev/null) || dests=''
   out=$(signoff_args "$1" && python3 -I "$(dirname "$SIGNOFF")/finish_auto.py" "${SOA[@]}" --develop "$2" --record "$(rec "$BR")" --skips "$(skips_reference "$TESTCMD" "${SUITE_ENV_ID:-}")" ${sent[@]+"${sent[@]}"} <<<"$dests") || out=''
   AC=() AC_WORDS='' AC_REVIEW='' AC_SIGNED='' AC_RUN='' AC_ENTRY=''
-  if [[ $out =~ $re ]] && [ "$(sed -n '3,$p' <<<"$out" | cut -f1 | tr '\n' ' ')" = "review suite skips paths rule seat checks deploy origin data tool end " ]; then
-    mapfile -t AC <<<"$out"; AC_RUN=${AC[0]#*$'\t'} AC_ENTRY=${AC[1]#*$'\t'}; AC=("${AC[@]:2:11}")
+  if [[ $out =~ $re ]] && [ "$(sed -n '3,$p' <<<"$out" | cut -f1 | tr '\n' ' ')" = "review suite skips tasks paths rule seat checks deploy origin data tool end " ]; then
+    mapfile -t AC <<<"$out"; AC_RUN=${AC[0]#*$'\t'} AC_ENTRY=${AC[1]#*$'\t'}; AC=("${AC[@]:2:12}")
   else AC=($'unchecked\tno\tthe conditions could not be checked'); fi
   for row in "${AC[@]}"; do
     case $row in review$'\tok\t'*) AC_SIGNED=1;; *$'\tok\t'*) ;; review$'\t'*) AC_REVIEW=1 AC_ENTRY=none;; *) AC_WORDS+=${AC_WORDS:+,}${row%%$'\t'*};; esac

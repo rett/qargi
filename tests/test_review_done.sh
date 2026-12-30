@@ -190,8 +190,14 @@ x $DA review "done" --branch agent/cloud --done "grep -q absent cloud.txt"; is "
 x $DA review "done" --branch agent/cloud --done true; is "is not followed by an easier one" 1 "refused [task-check-kept]" "grep -q absent cloud.txt"
 x $DA feature merge one agent/cloud; is "and keeps the branch out" 1 "refused [task-check-failed]"
 fix agent/cloud "good again"
-x $DA review "done" --branch agent/cloud --done "$CHECK"; is "a fix is checked anew" 0 "task check: pass" "qargi feature merge NAME agent/cloud"
-x $DA feature merge one agent/cloud; is "and merged" 0 "check named by the lead: $CHECK" "merged agent/cloud"
+x $DA review "done" --branch agent/cloud --done "$CHECK"; is "on new content another command needs a reason, since one failed" 2 "replacing the check 'grep -q absent cloud.txt' needs --why"
+x $DA review "done" --branch agent/cloud --done "$CHECK" --why "the word was never asked for"; is "a fix is checked anew" 0 "check replaced by the lead: grep -q absent cloud.txt -> $CHECK (the word was never asked for)" "task check: pass" "qargi feature merge NAME agent/cloud"
+x $DA review "done" --branch agent/cloud --done "$CHECK"; is "the stored verdict needs none" 0 "(the word was never asked for)" "as recorded"
+x $DA feature merge one agent/cloud; is "and merged, with both commands" 0 "check replaced by the lead: grep -q absent cloud.txt -> $CHECK (the word was never asked for)" "merged agent/cloud"
+W=$T/hm; git -C "$R" worktree add -q -b agent/plainly "$W" feature/one; echo y > "$W/plainly.txt"; git -C "$W" add -A; git -C "$W" commit -qm "more by hand"; git -C "$R" worktree remove --force "$W"
+x $DA review "done" --branch agent/plainly --done "$CHECK" --why x; is "a branch where nothing failed takes no reason" 2 "has none yet"
+x $DA review "done" --branch agent/plainly --done "bash no-such-file.sh"; is "a program that is not there" 1 "exit 127: a program was not found" "task check: FAIL"
+git -C "$R" branch -D agent/plainly >/dev/null
 
 echo "== a check that the lead replaces"
 REP=$(newrun rep feature/one good "test -e gone.txt"); x $DA review apply "$REP"; is "a check that names a file that never was fails" 1 "task check: FAIL"
@@ -208,6 +214,7 @@ x $DA review check "$REP/out"; ! grep -q task-block-changed <<<"$out" && ok "the
 x $DA feature merge one agent/rep; is "the merge shows it" 0 "check replaced by the lead: test -e gone.txt -> $CHECK" "merged agent/rep"
 for r in "$GOOD" "$BAD" "$OLD" "$REP" "$NONE" "$CUT" "$PROF" "$Q1" "$Q2"; do $DA local clean "$r" >/dev/null 2>&1 || $DA local clean "$r" --discard >/dev/null 2>&1; done
 $DA feature sync one >/dev/null 2>&1; $DA feature verify one >/dev/null 2>&1
-x $DA feature finish one; is "and so does the plan of the finish" 0 "check replaced by the lead: test -e gone.txt -> $CHECK (gone.txt was never part of the task)" "plan token:"
+x $DA feature finish one; is "and so does the plan of the finish" 0 "check replaced by the lead: test -e gone.txt -> $CHECK (gone.txt was never part of the task)" "check replaced by the lead: grep -q absent cloud.txt -> $CHECK (the word was never asked for)" \
+  "  tasks: needs words: " "needs the owner's words: tasks" "plan token:"
 
 [ $fail = 0 ] && echo "task check flow tests passed" || { echo "task check flow tests FAILED"; exit 1; }
