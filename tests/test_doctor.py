@@ -1369,6 +1369,13 @@ class MemberSandbox(Base):
         trees, problems = found(linked)                                  # nothing in the repository names away
         self.assertEqual((trees, len(problems)), ([away + ".git"], 1))
         self.assertIn("the main work tree of project app cannot be found", problems[0])
+        store, named = (os.path.realpath(self.t) + n for n in ("/store", "/named"))
+        os.makedirs(store)
+        git(self.t, "clone", "-q", "--separate-git-dir", store + "/.git", repo, named)
+        trees, problems = found(named + "/sub")
+        self.assertIn(named, trees)
+        self.assertEqual(problems, [])
+        self.assertNotIn(named, found(named)[0])                         # the directory itself is looked at by the caller
         git(self.t, "clone", "-q", repo, cored)
         os.makedirs(there)
         git(cored, "config", "core.worktree", there)
@@ -1410,6 +1417,21 @@ class MemberSandbox(Base):
         self.assertEqual(rows["member-sandbox"]["status"], "warn")
         self.project(models={"provider": {"local": "codex"}})
         self.assertNotIn("managed-hooks", self.checks())
+
+    def test_a_runtime_that_names_no_agent_is_warned_of(self):
+        import provider as P
+        self.assertNotIn("member-runs", self.managed({}))
+        real = P.definition
+
+        def without(*a, **k):
+            doc = copy.deepcopy(real(*a, **k))
+            (doc["barrier"].get("hook") or {}).pop("agent_pointer", None)
+            return doc
+        with mock.patch.object(P, "definition", side_effect=without):
+            row = D.member_runs("claude-code")
+            self.assertIsNone(D.member_runs("codex"), "a command runtime has a run of its own")
+        self.assertEqual(row["status"], "warn")
+        self.assertIn("two members of one role are not kept apart", row["detail"])
 
     def test_command_only_requires_its_process_view_even_without_nesting(self):
         import provider as P

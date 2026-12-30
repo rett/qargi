@@ -277,6 +277,7 @@
       },
       "glob_pointers": {"Glob": ["/tool_input/pattern"]},
       "member_pointer": "/agent_type",
+      "agent_pointer": "/agent_id",
       "project_dir_env": "CLAUDE_PROJECT_DIR",
       "deny": {"exit": 2, "stream": "stderr"},
       "allow": {"exit": 0}
@@ -312,7 +313,7 @@
     "render_target": "claude-code"
   },
   "notes": {
-    "spawn": "Start a member with the Agent tool: `subagent_type` is the member's name, `model` is the alias that `qargi agent for` prints (omit it when it prints `-`) and `effort` is the effort it prints. The call's model and effort override the member definition, so pass both.",
+    "spawn": "Start a member with the Agent tool: `subagent_type` is the member's name, `model` is the alias that `qargi agent for` prints (omit it when it prints `-`) and `effort` is the effort it prints. The call's model and effort override the member definition, so pass both. One agent per run: resume it for more work there, never for a second run. When it is gone for good, `qargi local reassign RUN` frees the run.",
     "session-model": "Your own session model is chosen in Claude Code (`/model` or settings), not by qargi.",
     "exploration": "For a wide search across many files, use a read-only exploration subagent on a small model (Haiku); look up a known file or symbol yourself.",
     "skills-dir": "Claude Code loads a checkout's skills from `.claude/skills` and the user's from `~/.claude/skills`; a session started with the launch line that qargi prints (`claude --add-dir DIR`) loads those of DIR too. To hide a skill without removing it, set {\"skillOverrides\": {\"NAME\": \"off\"}} in a settings file (user, project or project-local); qargi only reads those files.",

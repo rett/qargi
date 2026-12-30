@@ -915,7 +915,7 @@ jq -es --arg run "$RG" 'last | .run == $run and .in_session_runtime == "claude-c
 cd "$RG/clone" || exit 1
 guard_check() { # expected decision, tool, JSON input
   local expected=$1 tool=$2 input=$3 msg rc
-  msg=$(jq -nc --arg t "$tool" --argjson i "$input" --arg c "$RG/clone" '{tool_name:$t, tool_input:$i, cwd:$c}' |
+  msg=$(jq -nc --arg t "$tool" --argjson i "$input" --arg c "$RG/clone" '{tool_name:$t, tool_input:$i, cwd:$c, agent_id:"a1"}' |
     "$DA" __guard --project app --roles build 2>&1); rc=$?
   case $expected in
     allow) [[ $rc = 0 && -z $msg ]] ;;

@@ -1306,7 +1306,12 @@ def cmd_ci(a, workdir):
     if len(astray) > 5:
         reasons.append('%d more mirror files do not belong at their place' % (len(astray) - 5))
     # item 8 is part of every mirror verdict: a pass from a late root is invalid
-    late = late_check(mirror, first_root(git, tip))
+    root = first_root(git, tip)
+    if mirror.records and root is None:
+        reasons.append('item 8: the record ref has no first root, so no pass of it counts: the first commit of its history that adds a '
+                       'record adds no root, several, or an entry that cannot be read, or a commit of the history holds a directory '
+                       'with the all-zero id')
+    late = late_check(mirror, root)
     word, results = mirror_key_verdict(mirror, tree, (base, digest, a.env), trust, git, late)
     for principal, res in sorted(results.items()):
         for r in res.records:
@@ -1879,7 +1884,7 @@ def cmd_bootstrap(a, workdir):
         return reject('item 1: the commit has %d parents, not one' % len(parents))
     if git.ls_tree(parents[0], '.check-record', recursive=False):
         return reject('item 1: the parent already has a .check-record entry; a change to the trust set goes through the gate')
-    # --ignore-submodules=none: the subject's own .gitmodules can have `ignore = all`, which leaves a gitlink out of the comparison
+    # --ignore-submodules=none: the .gitmodules of the checkout of --repo can have `ignore = all`, which leaves a gitlink out of the comparison
     rc, out, err = git.run('diff-tree', '-r', '-z', '--no-renames', '--no-commit-id', '--ignore-submodules=none', parents[0], c)
     if rc != 0:
         raise Usage('cannot compare the commit with its parent: %s' % err.decode(errors='replace').strip())
