@@ -97,13 +97,74 @@ out=$("$DA" try --verify-lines); rc=$?
 same "a first task with every variable set and a link at its first name"
 
 # --- an outcome other than the expected one is no first task
-T2=$T/tool2; cp -r "$TOOL" "$T2"; sed -i 's/CALC.replace("a + b", "a - b") + SUB/CALC + SUB + "\\n"/' "$T2/lib/first-task/stand-in/member.py"
+T2=$T/tool2; cp -a "$TOOL" "$T2"; sed -i 's/CALC.replace("a + b", "a - b") + SUB/CALC + SUB + "\\n"/' "$T2/lib/first-task/stand-in/member.py"
 out=$(XDG_CACHE_HOME=$T/x3 "$T2/bin/qargi" try 2>&1); rc=$?
 { [ $rc = 1 ] && grep -q "^qargi try: not as expected" <<<"$out" && grep -q "^  qargi gate merge" <<<"$out" && grep -q "^logs: " <<<"$out" && ! grep -q "what you saw" <<<"$out"; } \
   && ok "a first attempt that passes the check ends with the command, its output, the logs and exit 1" || no "other outcome: rc=$rc $out"
 
+# --- an answer of another form: attempt 1 once more on the answers that the first task above got, as they were and then each broken in one way
+python3 -I - "$TOOL" "$W" >"$T/o" 2>&1 <<'PY'
+import contextlib, glob, io, os, sys
+tool, made = sys.argv[1:]
+sys.path.insert(0, tool + "/lib")
+import first_task as F
+
+class Again(F.Try):
+    def __init__(self, change=None):
+        self.place, self.dir, self.change = F.Place({"HOME": "/nonexistent"}), made, change or {}
+        self.env, self.busy = dict(os.environ, GIT_CONFIG_GLOBAL="/dev/null"), open(os.devnull)
+
+    def write(self, name, text):
+        pass
+
+    def run(self, name, line, want=0, **values):
+        log = sorted(glob.glob("%s/log/[0-9][0-9]-%s.txt" % (made, name)))[0]
+        with open(log, encoding="utf-8") as f:
+            out = f.read().split("\n", 1)[1].rsplit("exit %d\n" % want, 1)[0]
+        self.last = (line, self.change.get(name, lambda x: x)(out), want, log)
+
+def attempt(change=None):
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            Again(change).attempt("1", False)
+        return "as expected"
+    except F.Stop as e:
+        return str(e)
+    except Exception as e:
+        return "TRACEBACK %r" % e
+
+def case(what, got, why):
+    good = got.startswith("not as expected (" + why) and "\nlogs: %s/log" % made in got
+    print("ok %s: the stop with the logs" % what if good else "FAIL %s: %s" % (what, got))
+
+def file_case(what, path, text, why):
+    with open(path, "rb") as f:
+        old = f.read()
+    os.chmod(path, 0o600)
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(text)
+    case(what, attempt(), why)
+    with open(path, "wb") as f:
+        f.write(old)
+
+got = attempt()
+print("ok the answers as they were: as expected" if got == "as expected" else "FAIL as they were: " + got)
+gate = "the last line is no result of the gate"
+case("a line after the result of the gate", attempt({"gate-merge": lambda x: x + "note: later\n"}), gate)
+case("no output of the gate", attempt({"gate-merge": lambda x: ""}), gate)
+first = Again()
+first.run("prepare", "")
+manifest = first.find(r"^RUN=(.+)$", "no run") + "/out/manifest.json"
+for text, why in (("", "JSONDecodeError"), ("[]", "TypeError"), ('{"status": "DONE"}', "KeyError")):
+    file_case("the report %r" % text, manifest, text, "the report cannot be read: " + why)
+record, = glob.glob(made + "/records/**/*.fail.json", recursive=True)
+for text, why in (("{", "JSONDecodeError"), ("[]", "TypeError")):
+    file_case("the signed record %r" % text, record, text, "the signed record cannot be read: " + why)
+PY
+rc=$?; cat "$T/o"; { [ $rc = 0 ] && [ "$(grep -c '^ok ' "$T/o")" = 8 ] && ! grep -q "^FAIL" "$T/o"; } && ok "answers of another form" || no "answers of another form: rc=$rc"
+
 # --- killed while a command of it still works, and a place that others may rename
-T3=$T/tool3; cp -r "$TOOL" "$T3"; sed -i 's/^if __name__ == "__main__":/&\n    __import__("time").sleep(6)/' "$T3/lib/first-task/stand-in/member.py"
+T3=$T/tool3; cp -a "$TOOL" "$T3"; sed -i 's/^if __name__ == "__main__":/&\n    __import__("time").sleep(6)/' "$T3/lib/first-task/stand-in/member.py"
 XDG_CACHE_HOME=$T/x4 "$T3/bin/qargi" try >/dev/null 2>&1 & pid=$!
 for _ in $(seq 600); do compgen -G "$T/x4/qargi-try/1/runs/*/dispatch.json" >/dev/null && break; sleep 0.1; done
 kill -9 "$pid"; wait "$pid" 2>/dev/null
@@ -131,6 +192,43 @@ rm "$C/1" "$C/notes"
 out=$("$DA" try --clean 2>&1); rc=$?; [ $rc = 0 ] && [ ! -e "$C" ] && ok "with nothing else there, its own directory goes too" || no "clean, all: rc=$rc $out $(ls -A "$C")"
 out=$("$DA" try --verify-lines 2>&1); rc=$?; [ $rc = 1 ] && grep -q "run qargi try" <<<"$out" && [ ! -e "$C" ] && ok "with nothing made, --verify-lines says so and makes nothing" || no "verify-lines, none: rc=$rc $out"
 same "after --clean"
+
+# --- a second call while --clean removes the last of it: this copy stops at each step until the test says go
+T6=$T/tool6; cp -a "$TOOL" "$T6"; X=$T/x6/qargi-try
+python3 -I - "$T6/lib/first_task.py" "$T/step" <<'PY' || no "the copy that stops at each step was not made"
+import re, sys
+path, step = sys.argv[1:]
+text = open(path, encoding="utf-8").read()
+for n, line in ((1, r"os\.unlink\(LOCK, dir_fd=top\)"), (2, r"os\.rmdir\(place\.top\)")):
+    stop = '\\1open("%s%d.at", "w").close()\n\\1while not os.path.exists("%s%d.go"):\n\\1    __import__("time").sleep(0.05)\n\\g<0>' % (step, n, step, n)
+    text, found = re.subn(r"(?m)^( +)%s$" % line, stop, text)
+    assert found == 1, line
+open(path, "w", encoding="utf-8").write(text)
+PY
+until_() { for _ in $(seq 600); do "$@" && return 0; sleep 0.1; done; no "waited in vain: $*"; return 1; }
+slow_clean() { rm -f "$T"/step?.*; mkdir -p "$X"; chmod 700 "$X"; XDG_CACHE_HOME=$T/x6 "$T6/bin/qargi" try --clean >"$T/slow" 2>&1 & pid=$!; until_ [ -e "$T/step1.at" ]; }
+waits() { grep -q -- "-> FLOCK .*:$1 " /proc/locks; }
+# the second one is a first task whose member hands back a broken report, which ends it early and with the stop for that
+T5=$T/tool5; cp -a "$TOOL" "$T5"; mv "$T5/bin/qargi" "$T5/bin/real"
+cat > "$T5/bin/qargi" <<EOF
+#!/usr/bin/env bash
+"$T5/bin/real" "\$@"; rc=\$?
+[ "\$1 \$2" != "local run" ] || echo '{"status": "DONE"}' > "\$3/out/manifest.json"
+exit \$rc
+EOF
+chmod 755 "$T5/bin/qargi"
+slow_clean; n=$(stat -c %i "$X/lock")
+XDG_CACHE_HOME=$T/x6 "$T5/bin/real" try >"$T/o" 2>&1 & second=$!
+until_ waits "$n"; touch "$T/step1.go" "$T/step2.go"; wait "$pid"; rc=$?; wait "$second"; rc2=$?
+{ [ $rc = 0 ] && [ -d "$X/1/home" ] && grep -q "^attempt 1" "$T/o"; } && ok "a first task that waited for --clean makes the directory again" || no "try behind --clean: rc=$rc $(cat "$T/slow") rc=$rc2 $(cat "$T/o")"
+{ [ $rc2 = 1 ] && grep -q "^qargi try: not as expected (the report cannot be read: KeyError" "$T/o" && grep -q "^  qargi local run" "$T/o" && grep -q "^logs: .*/log$" "$T/o" && ! grep -q Traceback "$T/o"; } \
+  && ok "and its broken report ends it with the command, the logs and exit 1" || no "broken report: rc=$rc2 $(cat "$T/o")"
+XDG_CACHE_HOME=$T/x6 "$DA" try --clean >/dev/null 2>&1; rc=$?; [ $rc = 0 ] && [ ! -e "$X" ] && ok "and the next --clean knows it and removes it" || no "clean of the second: rc=$rc $(ls -A "$X")"
+slow_clean; touch "$T/step1.go"; until_ [ -e "$T/step2.at" ]
+out=$(XDG_CACHE_HOME=$T/x6 "$DA" try --clean 2>&1); rc2=$?; touch "$T/step2.go"; wait "$pid"; rc=$?
+{ [ $rc = 0 ] && [ $rc2 = 0 ] && [ ! -e "$X" ]; } && ok "two calls of --clean at one time both end well" || no "two cleans: rc=$rc $(cat "$T/slow") rc=$rc2 $out"
+slow_clean; touch "$T/step1.go"; until_ [ -e "$T/step2.at" ]; echo mine > "$X/notes"; touch "$T/step2.go"; wait "$pid"; rc=$?
+{ [ $rc = 0 ] && [ "$(cat "$X/notes")" = mine ]; } && ok "what appears in the directory at the last moment stays, and --clean ends well" || no "clean, late file: rc=$rc $(cat "$T/slow")"
 
 "$DA" help | awk '/^Usage:/ { getline; getline; t = $0; getline; print t ": " $1 }' | grep -qx "Start here: try" && ok "the overview of the help starts with it" || no "help: $("$DA" help | head -20)"
 

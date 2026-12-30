@@ -3,6 +3,7 @@
 It supplies the words of two approvals itself, so what it runs must never reach a person's data: every command runs with an environment built from the few names
 of KEPT, HOME and QARGI_HOME are in the directory just made, and no option or variable names another place. Do not add one."""
 import contextlib
+import errno
 import fcntl
 import hashlib
 import importlib.util
@@ -91,13 +92,29 @@ def below(path, root):
 
 
 @contextlib.contextmanager
-def locked(top):
-    fd = os.open(LOCK, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600, dir_fd=top)
-    try:
+def locked(place, make=False):
+    """The descriptor of the directory, with its lock held, or None when it is not there. A --clean that had the lock before may have removed both, so a lock
+    counts only while its file still has a name."""
+    while True:
+        top = place.open(make)
+        if top is None:
+            yield None
+            return
+        try:
+            fd = os.open(LOCK, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600, dir_fd=top)
+        except FileNotFoundError:
+            os.close(top)
+            continue
         fcntl.flock(fd, fcntl.LOCK_EX)
-        yield
+        if os.fstat(fd).st_nlink:
+            break
+        os.close(fd)
+        os.close(top)
+    try:
+        yield top
     finally:
         os.close(fd)
+        os.close(top)
 
 
 def index(top):
@@ -183,9 +200,9 @@ def preflight(place):
 
 
 class Try:
-    def __init__(self, place, top):
+    def __init__(self, place):
         self.place = place
-        with locked(top):
+        with locked(place, make=True) as top:
             made = index(top)
             n = 1
             while True:
@@ -244,6 +261,14 @@ class Try:
         raise Stop("not as expected (%s), so this is no first task. The command:\n  %s\nits output:\n%s\nlogs: %s" % (
             why, line, "\n".join("  " + x for x in out.rstrip().splitlines()), self.place.show(os.path.dirname(log))))
 
+    @contextlib.contextmanager
+    def reading(self, what):
+        """Around the reads of what the last command left: an answer of another form is an unexpected one, like another exit status."""
+        try:
+            yield
+        except (OSError, ValueError, LookupError, TypeError, AttributeError) as e:
+            self.unexpected("%s cannot be read: %s: %s" % (what, type(e).__name__, e))
+
     def find(self, pattern, why):
         m = re.search(pattern, self.last[1], re.M)
         if not m:
@@ -290,11 +315,12 @@ class Try:
         self.find(r"^SANDBOX=strong$", "the run was not under the strong sandbox")
         self.find(r"^OUTCOME=ok$", "the run did not end ok")
         row("the stand-in works in its own copy of the repository", "sandboxed, no network, cannot push")
-        with open(os.path.join(run, "out", "manifest.json"), encoding="utf-8") as f:
-            report = json.load(f)
-        patches = len(os.listdir(os.path.join(run, "out", "patches")))
-        row("it returns %d patch%s and reports" % (patches, "" if patches == 1 else "es"),
-            "%s, the check %s" % (report["status"], "passes" if report["done"]["exit_code"] == 0 else "fails"))
+        with self.reading("the report"):
+            with open(os.path.join(run, "out", "manifest.json"), encoding="utf-8") as f:
+                report = json.load(f)
+            patches = len(os.listdir(os.path.join(run, "out", "patches")))
+            claim = "%s, the check %s" % (report["status"], "passes" if report["done"]["exit_code"] == 0 else "fails")
+        row("it returns %d patch%s and reports" % (patches, "" if patches == 1 else "es"), claim)
         self.run("verify", "qargi local verify {run}", run=run)
         self.find(r"^refs unchanged", "the repository changed")
         row("your repository after the run", "refs unchanged")
@@ -305,10 +331,14 @@ class Try:
         self.run("gate-merge", "qargi gate merge --repo {repo} --into main --from {branch} --checks {checks} --key {key} --ledger {records} -- {merger} {repo} {branch} {base} {tree}",
                  want=0 if passes else 1, branch=branch, checks=self.path("checks.txt"), records=self.path("records"), merger=os.path.join(PREPARED, "merge.sh"),
                  base="{expect-base}", tree="{expect-tree}")
-        word, tree = re.search(r"^check-record/1 (\S+) tree=(\S+)", self.last[1].rstrip().splitlines()[-1]).groups()
+        answer = re.search(r"^check-record/1 (\S+) tree=(\S+)[^\n]*\s*\Z", self.last[1], re.M)
+        if not answer:
+            self.unexpected("the last line is no result of the gate")
+        word, tree = answer.groups()
         if word != ("merged" if passes else "fail"):
             self.unexpected("the gate answered %s" % word)
-        record = self.record(tree, "pass" if passes else "fail")
+        with self.reading("the signed record"):
+            record = self.record(tree, "pass" if passes else "fail")
         now = self.git("rev-parse", "main", "main^{tree}").split()
         if passes:
             if now[1] != tree:
@@ -319,7 +349,8 @@ class Try:
         else:
             if now[0] != main:
                 self.unexpected("main moved")
-            self.show_failure(record)
+            with self.reading("the signed record"):
+                self.show_failure(record)
             row("merge into main", "refused: main is unchanged")
             say("  The report said pass; the check says fail. A fail is final for this tree: the way on is a new patch.")
 
@@ -354,8 +385,7 @@ def first_task(place):
     spec = importlib.util.spec_from_file_location("member", MEMBER)
     member = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(member)
-    top = place.open(make=True)
-    t = Try(place, top)
+    t = Try(place)
     where = place.show(t.dir)
     say("qargi try: a first task with a prepared stand-in in place of an agent. No account, no network.")
     say("Made in %s, with its own data directory: nothing is written to your ~/.qargi." % where)
@@ -423,12 +453,10 @@ def verify_lines(place):
 
 
 def clean(place):
-    top = place.open()
-    if top is None:
-        say("nothing to remove: qargi try has made nothing in %s" % place.show(place.top))
-        return 0
-    kept = 0
-    with locked(top):
+    with locked(place) as top:
+        if top is None:
+            say("nothing to remove: qargi try has made nothing in %s" % place.show(place.top))
+            return 0
         left = []
         for m in index(top):
             where = place.show(os.path.join(place.top, m["name"]))
@@ -449,7 +477,6 @@ def clean(place):
                     continue
                 shutil.rmtree(m["name"], dir_fd=top)
             say("removed %s" % where)
-        kept = len(left)
         write_index(top, left)
         others = sorted(set(os.listdir(top)) - {INDEX, LOCK} - {m["name"] for m in left})
         for name in others:
@@ -457,8 +484,12 @@ def clean(place):
         if not left and not others:
             os.unlink(INDEX, dir_fd=top)
             os.unlink(LOCK, dir_fd=top)
-            os.rmdir(place.top)
-    return 1 if kept else 0
+            try:
+                os.rmdir(place.top)
+            except OSError as e:       # from the unlink on, another call may use the directory, or remove it itself
+                if e.errno not in (errno.ENOTEMPTY, errno.EEXIST, errno.ENOENT):
+                    raise
+    return 1 if left else 0
 
 
 def main(argv):
