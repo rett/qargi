@@ -2,8 +2,8 @@
 # Group R of the check-record/1 conformance suite: run semantics (spec 6.1 to 6.3; fixtures-plan section 5, 23 fixtures).
 #
 # Every fixture runs the implementation through gate/gate_raw of lib.sh, so it holds for any implementation of the verbs of spec
-# section 13. Nothing here reads qargi's own code: the expected behaviour is the spec's (rev 2) with the agreed changes of
-# rev3-delta.md. A fixture that does not name a sandbox runs under the harness profile fix (a sandboxed profile, section 6.4).
+# section 13. Nothing here reads qargi's own code: the expected behaviour is the spec's (revision 3).
+# A fixture that does not name a sandbox runs under the harness profile fix (a sandboxed profile, section 6.4).
 #
 # Rev3 delta: none of D1 to D8 changes an assertion of this group. D8 is what R07 relies on: the harness profile fix passes exactly 16
 # names, the cap of section 6.4. D1 (empty /run, /tmp, $XDG_RUNTIME_DIR and a private network namespace) does not touch what these

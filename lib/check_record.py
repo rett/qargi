@@ -4,7 +4,7 @@ canonical JSON (7), the record and its consistency rules (8), the ledger and its
 (10.3), verification and the verdict of a key (11.1, 11.2), the any-digest refusal (11.3), the mirror verdict and CI acceptance (11.4),
 the ledger audit (11.5) and the ending record that gc-subjects looks for (13.1).
 
-The spec is check-record/1 revision 2 with the agreed changes of revision 3. Where it leaves a choice to the verifier, this library reads
+The spec is check-record/1 revision 3. Where it leaves a choice to the verifier, this library reads
 it as the reference verifier (tests/conformance/check-record/verify-record.py) does: a record must also agree with its own definitions
 (its digest is the spec 5 digest of its checks, key.base is the subject's first parent, runner.shell is one of the two strings of 4.3,
 each step's fields match its result, a pass lists no ignored entry outside the declared paths); a mirror path outside the layout of 9.3

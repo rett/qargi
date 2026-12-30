@@ -1,8 +1,8 @@
 # check-record/1 conformance suite
 
-The fixtures of `check-record/1` (the exact-commit gate): one fixture per rule of the spec, run against any implementation of the verbs `run`, `check`, `merge` and `gc-subjects` (spec section 13). qargi's own implementation is `qargi gate`; a second implementation runs the same suite. This directory is not `tests/conformance.sh` and `lib/conformance/`, which are the conformance checks of the provider adapters.
+The fixtures of `check-record/1` (the exact-commit gate): one fixture per rule of the spec, run against any implementation of the verbs `run`, `check`, `merge` and `gc-subjects` (spec section 13). qargi's own implementation is `qargi gate`; any other implementation can run the same suite. This directory is not `tests/conformance.sh` and `lib/conformance/`, which are the conformance checks of the provider adapters.
 
-The frozen inputs are `spec.md` and `fixtures-plan.md` of the check-record spec: revision 2 plus the revision 3 changes D1 to D8. D9, the pins of bootstrap commits, is a rule of qargi's own. The plan is the list of fixtures: it gives each one an id (a group letter, two digits, an optional lower-case letter) and its expected exit code, status word, ledger and record fields. `ERRATA.md` holds the changes to how the suite reads the plan, and the rules that go beyond it with their fixtures (O24 to O31, S15, X12 and Y29 to Y31 for E4, which no frozen file lists); `ERRATA.sha256` holds the sha256 of that file.
+The suite tests revision 3 of the check-record spec. D9, the pins of bootstrap commits, is a rule of qargi's own. The fixture ids come from a plan (`fixtures-plan.md`) that is not published: it gives each one an id (a group letter, two digits, an optional lower-case letter) and its expected exit code, status word, ledger and record fields. `ERRATA.md` holds the changes to how the suite reads the plan, and the rules that go beyond it with their fixtures (O24 to O31, S15, X12 and Y29 to Y31 for E4, which no frozen file lists); `ERRATA.sha256` holds the sha256 of that file.
 
 ## Files
 
@@ -55,7 +55,7 @@ After a `not ok` line come the last lines of the fixture's log, each starting wi
   - the fixture is in group Z or T and called `skip`, or
   - the fixture uses a sandbox profile (every fixture does unless it called `fx_unsandboxed`) and called `skip`.
 
-  A skip never counts for C02 and T24, which skip by design for one kind of uid ("skipped as root", "skipped otherwise"): read literally, the rule of `ERRATA.md` (any skip in group T) would make `conformant` unreachable for a normal user, because T24 always skips for a user that is not root. This reading is the harness's, not an erratum; it is the one place where the suite counts fewer skips than the erratum's words, and the owners of the suite should confirm it. `skip_na` also never counts.
+  A skip never counts for C02 and T24, which skip by design for one kind of uid ("skipped as root", "skipped otherwise"): read literally, the rule of `ERRATA.md` (any skip in group T) would make `conformant` unreachable for a normal user, because T24 always skips for a user that is not root. This reading is the harness's, not an erratum; it is the one place where the suite counts fewer skips than the erratum's words. `skip_na` also never counts.
 - The overlay skip line is `skip Z05: bwrap cannot overlay (probe: <stderr>)`. The probes are real runs of bwrap (or, with no bwrap, of `unshare`), never version strings. `CR_FORCE_NS=0|1` and `CR_FORCE_OVERLAY=0|1` override a probe.
 
 ## Writing a fixture group

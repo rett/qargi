@@ -1,6 +1,6 @@
 # The exact-tree gate
 
-`qargi gate` runs the declared checks of a project on one exact tree and keeps a signed record of the result. The record format, the run rules and the sandbox are `check-record/1`, a specification that any program may implement: `qargi gate` is its reference implementation and `tests/conformance/check-record` is the suite a second implementation must pass. This page follows revision 2 of the specification with the changes agreed for revision 3: the runtime directories and the private network of a step, the nested user namespaces, the chown rule, CI's check of the subject objects and the one pair of fixtures that exclude each other.
+`qargi gate` runs the declared checks of a project on one exact tree and keeps a signed record of the result. The record format, the run rules and the sandbox are `check-record/1`, a specification that any program may implement: `qargi gate` is its reference implementation and `tests/conformance/check-record` is the suite that any other implementation has to pass. This page follows revision 3 of the specification.
 
 In this version the gate is a verb of its own. The flow verbs (`feature verify`, `feature finish`, `release`) still run the whole suite and read their own records; they do not read or write check records yet.
 
@@ -14,7 +14,7 @@ In this version the gate is a verb of its own. The flow verbs (`feature verify`,
 - [Record refs](#record-refs)
 - [Gate merge](#gate-merge)
 - [Verdicts and exit codes](#verdicts-and-exit-codes)
-- [Running a second implementation](#running-a-second-implementation)
+- [Running another implementation](#running-another-implementation)
 - [Stated limits](#stated-limits)
 
 ## The rules
@@ -167,7 +167,7 @@ On exit 0 or 1 the last line of standard output is `check-record/1 WORD tree=TRE
 | 2 | no key could be formed, or the call or its configuration is wrong: nothing is written and no status line is printed |
 | 128 plus the signal | the gate was stopped by SIGTERM, SIGINT or SIGHUP; no status line |
 
-## Running a second implementation
+## Running another implementation
 
 The conformance suite is `tests/conformance/check-record`: one fixture for each rule, in groups C to Z, run against any program that provides the verbs and the command line of the specification. It needs bash, git, `ssh-keygen`, python3, `timeout` and `setsid`, and the user, mount, pid and network namespaces for the sandboxed groups. Run it as a normal user: a caller of uid 0 is refused by every sandboxed run, so as root only fixture T24 means anything.
 
@@ -182,7 +182,7 @@ GATE_IMPL='sh /abs/path/gate.sh' bash tests/conformance/check-record/run.sh -j 4
 - Every record an implementation writes is also read by the independent verifier `tests/conformance/check-record/verify-record.py`, and the ledger is audited.
 - The last line is `result: conformant`, `result: conformant without sandbox` or `result: not conformant (N)`, and only the last exits 1. A fixture that needs a missing capability (namespaces, overlay) is skipped, not failed, with the probe's reason, and any skip in a sandboxed fixture gives `conformant without sandbox`, which does not qualify an implementation to write records that CI accepts. C02 (needs a user that is not root) and T24 (needs root) exclude each other, so a skip of one of them never counts.
 
-Inside qargi's own suite, `bash tests/test_check_record_conformance.sh qargi GROUP` runs one group against `bin/qargi gate` (one step of `tests/suite.txt` for each group) and fails when bwrap passes its probe on the machine but a sandbox fixture was skipped. A second implementation is run through the same wrapper, which prints a skip and passes when the variable is not set:
+Inside qargi's own suite, `bash tests/test_check_record_conformance.sh qargi GROUP` runs one group against `bin/qargi gate` (one step of `tests/suite.txt` for each group) and fails when bwrap passes its probe on the machine but a sandbox fixture was skipped. Another implementation is run through the same wrapper, which prints a skip and passes when the variable is not set:
 
 ```sh
 GATE_SECOND_IMPL='sh /abs/path/gate.sh' bash tests/run.sh --only 'check_record_conformance.sh second'
