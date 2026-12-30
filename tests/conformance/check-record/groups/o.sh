@@ -407,7 +407,8 @@ fx_O13() {
   mkchecks 'a true\n' "$W/cb"; cb=$CHECKS; db=$(digest "$cb")
   kda=$(keydir "$TREE_S1" "$B0" "$da" none)
   gate_bg a run --commit "$S1" --checks "$ca" --remote "$REM"
-  wait_for "$kda/0000.pending.json" 30 || fail "the pending record of digest A did not appear"
+  # HEAD last (spec 9.2): a ledger with a record and no HEAD, left by a kill before that, is invalid for every later run
+  wait_until 30 grep -qs "/$da/none/0000.pending.json\$" "$L/check-record-1/HEAD" || fail "HEAD of the ledger does not name the pending record of digest A"
   kill -9 "$BG_PID" 2>/dev/null
   gate_wait a
   expect_eq "$(ledger_files | grep "/$da/" | tr '\n' ' ')" "$TREE_S1/$B0/$da/none/0000.pending.json $TREE_S1/$B0/$da/none/0000.pending.json.sig " "digest A's records after the kill"

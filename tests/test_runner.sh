@@ -214,6 +214,27 @@ for _ in $(seq 50); do { [ -n "$lp" ] && kill -0 "$lp" 2>/dev/null; } || { gone=
 out=$(R -j 2 --only slow); grep -q 'WARN over budget: [0-9]*s, budget 1s' <<<"$out" && grep -q 'over 1.5x their budget (warning)' <<<"$out" && ! grep -q '^FAILED' <<<"$out" && grep -q '(passed)$' <<<"$out" && ok "over 1.5x its budget: a warning, the run passes" || no "budget warn: $out"
 out=$(R -j 2 --only slow --enforce-budgets); rc=$?; [ "$rc" = 1 ] && grep -q '^OVER BUDGET: ' <<<"$out" && grep -q '^FAILED: sh tests/test_slow.sh$' <<<"$out" && ok "--enforce-budgets fails it" || no "enforce: rc=$rc $out"
 
+# the excerpt of a failed step: a line that names a failure is there with its reason, wherever it stands in the log
+cat > "$S/tests/test_long.sh" <<'EOF'
+#!/bin/sh
+i=0; while [ $i -lt 90 ]; do i=$((i + 1)); echo "noise Error $i"; done
+echo "not ok K1: the reason"; echo "# its log"; seq 101 140
+echo "  FAIL case two"; seq 201 240
+echo "ERROR: test_three"; seq 301 340
+printf 'FAIL wide %05000d\n' 0; seq 401 440
+[ ! -e "$(dirname "$0")/many" ] || { i=0; while [ $i -lt 100 ]; do i=$((i + 1)); echo "FAIL many $i"; done; seq 501 540; }
+exit 1
+EOF
+printf 'full | par | 60 | 1 | sh tests/test_long.sh\n' >> "$S/tests/suite.txt"
+out=$(R -j 1 --only long); bad=''
+for l in 'not ok K1: the reason' '# its log' 105 '  FAIL case two' 206 'ERROR: test_three' 306 440 'noise Error 10' --; do grep -qxe "$l" <<<"$out" || bad+=" [$l]"; done
+for l in 120 220 320 410 'noise Error 60'; do ! grep -qxe "$l" <<<"$out" || bad+=" not [$l]"; done
+[ -z "$bad" ] && grep -q '^FAIL wide 0* \[cut\]$' <<<"$out" && [ "$(grep -c 'not ok K1' <<<"$out")" = 1 ] \
+  && ok "a failed step's block has each line that names a failure and the lines after it, from anywhere in the log, once; a long line is cut" || no "excerpt:$bad $out"
+: > "$S/tests/many"; out=$(R -j 1 --only long); rm "$S/tests/many"
+grep -qx 'not ok K1: the reason' <<<"$out" && [ "$(wc -l <<<"$out")" -le 260 ] && grep -qx '(44 more lines name a failure: see the log)' <<<"$out" \
+  && ok "with many failures the block is within its limit and says how many it left out" || no "excerpt, many: $(wc -l <<<"$out") lines, $(grep 'more lines' <<<"$out")"
+
 # the shared place: the top level of the suite's TMPDIR. A step that removes a directory there it did not make, or leaves a new one, is named
 # with the directories in its block and in the summary, as a warning. A step runs with a TMPDIR of its own, not the suite's.
 SIB=$TMPDIR/sibling; LEFT=$TMPDIR/leftover; mkdir "$SIB"
