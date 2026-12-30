@@ -51,7 +51,7 @@ def problem(path):
     why = _problem(path)
     local = os.path.expanduser("~/.local/bin/gitleaks")
     if why and os.access(local, os.X_OK) and not os.path.samefile(local, path) and not _problem(local):
-        why += "; %s is new enough, but PATH finds the older one first and that one is used: put ~/.local/bin first on PATH" % local
+        why += "; ~/.local/bin/gitleaks is new enough, but PATH finds the older one first and that one is used: put ~/.local/bin first on PATH"
     return why
 
 
