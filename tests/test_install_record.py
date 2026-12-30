@@ -350,7 +350,9 @@ class Apply(Base):
     def test_a_plan_is_checked(self):
         for text in ("L\t/a/qargi-x\t/b\n", "M\t/elsewhere/runtime-x.manifest\tkind=runtime\tname=x\troot=/a/skills\n",
                      "M\t%s\tkind=runtime\tname=claude-code\troot=%s\nX\t/a\n" % (self.mf(), self.sk()),
-                     "M\t%s\tkind=runtime\tname=claude-code\troot=%s\nC\t%s/qargi-x\t/src\t../x\n" % (self.mf(), self.sk(), self.sk())):
+                     "M\t%s\tkind=runtime\tname=claude-code\troot=%s\nC\t%s/qargi-x\t/src\t../x\n" % (self.mf(), self.sk(), self.sk()),
+                     "M\t%s\tkind=runtime\tname=claude-code\troot=%s\nC\t%s/qargi-x\t/src\ta/../../x\n" % (self.mf(), self.sk(), self.sk()),
+                     "M\t%s\tkind=runtime\tname=claude-code\troot=%s\nC\t%s/qargi-x\t/src\t/x\n" % (self.mf(), self.sk(), self.sk())):
             with self.subTest(text=text):
                 self.refused(self.apply, text)
         self.assertFalse(os.path.exists(self.rdir))

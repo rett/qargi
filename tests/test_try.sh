@@ -16,7 +16,9 @@ no() { echo "FAIL $1"; fail=1; }
 unset QARGI_CONF QARGI_STATE
 export HOME=$T/u
 VR=tests/conformance/check-record/verify-record.py
-TOOL=$T/tool; copy_tool "$SRC" "$TOOL"; mkdir -p "$TOOL/${VR%/*}"; cp "$SRC/$VR" "$TOOL/$VR"
+# the tool as install.sh --copy leaves it, so what the installer does not copy is missing here too
+TOOL=$T/inst/.local/share/qargi; mkdir "$T/inst"
+out=$(env -u QARGI_HOME -u XDG_DATA_HOME -u XDG_CONFIG_HOME HOME="$T/inst" bash "$SRC/install.sh" --user --copy 2>&1) || { no "install.sh --user --copy: $out"; exit 1; }
 DA=$TOOL/bin/qargi C=$T/u/.cache/qargi-try
 
 # the data of a person: the default place, and one place for each variable that moves it

@@ -15,6 +15,7 @@ PATH=${PATH#"$HERMETIC/bin:"}   # the real python3: the bytecode these runs writ
 
 TL=$T/tool; copy_tool "$ROOT" "$TL"; cp "$ROOT/install.sh" "$ROOT/Makefile" "$TL/"; mkdir -p "$TL/completions" "$TL/man"; cp "$ROOT"/completions/* "$TL/completions/"; cp "$ROOT/man/qargi.1" "$TL/man/"
 cp -r "$ROOT/examples" "$TL/"
+VR=tests/conformance/check-record/verify-record.py; mkdir -p "$TL/${VR%/*}"; cp "$ROOT/$VR" "$TL/$VR"
 find "$TL" -name __pycache__ -prune -exec rm -rf {} +
 mkdir -p "$T/sudo"; printf '#!/bin/sh\ntouch "%s/sudo-ran"\n' "$T" > "$T/sudo/sudo"; chmod 755 "$T/sudo/sudo"; PATH=$T/sudo:$PATH
 
@@ -54,6 +55,8 @@ grep -qF "The command, its manual page, the completions and the skills would be 
 shows "--copy over links" --copy
 grep -qF "would be copies of the files in $TL" <<<"$short" && ok "and with --copy what is copied" || no "copies: $(head -3 <<<"$short")"
 { lists && [ -z "$(comm -23 "$T/gone" <(sort -u "$T/remove" "$T/write"))" ]; } && ok "over an install: it lists the paths made and those removed" || no "copy: $(comm -23 "$T/made" "$T/write" | head -5) / $(comm -23 "$T/gone" "$T/remove" | head -5)"
+{ grep -qx "$H/.local/share/qargi/$VR" "$T/write" && cmp -s "$ROOT/$VR" "$H/.local/share/qargi/$VR" && [ "$(find "$H/.local/share/qargi/tests" -type f)" = "$H/.local/share/qargi/$VR" ]; } \
+  && ok "the copy holds the program that checks a record, and the dry run lists it" || no "verifier: $(grep /tests "$T/write") $(find "$H/.local/share/qargi/tests" 2>&1)"
 shows "--copy again" --copy
 lists && ok "a --copy rerun: the rewritten copies and their bytecode are listed" || no "copy rerun: $(comm -23 "$T/made" "$T/write" | head -5)"
 shows "links over the copy"
