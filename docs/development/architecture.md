@@ -32,6 +32,7 @@ State (`state/`), what the commands write as they run:
 | `audit.log` | one JSON line per action that calls `audit_log`, containing time, verb, detail and supplied `--asked` and `--approved` words, with command-specific coverage |
 | `local-runs.jsonl` | the lead's registry of local runs, written by `local prepare`; the only record `verify`, `clean` and `review apply` believe about a run; `review widen` appends to a run's line the paths the lead adds to its SCOPE |
 | `runs/ID/` | the lead's copy of a verified run's output, so `review apply --from-saved ID` works after the run directory is gone |
+| `run-owners/` | which agent of the lead's session works in which run (`lib/run_owner.py`), written by the hook of a member and removed by `local clean` |
 | `apply/ID.json` | the record that a run was applied, and how far the apply got |
 | `task-checks/TREE/` | the verdict and the log of each [task check](../flow/task-check.md), by the tree and the sha256 of the command |
 | `scrub_ok/ID` | the hash of a series whose take-in scrub passed |

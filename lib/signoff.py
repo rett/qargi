@@ -58,7 +58,7 @@ MAX_KEPT = 1 << 20                    # bytes of one file of a dropped run that 
 # others that decide what is asked or finished, which most features change: those are named to the reviewer instead (brief()).
 ASKS = ("lib/approvals.json", "lib/approvals.py", "lib/preferences.json", "lib/prefs.py", "lib/finish_auto.py", "lib/always_ask.py", "lib/signoff.py", "lib/gated_answers.py")
 FINISHES = ("bin/qargi", "lib/feature.sh", "lib/feature_review.sh", "lib/gitflow.sh", "lib/lib.sh", "lib/history.py", "lib/history_write.py", "lib/check-files.json", "lib/help.py",
-            "lib/upgrade.sh", "lib/upgrade_auto.py", "lib/project.sh", "lib/refusals.json", "lib/guard.py", "lib/managed_member.py", "lib/shell_vars.py", "lib/finish_request.sh", "lib/finish_request.py",
+            "lib/upgrade.sh", "lib/upgrade_auto.py", "lib/project.sh", "lib/refusals.json", "lib/guard.py", "lib/managed_member.py", "lib/run_owner.py", "lib/shell_vars.py", "lib/finish_request.sh", "lib/finish_request.py",
             "lib/suite_remote.py", "lib/push_request.py", "lib/push_request.sh", "lib/push-request.json", "lib/task_check.py")
 EARLIER = 3                           # the earlier reviews that say revise the brief quotes
 MAX_EARLIER = 200                     # lines of each that it quotes

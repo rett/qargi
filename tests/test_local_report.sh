@@ -124,7 +124,7 @@ out=$(QARGI_MEMBER_RUN=$R6 $DA local report "$R7" < "$MSG" 2>&1); rc=$?
 
 # --- the guard: a read-only member may run it, the lead's report verb stays the lead's
 guard() {
-  jq -n --arg c "$1" --arg d "$R7/clone" '{tool_name:"Bash", tool_input:{command:$c}, cwd:$d}' |
+  jq -n --arg c "$1" --arg d "$R7/clone" '{tool_name:"Bash", tool_input:{command:$c}, cwd:$d, agent_id:"a1"}' |
     "$DA" __guard --project app --roles review --class read-only
 }
 # Send the envelope as hook input only. The guard judges its body in R7's clone.

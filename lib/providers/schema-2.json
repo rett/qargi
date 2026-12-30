@@ -303,7 +303,7 @@
               "description": "where a setting can keep a member's own hook from running, read by the managed-hooks check of qargi doctor"
             }
           },
-          "description": "how a read-only member is held (built later); absent or kind none: nothing holds it. In hook, member_pointer is the JSON pointer to the name of the member that makes a call and project_dir_env the variable with the directory the session was started in: qargi __guard --managed finds the member by them"
+          "description": "how a read-only member is held (built later); absent or kind none: nothing holds it. In hook, member_pointer is the JSON pointer to the name of the member that makes a call and project_dir_env the variable with the directory the session was started in: qargi __guard --managed finds the member by them. agent_pointer is the JSON pointer to the id of the running agent, which differs between two agents of one member: the guard ties each to one run by it, and without it members of this runtime are not kept apart"
         },
         "session": {
           "type": ["object", "null"],

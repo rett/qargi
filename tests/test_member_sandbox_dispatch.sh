@@ -123,6 +123,20 @@ cp "$T/worker.saved" "$member"
 update_answers 'del(.models.accept_no_sandbox)'
 "$DA" agent for build > "$T/o"
 grep -Fxq SANDBOX=strong "$T/o"
+# The administrator's settings (no_managed_settings put them here) let only managed hooks run: the member's own hook may not hold it.
+mkdir -p "$HERMETIC/none/etc/claude-code"
+printf '{"allowManagedHooksOnly": true}\n' > "$HERMETIC/none/etc/claude-code/managed-settings.json"
+unknown='SANDBOX=unknown (qargi doctor, managed-hooks: .*allowManagedHooksOnly'
+"$DA" agent for build > "$T/o"
+grep -q "^$unknown" "$T/o"
+"$DA" agent for build --json > "$T/o"
+jq -e '.sandbox | test("^unknown .*allowManagedHooksOnly")' "$T/o" >/dev/null
+prepare managed build > "$T/o"
+grep -q "^$unknown" "$T/o"
+rm -r "$HERMETIC/none"
+"$DA" agent for build > "$T/o"
+grep -Fxq SANDBOX=strong "$T/o"
+ok "where only managed hooks run, both verbs go on and print the sandbox as unknown with the setting"
 rm "$T/pass/calls"
 ok "an accepted writer still needs a current member file, and is strong again without the exception"
 

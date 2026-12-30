@@ -324,13 +324,25 @@ out=$($DA marshal status cl 2>&1)
 grep -q "closed (applied by hand): closed-run" <<<"$out" && ! grep -q "$R  closed-run" <<<"$out" && ok "marshal status lists it as closed, not as a task" || no "marshal status: $out"
 out=$($DA review apply "$R" 2>&1); rc=$?
 [ $rc = 3 ] && grep -q "lifecycle run is closed or cleaned" <<<"$out" && [ -z "$(git -C "$A" branch --list agent/closed-run)" ] && ok "review apply refuses a closed run: its patches are not applied a second time" || no "apply closed: rc=$rc $out"
+# an agent of the lead's session is tied to the run (lib/run_owner.py), and clean forgets it
+OWNERS=$T/s/run-owners
+python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import run_owner; run_owner.claim("a1", sys.argv[2]); run_owner.claim("a2", "/other")' "$ROOT/lib" "$R" || no "(setup) claim"
 out=$($DA local clean "$R" 2>&1); rc=$?
+[ "$(find "$OWNERS" -type f | wc -l)" = 2 ] && grep -rqF '"a2"' "$OWNERS" && ! grep -rqF '"a1"' "$OWNERS" && ok "clean forgets the agent of the run and no other" || no "owners after clean: $(grep -r . "$OWNERS")"
 [ $rc = 0 ] && grep -q "cleaned $R" <<<"$out" && ok "clean removes a closed run without asking for an applied tip" || no "clean closed: rc=$rc $out"
 # a read-only run is not closed this way, and a discarded or cleaned run does not block finish
 R2=$(mkrun ro-run feature/cl review); echo "# report" > "$R2/out/report.md"
 out=$($DA local close "$R2" --applied-by-am 2>&1); rc=$?
 [ $rc = 1 ] && grep -q "read-only run" <<<"$out" && ok "close refuses a read-only run" || no "close read-only: rc=$rc $out"
-$DA local clean "$R2" --discard >/dev/null 2>&1
+# clean stops while it cannot forget the agent of the run, and the next one finishes
+python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import run_owner; run_owner.claim("a3", sys.argv[2])' "$ROOT/lib" "$R2" || no "(setup) claim"
+chmod g+w "$OWNERS"
+out=$($DA local clean "$R2" --discard 2>&1); rc=$?
+[ $rc = 1 ] && grep -q "is no directory that only its owner writes" <<<"$out" && grep -q "could not commit cleanup in the registry" <<<"$out" && grep -rqF '"a3"' "$OWNERS" \
+  && ok "clean stops when it cannot forget the agent" || no "clean with an unusable record: rc=$rc $out"
+chmod g-w "$OWNERS"
+out=$($DA local clean "$R2" --discard 2>&1); rc=$?
+[ $rc = 0 ] && ! grep -rqF '"a3"' "$OWNERS" && ok "the next clean forgets it" || no "the clean after it: rc=$rc $out"
 
 # --- 3b. a read-only run (a report, no patches) closes with a plain clean
 $F start ro >/dev/null 2>&1

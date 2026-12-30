@@ -1054,7 +1054,7 @@ def main(argv):
     if findings:
         print("qargi paths: defect: the document does not validate against %s:" % KIND, file=sys.stderr)
         for f in findings[:20]:
-            print("  %s %s %s" % tuple(f[:3]), file=sys.stderr)
+            print("  %s %s: %s" % (f.rule, f.path, f.message), file=sys.stderr)
         return 70
     print(out if as_json else text(doc))
     return 0

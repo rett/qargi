@@ -121,6 +121,7 @@ NOT_CARRIED = (
     ("state", "capabilities", "the capability needs and decisions of this machine (qargi capability): move them by hand when they still matter"),
     ("state", "research", "the research records and their cache (qargi discover research)"),
     ("state", "task-checks", "the task checks run on this machine and their logs (docs/flow/task-check.md): the new seat runs the check of an open task branch again"),
+    ("state", "run-owners", "which agent of a session here worked in which run"),
     ("state", "scrub_ok", "the scrub marks of runs taken in on this machine"),
     ("state", "runs", "the saved copies of runs (finished or verified before the move)"),
     ("state", "providers", "the verification records of the provider packs (verified.json): bound to the sealed hash of this machine; qargi provider check records them again"),
