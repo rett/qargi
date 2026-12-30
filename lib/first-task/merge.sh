@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
-# The merger of `qargi try` for `qargi gate merge`: merge.sh REPO FROM BASE TREE merges FROM into the checked-out branch of REPO when it is still at BASE and
-# the merge has exactly the tree that was checked. Exit 1: refused, nothing moved. The gate takes the GIT_* variables away, so they are set here again.
+# The merger of `qargi try` for `qargi gate merge`: merge.sh REPO BASE COMMIT moves the checked-out branch of REPO from BASE to COMMIT, the merge that was
+# tested, and brings the working tree along. It builds nothing. Exit 1 with nothing moved: the branch is not at BASE, or a file has a change.
+# The gate takes the GIT_* variables away, so they are set here again.
 set -eu
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
 cd "$1"
-[ "$(git rev-parse HEAD)" = "$3" ] || { echo "merge.sh: the branch moved" >&2; exit 1; }
-git -c core.hooksPath=/dev/null merge -q --no-ff --no-commit "$2" || { git merge --abort; exit 1; }
-[ "$(git write-tree)" = "$4" ] || { git merge --abort; echo "merge.sh: the merge is not the tree that was checked" >&2; exit 1; }
-git -c core.hooksPath=/dev/null -c commit.gpgsign=false commit -q -m "Merge branch '$2'"
+branch=$(git symbolic-ref HEAD)
+[ -z "$(git status --porcelain)" ] || { echo "merge.sh: the working tree has changes" >&2; exit 1; }
+git read-tree -n -m -u "$2" "$3"
+git -c core.hooksPath=/dev/null update-ref -m "gate merge" "$branch" "$3" "$2"
+git read-tree -m -u "$2" "$3"

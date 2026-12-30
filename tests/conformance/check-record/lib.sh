@@ -563,4 +563,8 @@ fx_init() {
   cd "$W" || fail "cannot enter the working directory"
 }
 # mkfixrepo [sha1|sha256]: mkrepo "$REPO" with the check that it worked.
-mkfixrepo() { mkrepo "$REPO" "${1:-sha1}" || fail "mkrepo failed"; }
+mkfixrepo() {
+  mkrepo "$REPO" "${1:-sha1}" || fail "mkrepo failed"
+  # the identity of the merge commit; without one merge is a usage error, which would hide the reason a fixture looks for
+  cr_git -C "$REPO" config user.name 'Merge Caller' && cr_git -C "$REPO" config user.email merge-caller@example.invalid || fail "cannot set the identity"
+}

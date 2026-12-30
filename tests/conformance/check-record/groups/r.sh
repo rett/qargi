@@ -460,7 +460,7 @@ fx_R22() {
     expect_status 2 -
   done
   GATE_IMPL="env PATH=:$PATH $impl"
-  gate merge --into dev --from feat --checks "$CHECKS" -- touch "$W/merger-ran"
+  gate merge --into dev --from feat --checks "$CHECKS" -- bash -c 'touch "$1"' merger "$W/merger-ran" '{expect-commit}' '{expect-base}'
   expect_status 2 -
   expect_ledger_unchanged
   expect_no_file "$W/merger-ran" "the merger ran (its marker)"
@@ -562,7 +562,7 @@ fx_R26() {
   for e in "" . /proc/self/cwd; do
     for v in run merge; do
       GATE_IMPL="env PATH=$e:$PATH $impl"
-      if [ "$v" = run ]; then gate run --commit "$S1" --checks "$CHECKS"; else gate merge --into dev --from feat --checks "$CHECKS" -- true '{expect-tree}'; fi
+      if [ "$v" = run ]; then gate run --commit "$S1" --checks "$CHECKS"; else gate merge --into dev --from feat --checks "$CHECKS" -- true '{expect-commit}' '{expect-base}'; fi
       expect_status 2 -
       expect_ledger_unchanged
       [ ! -e "$W/r26-ran" ] || fail "$v with the PATH entry '$e' started from the working directory: $(sort "$W/r26-ran" | uniq -c | tr '\n' ' ')"

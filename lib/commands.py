@@ -1200,21 +1200,25 @@ COMMANDS = {
                                 "It verifies every record (canonical form, fields, chain, signature against the trusted allowed signers, profile and env on the allowlists, the subject and "
                                 "the digest). It writes nothing: no record, no lock file, no directory. Open to a member."),
                           examples=["qargi gate check --repo . --commit HEAD --checks checks.txt"]),
-            "merge": verb("Gate the merge of one branch into another and land it only on a pass of the exact merge tree", [("--", ("--",)), ("MERGER", "none"), ("ARGS", "none", True)],
+            "merge": verb("Gate the merge of one branch into another, and land the commit that passed", [("--", ("--",)), ("MERGER", "none"), ("ARGS", "none", True)],
                           [opt("--repo", "the repository (required)", "DIR", "dir"), opt("--into", "the target branch, refs/heads/NAME (required)", "BRANCH"),
                            opt("--from", "the branch to merge, refs/heads/NAME (required)", "BRANCH"),
+                           opt("--message-file", "the message of the merge commit (default: Merge branch 'FROM' into INTO)", "FILE", "file"),
                            opt("--checks", "the checks file (required)", "FILE", "file"), opt("--pin", "a pin, as for run (repeat for several)", "FILE", "file"),
                            opt("--ledger", "the ledger directory", "DIR", "dir"), opt("--key", "the signing key", "FILE", "file"),
                            opt("--trust", "a directory with the three trust files", "DIR", "dir"), opt("--env", "the env id of the key (default none)", "ID"),
                            opt("--sandbox", "the sandbox profile (default default)", "ID"), opt("--profiles", "the directory of the profile files", "DIR", "dir"),
                            opt("--remote", "the remote of the record refs", "REMOTE"), opt("--private-root", "where the private directory is made", "DIR", "dir")],
-                          desc=("The merge flow of the check-record/1 spec: a preview merge commit with parents (target, source), the any-digest refusal (a fail of the same tree, base and env "
-                                "under any checks digest refuses), the gate run of the preview, a re-check of both branches and of the verdict, then the merger command after --, which must "
-                                "hold the argument {expect-tree} (replaced with the tree; {expect-base} with the base) and must refuse before any ref moves when its merge has another tree. "
-                                "A wrong call or configuration (checked as run checks it, with the target as the trusted revision) is exit 2 before the preview is made. "
-                                "The word is merged (exit 0) when the target then holds a commit with the gated tree and the parents (target, source); otherwise refused, error, "
-                                "the gate's verdict, or mismatch when the target holds something else (exit 1). After a signal while the merger runs, look at the target: it may have moved."),
-                          examples=["qargi gate merge --repo . --into develop --from feature/x --checks c.txt -- ./m.sh {expect-tree}"]),
+                          desc=("The merge flow of the check-record/1 spec. The gate makes the merge commit, with the parents (target, source) and with the name and email of your "
+                                "git configuration, tests it as run does, and starts the merger after --, which moves the target to that commit. The merger must hold {expect-commit} "
+                                "(replaced with the tested commit) and {expect-base} (with the head of the target it was made on); it builds no merge, moves the target with a "
+                                "compare-and-swap (git update-ref refs/heads/INTO COMMIT BASE), and exits non-zero when it moves nothing. The same call makes the same commit, so a "
+                                "merge that did not land can be called again. It is refused when a fail of the same tree, base and env stands under any checks digest, "
+                                "when a record of them names another commit, or when a branch moved. "
+                                "A wrong call or configuration is exit 2 with nothing made. The word is merged "
+                                "(exit 0) when the target then is the tested commit; otherwise refused, error, the gate's verdict, or mismatch when the target holds something else "
+                                "(exit 1). After a signal while the merger runs, look at the target: it may have moved."),
+                          examples=["qargi gate merge --repo . --into dev --from x --checks c -- ./m.sh {expect-commit} {expect-base}"]),
             "gc-subjects": verb("Remove the subject refs of runs that have ended", [],
                                 [opt("--repo", "the repository (required)", "DIR", "dir"), opt("--ledger", "the ledger directory", "DIR", "dir")],
                                 desc=("A run keeps refs/check-record/subject/RUN in the repository while it runs, so a prune cannot take its subject; a run that died leaves it. This removes "

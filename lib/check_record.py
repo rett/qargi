@@ -1344,18 +1344,38 @@ def verify_key(ledger, key, trust, objects=None, require_objects=False, checks=N
     return verify_keydir(disk_entries(keydir), ctx)
 
 
+def _digests(ledger, tree, base, env):
+    """The checks digests of (tree, base, env) that have a key directory in the ledger, sorted."""
+    parent = os.path.join(ledger.base, tree, base or 'root')
+    try:
+        return sorted(d for d in os.listdir(parent) if HEX64_RE.fullmatch(d) and os.path.isdir(os.path.join(parent, d, env)))
+    except (FileNotFoundError, NotADirectoryError):
+        return []
+
+
+def _subject_of(name, entry):
+    try:
+        return strict_load(entry.read())['subject']['commit']
+    except (KeyError, TypeError) as e:
+        raise ValueError('the record %s names no subject commit' % name) from e
+
+
+def subject_commits(ledger, tree, base, env):
+    """{subject commit: checks digests} of every record of (tree, base, env), whatever its digest and its result. It checks no
+    signature. ValueError or OSError for a record that cannot be read."""
+    out = {}
+    for d in _digests(ledger, tree, base, env):
+        for name, entry in sorted(disk_entries(ledger.keydir(Key(tree, base, d, env))).items()):
+            if REC_NAME_RE.fullmatch(name):
+                out.setdefault(_subject_of(name, entry), set()).add(d)
+    return out
+
+
 def any_digest(ledger, tree, base, env, trust, objects=None, lock=None):
     """Spec 11.3: the verdicts of every checks digest of (tree, base, env) in the ledger -> ('fail', digest) when any is fail, else
     ('invalid', digest), else ('busy', digest), else (None, None). The digest named is the one that decided."""
-    parent = os.path.join(ledger.base, tree, base or 'root')
-    try:
-        digests = sorted(d for d in os.listdir(parent) if HEX64_RE.fullmatch(d))
-    except (FileNotFoundError, NotADirectoryError):
-        digests = []
     found = {}
-    for d in digests:
-        if not os.path.isdir(os.path.join(parent, d, env)):
-            continue
+    for d in _digests(ledger, tree, base, env):
         r = verify_key(ledger, Key(tree, base, d, env), trust, objects=objects, lock=lock)
         found.setdefault(r.verdict, d)
     for w in ('fail', 'invalid', 'busy'):

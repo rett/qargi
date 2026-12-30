@@ -155,14 +155,27 @@ The standing rule, which no verb relaxes: the gate may push signed check records
 
 ## Gate merge
 
-`qargi gate merge --repo DIR --into BRANCH --from BRANCH --checks FILE -- MERGER...` lands a merge only when the exact merge tree has a pass:
+`qargi gate merge --repo DIR --into BRANCH --from BRANCH --checks FILE [--message-file FILE] -- MERGER...` makes the merge commit, tests it, and lands exactly that commit:
 
-1. It builds the merge commit M of `--into` and `--from` (parents exactly the two heads) in a temporary worktree with hooks off, and keeps it under `refs/check-record/preview/M` until the verb exits. A conflict, or a source already merged, is `refused` and records nothing.
-2. It refuses the merge when its tree, base and env have a fail under any checks digest (`fail`), else an invalid (`invalid`) or a running (`busy`) key. Nothing is run or recorded.
-3. It runs M as `run` does, with its own key.
-4. It resolves both branches again and verifies the verdict again. A branch that moved, or a verdict other than `pass`, is `refused`.
-5. It runs the merger command after `--`, outside the sandbox, with the caller's environment minus every `GIT_*` and `CHECK_RECORD_*` variable. Every `{expect-tree}` argument is replaced by the tree of M and every `{expect-base}` by the target's head. The merger must build its own merge, refuse with a non-zero exit before any ref moves when its tree differs, and move the target with a compare-and-swap. `qargi feature merge` and `qargi feature finish` with `--expect-tree TREE` are such mergers.
-6. It confirms that the target is a commit with the expected tree and parents. `merged` is exit 0; a target that holds something else is `mismatch`, exit 1, and the message says what differs: the tree, the base (the first parent) or only the second parent. When the tree differs, the branch holds a tree that this merge did not gate.
+1. It reads both branches, the message and your git identity, and checks the configuration as `run` does.
+2. It merges the source into the target in a temporary worktree with hooks off, and makes the merge commit M from the tree of that merge. A conflict, or a source already merged, is `refused` and records nothing. A ref `refs/check-record/preview/ID`, with an id of this call, keeps M until the verb exits.
+3. It refuses the merge when its tree, base and env have a fail under any checks digest (`fail`), else an invalid (`invalid`) or a running (`busy`) key. It also refuses it when any record of them, an aborted one included, names another commit than M (`refused`). Nothing is run or recorded.
+4. It runs M as `run` does, with its own key, and applies the second refusal of step 3 once more under the lock of the key.
+5. It reads both branches again, verifies the verdict again and applies both refusals of step 3 again. A branch that moved, or a verdict other than `pass`, is `refused`.
+6. It runs the merger command after `--`, outside the sandbox, with the caller's environment minus every `GIT_*` and `CHECK_RECORD_*` variable. Every `{expect-commit}` argument is replaced by M and every `{expect-base}` by the head of the target that M was made on.
+7. It confirms that the target is M. `merged` is exit 0, also when the merger moved the branch and then failed, which a line on standard error says. A merger that failed and moved nothing is `refused`. Anything else is `mismatch`, exit 1, and the message says what the branch holds: a commit with another tree, with other parents, or a second commit with the same tree and parents, which no record names.
+
+**The merge commit.** M is fixed by the two heads, the message and your identity, so the same call makes the same commit again, at any time and on any machine where the merge gives the same tree. Its parents are the target and the source. Author and committer are you, as `git var GIT_COMMITTER_IDENT` gives it from the git configuration; without `user.name` and `user.email` the call is exit 2. Both dates are the later committer date of the two heads, in UTC; a head with no date, or a negative one, counts as 0. The message is the bytes of `--message-file` (1 MiB at most, no NUL byte, a newline at the end), else `Merge branch 'FROM' into INTO`. It is not signed, no commit hook runs for it, and nothing is added to the message. The merge is `refused` when the source is dated more than a day ahead of the clock, or when the target has a date that git cannot write.
+
+**The merger** builds nothing. It moves the target from `{expect-base}` to `{expect-commit}` with a compare-and-swap and exits non-zero when it moved nothing. Both arguments are required. For a branch that is checked out nowhere this is enough:
+
+```sh
+qargi gate merge --repo . --into develop --from feature/x --checks c.txt -- git update-ref refs/heads/develop {expect-commit} {expect-base}
+```
+
+When the target is checked out, the working tree is the merger's to look after: refuse when it has changes, before the branch moves, and bring it to the new commit after the move. The merger of `qargi try`, `lib/first-task/merge.sh`, does that. `qargi feature merge` and `qargi feature finish` make a merge of their own, so they are no mergers for this verb: a gitflow finish and the exact-tree gate are not joined yet. Their option `--expect-tree` holds that merge to a tree.
+
+**When the merge did not land**, because the merger refused or a push failed, call it again: it makes the same commit and lands it on the pass that is there. With another message or identity, or when somebody else gated the same merge, the records name another commit and the merge is `refused`, since CI looks for the commit of every record. The message names that commit. When it is the only one and has the pass, it can be landed as it is; otherwise a new commit on either branch gives a new key.
 
 A signal that stops the gate while the merger runs (exit 128 plus the signal) can leave the target moved. The gate then says where the target is and confirms nothing: look at the target before you go on.
 
@@ -227,3 +240,7 @@ GATE_OTHER_IMPL='sh /abs/path/gate.sh' bash tests/run.sh --only 'check_record_co
 - A machine fault that stops the sandbox from being set up after the availability check passed is a final fail with the reason `no-containment`, and the lead needs a new commit.
 - The private clone runs no filter driver and reads no attributes file of the machine or the user (`/etc/gitattributes`, `core.attributesFile`), so a tree whose files need a smudge filter is checked as stored.
 - A tree with a submodule cannot be gated.
+- `merged` is not CI's decision. `gate merge` knows its own ledger only, and CI can still refuse the commit: the records may be missing on the remote, another principal may have gated the same merge or left a run without an end, and one key may hold the records of two principals, which CI cannot follow.
+- `gate merge` runs no commit hook, does not sign, and gives the merge commit the date of its newest parent. A project that relied on a hook or on `merge.verifySignatures` for its merges puts that check into the checks file or into the merger.
+- A merger that moves the branch without comparing it with `{expect-base}` can take commits off it that landed after the last look at the branches. The gate cannot see that.
+- A pass that did not land stays a pass. Anyone who can push to the target can make the merge commit again from the same values and land it, and CI accepts it while the target is at the same base.

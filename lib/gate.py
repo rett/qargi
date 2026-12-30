@@ -67,7 +67,7 @@ OPTS = {
             "--private-root"),
     "check": ("--repo", "--commit", "--checks", "--pin", "--ledger", "--trust", "--env", "--private-root"),
     "merge": ("--repo", "--into", "--from", "--checks", "--pin", "--ledger", "--key", "--trust", "--env", "--sandbox", "--profiles",
-              "--remote", "--private-root"),
+              "--remote", "--private-root", "--message-file"),
     "gc-subjects": ("--repo", "--ledger"),
     "key": ("--key",),
 }
@@ -77,7 +77,7 @@ REPEATABLE = ("--pin",)
 USAGE = ("usage: qargi gate run --repo DIR --commit REV --checks FILE [--pin FILE]... [--ledger DIR] [--key FILE] [--trust DIR] [--env ID]\n"
          "                      [--sandbox ID] [--profiles DIR] [--remote REMOTE] [--private-root DIR]\n"
          "       qargi gate check --repo DIR --commit REV --checks FILE [--pin FILE]... [--ledger DIR] [--trust DIR] [--env ID] [--private-root DIR]\n"
-         "       qargi gate merge --repo DIR --into BRANCH --from BRANCH --checks FILE [options of run] -- MERGER...\n"
+         "       qargi gate merge --repo DIR --into BRANCH --from BRANCH --checks FILE [--message-file FILE] [options of run] -- MERGER...\n"
          "       qargi gate gc-subjects --repo DIR [--ledger DIR]\n"
          "       qargi gate key [--key FILE]")
 
@@ -508,7 +508,7 @@ class Gate:
     """One run of one key (spec 6.1): `run`, and the gate phase of `merge` (lib/gate_merge.py). configure(commit) makes the private copies
     and checks the configuration (steps 1 to 3; Usage is exit 2 with nothing written); execute() does steps 4 to 14 and returns the status
     word; close() removes what configure made when execute did not run. configure(base=O, tree=T) checks the same configuration with no
-    subject commit, O as the trusted revision: merge's step 1 (spec 12), before its preview commit exists; such a gate is closed, never
+    subject commit, O as the trusted revision: merge's step 1 (spec 12), before its merge commit exists; such a gate is closed, never
     executed. The refs merge keeps beside the run's subject ref (its preview ref) are never touched here."""
 
     def __init__(self, o, verb='run'):
@@ -518,6 +518,7 @@ class Gate:
         self.log_fd = None
         self.subject_ref = None
         self.pending_written = False
+        self.guard = None      # of merge: called under the lock of the key, after the fetch -> why this run must not go on, or None
 
     # -- steps 1 to 3 -------------------------------------------------------------------------------------------------------------------
 
@@ -629,6 +630,9 @@ class Gate:
             if merges:
                 say('refs/check-record/1/%s of %s has a commit with more than one parent in its history (%s): no pass of this tree is accepted '
                     'by CI while the ref is there' % (self.tree, self.remote, merges[0]))
+        why = self.guard and self.guard()
+        if why:
+            raise Stop('refused', key, why)
         # step 6: the verdict of the key
         res = CR.verify_key(self.ledger, key, self.trust, objects=self.repo.gr.subject, checks=self.priv, lock='free')
         if res.verdict == 'pass':
@@ -945,8 +949,12 @@ def parse(argv):
     for r in REQUIRED[verb]:
         if r not in o:
             raise Usage('%s needs %s' % (verb, r))
-    if verb == 'merge' and '{expect-tree}' not in tail:
-        raise Usage('the merger command after -- must hold the argument {expect-tree}')
+    if verb == 'merge':
+        if '{expect-tree}' in tail:
+            raise Usage('{expect-tree} is gone: the merger builds no merge any more, it moves the target from {expect-base} to {expect-commit}, the tested commit')
+        for want in ('{expect-commit}', '{expect-base}'):
+            if want not in tail:
+                raise Usage('the merger command after -- must hold the argument %s' % want)
     return verb, o, tail
 
 

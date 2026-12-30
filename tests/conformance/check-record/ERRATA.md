@@ -6,7 +6,7 @@ Rules for every entry:
 
 - It names the frozen text it narrows.
 - It states that it adds no new pass path: after the erratum, every run that the frozen text called not conformant is still not conformant, or is reported as `conformant without sandbox`, which does not qualify an implementation to write records that CI accepts.
-- Errata only narrow. A widening needs a revision of the spec and of the plan.
+- Errata only narrow. A widening needs a revision of the spec and of the plan. E6 is one: it follows the revised section 12 of the specification and says what is accepted now and was not.
 - This file has its own sha256 in `ERRATA.sha256`. A change to an entry changes the hash, so a change is always visible.
 
 ## E1 (R1): a host that cannot overlay
@@ -99,3 +99,21 @@ Fixtures were added for safety rules that a program could leave out while every 
 4. **The any-digest refusal, twice.** `merge` applies section 11.3 again right before it starts the merger. A verdict under another checks digest that appeared during the gate gives `refused`. Fixture M23.
 
 **No new pass path.** Every condition adds a refusal or hides more from a step, and no fixture was removed. Condition 1 can change a verdict in both directions on a machine that has such a file, since the checkout is another one: it is the tree as stored now, the same on every machine.
+
+## E6: `merge` lands the commit that it tested
+
+In the frozen text the merger builds its own merge commit, and `merge` compares its tree and parents with the tested one. The commit that lands is then another one than the record names, and CI, which looks for the commit of every record, refuses it. The implementation now makes the merge commit once, before the gate, and that commit lands.
+
+**Frozen text it replaces.** `spec.md` section 12, and `fixtures-plan.md` M05, M08, M09, M14, M15 and M20.
+
+**Conditions**, all binding:
+
+1. **The commit M.** The object is `tree T`, `parent O`, `parent F`, `author ID SECONDS +0000`, `committer ID SECONDS +0000`, an empty line and the message, and nothing else, whatever the configuration says about signing, encoding, templates or hooks. O and F are the heads of the target and the source, and T is the tree of `merge --no-ff` of F into O. ID is `NAME <EMAIL>` as `git var GIT_COMMITTER_IDENT` prints it with no `GIT_*` variable and with `user.useConfigOnly=true`; a caller without one gets exit 2. Fixture M28.
+2. **The date.** SECONDS is the later committer date of O and F. A date that is no number of seconds, or negative, counts as 0. When the date of F lies more than 86400 seconds ahead of the clock, or git cannot write the later date, the result is `refused` with nothing recorded. Fixture M29.
+3. **The message.** The bytes of the file of the new option `--message-file`, or `Merge branch 'FROM' into INTO` and a newline, with the names without `refs/heads/` however they were given. A file that is empty, holds a NUL byte, does not end with a newline or is larger than 1 MiB is exit 2. Fixtures M01, M24 and M28.
+4. **The merger.** Its argv must hold `{expect-commit}` and `{expect-base}`, which are replaced by M and O; without one of them the call is exit 2. `{expect-tree}` has no meaning any more. The merger moves the target from O to M with a compare-and-swap and makes no commit. Fixtures M05, M05b, M15 and M25.
+5. **M is held** by a ref `refs/check-record/preview/ID` until the verb exits, where ID is 32 lowercase hex characters drawn at random for the call: every identical call makes the same M, so a name made from M would stay behind after a killed call and stop the next ones. Fixtures M20 and M30.
+6. **Every record names M.** `merge` goes on only when every record in its ledger under (T, O, any checks digest, env), a pending or aborted one included, names M as `subject.commit`. Another commit is `refused`. This applies after the any-digest refusal of section 11.3 in step 3, again under the lock of the key before the verdict is used or a pending record is written, and again right before the merger starts. A pass for M that is there already is used. Fixtures M14a, M14b, M24, M26, M27 and M32.
+7. **The confirm.** The target must be M: `merged`, also when the merger exited with another status than 0. A merger that failed with the target still at O is `refused`. Anything else is `mismatch`, a commit with the tree and the parents of M included. Fixtures M08, M09, M10 and M31.
+
+**What is accepted now and was not.** CI accepts nothing that it refused: section 11.4 is unchanged. `merge` lands M on an earlier pass for M, where it had to be another commit before, and a call with the two new arguments runs that was exit 2. A pass for another commit with the same tree and base, which `merge` used until now (M14), is refused.
