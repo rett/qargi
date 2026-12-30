@@ -1,6 +1,6 @@
 #!/bin/bash
 # A merger that breaks the contract: it adds a file before committing, sees (and logs) that its tree differs from --expect-tree, and
-# moves the target anyway, with parents (O, F). The branch then holds an ungated tree, and the gate must report `mismatch`
+# moves the target anyway, with parents (O, F). The branch then holds a tree that was not gated, and the gate must report `mismatch`
 # (fixture M09). Options: see common.sh.
 # shellcheck source=common.sh
 . "$(dirname "${BASH_SOURCE[0]}")/common.sh"

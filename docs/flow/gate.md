@@ -162,7 +162,9 @@ The standing rule, which no verb relaxes: the gate may push signed check records
 3. It runs M as `run` does, with its own key.
 4. It resolves both branches again and verifies the verdict again. A branch that moved, or a verdict other than `pass`, is `refused`.
 5. It runs the merger command after `--`, outside the sandbox, with the caller's environment minus every `GIT_*` and `CHECK_RECORD_*` variable. Every `{expect-tree}` argument is replaced by the tree of M and every `{expect-base}` by the target's head. The merger must build its own merge, refuse with a non-zero exit before any ref moves when its tree differs, and move the target with a compare-and-swap. `qargi feature merge` and `qargi feature finish` with `--expect-tree TREE` are such mergers.
-6. It confirms that the target is a commit with the expected tree and parents. `merged` is exit 0; a target that holds something else is `mismatch`, exit 1, and the branch holds an ungated tree.
+6. It confirms that the target is a commit with the expected tree and parents. `merged` is exit 0; a target that holds something else is `mismatch`, exit 1, and the message says what differs: the tree, the base (the first parent) or only the second parent. When the tree differs, the branch holds a tree that this merge did not gate.
+
+A signal that stops the gate while the merger runs (exit 128 plus the signal) can leave the target moved. The gate then says where the target is and confirms nothing: look at the target before you go on.
 
 ## Verdicts and exit codes
 
