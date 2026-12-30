@@ -60,6 +60,13 @@ mode missing; out=$($REL status 0.9.0 2>&1); rc=$?
 [ $rc = 0 ] && ! grep -q "warning:\|note:" <<<"$out" && [ ! -s "$T/gh.log" ] && ok "without a tag nothing is checked and GitHub is not asked" || no "status no tag: rc=$rc $out"
 mode missing; out=$($REL verify 0.1.0 2>&1); rc=$?
 [ $rc = 0 ] && grep -q "^full suite: pass" <<<"$out" && grep -q "^warning: tag 0.1.0 has no GitHub release" <<<"$out" && grep -q "lacks .github/workflows/release.yml" <<<"$out" && ok "verify reports both warnings and keeps its exit status" || no "verify: rc=$rc $out"
+# a project of this machine only: gh is asked nothing, since without a repository of the project it would answer for the one of the current directory
+cp "$T/c/projects/relpub.json" "$T/withurl.json"; jq '.repo.url = ""' "$T/withurl.json" > "$T/c/projects/relpub.json"
+mode found; out=$($REL status 0.1.0 2>&1); rc=$?
+[ $rc = 0 ] && grep -q "the project has no repo.url" <<<"$out" && [ ! -s "$T/gh.log" ] && ok "without a repository URL status says so and does not ask GitHub" || no "status, no url: rc=$rc $out $(cat "$T/gh.log")"
+mode missing; out=$($REL publish 0.1.0 2>&1); rc=$?
+[ $rc = 1 ] && grep -qF "[project-no-url]" <<<"$out" && ! grep -q "plan token" <<<"$out" && [ ! -s "$T/gh.log" ] && ok "and publish is refused, before a plan" || no "publish, no url: rc=$rc $out"
+mv "$T/withurl.json" "$T/c/projects/relpub.json"
 R2=$T/norigin; git init -q -b master "$R2"; echo 0.1.0 > "$R2/VERSION"; git -C "$R2" add -A && git -C "$R2" commit -q -m one && git -C "$R2" tag -a 0.1.0 -m 0.1.0 && git -C "$R2" branch develop
 jq -n --arg p "$R2" '{schema:1, project:"norigin", methodology:"gitflow", repo:{url:"https://github.com/acme/norigin", path:$p, long_lived:["master","develop"]}, test_command:"true"}' > "$T/c/projects/norigin.json"
 mode missing; out=$(QARGI_PROJECT=norigin $REL status 0.1.0 2>&1); rc=$?

@@ -64,9 +64,9 @@
 #                       [--provider NAME | --provider-local NAME --provider-cloud NAME]
 #                                         create a project directory with a git repository and the methodology's generic files;
 #                                         --provider is one name for both surfaces, the other two name a runtime for each
-#   project.sh attach [DIR] [--name N] [--methodology M] [--url U] [--plan T --approved W] [--force]
+#   project.sh attach [DIR] [--name N] [--methodology M] [--url U] [--test CMD] [--plan T --approved W] [--force]
 #                       [--provider NAME | --provider-local NAME --provider-cloud NAME]
-#                                         read an existing repository, show the answers and the gaps, store on approval
+#                                         read a repository, show the answers and the gaps, then store
 #   project.sh adopt NAME [--methodology M] [--show] [--plan T --approved W]
 #                                         close the safe gaps of an attached repository: create the missing long-lived branches
 #                                         (locally, from the default branch) and write the methodology's missing files as one commit
@@ -226,6 +226,8 @@ gated_path() {
 
 # answer_was FILE PATH -> the JSON the answer holds now, or the words (not set) when the key is not in the file (a null stored there is null)
 answer_was() {
+  case $2 in repo|repo.url)   # printed, and logged
+    if url_signed_in "$(jq -r '.repo.url? // "" | strings' "$1")"; then echo "(an address with a sign-in, not shown)"; return 0; fi;; esac
   jq -r --arg p "$2" '($p | split(".")) as $q | if any(paths; . == $q) then (try getpath($q) catch null | tojson) else "(not set)" end' "$1"
 }
 
@@ -368,7 +370,15 @@ def need(cond, msg):
 need(c.get("schema") == 1, "schema must be 1")
 need(re.fullmatch(r"[a-z][a-z0-9]{0,23}", c.get("project", "") or ""), "project: one lower-case token (letters, digits)")
 repo = c.get("repo", {})
-need(isinstance(repo.get("url"), str) and repo["url"] and "OWNER/REPO" not in repo["url"], "repo.url is required (replace the placeholder)")
+url = repo.get("url")
+need(isinstance(url, str) and "OWNER/REPO" not in url, "repo.url is required (replace the placeholder; an empty string says that the repository has no URL)")
+if url == "":
+    # without a URL the project is this machine's alone. Only a provider that surely serves no cloud surface counts as none: one that cannot be resolved may
+    try: _cl = provider.resolve_project(c, "cloud")[0]
+    except provider.NoProvider: _cl = None
+    except provider.ProviderError: _cl = "one that cannot be resolved"
+    need(_cl is None, "repo.url is required while the project has a cloud runtime (%s): a cloud agent clones the repository from it" % _cl)
+    need(isinstance(repo.get("path"), str) and repo["path"], "repo.path is required while repo.url is empty: nothing else says which repository it is")
 ll = repo.get("long_lived", [])
 need(isinstance(ll, list) and ll and all(isinstance(x, str) and x for x in ll), "repo.long_lived: the branches no agent may ever touch (e.g. master, develop)")
 # methodology: the name of a methodology (qargi methodology list) that passes qargi methodology check; absent means gitflow
@@ -1497,6 +1507,7 @@ PY
     [ -f "$ans" ] || usage_die "init needs --answers FILE (see: project template $n)"
     out=$(validate "$ans") || { echo "$out" >&2; die "the answers are not valid; nothing stored"; }
     [ "$(jq -r .project "$ans")" = "$n" ] || die "the answers are for project '$(jq -r .project "$ans")', not '$n'"
+    ! url_signed_in "$(jq -r .repo.url "$ans")" || refuse repo-url-sign-in verb="project init" from=answers
     mkdir -p "$PROJ_DIR"; chmod 700 "$PROJ_DIR"
     answers_lock "$n"      # from the read of the stored answers to the write
     [ ! -e "$PROJ_DIR/$n.json" ] || [ -n "$force" ] || die "project $n is already initialised (--force to replace)"
@@ -1533,6 +1544,7 @@ PY
     export PLAN_ARG   # need_plan reads it
     lib=$(dirname "$0")
     case $deploys in ''|yes|no) ;; *) usage_die "--develop-deploys takes yes (a push to develop deploys or publishes something) or no";; esac
+    ! url_signed_in "$url" || refuse repo-url-sign-in verb="project new" from=option
     [ -z "$deploys" ] || [ -n "$url" ] || usage_die "--develop-deploys is stored with the answers, which needs --url too (without it: answer it after qargi project attach)"
     [ -n "$dir" ] || dir=$PWD/$n
     dir=${dir/#\~/$HOME}; case $dir in /*) ;; *) dir=$PWD/$dir;; esac
@@ -1635,23 +1647,29 @@ PY
     [ "$flow" = plain ] || echo "      a first release: qargi release start $(jq -r '.[] | select(.dest == "VERSION") | .content' <<<"$files" | tr -d '\n') (not built yet)";;
   attach)
     # an existing repository: read it, show what qargi would store and what the methodology has that it lacks; store only after approval
-    dir=. name='' meth=gitflow url='' force='' prov='' provl='' provc='' PLAN_ARG='' APPROVED=''
+    dir=. name='' meth=gitflow url='' testc='' force='' DATA='' prov='' provl='' provc='' PLAN_ARG='' APPROVED=''
     while [ $# -gt 0 ]; do
-      case $1 in --name) need_val "$1" $#; name=$2; shift 2;; --methodology) need_val "$1" $#; meth=$2; shift 2;; --url) need_val "$1" $#; url=$2; shift 2;; --force) force=1; shift;; --provider) need_val "$1" $#; prov=${2:-}; shift 2;;
+      case $1 in --name) need_val "$1" $#; name=$2; shift 2;; --methodology) need_val "$1" $#; meth=$2; shift 2;; --url) need_val "$1" $#; url=$2; shift 2;; --test) need_val "$1" $#; testc=$2; shift 2;; --force) force=1; shift;;
+        --data) exec {DATA}>&1 >/dev/null; shift;;   # for qargi setup: the answers and the token of the plan as one JSON object, and no text
+        --provider) need_val "$1" $#; prov=${2:-}; shift 2;;
         --provider-local) need_val "$1" $#; provl=${2:-}; shift 2;; --provider-cloud) need_val "$1" $#; provc=${2:-}; shift 2;;
         --plan) need_val "$1" $#; PLAN_ARG=$2; shift 2;; --approved) need_val "$1" $#; APPROVED=$2; shift 2;; -*) usage_die "unknown option $1";; *) dir=$1; shift;; esac
     done
     export PLAN_ARG   # need_plan reads it
     PROVARGS=(); [ -z "$prov" ] || PROVARGS+=(--provider "$prov"); [ -z "$provl" ] || PROVARGS+=(--provider-local "$provl"); [ -z "$provc" ] || PROVARGS+=(--provider-cloud "$provc")
     det=$(python3 -I "$(dirname "$0")/attach.py" detect "$dir" ${name:+--name "$name"} --methodology "$meth" "${PROVARGS[@]}") || exit 1
+    if [ -n "$url" ]; then ! url_signed_in "$url" || refuse repo-url-sign-in verb="project attach" from=option
+    elif [ "$(jq -r .found.sign_in <<<"$det")" != false ]; then refuse repo-url-sign-in verb="project attach" from=origin; fi
     n=$(jq -r .answers.project <<<"$det")
     valid_project "$n" || die "the project name '$n' is not valid: --name (lower-case letters and digits)"
     sf=$PROJ_DIR/$n.json; stored=''
     [ -z "$APPROVED" ] || answers_lock "$n"      # an apply reads the stored answers (--force keeps what it cannot detect) and writes them back: one lock for both
     [ ! -f "$sf" ] || stored=1
+    if [ -n "$stored" ] && url_signed_in "$(jq -r '.repo.url // "" | strings' "$sf")"; then refuse repo-url-sign-in verb="project attach" from=stored; fi
     # a stored project is read with its answers: the commands it declares (env.*) and its changelog headings are what the gaps are measured against
     [ -z "$stored" ] || det=$(python3 -I "$(dirname "$0")/attach.py" detect "$dir" --name "$n" --methodology "$meth" "${PROVARGS[@]}" --answers "$sf") || exit 1
     [ -z "$url" ] || det=$(jq --arg u "$url" '.answers.repo.url = $u | .questions |= map(select(startswith("repo.url") | not))' <<<"$det")
+    [ -z "$testc" ] || det=$(jq --arg t "$testc" '.answers.test_command = $t | .found.test_command = $t | .questions |= map(select(startswith("test_command:") | not))' <<<"$det")
     ans=$(jq -c .answers <<<"$det")
     if [ -n "$stored" ] && [ -n "$force" ]; then
       # replace only what was detected; keep every answer that cannot be detected (roles, cloud, memory, budget, ...)
@@ -1698,6 +1716,7 @@ PY
     if [ -n "$stored" ] && [ -n "$force" ]; then repo_path_move "$n" /dev/stdin <<<"$ans" || exit 1; fi
     [ -z "$MOVE_OLD" ] || moved="the rules of $n that ask more ($MOVE_KEYS) would no longer be read by the sessions in $MOVE_OLD: the owner's words are for that too"
     tok=$({ jq -S -c . <<<"$ans"; [ -z "$CHECK_CHANGES" ] || printf '%s\n' "$CHECK_CHANGES"; [ -z "$moved" ] || printf '%s\n' "$moved"; } | plan_token)
+    det=$(python3 -I "$(dirname "$0")/attach.py" one-line <<<"$det") || fail "what was found could not be made ready to print; nothing stored"
     jq -r '"project \(.answers.project) from \(.found.path)\nread from: \(.found.ref | if . == "" then "no commit" else . end) (\(.found.ref_why); the checked-out branch is \(.found.current_branch | if . == "" then "none" else . end), the working tree is not read)\nmethodology: \(.methodology)\nremote (origin as read): \(.found.remote // "none")" + (if (.found.remote // "") != "" and .found.url != .found.remote then "\nrepo.url (normalised to https, no .git, no credentials): \(.found.url)" else "" end) + "\nlong-lived branches: \(.answers.repo.long_lived | join(", "))\nversion: \(.found.version.file // "not found") \(.found.version.value // "")\ntags: \(.found.tags.count) (\(.found.tags.pattern | if . == "" then "no semantic pattern" else . end))\nchangelog: \(.found.changelog.file // "none")\ntest command: \(.found.test_command | if . == "" then "not found" else . end)\nCI workflows: \(.found.ci_workflows | if length == 0 then "none" else join(", ") end)"' <<<"$det"
     [ -z "$stored" ] || gates_lines "$sf"   # the stored answers' gates: they replace the detected test command in the verify verbs
     if [ -n "$stored" ]; then
@@ -1706,7 +1725,7 @@ PY
       jq -r --argjson det "$det" '
         [["repo.url", .repo.url, $det.answers.repo.url], ["repo.long_lived", (.repo.long_lived | join(",")), ($det.answers.repo.long_lived | join(","))],
          ["repo.path", .repo.path, $det.answers.repo.path], ["test_command", .test_command, $det.answers.test_command], ["methodology", .methodology, $det.answers.methodology]]
-        | map(select(.[2] != null and .[1] != .[2])) | if length == 0 then "  no difference" else .[] | "  \(.[0]): stored \(.[1] // "(missing)" | tojson), detected \(.[2] | tojson)" end' "$sf"
+        | map(select(.[2] != null and .[2] != "" and .[1] != .[2])) | if length == 0 then "  no difference" else .[] | "  \(.[0]): stored \(.[1] // "(missing)" | tojson), detected \(.[2] | tojson)" end' "$sf"
       miss=$(jq -r --argjson det "$det" '. as $s | [$det.answers | paths(type != "object") | select(.[-1] | type == "string") | select(. as $p | $s | getpath($p) == null) | join(".")] | .[]' "$sf")
       if [ -n "$miss" ]; then echo "  answers the current schema wants and the stored file lacks (--force adds them with defaults):"; sed 's/^/    - /' <<<"$miss"; fi
     fi
@@ -1740,6 +1759,7 @@ PY
       exit 0
     fi
     if [ -z "$APPROVED" ]; then
+      [ -z "$DATA" ] || jq -c --arg token "$tok" '{token: $token, answers: .}' <<<"$ans" >&"$DATA"
       echo "stored answers would be:"; jq . <<<"$ans"
       [ -z "$moved" ] || echo "$moved"
       reads_warn "$(jq -r '(.models.provider // "") | if type == "string" then . elif type == "object" then (.local // "") else "" end' <<<"$ans")" "" "$n"
@@ -1973,6 +1993,7 @@ PY
       (if ($p | startswith("models.provider.")) and ((try .models.provider catch null) | type) == "string"
        then .models.provider = (if $carry == "" then {} else {local: $carry, cloud: $carry} end) else . end)
       | setpath($p | split("."); $v)' "$PROJ_DIR/$n.json" > "$ANS_TMP" || fail "cannot read the stored answers of $n; nothing changed"
+    case $path in repo|repo.url) ! url_signed_in "$(jq -r '.repo.url? // "" | strings' "$ANS_TMP")" || refuse repo-url-sign-in verb="project set" from=value;; esac
     out=$(validate "$ANS_TMP") || { echo "$out" >&2; trailer_off_route "$n" "$path"; die "that would make the project invalid; nothing changed"; }
     case $path in verify|verify.*) verify_env_gate "$n" "$path" "$ANS_TMP" || exit 1;; esac
     case $path in render|render.*) render_answer_gate "$n" "$path" "$ANS_TMP" || exit 1;; esac

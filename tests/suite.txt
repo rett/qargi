@@ -34,11 +34,11 @@ full | par | 2000 | 219 | python3 tests/test_member_skills.py | lib/member_skill
 fast | par | 300 | 5 | python3 tests/test_run_evidence.py | lib/run_evidence.py lib/lead_usage.py lib/provider.py lib/providers/codex.json lib/providers/schema-2.json tests/fixtures/run-evidence/*
 # The random parts of the live harness (tests/live/codex_qualify.py) against the secret scan of its result: probe names, roots, the log's plan
 # token line, and many lines of each shape scanned with lib/secret_scan.py (gitleaks). Measured 7.5s; budget ceil(7.5 * 1.1) = 9s.
-fast | par | 300 | 9 | python3 tests/test_codex_qualify_names.py | tests/live/* lib/secret_scan.py lib/secret-scan/gitleaks.toml lib/run_evidence.py
+fast | par | 300 | 9 | python3 tests/test_codex_qualify_names.py | tests/live/* lib/secret_scan.py lib/secret-scan/gitleaks.toml lib/run_evidence.py lib/gitleaks.py
 # The live qualification harness of Codex member skills (tests/live/codex_qualify.sh, itself outside the suite), offline with a stub client: the opt-in, the
 # guard, the pin, step zero, a whole qualification (three member runs) whose bundle lib/run_evidence.py check accepts, the scan, a kill and --recover. Measured
 # 133s beside other work on the reference machine; budget ceil(133 * 1.1) = 147s, the timeout about three times that.
-full | par | 850 | 147 | bash tests/test_live_harness.sh | tests/live/* lib/run_evidence.py lib/providers/codex.json lib/local_run.py lib/local.sh lib/member_skills.py lib/attempts.py lib/secret_scan.py lib/packs_render.py lib/packs_check.py tests/dummy_signin.py
+full | par | 850 | 147 | bash tests/test_live_harness.sh | tests/live/* lib/run_evidence.py lib/providers/codex.json lib/local_run.py lib/local.sh lib/member_skills.py lib/attempts.py lib/secret_scan.py lib/packs_render.py lib/packs_check.py tests/dummy_signin.py lib/gitleaks.py
 fast | par | 300 | 8 | python3 tests/test_render.py | lib/render.py
 full | par | 300 | 68 | python3 tests/test_provider_adapter.py | lib/provider*.sh lib/provider*.py lib/providers/* lib/member_policy.py lib/guard.py lib/agent.sh
 full | par | 650 | 59 | bash tests/test_provider_degrade.sh | lib/provider*.sh lib/provider*.py
@@ -52,6 +52,9 @@ full | par | 600 | 150 | bash tests/test_run_options.sh | lib/provider*.sh lib/p
 full | par | 300 | 40 | bash tests/test_instruction_budget.sh | lib/provider*.sh lib/provider*.py lib/providers/* lib/project.sh lib/local.sh lib/local_run.py lib/prepared_request.py lib/commands.py tests/fakeprov.sh tests/dummy_signin.py
 full | par | 300 | 48 | python3 tests/test_run_options.py | lib/prepared_request.py lib/local_run.py lib/local.sh lib/provider.py lib/providers/* lib/agent.sh tests/prepared_request_cases.py tests/golden/run-options-request.json
 full | par | 1100 | 250 | bash tests/test_runtime_run.sh | lib/local.sh lib/review.sh lib/attempts.py lib/local_run.py lib/member_skills.py lib/refusals.json lib/agent.sh lib/rolecard.py lib/doctor.py lib/provider*.sh lib/provider*.py lib/providers/* lib/prepared_request.py tests/fakeprov.sh tests/fixtures/runtime-no-extras/* tests/dummy_signin.py
+full | par | 300 | 40 | bash tests/test_stand_in.sh | lib/first-task/* lib/provider.py
+full | par | 600 | 93 | bash tests/test_try.sh | lib/first_task.py install.sh lib/first-task/* lib/gate.py lib/gate_merge.py lib/doctor.py lib/gitleaks.py
+full | par | 600 | 60 | bash tests/test_setup.sh | lib/setup_project.py lib/attach.py lib/agent.sh lib/install_record.py
 fast | par | 300 | 20 | bash tests/conformance.sh claude-code
 fast | par | 300 | 8 | bash tests/conformance.sh claude-platform
 fast | par | 300 | 5 | bash tests/conformance.sh codex | lib/conformance/run.sh lib/conformance/cases.py lib/local_run.py lib/providers/codex.json lib/local.sh lib/lib.sh lib/attempts.py
@@ -79,7 +82,7 @@ full | par | 300 | 46 | python3 tests/test_startup_modules.py | bin/qargi lib/li
 full | par | 300 | 2 | python3 tests/test_site.py Converter.test_the_changelog_converts_with_the_literal_option | CHANGELOG.md
 full | par | 600 | 140 | python3 tests/test_site.py | lib/site.py lib/site_md.py lib/site/*
 full | par | 300 | 42 | python3 tests/test_membackend.py | lib/membackend.py
-full | par | 300 | 31 | python3 tests/test_transfer.py | lib/transfer.py lib/prefs.py lib/preferences.json lib/project_profile.py
+full | par | 300 | 31 | python3 tests/test_transfer.py | lib/transfer.py lib/attach.py lib/prefs.py lib/preferences.json lib/project_profile.py
 full | par | 300 | 19 | python3 tests/test_discover.py | lib/discover.py lib/procenv.py lib/release_layout.py
 full | par | 366 | 6 | bash tests/test_watch.sh | lib/watch.sh
 full | par | 300 | 35 | bash tests/test_session.sh | lib/session.sh
@@ -88,7 +91,7 @@ fast | par | 300 | 4 | python3 tests/test_report.py | lib/report.py
 fast | par | 300 | 5 | python3 tests/test_approvals_report.py | lib/approvals_report.py lib/report.py lib/approvals.json lib/approvals.py lib/history.py lib/prefs.py lib/lead.sh lib/kinds/qargi-report-approvals.json bin/qargi
 fast | par | 300 | 4 | python3 tests/test_noticed.py | lib/noticed.py
 full | par | 300 | 29 | python3 tests/test_env.py | lib/env.py lib/env_check.py lib/procenv.py
-fast | par | 500 | 104 | python3 tests/test_doctor.py | lib/doctor.py lib/orphans.sh lib/local.sh lib/agent.sh lib/registry.sh lib/project.sh lib/packs_origin.py Makefile AGENTS.md lib/install_record.py lib/agent_copies.py lib/owner_sig.py tests/fixtures/owner-sig/*
+fast | par | 500 | 104 | python3 tests/test_doctor.py | lib/doctor.py lib/orphans.sh lib/local.sh lib/agent.sh lib/registry.sh lib/project.sh lib/packs_origin.py Makefile AGENTS.md lib/install_record.py lib/agent_copies.py lib/owner_sig.py tests/fixtures/owner-sig/* lib/gitleaks.py
 full | par | 300 | 43 | python3 tests/test_env_apply.py | lib/env*.py lib/procenv.py
 fast | par | 300 | 3 | python3 tests/test_tools.py | lib/tools.py lib/procenv.py
 fast | par | 300 | 2 | python3 tests/test_procenv.py | lib/procenv.py lib/env_check.py lib/env_apply.py lib/local_run.py lib/tools.py lib/discover.py lib/supervise.py
@@ -102,8 +105,8 @@ fast | par | 300 | 6 | python3 tests/test_cloud.py | lib/cloud.py lib/answers_lo
 # The upgrade in two steps: T, the verb as such; Words, Conditions and Moves, the upgrade without the owner's words and what guards every apply. Measured one after the other with nothing else of this
 # checkout running: 110.0 s and 96.8 s, budgets those plus a tenth, the timeout of T about three times its own; T is in
 # the full tier for its length (a change of what it covers still selects it).
-full | par | 330 | 121 | python3 tests/test_upgrade.py T | lib/upgrade.sh lib/lib.sh lib/upgrade_auto.py lib/paths.py lib/approvals.json lib/approvals.py lib/prefs.py lib/preferences.json lib/suite_queue.py lib/run_state.py lib/legacy_runs.py lib/attempts.py lib/doctor.py lib/install_record.py lib/release_sign.py lib/owner_sig.py tests/owner_sig_harness.py
-fast | par | 300 | 107 | python3 tests/test_upgrade.py Words Conditions Moves | lib/upgrade.sh lib/lib.sh lib/upgrade_auto.py lib/paths.py lib/approvals.json lib/approvals.py lib/prefs.py lib/preferences.json lib/suite_queue.py lib/run_state.py lib/legacy_runs.py lib/attempts.py lib/doctor.py lib/install_record.py lib/release_sign.py lib/owner_sig.py tests/owner_sig_harness.py
+full | par | 330 | 121 | python3 tests/test_upgrade.py T | lib/upgrade.sh lib/lib.sh lib/upgrade_auto.py lib/paths.py lib/approvals.json lib/approvals.py lib/prefs.py lib/preferences.json lib/suite_queue.py lib/run_state.py lib/legacy_runs.py lib/attempts.py lib/doctor.py lib/install_record.py lib/release_sign.py lib/owner_sig.py tests/owner_sig_harness.py lib/gitleaks.py
+fast | par | 300 | 107 | python3 tests/test_upgrade.py Words Conditions Moves | lib/upgrade.sh lib/lib.sh lib/upgrade_auto.py lib/paths.py lib/approvals.json lib/approvals.py lib/prefs.py lib/preferences.json lib/suite_queue.py lib/run_state.py lib/legacy_runs.py lib/attempts.py lib/doctor.py lib/install_record.py lib/release_sign.py lib/owner_sig.py tests/owner_sig_harness.py lib/gitleaks.py
 full | par | 300 | 36 | python3 tests/test_supervise.py | lib/supervise.sh lib/supervise.py lib/procenv.py lib/provider.py lib/providers/claude-code.json
 full | par | 300 | 17 | bash tests/test_prompt.sh | lib/lib.sh lib/registry.sh lib/provision.sh contract/* roles/*/ROLE.md provision/templates/* provision/role-seeds/* lib/providers/*/cloud-run.md lib/providers/*/local-run.md
 # Checkpoint1 e77c682: two guard long-chain cases hit the 5s runtime budget with eight jobs;
@@ -196,9 +199,10 @@ full | par | 300 | 24 | bash tests/test_release_after_steps.sh | lib/release*.sh
 full | par | 300 | 30 | bash tests/test_release_assets.sh | lib/release*.sh lib/release*.py tests/owner_sig_harness.py
 # The whole-suite run at 66b0c75e stopped it at its 300s limit after the site cases of release 0.3.14 were added; alone on an idle machine it passed in 318s (122s in a whole run before them): budget ceil(318 * 1.1) = 350s, the timeout 900s for the contention of a whole run.
 full | par | 2800 | 350 | bash tests/test_release_site.sh | lib/release*.sh lib/release*.py lib/gitflow.sh
-full | par | 300 | 44 | python3 tests/test_home.py | install.sh lib/install_record.py lib/guard.py bin/*
-full | par | 550 | 64 | bash tests/test_install.sh | install.sh bin/qargi lib/install_record.py lib/guard.py lib/provider.py
-full | par | 950 | 59 | bash tests/test_install_runtimes.sh | install.sh lib/install_record.py
+full | par | 300 | 44 | python3 tests/test_home.py | install.sh lib/install_record.py lib/guard.py bin/* lib/gitleaks.py
+full | par | 550 | 64 | bash tests/test_install.sh | install.sh bin/qargi lib/install_record.py lib/guard.py lib/provider.py lib/gitleaks.py
+full | par | 950 | 59 | bash tests/test_install_runtimes.sh | install.sh lib/install_record.py lib/gitleaks.py
+full | par | 300 | 60 | bash tests/test_install_shows.sh | install.sh lib/install_record.py Makefile tests/hermetic.py lib/providers/*.json lib/gitleaks.py
 fast | par | 300 | 2 | python3 tests/test_install_record.py | lib/install_record.py
 fast | par | 300 | 2 | python3 tests/test_instance_id.py | lib/instance_id.py
 full | par | 1350 | 188 | bash tests/test_project.sh | lib/project.sh lib/owned_refs.py
@@ -211,7 +215,7 @@ fast | par | 300 | 4 | bash tests/test_project_profile.sh | lib/project_profile.
 # .github/workflows/test.yml has room for (tests/test_ci.py), so they follow when the limit is raised.
 full | par | 600 | 61 | bash tests/test_local.sh clean | lib/local.sh lib/local_list.py lib/local_run.py lib/procenv.py lib/lib.sh lib/merged.py lib/journal_keys.py
 full | par | 700 | 63 | bash tests/test_local.sh refs | lib/local.sh lib/local_list.py lib/local_run.py lib/procenv.py lib/lib.sh lib/merged.py lib/journal_keys.py
-full | par | 800 | 79 | bash tests/test_local.sh list | lib/local.sh lib/local_list.py lib/local_run.py lib/procenv.py lib/lib.sh lib/merged.py lib/journal_keys.py
+full | par | 800 | 79 | bash tests/test_local.sh list | lib/local.sh lib/local_list.py lib/local_run.py lib/procenv.py lib/lib.sh lib/merged.py lib/journal_keys.py lib/attach.py
 full | par | 1250 | 78 | bash tests/test_local.sh saved | lib/local.sh lib/local_list.py lib/local_run.py lib/procenv.py lib/lib.sh lib/merged.py lib/journal_keys.py
 full | par | 550 | 24 | bash tests/test_local_concurrency.sh | lib/local.sh lib/lib.sh
 # journal_steps (lib/local.sh) against the function it replaced, over 801 changes of generated journals. Measured 25s beside other work (load 9), not on the reference machine; budget ceil(25 * 1.1).
@@ -238,8 +242,8 @@ full | par | 400 | 126 | bash tests/test_member_sandbox_dispatch.sh | bin/qargi 
 # leave them out. With them the two steps took 13 to 17 s and 9 to 10 s, each alone but at a load of 15 to 18 on eight CPUs: below 1.5x their budgets, and no measure to set a budget by.
 # Attempts after the attempt facts (32 tests): measured by a member alone on the test host (eight CPUs, load 4.7 from other work), 9.5 to 9.7 s in
 # three runs, so the budget is 11 s, the measured 9.6 s rounded up by a tenth, and the timeout is raised from 40 to 60 s: in a whole run the step takes about twice as long.
-fast | par | 60 | 11 | python3 tests/test_attempts.py Attempts | lib/attempts.py lib/local_run.py lib/prepared_request.py lib/paths.py lib/procenv.py lib/provider.py lib/packs_mcp.py lib/report_scan.py lib/reports.py lib/lib.sh lib/review_check.py lib/secret_scan.py lib/member_sandbox.py lib/member-sandbox.json lib/paths_doc.py tests/test_attempts.py tests/test_member_sandbox.py tests/attempt_fixture.py tests/hermetic.py tests/hermetic.sh lib/run_state.py
-full | par | 190 | 40 | python3 tests/test_attempts.py Publication PublicationRecovery | lib/attempts.py lib/local_run.py lib/prepared_request.py lib/paths.py lib/procenv.py lib/provider.py lib/packs_mcp.py lib/report_scan.py lib/reports.py lib/lib.sh lib/local.sh lib/review_check.py lib/lead_usage.py lib/secret_scan.py lib/member_sandbox.py lib/member-sandbox.json lib/paths_doc.py tests/test_attempts.py tests/test_member_sandbox.py tests/attempt_fixture.py tests/hermetic.py tests/hermetic.sh lib/run_state.py
+fast | par | 60 | 11 | python3 tests/test_attempts.py Attempts | lib/attempts.py lib/local_run.py lib/prepared_request.py lib/paths.py lib/procenv.py lib/provider.py lib/packs_mcp.py lib/report_scan.py lib/reports.py lib/lib.sh lib/review_check.py lib/secret_scan.py lib/member_sandbox.py lib/member-sandbox.json lib/paths_doc.py tests/test_attempts.py tests/test_member_sandbox.py tests/attempt_fixture.py tests/hermetic.py tests/hermetic.sh lib/run_state.py lib/gitleaks.py
+full | par | 190 | 40 | python3 tests/test_attempts.py Publication PublicationRecovery | lib/attempts.py lib/local_run.py lib/prepared_request.py lib/paths.py lib/procenv.py lib/provider.py lib/packs_mcp.py lib/report_scan.py lib/reports.py lib/lib.sh lib/local.sh lib/review_check.py lib/lead_usage.py lib/secret_scan.py lib/member_sandbox.py lib/member-sandbox.json lib/paths_doc.py tests/test_attempts.py tests/test_member_sandbox.py tests/attempt_fixture.py tests/hermetic.py tests/hermetic.sh lib/run_state.py lib/gitleaks.py
 full | par | 360 | 143 | python3 tests/test_attempts.py Recovery Cleanup | lib/attempts.py lib/local_run.py lib/prepared_request.py lib/paths.py lib/procenv.py lib/provider.py lib/packs_mcp.py lib/report_scan.py lib/reports.py lib/lib.sh lib/local.sh lib/review.sh lib/merged.py lib/journal_keys.py lib/owned_refs.py lib/legacy_runs.py lib/refusal.py lib/refusals.json lib/keep_files.py lib/local_list.py lib/medium_task.py lib/member_sandbox.py lib/member-sandbox.json lib/paths_doc.py tests/test_attempts.py tests/test_member_sandbox.py tests/attempt_fixture.py tests/hermetic.py tests/hermetic.sh
 full | par | 240 | 14 | python3 tests/test_attempts.py StateRecovery RegistryAndLocks | lib/attempts.py lib/local_run.py lib/prepared_request.py lib/paths.py lib/procenv.py lib/provider.py lib/packs_mcp.py lib/report_scan.py lib/reports.py lib/lib.sh bin/qargi lib/local.sh lib/review.sh lib/member_sandbox.py lib/member-sandbox.json lib/paths_doc.py tests/test_attempts.py tests/test_member_sandbox.py tests/attempt_fixture.py tests/hermetic.py tests/hermetic.sh
 full | par | 470 | 9 | python3 tests/test_attempts.py Receipts CleanupOutputs | lib/attempts.py lib/local_run.py lib/prepared_request.py lib/paths.py lib/procenv.py lib/provider.py lib/packs_mcp.py lib/report_scan.py lib/reports.py lib/member_sandbox.py lib/member-sandbox.json lib/paths_doc.py tests/test_attempts.py tests/test_member_sandbox.py tests/attempt_fixture.py tests/hermetic.py tests/hermetic.sh
@@ -342,7 +346,7 @@ fast | par | 300 | 5 | python3 tests/test_owner_tools_skip.py | tests/owner_sig_
 # machine); budget ceil(3.9 * 1.10) = 5s.
 fast | par | 300 | 5 | python3 tests/test_owner_object.py | lib/owner_sig.py lib/release_sign.py tests/owner_sig_harness.py tests/conformance/check-record/skforge.py
 # The read-only owner signers status (qargi owner signers status): the location, the protection, the hash and the verdict of each line, with and without a project's owner answers.
-fast | par | 300 | 3 | python3 tests/test_owner_signers_status.py | lib/owner_sig.py lib/commands.py lib/doctor.py bin/qargi tests/owner_sig_harness.py tests/fixtures/owner-sig/*
+fast | par | 300 | 3 | python3 tests/test_owner_signers_status.py | lib/owner_sig.py lib/commands.py lib/doctor.py bin/qargi tests/owner_sig_harness.py tests/fixtures/owner-sig/* lib/gitleaks.py
 # The owner's checker of a signature request (bin/qargi-sign-check: check, sign, inspect) against scratch bare remotes, sha1 and sha256, the fixed
 # vectors' flags, a stand-in software key whose signature lib/owner_sig.py accept() takes in, and its stdlib-only and line-limit lint: 13.9s on this
 # host at load 7.5 (not the reference machine); budget ceil(13.9 * 1.10) = 16s.
@@ -403,7 +407,7 @@ full | par | 438 | 97 | bash tests/test_open_providers.sh | tests/open-providers
 fast | par | 300 | 2 | bash tests/test_neutral.sh | *
 fast | par | 300 | 1 | bash tests/test_skill_budget.sh | skills/* packs/skills/*.md contract/*.md roles/*/ROLE.md agents/member.md agents/member.body.md provision/templates/*.md lib/providers/*.md lib/providers/*.json tests/skill-budget.txt tests/skill-dup-allowlist.txt tests/skill-verbs-allowlist.txt lib/commands.py
 fast | par | 300 | 1 | bash tests/test_prompts.sh | contract/* roles/*/ROLE.md agents/member.body.md packs/skills/* lib/providers/claude-code* skills/qargi-flow/SKILL.md skills/qargi-flow/checkpoint.md skills/qargi-verify/SKILL.md CONTRIBUTING.md
-fast | serial | 300 | 2 | bash tests/test_tool_copy.sh | install.sh tests/hermetic.sh tests/hermetic.py
+fast | serial | 300 | 2 | bash tests/test_tool_copy.sh | install.sh tests/hermetic.sh tests/hermetic.py lib/gitleaks.py
 fast | par | 300 | 37 | bash tests/test_hermetic.sh | tests/hermetic.sh tests/hermetic.py tests/hermetic_lint.py CONTRIBUTING.md
 fast | par | 300 | 26 | bash tests/test_gitflow_detached.sh | lib/feature.sh lib/release.sh lib/gitflow.sh
 fast | par | 300 | 26 | bash tests/test_local_report.sh | lib/local.sh lib/commands.py lib/review.sh lib/review_check.py lib/history.py lib/history_write.py
@@ -416,9 +420,12 @@ fast | par | 300 | 7 | python3 tests/test_ci_carry.py | .github/*
 fast | par | 300 | 14 | python3 tests/test_ci_proof.py | .github/*
 full | par | 800 | 113 | bash tests/test_finish_proof.sh | lib/feature.sh lib/gitflow.sh .github/proof.py .github/proof-commands.txt
 fast | par | 300 | 1 | python3 tests/test_docs_links.py | README.md CONTRIBUTING.md docs/*
+fast | par | 300 | 1 | python3 tests/test_readme.py | README.md docs/* install.sh lib/commands.py tests/readme-terms.txt tests/readme-old.txt tests/test_docs_links.py tests/test_start_pages.py lib/gitleaks.py
+fast | par | 300 | 2 | python3 tests/test_start_pages.py | docs/start/* tests/golden/try.txt lib/commands.py examples/check-record/* tests/conformance/check-record/verify-record.py
+fast | par | 300 | 1 | python3 tests/test_security_policy.py | SECURITY.md CONTRIBUTING.md tests/test_docs_links.py
 fast | par | 300 | 1 | python3 tests/test_legacy_lint.py | lib/* tests/legacy-allowlist.txt
 fast | par | 300 | 2 | python3 tests/test_tree_clean.py | *
-fast | par | 300 | 7 | python3 tests/test_comment_lint.py | lib/* bin/* install.sh .github/* tests/*
+fast | par | 300 | 7 | python3 tests/test_comment_lint.py | lib/* bin/* install.sh .github/* tests/* lib/gitleaks.py
 fast | par | 300 | 5 | python3 tests/test_usage_exit.py | lib/*.sh tests/test_usage_exit.py
 # The linter runs as four steps beside each other; together they lint the files the one step did (lib/*.sh lib/conformance/*.sh bin/qargi install.sh
 # tests/*.sh), each file once: tests/test_[!a-q]*.sh takes every test_ file the two before do not, tests/[!t]*.sh the helpers (a tests/t*.sh that is no
@@ -427,7 +434,7 @@ fast | par | 300 | 5 | python3 tests/test_usage_exit.py | lib/*.sh tests/test_us
 # with an upgrade of its regex library) and every run became slower: measured alone on an idle host, one shellcheck at a time (load average about 2), the four
 # steps take 75 s, 93 s, 109 s and 99 s (376 s together), and in a whole parallel run they were stopped at their former limits of 150 to 190 s. Timeouts about
 # three times the measures, for a loaded parallel run; the budgets the measures. The durations file keeps the seconds of the CI run, which uses shellcheck 0.9.0.
-full | par | 230 | 75 | shellcheck -x -S warning lib/*.sh lib/conformance/*.sh bin/qargi install.sh | lib/*.sh bin/qargi install.sh
+full | par | 230 | 75 | shellcheck -x -S warning lib/*.sh lib/conformance/*.sh bin/qargi install.sh | lib/*.sh bin/qargi install.sh lib/gitleaks.py
 full | par | 280 | 93 | shellcheck -x -S warning tests/test_[a-l]*.sh | tests/test_[a-l]*.sh
 full | par | 330 | 109 | shellcheck -x -S warning tests/test_[m-q]*.sh | tests/test_[m-q]*.sh
 full | par | 300 | 99 | shellcheck -x -S warning tests/test_[!a-q]*.sh tests/[!t]*.sh | tests/test_[!a-q]*.sh tests/[!t]*.sh
@@ -504,11 +511,13 @@ fast | par | 300 | 3 | python3 tests/test_review_check_red.py | lib/review_check
 # feature merge and finish held to the exact tree that passed (--expect-tree, finish-tree-unverified): builds feature repositories; budget 60s.
 full | par | 950 | 60 | bash tests/test_expect_tree.sh | lib/feature.sh lib/gitflow.sh lib/commands.py
 # check-record/1, the exact-tree gate (docs/flow/gate.md): the sandbox and the record refs (a few seconds each), then the library, the independent verifier and the verbs, then the conformance suite (tests/conformance/check-record) against bin/qargi gate, one step for each group of fixtures; budgets measured at -j 4 on eight CPUs.
-fast | par | 300 | 5 | python3 tests/test_gate_sandbox.py | lib/gate_sandbox.py lib/doctor.py
+fast | par | 300 | 5 | python3 tests/test_gate_sandbox.py | lib/gate_sandbox.py lib/doctor.py lib/gitleaks.py
 fast | par | 300 | 9 | python3 tests/test_gate_refs.py | lib/gate_refs.py lib/check_record.py
 full | par | 300 | 35 | python3 tests/test_check_record.py | lib/check_record.py lib/marshal_sign.py tests/conformance/check-record/verify-record.py tests/conformance/check-record/skforge.py tests/owner_sig_harness.py lib/owner_sig.py
 full | par | 300 | 90 | python3 tests/test_check_record_verifier.py | tests/conformance/check-record/verify-record.py tests/conformance/check-record/keys/* tests/conformance/check-record/skforge.py lib/owner_sig.py tests/fixtures/owner-sig/*
 full | par | 300 | 16 | bash tests/test_gate.sh | lib/gate*.py lib/check_record.py lib/commands.py bin/qargi lib/guard.py
+# The example of the check-record/1 record that needs no qargi to read (examples/check-record). Measured 5s.
+fast | par | 300 | 6 | bash tests/test_example_record.sh | examples/check-record/* tests/make_example_records.sh tests/conformance/check-record/verify-record.py lib/gate*.py lib/check_record.py lib/secret_scan.py lib/secret-scan/gitleaks.toml lib/gitleaks.py
 # The conformance suite, one full-tier step for each group (its fixtures need bwrap and user namespaces; a sandbox fixture that is skipped where bwrap passes its probe fails the step), then the run against a second implementation, which skips and passes while GATE_SECOND_IMPL is unset.
 full | par | 300 | 17 | bash tests/test_check_record_conformance.sh C | lib/gate*.py lib/check_record.py lib/marshal_sign.py tests/conformance/check-record/*
 full | par | 300 | 13 | bash tests/test_check_record_conformance.sh D | lib/gate*.py lib/check_record.py lib/marshal_sign.py tests/conformance/check-record/*
@@ -530,14 +539,14 @@ full | par | 300 | 10 | bash tests/test_check_record_conformance.sh X | lib/gate
 full | par | 300 | 15 | bash tests/test_check_record_conformance.sh Q | lib/gate*.py lib/check_record.py lib/marshal_sign.py tests/conformance/check-record/*
 full | par | 300 | 1 | bash tests/test_check_record_conformance.sh second | tests/conformance/check-record/*
 # qargi secret-scan (lib/secret_scan.py): gitleaks over a range, a commit or a tree with keys and tokens made at test time, the allowlist outside the repository and its key and pin entries, and the guard's protection of the allowlists; measured 7s alone.
-fast | par | 300 | 8 | python3 tests/test_secret_scan.py | lib/secret_scan.py lib/secret-scan/gitleaks.toml lib/guard.py bin/qargi lib/commands.py
+fast | par | 300 | 8 | python3 tests/test_secret_scan.py | lib/secret_scan.py lib/secret-scan/gitleaks.toml lib/guard.py bin/qargi lib/commands.py lib/gitleaks.py
 # feature finish and release finish refuse unless the secret scan of the commits they put on a branch passes (finish-secret-scan): a planted key, a PATH without gitleaks, the range from origin's tip; measured 57s alone.
-full | par | 500 | 63 | bash tests/test_finish_secret_scan.sh | lib/gitflow.sh lib/feature.sh lib/release.sh lib/secret_scan.py lib/refusals.json
+full | par | 500 | 63 | bash tests/test_finish_secret_scan.sh | lib/gitflow.sh lib/feature.sh lib/release.sh lib/secret_scan.py lib/refusals.json lib/gitleaks.py
 # release push, release fix --push and the push of a feature branch under branches.push_features refuse unless the secret scan of what the push sends passes (push-secret-scan): a planted key, the range from origin's tip or the base branch, the whole history with its root commit, a PATH without gitleaks; measured 17s alone.
-full | par | 300 | 17 | bash tests/test_push_secret_scan.sh | lib/gitflow.sh lib/feature.sh lib/release.sh lib/secret_scan.py lib/refusals.json
+full | par | 300 | 17 | bash tests/test_push_secret_scan.sh | lib/gitflow.sh lib/feature.sh lib/release.sh lib/secret_scan.py lib/refusals.json lib/gitleaks.py
 # qargi push-request end to end in two halves of one length: the checks before a request with the way to develop, and what follows an answer. Measured alone 66 s and 69 s; budgets a tenth more.
-full | par | 500 | 73 | bash tests/test_push_request.sh | lib/push_request.sh lib/push_request.py lib/push-request.json lib/gitflow.sh lib/secret_scan.py lib/refusals.json
-full | par | 500 | 76 | bash tests/test_push_request_answers.sh | lib/push_request.sh lib/push_request.py lib/push-request.json lib/gitflow.sh lib/secret_scan.py lib/refusals.json
+full | par | 500 | 73 | bash tests/test_push_request.sh | lib/push_request.sh lib/push_request.py lib/push-request.json lib/gitflow.sh lib/secret_scan.py lib/refusals.json lib/gitleaks.py
+full | par | 500 | 76 | bash tests/test_push_request_answers.sh | lib/push_request.sh lib/push_request.py lib/push-request.json lib/gitflow.sh lib/secret_scan.py lib/refusals.json lib/gitleaks.py
 fast | par | 300 | 3 | python3 tests/test_push_request.py | lib/push_request.py lib/push-request.json
 # feature finish of a lead that cannot write to origin, in two halves: each kind of answer, a death at each step, what holds while it waits, and the answers one by one. Measured alone 180 s, 109 s and 52 s.
 full | par | 700 | 198 | bash tests/test_finish_request.sh | lib/finish_request.sh lib/finish_request.py lib/feature.sh lib/gitflow.sh lib/push_request.sh lib/push_request.py lib/push-request.json lib/refusals.json tests/finish_request_setup.sh tests/push_request_setup.sh tests/finish_auto_setup.sh
@@ -547,7 +556,7 @@ full | par | 300 | 62 | bash tests/test_finish_request_waits.sh | lib/finish_req
 full | par | 500 | 82 | bash tests/test_finish_request_words.sh | lib/finish_request.sh lib/finish_request.py lib/feature.sh lib/gitflow.sh lib/push_request.sh lib/push_request.py lib/push-request.json lib/refusals.json tests/finish_request_setup.sh tests/push_request_setup.sh tests/finish_auto_setup.sh lib/marshal_store.py lib/marshal_handoff.py lib/lead_state.py lib/hook.sh
 fast | par | 300 | 1 | python3 tests/test_finish_request.py | lib/finish_request.py lib/push_request.py lib/push-request.json
 # What the workflows, the installer, an upgrade and the signature checks run is on the list of the paths that the owner changes first, or known (tests/owner-first.json).
-fast | par | 300 | 2 | python3 tests/test_owner_first.py | tests/owner-first.json .github/* .github/*/* .github/*/*/* install.sh Makefile bin/* lib/push_request.py lib/install_record.py lib/checkout_exclude.py lib/provider.py lib/upgrade.sh lib/upgrade_auto.py lib/release_sign.py lib/marshal_sign.py lib/owner_sig.py lib/release_notes.py lib/changelog_section.sh tests/run.sh tests/conformance/check-record/verify-record.py
+fast | par | 300 | 2 | python3 tests/test_owner_first.py | tests/owner-first.json .github/* .github/*/* .github/*/*/* install.sh Makefile bin/* lib/push_request.py lib/install_record.py lib/checkout_exclude.py lib/provider.py lib/upgrade.sh lib/upgrade_auto.py lib/release_sign.py lib/marshal_sign.py lib/owner_sig.py lib/release_notes.py lib/changelog_section.sh tests/run.sh tests/conformance/check-record/verify-record.py lib/gitleaks.py
 # The attribution lines a finish refuses under review.trailer_policy reject (lib/gitflow.sh trailer_load, trailer_scan, trailer_gate, trailer_merge_gate,
 # trailer_plan_line; finish-trailer-rejected), in three parts beside each other (PART: read, feature, release; see the header of the file). Read: the one read of a range against
 # review check's read of each commit, three git processes on a clean range and none with the rule off, what cannot be read (a NUL byte in a commit too) failing closed, encodings, grafts and shallow

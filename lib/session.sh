@@ -172,7 +172,7 @@ start_base() { # name: creates the session (or prints the request, with QARGI_DR
 }
 
 start() {
-  need_asked
+  need_asked; need_repo_url "${1%%-*}" start
   local name=$1 i run sid cf
   i=$(cloud_inst "$name") || exit 1
   split_instance "$name"
@@ -195,7 +195,7 @@ start() {
 }
 
 send() {
-  need_asked; ant_ok
+  need_asked; need_repo_url "${1%%-*}" send; ant_ok
   local name=$1 task=$2 sid i
   valid_slug "$LABEL" || usage_die "send needs --label <task-slug> (lower-case letters, digits, '-'): the session is named <instance>-<task-slug>; use the same slug for the agent/<slug> branch"
   i=$(cloud_inst "$name") || exit 1

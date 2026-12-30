@@ -750,7 +750,7 @@ class Build(unittest.TestCase):
         self.assertIn("https://docs.example.org/qargi/", urls)
         self.assertIn("https://docs.example.org/qargi/reference/set-up/", urls)
         self.assertNotIn("https://docs.example.org/qargi/404.html", urls)
-        self.assertEqual(len(urls), 14)
+        self.assertEqual(len(urls), 15)
         # the generated pages carry the release date; a hand page with no commit date (these are copies outside git) has no lastmod, never a guess
         for loc, u in urls.items():
             hand = loc in ("https://docs.example.org/qargi/", "https://docs.example.org/qargi/first-project/")
@@ -778,7 +778,7 @@ class Build(unittest.TestCase):
             import commands as C
         finally:
             sys.path.remove(LIB)
-        text = "".join(self.page("reference/%s/index.html" % d) for d in ["set-up", "run-a-task", "review-and-apply", "memory", "lead-and-credentials", "export-and-import", "other"])
+        text = "".join(self.page("reference/%s/index.html" % d) for d in [MD.slugify(title) for title, _ in C.GROUPS])
         ids = set(re.findall(r'<h[23] id="([^"]+)"', text))
         for name, spec in C.COMMANDS.items():
             self.assertIn(name, ids)

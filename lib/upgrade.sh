@@ -70,7 +70,7 @@ if [ -n "$PLAN_ARG" ]; then
 fi
 # The runtimes recorded for the install (<live config>/install.d, read and checked by lib/install_record.py): one NAME<TAB>SKILLS DIRECTORY line
 # each. install.sh --user refreshes every one of them; the plan shows them and its token covers that list (not what the installer of the new checkout does
-# with it), and an apply with none recorded refuses before anything is fetched or moved.
+# with it). A recorded command with no runtime is an install too; with neither, an apply refuses before anything is fetched or moved.
 liveconf=$(python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import paths; print(paths.live_conf())' "$lib")
 runtimes=$(python3 -I -c '
 import sys
@@ -83,7 +83,9 @@ try:
 except (IR.Refused, OSError) as e:
     sys.exit("qargi: %s" % e)
 ' "$lib" "$liveconf") || die "the install records in $liveconf/install.d cannot be read (above), so install.sh --user would refuse them; the installed checkout is not changed"
-if [ -n "$PLAN_ARG" ] && [ -z "$runtimes" ]; then
+command_only=''
+[ -n "$runtimes" ] || [ ! -f "$liveconf/install.d/shared.manifest" ] || command_only=1
+if [ -n "$PLAN_ARG" ] && [ -z "$runtimes$command_only" ]; then
   die "no runtime is recorded for the install in $liveconf/install.d, so there is nothing to relink; install one first: $root/install.sh --user (the default runtime; --runtime NAME for another), then plan again. The installed checkout is not changed"
 fi
 
@@ -234,6 +236,8 @@ if [ -z "$PLAN_ARG" ]; then
   if [ -n "$runtimes" ]; then
     echo "runtimes recorded for the install (install.sh --user of the new checkout refreshes each):"
     while IFS=$'\t' read -r rt dir; do echo "  $rt in $dir"; done <<<"$runtimes"
+  elif [ -n "$command_only" ]; then
+    echo "runtimes: none, the command is installed without skills; install.sh --user of the new checkout relinks it and adds no runtime"
   else
     echo "runtimes: none recorded in $liveconf/install.d, so the apply refuses; install one first: $root/install.sh --user"
   fi

@@ -2,6 +2,7 @@
 
 How the work is named, who does it, how a project is developed and released, and how several sessions share the lead.
 
+- [One feature, start to finish](#one-feature-start-to-finish): the commands of the feature loop
 - [Naming convention](#naming-convention)
 - [Roles and members](#roles-and-members)
 - [Methodologies](#methodologies)
@@ -14,6 +15,22 @@ How the work is named, who does it, how a project is developed and released, and
 - [Moving the lead's state](lead-state.md): `qargi lead move-check`, the bundle `qargi.lead-state/1` that `qargi lead state export` writes (its roots, what is never copied) and how `qargi lead state import` verifies it and takes it in step by step
 - [Push requests](push-requests.md): for a lead that cannot write to origin: `qargi push-request`, the form of a request, the checks before it, the words of the answers and what each asks for
 - [The exact-tree gate](gate.md): `qargi gate`, the checks of one exact tree run in a sandbox with a signed record that a fail never leaves, the trust set, the sandbox profiles, the ledger and its record refs, `gate merge`, and how a second implementation runs the conformance suite
+
+## One feature, start to finish
+
+The lead drives the feature loop from an agent session in the repository:
+
+```sh
+qargi feature start dots --purpose "..."
+/qargi-task "<task>" --done "<check>" --base feature/dots
+qargi review apply RUN
+qargi feature merge dots agent/<slug>
+qargi feature verify dots
+qargi feature finish dots
+qargi backlog list
+```
+
+Start cuts `feature/dots` from develop; the member works in its own clone and returns patches, and review apply puts the checked patches on `agent/<slug>`. Verify runs the whole suite once (`test_command`, or the declared gates of tier feature). Finish is the only merge into develop and names the open backlog items its commits mention. Backlog list shows the open items of the backlog file (the answer `backlog.file`).
 
 ## Naming convention
 
@@ -101,7 +118,9 @@ the `local`, `review` and `backlog` verbs work with `--base` set to its branch.
 - `qargi project new NAME [--dir DIR] [--param test_command='make test'] [--url URL]` starts a new
   project on the methodology's branches with its generic files.
 - `qargi project attach [DIR]` reads an existing repository, shows the answers it would store and the
-  gaps against the methodology, and changes nothing in the repository.
+  gaps against the methodology, and changes nothing in the repository. A repository without an `origin` remote is stored with an empty
+  `repo.url`: a project of this machine only. It cannot name a cloud runtime, and the verbs that need the URL (`provision`, `start`,
+  `send`, `credential`, `lead grant`, `release publish`) refuse it (`project-no-url`) until `qargi project set PROJECT repo.url URL`.
 - `qargi project adopt PROJECT` closes the safe gaps of an attached repository: it creates the missing long-lived
   branches locally and writes the missing methodology files as one commit on `agent/adopt-<methodology>` for you to review.
   It never overwrites a file or pushes; changelog format, tag format and CI content stay yours. What the project

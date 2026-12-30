@@ -44,7 +44,7 @@ answer unclear feature/fo "$fo"; feature fj 'echo j > j'; passed fj
 refuses push-request-unclear "" "another feature after an unclear answer" feature fj
 saw_look feature/fo; answer origin-moved feature/fo "$fo" "{\"origin\":\"$fo\"}"
 mkdir "$T/late" "$T/hook"; TO=$T/late answer unclear feature/fo "$fo"
-printf '#!/bin/sh\nmv %q/* %q/ 2>/dev/null\nexec %q "$@"\n' "$T/late" "$M" "$(command -v gitleaks)" > "$T/hook/gitleaks"; chmod +x "$T/hook/gitleaks"
+printf '#!/bin/sh\n[ "$1" = version ] || mv %q/* %q/ 2>/dev/null\nexec %q "$@"\n' "$T/late" "$M" "$(command -v gitleaks)" > "$T/hook/gitleaks"; chmod +x "$T/hook/gitleaks"
 was=$PATH; PATH=$T/hook:$PATH; refuses push-request-unclear "" "an unclear answer that comes during the scan" feature fj; PATH=$was
 [ -z "$(ls "$T/late")" ] || no "(setup) the late answer did not come"
 saw_look feature/fo; answer origin-moved feature/fo "$fo" "{\"origin\":\"$fo\"}"

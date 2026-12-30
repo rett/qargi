@@ -20,7 +20,7 @@ import refusal  # noqa: E402
 
 # the verbs that without a --plan print their plan and change nothing; a form that acts at once is named: the option that asks for it
 PLANS = {"backlog done": (), "branch prune": ("--agents",), "upstream sync": ()}
-OWN_JSON = ("campaign", "flow", "medium", "artifact", "generator", "render", "gate", "secret-scan", "owner", "history", "report", "suite")     # bin/qargi runs these before its --json wrapper
+OWN_JSON = ("campaign", "flow", "medium", "artifact", "generator", "render", "gate", "secret-scan", "owner", "history", "report", "suite", "try")     # bin/qargi runs these before its --json wrapper
 
 
 def verb_of(words):

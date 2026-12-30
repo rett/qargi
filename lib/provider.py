@@ -304,6 +304,19 @@ def _sources(root, library):
     return root, library or None
 
 
+def first_task_dir():
+    """The directory of the stand-in runtime of `qargi try` when the data directory in use is one that verb made (its record names the directory's own
+    real path, so a copy of the record elsewhere counts for nothing), else None. Everywhere else the stand-in is an unknown name: it is no runtime for a
+    person's project."""
+    home = os.path.realpath(os.path.dirname(_conf()))
+    try:
+        with open(os.path.join(home, "first-task.json"), encoding="utf-8") as f:
+            made = json.load(f)
+    except (OSError, ValueError):
+        return None
+    return os.path.join(HERE, "first-task") if isinstance(made, dict) and made.get("home") == home else None
+
+
 def _json_names(d):
     try:
         return sorted(f[:-5] for f in os.listdir(d) if f.endswith(".json") and NAME_RE.match(f[:-5]))
@@ -340,12 +353,14 @@ def _kind(e):
 
 def _scan(root, library):
     """name -> [entry]: the shipped providers (DIR/NAME.json) and catalogs (DIR/catalogs/FAMILY.json) and the library's definitions."""
+    prepared = first_task_dir() if root is None else None
     root, library = _sources(root, library)
     found = {}
-    for n in _json_names(root):
-        if n not in NON_PROVIDERS:
-            found.setdefault(n, []).append({"name": n, "kind": "provider", "origin": "shipped", "file": os.path.join(root, n + ".json"),
-                                            "dir": os.path.join(root, n)})
+    for d in (root, prepared):
+        for n in _json_names(d) if d else ():
+            if n not in NON_PROVIDERS:
+                found.setdefault(n, []).append({"name": n, "kind": "provider", "origin": "shipped", "file": os.path.join(d, n + ".json"),
+                                                "dir": os.path.join(d, n)})
     for n in _json_names(os.path.join(root, "catalogs")):
         found.setdefault(n, []).append({"name": n, "kind": "catalog", "origin": "shipped",
                                         "file": os.path.join(root, "catalogs", n + ".json"), "dir": os.path.join(root, "catalogs")})
