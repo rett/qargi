@@ -4025,7 +4025,7 @@ TOPICS = {
         "read); release publish, sign, sign-tag, site, assets and fix; grant verbs but list, show; credential setup; lead grant and revoke; marshal claim, set, renew, release, take, "
         "takeover, finish, enable, disable, key, signers and resign (handoff only with --write); feature start, finish, verify and park; branch prune; changelog renumber without --check; "
         "upstream status, sync; backlog done; prefs; ref record; memory init, "
-        "move, split, merge and copy; cloud set, unset and login; upgrade; local run, prepare, verify, close, reassign and clean; agent remove; review apply, done, save and widen; env plan and apply; team run and task; --grant (any verb).",
+        "move, split, merge and copy; cloud set, unset and login; upgrade; local run, prepare, verify, close, reassign and clean; agent remove; review apply, done, merge, save and widen; env plan and apply; team run and task; --grant (any verb).",
         "A member reaches only its run (member-run-owner).",
         "It refuses writes in the pack library, credentials, the install record, the runtime's skills, agents and plugin directories, the installed copy, "
         "the state's render, providers, marshal, grants, feature and saved-run directories, its ref journal, the memory tiers, ~/.config/anthropic, and the "
@@ -4036,7 +4036,7 @@ TOPICS = {
         "A command is cut at every ; && || | and newline, inside quotes and heredocs, and a substitution is a command. A piece that starts with git push, git tag NAME, ssh, scp, sftp or gh "
         "is refused even in text (not mid-sentence); any other refused verb is text when every command is echo, cat, tee, grep, egrep, fgrep or git commit|log|status|diff|show|add (head, tail, wc, true and false may stand beside them; "
         "with a lead verb so may cd, pushd, popd, printf without -v, unless git does) "
-        "and the line has no comment, substitution or backslash that could move a quote or a separator (none at all beside a heredoc), "
+        "and the line has no comment, substitution or backslash that could move a quote or a separator (none beside a heredoc), "
         "as is a heredoc body cat or tee gets, bar lines starting qargi, and a commit message in a quoted heredoc that is the whole -m word (only recognized literal git commit options before it). "
         "Piped shell programs and here-strings are read; curl | sh, bash < f and unreadable constructs (case, coproc, functions, backslash-newline) are refused. A cd it cannot read refuses relative writes.",
         "Wrapper options (sudo, env, timeout...) are read from a table; except for the read-only class's writes, an unknown one is judged with and without the next word. "
