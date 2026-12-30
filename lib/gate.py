@@ -522,6 +522,7 @@ class Gate:
         self.log_fd = None
         self.subject_ref = None
         self.pending_written = False
+        self.push = None               # of the records, after the last one: None, 'begun' or 'done' (its failure is reported then)
         self.last_written = None      # the result of the final, aborted or interrupted record that this run wrote
         self.guard = None      # of merge: called under the lock of the key, after the fetch -> why this run must not go on, or None
 
@@ -582,10 +583,30 @@ class Gate:
         self.remote = o.get('--remote')
         if self.remote is not None:
             GR.check_remote(self.remote)         # a remote name, URL or path; anything else is a usage error (exit 2)
+            if d and self.base is not None:
+                self._listed_at_base()
         self.host, self.tool = _instance_id(), '%s/%s' % (TOOL, _version())
         self.shell_argv, self.shell = GS.shell(path)
         self.ledger = CR.Ledger(self.ledger_root)
         self.keydir = self.ledger.keydir(self.key)
+
+    def _listed_at_base(self):
+        """With --remote and a trust set of the caller's: Usage when the base has a valid set of its own that lacks the signer, the env or the
+        profile. CI judges by that one, and a record that it cannot verify blocks the tree on the remote. A base with no valid set is no
+        reason to stop: CI accepts nothing on it, and this is the way a set is repaired."""
+        try:
+            at_base = self.repo.gr.trust(self.base)
+        except CR.TrustError:
+            return
+        try:
+            at_base.require_signer(self.signer)
+            at_base.require_env(self.env)
+            at_base.require_profile(self.profile['id'], self.profile_sha)
+        except CR.TrustError as e:
+            raise Usage('with --remote, the trust set of the base %s has to list the signer, the env and the profile too, whatever --trust or '
+                        'CHECK_RECORD_TRUST says: CI reads that set, and records that it cannot verify block the tree. %s' % (self.base, e))
+        finally:
+            at_base.close()
 
     # -- steps 4 to 14 ------------------------------------------------------------------------------------------------------------------
 
@@ -604,7 +625,9 @@ class Gate:
         self._finish()
         # step 14: the push, after the run's last record (final, interrupted fail or aborted); its outcome never changes the word
         if self.remote is not None and self.pushable:
+            self.push = 'begun'
             res = remote_push(self.repo, self.remote, self.ledger, self.tree)
+            self.push = 'done'
             if not res.ok:
                 say('the records of %s were not pushed to %s (%s); they stand in the ledger' % (self.tree, self.remote, res.status))
         return word
@@ -976,6 +999,15 @@ def name_others(ledger, key, commit):
         say('a record of this tree, base and env names the commit %s, not %s: CI accepts neither of them unless it finds %s' % (c, commit, c))
 
 
+def unpushed(g):
+    """What a run that a signal stopped says of the push of its last record, with --remote."""
+    if g.remote is None or g.push == 'done':
+        return ''
+    return '. The records of this tree %s to %s: the next run --remote that writes a record of this tree pushes them, for example %s' \
+           % ('may not have been pushed' if g.push else 'were not pushed', g.remote,
+              'the same call again' if g.last_written == 'aborted' else 'one with another checks file')
+
+
 def verb_run(o):
     SIGNALS.install()
     g, printed = Gate(o), False
@@ -994,7 +1026,7 @@ def verb_run(o):
     except Terminated as t:
         g.abandon()
         say('stopped by signal %d: %s' % (t.signum, 'the status line was printed before, and it holds' if printed
-                                          else 'the %s record is written, and a later run of the key goes by it' % g.last_written if g.last_written
+                                          else 'the %s record is written, and a later run of the key goes by it%s' % (g.last_written, unpushed(g)) if g.last_written
                                           else 'the pending record stays, and a later run of the key writes its interrupted fail' if g.pending_written
                                           else 'nothing was recorded'))
         return 128 + t.signum

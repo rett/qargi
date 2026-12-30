@@ -4,7 +4,7 @@
 #
 # Options (every variant): --repo DIR --into REFNAME --from REFNAME --expect-commit OID --expect-base OID (all five required, full refnames)
 #   --marker FILE        append a line to FILE at the start (the fixture asserts "the merger never ran")
-#   --log FILE           `key=value` lines: expect-commit, expect-base, built-tree (own-merge), outcome, preview (--require-preview)
+#   --log FILE           `key=value` lines: env (the names of the GIT_* and CHECK_RECORD_* variables it was given), expect-commit, expect-base, built-tree (own-merge), outcome, preview (--require-preview)
 #   --require-preview    log `preview=ok` when a ref refs/check-record/preview/<32 lowercase hex> holds the expected commit, else `preview=missing`
 #   --other-tree         own-merge.sh: the tree gets one more file, lie.txt
 #   --exit N             conforming.sh: exit N after the move
@@ -13,6 +13,8 @@
 # A merger exits 0 after it moved the target, 1 when it refused (nothing moved), 2 on a usage error.
 
 set -u
+
+MG_ENV=$(env | sed -n 's/^\(GIT_[A-Za-z0-9_]*\|CHECK_RECORD_[A-Za-z0-9_]*\)=.*/\1/p' | sort | paste -sd, -)
 
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
 export GIT_AUTHOR_NAME='Merger Author' GIT_AUTHOR_EMAIL=merger-author@example.invalid GIT_AUTHOR_DATE=2026-01-01T00:00:00Z
@@ -48,6 +50,7 @@ mg_parse() {
   [ -n "$MG_REPO" ] && [ -n "$MG_INTO" ] && [ -n "$MG_FROM" ] && [ -n "$MG_EXPECT_COMMIT" ] && [ -n "$MG_EXPECT_BASE" ] ||
     mg_die "--repo, --into, --from, --expect-commit and --expect-base are required"
   [ -z "$MG_MARKER" ] || printf 'ran\n' >> "$MG_MARKER"
+  mg_log env "$MG_ENV"
   mg_log expect-commit "$MG_EXPECT_COMMIT"
   mg_log expect-base "$MG_EXPECT_BASE"
 }

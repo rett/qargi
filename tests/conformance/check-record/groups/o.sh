@@ -834,37 +834,12 @@ fx_O31() {
 
 # ---- ERRATA.md E4 conditions 10, 12 and 13 -----------------------------------------------------------------------------------------------
 
-# o_forge TREE CODE: S1's pass for $CHECKS (a run without --remote) rewritten by the python CODE (the record is r), signed again by k-good
-# and planted as the first commit of rem.git's record ref of TREE. The records are what a signer that does not follow the rules can write.
+# o_forge TREE CODE: S1's pass for $CHECKS (a run without --remote), rewritten by CODE and planted as the record ref of TREE (plant_forged).
 o_forge() {
-  local tree=$1 code=$2 dig k n t c dir=$FX/o-forge
-  dig=$(digest "$CHECKS"); k=$(keydir "$TREE_S1" "$B0" "$dig" none)
+  local dig; dig=$(digest "$CHECKS")
   gate run --commit "$S1" --checks "$CHECKS"
   expect_status 0 pass
-  rm -rf "$dir" "$FX/o-index"; mkdir -p "$dir" || fail "cannot make $dir"
-  python3 -I -c '
-import hashlib, json, os, sys
-src, dst, code = sys.argv[1:4]
-old = new = None
-for name in ("0000.pending.json", "0001.pass.json"):
-    data = open(os.path.join(src, name), "rb").read()
-    r = json.loads(data)
-    r = {k: new if old is not None and v == old else v for k, v in r.items()}
-    exec(code, {"r": r})
-    out = json.dumps(r, sort_keys=True, separators=(",", ":")).encode("ascii")
-    open(os.path.join(dst, name), "wb").write(out)
-    old, new = hashlib.sha256(data).hexdigest(), hashlib.sha256(out).hexdigest()
-' "$k" "$dir" "$code" 2>"$FX/o-forge.err" || fail "cannot rewrite the records: $(cr_tail "$FX/o-forge.err")"
-  GIT_INDEX_FILE=$FX/o-index cr_git -C "$REM" read-tree --empty || fail "cannot make an index"
-  for n in 0000.pending.json 0001.pass.json; do
-    env -u SSH_AUTH_SOCK ssh-keygen -Y sign -n check-record/1 -f "$KEY" "$dir/$n" >/dev/null 2>"$FX/o-forge.err" || fail "cannot sign $n: $(cr_tail "$FX/o-forge.err")"
-    for t in "$n" "$n.sig"; do
-      GIT_INDEX_FILE=$FX/o-index cr_git -C "$REM" update-index --add --cacheinfo "100644,$(cr_git -C "$REM" hash-object -w "$dir/$t"),$B0/$dig/none/$PA/$t" ||
-        fail "cannot plant $t"
-    done
-  done
-  t=$(GIT_INDEX_FILE=$FX/o-index cr_git -C "$REM" write-tree) && c=$(cr_git -C "$REM" commit-tree "$t" -m "check-record/1 $tree") &&
-    cr_git -C "$REM" update-ref "refs/check-record/1/$tree" "$c" || fail "cannot plant the record ref"
+  plant_forged "$1" "$(keydir "$TREE_S1" "$B0" "$dig" none)" "$B0/$dig/none/$PA" "$KEY" "$2"
 }
 
 # O32 a signer's pass that names the checks file and says that other steps ran: with --checks FILE, CI rejects a step command, a step name
@@ -931,4 +906,38 @@ fx_O34() {
     o_expect_ci rejected pass
     grep -q "^reject: the commit's own tree has a .check-record entry and no valid trust set" "$CI_OUT" || fail "CI does not say why: $(cr_tail "$CI_OUT")"
   done
+}
+
+# O35 (E4 condition 14) --remote with a trust set by --trust: when the base has a valid set, that one has to list the signer, the env and the
+# profile too. Else exit 2 before anything is made: CI judges by the set of the base, and the records would block the tree. A base with no
+# valid set refuses nothing here, since CI accepts nothing on it and --trust is how a set is repaired.
+fx_O35() {
+  local tr=$FX/trust f sha s
+  local -a b set_=()
+  o_setup
+  mkchecks 'a true\n'
+  mkdir "$tr" && for f in allowed_signers sandbox_profiles envs; do cr_git -C "$REPO" show "$B0:.check-record/$f" > "$tr/$f" || fail "cannot copy the trust set"; done
+  sha=$(profile other) || fail "cannot make a profile"
+  { cr_signers_line k-other; echo; } >> "$tr/allowed_signers"; echo "other $sha" >> "$tr/sandbox_profiles"; echo more >> "$tr/envs"
+  # shellcheck disable=SC2034
+  FX_TRUST=$tr
+  snap_ledger
+  for f in "--key $KEY2" "--env more" "--sandbox other"; do
+    # shellcheck disable=SC2086
+    gate run --commit "$S1" --checks "$CHECKS" --trust "$tr" --remote "$REM" $f
+    expect_status 2 -
+    expect_ledger_unchanged
+    expect_eq "$(o_tip "$TREE_S1")" "" "the record ref after run $f"
+  done
+  gate run --commit "$S1" --checks "$CHECKS" --trust "$tr" --remote "$REM"
+  expect_status 0 pass
+  [ -n "$(o_tip "$TREE_S1")" ] || fail "a listed signer with --trust pushed nothing"
+  for f in allowed_signers sandbox_profiles envs; do set_+=(".check-record/$f=$(sed ':a;N;$!ba;s/\n/\\n/g' "$tr/$f")\n"); done
+  for f in "a damaged set" "no set"; do
+    b=(.check-record/envs=-); [ "$f" = "a damaged set" ] || b+=(.check-record/allowed_signers=- .check-record/sandbox_profiles=-)
+    s=$(mkc "$REPO" "$B0" "$f" "${b[@]}") && s=$(mkc "$REPO" "$s" "on $f" "x.txt=$f\n" "${set_[@]}") || fail "cannot make the commits"
+    gate run --commit "$s" --checks "$CHECKS" --trust "$tr" --key "$KEY2" --remote "$REM"
+    expect_status 0 pass
+  done
+  return 0
 }

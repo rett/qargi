@@ -460,6 +460,18 @@ for v in "run --key $KEY --profiles $P --sandbox none" check; do
     && ok "gate ${v%% *} on a reworded commit: pass, and a line names the commit that was tested" || { no "gate ${v%% *} on a reworded commit (rc=$RC)"; shown; }
 done
 
+# a record of the same tree under another checks digest that cannot be read: the word stays the one of the key, and its text is not printed raw
+bad=$(dirname "$(dirname "$(dirname "$(recs_of "$T/LW9" | head -n 1)")")")/$(printf 'a%.0s' {1..64})/none; mkdir -p "$bad"
+for v in '{"subject":{"commit":["x"]}}' '{"subject":{"commit":"\u001b[31m\nx"}}' '{"a\u001b[31m\nb":1,"a\u001b[31m\nb":2}' deep; do
+  if [ "$v" = deep ]; then head -c 200000 /dev/zero | tr '\0' '['; else printf '%s' "$v"; fi > "$bad/0000.pending.json"
+  for w in "run --key $KEY --profiles $P --sandbox none" check; do
+    # shellcheck disable=SC2086
+    run gate $w --repo "$R" --ledger "$T/LW9" --private-root "$PR" --checks "$T/pass" --commit "$S1"
+    { [ "$RC" = 0 ] && word pass && [ "$(grep -c 'record of this tree\|records of this tree' "$T/e")" = 1 ] && [ "$(wc -l < "$T/e")" = 1 ] && ! grep -q "$(printf '\033')\|Traceback" "$T/e"; } \
+      && ok "gate ${w%% *} beside a record that cannot be read (${v:0:26}): pass, and one plain line" || { no "gate ${w%% *} beside ${v:0:26} (rc=$RC)"; shown; }
+  done
+done
+
 # usage errors of merge: exit 2, no record, no ref, no status line
 usage2() { # WHAT WORDS-OF-THE-MESSAGE
   { [ "$RC" = 2 ] && grep -qF -- "$2" "$T/e" && [ -z "$LAST" ] && [ ! -e "$T/LU" ] && [ "$(tool_refs preview/)" = 0 ] && [ -z "$(ls -A "$PR")" ]; } && ok "$1: exit 2, nothing written" || { no "$1 (rc=$RC)"; shown; }
@@ -515,7 +527,7 @@ import os, signal, sys
 sys.path.insert(0, sys.argv[1])
 import gate as G
 when = sys.argv[2].split(',')
-status, say, append, kill = G.status, G.say, G.CR.Ledger.append, G.kill_children
+status, say, append, kill, push = G.status, G.say, G.CR.Ledger.append, G.kill_children, G.remote_push
 def at(moment, sig=signal.SIGTERM):
     if moment in when:
         os.kill(os.getpid(), sig)
@@ -528,6 +540,9 @@ def my_say(msg):
     say(msg)
     if 'exited 127' in msg:
         at('unstarted')
+def my_push(*a, **k):
+    at('push')
+    return push(*a, **k)
 def my_append(self, key, obj, *a, **k):
     got = append(self, key, obj, *a, **k)
     at('pending' if obj['result'] == 'pending' else 'final')
@@ -537,7 +552,7 @@ def my_kill():
     kill()
 def no_clone(self):
     raise OSError('no clone')
-G.status, G.say, G.CR.Ledger.append, G.kill_children = my_status, my_say, my_append, my_kill
+G.status, G.say, G.CR.Ledger.append, G.kill_children, G.remote_push = my_status, my_say, my_append, my_kill, my_push
 if 'abort' in when:
     G.Gate._make_clone = no_clone
 sys.exit(G.main(sys.argv[3:]))
@@ -558,6 +573,15 @@ sig "$T/LS3" abort,final run --commit "$S1"; stopped "$T/LS3" 'pending aborted' 
 [ "$(tool_refs subject/)" = "$subj" ] && ok "a run stopped after its last record leaves no subject ref" || no "a subject ref is left: $(tool_refs subject/), before $subj"
 sig "$T/LS4" pending,again run --commit "$S1"; stopped "$T/LS4" pending "$stays" "run, a second signal while the first is handled: 128 plus the first"
 sig "$T/LS4" final run --commit "$S1"; stopped "$T/LS4" 'pending fail' 'the fail record is written' "run, a signal while the interrupted fail is written: the message says that it is"
+# with --remote the message says that the records did not reach the remote, and the way that it names brings them there
+SR=$T/rems.git; mkbare "$SR" || no "cannot make the bare remote"
+sig "$T/LS7" final run --commit "$S1" --remote "$SR"
+stopped "$T/LS7" 'pending pass' "the pass record is written, and a later run of the key goes by it. The records of this tree were not pushed to $SR" "run --remote, a signal before the push: the message says that nothing was pushed"
+{ grep -q 'the next run --remote that writes a record of this tree pushes them' "$T/e" && [ -z "$(rtip "$SR")" ]; } || { no "the way to push them"; shown; }
+run rgate "$T/LS7" --checks "$T/other" --remote "$SR"
+{ [ "$RC" = 0 ] && [ "$(git -C "$SR" ls-tree -r --name-only "$(rtip "$SR")" | grep -c 'json$')" = 4 ]; } && ok "and that run pushes them" || { no "the records after the next run (rc=$RC)"; shown; }
+sig "$T/LS8" push run --commit "$S1" --remote "$SR"
+stopped "$T/LS8" 'pending pass' "the pass record is written, and a later run of the key goes by it. The records of this tree may not have been pushed to $SR" "run --remote, a signal during the push: the message leaves it open"
 g update-ref refs/heads/tgts "$S1"
 sig "$T/LS5" pending,again merge --into tgts --from src -- "$T/merger" "$R" tgts '{expect-commit}' '{expect-base}'
 stopped "$T/LS5" pending 'nothing is merged' "merge, a second signal while the first is handled: 128 plus the first"

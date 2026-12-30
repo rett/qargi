@@ -1355,9 +1355,14 @@ def _digests(ledger, tree, base, env):
 
 def _subject_of(name, entry):
     try:
-        return strict_load(entry.read())['subject']['commit']
-    except (KeyError, TypeError) as e:
-        raise ValueError('the record %s names no subject commit' % name) from e
+        commit = strict_load(entry.read())['subject']['commit']
+    except (KeyError, TypeError):
+        commit = None
+    except (ValueError, RecursionError) as e:
+        raise ValueError('the record %s cannot be read: %s' % (name, ascii(str(e))[1:-1])) from e      # it can quote the file
+    if not is_oid(commit):
+        raise ValueError('the record %s names no subject commit' % name)
+    return commit
 
 
 def subject_commits(ledger, tree, base, env):
