@@ -24,6 +24,7 @@ for d in u/.qargi home conf state; do
   mkdir -p "$T/$d/config/projects" "$T/$d/projects" "$T/$d/state"
   printf '{"project":"mine"}\n' | tee "$T/$d/config/projects/mine.json" "$T/$d/projects/mine.json" >/dev/null
   echo line > "$T/$d/state/audit.log"; ln -s audit.log "$T/$d/state/link"
+  mkdir -m 777 "$T/$d/state/run-owners"   # a record of agents and runs that a hook refuses to use
 done
 data() { (cd "$T" && find u/.qargi home conf state -printf '%p %y %m %s %T@ %l\n' | sort; find u/.qargi home conf state -type f -exec sha256sum {} + | sort); }
 before=$(data)
@@ -83,6 +84,8 @@ recs() { find "$W/records" -name "*.$1.json"; }
 v() { (cd "$W" && python3 -I "$TOOL/$VR" "$@" 2>&1); }
 v key "$(dirname "$(recs fail)")" --repo repo --checks checks.txt | grep -qx "verdict fail" && v key "$(dirname "$(recs pass)")" --repo repo --checks checks.txt | grep -qx "verdict pass" \
   && v audit records | grep -q "^audit intact" && ok "the independent program says verdict fail, verdict pass and audit intact" || no "verify-record: $(v audit records)"
+{ [ "$(jq -s '[.[] | select(.run)] | map(.run) | unique | length' "$W/home/state/local-runs.jsonl")" = 2 ] && [ ! -e "$W/home/state/run-owners" ]; } \
+  && ok "its two runs are started by qargi itself, so no agent of a session is tied to them" || no "runs: $(cat "$W/home/state/local-runs.jsonl") $(ls -A "$W/home/state")"
 grep -q '"verb":"project:attach".*"approved":"qargi try: throwaway project"' "$W/home/state/audit.log" && ok "its audit log has the words that qargi gave itself" || no "audit log: $(cat "$W/home/state/audit.log")"
 out=$("$DA" try --commands 2>&1)
 { [ "$(grep -cE '^[0-9]+  qargi ' <<<"$out")" = 16 ] && [ "$(grep -cE '^[0-9]+  ' <<<"$out")" = "$(find "$W/log" -name '[0-9]*.txt' | wc -l)" ]; } && ok "--commands lists the 16 commands of qargi among all it ran, one log each" || no "--commands: $out"
