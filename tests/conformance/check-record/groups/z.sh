@@ -69,6 +69,15 @@ z_gone() { wait_until 2 z_dead "$1" || fail "a '$1' process is alive after the c
 z_private_root_empty() {
   [ -z "$(ls -A "$PR")" ] || fail "$1: the private root still holds: $(ls -A "$PR" | tr '\n' ' ')"
 }
+# z_open_dir: OPEN, a directory outside the areas that a step never sees, so that only a rule of its own can hide what lies there: the scratch
+# directory, else a new one beside this suite (removed when the fixture ends). It skips the fixture when neither can be had.
+z_open_dir() {
+  OPEN=$FX
+  z_hidden_area "$FX" || return 0
+  { [ -w "$CR_DIR" ] && ! z_hidden_area "$CR_DIR"; } || skip "no directory outside \$HOME, /tmp, /var/tmp and /dev/shm can be made here (the scratch directory and $CR_DIR are not usable)"
+  OPEN=$(mktemp -d "$CR_DIR/.crfx-z.XXXXXX") || skip "cannot make a directory in $CR_DIR"
+  z_remove_at_exit "$OPEN"
+}
 # z_remove_at_exit PATH: remove PATH, made by this fixture outside its scratch directory and the FIX_T* names, when the fixture's
 # shell exits (after the hooks, so a ledger there is still checked).
 z_remove_at_exit() {
@@ -206,10 +215,9 @@ fx_Z05() {
 fx_Z06() {
   z_setup
   local d
-  if z_hidden_area "$FX"; then
-    { [ -w "$CR_DIR" ] && ! z_hidden_area "$CR_DIR"; } || skip "no directory outside \$HOME, /tmp, /var/tmp and /dev/shm can be made here (the scratch directory and $CR_DIR are not usable)"
-    d=$(mktemp -d "$CR_DIR/.crfx-z06.XXXXXX") || skip "cannot make a directory in $CR_DIR"
-    z_remove_at_exit "$d"
+  z_open_dir
+  if [ "$OPEN" != "$FX" ]; then
+    d=$OPEN
     mkdir "$d/keys" "$d/P" || fail "cannot make the directories in $d"
     { cp "$KEY" "$KEY.pub" "$d/keys/" && chmod 600 "$d/keys/$(basename "$KEY")"; } || fail "cannot copy the key"
     cp "$P"/*.json "$d/P/" || fail "cannot copy the profiles"
@@ -580,4 +588,35 @@ fx_Z29() {
   z_run --sandbox cache-ov
   z_refused "an overlay profile with the overlay probe failing ($GATE_NO_OVERLAY_ENV)"
   expect_eq "$(z_state "$FIX_CACHE")" "$before" "the files of \$FIX_CACHE"
+}
+
+# Z30 every working tree of the repository is hidden (ERRATA.md E4 condition 9): a linked worktree that lies outside the areas that are always
+# hidden is absent or an empty mount point for a step.
+fx_Z30() {
+  z_setup
+  z_open_dir
+  cr_git -C "$REPO" worktree add -q --detach "$OPEN/z30-wt" "$S1" && [ -s "$OPEN/z30-wt/tracked.txt" ] || fail "cannot make the linked worktree"
+  z_checks "a test ! -e '$OPEN/z30-wt/tracked.txt' && test ! -e '$OPEN/z30-wt/.git'"
+  z_run
+  z_passed "a linked worktree hidden ($OPEN)"
+}
+
+# Z31 the home directory that the user database gives is hidden also when $HOME names another one, as it does in every fixture (ERRATA.md E5
+# condition 2). The step looks for one entry that the directory has.
+fx_Z31() {
+  z_setup
+  local home entry
+  home=$(python3 -I -c 'import os, pwd; print(os.path.realpath(pwd.getpwuid(os.getuid()).pw_dir))' 2>/dev/null) || skip_na "the user database has no home directory for this user"
+  z_hidden_area "$home" && skip_na "the home directory of the user database, $home, lies in an area that is hidden anyway"
+  entry=$(python3 -I -c 'import os, re, sys
+home, scratch = sys.argv[1], os.path.realpath(sys.argv[2])
+for n in sorted(os.listdir(home)):
+    p = os.path.join(home, n)
+    if home != "/" and re.fullmatch(r"[A-Za-z0-9._-]+", n) and os.path.exists(p) and not (scratch + "/").startswith(p + "/"):
+        print(p)
+        break' "$home" "$FX" 2>/dev/null)
+  [ -n "$entry" ] || skip_na "the home directory of the user database, $home, has no entry to look for"
+  z_checks "a test ! -e '$entry'"
+  z_run
+  z_passed "the home directory of the user database hidden"
 }

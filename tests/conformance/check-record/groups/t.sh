@@ -363,3 +363,18 @@ fx_T26() {
   t_list gonebind "$sha"
   t_refused "a bind of a missing directory" --commit "$TS" --checks "$CHECKS" --sandbox gonebind
 }
+
+# T27 every working tree of the repository is protected (ERRATA.md E4 condition 9): a private root inside a linked worktree is refused, and so
+# is a listed profile that binds a directory in one, the worktree itself or the directory above it.
+fx_T27() {
+  t_setup
+  local wt=$FX/t27/wt i
+  mkdir "$FX/t27" && cr_git -C "$REPO" worktree add -q --detach "$wt" "$S1" && mkdir "$wt/dir" || fail "cannot make the linked worktree"
+  t_refused "a private root inside a linked worktree" --commit "$SZ" --checks "$CHECKS" --private-root "$wt/dir"
+  local -a paths=("$wt/dir" "$wt" "$FX/t27") lines=()
+  for i in "${!paths[@]}"; do lines+=("wt$i" "$(t_profile "wt$i" --pass-fix --bind "ro:${paths[$i]}")"); done
+  t_list "${lines[@]}"
+  for i in "${!paths[@]}"; do
+    t_refused "a bind of ${paths[$i]}" --commit "$TS" --checks "$CHECKS" --sandbox "wt$i"
+  done
+}

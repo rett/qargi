@@ -2,7 +2,7 @@
 
 The fixtures of `check-record/1` (the exact-commit gate): one fixture per rule of the spec, run against any implementation of the verbs `run`, `check`, `merge` and `gc-subjects` (spec section 13). qargi's own implementation is `qargi gate`; any other implementation can run the same suite. This directory is not `tests/conformance.sh` and `lib/conformance/`, which are the conformance checks of the provider adapters.
 
-The suite tests check-record/1 as `qargi gate` implements it. The specification (called spec here, with its section numbers) and the plan of the fixtures are not published. The pins of bootstrap commits are a rule of qargi's own. The fixture ids come from the plan (`fixtures-plan.md`): it gives each one an id (a group letter, two digits, an optional lower-case letter) and its expected exit code, status word, ledger and record fields. `ERRATA.md` holds the changes to how the suite reads the plan, and the rules that go beyond it with their fixtures (O24 to O34, R22 to R24, S15, X12, X13 and Y29 to Y34 for E4, which no frozen file lists); `ERRATA.sha256` holds the sha256 of that file.
+The suite tests check-record/1 as `qargi gate` implements it. The specification (called spec here, with its section numbers) and the plan of the fixtures are not published. The pins of bootstrap commits are a rule of qargi's own. The fixture ids come from the plan (`fixtures-plan.md`): it gives each one an id (a group letter, two digits, an optional lower-case letter) and its expected exit code, status word, ledger and record fields. `ERRATA.md` holds the changes to how the suite reads the plan, and the rules that go beyond it with their fixtures (O24 to O34, R22 to R24, S15, X12, X13 and Y29 to Y34 for E4, and L13, M23, R25 to R27, T27, Z30 and Z31 for E5, which no frozen file lists); `ERRATA.sha256` holds the sha256 of that file.
 
 ## Files
 
@@ -58,6 +58,20 @@ After a `not ok` line come the last lines of the fixture's log, each starting wi
   A skip never counts for C02 and T24, which skip by design for one kind of uid ("skipped as root", "skipped otherwise"): read literally, the rule of `ERRATA.md` (any skip in group T) would make `conformant` unreachable for a normal user, because T24 always skips for a user that is not root. This reading is the harness's, not an erratum; it is the one place where the suite counts fewer skips than the erratum's words. `skip_na` also never counts.
 - The overlay skip line is `skip Z05: bwrap cannot overlay (probe: <stderr>)`. The probes are real runs of bwrap (or, with no bwrap, of `unshare`), never version strings. `CR_FORCE_NS=0|1` and `CR_FORCE_OVERLAY=0|1` override a probe.
 
+## What a pass does not show
+
+`result: conformant` from a run of the whole suite is necessary and not enough. A program conforms when it also follows every rule that the suite does not test. The suite calls the program from outside, as a normal user on one machine, so these rules have no fixture:
+
+- **No mount of the host that a step can reach is read-write**, and a program that cannot make one read-only, or cannot tell, does not start the step (spec 6.4). Whether such a mount is left over depends on the kernel and on the sandbox tool of the machine: where the tool makes every mount read-only, a program without the check behaves in the same way. Look at the mounts below a recursive bind too, and at a mount that another one covers.
+- **A process that cannot be ended** within a bounded time fails the step, and the next step does not start (spec 6.4). Every process that a normal user can make ends when it is killed.
+- **What a crash or a full disk leaves**: records are written to a temporary name, synced, and put in place with the signature first (spec 9.1). A fixture cannot stop the machine between two of these.
+- **The machine of the check is found out by trial, never by a version number** (spec 6.4), and no shell joins the argument lists of git and ssh-keygen (spec 10.2). The result is the same until a machine differs.
+- **What the caller of the verifier gives it**: the target, the checks file, the env, the owner signers file and the job come from the target branch or from a setting, and the commit that lands is the one that was judged (`ERRATA.md` E4, condition 4). The verifier sees only the values.
+
+The list names what matters most. It does not say that each other rule has a fixture for every case.
+
+R25 needs `bwrap`, and Z31 a home directory that is not empty and lies outside the areas that are hidden anyway. Without them they are skipped, and such a skip does not count.
+
 ## Writing a fixture group
 
 A group file `groups/x.sh` defines one function `fx_<ID>` per fixture of the group, and may define helper functions besides them. A helper's name starts with the group's letter in lower case and an underscore (`z_setup`, `m_merge`), so that it cannot clash with another group's helper or with the library's functions; the driver treats only the names that start with `fx_` and a letter and a digit as fixtures. The file is sourced to list the fixtures, so it holds function definitions and nothing else: nothing runs at load time (no command is called, nothing is printed), and a file that prints anything is an error. A fixture function whose name does not match `fx_[A-Z][0-9][0-9][a-z]?`, or whose letter is not the file's, is an error. `run.sh --list --group X` must print the group's ids and nothing else (the fixture tasks check the count). Shell files pass `shellcheck -x -S warning`; start a group file with `# shellcheck shell=bash source=../lib.sh` so that the variables of the library are known.
@@ -94,7 +108,7 @@ Made by `fx_init` before the fixture runs; `FX` is the scratch directory (`mktem
 - A run or merge under a sandboxed profile skips the fixture as a capability skip on a host without namespaces (`need_ns`), so a fixture does not repeat that. A fixture that tests the refusal itself (T19) uses `gate_raw`.
 - `mkchecks CONTENT [FILE]` writes a checks file (`printf %b`) to `$W/checks` and sets `CHECKS`. `digest CHECKS [PIN...]`, `keydir TREE BASE DIGEST ENV [LEDGER]`, `profile ID [OPTIONS]` (see `profile.py`; it writes `$P/ID.json` and prints the sha256), `sha256_file`, `sha256_str`.
 - `ledger_files [LEDGER]` lists the record names (ignoring `lock`, `*.log`, `append.lock`, `HEAD` and dotfiles); `snap_ledger` and `expect_ledger_unchanged` check "no ledger change" over every entry of the ledger, an absent ledger included. `jget FILE POINTER` reads a field by JSON pointer (a string raw, other values as JSON, `null` as `null`); `is_canonical FILE`.
-- `listener_start NAME tcp|unix ADDRESS`, `listener_count NAME`, `listener_stop NAME`: a listener that counts and closes connections (`127.0.0.1:$FIX_PORT`, or the fake agent socket). `wait_for PATH [SECONDS]`, `wait_until SECONDS CMD...`, `alive STRING` (a process whose command line holds the string). `fx_track PATH` removes a path outside the scratch directory (the `FIX_T*` files) when the fixture ends.
+- `listener_start NAME tcp|unix ADDRESS`, `listener_count NAME`, `listener_stop NAME`: a listener that counts and closes connections (`127.0.0.1:$FIX_PORT`, or the fake agent socket). `wait_for PATH [SECONDS]`, `wait_until SECONDS CMD...`, `alive STRING` (a process whose command line holds the string, on the whole host: `cr_dur SECONDS` gives a duration for `sleep` that no other process has). `fx_track PATH` removes a path outside the scratch directory (the `FIX_T*` files) when the fixture ends.
 
 ### Ending a fixture
 

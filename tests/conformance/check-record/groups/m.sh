@@ -483,3 +483,26 @@ fx_M22() {
   expect_eq "$(m_rev "$sref")" "$D" "the harness's ref $sref"
   return 0
 }
+
+# M23 a fail under another digest that appears during the gate: while the gate of checks B runs, a commit with the preview's key fails under
+# checks A. The gate of B passes, and the merge is `refused` all the same: the any-digest refusal (spec 11.3) is applied again before the landing.
+fx_M23() {
+  local dur; dur=$(cr_dur 8)
+  m_setup
+  mkchecks 'a false\n' "$W/checks-a"; CHECKS_A=$CHECKS
+  mkchecks "a sleep $dur\n" "$W/checks-b"; DGB=$(digest "$CHECKS")
+  X=$(mkct "$REPO" "$T" 'a commit with the preview key' "$D" "$F") || fail "cannot make the commit"
+  m_merger conforming
+  gate_bg m merge --into "$M_INTO" --from "$M_FROM" --checks "$CHECKS" -- "${MGR[@]}"
+  wait_until 20 alive "sleep $dur" || fail "the step of the merge did not start within 20 seconds"
+  gate run --commit "$X" --checks "$CHECKS_A"
+  expect_status 1 fail
+  alive "sleep $dur" || fail "the step of the merge ended before the fail under checks A was written: this host is too slow for the fixture"
+  gate_wait m
+  expect_status 1 refused
+  m_expect_record "$(m_key "$DGB")" pass
+  m_expect_merger_not_run
+  m_expect_dev "$D"
+  m_expect_no_previews
+  return 0
+}

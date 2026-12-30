@@ -523,3 +523,73 @@ fx_R24() {
   gate run --commit "$SZ" --checks "$CHECKS" --sandbox cache-ov
   expect_status 1 fail
 }
+
+# ERRATA.md E5 condition 1: the attributes file of the machine does not count in the private clone. The implementation runs in a mount
+# namespace where that file says `eol=crlf` for every path; with it the step would find a CR in tracked.txt.
+fx_R25() {
+  local sys dir e
+  local -a view=()
+  command -v bwrap >/dev/null 2>&1 || skip_na "bwrap is not installed, so the machine cannot be given another attributes file"
+  mkfixrepo
+  sys=$(git var GIT_ATTR_SYSTEM 2>/dev/null) || sys=/etc/gitattributes
+  dir=$(dirname "$sys")
+  printf '* text eol=crlf\n' > "$W/r25-attributes"
+  for e in "$dir"/* "$dir"/.[!.]*; do
+    [ "$e" != "$sys" ] || continue
+    if [ -L "$e" ]; then view+=(--symlink "$(readlink "$e")" "$e"); elif [ -e "$e" ]; then view+=(--ro-bind "$e" "$e"); fi
+  done
+  { printf '#!/bin/bash\nexec bwrap'; printf ' %q' --dev-bind / / --tmpfs "$dir" "${view[@]}" --ro-bind "$W/r25-attributes" "$sys"; printf ' "$@"\n'; } > "$W/r25-machine"
+  bash "$W/r25-machine" true 2>/dev/null || skip_na "no mount namespace with another $dir can be made here"
+  bash "$W/r25-machine" git -C "$REPO" check-attr eol tracked.txt | grep -q ': crlf$' || fail "git does not read the attributes file that the fixture put at $sys"
+  r_lines 'a test -s tracked.txt && ! grep -q "$(printf "\r")" tracked.txt'
+  GATE_IMPL="bash $W/r25-machine $GATE_IMPL"
+  gate run --commit "$S1" --checks "$CHECKS"
+  expect_status 0 pass
+}
+
+# ERRATA.md E4 condition 9: an entry that is empty, relative or below /proc is refused before git or ssh-keygen is looked up there. The working
+# directory of the call holds a git and an ssh-keygen that leave a mark and then do their work.
+fx_R26() {
+  local e f v impl=$GATE_IMPL
+  mkfixrepo
+  r_lines 'a true'
+  cr_git -C "$REPO" update-ref refs/heads/dev "$S1" && cr_git -C "$REPO" update-ref refs/heads/feat "$(mkc "$REPO" "$S1" 'feature' 'f.txt=f\n')" || fail "cannot set the branches"
+  for f in git ssh-keygen; do
+    printf '#!/bin/sh\necho %s >> %q\nexec %q "$@"\n' "$f" "$W/r26-ran" "$(command -v "$f")" > "$W/$f" && chmod 755 "$W/$f" || fail "cannot make the stand-in for $f"
+  done
+  (PATH=.:$PATH; git --version) >/dev/null && [ -s "$W/r26-ran" ] || fail "the stand-in for git does not leave its mark"
+  rm -f "$W/r26-ran"
+  snap_ledger
+  for e in "" . /proc/self/cwd; do
+    for v in run merge; do
+      GATE_IMPL="env PATH=$e:$PATH $impl"
+      if [ "$v" = run ]; then gate run --commit "$S1" --checks "$CHECKS"; else gate merge --into dev --from feat --checks "$CHECKS" -- true '{expect-tree}'; fi
+      expect_status 2 -
+      expect_ledger_unchanged
+      [ ! -e "$W/r26-ran" ] || fail "$v with the PATH entry '$e' started from the working directory: $(sort "$W/r26-ran" | uniq -c | tr '\n' ' ')"
+    done
+  done
+}
+
+# ERRATA.md E4 condition 9: an entry of PATH that lies in the private clone of another run is refused. That run goes on in the same private root.
+fx_R27() {
+  local dur clone impl=$GATE_IMPL
+  dur=$(cr_dur 30)
+  mkfixrepo
+  r_lines "a sleep $dur"
+  gate_bg other run --commit "$S1" --checks "$CHECKS"
+  wait_until 20 alive "sleep $dur" || fail "the step of the other run did not start within 20 seconds"
+  clone=$(find "$PR" -maxdepth 4 -name .git 2>/dev/null | head -n 1); clone=${clone%/.git}
+  [ -n "$clone" ] || fail "the other run has no private clone below $PR"
+  r_lines 'a true'
+  snap_ledger
+  GATE_IMPL="env PATH=$clone:$PATH $impl"
+  gate run --commit "$S1" --checks "$CHECKS"
+  expect_status 2 -
+  expect_ledger_unchanged
+  r_entry_named "$clone"
+  GATE_IMPL=$impl
+  kill -TERM "$BG_PID"; gate_wait other
+  gate run --commit "$S1" --checks "$CHECKS"
+  expect_status 0 pass
+}

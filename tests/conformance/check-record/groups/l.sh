@@ -398,3 +398,26 @@ fx_L12() {
   done
   fail "in every round step a ended before the fail record was planted"
 }
+
+# L13 a dead pending record of another signer: k-good's run dies, then k-other runs the same key in the same ledger. That run gives `fail`
+# and writes nothing, since the interrupted fail is of the signer of the pending record; a later run of k-good writes it (spec 6.8).
+fx_L13() {
+  local dur; dur=$(cr_dur 30)
+  mkfixrepo
+  mkbk || fail "mkbk failed"
+  mkchecks "a sleep $dur\n"
+  K=$(keydir "$(treeof "$SK")" "$BK" "$(digest "$CHECKS")" none) || fail "cannot compute the key directory"
+  gate_bg A run --commit "$SK" --checks "$CHECKS"
+  l_wait "$BG_PID" 30 alive "sleep $dur" || { gate_wait A; fail "step a of run A never ran (exit $RC; stderr: $(cr_tail "$ERR"))"; }
+  kill -9 "$BG_PID" 2>/dev/null
+  gate_wait A
+  wait_until 5 l_gone "sleep $dur" || fail "5 s after the gate was killed a process of step a is alive"
+  gate run --commit "$SK" --checks "$CHECKS" --key "$KEY2"
+  expect_status 1 fail
+  l_records_are 0000.pending.json 0000.pending.json.sig
+  gate run --commit "$SK" --checks "$CHECKS"
+  expect_status 1 fail
+  l_records_are 0000.pending.json 0000.pending.json.sig 0001.fail.json 0001.fail.json.sig
+  expect_eq "$(jget "$K/0001.fail.json" /reason)" interrupted "/reason"
+  expect_eq "$(jget "$K/0001.fail.json" /runner/signer)" "$(jget "$K/0000.pending.json" /runner/signer)" "/runner/signer of the interrupted fail"
+}
