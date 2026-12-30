@@ -518,6 +518,9 @@ class Gate:
             self.fmt, self.tree, self.parents = self.repo.subject(self.commit)
             self.base = self.parents[0] if self.parents else None
             refuse_gitlinks(self.repo, self.tree)
+            why = self.repo.gr.broken_trust(self.commit)
+            if why:
+                raise Usage('%s has a .check-record entry and no valid trust set (%s): no commit on it could be gated' % (self.commit, why))
         self.ledger_root = os.path.abspath(o.get('--ledger') or default_ledger())
         root = CR.private_root(o.get('--private-root'))
         self.private_root = root = CR.check_private_root(root, [self.ledger_root, self.repo.top, self.repo.main_top, self.repo.common])
@@ -553,6 +556,9 @@ class Gate:
             GR.check_remote(self.remote)         # a remote name, URL or path; anything else is a usage error (exit 2)
         self.host, self.tool = _instance_id(), '%s/%s' % (TOOL, _version())
         path = next((e['value'] for e in self.profile['env']['set'] if e['name'] == 'PATH'), os.environ.get('PATH'))
+        bad = GS.bad_path_entry(path)
+        if bad is not None:
+            raise Usage("the step's PATH entry %s is empty, relative or below /proc: the tree under test could supply the shell or a tool" % ascii(bad))
         self.shell_argv, self.shell = GS.shell(path)
         self.ledger = CR.Ledger(self.ledger_root)
         self.keydir = self.ledger.keydir(self.key)

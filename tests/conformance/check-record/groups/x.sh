@@ -170,3 +170,28 @@ fx_X12() { # ERRATA.md E4 condition 7: a tree with a gitlink (mode 160000), belo
   left=$(find "$PR" -mindepth 1 2>/dev/null) || :
   expect_eq "$left" "" "what is left below the private root"
 }
+
+fx_X13() { # ERRATA.md E4 condition 13: a tree with a .check-record entry and no valid trust set is refused by run and by merge
+  local bad s refs MGR
+  mkfixrepo
+  mkchecks 'a true\n'
+  cr_git -C "$REPO" update-ref refs/heads/dev "$S1" || fail "cannot set dev"
+  for bad in '.check-record/allowed_signers=not a signer\n' '.check-record/envs=-'; do
+    s=$(mkc "$REPO" "$S1" 'a broken trust set' "$bad") || fail "cannot build the subject"
+    cr_git -C "$REPO" update-ref refs/heads/feat "$s" || fail "cannot set feat"
+    refs=$(cr_git -C "$REPO" for-each-ref)
+    snap_ledger
+    gate run --commit "$s" --checks "$CHECKS"
+    x_usage "run on a tree with a broken trust set ($bad)"
+    x_nochange "run on a tree with a broken trust set ($bad)"
+    MGR=(bash "$CR_DIR/mergers/conforming.sh" --repo "$REPO" --into refs/heads/dev --from refs/heads/feat --marker "$W/marker" --log "$W/merger.log" --expect-tree '{expect-tree}')
+    gate merge --into dev --from feat --checks "$CHECKS" -- "${MGR[@]}"
+    x_usage "merge of a tree with a broken trust set ($bad)"
+    x_nochange "merge of a tree with a broken trust set ($bad)"
+    expect_no_file "$W/marker" "the merger ran (its marker)"
+    expect_eq "$(cr_git -C "$REPO" for-each-ref)" "$refs" "the refs of the repository"
+  done
+  s=$(mkc "$REPO" "$S1" 'another valid trust set' '.check-record/envs=none\n') || fail "cannot build the subject"
+  gate run --commit "$s" --checks "$CHECKS"
+  expect_status 0 pass
+}

@@ -296,11 +296,11 @@ class World:
             tip = c
         return tip
 
-    def ci_both(self, commit, digest, env='none', accepted=True, verdict=None, target=None, says=()):
+    def ci_both(self, commit, digest, env='none', accepted=True, verdict=None, target=None, says=(), checks=None):
         target = target or self.git.subject(commit)[2][0]
-        res, tree, base = self.git.ci(commit, digest, env, target)
-        rc, out, err = verifier('ci', '--repo', self.repo, '--commit', commit, '--digest', digest, '--env', env, '--target', target,
-                                '--require-objects')
+        res, tree, base = self.git.ci(commit, digest, env, target, checks=checks)
+        rc, out, err = verifier('ci', '--repo', self.repo, '--commit', commit, *(['--checks', checks.checks_path] if checks else ['--digest', digest]),
+                                '--env', env, '--target', target, '--require-objects')
         last = out.strip().splitlines()[-1] if out.strip() else ''
         self.tc.assertEqual(res.accepted, accepted, '\n'.join(res.reasons + res.notes))
         self.tc.assertEqual(rc, 0 if accepted else 1, out + err)
@@ -1521,7 +1521,49 @@ class CiAcceptance(unittest.TestCase):
             with self.assertRaisesRegex(C.UsageError, 'needs the target'):
                 self.w.git.ci(self.w.s1, key.digest, 'none', none)
         with self.assertRaises(C.UsageError):
-            C.ci_accept(self.tree, [self.w.b0], self.w.b0, None, key.digest, 'none', None, None, None)   # rev 3 D4
+            C.ci_accept(self.tree, [self.w.b0], self.w.b0, None, key.digest, 'none', None, None, None, broken=None, merges=[])   # rev 3 D4
+
+    def test_the_steps_of_the_checks_file(self):
+        """O32: the digest covers the bytes of the file; what steps a record names is compared with the file when CI has it."""
+        true = self.w.checks(b'a true\nb true\n')
+        for steps, ignored in (([('a', 'true'), ('b', 'true')], []), ([('a', 'true'), ('b', 'echo')], []), ([('a', 'true')], []),
+                               ([('a', 'true'), ('c', 'true')], []), ([('a', 'true'), ('b', 'true')], ['build/'])):
+            with self.subTest(steps=steps, ignored=ignored):
+                w = World(self)
+                false = w.checks(b'a true\nb true\n')
+                false.checks = false.checks._replace(steps=steps, ignored=ignored)
+                key, _ = w.run('pass', private=false)
+                w.push(w.tree_of(w.s1), w.mirror_files(A, key))
+                w.ci_both(w.s1, key.digest, accepted=True, verdict='pass')
+                same = (steps, ignored) == (true.checks.steps, true.checks.ignored)
+                w.ci_both(w.s1, key.digest, accepted=same, verdict='pass' if same else 'invalid', checks=true)
+
+    def test_a_merge_in_the_record_ref(self):
+        """O33: under a merge whose first parent is another history, a late root is the first one."""
+        ka, _ = self.w.run('fail')
+        old = self.w.push(self.tree, self.files(A, ka))
+        kb, _ = self.w.run('pass', private=self.w.checks(b'b true\n'), principal=B)
+        new = self.w.commit(self.files(B, kb), [], 'another history')
+        for parents, word, says in (([old], 'invalid', 'item 4'), ([new, old], 'pass', 'more than one parent')):
+            tip = self.w.commit(self.files(B, kb), parents, 'the tip')
+            git(self.w.repo, 'update-ref', 'refs/check-record/1/%s' % self.tree, tip)
+            self.w.ci_both(self.w.s1, kb.digest, accepted=False, verdict=word, says=[says])
+        self.assertEqual(self.w.git.record_merges(tip), [tip])
+
+    def test_a_commit_that_breaks_its_own_trust_set(self):
+        """O34; a commit with another valid set, or with no entry at all, is judged as before."""
+        for name, change, says in (('a file that does not parse', {'.check-record/envs': b'none\nnone\n'}, 'no valid trust set'),
+                                   ('a file missing', {'.check-record/envs': None}, 'no valid trust set'),
+                                   ('a link', {'.check-record/envs': ('120000', b'../a.txt')}, 'no valid trust set'),
+                                   ('only another entry', {'.check-record/' + n: None for n in C.TRUST_FILES} | {'.check-record/x': b'x'}, 'no valid trust set'),
+                                   ('another valid set', {'.check-record/envs': b'none\n'}, None),
+                                   ('no entry', {'.check-record/' + n: None for n in C.TRUST_FILES}, None)):
+            with self.subTest(name):
+                files = {k: v for k, v in dict(self.w.b0_files, **change).items() if v is not None}
+                c = self.w.commit(files, [self.w.b0], name)
+                key, _ = self.w.run('pass', commit=c)
+                self.w.push(self.w.tree_of(c), self.files(A, key))
+                self.w.ci_both(c, key.digest, accepted=says is None, verdict='pass', says=[says] if says else [])
 
     def test_o10_never_none(self):
         key, _ = self.w.run('pass', sandbox=('none', NONE_SHA))
@@ -1786,7 +1828,7 @@ class CiAcceptance(unittest.TestCase):
         _, _, parents = git_.subject(self.w.s1)
         for path, bad in wrong_types(rec):
             m = C.Mirror(dict(files, **{at.replace('/zzz/', '/none/'): canon(bad)}))
-            res = C.ci_accept(tree, parents, self.w.b0, trust, ka.digest, 'none', m, first, git_.subject)
+            res = C.ci_accept(tree, parents, self.w.b0, trust, ka.digest, 'none', m, first, git_.subject, broken=None, merges=[])
             self.assertFalse(res.accepted, path)
         for path, value in ((['runner', 'signer'], 7), (['ledger_seq'], 'x'), (['runner', 'signer'], 'a\nci accepted verdict=pass'), (['tree_prev'], [])):
             with self.subTest(path=path, value=value):

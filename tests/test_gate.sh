@@ -187,6 +187,15 @@ run runner --commit "$SG" --checks "$T/pass" --sandbox none
 { [ "$RC" = 2 ] && grep -q 'gitlink' "$T/e" && [ "$(records)" = "$before" ] && [ "$(subjects)" = 0 ] && ! grep -q '^check-record/1' "$T/o"; } \
   && ok "a subject tree with a gitlink is refused: exit 2, nothing written" || { no "gitlink subject (rc=$RC)"; shown; }
 
+# --- 9c-2. a profile that sets a PATH with an empty entry is refused as the caller's own is (fixture R22), by run and by merge
+SHA_DOT=$(python3 -I "$CRD/profile.py" write dot --dir "$P" --set "PATH=$PATH:")
+printf 'none %s\ndot %s\n' "$SHA_NONE" "$SHA_DOT" > "$T/sp"
+cp "$R/.check-record/allowed_signers" "$R/.check-record/envs" "$T/" && mkdir -p "$T/trust" && mv "$T/allowed_signers" "$T/envs" "$T/trust/" && mv "$T/sp" "$T/trust/sandbox_profiles"
+before=$(records)
+run runner --commit "$S1" --checks "$T/pass" --trust "$T/trust" --sandbox dot
+{ [ "$RC" = 2 ] && grep -q "PATH entry '' " "$T/e" && [ "$(records)" = "$before" ] && [ "$(subjects)" = 0 ] && [ -z "$(ls -A "$PR")" ]; } \
+  && ok "a PATH with an empty entry in the profile: exit 2, nothing written" || { no "profile PATH (rc=$RC)"; shown; }
+
 # --- 9d. an error between the pending record and the first step that is not an OSError (a ValueError planted in the making of the
 # private clone) is an aborted run as well: error, exit 1, an aborted record, so the key has no verdict and the next run passes
 printf 'a true\nb true\n' > "$T/abort"

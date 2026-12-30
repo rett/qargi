@@ -527,6 +527,13 @@ class Environment(unittest.TestCase):
         with self.assertRaises(ValueError):
             G.step_env(p, caller, "/h", "/t", dict(gate_vars(), GATE_EXTRA="x"))
 
+    def test_bad_path_entry(self):
+        for good in (None, "/usr/bin", "/usr/bin:/bin/", "/process/bin", "/usr/../bin"):
+            self.assertIsNone(G.bad_path_entry(good), good)
+        for path, bad in (("", ""), (":/bin", ""), ("/bin:", ""), ("/a::/b", ""), (".:/bin", "."), ("/bin:bin", "bin"), ("~/bin:/bin", "~/bin"),
+                          ("/proc/self/cwd", "/proc/self/cwd"), ("/bin://proc/1/cwd", "//proc/1/cwd"), ("/usr/../proc/self/cwd/b", "/usr/../proc/self/cwd/b"), ("/proc", "/proc")):
+            self.assertEqual(G.bad_path_entry(path), bad, path)
+
     def test_shell(self):
         self.assertEqual(G.shell(SYS_PATH)[1], "bash -e -o pipefail -c" if shutil.which("bash", path=SYS_PATH) else "sh -e -c")
         self.assertEqual(G.shell("/nonexistent"), (["sh", "-e", "-c"], "sh -e -c"))

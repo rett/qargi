@@ -831,3 +831,103 @@ fx_O31() {
   ! grep -q '^ci ' "$FX/o-shallow.out" || fail "a decision was printed: $(cr_tail "$FX/o-shallow.out")"
   grep -q 'incomplete (a shallow fetch)' "$FX/o-shallow.out" || fail "the message does not say why: $(cr_tail "$FX/o-shallow.out")"
 }
+
+# ---- ERRATA.md E4 conditions 10, 12 and 13 -----------------------------------------------------------------------------------------------
+
+# o_forge TREE CODE: S1's pass for $CHECKS (a run without --remote) rewritten by the python CODE (the record is r), signed again by k-good
+# and planted as the first commit of rem.git's record ref of TREE. The records are what a signer that does not follow the rules can write.
+o_forge() {
+  local tree=$1 code=$2 dig k n t c dir=$FX/o-forge
+  dig=$(digest "$CHECKS"); k=$(keydir "$TREE_S1" "$B0" "$dig" none)
+  gate run --commit "$S1" --checks "$CHECKS"
+  expect_status 0 pass
+  rm -rf "$dir" "$FX/o-index"; mkdir -p "$dir" || fail "cannot make $dir"
+  python3 -I -c '
+import hashlib, json, os, sys
+src, dst, code = sys.argv[1:4]
+old = new = None
+for name in ("0000.pending.json", "0001.pass.json"):
+    data = open(os.path.join(src, name), "rb").read()
+    r = json.loads(data)
+    r = {k: new if old is not None and v == old else v for k, v in r.items()}
+    exec(code, {"r": r})
+    out = json.dumps(r, sort_keys=True, separators=(",", ":")).encode("ascii")
+    open(os.path.join(dst, name), "wb").write(out)
+    old, new = hashlib.sha256(data).hexdigest(), hashlib.sha256(out).hexdigest()
+' "$k" "$dir" "$code" 2>"$FX/o-forge.err" || fail "cannot rewrite the records: $(cr_tail "$FX/o-forge.err")"
+  GIT_INDEX_FILE=$FX/o-index cr_git -C "$REM" read-tree --empty || fail "cannot make an index"
+  for n in 0000.pending.json 0001.pass.json; do
+    env -u SSH_AUTH_SOCK ssh-keygen -Y sign -n check-record/1 -f "$KEY" "$dir/$n" >/dev/null 2>"$FX/o-forge.err" || fail "cannot sign $n: $(cr_tail "$FX/o-forge.err")"
+    for t in "$n" "$n.sig"; do
+      GIT_INDEX_FILE=$FX/o-index cr_git -C "$REM" update-index --add --cacheinfo "100644,$(cr_git -C "$REM" hash-object -w "$dir/$t"),$B0/$dig/none/$PA/$t" ||
+        fail "cannot plant $t"
+    done
+  done
+  t=$(GIT_INDEX_FILE=$FX/o-index cr_git -C "$REM" write-tree) && c=$(cr_git -C "$REM" commit-tree "$t" -m "check-record/1 $tree") &&
+    cr_git -C "$REM" update-ref "refs/check-record/1/$tree" "$c" || fail "cannot plant the record ref"
+}
+
+# O32 a signer's pass that names the checks file and says that other steps ran: with --checks FILE, CI rejects a step command, a step name
+# or ignored paths that are not the file's. The digest covers only the bytes of the file, so with --digest alone CI cannot tell.
+fx_O32() {
+  local code d
+  o_setup
+  mkchecks 'a true\nb true\n'; d=$(digest "$CHECKS")
+  for code in 'pass' 'r["steps"][1]["command"] = "echo b"' 'r["steps"][0]["name"] = "z"' 'r["checks"]["ignored_paths"] = ["build/"]'; do
+    rm -rf "$L"
+    o_forge "$TREE_S1" "$code"
+    o_ci "$S1" "$B0" "$d"
+    o_expect_ci accepted pass
+    python3 -I "$CR_VERIFY" ci --repo "$FX/ci.git" --commit "$S1" --target "$B0" --checks "$CHECKS" --require-objects >"$FX/o-checks.out" 2>&1 </dev/null
+    RC=$?
+    if [ "$code" = pass ]; then expect_eq "$RC" 0 "the exit of the ci mode with the checks file of true records"
+    else
+      expect_eq "$RC" 1 "the exit of the ci mode with --checks after $code"
+      grep -q 'steps or ignored_paths differ from the checks file' "$FX/o-checks.out" || fail "CI does not say what differs: $(cr_tail "$FX/o-checks.out")"
+    fi
+  done
+}
+
+# O33 a merge commit in the history of the record ref. A's fail under digest A is the first root; B's pass under digest B is a root of its
+# own. With B's records alone on top of A's history, item 8 rejects: B's root is late. A merge with B's history as its first parent and A's
+# as its second is a fast-forward too, and in its first-parent history B's root is the first one. CI rejects the merge commit.
+fx_O33() {
+  local ca cb d ref old new m c
+  o_setup_k
+  mkchecks 'a false\n' "$W/ca"; ca=$CHECKS
+  mkchecks 'a true\n' "$W/cb"; cb=$CHECKS; d=$(digest "$cb")
+  ref=refs/check-record/1/$TREE_SK
+  gate run --commit "$SK" --checks "$ca" --remote "$REM"
+  expect_status 1 fail
+  old=$(o_tip "$TREE_SK")
+  cr_git -C "$REM" update-ref -d "$ref" || fail "cannot remove the record ref"
+  gate run --commit "$SK" --checks "$cb" --ledger "$L2" --key "$KEY2" --remote "$REM"
+  expect_status 0 pass
+  new=$(o_tip "$TREE_SK")
+  c=$(cr_git -C "$REM" commit-tree "$new^{tree}" -p "$old" -m 'fixture: one parent') &&
+    m=$(cr_git -C "$REM" commit-tree "$new^{tree}" -p "$new" -p "$old" -m 'fixture: a merge') || fail "cannot make the commits"
+  cr_git -C "$REM" update-ref "$ref" "$c" || fail "cannot move the record ref"
+  o_ci "$SK" "$BK" "$d"
+  o_expect_ci rejected invalid
+  cr_git -C "$REM" merge-base --is-ancestor "$old" "$m" || fail "the setup is no fast-forward"
+  cr_git -C "$REM" update-ref "$ref" "$m" || fail "cannot move the record ref"
+  o_ci "$SK" "$BK" "$d"
+  o_expect_ci rejected pass
+  grep -q "^reject: the history of the record ref holds a commit with more than one parent: $m" "$CI_OUT" || fail "CI does not name the merge commit: $(cr_tail "$CI_OUT")"
+}
+
+# O34 a commit that breaks its own trust set, with a pass: nothing could be gated on it afterwards, and a trust set that is not valid is no
+# reason for the bootstrap rule. CI rejects it.
+fx_O34() {
+  local c d bad
+  o_setup
+  mkchecks 'a true\n'; d=$(digest "$CHECKS")
+  for bad in '.check-record/allowed_signers=not a signer\n' '.check-record/envs=-'; do
+    rm -rf "$L"
+    c=$(mkc "$REPO" "$B0" 'a broken trust set' "$bad") || fail "cannot build the commit"
+    o_forge "$(treeof "$c")" "r['key']['tree'] = '$(treeof "$c")'; r['subject'].update(commit='$c')"
+    o_ci "$c" "$B0" "$d"
+    o_expect_ci rejected pass
+    grep -q "^reject: the commit's own tree has a .check-record entry and no valid trust set" "$CI_OUT" || fail "CI does not say why: $(cr_tail "$CI_OUT")"
+  done
+}

@@ -427,3 +427,38 @@ fx_R21() {
   expect_eq "$(ls -A "$pr2")" "" "the private root after the call"
   r_after pass 0
 }
+
+# ERRATA.md E4 condition 9: an empty or relative entry of the step's PATH, or one below /proc, lets the tree supply bash (S2 holds an
+# executable `bash` that exits 0). run and merge exit 2 and name the entry; nothing is written and no step runs.
+fx_R22() {
+  local e s2 blob t impl=$GATE_IMPL idx=$W/r22.idx
+  mkfixrepo
+  r_lines 'a false'
+  blob=$(printf '#!/bin/sh\nexit 0\n' | cr_git -C "$REPO" hash-object -w --stdin) &&
+    GIT_INDEX_FILE=$idx cr_git -C "$REPO" read-tree "$S1" &&
+    GIT_INDEX_FILE=$idx cr_git -C "$REPO" update-index --add --cacheinfo "100755,$blob,bash" --cacheinfo "100755,$blob,bin/bash" &&
+    t=$(GIT_INDEX_FILE=$idx cr_git -C "$REPO" write-tree) &&
+    s2=$(cr_git -C "$REPO" commit-tree "$t" -p "$S1" -m 'a tree with a bash of its own') || fail "cannot build the subject"
+  cr_git -C "$REPO" update-ref refs/heads/dev "$S1" && cr_git -C "$REPO" update-ref refs/heads/feat "$s2" || fail "cannot set the branches"
+  snap_ledger
+  for e in ":$PATH" ".:$PATH" "bin:$PATH" "/proc/self/cwd:$PATH" "//proc/self/cwd/bin:$PATH"; do
+    GATE_IMPL="env PATH=$e $impl"
+    gate run --commit "$s2" --checks "$CHECKS"
+    expect_status 2 -
+    expect_ledger_unchanged
+    grep -qF "PATH entry '${e%%:*}'" "$ERR" || fail "the message does not name the entry '${e%%:*}': $(cr_tail "$ERR")"
+  done
+  for e in "$PATH:" "${PATH%%:*}::$PATH"; do
+    GATE_IMPL="env PATH=$e $impl"
+    gate run --commit "$s2" --checks "$CHECKS"
+    expect_status 2 -
+  done
+  GATE_IMPL="env PATH=:$PATH $impl"
+  gate merge --into dev --from feat --checks "$CHECKS" -- touch "$W/merger-ran"
+  expect_status 2 -
+  expect_ledger_unchanged
+  expect_no_file "$W/merger-ran" "the merger ran (its marker)"
+  GATE_IMPL=$impl
+  gate run --commit "$s2" --checks "$CHECKS"
+  expect_status 1 fail
+}

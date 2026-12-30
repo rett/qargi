@@ -406,6 +406,15 @@ def refuse_root(profile):
 
 # ------------------------------------------------------------------------------------------------------------------------------- environment
 
+def bad_path_entry(path_value):
+    """The first entry of PATH that leads into the directory of the step, or None: an empty or relative one is looked up there, and /proc
+    holds links to it (/proc/self/cwd). An unset PATH (None) has no entry; an empty one is one empty entry."""
+    for e in (path_value.split(":") if path_value is not None else ()):
+        if not e.startswith("/") or (os.path.normpath(e).lstrip("/") + "/").startswith("proc/"):
+            return e
+    return None
+
+
 def shell(path_value):
     """(argv prefix, the runner.shell string) of spec 4.3, decided on the step's PATH."""
     if path_value and shutil.which("bash", path=path_value):
