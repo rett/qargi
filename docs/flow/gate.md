@@ -1,6 +1,6 @@
 # The exact-tree gate
 
-`qargi gate` runs the declared checks of a project on one exact tree and keeps a signed record of the result. The record format, the run rules and the sandbox are `check-record/1`, a specification that any program may implement: `qargi gate` is its reference implementation and `tests/conformance/check-record` is the suite that any other implementation has to pass. This page follows revision 3 of the specification.
+`qargi gate` runs the declared checks of a project on one exact tree and keeps a signed record of the result. The record format, the run rules and the sandbox are `check-record/1`, a specification that any program may implement: `qargi gate` is its reference implementation and `tests/conformance/check-record` is the suite that any other implementation has to pass. The text of the specification is not published. Until it is, this page, the suite and its `ERRATA.md` describe the rules.
 
 In this version the gate is a verb of its own. The flow verbs (`feature verify`, `feature finish`, `release`) still run the whole suite and read their own records; they do not read or write check records yet.
 
@@ -80,7 +80,15 @@ Every step runs in a private clone of the repository (`git clone --shared`), nev
 - lies in the repository, in any of its worktrees or in the private clone of a run,
 - is, contains or lies in an overlay bind of the profile: what one step writes there is there for the next.
 
-Links are followed, and one that lies in such a place counts as well. So start the gate from a shell whose `PATH` holds no `node_modules/.bin` or `.venv/bin` of a worktree. Every verb of the gate checks the caller's `PATH` for the first two before it starts git or ssh-keygen, also when the profile sets a `PATH`, and `check` checks for the worktrees too. An unset `PATH` is allowed. A tool in a second clone of the repository, or in a worktree that is mounted at another place too, is not recognised: keep both off the `PATH`.
+Links are followed, and one that lies in such a place counts as well. So start the gate from a shell whose `PATH` holds no `node_modules/.bin` or `.venv/bin` of a worktree. Every verb of the gate checks the caller's `PATH` for the first two before it starts git or ssh-keygen, also when the profile sets a `PATH`, and `check` checks for the worktrees too. To know the worktrees the gate has to run git first, the one that `PATH` finds. An unset `PATH` is allowed.
+
+The gate does not recognise these, so keep them off the `PATH`:
+
+- a second clone of the repository, or a worktree that is mounted at another place too,
+- a worktree that was moved without `git worktree repair`: the list of git has its old path, so it is not hidden from the steps either,
+- a worktree with a `git` of its own that leaves the worktree out of the list,
+- a second procfs that is mounted elsewhere,
+- a directory with a program that is a link into an overlay bind or loads files from one. The gate judges the entry, not what lies in it.
 
 Those checks run git outside the sandbox, with the gate's rights, in a working tree the step could write. For a submodule git status would go into the nested repository at its path and run git there with that repository's configuration, so the gate refuses a tree that holds a gitlink (a submodule entry, mode 160000): `run` and `merge` exit 2 and write nothing. For `merge` the merged tree decides, so a merge that removes the last submodule of its target is gated.
 

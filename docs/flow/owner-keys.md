@@ -135,7 +135,7 @@ Setting `OWNER_SIGNERS` ends the state: from then on every release tag must carr
 
 ## Pinning the bootstrap commit
 
-The pin is check-record spec revision 3, change D9, in the owner policy of the reference verifier (`bootstrap --policy qargi-owner --pins FILE`). The verifier cannot enforce the two operating rules below, so they are yours.
+The pin is a rule of qargi's owner policy in the reference verifier (`bootstrap --policy qargi-owner --pins FILE`). The verifier cannot enforce the two operating rules below, so they are yours.
 
 `owner-trust` checks every commit that first adds `.check-record/` on every run, against the signers as they are now. A signature carries no trusted time, so once the key that signed the bootstrap is retired its signature no longer verifies, and every later run would fail. A pin prevents that. The repository variable `OWNER_BOOTSTRAP` lists bootstrap commits by their full ids, and a listed commit is accepted by its id (`bootstrap accepted pinned=ID`), whichever key signed it. It must still have one parent and add the three trust files and nothing else. A commit id is a hash of the commit's content, so no key, stolen or not, can make another commit pass by a pin.
 
@@ -154,7 +154,7 @@ Pin right after the first green `owner-trust` run that verifies the bootstrap co
 
 The variable reaches the workflow through `env:` only and is read as data, never run. Unset or empty means no pins, and blank lines are ignored. Any other line that is not a full commit id of the repository's object format (40 lower-case hex digits, 64 in a sha256 repository) fails every run with `pins-check`: an abbreviated id, a comment, a pattern or white space around the id. Only the repository's admins can edit it, the same people as `OWNER_SIGNERS`. Whoever can edit one could already list a key of their own, so a pin gives no one more than they have. Like the rest of `owner-trust` it is advisory.
 
-Operating rules (D9):
+Operating rules:
 
 - **(a) Pin only after a green run.** A pin is added only after a green `owner-trust` run that verified that exact commit by its signature (`bootstrap accepted signer=...`, with the notice naming its id). The workflow proposes the id in that notice and never writes `OWNER_BOOTSTRAP` itself; only a repository admin does, by hand.
 - **(b) Review each pin after a suspected compromise.** Every pin is reviewed one by one ([below](#after-a-suspected-compromise)). The key that signed a pinned commit is read from the commit's own signature, which stays in the commit, so nothing but the id is kept beside the pin. A pin is removed by deleting its line from `OWNER_BOOTSTRAP`. From then on `owner-trust` is red for that commit, until you sign a new bootstrap commit or pin it again.
