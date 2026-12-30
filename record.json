@@ -1,0 +1,22 @@
+{
+ "purpose": "Gate and CI of check-record/1: refusals that the security review asked for, and texts that can be read without the specification",
+ "started": "2026-12-30T18:39:30Z",
+ "goal": "Gate and CI of check-record/1: refusals that the security review asked for, and texts that can be read without the specification",
+ "plan": "",
+ "note": "",
+ "status": "active",
+ "lead": {
+  "id": "a7bf2a62-2df1-5135-b8d3-b051b6556e4d",
+  "instance": "d58d54383df2ace617bc21e9ee9b73f8",
+  "since": "2026-12-30T18:39:30Z",
+  "worktree": "2cdb56d93550c225"
+ },
+ "renewed_at": "2026-12-30T18:39:30Z",
+ "finished_at": null,
+ "updated_by": "a7bf2a62-2df1-5135-b8d3-b051b6556e4d",
+ "record": 2,
+ "rev": 1,
+ "updated_at": "2026-12-30T18:39:30Z",
+ "feature": "gate-publication",
+ "project": "qargi"
+}
