@@ -187,7 +187,7 @@ On exit 0 or 1 the last line of standard output is `check-record/1 WORD tree=TRE
 | 0 | `pass` (`run`, `check`) or `merged` (`merge`) |
 | 1 | any other word |
 | 2 | no key could be formed, or the call or its configuration is wrong: nothing is written and no status line is printed |
-| 128 plus the signal | the gate was stopped by SIGTERM, SIGINT or SIGHUP; no status line |
+| 128 plus the signal | the gate was stopped by SIGTERM, SIGINT or SIGHUP; no status line, unless the signal came after it was printed, and then it holds |
 
 ## Running another implementation
 

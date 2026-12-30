@@ -415,6 +415,25 @@ lands "$(g commit-tree "$MT" -p "$S1" -p "$SRC" -m cut)" "$mv; $hang"; end_left
 lands "$C" "$hang"; end_left
 { [ "$RC" = 143 ] && grep -qF "refs/heads/tgtm is still $S1. Look at it" "$T/e" && grep -q 'may still move it' "$T/e" && [ "$(tool_refs preview/)" = 0 ]; } \
   && ok "a signal before the merger moved it: the target is where it was, and may still move" || { no "signal before the move (rc=$RC)"; shown; }
+# a signal in the moment of the status line waits for its end: the line stands, and the message does not take it back
+out=$(python3 -I - "$ROOT/lib" 2>&1 <<'EOF'
+import os, signal, sys
+sys.path.insert(0, sys.argv[1])
+import gate as G, gate_merge
+G.SIGNALS.install()
+def status(word, key):
+    os.kill(os.getpid(), signal.SIGTERM)
+    print(word)
+G.status = status
+m = gate_merge.Merge(G, None, None, 'refs/heads/a', 'refs/heads/b', 'O', 'F', None, [])
+m.landing = 'T'
+try:
+    m.end('merged')
+except G.Terminated:
+    print(m.stopped())
+EOF
+)
+[ "$out" = $'merged\nthe status line was printed before, and it holds' ] && ok "a signal while the status line is printed: the line stands, and the message says that it holds" || no "signal at the status line: $out"
 # a record ref with a merge commit in its history: the run says that CI takes no pass of the tree while it is there, and its word stays
 BRG=$T/remg.git; mkbare "$BRG" || no "cannot make the bare remote $BRG"
 rungm() { gate run --repo "$R" --ledger "$T/LG" --private-root "$PR" --key "$KEY" --profiles "$P" --checks "$T/pass" --sandbox none --commit "$S1" --remote "$BRG"; }
