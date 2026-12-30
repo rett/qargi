@@ -195,6 +195,34 @@ with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "hermetic.sh"
     TOOL_DIRS = tuple(re.search(r'^TOOL_DIRS="([^"]*)"', _f.read(), re.M).group(1).split())
 
 
+def copy_tool(dest):
+    """Copies the entries of TOOL_DIRS of this checkout into dest, made if missing, as copy_tool of tests/hermetic.sh does; returns dest."""
+    src = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    os.makedirs(dest, exist_ok=True)
+    link_bytecode(dest)
+    for name in TOOL_DIRS:
+        at = os.path.join(src, name)
+        if os.path.isdir(at):
+            shutil.copytree(at, os.path.join(dest, name), symlinks=True, ignore=shutil.ignore_patterns("__pycache__"))
+        elif os.path.exists(at):
+            shutil.copy2(at, os.path.join(dest, name))
+    return dest
+
+
+def managed_settings_below(tool, base):
+    """The definition of claude-code in this copy of the tool looks for the administrator's settings below base and not at the root of the host, so that
+    those of the host decide no answer; no_managed_settings of tests/hermetic.sh does the same with a directory that is not there."""
+    path = os.path.join(tool, "lib", "providers", "claude-code.json")
+    with open(path, encoding="utf-8") as f:
+        doc = json.load(f)
+    for source in doc["barrier"]["hook_settings"]["sources"]["managed"]:
+        for key in ("path", "dir"):
+            if source.get(key, "").startswith("/"):
+                source[key] = base + source[key]
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(doc, f)
+
+
 # Waiting for a writer that is blocked on a lock. A fixed sleep guesses how long the writer takes to reach the lock: too short on a slow host
 # (the test then looks at a writer that has not blocked yet and passes or fails by chance), too long on a fast one. The kernel knows: a
 # process blocked on a lock is a line of /proc/locks that begins "N: ->" and carries the device and inode of the lock file.

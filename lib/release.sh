@@ -2408,6 +2408,7 @@ dry_after_plan() {
     [ ! -f "$DA_STATE/plans/$PLAN_ARG.json" ] || cp "$DA_STATE/plans/$PLAN_ARG.json" "$DRYTMP/plans/"
     QARGI_STATE=$DRYTMP python3 -I "$QARGI_TOOL/lib/refusal.py" basis scratch "$2" "$3" < "$PSF" 2>/dev/null || true
     DA_STATE=$DRYTMP step_gate "$1" "$2"
+    dry_go
     echo "the plan $2 is the one shown: the apply of $1 would go on"
   else step_gate "$1" "$2"; fi
   case $1 in
@@ -3471,6 +3472,7 @@ case $verb in
     [ -z "$pre_line" ] || echo "$pre_line"
     hn=$(hotfix_develop_note) && echo "warning: $hn"
     if [ -z "$APPROVED" ]; then
+      dry_go
       echo "plan token: $tok   (apply with: qargi release start $VER${HOTFIX:+ --hotfix}${date_given:+ --date $date_given}${ALLOW_EMPTY:+ --allow-empty-notes} --plan $tok --approved \"...\")"
       [ -n "$DRY_RUN" ] || exit 0
     fi
@@ -3618,7 +3620,7 @@ case $verb in
     [ -z "$PR_NUM" ] || echo "the pull request #$PR_NUM of $BR is open already: the push updates it (at $RTIP)"
     # with the attribution rule on, the rule and its keys are one more line of the token (TRAILER_LINE): a rule switched off or changed after the plan is a stale plan
     tok=$( { printf '%s\n' "$PROJ" "$BR" "$h" "$SD_LINE" "$planned_pr"; [ -z "$TRAILER_ON" ] || printf '%s\n' "$TRAILER_LINE"; [ -z "$join" ] || printf 'join\n%s\n' "$msha"; } | tee "$PSF" | plan_token --basis "project:name branch:ref head:sha push-dest:name pull-request:name${TRAILER_ON:+ trailer-policy:name} join:label master:sha" --verb "release push" --target "$PROJ:$VER")
-    if [ -z "$APPROVED" ]; then echo "plan token: $tok   (apply with: qargi release push $VER${HOTFIX:+ --hotfix} --plan $tok --approved \"...\")"; [ -n "$DRY_RUN" ] || exit 0; fi
+    if [ -z "$APPROVED" ]; then dry_go; echo "plan token: $tok   (apply with: qargi release push $VER${HOTFIX:+ --hotfix} --plan $tok --approved \"...\")"; [ -n "$DRY_RUN" ] || exit 0; fi
     [ -z "$DRY_RUN" ] || dry_after_plan push "$tok" "project branch head push-dest pull-request${TRAILER_ON:+ trailer-policy}${join:+ join master}"
     step_gate push "$tok"
     # the destination the approval covered, carried to the check right before the push: under the cut the one its record keeps (cut_push_why compared it at the
