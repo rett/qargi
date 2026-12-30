@@ -187,6 +187,32 @@ run runner --commit "$SG" --checks "$T/pass" --sandbox none
 { [ "$RC" = 2 ] && grep -q 'gitlink' "$T/e" && [ "$(records)" = "$before" ] && [ "$(subjects)" = 0 ] && ! grep -q '^check-record/1' "$T/o"; } \
   && ok "a subject tree with a gitlink is refused: exit 2, nothing written" || { no "gitlink subject (rc=$RC)"; shown; }
 
+# --- 9c-2. a profile that sets a PATH with an empty entry is refused as the caller's own is (fixture R22), by run and by merge
+SHA_DOT=$(python3 -I "$CRD/profile.py" write dot --dir "$P" --set "PATH=$PATH:")
+printf 'none %s\ndot %s\n' "$SHA_NONE" "$SHA_DOT" > "$T/sp"
+cp "$R/.check-record/allowed_signers" "$R/.check-record/envs" "$T/" && mkdir -p "$T/trust" && mv "$T/allowed_signers" "$T/envs" "$T/trust/" && mv "$T/sp" "$T/trust/sandbox_profiles"
+before=$(records)
+run runner --commit "$S1" --checks "$T/pass" --trust "$T/trust" --sandbox dot
+{ [ "$RC" = 2 ] && grep -q "PATH entry '' " "$T/e" && [ "$(records)" = "$before" ] && [ "$(subjects)" = 0 ] && [ -z "$(ls -A "$PR")" ]; } \
+  && ok "a PATH with an empty entry in the profile: exit 2, nothing written" || { no "profile PATH (rc=$RC)"; shown; }
+
+# --- 9c-3. the caller's PATH is judged before git, ssh-keygen or anything else is looked up there, in every verb and also when the profile has a PATH of its own
+SHA_SETP=$(python3 -I "$CRD/profile.py" write setp --dir "$P" --set "PATH=$PATH")
+printf 'none %s\nsetp %s\n' "$SHA_NONE" "$SHA_SETP" > "$T/trust/sandbox_profiles"
+mkdir "$T/cwd"; for f in git ssh-keygen; do printf '#!/bin/sh\necho "$0" >> "%s"\nexec "%s" "$@"\n' "$T/ran" "$(command -v "$f")" > "$T/cwd/$f"; chmod 755 "$T/cwd/$f"; done
+says_how() { grep -qF 'start the gate with a PATH without it (leave the virtual environment, or `env PATH=... qargi gate ...`)' "$T/e" && ! grep -q '^usage' "$T/e"; }
+incwd() { (cd "$T/cwd" && PATH=.:$PATH python3 -I "$ROOT/lib/gate.py" "$@"); }
+for v in "run --commit $S1 --checks $T/pass --key $KEY --profiles $P --trust $T/trust --sandbox setp" "check --commit $S1 --checks $T/pass" gc-subjects \
+         "merge --into main --from main --checks $T/pass --key $KEY -- true {expect-tree}"; do
+  rm -f "$T/ran"
+  # shellcheck disable=SC2046,SC2086
+  run incwd ${v%% *} --repo "$R" --ledger "$L" $(cut -s -d' ' -f2- <<<"$v")
+  { [ "$RC" = 2 ] && grep -q "PATH entry '\.' " "$T/e" && says_how && [ ! -e "$T/ran" ]; } && ok "PATH=.:... with gate ${v%% *}: exit 2 before a program is started from there" \
+    || { no "PATH=. with ${v%% *} (rc=$RC, started: $(sort "$T/ran" 2>/dev/null | uniq -c | tr '\n' ' '))"; shown; }
+done
+rm -f "$T/ran"; run incwd key --key "$KEY"
+{ [ "$RC" = 2 ] && says_how && [ ! -e "$T/ran" ]; } && ok "and with gate key" || { no "PATH=. with key (rc=$RC)"; shown; }
+
 # --- 9d. an error between the pending record and the first step that is not an OSError (a ValueError planted in the making of the
 # private clone) is an aborted run as well: error, exit 1, an aborted record, so the key has no verdict and the next run passes
 printf 'a true\nb true\n' > "$T/abort"
@@ -223,7 +249,24 @@ printf 'none %s\ndefault %s\nwb %s\n' "$SHA_NONE" "$SHA_DEFAULT" "$SHA_WB" > "$T
 run gate run --repo "$WT" --ledger "$T/LW2" --private-root "$PR" --key "$KEY" --profiles "$P" --trust "$T/trust2" --commit "$S1" --checks "$T/pass" --sandbox wb
 { [ "$RC" = 2 ] && grep -q "lies inside the protected path .*/r$" "$T/e" && [ ! -e "$T/LW2" ]; } \
   && ok "the main working tree of a linked worktree is protected: a bind inside it is refused, exit 2, nothing written" || { no "bind inside the main working tree (rc=$RC)"; shown; }
-g worktree remove --force "$WT"; rm -rf "$R/bindme" "$P/wb.json"
+# the refusal of a PATH says what to do: for the caller's, for the profile's and for an overlay bind
+mkdir -p "$WT/.venv/bin"
+for v in "run --commit $S1 --key $KEY --profiles $P --sandbox none" "check --commit $S1" \
+         "merge --into main --from main --key $KEY --profiles $P --sandbox none -- true {expect-tree}"; do
+  # shellcheck disable=SC2046,SC2086
+  run env PATH="$WT/.venv/bin:$PATH" python3 -I "$ROOT/lib/gate.py" ${v%% *} --repo "$R" --ledger "$T/LW3" --checks "$T/pass" $(cut -s -d' ' -f2- <<<"$v")
+  { [ "$RC" = 2 ] && grep -qF "PATH entry '$WT/.venv/bin' " "$T/e" && says_how && [ ! -e "$T/LW3" ]; } \
+    && ok "gate ${v%% *} with the virtual environment of a worktree on PATH: the refusal says to leave it" || { no "PATH advice of ${v%% *} (rc=$RC)"; shown; }
+done
+SHA_WP=$(python3 -I "$CRD/profile.py" write wp --dir "$P" --set "PATH=$WT/.venv/bin:$PATH")
+SHA_OP=$(python3 -I "$CRD/profile.py" write op --dir "$P" --bind "overlay:$T/cache" --set "PATH=$T/cache:$PATH")
+printf 'none %s\nwp %s\nop %s\n' "$SHA_NONE" "$SHA_WP" "$SHA_OP" > "$T/trust2/sandbox_profiles"
+for v in "wp take it out of the PATH in env.set of the profile wp" "op bind only the part of the cache that holds no programs"; do
+  run gate run --repo "$R" --ledger "$T/LW3" --private-root "$PR" --key "$KEY" --profiles "$P" --trust "$T/trust2" --commit "$S1" --checks "$T/pass" --sandbox "${v%% *}"
+  { [ "$RC" = 2 ] && grep -qF "a tool; ${v#* }" "$T/e" && ! grep -q '^usage' "$T/e" && [ ! -e "$T/LW3" ]; } \
+    && ok "a PATH of the profile ${v%% *}: the refusal says '${v#* }'" || { no "PATH advice for the profile ${v%% *} (rc=$RC)"; shown; }
+done
+g worktree remove --force "$WT"; rm -rf "$R/bindme" "$P"/{wb,wp,op}.json
 
 # --- 10. sandboxed runs, where unprivileged namespaces work
 if command -v bwrap >/dev/null && bwrap --unshare-user --unshare-pid --dev-bind / / true 2>/dev/null; then
@@ -342,6 +385,14 @@ tgt=$(g rev-parse tgt)
 run merge
 { [ "$RC" = 1 ] && word refused && grep -q 'already merged' "$T/e" && [ "$(g rev-parse tgt)" = "$tgt" ]; } \
   && ok "the same merge again is refused, exit 1, and the target stays" || { no "second merge (rc=$RC)"; shown; }
+# a record ref with a merge commit in its history: the run says that CI takes no pass of the tree while it is there, and its word stays
+BRG=$T/remg.git; mkbare "$BRG" || no "cannot make the bare remote $BRG"
+rungm() { gate run --repo "$R" --ledger "$T/LG" --private-root "$PR" --key "$KEY" --profiles "$P" --checks "$T/pass" --sandbox none --commit "$S1" --remote "$BRG"; }
+run rungm; ref=refs/check-record/1/$TREE_S1; tip=$(git -C "$BRG" rev-parse "$ref")
+{ [ "$RC" = 0 ] && ! grep -q 'more than one parent' "$T/e"; } && ok "(setup) a record ref with no merge gives no warning" || { no "run --remote (rc=$RC)"; shown; }
+two=$(g commit-tree "$tip^{tree}" -m 'another root') && mc=$(g commit-tree "$tip^{tree}" -p "$tip" -p "$two" -m 'a merge') && g push -q "$BRG" "$mc:$ref"
+run rungm
+{ [ "$RC" = 0 ] && word pass && grep -q "more than one parent in its history ($mc)" "$T/e"; } && ok "a merge commit in the record ref is named on standard error" || { no "merge in the record ref (rc=$RC)"; shown; }
 # merge --remote: a merge of its own (tgt2 gets src2 = S1 plus side2.txt) against a bare remote that holds main and a tag: it lands
 # locally, and the remote gets the records of the merge tree as one new root commit of refs/check-record/1/<merge tree>, a fast-forward
 # from nothing, with no branch or tag of the remote changed or added (the merged branch is not pushed)
@@ -364,6 +415,36 @@ mtip=$(git -C "$BRM" rev-parse -q --verify "refs/check-record/1/$MT2^{commit}" 2
   && ok "the mirror holds the pending and the pass record, and the repository keeps the same tip" || no "the mirror: $(git -C "$BRM" ls-tree -r --name-only "$mtip" 2>/dev/null | tr '\n' ' ')"
 [ "$(rrefs "$BRM")" = "$(printf '%s\nrefs/check-record/1/%s %s' "$remm_before" "$MT2" "$mtip" | LC_ALL=C sort)" ] \
   && ok "the merge's push adds the record ref only: no branch or tag of the remote is changed, added or removed" || no "the remote's refs: $(rrefs "$BRM" | tr '\n' ' ')"
+
+# a merge that removes a submodule: the target's tree (SG, section 9c) holds one and is never checked out for a step, the merged tree has none
+subbed() { gate merge --repo "$R" --ledger "$T/LM3" --private-root "$PR" --key "$KEY" --profiles "$P" --checks "$T/pass" --sandbox none \
+  --into tgt3 --from "$1" -- "$T/merger" "$R" tgt3 "$1" '{expect-tree}' '{expect-base}'; }
+g update-ref refs/heads/tgt3 "$SG" && g update-ref refs/heads/nosub "$(g commit-tree "$TREE_S1" -p "$SG" -m 'the submodule removed')"
+GIT_INDEX_FILE=$mi g read-tree "$SG"
+GIT_INDEX_FILE=$mi g update-index --add --cacheinfo "100644,$(printf 'side3\n' | g hash-object -w --stdin),side3.txt"
+g update-ref refs/heads/keepsub "$(g commit-tree "$(GIT_INDEX_FILE=$mi g write-tree)" -p "$SG" -m side3)"
+run subbed keepsub
+{ [ "$RC" = 2 ] && grep -q 'gitlink' "$T/e" && [ ! -e "$T/LM3" ] && [ "$(g rev-parse tgt3)" = "$SG" ] && [ "$(tool_refs preview/)$(subjects)" = 00 ] && [ -z "$(ls -A "$PR")" ]; } \
+  && ok "a merge whose tree still holds the target's submodule is refused: exit 2, nothing written or left" || { no "merge that keeps a submodule (rc=$RC)"; shown; }
+run subbed nosub
+{ [ "$RC" = 0 ] && word merged && [ "$(g rev-parse 'tgt3^{tree}')" = "$TREE_S1" ]; } \
+  && ok "a merge that removes the target's submodule is gated and landed" || { no "merge that removes a submodule (rc=$RC)"; shown; }
+
+# --- 11c. the machine's attributes file does not count in the private clone. /etc is another one here, in a mount namespace; plain git is asked too, to show that the file counts
+sysattr=$(git var GIT_ATTR_SYSTEM 2>/dev/null) || sysattr=/etc/gitattributes
+printf '* text eol=crlf\n' > "$T/sysattr"
+in_etc() { bwrap --dev-bind / / --tmpfs "$(dirname "$sysattr")" --ro-bind "$T/sysattr" "$sysattr" "$@"; }
+if in_etc true 2>/dev/null; then
+  run in_etc git -C "$R" check-attr eol one.txt
+  { [ "$RC" = 0 ] && [ "$LAST" = "one.txt: eol: crlf" ]; } && ok "(setup) git reads the attributes file of the machine" || { no "the stand-in for $sysattr (rc=$RC)"; shown; }
+  run in_etc python3 -I -c 'import sys
+sys.path.insert(0, sys.argv[1])
+import gate
+sys.stdout.buffer.write(gate.git(sys.argv[2], "check-attr", "eol", "one.txt", clone=True)[1])' "$ROOT/lib" "$R"
+  { [ "$RC" = 0 ] && [ "$LAST" = "one.txt: eol: unspecified" ]; } && ok "git in the private clone does not" || { no "attributes in the private clone (rc=$RC)"; shown; }
+else
+  echo "skip the machine's attributes file: a mount namespace (bwrap) is not available here"
+fi
 
 # --- 12. the guard: a member runs gate check only
 guard() { jq -nc --arg c "$1" '{tool_name:"Bash", tool_input:{command:$c}, cwd:"/"}' | HOME=$T/gh QARGI_CONF=$T/gc "$Q" __guard >"$T/g" 2>&1; }

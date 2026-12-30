@@ -9,7 +9,8 @@ Usage:
   verify-record.py audit LEDGER
   verify-record.py ci    --repo R --commit C --target T --require-objects [--ref REF] (--digest D | --checks FILE [--pin FILE]...)
                          [--env E]
-  verify-record.py bootstrap --repo R --commit C --owner-signers FILE [--policy qargi-owner --principal P --application A [--pins PINS]]
+  verify-record.py bootstrap --repo R --commit C --target T --owner-signers FILE
+                         [--policy qargi-owner --principal P --application A [--pins PINS]]
 
 key (spec 11.1, 11.2): verifies every record file of one key directory and prints its verdict. KEYDIR is
 LEDGER/check-record-1/<tree>/<base or root>/<digest>/<env>; with --ledger and the four key values it is built from them. The trust
@@ -26,26 +27,26 @@ Every mode reads --repo without replacement objects; a graft file that is not em
 audit (spec 11.5): checks the ledger chain of LEDGER (the directory that holds check-record-1/). Prints `audit intact N` or one
 `broken: why` line per problem and `audit broken N`. Exit 0 intact, 1 broken, 2 usage.
 
-ci (spec 11.4, items 1 to 8): decides whether CI accepts commit C. The trust set is read from --target, the head of
-the target branch before the push or the base of the pull request (never an override). The record ref (--ref, default refs/check-record/1/<tree of C>) is read from --repo
-with its first-parent history, which item 8 (late roots) needs. Prints `reject: why` lines, then `ci accepted|rejected
+ci (spec 11.4, items 1 to 8): decides whether CI accepts commit C. The trust set is read from --target, the head of the target
+branch before the push or, for a pull request, the present head of its target branch (never an override). The decision holds for C on that
+target alone: the branch moves from T to exactly C, or it is void. The record ref (--ref, default
+refs/check-record/1/<tree of C>) is read from --repo with its first-parent history, which item 8 (late roots) needs. --env (default none) comes from
+the project, not from trying the listed ones. Prints `reject: why` lines, then `ci accepted|rejected
 verdict=WORD tree=... base=... digest=... env=...` where WORD is the key's mirror verdict. Exit 0 accepted, 1 rejected, 2 usage.
---target and --require-objects are required (ERRATA.md E4). Without the first the commit's own parent would choose the trust set. With the
-second a record whose subject commit is not in --repo is invalid; the key mode has it as an option.
+--target and --require-objects are required, and what is refused beyond items 1 to 8 is in ERRATA.md E4. With --digest a trusted signer's
+record is taken at its word for the steps that ran.
 
 bootstrap (spec 10.4): decides whether commit C lands under the owner-signed bootstrap rule. FILE is the owner signers file
 (an ssh allowed signers file, held outside the repository); C's signature must be an SSH signature (namespace git) of one of
-its keys. Prints `bootstrap accepted` or `bootstrap rejected: why`. Exit 0 accepted, 1 rejected, 2 usage.
+its keys, and C's one parent must be --target (ERRATA.md E4). Prints `bootstrap accepted` or `bootstrap rejected: why`. Exit 0 accepted, 1 rejected, 2 usage.
 
 bootstrap --policy qargi-owner (ERRATA.md E2; not part of the spec, which the mode without --policy reads unchanged): items 1 and 2
 as above, and item 3 under qargi's owner rules. The commit is named by its full object id; its bytes are hashed again (bytes that
 are not the object C are exit 2). The signature must be by one fixed
 principal P (no loop over the principals the file lists), in namespace git, from a key of one of three types: sk-ssh-ed25519@openssh.com
 or sk-ecdsa-sha2-nistp256@openssh.com with the application A and the flags touch and PIN (flags & 0x05 == 0x05), or a software
-ssh-ed25519 key (no flags; the accepted line says `software key: no touch or PIN`). FILE must hold only lines of the grammar
-    PRINCIPAL namespaces="NS[,NS]"[,valid-before="YYYYMMDD"] TYPE BASE64 [COMMENT]
-(literal principal and namespaces, owner namespaces only, one comma-separated options field, a calendar date that ends the line at
-00:00:00 UTC, each key once, no software key for qargi-grant/1); none of its keys may be a key of the commit's allowed_signers. The
+ssh-ed25519 key (no flags; the accepted line says `software key: no touch or PIN`). FILE must hold only lines of the grammar of
+E2, and none of its keys may be a key of the commit's allowed_signers. The
 signature is parsed whole (every length bounded, every level consumed) before ssh-keygen verifies the same bytes at the current
 time. A refusal is `bootstrap rejected: item 3: policy qargi-owner: CODE: why` (CODE as in qargi's owner_sig.py); acceptance is
 `bootstrap accepted signer=P policy=qargi-owner type=T key=SHA256:... flags=0xNN|none signers=sha256:... (what the flags say)`.
@@ -312,6 +313,16 @@ class Git:
             raise Usage('the history of %s is incomplete (a shallow fetch): its oldest commit names a parent' % rev)
         return commits
 
+    def broken_trust(self, rev, workdir):
+        """Why REV has a .check-record entry and no valid trust set, or None."""
+        if not self.ls_tree(rev, '.check-record', recursive=False):
+            return None
+        try:
+            Trust.from_rev(self, rev, workdir)
+        except TrustError as e:
+            return str(e)
+        return None
+
 
 class Signers:
     """The trusted allowed signers, as a file ssh-keygen reads, and the signature checks of spec 10.2."""
@@ -403,14 +414,20 @@ def parse_envs(data):
 
 class Trust:
     def __init__(self, files, workdir):
-        """FILES: {name: bytes or None} for the three files of spec 10.3."""
+        """FILES: {name: bytes or None} for the three files of spec 10.3. ERRATA.md E4 condition 13 says what each has to list."""
         for name in TRUST_FILES:
             if files.get(name) is None:
                 raise TrustError('the trust set has no .check-record/%s' % name)
         signer_lines = parse_signers(files['allowed_signers'])
         self.profiles = parse_profiles(files['sandbox_profiles'])
         self.envs = parse_envs(files['envs'])
-        self.signers = Signers(('\n'.join(signer_lines) + '\n').encode() if signer_lines else b'', workdir)
+        if not signer_lines:
+            raise TrustError('.check-record/allowed_signers lists no signer')
+        if all(name == 'none' for name, _ in self.profiles):
+            raise TrustError('.check-record/sandbox_profiles lists no profile other than none')
+        if not self.envs:
+            raise TrustError('.check-record/envs lists no env')
+        self.signers = Signers(('\n'.join(signer_lines) + '\n').encode(), workdir)
 
     @classmethod
     def from_dir(cls, d, workdir):
@@ -1202,13 +1219,13 @@ def late_check(mirror, first):
     return late
 
 
-def mirror_key_verdict(mirror, tree, mkey, trust, git, late):
+def mirror_key_verdict(mirror, tree, mkey, trust, git, late, checks=None):
     """Spec 11.4: the mirror verdict of one key path, and {principal: KeyResult}."""
     base, digest, env = mkey
     key = (tree, None if base == 'root' else base, digest, env)
     results = {}
     for principal, entries in sorted(mirror.keys.get(mkey, {}).items()):
-        ctx = Ctx(trust, key, git=git, require_objects=True, lock='free', principal=principal, late=late)
+        ctx = Ctx(trust, key, git=git, require_objects=True, checks=checks, lock='free', principal=principal, late=late)
         results[principal] = verify_keydir(entries, ctx)
     words = [r.verdict for r in results.values()]
     for w in ('fail', 'invalid', 'pass'):
@@ -1242,7 +1259,7 @@ def principal_audit(mirror):
 
 def cmd_ci(a, workdir):
     if not a.target:
-        raise Usage("ci: --target is missing: give the head of the target branch before the push, or the base of the pull request. The trust "
+        raise Usage("ci: --target is missing: give the head of the target branch before the push or, for a pull request, the present head of its target branch. The trust "
                     "set is read there; read from the commit's own parent, a push of two commits could bring its own signer, and so could one for which the caller computes COMMIT^")
     if not a.require_objects:
         raise Usage('ci: --require-objects is missing: a CI must find the subject commit of every record in --repo (spec 11.4, rev 3 D4), or a '
@@ -1256,10 +1273,10 @@ def cmd_ci(a, workdir):
     if a.digest:
         if not HEX64.match(a.digest):
             raise Usage('--digest is not a hex64')
-        digest = a.digest
+        digest, checks = a.digest, None
     elif a.checks:
-        file_sha, pins, _, _ = read_checks(a.checks, a.pin)
-        digest = checks_digest(file_sha, pins)
+        checks = read_checks(a.checks, a.pin)
+        digest = checks_digest(checks[0], checks[1])
     else:
         raise Usage('ci: give --digest or --checks')
     if not ENV.match(a.env):
@@ -1281,6 +1298,9 @@ def cmd_ci(a, workdir):
     target = git.commit(a.target)
     if target is None:
         raise Usage('--target %s is not a commit' % a.target)
+    broken = git.broken_trust(c, workdir)
+    if broken:
+        reasons.append("the commit's own tree has a .check-record entry and no valid trust set (%s): no commit on it could be gated" % broken)
     try:
         trust = Trust.from_rev(git, target, workdir)
     except TrustError as e:
@@ -1305,6 +1325,9 @@ def cmd_ci(a, workdir):
     reasons += ['the mirror file %s does not belong at its place: %s' % (ascii(p), why) for p, why in astray[:5]]
     if len(astray) > 5:
         reasons.append('%d more mirror files do not belong at their place' % (len(astray) - 5))
+    merges = [m for m in git.first_parent_history(tip) if len(git.parents(m)) > 1]
+    if merges:
+        reasons.append('the history of the record ref holds a commit with more than one parent: %s' % ', '.join(merges[:5]))
     # item 8 is part of every mirror verdict: a pass from a late root is invalid
     root = first_root(git, tip)
     if mirror.records and root is None:
@@ -1312,7 +1335,7 @@ def cmd_ci(a, workdir):
                        'record adds no root, several, or an entry that cannot be read, or a commit of the history holds a directory '
                        'with the all-zero id')
     late = late_check(mirror, root)
-    word, results = mirror_key_verdict(mirror, tree, (base, digest, a.env), trust, git, late)
+    word, results = mirror_key_verdict(mirror, tree, (base, digest, a.env), trust, git, late, checks)
     for principal, res in sorted(results.items()):
         for r in res.records:
             if not r.valid:
@@ -1862,10 +1885,16 @@ def cmd_bootstrap(a, workdir):
             raise Usage('--application %r is not printable ASCII' % a.application)
     elif a.principal is not None or a.application is not None or a.pins is not None:
         raise Usage('--principal, --application and --pins belong to --policy %s' % OWNER_POLICY)
+    if not a.target:
+        raise Usage('bootstrap: --target is missing: give the head of the target branch before the push or, for a pull request, the present head of its target branch. '
+                    'Without it nothing says that the signed commit is the only one that lands')
     git = Git(a.repo)
     c = git.commit(a.commit)
     if c is None:
         raise Usage('%s is not a commit' % a.commit)
+    target = git.commit(a.target)
+    if target is None:
+        raise Usage('--target %s is not a commit' % a.target)
     if policy and c != a.commit:
         raise Usage('--policy %s takes the full object id of the commit, not %r' % (OWNER_POLICY, a.commit))
     try:
@@ -1882,6 +1911,8 @@ def cmd_bootstrap(a, workdir):
     parents = git.parents(c)
     if len(parents) != 1:
         return reject('item 1: the commit has %d parents, not one' % len(parents))
+    if parents[0] != target:
+        return reject("item 1: the commit's one parent %s is not the target %s" % (parents[0], target))
     if git.ls_tree(parents[0], '.check-record', recursive=False):
         return reject('item 1: the parent already has a .check-record entry; a change to the trust set goes through the gate')
     # --ignore-submodules=none: the .gitmodules of the checkout of --repo can have `ignore = all`, which leaves a gitlink out of the comparison
@@ -1966,7 +1997,7 @@ def parser():
     b = sub.add_parser('bootstrap', allow_abbrev=False)
     for opt in ('--repo', '--commit', '--owner-signers'):
         b.add_argument(opt, required=True)
-    for opt in ('--policy', '--principal', '--application', '--pins'):
+    for opt in ('--target', '--policy', '--principal', '--application', '--pins'):
         b.add_argument(opt)
     return p
 

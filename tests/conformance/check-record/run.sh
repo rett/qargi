@@ -280,7 +280,7 @@ fx_K01() {
   grep -q -- "--ledger $L " "$FX/stub.args" || fail "--ledger is not added"
   grep -q -- "--sandbox none" "$FX/stub.args" || fail "--sandbox none is lost"
   ! grep -q -- "--sandbox fix" "$FX/stub.args" || fail "--sandbox fix is added over --sandbox none"
-  ! grep -q '^GATE_SECOND_IMPL=' "$FX/stub.env" || fail "GATE_SECOND_IMPL reaches the implementation"
+  ! grep -q '^GATE_OTHER_IMPL=' "$FX/stub.env" || fail "GATE_OTHER_IMPL reaches the implementation"
   ! grep -q '^GIT_CONFIG_GLOBAL=' "$FX/stub.env" || fail "GIT_CONFIG_GLOBAL reaches the implementation"
   grep -q "^HOME=$FX/home\$" "$FX/stub.env" || fail "HOME is not the scratch home"
   test -f "$FIX_SECRET" || fail "no secret.txt"
@@ -431,7 +431,7 @@ EOF
 echo "output at load time"
 EOF
   local -a ev=(env CR_GROUPS_DIR="$g" CR_KEYS="$CR_KEYS" GATE_IMPL="sh $T/stub.sh" CR_FORCE_NS=1 CR_FORCE_OVERLAY=1 CR_SCRATCH_BASE="$T/scratch" CR_TIMEOUT=6 CR_KILL_AFTER=1 \
-               GATE_SECOND_IMPL=leak CR_PASS_ENV=GATE_SECOND_IMPL CR_VERIFY="$T/vstub.py" bash "$CR_DIR/run.sh")
+               GATE_OTHER_IMPL=leak CR_PASS_ENV=GATE_OTHER_IMPL CR_VERIFY="$T/vstub.py" bash "$CR_DIR/run.sh")
   st_run() { out=$("${ev[@]}" "$@" 2>"$T/stderr"); rc=$?; }
 
   st_run --list --group K,C

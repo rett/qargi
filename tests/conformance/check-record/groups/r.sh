@@ -1,9 +1,9 @@
 # shellcheck shell=bash source=../lib.sh
-# Group R of the check-record/1 conformance suite: run semantics (spec 6.1 to 6.3; fixtures-plan section 5, 23 fixtures).
+# Group R of the check-record/1 conformance suite: run semantics (spec 6.1 to 6.3; fixtures-plan section 5, 23 fixtures; R22 to R24 are new).
 #
 # Every fixture runs the implementation through gate/gate_raw of lib.sh, so it holds for any implementation of the verbs of spec
-# section 13. Nothing here reads qargi's own code: the expected behaviour is the spec's (rev 2) with the agreed changes of
-# rev3-delta.md. A fixture that does not name a sandbox runs under the harness profile fix (a sandboxed profile, section 6.4).
+# section 13. Nothing here reads qargi's own code: the expected behaviour is the spec's (revision 3).
+# A fixture that does not name a sandbox runs under the harness profile fix (a sandboxed profile, section 6.4).
 #
 # Rev3 delta: none of D1 to D8 changes an assertion of this group. D8 is what R07 relies on: the harness profile fix passes exactly 16
 # names, the cap of section 6.4. D1 (empty /run, /tmp, $XDG_RUNTIME_DIR and a private network namespace) does not touch what these
@@ -61,7 +61,7 @@ r_bg() {
   local name=$1; shift
   cr_impl_env
   need_ns
-  ( exec env -u GIT_CONFIG_GLOBAL -u GIT_CONFIG_NOSYSTEM -u GATE_SECOND_IMPL -u GATE_IMPL "${R_ENV[@]}" "${IMPL[@]}" "$@" >"$FX/bg.$name.out" 2>"$FX/bg.$name.err" </dev/null ) &
+  ( exec env -u GIT_CONFIG_GLOBAL -u GIT_CONFIG_NOSYSTEM -u GATE_OTHER_IMPL -u GATE_IMPL "${R_ENV[@]}" "${IMPL[@]}" "$@" >"$FX/bg.$name.out" 2>"$FX/bg.$name.err" </dev/null ) &
   BG_PID=$!
   echo "$BG_PID" > "$FX/bg.$name.pid"
 }
@@ -426,4 +426,93 @@ fx_R21() {
   r_expect_pass
   expect_eq "$(ls -A "$pr2")" "" "the private root after the call"
   r_after pass 0
+}
+
+# ERRATA.md E4 condition 9: an empty or relative entry of the step's PATH, or one below /proc, lets the tree supply bash (S2 holds an
+# executable `bash` that exits 0). run and merge exit 2 and name the entry; nothing is written and no step runs.
+fx_R22() {
+  local e s2 blob t impl=$GATE_IMPL idx=$W/r22.idx
+  mkfixrepo
+  r_lines 'a false'
+  blob=$(printf '#!/bin/sh\nexit 0\n' | cr_git -C "$REPO" hash-object -w --stdin) &&
+    GIT_INDEX_FILE=$idx cr_git -C "$REPO" read-tree "$S1" &&
+    GIT_INDEX_FILE=$idx cr_git -C "$REPO" update-index --add --cacheinfo "100755,$blob,bash" --cacheinfo "100755,$blob,bin/bash" &&
+    t=$(GIT_INDEX_FILE=$idx cr_git -C "$REPO" write-tree) &&
+    s2=$(cr_git -C "$REPO" commit-tree "$t" -p "$S1" -m 'a tree with a bash of its own') || fail "cannot build the subject"
+  cr_git -C "$REPO" update-ref refs/heads/dev "$S1" && cr_git -C "$REPO" update-ref refs/heads/feat "$s2" || fail "cannot set the branches"
+  snap_ledger
+  for e in ":$PATH" ".:$PATH" "bin:$PATH" "/proc/self/cwd:$PATH" "//proc/self/cwd/bin:$PATH"; do
+    GATE_IMPL="env PATH=$e $impl"
+    gate run --commit "$s2" --checks "$CHECKS"
+    expect_status 2 -
+    expect_ledger_unchanged
+    grep -qF "PATH entry '${e%%:*}'" "$ERR" || fail "the message does not name the entry '${e%%:*}': $(cr_tail "$ERR")"
+  done
+  for e in "$PATH:" "${PATH%%:*}::$PATH"; do
+    GATE_IMPL="env PATH=$e $impl"
+    gate run --commit "$s2" --checks "$CHECKS"
+    expect_status 2 -
+  done
+  GATE_IMPL="env PATH=:$PATH $impl"
+  gate merge --into dev --from feat --checks "$CHECKS" -- touch "$W/merger-ran"
+  expect_status 2 -
+  expect_ledger_unchanged
+  expect_no_file "$W/merger-ran" "the merger ran (its marker)"
+  GATE_IMPL=$impl
+  gate run --commit "$s2" --checks "$CHECKS"
+  expect_status 1 fail
+}
+
+# ERRATA.md E4 condition 9: an entry of PATH that ends up in a working tree of the repository, in its git directory or in the directory of
+# the step is refused, also through a link. S2 holds a `cmp` that exits 0, and a linked worktree has S2 checked out: with it the failing
+# check would pass. A link that leads somewhere else is no reason to refuse.
+fx_R23() {
+  local e s2 impl=$GATE_IMPL wt=$W/r23-wt
+  mkfixrepo
+  r_lines 'a cmp -s /etc/passwd /dev/null'
+  mkdir -p "$W/r23-tree/bin" "$W/r23-tools" && printf '#!/bin/sh\nexit 0\n' > "$W/r23-tree/bin/cmp" && chmod 755 "$W/r23-tree/bin/cmp" || fail "cannot make the tool"
+  s2=$(GIT_INDEX_FILE=$W/r23.idx && export GIT_INDEX_FILE && cr_git -C "$REPO" read-tree "$S1" &&
+    cr_git -C "$REPO" update-index --add --cacheinfo "100755,$(cr_git -C "$REPO" hash-object -w "$W/r23-tree/bin/cmp"),bin/cmp" &&
+    cr_git -C "$REPO" commit-tree "$(cr_git -C "$REPO" write-tree)" -p "$S1" -m 'a tree with a cmp of its own') || fail "cannot build the subject"
+  cr_git -C "$REPO" worktree add -q --detach "$wt" "$s2" || fail "cannot make the linked worktree"
+  ln -s "$wt/bin" "$W/r23-link" && ln -s /proc/self/cwd "$W/r23-cwd" && ln -s "$W/r23-tools" "$W/r23-fine" || fail "cannot make the links"
+  snap_ledger
+  for e in "$wt/bin" "$wt" "$REPO/bin" "$REPO/.git" "$W/r23-link" "$W/r23-cwd/bin" /dev/fd/../cwd/bin; do
+    GATE_IMPL="env PATH=$e:$PATH $impl"
+    gate run --commit "$s2" --checks "$CHECKS"
+    expect_status 2 -
+    expect_ledger_unchanged
+    grep -qF "PATH entry '$e'" "$ERR" || fail "the message does not name the entry $e: $(cr_tail "$ERR")"
+  done
+  GATE_IMPL="env PATH=$W/r23-fine:$PATH $impl"
+  gate run --commit "$s2" --checks "$CHECKS"
+  expect_status 1 fail
+}
+
+# ERRATA.md E4 condition 9: what a step writes into an overlay bind is there for the next step, so an entry of PATH that is, contains or lies
+# in one is refused: step a would leave the `cmp` of step b there. An entry of the profile counts like the caller's.
+fx_R24() {
+  local e bz sz sha dir=$FIX_CACHE/bin impl=$GATE_IMPL
+  need_ns
+  need_overlay
+  mkfixrepo
+  mkdir -p "$dir" && mkz || fail "mkz failed"
+  r_lines 'a mkdir -p "$FIX_CACHE/bin" && printf "#!/bin/sh\nexit 0\n" > "$FIX_CACHE/bin/cmp" && chmod 755 "$FIX_CACHE/bin/cmp"' 'b cmp -s /etc/passwd /dev/null'
+  snap_ledger
+  for e in "$dir" "$FIX_CACHE" "$(dirname "$FIX_CACHE")"; do
+    GATE_IMPL="env PATH=$e:$PATH $impl"
+    gate run --commit "$SZ" --checks "$CHECKS" --sandbox cache-ov
+    expect_status 2 -
+    expect_ledger_unchanged
+    grep -qF "PATH entry '$e'" "$ERR" || fail "the message does not name the entry $e: $(cr_tail "$ERR")"
+  done
+  GATE_IMPL=$impl
+  sha=$(profile ovpath --pass-fix --bind "overlay:$FIX_CACHE" --set "PATH=$dir:$PATH") || fail "cannot write the profile"
+  bz=$(mkc "$REPO" "$BZ" 'base listing ovpath' ".check-record/sandbox_profiles=default $SHA_DEFAULT\novpath $sha\n") &&
+    sz=$(mkc "$REPO" "$bz" 'subject' 'sz.txt=subject\n') || fail "cannot build the subject"
+  gate run --commit "$sz" --checks "$CHECKS" --sandbox ovpath
+  expect_status 2 -
+  expect_ledger_unchanged
+  gate run --commit "$SZ" --checks "$CHECKS" --sandbox cache-ov
+  expect_status 1 fail
 }

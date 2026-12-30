@@ -71,6 +71,10 @@ def git(repo, *args, data=None, **extra):
     return p.stdout.decode().strip()
 
 
+def first_parent(repo, commit):
+    return git(repo.path, '--no-replace-objects', 'rev-parse', commit + '^1')
+
+
 class Keys:
     """Copies of the test keys at mode 0600 (git keeps them at 0644)."""
 
@@ -1212,8 +1216,8 @@ class Bootstrap(unittest.TestCase):
         files.update({'.check-record/' + k: v for k, v in tf.items()})
         return files
 
-    def boot(self, c, repo=None):
-        rc, out, err = self.w.verify('bootstrap', '--repo', (repo or self.repo).path, '--commit', c,
+    def boot(self, c, repo=None, target=None):
+        rc, out, err = self.w.verify('bootstrap', '--repo', (repo or self.repo).path, '--commit', c, '--target', target or first_parent(repo or self.repo, c),
                                      '--owner-signers', self.owner_signers)
         return rc, out + err
 
@@ -1248,6 +1252,22 @@ class Bootstrap(unittest.TestCase):
         c2 = git(self.repo.path, 'hash-object', '-t', 'commit', '-w', '--stdin', data=raw.replace(b'Add the', b'Add a'))
         rc, out = self.boot(c2)
         self.assertEqual(rc, 1, out)
+
+    def test_the_target(self):
+        """Y32: the commit's one parent is the target; Y33: a call without a target decides nothing."""
+        r = self.repo
+        r1 = r.commit({'tracked.txt': b'tracked\n', 'evil.txt': b'evil\n'}, [r.r0], 'not gated')
+        r2 = r.commit({'tracked.txt': b'tracked\n', 'evil.txt': b'evil\n', 'b': b'b\n'}, [r1], 'moved on')
+        c = self.signed(dict(self.trust_added(), **{'evil.txt': b'evil\n'}), [r1])
+        for target in (r.r0, r2, c):
+            rc, out = self.boot(c, target=target)
+            self.assertEqual(rc, 1, out)
+            self.assertIn('item 1: the commit\'s one parent %s is not the target %s' % (r1, target), out)
+        self.assertEqual(self.boot(c, target=r1)[0], 0)
+        for extra, says in (([], '--target is missing'), (['--target', ''], '--target is missing'), (['--target', 'nowhere'], 'is not a commit')):
+            rc, out, err = self.w.verify('bootstrap', '--repo', r.path, '--commit', c, '--owner-signers', self.owner_signers, *extra)
+            self.assertEqual((rc, out), (2, ''), err)
+            self.assertIn(says, err)
 
     def test_other_changes(self):
         """Y05."""
@@ -1713,7 +1733,7 @@ class OwnerBootstrap(unittest.TestCase):
         return git(repo.path, 'hash-object', '-t', 'commit', '-w', '--stdin', data=obj)
 
     def boot(self, c, repo=None, policy=True, principal=OWNER, application='ssh:qargi-owner'):
-        args = ['bootstrap', '--repo', (repo or self.repo).path, '--commit', c, '--owner-signers', self.signers]
+        args = ['bootstrap', '--repo', (repo or self.repo).path, '--commit', c, '--target', first_parent(repo or self.repo, c), '--owner-signers', self.signers]
         if policy:
             args += ['--policy', 'qargi-owner', '--principal', principal, '--application', application]
         rc, out, err = self.w.verify(*args)
@@ -1781,7 +1801,7 @@ class OwnerBootstrap(unittest.TestCase):
     def test_usage(self):
         self.write_signers(self.owner_line())
         c = self.commit()
-        base = ['bootstrap', '--repo', self.repo.path, '--owner-signers', self.signers]
+        base = ['bootstrap', '--repo', self.repo.path, '--target', self.repo.r0, '--owner-signers', self.signers]
         pol = ['--policy', 'qargi-owner', '--principal', OWNER, '--application', 'ssh:qargi-owner']
         self.assertEqual(self.w.verify(*base, '--commit', c, *pol)[0], 0)
         for extra in (['--commit', c, '--policy', 'other', '--principal', OWNER, '--application', 'a'],

@@ -187,10 +187,10 @@ class Merge:
         self.gate = g
         try:
             g.configure(commit=M)
-        except (G.Usage, CR.UsageError, GS.Refused) as e:
+        except (G.Usage, CR.UsageError, GS.Refused):
             g.close()
             self.gate = None
-            raise G.Usage(str(e))
+            raise
         key, T = g.key, g.tree
         if g.base != O or g.parents != [O, F]:
             g.close()
