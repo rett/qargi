@@ -443,6 +443,20 @@ merge_skips() {
     }
     print ENVIRON["STEP"] "\t" line $0 }' >> "$SKIPS" || skips_cut=1
 }
+# excerpt LOG: what the block of a failed step shows of its log, in the log's order, `--` where lines are left out: the first 60 lines that name a failure,
+# with the 6 after each of the first 15, the first 10 other lines that speak of an error with the 6 after each, and the last 20. A line is cut at 1500 characters.
+excerpt() {
+  LC_ALL=C awk '
+    function keep(n, more,  i) { for (i = n; i <= n + more; i++) show[i] = 1 }
+    { line[NR] = length($0) > 1500 ? substr($0, 1, 1500) " [cut]" : $0 }
+    /^[[:space:]]*(not ok|FAIL|ERROR:)/ { if (++named <= 60) keep(NR, named <= 15 ? 6 : 0); next }
+    /Error|error:/ { if (++errors <= 10) keep(NR, 6) }
+    END {
+      keep(NR > 20 ? NR - 19 : 1, 19)
+      for (i = 1; i <= NR; i++) if (i in show) { if (last && i > last + 1) print "--"; print line[i]; last = i }
+      if (named > 60) print "(" named - 60 " more lines name a failure: see the log)"
+    }' "$1"
+}
 report() {   # the block of one finished step, printed in one piece
   local k=$1 i=${it_step[$1]} r sec text label over=0 fail=0
   r=$(cat "$WORK/out/$k.rc"); sec=$(cat "$WORK/out/$k.sec"); label="== ${s_cmd[i]}"
@@ -453,8 +467,7 @@ report() {   # the block of one finished step, printed in one piece
   if [ "$fail" = 0 ]; then
     text+=$'\n'$(tail -3 "$WORK/out/$k.log")
   else
-    text+=$'\n'$(grep -E -A6 "^FAIL|Error|error:" "$WORK/out/$k.log" | head -60)
-    text+=$'\n'$(tail -20 "$WORK/out/$k.log")
+    text+=$'\n'$(excerpt "$WORK/out/$k.log")
     text+=$'\n'"exit status $r, $(wc -c <"$WORK/out/$k.log") bytes of output"
     if [ "$r" = 124 ] || [ "$r" = 137 ]; then text+=$'\n'"TIMEOUT: ${s_cmd[i]} was stopped after ${s_tmo[i]}s"; fi
     if [ -e "$WORK/out/$k.left" ]; then text+=$'\n'"LEFT RUNNING after ${s_cmd[i]} (killed):"$'\n'"$(cat "$WORK/out/$k.left")"; fi
