@@ -1,6 +1,7 @@
 claude-lock.json
 *.tmp
 *.lock
+.crfx-z.*
 .env
 __pycache__/
 *.pyc

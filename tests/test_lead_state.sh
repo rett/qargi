@@ -147,7 +147,7 @@ mkdir -p "$T/trust" "$T/gkeys" "$T/gprof" "$T/gpriv"
 cp "$CRD/keys/k-good" "$CRD/keys/k-good.pub" "$T/gkeys/" && chmod 600 "$T/gkeys/k-good"
 read -r gtyp gkey gcomment < "$CRD/keys/k-good.pub"
 printf '%s namespaces="check-record/1" %s %s\n' "$gcomment" "$gtyp" "$gkey" > "$T/trust/allowed_signers"
-printf 'none %s\n' "$(python3 -I "$CRD/profile.py" builtin none)" > "$T/trust/sandbox_profiles"
+printf 'none %s\ndefault %s\n' "$(python3 -I "$CRD/profile.py" builtin none)" "$(python3 -I "$CRD/profile.py" builtin default)" > "$T/trust/sandbox_profiles"
 printf 'none\n' > "$T/trust/envs"; printf 'a true\n' > "$T/gpass"
 SA "$DA" gate run --repo "$R" --ledger "$A/s/check-records" --private-root "$T/gpriv" --key "$T/gkeys/k-good" --profiles "$T/gprof" --trust "$T/trust" \
   --commit "$(git -C "$R" rev-parse feature/f1)" --checks "$T/gpass" --sandbox none >"$T/o" 2>&1 || no "setup: gate run: $(tail -3 "$T/o")"

@@ -82,7 +82,7 @@ class Merge:
         self.wt_parent = self.wt = self.wt_admin = None
         self.preview_ref = self.preview = None
         self.gate = None
-        self.landing = None
+        self.landing, self.ended = None, False
 
     def say(self, msg):
         self.G.say(msg)
@@ -90,7 +90,9 @@ class Merge:
     def end(self, word, key=None, why=None):
         if why:
             self.say(why)
-        self.G.status(word, key)
+        with self.G.SIGNALS.held():
+            self.G.status(word, key)
+            self.ended = True
         return 0 if word == 'merged' else 1
 
     # -- step 2: the preview --------------------------------------------------------------------------------------------------------
@@ -242,6 +244,7 @@ class Merge:
         except OSError as e:
             self.say('the merger %s cannot be started: %s' % (argv[0], e.strerror or e))
             rc = 127
+            self.landing = None
         # step 7: the confirm
         N = resolve(G, self.repo, self.into)
         if rc != 0 and N == O:
@@ -261,15 +264,18 @@ class Merge:
         return self.end('mismatch', key, 'mismatch: %s (the merger exited %d)' % (what, rc))
 
     def stopped(self):
-        """What a signal left of the target. The merger is killed with the gate, a program that it started is not."""
+        """What a signal left of the target. The merger is killed with the gate, but not when the signal came in the moment of its start, and not
+        a program that it started."""
+        if self.ended:
+            return 'the status line was printed before, and it holds'
         if self.landing is None:
             return 'nothing is merged'
         now = None
         with contextlib.suppress(self.G.Terminated), self.G.SIGNALS.held():
             now = resolve(self.G, self.repo, self.into)
         where = 'cannot be read, it was %s' % self.base if now is None else 'is still %s' % now if now == self.base else 'moved from %s to %s' % (self.base, now)
-        return 'the merger had started, and nothing is confirmed. %s %s. Look at it before you go on (the merge has the tree %s and the parents %s, %s); ' \
-               'a program that the merger started may still move it' % (self.into, where, self.landing, self.base, self.source)
+        return 'the landing had begun, and nothing is confirmed. %s %s. Look at it before you go on (the merge has the tree %s and the parents %s, %s); ' \
+               'the merger, or a program that it started, may still move it' % (self.into, where, self.landing, self.base, self.source)
 
     def abandon(self):
         """After a signal: the gate phase stopped as run stops it."""

@@ -907,7 +907,7 @@ class CI(unittest.TestCase):
         self.assertEqual(rc, 0, out + err)
 
     def test_require_objects(self):
-        """D4: a record whose subject commit is not in the repository is invalid."""
+        """A record whose subject commit is not in the repository is invalid."""
         ghost = 'f' * len(self.repo.s1)
         parents = self.w.parents
         self.w.parents = lambda c: [self.repo.b0] if c == ghost else parents(c)
