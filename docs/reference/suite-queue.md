@@ -4,6 +4,7 @@ Running two whole suites at once can cause timeouts. For the same user on the sa
 
 - `qargi feature verify` and `qargi release verify` take the slot just before the suite starts. After the suite ends, they read the available outputs (log, gate list and launcher reports), then release the slot before finishing the command. A project without declared gates need not produce a gate list. On both commands, `--queue-wait SECONDS` bounds the wait for the slot (`suite-queue-busy` at the limit).
 - `qargi suite run -- COMMAND` puts a command in the same queue, waits without a time limit and holds the slot only while the command runs. With `--at REV` it is a [check of a commit](#a-check-of-a-commit): the command runs on the tree of REV as `feature verify` runs its suite.
+- `qargi review done`, and `qargi review apply` in its last step, take the slot for a [task check](../flow/task-check.md) whose command is, as the same text, the `test_command` or a declared gate of the project. Any other task check starts at once, and a verdict that is stored is printed without a wait.
 - `qargi suite serve` takes the slot for a run that [another host asks for](suite-serve.md), as `feature verify` does; it is listed with the verb `suite serve` and the name of the feature.
 
 `qargi suite quiet` sets the [quiet start](#quiet-start) of this host: a bound of the load and the free space that a verify waits for, once it has the slot, before its suite starts.

@@ -1137,6 +1137,30 @@ class Sandbox(Base):
         self.assertEqual(os.listdir(tmp), [], "the overlay probe removes its directory")
 
 
+class TaskCheck(Base):
+    """The row task-check: with a project, whether its task checks have a sandbox here."""
+
+    def rows(self, answers, refused=None):
+        import gate_sandbox as GS
+        import provider as P
+        with mock.patch.object(P, "project_answers", return_value=answers), \
+                mock.patch.object(GS, "check_available", side_effect=GS.Refused(refused) if refused else None):
+            return [(c["status"], c["detail"]) for c in D.check_task_check("demo")]
+
+    def test_the_row(self):
+        self.assertEqual(D.check_task_check(None), [])
+        self.assertEqual(self.rows({}), [("ok", "the sandbox profile terminal of the task checks can be set up")])
+        for answers, refused, text in (({}, "the sandbox terminal cannot be set up", "the sandbox terminal cannot be set up"),
+                                       ({"task_check": {"sandbox": "nowhere-here", "sandbox_sha256": "0" * 64}}, None, "nowhere-here")):
+            (status, detail), = self.rows(answers, refused)
+            self.assertEqual(status, "fail")
+            self.assertIn("no task check of demo can run here, so none of its task branches can be merged: ", detail)
+            self.assertIn(text, detail)
+
+    def test_only_with_a_project(self):
+        self.assertNotIn("task-check", self.lines(self.doctor()[1]))
+
+
 class MemberSandbox(Base):
     ACCEPT = {"by": "owner", "at": "2026-12-15T12:00:00Z", "reason": "test exception"}
     SOURCES = staticmethod(D.hook_settings)

@@ -54,11 +54,10 @@ does not fail on a finding: exit 0, or 1 with --strict when any check warns (2 f
   sandbox        whether the step sandbox can be set up here, found by probe: bwrap starts the in-namespace helper in the user, mount, pid, net and ipc
                  namespaces of the profile `default`, which checks its own containment (no capability, no_new_privs, its own ids only, loopback only)
                  and reports it. `expected` when it cannot (unprivileged user namespaces restricted, by AppArmor for example; the kernel setting
-                 that says so is named): qargi gate then refuses every profile but none. `unknown` without bwrap.
+                 that says so is named). `unknown` without bwrap.
   sandbox-overlay
                  whether bwrap can overlay here, found by a real overlay bind (never a version string), in a temporary directory that is removed
-                 before the check returns. `expected` when it cannot: qargi gate then refuses a profile with an overlay bind. `unknown` when the
-                 sandbox cannot be set up.
+                 before the check returns. `expected` when it cannot. `unknown` when the sandbox cannot be set up.
   member-sandbox
                  availability of each enabled runtime's required sandbox, or the per-call host probe alone without local runtimes.
                  An owner exception covers write runs of the named runtime only.
@@ -70,6 +69,7 @@ does not fail on a finding: exit 0, or 1 with --strict when any check warns (2 f
                  an inner bwrap inside the process view. Failure warns for runtimes that request nested user namespaces.
   member-sandbox-leaks
                  whether the probe box exposes a forbidden resource. Only the ids of findings are reported.
+  task-check     with a project: `fail` when the sandbox of its task checks cannot be set up.
   lead-sandbox   whether the lead's session reports its own sandbox mode.
   isolation      one level per enabled local runtime, using the probe for its dispatch mode.
   install        the install records of install.sh in the live configuration directory (install.d, install.json; read with
@@ -657,6 +657,31 @@ def check_sandbox():
         out.append(check("sandbox-overlay", "expected", "bwrap cannot overlay here (probe: %s): qargi gate refuses a profile with an overlay bind (exit 2), "
                          "and no other bind is used in its place" % clean(why)))
     return out
+
+
+def check_task_check(project):
+    if not project:
+        return []
+    import gate_sandbox as GS
+    import gated_answers as A
+    import provider as P
+    import task_check as T
+    d = None
+    try:
+        box = T.Box(A.sandbox_spec(P.project_answers(project).get("task_check")))
+        GS.check_binds_exist(box.profile)
+        GS.refuse_root(box.profile)
+        d = tempfile.mkdtemp(prefix="task-check-doctor.")
+        GS.check_available(box.profile, d, home=os.environ.get("HOME"), xdg_runtime_dir=os.environ.get("XDG_RUNTIME_DIR"))
+    except (T.NoVerdict, GS.Refused) as e:
+        return [check("task-check", "fail", "no task check of %s can run here, so none of its task branches can be merged: %s" % (project, clean(e, 1024)),
+                      ["fix: %s" % os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), T.PAGE)])]
+    except Exception as e:                                       # noqa: BLE001  (a check that cannot be made is unknown, never an error)
+        return [check("task-check", "unknown", "not checked: %s" % clean(e.__class__.__name__))]
+    finally:
+        if d:
+            GS.remove_tree(d)
+    return [check("task-check", "ok", "the sandbox profile %s of the task checks can be set up" % clean(box.name, 64))]
 
 
 # ---------------------------------------------------------------------------------------------------------------- member sandbox
@@ -2205,7 +2230,7 @@ def main(argv, sysroot="/", root_uid=0):
     if as_managed:
         return managed(project, as_json, strict, sysroot, root_uid)
     checks = [check_remove_ipc(), check_guard(), check_answers(project), check_members(project), check_instances(project), check_user_agents(), check_shm(),
-              check_tools(), check_git(), check_gitleaks(), check_owner_sk(), *check_sandbox(), *check_member_sandbox(project), check_install(), check_window_source(project), check_verify_environment(project), check_project_env(project)]
+              check_tools(), check_git(), check_gitleaks(), check_owner_sk(), *check_sandbox(), *check_task_check(project), *check_member_sandbox(project), check_install(), check_window_source(project), check_verify_environment(project), check_project_env(project)]
     checks += check_client_version(project)
     return report(checks, as_json, strict, {"project": project or None})
 

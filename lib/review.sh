@@ -726,15 +726,23 @@ done_base() {
   done < <(g for-each-ref --format='%(refname)' refs/heads/feature/ refs/heads/develop refs/heads/master refs/heads/main)
   printf '%s' "$best"
 }
+# done_is_suite DONE -> is it, as a string, the test command of the project or the command of a gate it declares? Those wait their turn in the suite queue
+done_is_suite() { jq -e --arg d "$1" '.test_command == $d or any((.gates // [])[]; .command == $d)' "$af" >/dev/null 2>&1; }
 # done_check_run RUN BRANCH BASE [TIP] -> the task check of RUN (empty: the lead's --done) on the tip of BRANCH, or on TIP when the branch is gone; its exit status is that of
 # lib/task_check.py run
 done_check_run() {
-  local t sb rc=0; local -a tc
+  local t sb rc=0 d; local -a tc
   t=$(sha_of "$2"); [ -n "$t" ] || t=$(g rev-parse -q --verify "${4:-}^{commit}") || fail "no local branch $2, so there is nothing to check${1:+: apply the run first (qargi review apply)}"
   [ -z "$DCMD" ] || done_name "$1" "$2" "$t"
   sb=$(task_check_box) || fail "could not read task_check.sandbox of $PROJ"
   tc=(--repo "$REPO" --run "$1" --commit "$t" --branch "$2" --base "${3:-$([ -n "$1" ] || done_base "$t")}" --project "$PROJ" --sandbox "$sb" "--done=$DCMD" "--at=$DAT")
-  python3 -I "$QARGI_TOOL/lib/task_check.py" run "${tc[@]}" </dev/null 7>&- || rc=$?
+  d=$DCMD; [ -n "$d" ] || d=$(reg_get "$1" "done")
+  # status exits 3 when there is no verdict yet; a stored one is printed without waiting
+  if done_is_suite "$d" && { python3 -I "$QARGI_TOOL/lib/task_check.py" status "${tc[@]}" </dev/null >/dev/null 2>&1 7>&-; [ $? = 3 ]; }; then
+    squeue_acquire "review done" "$(basename "${1:-$2}")" "$t"
+  fi
+  squeue_closed squeue_sub python3 -I "$QARGI_TOOL/lib/task_check.py" run "${tc[@]}" </dev/null 7>&- || rc=$?
+  squeue_release
   [ "$rc" = 0 ] || return "$rc"
   echo "next:"
   if [ -n "$DAT" ]; then case $2 in agent/*) ;; *) echo "  the merge or finish that asked for this check, again"; return 0;; esac; fi

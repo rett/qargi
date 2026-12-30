@@ -145,6 +145,21 @@ x $DA review "done" "$CLS"; is "its check runs there" 1 "task check: FAIL"
 x $DA local clean "$CLS"; is "and after the clean" 0
 x $DA feature merge cls lead/cls; is "the failure still counts" 1 "refused [task-check-failed]"
 
+echo "== the queue of the whole-suite runs"
+Q1=$(newrun qone feature/one good true); Q2=$(newrun qtwo feature/one good "test -e qtwo.txt")
+$DA suite run -- bash -c "touch '$T/up'; until [ -e '$T/go' ]; do sleep 0.1; done" >/dev/null 2>&1 & held=$!
+for _ in $(seq 300); do [ -e "$T/up" ] && break; sleep 0.1; done; [ -e "$T/up" ] || no "setup: the slot"
+timeout 60 $DA review apply "$Q1" > "$T/q1" 2>&1 & waits=$!
+for _ in $(seq 300); do $DA suite status 2>/dev/null | grep -q "review done" && break; sleep 0.1; done
+$DA suite status 2>&1 | grep -q "review done" && ok "a check that is the test command waits for the slot" || no "suite status: $($DA suite status 2>&1); $(cat "$T/q1")"
+x timeout 60 $DA review apply "$Q2"; is "another check does not" 0 "task check: pass"
+grep -q "task check:" "$T/q1" && no "the first ran beside the holder: $(cat "$T/q1")" || ok "and the first still waits"
+touch "$T/go"; wait "$held"; wait "$waits"; rc=$? out=$(cat "$T/q1"); is "then it runs" 0 "task check: pass"
+rm -f "$T/up" "$T/go"; $DA suite run -- bash -c "touch '$T/up'; until [ -e '$T/go' ]; do sleep 0.1; done" >/dev/null 2>&1 & held=$!
+for _ in $(seq 300); do [ -e "$T/up" ] && break; sleep 0.1; done
+x timeout 60 $DA review "done" "$Q1"; is "a stored verdict needs no slot" 0 "as recorded"
+touch "$T/go"; wait "$held"
+
 echo "== a run from before the task check"
 OLD=$(newrun old feature/one good); x $DA review apply "$OLD"
 jq -c --arg r "$OLD" 'if .run == $r then del(.done) else . end' "$T/s/local-runs.jsonl" > "$T/m" && cat "$T/m" > "$T/s/local-runs.jsonl"
@@ -185,7 +200,7 @@ x $DA review "done" "$REP" --done "$CHECK" --why "gone.txt was never part of the
 grep -q "review:done-named.*test -e gone.txt" "$T/s/audit.log" && ok "and the audit log" || no "no audit line"
 x $DA review check "$REP/out"; ! grep -q task-block-changed <<<"$out" && ok "the task block of the run is still the one prepare wrote" || no "review check: $out"
 x $DA feature merge one agent/rep; is "the merge shows it" 0 "check replaced by the lead: test -e gone.txt -> $CHECK" "merged agent/rep"
-for r in "$GOOD" "$BAD" "$OLD" "$REP" "$NONE" "$CUT" "$PROF"; do $DA local clean "$r" >/dev/null 2>&1 || $DA local clean "$r" --discard >/dev/null 2>&1; done
+for r in "$GOOD" "$BAD" "$OLD" "$REP" "$NONE" "$CUT" "$PROF" "$Q1" "$Q2"; do $DA local clean "$r" >/dev/null 2>&1 || $DA local clean "$r" --discard >/dev/null 2>&1; done
 $DA feature sync one >/dev/null 2>&1; $DA feature verify one >/dev/null 2>&1
 x $DA feature finish one; is "and so does the plan of the finish" 0 "check replaced by the lead: test -e gone.txt -> $CHECK (gone.txt was never part of the task)" "plan token:"
 
