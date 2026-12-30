@@ -630,8 +630,8 @@
       "status": "live",
       "fields": {"verb": "verb", "branch": "ref", "count": "count", "runs": "name-list"},
       "message": "{verb}: the task check of the work in {branch} failed ({count} task(s) without a pass): {runs}",
-      "next": {"lead": "read the log named above; send the task back, or commit a fix on the task branch, then run qargi review done and {verb} again. When the check cannot run in the sandbox, docs/flow/task-check.md says how it is made to; nothing was merged or changed, and no option passes this",
-               "host": "read the log named above; send the task back, or commit a fix on the task branch, then run qargi review done and {verb} again. When the check cannot run in the sandbox, docs/flow/task-check.md says how it is made to; nothing was merged or changed, and no option passes this"}
+      "next": {"lead": "read the log named above; send the task back, or commit a fix, then run the qargi review done that the line above names, and {verb} again: with --at BRANCH the check of the run is run where the fix is. When the check cannot run in the sandbox, docs/flow/task-check.md says how it is made to; nothing was merged or changed, and no option passes this",
+               "host": "read the log named above; send the task back, or commit a fix, then run the qargi review done that the line above names, and {verb} again: with --at BRANCH the check of the run is run where the fix is. When the check cannot run in the sandbox, docs/flow/task-check.md says how it is made to; nothing was merged or changed, and no option passes this"}
     },
     "task-check-kept": {
       "rule": "A task check that failed is not replaced by another one for the same content",
@@ -3618,17 +3618,17 @@
       ]
     },
     "check-answer-unapproved": {
-      "rule": "Changing what a whole-suite run checks takes a plan token and the owner's words",
-      "why": "test_command, gates and release.test_command are what a pass means, and every step that runs by itself rests on it; no rule can tell a weaker command from a stronger one, so every change is asked; a second project on the same repository with other checks would go round them, so bringing one there is asked too",
+      "rule": "Changing the checks of a project takes a plan token and the owner's words",
+      "why": "test_command, gates and release.test_command are what a pass of the whole suite means and task_check.sandbox what the task check can see, and every step that runs by itself rests on them; no rule can tell a weaker command from a stronger one, so every change is asked, but for a sandbox profile built into qargi that is no looser than the stored one; a second project on the same repository with other checks would go round them, so bringing one there is asked too",
       "class": "project-rule",
       "exit": 1,
       "status": "live",
       "fields": {},
       "message": "the change of the checks has no plan token and owner's words that cover it",
-      "next": {"lead": "show the plan of the three answers to the owner, then apply with qargi project set|unset PROJECT PATH --plan TOKEN --approved and the owner's own words; a whole answers file (project init --force) holds them as they are stored; the first set-up of a project stores them under its own approval, with the checks of the projects that hold the repository already", "host": "show the plan of the three answers to the owner, then apply with qargi project set|unset PROJECT PATH --plan TOKEN --approved and the owner's own words; a whole answers file (project init --force) holds them as they are stored; the first set-up of a project stores them under its own approval, with the checks of the projects that hold the repository already"},
+      "next": {"lead": "show the plan of the four answers to the owner, then apply with qargi project set|unset PROJECT PATH --plan TOKEN --approved and the owner's own words; a whole answers file (project init --force) holds them as they are stored; the first set-up of a project stores them under its own approval, with the checks of the projects that hold the repository already", "host": "show the plan of the four answers to the owner, then apply with qargi project set|unset PROJECT PATH --plan TOKEN --approved and the owner's own words; a whole answers file (project init --force) holds them as they are stored; the first set-up of a project stores them under its own approval, with the checks of the projects that hold the repository already"},
       "sites": [
         {"verbs": ["project set", "project unset"], "text": "qargi: check-answer-unapproved: PATH would change the checks of PROJECT (N); a change takes a plan token and the owner's words; nothing changed"},
-        {"verbs": ["project init"], "text": "qargi: check-answer-unapproved: the answers would change the checks of PROJECT (N), which no whole answers file does: hold test_command, gates and release.test_command as they are stored, and change them after with qargi project set PROJECT PATH VALUE, which takes a plan token and the owner's words; nothing stored"},
+        {"verbs": ["project init"], "text": "qargi: check-answer-unapproved: the answers would change the checks of PROJECT (N), which no whole answers file does: hold test_command, gates, release.test_command and task_check.sandbox as they are stored, and change them after with qargi project set PROJECT PATH VALUE, which takes a plan token and the owner's words; nothing stored"},
         {"verbs": ["project set", "project unset"], "text": "qargi: check-answer-unapproved: PATH would bring PROJECT onto a repository that is held with other checks (OTHER PATH its value, here VALUE); it takes a plan token and the owner's words; nothing changed"},
         {"verbs": ["project init", "project new", "project attach"], "text": "qargi: check-answer-unapproved: PROJECT would hold a repository that is held with other checks (OTHER PATH its value, here VALUE), which no whole answers file does: store PROJECT with the same checks (qargi project init PROJECT --answers FILE), and change them after with qargi project set PROJECT PATH VALUE, which takes a plan token and the owner's words; nothing stored"}
       ]

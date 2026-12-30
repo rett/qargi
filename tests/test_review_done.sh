@@ -67,10 +67,18 @@ x $DA review apply "$CUT"; is "an apply that was cut off is finished with the ch
 cat "$T/reg" > "$T/s/local-runs.jsonl"
 printf '{"binds":[],"env":{"pass":[],"set":[{"name":"WANTED","value":"yes"}]},"id":"mine","network":"loopback","schema":"check-record-sandbox/1","unshare":["ipc","net","pid"]}' > "$T/mine.json"
 mkdir -p "$T/c/check-record/profiles"; cp "$T/mine.json" "$T/c/check-record/profiles/"
-$DA project set app task_check.sandbox mine >/dev/null 2>&1 || no "project set task_check.sandbox"
+x $DA project set app task_check.sandbox mine; is "a profile of the project is one of its checks" 1 "check-answer-unapproved" "plan token: "
+tok=$(sed -n 's/^plan token: \([0-9a-f]*\).*/\1/p' <<<"$out")
+$DA project set app task_check.sandbox mine --plan "$tok" --approved "yes, that sandbox" >/dev/null 2>&1 || no "project set task_check.sandbox"
 PROF=$(newrun prof feature/one good "test \"\$WANTED\" = yes"); x $DA review apply "$PROF"; is "the check runs in the profile the project names" 0 "task check: pass"
 x $DA project set app task_check.sandbox none; is "the profile none is refused" 1 "none is refused"
-$DA project unset app task_check.sandbox >/dev/null 2>&1 || no "project unset"
+sed -i 's/"yes"/"no"/' "$T/c/check-record/profiles/mine.json"
+x $DA review "done" "$PROF"; is "a file changed after the approval gives no verdict" 3 "is not the one the owner approved" "qargi project set PROJECT task_check.sandbox mine"
+x $DA project set app task_check.sandbox default; is "nor can another profile be compared with it" 1 "check-answer-unapproved"
+cp "$T/mine.json" "$T/c/check-record/profiles/"
+x $DA project set app task_check.sandbox default; is "a built-in profile that shows no more needs no words" 0
+x env QARGI_MEMBER_RUN="$GOOD" $DA project set app task_check.sandbox terminal; is "a member sets none" 2
+jq 'del(.task_check)' "$T/c/projects/app.json" > "$T/m" && cat "$T/m" > "$T/c/projects/app.json"
 
 echo "== feature merge"
 f0=$(head_of feature/one)
@@ -106,12 +114,46 @@ x $DA review "done" "${HAND##*/}"; is "a mend that is checked" 0 "task check: pa
 $DA feature verify two >/dev/null 2>&1
 x $DA feature finish two; { [ "$rc" = 0 ] || ! grep -q "task-check" <<<"$out"; } && ok "clears the way for finish" || no "finish after the mend: rc=$rc $out"
 
+echo "== the branch of a run, whatever its name"
+$DA feature start brn >/dev/null 2>&1 || no "setup: feature brn"
+BRN=$(newrun brn feature/brn good); x $DA review apply "$BRN" --branch lead/brn; is "a run applied to a branch of another name" 0 "task check: pass"
+fix lead/brn "bad again"
+x $DA feature merge brn lead/brn; is "needs a check of the commit on top" 1 "refused [task-check-missing]" "qargi review done $BRN"
+git -C "$R" branch -m lead/brn lead/brn2
+x $DA feature merge brn lead/brn2; is "also after a rename" 1 "refused [task-check-missing]" "qargi review done $BRN --at lead/brn2"
+x $DA review "done" "$BRN" --at lead/brn2; is "which fails here" 1 "task check: FAIL"
+x $DA feature merge brn lead/brn2; is "and keeps it out" 1 "refused [task-check-failed]"
+
+echo "== a rework that comes as another run"
+$DA feature start re >/dev/null 2>&1 || no "setup: feature re"
+RE1=$(newrun reone feature/re bad); x $DA review apply "$RE1"; [ "$rc" = 1 ] || no "setup: reone"
+RE2=$(newrun retwo agent/reone good "test -e retwo.txt"); x $DA review apply "$RE2"; is "the second run passes its own check" 0 "task check: pass"
+x $DA feature merge re agent/retwo; is "the first still has its failure, and the refusal names the way" 1 "refused [task-check-failed]" "qargi review done $RE1 --at agent/retwo"
+x $DA review "done" "$RE1" --at develop; is "not at a commit without its work" 1
+x $DA review "done" "$RE1" --at agent/retwo --done true --why easier; is "and with the check it has" 2 "usage: qargi review done"
+x $DA review "done" "$RE1" --at agent/retwo; is "its own check, run where the rework is" 0 "task check: pass (" "$CHECK"
+x $DA feature merge re agent/retwo; is "clears it" 0 "merged agent/retwo into feature/re"
+
+echo "== a run closed by hand"
+$DA feature start cls >/dev/null 2>&1 || no "setup: feature cls"
+CLS=$(newrun cls feature/cls bad); $DA local verify "$CLS" >/dev/null 2>&1 || no "setup: verify cls"
+W=$T/cls; git -C "$R" worktree add -q -b lead/cls "$W" feature/cls; git -C "$W" am -q "$CLS"/out/patches/*.patch || no "setup: am"; git -C "$R" worktree remove --force "$W"
+$DA ref note lead/cls >/dev/null 2>&1; $DA local verify "$CLS" >/dev/null 2>&1
+x $DA local close "$CLS" --applied-by-am --at nowhere; is "a commit that is none closes nothing" 1 "nothing was closed"
+x $DA local close "$CLS" --applied-by-am; is "close records where git am ended" 0 "applied at lead/cls"
+x $DA review "done" "$CLS"; is "its check runs there" 1 "task check: FAIL"
+x $DA local clean "$CLS"; is "and after the clean" 0
+x $DA feature merge cls lead/cls; is "the failure still counts" 1 "refused [task-check-failed]"
+
 echo "== a run from before the task check"
 OLD=$(newrun old feature/one good); x $DA review apply "$OLD"
 jq -c --arg r "$OLD" 'if .run == $r then del(.done) else . end' "$T/s/local-runs.jsonl" > "$T/m" && cat "$T/m" > "$T/s/local-runs.jsonl"
 x $DA feature merge one agent/old; is "has no DONE in the registry and is not merged" 1 "refused [task-check-missing]" "prepared before the task check existed" \
   "qargi review done $OLD --done 'COMMAND'"
 x $DA review "done" "$OLD" --done "$CHECK" --why x; is "there is nothing to replace, so no reason either" 2 "has none yet"
+git -C "$R" branch upg agent/old
+x $DA feature merge one upg; is "nor under another name, and the text leads on" 1 "refused [task-check-missing]" "qargi review done $OLD --done 'COMMAND' --at upg"
+git -C "$R" branch -D upg >/dev/null 2>&1
 x $DA review "done" --branch agent/old --done "$CHECK"; is "the lead names its check, here by the branch" 0 "task check: pass" "qargi local clean $OLD"
 [ "$(reg "$OLD" '[.done, .done_from, .done_replaced]')" = "$(jq -nc --arg d "$CHECK" '[$d, "lead", null]')" ] && ok "and the registry keeps it" || no "the line of $OLD: $(reg "$OLD" .)"
 x $DA feature merge one agent/old; is "and then it is merged, with that check shown" 0 "check named by the lead: $CHECK" "merged agent/old into feature/one"

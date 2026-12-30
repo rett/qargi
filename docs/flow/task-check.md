@@ -7,14 +7,20 @@ is a claim. The task check is qargi's own run of that command, on the commit tha
 
 - **The command** is the one `local prepare` wrote to the lead's registry. A line edited later in the run directory does not change it.
 - **The files** are those of the commit at the tip of the task branch, in a new clone. Nothing uncommitted is there: no build output, no installed
-  packages, no file that the member left beside its commits. A tree with submodules has empty directories in their place.
+  packages, no file that the member left beside its commits. A tree with submodules has empty directories in their place, and a file kept in Git LFS is
+  the pointer that the commit holds, since no filter runs. When the files in the clone are not those of the commit there is no verdict: in a partial
+  clone the message names the command that fetches what is missing, and when line endings are the cause, `git add --renormalize .` and a commit cure it.
 - **The verdict** is the exit status of the command, 0 or not, as `bash -c` gives it. In `a; b` only `b` decides: join commands with `&&`, or start the
-  line with `set -e;`. `qargi review check` and `local prepare` say so when a line has that form. Files that the command writes do not fail it, and a
+  line with `set -e;`. In `a | b` only `b` decides: start the line with `set -o pipefail;`. `qargi review check` and `local prepare` say so when a line has
+  one of these forms. `a || true` always passes, and nothing says so: read the command. Files that the command writes do not fail it, and a
   process it leaves running is killed and named. There is no time limit.
 
 A verdict belongs to the tree of the commit, the command and the sandbox profile. A second run of the same three prints the stored verdict and starts
 nothing, so **a fail is final**: a commit with other content gets a new run, and a commit with another message only does not. A run
-that was stopped, or a sandbox that could not start, gives no verdict, and nothing is stored.
+that was stopped, a sandbox that could not start or a log that could not be written gives no verdict, and nothing is stored.
+
+A command that is the project's `test_command` or a declared gate, as the same text, waits its turn in the [suite queue](../reference/suite-queue.md). Any
+other starts at once.
 
 ## Which command a branch has
 
@@ -24,7 +30,13 @@ that was stopped, or a sandbox that could not start, gives no verdict, and nothi
 | comes from a run prepared before the task check existed | you name it: `qargi review done RUN --done 'COMMAND'` |
 | is cloud work, or was made by hand | you name it: `qargi review done --branch agent/SLUG --done 'COMMAND'` |
 
-`qargi feature merge` refuses all three without a pass, and `feature finish` and `feature verify` refuse the work of a run that got in without one.
+`qargi feature merge` refuses all three without a pass, and `feature finish` and `feature verify` refuse the work of a run that got in without one. The branch
+of a run is the one it was applied to, whatever its name, and a branch with another name that holds the work of a run needs the pass on its own tip. Patches
+that you applied by hand count too: `qargi local close RUN --applied-by-am` records where they ended, or you name it with `--at`.
+
+After a failure the way on is a fix. When it comes as another run, on a branch that contains the first one, the first run still has its failure. Run its own
+check where the fix is: `qargi review done RUN --at agent/NEW`, or `--at feature/NAME` once the fix is merged. It takes a branch or commit that contains the
+work of the run, and the command stays the one of the run. The refusal of a merge names this command.
 
 You may replace the check of a run, with a reason: `qargi review done RUN --done 'COMMAND' --why TEXT`. The registry and the record keep the old command, the
 new one and the reason, and the plans of `feature merge` and `feature finish` say `check replaced by the lead: OLD -> NEW (REASON)`. After a check failed, no
@@ -34,6 +46,9 @@ member is refused.
 
 In a project without features (the [plain](plain.md#work-on-a-document) methodology) `qargi review merge` asks for the pass. A merge by hand is caught
 afterwards: `qargi local clean` refuses a run without a verdict, and `qargi report` lists the runs whose work is in the long-lived branch without a pass.
+
+Some merges do not ask for the task check, since the work in them comes from elsewhere or passes another check: `qargi gate merge` asks for the signed record
+of its own gate, and `release finish`, `hotfix finish` and a commit made by hand on a feature branch rest on the whole-suite run.
 
 ## The sandbox
 
@@ -68,6 +83,14 @@ PY
 qargi project set PROJECT task_check.sandbox go
 ```
 
+The owner approves the content of the file, not only its name: the answers keep its sha256, and after a change of the file no check runs until
+`project set` was asked again. The file must lie in that directory, whatever `CHECK_RECORD_PROFILES` says to the gate, and may not have the name of a
+built-in profile.
+
+The profile decides what a check can see, so the answer is one of the project's checks: `project set` prints a plan and asks for the owner's words, as for
+`test_command`. A built-in profile that shows no more than the stored one (`default` for `terminal`, or either in place of a profile of yours, unless
+that one is stricter) needs neither. A member cannot set it.
+
 `binds` are sorted by path, `env.set` by name, and the file is one line without spaces, as the command writes it. Every path must exist. Without the answer
 `task_check.sandbox` the built-in profile `terminal` is used; `none` is refused.
 
@@ -88,5 +111,5 @@ can verify use [the exact-tree gate](gate.md).
 
 - The check says that the command passes on this commit, on this machine. A branch that moved on meanwhile is covered by the whole-suite run before
   `feature finish`, not by this check.
-- A machine without a working sandbox (`qargi doctor` says what is missing) gives no verdict.
+- A machine without a working sandbox gives no verdict, and there no task is merged. The row `task-check` of `qargi doctor PROJECT` says what is missing.
 - The logs are kept until you remove them.

@@ -169,9 +169,9 @@ class Verdicts(Base):
         go = self.profile("go", binds=[{"mode": "ro", "path": cache}], env={"pass": [], "set": [{"name": "MODCACHE", "value": cache}]})
         done = 'grep -q cached "$MODCACHE/module" && ! touch "$MODCACHE/x" 2>/dev/null && python3 -c "import pty; pty.openpty()"'
         run = self.run_line(done=done)
-        self.assertEqual(self.check(run, None, "--sandbox", "go"), 0, self.said)
+        self.assertEqual(self.check(run, None, "--sandbox", "go@" + go), 0, self.said)
         self.assertEqual(self.record(done, box=go)["profile"], {"id": "go", "sha256": go})
-        self.assertEqual(self.check(self.run_line(done="exit 1"), None, "--sandbox", "go"), 1)
+        self.assertEqual(self.check(self.run_line(done="exit 1"), None, "--sandbox", "go@" + go), 1)
         self.assertIn("the sandbox profile of this project is " + os.path.join(self.conf, "check-record", "profiles", "go.json"), self.said)
 
     def test_another_profile_voids_a_fail_and_a_pass(self):
@@ -179,18 +179,26 @@ class Verdicts(Base):
         self.assertEqual(self.check(self.run_line(done=fail_)), 1)
         run = self.run_line("qargi.bbbbbb", done=pass_)
         self.assertEqual(self.check(run), 0)
-        self.profile("mine", env={"pass": [], "set": [{"name": "WANTED", "value": "yes"}]})
-        self.assertEqual(self.check(self.run_line(done=fail_), None, "--sandbox", "mine"), 0, self.said)
+        mine = "mine@" + self.profile("mine", env={"pass": [], "set": [{"name": "WANTED", "value": "yes"}]})
+        self.assertEqual(self.check(self.run_line(done=fail_), None, "--sandbox", mine), 0, self.said)
         self.assertIn("a fail in another sandbox profile (terminal %s) is recorded and does not count" % BOX[:12], self.said)
-        self.assertEqual(self.check(run, None, "--sandbox", "mine"), 1, self.said)
-        self.profile("mine", env={"pass": [], "set": [{"name": "WANTED", "value": "no"}]})                # the same name with other content
-        self.assertEqual(self.check(self.run_line(done=fail_), None, "--sandbox", "mine", QARGI_BWRAP="/bin/false"), 3, self.said)
+        self.assertEqual(self.check(run, None, "--sandbox", mine), 1, self.said)
+        new = "mine@" + self.profile("mine", env={"pass": [], "set": [{"name": "WANTED", "value": "no"}]})  # the same name with other content
+        self.assertEqual(self.check(self.run_line(done=fail_), None, "--sandbox", mine, QARGI_BWRAP="/bin/false"), 3, self.said)
+        self.assertIn("is not the one the owner approved", self.said)
+        self.assertEqual(self.check(self.run_line(done=fail_), None, "--sandbox", new, QARGI_BWRAP="/bin/false"), 3, self.said)
+        self.assertNotIn("approved", self.said)
         self.assertEqual(self.check(run, QARGI_BWRAP="/bin/false"), 0, self.said)                          # back to the first: its verdicts count again
 
     def test_files_of_the_check_that_the_series_changed_are_named(self):
         self.assertEqual(self.check(self.run_line(done="bash ./tests/check.sh && test -s tracked.txt")), 0, self.said)
         self.assertIn("the check's own files changed in this series: tests/check.sh\n", self.said)
         self.assertIn("the check's own files changed in this series: tracked.txt\n", self.said)
+
+    def test_a_changed_makefile_is_named_for_make(self):
+        tip = self.commit("make", {"Makefile": "test:\n\t@true\n"})
+        self.assertEqual(self.check(self.run_line(done="make test"), tip), 0, self.said)
+        self.assertIn("the check's own files changed in this series: Makefile\n", self.said)
 
     def test_a_stop_leaves_no_verdict(self):
         nap = "4998.%d" % os.getpid()
@@ -250,6 +258,32 @@ class Verdicts(Base):
 
 
 class NoVerdict(Base):
+    def test_a_log_that_cannot_be_written_is_no_fail(self):
+        def full(fd, data):
+            raise OSError(28, "No space left on device")
+        r, w = os.pipe()
+        with G.StepOutput(w) as out:
+            write, os.write = os.write, lambda fd, data: full(fd, data) if fd == w else write(fd, data)
+            try:
+                write(out.fd, b"text")
+                end = time.monotonic() + 10
+                while not out.error and time.monotonic() < end:
+                    time.sleep(0.01)
+            finally:
+                os.write = write
+        self.assertEqual(out.error, "No space left on device")
+        os.close(r)
+        os.close(w)
+        run = self.run_line(done="false")
+        code = ("import sys; sys.path.insert(0, %r)\nimport gate_sandbox as G, task_check as T\n"
+                "G.check_available = lambda *a, **k: None\n"
+                "G.run_step = lambda *a, **k: {'exit': 1, 'reason': 'exit', 'left': False, 'detail': 'the log is lost', 'log_error': 'No space left on device'}\n"
+                "sys.exit(T.main(sys.argv[1:]))" % os.path.join(ROOT, "lib"))
+        argv = self.argv(run)
+        p = subprocess.run([argv[0], "-I", "-c", code, *argv[3:]], env=self.env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+        self.assertEqual((p.returncode, self.record("false")), (3, None), p.stdout + p.stderr)
+        self.assertIn("no verdict: the log is lost; nothing was recorded", p.stderr)
+
     def test_a_host_without_a_sandbox_records_nothing(self):
         run = self.run_line(done="true")
         self.assertEqual(self.check(run, QARGI_BWRAP="/bin/false"), 3)
@@ -259,9 +293,39 @@ class NoVerdict(Base):
 
     def test_none_and_an_unknown_profile_are_no_sandbox(self):
         run = self.run_line(done="true")
-        for name in ("none", "nowhere"):
+        for name in ("none", "nowhere", "nowhere@" + "0" * 64):
             self.assertEqual(self.check(run, None, "--sandbox", name), 3, self.said)
             self.assertIsNone(self.record("true"))
+
+    def test_only_the_approved_bytes_are_the_profile(self):
+        run = self.run_line(done="true")
+        sha = self.profile("easy")
+        for spec in ("easy", "easy@" + "0" * 64):
+            self.assertEqual(self.check(run, None, "--sandbox", spec), 3, self.said)
+            self.assertIn("is not the one the owner approved for this project (its sha256 is %s" % sha[:12], self.said)
+        away = os.path.join(self.d, "elsewhere")                                       # the variable of the gate moves nothing here
+        os.rename(os.path.join(self.conf, "check-record", "profiles"), away)
+        self.assertEqual(self.check(run, None, "--sandbox", "easy@" + sha, CHECK_RECORD_PROFILES=away), 3, self.said)
+        self.assertIn("no sandbox profile easy", self.said)
+        for name in ("terminal", "default"):
+            self.profile(name)
+            self.assertEqual(self.check(run, None, "--sandbox", name), 3, self.said)
+            self.assertIn("%s.json has the name of a profile that is built into qargi" % name, self.said)
+        self.assertEqual(self.check(run), 3, self.said)                                 # terminal is what a project without the answer has
+
+    def test_a_partial_clone_without_the_files_gives_no_verdict(self):
+        self.git("config", "uploadpack.allowFilter", "true")
+        part = os.path.join(self.d, "part")
+        subprocess.run([*GIT, "clone", "-q", "--filter=blob:none", "--no-checkout", "file://" + self.repo, part], check=True, capture_output=True)
+        full, self.repo = self.repo, part
+        run = self.run_line(done="! test -e tests/check.sh")
+        self.assertEqual(self.check(run), 3, self.said)
+        self.assertIn("object(s) of it are not in this repository, a partial or damaged clone: git -C %s fetch --refetch --no-filter REMOTE" % part, self.said)
+        self.repo = full
+        self.assertIsNone(self.record("! test -e tests/check.sh"))
+        subprocess.run([*GIT, "-C", part, "fetch", "-q", "--refetch", "--no-filter", "origin"], check=True, capture_output=True)
+        self.assertEqual(subprocess.run([*GIT, "-C", part, "rev-list", "--objects", "--missing=print", "--no-walk", self.tip], check=True, capture_output=True,
+                                        text=True).stdout.count("?"), 0)               # the command that the text names brings them
 
     def test_the_profile_of_the_page_is_one(self):
         with open(os.path.join(ROOT, "docs/flow/task-check.md")) as f:
@@ -343,11 +407,11 @@ class Merge(Base):
         run = os.path.basename(self.run_line(done="make a", **self.applied()))
         self.verdict(self.tip, "make a")
         mine = self.profile("mine", binds=[{"mode": "ro", "path": "/opt"}])
-        self.assertEqual(self.gate("agent/x", "agent/x", "develop", "--sandbox", "mine"), [("missing", run, "agent/x")])
+        self.assertEqual(self.gate("agent/x", "agent/x", "develop", "--sandbox", "mine@" + mine), [("missing", run, "agent/x")])
         self.assertIn("a pass in another sandbox profile (terminal %s) is recorded and does not count: the profile of the project is now mine, %s" % (BOX[:12], mine[:12]),
                       self.whys[0])
         self.verdict(self.tip, "make a", "fail", ("mine", mine))
-        self.assertEqual(self.gate("agent/x", "agent/x", "develop", "--sandbox", "mine"), [("failed", run, "agent/x")])
+        self.assertEqual(self.gate("agent/x", "agent/x", "develop", "--sandbox", "mine@" + mine), [("failed", run, "agent/x")])
         self.assertEqual(self.gate(), [])
 
     def test_another_name_a_hand_merge_and_a_checked_fix(self):
@@ -365,6 +429,46 @@ class Merge(Base):
         self.verdict(fix, "make a")
         self.assertEqual(self.gate("feature/f", "feature/f"), [("failed", os.path.basename(run), "agent/x")])      # the fix is not in it
         self.assertEqual(self.gate("mine", "mine"), [])
+
+    def test_the_tip_needs_the_pass_whatever_the_branch_is_called(self):
+        run = os.path.basename(self.run_line(done="make a", project="demo", **self.applied("lead/x")))
+        self.verdict(self.tip, "make a")
+        self.git("branch", "-m", "agent/x", "lead/x")
+        self.assertEqual(self.gate("lead/x", "lead/x"), [])
+        bad = self.commit("on top", {"tracked.txt": "worse\n"})
+        self.assertEqual(self.gate("lead/x", "lead/x"), [("missing", run, "lead/x")])
+        for name in ("renamed", "agent/renamed"):
+            self.git("branch", "-f", name, "lead/x")
+            self.assertEqual(self.gate(name, name), [("missing", run, name)])
+            self.assertTrue(self.whys[0].endswith("qargi review done %s --at %s" % (next(iter(self.runs)), name)), self.whys)
+        self.git("checkout", "-q", "-b", "feature/f", "develop")
+        self.git("merge", "-q", "--no-ff", "-m", "by hand", "lead/x")
+        self.assertEqual(self.gate("feature/f", "feature/f"), [])                       # what follows in a feature is covered by the suite
+        self.verdict(bad, "make a", "fail")
+        self.assertEqual(self.gate("renamed", "renamed"), [("failed", run, "renamed")])
+
+    def test_a_repository_that_moved_is_still_the_runs(self):
+        run = os.path.basename(self.run_line(done="make a", project="demo", repo=os.path.join(self.d, "before"), **self.applied()))
+        self.verdict(self.tip, "make a")
+        self.commit("on top", {"tracked.txt": "worse\n"})
+        self.assertEqual(self.gate("agent/x", "agent/x", "develop", "--project", "demo"), [("missing", run, "agent/x")])
+
+    def test_a_damaged_apply_record_stops_its_own_project_only(self):
+        self.run_line(done="make a", project="demo", **self.applied())
+        self.verdict(self.tip, "make a")
+        other = self.run_line("qargi.bbbbbb", project="other", slug="y", repo=os.path.join(self.d, "elsewhere"))
+        os.mkdir(os.path.join(self.state, "apply"))
+        rec = os.path.join(self.state, "apply", os.path.basename(other) + ".json")
+        for text in ("{", '{"status": "done"}'):
+            with open(rec, "w") as f:
+                f.write(text)
+            self.assertEqual(self.gate("agent/x", "agent/x", "develop", "--project", "demo"), [])
+        with open(rec, "w") as f:
+            f.write("{")
+        self.run_line("qargi.bbbbbb", project="demo", slug="y")
+        p = subprocess.run([sys.executable, "-I", os.path.join(ROOT, "lib", "task_check.py"), "gate", "--repo", self.repo, "--target", "develop", "--head", "agent/x",
+                            "--branch", "agent/x", "--project", "demo"], env=self.env, capture_output=True, text=True)
+        self.assertEqual((p.returncode, rec in p.stderr), (3, True), p.stderr)
 
     def test_a_stacked_run_and_work_that_is_in_the_target(self):
         low = self.run_line("qargi.lowlow", "make low", slug="low", **self.applied("agent/low"))
@@ -390,7 +494,7 @@ class Merge(Base):
         self.assertEqual(self.gate(), [("missing", "x", "agent/x")])
         self.assertIn("qargi review done --branch agent/x --done 'COMMAND'", self.whys[0])
         self.git("branch", "mine")
-        self.assertEqual(self.gate("mine", "mine"), [])
+        self.assertEqual(self.gate("mine", "mine"), [])                                 # no run and no task branch: nothing says that it is a task
         self.verdict(self.tip, "make a", done_from="lead")
         self.assertEqual((self.gate(), self.notes), ([], ["check named by the lead: make a"]))
         self.verdict(self.tip, "make b", "fail", done_from="lead")
@@ -414,6 +518,10 @@ class Merge(Base):
 
 
 class Words(unittest.TestCase):
+    def test_a_pipe_that_loses_a_failure(self):
+        for line, want in (("a | tail", True), ("a |& tail", True), ("a || b", False), ("set -o pipefail; a | b", False), ("echo 'a | b'", False), ("a && b", False)):
+            self.assertEqual(done_words.piped(line), want, line)
+
     def test_a_line_that_loses_a_failure(self):
         for line, want in (("a; b", True), ("a & b", True), ("cd x; (make)", True), ("a && b", False), ("a | b", False), ("a;", False), ("set -e; a; b", False),
                            ("set -eu; a; b", False), ("if a; then b; fi", False), ("for i in 1 2; do a; done", False), ("echo 'a; b'", False)):

@@ -16,7 +16,7 @@
 #                                        origin are asked once for all the runs (the first run that needs them asks; kept for this call only)
 #                                        --timings: one `timings:` line when it ends, the seconds of each phase (checks, registry, snapshot, compare, save; for --mine added up over the
 #                                        runs, runs=N); the phases of each run are recorded in its registry line (verify_timings) whether it is given or not
-#   local.sh close RUN_DIR --applied-by-am   mark a verified run whose patches the lead applied by hand (git am) closed: not open any more, files kept
+#   local.sh close RUN_DIR --applied-by-am [--at REV]   mark a verified run whose patches the lead applied by hand (git am) closed: not open, files kept
 #   local.sh clean RUN_DIR [--discard [--plan TOKEN --approved WORDS]] [--timings]   remove a collected, verified run and its temporary directory (--discard: whatever verify says, once
 #                                        it is archived in STATE/runs-archive; the token and the words are for one that cannot be archived); --timings: one `timings:` line,
 #                                        the seconds of each phase (checks, removal, prune; --applied and --stale: added up, runs=N), recorded in the run's registry line (clean_timings)
@@ -957,6 +957,32 @@ plain_check_gate() {
   esac
   echo "qargi: merged into $main without a task check: $RUN ($3): ${out##*$'\t'}" >&2
   refuse task-check-missing verb="local clean" branch="$(refusal_text "$3")" count=1 runs="$(printf '%s' "${RUN##*/}" | tr ',' '_')"
+}
+# close_tip RUN [AT] -> CT_TIP, CT_BRANCH, CT_BASE: the commit that a git am by hand ended at, all empty when it is not known: AT, else the commit with the patch
+# id of the run's last patch, else the tip of agent/SLUG. Non-zero when AT is none or has no work after the base of the run
+close_tip() {
+  local repo base b last pid
+  CT_TIP='' CT_BRANCH='' CT_BASE=''
+  repo=$(reg_get "$1" repo); b=$(reg_get "$1" base)
+  if [ -z "$repo" ] || ! git -C "$repo" rev-parse -q --git-dir >/dev/null 2>&1; then [ -z "$2" ]; return; fi
+  if reg_is "$1" 'has("lifecycle")'; then base=$(lc_base_sha "$1") || return 1
+  else base=$(awk -v b="refs/heads/$b" '$1=="local" && $2==b {print $3; exit}' "$1/refs.before"); fi
+  git -C "$repo" cat-file -e "$base^{commit}" 2>/dev/null || { [ -z "$2" ]; return; }
+  b=refs/heads/agent/$(reg_get "$1" slug)
+  if [ -n "$2" ]; then
+    CT_TIP=$(git -C "$repo" rev-parse -q --verify "refs/heads/$2^{commit}") && b=refs/heads/$2 || CT_TIP=$(git -C "$repo" rev-parse -q --verify "$2^{commit}") || return 1
+    [ "$CT_TIP" != "$base" ] && git -C "$repo" merge-base --is-ancestor "$base" "$CT_TIP" || { CT_TIP=''; return 1; }
+  else
+    last=$(find "$1/out/patches" -maxdepth 1 -type f -name '*.patch' 2>/dev/null | sort | tail -n 1)
+    pid=$([ -z "$last" ] || git patch-id --stable < "$last" 2>/dev/null | awk '{print $1; exit}')
+    [ -z "$pid" ] || CT_TIP=$(git -C "$repo" -c diff.noprefix=false -c diff.mnemonicPrefix=false log -p -M --no-ext-diff --no-textconv --no-merges --branches --not "$base" 2>/dev/null \
+      | git patch-id --stable | awk -v p="$pid" '$1 == p {t = $2} END {print t}')
+    [ -n "$CT_TIP" ] || CT_TIP=$(git -C "$repo" rev-parse -q --verify "$b^{commit}") || return 0
+    [ "$CT_TIP" != "$base" ] || { CT_TIP=''; return 0; }
+  fi
+  if ! git -C "$repo" merge-base --is-ancestor "$CT_TIP" "$b" 2>/dev/null; then b=$(git -C "$repo" for-each-ref --contains "$CT_TIP" --format='%(refname)' refs/heads/ | head -n 1); fi
+  CT_BRANCH=${b#refs/heads/} CT_BASE=$base
+  [ -n "$CT_BRANCH" ] || CT_BRANCH=agent/$(reg_get "$1" slug)
 }
 check_apply_merge() {
   local auth=$1 branch tip rp current advice hint run=$RUN answers=''
@@ -3340,15 +3366,16 @@ print(*result)' "$(dirname "$0")" "$RUN/clone" </dev/null); then
   close)
     # the lead took a verified run's patches in by hand (git am): the run is closed, so it is no longer open (compact-check, feature finish, marshal status). The
     # mark is in the lead's registry (closed: a time, closed_by: applied-by-am), never in the run directory, which a member can write. The files are kept: clean removes them.
-    CLOSE_RUN='' HOW=''
+    CLOSE_RUN='' HOW='' AT=''
     while [ $# -gt 0 ]; do
       case $1 in
         --applied-by-am) HOW=applied-by-am; shift;;
+        --at) need_val "$1" $#; AT=$2; shift 2;;
         -*) usage_die "close: unknown option $1";;
         *) [ -z "$CLOSE_RUN" ] || usage_die "close takes one RUN dir"; CLOSE_RUN=$1; shift;;
       esac
     done
-    [ -n "$CLOSE_RUN" ] && [ -n "$HOW" ] || usage_die "usage: qargi local close RUN_DIR --applied-by-am   (the way the run was taken in: its patches applied by hand with git am)"
+    [ -n "$CLOSE_RUN" ] && [ -n "$HOW" ] || usage_die "usage: qargi local close RUN_DIR --applied-by-am [--at BRANCH-OR-COMMIT]   (the way the run was taken in: its patches applied by hand with git am)"
     RUN=$CLOSE_RUN
     while [ "${RUN%/}" != "$RUN" ] && [ "$RUN" != / ]; do RUN=${RUN%/}; done
     [ -d "$RUN" ] && [ ! -L "$RUN" ] && [ -f "$RUN/refs.before" ] && [ -f "$RUN/ability" ] && case $(basename "$RUN") in qargi.??????) ;; *) false;; esac \
@@ -3384,10 +3411,16 @@ print(*result)' "$(dirname "$0")" "$RUN/clone" </dev/null); then
     [ "$vrc" != 4 ] || { printf '%s\n' "$vout" >&2; refuse close-diagnostics-unpublished run="$(refusal_text "$RUN")"; }
     [ "$vrc" = 0 ] || die "the refs of the repository changed, or could not be checked, since the run's passing verify: keep $RUN as evidence and look at it (qargi local verify $RUN)${vout:+
 $vout}"
+    close_tip "$RUN" "$AT" || fail "$AT is no branch or commit of the repository of $RUN with work after its base: nothing was closed"
     reg_mark "$RUN" closed "$(now)"; reg_mark "$RUN" closed_by "$HOW"
+    if [ -n "$CT_TIP" ]; then
+      reg_rewrite --hit applied_line "$RUN" "$CT_BRANCH" "$CT_BASE" "$CT_TIP" || fail "could not record in the lead's registry where $RUN was applied; it is marked closed"
+    fi
     reg_load; [ -n "$(reg_get "$RUN" closed)" ] || die "could not mark $RUN closed in $DA_STATE/local-runs.jsonl"
     audit_log "local:close" "$HOW $RUN"
-    echo "closed $RUN: its patches were applied by hand ($HOW). It is no longer an open run (lead compact-check, feature finish); its files are kept: qargi local clean $RUN removes them";;
+    echo "closed $RUN: its patches were applied by hand ($HOW). It is no longer an open run (lead compact-check, feature finish); its files are kept: qargi local clean $RUN removes them"
+    if [ -n "$CT_TIP" ]; then echo "applied at $CT_BRANCH ${CT_TIP:0:12}: the merges ask for its task check from there (qargi review done $RUN)"
+    else echo "note: no commit with its last patch was found, so where it was applied is not recorded; the merge of agent/$(reg_get "$RUN" slug) asks for its task check, a merge under another name does not"; fi;;
   report)
     # qargi local report RUN [--findings] [--from FILE] [--force]: the member's own way to put its report into OUT when its file tool is refused (the lead's
     # way for the final message is review save). Standard input, or FILE under OUT, becomes OUT/report.md (--findings: OUT/findings.md), with a minimal

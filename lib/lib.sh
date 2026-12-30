@@ -1323,6 +1323,14 @@ prompt_record() {
   json_update "$REG" 'if has($n) then .[$n].prompt = ($p + {at: $t}) else . end' --arg n "$n" --argjson p "$st" --arg t "$(now)"
 }
 
+# applied_line RUN BRANCH BASE TIP (a reg_rewrite FN): the run's line gets applied_tip. The gate of the merges reads it: this line outlives `local clean`.
+applied_line() {
+  local r
+  case $line in *"${1##*/}"*) ;; *) return 0;; esac
+  r=$(_reg_run_of)
+  [ -n "$r" ] && [ "$(readlink -m -- "$r" 2>/dev/null)" = "$1" ] || return 0
+  line=$(jq -c --arg b "$2" --arg f "$3" --arg t "$4" '.applied_tip = {branch: $b, base: $f, tip: $t}' <<<"$line") && hit=1
+}
 # done_check DONE REPO BASE [SCOPE...]: refuses a DONE that is no command line with real command words (the rules: taskblock_check in local.sh)
 done_check() {
   local done=$1 repo=$2 base=$3 s p ok w0 tw first; shift 3
@@ -1359,4 +1367,6 @@ done_check() {
   done <<<"$tw"
   ! python3 -I "$(dirname "$0")/done_words.py" --joined "$done" \
     || echo "qargi: note: the --done line joins commands with ';': only the last one's exit status counts. Join them with && or start with set -e;" >&2
+  ! python3 -I "$(dirname "$0")/done_words.py" --piped "$done" \
+    || echo "qargi: note: the --done line has a pipe: only the exit status of its last command counts. Start with set -o pipefail;" >&2
 }

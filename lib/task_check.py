@@ -34,6 +34,8 @@ import paths as PA  # noqa: E402
 SCHEMA = "qargi-task-check/1"
 PAGE = "docs/flow/task-check.md"
 DEFAULT_PROFILE = "terminal"
+BUILT_IN = ("default", "none", "terminal")
+MAKEFILES = ("GNUmakefile", "Makefile", "makefile")
 TAIL = 20
 MAX_RECORD = 1 << 20
 RECORD = re.compile(r"[0-9a-f]{64}\.[0-9a-f]{64}\.json\Z")
@@ -91,8 +93,8 @@ def notes(row):
     return ["check named by the lead: %s" % done_of(row)] if row.get("done_from") == "lead" else []
 
 
-def applied_of(run, row):
-    """{branch, tip, base} or None. The registry line stays after `local clean`, the apply record does not."""
+def applied_of(run, row, repo, project):
+    """{branch, tip, base} or None. The registry line outlives `local clean`, the apply record does not."""
     a = row.get("applied_tip")
     if not isinstance(a, dict):
         try:
@@ -101,11 +103,15 @@ def applied_of(run, row):
         except FileNotFoundError:
             return None
         except (OSError, ValueError) as e:
-            raise NoVerdict("the apply record of %s (state/apply) cannot be read: %s" % (run, e.__class__.__name__))
+            if not ours(row, repo, project):
+                return None
+            raise NoVerdict("the apply record of %s, %s, cannot be read: %s" % (run, os.path.join(PA.state(), "apply", os.path.basename(run) + ".json"), e.__class__.__name__))
         if not isinstance(a, dict) or a.get("status") not in ("built", "done"):
             return None
     if not all(isinstance(a.get(k), str) for k in ("branch", "tip", "base")) or not HEX.match(a["tip"]):
-        raise NoVerdict("the apply record of %s is not one" % run)
+        if not ours(row, repo, project):
+            return None
+        raise NoVerdict("the apply record of %s is not one (applied_tip in state/local-runs.jsonl, or state/apply)" % run)
     return a
 
 
@@ -113,21 +119,39 @@ def sha(text):
     return hashlib.sha256(text.encode("utf-8", "surrogateescape")).hexdigest()
 
 
-class Box:
-    """The sandbox profile of the project, read once: the verdict is looked up by the same bytes that a run would use."""
+def profiles_dir():
+    """Not GA.default_profiles(): its variable would choose what the check sees without the owner's words."""
+    return os.path.join(PA.conf(), "check-record", "profiles")
 
-    def __init__(self, name):
+
+def load_profile(name):
+    if name == "none":
+        raise NoVerdict("task_check.sandbox is none: a task check always runs in a sandbox")
+    own = os.path.join(profiles_dir(), name + ".json")
+    if name in BUILT_IN and os.path.lexists(own):
+        raise NoVerdict("%s has the name of a profile that is built into qargi, and a task check does not take it: give the file and the id in it another name" % own)
+    try:
+        profile, _, digest = GS.load_profile(name, None if name in BUILT_IN else profiles_dir())
+    except GS.Refused as e:
+        raise NoVerdict("%s (task_check.sandbox; %s)" % (e, os.path.join(os.path.dirname(HERE), PAGE)))
+    return profile, digest
+
+
+class Box:
+    """The sandbox profile NAME or NAME@SHA256, read once: a verdict is looked up by the bytes a run would use."""
+
+    def __init__(self, spec):
+        name, _, self.approved = spec.partition("@")
         self.name = name or DEFAULT_PROFILE
         self._read = None
 
     def read(self):
         if self._read is None:
-            if self.name == "none":
-                raise NoVerdict("task_check.sandbox is none: a task check always runs in a sandbox")
-            try:
-                profile, _, digest = GS.load_profile(self.name, GA.default_profiles())
-            except GS.Refused as e:
-                raise NoVerdict("%s (task_check.sandbox; %s)" % (e, os.path.join(os.path.dirname(HERE), PAGE)))
+            profile, digest = load_profile(self.name)
+            if self.name not in BUILT_IN and digest != self.approved:
+                raise NoVerdict("the sandbox profile %s, %s, is not the one the owner approved for this project (its sha256 is %s, approved is %s): "
+                                "qargi project set PROJECT task_check.sandbox %s shows the change and asks" % (
+                                    self.name, os.path.join(profiles_dir(), self.name + ".json"), digest[:12], self.approved[:12] or "none", self.name))
             self._read = profile, digest
         return self._read
 
@@ -141,7 +165,6 @@ class Box:
 
 
 def record_base(tree, done, box_sha):
-    """The record without its suffix. It is written once; the commit in it is information."""
     return os.path.join(PA.state(), "task-checks", tree, sha(done) + "." + box_sha)
 
 
@@ -150,7 +173,6 @@ def stored(tree, done, box_sha):
 
 
 def records(tree):
-    """Every verdict on TREE, of any command and any profile."""
     d = os.path.join(PA.state(), "task-checks", tree)
     try:
         names = sorted(n for n in os.listdir(d) if RECORD.match(n))
@@ -162,7 +184,6 @@ def records(tree):
 
 
 def elsewhere(tree, done, box):
-    """What a verdict of the same command in another sandbox profile adds to a line that says there is none."""
     old = [r for r in records(tree) if r["done"] == done and r["profile"]["sha256"] != box.sha]
     return "; %s in another sandbox profile (%s) is recorded and does not count: the profile of the project is now %s, %s" % (
         "a " + " and a ".join(sorted({r["result"] for r in old})), ", ".join(sorted({"%s %s" % (r["profile"]["id"], r["profile"]["sha256"][:12]) for r in old})),
@@ -238,6 +259,8 @@ def check_files(repo, base, commit, done):
         return []
     changed = [p for p in git(repo, "diff", "--name-only", "--no-renames", "-z", base, commit).split("\0") if p]
     words = {os.path.normpath(t[1]) for t in done_words.tokens(done) if t[0] == "w" and t[1]} - {"."}
+    if "make" in words:
+        words.update(MAKEFILES)
     return [p for p in changed if any(p == w or p.startswith(w + "/") for w in words)]
 
 
@@ -255,8 +278,7 @@ def history(a, tree, done, result, exit_status, started, seconds, load):
 
 
 def execute(a, repo, tree, done, profile, log_path):
-    """-> (exit status, whether a process was left)"""
-    profiles = GA.default_profiles()
+    profiles = profiles_dir()
     xdg = os.environ.get("XDG_RUNTIME_DIR") or None
     root = GA.CR.check_private_root(GA.CR.private_root(), [repo.top, repo.main_top, repo.common])
     d = tempfile.mkdtemp(prefix="qargi-task-check.", dir=root)
@@ -283,7 +305,7 @@ def execute(a, repo, tree, done, profile, log_path):
             os.fsync(fd)
         finally:
             os.close(fd)
-        if res["exit"] is None or res["reason"] not in (None, "exit", "left-processes"):
+        if res.get("log_error") or res["exit"] is None or res["reason"] not in (None, "exit", "left-processes"):
             raise NoVerdict(res["detail"] or "the sandbox ended without a result (%s)" % res["reason"])
         return res["exit"], res["left"]
     except GA.Terminated:
@@ -305,18 +327,20 @@ def tail(path):
 
 
 def sandbox_help(a, profile_id):
-    path = os.path.join(GA.default_profiles(), profile_id + ".json")
+    path = os.path.join(profiles_dir(), profile_id + ".json")
     out("  the check runs in a sandbox: no network, an empty home directory, only the files of the commit. When that is why it fails, make it run there:")
     if os.path.lexists(path):
         out("    the sandbox profile of this project is %s" % path)
     else:
         out("    a project shows its tool directories and caches in a profile of its own, %s, named by: qargi project set %s task_check.sandbox NAME"
-            % (os.path.join(GA.default_profiles(), "NAME.json"), a.project or "PROJECT"))
+            % (os.path.join(profiles_dir(), "NAME.json"), a.project or "PROJECT"))
     out("    how: %s" % os.path.join(os.path.dirname(HERE), PAGE))
 
 
 def again(a):
-    return a.run or "--branch %s --done %s" % (shown(a.branch), shlex.quote(shown(a.done)))
+    if not a.run:
+        return "--branch %s --done %s" % (shown(a.branch), shlex.quote(shown(a.done)))
+    return "%s%s" % (a.run, " --at " + shown(a.at) if a.at else "")
 
 
 def verdict(a, rec, new):
@@ -330,7 +354,9 @@ def verdict(a, rec, new):
         out("  | " + line)
     out("  log: %s" % rec["log"]["path"])
     sandbox_help(a, rec["profile"]["id"])
-    out("  next: send the task back, or commit a fix on %s and run qargi review done %s" % (shown(a.branch), again(a)))
+    out("  next: commit a fix on %s and run qargi review done %s" % (shown(a.branch), again(a)))
+    if a.run:
+        out("        or send the task back as a new run based on %s, apply it, and run qargi review done %s --at agent/SLUG with the branch of the new run" % (shown(a.branch), a.run))
     out("task check: FAIL (exit %d, %s)%s" % (rec["exit"], shown(rec["done"]), "; a fail is final for this tree" if new else
                                                ", as recorded %s; a fail is final for this tree, so nothing was run" % rec.get("ended")))
     return 1
@@ -343,7 +369,8 @@ def subject(a):
         raise NoVerdict("the lead's registry names no run %s" % a.run)
     done = done_of(row)
     if done is None:
-        raise NoVerdict("the lead's registry has no DONE for %s: it was prepared before the task check existed" % a.run)
+        raise NoVerdict("the lead's registry has no DONE for %s, since it was prepared before the task check existed: name its check, qargi review done %s --done 'COMMAND'"
+                        % (a.run, again(a)))
     repo = GA.Repo(a.repo)
     a.commit = repo.commit(a.commit)
     return repo, repo.subject(a.commit)[1], done, row
@@ -426,13 +453,19 @@ def same_repo(row, repo, project):
     return row.get("project") in (None, "", project) if not r else os.path.realpath(r) in {os.path.realpath(p) for p in (repo.top, repo.main_top, repo.common) if p}
 
 
-def own_run(branch, table, applied, repo, project):
-    """The run of agent/SLUG: the last one applied to it, else the last one of that slug that is not cleaned."""
-    if not branch.startswith("agent/"):
+def ours(row, repo, project):
+    """The path of the repository in ROW is the one of the time it was prepared, and repo.path may name another now."""
+    return bool(project) and row.get("project") == project or same_repo(row, repo, project)
+
+
+def own_run(branch, table, applied, repo, project, commits=()):
+    """The last run applied to this branch, whatever its name, else for agent/SLUG the last one of that slug that is not cleaned. A feature belongs to no run."""
+    if branch.startswith("feature/"):
         return None
-    mine = [r for r, row in table.items() if row.get("class") != "read-only" and same_repo(row, repo, project)]
-    hit = [r for r in mine if applied.get(r) and applied[r]["branch"] == branch]
-    hit = hit or [r for r in mine if not applied.get(r) and row_slug(table[r]) == branch[len("agent/"):] and not table[r].get("cleaned")]
+    mine = [r for r, row in table.items() if row.get("class") != "read-only"]
+    hit = [r for r in mine if applied.get(r) and applied[r]["branch"] == branch and (applied[r]["tip"] in commits or ours(table[r], repo, project))]
+    if not hit and branch.startswith("agent/"):
+        hit = [r for r in mine if not applied.get(r) and row_slug(table[r]) == branch[len("agent/"):] and not table[r].get("cleaned") and ours(table[r], repo, project)]
     return hit[-1] if hit else None
 
 
@@ -441,7 +474,6 @@ def row_slug(row):
 
 
 def by_hand(tree, commit, branch, box):
-    """The lines of a task branch that no run stands behind: the lead named its check."""
     recs = records(tree)
     here = [r for r in recs if r["profile"]["sha256"] == box.sha]
     failed = barred(tree, box) if any(r["result"] == "pass" for r in here) else next(iter(here), None)
@@ -454,17 +486,18 @@ def by_hand(tree, commit, branch, box):
 
 
 def problems(repo, target, head, branch, project, box):
-    """The task branch needs a pass on its tip. Another applied run whose tip comes in needs one there or on a commit after it: a checked fix counts."""
+    """The task branch needs a pass on its tip. Another applied run whose tip comes in needs one there or on a commit after it: a checked fix counts.
+    A branch that is no feature and no run's own (a task branch under a new name) brings runs in too, and its head then needs the pass of one of them."""
     table = rows()
-    applied = {r: applied_of(r, row) for r, row in table.items()}
+    applied = {r: applied_of(r, row, repo, project) for r, row in table.items()}
     commits = {}
     for line in git(repo.path, "rev-list", "--topo-order", "--reverse", "--no-commit-header", "--format=%H %T %P", "%s..%s" % (target, head)).splitlines():
         c, tree, *parents = line.split(" ")
         commits[c] = (tree, [p for p in parents if p])
     if head not in commits:
         return []
-    own = own_run(branch, table, applied, repo, project)
-    found = by_hand(commits[head][0], head, branch, box) if own is None and branch.startswith("agent/") else []
+    own = own_run(branch, table, applied, repo, project, commits)
+    brought, found = [], []
     for run, row in table.items():
         a = applied[run]
         if run == own:
@@ -477,11 +510,13 @@ def problems(repo, target, head, branch, project, box):
             at = [c for c in commits if c in above]
         else:
             continue
+        brought.append(run)
         where = branch if run == own else a["branch"]
         done = done_of(row)
+        there = "" if run == own else " --at " + branch
         if done is None:
-            found.append(("missing", run, where, "its DONE is not in the registry: it was prepared before the task check existed; "
-                                                 "qargi review done %s --done 'COMMAND'" % run))
+            found.append(("missing", run, where, "it was prepared before the task check existed, so no check is recorded: name one with "
+                                                 "qargi review done %s --done 'COMMAND'%s" % (run, there)))
             continue
         olds = earlier(row)
         recs = [r for r in ((barred(t, box, olds) if olds else None) or stored(t, done, box.sha) for t in dict.fromkeys(commits[c][0] for c in at)) if r]
@@ -489,8 +524,15 @@ def problems(repo, target, head, branch, project, box):
             found += [("note", run, where, n) for n in notes(row)]
             continue
         failed = next((r for r in recs if r["tree"] == commits[at[0]][0]), None)
-        found.append(("failed", run, where, "%s, log %s" % (failed["done"], failed["log"]["path"])) if failed
-                     else ("missing", run, where, "no check of %s%s; qargi review done %s" % (at[0][:12], elsewhere(commits[at[0]][0], done, box), run)))
+        found.append(("failed", run, where, "%s, log %s; once a fix is in %s: qargi review done %s%s" % (failed["done"], failed["log"]["path"], branch, run, there)) if failed
+                     else ("missing", run, where, "no check of %s%s; qargi review done %s%s" % (at[0][:12], elsewhere(commits[at[0]][0], done, box), run, there)))
+    if own is None and not brought and branch.startswith("agent/"):
+        return by_hand(commits[head][0], head, branch, box)
+    if own is None and brought and not branch.startswith("feature/") and all(f[0] == "note" for f in found):
+        recs = [r for r in (stored(commits[head][0], done_of(table[run]), box.sha) for run in brought) if r]
+        if not any(r["result"] == "pass" for r in recs):
+            why = "%s, log %s" % (recs[0]["done"], recs[0]["log"]["path"]) if recs else "no check of %s, the tip that would be merged" % head[:12]
+            found.append(("failed" if recs else "missing", brought[-1], branch, "%s; qargi review done %s --at %s" % (why, brought[-1], branch)))
     return found
 
 
@@ -509,14 +551,14 @@ def unchecked(repo, target, project, box, only=None):
         return GA.git(repo.path, "merge-base", "--is-ancestor", old, new)[0] == 0
     found = []
     for run, row in rows().items():
-        if (only and run != only) or row.get("class") == "read-only" or row.get("project") != project or not same_repo(row, repo, project):
+        if (only and run != only) or row.get("class") == "read-only" or row.get("project") != project:
             continue
-        a = applied_of(run, row)
+        a = applied_of(run, row, repo, project)
         if not a or not holds(a["tip"], target):
             continue
         done = done_of(row)
         if done is None:
-            found.append(("missing", run, a["branch"], "its DONE is not in the registry; qargi review done %s --done 'COMMAND'" % run))
+            found.append(("missing", run, a["branch"], "no check is recorded; qargi review done %s --done 'COMMAND'" % run))
             continue
         tree, olds = repo.subject(a["tip"])[1], earlier(row)
         recs = [r for r in (stored(tree, done, box.sha),) if r]
@@ -544,7 +586,8 @@ def verb_unchecked(a):
 
 def verb_owner(a):
     table = rows()
-    run = own_run(a.branch, table, {r: applied_of(r, row) for r, row in table.items()}, GA.Repo(a.repo), a.project)
+    repo = GA.Repo(a.repo)
+    run = own_run(a.branch, table, {r: applied_of(r, row, repo, a.project) for r, row in table.items()}, repo, a.project)
     if run:
         out("%s\t%s" % (run, shown(done_of(table[run]) or "")))
     return 0
@@ -585,7 +628,7 @@ def main(argv):
     for verb, wants in (("run", "repo branch commit"), ("status", "repo commit"), ("gate", "repo branch target head"), ("owner", "repo branch"), ("bars", "repo commit done"),
                         ("unchecked", "repo target project")):
         s = sub.add_parser(verb)
-        for o in ("repo", "branch", "target", "head", "run", "commit", "done", "project", "sandbox", "base"):
+        for o in ("repo", "branch", "target", "head", "run", "commit", "done", "project", "sandbox", "base", "at"):
             s.add_argument("--" + o, required=o in wants.split(), default="")
     sub.add_parser("block").add_argument("file")
     a = p.parse_args(argv)

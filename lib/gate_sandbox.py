@@ -1286,7 +1286,7 @@ class StepOutput:
 
 def run_step(profile, view, argv, env, log_fd, bwrap=None, python=None):
     """One step under the profile (spec 6.3): -> {"reason": None | "no-containment" | "exit" | "left-processes" | "error", "exit": int or None,
-    "left": bool, "detail": text}. Whatever the step's status, what it left behind is killed. The clean and snapshot checks are the caller's."""
+    "left": bool, "detail": text}, and "log_error" when output is lost. Whatever the step's status, what it left behind is killed. The clean and snapshot checks are the caller's."""
     with StepOutput(log_fd) as out:
         if profile["id"] == "none":
             res = run_none(argv, env, view.clone, out.fd)
@@ -1294,7 +1294,7 @@ def run_step(profile, view, argv, env, log_fd, bwrap=None, python=None):
             res = run_sandboxed(profile, view, argv, env, out.fd, bwrap=bwrap, python=python)
     if out.error:
         lost = "the step's output cannot be written to the log: %s" % out.error
-        res = dict(res, reason=res["reason"] or "error", detail="; ".join(filter(None, (res["detail"], lost))))
+        res = dict(res, log_error=out.error, reason=res["reason"] or "error", detail="; ".join(filter(None, (res["detail"], lost))))
     return res
 
 

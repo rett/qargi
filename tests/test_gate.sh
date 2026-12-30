@@ -142,7 +142,7 @@ S2=$(g rev-parse HEAD); TREE_S2=$(g rev-parse "HEAD^{tree}"); blob=$(g rev-parse
 g reset -q --hard "$S1"
 rm -f "$R/.git/objects/${blob:0:2}/${blob:2}"
 run runner --commit "$S2" --checks "$T/pass" --sandbox none
-{ [ "$RC" = 1 ] && word error && grep -q 'not clean' "$T/e"; } && ok "a clone missing a blob is found by the clean check: an aborted run, error, exit 1" || { no "damaged clone (rc=$RC)"; shown; }
+{ [ "$RC" = 1 ] && word error && grep -q 'does not hold the files of the commit (1 differ:  D gone.txt); 1 object(s) of it are not in this repository' "$T/e" && grep -q "git -C $R fetch --refetch --no-filter REMOTE" "$T/e"; } && ok "a clone missing a blob is an aborted run, error, exit 1, and the message names the way to fetch it" || { no "damaged clone (rc=$RC)"; shown; }
 last=$(find "$L/check-record-1/$TREE_S2" -name "[0-9][0-9][0-9][0-9].*.json" | sort | tail -n 1)
 { [ "$(jq -r .result "$last")" = aborted ] && [ "$(jq -r .reason "$last")" = infrastructure ]; } \
   && ok "the aborted record has reason infrastructure" || no "aborted record: $(jq -c '{result,reason}' "$last")"

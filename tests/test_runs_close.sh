@@ -310,6 +310,8 @@ git -C "$A" branch -D rogue-after-verify >/dev/null
 out=$($DA local close "$R" --applied-by-am 2>&1); rc=$?
 [ $rc = 0 ] && grep -q "closed $R" <<<"$out" && [ -d "$R/clone" ] && [ -d "$R/out" ] && ok "close marks the run and keeps its files" || no "close: rc=$rc $out"
 reg=$T/s/local-runs.jsonl
+[ "$(jq -r --arg r "$R" 'select(.run == $r) | .applied_tip | [.branch, .tip] | join(" ")' "$reg")" = "feature/cl $(git -C "$A" rev-parse feature/cl)" ] && grep -q "applied at feature/cl" <<<"$out" \
+  && ok "and where its patches ended, found by the content of the last one" || no "applied_tip: $out $(tail -1 "$reg")"
 jq -e --arg r "$R" 'select(.run == $r and .closed_by == "applied-by-am" and (.closed | length) > 0)' "$reg" >/dev/null && ok "the lead's registry records it (closed, closed_by)" || no "registry: $(tail -1 "$reg")"
 out=$($DA local close "$R" --applied-by-am 2>&1); rc=$?
 [ $rc = 1 ] && grep -q "closed already" <<<"$out" && ok "a run is closed once" || no "close twice: rc=$rc $out"

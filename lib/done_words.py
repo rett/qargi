@@ -3,10 +3,10 @@
 (lib/run_plan.py), so that a DONE the one accepts is a DONE the other accepts.
 
   done_words.py LINE            the command words of LINE, one per line
-  done_words.py --joined LINE   exit 0 when a `;` in LINE loses a failure
+  done_words.py --joined LINE   exit 0 when a `;` in LINE loses a failure; --piped: a pipe
 
 A scanner: a quoted string, a backquoted one, ${ } and $(( )) are one word; ; & | < > ( ) end a word; a redirection operator takes the next word as
-its target, a number before it is the file descriptor. Then the rule: a word is a command word at the start of the line and after a separator or an
+its target, a number before it is the file descriptor. Then the rule: a word is a command word at the start and after a separator or
 opening parenthesis, past NAME=value words and the keywords that a command follows (! { if then else elif do while until time). A name the line defines
 (name() { ...; }) is no command word; the words of a [[ ]] test are not read. What the scanner cannot read it leaves out: at a case, function or select
 command word, at (( and at an array assignment (NAME=( ) it reports the words found before that point and stops, so the rest of the line is accepted
@@ -151,11 +151,16 @@ def joined(s):
                for t, nxt in zip(toks, toks[1:]))
 
 
+def piped(s):
+    toks = tokens(s)
+    return ("w", "pipefail") not in toks and any(t[0] == "sep" and t[1] in ("|", "|&") for t in toks)
+
+
 def main(argv):
-    if len(argv) == 2 and argv[0] == "--joined":
-        return 0 if joined(argv[1]) else 1
+    if len(argv) == 2 and argv[0] in ("--joined", "--piped"):
+        return 0 if (joined if argv[0] == "--joined" else piped)(argv[1]) else 1
     if len(argv) != 1:
-        print("usage: done_words.py [--joined] LINE", file=sys.stderr)
+        print("usage: done_words.py [--joined|--piped] LINE", file=sys.stderr)
         return 2
     print("\n".join(command_words(argv[0])))
     return 0

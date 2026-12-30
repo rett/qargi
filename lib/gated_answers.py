@@ -85,16 +85,16 @@ with what counts as a weakening (trailer_changed):
   gated_answers.py trailer-changed NEWFILE [STORED]  the four answers, NEWFILE against STORED (absent or empty: none stored, so no rule), in the
                                                  order above, one line each: PATH<TAB>OLD<TAB>NEW<TAB>KIND, KIND weakened, changed or unchanged
 
-The checks of a project (CHECK_ANSWERS): what the whole-suite run of a feature and of a release runs, and so what a pass means. They are not stored here either: every
-change of one takes a plan token and the owner's words in qargi project set and unset (lib/project.sh check_answer_gate), a first value given there included, since no
-rule can tell a weaker command from a stronger one. No whole answers file changes a stored one but the approved plan of project attach --force; the first set-up of a
-project stores them under its own approval. An empty value counts as none.
+The checks of a project (CHECK_ANSWERS): what a whole-suite run runs and the sandbox of the task check. A change of one, a first value included, takes a plan token
+and the owner's words in qargi project set and unset, but not one to a built-in sandbox profile that is no looser. No whole answers file changes a stored one but the
+approved plan of project attach --force; the first set-up of a project stores them under its own approval. An empty value is none.
 
   gated_answers.py check-peers NAME NEWFILE [STORED] the checks of the other stored projects that hold the repository of NEWFILE (repo.path: the same git common directory) and check
                                                     otherwise, when NEWFILE brings the project NAME there (STORED, its stored answers, is absent or names another repository), one
                                                     line each: PROJECT TAB PATH TAB its value TAB the value of NEWFILE. Exit 1 when that cannot be told
-  gated_answers.py check-changed NEWFILE [STORED]    the three answers, NEWFILE against STORED (absent or empty: none stored), one line each:
-                                                 PATH<TAB>OLD<TAB>NEW<TAB>KIND, KIND changed or unchanged
+  gated_answers.py check-changed NEWFILE [STORED]    the four answers, NEWFILE against STORED (absent or empty: none stored), one line each:
+                         PATH<TAB>OLD<TAB>NEW<TAB>KIND, KIND changed, unchanged or free (no weaker)
+  gated_answers.py sandbox-pin FILE   the sha256 of the profile file that FILE names
 A file that cannot be read exits 2."""
 import json
 import os
@@ -282,15 +282,36 @@ TRAILER_ANSWERS = ("review.trailer_policy", "review.reject_trailers", "repo.long
 
 
 # what the whole-suite runs run (lib/gitflow.sh gates_load, lib/release.sh: release.test_command stands in for test_command in release verify)
-CHECK_ANSWERS = ("test_command", "gates", "release.test_command")
+CHECK_ANSWERS = ("test_command", "gates", "release.test_command", "task_check")
+
+
+def sandbox_spec(value):
+    value = value if isinstance(value, dict) else {"sandbox": value} if value else {}
+    return "%s%s" % (value.get("sandbox") or "", "@%s" % value["sandbox_sha256"] if value.get("sandbox_sha256") else "")
+
+
+def sandbox_no_looser(new, old):
+    """Is the sandbox profile of the answer NEW a built-in one that shows and shares no more than the one of OLD? One that cannot be read, or that is not
+    the approved one, says nothing: False."""
+    import task_check
+    try:
+        box, was = (task_check.Box(sandbox_spec(v)) for v in (new, old))
+        profile, before = box.profile, was.profile
+    except task_check.NoVerdict:
+        return False
+    return box.name in task_check.BUILT_IN and set(profile["unshare"]) >= set(before["unshare"]) and ("terminal" in before or "terminal" not in profile)
 
 
 def check_changed(new, old):
-    """The answers of CHECK_ANSWERS in the answers NEW against OLD (OLD None: nothing stored): a list of (path, old value, new value, kind), kind changed or unchanged."""
+    """The answers of CHECK_ANSWERS in the answers NEW against OLD (OLD None: nothing stored): a list of (path, old value, new value, kind), kind changed, unchanged or free."""
     def held(doc, path):
         present, v = _get(doc or {}, path)
         return v if present and v not in (None, "", [], {}) else None
-    return [(p, held(old, p), held(new, p), "unchanged" if _json(held(new, p)) == _json(held(old, p)) else "changed") for p in CHECK_ANSWERS]
+    def kind(path, a, b):
+        if _json(a) == _json(b):
+            return "unchanged"
+        return "free" if path == "task_check" and sandbox_no_looser(b, a) else "changed"
+    return [(p, held(old, p), held(new, p), kind(p, held(old, p), held(new, p))) for p in CHECK_ANSWERS]
 
 
 def trailer_policy(doc):
@@ -695,6 +716,19 @@ def check_main(argv):
     return 0
 
 
+def pin_main(argv):
+    import task_check
+    try:
+        value = _get(_read_answers(argv[1], False), "task_check")[1]
+        name = value.get("sandbox") if isinstance(value, dict) else None
+        if isinstance(name, str) and name and name not in task_check.BUILT_IN:
+            print(task_check.load_profile(name)[1])
+    except (IndexError, ValueError, task_check.NoVerdict) as e:
+        print("qargi: %s" % e, file=sys.stderr)
+        return 2
+    return 0
+
+
 def check_peers(name, new, old):
     """[(project, path, its value, the value of NEW)]: see check-peers in the module's header. A path that is no repository yet is compared as a path."""
     import prefs
@@ -740,6 +774,8 @@ def main(argv):
         return peers_main(argv)
     if argv and argv[0] == "check-changed":
         return check_main(argv)
+    if argv and argv[0] == "sandbox-pin":
+        return pin_main(argv)
     if argv and argv[0] == "trailer-changed":
         return trailer_main(argv)
     if argv and argv[0] in ("owner-policy", "owner-changed"):

@@ -1449,10 +1449,10 @@ case $verb in
         if [ "${#JN[@]}" -gt 0 ]; then join_strays "$h" "$t"; join_other "feature merge"; fi;;
     esac
     draft_gate "$t" "$h" "feature merge" "$EXTRA"
+    detached_mix "$EXTRA" "$BR"
     run_verified_gate "$EXTRA" "feature merge"
     task_check_gate "feature merge" "$h" "$t" "$EXTRA"
     task_check_notes
-    detached_mix "$EXTRA" "$BR"
     need_free_wt "$BR"
     # the commits the gates saw (h, t) are the ones merged, and the merge as built is held to the draft rule before the ref moves
     merge_step "$h" "$t" "feature-$NAME_ARG-merge-${EXTRA//\//_}" "Merge branch '$EXTRA' into $BR" "refs/heads/$EXTRA"

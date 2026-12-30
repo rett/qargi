@@ -125,7 +125,7 @@
     "review apply": {"class": "go", "say": "members on this machine: their files, runs and work", "why": "the work stays on task branches", "undo": "drop the task branch"},
     "review done": {"class": "go", "say": "the project's checks", "why": "the check runs in a sandbox on a clone", "undo": "nothing to undo"},
     "review check": {"class": "go", "say": "members on this machine: their files, runs and work", "why": "the work stays on task branches", "undo": "drop the task branch"},
-    "review merge": {"class": "ask", "group": null, "why": "the long-lived branch is what others build on", "undo": "move the branch back while nothing is pushed: the ref journal holds the tip"},
+    "review merge": {"class": "ask", "group": null, "why": "the long-lived branch is what others build on", "undo": "move the branch back while nothing is pushed: the ref journal holds the tip", "say": "merging a task into the long-lived branch of a plain project"},
     "review save": {"class": "go", "say": "members on this machine: their files, runs and work", "why": "the work stays on task branches", "undo": "drop the task branch"},
     "secret-scan": {"class": "go", "say": "the project's checks", "why": "a check changes no branch", "undo": "none needed"},
     "send": {"class": "ask", "group": "money", "why": "a cloud session works and is paid for", "undo": "stop the session; what it cost stays"},

@@ -762,7 +762,7 @@ refuse with words too: the plan token, a pass of the whole suite at the head, no
 | `paths` | the feature changes no submodule, no path that `ask_paths` names and, in qargi's own repository, no file that decides what is asked (`ASKS` in `lib/signoff.py`) |
 | `rule` | `finish` is `auto` and `autonomy` is `act`, as both are built in, for the person and for every stored project of the repository ([the owner's rules](owner-rules.md)) |
 | `seat` | no managed seat leads the project |
-| `checks` | no other stored project of the repository has another `test_command`, `gates` or `release.test_command` |
+| `checks` | no other stored project of the repository has another `test_command`, `gates` or `release.test_command`, or a looser `task_check.sandbox` |
 | `deploy` | the set-up answer `branches.develop_deploys` is `false`, and no other stored project of the repository says `true` |
 | `origin` | origin's develop, asked live, is the develop that the feature is merged into, and every address a push to origin goes to is the repository of the answer `repo.url` |
 | `data` | the configuration, the state and the repository are the ones the installed qargi uses: no `QARGI_CONF`, `QARGI_STATE`, `QARGI_HOME`, `HOME` or `GIT_DIR` that leads elsewhere |

@@ -206,12 +206,12 @@ TRAILER_RULE_NOTE = ("The attribution rule is review.trailer_policy reject. Weak
                      "any weakening (member-lead-verb, exit 2).")
 TRAILER_FILE_NOTE = ("A file that weakens the stored attribution rule (see project set) is refused too (trailer-rule-unapproved, exit 1, nothing stored); with none stored, or a "
                      "stored rule that is off, there is nothing to weaken. A member run stores no file that changes review.trailer_policy or review.reject_trailers (exit 2).")
-CHECK_ANSWERS_NOTE = ("The checks of a project are test_command, gates and release.test_command: what a whole-suite run of a feature or a release runs, and so what a pass means. "
-                      "Every change of one, for set and unset alike, a first value and one inside a whole release object included, prints a plan of the three answers and its token as the last line of standard output "
+CHECK_ANSWERS_NOTE = ("The checks of a project are test_command, gates and release.test_command, what a whole-suite run of a feature or a release runs, and task_check.sandbox, the sandbox profile of the task check (qargi review done): what a pass means. "
+                      "Every change of one, for set and unset alike, a first value and one inside a whole release object included, prints a plan of the four answers and its token as the last line of standard output "
                       "and is refused (check-answer-unapproved, exit 1, nothing changed) unless --plan TOKEN --approved \"the owner's words\" are given; the token covers exactly the rows shown. "
-                      "An applied one writes a second audit line, project:checks-changed. The value that is stored already needs none, and an empty value counts as none. A member run is refused (exit 2).")
+                      "An applied one writes a second audit line, project:checks-changed. The value that is stored already needs none, and an empty value counts as none; nor does task_check.sandbox with a profile built into qargi (terminal, default) that shows no more than the stored one. A member run is refused (exit 2).")
 CHECK_FILE_NOTE = ("A project is not stored with other checks than the projects that hold the same repository already (check-answer-unapproved, exit 1, nothing stored): a worktree or a link is the same one, a separate clone of the same origin counts as another. "
-                   "The checks (test_command, gates and release.test_command; see project set) must be in the file as they are stored: a file that changes one is refused "
+                   "The checks (test_command, gates, release.test_command and task_check.sandbox; see project set) must be in the file as they are stored: a file that changes one is refused "
                    "(check-answer-unapproved, exit 1, nothing stored). With no answers stored for the project they are part of its set-up; a member run stores none (exit 2).")
 PUSH_FILE_NOTE = ("The push answers (see project set) must be in the file as they are stored or narrower (none stored: their defaults): a file that widens one is "
                   "refused (push-answer-unapproved, exit 1, nothing stored), a narrower one is stored with the line note: the answers narrow the push answers of NAME (...), "
@@ -400,7 +400,7 @@ COMMANDS = {
                                 "The path id is refused (project-id-change, exit 1): the project's id is made once by qargi and no verb changes it. "
                                 "A name with no stored answers is refused (project-remove-unknown, exit 2, nothing changed), also when the answers are removed while the unset waits for the lock. "
                                 + VERIFY_ENV_UNSET + " The owner answers (owner.*, release.tag_sign, grants.*) are removed as project set changes them: a removal of one, or of the object that holds it, "
-                                "that changes what it means takes a plan token and the owner's words (owner-answer-unapproved, exit 1). So does a removal of a check that is set: test_command, gates, release.test_command, or a release that holds one (check-answer-unapproved, exit 1). " + REPO_PATH_NOTE),
+                                "that changes what it means takes a plan token and the owner's words (owner-answer-unapproved, exit 1). So does a removal of a check that is set: test_command, gates, release.test_command, or a release that holds one, and a task_check.sandbox that is stricter than the default (check-answer-unapproved, exit 1). " + REPO_PATH_NOTE),
                           examples=["qargi project unset acme backlog.file", "qargi project unset acme review.scrub"]),
             "show": verb("Print the stored answers and what they mean", [("NAME", "project")],
                          desc=("The answers go to standard output as JSON (so they can be piped). When the project declares gates, which replace the test command in feature verify and release verify, "
@@ -1673,6 +1673,8 @@ COMMANDS = {
                  "with; ok with its version, fail when it is missing, older or its version cannot be read, since with an older git every scan of commits fails. "
                  "gitleaks: the secret scanner of qargi secret-scan is on PATH, ok with its version (the package manager's when the build prints none, else 'present, "
                  "version unknown'); a missing one is fail, never a warning or expected, since a scan that cannot run is a failed check. "
+                 "task-check: with a project, whether its task checks (qargi review done) can run here: the sandbox profile task_check.sandbox names is the approved one, its paths exist and bwrap sets it up. "
+                 "fail, exit 1, when they cannot: no task branch can then be merged. "
                  "owner-sk: whether the ssh-keygen that verifies the owner's signatures (the first of /usr/bin/ssh-keygen and /bin/ssh-keygen, never one from PATH) verifies a security-key signature: ok with its OpenSSH version "
                  "(read from the ssh next to it) when it verifies a fixed signature of each sk type (sk-ssh-ed25519, sk-ecdsa-sha2-nistp256; tests/fixtures/owner-sig/vectors.json, copied into lib/owner_sig.py) through the verifier "
                  "qargi uses; expected when it verifies neither or one of them (OpenSSH 8.2 or newer verifies sk signatures; an owner key of that type is refused there, a known limit of the host and no warning), "
@@ -2544,15 +2546,17 @@ COMMANDS = {
                                  "a medium whose content moved since prepare) fails the verify (exit 1) as a failing gate does, and records nothing; so does a saved output whose patches are not the series checked. "
                                  "A run without --medium, and --saved, run no medium check.")),
             "close": verb("Close a verified run whose patches you applied by hand (git am): it is no longer open", [("RUN_DIR", "dir")],
-                          [opt("--applied-by-am", "the way the run was taken in: you applied its patches by hand with git am (the only way close knows; required)")],
+                          [opt("--applied-by-am", "the way the run was taken in: you applied its patches by hand with git am (the only way close knows; required)"),
+                           opt("--at", "where git am put them: the branch, or the last commit it made (default: found by the content of the last patch, else the tip of agent/SLUG)", "BRANCH-OR-COMMIT")],
                           desc=("Marks the run in the lead's registry (closed: the time, closed_by: applied-by-am), never in the run directory, which a member can write; the files are kept. "
+                                "The commit that the patches ended at is recorded with it, and the merges ask for the task check of the run from there (qargi review done), as after review apply; when none is found close says so. "
                                 "A closed run is no longer listed as open or counted as applied and not merged by qargi lead compact-check and the compaction advice, no longer blocks "
                                 "qargi feature finish and is listed by marshal status as closed; qargi local list shows closed in the APPLIED column. qargi local clean then removes it "
                                 "without asking for an applied tip (its commits are taken as applied by hand); clean --applied removes it too. Refused for a run that has no passing "
                                 "local verify (verify it first: close must not hide a failed comparison), a run whose ref comparison fails since that verify (close runs the refs check again), a read-only run, one applied with qargi review apply, "
                                 "or a run already closed or cleaned. Close suggests merging a branch only while it points to this run's private applied tip. A marker alone gives no branch advice. "
                                 "A hint to use qargi ref record --rewrite BRANCH OLD NEW --why ... requires the latest review:apply entry for that branch to match the private tip, identical trees and no recorded rewrite. Not available in a member run."),
-                          examples=["qargi local close ./run --applied-by-am"]),
+                          examples=["qargi local close ./run --applied-by-am", "qargi local close ./run --applied-by-am --at feature/search"]),
             "clean": verb("Remove a collected, verified run and its temporary directory", [("RUN_DIR", "dir", True)],
                           [opt("--discard", "drop the run on purpose, including untracked files and uncommitted tracked changes, once all of it is archived in <state>/runs-archive. Also drops a run whose output holds no manifest, whose commits were never merged or whose ref comparison fails (verify's outcome is printed as a warning)"),
                            opt("--applied", "clean every run under --scratch whose work is recorded applied (review apply) and merged into a branch other than agent/*; the others are kept and named, one line each (a warning precedes any legacy discard advice), and the exit status is 1 when an applied run was kept"),
@@ -2681,7 +2685,7 @@ COMMANDS = {
     },
     "review": {
         "summary": "Check what an agent returned and put it on a task branch",
-        "scripts": ["review_check.py", "review.sh"],
+        "scripts": ["review_check.py", "review.sh", "feature.sh"],
         "verbs": {
             "check": verb("Check what a run returned: numbered patches, messages, manifest, groups", [("OUT", "dir")],
                           [opt("--allow-empty", "accept a manifest with no commits (a team member that was blocked or had nothing to change)"),
@@ -2756,6 +2760,7 @@ COMMANDS = {
                          [opt("--branch", "instead of RUN: the task branch agent/SLUG that no run stands behind (cloud work, or made by hand)", "BRANCH"),
                           opt("--done", "the check, one command line: for such a branch, for a run that has none, or in place of the one the run has", "COMMAND"),
                           opt("--why", "with a check that is replaced: the reason, one line of at most 500 characters", "TEXT"),
+                          opt("--at", "run the check of RUN at this branch or commit, which contains the work of the run: where a rework of the task ended", "BRANCH-OR-COMMIT"),
                           opt("--project", "with --branch: the project (default: the one of the current directory)", "PROJECT")],
                          desc=("review apply runs this check as its last step; run it by itself after an interruption, or after you added a commit to the task branch. RUN is the run directory, or its "
                                "name (qargi.XXXXXX) when the directory is gone. The command is the one local prepare recorded in the lead's registry. It runs on a clone of the commit, with no network, an empty home directory "
@@ -2764,8 +2769,10 @@ COMMANDS = {
                                "Every branch agent/SLUG needs a pass to be merged. For one that no run stands behind, --branch and --done name its check; --done alone names the check of a run that was prepared "
                                "before the task check existed. With --why it replaces the check of a run: the old command, the new one and the reason are kept in the registry and the record, and the plans of feature merge and "
                                "feature finish show them. After a check failed, another command does not stand in for it on the same content (task-check-kept): commit a fix first. "
+                               "When the rework of a failed task came as another run, --at runs the check of the first run, unchanged, where its work now is: a pass there clears it. "
+                               "A check that is the test_command or a declared gate of the project, as the same text, waits its turn in the queue of the whole-suite runs (qargi suite status); any other starts at once. "
                                "Exit status: 0 pass, 1 fail, 3 no verdict (stopped, or no working sandbox: nothing is stored and it can be run again). feature merge and feature finish ask for a pass. Not available in a member run."),
-                         examples=["qargi review done ./run", "qargi review done qargi.Ab12Cd", "qargi review done --branch agent/fix-names --done 'make test'",
+                         examples=["qargi review done ./run", "qargi review done qargi.Ab12Cd", "qargi review done qargi.Ab12Cd --at agent/fix-names-2", "qargi review done --branch agent/fix-names --done 'make test'",
                                    "qargi review done ./run --done 'make unit' --why 'the first command named a suite that is gone'"]),
             "merge": verb("Merge a checked task branch into the one long-lived branch of a plain project, on this machine only", [("BRANCH", "branch")],
                           [PLAN, APPROVED, opt("--project", "the project (default: the one of the current directory)", "PROJECT", "project")],
@@ -3168,7 +3175,7 @@ COMMANDS = {
                  "what is pushed to origin without the owner being asked each time) are held the same way: they keep the stored value whatever the archive holds, also where "
                  "it lacks the key, and none is added, so a new machine gets no push grant from an archive; only qargi project set and unset change them (a widening with "
                  "a plan token and the owner's words), and a note says so. The answer push_request (docs/flow/push-requests.md) is held the same way: another machine has its own "
-                 "mailbox, so set it there with qargi project set. The checks of a project that is stored here (test_command, gates and release.test_command) are held the same way, "
+                 "mailbox, so set it there with qargi project set. The checks of a project that is stored here (test_command, gates, release.test_command and task_check.sandbox) are held the same way, "
                  "whatever the archive holds; a project that is not stored here takes the archive's. While the stored attribution rule is on (review.trailer_policy reject), an archive does not weaken it: "
                  "review.trailer_policy and review.reject_trailers keep the stored value, also where the archive lacks them, and repo.long_lived and upstream keep it when "
                  "the archive's would name a branch whose commits a finish reads now; a note says so. The project's id (the answer id, made by qargi project id NAME) is kept: an archive's answers with another id than the stored one are refused in every mode "

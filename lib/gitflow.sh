@@ -309,8 +309,8 @@ journal_reach_scan() {
 # remote_was BRANCH -> what origin had for BRANCH as far as this repository knows: the remote-tracking ref (current after a fetch)
 remote_was() { g rev-parse -q --verify "refs/remotes/origin/$1" 2>/dev/null || true; }
 branch_exists() { [ -n "$(sha_of "$1")" ]; }
-# task_check_box -> the sandbox profile the project names for its task checks (empty: the built-in one)
-task_check_box() { jq -r '(.task_check? // {}) | objects | .sandbox // ""' "$af"; }
+# task_check_box -> the sandbox profile of the project's task checks (empty: the built-in one), with the sha256 the owner approved: NAME@SHA256
+task_check_box() { jq -r '(.task_check? // {}) | objects | (.sandbox // "") + (if .sandbox_sha256 then "@" + .sandbox_sha256 else "" end)' "$af"; }
 
 # remote_tip BRANCH -> RSTATE and RTIP, RWHY: asks the live remote (git ls-remote, bounded by QARGI_REMOTE_TIMEOUT, 10s) what
 # refs/heads/BRANCH is there, because the remote-tracking refs are as old as the last fetch. RSTATE is none (no origin),
