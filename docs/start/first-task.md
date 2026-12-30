@@ -43,7 +43,7 @@ qargi try
 ```text
 qargi try: a first task with a prepared stand-in in place of an agent. No account, no network.
 Made in ~/.cache/qargi-try/1, with its own data directory: nothing is written to your ~/.qargi.
-Two steps of the set-up need the owner's approval. qargi gives both itself here, for this throwaway project only.
+In a project of yours, two steps of this set-up wait for your approval. Here qargi approves them itself, for this throwaway project only.
 
   the project     calc.py, test_calc.py                  one check: python3 -B test_calc.py
   the task        "Add a function sub(a, b) to calc.py."

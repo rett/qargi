@@ -27,19 +27,32 @@ stamps() { find "$H" "$TL" ! -type d -printf '%p\t%s %T@ %i\n' | sort; }
 shows() {
   local what=$1; shift
   local before out rc
-  before=$(sums); out=$(inst --user "$@" --dry-run 2>&1); rc=$?
+  before=$(sums); out=$(inst --user "$@" --dry-run --verbose 2>&1); rc=$?; short=$(inst --user "$@" --dry-run 2>&1)
+  summed "$what"
   { [ "$rc" = 0 ] && [ "$(sums)" = "$before" ]; } && ok "$what: --dry-run changes nothing in the home or the tool" || no "$what dry run (rc=$rc): $(diff <(echo "$before") <(sums) | head -5)"
   sed -n 's/^would write //p' <<<"$out" | sort > "$T/write"; sed -n 's/^would remove //p' <<<"$out" | sort > "$T/remove"
   paths > "$T/before"; stamps > "$T/s0"; out=$(inst --user "$@" 2>&1); rc=$?; paths > "$T/after"; stamps > "$T/s1"
   [ "$rc" = 0 ] || no "$what: the real run (rc=$rc): $out"
   { comm -13 "$T/before" "$T/after"; comm -13 "$T/s0" "$T/s1" | cut -f1; } | sort -u > "$T/made"; comm -23 "$T/before" "$T/after" > "$T/gone"
 }
+# summed NAME: the list $short is $out but for the .pyc files, of which it gives the number and the directories
+summed() {
+  local v n want=0 rest='s#^would \(write\|remove\) .*/__pycache__\(/[^/]*\.pyc\)\?$##; /^would [a-z]* [0-9]* compiled copies/d; /^$/d; /^checking this machine/,$d'
+  for v in write remove; do
+    n=$(grep -c "^would $v .*/__pycache__/[^/]*\.pyc$" <<<"$out")
+    [ "$n" = 0 ] || { want=$((want + 1)); [ "$(sed -n "s/^would $v $n compiled copies .* in \(.*\); --verbose lists each$/\1/p" <<<"$short" | sed 's/, /\n/g' | sort)" = "$(sed -n "s#^would $v \(.*/__pycache__\)/[^/]*\.pyc\$#\1#p" <<<"$out" | sort -u)" ] || { no "$1: the $v line of the compiled files: $short"; return; }; }
+  done
+  { [ "$(grep -c " compiled copies " <<<"$short")" = "$want" ] && ! grep -q '__pycache__/' <<<"$short" && [ "$(sed "$rest" <<<"$short")" = "$(sed "$rest" <<<"$out")" ]; } \
+    && ok "$1: without --verbose the compiled files are $want line(s) with their number and directories, and the rest is the same" || no "$1 summed: $(diff <(echo "$out") <(echo "$short") | head -8)"
+}
 lists() { [ -s "$T/write" ] && [ -z "$(comm -23 "$T/made" "$T/write")" ]; }
 shows "a first install"
 { lists && [ -z "$(comm -13 "$T/made" "$T/write")" ]; } && ok "and lists exactly the paths the real run then makes" || no "listed and made differ: $(diff "$T/write" "$T/made" | head -10)"
 shows "the same install again"
 lists && ok "a rerun: every file it writes or rewrites is listed" || no "rerun: $(comm -23 "$T/made" "$T/write" | head -5)"
+grep -qF "The command, its manual page, the completions and the skills would be symbolic links to the files in $TL, so keep that directory" <<<"$short" && ok "the dry run says what is linked to what" || no "links: $(head -3 <<<"$short")"
 shows "--copy over links" --copy
+grep -qF "would be copies of the files in $TL" <<<"$short" && ok "and with --copy what is copied" || no "copies: $(head -3 <<<"$short")"
 { lists && [ -z "$(comm -23 "$T/gone" <(sort -u "$T/remove" "$T/write"))" ]; } && ok "over an install: it lists the paths made and those removed" || no "copy: $(comm -23 "$T/made" "$T/write" | head -5) / $(comm -23 "$T/gone" "$T/remove" | head -5)"
 shows "--copy again" --copy
 lists && ok "a --copy rerun: the rewritten copies and their bytecode are listed" || no "copy rerun: $(comm -23 "$T/made" "$T/write" | head -5)"
@@ -51,13 +64,19 @@ inst --user --uninstall >/dev/null 2>&1
 git init -q "$T/repo"
 for P in "$T/repo/new/dir" "$T/plain"; do
   all() { find "$H" "$TL" "$T/repo" "$T/plain" ! -type d -printf '%p\t%s %T@ %i\n' 2>/dev/null | sort; find "$H" "$TL" "$T/repo" "$T/plain" -type d 2>/dev/null; }
-  all | sort > "$T/before"; out=$(inst --project "$P" --dry-run 2>&1); rc=$?; all | sort > "$T/after"
+  all | sort > "$T/before"; out=$(inst --project "$P" --dry-run --verbose 2>&1); rc=$?; all | sort > "$T/after"
   { [ "$rc" = 0 ] && cmp -s "$T/before" "$T/after"; } && ok "--project ${P##*/}: --dry-run changes nothing" || no "project dry run (rc=$rc): $out"
   sed -n 's/^would write //p' <<<"$out" | sort > "$T/write"; inst --project "$P" >/dev/null 2>&1; all | sort > "$T/after"
   comm -13 "$T/before" "$T/after" | cut -f1 | sort -u > "$T/made"
   { grep -q qargi-task "$T/made" && [ -z "$(comm -23 "$T/made" "$T/write")" ]; } && ok "--project ${P##*/}: and lists every path the run writes" || no "project: $(comm -23 "$T/made" "$T/write" | head -5)"
   inst --project "$P" --uninstall >/dev/null 2>&1
 done
+
+# --- help: a line for each option that the installer takes, no more, and nothing written
+H=$T/home0; mkdir -p "$H"; out=$(inst --help 2>/dev/null); rc=$?
+{ [ "$rc" = 0 ] && [ -z "$(ls -A "$H")" ] && [ "$(sed -nE 's/^  (--[a-z-]+)( [A-Z]+)?  +[^ ].*/\1/p' <<<"$out" | sort)" = "$({ echo --help; sed -nE 's/^    (--[a-z-]+)\).*/\1/p' "$TL/install.sh"; } | sort)" ]; } \
+  && ok "--help has a line for each option and writes nothing" || no "--help (rc=$rc): $out"
+out=$(inst --nonsense 2>&1); rc=$?; { [ "$rc" = 2 ] && [ "$(wc -l <<<"$out")" = 1 ] && grep -q "^usage: install.sh " <<<"$out"; } && ok "an unknown option: the usage line, exit 2" || no "unknown option (rc=$rc): $out"
 
 # --- no agent program: the command alone, which later bare runs keep so
 ALL=$PATH

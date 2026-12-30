@@ -24,6 +24,7 @@ for d in u/.qargi home conf state; do
   mkdir -p "$T/$d/config/projects" "$T/$d/projects" "$T/$d/state"
   printf '{"project":"mine"}\n' | tee "$T/$d/config/projects/mine.json" "$T/$d/projects/mine.json" >/dev/null
   echo line > "$T/$d/state/audit.log"; ln -s audit.log "$T/$d/state/link"
+  mkdir -m 777 "$T/$d/state/run-owners"   # a record of agents and runs that a hook refuses to use
 done
 data() { (cd "$T" && find u/.qargi home conf state -printf '%p %y %m %s %T@ %l\n' | sort; find u/.qargi home conf state -type f -exec sha256sum {} + | sort); }
 before=$(data)
@@ -83,12 +84,14 @@ recs() { find "$W/records" -name "*.$1.json"; }
 v() { (cd "$W" && python3 -I "$TOOL/$VR" "$@" 2>&1); }
 v key "$(dirname "$(recs fail)")" --repo repo --checks checks.txt | grep -qx "verdict fail" && v key "$(dirname "$(recs pass)")" --repo repo --checks checks.txt | grep -qx "verdict pass" \
   && v audit records | grep -q "^audit intact" && ok "the independent program says verdict fail, verdict pass and audit intact" || no "verify-record: $(v audit records)"
+{ [ "$(jq -s '[.[] | select(.run)] | map(.run) | unique | length' "$W/home/state/local-runs.jsonl")" = 2 ] && [ ! -e "$W/home/state/run-owners" ]; } \
+  && ok "its two runs are started by qargi itself, so no agent of a session is tied to them" || no "runs: $(cat "$W/home/state/local-runs.jsonl") $(ls -A "$W/home/state")"
 grep -q '"verb":"project:attach".*"approved":"qargi try: throwaway project"' "$W/home/state/audit.log" && ok "its audit log has the words that qargi gave itself" || no "audit log: $(cat "$W/home/state/audit.log")"
 out=$("$DA" try --commands 2>&1)
 { [ "$(grep -cE '^[0-9]+  qargi ' <<<"$out")" = 16 ] && [ "$(grep -cE '^[0-9]+  ' <<<"$out")" = "$(find "$W/log" -name '[0-9]*.txt' | wc -l)" ]; } && ok "--commands lists the 16 commands of qargi among all it ran, one log each" || no "--commands: $out"
 out=$("$DA" try --verify-lines); rc=$?
-{ [ $rc = 0 ] && [ "$(wc -l <<<"$out")" = 3 ] && got=$(bash -e <<<"$out" 2>&1) && grep -q '^Good "check-record/1" signature for try-signer' <<<"$got" && [ "$(tail -n 1 <<<"$got")" = "verdict pass" ]; } \
-  && ok "--verify-lines prints three commands, and they verify the record" || no "--verify-lines: rc=$rc $out ${got:-}"
+{ [ $rc = 0 ] && [ "$(grep -vc "^#" <<<"$out")" = 3 ] && grep -q "^# .*no --trust DIR" <<<"$out" && got=$(bash -e <<<"$out" 2>&1) && grep -q '^Good "check-record/1" signature for try-signer' <<<"$got" && [ "$(tail -n 1 <<<"$got")" = "verdict pass" ]; } \
+  && ok "--verify-lines prints three commands, which verify the record, and says whose lists they trust" || no "--verify-lines: rc=$rc $out ${got:-}"
 same "a first task with every variable set and a link at its first name"
 
 # --- an outcome other than the expected one is no first task
@@ -100,7 +103,7 @@ out=$(XDG_CACHE_HOME=$T/x3 "$T2/bin/qargi" try 2>&1); rc=$?
 # --- killed while a command of it still works, and a place that others may rename
 T3=$T/tool3; cp -r "$TOOL" "$T3"; sed -i 's/^if __name__ == "__main__":/&\n    __import__("time").sleep(6)/' "$T3/lib/first-task/stand-in/member.py"
 XDG_CACHE_HOME=$T/x4 "$T3/bin/qargi" try >/dev/null 2>&1 & pid=$!
-for _ in $(seq 600); do grep -qs "qargi local run" "$T/x4/qargi-try/1/log/commands.txt" && break; sleep 0.1; done; sleep 1
+for _ in $(seq 600); do compgen -G "$T/x4/qargi-try/1/runs/*/dispatch.json" >/dev/null && break; sleep 0.1; done
 kill -9 "$pid"; wait "$pid" 2>/dev/null
 out=$(XDG_CACHE_HOME=$T/x4 "$DA" try --clean 2>&1); rc=$?
 { [ $rc = 1 ] && [ -d "$T/x4/qargi-try/1/home" ] && grep -q "still runs: left alone" <<<"$out"; } && ok "after a kill --clean leaves the directory while a command works in it" || no "clean, killed: rc=$rc $out"

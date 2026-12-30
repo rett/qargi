@@ -166,6 +166,7 @@ repo "$T/near" a x; repo "$T/near " b x; su h codex "$T/near "; out=$(QARGI_HOME
 B=$T/box; mkdir -p "$B/bin"; cp "$T/codex/codex" "$B/bin/"; printf '#!/bin/sh\necho "$*" >> /box/ran\nexit 1\n' > "$B/marker"; chmod 755 "$B/marker"
 base=(); for d in /bin /lib /lib64 /sbin; do if [ -L "$d" ]; then base+=(--symlink "$(readlink "$d")" "$d"); elif [ -d "$d" ]; then base+=(--ro-bind "$d" "$d"); fi; done
 box() {
+  # hermetic: allow tmp (a file system of the sandbox alone)
   bwrap --unshare-all --die-with-parent --clearenv --ro-bind /usr /usr "${base[@]}" --ro-bind /etc /etc --proc /proc --dev /dev --tmpfs /tmp --ro-bind "$ROOT" "$ROOT" --bind "$B" /box \
     --setenv PATH /box/bin:/usr/bin:/bin --setenv HOME /none --setenv QARGI_HOME /box/q --setenv LANG C.UTF-8 --chdir /box "$@" </dev/null 2>&1
 }

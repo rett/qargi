@@ -783,10 +783,10 @@ def main_tree(repo):
         return [top] if os.path.isdir(top) else None, common
     if rc != 1:
         return None, common
-    if os.path.basename(common) == ".git":
-        return [], common
-    rc, top = ask("-C", repo, "rev-parse", "--show-toplevel")
-    return [top] if rc == 0 and own == common else None, common
+    rc, top = ask("-C", repo, "rev-parse", "--show-toplevel") if own == common else (1, "")
+    if rc == 0:                                                          # before the name: a separate git directory can be named .git too
+        return [top], common
+    return [] if os.path.basename(common) == ".git" else None, common
 
 
 def not_there(path):
@@ -871,6 +871,20 @@ def managed_hooks(runtime, project=None):
     return check(name, "ok", "%s: %s not on in the settings looked at (%s)%s" % (
         who, ", ".join(dict.fromkeys(named(entry) for entry in spec["keys"])), "; ".join(looked) + ("; no repository is there for %s" % ", ".join(absent) if absent else ""),
         ". Not seen from here: " + clean(spec["not_seen"], 200) if spec.get("not_seen") else ""))
+
+
+def member_runs(runtime):
+    """The member-runs row of a local runtime whose hook does not say which agent makes a call, or None."""
+    import provider as P
+    try:
+        doc = P.definition(runtime, "local")
+    except P.ProviderError:
+        return None
+    barrier = doc.get("barrier") or {}
+    if barrier.get("kind") != "hook" or (doc.get("dispatch") or {}).get("mode") != "in-session" or (barrier.get("hook") or {}).get("agent_pointer"):
+        return None
+    return check("member-runs", "warn", "%s: its definition does not say where the hook names the agent of a call (barrier.hook.agent_pointer), so two members of one role are "
+                 "not kept apart: each can reach the other's run" % clean(runtime), ["run one member of a role at a time on this runtime"])
 
 
 def member_requirement(isolation, per_call):
@@ -1031,7 +1045,8 @@ def check_member_sandbox(project):
         leaks = check("member-sandbox-leaks", "unknown", "not checked: the per-call view could not be set up")
     lead = check("lead-sandbox", "unknown", "not checked: %s can name the lead runtime but does not report its active sandbox mode"
                  % P.LEAD_RUNTIME_ENV)
-    return [member, *managed.values(), *member_checkouts(), nested, leaks, lead, *isolation]
+    apart = [row for r in (runtimes if project else P.names()) if (row := member_runs(r))]
+    return [member, *managed.values(), *apart, *member_checkouts(), nested, leaks, lead, *isolation]
 
 
 # ---------------------------------------------------------------------------------------------------------------- verify-environment

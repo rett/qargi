@@ -234,6 +234,7 @@
 37 python3 tests/test_help.py
 20 python3 tests/test_guard_grant.py
 20 python3 tests/test_guard_managed.py
+19 python3 tests/test_run_owner.py
 2 python3 tests/test_shell_vars.py
 2 bash tests/test_watch.sh
 18 bash tests/test_nested_plan.sh

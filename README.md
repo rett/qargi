@@ -8,7 +8,8 @@ Your project can have that check: a merge made through it needs a pass, and no o
 
 ## Try it first, without any account
 
-Linux only. You need git and python3 3.11 or newer. A fresh machine may need a second round: the installer says what to run.
+Linux only. You need git, jq, bubblewrap, python3 3.11+ and gitleaks 8.27+. Run the installer first: it says how to
+get what is missing.
 
 ```sh
 git clone https://github.com/rett/qargi && ./qargi/install.sh --user
@@ -38,7 +39,7 @@ tasks need a coding agent of your own: Claude Code and Codex are included, and a
   [Safety and its limits](docs/members-and-providers/README.md#what-the-guard-is).
 - `qargi setup` does not set up that check. Until you do, you or your agent session run the checks before a merge
   ([how to set it up](docs/flow/gate.md)).
-- A passing record says that the checks you declared passed on that exact tree, and nothing about other checks.
+- A passing record says that your declared checks passed on exactly the files it was made for, and nothing about other checks.
 - qargi is before version 1.0: commands can still change between releases ([changelog](CHANGELOG.md)).
 
 ## Read more

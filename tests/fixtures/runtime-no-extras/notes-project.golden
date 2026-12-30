@@ -30,7 +30,7 @@ exit 0
 Claude Code loads a checkout's skills from `.claude/skills` and the user's from `~/.claude/skills`; a session started with the launch line that qargi prints (`claude --add-dir DIR`) loads those of DIR too. To hide a skill without removing it, set {"skillOverrides": {"NAME": "off"}} in a settings file (user, project or project-local); qargi only reads those files.
 exit 0
 >>> notes spawn --project demo 
-Start a member with the Agent tool: `subagent_type` is the member's name, `model` is the alias that `qargi agent for` prints (omit it when it prints `-`) and `effort` is the effort it prints. The call's model and effort override the member definition, so pass both.
+Start a member with the Agent tool: `subagent_type` is the member's name, `model` is the alias that `qargi agent for` prints (omit it when it prints `-`) and `effort` is the effort it prints. The call's model and effort override the member definition, so pass both. One agent per run: resume it for more work there, never for a second run. When it is gone for good, `qargi local reassign RUN` frees the run.
 exit 0
 >>> notes nosuch --project demo 
 qargi: the runtime claude-code has no notes topic 'nosuch'; its topics: commands, exploration, identity, member-out, message, session-model, skills-dir, spawn
@@ -67,7 +67,7 @@ exit 0
 Claude Code loads a checkout's skills from `.claude/skills` and the user's from `~/.claude/skills`; a session started with the launch line that qargi prints (`claude --add-dir DIR`) loads those of DIR too. To hide a skill without removing it, set {"skillOverrides": {"NAME": "off"}} in a settings file (user, project or project-local); qargi only reads those files.
 exit 0
 >>> notes spawn --project demo --lead-runtime claude-code
-Start a member with the Agent tool: `subagent_type` is the member's name, `model` is the alias that `qargi agent for` prints (omit it when it prints `-`) and `effort` is the effort it prints. The call's model and effort override the member definition, so pass both.
+Start a member with the Agent tool: `subagent_type` is the member's name, `model` is the alias that `qargi agent for` prints (omit it when it prints `-`) and `effort` is the effort it prints. The call's model and effort override the member definition, so pass both. One agent per run: resume it for more work there, never for a second run. When it is gone for good, `qargi local reassign RUN` frees the run.
 exit 0
 >>> notes nosuch --project demo --lead-runtime claude-code
 qargi: the runtime claude-code has no notes topic 'nosuch' about its members (its topics: member-out, message, spawn) and the lead runtime claude-code has none about the lead's session (its topics: commands, exploration, identity, session-model, skills-dir)

@@ -359,7 +359,7 @@ def first_task(place):
     where = place.show(t.dir)
     say("qargi try: a first task with a prepared stand-in in place of an agent. No account, no network.")
     say("Made in %s, with its own data directory: nothing is written to your ~/.qargi." % where)
-    say("Two steps of the set-up need the owner's approval. qargi gives both itself here, for this throwaway project only.\n")
+    say("In a project of yours, two steps of this set-up wait for your approval. Here qargi approves them itself, for this throwaway project only.\n")
     t.project(member.TASKS[TASK])
     row("the project     " + ", ".join(member.TASKS[TASK]["files"]), "one check: " + CHECK)
     row('the task        "Add a function sub(a, b) to calc.py."')
@@ -414,6 +414,8 @@ def verify_lines(place):
     if not os.path.isfile(VERIFIER):
         raise Stop("the program that checks a record is not in this installation (%s)" % VERIFIER)
     record = shlex.quote(records[0])
+    say("# The program of the last line reads the accepted signers from the project itself (repo/.check-record), since no --trust DIR names other lists.")
+    say("# qargi try made that project and its key, so the check shows that the record fits together, not that somebody you trust signed it.")
     say("cd %s" % shell_path(place, d))
     say("ssh-keygen -Y verify -f repo/.check-record/allowed_signers -I %s -n check-record/1 -s %s.sig < %s" % (SIGNER, record, record))
     say("python3 -I %s key %s --repo repo --checks checks.txt" % (shell_path(place, VERIFIER), shlex.quote(os.path.dirname(records[0]))))
