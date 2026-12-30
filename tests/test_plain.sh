@@ -306,12 +306,17 @@ out=$($DA local clean "$RUNH" 2>&1); rc=$?
 [ "$rc" = 1 ] && [ -d "$RUNH" ] && grep -q "\[task-check-missing\]" <<<"$out" && grep -q "qargi review done" <<<"$out" && ok "after a merge by hand local clean keeps the run until there is a verdict" || no "clean without a verdict: rc=$rc $out"
 out=$($DA report 2>&1)
 grep -q "$(basename "$RUNH")" <<<"$(sed -n '/without a passing task check/,/^$/p' <<<"$out")" && ok "and report lists it" || no "report: $out"
+mkdir -p "$T/c/check-record/profiles"; printf '{"binds":[],"env":{"pass":[],"set":[]},"id":"mine","network":"loopback","schema":"check-record-sandbox/1","unshare":["ipc","net","pid"]}' > "$T/c/check-record/profiles/mine.json"
+cp "$T/c/projects/notes.json" "$T/notes.keep"
+jq --arg s "$(sha256sum < "$T/c/check-record/profiles/mine.json" | cut -d' ' -f1)" '.task_check = {sandbox: "mine", sandbox_sha256: $s}' "$T/notes.keep" > "$T/c/projects/notes.json"
+out=$($DA report 2>&1); mv "$T/notes.keep" "$T/c/projects/notes.json"
+grep -q "$(basename "$RUNH")" <<<"$(sed -n '/without a passing task check/,/^$/p' <<<"$out")" && ! grep -q "could not be checked" <<<"$out" && ok "also with an approved profile of the project" || no "report with a profile: $out"
 out=$($DA review merge agent/failing 2>&1)
 grep -q "\[review-merge-behind\]" <<<"$out" && ok "a branch cut from an earlier main is refused before its check is looked at" || no "behind: $out"
 $DA review "done" "$RUNH" >/dev/null 2>&1; out=$($DA local clean "$RUNH" 2>&1); rc=$?
 [ "$rc" = 0 ] && [ ! -d "$RUNH" ] && ok "with the verdict the run is cleaned" || no "clean with a verdict: rc=$rc $out"
 out=$($DA report 2>&1); rc=$?
-[ "$rc" = 0 ] && ! grep -q "without a passing task check" <<<"$out" && ok "and report no longer lists it" || no "report after: $out"
+[ "$rc" = 0 ] && ! grep -Eq "without a passing task check|could not be checked" <<<"$out" && ok "and report no longer lists it" || no "report after: $out"
 $DA local clean "$RUNF" --discard >/dev/null 2>&1
 [ "$main1" != "$(git -C "$R" rev-parse main)" ] || no "(setup) the merge by hand moved main"
 

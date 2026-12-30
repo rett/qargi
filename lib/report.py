@@ -393,6 +393,7 @@ def unchecked_merges(conf):
     the one thing that brings it there: qargi review merge asks for the pass."""
     import glob
     import gate
+    import gated_answers
     import methodology
     import task_check
     runs, unread = [], []
@@ -404,7 +405,7 @@ def unchecked_merges(conf):
             if doc.get("methodology", "gitflow") == "gitflow" or methodology.flow(doc["methodology"]) != "plain":
                 continue
             repo = gate.Repo(os.path.expanduser(doc["repo"]["path"]))
-            box = task_check.Box((doc.get("task_check") or {}).get("sandbox"))
+            box = task_check.Box(gated_answers.sandbox_spec(doc.get("task_check")))
             runs += [{"project": name, "result": k, "run": r, "branch": b, "why": w}
                      for k, r, b, w in task_check.unchecked(repo, repo.commit(doc["repo"]["long_lived"][0]), name, box)]
         except (task_check.NoVerdict, gate.Usage, OSError, ValueError, KeyError, IndexError, TypeError, AttributeError) as e:
