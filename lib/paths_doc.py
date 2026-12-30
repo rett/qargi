@@ -85,7 +85,7 @@ _CREDENTIALS = "writes the credentials directory of the configuration, which is 
 _MEMORY = "writes a memory tier (the memory entry, writable)"
 _CLOUD = "creates or changes cloud resources, which a managed lead does not reach"
 NOT_WRITERS = {
-    "feature merge": _REPO_STATE, "feature verify": _REPO_STATE, "feature finish": _REPO_STATE,
+    "review merge": _REPO_STATE, "feature merge": _REPO_STATE, "feature verify": _REPO_STATE, "feature finish": _REPO_STATE,
     "marshal takeover": _REPO_STATE, "marshal enable": _REPO_STATE, "marshal signers": _REPO_STATE, "marshal resign": _REPO_STATE,
     "marshal forget": _REPO_STATE, "marshal disable": _REPO_STATE, "marshal key": _CREDENTIALS,
     "branch prune": _REPO_STATE, "push-request looked": _REPO_STATE, "upstream sync": _REPO_STATE, "backlog done": _REPO_STATE,
