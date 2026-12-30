@@ -67,6 +67,7 @@ prune_dry_end() {
   [ ! -f "$DA_STATE/plans/$PLAN_ARG.json" ] || cp "$DA_STATE/plans/$PLAN_ARG.json" "$DRYTMP/plans/"
   QARGI_STATE=$DRYTMP python3 -I "$QARGI_TOOL/lib/refusal.py" basis scratch "$1" "$2" < "$PSF" 2>/dev/null || true
   DA_STATE=$DRYTMP need_plan "$1"
+  dry_go
   [ "$DRYN" != 0 ] || echo "the plan $1 is the one shown: the apply of branch prune would go on"
   echo "not run in a dry run: the deletion of the branches, of the worktrees qargi made and, with --remote, of the branches on origin"
   exit 0
@@ -187,7 +188,7 @@ if [ -n "$AGENTS" ]; then
   echo "pruned $n local branch(es)"
   exit 0
 fi
-if [ -z "$APPROVED" ] && { [ -n "$DRY_RUN" ] || [ -z "$PLAN_ARG" ]; }; then echo "plan token: $tok   (apply with: qargi branch prune${REMOTE:+ --remote} --plan $tok)"; [ -n "$DRY_RUN" ] || exit 0; fi
+if [ -z "$APPROVED" ] && { [ -n "$DRY_RUN" ] || [ -z "$PLAN_ARG" ]; }; then dry_go; echo "plan token: $tok   (apply with: qargi branch prune${REMOTE:+ --remote} --plan $tok)"; [ -n "$DRY_RUN" ] || exit 0; fi
 [ -z "$DRY_RUN" ] || prune_dry_end "$tok" "project remote branches"
 need_go_plan "$tok" "branch prune"
 n=0 m=0 gone=''   # gone: each deleted branch and its tip, for the audit line: `git branch NAME TIP` brings it back

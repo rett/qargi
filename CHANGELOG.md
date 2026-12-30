@@ -138,6 +138,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `qargi help` begins with the group "Start here", and its "Typical use" shows a task on this machine before one in the cloud.
 
 ### Fixed
+- A dry run (`--dry-run` of `release start`, `release push`, `release fix --push`, `feature finish` and `branch prune`) that reaches a command it must not run always ends with exit 70, prints no plan token and no `nothing was changed` line, and says on standard error that it is void. When the program that started qargi had blocked or ignored the signal USR1, such a run could go on, print a plan with parts missing, its token and `0 would refuse`, and exit 0. Nothing was written in either case. A dry run that cannot make a temporary file ends at once.
 - `qargi report approvals` and `qargi lead status` no longer count a finish that was dropped (`feature:finish-dropped`) as begun and not completed.
 - `patch --directory=DIR` and `patch -dDIR` are read by the member guard as the write into DIR that they are.
 - Words of the owner that show nothing are none: `--approved` with only blanks or invisible characters, those of Unicode too, reaches every verb as no approval. Before, it passed where a verb tests only for an empty text, and the audit log had the blanks.
