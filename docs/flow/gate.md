@@ -89,6 +89,7 @@ The gate does not recognise these, so keep them off the `PATH`:
 - a worktree with a `git` of its own that leaves the worktree out of the list,
 - a second procfs that is mounted elsewhere,
 - a directory with a program that is a link into an overlay bind or loads files from one. The gate judges the entry, not what lies in it.
+- a directory below an area that a step sees empty (`$HOME`, the home directory of the account, `/tmp`, `/var/tmp`, `/dev/shm`, `/run`), such as `~/.local/bin`: the step can make it and put a program there, which the later commands of the same step then find. It is gone for the next step. Put the command that runs code of the tree and the tool that judges it in two steps, or give the profile a `PATH` without such entries.
 
 Those checks run git outside the sandbox, with the gate's rights, in a working tree the step could write. For a submodule git status would go into the nested repository at its path and run git there with that repository's configuration, so the gate refuses a tree that holds a gitlink (a submodule entry, mode 160000): `run` and `merge` exit 2 and write nothing. For `merge` the merged tree decides, so a merge that removes the last submodule of its target is gated.
 
@@ -204,7 +205,7 @@ On exit 0 or 1 the last line of standard output is `check-record/1 WORD tree=TRE
 | 0 | `pass` (`run`, `check`) or `merged` (`merge`) |
 | 1 | any other word |
 | 2 | no key could be formed, or the call or its configuration is wrong: nothing is written and no status line is printed |
-| 128 plus the signal | the gate was stopped by SIGTERM, SIGINT or SIGHUP; no status line, unless the signal came after it was printed, and then it holds |
+| 128 plus the signal | the gate was stopped by SIGTERM, SIGINT or SIGHUP; no status line, unless the signal came while or after it was printed, and then it holds |
 
 ## Running another implementation
 

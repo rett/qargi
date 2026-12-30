@@ -28,9 +28,9 @@ The commit M that is tested is the commit that lands. The order (spec 12):
 
 Refs under refs/check-record/ of the real repository never take part in the re-check or the confirm (spec 6.2). Every git command on the
 real repository runs through gate.git: the objects are read as stored, never a replacement.
-A gate stopped by a signal exits 128 + the signal with no status line; a started merger may have moved the target. The gate phase leaves
-what run leaves (its pending record, which a later run turns into an interrupted fail)."""
-import contextlib, os, re, secrets, shutil, subprocess, sys, tempfile, time  # noqa: E401
+A gate stopped by a signal exits 128 + the signal, with no status line but one printed before (it holds); a started merger may have
+moved the target. The gate phase leaves what run leaves (its pending record, which a later run turns into an interrupted fail)."""
+import os, re, secrets, shutil, subprocess, sys, tempfile, time  # noqa: E401
 
 PREVIEW_PREFIX = 'refs/check-record/preview/'
 MAX_MESSAGE = 1 << 20
@@ -370,9 +370,7 @@ class Merge:
             return 'the status line was printed before, and it holds'
         if self.landing is None:
             return 'nothing is merged'
-        now = None
-        with contextlib.suppress(self.G.Terminated), self.G.SIGNALS.held():
-            now = resolve(self.G, self.repo, self.into)
+        now = resolve(self.G, self.repo, self.into)
         where = 'cannot be read, it was %s' % self.base if now is None else 'is still %s' % now if now == self.base else 'moved from %s to %s' % (self.base, now)
         return 'the landing had begun, and nothing is confirmed. %s %s. Look at it before you go on (the tested commit is %s); ' \
                'the merger, or a program that it started, may still move it' % (self.into, where, self.landing)
@@ -422,5 +420,5 @@ def merge(G, o, merger):
                 with G.SIGNALS.held():
                     m.cleanup()
             except G.Terminated as t:          # a signal during the clean-up, deferred to its end
-                rc = rc if rc is not None and rc >= 128 else 128 + t.signum
+                rc = 128 + t.signum
     return rc

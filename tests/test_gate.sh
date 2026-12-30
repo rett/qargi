@@ -509,6 +509,63 @@ except G.Terminated:
 EOF
 )
 [ "$out" = $'merged\nthe status line was printed before, and it holds' ] && ok "a signal while the status line is printed: the line stands, and the message says that it holds" || no "signal at the status line: $out"
+# signals at chosen moments of a real call. sig.py LIB MOMENTS ARGS...: TERM at each moment named, and with `again` a HUP while the first is handled
+cat > "$T/sig.py" <<'EOF'
+import os, signal, sys
+sys.path.insert(0, sys.argv[1])
+import gate as G
+when = sys.argv[2].split(',')
+status, say, append, kill = G.status, G.say, G.CR.Ledger.append, G.kill_children
+def at(moment, sig=signal.SIGTERM):
+    if moment in when:
+        os.kill(os.getpid(), sig)
+def my_status(*a):
+    at('status')
+    status(*a)
+def my_say(msg):
+    if 'stopped by' in msg:
+        at('again', signal.SIGHUP)
+    say(msg)
+    if 'exited 127' in msg:
+        at('unstarted')
+def my_append(self, key, obj, *a, **k):
+    got = append(self, key, obj, *a, **k)
+    at('pending' if obj['result'] == 'pending' else 'final')
+    return got
+def my_kill():
+    at('again', signal.SIGHUP)
+    kill()
+def no_clone(self):
+    raise OSError('no clone')
+G.status, G.say, G.CR.Ledger.append, G.kill_children = my_status, my_say, my_append, my_kill
+if 'abort' in when:
+    G.Gate._make_clone = no_clone
+sys.exit(G.main(sys.argv[3:]))
+EOF
+sig() { # LEDGER MOMENTS VERB ARGS...
+  local l=$1 when=$2 v=$3; shift 3
+  run python3 -I "$T/sig.py" "$ROOT/lib" "$when" "$v" --repo "$R" --ledger "$l" --private-root "$PR" --key "$KEY" --profiles "$P" --checks "$T/pass" --sandbox none "$@"
+}
+stopped() { # LEDGER RESULTS MESSAGE WHAT: 143, that message, those records, and neither a traceback nor a private directory left
+  { [ "$RC" = 143 ] && grep -qF "stopped by signal 15: $3" "$T/e" && ! grep -q Traceback "$T/e" && [ -z "$(ls -A "$PR")" ] \
+    && [ "$(for f in $(recs_of "$1"); do jq -r .result "$f"; done | paste -sd' ' -)" = "$2" ]; } && ok "$4" || { no "$4 (rc=$RC)"; shown; }
+}
+holds='the status line was printed before, and it holds'; stays='the pending record stays'; subj=$(tool_refs subject/)
+sig "$T/LS1" status run --commit "$S1"; stopped "$T/LS1" 'pending pass' "$holds" "run, a signal while the status line is printed: the line stands"
+word pass || { no "the status line of the stopped run"; shown; }
+sig "$T/LS2" final run --commit "$S1"; stopped "$T/LS2" 'pending pass' 'the pass record is written' "run, a signal while the final record is written: the message says that it is"
+sig "$T/LS3" abort,final run --commit "$S1"; stopped "$T/LS3" 'pending aborted' 'the aborted record is written' "run, a signal while the aborted record is written: the message says that it is"
+[ "$(tool_refs subject/)" = "$subj" ] && ok "a run stopped after its last record leaves no subject ref" || no "a subject ref is left: $(tool_refs subject/), before $subj"
+sig "$T/LS4" pending,again run --commit "$S1"; stopped "$T/LS4" pending "$stays" "run, a second signal while the first is handled: 128 plus the first"
+sig "$T/LS4" final run --commit "$S1"; stopped "$T/LS4" 'pending fail' 'the fail record is written' "run, a signal while the interrupted fail is written: the message says that it is"
+g update-ref refs/heads/tgts "$S1"
+sig "$T/LS5" pending,again merge --into tgts --from src -- "$T/merger" "$R" tgts '{expect-commit}' '{expect-base}'
+stopped "$T/LS5" pending 'nothing is merged' "merge, a second signal while the first is handled: 128 plus the first"
+sig "$T/LS6" unstarted merge --into tgts --from src -- "$T/no-merger" '{expect-commit}' '{expect-base}'
+stopped "$T/LS6" 'pending pass' 'nothing is merged' "merge, a signal after a merger that could not be started: nothing is merged"
+{ [ "$(tool_refs preview/)" = 0 ] && [ "$(g rev-parse tgts)" = "$S1" ]; } || no "a stopped merge left a preview ref or moved the target"
+# the two stopped after their pending record keep their subject refs, which the cases below do not expect
+g for-each-ref --format='delete %(refname)' refs/check-record/subject/ | g update-ref --stdin
 # a record ref with a merge commit in its history: the run says that CI takes no pass of the tree while it is there, and its word stays
 BRG=$T/remg.git; mkbare "$BRG" || no "cannot make the bare remote $BRG"
 rungm() { gate run --repo "$R" --ledger "$T/LG" --private-root "$PR" --key "$KEY" --profiles "$P" --checks "$T/pass" --sandbox none --commit "$S1" --remote "$BRG"; }

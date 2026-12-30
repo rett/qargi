@@ -15,8 +15,8 @@ The command line of spec section 13, which the conformance suite (tests/conforma
 There is no force, skip, retry, keep-going or override option (spec 1, R4): an unknown option is a usage error.
 
 Exit 0 pass (merged for merge), 1 any other verdict (fail, busy, none, invalid, refused, error, mismatch), 2 a usage or configuration error
-with nothing written and no status line; a gate stopped by SIGTERM, SIGINT or SIGHUP exits 128 + the signal with no status line and leaves
-its pending record, which a later run of the key turns into an interrupted fail. On exit 0 or 1 the last line of standard output is
+with nothing written and no status line; a gate stopped by SIGTERM, SIGINT or SIGHUP exits 128 + the signal, with no status line but one
+printed before (it holds); a later run makes a pending record an interrupted fail. On exit 0 or 1 the last line of standard output is
 `check-record/1 WORD tree=... base=... digest=... env=...` (`check-record/1 gc-subjects removed=N kept=M` for gc-subjects).
 
 Defaults of qargi (spec 5, 6.4, 9.1, 10.1): the ledger is --ledger, else GATE_LEDGER, else $QARGI_STATE/check-records; the key is --key, else
@@ -126,19 +126,23 @@ def status(word, key=None):
 
 class Signals:
     """SIGTERM, SIGINT and SIGHUP raise Terminated in the main thread, except inside held(), which defers them to its end (a record, HEAD
-    or a ref is never left half written by the gate's own hand)."""
+    or a ref is never left half written by the gate's own hand). Once one has raised it, the later ones are ignored: they would cut off the
+    clean-up and change the exit status."""
 
     def __init__(self):
-        self.depth, self.got = 0, None
+        self.depth, self.got, self.stopping = 0, None, False
 
     def install(self):
         for s in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
             signal.signal(s, self._handler)
 
     def _handler(self, signum, frame):
+        if self.stopping:
+            return
         if self.depth:
             self.got = self.got or signum
             return
+        self.stopping = True
         raise Terminated(signum)
 
     @contextlib.contextmanager
@@ -149,7 +153,7 @@ class Signals:
         finally:
             self.depth -= 1
             if not self.depth and self.got:
-                got, self.got = self.got, None
+                got, self.got, self.stopping = self.got, None, True
                 raise Terminated(got)
 
 
@@ -518,6 +522,7 @@ class Gate:
         self.log_fd = None
         self.subject_ref = None
         self.pending_written = False
+        self.last_written = None      # the result of the final, aborted or interrupted record that this run wrote
         self.guard = None      # of merge: called under the lock of the key, after the fetch -> why this run must not go on, or None
 
     # -- steps 1 to 3 -------------------------------------------------------------------------------------------------------------------
@@ -825,6 +830,7 @@ class Gate:
         try:
             with SIGNALS.held():
                 self.ledger.append(key, obj, self.signer, known=self.known)
+                self.last_written = result
         except CR.LedgerError as e:
             raise Stop('invalid', key, 'the ledger refuses the %s record: %s (the pending record stays and counts as a fail)' % (result, e))
         except Exception as e:
@@ -852,6 +858,7 @@ class Gate:
         try:
             with SIGNALS.held():
                 self.ledger.append(self.key, obj, self.signer, known=self.known)
+                self.last_written = 'aborted'
         except Exception as e:
             say('the aborted record cannot be written: %s (the pending record stays and counts as a fail once this run is over)' % e)
         return 'error'
@@ -865,6 +872,7 @@ class Gate:
         try:
             with SIGNALS.held():
                 self.ledger.append(self.key, obj, self.signer, known=self.known)
+                self.last_written = 'fail'
                 self.pushable = True
         except CR.LedgerError as e:
             raise Stop('invalid', self.key, 'the ledger refuses the interrupted fail: %s' % e)
@@ -902,11 +910,11 @@ class Gate:
             self.lock = None
 
     def abandon(self):
-        """After Terminated: every step process killed, the private directory removed; the pending record stays (a later run writes its
-        interrupted fail) and so does the subject ref that keeps its subject (gc-subjects removes it then). A subject ref with no pending
-        record names no run and is deleted."""
+        """After Terminated: every step process killed, the private directory removed; a pending record that is the last of the run stays (a
+        later run writes its interrupted fail) and so does the subject ref that keeps its subject (gc-subjects removes it then). Any other
+        subject ref is deleted."""
         kill_children()
-        if self.subject_ref and not self.pending_written:
+        if self.subject_ref and (self.last_written or not self.pending_written):
             self.repo.delete_ref(self.subject_ref, self.commit)
         if self.log_fd is not None:
             try:
@@ -970,7 +978,7 @@ def name_others(ledger, key, commit):
 
 def verb_run(o):
     SIGNALS.install()
-    g = Gate(o)
+    g, printed = Gate(o), False
     try:
         try:
             g.configure()
@@ -978,14 +986,18 @@ def verb_run(o):
             g.close()
             raise
         word = g.execute()
+        if word == 'pass':
+            name_others(g.ledger, g.key, g.commit)
+        with SIGNALS.held():
+            status(word, g.key)
+            printed = True
     except Terminated as t:
         g.abandon()
-        say('stopped by signal %d: %s' % (t.signum, 'the pending record stays, and a later run of the key writes its interrupted fail'
-                                          if g.pending_written else 'nothing was recorded'))
+        say('stopped by signal %d: %s' % (t.signum, 'the status line was printed before, and it holds' if printed
+                                          else 'the %s record is written, and a later run of the key goes by it' % g.last_written if g.last_written
+                                          else 'the pending record stays, and a later run of the key writes its interrupted fail' if g.pending_written
+                                          else 'nothing was recorded'))
         return 128 + t.signum
-    if word == 'pass':
-        name_others(g.ledger, g.key, g.commit)
-    status(word, g.key)
     return 0 if word == 'pass' else 1
 
 
@@ -1090,6 +1102,8 @@ def main(argv):
         if verb == 'key':
             return verb_key(o)
         return verb_merge(o, tail)
+    except Terminated as t:            # outside the part of a verb that cleans up: nothing is made yet, or everything is done
+        return 128 + t.signum
     except (Usage, CR.UsageError, GS.Refused) as e:
         say(str(e))
         if not isinstance(e, PathRefused):
