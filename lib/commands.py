@@ -2809,7 +2809,7 @@ COMMANDS = {
                                 "The last step is the task check, qargi review done, and the exit status is its own: 0 pass, 1 fail, 3 no verdict; the branch is made and stays in each case."),
                           examples=["qargi review apply ./run", "qargi feature merge search agent/fix-names", "qargi local clean ./run"]),
             "done": verb("Run the task check: the --done command of a run, in a sandbox, on the tip of its task branch", [("RUN", "dir", False)],
-                         [opt("--branch", "instead of RUN: the task branch agent/SLUG that no run stands behind (cloud work, or made by hand)", "BRANCH"),
+                         [opt("--branch", "instead of RUN: the task branch that no run stands behind (cloud work, or made by hand); or any branch but a long-lived one, to run a check on it that failed in its work before", "BRANCH"),
                           opt("--done", "the check, one command line: for such a branch, for a run that has none, or in place of the one the run has", "COMMAND"),
                           opt("--why", "with a check that is replaced, and with --branch after another command failed: the reason, one line of at most 500 characters", "TEXT"),
                           opt("--at", "run the check of RUN at this branch or commit, which contains the work of the run: where a rework of the task ended", "BRANCH-OR-COMMIT"),
@@ -2818,12 +2818,13 @@ COMMANDS = {
                                "name (qargi.XXXXXX) when the directory is gone. The command is the one local prepare recorded in the lead's registry. It runs on a clone of the commit, with no network, an empty home directory "
                                "and the tools that the sandbox profile of the project shows (task_check.sandbox); docs/flow/task-check.md says how a check is made to run there. "
                                "The verdict is stored for the tree, the command and the sandbox profile: a second run prints it and starts nothing, so a fail stays until the branch has other content. "
-                               "Every branch agent/SLUG needs a pass to be merged. For one that no run stands behind, --branch and --done name its check; --done alone names the check of a run that was prepared "
+                               "Every branch agent/SLUG needs a pass to be merged; one with another name that holds no run is merged with a note. For one that no run stands behind, --branch and --done name its check; --done alone names the check of a run that was prepared "
                                "before the task check existed. With --why it replaces the check of a run: the old command, the new one and the reason are kept in the registry and the record, and the plans of feature merge and "
                                "feature finish show them; such a feature finish takes the owner's words. After a check failed, another command does not stand in for it on the same content (task-check-kept): commit a fix first. "
-                               "When the rework of a failed task came as another run, --at runs the check of the first run, unchanged, where its work now is: a pass there clears it. "
+                               "A failure belongs to the content: feature merge, review merge, feature verify and feature finish refuse a commit whose files a check failed on, whatever run or branch brings it, until the same "
+                               "check passed on it or on a later commit; the refusal names the command, which takes a feature branch too. When the rework of a failed task came as another run, --at runs the check of the first run, unchanged, where its work now is: a pass there clears it. "
                                "A check that is the test_command or a declared gate of the project, as the same text, waits its turn in the queue of the whole-suite runs (qargi suite status); any other starts at once. "
-                               "Exit status: 0 pass, 1 fail, 2 a PATH that a file of the task could be found in (task-check-path), 3 no verdict (stopped, or no working sandbox: nothing is stored and it can be run again). feature merge and feature finish ask for a pass. Not available in a member run."),
+                               "Exit status: 0 pass, 1 fail, 2 a PATH that a file of the task could be found in or that leads through /proc (task-check-path), 3 no verdict (stopped, or no working sandbox: nothing is stored and it can be run again). feature merge and feature finish ask for a pass. Not available in a member run."),
                          examples=["qargi review done ./run", "qargi review done qargi.Ab12Cd", "qargi review done qargi.Ab12Cd --at agent/fix-names-2", "qargi review done --branch agent/fix-names --done 'make test'",
                                    "qargi review done ./run --done 'make unit' --why 'the first command named a suite that is gone'"]),
             "merge": verb("Merge a checked task branch into the one long-lived branch of a plain project, on this machine only", [("BRANCH", "branch")],

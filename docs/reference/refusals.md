@@ -2172,7 +2172,7 @@ compares them with that page.
 - Exit 2, live.
 - Fields: `verb` (verb).
 - Message: `{verb}: PATH has an entry in which a file of the task could be found as a command; nothing was changed or run`
-- Next, for a lead: call it with a PATH of absolute directories outside the repository and the runs, for example PATH=/usr/bin:/bin, or set PATH in the sandbox profile of the project (docs/flow/task-check.md)
+- Next, for a lead: call it with a PATH of absolute directories outside the repository, the runs and /proc, for example PATH=/usr/bin:/bin, or set PATH in the sandbox profile of the project (docs/flow/task-check.md)
 
 ## Class plan
 

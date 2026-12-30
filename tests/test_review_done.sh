@@ -183,7 +183,7 @@ echo "== a task branch without a run"
 W=$T/hm; git -C "$R" worktree add -q -b agent/cloud "$W" feature/one; echo good > "$W/work.txt"; echo x > "$W/cloud.txt"; git -C "$W" add -A; git -C "$W" commit -qm "cloud work"; git -C "$R" worktree remove --force "$W"
 x $DA feature merge one agent/cloud; is "is not merged unchecked" 1 "refused [task-check-missing]" "qargi review done --branch agent/cloud --done 'COMMAND'"
 x $DA review "done" --branch agent/cloud; is "the lead has to name the check" 2 "usage: qargi review done"
-x $DA review "done" --branch feature/one --done true; is "and only of a task branch" 2 "usage: qargi review done"
+x $DA review "done" --branch develop --done true; is "and none of a long-lived branch" 1 "is a long-lived branch"
 x $DA review "done" --branch agent/cloud --done "it works, honest"; is "with a command" 2 "is not a command"
 x env QARGI_MEMBER_RUN="$GOOD" $DA review "done" --branch agent/cloud --done true; is "a member names none" 2 "[member-lead-verb]"
 x $DA review "done" --branch agent/cloud --done "grep -q absent cloud.txt"; is "a check that fails" 1 "task check: FAIL"
@@ -216,5 +216,34 @@ for r in "$GOOD" "$BAD" "$OLD" "$REP" "$NONE" "$CUT" "$PROF" "$Q1" "$Q2"; do $DA
 $DA feature sync one >/dev/null 2>&1; $DA feature verify one >/dev/null 2>&1
 x $DA feature finish one; is "and so does the plan of the finish" 0 "check replaced by the lead: test -e gone.txt -> $CHECK (gone.txt was never part of the task)" "check replaced by the lead: grep -q absent cloud.txt -> $CHECK (the word was never asked for)" \
   "  tasks: needs words: " "needs the owner's words: tasks" "plan token:"
+
+echo "== a failure that is recorded for the content"
+hand() { # BRANCH FROM TEXT: a commit made by hand on a new BRANCH
+  local w; w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R" worktree add -q -b "$1" "$w" "$2"; echo "$3" > "$w/work.txt"; echo "$3" > "$w/${1##*/}.txt"; git -C "$w" add -A; git -C "$w" commit -qm "work of ${1##*/}"
+  git -C "$R" worktree remove --force "$w"
+}
+$DA feature start fl >/dev/null 2>&1 || no "setup: feature fl"; f0=$(head_of feature/fl)
+D1=$(newrun dup feature/fl bad); x $DA review apply "$D1"; [ "$rc" = 1 ] || no "setup: dup"
+D2=$(newrun dup feature/fl bad true); x $DA review apply "$D2" --branch agent/dup2
+is "a second run with the same content and an easier check does not get past the failure" 1 "another check of this tree failed before" "task check: FAIL"
+x $DA feature merge fl agent/dup2; is "and is not merged" 1 "refused [task-check-failed]" "agent/dup2 --done '$CHECK'"
+hand agent/cl feature/fl bad; x $DA review "done" --branch agent/cl --done "$CHECK"; [ "$rc" = 1 ] || no "setup: cl: $out"
+git -C "$R" branch lead/cl agent/cl
+x $DA feature merge fl lead/cl; is "nor cloud work under a name outside agent/" 1 "refused [task-check-failed]"
+git -C "$R" branch lead/reb "$(git -C "$R" commit-tree -p feature/fl -m "the work, reworded" "agent/dup^{tree}")"
+x $DA feature merge fl lead/reb; is "nor the content of a run in a commit of the lead's" 1 "refused [task-check-failed]"
+[ "$(head_of feature/fl)" = "$f0" ] && ok "and the feature did not move" || no "feature/fl moved"
+hand lead/own feature/fl good
+x $DA feature merge fl lead/own; is "a branch of the lead's that nothing was checked on is merged, and the output says so" 0 "no task check: nothing was checked at $(head_of lead/own | cut -c1-12)" "merged lead/own"
+W=$T/fl; git -C "$R" worktree add -q "$W" feature/fl; git -C "$W" merge -q -X theirs --no-ff -m "Merge by hand" agent/cl; git -C "$R" worktree remove --force "$W"
+x $DA feature verify fl; is "after a merge by hand feature verify finds the failure of work without a run" 1 "refused [verify-not-finishable]" "task-check-failed"
+$DA feature verify fl --checkpoint >/dev/null 2>&1
+for r in "$D1" "$D2"; do $DA local clean "$r" --discard >/dev/null 2>&1; done
+x $DA feature finish fl; is "and so does feature finish" 1 "refused [task-check-failed]" "qargi review done --branch feature/fl --done '$CHECK'"
+fix feature/fl good
+x $DA feature finish fl --dry-run; is "a mend is not enough" 1 "task-check-failed"
+x $DA review "done" --branch feature/fl --done "$CHECK"; is "the check passes on it, by the command of the refusal" 0 "task check: pass" "the merge or finish that asked for this check"
+$DA feature verify fl >/dev/null 2>&1
+x $DA feature finish fl; grep -q "task-check\|tasks: needs words" <<<"$out" && no "finish after the mend: rc=$rc $out" || ok "and clears it, with nothing to ask"
 
 [ $fail = 0 ] && echo "task check flow tests passed" || { echo "task check flow tests FAILED"; exit 1; }

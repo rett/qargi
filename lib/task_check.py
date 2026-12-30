@@ -37,7 +37,7 @@ PAGE = "docs/flow/task-check.md"
 DEFAULT_PROFILE = "terminal"
 BUILT_IN = ("default", "none", "terminal")
 PRIVATE = "qargi-task-check."
-SAID = ("note", "replaced")                    # the kinds of problems() that stop no merge
+SAID = ("note", "replaced")                    # these stop no merge
 MAKEFILES = ("GNUmakefile", "Makefile", "makefile")
 TAIL = 20
 MAX_RECORD = 1 << 20
@@ -206,18 +206,21 @@ def elsewhere(tree, done, box):
         box.name, box.sha[:12]) if old else ""
 
 
-def barred(tree, box, dones=None, but=""):
-    """The fail on TREE, in any profile, of one of the commands DONES (None: of every one) that did not pass in the present profile since: an easier
-    command does not stand in for it."""
-    recs = [r for r in records(tree) if r["done"] != but and (dones is None or r["done"] in dones)]
+def failures(tree, box):
+    """Every fail on TREE, whatever its run, branch or profile, of a command that did not pass on it in the present profile."""
+    recs = records(tree)
     good = {r["done"] for r in recs if r["result"] == "pass" and r["profile"]["sha256"] == box.sha}
-    return next((r for r in recs if r["result"] == "fail" and r["done"] not in good), None)
+    return [r for r in recs if r["result"] == "fail" and r["done"] not in good]
 
 
-def failed_by_hand(repo, branch, commit, base, done, box):
-    """The other checks that the lead named for the work of this branch without a run and that failed: on the branch by its name, or on a commit of it."""
+def barred(tree, box, dones=None, but=""):
+    return next((r for r in failures(tree, box) if r["done"] != but and (dones is None or r["done"] in dones)), None)
+
+
+def failed_before(repo, branch, commit, base, done, box):
+    """The other checks that failed in BASE..COMMIT, or on this branch by its name, and did not pass on COMMIT. None: DONE failed itself."""
     tree = repo.subject(commit)[1]
-    mine = set(git(repo.path, "rev-list", *([base + ".."] if base else []), commit).split())
+    mine = set(git(repo.path, "log", "--format=%T", *([base + ".."] if base else []), commit).split())
     good = {r["done"] for r in records(tree) if r["result"] == "pass" and r["profile"]["sha256"] == box.sha}
     found = {}
     for path in glob.glob(os.path.join(glob.escape(os.path.join(PA.state(), "task-checks")), "*", "*.json")):
@@ -225,14 +228,15 @@ def failed_by_hand(repo, branch, commit, base, done, box):
         try:
             r = read_record(path, at)
         except NoVerdict:
-            if GA.git(repo.path, "cat-file", "-e", at)[0] == 0:
+            if at in mine or GA.git(repo.path, "cat-file", "-e", at)[0] == 0:
                 raise
             continue                                           # the content of another repository
-        if not r or r.get("run") or r["result"] != "fail" or r["done"] == done or r["done"] in good or GA.git(repo.path, "cat-file", "-e", r["commit"] + "^{commit}")[0] != 0:
+        if not r or r["result"] != "fail" or r["done"] in good:
             continue
-        if r["commit"] in mine or r.get("branch") == branch and not (base and GA.git(repo.path, "merge-base", "--is-ancestor", r["commit"], base)[0] == 0):
+        if at in mine or not r.get("run") and r.get("branch") == branch and GA.git(repo.path, "cat-file", "-e", r["commit"] + "^{commit}")[0] == 0 \
+                and not (base and GA.git(repo.path, "merge-base", "--is-ancestor", r["commit"], base)[0] == 0):
             found[r["done"]] = min(str(r.get("ended")), found.get(r["done"], "~"))
-    return sorted(found, key=lambda d: (found[d], d))
+    return None if done in found else sorted(found, key=lambda d: (found[d], d))
 
 
 def earlier(row):
@@ -314,28 +318,50 @@ def history(a, tree, done, result, exit_status, started, seconds, load):
     subprocess.run(cmd, stdin=subprocess.DEVNULL, check=False)
 
 
-def path_fault(profile, repo, run):
-    """The entry of the step's PATH that could name a file of the task, with the reason, or None: a `bash` found there would be the shell that gives the verdict."""
-    path = next((e["value"] for e in profile["env"]["set"] if e["name"] == "PATH"), os.environ.get("PATH"))
-    if path is None:
-        return None
-    trees = [t[len("worktree "):] for t in git(repo.path, "worktree", "list", "--porcelain", "-z").split("\0") if t.startswith("worktree ")]
-    roots = {q for p in [repo.top, repo.main_top, repo.common, run, *trees, *rows()] if p for q in (os.path.normpath(p), os.path.realpath(p))} - {"/"}
-    own = os.path.join(os.path.realpath(GA.CR.private_root()), PRIVATE)
-    for entry in path.split(":"):
+def places(path):
+    """Links and end of PATH. It stops at /proc, whose links lead elsewhere for the process of the check."""
+    cur, todo, links = "/", path.split("/")[::-1], 0
+    while todo and links <= 40 and not (cur + "/").startswith("/proc/"):
+        name = todo.pop()
+        if name in ("", "."):
+            continue
+        p = os.path.dirname(cur) if name == ".." else os.path.join(cur, name)
+        try:
+            to = "/proc/self/fd" if p == "/dev/fd" else os.readlink(p)
+        except OSError:
+            cur = p
+            continue
+        yield p
+        links += 1
+        todo += to.split("/")[::-1]
+        cur = "/" if to.startswith("/") else cur
+    yield cur
+
+
+def path_fault(path, trees, private):
+    """Why a file of the task could be found in the PATH value, or None: a `bash` there would be the shell that gives the verdict. private: a prefix."""
+    trees = {q for p in trees if p for q in (os.path.normpath(p), os.path.realpath(p))} - {"/"}
+    for entry in path.split(":") if path is not None else ():
         if not entry:
             return "an empty entry, which means the directory that the check runs in"
         if not entry.startswith("/"):
             return "%s, a relative path" % entry
-        for p in (os.path.normpath(entry), os.path.realpath(entry)):
-            root = next((r for r in roots if p == r or p.startswith(r + "/")), None) or (own + "*" if p.startswith(own) else None)
+        for p in (os.path.normpath("/" + entry.lstrip("/")), *places(entry)):
+            if (p + "/").startswith("/proc/"):
+                return "%s, which leads through /proc, where links lead to the directory that the check runs in" % entry
+            root = next((r for r in trees if p == r or p.startswith(r + "/")), None) or (private + "*" if p.startswith(private) else None)
             if root:
                 return "%s, inside %s" % (entry, root)
     return None
 
 
+def step_path_fault(profile, repo, run):
+    path = next((e["value"] for e in profile["env"]["set"] if e["name"] == "PATH"), os.environ.get("PATH"))
+    worktrees = [t[len("worktree "):] for t in git(repo.path, "worktree", "list", "--porcelain", "-z").split("\0") if t.startswith("worktree ")]
+    return path_fault(path, [repo.top, repo.main_top, repo.common, run, *worktrees, *rows()], os.path.join(os.path.realpath(GA.CR.private_root()), PRIVATE))
+
+
 def missing(repo, commit):
-    """What a partial clone lacks of COMMIT, with the way to fetch it, or ''."""
     n = sum(line.startswith(b"?") for line in GA.git(repo.path, "rev-list", "--objects", "--missing=print", "--no-walk", commit)[1].splitlines())
     return "; %d object(s) of it are not in this repository, a partial or damaged clone: git -C %s fetch --refetch --no-filter REMOTE" % (n, repo.path) if n else ""
 
@@ -432,7 +458,6 @@ def verdict(a, rec, new):
 
 
 def subject(a):
-    """-> (repository, tree, DONE, registry line)"""
     row = rows().get(os.path.realpath(a.run)) if a.run else {"done": a.done, "done_from": "lead"}
     if row is None:
         raise NoVerdict("the lead's registry names no run %s" % a.run)
@@ -445,28 +470,30 @@ def subject(a):
     return repo, repo.subject(a.commit)[1], done, row
 
 
-def bar(a, tree, done, row, box):
-    return barred(tree, box, earlier(row)) if a.run else barred(tree, box, but=done)
+def bar(tree, done, box):
+    """What keeps DONE from being run on TREE. A command that failed there itself stands in for no other."""
+    return None if any(r["done"] == done and r["result"] == "fail" for r in records(tree)) else barred(tree, box, but=done)
 
 
 def verb_run(a):
     sig = GA.SIGNALS
     repo, tree, done, row = subject(a)
     box = Box(a.sandbox)
-    fault = path_fault(box.profile, repo, a.run)
+    fault = step_path_fault(box.profile, repo, a.run)
     if fault:
         raise BadPath(fault)
     if not a.run:
         rec = stored(tree, done, box.sha)
-        olds = [] if rec or bar(a, tree, done, row, box) else failed_by_hand(repo, a.branch, a.commit, a.base, done, box)
+        olds = [] if rec or bar(tree, done, box) else failed_before(repo, a.branch, a.commit, a.base, done, box) or []
         if olds and not a.why:
             raise NoVerdict("%s failed on this branch before, and another check in its place needs a reason (--why)" % olds[0])
         row["done_replaced"] = rec.get("replaced") if rec else [{"old": d, "new": done, "why": a.why} for d in olds]
     for line in notes(row):
         out(shown(line))
-    old = bar(a, tree, done, row, box)
+    old = bar(tree, done, box)
     if old:
-        out("another check of this tree failed before, and %s does not stand in for it: this one counts from a commit with other content" % shown(done))
+        out("another check of this tree failed before, and %s does not stand in for it: that one has to pass on a commit with other content, qargi review done --branch %s --done %s" % (
+            shown(done), shown(a.branch), shlex.quote(shown(old["done"]))))
         return verdict(a, old, False)
     base = record_base(tree, done, box.sha)
     sig.install()
@@ -516,7 +543,7 @@ def verb_run(a):
 
 def verb_path(a):
     try:
-        fault = path_fault(Box(a.sandbox).profile, GA.Repo(a.repo), a.run)
+        fault = step_path_fault(Box(a.sandbox).profile, GA.Repo(a.repo), a.run)
     except NoVerdict:
         return 0                                               # the run says why it has no verdict
     if fault:
@@ -525,9 +552,9 @@ def verb_path(a):
 
 
 def verb_status(a):
-    _, tree, done, row = subject(a)
+    _, tree, done, _ = subject(a)
     box = Box(a.sandbox)
-    rec = bar(a, tree, done, row, box) or stored(tree, done, box.sha)
+    rec = bar(tree, done, box) or stored(tree, done, box.sha)
     if rec is None:
         out("task check: none for %s (%s)%s" % (tree[:12], shown(done), elsewhere(tree, done, box)))
         return 3
@@ -574,13 +601,41 @@ def by_hand(tree, commit, branch, box):
 
 
 def by_hand_told(rec, beside):
-    """An earlier check that passed on the same content too was not replaced."""
     good = {r["done"] for r in beside if r["result"] == "pass"}
     return told({"done": rec["done"], "done_from": rec.get("done_from"), "done_replaced": [e for e in replaced({"done_replaced": rec.get("replaced")}) if e["old"] not in good]})
 
 
+def above(commits, tip):
+    got = {tip}
+    for c in commits:
+        if got.intersection(commits[c][1]):
+            got.add(c)
+    return [c for c in commits if c in got]
+
+
+def standing(commits, box, rowed):
+    """[(commit, record)]: the checks that failed on the content of COMMITS and passed neither there nor later. Later, where the content differs, the pass
+    of the command that the lead put in its place counts too."""
+    found = []
+    for c, (tree, _) in commits.items():
+        fails = failures(tree, box)
+        if not fails:
+            continue
+        good = set()
+        for at in above(commits, c):
+            for r in records(commits[at][0]):
+                if r["result"] == "pass" and r["profile"]["sha256"] == box.sha:
+                    good.add(r["done"])
+                    if commits[at][0] != tree:
+                        good.update(e["old"] for e in replaced({"done_replaced": r.get("replaced")}))
+                        good.update(d for row in rowed if done_of(row) == r["done"] for d in earlier(row))
+        found += [(c, r) for r in fails if r["done"] not in good]
+    return found
+
+
 def problems(repo, target, head, branch, project, box):
-    """The task branch needs a pass on its tip. Another applied run whose tip comes in needs one there or on a commit after it: a checked fix counts.
+    """What standing() has against the merge of HEAD, and the work without a check. The task branch needs a pass on its tip. Another applied run whose tip
+    comes in needs one there or on a commit after it: a checked fix counts.
     A branch that is no feature and no run's own (a task branch under a new name) brings runs in too, and its head then needs the pass of one of them."""
     table = rows()
     applied = {r: applied_of(r, row, repo, project) for r, row in table.items()}
@@ -594,17 +649,13 @@ def problems(repo, target, head, branch, project, box):
             for b in [str(r.get("branch"))] for k, n in by_hand_told(r, recs) if k == "replaced"]
     hand = list(dict.fromkeys(hand))
     own = own_run(branch, table, applied, repo, project, commits)
-    brought, found = [], []
+    brought, found, named = [], [], set()
     for run, row in table.items():
         a = applied[run]
         if run == own:
             at = [head]
         elif a and a["tip"] in commits:
-            above = {a["tip"]}
-            for c in commits:                                  # parents first
-                if above.intersection(commits[c][1]):
-                    above.add(c)
-            at = [c for c in commits if c in above]
+            at = above(commits, a["tip"])
         else:
             continue
         brought.append(run)
@@ -621,17 +672,27 @@ def problems(repo, target, head, branch, project, box):
             found += [(k, run, where, n) for k, n in told(row)]
             continue
         failed = next((r for r in recs if r["tree"] == commits[at[0]][0]), None)
+        named.add(failed["done"] if failed else done)
         found.append(("failed", run, where, "%s, log %s; once a fix is in %s: qargi review done %s%s" % (failed["done"], failed["log"]["path"], branch, run, there)) if failed
                      else ("missing", run, where, "no check of %s%s; qargi review done %s%s" % (at[0][:12], elsewhere(commits[at[0]][0], done, box), run, there)))
-    if own is None and not brought and branch.startswith("agent/"):
+    if own is None and not brought and not branch.startswith("feature/"):
         found = by_hand(commits[head][0], head, branch, box)
-        return found + [h for h in hand if h not in found]
+        if not branch.startswith("agent/"):
+            found = [("note", f[1], f[2], "no task check: nothing was checked at %s, and a branch with this name is asked for none" % head[:12]) if f[0] == "missing" else f for f in found]
     if own is None and brought and not branch.startswith("feature/") and all(f[0] in SAID for f in found):
         recs = [r for r in (stored(commits[head][0], done_of(table[run]), box.sha) for run in brought) if r]
         if not any(r["result"] == "pass" for r in recs):
             why = "%s, log %s" % (recs[0]["done"], recs[0]["log"]["path"]) if recs else "no check of %s, the tip that would be merged" % head[:12]
+            named.update(r["done"] for r in recs)
             found.append(("failed" if recs else "missing", brought[-1], branch, "%s; qargi review done %s --at %s" % (why, brought[-1], branch)))
-    return found + hand
+    if any(f[0] not in SAID and f[1] not in table for f in found):
+        named.update(r["done"] for r in failures(commits[head][0], box))
+    for c, r in standing(commits, box, [table[run] for run in brought]):
+        if r["done"] not in named:
+            named.add(r["done"])
+            found.append(("failed", r.get("run") or str(r.get("branch")), str(r.get("branch")), "%s at %s, log %s; once a fix is in %s: qargi review done --branch %s --done %s" % (
+                r["done"], c[:12], r["log"]["path"], branch, branch, shlex.quote(r["done"]))))
+    return found + [h for h in hand if h not in found]
 
 
 def verb_gate(a):
@@ -658,14 +719,15 @@ def unchecked(repo, target, project, box, only=None):
         if done is None:
             found.append(("missing", run, a["branch"], "no check is recorded; qargi review done %s --done 'COMMAND'" % run))
             continue
-        tree, olds = repo.subject(a["tip"])[1], earlier(row)
+        tree = repo.subject(a["tip"])[1]
         recs = [r for r in (stored(tree, done, box.sha),) if r]
         for path in sorted(glob.glob(os.path.join(glob.escape(os.path.join(PA.state(), "task-checks")), "*", sha(done) + "." + box.sha + ".json"))):
             other = os.path.basename(os.path.dirname(path))
             r = read_record(path, other) if other != tree else None
             if r and HEX.match(r["commit"]) and holds(a["tip"], r["commit"]) and holds(r["commit"], target):
                 recs.append(r)
-        if any(r["result"] == "pass" and not (olds and barred(r["tree"], box, olds)) for r in recs):
+        recs = [barred(r["tree"], box) or r for r in recs]
+        if any(r["result"] == "pass" for r in recs):
             continue
         if recs:
             found.append(("failed", run, a["branch"], "%s, log %s" % (recs[0]["done"], recs[0]["log"]["path"])))
@@ -694,19 +756,17 @@ def verb_owner(a):
 def verb_failed(a):
     repo, box = GA.Repo(a.repo), Box(a.sandbox)
     commit = repo.commit(a.commit)
-    if stored(repo.subject(commit)[1], a.done, box.sha):
-        return 4                                               # its verdict is final, so nothing is replaced any more
-    for d in failed_by_hand(repo, a.branch, commit, a.base, a.done, box):
+    olds = failed_before(repo, a.branch, commit, a.base, a.done, box)
+    if olds is None or stored(repo.subject(commit)[1], a.done, box.sha):
+        return 4
+    for d in olds:
         out(shown(d))
     return 0
 
 
 def verb_bars(a):
     repo = GA.Repo(a.repo)
-    row = rows().get(os.path.realpath(a.run)) if a.run else {}
-    if row is None:
-        raise NoVerdict("the lead's registry names no run %s" % a.run)
-    old = barred(repo.subject(repo.commit(a.commit))[1], Box(a.sandbox), (earlier(row) | {done_of(row)}) if a.run else None, a.done)
+    old = barred(repo.subject(repo.commit(a.commit))[1], Box(a.sandbox), but=a.done)
     if old:
         out("%s: %s" % (shown(old["done"]), old["log"]["path"]))
     return 1 if old else 0

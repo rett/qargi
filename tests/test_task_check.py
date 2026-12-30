@@ -129,8 +129,9 @@ class Verdicts(Base):
 
     def test_a_program_that_is_not_there_is_named_and_is_a_fail(self):
         for done, text in (("no-such-program x", "exit 127: a program was not found"), ("./tracked.txt", "exit 126: a program was found and could not be run"), ("exit 3", None)):
-            self.assertEqual(self.check(self.run_line(done=done)), 1, self.said)
-            self.assertEqual(self.record(done)["result"], "fail")
+            tip = self.commit("another", {"other.txt": done})
+            self.assertEqual(self.check(self.run_line(done=done), tip), 1, self.said)
+            self.assertEqual(self.record(done, tip)["result"], "fail")
             self.assertIn(text or "FAIL (exit 3", self.said)
             self.assertEqual("a program was" in self.said, bool(text), self.said)
 
@@ -207,18 +208,18 @@ class Verdicts(Base):
     def test_another_profile_voids_a_fail_and_a_pass(self):
         fail_, pass_ = 'test "$WANTED" = yes', 'test -z "$WANTED"'
         self.assertEqual(self.check(self.run_line(done=fail_)), 1)
-        run = self.run_line("qargi.bbbbbb", done=pass_)
-        self.assertEqual(self.check(run), 0)
+        run, tip = self.run_line("qargi.bbbbbb", done=pass_), self.commit("another", {"other.txt": "x\n"})
+        self.assertEqual(self.check(run, tip), 0)
         mine = "mine@" + self.profile("mine", env={"pass": [], "set": [{"name": "WANTED", "value": "yes"}]})
         self.assertEqual(self.check(self.run_line(done=fail_), None, "--sandbox", mine), 0, self.said)
         self.assertIn("a fail in another sandbox profile (terminal %s) is recorded and does not count" % BOX[:12], self.said)
-        self.assertEqual(self.check(run, None, "--sandbox", mine), 1, self.said)
+        self.assertEqual(self.check(run, tip, "--sandbox", mine), 1, self.said)
         new = "mine@" + self.profile("mine", env={"pass": [], "set": [{"name": "WANTED", "value": "no"}]})  # the same name with other content
         self.assertEqual(self.check(self.run_line(done=fail_), None, "--sandbox", mine, QARGI_BWRAP="/bin/false"), 3, self.said)
         self.assertIn("is not the one the owner approved", self.said)
         self.assertEqual(self.check(self.run_line(done=fail_), None, "--sandbox", new, QARGI_BWRAP="/bin/false"), 3, self.said)
         self.assertNotIn("approved", self.said)
-        self.assertEqual(self.check(run, QARGI_BWRAP="/bin/false"), 0, self.said)                          # back to the first: its verdicts count again
+        self.assertEqual(self.check(run, tip, QARGI_BWRAP="/bin/false"), 0, self.said)                     # back to the first: its verdicts count again
 
     def test_files_of_the_check_that_the_series_changed_are_named(self):
         self.assertEqual(self.check(self.run_line(done="bash ./tests/check.sh && test -s tracked.txt")), 0, self.said)
@@ -278,9 +279,9 @@ class Verdicts(Base):
         self.assertEqual(sorted("as recorded" in s for s in said), [False, True], said)
 
     def test_the_history_gets_one_line_of_each_end(self):
-        for done, status in (("exit 4", 1), ("true", 0)):
+        for done, status in (("true", 0), ("exit 4", 1)):
             self.assertEqual(self.check(self.run_line(done=done), None, "--project", "demo"), status)
-        self.assertEqual(self.check(self.run_line(done="echo other"), None, "--project", "demo", QARGI_BWRAP="/bin/false"), 3)
+        self.assertEqual(self.check(self.run_line(done="echo other"), self.base, "--project", "demo", QARGI_BWRAP="/bin/false"), 3)
         p = subprocess.run([os.path.join(ROOT, "bin", "qargi"), "history", "--project", "demo", "--kind", "check", "--json"], env=self.env, capture_output=True, text=True)
         got = json.loads(p.stdout)
         rows = got if isinstance(got, list) else got["entries"]
@@ -353,8 +354,11 @@ class NoVerdict(Base):
         link = os.path.join(self.d, "link")
         os.symlink(os.path.join(self.repo, "bin"), link)
         os.makedirs(os.path.join(self.d, "apart"))
+        cwd = os.path.join(self.d, "apart", "cwd")
+        os.symlink("/proc/self/cwd/bin", cwd)
         for entry, why in (("", "an empty entry"), (".", "., a relative path"), ("bin", "bin, a relative path"), (self.repo + "/bin", self.repo + "/bin, inside " + self.repo),
-                           (link, link + ", inside " + self.repo), (run + "/clone/bin", run + "/clone/bin, inside ")):
+                           (link, link + ", inside " + self.repo), (run + "/clone/bin", run + "/clone/bin, inside "),
+                           ("/proc/self/cwd/bin", "/proc/self/cwd/bin, which leads through /proc"), (cwd, cwd + ", which leads through /proc")):
             for path in (entry + ":/usr/bin:/bin", "/usr/bin:/bin:" + entry):
                 self.assertEqual(self.check(run, tip, PATH=path), 2, (path, self.said))
                 self.assertIn("PATH has " + why, self.said)
@@ -545,6 +549,7 @@ class Merge(Base):
         self.assertIn("qargi review done --branch agent/x --done 'COMMAND'", self.whys[0])
         self.git("branch", "mine")
         self.assertEqual(self.gate("mine", "mine"), [])                                 # no run and no task branch: nothing says that it is a task
+        self.assertEqual([n[:14] for n in self.notes], ["no task check:"])
         self.verdict(self.tip, "make a", done_from="lead")
         self.assertEqual((self.gate(), self.notes), ([], ["check named by the lead: make a"]))
         self.verdict(self.tip, "make b", "fail", done_from="lead")
@@ -558,6 +563,25 @@ class Merge(Base):
         self.assertEqual((self.gate(), self.notes), ([("failed", run, "agent/x")], []))
         self.verdict(self.commit("a fix", {"tracked.txt": "fixed\n"}), "make b")
         self.assertEqual(self.gate(), [])
+
+    def test_a_failure_of_the_content_stops_every_way_in(self):
+        self.run_line(done="true", **self.applied())
+        self.verdict(self.tip, "true")
+        self.assertEqual(self.gate(), [])
+        self.verdict(self.tip, "make a", "fail", run="/runs/first", branch="agent/first")
+        for branch in ("agent/x", "agent/copy", "lead/copy", "feature/f"):
+            self.git("branch", "-f", branch, self.tip) if branch != "agent/x" else None
+            self.assertEqual([k for k, _, _ in self.gate(branch, branch)], ["failed"], branch)
+        self.assertIn("make a", self.whys[0])
+        after = self.commit("on top", {"other.txt": "x\n"})
+        self.verdict(after, "true")
+        self.assertEqual(self.gate(), [("failed", "first", "agent/first")])               # the pass of another command, which nobody named in its place
+        self.assertIn("qargi review done --branch agent/x --done 'make a'", self.whys[0])
+        self.verdict(after, "make b", branch="agent/x", replaced=[{"old": "make a", "new": "make b", "why": "gone"}])
+        self.assertEqual((self.gate(), self.notes[-1]), ([], "check replaced by the lead: make a -> make b (gone)"))
+        back = self.git("commit-tree", "-p", after, "-m", "back", self.tip + "^{tree}")
+        self.git("checkout", "-q", "-B", "agent/x", back)
+        self.assertEqual([k for k, _, _ in self.gate()], ["failed"])                      # the content that failed, again
 
     def test_an_apply_record_stands_in_for_the_registry_line(self):
         run = self.run_line(done="make a", slug="other")

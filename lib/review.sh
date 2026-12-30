@@ -576,7 +576,7 @@ apply_series() {
   done
 }
 RUN_ARG='' BRANCH='' PROJ='' SAVED='' DCMD='' DWHY='' DSET='' DAT=''
-DUSE="usage: qargi review done RUN [--at BRANCH-OR-COMMIT | --done COMMAND --why TEXT] | qargi review done --branch agent/SLUG --done COMMAND [--project P]"
+DUSE="usage: qargi review done RUN [--at BRANCH-OR-COMMIT | --done COMMAND --why TEXT] | qargi review done --branch BRANCH --done COMMAND [--why TEXT] [--project P]"
 while [ $# -gt 0 ]; do
   case $verb:$1 in
     done:--done) need_val "$1" $#; DCMD=$2 DSET=1; shift 2; continue;;
@@ -601,7 +601,7 @@ if [ "$verb" = "done" ]; then
   QARGI_VERB="review done"
   case ${RUN_ARG:+run}:$BRANCH in
     run:) [ -z "$PROJ$SAVED" ] && { [ -z "$DSET" ] || [ -n "$DCMD" ]; } && { [ -z "$DAT" ] || [ -z "$DWHY" ]; } || usage_die "$DUSE";;
-    :agent/?*) [ -z "$SAVED$DAT" ] && [ -n "$DCMD" ] || usage_die "$DUSE";;
+    :?*) [ -z "$SAVED$DAT" ] && [ -n "$DCMD" ] || usage_die "$DUSE";;
     *) usage_die "$DUSE";;
   esac
   mcrc=0; member_call || mcrc=$?
@@ -656,13 +656,36 @@ run_repo_refusal() {
   fi
   return 0
 }
-# done_branch_run: a branch that a run stands behind takes its check from the run: PRUN is set when that run has none yet
+# done_base TIP -> where TIP parted from the feature or long-lived branch nearest to it (empty: none)
+done_base() {
+  local b m n best='' min=''
+  while IFS= read -r b; do
+    m=$(g merge-base "$b" "$1" 2>/dev/null) && [ "$m" != "$1" ] || continue
+    n=$(g rev-list --count "$m..$1") || continue
+    if [ -z "$min" ] || [ "$n" -lt "$min" ]; then min=$n best=$m; fi
+  done < <(g for-each-ref --format='%(refname)' refs/heads/feature/ refs/heads/develop refs/heads/master refs/heads/main)
+  printf '%s' "$best"
+}
+# done_failed BRANCH TIP BASE -> the checks that $DCMD would stand in for; 4: none, since it failed there itself or has its verdict
+done_failed() {
+  local sb
+  sb=$(task_check_box) || fail "could not read task_check.sandbox of $PROJ"
+  python3 -I "$QARGI_TOOL/lib/task_check.py" failed --repo "$REPO" --branch "$1" --commit "$2" --base "$3" --sandbox "$sb" "--done=$DCMD" </dev/null
+}
+# done_branch_run: a branch that a run stands behind takes its check from the run: PRUN is set when that run has none yet. A command that failed on the
+# work of the branch before is run for itself, and clears that failure only
 done_branch_run() {
-  local own rc=0 cmd
+  local own rc=0 cmd t
+  t=$(sha_of "$BRANCH")
+  ! jq -e --arg b "$BRANCH" '(.repo.long_lived // ["master", "develop"]) | index($b) != null' "$af" >/dev/null || fail "$BRANCH is a long-lived branch, and a task check is of work before its merge: nothing was run"
   own=$(python3 -I "$QARGI_TOOL/lib/task_check.py" owner --repo "$REPO" --branch "$BRANCH" --project "$PROJ" </dev/null) || rc=$?
   [ "$rc" = 0 ] || fail "whether a run stands behind $BRANCH could not be read: nothing was run"
   [ -n "$own" ] || return 0
   PRUN=${own%%$'\t'*} cmd=${own#*$'\t'}
+  if [ -n "$cmd" ] && [ "$cmd" != "$DCMD" ] && [ -n "$t" ]; then
+    done_failed "$BRANCH" "$t" "$(done_base "$t")" >/dev/null || rc=$?
+    case $rc in 0) ;; 4) PRUN=''; return 0;; *) fail "whether '$DCMD' failed on $BRANCH before could not be read: nothing was run";; esac
+  fi
   [ -z "$cmd" ] || fail "$BRANCH is the branch of the run $PRUN, whose check is '$cmd': qargi review done $PRUN runs it, and with --done and --why the lead replaces it; nothing was run"
   actor_run_check "review done" "$PRUN" || exit $?
 }
@@ -717,22 +740,12 @@ done_name() {
   esac
   if [ -z "$1" ]; then
     # without a run nothing is replaced before the first failure, so what failed is what a new command stands in for
-    rc=0; old=$(python3 -I "$QARGI_TOOL/lib/task_check.py" failed --repo "$REPO" --branch "$2" --commit "$3" --base "$4" --sandbox "$sb" "--done=$DCMD" </dev/null) || rc=$?
+    rc=0; old=$(done_failed "$2" "$3" "$4") || rc=$?
     case $rc in 0) done_why "$old" "$2";; 4) ;; *) fail "whether another check of $2 failed could not be read: nothing was changed or run";; esac
     return 0
   fi
   reg_rewrite --hit done_line "$1" "$DCMD" "$DWHY" "$who" "$(g rev-parse "$3^{tree}")" || fail "could not record the check in the lead's registry: nothing was changed or run"
   audit_log "review:done-named" "$1 ${old:+$old -> }$DCMD${DWHY:+: $DWHY}"
-}
-# done_base TIP -> where TIP parted from the feature or long-lived branch nearest to it (empty: none)
-done_base() {
-  local b m n best='' min=''
-  while IFS= read -r b; do
-    m=$(g merge-base "$b" "$1" 2>/dev/null) && [ "$m" != "$1" ] || continue
-    n=$(g rev-list --count "$m..$1") || continue
-    if [ -z "$min" ] || [ "$n" -lt "$min" ]; then min=$n best=$m; fi
-  done < <(g for-each-ref --format='%(refname)' refs/heads/feature/ refs/heads/develop refs/heads/master refs/heads/main)
-  printf '%s' "$best"
 }
 # done_path_gate RUN -> refuses a PATH in which a file of the task could be found as a command, before anything is written
 done_path_gate() {
@@ -767,7 +780,7 @@ done_check_run() {
   squeue_release
   [ "$rc" = 0 ] || return "$rc"
   echo "next:"
-  if [ -n "$DAT" ]; then case $2 in agent/*) ;; *) echo "  the merge or finish that asked for this check, again"; return 0;; esac; fi
+  if [ -n "$DAT" ] || [[ $2 = feature/* ]]; then case $2 in agent/*) ;; *) echo "  the merge or finish that asked for this check, again"; return 0;; esac; fi
   if [ -n "$(plain_branch)" ]; then echo "  qargi review merge $2"; else echo "  qargi feature merge NAME $2    (NAME: the feature this task belongs to)"; fi
   [ -z "$1" ] || echo "  qargi local clean $1$([ -d "$1" ] || echo "   (its directory is gone: once the work is merged, clean drops its record and the saved copy)")"
 }

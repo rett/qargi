@@ -263,7 +263,7 @@
 4 python3 tests/test_approvals_report.py
 7 python3 tests/test_gate_sandbox.py
 15 python3 tests/test_task_check.py
-200 bash tests/test_review_done.sh
+250 bash tests/test_review_done.sh
 9 bash tests/test_leadcred.sh
 9 python3 tests/test_usage_exit.py
 0 python3 tests/test_completions.py

@@ -641,7 +641,7 @@
       "status": "live",
       "fields": {"verb": "verb"},
       "message": "{verb}: PATH has an entry in which a file of the task could be found as a command; nothing was changed or run",
-      "next": {"lead": "call it with a PATH of absolute directories outside the repository and the runs, for example PATH=/usr/bin:/bin, or set PATH in the sandbox profile of the project (docs/flow/task-check.md)", "host": "call it with a PATH of absolute directories outside the repository and the runs, for example PATH=/usr/bin:/bin, or set PATH in the sandbox profile of the project (docs/flow/task-check.md)"}
+      "next": {"lead": "call it with a PATH of absolute directories outside the repository, the runs and /proc, for example PATH=/usr/bin:/bin, or set PATH in the sandbox profile of the project (docs/flow/task-check.md)", "host": "call it with a PATH of absolute directories outside the repository, the runs and /proc, for example PATH=/usr/bin:/bin, or set PATH in the sandbox profile of the project (docs/flow/task-check.md)"}
     },
     "task-check-kept": {
       "rule": "A task check that failed is not replaced by another one for the same content",

@@ -20,7 +20,7 @@ nothing, so **a fail is final**: a commit with other content gets a new run, and
 that was stopped, a sandbox that could not start or a log that could not be written gives no verdict, and nothing is stored.
 
 The check finds its shell and tools with your `PATH`, or the one that the sandbox profile sets. A `PATH` with an empty or relative entry (such as `.`), or an
-entry inside the repository, a worktree of it or a run, is refused before anything is written (`task-check-path`): a file `bash` of the task would be the shell.
+entry inside the repository, a worktree of it or a run, or one that leads through `/proc`, is refused before anything is written (`task-check-path`): a file `bash` of the task would be the shell.
 
 A command that is the project's `test_command` or a declared gate, as the same text, waits its turn in the [suite queue](../reference/suite-queue.md). Any
 other starts at once.
@@ -37,9 +37,25 @@ other starts at once.
 of a run is the one it was applied to, whatever its name, and a branch with another name that holds the work of a run needs the pass on its own tip. Patches
 that you applied by hand count too: `qargi local close RUN --applied-by-am` records where they ended, or you name it with `--at`.
 
+A branch with another name (`lead/fix`) that holds no run is asked for no check, since it may be a small fix of your own: `feature merge` prints
+`no task check`. You can give it one with `--branch` all the same.
+
 After a failure the way on is a fix. When it comes as another run, on a branch that contains the first one, the first run still has its failure. Run its own
 check where the fix is: `qargi review done RUN --at agent/NEW`, or `--at feature/NAME` once the fix is merged. It takes a branch or commit that contains the
 work of the run, and the command stays the one of the run. The refusal of a merge names this command.
+
+### A recorded failure
+
+A failure belongs to the content, not to the run or the branch that it was found on. `feature merge`, `review merge`, `feature verify` and `feature finish`
+look at every commit that comes in. When a check failed on the files of one, and the same check passed neither on it nor on a later commit that comes in
+too, they refuse (`task-check-failed`), also when
+
+- another run brought the same content with another check,
+- the branch was renamed, or its commits were reworded,
+- the work was merged by hand with git.
+
+Fix it where it is now and run the check that failed there; the refusal names the command. It takes a feature too:
+`qargi review done --branch feature/NAME --done 'COMMAND'`.
 
 ### A replaced check
 
@@ -108,6 +124,9 @@ that one is stricter) needs neither. A member cannot set it.
 Another profile, or another content of its file, makes every earlier verdict void, a pass as well as a fail: run `qargi review done RUN` again, in the new
 profile. The refusal of a merge says when there is a verdict for another profile only.
 
+The approval covers the file: which directories are shown, not what is in them. A directory that a member can write, such as a module cache, can then
+decide a check. Show directories that members only read.
+
 ## The record
 
 `STATE/task-checks/TREE/COMMAND.PROFILE.json`, named by two sha256, holds the result, the exit status, the commit, the branch, the run, the
@@ -120,6 +139,11 @@ can verify use [the exact-tree gate](gate.md).
 
 ## Limits
 
+- What was never checked and came in with plain git cannot be told from your own commits: cloud work or work made by hand that you merged, cherry-picked or
+  rebased yourself, or merged from a branch with a name outside `agent/`. For the commits of a run it holds as soon as they are rewritten. Only a failure
+  recorded for the same files is found.
+- After a failed check, a branch without a run whose commits were amended and which was renamed too is not known to be the same one.
+- `gate merge`, `release finish` and `hotfix finish` do not look for recorded failures.
 - The check says that the command passes on this commit, on this machine. A branch that moved on meanwhile is covered by the whole-suite run before
   `feature finish`, not by this check.
 - A machine without a working sandbox gives no verdict, and there no task is merged. The row `task-check` of `qargi doctor PROJECT` says what is missing.
