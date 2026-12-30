@@ -176,7 +176,8 @@ fx_X13() { # ERRATA.md E4 condition 13: a tree with a .check-record entry and no
   mkfixrepo
   mkchecks 'a true\n'
   cr_git -C "$REPO" update-ref refs/heads/dev "$S1" || fail "cannot set dev"
-  for bad in '.check-record/allowed_signers=not a signer\n' '.check-record/envs=-'; do
+  for bad in '.check-record/allowed_signers=not a signer\n' '.check-record/envs=-' '.check-record/envs=# none\n' '.check-record/allowed_signers=' \
+    ".check-record/sandbox_profiles=none $SHA_NONE\n"; do
     s=$(mkc "$REPO" "$S1" 'a broken trust set' "$bad") || fail "cannot build the subject"
     cr_git -C "$REPO" update-ref refs/heads/feat "$s" || fail "cannot set feat"
     refs=$(cr_git -C "$REPO" for-each-ref)

@@ -697,3 +697,22 @@ fx_Y33() {
   y_usage 'no --target under the policy' "$@" --policy qargi-owner --principal check-record-test-owner --application ssh:qargi-owner
   grep -q -e '--target is missing' "$FX/y-usage.out" || fail "the message does not name --target: $(cr_tail "$FX/y-usage.out")"
 }
+
+# Y34 (E4 condition 13) a first trust set that lists no signer, no env or no profile but none is no valid one: the owner's signature or a pin
+# would put a set in place under which nothing can be gated for CI, and which no later bootstrap commit can replace.
+fx_Y34() {
+  local c i
+  fx_unsandboxed
+  y_setup
+  for i in "allowed_signers=" "allowed_signers=# nobody\n" "envs=# none\n" "sandbox_profiles=" "sandbox_profiles=none $SHA_NONE\n"; do
+    c=$(y_commit "$R0" "bootstrap without ${i%%=*}" "$KEYDIR/owner" "${Y_TRUST[@]}" ".check-record/$i")
+    y_bootstrap "$c"
+    y_expect rejected
+    grep -q "^bootstrap rejected: item 2: .check-record/${i%%=*} lists no " "$Y_OUT" || fail "item 2 does not name ${i%%=*}: $(cr_tail "$Y_OUT")"
+    y_policy "$c"
+    y_expect rejected
+    y_pins "$c"
+    y_pinned "$c"
+    y_expect rejected
+  done
+}

@@ -412,14 +412,20 @@ def parse_envs(data):
 
 class Trust:
     def __init__(self, files, workdir):
-        """FILES: {name: bytes or None} for the three files of spec 10.3."""
+        """FILES: {name: bytes or None} for the three files of spec 10.3. ERRATA.md E4 condition 13 says what each has to list."""
         for name in TRUST_FILES:
             if files.get(name) is None:
                 raise TrustError('the trust set has no .check-record/%s' % name)
         signer_lines = parse_signers(files['allowed_signers'])
         self.profiles = parse_profiles(files['sandbox_profiles'])
         self.envs = parse_envs(files['envs'])
-        self.signers = Signers(('\n'.join(signer_lines) + '\n').encode() if signer_lines else b'', workdir)
+        if not signer_lines:
+            raise TrustError('.check-record/allowed_signers lists no signer')
+        if all(name == 'none' for name, _ in self.profiles):
+            raise TrustError('.check-record/sandbox_profiles lists no profile other than none')
+        if not self.envs:
+            raise TrustError('.check-record/envs lists no env')
+        self.signers = Signers(('\n'.join(signer_lines) + '\n').encode(), workdir)
 
     @classmethod
     def from_dir(cls, d, workdir):

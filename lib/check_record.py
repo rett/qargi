@@ -134,6 +134,7 @@ MAX_RECORD = 1048576
 MAX_SIG = 2048
 MAX_LOCK_WAIT = 60
 TRUST_FILES = ('allowed_signers', 'sandbox_profiles', 'envs')
+TRUST_NEEDS = {'allowed_signers': 'signer', 'sandbox_profiles': 'profile other than none', 'envs': 'env'}
 PRIVATE_PREFIX = 'check-record.'
 RESULTS = ('pending', 'pass', 'fail', 'aborted')
 STEP_REASONS = ('no-containment', 'exit', 'left-processes', 'worktree-changed', 'ignored-outside', 'ignored-special', 'repo-changed',
@@ -910,7 +911,8 @@ def _trust_lines(name, data):
 
 
 class Trust:
-    """The trust set of spec 10.3, from {name: bytes or None} of its three files. TrustError when a file is missing or invalid."""
+    """The trust set of spec 10.3, from {name: bytes or None} of its three files. TrustError when a file is missing or invalid, or when the set
+    lists no signer, no env or no profile but none: under such a set no commit could be gated for CI, nor another set put in its place."""
 
     def __init__(self, files):
         for name in TRUST_FILES:
@@ -939,6 +941,9 @@ class Trust:
             if not ENV_RE.fullmatch(line):
                 raise TrustError('.check-record/envs: %r is not an env id' % line)
             self.envs.add(line)
+        for name, listed in (('allowed_signers', self.signers), ('sandbox_profiles', {i for i, _ in self.profiles} - {'none'}), ('envs', self.envs)):
+            if not listed:
+                raise TrustError('.check-record/%s lists no %s' % (name, TRUST_NEEDS[name]))
         self._dir = None
 
     @classmethod
@@ -994,8 +999,6 @@ class Trust:
             return 'the signature is larger than %d bytes' % MAX_SIG
         if not SIG_ARMOR_RE.fullmatch(sig):
             return 'the signature is not one armored SSH SIGNATURE block'
-        if not self.signer_lines:
-            return 'the trusted allowed signers list no key'
         ok, why = MS.verify(bytes(data), sig, self.signers_file(), principal, NS)
         return None if ok else why
 

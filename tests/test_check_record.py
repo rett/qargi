@@ -738,6 +738,9 @@ class TrustSet(unittest.TestCase):
             'signer other namespace': dict(f, allowed_signers=line_a.replace('check-record/1', 'qargi-marshal').encode() + b'\n'),
             'signer not ed25519 blob': dict(f, allowed_signers=('%s namespaces="check-record/1" ssh-ed25519 AAAA\n' % A).encode()),
             'signer bad principal': dict(f, allowed_signers=line_a.replace(A, '-x').encode() + b'\n'),
+            'no signer': dict(f, allowed_signers=b'# nobody\n'),
+            'no env': dict(f, envs=b''),
+            'only none': dict(f, sandbox_profiles=b'none ' + NONE_SHA.encode() + b'\n'),
             'profile id': dict(f, sandbox_profiles=b'a/b ' + DEFAULT_SHA.encode() + b'\n'),
         }
         for name, files in bad.items():

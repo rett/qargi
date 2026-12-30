@@ -922,7 +922,8 @@ fx_O34() {
   local c d bad
   o_setup
   mkchecks 'a true\n'; d=$(digest "$CHECKS")
-  for bad in '.check-record/allowed_signers=not a signer\n' '.check-record/envs=-'; do
+  for bad in '.check-record/allowed_signers=not a signer\n' '.check-record/envs=-' '.check-record/envs=# none\n' '.check-record/allowed_signers=' \
+    ".check-record/sandbox_profiles=none $SHA_NONE\n"; do
     rm -rf "$L"
     c=$(mkc "$REPO" "$B0" 'a broken trust set' "$bad") || fail "cannot build the commit"
     o_forge "$(treeof "$c")" "r['key']['tree'] = '$(treeof "$c")'; r['subject'].update(commit='$c')"
