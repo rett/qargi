@@ -365,6 +365,36 @@ mtip=$(git -C "$BRM" rev-parse -q --verify "refs/check-record/1/$MT2^{commit}" 2
 [ "$(rrefs "$BRM")" = "$(printf '%s\nrefs/check-record/1/%s %s' "$remm_before" "$MT2" "$mtip" | LC_ALL=C sort)" ] \
   && ok "the merge's push adds the record ref only: no branch or tag of the remote is changed, added or removed" || no "the remote's refs: $(rrefs "$BRM" | tr '\n' ' ')"
 
+# a merge that removes a submodule: the target's tree (SG, section 9c) holds one and is never checked out for a step, the merged tree has none
+subbed() { gate merge --repo "$R" --ledger "$T/LM3" --private-root "$PR" --key "$KEY" --profiles "$P" --checks "$T/pass" --sandbox none \
+  --into tgt3 --from "$1" -- "$T/merger" "$R" tgt3 "$1" '{expect-tree}' '{expect-base}'; }
+g update-ref refs/heads/tgt3 "$SG" && g update-ref refs/heads/nosub "$(g commit-tree "$TREE_S1" -p "$SG" -m 'the submodule removed')"
+GIT_INDEX_FILE=$mi g read-tree "$SG"
+GIT_INDEX_FILE=$mi g update-index --add --cacheinfo "100644,$(printf 'side3\n' | g hash-object -w --stdin),side3.txt"
+g update-ref refs/heads/keepsub "$(g commit-tree "$(GIT_INDEX_FILE=$mi g write-tree)" -p "$SG" -m side3)"
+run subbed keepsub
+{ [ "$RC" = 2 ] && grep -q 'gitlink' "$T/e" && [ ! -e "$T/LM3" ] && [ "$(g rev-parse tgt3)" = "$SG" ] && [ "$(tool_refs preview/)$(subjects)" = 00 ] && [ -z "$(ls -A "$PR")" ]; } \
+  && ok "a merge whose tree still holds the target's submodule is refused: exit 2, nothing written or left" || { no "merge that keeps a submodule (rc=$RC)"; shown; }
+run subbed nosub
+{ [ "$RC" = 0 ] && word merged && [ "$(g rev-parse 'tgt3^{tree}')" = "$TREE_S1" ]; } \
+  && ok "a merge that removes the target's submodule is gated and landed" || { no "merge that removes a submodule (rc=$RC)"; shown; }
+
+# --- 11c. the machine's attributes file does not count in the private clone. /etc is another one here, in a mount namespace; plain git is asked too, to show that the file counts
+sysattr=$(git var GIT_ATTR_SYSTEM 2>/dev/null) || sysattr=/etc/gitattributes
+printf '* text eol=crlf\n' > "$T/sysattr"
+in_etc() { bwrap --dev-bind / / --tmpfs "$(dirname "$sysattr")" --ro-bind "$T/sysattr" "$sysattr" "$@"; }
+if in_etc true 2>/dev/null; then
+  run in_etc git -C "$R" check-attr eol one.txt
+  { [ "$RC" = 0 ] && [ "$LAST" = "one.txt: eol: crlf" ]; } && ok "(setup) git reads the attributes file of the machine" || { no "the stand-in for $sysattr (rc=$RC)"; shown; }
+  run in_etc python3 -I -c 'import sys
+sys.path.insert(0, sys.argv[1])
+import gate
+sys.stdout.buffer.write(gate.git(sys.argv[2], "check-attr", "eol", "one.txt", clone=True)[1])' "$ROOT/lib" "$R"
+  { [ "$RC" = 0 ] && [ "$LAST" = "one.txt: eol: unspecified" ]; } && ok "git in the private clone does not" || { no "attributes in the private clone (rc=$RC)"; shown; }
+else
+  echo "skip the machine's attributes file: a mount namespace (bwrap) is not available here"
+fi
+
 # --- 12. the guard: a member runs gate check only
 guard() { jq -nc --arg c "$1" '{tool_name:"Bash", tool_input:{command:$c}, cwd:"/"}' | HOME=$T/gh QARGI_CONF=$T/gc "$Q" __guard >"$T/g" 2>&1; }
 mkdir -p "$T/gh" "$T/gc"

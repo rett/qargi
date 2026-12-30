@@ -33,7 +33,7 @@ only, never a branch, a tag or a force; its outcome is reported on stderr and ne
 merge verb is lib/gate_merge.py (spec 12), which runs its gate phase through Gate below.
 
 The order of a run is spec 6.1, steps 1 to 14 (Gate.configure for 1 to 3, Gate.execute for 4 to 14). Each git command on the private
-clone runs with every GIT_* variable removed, GIT_CONFIG_GLOBAL=/dev/null, GIT_CONFIG_NOSYSTEM=1 and the -c settings of CLONE_CONFIG; each
+clone runs with every GIT_* variable removed, GIT_CONFIG_GLOBAL=/dev/null, GIT_CONFIG_NOSYSTEM=1, GIT_ATTR_NOSYSTEM=1 and the -c settings of CLONE_CONFIG; each
 on the real repository with every GIT_* variable removed and core.hooksPath=/dev/null. Every git command of the gate, of
 lib/check_record.py and of lib/gate_refs.py also has --no-replace-objects (git passes it on to the git processes it starts): a replace ref
 never makes git read another object for a commit, so the key, the subject and the trust set are those of the objects as stored. A
@@ -172,13 +172,14 @@ def kill_children():
 
 def git(cwd, *args, clone=False, data=None):
     """git with an argument list, every GIT_* variable removed and --no-replace-objects (the objects as stored); on the private
-    clone also no global or system configuration and the -c settings of spec 6.2, on the real repository core.hooksPath=/dev/null.
+    clone also no global or system configuration or attributes and the -c settings of spec 6.2, on the real repository core.hooksPath=/dev/null.
     -> (exit status, stdout bytes, stderr text)."""
     env = {k: v for k, v in os.environ.items() if not k.startswith('GIT_')}
     env['LC_ALL'] = 'C'
     if clone:
         env['GIT_CONFIG_GLOBAL'] = '/dev/null'
         env['GIT_CONFIG_NOSYSTEM'] = '1'
+        env['GIT_ATTR_NOSYSTEM'] = '1'
     argv = ['git', '-C', cwd, '--no-replace-objects'] + (CLONE_CONFIG if clone else REAL_CONFIG) + list(args)
     try:
         p = subprocess.run(argv, input=data, stdin=None if data is not None else subprocess.DEVNULL, stdout=subprocess.PIPE,
@@ -505,7 +506,7 @@ class Gate:
     def configure(self, commit=None, base=None, tree=None):
         """Steps 1 to 3 on the subject COMMIT (default: --commit), whose first parent is the base and the trusted revision; or, given
         BASE and TREE and no commit, on the key (TREE, BASE) with BASE as the trusted revision and no subject (commit, fmt and parents
-        None). A tree that holds a gitlink is refused (refuse_gitlinks). Raises Usage, check_record.UsageError or gate_sandbox.Refused
+        None). A subject whose tree holds a gitlink is refused (refuse_gitlinks). Raises Usage, check_record.UsageError or gate_sandbox.Refused
         (exit 2); call close() then."""
         o = self.o
         self.repo = Repo(o['--repo'])
@@ -516,7 +517,7 @@ class Gate:
             self.commit = commit or self.repo.commit(o['--commit'])
             self.fmt, self.tree, self.parents = self.repo.subject(self.commit)
             self.base = self.parents[0] if self.parents else None
-        refuse_gitlinks(self.repo, self.tree)
+            refuse_gitlinks(self.repo, self.tree)
         self.ledger_root = os.path.abspath(o.get('--ledger') or default_ledger())
         root = CR.private_root(o.get('--private-root'))
         self.private_root = root = CR.check_private_root(root, [self.ledger_root, self.repo.top, self.repo.main_top, self.repo.common])
