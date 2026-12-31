@@ -972,14 +972,19 @@ case "$VERB" in
       [[ $out != nothing* ]] || continue                          # empty directories only
       out=${out%%$'\n'*}; out=${out#archive }; out=${out% *}; out=${out% *}; echo "archived $f: $out (to restore: tar -xzf $(printf %q "$out") -C AN-EMPTY-DIRECTORY, then move $KIND-$(basename "$f") from there to $f)"; kept="$kept $out"
     done
-    # both names go by a rename first, so an entry is there whole or gone
+    # the audit line comes first: wherever this stops, an entry that is gone has its line. Both names then go by a rename, so an entry is there whole or gone
     old=$(dirname "$P")/.$NAME.removed.$$
-    mv -T -- "$P" "$old" || fail "$KIND $NAME was not removed: $P could not be moved"
+    [ -w "$(dirname "$P")" ] || fail "$KIND $NAME was not removed: $(dirname "$P") cannot be written"
+    ( audit_log "$KIND-remove" "$NAME${kept:+ archived to$kept}" ) || fail "$KIND $NAME was not removed: its audit line could not be written"
+    unmoved() { # FILE: the line above is not true, so a second one says so
+      ( audit_log "$KIND-remove" "$NAME was not removed: $1 could not be moved" ) || echo "qargi: the audit log says that $KIND $NAME was removed, and it was not" >&2
+      fail "$KIND $NAME was not removed: $1 could not be moved"
+    }
+    mv -T -- "$P" "$old" || unmoved "$P"
     if [ -e "$rec" ] && ! mv -T -- "$rec" "$old.record"; then
       mv -T -- "$old" "$P" || fail "$KIND $NAME is half removed: $rec could not be moved, and $P is kept as $old"
-      fail "$KIND $NAME was not removed: $rec could not be moved"
+      unmoved "$rec"
     fi
-    audit_log "$KIND-remove" "$NAME${kept:+ archived to$kept}"
     rm -rf -- "$old" "$old.record" || echo "qargi: note: $old is left over: delete it" >&2
     echo "removed $KIND $NAME";;
   *) usage_die "usage: packs.sh skill|tool new|import|list|show|seal|update|link|unlink|enable|disable|effective|check|remove ...; skill accept|unaccept PROJECT NAME; skill lint DIR [--name NAME]; tool lint FILE [--draft]";;

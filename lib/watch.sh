@@ -29,8 +29,9 @@ while :; do
   # just after a send the session can still read idle
   if [ -z "$going" ] && { [ -n "$seen_running" ] || [ "$elapsed" -ge 90 ]; }; then
     trk_refresh "$sid" >/dev/null 2>&1; kept=$?
+    [ "$kept" != 2 ] || echo "qargi: note: the state of session $sid could not be stored in $TRK" >&2
     # the session object carries no stop reason: trk_refresh read it from the events
-    [ "$why" != "-" ] || [ "$kept" = 2 ] || why=$(jq -r --arg s "$sid" '.[$s].stop_reason // "-"' "$TRK" 2>/dev/null || echo -)
+    [ "$why" != "-" ] || why=${TRK_STOP:--}
     [ "$why" = budget_reached ] && st=budget_reached
     echo "QARGI WATCH $sid $st $why"; exit 0
   fi

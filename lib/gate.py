@@ -732,7 +732,8 @@ class Gate:
             if others:
                 return '%s has a record of the commit %s, not of %s, for the same tree, base and env (checks digest %s). CI looks for the commit of ' \
                        'every record, so a record of %s could make it refuse both. Nothing is run, recorded or pushed. Go on with %s, or make a ' \
-                       'commit with another tree or on another base%s' \
+                       'commit with another tree or on another base. How to check a commit before it lands, and the other ways on, are in ' \
+                       'docs/flow/gate.md, "When the source is up to date and was gated itself"%s' \
                        % (where, others[0], self.commit, min(found[others[0]]), self.commit, others[0], '' if self.repo.gr.commit(others[0]) else
                           '. This repository does not have %s: when it is part of %s, fetch it and call again' % (others[0], self.commit))
         return None

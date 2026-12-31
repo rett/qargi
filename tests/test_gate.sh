@@ -287,6 +287,10 @@ same=1; for f in 0000.pending.json 0000.pending.json.sig 0001.pass.json 0001.pas
 
 run rgate "$T/LR1" --checks "$T/pass" --remote "$BR"
 { [ "$RC" = 0 ] && word pass && [ "$(rtip "$BR")" = "$tip1" ]; } && ok "a second run of the passed key pushes nothing" || { no "rerun --remote (rc=$RC)"; shown; }
+again2=$(g commit-tree "$TREE_S1" -p "$B0" -m 'made again')
+run gate run --repo "$R" --ledger "$T/LR8" --private-root "$PR" --key "$KEY" --profiles "$P" --sandbox none --commit "$again2" --checks "$T/pass" --remote "$BR"
+{ [ "$RC" = 1 ] && word refused && [ -z "$(recs_of "$T/LR8")" ] && [ "$(rtip "$BR")" = "$tip1" ] && grep -qF "has a record of the commit $S1, not of $again2" "$T/e" \
+  && grep -qF 'docs/flow/gate.md, "When the source is up to date and was gated itself"' "$T/e"; } && ok "run --remote on another commit with the same content is refused, and the message names the guide" || { no "run --remote on a commit made again (rc=$RC)"; shown; }
 
 g remote add records "$BR"
 run rgate "$T/LR2" --checks "$T/other" --remote records
@@ -476,7 +480,7 @@ g config user.email caller@example.invalid
 
 mkbare "$T/remn.git" || no "cannot make the bare remote"
 run mu --remote "$T/remn.git" -- "$T/merger" "$R" tgta '{expect-commit}' '{expect-base}'
-{ [ "$RC" = 1 ] && word refused && grep -q 'merge without --remote, or with a sandboxed profile' "$T/e" && [ -z "$(recs_of "$T/LU")" ] && [ "$(g rev-parse tgta)" = "$S1" ]; } \
+{ [ "$RC" = 1 ] && word refused && grep -q 'merge without --remote, or with a sandboxed profile .*a commit that changes the content, or any commit on the target' "$T/e" && [ -z "$(recs_of "$T/LU")" ] && [ "$(g rev-parse tgta)" = "$S1" ]; } \
   && ok "merge --remote under the profile none: refused, with no record" || { no "merge --remote --sandbox none (rc=$RC)"; shown; }
 rm -rf "$T/LU"
 

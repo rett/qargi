@@ -420,7 +420,7 @@ put_back() {
       new) rm -f -- "$a" || echo "qargi: $a is left over: delete it" >&2;;
       dir) rmdir -- "$a" 2>/dev/null || true;;
       held) if [ "$b" -ef "$a" ]; then rm -f -- "$b"; else mv -f -- "$b" "$a"; fi || echo "qargi: $a could not be put back: it is kept as $b" >&2;;
-      line) unhide_in_git "$a" "$b";;
+      line) unhide_in_git "$a" "$b" taken-back;;
     esac
   done
   UNDO=()
@@ -475,15 +475,16 @@ refuse_if_tracked() { # verb project file: a file in the checkout that the repos
   python3 -I "$root/lib/checkout_exclude.py" check --verb "$1" --project "$2" "$repo" "$rel" || exit $?
 }
 
-unhide_in_git() { # project file: once a definition file in the checkout is gone, its line of the exclude file goes too (a file kept, or one
-  # outside the checkout, keeps everything as it is). The member is already removed or renamed: a line that cannot be removed is a note
+unhide_in_git() { # project file [taken-back]: once a definition file in the checkout is gone, its line of the exclude file goes too (a file kept,
+  # or one outside the checkout, keeps everything as it is); with taken-back also the line of a file that is there, which the verb added. The
+  # callers cannot stop any more: a line that cannot be removed is a note
   local repo rel
-  [ -n "$2" ] && [ ! -e "$2" ] && [ ! -L "$2" ] || return 0
+  [ -n "$2" ] && { [ -n "${3:-}" ] || { [ ! -e "$2" ] && [ ! -L "$2" ]; }; } || return 0
   repo=$(repo_path "$1" 2>/dev/null) || return 0
   case $2 in "$repo"/*) rel=${2#"$repo"/};; *) return 0;; esac
   while [ "${rel#/}" != "$rel" ]; do rel=${rel#/}; done
   python3 -I "$root/lib/checkout_exclude.py" remove "$repo" "$rel" \
-    || echo "qargi: note: the line of $rel in the exclude file of $repo stays (see above); it hides a file that is gone" >&2
+    || echo "qargi: note: the line of $rel in the exclude file of $repo stays (see above)" >&2
 }
 
 default_row() { # ability -> the table's profile row for it (a role of yours falls back to its class: write -> build, read-only -> review)

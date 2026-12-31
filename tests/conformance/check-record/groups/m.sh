@@ -1352,20 +1352,28 @@ fx_M53() {
   done
 }
 
-# the ref names a third commit. An empty commit on the source keeps the tree and the base, so the key stays (condition 6).
+# condition 6: the ledger has the pass of the branch commit, the ref names somebody else's merge commit. The refusal must come before any record is pushed.
+# An empty commit on the source keeps the tree and the base; one that changes the content, or any on the target, gives a new key.
 fx_M54() {
-  local e
+  local e tip
   m_setup_k
   mkremote || fail "mkremote failed"
   mkchecks 'a true\n' "$W/checks-a"; mkchecks 'a true\n# b\n' "$W/checks-b"; CHECKS=$W/checks-a
   m_other
   gate run --commit "$X" --checks "$CHECKS" --ledger "$L2" --key "$KEY2" --remote "$REM"
   expect_status 0 pass
-  gate run --commit "$F" --checks "$CHECKS"
-  expect_status 0 pass
+  tip=$(m_tip)
   m_merger conforming
   m_merge --remote "$REM"
   m_expect_refused
+  expect_eq "$(ledger_files)" "" "the records of this ledger"
+  gate run --commit "$F" --checks "$CHECKS"
+  expect_status 0 pass
+  snap_ledger
+  m_merge --remote "$REM"
+  m_expect_refused
+  expect_ledger_unchanged
+  expect_eq "$(m_tip)" "$tip" "the record ref"
   expect_eq "$(m_ci_file "$F")" rejected "CI on the branch commit"
   gate run --commit "$F" --checks "$W/checks-b" --remote "$REM"
   expect_status 1 refused
