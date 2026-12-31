@@ -1,5 +1,5 @@
 # shellcheck shell=bash source=../lib.sh
-# Group M of the check-record/1 conformance suite: merge (spec 11.3 and 12; fixtures-plan section 17). M01 to M49, M05b, M05c and M07b; M14 is
+# Group M of the check-record/1 conformance suite: merge (spec 11.3 and 12; fixtures-plan section 17). M01 to M52, M05b, M05c and M07b; M14 is
 # M14a and M14b. ERRATA.md E6 says which of them differ from the plan or go beyond it.
 #
 # Setup of every fixture (m_setup): the repository of mkfixrepo, branch refs/heads/dev at D = S1 (it holds the trust set of B0), branch
@@ -1288,4 +1288,121 @@ fx_M49() {
   expect_eq "$(m_tip)" "$TIP" "the record ref"
   grep -qF "git update-ref refs/heads/dev $F $D" "$ERR" && ! grep -qF -e '--no-ff' "$ERR" || fail "the message: $(cr_tail "$ERR")"
   expect_eq "$(m_ci "$F")" accepted "CI on the branch commit"
+}
+
+# M50 (condition 10) as O43: the pending record of the merge is on the ref when somebody else pushes a pass of a commit that contains M. The end of
+# the merge's run is pushed, the merge is `refused`, and CI accepts the other commit.
+fx_M50() {
+  local dur y k p; dur=$(cr_dur 8)
+  m_setup_k
+  mkremote || fail "mkremote failed"
+  mkchecks "a sleep $dur\n" "$W/checks-slow"; p=$D/$(digest "$CHECKS")/none/qargi-00000000000000a1
+  y=$(mkct "$REPO" "$T" 'the same tree on another base' "$BK") || fail "cannot make the commit"
+  m_merger conforming
+  gate_bg m merge --into dev --from feat --checks "$CHECKS" --remote "$REM" -- "${MGR[@]}"
+  wait_until 20 alive "sleep $dur" || fail "the step of the merge did not start within 20 seconds"
+  mkchecks 'a true\n'
+  gate run --commit "$y" --checks "$CHECKS" --remote "$REM"
+  expect_status 0 pass
+  cr_git -C "$REM" cat-file -e "$(m_tip):$p/0000.pending.json" || skip "a push of this implementation leaves out the pending record of another run"
+  M=$(m_previews); M=${M##* }
+  k=$(mkct "$REPO" "$T" 'a merge of the merge' "$D" "$M") || fail "cannot make the commit"
+  gate run --commit "$k" --checks "$CHECKS" --ledger "$L2" --key "$KEY2" --remote "$REM"
+  expect_status 0 pass
+  alive "sleep $dur" || fail "the step of the merge ended first: this host is too slow for the fixture"
+  gate_wait m
+  m_expect_refused
+  cr_git -C "$REM" cat-file -e "$(m_tip):$p/0001.pass.json" || fail "the end of the merge's run was not pushed: $(cr_tail "$ERR")"
+  expect_eq "$(m_ci "$k")" accepted "CI on the other commit"
+}
+
+# M51 (condition 10) the ref names the branch commit when the merge fetches it for the second time, and no longer from the fetch N on. Whatever the
+# merge pushes or holds back in between, it is `merged` only when CI accepts M.
+fx_M51() {
+  local n y old new
+  m_setup_k
+  mkremote || fail "mkremote failed"
+  mkchecks 'a true\n' "$W/checks-a"; mkchecks 'a true\n# b\n'
+  y=$(mkct "$REPO" "$T" 'the same tree on another base' "$BK") || fail "cannot make the commit"
+  gate run --commit "$y" --checks "$W/checks-a" --ledger "$FX/ledger-y" --remote "$REM"
+  expect_status 0 pass
+  old=$(m_tip)
+  gate run --commit "$F" --checks "$W/checks-a" --ledger "$L2" --key "$KEY2" --remote "$REM"
+  expect_status 0 pass
+  new=$(m_tip)
+  cat > "$W/upload-pack" <<SH
+#!/bin/bash
+echo >> "$W/fetches"
+case \$(wc -l < "$W/fetches") in
+  2) git --git-dir="$REM" update-ref "refs/check-record/1/$T" $new ;;
+  "\$(cat "$W/n")") git --git-dir="$REM" update-ref "refs/check-record/1/$T" $old ;;
+esac
+exec git-upload-pack "\$@"
+SH
+  chmod 755 "$W/upload-pack" && cr_git -C "$REPO" config remote.moving.url "$REM" && cr_git -C "$REPO" config remote.moving.uploadpack "$W/upload-pack" ||
+    fail "cannot make the remote"
+  for n in 3 4 5; do
+    rm -rf "$L" "$W/fetches" "$W/marker" "$W/merger.log"
+    echo "$n" > "$W/n"
+    m_refs "$D" "$F"
+    cr_git -C "$REM" update-ref "refs/check-record/1/$T" "$old" || fail "cannot set the record ref"
+    m_merger conforming
+    m_merge --remote moving
+    [ "$WORD" = refused ] || expect_status 0 merged
+    [ "$WORD" = refused ] || expect_eq "$(m_ci "$(m_rev refs/heads/dev)")" accepted "CI on the merge commit (fetch $n)"
+  done
+}
+
+# m_ways COMMIT RUN: the merge was refused, and its message names one way to land, COMMIT; RUN is the commit of the `gate run` that it names first, or
+# nothing. Both commands work, and CI accepts COMMIT afterwards.
+m_ways() {
+  local run land
+  m_expect_refused
+  run=$(grep -o "gate run --commit [0-9a-f]* --remote $REM --checks FILE" "$ERR")
+  expect_eq "$run" "${2:+gate run --commit $2 --remote $REM --checks FILE}" "the run that the message names"
+  land=$(grep -o "git update-ref refs/heads/dev [0-9a-f]* [0-9a-f]*" "$ERR")
+  expect_eq "$land" "git update-ref refs/heads/dev $1 $D" "the way to land"
+  if [ -n "$2" ]; then
+    gate run --commit "$2" --remote "$REM" --checks "$W/checks-c"
+    expect_status 0 pass
+  fi
+  # shellcheck disable=SC2086
+  cr_git -C "$REPO" ${land#git } || fail "the command does not work: $land"
+  expect_eq "$(m_ci "$1")" accepted "CI on the commit that the message names"
+}
+
+# M52 (condition 6) as M48, with every state of the records: the commit that the message names can be landed. M's records are on the ref after a merge
+# whose merger refused, so CI refuses the branch commit; or in the ledger only; or there are none, and the branch commit's are on the ref or not.
+fx_M52() {
+  local part
+  m_setup_k
+  mkremote || fail "mkremote failed"
+  mkchecks 'a true\n' "$W/checks-a"; mkchecks 'a true\n# b\n' "$W/checks-b"; mkchecks 'a true\n# c\n' "$W/checks-c"
+  CHECKS=$W/checks-a
+  for part in ref ledger branch-ref branch-ledger; do
+    rm -rf "$L" "$W/marker" "$W/merger.log"
+    cr_git -C "$REM" update-ref -d "refs/check-record/1/$T"
+    m_refs "$D" "$F"
+    case $part in
+      ref) m_merger refusing; m_merge --remote "$REM"; expect_status 1 refused ;;
+      ledger) m_offline "$CHECKS" ;;
+      branch-ref) gate run --commit "$F" --checks "$CHECKS" --remote "$REM"; expect_status 0 pass ;;
+      *) gate run --commit "$F" --checks "$CHECKS"; expect_status 0 pass ;;
+    esac
+    case $part in ref|ledger) M=$(m_subjects); gate run --commit "$F" --checks "$W/checks-b"; expect_status 0 pass ;; esac
+    rm -f "$W/marker" "$W/merger.log"
+    m_merger conforming
+    if [ "$part" = ledger ]; then
+      m_merge --remote "$FX/gone.git"
+      m_expect_refused
+      ! grep -q 'update-ref\|gate run' "$ERR" || fail "a command although the remote cannot be read: $(cr_tail "$ERR")"
+    fi
+    m_merge --remote "$REM"
+    case $part in
+      ref) m_ways "$M" "" ;;
+      ledger) m_ways "$M" "$M" ;;
+      branch-ref) m_ways "$F" "" ;;
+      *) m_ways "$F" "$F" ;;
+    esac
+  done
 }

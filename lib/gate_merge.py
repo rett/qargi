@@ -238,19 +238,41 @@ class Merge:
                'what is merged: a new commit on either branch gives a new key' % (where, S, M, min(subjects[S]), first + (way or 'To go on, '))
 
     def branch_tested(self, g, subjects, S, M, where):
-        """other_commit for the commit S of an up-to-date branch, which is part of M. A `gate run` on a merge commit does not write a record when the
-        ledger has a verdict of M, so that way is named only when it has none."""
-        remote = ' --remote %s' % g.remote if g.remote is not None else ''
+        """other_commit for the commit S of an up-to-date branch, which is part of M. Every command in it has to work as things are: a `gate run
+        --remote` on S is refused once a record names M, one on a merge commit writes nothing when the ledger has a verdict of M, and CI refuses S
+        while the record ref names M."""
         out = '%s has a record of the commit %s, which is part of the merge commit %s and has its tree and base (checks digest %s). This verb lands only a ' \
-              'commit that it tested itself. When %s has its pass, move the target to it: git update-ref %s %s %s. ' \
-              % (where, S, M, min(subjects[S]), S, self.into, S, self.base)
-        if M not in self.G.CR.subject_commits(g.ledger, g.tree, g.base, g.env, skip=True):
-            out += 'Or make the merge commit with git merge --no-ff on a branch of its own at %s, gate it with `qargi gate run%s`, and move the target to ' \
-                   'that. ' % (self.base, remote)
-        if remote:
-            out += 'CI needs the records of %s on the remote either way: when they were made without --remote, a passing `qargi gate run%s` with another ' \
-                   'checks file pushes them. ' % (S, remote)
-        return out + 'A new commit on either branch gives a new key'
+              'commit that it tested itself. ' % (where, S, M, min(subjects[S]))
+        land = 'move the target to it: git update-ref %s %%s %s' % (self.into, self.base)
+        by_hand = 'Or make the merge commit with git merge --no-ff on a branch of its own at %s, gate it with `qargi gate run%s`, and move the target to ' \
+                  'that. ' % (self.base, '' if g.remote is None else ' --remote %s' % g.remote)
+        end = 'A new commit on either branch gives a new key'
+        mine = self.G.CR.subject_commits(g.ledger, g.tree, g.base, g.env, skip=True)
+        if g.remote is None:
+            return out + 'When %s has its pass, %s. ' % (S, land % S) + ('' if M in mine else by_hand) + end
+        try:
+            there, S_ok, M_ok = self.on_remote(g, S, M)
+        except (self.G.RemoteError, self.G.CR.UsageError, ValueError, OSError) as e:
+            return out + 'What CI accepts on %s cannot be told now (%s), so call again when it can' % (g.remote, e)
+        if S_ok:
+            return out + 'CI accepts %s with the records on %s (checks digest %s), so %s. ' % (S, g.remote, S_ok, land % S) + ('' if M in mine else by_hand) + end
+        if M in there:
+            return out + 'CI refuses %s while the record ref of %s names %s, and ' % (S, g.remote, M) + \
+                ('accepts that one (checks digest %s), so %s. ' % (M_ok, land % M) if M_ok else 'does not accept that one either as things are. ') + end
+        c = S if set(mine) | set(there) <= {S} else M
+        return out + 'CI does not accept %s with the records on %s. When its pass was made without --remote, a passing `qargi gate run --commit %s --remote ' \
+                     '%s --checks FILE`, FILE being one with no verdict yet, brings it there. Then %s. ' % (S, g.remote, c, g.remote, land % c) + end
+
+    def on_remote(self, g, S, M):
+        """(the commits that the record ref names under (T, O, env) now, a checks digest with which CI accepts S, one with which it accepts M)."""
+        CR = self.G.CR
+        f = self.G.remote_fetch(self.repo, g.remote, g.tree)
+        names = CR.mirror_subject_commits(f.mirror, g.base, g.env, 'the record ref', skip=True)
+
+        def ok(c):
+            digests = sorted({d for ds in names.values() for d in ds}, key=lambda d: (d != g.key.digest, d))
+            return next((d for d in digests if self.repo.gr.ci(c, d, g.env, self.base, ref=f.tip)[0].accepted), None)
+        return names, ok(S) if set(names) == {S} else None, ok(M) if M in names else None
 
     def ledger_other(self, g, M):
         """other_commit over the records of the ledger under (T, O, env)."""
@@ -303,7 +325,8 @@ class Merge:
             if fetched.tip is None:             # GitRepo.ci would look at the local ref then
                 return '%s has no refs/check-record/1/%s' % (g.remote, g.tree)
             if g.other:
-                return self.mirror_other(g, fetched.mirror, M)
+                return self.mirror_other(g, fetched.mirror, M) or \
+                    'the record ref changed while the merge looked at it, and the records of %s are not on it: call again' % M
             ci, _, _ = self.repo.gr.ci(M, g.key.digest, g.env, self.base, ref=fetched.tip, checks=checks)
             if ci.accepted:                     # GitRepo.ci finds a commit that only this repository holds, and CI does not
                 return self.mirror_other(g, fetched.mirror, M)

@@ -1135,3 +1135,52 @@ fx_O42() {
     o_expect_ci "$want"
   done
 }
+
+# O43 (E4 condition 16) the pending record of the run on SK is on the ref already, pushed by another run of its ledger, when somebody else pushes a pass
+# of the merge commit N. CI counts SK's run as a fail until its end is there, so the end is pushed, and CI accepts N.
+fx_O43() {
+  local d dur N y p
+  dur=$(cr_dur 8)
+  o_setup_k
+  o_branch
+  y=$(mkct "$REPO" "$TREE_SK" 'the same tree on another base' "$S1") || fail "cannot make the commit"
+  mkchecks "a sleep $dur\n" "$W/cs"; p=$BK/$(digest "$CHECKS")/none/$PA
+  mkchecks 'a true\n'; d=$(digest "$CHECKS")
+  gate_bg a run --commit "$SK" --checks "$W/cs" --remote "$REM"
+  wait_until 20 alive "sleep $dur" || fail "the step did not start within 20 seconds"
+  gate run --commit "$y" --checks "$CHECKS" --remote "$REM"
+  expect_status 0 pass
+  cr_git -C "$REM" cat-file -e "$(o_tip "$TREE_SK"):$p/0000.pending.json" || skip "a push of this implementation leaves out the pending record of another run"
+  gate run --commit "$N" --checks "$CHECKS" --ledger "$L2" --key "$KEY2" --remote "$REM"
+  expect_status 0 pass
+  o_ci "$N" "$BK" "$d"
+  o_expect_ci rejected
+  alive "sleep $dur" || fail "the first run ended before the others: this host is too slow for the fixture"
+  gate_wait a
+  expect_status 0 pass
+  cr_git -C "$REM" cat-file -e "$(o_tip "$TREE_SK"):$p/0001.pass.json" || fail "the end of the run was not pushed: $(cr_tail "$ERR")"
+  o_ci "$N" "$BK" "$d"
+  o_expect_ci accepted pass
+}
+
+# O44 (E4 condition 16) as O38 on a base that has no trust set: CI accepts nothing there, so there is nothing to protect and the pass is pushed.
+fx_O44() {
+  local tr=$FX/trust f b s x dur T
+  dur=$(cr_dur 6)
+  o_setup_k
+  mkdir "$tr" && for f in allowed_signers sandbox_profiles envs; do cr_git -C "$REPO" show "$BK:.check-record/$f" > "$tr/$f" || fail "cannot copy the trust set"; done
+  # shellcheck disable=SC2034
+  FX_TRUST=$tr
+  b=$(mkc "$REPO" "$BK" 'no trust set' .check-record/{allowed_signers,sandbox_profiles,envs}=-) && s=$(mkc "$REPO" "$b" 'a commit on it' 'x.txt=x\n') &&
+    T=$(treeof "$s") && x=$(mkct "$REPO" "$T" 'another commit with this tree and base' "$b") || fail "cannot make the commits"
+  mkchecks 'a true\n' "$W/ca"
+  mkchecks "a sleep $dur\n" "$W/cs"
+  gate_bg a run --commit "$s" --checks "$W/cs" --trust "$tr" --remote "$REM"
+  wait_until 20 alive "sleep $dur" || fail "the step did not start within 20 seconds"
+  gate run --commit "$x" --checks "$W/ca" --trust "$tr" --ledger "$L2" --key "$KEY2" --remote "$REM"
+  expect_status 0 pass
+  alive "sleep $dur" || fail "the first run ended before the second one: this host is too slow for the fixture"
+  gate_wait a
+  expect_status 0 pass
+  cr_git -C "$REM" cat-file -e "$(o_tip "$T"):$b/$(digest "$W/cs")/none/$PA/0001.pass.json" || fail "the pass was not pushed: $(cr_tail "$ERR")"
+}

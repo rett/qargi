@@ -544,6 +544,21 @@ print(g._judge('tip', 'joined', {pend: b''}), g._judge('tip', 'joined', {fail: b
 EOF
 )
 [ "$out" = 'None None False True' ] && ok "a fail or an unfinished run is pushed before anything else is asked" || no "the judge of a push: $out"
+# the end of a run is the record after a pending one that is the last of its chain on the ref, under the subject's base and env
+out=$(python3 -I - "$ROOT/lib" 2>&1 <<'EOF'
+import sys
+sys.path.insert(0, sys.argv[1])
+import gate as G
+b, d, p = 'b' * 40, 'd' * 64, 'qargi-00000000000000a1'
+def ends(there, new, base=b, env='e', by=p):
+    at = '%s/%s/e/%s/' % (b, d, p)
+    return G.ends_run({'%s/%s/e/%s/%s.json' % (b, d, by, new): b''}, G.CR.Mirror({at + n + '.json': b'{}' for n in there}), base, env)
+open_ = ['0000.pending']
+print(ends(open_, '0001.pass'), ends(open_ + ['0001.aborted', '0002.pending'], '0003.pass'), ends(open_ + ['0001.aborted'], '0001.pass'), ends([], '0001.pass'),
+      ends(open_, '0001.pass', base='c' * 40), ends(open_, '0001.pass', base=None), ends(open_, '0001.pass', env='f'), ends(open_, '0001.pass', by=p[:-1] + '2'))
+EOF
+)
+[ "$out" = 'True True False False False False False False' ] && ok "the end of a run that is open on the record ref is recognised" || no "the end of an open run: $out"
 # signals at chosen moments of a real call. sig.py LIB MOMENTS ARGS...: TERM at each moment named, and with `again` a HUP while the first is handled
 cat > "$T/sig.py" <<'EOF'
 import os, signal, sys

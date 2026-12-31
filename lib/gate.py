@@ -339,6 +339,17 @@ def shows_fail(new):
     return False
 
 
+def ends_run(new, mirror, base, env):
+    """Is one of the records NEW the missing end of a run whose pending record is the last of its chain in MIRROR, under (BASE, any digest, ENV)?"""
+    for p in new:
+        b, d, e, principal, name = p.split('/')
+        if name.endswith('.json') and (b, e) == (base or 'root', env):
+            there, n = mirror.keys.get((b, d, e), {}).get(principal, {}), int(name[:4])
+            if '%04d.pending.json' % (n - 1) in there and not any('%04d.%s.json' % (n, r) in there for r in CR.RESULTS):
+                return True
+    return False
+
+
 def held(new):
     n = sum(p.endswith('.json') for p in new)
     return '%d record%s of this ledger held back' % (n, '' if n == 1 else 's')
@@ -673,14 +684,17 @@ class Gate:
         return res
 
     def _judge(self, tip, joined, new):
-        """The judge of push_records. A fail or an unfinished run among the records NEW goes out before anything that can raise is asked. Else they
-        stay when the ref names another commit under (tree, base, env) by now: they could only make CI refuse that one. A run on a merge commit
-        that contains the other one pushes when CI accepts it afterwards; without an earlier record of the tree its records are a late root."""
+        """The judge of push_records. A fail or an unfinished run goes out before anything that can raise is asked. So does the end of a run that is
+        open on the ref: until it is there CI accepts nothing under (tree, base, env), so no record beside it can spoil anything. Else the records
+        stay when the ref names another commit there by now, unless this is a run on a merge commit that contains it and CI accepts it with them."""
         self.other = None
         if tip is None or shows_fail(new):
             return None
         ref = 'the record ref refs/check-record/1/%s of %s' % (self.tree, self.remote)
-        others = sorted(set(CR.mirror_subject_commits(self.repo.gr.mirror(tip), self.base, self.env, ref, skip=True)) - {self.commit})
+        mirror = self.repo.gr.mirror(tip)
+        if ends_run(new, mirror, self.base, self.env):
+            return None
+        others = sorted(set(CR.mirror_subject_commits(mirror, self.base, self.env, ref, skip=True)) - {self.commit})
         if others and self._ci_judges():
             ci = self.repo.gr.ci(self.commit, self.key.digest, self.env, self.base, ref=joined)[0]
             part = all(self.contains(c) for c in others)
