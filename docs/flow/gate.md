@@ -194,7 +194,7 @@ Before you move the target by hand, check the commit with the checks file that y
 qargi gate check --repo . --commit COMMIT --checks FILE
 ```
 
-Add the `--pin`, `--env`, `--ledger` and `--trust` of the merge. With a remote, ask the CI verifier instead, in a new repository that holds only the commit and the records: in your own one it can find commits that CI does not have. It has to say `ci accepted`. URL is the address of the remote, PATH is where your CI has the verifier; add the `--pin` and `--env` of the merge:
+`gate check` looks at one checks digest, the one of FILE, so it can say `pass` where `gate merge` answers `fail` because the same tree and base failed under another checks file; do not land the commit then. Add the `--pin`, `--env`, `--ledger` and `--trust` of the merge. With a remote, ask the CI verifier instead, in a new repository that holds only the commit and the records: in your own one it can find commits that CI does not have. It has to say `ci accepted`. URL is the address of the remote, PATH is where your CI has the verifier; add the `--pin` and `--env` of the merge:
 
 ```sh
 git init -q --bare ../ci.git
