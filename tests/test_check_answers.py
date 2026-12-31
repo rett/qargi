@@ -136,13 +136,13 @@ class Verbs(unittest.TestCase):
     def test_the_plan_shows_what_the_sandbox_profile_gives(self):
         shown = lambda *a: self.refused(*a).stdout.splitlines()[5:-1]
         path = os.path.join(self.t, "c", "check-record", "profiles", "own.json")
-        self.profile("own", binds=[{"mode": "overlay", "path": "/srv/cache"}, {"mode": "ro", "path": "/srv/" + "d" * 400}], expose=["/run/tool"], terminal="private",
+        self.profile("own", binds=[{"mode": "overlay", "path": "/srv/cache"}, {"mode": "ro", "path": "/srv/" + "d" * 400}], expose=["/opt/tool"], terminal="private",
                      env={"pass": ["LANG"], "set": [{"name": "A", "value": 'x"  terminal: none'}, {"name": "LONG", "value": "v" * 4096}]})
         self.assertEqual(shown("set", "task_check.sandbox", "own"), [
             "  the sandbox profile own (%s) gives a check, beside the programs of the system:" % path,
             "    folder, writable, and what is written is thrown away: /srv/cache",
             "    folder, read-only: /srv/%s... (cut, 405 characters; the file has the whole)" % ("d" * 295),
-            "    path under a hidden directory, read-only: /run/tool",
+            "    path under a hidden directory, read-only: /opt/tool",
             '    variable: A="x\\"  terminal: none"',
             '    variable: LONG="%s... (cut, 4098 characters; the file has the whole)' % ("v" * 299),
             "    variable: LANG, as it is in your environment",
