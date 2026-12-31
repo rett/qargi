@@ -118,7 +118,13 @@ role_class() { # name -> write | read-only (lead: coordinator)
 _QARGI_DEFAULTS=$_lib/model-defaults.json
 base_class() { # name -> the class of a base (worker, reviewer), or fails when the name is not a base
   [ -f "$_QARGI_DEFAULTS" ] || return 1
-  jq -er --arg n "$1" '.bases[$n].class // empty' "$_QARGI_DEFAULTS" 2>/dev/null
+  local l
+  if [ "${_BASES_OF:-}" != "$_QARGI_DEFAULTS" ]; then   # the table is read once in a process (a subshell has what its parent read); one that cannot be read is asked again
+    _BASES=$(jq -r '.bases | to_entries[] | select(.value.class // empty) | "\(.key)=\(.value.class)"' "$_QARGI_DEFAULTS" 2>/dev/null) || return 1
+    _BASES_OF=$_QARGI_DEFAULTS
+  fi
+  while IFS= read -r l; do if [ "${l%%=*}" = "$1" ] && [ -n "$1" ]; then printf '%s\n' "${l#*=}"; return 0; fi; done <<<"$_BASES"
+  return 1
 }
 is_base() { base_class "$1" >/dev/null; }
 instance_class() { # name -> write | read-only | coordinator; never fails, and a name or a class it does not know is read-only

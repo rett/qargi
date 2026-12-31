@@ -642,13 +642,15 @@ states_note() { # STATES-JSON PROJECT-OR-EMPTY: keep what `list` read, for the l
 }
 
 role_classes() { # -> {role: class} for every role (a role without a readable class is left out)
-  local r c o='{}'
+  local r c
+  local -a o=()
+  is_base "" || true   # the table of the bases, read here once for the subshells below
   for r in $DA_ROLES; do
     [ "$r" != lead ] || continue
     c=$(role_class "$r" 2>/dev/null) || continue
-    o=$(jq -c --arg r "$r" --arg c "$c" '.[$r] = $c' <<<"$o")
+    o+=("$r" "$c")
   done
-  echo "$o"
+  jq -nc '$ARGS.positional | [range(0; length; 2) as $i | {key: .[$i], value: .[$i + 1]}] | from_entries' --args ${o[@]+"${o[@]}"}
 }
 
 models() { # the bases, the profiles with the project's own merged in, the escalation and the registered members
