@@ -4,19 +4,14 @@
  "goal": "gate-publication and small-fixes, one whole-suite run",
  "plan": "",
  "note": "",
- "status": "active",
- "lead": {
-  "id": "a7bf2a62-2df1-5135-b8d3-b051b6556e4d",
-  "instance": "d58d54383df2ace617bc21e9ee9b73f8",
-  "since": "2026-12-30T23:11:34Z",
-  "worktree": "2cdb56d93550c225"
- },
+ "status": "finished",
+ "lead": null,
  "renewed_at": "2026-12-31T07:20:22Z",
- "finished_at": null,
+ "finished_at": "2026-12-31T07:21:33Z",
  "updated_by": "a7bf2a62-2df1-5135-b8d3-b051b6556e4d",
  "record": 2,
- "rev": 6,
- "updated_at": "2026-12-31T07:20:22Z",
+ "rev": 7,
+ "updated_at": "2026-12-31T07:21:33Z",
  "feature": "gate-and-fixes",
  "project": "qargi"
 }
