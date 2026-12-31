@@ -215,7 +215,7 @@ esac
 [ "$ACCEPT" != --clear ] || { [ -z "$SCRIPT" ] && [ ${#FLAGS[@]} = 0 ]; } || usage_die "--clear takes no --script or --flag. $usage"
 [ -n "$SCRIPT" ] || [ ${#FLAGS[@]} = 0 ] || usage_die "--flag is an option of the interpreter for the script: it needs --script PATH. $usage"
 
-[ -n "$PROJ" ] || PROJ=$(pymod help infer)
+[ -n "$PROJ" ] || PROJ=$(infer_project)
 if [ "$ACCEPT" != --no-barrier ]; then
   [ "$SURFACE" = local ] || usage_die "$ACCEPT requires --surface local. $usage"
   [ -n "$PROJ" ] || usage_die "no project: give --project P (the project whose answers record the acceptance)"

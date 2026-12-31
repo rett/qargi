@@ -20,7 +20,8 @@
 #   --repeat N        run every selected step N times (to find a test that fails now and then)
 #   --enforce-budgets a step that takes more than 1.5x its budget fails (without it the step is only reported)
 #   --keep-going      run every phase, also after a failed one (for a run by hand; see the phases below)
-#   --durations FILE  read the durations of a former run (lines of `seconds command`) for --shard
+#   --durations FILE  read the durations of a former run (lines of `seconds command`) for --shard and for
+#                     the order of the steps; without it the order takes those of durations.txt beside the manifest, if it is there (a shard plan never does)
 #   --save-durations FILE  write this run's durations in that format
 #   --manifest FILE   read FILE instead of tests/suite.txt
 #
@@ -241,6 +242,9 @@ else
     phase_from="the $(nfiles "${#phase_files[@]}") changed since ${_r#refs/*/} (merge base ${_b:0:12})"
     break
   done
+fi
+if [ -z "$durfile" ] && [ -f "$(dirname "$manifest")/durations.txt" ]; then   # the order only: the selection, the plan and the phases are decided above and by the budgets
+  while read -r d c; do [[ $d =~ ^[0-9]+$ ]] && [ -n "$c" ] && rec["$c"]=$d; done < "$(dirname "$manifest")/durations.txt"
 fi
 s_phase=()
 for i in "${sel[@]+"${sel[@]}"}"; do

@@ -9,7 +9,17 @@ set -u
 # CLI keeps its login in the former).
 # A dev run (a checkout other than the one install.sh recorded in the live <config>/install.json, with nothing named)
 # keeps its data in <tool root>/.qargi instead, so a branch checkout never touches live data.
-QARGI_TOOL=$(dirname "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")")
+_lib=$(readlink -f "${BASH_SOURCE[0]}"); _lib=${_lib%/*}
+QARGI_TOOL=${_lib%/*}; QARGI_TOOL=${QARGI_TOOL:-/}
+# dirname and basename answer without a process for one plain path (no leading dash, no trailing or doubled slash); every other call goes to the program.
+_plain_path() { [ $# = 1 ] || return 1; case $1 in ''|-*|*/|*//*) return 1;; esac; }
+dirname() {
+  _plain_path "$@" || { command dirname "$@"; return; }
+  local d=.
+  case $1 in */*) d=${1%/*};; esac
+  printf '%s\n' "${d:-/}"
+}
+basename() { if _plain_path "$@"; then printf '%s\n' "${1##*/}"; else command basename "$@"; fi; }
 DA_ROOT=${QARGI_HOME:-$HOME/.qargi}
 if [ -z "${QARGI_CONF:-}${QARGI_STATE:-}${QARGI_HOME:-}" ] && [ -f "$HOME/.qargi/config/install.json" ]; then
   _rec=$(jq -r '.tool_root // empty' "$HOME/.qargi/config/install.json" 2>/dev/null) || _rec=''
@@ -29,6 +39,12 @@ export BETA=managed-agents-2026-04-01
 # takes the whole argv, the others take it without the name.
 PYMOD_SRC='import sys; sys.path.insert(0, sys.argv.pop(1)); m = __import__(sys.argv.pop(1)); sys.argv[0] = m.__file__; sys.exit(m.main(sys.argv if m.__name__ == "gates" else sys.argv[1:]))'
 pymod() { python3 -I -c "$PYMOD_SRC" "$QARGI_TOOL/lib" "$@"; }
+# infer_project: the project in effect in the current directory (lib/help.py infer), or an empty line. bin/qargi has asked already for the directory it was
+# called in: that answer is taken only by the process it started this script as ($$, kept over exec) and while the directory is the same.
+_INFERRED=${QARGI_INFERRED:-}; unset QARGI_INFERRED
+infer_project() {
+  case $_INFERRED in "$$:$PWD:"*) printf '%s\n' "${_INFERRED#"$$:$PWD:"}";; *) pymod help infer;; esac
+}
 
 # The first load makes the directories (mode 700) and the three files (mode 600). It writes only what is missing or wrong, so a load that finds
 # everything in place changes nothing and runs on a read-only file system without a diagnostic (a chmod is a write there even when it would
@@ -40,9 +56,11 @@ pymod() { python3 -I -c "$PYMOD_SRC" "$QARGI_TOOL/lib" "$@"; }
 if [ -z "${DA_NOSETUP:-}" ]; then
   _da_dirs=("$DA_CONF" "$DA_STATE")
   [ -n "${QARGI_CONF:-}${QARGI_STATE:-}" ] || _da_dirs+=("$DA_ROOT")
-  for _d in "${_da_dirs[@]}"; do
-    [ -d "$_d" ] || mkdir -p "$_d" || continue
-    _m=$(stat -L -c %a -- "$_d") || _m=777  # -L: the mode of what a link points to; an unknown mode gets the chmod (and a failing chmod says so)
+  _have=(); for _d in "${_da_dirs[@]}"; do if [ -d "$_d" ] || mkdir -p "$_d"; then _have+=("$_d"); fi; done
+  _m=''; [ "${#_have[@]}" = 0 ] || _m=$(stat -L -c %a -- "${_have[@]}") || _m=''  # -L: the mode of what a link points to; an unknown mode gets the chmod (and a failing chmod says so)
+  mapfile -t _modes <<<"$_m"
+  for _i in "${!_have[@]}"; do
+    _d=${_have[_i]} _m=${_modes[_i]:-777}
     if (( 8#$_m & 8#077 )) && ! _why=$(chmod 700 "$_d" 2>&1) && [[ " ${DA_MODE_SAID:-} " != *" $_d "* ]]; then
       echo "qargi: note: $_d has the mode $_m, open to other users of this host, and it could not be changed to 700 (${_why##*: })" >&2
       export DA_MODE_SAID="${DA_MODE_SAID:-} $_d"   # once for a command, whatever scripts it runs
@@ -55,7 +73,7 @@ if [ -z "${DA_NOSETUP:-}" ]; then
     [ ! -e "$1.new.$$" ] || rm -f -- "$1.new.$$"
   }
   _da_make "$REG" '{}'; _da_make "$TRK" '{}'; _da_make "$MEMBERS_FILE" '{"schema":2,"projects":{}}'
-  unset -f _da_make; unset _da_dirs _d _m _why
+  unset -f _da_make; unset _da_dirs _have _modes _i _d _m _why
 fi
 members_shape_say() { # what to do about an agents.json that members_shape_ok refuses
   if [ -e "$MEMBERS_FILE" ]; then echo "qargi: agents.json is not in the current shape: move it aside and add the members again (qargi agent add NAME --project P)" >&2
@@ -88,7 +106,7 @@ role_names() { # the built-in roles, then yours in name order
   local r d
   for r in $ROLE_BUILTIN; do echo "$r"; done
   for d in "$DA_CONF"/roles/*/; do
-    r=$(basename "$d")
+    r=${d%/}; r=${r##*/}
     case " $ROLE_BUILTIN " in *" $r "*) continue;; esac
     if [ -f "$d/role.json" ] && [ -f "$d/ROLE.md" ] && printf '%s' "$r" | grep -Eq '^[a-z][a-z0-9]{0,23}$' && [ "$r" != lead ] && ! is_base "$r"; then echo "$r"; fi
   done
@@ -99,10 +117,16 @@ role_class() { # name -> write | read-only (lead: coordinator)
   jq -r '.class // "write"' "$d/role.json"
 }
 # The two cloud bases are instance names too: worker (write) and reviewer (read-only), from the bases of model-defaults.json.
-_QARGI_DEFAULTS=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/model-defaults.json
+_QARGI_DEFAULTS=$_lib/model-defaults.json
 base_class() { # name -> the class of a base (worker, reviewer), or fails when the name is not a base
   [ -f "$_QARGI_DEFAULTS" ] || return 1
-  jq -er --arg n "$1" '.bases[$n].class // empty' "$_QARGI_DEFAULTS" 2>/dev/null
+  local l
+  if [ "${_BASES_OF:-}" != "$_QARGI_DEFAULTS" ]; then   # the table is read once in a process (a subshell has what its parent read); one that cannot be read is asked again
+    _BASES=$(jq -r '.bases | to_entries[] | select(.value.class // empty) | "\(.key)=\(.value.class)"' "$_QARGI_DEFAULTS" 2>/dev/null) || return 1
+    _BASES_OF=$_QARGI_DEFAULTS
+  fi
+  while IFS= read -r l; do if [ "${l%%=*}" = "$1" ] && [ -n "$1" ]; then printf '%s\n' "${l#*=}"; return 0; fi; done <<<"$_BASES"
+  return 1
 }
 is_base() { base_class "$1" >/dev/null; }
 instance_class() { # name -> write | read-only | coordinator; never fails, and a name or a class it does not know is read-only
@@ -694,7 +718,7 @@ run_answers() {
 run_project() {
   reg_get "$1" project
 }
-DA_ROLES=${QARGI_ROLES:-$(role_names | tr '\n' ' ' | sed 's/ $//')}
+DA_ROLES=${QARGI_ROLES:-$(role_names)}; DA_ROLES=${DA_ROLES//$'\n'/ }
 valid_project() { printf '%s' "$1" | grep -Eq '^[a-z][a-z0-9]{0,23}$'; }
 # "lead" is the team coordinator: an instance role of its own, defined by the project's teams, not a work role.
 valid_role() { local r; for r in $DA_ROLES lead; do [ "$r" = "$1" ] && return 0; done; return 1; }
