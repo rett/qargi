@@ -324,6 +324,7 @@ class Fetch(unittest.TestCase):
         self.assertFalse([r for r in w.refs(w.repo) if r.startswith('refs/check-record/fetch/')])
 
     def test_known_records_and_tree_prev(self):
+        """Spec 9.4, fixtures O03 and O15."""
         w = World(self)
         _, a_recs = w.run(A, variant=1, started='2026-01-01T00:00:00Z')
         _, b_recs = w.run(B, variant=2, started='2026-01-02T00:00:00Z')
@@ -342,6 +343,7 @@ class Fetch(unittest.TestCase):
 
 class Push(unittest.TestCase):
     def test_new_ref(self):
+        """Fixtures O01, O02. Spec 9.3 allows the local record ref to move with it."""
         w = World(self)
         key, recs = w.run()
         rem_before, local_before = w.refs(w.rem), w.refs(w.repo)
@@ -362,6 +364,7 @@ class Push(unittest.TestCase):
         self.assertEqual(w.hook_log(), [['0' * 40, tip, w.ref]])
 
     def test_fast_forward_on_other_signer(self):
+        """Fixture O03."""
         w = World(self)
         w.run(B, variant=2)
         self.assertEqual(w.push(B)[0].status, 'pushed')
@@ -439,6 +442,7 @@ class Push(unittest.TestCase):
         self.assertEqual(asked[1], (tip, w.remote_tip(), new))
 
     def test_conflict_is_never_pushed(self):
+        """Fixture O04."""
         w = World(self)
         key, recs = w.run()
         path = '%s/%s/none/%s/0001.pass.json' % (w.b0, key.digest, A)
@@ -476,6 +480,7 @@ class Push(unittest.TestCase):
         self.assertEqual(w.tree_files(res.commit), w.ledger_files(A))
 
     def test_rejecting_hook(self):
+        """Fixture O05."""
         w = World(self)
         w.run()
         before = w.ledger_files(A)
@@ -527,6 +532,7 @@ class Push(unittest.TestCase):
 
 class Race(unittest.TestCase):
     def test_racing_writer_retry(self):
+        """Spec 9.3 step 5."""
         w = World(self)
         w.run(A, variant=1)
         w.run(B, variant=2)
@@ -751,7 +757,7 @@ class Environment(unittest.TestCase):
         self.assertEqual(len(f.records), 2)
 
     def test_ci_accepts_what_was_pushed(self):
-        """B fetches first, so its pending record names A's pass in tree_prev."""
+        """Fixtures O08, O15. B fetches first, so its pending record names A's pass in tree_prev."""
         w = World(self)
         key_a, a_recs = w.run(A, variant=1)
         self.assertEqual(w.push(A)[0].status, 'pushed')

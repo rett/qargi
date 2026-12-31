@@ -165,7 +165,7 @@ run runner --commit "$SG" --checks "$T/pass" --sandbox none
 { [ "$RC" = 2 ] && grep -q 'gitlink' "$T/e" && [ "$(records)" = "$before" ] && [ "$(subjects)" = 0 ] && ! grep -q '^check-record/1' "$T/o"; } \
   && ok "a subject tree with a gitlink is refused: exit 2, nothing written" || { no "gitlink subject (rc=$RC)"; shown; }
 
-SHA_DOT=$(python3 -I "$CRD/profile.py" write dot --dir "$P" --set "PATH=$PATH:")
+SHA_DOT=$(python3 -I "$CRD/profile.py" write dot --dir "$P" --set "PATH=$PATH:")  # fixture R22, by run and by merge
 printf 'none %s\ndot %s\n' "$SHA_NONE" "$SHA_DOT" > "$T/sp"
 cp "$R/.check-record/allowed_signers" "$R/.check-record/envs" "$T/" && mkdir -p "$T/trust" && mv "$T/allowed_signers" "$T/envs" "$T/trust/" && mv "$T/sp" "$T/trust/sandbox_profiles"
 before=$(records)
