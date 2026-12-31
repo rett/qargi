@@ -272,7 +272,7 @@ def _inside(child, parent):
 
 
 def check_private_root(root, forbidden=()):
-    """UsageError unless ROOT lies outside every forbidden directory, with symlinks resolved: a step could reach the copies there."""
+    """UsageError unless ROOT is a directory that lies outside every forbidden one, with symlinks resolved."""
     if not root or not os.path.isdir(root):
         raise UsageError('the private root %s is not an existing directory' % root)
     real = os.path.realpath(root)
@@ -927,7 +927,7 @@ def _open_lock(path):
 
 
 def try_key_lock(keydir):
-    """-> a descriptor that holds the lock until os.close or the end of the process, or None when it is held."""
+    """-> a descriptor that holds the lock until os.close or the end of the process, or None when it is held. LedgerError after LOCK_REOPENS tries."""
     path = os.path.join(keydir, 'lock')
     for _ in range(LOCK_REOPENS):
         fd = _open_lock(path)
@@ -1375,7 +1375,7 @@ class Ledger:
         return os.path.join(self.keydir(key), '%04d.log' % seq)
 
     def walk(self, tree=None):
-        """A link, or a directory named outside the layout, is never entered."""
+        """A link, or a directory named outside the layout, is never entered. Files are not read: the reader refuses one that is not regular."""
         if tree is not None and not _match(OID_RE, tree):
             raise ValueError('%r is not a tree id' % (tree,))
         trees = [tree] if tree is not None else [e.name for e in _layout_dirs(self.base, lambda n: OID_RE.fullmatch(n) is not None)]
@@ -1471,7 +1471,8 @@ class Ledger:
 
     def append(self, key, obj, signer, known=(), lock_timeout=MAX_LOCK_WAIT):
         """The caller holds the per-key lock; this takes the append lock. The .sig is in place before the .json, and HEAD moves last.
-        known: the bytes of the records of the last fetched mirror of the tree."""
+        known: the bytes of the records of the last fetched mirror of the tree.
+        Raises LedgerError, LockTimeout, marshal_sign.SignError, or ValueError for a record that would not be valid."""
         key = check_key(key)
         if key_of(obj) != key:
             raise ValueError('the record is not of the key %s' % (tuple(key),))
@@ -1749,7 +1750,8 @@ class CiResult:
 
 
 def ci_accept(tree, parents, target, trust, digest, env, mirror, first, objects, *, broken, merges, checks=None):
-    """target: the trusted revision; trust: its Trust or the TrustError it gave; first: the first root of the ref; objects must find every subject."""
+    """target: the trusted revision; trust: its Trust or the TrustError it gave; first: the first root of the ref; a subject that objects cannot find is invalid.
+    checks: as Ctx takes it; the digest alone does not fix the steps that a record names."""
     if objects is None:
         raise UsageError('CI checks the subject commits: it needs the objects (spec 11.4)')
     reasons, notes = [], []
@@ -2006,7 +2008,7 @@ class GitRepo:
         return first_root(history, load)
 
     def ci(self, commit, digest, env, target, ref=None, checks=None):
-        """The trust set is read from TARGET, never from the commit's own parent: a push of two commits could then bring its own signer."""
+        """-> (CiResult, tree, base). The trust set is read from TARGET, never from the commit's own parent: a push of two commits could bring its own signer."""
         if not target:
             raise UsageError('CI needs the target: the trust set is read there, not from the parent of the commit it judges')
         g = self.graft_file()

@@ -199,14 +199,15 @@ class Merge:
                                  'The same merge may have landed there already: fetch %s and look. ' % self.into)
 
     def under_lock(self, g, M):
-        """Gate.guard: what this run pushes could block a commit that CI accepts now."""
+        """Gate.guard -> why this run must not go on (what it pushes could block a commit that CI accepts now), or None."""
         try:
             return self.ledger_other(g, M) or (self.mirror_other(g, g.fetched.mirror, M) if g.fetched is not None else None)
         except (OSError, ValueError) as e:
             return 'the commits that the records of (%s, %s, %s) name cannot be read: %s' % (g.tree, g.base, g.env, e)
 
     def judge(self, g, M, checks, tip, joined, new):
-        """Gate.judge: why the records NEW stay here, or None. They stay only when CI accepts M now and would refuse it with them; it has to see a gap."""
+        """Gate.judge: why the records NEW stay here, or None. They stay only when CI accepts M now and would refuse it with them.
+        Evidence against M (a fail, a missing record) is pushed all the same: CI has to see it."""
         def look(ref):
             ci = self.repo.gr.ci(M, g.key.digest, g.env, self.base, ref=ref, checks=checks)[0]
             return ci, ci.reasons + ci.notes if not ci.accepted else [x for x in [self.mirror_other(g, self.repo.gr.mirror(ref), M)] if x]
@@ -324,7 +325,7 @@ class Merge:
             return self.end('refused', key, other + '. Nothing is merged')
         argv = [{'{expect-commit}': M, '{expect-base}': O}.get(a, a) for a in self.merger]
         env = {k: v for k, v in os.environ.items() if not k.startswith('GIT_') and not k.startswith('CHECK_RECORD_')}
-        sys.stdout.flush()
+        sys.stdout.flush()  # the merger writes to stderr, so that the last line of stdout stays the status line
         self.landing = M
         try:
             rc = subprocess.run(argv, env=env, stdout=sys.stderr.fileno()).returncode

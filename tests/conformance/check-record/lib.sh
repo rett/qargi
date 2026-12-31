@@ -1,5 +1,6 @@
 # Fixture library of the check-record/1 conformance suite (README.md), sourced by run.sh and groups/*.sh. A fixture fx_<ID> ends by returning 0 (ok),
 # or with fail, skip or unscored. It runs in a fresh bash with set -u and no set -e, so each step needs its own `|| fail`.
+# The group files read the variables set here, so SC2034 is off for the whole file.
 # shellcheck shell=bash disable=SC2034
 
 : "${CR_DIR:=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)}"
@@ -10,13 +11,13 @@
 : "${FX_NOHOOK:=}"
 : "${FX_TRUST:=}"
 
+# the built-in profiles of spec 6.4
 SHA_NONE=e0f4ffffdc359d08112fb67a09518d70567589025308356e9b83ab89fbc5c9fe
 SHA_DEFAULT=aa0e0418cd815b7c944d3867bbac32955381b8f62da30f0f14046e976fc8afac
 SHA_FIX=569d11e4ea606c12f78748ccbcaf9352c45a6117594cdbc477d2d0b42c8674a3
 FIX_NAMES=(FIX_CACHE FIX_GID FIX_GONE FIX_HARNESS_PID FIX_HOME FIX_KEY FIX_LEDGER FIX_PORT FIX_PROFILES FIX_REPO FIX_SECRET FIX_SOCK FIX_T1 FIX_T2 FIX_T3 FIX_UID)
 
 # STATE KIND TEXT: the first call wins (the file is created exclusively), so a fail inside $(...) still counts
-
 fx_result() {
   [ -n "${CR_RESFILE:-}" ] || return 0
   local text=${3:-}
@@ -26,7 +27,7 @@ fx_result() {
 # also from a subshell: the main shell has a TERM trap that exits
 fx_die() { kill -TERM "${FX_PID:-$$}" 2>/dev/null || :; exit 1; }
 fail() { fx_result notok - "$*"; fx_die; }
-# a missing tool or uid; where a sandbox profile is used it counts toward "conformant without sandbox"
+# a missing tool or uid; counts toward "conformant without sandbox" in groups Z and T and wherever a sandbox profile is used
 skip() { if [ "${FX_SANDBOXED:-1}" = 1 ]; then fx_result skip plain "$*"; else fx_result skip plain0 "$*"; fi; fx_die; }
 # the sandbox capability is missing: always counts toward "conformant without sandbox"
 skip_cap() { fx_result skip cap "$*"; fx_die; }
@@ -43,7 +44,7 @@ need_cmds() { local c; for c in "$@"; do command -v "$c" >/dev/null 2>&1 || skip
 is_root() { [ "$(id -u)" = 0 ]; }
 
 cr_first_line() { local s=${1%%$'\n'*}; printf '%s' "${s:0:160}"; }
-# Real binds, never a version string: a new enough bwrap can still fail here. CR_FORCE_NS and CR_FORCE_OVERLAY (0 or 1) override a probe.
+# Real runs, never a version string: a new enough bwrap can still fail here. CR_FORCE_NS and CR_FORCE_OVERLAY (0 or 1) override a probe.
 cr_probe() {
   [ -n "${CR_NS_OK:-}" ] && [ -n "${CR_OVL_OK:-}" ] && return 0
   local t err rc
@@ -132,7 +133,7 @@ wait_until() {
 }
 # a duration that no other process on this host has in its command line, so that `alive` finds only this fixture's step
 cr_dur() { printf '%s.%07d%05d' "$1" "$$" "$RANDOM"; }
-# a scan of /proc, since pgrep would find this call's own process
+# a scan of /proc, not pgrep; this call's own process is not counted
 alive() {
   python3 -I -c '
 import os, sys
@@ -167,7 +168,6 @@ for pid in os.listdir("/proc"):
 fx_track() { printf '%s\n' "$1" >> "$FX/.cleanup"; }
 
 # NAME tcp|unix ADDRESS: counts the connections and closes them; it dies with the fixture's session
-
 listener_start() {
   local name=$1 kind=$2 addr=$3
   cat > "$FX/listener.py" <<'PY'
@@ -238,7 +238,7 @@ cr_signers_line() {
   read -r typ key comment < "$CR_KEYS/$1.pub" || return 1
   printf '%s namespaces="check-record/1" %s %s' "$comment" "$typ" "$key"
 }
-# DIR [sha1|sha256]: B0 is the base with the trust set, S1 its child. The oids are the same on every host.
+# DIR [sha1|sha256]: B0 is the base with the trust set, S1 its child. The oids are the same on every host for one object format.
 mkrepo() {
   local dir=$1 fmt=${2:-sha1}
   [ -f "$CR_KEYS/k-good.pub" ] || return 1
@@ -262,7 +262,7 @@ mkbk() {
   SK=$(mkc "$REPO" "$BK" 'subject with a second principal' 'sk.txt=subject k\n') || return 1
 }
 # The profiles of group Z. The oids of BZ and SZ depend on the scratch paths, so no golden file may hold them.
-# Y and Z are not passed: a profile may pass 16 names at most.
+# net-host exists only for Z15, which expects its refusal. envp passes Y, Z and all FIX_* but FIX_T2 and FIX_T3: 16 names at most (spec 6.4).
 mkz() {
   local lines sha name n
   local -a envp_pass=(--pass Y --pass Z)
@@ -293,7 +293,6 @@ mkremote() {
 }
 
 # TREE BASE DIGEST ENV [LEDGER]; BASE is an oid or "root"
-
 keydir() { printf '%s/check-record-1/%s/%s/%s/%s' "${5:-$L}" "$1" "$2" "$3" "$4"; }
 
 digest() {
@@ -455,7 +454,7 @@ expect_eq() { [ "$1" = "$2" ] || fail "${3:-value}: '$1', wanted '$2'"; }
 expect_file() { [ -e "$1" ] || fail "${2:-$1}: missing"; }
 expect_no_file() { [ ! -e "$1" ] || fail "${2:-$1}: exists, wanted absent"; }
 
-# The hooks run the reference verifier over the ledgers after a fixture that returned ok. Exit 2 or no verdict line is a failure: it could not check.
+# The hooks run the reference verifier over the ledgers after a fixture that returned ok. An invalid record fails it, and so does a verifier that cannot check.
 
 cr_verify() {
   CR_VOUT=$(python3 -I "$CR_VERIFY" "$@" 2>&1 </dev/null); CR_VRC=$?

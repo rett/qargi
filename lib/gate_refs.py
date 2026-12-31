@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The record refs of check-record/1 (spec sections 9.3 and 9.4): fetch, push and the known records of a tree.
 The one push is COMMIT:refs/check-record/1/<tree>, a fast-forward: record refs only, never a branch, a tag, a force or a delete.
-A failed push never changes the word or the exit code of a run; a record that the remote holds with other bytes is never replaced."""
+A failed push changes neither word nor exit code of `run`; `merge` refuses then. A record that the remote holds with other bytes is never replaced."""
 import hashlib, os, re, signal, subprocess, sys, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
