@@ -2393,13 +2393,12 @@ case $verb in
     # run, whatever the class: its member could not use a directory there (a hermetic test: "TMPDIR=... is not a writable directory"). One line says so.
     TMPDISK=''
     if [ -n "$R" ] && [ -d "$SHM" ] && [ -w "$SHM" ]; then
-      TMPHID=$(pymod provider hides "$R" local "$SHM/qargi-run.XXXXXX" --project "$CPJ" </dev/null) || exit $?
+      # one question for the place and for the refusal below: the prefix that hides the place, then the run's paths with the TMP that follows from it
+      TMPHID=$(pymod provider hidden-paths "$R" local "$CLASS" "$SCR/qargi.XXXXXX" "$SHM/qargi-run.XXXXXX" "$SCR/qargi.XXXXXX/tmp" --project "$CPJ" </dev/null) || exit $?
       [ -z "$TMPHID" ] || { TMPDISK=$TMPHID; SHM=''; }
-    fi
-    if [ -d "$SHM" ] && [ -w "$SHM" ]; then TMPW=$SHM/qargi-run.XXXXXX; else TMPW=$SCR/qargi.XXXXXX/tmp; fi
     # a runtime whose sandbox hides part of the filesystem from its member (dispatch.hidden_paths: a sandbox with a /dev of its own hides /dev/shm)
     # refuses a run whose member would not see a path it works with, before anything is made; local run asks again (lib/provider.py hidden_run_paths)
-    if [ -n "$R" ]; then pymod provider hidden-paths "$R" local "$CLASS" "$SCR/qargi.XXXXXX" "$TMPW" --project "$CPJ" </dev/null || exit $?; fi
+    elif [ -n "$R" ]; then pymod provider hidden-paths "$R" local "$CLASS" "$SCR/qargi.XXXXXX" "$SCR/qargi.XXXXXX/tmp" --project "$CPJ" </dev/null || exit $?; fi
     # Resolve the parent before creating RUN or TMP. Every persisted and displayed
     # TMP path then has the same canonical spelling; cleanup does not reuse an alias.
     TMPAT=null

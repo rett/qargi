@@ -4522,19 +4522,25 @@ def cmd_addenda(args):
 
 
 def cmd_hidden_paths(args):
-    """hidden-paths NAME SURFACE CLASS RUN TMP [--project P]: exit 2 with the refusal on standard error when the sandbox of the runtime (as the
+    """hidden-paths NAME SURFACE CLASS RUN TMP [TMP2] [--project P]: exit 2 with the refusal on standard error when the sandbox of the runtime (as the
     project composes it) would hide from a member of CLASS a path it works with in the run RUN (its clone, contract, git wrapper and OUT, which
-    need not exist yet) with the temporary directory TMP, or, on the local surface, when a link of its run home has no sign-in a member run may
+    need not exist yet) with the temporary directory TMP (or TMP2, when it is given and the answer of `hides` for TMP is a prefix, which is printed), or, on the local surface, when a link of its run home has no sign-in a member run may
     use (home_source_problem); else exit 0, silent. local prepare asks it before it makes anything."""
-    project = None
-    if len(args) == 7 and args[5] == "--project":
-        project, args = args[6], args[:5]
+    project = other = None
+    if len(args) in (7, 8) and args[-2] == "--project":
+        project, args = args[-1], args[:-2]
+    if len(args) == 6:
+        other, args = args[5], args[:5]
     if len(args) != 5 or args[1] not in SURFACES or args[2] not in MEMBER_NEEDS:
-        print("usage: qargi provider hidden-paths NAME local|cloud read-only|write RUN TMP [--project P]", file=sys.stderr)
+        print("usage: qargi provider hidden-paths NAME local|cloud read-only|write RUN TMP [TMP2] [--project P]", file=sys.stderr)
         return 2
     name, surface, cls, run, tmp = args
     doc = compose(name, surface, project)["definition"]
     disp = doc.get("dispatch")
+    hit = hidden_prefix_of(disp, tmp) if other else None
+    if hit is not None:
+        print(hit)
+        tmp = other
     hits = hidden_run_paths(disp, cls, {"clone": os.path.join(run, "clone"), "contract": os.path.join(run, "contract"), "git": os.path.join(run, "git"),
                                         "out": os.path.join(run, "out"), "tmp": tmp})
     if hits:
