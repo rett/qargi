@@ -1,34 +1,10 @@
 #!/usr/bin/env python3
-"""The medium of a task (qargi local prepare --medium NAME): what the lead's prepare and verify ask about a medium pack. Standard library only.
+"""The medium of a task (qargi local prepare --medium NAME): what the lead's prepare and verify ask about a medium pack.
 
-  medium_task.py check NAME ROLE            the medium NAME is in the lead's library, approved, and this ROLE may produce it, by a mode this
-                                            stage builds (patch): prints `NAME VERSION CONTENT_HASH` (the 64 hex digits of the content hash the
-                                            approval covers) and exits 0, else prints a refusal on standard error and exits 1 (medium-unknown,
-                                            medium-unapproved, medium-invalid, medium-role, medium-mode)
-  medium_task.py section NAME ROLE HASH RUN [--linked "A B"] [--no-project]
-                                            the MEDIUM section of the task block of RUN on standard output, and a copy of the medium's
-                                            spec.schema.json at RUN/medium/spec.schema.json, where the member reads it. The medium is read again
-                                            and must still have the content HASH that `check` printed, else the refusal medium-unapproved (drift).
-                                            --linked lists the skills the role gets (qargi skill effective), and the section warns of a skill the
-                                            medium requires that is not among them; --no-project says the repository is in no project, so no skill
-                                            is linked
-  medium_task.py verify NAME HASH RUN       the check of a returned spec at the verify of a run: the checks of `qargi medium check` (lib/medium.py
-                                            check_copy) on the spec as the returned series holds it. The patches of RUN/out/patches are copied once into a
-                                            private directory and applied, as review apply applies them (git am --3way --keep-cr), on the run's base
-                                            commit in a throw-away shared clone of the repository the lead's registry names for the run; the spec is the
-                                            regular file at the medium's spec path in the tip of that series, never a file of the run's work tree. A
-                                            series without it, a spec there that is not a regular file, or a work tree whose spec differs from it is not
-                                            checked. The medium is bound to the HASH recorded at prepare: the pack is read once into a private copy whose
-                                            content hash must be HASH and whose approval must hold, and every check runs from that copy. Prints what the
-                                            check prints, a line `medium series: sha256 DIGEST of N patch(es) ...` (series-digest of the copy checked)
-                                            and one line `medium check: ...`. Exit 0 when the spec is checked, 1 when it is not
-  medium_task.py series-digest DIR          the digest of the patches of DIR (the *.patch regular files directly in it, in byte order of their names):
-                                            the sha256 of one line `NAME NUL SHA256` per patch. local verify compares the saved output's with the one the
-                                            check printed, so the series saved is the series checked
-
-The vocabulary of a medium is checked, judged and accepted, never the word a code check earns (docs/skills-tools-and-memory/media.md). The
-medium is read once from a private copy that is bound to the approval, as `qargi medium check` reads it. Nothing of the library, the state
-or a project is written; the one file written is the copy of the schema in the run."""
+medium_task.py check NAME ROLE            prints `NAME VERSION CONTENT_HASH`; exit 1 with a refusal
+medium_task.py section NAME ROLE HASH RUN [--linked "A B"] [--no-project]     prints the MEDIUM section and copies the schema into RUN/medium
+medium_task.py verify NAME HASH RUN       checks the spec that the returned series holds, never the run's work tree; exit 1 when it is not checked
+medium_task.py series-digest DIR          local verify compares it with the digest verify printed, so the series saved is the series checked"""
 import contextlib
 import hashlib
 import io
@@ -41,8 +17,8 @@ import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-import medium as M  # noqa: E402
-import refusal  # noqa: E402
+import medium as M
+import refusal
 
 MODES_BUILT = ("patch",)
 
@@ -52,8 +28,7 @@ def refuse(code, pairs, verb):
 
 
 def load(name, role, verb):
-    """(exit status or None, medium dict, content hash, spec.schema.json bytes, the pack's findings): the medium NAME read from a private copy of
-    the library's pack and bound to its approval, then the rules of a task: this role, a mode that is built. A status is the refusal already printed."""
+    """(exit status or None, medium, content hash, schema bytes); with a status the refusal is already printed."""
     if not M.SLUG.match(name):
         sys.stderr.write("qargi: %s: %s is not a medium name\n" % (verb, M.esc(name)))
         return 2, None, None, None
@@ -98,7 +73,7 @@ def cmd_check(args):
 
 
 def section(m, have, linked, no_project, run):
-    """The lines of the MEDIUM section. The first starts MEDIUM: and no other starts a word the task block's readers take (SCOPE:, DONE:, BASE:)."""
+    """The first line starts MEDIUM: and no other starts a word the task block's readers take (SCOPE:, DONE:, BASE:)."""
     pr, ev = m["produce"], m["evidence"]
     out = ["MEDIUM: %s %s (content %s)" % (m["name"], m["version"], have)]
     out.append("  what it is: %s" % m["description"])
@@ -159,12 +134,11 @@ def cmd_section(args):
     return 0
 
 
-MAX_SERIES = 64 << 20                     # the bytes of all the patches of a series that verify copies
+MAX_SERIES = 64 << 20
 
 
 def copy_patches(src, dst):
-    """Copies the *.patch entries directly in src into the new directory dst, each read once by a descriptor opened without following a link and
-    required to be a regular file of one name: [(name, sha256)] in byte order of the names. OSError with the reason."""
+    """[(name, sha256)] in byte order. Each is read once, without following a link, and must be a regular file of one name; OSError with the reason."""
     import packs_manifest as PM
     os.mkdir(dst, 0o700)
     dfd = os.open(src, PM.DIR_FLAGS)
@@ -199,23 +173,20 @@ def digest_of(listing):
 
 
 def git(*args, cwd=None):
-    """git with the lead's own configuration, no hook and no signing, its output as bytes; CalledProcessError when it fails."""
+    """The lead's own configuration, no hook and no signing; output as bytes."""
     return subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false", "-c", "user.name=qargi-medium",
                            "-c", "user.email=medium@localhost"] + list(args), cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                           stderr=subprocess.PIPE, check=True).stdout
 
 
 def series_spec(run, rel, work):
-    """(raw bytes, the series' description, None) of the spec at rel in the tip of the run's returned series, or (None, None, the reason). The series is
-    the copy of RUN/out/patches (copy_patches) applied on the run's base commit, as review apply applies it, in a shared clone made in work of the
-    repository the lead's registry names for the run; the base commit is the one the run's lifecycle recorded at prepare. Nothing of the run's work
-    tree or of its own git directory is read."""
+    """(bytes, the series' description, None) or (None, None, the reason). Nothing of the run's work tree or of its own git directory is read."""
     import attempts as A
     try:
         st = A.Store(run)
         repo = st.authority().get("repo")
         base = st.show()["prepared"]["base_sha"]
-    except Exception as e:  # noqa: BLE001  the lifecycle's refusal, or a record it cannot read
+    except Exception as e:  # the lifecycle's refusal, or a record it cannot read
         return None, None, "the lead's records of the run cannot be read (%s)" % str(e)[:200]
     if not isinstance(repo, str) or not repo:
         return None, None, "the lead's registry names no local repository for the run, so its series cannot be applied as review apply applies it"
@@ -283,8 +254,7 @@ def cmd_verify(args):
     if not M.SLUG.match(name) or not os.path.isdir(p) or os.path.islink(p):
         print("%s: not checked: the medium is no longer in the library (it was prepared with content %s)" % (head, want))
         return 1
-    # the pack is read once, by descriptor, into a private copy; its approval, its content hash against the one prepare recorded, its lint and every
-    # check are of that copy, so content that replaces the library's pack while verify runs decides nothing
+    # every check is of one private copy: content that replaces the library's pack while verify runs decides nothing
     work = tempfile.mkdtemp(prefix="qargi-medium.")
     try:
         copy = os.path.join(work, "pack")
@@ -304,7 +274,6 @@ def cmd_verify(args):
             print("%s: not checked: the medium pack breaks %s in %s (qargi medium show %s)" % (head, M.esc(found[0]["rule"]), M.esc(found[0]["file"]), name))
             return 1
         rel = pack["medium"]["produce"]["spec"]
-        # the spec as the returned series holds it: the bytes review apply would apply, never the run's work tree
         raw, series, why = series_spec(run, rel, work)
         if why:
             print("%s: not checked: %s" % (head, why))

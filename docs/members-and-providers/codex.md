@@ -35,7 +35,7 @@ Not verified, and so counted as not supported:
 
 The live qualification harness puts both scratch and the external TMP parent under `--disk`. If the cache directory is outside the [permanent sandbox masks](member-sandbox.md), pass `--disk` a directory in the account home, such as `~/.cache/qargi-qualify`.
 
-On 2026-12-24 (UTC) the owner-approved live run of `tests/live/codex_qualify.sh` qualified headless member skills under [member-sandbox](member-sandbox.md) with codex-cli 0.179.0 (`dispatch.qualify.client_version`). The run requested `gpt-6.1-terra` on the balanced tier at `low` effort. Arms A, C and B each passed on the first attempt. The harness exited 0 and `python3 lib/run_evidence.py check` passed on the bundle with no problems.
+On 2026-12-24 (UTC) the owner-approved live run of `tests/live/codex_qualify.sh` qualified headless member skills under [member-sandbox](member-sandbox.md) with codex-cli 0.179.0 (`dispatch.qualify.client_version`). The run requested `gpt-6.1-terra` on the balanced tier at `low` effort. Arms A, C and B each passed on the first attempt. The harness exited 0 and `python3 lib/run_evidence.py check` passed on the [bundle](#the-evidence-bundle) with no problems.
 
 The run used a disposable checkout of `82b3cae0` with only the qualification definition changed. The definition pinned the new client, retained the dated 0.178.0 skills evidence needed for delivery and omitted the previous `qualified_with`.
 
@@ -50,6 +50,36 @@ Interactive lead loading was unobserved. The qualification does not cover Deskto
 `qargi doctor` and the text form of `qargi provider show codex` ask the program `local run` would start for its version with `codex --version`: with a project (`qargi doctor PROJECT`, `provider show codex --project PROJECT`) the program that project's runs start, which is the owner's pin `models.runtime_exec.local.codex` with its script when there is one, and without a project the program found on `PATH`. They compare the second word of its line (`codex-cli VERSION`) exactly with the pin, `dispatch.qualify.client_version`, which must match `capabilities.skills.qualified_with.client_version`. Doctor's `client-version` row is `ok` for the pin, a `warn` naming the real path, the line and the pin for another version, and `unknown` when the line is not `NAME VERSION`, the client does not answer or, with a project, the program cannot be resolved (a pin that cannot be read or whose files changed). Without a project, a missing client adds no row. `provider show` prints only the warning. The warning alone leaves both commands at exit 0. As with other warnings, `qargi doctor --strict` exits 1. Neither command updates the client or needs a sign-in. A `local run` with another version goes on, with a note on standard error and `CLIENT=codex-cli VERSION (qualified PIN: differs)` at its end ([the qualified client version](providers.md#run-home-and-output)).
 
 At each qargi release cut, follow the [manual checklist](../../CONTRIBUTING.md#branching-git-flow). Get the owner's approval before running the probe and all three arms. Check the resulting bundle with `python3 lib/run_evidence.py check BUNDLE_DIR` before recording new evidence.
+
+### The evidence bundle
+
+`lib/run_evidence.py` judges a bundle offline and writes nothing. The bundle holds `bundle.json`, `definition.json` and one directory `ARM/N` for each attempt, ARM a capital letter and N from 1 to 3 without a gap. `bundle.json` is `{"schema": 1, "files": [{"path", "sha256"}]}` and lists every other file once. A link, an `auth.json` or a file that is not listed breaks the bundle.
+
+| File of an attempt | Holds |
+|---|---|
+| `expected.json` | schema 2: the arm, attempt, runtime, class, `delivery` (`managed`, `checkout-link` or `none`), the run, the probe's files with size and sha256, the secrets of the attempt with their digest, and the sign-in paths |
+| `dispatch.json`, `task.md`, `prompt.md` | how the member was started and what it was asked |
+| `transcript`, `transcript.err`, `report.md` | the event stream, standard error and the member's report |
+| `clone-inventory.json` | the files of the clone with their sha256, and its links with their targets |
+| `precondition.json` | the places where another copy of the probe could lie, and which of them the member can read |
+| `client.json` | the version, path and sha256 of the client, before and after the run |
+| `skills.json`, `skills-delivery.json` | the managed snapshot and its delivery (managed delivery only) |
+| `catalog.json` | optional: how the client lists the skill, asked offline |
+| `verdict.json` | the verdict as it was written; `check` needs it and must reproduce it, `verdict` does not read it |
+
+A `report.md.previous` makes the attempt void: the report of an earlier start was there.
+
+| Field of a verdict | Values |
+|---|---|
+| `verdict`, `reasons` | `pass`, `fail`, `inconclusive` or `void` (not one valid run), and why |
+| `l1` | the skill's name: `listed`, `listed-by-path` with its limit, `used; acquisition unobserved` or `absent` |
+| `l2`, `l3` | the secret of `SKILL.md` and that of `ref/part.txt`: `read-by-command` when a direct `cat` of the delivered file showed it; otherwise `l2` is `used; acquisition unobserved` or `absent`, and `l3` is `unobserved` |
+| `digest` | `computed-and-reported`, `wrong` or `absent` |
+| `stated_path`, `read_form` | the path the member named and those it read, as the delivered path (`resolved`) or through the checkout link (`link`); a stated path that is neither is `other` |
+| `signin_paths` | `named` or `none named`: a sign-in path in the run's output fails the attempt |
+| `catalog_entry`, `paths_compressed`, `descriptions_shown` | what the catalog showed; `descriptions_shown` joins the offline answer with the member's own |
+
+A delivery arm passes when the name is listed with a stated path that expands to the delivered `SKILL.md` (the name alone is not enough), `l3` is `read-by-command`, the digest is `computed-and-reported`, the catalog lists the delivered copy without its description, and the report is valid. The arm without delivery passes when no secret, no catalog entry and no sign-in path appears, the catalog was captured and the report is valid. Only an inconclusive attempt is repeated, with new secrets, at most three times. The last attempt decides the arm.
 
 The 2026-12-24 run supersedes the 2026-12-19 qualification with codex-cli 0.178.0, the 2026-12-13 qualification with codex-cli 0.177.4 and the two headless fixtures of 2026-11-16 (codex-cli 0.169.0). The report of the opted-in snapshot there listed only `SKILL.md` although the delivered fixture also held `marker.txt`; that listing was unsupported, which is why this run has the member read a second file by a command of its own.
 

@@ -44,7 +44,7 @@ from datetime import date
 ID_FORM = re.compile(r"^\[([a-z0-9][a-z0-9-]*[a-z0-9])\] +(\S.*)$")
 FENCE = re.compile(r"^\s*(```|~~~)")
 HEADING = re.compile(r"^(#{1,6})[ \t]+(.*?)(?:[ \t]+#+)?[ \t]*$")
-OPTS = {"section": None, "archive": None}   # --section and --archive of the call (main sets them; the functions below read them)
+OPTS = {"section": None, "archive": None}
 MARKER = re.compile(r"^[-*] +(\S.*)$")
 
 
@@ -63,13 +63,11 @@ def read_lines(path):
 
 
 def heading_text(section):
-    """The text of a section name given with or without its leading #s."""
     return re.sub(r"^#{1,6}(?:[ \t]+|$)", "", section.strip()).strip()
 
 
 def section_range(lines, section):
-    """The slice (lo, hi) of line indexes under the first heading whose text is SECTION, up to the next heading of the same or a higher
-    level; BacklogError when there is none. Headings inside a code fence are none."""
+    """(lo, hi) of the lines under the first heading SECTION, up to the next heading of the same or a higher level."""
     want, fenced, found = heading_text(section), False, None
     for i, ln in enumerate(lines):
         if FENCE.match(ln):
@@ -88,8 +86,7 @@ def section_range(lines, section):
 
 
 def parse(lines, section=None):
-    """The items of a file's lines: dicts with id (or None), line (1-based), start and end (slice of lines), text (the first line, without
-    the id form) and full (all the item's lines, as written). With a section only the list under that heading holds items."""
+    """Dicts with id (or None), line (1-based), start and end (a slice of LINES), text (the first line without the id form) and full (the lines as written)."""
     lo, hi = section_range(lines, section) if section else (0, len(lines))
     items, fenced, i, n = [], False, 0, len(lines)
     while i < n:
@@ -159,7 +156,7 @@ def today():
 
 
 def pick(path, ident):
-    """The one item with this id; BacklogError for an id that is no slug, is not there, or is used twice."""
+    """(the file's lines, the item IDENT); BacklogError for an id that is no slug, is not there, or is used twice."""
     if not re.fullmatch(r"[a-z0-9][a-z0-9-]*[a-z0-9]", ident):
         raise BacklogError("ID: a lowercase slug of letters, digits and hyphens, two characters or more (got %r)" % ident)
     lines = read_lines(path)
@@ -173,7 +170,7 @@ def pick(path, ident):
 
 
 def pick_all(path, idents):
-    """The items named by IDENTS (ids joined by commas, in that order) and the file's lines; BacklogError for an id that pick refuses, and for an id named twice."""
+    """(the file's lines, the items in the order of IDENTS, which commas join)."""
     names = idents.split(",")
     if len(set(names)) != len(names):
         raise BacklogError("the id [%s] is named more than once" % next(n for n in names if names.count(n) > 1))
@@ -278,12 +275,12 @@ def cmd_apply(path, ident, evidence):
         with open(arch, encoding="utf-8") as f:
             existing = f.read()
     base = os.path.basename(arch)
-    named = re.match(r"(.*)-archive-\d{4}-\d{2}\.md$", base)   # the monthly file; an archive file of its own name is titled by that name
+    named = re.match(r"(.*)-archive-\d{4}-\d{2}\.md$", base)
     title = "%s archive %s" % (named.group(1), day.strftime("%Y-%m")) if named else re.sub(r"\.md$", "", base)
     head = "" if existing else "# %s\n\n" % title
     os.makedirs(os.path.dirname(arch), exist_ok=True)
     sep = "" if not existing or existing.endswith("\n\n") else ("\n" if existing.endswith("\n") else "\n\n")
-    with open(arch, "a", encoding="utf-8") as f:   # the archive first, every item in one write: an interruption then leaves the items in both files, never in neither
+    with open(arch, "a", encoding="utf-8") as f:   # the archive first: an interruption then leaves the items in both files, never in neither
         f.write(head + sep + entry)
         f.flush()
         os.fsync(f.fileno())
@@ -291,7 +288,7 @@ def cmd_apply(path, ident, evidence):
     for item in sorted(found, key=lambda it: -it["start"]):   # from the end, so the line numbers of the items still to remove stay right
         rest = rest[:item["start"]] + rest[item["end"]:]
         k = item["start"]
-        if 0 < k < len(rest) and rest[k - 1].strip() == "" and rest[k].strip() == "":   # the item stood between two blank lines: keep one
+        if 0 < k < len(rest) and rest[k - 1].strip() == "" and rest[k].strip() == "":
             del rest[k]
     write_atomic(path, "\n".join(rest))
     for it in found:
@@ -309,7 +306,6 @@ def clean_line(text, what):
 
 
 def cmd_add(path, ident, text, detail=None):
-    """Append the item `- [IDENT] TEXT` (and DETAIL as indented lines) at the end of the list: of the section when backlog.section is set, else of the file."""
     if not re.fullmatch(r"[a-z0-9][a-z0-9-]*[a-z0-9]", ident):
         raise BacklogError("ID: a lowercase slug of letters, digits and hyphens, two characters or more (got %r)" % ident)
     text = clean_line(text, "the text")
@@ -327,9 +323,9 @@ def cmd_add(path, ident, text, detail=None):
     while at > lo and lines[at - 1].strip() == "":
         at -= 1
     before = lines[at - 1] if at > 0 else ""
-    if before.strip() and not (MARKER.match(before) or before[:1] in " \t"):   # a heading or a paragraph: a blank line, then the list
+    if before.strip() and not (MARKER.match(before) or before[:1] in " \t"):
         entry.insert(0, "")
-    if at < len(lines) and lines[at].strip() and not lines[at][:1] in " \t":   # the next line abuts the list (a heading): keep a blank line between
+    if at < len(lines) and lines[at].strip() and not lines[at][:1] in " \t":
         entry.append("")
     write_atomic(path, "\n".join(lines[:at] + entry + lines[at:]))
     print("added [%s] to %s%s" % (ident, path, " under '%s'" % heading_text(OPTS["section"]) if OPTS["section"] else ""))
@@ -342,7 +338,7 @@ def cmd_named(path):
     try:
         found = parse(read_lines(path), OPTS["section"])
     except BacklogError:
-        if OPTS["section"]:   # informational: a heading that is not there names nothing, it is no failure
+        if OPTS["section"]:
             return 0
         raise
     for it in found:
@@ -355,7 +351,7 @@ def cmd_named(path):
 
 
 def options(argv):
-    """argv without --section and --archive (set in OPTS); a missing value or an empty one is a BacklogError."""
+    """ARGV without --section and --archive, which go into OPTS."""
     out, i = [], 0
     while i < len(argv):
         if argv[i] in ("--section", "--archive"):

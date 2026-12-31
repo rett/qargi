@@ -1,6 +1,6 @@
 # Providers and runtimes
 
-A **runtime** is one way of running agents on one surface (local or cloud), and it is data: a JSON definition (`lib/providers/schema-2.json`) with the models of each tier and the date and source each was verified on, the effort levels it understands, a capability matrix (model and effort overrides at dispatch, a fixed tool list per agent, a read-only barrier, a session budget ceiling, memory stores, skills, MCP), where its skills, agents, MCP file, settings and memory live and how each is linked into a work tree (a directory link, one link per entry, a copy), how a member is written as the runtime's own file, how a member is dispatched, and how a read-only member is held. A **family** groups the runtimes that share a **model catalog**. Claude ships as the family `claude` with the catalog `claude` and two runtimes, `claude-code` (local) and `claude-platform` (cloud). Three kinds of pack share the provider library, `~/.qargi/config/packs/providers/NAME/`: `provider` (a runtime), `catalog` and `extension` (capabilities a project adds to a runtime). `qargi provider list`, `show NAME` and `check NAME` print them, the matrix and what degrades; a project picks its own runtime for each surface with `models.provider.local` and `models.provider.cloud`, and there is no default; the owner may enable more local runtimes beside the project's own ([More than one local runtime in a project](#more-than-one-local-runtime-in-a-project)).
+A **runtime** is one way of running agents on one surface (local or cloud), and it is data: a JSON definition (`lib/providers/schema-2.json`) with the models of each tier and the date and source each was verified on, the effort levels it understands, a capability matrix (model and effort overrides at dispatch, a fixed tool list per agent, a read-only barrier, a session budget ceiling, memory stores, skills, MCP), where its skills, agents, MCP file, settings and memory live and how each is linked into a work tree (a directory link, one link per entry, a copy), how a member is written as the runtime's own file ([the map renderer](#the-map-renderer)), how a member is dispatched, and how a read-only member is held. A **family** groups the runtimes that share a **model catalog**. Claude ships as the family `claude` with the catalog `claude` and two runtimes, `claude-code` (local) and `claude-platform` (cloud). Three kinds of pack share the provider library, `~/.qargi/config/packs/providers/NAME/`: `provider` (a runtime), `catalog` and `extension` (capabilities a project adds to a runtime). `qargi provider list`, `show NAME` and `check NAME` print them, the matrix and what degrades; a project picks its own runtime for each surface with `models.provider.local` and `models.provider.cloud`, and there is no default; the owner may enable more local runtimes beside the project's own ([More than one local runtime in a project](#more-than-one-local-runtime-in-a-project)).
 
 Add a runtime with no code: `qargi provider new NAME`, edit the definition ([CONTRIBUTING](../../CONTRIBUTING.md#add-a-runtime-with-no-code) has a worked example), `provider check NAME`, `provider seal NAME`, then `qargi project set P models.provider.local NAME`. For local dispatch, check the [member sandbox](member-sandbox.md) requirements. A command runtime needs a valid `dispatch.sandbox` for strong isolation.
 
@@ -98,6 +98,35 @@ Metadata reads use directory descriptors without following links: copied files m
 When the registered run directory still exists, explicit discard without a valid class compares the authoritative repository refs and reports their actual unchanged or changed verdict before continuing deliberately. This internal refs-only observation grants no class permission, writes no verification mark and saves no accepted output. Ordinary clean independently preserves a read-only run that unexpectedly holds patches or a bundle, including when its clone has zero extra commits; a refs verdict does not accept that product. Explicit discard can deliberately remove it and still reports the actual refs verdict. If the run directory is already gone, discard drops its registry record and any saved copy without a new refs comparison. Ordinary verify still refuses an unknown class. Preserve or copy wanted legacy work before destructive discard; changing the member's class file does not make it authoritative.
 
 A runtime's adapter (`lib/providers/NAME/adapter`, or a file of the pack) is optional code behind a small JSON contract (`lib/providers/adapter-schema.json`: resolve, dispatch-local, barrier-check, provision, start-session, status, collect, stop, cost; exit 3 for what the definition says is unsupported), and `bash tests/conformance.sh NAME` runs the conformance cases against it, including a corpus of calls a read-only barrier must allow or deny. The `claude-code` adapter has the local verbs, the `claude-platform` adapter the cloud start-session request builder; its other cloud verbs still run through the existing scripts. A data-only runtime has none; for a command runtime such as `codex` the same command has `qargi local run` start the runtime's stub in place of its command and checks the argv of each class, the prompt, the transcript and its usage, and the member's environment and run home.
+
+## The map renderer
+
+`renderers.agent` of a definition is a spec that turns a neutral agent definition (name, description, class, tools, body and so on) into the runtime's own file. An unknown key, a format that cannot hold a value and two fields that write one key are refused. The result is read back and compared before it is used.
+
+| Key of the spec | Holds |
+|---|---|
+| `engine` | `map`, the default |
+| `format` | `markdown-frontmatter`, `yaml`, `toml`, `json` or `text` |
+| `path` | the relative path of the file, with `{key}` of the definition; a value may not hold a `/` |
+| `fields` | the fields, in the order of the file |
+| `body`, `body_required` | the key of the definition that holds the body (default `body`, `null` for none), and whether it must be set; `markdown-frontmatter` and `text` only |
+| `template` | `text` only, and required there: the text, with `{field}` and `{body}` |
+| `resolve` | tables `{KIND: {value: native value}}`, used when the caller passes no resolver |
+
+| Key of a field | Holds |
+|---|---|
+| `to` | the key to write |
+| `from` or `value` | exactly one: a key of the definition (`a.b` for a nested one; of a list the first that is set), or a constant whose strings may hold `{key}` (`{{` and `}}` are braces; a key that is not set refuses) |
+| `default` | the value when nothing is set |
+| `tool_map` | with `from: tools`: the native name or names of each neutral tool. A required tool without one refuses, an optional one is dropped with a note |
+| `resolve` | the kind to look the value up in, such as `effort` |
+| `transform` | one or a list, as a name or as `{name: argument}`: `join` (a separator, by default a comma and a space), `lower`, `upper`, `strip`, `prefix`, `suffix` and `map` (a table; a value that is not in it refuses) |
+| `when` | `{class: write}` or `{class: read-only}`: the field is for that class only |
+| `refuse_if_missing` | `true`: refuse when the file would lack the field |
+| `guarantee_for` | the classes for which the field is required in the same way |
+| `degrade` | for a value that the runtime cannot express: `omit`, the default, leaves the field out with a note, and `refuse` refuses |
+
+A value counts as not set when it is missing, null or empty (text, list or map). A field that is not set and not required is left out without a note.
 
 ## Shipped member sandbox policy
 
