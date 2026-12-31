@@ -1665,10 +1665,14 @@ pr_checks_refuse() {
   fi
   refuse release-pr-checks verb="release $verb" phase="$1" checks="$PRC_STATE"
 }
+PR_URL=''   # the URL that PR_REPO was read from
 pr_target() {
   local url
   url=$(jq -er '.repo.url | select(type == "string" and length > 0)' "$af") || fail "${1:-}cannot read the pull request repository"
-  PR_REPO=$(python3 -I "$PR_TOOL" repository "$url") || fail "${1:-}cannot identify the pull request repository"
+  if [ "$url" != "$PR_URL" ]; then   # the name follows from the URL alone
+    PR_REPO=$(python3 -I "$PR_TOOL" repository "$url") || fail "${1:-}cannot identify the pull request repository"
+    PR_URL=$url
+  fi
   PR_TARGET="$PR_REPO $PR_BASE $BR"
 }
 # pr_find HEAD: bind a unique open PR to the expected commit. Query by branch
