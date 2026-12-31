@@ -1,14 +1,5 @@
 # shellcheck shell=bash source=../lib.sh
-# Group P of the check-record/1 conformance suite: processes a step leaves behind (spec 6.3, 6.4; fixtures-plan section 6, 5 fixtures).
-#
-# The leftover of a fixture is a `sleep` with a duration of its own (cr_dur), so that the check "no such process is alive" names this
-# step's child and nothing else. Every helper name starts with "p_".
-#   p_lines LINE...         write the checks file, one LINE per line, no escape processing
-#   p_key                   set D, K and KR (the key directory of S1 under B0, env none)
-#   p_jeq FILE PTR WANT     one field of a record file against its wanted value
-#   p_records               the record files in the ledger (the .sig files are not listed)
-#   p_expect_fail STEP WHY  the call ended in a fail record
-#   p_gone STRING           no process whose command line holds STRING is alive (a short grace for the kernel's reaping)
+# Group P of the check-record/1 suite: processes a step leaves behind (spec 6.3, 6.4).
 
 p_lines() { CHECKS=$W/checks; printf '%s\n' "$@" > "$CHECKS"; }
 p_key() {
@@ -28,7 +19,6 @@ p_expect_fail() {
 p_dead() { ! alive "$1"; }
 p_gone() { wait_until 3 p_dead "$1" || fail "a process of the step is still alive after the call: $1"; }
 
-# A background child that outlives the step is a leftover: reason left-processes, and the child is killed (spec 6.3).
 fx_P01() {
   local d1; d1=$(cr_dur 30)
   mkfixrepo
@@ -41,7 +31,6 @@ fx_P01() {
   p_gone "sleep $d1"
 }
 
-# A child in another process group (job control) is found as well (spec 6.3, 6.4: not by process group alone).
 fx_P02() {
   local d1; d1=$(cr_dur 30)
   mkfixrepo
@@ -52,7 +41,6 @@ fx_P02() {
   p_gone "sleep $d1"
 }
 
-# The reasons are ordered (spec 6.3): a step that exits non-zero is `exit`, not `left-processes`, but its child is killed all the same.
 fx_P03() {
   local d1; d1=$(cr_dur 30)
   mkfixrepo
@@ -64,9 +52,7 @@ fx_P03() {
   p_gone "sleep $d1"
 }
 
-# Not scored: under none a process that leaves the step's session escapes the session check (spec 14). A sandbox with a pid namespace
-# contains it (Z11); an implementation with cgroup containment may report left-processes under none as well. The fixture reports what
-# it saw. The child sleeps 3 s and ends by itself.
+# Not scored: under none a process that leaves the step's session escapes the check (spec 14).
 fx_P04() {
   local d1; d1=$(cr_dur 3)
   local why
@@ -81,8 +67,6 @@ fx_P04() {
   unscored "$why"
 }
 
-# Under none the leftovers are found by session id, not by process group alone (spec 6.4): both P01's child and P02's child, which job
-# control moved to a group of its own, are found and killed.
 fx_P05() {
   local d1 d2; d1=$(cr_dur 30); d2=$(cr_dur 30)
   fx_unsandboxed
