@@ -41,13 +41,11 @@ lib/canon.sh:ant beta:
 lib/memory.sh:ant beta:
 lib/collect.sh:ant beta:files
 lib/collect.sh:ant treats a piped stdin
-lib/supervise.sh:the cloud tool \(ant\)
 lib/supervise.sh:ant beta:sessions:events
 lib/watch.sh:ant beta:sessions retrieve
 lib/watch.sh:ant auth status
 
 # lib/tierwrite.sh, lib/hook.sh: the cloud tier is reached with ant
-lib/tierwrite.sh:reached with ant
 lib/hook.sh:command -v ant
 
 # lib/packs.sh: updating an existing cloud agent with its skills and tools
@@ -68,10 +66,6 @@ lib/transfer.py:ant prints the notes
 lib/transfer.py:is ant logged in
 
 # lib/membackend.py: CloudBackend is a Managed Agents memory store through `ant`
-lib/membackend.py:through the `ant` CLI
-lib/membackend.py:only through `ant`
-lib/membackend.py:body `ant` prints
-lib/membackend.py:through `ant beta:
 lib/membackend.py:ant="ant"
 lib/membackend.py:self\.ant, self\.label
 lib/membackend.py:\[self\.ant, group\]
@@ -85,8 +79,6 @@ lib/tiers.py:\bant="ant"
 lib/tiers.py:ant\)
 lib/tiers.py:ant, i = argv
 lib/tiers.py:o == '--ant'
-lib/tiercontext.py:replaces ant\.
-lib/tiercontext.py:ant \.\.\. list --view
 lib/tiercontext.py:NO_ANT = "ant is not installed"
 lib/tiercontext.py:def _ant_json
 lib/tiercontext.py:\[ant, "beta:
@@ -100,10 +92,6 @@ lib/tiercontext.py:ant, time\.time
 
 # lib/cloud.py: qargi cloud binds a project to an ant profile and a workspace
 lib/cloud.py:which `ant` profile
-lib/cloud.py:exports ANTHROPIC_PROFILE
-lib/cloud.py:`ant` uses its active profile
-lib/cloud.py:runs `ant auth login`
-lib/cloud.py:`ant profile` read
 lib/cloud.py:ANT_NO_BROWSER =
 lib/cloud.py:def ant\(args
 lib/cloud.py:\["ant"\] \+ args
@@ -138,9 +126,6 @@ lib/commands.py:reads the ant profile only
 lib/commands.py:\(ant apply --force\)
 
 # lib/conformance/hermetic.sh: the stubs that keep a check from reaching the real `ant` (cloud) and `claude` (local) tools
-lib/conformance/hermetic.sh:ANTHROPIC_\* or
-lib/conformance/hermetic.sh:first `ant` and
-lib/conformance/hermetic.sh:`claude` on PATH
 lib/conformance/hermetic.sh:ANTHROPIC_\*\|QARGI_
 lib/conformance/hermetic.sh:for _t in ant claude
 
@@ -180,20 +165,13 @@ lib/agent.sh:for Claude Code ~/\.claude/agents
 
 # lib/packs.sh and lib/packs_render.py: the target name claude-code
 lib/packs.sh:claude-code for Claude Code
-lib/packs_render.py:`claude --add-dir DIR`
-lib/packs_render.py:Claude Code: \.claude/skills
-lib/packs_render.py:make Claude Code load it
 
 # lib/hook.sh and lib/supervise.py: the hook verbs of the runtime that has hooks (event names, the environment file)
 lib/hook.sh:Claude Code hooks
-lib/hook.sh:if \$CLAUDE_ENV_FILE is set
-lib/hook.sh:\$CLAUDE_ENV_FILE support
 lib/hook.sh:via CLAUDE_ENV_FILE
 lib/hook.sh:>> "\$CLAUDE_ENV_FILE"
 lib/hook.sh:\$\{CLAUDE_ENV_FILE:-\}
 lib/hook.sh:^  subagent-start\|
-lib/hook.sh:handlers \(subagent-start
-lib/supervise.py:a Claude Code hook
 lib/supervise.py:"subagent-start": "start"
 lib/supervise.py:verb == "subagent-stop"
 lib/supervise.py:cannot message a Claude Code subagent
@@ -241,8 +219,6 @@ lib/project_profile.py:"CLAUDE\.md", "AGENTS\.md"
 # lib/conformance/run.sh: the usage names the shipped runtimes
 lib/conformance/run.sh:claude-code, claude-platform
 
-# lib/paths.py: XDG_CONFIG_HOME is not used for qargi data; ant keeps its login under it
-lib/paths.py:the ant CLI keeps its login
 
 # ======================================================================================================================================
 # DATA, NOT CODE: neutral by purpose
@@ -254,8 +230,6 @@ lib/memory.sh:sk-ant-
 lib/canon.py:sk-ant-
 lib/conformance/review.py:sk-ant-
 
-# lib/canon.py: its docstring names the command line its executor runs (the cloud runtime's)
-lib/canon.py:executor \(canon\.sh\) applies the steps with `ant`
 
 # lib/secret-scan/gitleaks.toml: the scanner's vendored rule set (the pinned gitleaks defaults, a data file). Its provider rules and its
 # stopword list keep the upstream meaning (the header of the file lists every change, for a refresh from upstream): the anthropic key rules (id, description,
