@@ -246,7 +246,7 @@ class CommandChecks(unittest.TestCase):
         return out
 
     def test_valid_forms(self):
-        for line in ["qargi project init acme --answers acme.json", "qargi help approvals", "qargi help project init", "qargi project", "qargi --help",
+        for line in ["qargi project init acme --answers acme.json", "qargi help approvals", "qargi help all", "qargi help project init", "qargi project", "qargi --help",
                      "qargi agent add forge --roles build,test --model=sonnet", "qargi COMMAND [VERB]", "qargi <cmd> run", "qargi project init NAME --force",
                      "qargi review check ./run && qargi review apply ./run", "qargi send acme-build \"$BRIEF\" --label x --asked \"use it\"",
                      "qargi feature start|finish", "qargi project template acme > acme.json", "qargi project init --help"]:

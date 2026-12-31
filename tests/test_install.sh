@@ -233,8 +233,8 @@ D=$HOME/.local/share/qargi; miss=''
 for d in $TOOL_DIRS; do [ ! -e "$ROOT/$d" ] || [ -e "$D/$d" ] || miss="$miss $d"; done
 [ -z "$miss" ] && ok "install --user --copy copies every entry of TOOL_DIRS (missing:${miss:- none})" || no "the copy lacks:$miss"
 [ -f "$D/canon/CANON.md" ] && [ -f "$D/canon/layout.json" ] && [ -f "$D/catalog/tools.json" ] && ok "the copy has canon/ and catalog/" || no "canon/ or catalog/ is not in $D"
-out=$("$HOME/.local/bin/qargi" help 2>&1); rc=$?
-{ [ $rc = 0 ] && grep -q 'discover' <<<"$out"; } && ok "the installed command runs from the copy: qargi help" || no "installed qargi help (rc=$rc): $out"
+out=$("$HOME/.local/bin/qargi" help all 2>&1); rc=$?
+{ [ $rc = 0 ] && grep -q 'discover' <<<"$out"; } && ok "the installed command runs from the copy: qargi help all" || no "installed qargi help all (rc=$rc): $out"
 out=$("$HOME/.local/bin/qargi" discover search pdf 2>&1); rc=$?
 { [ $rc = 0 ] && grep -q 'skill-pdf' <<<"$out"; } && ok "and discover finds the catalog entries of catalog/tools.json" || no "installed discover (rc=$rc): $out"
 P2=$T/proj2; mkdir -p "$P2"; git init -q "$P2"

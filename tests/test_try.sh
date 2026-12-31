@@ -261,7 +261,7 @@ until_ waits "$n"; mv "$X/lock" "$X/.nfs1"; exec 8<>"$X/lock"; flock 8; n=$(stat
 until_ waits "$n" && ok "a call that waited for a lock with another name now waits for the one that has the name"
 exec 8>&-; wait "$second"; rc=$?; [ $rc = 0 ] && ok "and ends well" || no "clean, renamed lock: rc=$rc $(cat "$T/o")"
 
-"$DA" help | awk '/^Usage:/ { getline; getline; t = $0; getline; print t ": " $1 }' | grep -qx "Start here: try" && ok "the overview of the help starts with it" || no "help: $("$DA" help | head -20)"
+"$DA" help | awk '/^$/ { getline; t = $0; getline; print t ": " $2; exit }' | grep -qx "Try it: try" && ok "the first help screen starts with it" || no "help: $("$DA" help | head -20)"
 
 [ $fail = 0 ] && echo "test_try: all passed"
 exit $fail

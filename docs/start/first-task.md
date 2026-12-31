@@ -144,4 +144,5 @@ pass. The way on is a change to the files, which makes a new tree.
 - [Your own repository](own-repository.md): set up qargi for your code with `qargi setup`.
 - [Check a record without qargi](check-a-record.md). `qargi try --verify-lines` prints the three commands for the record
   you just made.
+- `qargi help` shows the commands to start with, on one screen. `qargi help all` lists every command.
 - `qargi try --clean` removes what `qargi try` made.
