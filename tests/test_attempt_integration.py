@@ -280,6 +280,13 @@ if sys.argv[1:2] == ['exec'] and (run / 'print-usage').exists():   # the usage e
     def verify(self):
         return self.cmd("local", "verify", self.run)
 
+    def accepted(self):
+        """Verify as the setup of a test about what comes after it."""
+        return self.setups.step("verify %s" % self.run, self.env, self.verify)
+
+    def saved_review(self, text):
+        return self.setups.step("save %s %s" % (self.run, text), self.env, lambda: self.cmd("review", "save", self.run, input=text))
+
     def dispatch(self, **kw):
         return self.cmd("local", "run", self.run, "--again", **kw)
 
@@ -1012,7 +1019,7 @@ class ApplyAndSignals(Integration):
     def test_local_clean_writes_the_outcome_receipt_or_exits_3_with_the_run_kept(self):
         self.prepare("review")
         row = self.registry_row()
-        self.cmd("review", "save", self.run, input="# Findings\nNo findings.\nverdict: accept\n")
+        self.saved_review("# Findings\nNo findings.\nverdict: accept\n")
         self.verify()
         receipts = self.state / "attempts" / ".receipts"
         receipt = receipts / ("%s.%s.json" % (self.run.name, self.state_json()["prepared"]["identity"]))
@@ -1123,7 +1130,7 @@ class ApplyAndSignals(Integration):
     def test_legacy_external_report_has_only_one_name_before_save(self):
         self.prepare("review")
         self.unmark()
-        self.cmd("review", "save", self.run, input="# Findings\nNone\n# Checked\nRead\nverdict: accept\n")
+        self.saved_review("# Findings\nNone\n# Checked\nRead\nverdict: accept\n")
         out = self.run / "out"
         other = self.root / "second-name"
         other.hardlink_to(out / "report.md")
@@ -1147,7 +1154,7 @@ class ApplyAndSignals(Integration):
                 self.prepare("review")
                 if legacy:
                     self.unmark()
-                self.cmd("review", "save", self.run, input="# Findings\nNone\n# Checked\nRead\nverdict: accept\n")
+                self.saved_review("# Findings\nNone\n# Checked\nRead\nverdict: accept\n")
                 self.verify()
                 for root in (self.run, self.saved):
                     out = root / "out"
@@ -1297,7 +1304,7 @@ if '-o' in sys.argv:
     def test_saved_generation_failure_recovery_and_identity(self):
         self.prepare()
         (self.run / "out/report.md").write_text("C1")
-        self.verify()
+        self.accepted()
         r1 = self.state_json()["attempts"][-1]["verified"]
         with self.locked():
             marker = self.store.prepare_save()
@@ -1387,7 +1394,7 @@ if '-o' in sys.argv:
     def test_merged_run_keeps_uncollected_head_then_cleans_rewritten_series(self):
         self.prepare()
         self.collect()
-        self.verify()
+        self.accepted()
         clone = self.run / "clone"
         source = self.git("rev-parse", "HEAD", repo=clone)
         self.cmd("review", "apply", self.run, "--project", "demo")
@@ -1416,7 +1423,7 @@ if '-o' in sys.argv:
         self.prepare()
         self.unmark()
         self.collect()
-        self.verify()
+        self.accepted()
         self.cmd("local", "close", self.run, "--applied-by-am")
         saved = self.bytes_tree(self.saved)
         clone = self.run / "clone"
@@ -1439,7 +1446,7 @@ if '-o' in sys.argv:
         self.prepare()
         self.unmark(started="2020-01-01T00:00:00Z")
         self.collect()
-        self.verify()
+        self.accepted()
         self.cmd("review", "apply", self.run, "--project", "demo")
         self.git("merge", "--ff-only", "agent/example")
         shutil.rmtree(self.run)
@@ -1460,7 +1467,7 @@ if '-o' in sys.argv:
         self.prepare()
         self.unmark()
         self.collect()
-        self.verify()
+        self.accepted()
         clone = self.run / "clone"
         source = self.git("rev-parse", "HEAD", repo=clone)
         alias = self.root / "scratch-alias"
@@ -1505,7 +1512,7 @@ if '-o' in sys.argv:
     def test_merged_run_with_dirty_clone_survives_bulk_cleanup(self):
         self.prepare()
         self.collect()
-        self.verify()
+        self.accepted()
         self.cmd("review", "apply", self.run, "--project", "demo")
         self.git("merge", "--no-edit", "agent/example")
         # The collected, verified and merged commit does not cover later edits.
@@ -1550,7 +1557,7 @@ if '-o' in sys.argv:
     def test_apply_uses_prepared_base_nested_verify_scrub_and_clean(self):
         self.prepare()
         self.collect()
-        self.verify()
+        self.accepted()
         # Legitimate lead move after verification cannot change the patch base.
         new = self.commit()
         (self.run / "refs.before").write_text(f"local refs/heads/develop {new}\n")
@@ -1567,7 +1574,7 @@ if '-o' in sys.argv:
     def test_closed_and_cleaned_retry_refused(self):
         self.prepare()
         self.collect()
-        self.verify()
+        self.accepted()
         self.cmd("local", "close", self.run, "--applied-by-am")
         self.assertIn("closed", self.dispatch(ok=False))
         self.cmd("local", "clean", self.run)
@@ -1576,7 +1583,7 @@ if '-o' in sys.argv:
     def test_reset_does_not_authorize_removal_of_a_collection(self):
         self.prepare()
         self.collect()
-        self.verify()
+        self.accepted()
         self.git("reset", "--hard", self.sha, repo=self.run / "clone")
         self.assertIn("never applied", self.cmd("local", "clean", self.run, ok=False))
         self.cmd("review", "apply", self.run, "--project", "demo")
@@ -1588,7 +1595,7 @@ if '-o' in sys.argv:
     def test_ordinary_resume_keeps_changed_mail_and_rechecks_merge_after_run_loss(self):
         self.prepare()
         self.collect()
-        self.verify()
+        self.accepted()
         self.cmd("review", "apply", self.run, "--project", "demo")
         self.git("branch", "feature/landed", "agent/example")
         private = self.state / "apply" / (self.run.name + ".json")
@@ -1635,7 +1642,7 @@ if '-o' in sys.argv:
     def test_saved_apply_after_directory_loss(self):
         self.prepare()
         self.collect()
-        self.verify()
+        self.accepted()
         shutil.rmtree(self.run)
         self.cmd("local", "verify", "--saved", self.run.name)
         self.cmd("review", "apply", "--from-saved", self.run.name, "--project", "demo")
@@ -1650,7 +1657,7 @@ if '-o' in sys.argv:
         self.prepare()
         self.collect()
         (self.run / "out/proposed.diff").write_text("proposed\n")
-        self.verify()
+        self.accepted()
         saved = self.state / "runs" / self.run.name
         for parent in (self.run, saved):
             view = parent / ".keep-view.Ab12Cd"
@@ -1686,7 +1693,7 @@ if '-o' in sys.argv:
     def test_changed_accepted_output_refused_by_verify_check_apply(self):
         self.prepare()
         self.collect()  # External/session output: no local dispatch.
-        self.verify()
+        self.accepted()
         original = self.bytes_tree(self.saved / "out")
         patch = next((self.run / "out/patches").glob("*.patch"))
         patch.write_text(patch.read_text().replace('+result\n', '+changed\n'))
@@ -1701,13 +1708,13 @@ if '-o' in sys.argv:
         runs = self.state / "runs"
         runs.mkdir(mode=0o755)
         runs.chmod(0o755)
-        self.verify()
+        self.accepted()
         self.assertEqual(runs.stat().st_mode & 0o777, 0o700)
 
     def test_failed_retry_stale_cleanup_keeps_retained_product(self):
         self.prepare()
         (self.run / "out/report.md").write_text("C1")
-        self.verify()
+        self.accepted()
         self.pin_unrunnable()
         self.dispatch(ok=False)
         self.assertIn("cannot be attributed", self.cmd("local", "verify", self.run, ok=False))
@@ -1719,8 +1726,8 @@ if '-o' in sys.argv:
 
     def test_forked_group_refuses_public_retry_and_cleanup_preserving_evidence(self):
         self.prepare('review')
-        self.cmd('review', 'save', self.run, input='# Findings\nNo findings.\nverdict: accept\n')
-        self.verify()
+        self.saved_review('# Findings\nNo findings.\nverdict: accept\n')
+        self.accepted()
         with ForkAfterEnumeration() as group:
             with self.locked():
                 refs = (Path(self.store.path) / 'prepared.refs').read_bytes()
@@ -1781,7 +1788,7 @@ if '-o' in sys.argv:
         self.assertEqual(rc, 0)
         self.assertEqual(json.loads((self.run / "dispatch.json").read_text())["outcome"], "ok")
         self.assertEqual(self.state_json()["attempts"][-1]["dispatch"]["outcome"], "ok")
-        self.verify()
+        self.accepted()
         self.assertIsNotNone(self.state_json()["attempts"][-1]["verified"])
 
     def test_running_signal_cancels_attempt_and_stops_group(self):
@@ -1836,7 +1843,7 @@ if '-o' in sys.argv:
     def test_failed_retry_cannot_accept_prior_external_output(self):
         self.prepare()
         self.collect()
-        self.verify()
+        self.accepted()
         original = self.bytes_tree(self.saved / "out")
         self.fake.write_text("#!/usr/bin/env python3\nraise SystemExit(1)\n")
         self.pin_fake()
@@ -1946,7 +1953,7 @@ A.save_product(s, Path(s.path + '/prepared.refs').read_bytes())
                 tmp = Path((self.run / 'tmpdir').read_text().strip())
                 (tmp / 'evidence').write_text('temporary evidence')
                 (self.run / "out/report.md").write_text("retained product")
-                self.verify()
+                self.accepted()
                 with self.locked():
                     self.store.clean_begin(discard=True)
                     if boundary == "saved-rename":
@@ -1998,8 +2005,8 @@ class Cleanup(Integration):
 
     def test_refused_clean_preserves_tmp_run_and_retained_review_generation(self):
         self.prepare('review')
-        self.cmd('review', 'save', self.run, input='# Findings\nNo findings.\nverdict: accept\n')
-        self.verify()
+        self.saved_review('# Findings\nNo findings.\nverdict: accept\n')
+        self.accepted()
         with self.locked():
             refs = (Path(self.store.path) / 'prepared.refs').read_bytes()
             pending = self.store.gate_pending(refs, epoch=int(time.time()))
@@ -2035,8 +2042,8 @@ class Cleanup(Integration):
                     self.unmark()
                 tmp = Path((self.run / 'tmpdir').read_text().strip())
                 report = self.run / 'out/report.md'
-                self.cmd('review', 'save', self.run, input='# Findings\nNone.\nverdict: accept\n')
-                self.verify()
+                self.saved_review('# Findings\nNone.\nverdict: accept\n')
+                self.accepted()
                 saved = self.bytes_tree(self.saved)
                 report.unlink()
                 for body in (None, '', ' \t\n'):
@@ -2055,7 +2062,7 @@ class Cleanup(Integration):
     def test_clean_and_close_refuse_failed_publication_after_passing_comparison(self):
         self.prepare()
         (self.run / "out/manifest.json").write_text("{}")
-        self.verify()
+        self.accepted()
         target = self.run / "refs.after"
         target.unlink()
         target.mkdir()
@@ -2076,8 +2083,8 @@ class Cleanup(Integration):
         for point in ('intent', 'rename', 'staged'):
             with self.subTest(point=point):
                 self.prepare('review')
-                self.cmd('review', 'save', self.run, input='# Findings\nNone.\nverdict: accept\n')
-                self.verify()
+                self.saved_review('# Findings\nNone.\nverdict: accept\n')
+                self.accepted()
                 if point == 'intent':
                     with self.locked():
                         self.store.clean_begin()
@@ -2112,7 +2119,7 @@ class Cleanup(Integration):
         (self.run / 'out/report.md').write_text('# Findings\nNo findings.\nverdict: accept\n')
         (self.run / 'out/only-retained.diff').write_text('retained bytes')
         (self.run / 'out/both.diff').write_text('both bytes')
-        self.verify()
+        self.accepted()
         with self.locked():
             self.store.prepare_save()   # the verified copy is retained as a1.saved.1: the state holds it, runs/ID is gone
         retained = Path(self.store.path) / 'a1.saved.1/out'
@@ -2132,7 +2139,7 @@ class Cleanup(Integration):
         # the saved copy does not hold) before it deletes it, and a replacement made at RUN's name since is neither kept nor removed.
         self.prepare('review')
         (self.run / 'out/report.md').write_text('# Findings\nNo findings.\nverdict: accept\n')
-        self.verify()
+        self.accepted()
         (self.run / 'out/late.diff').write_text('late bytes')
         source, tomb = self.interrupted_work_cleanup('run', 'rename')
         self.assertEqual((tomb / 'out/late.diff').read_text(), 'late bytes')
@@ -2151,7 +2158,7 @@ class Cleanup(Integration):
         self.prepare()
         self.unmark()
         (self.run / 'out/manifest.json').write_text('{}')
-        self.verify()
+        self.accepted()
         (self.run / 'applied').write_text('agent/example %s now\n' % self.sha)
         with (self.run / 'verified').open('a') as f:
             f.write('local refs/heads/gone ' + self.sha + '\n')
@@ -2168,7 +2175,7 @@ class Cleanup(Integration):
         self.prepare()
         self.unmark()
         (self.run / 'out/manifest.json').write_text('{}')
-        self.verify()
+        self.accepted()
         self.archive_product()
         args = ('local', 'clean', '--applied', '--legacy', '--scratch', self.root)
         token = self.cmd(*args).split('plan token: ')[1].split()[0]
@@ -2197,7 +2204,7 @@ class Cleanup(Integration):
                 self.prepare()
                 self.unmark()
                 (self.run / 'out/manifest.json').write_text('{}')
-                self.verify()
+                self.accepted()
                 self.archive_product()
                 clone = self.run / 'clone'
                 obj = self.secondary_commit(clone)
@@ -2219,7 +2226,7 @@ class Cleanup(Integration):
                 self.prepare()
                 self.unmark()
                 (self.run / 'out/manifest.json').write_text('{}')
-                self.verify()
+                self.accepted()
                 self.archive_product()
                 for name in ('refs.after', 'refs.accepted', 'refs.diff'):
                     (self.run / name).write_text('prior observation\n')
@@ -2253,7 +2260,7 @@ class Cleanup(Integration):
             with self.subTest(point=point):
                 self.prepare()
                 (self.run / 'out/manifest.json').write_text('{}')
-                self.verify()
+                self.accepted()
                 if point == 'intent':
                     with self.locked():
                         self.store.clean_begin()
@@ -2277,7 +2284,7 @@ class Cleanup(Integration):
             with self.subTest(point=point):
                 self.prepare()
                 (self.run / 'out/manifest.json').write_text('{}')
-                self.verify()
+                self.accepted()
                 tmp = Path((self.run / 'tmpdir').read_text().strip())
                 if point in ('intent', 'legacy-intent'):
                     live = self.run
@@ -2325,7 +2332,7 @@ class Cleanup(Integration):
                 if legacy:
                     self.unmark()
                 (self.run / 'out/manifest.json').write_text('{}')
-                self.verify()
+                self.accepted()
                 wanted = self.run / 'clone/new'
                 wanted.write_bytes(b'new\x00')
                 self.assertIn('1 untracked file(s)', self.cmd('local', 'clean', self.run, ok=False))
@@ -2366,7 +2373,7 @@ class Cleanup(Integration):
         tmp = Path((self.run / 'tmpdir').read_text().strip())
         (tmp / 'keep').write_bytes(b'evidence')
         (self.run / 'out/report.md').write_text('# Findings\nNone.\nverdict: accept\n')
-        self.verify()
+        self.accepted()
         with self.locked():
             self.store.clean_begin()
         wanted = self.run / 'clone/late'
@@ -2423,8 +2430,8 @@ class Cleanup(Integration):
         for boundary in ('before-intent', 'after-intent'):
             with self.subTest(boundary=boundary):
                 self.prepare('review')
-                self.cmd('review', 'save', self.run, input='# Findings\nNo findings.\nverdict: accept\n')
-                self.verify()
+                self.saved_review('# Findings\nNo findings.\nverdict: accept\n')
+                self.accepted()
                 tmp = Path((self.run / 'tmpdir').read_text().strip())
                 if boundary != 'before-intent':
                     with self.locked():
@@ -2462,7 +2469,7 @@ class Cleanup(Integration):
                 sha = self.git("rev-parse", "HEAD", repo=clone)
                 manifest = self.run / "out/manifest.json"
                 manifest.write_text(re.sub("[0-9a-f]{40}", sha, manifest.read_text()))
-                self.verify()
+                self.accepted()
                 self.cmd("local", "close", self.run, "--applied-by-am")
                 if kept:
                     self.assertIn("outside the collected history", self.cmd("local", "clean", self.run, ok=False))
@@ -2603,7 +2610,7 @@ class Cleanup(Integration):
         self.git('commit', '-qm', 'tracked data and ignore rules')
         self.prepare()
         (self.run / 'out/manifest.json').write_text('{}')
-        self.verify()
+        self.accepted()
         tmp = Path((self.run / 'tmpdir').read_text().strip())
         (tmp / 'keep').write_bytes(b'evidence')
         clone = self.run / 'clone'
@@ -2720,7 +2727,7 @@ class Cleanup(Integration):
     def test_plain_resume_after_partial_run_deletion(self):
         self.prepare('review')
         (self.run / 'out/report.md').write_text('# Findings\nNone.\nverdict: accept\n')
-        self.verify()
+        self.accepted()
         clone = self.run / 'clone'
         clone.rename(self.root / 'away')
         self.assertIn('cannot inspect worktree', self.cmd('local', 'clean', self.run, ok=False))
@@ -2781,8 +2788,8 @@ class Cleanup(Integration):
             for point in ('rename', 'staged', 'delete', 'removed'):
                 with self.subTest(key=key, point=point):
                     self.prepare('review')
-                    self.cmd('review', 'save', self.run, input='# Findings\nNo findings.\nverdict: accept\n')
-                    self.verify()
+                    self.saved_review('# Findings\nNo findings.\nverdict: accept\n')
+                    self.accepted()
                     tmp = Path((self.run / 'tmpdir').read_text().strip())
                     source, tomb = self.interrupted_work_cleanup(key, point)
                     source.mkdir(mode=0o700)
@@ -3065,7 +3072,7 @@ touch %(used)s
         self.git("init", "--bare", "-q", str(remote))
         self.git("remote", "add", "origin", str(remote))
         self.prepare()
-        self.verify()
+        self.accepted()
         probe = self.root / "remote-probe"
         real_git = shutil.which("git")
         shim = self.bin / "git"
