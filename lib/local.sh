@@ -1607,8 +1607,10 @@ check_run() {
   if [ "$LC_SCHEMA" = true ]; then
     gate=$(lc compare-input "$run") || return 3
     local phase
-    ref=$(jq -er .baseline <<<"$gate") && JSTART=$(jq -er .epoch <<<"$gate") &&
-      phase=$(jq -er .phase <<<"$gate") || return 3
+    local -a gv
+    mapfile -d '' -t gv < <(jq -j 'select(.baseline and .epoch and .phase) | .baseline, .epoch, .phase | ., "\u0000"' <<<"$gate")
+    [ ${#gv[@]} = 3 ] || return 3
+    ref=${gv[0]} JSTART=${gv[1]} phase=${gv[2]}
     [ "$phase" != after-verify ] || strict=''
     if [ -n "$LIVE_PJ" ]; then
       if [ "$phase" != after-verify ]; then LIVE_NO='the run has not passed local verify since its last start'
