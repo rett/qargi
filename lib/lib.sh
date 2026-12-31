@@ -39,6 +39,17 @@ export BETA=managed-agents-2026-04-01
 # takes the whole argv, the others take it without the name.
 PYMOD_SRC='import sys; sys.path.insert(0, sys.argv.pop(1)); m = __import__(sys.argv.pop(1)); sys.argv[0] = m.__file__; sys.exit(m.main(sys.argv if m.__name__ == "gates" else sys.argv[1:]))'
 pymod() { python3 -I -c "$PYMOD_SRC" "$QARGI_TOOL/lib" "$@"; }
+# python3 -I LIB/X.py ARGS... in a script that has sourced this file runs X.py as the same script (__name__ __main__, __file__, sys.argv, no directory added
+# to sys.path), from the bytecode python keeps of an imported X: it compiles a script again at every start. The path and ARGS stay together on the command
+# line. Every other call is the plain python3, and so are the two scripts that agent for knows by their command line (request_lookup of lib/agent.sh).
+PYSCRIPT_SRC='import sys; from importlib.machinery import SourceFileLoader; del sys.argv[0]; __file__ = sys.argv[0]; exec(SourceFileLoader("__main__", __file__).get_code("__main__"))'
+python3() {
+  case ${1:-}:${2:-} in
+    */prepared_request.py|*/local_run.py) command python3 "$@";;
+    "-I:$QARGI_TOOL/lib/"*.py) shift; command python3 -I -c "$PYSCRIPT_SRC" "$@";;
+    *) command python3 "$@";;
+  esac
+}
 
 # The first load makes the directories (mode 700) and the three files (mode 600). It writes only what is missing or wrong, so a load that finds
 # everything in place changes nothing and runs on a read-only file system without a diagnostic (a chmod is a write there even when it would

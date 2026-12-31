@@ -37,7 +37,7 @@ squeue_acquire() {
   # a background job, waited for: a signal that has a trap (the verb's INT and TERM traps, hold_begin) runs at once, not when python ends, and squeue_release then stops it
   python3 -I "$SQ_PY" acquire --state "$DA_STATE" --fd "$SQFD" --owner "$$" --project "${PROJ:-}" --verb "$verb" --name "$name" --head "$head" \
     ${bound:+--bound "$bound"} "$@" --result "$res" </dev/null &
-  SQ_PID=$!
+  SQ_PID=$!   # python's own pid (command: not the function of lib.sh, whose pid is a shell's)
   wait "$SQ_PID" || rc=$?
   SQ_PID=''
   if [ -f "$res" ]; then
@@ -67,8 +67,8 @@ squeue_acquire() {
 squeue_quiet() {
   local verb=$1 res=$SQ_DIR/quiet.$$ rc=0 status='' waited=0 found='' k v
   rm -f "$res"
-  python3 -I "$SQ_PY" quiet --state "$DA_STATE" --owner "$$" --result "$res" </dev/null &
-  SQ_PID=$!
+  command python3 -I "$SQ_PY" quiet --state "$DA_STATE" --owner "$$" --result "$res" </dev/null &
+  SQ_PID=$!   # python's own pid (command: not the function of lib.sh, whose pid is a shell's)
   wait "$SQ_PID" || rc=$?
   SQ_PID=''
   if [ -f "$res" ]; then
