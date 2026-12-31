@@ -39,7 +39,7 @@ want="status base done gates commits scope touched_paths"
 if python3 -I -c 'import json,sys; m=json.load(open("contract/manifest.example.json")); sys.exit(0 if all(k in m for k in sys.argv[1:]) and m["status"] in ("DONE","BLOCKED") and m["gates"] and m["commits"] else 1)' $want; then ok "contract/manifest.example.json is valid and holds every required key"; else no "contract/manifest.example.json is missing a required key"; fi
 
 # P4: claims and cadence
-has $W 'Record each check in `log.txt`' && has $W 'Report only what you ran' && has $W '`not run` with the reason, never `pass`' && has $RO 'Report only what you ran' && has $RO '`not run`, with the reason, never `pass`' && ok "the contract says to log each check, report only what was run, and that an unrun check is not run, never pass" || no "the contract's rule on recording and claiming checks"
+has $W 'Record each check in `log.txt`' && has $W 'Report only what you ran' && has $W '`not run` with the reason, never `pass`' && has $RO 'Report only what you ran' && has $RO 'only reasoned about, as `not run` with the reason, never failed or passed' && ok "the contract says to log each check, report only what was run, and that an unrun check is not run, never pass" || no "the contract's rule on recording and claiming checks"
 has $W 'commit it before starting the next' && has $W 'independently reviewable and buildable' && ok "the contract says to commit each checked change before the next" || no "the contract's commit-as-you-go rule"
 has $W 'supplied by the lead in TASK only' && has $W 'exact BASE_SHA and matching check and input definitions' && has $W 'reference, SHA and provenance in report deviations\[\]' && has $W 'never gates\[\] pass' && ok "baseline evidence is bound to the SHA and definitions and reported as context" || no "baseline evidence binding"
 has $W 'DONE verbatim on final HEAD' && has $W 'rerun it after any later change' && has $W 'Members do not run the whole suite' && has $RO 'members do not run the whole suite' && has $W 'Repository or profile required whole-project lint' && ok "final DONE and lint authority are explicit" || no "final DONE or lint authority"
@@ -49,9 +49,9 @@ has $W 'DONE verbatim on final HEAD' && has $W 'rerun it after any later change'
 for k in 'without a profile lint gate' 'qargi secret-scan --project PROJECT --range BASE_SHA..HEAD' 'coordinator-only gates are' 'Never assign TMPDIR' 'git stash' 'follow profile example rules' 'skip a test or check to make DONE pass|skip a check to make DONE pass'; do
   has $W "$k" && has $RO "$k" && ok "both class parts of the contract hold: $k" || no "a class part of the contract lacks: $k"
 done
-has $RO 'run the applicable pack, profile and repository lint' && has $RO 'under `# Checked`, record any of them your card prevents, and a secret scan not run, skipped or not passing as failed, never as passed' \
+has $RO 'run the applicable pack, profile and repository lint' && has $RO 'Under `# Checked`, record a check your card or box prevents, or you only reasoned about, as `not run` with the reason, never failed or passed; one that runs and fails as failed; a secret scan not run, skipped or not passing always as failed' \
   && has $W 'is a failed check, never `not run` or `pass`' \
-  && ok "the read-only part has a reviewer run the lint and the secret scan, and record under # Checked what the card prevents or a missing scanner" || no "the read-only part's lint and secret-scan rule"
+  && ok "the read-only part has a reviewer run the lint and the secret scan, and record under # Checked what the card or the box prevents as not run and a missing scan as failed" || no "the read-only part's lint and secret-scan rule"
 
 has $RO 'Recorded by qargi for this run.*SECRET_SCAN=.*qargi ran the scan before you started' \
   && has $RO 'Quote that whole line once under `# Checked` and do not run the scan yourself' \

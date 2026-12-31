@@ -76,7 +76,7 @@ fx_G07() {
   g_repo_changed
 }
 
-# the notes ref: every ref is covered, whatever its namespace (rev 1 let this pass)
+# the notes ref: every ref is covered, whatever its namespace
 fx_G08() {
   g_run 'a git -c user.name=Step -c user.email=step@example.invalid notes add -m n HEAD'
   g_repo_changed

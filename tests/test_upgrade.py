@@ -107,6 +107,23 @@ class T(unittest.TestCase):
         self.assertNotIn("a finish that waits", self.q("--branch", "develop").stdout)
         self.assertEqual(self.apply_upgrade().returncode, 0)
 
+    @unittest.skipIf(os.getuid() == 0, "root writes whatever the mode")
+    def test_a_configuration_that_cannot_be_written_is_refused_before_the_checkout_moves(self):
+        self.commit("0.2.0", "next")
+        before = self.head()
+        for d in (self.conf, os.path.join(self.conf, "install.d")):
+            os.chmod(d, 0o500)
+            try:
+                r = self.apply_upgrade()
+            finally:
+                os.chmod(d, 0o700)
+            self.assertEqual((r.returncode, self.head()), (1, before), r.stdout + r.stderr)
+            self.assertIn("%s cannot be written (above), and install.sh --user of the target writes there; the installed checkout is not changed" % self.conf, r.stderr)
+            self.assertFalse(os.path.exists(self.mark))
+        r = self.apply_upgrade()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual([n for d in (self.conf, os.path.join(self.conf, "install.d")) for n in os.listdir(d) if n.startswith(".qargi-upgrade")], [])
+
     # ---- the end of an apply: every stored project, checked by the version now installed
 
     HEADING = "stored projects, checked by the version now installed (qargi doctor --stored, offline; nothing was changed):"

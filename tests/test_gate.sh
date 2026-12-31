@@ -8,8 +8,8 @@
 # overlay probe fail (QARGI_GATE_TEST_NO_OVERLAY=1, where unprivileged namespaces work), --remote against local bare remotes (the
 # record ref pushed as a fast-forward and nothing else, the fetch before the pending record that puts the remote's records in the tree
 # chain, a remote given by name, a failed fetch that writes nothing, a rejected push and a conflict that change neither the status line
-# nor the exit status and never force, an invalid remote refused with exit 2), a small merge that a merger lands on the pass of its
-# preview and that is refused when run again, a merge with --remote that pushes its records as one new record ref and changes no
+# nor the exit status and never force, an invalid remote refused with exit 2), a merge whose tested commit
+# a merger lands, the same call later that makes the same commit, a merge with --remote that pushes its records as one new record ref and changes no
 # branch or tag of the remote, and the guard: a member may run gate check only. Offline, hermetic.
 # Run: bash tests/test_gate.sh
 set -u
@@ -46,6 +46,7 @@ printf 'none %s\ndefault %s\nov %s\n' "$SHA_NONE" "$SHA_DEFAULT" "$SHA_OV" > "$R
 printf 'none\n' > "$R/.check-record/envs"
 printf 'build/\n' > "$R/.gitignore"
 g add -A && g commit -qm base
+g config user.name Caller && g config user.email caller@example.invalid   # of the merge commits
 B0=$(g rev-parse HEAD)
 echo one > "$R/one.txt"; g add -A && g commit -qm subject
 S1=$(g rev-parse HEAD); TREE_S1=$(g rev-parse 'HEAD^{tree}')
@@ -203,7 +204,7 @@ mkdir "$T/cwd"; for f in git ssh-keygen; do printf '#!/bin/sh\necho "$0" >> "%s"
 says_how() { grep -qF 'start the gate with a PATH without it (leave the virtual environment, or `env PATH=... qargi gate ...`)' "$T/e" && ! grep -q '^usage' "$T/e"; }
 incwd() { (cd "$T/cwd" && PATH=.:$PATH python3 -I "$ROOT/lib/gate.py" "$@"); }
 for v in "run --commit $S1 --checks $T/pass --key $KEY --profiles $P --trust $T/trust --sandbox setp" "check --commit $S1 --checks $T/pass" gc-subjects \
-         "merge --into main --from main --checks $T/pass --key $KEY -- true {expect-tree}"; do
+         "merge --into main --from main --checks $T/pass --key $KEY -- true {expect-commit} {expect-base}"; do
   rm -f "$T/ran"
   # shellcheck disable=SC2046,SC2086
   run incwd ${v%% *} --repo "$R" --ledger "$L" $(cut -s -d' ' -f2- <<<"$v")
@@ -252,7 +253,7 @@ run gate run --repo "$WT" --ledger "$T/LW2" --private-root "$PR" --key "$KEY" --
 # the refusal of a PATH says what to do: for the caller's, for the profile's and for an overlay bind
 mkdir -p "$WT/.venv/bin"
 for v in "run --commit $S1 --key $KEY --profiles $P --sandbox none" "check --commit $S1" \
-         "merge --into main --from main --key $KEY --profiles $P --sandbox none -- true {expect-tree}"; do
+         "merge --into main --from main --key $KEY --profiles $P --sandbox none -- true {expect-commit} {expect-base}"; do
   # shellcheck disable=SC2046,SC2086
   run env PATH="$WT/.venv/bin:$PATH" python3 -I "$ROOT/lib/gate.py" ${v%% *} --repo "$R" --ledger "$T/LW3" --checks "$T/pass" $(cut -s -d' ' -f2- <<<"$v")
   { [ "$RC" = 2 ] && grep -qF "PATH entry '$WT/.venv/bin' " "$T/e" && says_how && [ ! -e "$T/LW3" ]; } \
@@ -354,29 +355,33 @@ run rgate "$T/LR5" --checks "$T/pass" --remote "$BR3"
 { [ "$RC" = 0 ] && word pass && grep -q 'other bytes' "$T/e" && [ "$(rtip "$BR3")" = "$planted" ] \
   && [ "$(git -C "$BR3" cat-file blob "$planted:$rel/$PA/0001.pass.json")" = planted ]; } \
   && ok "a conflict with the remote's mirror is reported, nothing is pushed over it, the run still passes" || { no "conflict (rc=$RC) tip=$(rtip "$BR3")"; shown; }
+# a shallow clone does not have the base, which holds the trust set: the message says to fetch it, with and without --remote
+git clone -q --depth 1 -b "$(g for-each-ref --points-at "$S1" --count=1 --format='%(refname:short)' refs/heads)" "file://$R" "$T/shallow" 2>/dev/null
+for a in "" "--remote $BR"; do
+  # shellcheck disable=SC2086
+  run gate run --repo "$T/shallow" --ledger "$T/LR7" --private-root "$PR" --key "$KEY" --profiles "$P" --checks "$T/pass" --sandbox none --commit "$S1" $a
+  { [ "$RC" = 2 ] && [ ! -e "$T/LR7" ] && grep -q 'is not in the repository: fetch the base (git fetch --unshallow' "$T/e"; } && ok "a shallow clone${a:+, --remote}: exit 2, and the message says to fetch the base" || { no "a shallow clone $a (rc=$RC)"; shown; }
+done
 # an invalid remote is a usage error, before anything is written
 run rgate "$T/LR6" --checks "$T/pass" --remote -x
 { [ "$RC" = 2 ] && [ ! -e "$T/LR6" ] && ! grep -q '^check-record/1' "$T/o"; } && ok "--remote -x is a usage error, exit 2, nothing written" || { no "--remote -x (rc=$RC)"; shown; }
 [ "$(own_refs)" = "$own_before" ] && ok "no --remote case changed a branch or tag of the real repository" || no "the real repository's refs changed: $(own_refs | tr '\n' ' ')"
 
-# --- 11b. merge (spec 12): the branch src (S1 plus side.txt) into tgt (S1), gated under none and landed by a small merger that builds
-# its own merge, refuses another tree and moves tgt with a compare-and-swap against the base; then the same merge again is refused
+# --- 11b. merge (spec 12): the branch src (S1 plus side.txt) into tgt (S1), gated under none and landed by a small merger that moves
+# tgt to the tested commit with a compare-and-swap against the base; then the same merge again is refused
 mi=$T/merge.idx; rm -f "$mi"
 GIT_INDEX_FILE=$mi g read-tree "$S1"
 GIT_INDEX_FILE=$mi g update-index --add --cacheinfo "100644,$(printf 'side\n' | g hash-object -w --stdin),side.txt"
 SRC=$(g commit-tree "$(GIT_INDEX_FILE=$mi g write-tree)" -p "$S1" -m side)
 g update-ref refs/heads/tgt "$S1" && g update-ref refs/heads/src "$SRC"
 MT=$(g merge-tree --write-tree "$S1" "$SRC")
-printf '%s\n' '#!/bin/sh' '# REPO INTO FROM EXPECT-TREE EXPECT-BASE' 'set -e' 'f=$(git -C "$1" rev-parse "refs/heads/$3")' \
-  't=$(git -C "$1" merge-tree --write-tree "$5" "$f")' '[ "$t" = "$4" ] || { echo "merge tree $t is not $4" >&2; exit 1; }' \
-  'c=$(GIT_AUTHOR_NAME=T GIT_AUTHOR_EMAIL=t@example.invalid GIT_COMMITTER_NAME=T GIT_COMMITTER_EMAIL=t@example.invalid git -C "$1" commit-tree "$t" -p "$5" -p "$f" -m merge)' \
-  'git -C "$1" update-ref "refs/heads/$2" "$c" "$5"' > "$T/merger"; chmod 755 "$T/merger"
+printf '%s\n' '#!/bin/sh' '# REPO INTO COMMIT BASE' 'exec git -C "$1" update-ref "refs/heads/$2" "$3" "$4"' > "$T/merger"; chmod 755 "$T/merger"
 merge() { gate merge --repo "$R" --ledger "$T/LM" --private-root "$PR" --key "$KEY" --profiles "$P" --checks "$T/pass" --sandbox none \
-  --into tgt --from src -- "$T/merger" "$R" tgt src '{expect-tree}' '{expect-base}'; }
+  --into tgt --from src -- "$T/merger" "$R" tgt '{expect-commit}' '{expect-base}'; }
 run merge
-{ [ "$RC" = 0 ] && word merged && [[ $LAST == *" tree=$MT base=$S1 "* ]]; } && ok "gate merge gates the preview and lands it: merged, exit 0" || { no "merge (rc=$RC)"; shown; }
-{ [ "$(g rev-parse 'tgt^{tree}')" = "$MT" ] && [ "$(g rev-list --parents -n 1 tgt)" = "$(g rev-parse tgt) $S1 $SRC" ]; } \
-  && ok "the target holds the gated tree with the parents (target, source)" || no "tgt is $(g rev-list --parents -n 1 tgt) with the tree $(g rev-parse 'tgt^{tree}')"
+{ [ "$RC" = 0 ] && word merged && [[ $LAST == *" tree=$MT base=$S1 "* ]]; } && ok "gate merge gates the merge and lands it: merged, exit 0" || { no "merge (rc=$RC)"; shown; }
+{ [ "$(g rev-parse 'tgt^{tree}')" = "$MT" ] && [ "$(g rev-list --parents -n 1 tgt)" = "$(g rev-parse tgt) $S1 $SRC" ] && grep -qF "merge commit $(g rev-parse tgt) (parents $S1, $SRC)" "$T/e"; } \
+  && ok "the target is the commit that the gate named, with the parents (target, source)" || no "tgt is $(g rev-list --parents -n 1 tgt) with the tree $(g rev-parse 'tgt^{tree}')"
 [ "$(find "$T/LM/check-record-1/$MT/$S1" -name '[0-9][0-9][0-9][0-9].*.json' | sort | xargs -r -n 1 jq -r .result | paste -sd' ' -)" = "pending pass" ] \
   && ok "the ledger holds the pending and the pass record of the merge tree on the target" || no "merge records: $(recs_of "$T/LM" | tr '\n' ' ')"
 { [ "$(tool_refs preview/)" = 0 ] && [ "$(subjects)" = 0 ] && [ -z "$(ls -A "$PR")" ]; } \
@@ -388,8 +393,8 @@ run merge
 # a merger that lands something else, or that a signal cuts off: the message says what the target holds and claims no more
 lands() { # WHAT-IT-LANDS SCRIPT: the merge into tgtm, which is S1, with a merger of that script; $C is the commit
   C=$1; g update-ref refs/heads/tgtm "$S1"
-  run gate merge --repo "$R" --ledger "$T/LM" --private-root "$PR" --key "$KEY" --profiles "$P" --checks "$T/pass" --sandbox none --into tgtm --from src \
-    -- sh -c "$2" sh "$R" "$C" "$S1" '{expect-tree}' "$T/left"
+  run gate merge --repo "$R" --ledger "$T/LMM" --private-root "$PR" --key "$KEY" --profiles "$P" --checks "$T/pass" --sandbox none --into tgtm --from src \
+    -- sh -c "$2" sh "$R" "$C" '{expect-base}' '{expect-commit}' "$T/left"
 }
 # what a merger of that kind started outlives the gate: it is ended here, and gone before the next case
 hang='sleep 20 & echo $! > "$5"; kill -TERM $PPID; wait'
@@ -402,19 +407,113 @@ end_left() {
 mv='git -C "$1" update-ref refs/heads/tgtm "$2" "$3"'
 while IFS='|' read -r c want; do
   lands "$c" "$mv"
-  { [ "$RC" = 1 ] && word mismatch && grep -qF "refs/heads/tgtm is now $c, " "$T/e" && grep -qF "): $want (the merger exited 0)" "$T/e" && [ "$(g rev-parse tgtm)" = "$c" ]; } \
+  { [ "$RC" = 1 ] && word mismatch && grep -qF "refs/heads/tgtm is now $c, " "$T/e" && grep -qF ": $want (the merger exited 0)" "$T/e" && [ "$(g rev-parse tgtm)" = "$c" ]; } \
     && ok "mismatch, and the message says: $want" || { no "mismatch: $want (rc=$RC)"; shown; }
 done <<EOF
 $(g commit-tree "$S1^{tree}" -p "$S1" -p "$SRC" -m other)|this tree was not gated here
-$(g commit-tree "$MT" -p "$S1" -m squash)|tree and base are the gated ones, but this is not the merge asked for
-$(g commit-tree "$MT" -p "$SRC" -p "$S1" -m turned)|the tree is the gated one, but on another base
+$(g commit-tree "$MT" -p "$S1" -m squash)|the tree is the tested one, but the parents are not ($S1, $SRC)
+$(g commit-tree "$MT" -p "$S1" -p "$SRC" -m own)|it has the tree and the parents of the tested commit, but no record of this ledger names it, and CI accepts only a commit that the records name
 EOF
 lands "$(g commit-tree "$MT" -p "$S1" -p "$SRC" -m cut)" "$mv; $hang"; end_left
 { [ "$RC" = 143 ] && [ -z "$LAST" ] && grep -qF "refs/heads/tgtm moved from $S1 to $C. Look at it" "$T/e" && ! grep -q 'nothing is merged' "$T/e"; } \
   && ok "a signal after the merger moved the target: the message says where it is, and not that nothing is merged" || { no "signal after the move (rc=$RC)"; shown; }
+grep -qF "(the tested commit is $(sed -n 's/^.*merge commit \([0-9a-f]*\) (parents.*/\1/p' "$T/e"));" "$T/e" && ok "and names the tested commit" || { no "the tested commit in the message"; shown; }
 lands "$C" "$hang"; end_left
+[ "$(tool_refs preview/)" = 0 ] || no "a stopped merge left a preview ref"
 { [ "$RC" = 143 ] && grep -qF "refs/heads/tgtm is still $S1. Look at it" "$T/e" && grep -q 'may still move it' "$T/e" && [ "$(tool_refs preview/)" = 0 ]; } \
   && ok "a signal before the merger moved it: the target is where it was, and may still move" || { no "signal before the move (rc=$RC)"; shown; }
+lands "$C" 'git -C "$1" update-ref refs/heads/tgtm "$4" "$3"; exit 7'
+{ [ "$RC" = 0 ] && word merged && grep -q 'the merger exited 7, but refs/heads/tgtm is the tested commit' "$T/e"; } && ok "a merger that lands the tested commit and then fails: merged, and its exit status is said" || { no "merged after exit 7 (rc=$RC)"; shown; }
+
+# the same call makes the same commit: the first one is refused by its merger; the second runs later, with another environment and configuration
+again() { # MERGER ENV... : src into tgta, which is S1
+  local m=$1; shift; g update-ref refs/heads/tgta "$S1"
+  run env "$@" "$Q" gate merge --repo "$R" --ledger "$T/LA" --private-root "$PR" --key "$KEY" --profiles "$P" --checks "$T/pass" --sandbox none --into tgta --from src "${MSG[@]}" \
+    -- "$m" "$R" tgta '{expect-commit}' '{expect-base}'
+  M=$(sed -n 's/^.*merge commit \([0-9a-f]*\) (parents.*/\1/p' "$T/e")
+}
+MSG=(); again false; first=$M; before=$(recs_of "$T/LA")
+{ [ "$RC" = 1 ] && word refused && [ -n "$first" ]; } && ok "(setup) a merge that its merger refuses" || { no "refusing merger (rc=$RC)"; shown; }
+again "$T/merger" GIT_AUTHOR_NAME=X GIT_COMMITTER_NAME=X GIT_COMMITTER_EMAIL=x@example.invalid
+{ [ "$RC" = 0 ] && [ "$M" = "$first" ]; } && ok "a GIT_* identity in the environment does not count" || { no "GIT_* identity (rc=$RC, $M, first $first)"; shown; }
+s=$(date +%s); until [ "$(date +%s)" -gt "$s" ]; do sleep 0.1; done
+printf '#!/bin/sh\nexit 1\n' | tee "$R/.git/hooks/commit-msg" "$R/.git/hooks/pre-merge-commit" "$R/.git/hooks/prepare-commit-msg" > "$R/.git/hooks/pre-commit"; chmod 755 "$R"/.git/hooks/{commit-msg,pre-merge-commit,prepare-commit-msg,pre-commit}
+echo 'from the template' > "$T/template"
+cfg=(commit.gpgsign=true i18n.commitEncoding=ISO-8859-1 "commit.template=$T/template" merge.log=5 merge.verifySignatures=true format.signOff=true)
+for k in "${cfg[@]}"; do g config "${k%%=*}" "${k#*=}"; done
+again "$T/merger" GIT_AUTHOR_DATE='2001-01-01T00:00:00Z' GIT_COMMITTER_DATE='2001-01-01T00:00:00Z' TZ=Asia/Tokyo LC_ALL=de_DE.ISO-8859-1 EMAIL=other@example.invalid
+{ [ "$RC" = 0 ] && word merged && [ "$M" = "$first" ] && [ "$(g rev-parse tgta)" = "$first" ] && [ "$(recs_of "$T/LA")" = "$before" ]; } \
+  && ok "the same call later, in another environment and with hooks, signing, an encoding, a template and merge.log: the same commit lands on the pass that is there" || { no "same call twice (rc=$RC, $M, first $first)"; shown; }
+grep -q 'commit.gpgsign is set, but the merge commit of this verb is not signed' "$T/e" && ok "with commit.gpgsign the verb says that the commit is not signed" || { no "the line for commit.gpgsign"; shown; }
+for k in "${cfg[@]}"; do g config --unset "${k%%=*}"; done; rm -f "$R"/.git/hooks/{commit-msg,pre-merge-commit,prepare-commit-msg,pre-commit}
+# another identity or another message is another commit, and the records name the first one
+g config committer.name Other; again "$T/merger"; g config --unset committer.name
+{ [ "$RC" = 1 ] && word refused && [ "$M" != "$first" ] && grep -qF "has a record of the commit $first, not of the merge commit $M" "$T/e" && ! grep -q 'update-ref\|gate check' "$T/e" && grep -q 'docs/flow/gate.md' "$T/e" \
+    && [ "$(g rev-parse tgta)" = "$S1" ] && [ "$(recs_of "$T/LA")" = "$before" ]; } && ok "the same call with another identity is refused: the message names the tested commit and the guide, and no command" || { no "another identity (rc=$RC)"; shown; }
+printf 'another message\n' > "$T/msg"; MSG=(--message-file "$T/msg"); again "$T/merger"
+{ [ "$RC" = 1 ] && word refused && [ "$M" != "$first" ] && [ "$(g rev-parse tgta)" = "$S1" ]; } && ok "and so it is with another message" || { no "another message (rc=$RC)"; shown; }
+# two commits in the ledger
+gate run --repo "$R" --ledger "$T/LA" --private-root "$PR" --key "$KEY" --profiles "$P" --checks "$T/other" --sandbox none --commit "$M" > /dev/null 2>&1; MSG=(); again "$T/merger"
+{ [ "$RC" = 1 ] && word refused && ! grep -q 'git update-ref' "$T/e" && grep -q 'any commit on the target' "$T/e"; } && ok "when the records name two commits it is refused, and the message has no command" || { no "two commits (rc=$RC)"; shown; }
+
+# a commit whose message was changed after its gate has the pass of the old one, and run and check say that CI looks for that one
+reworded=$(g commit-tree "$TREE_S1" -p "$B0" -m reworded)
+gate run --repo "$R" --ledger "$T/LW9" --private-root "$PR" --key "$KEY" --profiles "$P" --checks "$T/pass" --sandbox none --commit "$S1" > "$T/o" 2> "$T/e"
+! grep -q 'names the commit' "$T/e" && ok "(setup) a pass that names the commit asked about says nothing more" || { no "a line about another commit"; shown; }
+for v in "run --key $KEY --profiles $P --sandbox none" check; do
+  # shellcheck disable=SC2086
+  run gate $v --repo "$R" --ledger "$T/LW9" --private-root "$PR" --checks "$T/pass" --commit "$reworded"
+  { [ "$RC" = 0 ] && word pass && grep -qF "names the commit $S1, not $reworded: CI accepts neither of them unless it finds $S1" "$T/e"; } \
+    && ok "gate ${v%% *} on a reworded commit: pass, and a line names the commit that was tested" || { no "gate ${v%% *} on a reworded commit (rc=$RC)"; shown; }
+done
+
+# the merge commit of a tested branch commit: the line says what CI needs
+gm=$(g commit-tree "$TREE_S1" -p "$B0" -p "$S1" -m 'a merge commit')
+run gate check --repo "$R" --ledger "$T/LW9" --private-root "$PR" --checks "$T/pass" --commit "$gm"
+{ [ "$RC" = 0 ] && word pass && grep -qF "names the commit $S1, which is part of $gm: CI has to have both" "$T/e"; } && ok "gate check on the merge commit of a tested commit: pass, and a line says that CI has to have both" || { no "gate check on a merge commit (rc=$RC)"; shown; }
+
+# a record of the same tree under another checks digest that cannot be read: the word stays the one of the key, and its text is not printed raw
+bad=$(dirname "$(dirname "$(dirname "$(recs_of "$T/LW9" | head -n 1)")")")/$(printf 'a%.0s' {1..64})/none; mkdir -p "$bad"
+for v in '{"subject":{"commit":["x"]}}' '{"subject":{"commit":"\u001b[31m\nx"}}' '{"a\u001b[31m\nb":1,"a\u001b[31m\nb":2}' deep; do
+  if [ "$v" = deep ]; then head -c 200000 /dev/zero | tr '\0' '['; else printf '%s' "$v"; fi > "$bad/0000.pending.json"
+  for w in "run --key $KEY --profiles $P --sandbox none" check; do
+    # shellcheck disable=SC2086
+    run gate $w --repo "$R" --ledger "$T/LW9" --private-root "$PR" --checks "$T/pass" --commit "$S1"
+    { [ "$RC" = 0 ] && word pass && [ "$(grep -c 'record of this tree\|records of this tree' "$T/e")" = 1 ] && [ "$(wc -l < "$T/e")" = 1 ] && grep -qF "$bad/0000.pending.json of the ledger" "$T/e" && ! grep -q "$(printf '\033')\|Traceback" "$T/e"; } \
+      && ok "gate ${w%% *} beside a record that cannot be read (${v:0:26}): pass, and one plain line" || { no "gate ${w%% *} beside ${v:0:26} (rc=$RC)"; shown; }
+  done
+done
+
+# usage errors of merge: exit 2, no record, no ref, no status line
+usage2() { # WHAT WORDS-OF-THE-MESSAGE
+  { [ "$RC" = 2 ] && grep -qF -- "$2" "$T/e" && [ -z "$LAST" ] && [ ! -e "$T/LU" ] && [ "$(tool_refs preview/)" = 0 ] && [ -z "$(ls -A "$PR")" ]; } && ok "$1: exit 2, nothing written" || { no "$1 (rc=$RC)"; shown; }
+}
+mu() { gate merge --repo "$R" --ledger "$T/LU" --private-root "$PR" --key "$KEY" --profiles "$P" --checks "$T/pass" --sandbox none --into tgta --from src "$@"; }
+run mu -- "$T/merger" "$R" tgta '{expect-commit}' '{expect-base}' '{expect-tree}'; usage2 "a merger with {expect-tree}" 'moves the target from {expect-base} to {expect-commit}'
+run mu -- "$T/merger" '{expect-commit}'; usage2 "a merger without {expect-base}" 'must hold the argument {expect-base}'
+: > "$T/m.empty"; printf 'a\0b\n' > "$T/m.nul"; printf 'no newline' > "$T/m.nonl"; { head -c 1048576 /dev/zero | tr '\0' a; echo; } > "$T/m.big"; mkfifo "$T/m.fifo"
+while IFS='|' read -r f want; do
+  run mu --message-file "$T/$f" -- "$T/merger" '{expect-commit}' '{expect-base}'; usage2 "the message file $f" "$want"
+done <<EOF
+m.empty|is empty
+m.nul|holds a NUL byte
+m.nonl|does not end with a newline
+m.big|is larger than 1 MiB
+m.fifo|is not a regular file
+m.none|does not exist
+EOF
+run mu --message-file "$T/msg" --message-file "$T/msg" -- "$T/merger" '{expect-commit}' '{expect-base}'; usage2 "--message-file given twice" 'is given twice'
+g config --unset user.email
+run env EMAIL=guess@example.invalid GIT_COMMITTER_NAME=X GIT_COMMITTER_EMAIL=x@example.invalid "$Q" gate merge --repo "$R" --ledger "$T/LU" --private-root "$PR" --key "$KEY" --profiles "$P" --checks "$T/pass" --sandbox none \
+  --into tgta --from src -- "$T/merger" '{expect-commit}' '{expect-base}'; usage2 "a caller with no user.email in the git configuration" 'set user.name and user.email'
+g config user.email caller@example.invalid
+# with --remote the profile none is refused before anything runs, and the message says the two ways out
+mkbare "$T/remn.git" || no "cannot make the bare remote"
+run mu --remote "$T/remn.git" -- "$T/merger" "$R" tgta '{expect-commit}' '{expect-base}'
+{ [ "$RC" = 1 ] && word refused && grep -q 'merge without --remote, or with a sandboxed profile' "$T/e" && [ -z "$(recs_of "$T/LU")" ] && [ "$(g rev-parse tgta)" = "$S1" ]; } \
+  && ok "merge --remote under the profile none: refused, with no record" || { no "merge --remote --sandbox none (rc=$RC)"; shown; }
+rm -rf "$T/LU"
+
 # a signal in the moment of the status line waits for its end: the line stands, and the message does not take it back
 out=$(python3 -I - "$ROOT/lib" 2>&1 <<'EOF'
 import os, signal, sys
@@ -425,7 +524,7 @@ def status(word, key):
     os.kill(os.getpid(), signal.SIGTERM)
     print(word)
 G.status = status
-m = gate_merge.Merge(G, None, None, 'refs/heads/a', 'refs/heads/b', 'O', 'F', None, [])
+m = gate_merge.Merge(G, None, None, 'refs/heads/a', 'refs/heads/b', 'O', 'F', None, [], b'', b'')
 m.landing = 'T'
 try:
     m.end('merged')
@@ -434,6 +533,101 @@ except G.Terminated:
 EOF
 )
 [ "$out" = $'merged\nthe status line was printed before, and it holds' ] && ok "a signal while the status line is printed: the line stands, and the message says that it holds" || no "signal at the status line: $out"
+# a fail or an unfinished run is pushed whatever else goes wrong: it is decided before the record ref is read, which has no repository here
+out=$(python3 -I - "$ROOT/lib" 2>&1 <<'EOF'
+import sys
+sys.path.insert(0, sys.argv[1])
+import gate as G
+g = G.Gate({})
+pend, last, fail = 'b/d/e/p/0000.pending.json', 'b/d/e/p/0001.aborted.json', 'b/d/f/p/0001.fail.json'
+print(g._judge('tip', 'joined', {pend: b''}), g._judge('tip', 'joined', {fail: b''}), G.shows_fail({pend: b'', last: b''}), G.shows_fail({pend: b'', last.replace('/e/', '/f/'): b''}))
+EOF
+)
+[ "$out" = 'None None False True' ] && ok "a fail or an unfinished run is pushed before anything else is asked" || no "the judge of a push: $out"
+# the end of a run is the record after a pending one that is the last of its chain on the ref, under the subject's base and env
+out=$(python3 -I - "$ROOT/lib" 2>&1 <<'EOF'
+import sys
+sys.path.insert(0, sys.argv[1])
+import gate as G
+b, d, p = 'b' * 40, 'd' * 64, 'qargi-00000000000000a1'
+def ends(there, new, base=b, env='e', by=p):
+    at = '%s/%s/e/%s/' % (b, d, p)
+    return G.ends_run({'%s/%s/e/%s/%s.json' % (b, d, by, new): b''}, G.CR.Mirror({at + n + '.json': b'{}' for n in there}), base, env)
+open_ = ['0000.pending']
+print(ends(open_, '0001.pass'), ends(open_ + ['0001.aborted', '0002.pending'], '0003.pass'), ends(open_ + ['0001.aborted'], '0001.pass'), ends([], '0001.pass'),
+      ends(open_, '0001.pass', base='c' * 40), ends(open_, '0001.pass', base=None), ends(open_, '0001.pass', env='f'), ends(open_, '0001.pass', by=p[:-1] + '2'))
+EOF
+)
+[ "$out" = 'True True False False False False False False' ] && ok "the end of a run that is open on the record ref is recognised" || no "the end of an open run: $out"
+# signals at chosen moments of a real call. sig.py LIB MOMENTS ARGS...: TERM at each moment named, and with `again` a HUP while the first is handled
+cat > "$T/sig.py" <<'EOF'
+import os, signal, sys
+sys.path.insert(0, sys.argv[1])
+import gate as G
+when = sys.argv[2].split(',')
+status, say, append, kill, push = G.status, G.say, G.CR.Ledger.append, G.kill_children, G.remote_push
+def at(moment, sig=signal.SIGTERM):
+    if moment in when:
+        os.kill(os.getpid(), sig)
+def my_status(*a):
+    at('status')
+    status(*a)
+def my_say(msg):
+    if 'stopped by' in msg:
+        at('again', signal.SIGHUP)
+    say(msg)
+    if 'exited 127' in msg:
+        at('unstarted')
+def my_push(*a, **k):
+    at('push')
+    return push(*a, **k)
+def my_append(self, key, obj, *a, **k):
+    got = append(self, key, obj, *a, **k)
+    at('pending' if obj['result'] == 'pending' else 'final')
+    return got
+def my_kill():
+    at('again', signal.SIGHUP)
+    kill()
+def no_clone(self):
+    raise OSError('no clone')
+G.status, G.say, G.CR.Ledger.append, G.kill_children, G.remote_push = my_status, my_say, my_append, my_kill, my_push
+if 'abort' in when:
+    G.Gate._make_clone = no_clone
+sys.exit(G.main(sys.argv[3:]))
+EOF
+sig() { # LEDGER MOMENTS VERB ARGS...
+  local l=$1 when=$2 v=$3; shift 3
+  run python3 -I "$T/sig.py" "$ROOT/lib" "$when" "$v" --repo "$R" --ledger "$l" --private-root "$PR" --key "$KEY" --profiles "$P" --checks "$T/pass" --sandbox "${SB:-none}" "$@"
+}
+stopped() { # LEDGER RESULTS MESSAGE WHAT: 143, that message, those records, and neither a traceback nor a private directory left
+  { [ "$RC" = 143 ] && grep -qF "stopped by signal 15: $3" "$T/e" && ! grep -q Traceback "$T/e" && [ -z "$(ls -A "$PR")" ] \
+    && [ "$(for f in $(recs_of "$1"); do jq -r .result "$f"; done | paste -sd' ' -)" = "$2" ]; } && ok "$4" || { no "$4 (rc=$RC)"; shown; }
+}
+holds='the status line was printed before, and it holds'; stays='the pending record stays'; subj=$(tool_refs subject/)
+sig "$T/LS1" status run --commit "$S1"; stopped "$T/LS1" 'pending pass' "$holds" "run, a signal while the status line is printed: the line stands"
+word pass || { no "the status line of the stopped run"; shown; }
+sig "$T/LS2" final run --commit "$S1"; stopped "$T/LS2" 'pending pass' 'the pass record is written' "run, a signal while the final record is written: the message says that it is"
+sig "$T/LS3" abort,final run --commit "$S1"; stopped "$T/LS3" 'pending aborted' 'the aborted record is written' "run, a signal while the aborted record is written: the message says that it is"
+[ "$(tool_refs subject/)" = "$subj" ] && ok "a run stopped after its last record leaves no subject ref" || no "a subject ref is left: $(tool_refs subject/), before $subj"
+sig "$T/LS4" pending,again run --commit "$S1"; stopped "$T/LS4" pending "$stays" "run, a second signal while the first is handled: 128 plus the first"
+sig "$T/LS4" final run --commit "$S1"; stopped "$T/LS4" 'pending fail' 'the fail record is written' "run, a signal while the interrupted fail is written: the message says that it is"
+# with --remote the message says that the records did not reach the remote, and the way that it names brings them there
+SR=$T/rems.git; mkbare "$SR" || no "cannot make the bare remote"
+sig "$T/LS7" final run --commit "$S1" --remote "$SR"
+stopped "$T/LS7" 'pending pass' "the pass record is written, and a later run of the key goes by it. The records of this tree were not pushed to $SR" "run --remote, a signal before the push: the message says that nothing was pushed"
+{ grep -q 'the next run --remote that writes a record of this tree pushes them' "$T/e" && [ -z "$(rtip "$SR")" ]; } || { no "the way to push them"; shown; }
+run rgate "$T/LS7" --checks "$T/other" --remote "$SR"
+{ [ "$RC" = 0 ] && [ "$(git -C "$SR" ls-tree -r --name-only "$(rtip "$SR")" | grep -c 'json$')" = 4 ]; } && ok "and that run pushes them" || { no "the records after the next run (rc=$RC)"; shown; }
+sig "$T/LS8" push run --commit "$S1" --remote "$SR"
+stopped "$T/LS8" 'pending pass' "the pass record is written, and a later run of the key goes by it. The records of this tree may not have been pushed to $SR" "run --remote, a signal during the push: the message leaves it open"
+g update-ref refs/heads/tgts "$S1"
+sig "$T/LS5" pending,again merge --into tgts --from src -- "$T/merger" "$R" tgts '{expect-commit}' '{expect-base}'
+stopped "$T/LS5" pending 'nothing is merged' "merge, a second signal while the first is handled: 128 plus the first"
+sig "$T/LS6" unstarted merge --into tgts --from src -- "$T/no-merger" '{expect-commit}' '{expect-base}'
+stopped "$T/LS6" 'pending pass' 'nothing is merged' "merge, a signal after a merger that could not be started: nothing is merged"
+{ [ "$(tool_refs preview/)" = 0 ] && [ "$(g rev-parse tgts)" = "$S1" ]; } || no "a stopped merge left a preview ref or moved the target"
+# the two stopped after their pending record keep their subject refs, which the cases below do not expect
+g for-each-ref --format='delete %(refname)' refs/check-record/subject/ | g update-ref --stdin
 # a record ref with a merge commit in its history: the run says that CI takes no pass of the tree while it is there, and its word stays
 BRG=$T/remg.git; mkbare "$BRG" || no "cannot make the bare remote $BRG"
 rungm() { gate run --repo "$R" --ledger "$T/LG" --private-root "$PR" --key "$KEY" --profiles "$P" --checks "$T/pass" --sandbox none --commit "$S1" --remote "$BRG"; }
@@ -452,8 +646,9 @@ g update-ref refs/heads/tgt2 "$S1" && g update-ref refs/heads/src2 "$SRC2"
 MT2=$(g merge-tree --write-tree "$S1" "$SRC2")
 BRM=$T/remm.git; mkbare "$BRM" || no "cannot make the bare remote $BRM"
 remm_before=$(rrefs "$BRM")
-run gate merge --repo "$R" --ledger "$T/LM2" --private-root "$PR" --key "$KEY" --profiles "$P" --checks "$T/pass" --sandbox none --remote "$BRM" \
-  --into tgt2 --from src2 -- "$T/merger" "$R" tgt2 src2 '{expect-tree}' '{expect-base}'
+if command -v bwrap >/dev/null && bwrap --unshare-user --unshare-pid --dev-bind / / true 2>/dev/null; then
+run gate merge --repo "$R" --ledger "$T/LM2" --private-root "$PR" --key "$KEY" --profiles "$P" --checks "$T/pass" --sandbox default --remote "$BRM" \
+  --into tgt2 --from src2 -- "$T/merger" "$R" tgt2 '{expect-commit}' '{expect-base}'
 { [ "$RC" = 0 ] && word merged && [[ $LAST == *" tree=$MT2 base=$S1 "* ]] && [ "$(g rev-parse 'tgt2^{tree}')" = "$MT2" ]; } \
   && ok "gate merge --remote lands the merge: merged, exit 0, the target holds the gated tree" || { no "merge --remote (rc=$RC)"; shown; }
 mtip=$(git -C "$BRM" rev-parse -q --verify "refs/check-record/1/$MT2^{commit}" 2>/dev/null)
@@ -464,10 +659,32 @@ mtip=$(git -C "$BRM" rev-parse -q --verify "refs/check-record/1/$MT2^{commit}" 2
   && ok "the mirror holds the pending and the pass record, and the repository keeps the same tip" || no "the mirror: $(git -C "$BRM" ls-tree -r --name-only "$mtip" 2>/dev/null | tr '\n' ' ')"
 [ "$(rrefs "$BRM")" = "$(printf '%s\nrefs/check-record/1/%s %s' "$remm_before" "$MT2" "$mtip" | LC_ALL=C sort)" ] \
   && ok "the merge's push adds the record ref only: no branch or tag of the remote is changed, added or removed" || no "the remote's refs: $(rrefs "$BRM" | tr '\n' ' ')"
+# a merge that a signal stops says that records may be missing on the remote, and the way that it names brings them there
+g update-ref refs/heads/tgts "$S1"
+sigm() { # LEDGER MOMENTS: a merge with --remote, with a remote of its own
+  SRM=$1.git; [ -e "$SRM" ] || mkbare "$SRM" || no "cannot make the bare remote"
+  SB=default sig "$1" "$2" merge --into tgts --from src --remote "$SRM" -- "$T/merger" "$R" tgts '{expect-commit}' '{expect-base}'
+}
+while IFS='|' read -r n when results way; do
+  sigm "$T/LS$n" "$when"
+  stopped "$T/LS$n" "$results" "nothing is merged. Records of this tree may be missing on $T/LS$n.git: $way" "merge --remote, a signal at $when: the message says what may be missing"
+done <<EOF
+10|final|pending pass|the same call again pushes them
+11|push|pending pass|the same call again pushes them
+12|abort,final|pending aborted|the same call again pushes them
+13|pending|pending|\`qargi gate run --remote\` on the merge commit
+EOF
+g for-each-ref --format='delete %(refname)' refs/check-record/subject/ | g update-ref --stdin
+sigm "$T/LS10" none
+{ [ "$RC" = 0 ] && word merged && [ "$(git -C "$SRM" for-each-ref --format='%(objectname)' refs/check-record/1/ | wc -l)" = 1 ] && ! grep -q 'may be missing' "$T/e"; } && ok "and the same call pushes them and lands" || { no "the same call after the signal (rc=$RC)"; shown; }
+g update-ref refs/heads/tgts "$S1"
+else
+  echo "skip gate merge --remote: unprivileged namespaces (bwrap) are not available here, and it lands no pass under the profile none"
+fi
 
 # a merge that removes a submodule: the target's tree (SG, section 9c) holds one and is never checked out for a step, the merged tree has none
 subbed() { gate merge --repo "$R" --ledger "$T/LM3" --private-root "$PR" --key "$KEY" --profiles "$P" --checks "$T/pass" --sandbox none \
-  --into tgt3 --from "$1" -- "$T/merger" "$R" tgt3 "$1" '{expect-tree}' '{expect-base}'; }
+  --into tgt3 --from "$1" -- "$T/merger" "$R" tgt3 '{expect-commit}' '{expect-base}'; }
 g update-ref refs/heads/tgt3 "$SG" && g update-ref refs/heads/nosub "$(g commit-tree "$TREE_S1" -p "$SG" -m 'the submodule removed')"
 GIT_INDEX_FILE=$mi g read-tree "$SG"
 GIT_INDEX_FILE=$mi g update-index --add --cacheinfo "100644,$(printf 'side3\n' | g hash-object -w --stdin),side3.txt"

@@ -217,7 +217,7 @@ Known limits:
 - A call that an agent makes while `qargi local clean` removes its run can leave the agent tied to the cleaned run. It gets no other run; start a new agent.
 - A `qargi local reassign` at the moment of a new agent's first call can leave the run held by an agent that was released already. The next agent is refused; run `qargi local reassign` once more and start a new agent.
 - A hook that is stopped between the two files of its agent's first call leaves the agent tied and the run free. The agent's next call in that run finishes the tie. When another agent takes the run before that, the first one is refused there and in every other run. Start a new agent in its place, for a run of its own; `qargi local reassign` of the taken run would let go of both.
-- An agent whose file in `run-owners/agents/` is damaged is refused in every run. `qargi local reassign` and `qargi local clean` settle it when the file of the run still names the agent. Any other damaged file is named by `qargi local reassign` and stays, because nothing says whose it is: remove it by hand once its agent has ended.
+- An agent whose file in `run-owners/agents/` is damaged is refused in every run. `qargi local reassign` and `qargi local clean` settle it when the file of the run still names the agent, unless a directory lies in its place. That directory and any other damaged file are named by `qargi local reassign` and stay: remove them by hand once the agent has ended.
 - The record needs hard links. On a state directory whose file system has none, every call in a run is refused (`member-run-owner-record`).
 - An id that came back in a later session would still be tied to its old run until `qargi local clean` removes that run. Start another agent then.
 

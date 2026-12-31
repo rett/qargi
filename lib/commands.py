@@ -1180,7 +1180,8 @@ COMMANDS = {
                          opt("--private-root", "where the run's private directory is made (default CHECK_RECORD_TMP, else TMPDIR, else /tmp)", "DIR", "dir")],
                         desc=("The order of a run: the private copies of the checks and pins are made and hashed once; the configuration is checked (exit 2 on any problem, nothing written); "
                               "the key's lock is taken (busy when another run holds it); a verdict already there is printed (pass exit 0; fail or invalid exit 1; a pending record of a run "
-                              "that died gets its interrupted fail, exit 1); otherwise a subject ref refs/check-record/subject/RUN is made, the pending record is written and signed, the "
+                              "that died gets its interrupted fail, exit 1); with --remote, a record of another commit that this one does not contain, under the same tree, base and env, in the record ref or in the ledger, "
+                              "is refused (exit 1, nothing run); otherwise a subject ref refs/check-record/subject/RUN is made, the pending record is written and signed, the "
                               "private clone is made and checked clean, and the steps run in file order. After each step the gate checks for left processes, a changed working tree, "
                               "ignored files outside the declared paths and a changed clone repository; the first that holds fails the step and ends the run. Then the final record is written, "
                               "the subject ref removed and the private directory deleted. An infrastructure error before the first step writes an aborted record (word error); a later run "
@@ -1200,21 +1201,25 @@ COMMANDS = {
                                 "It verifies every record (canonical form, fields, chain, signature against the trusted allowed signers, profile and env on the allowlists, the subject and "
                                 "the digest). It writes nothing: no record, no lock file, no directory. Open to a member."),
                           examples=["qargi gate check --repo . --commit HEAD --checks checks.txt"]),
-            "merge": verb("Gate the merge of one branch into another and land it only on a pass of the exact merge tree", [("--", ("--",)), ("MERGER", "none"), ("ARGS", "none", True)],
+            "merge": verb("Gate the merge of one branch into another, and land the commit that passed", [("--", ("--",)), ("MERGER", "none"), ("ARGS", "none", True)],
                           [opt("--repo", "the repository (required)", "DIR", "dir"), opt("--into", "the target branch, refs/heads/NAME (required)", "BRANCH"),
                            opt("--from", "the branch to merge, refs/heads/NAME (required)", "BRANCH"),
+                           opt("--message-file", "the message of the merge commit (default: Merge branch 'FROM' into INTO)", "FILE", "file"),
                            opt("--checks", "the checks file (required)", "FILE", "file"), opt("--pin", "a pin, as for run (repeat for several)", "FILE", "file"),
                            opt("--ledger", "the ledger directory", "DIR", "dir"), opt("--key", "the signing key", "FILE", "file"),
                            opt("--trust", "a directory with the three trust files", "DIR", "dir"), opt("--env", "the env id of the key (default none)", "ID"),
                            opt("--sandbox", "the sandbox profile (default default)", "ID"), opt("--profiles", "the directory of the profile files", "DIR", "dir"),
                            opt("--remote", "the remote of the record refs", "REMOTE"), opt("--private-root", "where the private directory is made", "DIR", "dir")],
-                          desc=("The merge flow of the check-record/1 spec: a preview merge commit with parents (target, source), the any-digest refusal (a fail of the same tree, base and env "
-                                "under any checks digest refuses), the gate run of the preview, a re-check of both branches and of the verdict, then the merger command after --, which must "
-                                "hold the argument {expect-tree} (replaced with the tree; {expect-base} with the base) and must refuse before any ref moves when its merge has another tree. "
-                                "A wrong call or configuration (checked as run checks it, with the target as the trusted revision) is exit 2 before the preview is made. "
-                                "The word is merged (exit 0) when the target then holds a commit with the gated tree and the parents (target, source); otherwise refused, error, "
-                                "the gate's verdict, or mismatch when the target holds something else (exit 1). After a signal while the merger runs, look at the target: it may have moved."),
-                          examples=["qargi gate merge --repo . --into develop --from feature/x --checks c.txt -- ./m.sh {expect-tree}"]),
+                          desc=("The merge flow of the check-record/1 spec. The gate makes the merge commit, with the parents (target, source) and with the name and email of your "
+                                "git configuration, tests it as run does, and starts the merger after --, which moves the target to that commit. The merger must hold {expect-commit} "
+                                "(replaced with the tested commit) and {expect-base} (with the head of the target it was made on); it builds no merge, moves the target with a "
+                                "compare-and-swap (git update-ref refs/heads/INTO COMMIT BASE), and exits non-zero when it moves nothing. The same call makes the same commit, so a "
+                                "merge that did not land can be called again. It is refused when a fail of the same tree, base and env stands under any checks digest, "
+                                "when a record of them names another commit, or when a branch moved. With --remote the gate pushes the records and asks what CI will say before the merger "
+                                "starts: CI accepts no pass under the profile none. Records that would only make CI refuse a commit that it accepts already are held back and named. A wrong call or configuration is exit 2 with nothing made. The word is merged "
+                                "(exit 0) when the target then is the tested commit; otherwise refused, error, the gate's verdict, or mismatch when the target holds something else "
+                                "(exit 1). After a signal while the merger runs, look at the target: it may have moved."),
+                          examples=["qargi gate merge --repo . --into dev --from x --checks c -- ./m.sh {expect-commit} {expect-base}"]),
             "gc-subjects": verb("Remove the subject refs of runs that have ended", [],
                                 [opt("--repo", "the repository (required)", "DIR", "dir"), opt("--ledger", "the ledger directory", "DIR", "dir")],
                                 desc=("A run keeps refs/check-record/subject/RUN in the repository while it runs, so a prune cannot take its subject; a run that died leaves it. This removes "
@@ -2603,7 +2608,7 @@ COMMANDS = {
                              desc=("For members that work in the lead's own session, on a runtime whose hook names the agent of a call: the first call that names a run ties the run and the agent to each other, "
                                    "and the guard then refuses the run to every other agent and every other run to that agent (member-run-owner). An agent that is resumed keeps its id and its run. When it is gone, "
                                    "this lets go of it: the next agent whose call names the run takes it, and the old one reaches no run until this one is cleaned. Nothing in the run changes. "
-                                   "It also clears a damaged record of the run or of the agent that held it, and names each other damaged record of an agent. Writes an audit line. qargi local clean forgets who worked in the run by itself. Not available in a member run."),
+                                   "It also clears a damaged record of the run or of the agent that held it, and names each damaged record of an agent that stays, with what settles it (a directory in the place of one is removed by hand). Writes an audit line. qargi local clean forgets who worked in the run by itself. Not available in a member run."),
                              examples=["qargi local reassign ./run"]),
             "clean": verb("Remove a collected, verified run and its temporary directory", [("RUN_DIR", "dir", True)],
                           [opt("--discard", "drop the run on purpose, including untracked files and uncommitted tracked changes, once all of it is archived in <state>/runs-archive. Also drops a run whose output holds no manifest, whose commits were never merged or whose ref comparison fails (verify's outcome is printed as a warning)"),

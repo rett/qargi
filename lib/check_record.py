@@ -1344,18 +1344,69 @@ def verify_key(ledger, key, trust, objects=None, require_objects=False, checks=N
     return verify_keydir(disk_entries(keydir), ctx)
 
 
+def _digests(ledger, tree, base, env):
+    """The checks digests of (tree, base, env) that have a key directory in the ledger, sorted."""
+    parent = os.path.join(ledger.base, tree, base or 'root')
+    try:
+        return sorted(d for d in os.listdir(parent) if HEX64_RE.fullmatch(d) and os.path.isdir(os.path.join(parent, d, env)))
+    except (FileNotFoundError, NotADirectoryError):
+        return []
+
+
+def _subject_of(entry, where, todo):
+    """The subject commit that a record names. ValueError says WHERE the record is and what is TO DO."""
+    try:
+        commit = strict_load(entry.read())['subject']['commit']
+    except (KeyError, TypeError):
+        commit = None
+    except (ValueError, RecursionError) as e:
+        raise ValueError('%s cannot be read (%s): %s' % (where, ascii(str(e))[1:-1], todo)) from e      # it can quote the file
+    if not is_oid(commit):
+        raise ValueError('%s names no subject commit: %s' % (where, todo))
+    return commit
+
+
+def subject_commits(ledger, tree, base, env, skip=False):
+    """{subject commit: checks digests} of every record of (tree, base, env), whatever its digest and its result. It checks no
+    signature. ValueError or OSError for a record that cannot be read; with SKIP it is left out."""
+    out = {}
+    for d in _digests(ledger, tree, base, env):
+        keydir = ledger.keydir(Key(tree, base, d, env))
+        for name, entry in sorted(disk_entries(keydir).items()):
+            if REC_NAME_RE.fullmatch(name):
+                try:
+                    commit = _subject_of(entry, 'the record %s of the ledger' % os.path.join(keydir, name),
+                                         'a person has to look at the file, the gate never changes or removes a record')
+                except (OSError, ValueError):
+                    if skip:
+                        continue
+                    raise
+                out.setdefault(commit, set()).add(d)
+    return out
+
+
+def mirror_subject_commits(mirror, base, env, where, skip=False):
+    """subject_commits of a Mirror; WHERE names its record ref in the ValueError."""
+    out = {}
+    for (b, d, e), principals in sorted(mirror.keys.items()):
+        for principal, entries in sorted(principals.items()) if (b, e) == (base or 'root', env) else ():
+            for name in sorted(filter(REC_NAME_RE.fullmatch, entries)):
+                try:
+                    commit = _subject_of(entries[name], 'the file %s of %s' % ('/'.join((b, d, e, principal, name)), where),
+                                         'CI refuses the tree while it is there, so a person has to take it out (Stated limits in docs/flow/gate.md)')
+                except ValueError:
+                    if skip:
+                        continue
+                    raise
+                out.setdefault(commit, set()).add(d)
+    return out
+
+
 def any_digest(ledger, tree, base, env, trust, objects=None, lock=None):
     """Spec 11.3: the verdicts of every checks digest of (tree, base, env) in the ledger -> ('fail', digest) when any is fail, else
     ('invalid', digest), else ('busy', digest), else (None, None). The digest named is the one that decided."""
-    parent = os.path.join(ledger.base, tree, base or 'root')
-    try:
-        digests = sorted(d for d in os.listdir(parent) if HEX64_RE.fullmatch(d))
-    except (FileNotFoundError, NotADirectoryError):
-        digests = []
     found = {}
-    for d in digests:
-        if not os.path.isdir(os.path.join(parent, d, env)):
-            continue
+    for d in _digests(ledger, tree, base, env):
         r = verify_key(ledger, Key(tree, base, d, env), trust, objects=objects, lock=lock)
         found.setdefault(r.verdict, d)
     for w in ('fail', 'invalid', 'busy'):
@@ -1901,8 +1952,11 @@ def principal_audit(mirror):
 
 
 class CiResult:
-    def __init__(self, verdict, reasons, notes=(), warnings=()):
+    """.evidence: a reason is a fail, or a record that is missing from the ref: what a pusher must not keep to itself."""
+
+    def __init__(self, verdict, reasons, notes=(), warnings=(), evidence=False):
         self.verdict, self.reasons, self.notes, self.warnings = verdict, list(reasons), list(notes), list(warnings)
+        self.evidence = evidence
         self.accepted = not self.reasons
 
     def lines(self, tree, base, digest, env):
@@ -1952,6 +2006,7 @@ def ci_accept(tree, parents, target, trust, digest, env, mirror, first, objects,
         for r in res.records:
             if not r.valid:
                 notes.append('%s/%s: %s' % (principal, r.name, '; '.join(r.problems)))
+    evidence = word == 'fail'
     if word != 'pass':
         reasons.append('item 4: the mirror verdict of the key is %s' % word)
     else:
@@ -1969,12 +2024,14 @@ def ci_accept(tree, parents, target, trust, digest, env, mirror, first, objects,
         if b == base and e == env and d != digest:
             w, _ = mirror_key_verdict(mirror, tree, (b, d, e), trust, objects, late)
             if w in ('fail', 'invalid'):
+                evidence = evidence or w == 'fail'
                 reasons.append('item 6: the checks digest %s of the same tree, base and env has the mirror verdict %s' % (d, w))
     for sha, data in sorted(mirror.records.items()):   # item 7, tree chain presence
         tp = _tree_prev(data)
         if tp not in (None, 'bad') and tp not in mirror.records:
+            evidence = True
             reasons.append('item 7: the record %s names in tree_prev the record %s, which is not in the mirror' % (sha, tp))
-    return CiResult(word, reasons, notes, principal_audit(mirror))
+    return CiResult(word, reasons, notes, principal_audit(mirror), evidence)
 
 
 # ---- gc-subjects (spec 13.1) ---------------------------------------------------------------------------------------------------------
