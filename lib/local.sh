@@ -2524,10 +2524,8 @@ WRAP
     MEMPKT='' PPROJ=$(project_of "$REPO" "$URL")
     if [ -n "$PPROJ" ]; then
       tc=$(dirname "$(readlink -f "$0")")/tiercontext.py
-      prel=$(timeout 3 python3 -I "$tc" repo-rel --project "$PPROJ" 2>/dev/null </dev/null) || prel=''
-      pargs=(--project "$PPROJ" --role "$ROLE")
-      [ -z "$prel" ] || pargs+=(--repo-tier "$RUN/clone/$prel")
-      [ -z "$REPO" ] || [ -z "$prel" ] || pargs+=(--checkout "$REPO")
+      pargs=(--project "$PPROJ" --role "$ROLE" --clone "$RUN/clone")
+      [ -z "$REPO" ] || pargs+=(--checkout "$REPO")
       MEMPKT=$(timeout 8 python3 -I "$tc" packet "${pargs[@]}" </dev/null) || MEMPKT=''
     fi
     # the managed member skills of the run, selected once (lib/member_skills.py prepare): the task block's SKILLS: line is written from this selection, and
