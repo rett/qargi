@@ -13,7 +13,7 @@ PATH=${PATH#"$HERMETIC/bin:"}  # the real python3: these runs write, or must not
 
 TL=$T/tool; copy_tool "$ROOT" "$TL"; cp "$ROOT/install.sh" "$ROOT/Makefile" "$TL/"; mkdir -p "$TL/completions" "$TL/man"; cp "$ROOT"/completions/* "$TL/completions/"; cp "$ROOT/man/qargi.1" "$TL/man/"
 cp -r "$ROOT/examples" "$TL/"
-VR=tests/conformance/check-record/verify-record.py; mkdir -p "$TL/${VR%/*}"; cp "$ROOT/$VR" "$TL/$VR"
+for f in verify-record.py golden/check-record-2/predicate-type; do f=tests/conformance/check-record/$f; mkdir -p "$TL/${f%/*}"; cp "$ROOT/$f" "$TL/$f"; done
 find "$TL" -name __pycache__ -prune -exec rm -rf {} +
 mkdir -p "$T/sudo"; printf '#!/bin/sh\ntouch "%s/sudo-ran"\n' "$T" > "$T/sudo/sudo"; chmod 755 "$T/sudo/sudo"; PATH=$T/sudo:$PATH
 

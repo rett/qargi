@@ -156,8 +156,10 @@ USERINFO_RE = re.compile(r"^([a-z][a-z0-9+.-]*://)[^/@\s]+@", re.I)
 SECRET_KEY = re.compile(r"token|secret|password|authorization|credential", re.I)      # the rule of lib/transfer.py scrub
 # git ls-remote of the project's remote: a bound on the question
 ASK_TIMEOUT = 60
-LEDGER_TOP = "state/check-records/check-record-1/"     # the gate's ledger below QARGI_STATE: it comes in whole or not at all (plan_ledger)
+LEDGER_TOP = "state/check-records/check-record-2/"     # the gate's ledger below QARGI_STATE: it comes in whole or not at all (plan_ledger)
+OLD_LEDGER_TOP = "state/check-records/check-record-1/"  # its records of version 1: a name there refuses a key, so they go with every copy (plan_old_ledger)
 LEDGER_LOCKS = ("lock", "append.lock")                  # the locks of a key directory and of the ledger: no state of it
+OLD_NAME_RE = re.compile(r"[0-9]{4}\.(?:log|(?:pending|pass|fail|aborted)\.json(?:\.sig)?)")
 LOG_RE = re.compile(r"[0-9]{4}\.log")                  # the log of a run of the gate, beside its records: NNNN.log
 LEDGER_HELP = "run qargi lead move-check before the move, and move the ledger with its own means (docs/flow/gate.md, The ledger and The signing key and the trust set)"
 
@@ -644,7 +646,7 @@ def allowed(cls, root, rel, project):
         "marshal": [r"state/marshal/%s\.(signers|enabled)" % P, r"state/features/\.accepted-r2-%s\.json" % P],
         "records": [r"state/features/%s-[^/]+\.json" % P],
         "release": [r"state/release/%s-[^/]+" % P, r"state/finish-intent/%s-[^/]+\.json" % P],
-        "checks": [r"state/history/%s\.jsonl" % P, r"state/check-records/check-record-1/.+"],
+        "checks": [r"state/history/%s\.jsonl" % P, r"state/check-records/check-record-[12]/.+"],
         "memory": [r"memory/[^.][^/]*(/[^./][^/]*)*"],
     }.get(cls, [])
     if not any(re.fullmatch(r, rel) for r in rules):
@@ -675,23 +677,22 @@ def not_carried(conf, state, project):
 
 
 def record_names_log(path, CR):
-    """False only when the record at path is readable and has no log field that names a log ({sha256, bytes}); a record that cannot be read or
-    parsed counts as naming one, so an unreadable file never makes a log look stray."""
+    """False only when the record at path is readable and has no log field; one that cannot be read counts as naming a log, so an unreadable file never
+    makes a log look stray."""
     try:
         fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
         with os.fdopen(fd, "rb") as f:
             if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
                 return True
             data = f.read(CR.MAX_RECORD + 1)
-        obj = json.loads(data)
-    except (OSError, ValueError, RecursionError):
+        return CR.read_record(data).obj["log"] is not None
+    except (OSError, ValueError):
         return True
-    return len(data) > CR.MAX_RECORD or not isinstance(obj, dict) or isinstance(obj.get("log"), dict)
 
 
 def ledger_strays(state):
     """[(what, why)] of the logs of the gate's ledger below the state directory that no record names, as a bundle names them (state/check-records/
-    check-record-1/TREE/BASE/DIGEST/ENV/NNNN.log): the log of the run that pending record NNNN started is named by the log field of record NNNN+1,
+    check-record-2/TREE/BASE/DIGEST/ENV/NNNN.log): the log of the run that pending record NNNN started is named by the log field of record NNNN+1,
     so a log of a run that never got one (still running, or killed) or whose record has no log (an aborted or interrupted run) is no part of the
     ledger. An export leaves such a log out and an import refuses a bundle that carries one, since a ledger that verifies holds none."""
     CR = load_lib("check_record")
@@ -736,28 +737,26 @@ def ledger_audit(CR, files):
             head = d
         elif CR.REC_NAME_RE.fullmatch(rel.rsplit("/", 1)[-1]):
             try:
-                ls, lp = CR._ledger_fields(d)
-            except (ValueError, RecursionError, KeyError, TypeError) as e:
-                broken.append("%s: its ledger_seq and ledger_prev cannot be read (%s)" % (rel, e))
-                continue
-            recs.append((ls, lp, CR.sha256(d), rel))
+                recs.append(CR.ledger_link(d) + (rel,))
+            except ValueError as e:
+                broken.append("%s: it is not readable (%s)" % (rel, e))
     by_seq = {}
     for r in recs:
         by_seq.setdefault(r[0], []).append(r)
     for ls in sorted(by_seq):
         if len(by_seq[ls]) > 1:
-            broken.append("ledger_seq %d is held by %s" % (ls, ", ".join(r[3] for r in by_seq[ls])))
+            broken.append("ledgerSeq %d is held by %s" % (ls, ", ".join(r[3] for r in by_seq[ls])))
     top = max(by_seq) if by_seq else None
     if top is not None:
         gaps = [n for n in range(top + 1) if n not in by_seq]
         if gaps:
-            broken.append("no record has ledger_seq %s" % ", ".join(str(n) for n in gaps[:10]))
+            broken.append("no record has ledgerSeq %s" % ", ".join(str(n) for n in gaps[:10]))
     for ls, lp, _, rel in recs:
         if ls == 0:
             if lp is not None:
-                broken.append("%s: ledger_seq 0 with a ledger_prev" % rel)
+                broken.append("%s: ledgerSeq 0 with a ledgerPrev" % rel)
         elif lp is None or not any(r[2] == lp for r in by_seq.get(ls - 1, [])):
-            broken.append("%s: ledger_prev names no record of ledger_seq %d" % (rel, ls - 1))
+            broken.append("%s: ledgerPrev names no record of ledgerSeq %d" % (rel, ls - 1))
     text = None
     if head is not None:
         try:
@@ -771,13 +770,13 @@ def ledger_audit(CR, files):
     elif text != "" or recs:
         m = CR.HEAD_RE.fullmatch(text)
         if not m:
-            broken.append("HEAD is not `LEDGER_SEQ SHA256 PATH`")
+            broken.append("HEAD is not `LEDGERSEQ HASH PATH`")
         elif not recs:
             broken.append("HEAD names %s, but the ledger holds no record" % m.group(3))
         else:
             hs, hsha, hrel = int(m.group(1)), m.group(2), os.path.normpath(m.group(3))
             if hs != top or not any(r[2] == hsha and r[3] == hrel for r in by_seq.get(top, [])):
-                broken.append("HEAD (%d %s) is not the record with the highest ledger_seq (%d)" % (hs, m.group(3), top))
+                broken.append("HEAD (%d %s) is not the record with the highest ledgerSeq (%d)" % (hs, m.group(3), top))
     return broken
 
 
@@ -959,7 +958,8 @@ class Export:
                     self.left_out(by_path[p], strays[by_path[p]])
                     return True
                 return n.startswith(".") or (not is_dir and n in LEDGER_LOCKS)
-            self.add_tree("checks", os.path.join(state, "check-records", "check-record-1"), "state/check-records/check-record-1", ledger_skip)
+            self.add_tree("checks", os.path.join(state, "check-records", "check-record-2"), "state/check-records/check-record-2", ledger_skip)
+            self.add_tree("checks", os.path.join(state, "check-records", "check-record-1"), OLD_LEDGER_TOP.rstrip("/"), ledger_skip)
         self.memory()
         for what, why in not_carried(conf, state, P):
             self.left_out(what, why)
@@ -1869,7 +1869,7 @@ class Import:
         return it, ["  record %s (%s): %s%s" % (name, who, it.action, note)]
 
     def plan_ledger(self, entries):
-        """The files of the gate's ledger (state/check-records/check-record-1/...), all or nothing: the records, their signatures, the logs and HEAD
+        """The files of the gate's ledger (state/check-records/check-record-2/...), all or nothing: the records, the logs and HEAD
         come in as one item, and only when this seat holds no ledger (ledger_held) and the whole ledger verifies (ledger_problem: every record of
         every key directory as qargi gate verifies a key directory, against CHECK_RECORD_TRUST or the trust set of a base commit this repository held
         before the bundle was fetched; the chain of the whole ledger and its HEAD as the gate's audit reads them). Otherwise the whole ledger is left
@@ -1892,7 +1892,7 @@ class Import:
             elif rel == "HEAD":
                 head = (f, data)
             else:
-                items.append(Item(f, self.target(f), data, "left", why="outside the layout of the ledger (check-record-1/TREE/BASE/DIGEST/ENV/)"))
+                items.append(Item(f, self.target(f), data, "left", why="outside the layout of the ledger (check-record-2/TREE/BASE/DIGEST/ENV/)"))
         if head:
             files.append(head)                         # written last
         if not files:
@@ -1915,10 +1915,27 @@ class Import:
                 lines.append("  ledger record %s: %s" % (f["rel"][len(LEDGER_TOP):], have))
         return items, lines
 
-    def ledger_dir(self):
-        """STATE/check-records/check-record-1, once no link is on the way to it."""
-        target = os.path.join(self.roots.state, LEDGER_TOP[len("state/"):].rstrip("/"))
-        shown = "records/" + LEDGER_TOP[len("state/"):]
+    def plan_old_ledger(self, entries):
+        """The files of version 1 beside the ledger (state/check-records/check-record-1/...), each on its own: written where nothing is, and kept where this
+        seat's file differs, since qargi gate goes by the name alone. Nothing here can verify them, and all that one can do is refuse a key."""
+        CR = load_lib("check_record")
+        self.ledger_dir(OLD_LEDGER_TOP)
+        items = []
+        for f, data in entries:
+            parts = f["rel"][len(OLD_LEDGER_TOP):].split("/")
+            t = self.target(f)
+            if parts != ["HEAD"] and not (len(parts) == 5 and CR.OID_RE.fullmatch(parts[0]) and (parts[1] == "root" or CR.OID_RE.fullmatch(parts[1]))
+                                          and CR.HEX64_RE.fullmatch(parts[2]) and CR.ENV_RE.fullmatch(parts[3]) and OLD_NAME_RE.fullmatch(parts[4])):
+                items.append(Item(f, t, data, "left", why="outside the layout of the ledger (check-record-1/TREE/BASE/DIGEST/ENV/)"))
+            else:
+                items.append(self.create_item(f, t, data))
+        n = sum(CR.REC_NAME_RE.fullmatch(it.f["rel"].rsplit("/", 1)[-1]) is not None and it.action != "left" for it in items)
+        return items, ["  ledger: %d record(s) of version 1 are taken along, not verified: qargi gate refuses the keys they stand under" % n] if n else []
+
+    def ledger_dir(self, top=LEDGER_TOP):
+        """The directory of TOP below the state directory, once no link is on the way to it."""
+        target = os.path.join(self.roots.state, top[len("state/"):].rstrip("/"))
+        shown = "records/" + top[len("state/"):]
         for p in (os.path.dirname(target), target):
             if os.path.islink(p):
                 self.entry_refused(shown, "link")
@@ -2025,7 +2042,7 @@ class Import:
 
     def ledger_problem(self, CR, keyed, files):
         """(why the ledger does not verify, or None, the records, the key directories, the trust it was verified against). Every key directory
-        holds only records, their signatures and logs, at least one record, and every record verifies as qargi gate verifies a key directory
+        holds only records and logs, at least one record, and every record verifies as qargi gate verifies a key directory
         (lib/check_record.py verify_keydir: its form, its chain, its profile and env and its signature) against CHECK_RECORD_TRUST, else the
         .check-record/ of its base commit, which must be one this repository held before the bundle was fetched (ledger_trusted_base); each log
         NNNN.log is the one the log field of its key's record NNNN+1 names, by sha256 and length (a log no record names is none of the ledger);
@@ -2052,9 +2069,9 @@ class Import:
         try:
             for (tree, base, digest, env), fl in sorted(keyed.items()):
                 key = "%s/%s/%s/%s" % (tree, base, digest, env)
-                odd = sorted(n for n, _, _ in fl if not (CR.REC_NAME_RE.fullmatch(n) or CR.SIG_NAME_RE.fullmatch(n) or re.fullmatch(r"[0-9]{4}\.log", n)))
+                odd = sorted(n for n, _, _ in fl if not (CR.REC_NAME_RE.fullmatch(n) or re.fullmatch(r"[0-9]{4}\.log", n)))
                 if odd:
-                    return "%s/%s is no record, signature or log of a key directory" % (key, odd[0]), 0, 0, against
+                    return "%s/%s is no record or log of a key directory" % (key, odd[0]), 0, 0, against
                 trust, no_trust = trust_of(None if base == "root" else base)
                 if trust is None:
                     return "the key %s: %s" % (key, no_trust), 0, 0, against
@@ -2222,10 +2239,12 @@ class Import:
         tops = self.memory_tops()
         me = source_of(self.a.state)                     # this seat's lead id and instance id: a record that names them comes in without its lead
         ledger = [(f, data[f["path"]]) for f in self.doc["files"] if f["class"] == "checks" and not f["rel"].endswith(".jsonl") and not done["checks"]["done"]]
-        if ledger:
-            its, ll = self.plan_ledger(ledger)
-            items["checks"] += its
-            lines["checks"] += ll
+        for top, plan in ((OLD_LEDGER_TOP, self.plan_old_ledger), (LEDGER_TOP, self.plan_ledger)):
+            entries = [e for e in ledger if e[0]["rel"].startswith(top)]
+            if entries:
+                its, ll = plan(entries)
+                items["checks"] += its
+                lines["checks"] += ll
         for f in self.doc["files"]:
             c = f["class"]
             if c in ("repo", "handoff", "answers", "library") or done[c]["done"] or (c == "checks" and not f["rel"].endswith(".jsonl")):
@@ -2354,7 +2373,7 @@ class Import:
             raise
 
     def write_ledger(self, it):
-        """The whole ledger as one directory: every file written (its bytes verified again) into CHECK-RECORD-1.qargi-import.PID beside it, then
+        """The whole ledger as one directory: every file written (its bytes verified again) into CHECK-RECORD-2.qargi-import.PID beside it, then
         renamed into place, which succeeds only where no ledger is (none, or a directory that holds locks only, which is emptied first): a ledger that appeared meanwhile is a conflict
         and nothing of the bundle's is left in it."""
         os.makedirs(os.path.dirname(it.target), mode=0o700, exist_ok=True)
