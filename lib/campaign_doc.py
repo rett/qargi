@@ -93,7 +93,7 @@ def decode(raw):
 
 
 def _decode(raw, *, max_bytes, max_values, max_depth):
-    """max_depth bounds the decoder's recursion before anything is allocated."""
+    """max_depth is counted on the text first, so it bounds the decoder's recursion."""
     _need(type(raw) is bytes, "invalid-json", "input must be UTF-8 bytes", "$")
     _need(len(raw) <= max_bytes, "bounds", "spec byte budget exceeded", "$")
     try:

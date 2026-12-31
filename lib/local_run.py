@@ -595,7 +595,7 @@ def release_lock(held):
 
 
 def recheck_source(home, to, real):
-    """A run waits for the lock without a bound, and the source can be replaced in that time: a check made before the wait says nothing after it. The
+    """The wait for the lock can be long (without --wait it has no bound), and the source can be replaced in it: a check made before says nothing after it. The
     message names the declared path, never a real one."""
     why = P.home_source_problem(home["doc"], home["runtime"])
     if why:
@@ -712,7 +712,7 @@ def load_copy(home, to, src):
 
 
 def prepare_copies(home, plan, sig=None):
-    """{to: bytes}. A token that would not outlast the run's bound plus the margin is refreshed at most once in a run, then refused. Nothing is made here."""
+    """{to: bytes}. A token that would not outlast the run's bound plus the margin is refused; where the link declares a refresh, it is tried once in a run first (needs sig)."""
     out = {}
     for to, src in home["copies"]:
         data, left = load_copy(home, to, src)
@@ -743,7 +743,7 @@ def refresh_note(home, why):
 def refresh_signin(home, to, src, plan, sig, data, left, need):
     """Take the lock, read the source again (another run may have refreshed it), else run the declared command, once in a run. The child gets the lock's
     descriptor and the lane record names it as the member, so a runner killed with SIGKILL leaves the lane held until the refresh ends. Its output can
-    carry tokens: it is discarded. Returns (copy bytes, seconds left), or refuses with the cause refresh-failed."""
+    carry tokens: it is discarded. Returns (copy bytes, seconds left); a failed command refuses with the cause refresh-failed."""
     spec = home["private"][to]["refresh"]
     frm = home["from"][to]
     home["refresh_tried"].add(to)
@@ -867,7 +867,7 @@ def make_copies(fd, home, data):
 
 
 def make_home(run, home, data=None):
-    """Call it with the lock held: each source is checked again after any wait and linked by the real path planned."""
+    """Call it with the lock held: each link's source is checked again after any wait and linked by the real path planned."""
     for to, src in home["links"]:
         recheck_source(home, to, src)
     fd = home_dir_fd(run, home, True)
@@ -981,7 +981,7 @@ def clear_home(run, home, names):
 
 
 def moved_copies(run, home, to, remove):
-    """By the sha256 of the copy as written, no link followed. The paths found, never a content."""
+    """By the sha256 of the copy as written, no link followed; with remove they are unlinked too. The paths found, never a content."""
     import hashlib
     want, size = home["copy_sum"].get(to), home["copy_len"].get(to)
     if want is None or size is None:
@@ -1133,7 +1133,7 @@ def apply_set(doc, add):
 
 
 def plan_run_config(disp, doc, run, home, project, cls, runtime, chosen=(), declared=None, budget=None):
-    """data is None when the run gets no file; `baseline` stays the definition's own. Nothing is written, and the project's answers are not read again."""
+    """data is None when the run gets no file; `baseline` stays the definition's own. Nothing is written; the project's run options and instruction budget are the caller's, not read again."""
     rc = disp.get("run_config")
     if rc is None:
         return None
@@ -1352,7 +1352,7 @@ def launch_tmp(store, run, real=True, *, expected_row=None, command=False):
     if expected_row is None:
         row = store.registry()
     else:
-        # This shared registry lock can block: check both directories and the token only after it returns, with no further registry wait.
+        # This shared registry lock can block: check both directories and the token only after it returns; only a remount reads the registry again.
         row = store.authority(active=True)
         if command:
             store.require_lock()
@@ -1509,7 +1509,7 @@ def drift_check(run, project, runtime, cls):
 
 
 def drift_after_lock(plan, run):
-    """The wait for the lock has no bound, and the runtime or the profile may have changed in that time."""
+    """The wait for the lock can be long, and the runtime or the profile may have changed in that time."""
     found = drift_check(run, plan["project"], plan["runtime"], plan["class"])
     if found is None:
         return
@@ -1523,7 +1523,7 @@ def drift_after_lock(plan, run):
 
 
 def build(run, project, runtime, cls, task_file, model, effort, timeout, keep, dry=False):
-    """Nothing is written. A real run (dry false) needs the run's lifecycle record."""
+    """Nothing of the run is written; keep collects the private copy of a pack's executable. A real run (dry false) needs the run's lifecycle record."""
     if not os.path.isfile(os.path.join(run, "refs.before")) or not os.path.isdir(os.path.join(run, "clone")):
         fail("run needs a RUN dir made by qargi local prepare", 1)
     out = os.path.join(run, "out")
@@ -2278,7 +2278,7 @@ def inspection_env():
 
 
 class InspectionBudget:
-    """One budget for the clone and all populated submodules."""
+    """One budget for the clone and all its submodules, retained ones too."""
     def __init__(self):
         self.deadline = time.monotonic() + WORKTREE_TIMEOUT
         self.entries = INSPECTION_ENTRIES_MAX
@@ -2735,7 +2735,7 @@ def apply_proof(applied):
 
 
 def resumed_product(store, pending, live):
-    """Also after recursive removal began: every surviving mail is checked against the private intent."""
+    """Also after recursive removal began: every surviving mail is checked against the private intent, or against the private apply when the intent has no proof."""
     row = store.authority()
     A.need(row.get("class") == "write", "not a lifecycle write run")
     deleting = pending["phase"] == "deleting"
@@ -3329,7 +3329,7 @@ def report_blocked(text):
 
 
 def package(run, out, plan, report, text, outcome, code, started, seconds, previous):
-    """Written only when the lead's registry names the run; it claims no test and no verdict."""
+    """Written only when the lead's registry names the run; its only gate is the lead's secret scan: it claims no test and no review verdict."""
     pk = plan["package"]
     rec = {"manifest": None, "state": "none", "why": None}
     if not pk["registered"]:
@@ -3521,7 +3521,7 @@ def prepare_sandbox(plan, run):
 
 
 def start_runtime(plan, argv, *, stdin, stdout, stderr, locks=(), refresh=None, final=None):
-    """The bwrap child is the session leader for the lane, attempt and timeout. The command goes only in the helper's spec."""
+    """The child, bwrap where there is a sandbox, is the session leader for the lane, attempt and timeout. In the sandbox the command goes only in the helper's spec."""
     cwd, env, source = refresh or (plan["cwd"], plan["env"], None)
     options = dict(stdin=stdin, stdout=stdout, stderr=stderr, start_new_session=True, close_fds=True)
     row = plan["box_row"]
@@ -3536,7 +3536,7 @@ def start_runtime(plan, argv, *, stdin, stdout, stderr, locks=(), refresh=None, 
     try:
         box = process_view(plan, row)
         if refresh:
-            # The refresh gets just the locked sign-in and its scratch directory, with no access to member output.
+            # The refresh can write only the locked sign-in and its scratch directory, and has no access to member output.
             box.binds = {p: mode for p, mode in box.binds.items() if mode == "ro" and
                          p != row["run"] and not sandbox.gate.inside(p, row["run"])}
             box.binds[os.path.dirname(cwd)] = "rw"
@@ -4109,7 +4109,7 @@ def run_started(plan, run, store, dispatch_state, sig, pre=None):
             if home:
                 if pre is None:
                     locks = take_lock(home, plan["runtime"], sig)   # held until the links are gone
-                drift_after_lock(plan, run)              # the wait has no bound: what was checked before it is checked again
+                drift_after_lock(plan, run)              # the wait can be long: what was checked before it is checked again
                 data = prepare_copies(home, plan, sig) if home.get("copies") else {}   # a token that would end inside the run's bound is refused here
                 made = make_home(run, home, data)
                 data.clear()
@@ -4282,7 +4282,7 @@ def run_started(plan, run, store, dispatch_state, sig, pre=None):
                 outcome = "refused"                      # untracked files are only reported
     if staged:
         report, text = finish_report(run, out, fin, previous)
-    elif fin:                                            # the member was never started: an earlier report stays set aside
+    elif fin:                                            # the member was never started: an earlier report is kept, set aside or in its place
         report, text = {"final_message": fin["path"], "report": None, "bytes": None, "state": "none", "kept": None, "previous": "kept" if previous else "none",
                         "why": "the member was not started"}, None
     else:
@@ -4317,7 +4317,7 @@ def run_started(plan, run, store, dispatch_state, sig, pre=None):
     if rh:
         rec["report_sha256"] = rh
     rc = plan["run_config"]
-    if rc:                                                 # names only, never the file
+    if rc:                                                 # never the servers' addresses, which the file holds
         rec["run_config"] = {"file": rc["path"] if rc["data"] is not None else None, "role": rc["role"], "tools": rc["tools"]}
         if rc["baseline"]:
             rec["run_config"]["baseline"] = rc["baseline"]

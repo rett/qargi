@@ -82,7 +82,7 @@ confirm_words() {
   [ -n "$w" ] || return 1
   printf '%s' "$w"
 }
-# refused before anything is asked or read (exit 2); a check that cannot tell is refused too (fail closed)
+# refused before anything is asked or changed (exit 2); a check that cannot tell is refused too (fail closed)
 member_refuse() {
   local mrc=0
   python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import marshal_refs; sys.exit(0 if marshal_refs.in_member_run() else 3)' "$here" || mrc=$?
@@ -114,7 +114,7 @@ step() {
   QARGI_NESTED='' "$qargi" "$@" --plan "$tok" --approved "$approval" 2>&1 | tail -4
 }
 
-lead_state() { # sets: INST AGENT AVER HAS_TOOL HAS_PUSH HAS_MEMBERS VAULT DEPVAULTS
+lead_state() { # sets: INST AGENT AVER HAS_TOOL HAS_PUSH MEMBERS DEPVAULTS
   INST=$(jq -c --arg n "$LEAD" '.[$n] // empty' "$REG" 2>/dev/null)
   AGENT='' AVER='' HAS_TOOL='' HAS_PUSH='' DEPVAULTS=''
   [ -n "$INST" ] || return 0

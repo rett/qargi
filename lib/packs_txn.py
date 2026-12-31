@@ -261,7 +261,7 @@ def baseline_of(files, execs):
 
 
 def fork_files(kind, cur, cur_exec, base):
-    """A changed mode counts as a difference."""
+    """A changed mode counts as a difference, except in a tool, which has no executable file."""
     if not isinstance(base, dict) or not isinstance(base.get("files"), dict):
         return []
     bf, bx = base["files"], set(base.get("exec") or [])
@@ -409,7 +409,7 @@ def private_dir(prefix):
 
 
 class Gen:
-    """path is the pack: a skill's directory, a tool's file."""
+    """path is the pack: a directory, or a tool's file."""
 
     def __init__(self, where, kind, name, content, rec, txn=None, bind_exec=True):
         self.kind, self.name = kind, name
@@ -957,7 +957,7 @@ def git_origin(res, baseline):
 
 
 def registry_usage(o, kind, src, verb):
-    """Before anything is read."""
+    """Before the draft is read."""
     if kind != "tool":
         fail("--registry-entry goes with qargi tool import FILE (the draft discover install wrote)", 2)
     if o.url_like(src) or o.ref or o.commit or o.path:
@@ -1062,10 +1062,10 @@ def cmd_import(o):
     verb = "%s import" % kind
     require_lead(verb)
     if o.registry_entry is not None:
-        registry_usage(o, kind, src, verb)       # before anything is read
+        registry_usage(o, kind, src, verb)       # before the draft is read
     if o.draft and kind != "tool":
         fail("--draft goes with qargi tool import FILE (a tool draft, as qargi discover install prints it)", 2)
-    live_draft(o, verb, src)                     # before anything is read: a member's draft comes from its run, never from a working copy
+    live_draft(o, verb, src)                     # before the source is read: a member's draft comes from its run, never from a working copy
     compat = compat_given(o)
     check_capability(o)
     select_research(o, verb)

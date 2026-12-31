@@ -52,7 +52,7 @@ def has_line_break(s):
 
 
 def has_control(s):
-    """C0, DEL or C1."""
+    """C0, DEL, C1 or a line break."""
     return any(ord(c) < 32 or 127 <= ord(c) < 160 for c in s) or has_line_break(s)
 
 
@@ -159,7 +159,7 @@ def not_gates(af):
 
 
 def select(gates, tiers):
-    """The tiers in the order named, each in the order declared."""
+    """The tiers in the order named, each in the order declared; covered_by is in a row that declares it."""
     return [dict({"name": g["name"], "tier": g["tier"], "command": command_line(g["command"])}, **({"covered_by": g["covered_by"]} if "covered_by" in g else {}))
             for t in tiers for g in gates if g["tier"] == t]
 

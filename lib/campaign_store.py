@@ -387,7 +387,7 @@ class Store:
                     durability="not-assessed")
 
     def commit(self, document, *, create=False, expected_head=None):
-        """Publishes a child, or settles a retry that is exactly the current head; Error.details always has publication and durability."""
+        """Publishes the first revision or a child, or settles a retry that is exactly the current head; Error.details always has publication and durability."""
         publication = "not-assessed"
         parent_settling = False
         try:

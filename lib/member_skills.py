@@ -181,7 +181,7 @@ def compatible(declared, project, runtime):
 
 
 def selection(project, role, runtime, comp=None):
-    """Read only. The full file identity is compared to the copy that passed review."""
+    """Read only. The facts bind each file and approval; qualify() reviews the copy made from the bodies returned here."""
     conf = paths.conf()
     comp = comp or P.compose(runtime, 'local', project)
     dest = destination(comp)
@@ -654,7 +654,7 @@ def _snapshot_facts(path):
 
 
 def snapshot_approval(project, role, runtime, name, state=None):
-    """The approved hash the newest snapshot froze, "" when it leaves the skill out, None when there is no snapshot. One that does not read is no evidence."""
+    """The approved hash the newest snapshot froze, "" when it leaves the skill out, None when there is no snapshot or the opt-in is off. One that does not read is no evidence."""
     try:
         if not enabled(project):
             return None
@@ -813,7 +813,7 @@ _INDICATORS = tuple('-?:,[]{}#&*!|>\'"%@`')       # a first character that makes
 
 
 def _plain_name(value):
-    """'' for a YAML null; None for any form that is not a plain or simply quoted scalar on one line."""
+    """'' for an empty value; None for any form that is not a plain or simply quoted scalar on one line."""
     m = re.fullmatch(r'''(?:"([^"\\]*)"|'([^']*)')(?:[ \t]+#.*)?''', value)
     if m:
         return m.group(1) if m.group(1) is not None else m.group(2)
@@ -969,7 +969,7 @@ def _same(name):
 
 
 def prepared(request, clone, base_sha):
-    """{selected: None or {names, digest}, checkout, unlisted: reason or None, collisions}. A selection beside a checkout whose skills could not all be listed
+    """{selected: None or {names, digest}, checkout, unlisted: reason or None, collisions, and member_skills: the notice when there is one}. A selection beside a checkout whose skills could not all be listed
     refuses (Invalid)."""
     selected = notice = None
     if request is not None:

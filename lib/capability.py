@@ -2,8 +2,8 @@
 """qargi capability: the record of what a project's agents must be able to do, one event file per project (STATE/capabilities/PROJECT.jsonl).
 
 Usage: qargi help capability. The file is replaced whole under an exclusive lock. A need in words, a decision, a closure and a
-supersession share a transition id (txn) with their audit line: a call stopped between the two is finished by the same call again. Only the typed --terms and,
-with --online, a named candidate ID leave the host, never the need."""
+supersession share a transition id (txn) with their audit line: a call stopped between the two is finished by the same call again. Only
+with --online does anything leave the host: the typed --terms and a named candidate ID, never the need."""
 import fcntl, hashlib, json, os, re, secrets, stat, sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))

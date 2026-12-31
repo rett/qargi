@@ -54,7 +54,7 @@ def sha256_bytes(b):
 
 
 def stage(src, dst):
-    """Returns the failures: a symbolic link or a special file is not copied; .git and .pack.json are left out without a word."""
+    """Returns the failures: a symbolic link or a special file is not copied; .git directories and the top .pack.json are left out without a word."""
     bad = []
     os.makedirs(dst, mode=0o700)
     for dp, dns, fns in os.walk(src, followlinks=False):

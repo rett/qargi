@@ -276,7 +276,7 @@ def prepare(inp):
 
 
 def roots(inp):
-    """(state realpath, live dir, the project's render directory, the staging directory); refuses what resolves outside the state directory."""
+    """(state realpath, live dir, the project's render directory, which holds the staging directories too); refuses what resolves outside the state directory."""
     project = inp["project"]
     if not NAME_RE.match(project) or ".." in project:
         die("not a project name: " + project)

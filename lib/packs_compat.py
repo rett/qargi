@@ -2,7 +2,7 @@
 """Which providers may use a pack: its compatible_providers (runtime names, family names, or "any") against the runtime a project uses.
 
 packs_compat.py valid JSON: exit 0, or 2 and the problem. packs_compat.py check PROJECT SURFACES JSON [--conf DIR]: exit 0 compatible, 1 with the reason
-(the pack is skipped), 2 no valid declaration. A name need not exist: one that matches nothing only skips the pack."""
+(the pack is skipped), 2 no valid declaration, or usage. A name need not exist: one that matches nothing only skips the pack."""
 import json
 import os
 import re
