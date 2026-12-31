@@ -720,7 +720,7 @@ class OldRef(unittest.TestCase):
         self.assertFalse([r for r in w.refs(w.repo) if r.startswith(self.PRIVATE) or r.startswith('refs/check-record/1/')])
 
     def test_a_ref_that_only_ends_in_the_name(self):
-        """N1: ls-remote also gives refs/heads/refs/check-record/1/<tree>."""
+        """ls-remote also gives refs/heads/refs/check-record/1/<tree>."""
         w = World(self)
         for ref in (w.ref, w.old):
             w.plant({'x': b'x\n'}, ref='refs/heads/' + ref)
@@ -749,7 +749,7 @@ class OldRef(unittest.TestCase):
         self.assertIsNone(w.remote_tip())
 
     def test_a_ref_where_the_directory_goes(self):
-        """M6: refs/check-record/2 on the server leaves no place for the refs below it."""
+        """A ref refs/check-record/2 on the server leaves no place for the refs below it."""
         w = World(self)
         w.run(A)
         git(w.rem, 'update-ref', 'refs/check-record/2', w.b0)

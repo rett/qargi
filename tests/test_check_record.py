@@ -764,9 +764,9 @@ class TrustSet(unittest.TestCase):
             'non-ASCII': dict(f, envs='né\n'.encode()),
             'signer with a comment': dict(f, allowed_signers=(line_a + ' comment\n').encode()),
             'signer other namespace': dict(f, allowed_signers=line_a.replace('check-record/2', 'qargi-marshal').encode() + b'\n'),
-            'signer of version 1 (M7)': dict(f, allowed_signers=line_a.replace('check-record/2', 'check-record/1').encode() + b'\n'),
-            'one key, two principals (M4)': dict(f, allowed_signers=(line_a + '\n' + line_a.replace(A, B)).encode() + b'\n'),
-            'one key, two principals, turned (M4)': dict(f, allowed_signers=(line_a.replace(A, B) + '\n' + line_a).encode() + b'\n'),
+            'signer of version 1': dict(f, allowed_signers=line_a.replace('check-record/2', 'check-record/1').encode() + b'\n'),
+            'one key, two principals': dict(f, allowed_signers=(line_a + '\n' + line_a.replace(A, B)).encode() + b'\n'),
+            'one key, two principals, turned': dict(f, allowed_signers=(line_a.replace(A, B) + '\n' + line_a).encode() + b'\n'),
             'signer not ed25519 blob': dict(f, allowed_signers=('%s namespaces="check-record/2" ssh-ed25519 AAAA\n' % A).encode()),
             'signer bad principal': dict(f, allowed_signers=line_a.replace(A, '-x').encode() + b'\n'),
             'no signer': dict(f, allowed_signers=b'# nobody\n'),
@@ -1872,7 +1872,7 @@ class CiAcceptance(unittest.TestCase):
             C.GitRepo(cut).ci(self.w.s1, key.digest, 'none', self.w.b0, tip=tip, old_tip=None)
         rc, out, err = verifier('ci', '--repo', cut, *args, '--record-ref', tip, '--old-record-ref', 'none')
         self.assertEqual((rc, out), (2, ''), err)
-        # M2: the ref of version 1 is cut
+        # the ref of version 1 is cut
         old = git(self.w.repo, 'commit-tree', git(self.w.repo, 'mktree', data=b''), '-m', 'old')
         old = git(self.w.repo, 'commit-tree', git(self.w.repo, 'mktree', data=b''), '-m', 'old', '-p', old)
         git(self.w.repo, 'update-ref', 'refs/check-record/1/%s' % self.tree, old)
@@ -2036,7 +2036,7 @@ class RecordFile(unittest.TestCase):
         self.assertEqual(C.read_record(sealed(body, w.sign(A, pae(body)))).obj, obj)
 
     def test_signatures_that_sign_no_record(self):
-        """M8. An allowed_signers line can only hold an ssh-ed25519 key, so the kind is refused before any trust is asked."""
+        """An allowed_signers line can only hold an ssh-ed25519 key, so the kind is refused before any trust is asked."""
         w = World(self, signers=(A,))
         key, out = w.run('pass')
         body = payload(out[1][1])
@@ -2095,8 +2095,8 @@ class OldRecords(unittest.TestCase):
         plain = self.commit({'x': b''})
         base = self.key.base
         for name, tip, accepted in (
-                ('there', first, False), ('taken away on top (M1)', self.commit({}, first), False),
-                ('only under a second parent (M1)', self.commit({}, plain, first), False),
+                ('there', first, False), ('taken away on top', self.commit({}, first), False),
+                ('only under a second parent', self.commit({}, plain, first), False),
                 ('a pass', self.commit({self.at.replace('fail', 'pass'): b'{}'}), False), ('another file below', self.commit({base + '/x/none/y/z': b''}), False),
                 ('no record at all', plain, True), ('another base', self.commit({self.at.replace(base, 'b' * 40): b'{}'}), True),
                 ('another env', self.commit({self.at.replace('/none/', '/e2e/'): b'{}'}), True)):
@@ -2121,7 +2121,7 @@ class OldRecords(unittest.TestCase):
                 self.assertIn(rc, (1, 2), out + err)
 
     def test_the_decision_is_for_the_given_ids(self):
-        """N3: what is on the server, or in the local refs, does not count beside the ids that are handed in."""
+        """What is on the server, or in the local refs, does not count beside the ids that are handed in."""
         w = self.w
         tip = git(w.repo, 'rev-parse', 'refs/check-record/2/' + self.tree)
         old = self.commit({self.at: b'{}'})
