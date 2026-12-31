@@ -1180,7 +1180,8 @@ COMMANDS = {
                          opt("--private-root", "where the run's private directory is made (default CHECK_RECORD_TMP, else TMPDIR, else /tmp)", "DIR", "dir")],
                         desc=("The order of a run: the private copies of the checks and pins are made and hashed once; the configuration is checked (exit 2 on any problem, nothing written); "
                               "the key's lock is taken (busy when another run holds it); a verdict already there is printed (pass exit 0; fail or invalid exit 1; a pending record of a run "
-                              "that died gets its interrupted fail, exit 1); otherwise a subject ref refs/check-record/subject/RUN is made, the pending record is written and signed, the "
+                              "that died gets its interrupted fail, exit 1); with --remote, a record of another commit under the same tree, base and env, in the record ref or in the ledger, "
+                              "is refused (exit 1, nothing run); otherwise a subject ref refs/check-record/subject/RUN is made, the pending record is written and signed, the "
                               "private clone is made and checked clean, and the steps run in file order. After each step the gate checks for left processes, a changed working tree, "
                               "ignored files outside the declared paths and a changed clone repository; the first that holds fails the step and ends the run. Then the final record is written, "
                               "the subject ref removed and the private directory deleted. An infrastructure error before the first step writes an aborted record (word error); a later run "
@@ -1215,7 +1216,7 @@ COMMANDS = {
                                 "compare-and-swap (git update-ref refs/heads/INTO COMMIT BASE), and exits non-zero when it moves nothing. The same call makes the same commit, so a "
                                 "merge that did not land can be called again. It is refused when a fail of the same tree, base and env stands under any checks digest, "
                                 "when a record of them names another commit, or when a branch moved. With --remote the gate pushes the records and asks what CI will say before the merger "
-                                "starts: CI accepts no pass under the profile none. A wrong call or configuration is exit 2 with nothing made. The word is merged "
+                                "starts: CI accepts no pass under the profile none. Records that would only make CI refuse a commit that it accepts already are held back and named. A wrong call or configuration is exit 2 with nothing made. The word is merged "
                                 "(exit 0) when the target then is the tested commit; otherwise refused, error, the gate's verdict, or mismatch when the target holds something else "
                                 "(exit 1). After a signal while the merger runs, look at the target: it may have moved."),
                           examples=["qargi gate merge --repo . --into dev --from x --checks c -- ./m.sh {expect-commit} {expect-base}"]),

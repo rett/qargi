@@ -946,3 +946,47 @@ fx_O35() {
   done
   return 0
 }
+
+# O36 (E4 condition 15) --remote with a record of another commit under the same tree, base and env in the record ref, whatever its digest:
+# `refused`, nothing recorded or pushed, and CI still accepts that commit. A pass that the ledger has stays the answer.
+fx_O36() {
+  local ca x d tip
+  o_setup_k
+  mkchecks 'a true\n' "$W/ca"; ca=$CHECKS; d=$(digest "$ca")
+  x=$(mkct "$REPO" "$TREE_SK" 'another commit with this tree and base' "$BK") && cr_git -C "$REPO" update-ref refs/heads/other "$x" || fail "cannot make the commit"
+  gate run --commit "$x" --checks "$ca" --ledger "$FX/ledger-x" --key "$KEY2"
+  expect_status 0 pass
+  gate run --commit "$SK" --checks "$ca" --remote "$REM"
+  expect_status 0 pass
+  tip=$(o_tip "$TREE_SK")
+  mkchecks 'a true\n# b\n' "$W/cb"
+  for ca in "$ca" "$CHECKS"; do
+    gate run --commit "$x" --checks "$ca" --ledger "$L2" --key "$KEY2" --remote "$REM"
+    expect_status 1 refused
+    expect_eq "$(ledger_files "$L2")" "" "the records of the second ledger"
+    expect_eq "$(o_tip "$TREE_SK")" "$tip" "the record ref"
+  done
+  o_ci "$SK" "$BK" "$d"
+  o_expect_ci accepted pass
+  gate run --commit "$x" --checks "$W/ca" --ledger "$FX/ledger-x" --key "$KEY2" --remote "$REM"
+  expect_status 0 pass
+  expect_eq "$(o_tip "$TREE_SK")" "$tip" "the record ref after the call that has its pass"
+}
+
+# O37 (E4 condition 15) the record of another commit is in the ledger only, made without a remote: a run with one would push it, so `refused`
+# with nothing recorded or pushed. Without --remote the run goes on.
+fx_O37() {
+  local x
+  o_setup
+  x=$(mkct "$REPO" "$TREE_S1" 'another commit with this tree and base' "$B0") || fail "cannot make the commit"
+  mkchecks 'a true\n' "$W/ca"
+  gate run --commit "$x" --checks "$CHECKS"
+  expect_status 0 pass
+  mkchecks 'a true\n# b\n' "$W/cb"
+  gate run --commit "$S1" --checks "$CHECKS" --remote "$REM"
+  expect_status 1 refused
+  expect_eq "$(ledger_files | grep -c 'json$')" 2 "the number of records in the ledger"
+  expect_eq "$(o_tip "$TREE_S1")" "" "the record ref"
+  gate run --commit "$S1" --checks "$CHECKS"
+  expect_status 0 pass
+}

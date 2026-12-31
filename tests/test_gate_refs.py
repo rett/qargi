@@ -454,6 +454,24 @@ class Push(unittest.TestCase):
             self.assertEqual(new[name], old[name])
         self.assertEqual(set(new) - set(old), {w.b0})
 
+    def test_judge_holds_a_push(self):
+        """The judge is asked with the fetched tip, the commit to be pushed and what that commit adds; its text stops the push."""
+        w = World(self)
+        w.run()
+        asked = []
+        res, msgs = w.push(judge=lambda *a: asked.append(a) or 'why')
+        self.assertEqual((res.status, res.ok, res.detail, msgs), ('held', False, 'why', []))
+        self.assertIsNone(w.remote_tip())
+        self.assertEqual((asked[0][0], asked[0][2]), (None, w.ledger_files(A)))
+        self.assertEqual(w.tree_files(asked[0][1], w.home[A]), w.ledger_files(A))
+        self.assertEqual(w.push()[0].status, 'pushed')
+        tip, before = w.remote_tip(), w.ledger_files(A)
+        w.run(variant=1)
+        res, _ = w.push(judge=lambda *a: asked.append(a))
+        self.assertEqual(res.status, 'pushed')
+        new = {p: d for p, d in w.ledger_files(A).items() if p not in before}
+        self.assertEqual(asked[1], (tip, w.remote_tip(), new))
+
     def test_conflict_is_never_pushed(self):
         """Fixture O04: the remote holds other bytes at the path of this ledger's 0001.pass.json: nothing is pushed, the remote and
         the ledger are unchanged, and the path is reported."""

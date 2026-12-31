@@ -355,6 +355,13 @@ run rgate "$T/LR5" --checks "$T/pass" --remote "$BR3"
 { [ "$RC" = 0 ] && word pass && grep -q 'other bytes' "$T/e" && [ "$(rtip "$BR3")" = "$planted" ] \
   && [ "$(git -C "$BR3" cat-file blob "$planted:$rel/$PA/0001.pass.json")" = planted ]; } \
   && ok "a conflict with the remote's mirror is reported, nothing is pushed over it, the run still passes" || { no "conflict (rc=$RC) tip=$(rtip "$BR3")"; shown; }
+# a shallow clone does not have the base, which holds the trust set: the message says to fetch it, with and without --remote
+git clone -q --depth 1 -b "$(g for-each-ref --points-at "$S1" --count=1 --format='%(refname:short)' refs/heads)" "file://$R" "$T/shallow" 2>/dev/null
+for a in "" "--remote $BR"; do
+  # shellcheck disable=SC2086
+  run gate run --repo "$T/shallow" --ledger "$T/LR7" --private-root "$PR" --key "$KEY" --profiles "$P" --checks "$T/pass" --sandbox none --commit "$S1" $a
+  { [ "$RC" = 2 ] && [ ! -e "$T/LR7" ] && grep -q 'is not in the repository: fetch the base (git fetch --unshallow' "$T/e"; } && ok "a shallow clone${a:+, --remote}: exit 2, and the message says to fetch the base" || { no "a shallow clone $a (rc=$RC)"; shown; }
+done
 # an invalid remote is a usage error, before anything is written
 run rgate "$T/LR6" --checks "$T/pass" --remote -x
 { [ "$RC" = 2 ] && [ ! -e "$T/LR6" ] && ! grep -q '^check-record/1' "$T/o"; } && ok "--remote -x is a usage error, exit 2, nothing written" || { no "--remote -x (rc=$RC)"; shown; }
@@ -559,7 +566,7 @@ sys.exit(G.main(sys.argv[3:]))
 EOF
 sig() { # LEDGER MOMENTS VERB ARGS...
   local l=$1 when=$2 v=$3; shift 3
-  run python3 -I "$T/sig.py" "$ROOT/lib" "$when" "$v" --repo "$R" --ledger "$l" --private-root "$PR" --key "$KEY" --profiles "$P" --checks "$T/pass" --sandbox none "$@"
+  run python3 -I "$T/sig.py" "$ROOT/lib" "$when" "$v" --repo "$R" --ledger "$l" --private-root "$PR" --key "$KEY" --profiles "$P" --checks "$T/pass" --sandbox "${SB:-none}" "$@"
 }
 stopped() { # LEDGER RESULTS MESSAGE WHAT: 143, that message, those records, and neither a traceback nor a private directory left
   { [ "$RC" = 143 ] && grep -qF "stopped by signal 15: $3" "$T/e" && ! grep -q Traceback "$T/e" && [ -z "$(ls -A "$PR")" ] \
@@ -621,6 +628,25 @@ mtip=$(git -C "$BRM" rev-parse -q --verify "refs/check-record/1/$MT2^{commit}" 2
   && ok "the mirror holds the pending and the pass record, and the repository keeps the same tip" || no "the mirror: $(git -C "$BRM" ls-tree -r --name-only "$mtip" 2>/dev/null | tr '\n' ' ')"
 [ "$(rrefs "$BRM")" = "$(printf '%s\nrefs/check-record/1/%s %s' "$remm_before" "$MT2" "$mtip" | LC_ALL=C sort)" ] \
   && ok "the merge's push adds the record ref only: no branch or tag of the remote is changed, added or removed" || no "the remote's refs: $(rrefs "$BRM" | tr '\n' ' ')"
+# a merge that a signal stops says that records may be missing on the remote, and the way that it names brings them there
+g update-ref refs/heads/tgts "$S1"
+sigm() { # LEDGER MOMENTS: a merge with --remote, with a remote of its own
+  SRM=$1.git; [ -e "$SRM" ] || mkbare "$SRM" || no "cannot make the bare remote"
+  SB=default sig "$1" "$2" merge --into tgts --from src --remote "$SRM" -- "$T/merger" "$R" tgts '{expect-commit}' '{expect-base}'
+}
+while IFS='|' read -r n when results way; do
+  sigm "$T/LS$n" "$when"
+  stopped "$T/LS$n" "$results" "nothing is merged. Records of this tree may be missing on $T/LS$n.git: $way" "merge --remote, a signal at $when: the message says what may be missing"
+done <<EOF
+10|final|pending pass|the same call again pushes them
+11|push|pending pass|the same call again pushes them
+12|abort,final|pending aborted|the same call again pushes them
+13|pending|pending|\`qargi gate run --remote\` on the merge commit
+EOF
+g for-each-ref --format='delete %(refname)' refs/check-record/subject/ | g update-ref --stdin
+sigm "$T/LS10" none
+{ [ "$RC" = 0 ] && word merged && [ "$(git -C "$SRM" for-each-ref --format='%(objectname)' refs/check-record/1/ | wc -l)" = 1 ] && ! grep -q 'may be missing' "$T/e"; } && ok "and the same call pushes them and lands" || { no "the same call after the signal (rc=$RC)"; shown; }
+g update-ref refs/heads/tgts "$S1"
 else
   echo "skip gate merge --remote: unprivileged namespaces (bwrap) are not available here, and it lands no pass under the profile none"
 fi

@@ -18,7 +18,8 @@ The commit M that is tested is the commit that lands. The order (spec 12):
      commit of each. Nothing is run, recorded or landed, and no key directory is made.
   4. Gate. gate.Gate configured on M and executed as run is. The refusal of another commit is applied again under the per-key lock,
      and with --remote to the fetched record ref too (Gate.guard). A verdict other than pass is that word (exit 1), and nothing is merged.
-  5. Re-check. With --remote, what CI will say of M (ci_look). Then both refnames are resolved again, the key's verdict is verified again,
+  5. Re-check. With --remote, the push and what CI will say of M (ci_look); records that would only make CI refuse an M that it accepts now
+     stay in the ledger (judge). Then both refnames are resolved again, the key's verdict is verified again,
      and both refusals of step 3 are applied again: anything but a pass of M is `refused`. The pass of (T, O) stays in the ledger.
   6. Land. Every argument {expect-commit} of the merger is replaced by M and every {expect-base} by O. The merger builds nothing: it
      moves the target from O to M with a compare-and-swap. It runs outside the sandbox with the caller's environment minus every GIT_* and
@@ -113,7 +114,8 @@ class Merge:
         self.root, self.merger, self.who, self.message = root, merger, who, message
         self.wt_parent = self.wt = self.wt_admin = None
         self.preview_ref = self.preview = None
-        self.gate = None
+        self.gate = self.g = None         # the gate while it may have something to clean up, and the same gate for what it wrote
+        self.passed = False
         self.landing, self.ended = None, False
 
     def say(self, msg):
@@ -250,11 +252,32 @@ class Merge:
         except (OSError, ValueError) as e:
             return 'the commits that the records of (%s, %s, %s) name cannot be read: %s' % (g.tree, g.base, g.env, e)
 
+    def judge(self, g, M, checks, tip, joined, new):
+        """Gate.judge: the ref TIP is to become JOINED, with the ledger's records NEW -> why they stay here, or None. They stay when CI accepts M
+        now and would refuse it afterwards. A fail, or a record that names a missing one, is pushed all the same: CI has to see it."""
+        def look(ref):
+            ci = self.repo.gr.ci(M, g.key.digest, g.env, self.base, ref=ref, checks=checks)[0]
+            return ci, ci.reasons + ci.notes if not ci.accepted else [x for x in [self.mirror_other(g, self.repo.gr.mirror(ref), M)] if x]
+        try:
+            if tip is None or look(tip)[1]:
+                return None
+        except (self.G.CR.UsageError, ValueError, OSError):      # no decision, so nothing that this push could spoil
+            return None
+        ci, why = look(joined)
+        if not why or ci.evidence or any(p.endswith('.fail.json') for p in new):
+            return None
+        return 'CI accepts %s on refs/check-record/1/%s of %s as it is, and would refuse it with the records that only this ledger has (%s). They are ' \
+               'not pushed: %s. A later `qargi gate run --remote` that writes a record of this tree still pushes them, and blocks the commit then' \
+               % (M, g.tree, g.remote, '; '.join(why)[:1000], ', '.join(sorted(p for p in new if p.endswith('.json'))))
+
     def ci_look(self, g, M, checks):
-        """With --remote, before the landing: the missing records pushed, the ref fetched again, and CI's own decision -> why CI would refuse M, or None."""
+        """With --remote, before the landing: the missing records pushed (or held, see judge), the ref fetched again, and CI's own decision -> why CI
+        would refuse M, or None."""
         G, CR = self.G, self.G.CR
-        res = G.remote_push(self.repo, g.remote, g.ledger, g.tree)
-        if not res.ok:
+        res = g.push_records()
+        if res.status == 'held':
+            self.say(res.detail)
+        elif not res.ok:
             return 'the records of %s were not pushed to %s (%s: %s), and CI looks for them there' % (g.tree, g.remote, res.status, res.detail)
         try:
             fetched = G.remote_fetch(self.repo, g.remote, g.tree)
@@ -285,7 +308,7 @@ class Merge:
             self.say('commit.gpgsign is set, but the merge commit of this verb is not signed')
         # the gate of M, configured (its trusted revision is M^1 = O)
         g = G.Gate(self.o, verb='merge')
-        self.gate = g
+        self.gate = self.g = g
         try:
             g.configure(commit=M)
         except (G.Usage, CR.UsageError, GS.Refused):
@@ -321,8 +344,9 @@ class Merge:
         # step 4: the gate
         g.guard = lambda: self.under_lock(g, M)
         checks = g.priv.as_item10()           # execute removes the private copies
+        g.judge = lambda tip, joined, new: self.judge(g, M, checks, tip, joined, new)
         word = g.execute()
-        self.gate = None
+        self.gate, self.passed = None, word == 'pass'
         if word != 'pass':
             return self.end(word, key, 'the gate of %s gave %s: nothing is merged' % (M, word))
         # step 5: what CI will say (it uses the network, so it comes first), then the re-check
@@ -385,11 +409,24 @@ class Merge:
         if self.ended:
             return 'the status line was printed before, and it holds'
         if self.landing is None:
-            return 'nothing is merged'
+            return 'nothing is merged' + self.unpushed()
         now = resolve(self.G, self.repo, self.into)
         where = 'cannot be read, it was %s' % self.base if now is None else 'is still %s' % now if now == self.base else 'moved from %s to %s' % (self.base, now)
         return 'the landing had begun, and nothing is confirmed. %s %s. Look at it before you go on (the tested commit is %s); ' \
                'the merger, or a program that it started, may still move it' % (self.into, where, self.landing)
+
+    def unpushed(self):
+        """With --remote, what stopped() says of records whose push did not end."""
+        g = self.g
+        if g is None or getattr(g, 'remote', None) is None or g.push == 'done' or not (self.passed or g.pending_written or g.last_written):
+            return ''
+        if self.passed or g.last_written in ('pass', 'aborted'):
+            way = 'the same call again pushes them'
+        elif g.last_written:
+            way = 'the next `qargi gate run --remote` that writes a record of this tree pushes them'
+        else:
+            way = '`qargi gate run --remote` on the merge commit %s writes the fail of the stopped run and pushes them' % g.commit
+        return '. Records of this tree may be missing on %s: %s' % (g.remote, way)
 
     def abandon(self):
         """After a signal: the gate phase stopped as run stops it."""

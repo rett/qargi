@@ -1366,28 +1366,38 @@ def _subject_of(entry, where, todo):
     return commit
 
 
-def subject_commits(ledger, tree, base, env):
+def subject_commits(ledger, tree, base, env, skip=False):
     """{subject commit: checks digests} of every record of (tree, base, env), whatever its digest and its result. It checks no
-    signature. ValueError or OSError for a record that cannot be read."""
+    signature. ValueError or OSError for a record that cannot be read; with SKIP it is left out."""
     out = {}
     for d in _digests(ledger, tree, base, env):
         keydir = ledger.keydir(Key(tree, base, d, env))
         for name, entry in sorted(disk_entries(keydir).items()):
             if REC_NAME_RE.fullmatch(name):
-                commit = _subject_of(entry, 'the record %s of the ledger' % os.path.join(keydir, name),
-                                     'a person has to look at the file, the gate never changes or removes a record')
+                try:
+                    commit = _subject_of(entry, 'the record %s of the ledger' % os.path.join(keydir, name),
+                                         'a person has to look at the file, the gate never changes or removes a record')
+                except (OSError, ValueError):
+                    if skip:
+                        continue
+                    raise
                 out.setdefault(commit, set()).add(d)
     return out
 
 
-def mirror_subject_commits(mirror, base, env, where):
+def mirror_subject_commits(mirror, base, env, where, skip=False):
     """subject_commits of a Mirror; WHERE names its record ref in the ValueError."""
     out = {}
     for (b, d, e), principals in sorted(mirror.keys.items()):
         for principal, entries in sorted(principals.items()) if (b, e) == (base or 'root', env) else ():
             for name in sorted(filter(REC_NAME_RE.fullmatch, entries)):
-                commit = _subject_of(entries[name], 'the file %s of %s' % ('/'.join((b, d, e, principal, name)), where),
-                                     'CI refuses the tree while it is there, so a person has to take it out (Stated limits in docs/flow/gate.md)')
+                try:
+                    commit = _subject_of(entries[name], 'the file %s of %s' % ('/'.join((b, d, e, principal, name)), where),
+                                         'CI refuses the tree while it is there, so a person has to take it out (Stated limits in docs/flow/gate.md)')
+                except ValueError:
+                    if skip:
+                        continue
+                    raise
                 out.setdefault(commit, set()).add(d)
     return out
 
@@ -1942,8 +1952,11 @@ def principal_audit(mirror):
 
 
 class CiResult:
-    def __init__(self, verdict, reasons, notes=(), warnings=()):
+    """.evidence: a reason is a fail, or a record that is missing from the ref: what a pusher must not keep to itself."""
+
+    def __init__(self, verdict, reasons, notes=(), warnings=(), evidence=False):
         self.verdict, self.reasons, self.notes, self.warnings = verdict, list(reasons), list(notes), list(warnings)
+        self.evidence = evidence
         self.accepted = not self.reasons
 
     def lines(self, tree, base, digest, env):
@@ -1993,6 +2006,7 @@ def ci_accept(tree, parents, target, trust, digest, env, mirror, first, objects,
         for r in res.records:
             if not r.valid:
                 notes.append('%s/%s: %s' % (principal, r.name, '; '.join(r.problems)))
+    evidence = word == 'fail'
     if word != 'pass':
         reasons.append('item 4: the mirror verdict of the key is %s' % word)
     else:
@@ -2010,12 +2024,14 @@ def ci_accept(tree, parents, target, trust, digest, env, mirror, first, objects,
         if b == base and e == env and d != digest:
             w, _ = mirror_key_verdict(mirror, tree, (b, d, e), trust, objects, late)
             if w in ('fail', 'invalid'):
+                evidence = evidence or w == 'fail'
                 reasons.append('item 6: the checks digest %s of the same tree, base and env has the mirror verdict %s' % (d, w))
     for sha, data in sorted(mirror.records.items()):   # item 7, tree chain presence
         tp = _tree_prev(data)
         if tp not in (None, 'bad') and tp not in mirror.records:
+            evidence = True
             reasons.append('item 7: the record %s names in tree_prev the record %s, which is not in the mirror' % (sha, tp))
-    return CiResult(word, reasons, notes, principal_audit(mirror))
+    return CiResult(word, reasons, notes, principal_audit(mirror), evidence)
 
 
 # ---- gc-subjects (spec 13.1) ---------------------------------------------------------------------------------------------------------

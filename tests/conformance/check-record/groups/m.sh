@@ -1,5 +1,5 @@
 # shellcheck shell=bash source=../lib.sh
-# Group M of the check-record/1 conformance suite: merge (spec 11.3 and 12; fixtures-plan section 17). M01 to M38, M05b, M05c and M07b; M14 is
+# Group M of the check-record/1 conformance suite: merge (spec 11.3 and 12; fixtures-plan section 17). M01 to M44, M05b, M05c and M07b; M14 is
 # M14a and M14b. ERRATA.md E6 says which of them differ from the plan or go beyond it.
 #
 # Setup of every fixture (m_setup): the repository of mkfixrepo, branch refs/heads/dev at D = S1 (it holds the trust set of B0), branch
@@ -103,6 +103,43 @@ m_ci() {
 }
 # m_tip: the commit of rem.git's record ref of T, or nothing.
 m_tip() { cr_git -C "$REM" rev-parse -q --verify "refs/check-record/1/$T^{commit}" 2>/dev/null || :; }
+# m_first CHECKS: another seat (KEY2 and its ledger) merges with --remote, and CI accepts its commit M. Then dev is back at D. Sets TIP.
+m_first() {
+  m_merger conforming
+  gate merge --into dev --from feat --checks "$1" --ledger "$L2" --key "$KEY2" --remote "$REM" -- "${MGR[@]}"
+  expect_status 0 merged
+  M=$(m_rev refs/heads/dev); TIP=$(m_tip)
+  expect_eq "$(CHECKS=$1; m_ci "$M")" accepted "CI on the merge of the other seat"
+  m_refs "$D" "$F"
+  rm -f "$W/marker" "$W/merger.log"
+}
+# m_expect_held CHECKS: the merge ended `merged` at M, pushed nothing, named the records that it held back, and CI still accepts M.
+m_expect_held() {
+  expect_status 0 merged
+  m_expect_dev "$M"
+  expect_eq "$(m_tip)" "$TIP" "the record ref"
+  grep -q "$PA/0001.pass.json" "$ERR" || fail "the message does not name the record that was held back: $(cr_tail "$ERR")"
+  expect_eq "$(CHECKS=$1; m_ci "$M")" accepted "CI after the merge"
+}
+# m_offline CHECKS: this seat gates the merge without a remote, and its merger refuses: the pass stays in its ledger.
+m_offline() {
+  PA=qargi-00000000000000a1
+  m_merger refusing
+  gate merge --into dev --from feat --checks "$1" -- "${MGR[@]}"
+  expect_status 1 refused
+  m_expect_record "$(m_key "$(digest "$1")")" pass
+}
+# m_slow: the remote `slow` of the repository is rem.git, and its first fetch waits for W/go after it made W/asked.
+m_slow() {
+  cat > "$W/upload-pack" <<'SH'
+#!/bin/bash
+i=0
+[ -e "$W/asked" ] || { : > "$W/asked"; while [ ! -e "$W/go" ] && [ "$i" -lt 400 ]; do sleep 0.1; i=$((i + 1)); done; }
+exec git-upload-pack "$@"
+SH
+  sed -i "s|\$W|$W|g" "$W/upload-pack" && chmod 755 "$W/upload-pack" || fail "cannot make the slow remote"
+  cr_git -C "$REPO" config remote.slow.url "$REM" && cr_git -C "$REPO" config remote.slow.uploadpack "$W/upload-pack" || fail "cannot configure the remote"
+}
 # m_expect_refused: the merge was refused before the merger ran, and dev is where it was.
 m_expect_refused() {
   expect_status 1 refused
@@ -809,14 +846,7 @@ fx_M32() {
   mkremote || fail "mkremote failed"
   mkchecks 'a true\n' "$W/checks-a"; CHECKS_A=$CHECKS
   mkchecks 'a true\n# b\n' "$W/checks-b"; DGB=$(digest "$CHECKS")
-  cat > "$W/upload-pack" <<'SH'
-#!/bin/bash
-i=0
-[ -e "$W/asked" ] || { : > "$W/asked"; while [ ! -e "$W/go" ] && [ "$i" -lt 400 ]; do sleep 0.1; i=$((i + 1)); done; }
-exec git-upload-pack "$@"
-SH
-  sed -i "s|\$W|$W|g" "$W/upload-pack" && chmod 755 "$W/upload-pack" || fail "cannot make the slow remote"
-  cr_git -C "$REPO" config remote.slow.url "$REM" && cr_git -C "$REPO" config remote.slow.uploadpack "$W/upload-pack" || fail "cannot configure the remote"
+  m_slow
   m_merger conforming
   gate_bg m merge --into "$M_INTO" --from "$M_FROM" --checks "$CHECKS" --remote slow -- "${MGR[@]}"
   wait_until 20 test -e "$W/asked" || fail "the merge did not ask the remote within 20 seconds"
@@ -973,4 +1003,134 @@ fx_M38() {
   m_expect_refused
   expect_eq "$(m_ci "$M")" accepted "CI, given the digest alone, after the merge"
   return 0
+}
+
+# M39 (condition 7) CI accepts M already, and the ledger has an older pass of M that was made without a remote. Pushed, it would be a late root
+# and CI would refuse M: it is held back, and M lands.
+fx_M39() {
+  m_setup_k
+  mkremote || fail "mkremote failed"
+  mkchecks 'a true\n'
+  m_offline "$CHECKS"
+  m_first "$CHECKS"
+  m_merger conforming
+  m_merge --remote "$REM"
+  m_expect_held "$CHECKS"
+}
+
+# M40 (condition 7) CI accepts M, and the ledger's pass names a fail that was deleted from the record ref: it is pushed, so that CI sees the
+# gap, and the merge is `refused`.
+fx_M40() {
+  local y t
+  m_setup_k
+  mkremote || fail "mkremote failed"
+  mkchecks 'a false\n' "$W/checks-f"
+  y=$(mkct "$REPO" "$T" 'the same tree on another base' "$BK") || fail "cannot make the commit"
+  gate run --commit "$y" --checks "$CHECKS" --ledger "$FX/ledger-y" --remote "$REM"
+  expect_status 1 fail
+  mkchecks 'a true\n'
+  m_merger refusing
+  m_merge --remote "$REM"
+  expect_status 1 refused
+  m_expect_record "$(m_key "$(digest "$CHECKS")")" pass
+  t=$(sha256_file "$(m_key "$(digest "$CHECKS")")/0001.pass.json")
+  cr_git -C "$REM" update-ref -d "refs/check-record/1/$T" || fail "cannot delete the record ref"
+  rm -f "$W/marker"
+  m_first "$CHECKS"
+  m_merger conforming
+  m_merge --remote "$REM"
+  m_expect_refused
+  [ "$(m_tip)" != "$TIP" ] || fail "nothing was pushed"
+  cr_git -C "$REM" cat-file blob "$(m_tip):$D/$(digest "$CHECKS")/none/qargi-00000000000000a1/0001.pass.json" | sha256sum | grep -q "^$t" || fail "the pass that names the fail was not pushed"
+  expect_eq "$(m_ci "$M")" rejected "CI, which sees the gap"
+}
+
+# M41 (condition 7) CI accepts M, and the checks fail here: the fail is pushed, and CI refuses M. The same for a fail of the tree on another base
+# in the ledger, beside a pass that alone would be held back: a fail is always published.
+fx_M41() {
+  local port=$FIX_PORT y f
+  m_setup_k
+  mkremote || fail "mkremote failed"
+  # shellcheck disable=SC2016
+  mkchecks 'a test "$FIX_PORT" != 0\n'; f=$D/$(digest "$CHECKS")/none/qargi-00000000000000a1/0001.fail.json
+  m_first "$CHECKS"
+  m_merger conforming
+  FIX_PORT=0
+  m_merge --remote "$REM"
+  FIX_PORT=$port
+  expect_status 1 fail
+  m_expect_merger_not_run
+  cr_git -C "$REM" cat-file -e "$(m_tip):$f" || fail "the fail was not pushed"
+  expect_eq "$(m_ci "$M")" rejected "CI after the fail"
+  rm -rf "$L" "$L2"
+  cr_git -C "$REM" update-ref -d "refs/check-record/1/$T" || fail "cannot delete the record ref"
+  y=$(mkct "$REPO" "$T" 'the same tree on another base' "$BK") || fail "cannot make the commit"
+  FIX_PORT=0
+  gate run --commit "$y" --checks "$CHECKS"
+  FIX_PORT=$port
+  expect_status 1 fail
+  m_offline "$CHECKS"
+  m_first "$CHECKS"
+  m_merger conforming
+  m_merge --remote "$REM"
+  m_expect_refused
+  cr_git -C "$REM" cat-file -e "$(m_tip):$BK/${f#*/}" || fail "the fail on the other base was not pushed"
+}
+
+# M42 (condition 7) as M39, with the older pass under another checks digest. This call makes a pass of its own, which is held back too: a push takes
+# every record of the tree.
+fx_M42() {
+  m_setup_k
+  mkremote || fail "mkremote failed"
+  mkchecks 'a true\n# old\n' "$W/checks-old"
+  m_offline "$CHECKS"
+  mkchecks 'a true\n'
+  m_first "$CHECKS"
+  m_merger conforming
+  m_merge --remote "$REM"
+  m_expect_held "$CHECKS"
+  m_expect_record "$(m_key "$(digest "$CHECKS")")" pass
+}
+
+# M43 (condition 7) the push at the end of the gate phase follows the same rule: the run ends with an aborted record, since a blob is away while it
+# makes its clone, and the older pass of M42 is not pushed with it.
+fx_M43() {
+  local oid p
+  m_setup_k
+  mkremote || fail "mkremote failed"
+  mkchecks 'a true\n# old\n' "$W/checks-old"
+  m_offline "$CHECKS"
+  mkchecks 'a true\n'
+  m_first "$CHECKS"
+  m_slow
+  m_merger conforming
+  gate_bg m merge --into dev --from feat --checks "$CHECKS" --remote slow -- "${MGR[@]}"
+  wait_until 20 test -e "$W/asked" || fail "the merge did not ask the remote within 20 seconds"
+  oid=$(cr_git -C "$REPO" rev-parse "$F:f.txt") && p=$REPO/.git/objects/${oid:0:2}/${oid:2} && mv "$p" "$W/blob" || fail "cannot take the blob of f.txt away"
+  : > "$W/go"
+  gate_wait m
+  mv "$W/blob" "$p" || fail "cannot put the blob of f.txt back"
+  expect_status 1 error
+  m_expect_record "$(m_key "$(digest "$CHECKS")")" aborted
+  expect_eq "$(m_tip)" "$TIP" "the record ref"
+  expect_eq "$(m_ci "$M")" accepted "CI after the merge"
+}
+
+# M44 (E4 condition 14) --remote and --trust on a target with no valid trust set: CI accepts nothing on it, so the call is exit 2 before a check
+# runs, with nothing made. `run` goes on there (O35).
+fx_M44() {
+  local tr=$W/trust f
+  m_setup
+  mkremote || fail "mkremote failed"
+  mkchecks 'a true\n'
+  mkdir "$tr" && for f in allowed_signers sandbox_profiles envs; do cr_git -C "$REPO" show "$D:.check-record/$f" > "$tr/$f" || fail "cannot copy the trust set"; done
+  f=$(mkc "$REPO" "$D" 'no trust set' .check-record/allowed_signers=- .check-record/sandbox_profiles=- .check-record/envs=-) || fail "cannot make the commit"
+  m_refs "$f" "$(mkc "$REPO" "$f" 'feature' 'f.txt=feature\n')"
+  m_merger conforming
+  m_merge --trust "$tr" --remote "$REM"
+  expect_status 2 -
+  expect_eq "$(ledger_files)" "" "the records of the ledger"
+  m_expect_dev "$D"
+  m_expect_merger_not_run
+  m_expect_no_previews
 }
