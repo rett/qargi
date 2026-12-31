@@ -53,6 +53,9 @@ cases() { # HOW
   refuses "$1" '^renamed' agent rename worker carrier --project alpha
   refuses "$1" '^member ' agent add newone --project alpha
   refuses "$1" '^refreshed' agent refresh drifted --project alpha
+  cp "$R/.git/info/exclude" "$T/exclude"; grep -vx /.claude/agents/drifted.md "$T/exclude" > "$R/.git/info/exclude"
+  refuses "$1, no line in the exclude file" '^refreshed' agent refresh drifted --project alpha
+  cat "$T/exclude" > "$R/.git/info/exclude"
   refuses "$1" 'packs_off:' skill disable alpha build style
   refuses "$1" 'packs_off:' skill enable alpha build off1
   refuses "$1" 'packs_off:' tool disable alpha build style
