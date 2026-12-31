@@ -22,6 +22,7 @@ if cmd == "beta:memory-stores:memories":
     verb, s = a[1], opt("--memory-store-id")
     d = store(s)
     if verb == "list":
+        if os.path.exists(os.path.join(fake, "list-fails")): sys.exit(1)
         for fn in sorted(os.listdir(d)):
             print(json.dumps(json.load(open(os.path.join(d, fn))), indent=2))
     elif verb in ("create", "update"):
@@ -1009,6 +1010,17 @@ class Import(Env):
         self.assertEqual(notes["/README.md"], "memory readme")
         backups = "".join(rd(os.path.join(dp, f)) for dp, _, fs in os.walk(os.path.join(state, "backups")) for f in fs)
         self.assertIn("stale", backups)
+
+    def test_a_store_that_cannot_be_listed_is_not_an_empty_one(self):
+        a = self.export()
+        t, _, _, fake = self.target()
+        self.put_store(fake, "memstore_A", {"/README.md": "other"})
+        self.write(os.path.join(fake, "list-fails"), "")
+        r = self.run_import(a, ["memories", "alpha", "", "y"], env=t)
+        self.assertEqual(r.returncode, 1, r.stderr + r.stdout)
+        self.assertIn("could not read the store memstore_A", r.stderr)
+        self.assertNotIn(" create ", rd(os.path.join(fake, "ant.log")))
+        self.assertEqual(self.store_notes_at(fake, "memstore_A"), {"/README.md": "other"})
 
     def test_password_is_asked_for_and_retried(self):
         self.write(os.path.join(self.t, "pw"), "s3cret\n")

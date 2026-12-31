@@ -1289,7 +1289,9 @@ def apply_plan(plan, archive, projects):
                 print("skipped %s: %s has no %s store" % (path, proj, kind), file=sys.stderr)
                 continue
             if store not in cache:
-                cache[store] = store_notes(store) or {}
+                cache[store] = store_notes(store)
+                if cache[store] is None:
+                    die("could not read the store %s, so what it holds could not be backed up; stopped (the backup is in %s)" % (store, bdir))
             ids = cache[store].get("\0id", {})
             old = cache[store].get(notepath)
             keep(path, old)
