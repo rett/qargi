@@ -2,7 +2,7 @@
 # shellcheck disable=SC2034,SC2154  # REFUSE_MORE is read by refuse (lib/gitflow.sh); h, BR, NAME_ARG, ON_DEST and AGAIN are the ones of lib/feature.sh
 # The asking side of a whole-suite run on another host, `qargi feature verify NAME --on DEST` (docs/reference/suite-serve.md), sourced by lib/feature.sh.
 # This host decides everything: which result is taken, whether the commit runs again and whether a pass counts.
-# QARGI_ON_POLL="FIRST NEXT": the seconds before the first question and between the next ones (5 and 60); the tests set it.
+# QARGI_ON_POLL="FIRST NEXT": the seconds before the first question after a start and between the next ones (5 and 60); the tests set it.
 ON_SR=$QARGI_TOOL/lib/suite_remote.py
 ON_TMP=''     # requests, answers, the bundle; below the state
 ON_PID=''     # the ssh or the sleep this shell waits for
@@ -63,7 +63,7 @@ on_refused() {
 }
 # on_differs WHAT HERE THERE
 on_differs() { REFUSE_MORE="$1: here $2, there $3"; refuse remote-verify-differs host="$ON_DEST" what="$1"; }
-# before anything of the project is sent there: an accepted key, the same project and the same qargi
+# before any content of the project is sent there: an accepted key, the same project and the same qargi
 on_meet() {
   local out who key add
   out=$(jq -nc --slurpfile a "$ON_TMP/answer.json" --arg c "$TESTCMD" --arg e "$SUITE_ENV_ID" '{answer: $a[0], command: $c, environment_id: (if $e == "" then null else $e end)}' \

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """A whole-suite run made on one host for another (docs/reference/suite-serve.md): the serving side of lib/suite_serve.sh and the asking side of lib/suite_on.sh.
 
-Every subcommand prints one JSON object. Exit 0 when it says how the question was answered, whatever the answer is, 1 for a fault of the host.
-What the other host wrote is checked member by member, and its texts are printable when they leave this file."""
+Every subcommand prints one JSON object. Exit 0 when it says how the question was answered, whatever the answer is, 1 for a fault of the host, 2 for a wrong call.
+What the other host wrote is checked member by member, and what is shown of its texts is made printable here."""
 import argparse
 import calendar
 import collections
@@ -53,7 +53,7 @@ AHEAD_SECONDS = 600              # how far the clock of the other host may be ah
 
 
 class Bad(Exception):
-    """`cause` is a word of suite-serve-refused (lib/refusals.json)."""
+    """For a refused request `cause` is a word of suite-serve-refused (lib/refusals.json)."""
 
     def __init__(self, cause, text):
         super().__init__(text)
@@ -739,7 +739,7 @@ def value(v):
 
 
 def told(document):
-    """(at, nonce), each None when it says none, before the document is judged."""
+    """{at, nonce}, each None when it says none, before the document is judged."""
     try:
         doc = parse_json(document)
         at, nonce = doc.get("at"), doc.get("nonce")
@@ -769,7 +769,7 @@ def qargi_text(q):
 
 
 def meet(a, command, environment_id, signers):
-    """Before anything is sent there: its key must be one the owner accepted, its project and qargi the same."""
+    """Before any content of the project is sent there: its key must be one the owner accepted, its project and qargi the same."""
     who, key = a["principal"], a["key"]
     if who is None:
         return no("host-unknown", "no-key")
@@ -811,7 +811,7 @@ def malformed(doc):
 
 
 def judge(a, want, reference, signers):
-    """A fail needs no signature: it refuses nothing."""
+    """A fail needs no signature: it lets nothing pass."""
     try:
         doc = parse_json(a["document"])
     except (ValueError, RecursionError):

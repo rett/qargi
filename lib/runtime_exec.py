@@ -126,7 +126,7 @@ def answer_problems(answer):
 
 
 def _pinned_file(path, want, native, magic):
-    """(sha256 or "(none)", why it is not the approved file or "")"""
+    """(sha256, "(none)" or "(not read)", why it is not the approved file or "")"""
     try:
         if os.path.realpath(path) != path:
             return "(not read)", "it is not its own real path (%s)" % os.path.realpath(path)

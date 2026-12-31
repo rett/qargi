@@ -17,7 +17,7 @@ class WireError(ValueError):
 
 
 def check_value(value, max_nodes=MAX_NODES):
-    """Raises WireError. Iterative, so deep nesting cannot exhaust the stack. None: no bound, for a value this process built."""
+    """Raises WireError. Iterative, so deep nesting cannot exhaust the stack. max_nodes None: no bound, for a value this process built."""
     stack, nodes = [value], 0
     while stack:
         v = stack.pop()
@@ -79,7 +79,7 @@ def _refuse_number(token):
 
 
 def wire_nodes(data: bytes) -> int:
-    """An upper bound without decoding: every value but the first follows a `,`, a `[` or a `{`. Those inside strings only make it looser."""
+    """An upper bound without decoding: every value but the first has a `,`, a `[` or a `{` of its own before it. Those inside strings only make it looser."""
     return 1 + data.count(b",") + data.count(b"[") + data.count(b"{")
 
 
@@ -130,7 +130,7 @@ def body_digest(body) -> str:
     return bytes_digest(canonical(body))
 
 
-# Ed25519 (RFC 8032 section 5.1) in pure Python: the standard library has none, and ssh-keygen and ssh-agent sign only the SSHSIG wrapping.
+# Ed25519 (RFC 8032 section 5.1) in pure Python: the standard library has none, and ssh-keygen signs only the SSHSIG wrapping.
 # Signing is NOT constant time: _mul_fixed hides the control flow, but the arithmetic varies with the key and the nonce. Another local account that can
 # time the gate may learn something about the key; a machine shared with untrusted accounts is outside what this protects.
 # Verification refuses a key or an R point that is not canonical or has small order: with such a key the equation can hold for a signature that

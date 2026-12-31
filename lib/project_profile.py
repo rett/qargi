@@ -1,6 +1,6 @@
 """qargi project profile check, and the one resolver of the profile a run gets. Read only.
 
-project_profile.py check CONF ANSWERS PROFILE (exit 1 when it still carries the shipped template header) | warn CONF ANSWERS (one WARN line) |
+project_profile.py check CONF ANSWERS PROFILE (exit 1 when it still carries the shipped template header, 2 when PROFILE is missing) | warn CONF ANSWERS (one WARN line then) |
 resolve CONF ANSWERS REPO URL (one JSON line). name and path there are in the form of bash's printf %b: a file name is bytes, JSON holds characters."""
 import hashlib
 import json

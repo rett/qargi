@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """The notes of a GitHub release, made to fit the page. The release workflow runs it from its own checkout, for a tag whose tree may lack this file.
 
-release_notes.py size FILE prints "CHARS LIMIT". release_notes.py fit IN OUT --version V [...] writes IN byte for byte ("whole LIMIT CHARS") or shortened,
-never cut inside an entry, "**Action" entries first; exit 2 with nothing written when the limit cannot hold the notice."""
+release_notes.py size FILE prints "CHARS LIMIT". release_notes.py fit IN OUT --version V [...] writes IN byte for byte ("whole LIMIT CHARS") or shortened
+("shortened LIMIT CHARS ORIGINAL SHOWN HIDDEN TOTAL"), never cut inside an entry, "**Action" entries first; exit 2 with nothing written when the limit cannot hold the notice."""
 import argparse
 import os
 import re

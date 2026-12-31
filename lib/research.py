@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Research on one candidate of a registry or a skills index: signals from the public pages its sources list, kept as a report.
 
-No output ever holds text a source wrote: --quotes writes it to a private file and prints only the path. Nothing is fetched without --online.
-Exit: 0; a refusal's own status; 1 for a failure that is no rule; 2 usage."""
+No output ever holds free text a source wrote: --quotes writes it to a private file and prints only the path. Nothing is fetched without --online.
+Exit: 0; a refusal's own status, also after a report that was written and printed (a limit or a rule stopped a page); 1 for a failure that is no rule; 2 usage."""
 import calendar
 import hashlib
 import json
@@ -87,7 +87,7 @@ SECRET = _secret_re()
 
 
 def hidden(ch):
-    """Not shown, or moves what is shown: control (but tab and newline), format, private use, surrogate, unassigned."""
+    """Not shown, or moves what is shown: control (but tab, newline and carriage return), format, private use, surrogate, unassigned."""
     if ch in "\t\n\r":
         return False
     cat = unicodedata.category(ch)

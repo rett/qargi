@@ -52,7 +52,7 @@ class Call:
         return None if rc == 0 else "the target does not contain the installed commit" if rc == 1 else "whether the target contains the installed commit cannot be told"
 
     def followed(self):
-        """The install record names no branch: it is the branch checked out, when it tracks the branch of its name on origin."""
+        """The install record names no branch: the install follows the branch checked out, when it tracks the branch of its name on origin."""
         if self.kind == "tag":
             version = self.git("cat-file", "blob", self.new + ":VERSION")[1].decode("utf-8", "replace").strip()
             if not re.match(r"\d+\.\d+\.\d+", version) or self.target not in (version, "v" + version):

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2154  # REPO and PROJ come from gitflow.sh (project_load)
 # The lead's ref journal ($QARGI_STATE/ref-journal.jsonl), written by hand where no flow verb did the move (qargi help ref).
-# ref.sh record --rewrite REF OLD NEW | record --deleted REF OLD | note REF[@SHA]..., each with --why TEXT. The guard refuses these verbs to a member.
+# ref.sh record --rewrite REF OLD NEW | record --deleted REF OLD | note REF[@SHA]...; --why TEXT (note goes without it too). The guard refuses these verbs to a member.
 . "$(dirname "$0")/lib.sh"
 
 verb=${1:-}; shift || true
@@ -19,7 +19,7 @@ while [ $# -gt 0 ]; do
   esac
 done
 case $verb in record|note) ;; *) usage_die "$USAGE";; esac
-# ref_side NAME: sets SIDE (local, or remote for origin/NAME) and BR
+# ref_side NAME: sets side (local, or remote for origin/NAME) and br
 ref_side() {
   side=local br=$1
   case $1 in

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The supervisor of stalled agent runs (supervisor/DESIGN.md): tick, status, delivered KEY, nudge SID, hooks; the logic is lib/supervise.py.
+# The supervisor of stalled agent runs: tick, status, delivered KEY, nudge SID, hooks; the logic is lib/supervise.py.
 # Hooks only record and the tick only prepares: nothing here sends a message by itself. `nudge` alone needs the cloud tool and --asked.
 . "$(dirname "$0")/lib.sh"
 

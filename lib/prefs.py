@@ -1,6 +1,7 @@
 """The owner's lasting rules: `qargi prefs` (docs/flow/owner-rules.md).
 
-What is not known or cannot be read reads as the value that asks most. A change that asks less is stored only after a yes at the person's own terminal.
+A value of an ordered key that is not known reads as the one that asks most; so does every ordered key when a file, a key or a list entry cannot be
+read. A change that asks less is stored only after a yes at the person's own terminal.
 That proves no consent: a lead is a process of the same user and can write the files by hand."""
 import contextlib
 import fcntl
@@ -198,7 +199,7 @@ def effective(project=None):
 
 
 def _strictest(names):
-    """Of an ordered key the value that asks most, of a style key the first stored, the lists together."""
+    """Of an ordered key the value that asks most, of a style key the first that a project stores, the lists together."""
     spec, own = keys(), lambda n, frm: "project " + n if frm == "project" else frm
     each = [(n, effective(n)) for n in names]
     out = {"values": {}, "lists": {}, "away": each[0][1]["away"], "defects": [], "strict": any(r["strict"] for _, r in each)}
@@ -480,7 +481,7 @@ def _names(projects):
 
 
 def change(project, edits, command, asked=False):
-    """All or none; the exit status. asked: the person already answered at the terminal (setup)."""
+    """All or none; the exit status. asked is not used."""
     path, scope = file_of(project), "project" if project else "person"
     with locked():
         doc, problem = load(path)
@@ -724,11 +725,11 @@ def leads(skipped=None):
     return out
 
 
-CAP_UNKNOWN = 7500                                                   # no definition can be read
+CAP_UNKNOWN = 7500                                                   # no definition gives a cap
 
 
 def start_cap(runtime=None):
-    """The cap of RUNTIME, else the smallest of the runtimes known to run the start hook."""
+    """The cap of RUNTIME, the smallest of all when it has none; without RUNTIME the smallest of those known to run the start hook."""
     have = {n: l for n, l in leads().items() if l and l["context_cap_chars"] is not None}
     if runtime in have:
         return have[runtime]["context_cap_chars"]
@@ -837,7 +838,8 @@ def git_dir(path=None):
 
 
 def holding(project=None, cwd=True):
-    """Every stored project that holds the repository, by real path: another project stored for the same repository takes no rule away."""
+    """PROJECT or the project in effect first, whether or not it holds the repository, then every other stored project that does, by real path: another project stored
+    for the same repository takes no rule away."""
     import help
     have, first, places, common = stored(), project or help.infer_project(), [], None
     if first in have and have[first][1]:
@@ -1038,7 +1040,7 @@ VERBS = {"show": cmd_show, "set": cmd_set, "unset": cmd_unset, "note": cmd_note,
 
 
 def in_effect(argv):
-    """For lib/hook.sh: exit 3 with the strict line when the project of this repository cannot be told and this is no member's run."""
+    """For lib/hook.sh: exit 3 with the strict line when the project of this repository cannot be told, unless this is a member's run."""
     projects = holding()
     line = lost(projects)
     if line and not in_member():
