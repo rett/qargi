@@ -207,11 +207,16 @@ full | par | 300 | 30 | bash tests/test_release_assets.sh | lib/release*.sh lib/
 full | par | 2800 | 350 | bash tests/test_release_site.sh | lib/release*.sh lib/release*.py lib/gitflow.sh
 full | par | 300 | 44 | python3 tests/test_home.py | install.sh lib/install_record.py lib/guard.py bin/* lib/gitleaks.py
 full | par | 550 | 64 | bash tests/test_install.sh | install.sh bin/qargi lib/install_record.py lib/guard.py lib/provider.py lib/gitleaks.py
-full | par | 950 | 59 | bash tests/test_install_runtimes.sh | install.sh lib/install_record.py lib/gitleaks.py
+full | par | 600 | 33 | bash tests/test_install_runtimes.sh chain | install.sh lib/install_record.py lib/gitleaks.py
+full | par | 400 | 13 | bash tests/test_install_runtimes.sh legacy | install.sh lib/install_record.py lib/gitleaks.py
+full | par | 400 | 13 | bash tests/test_install_runtimes.sh rest | install.sh lib/install_record.py lib/gitleaks.py
 full | par | 300 | 60 | bash tests/test_install_shows.sh | install.sh lib/install_record.py Makefile tests/hermetic.py lib/providers/*.json lib/gitleaks.py
 fast | par | 300 | 2 | python3 tests/test_install_record.py | lib/install_record.py
 fast | par | 300 | 2 | python3 tests/test_instance_id.py | lib/instance_id.py
-full | par | 1350 | 188 | bash tests/test_project.sh | lib/project.sh lib/owned_refs.py
+full | par | 500 | 39 | bash tests/test_project.sh validate | lib/project.sh lib/owned_refs.py
+full | par | 600 | 52 | bash tests/test_project.sh set | lib/project.sh lib/owned_refs.py
+full | par | 900 | 80 | bash tests/test_project.sh env | lib/project.sh lib/owned_refs.py
+full | par | 300 | 17 | bash tests/test_project.sh link | lib/project.sh lib/owned_refs.py
 full | par | 300 | 63 | bash tests/test_project_remove.sh | lib/project.sh lib/project_remove.py lib/project_link.py lib/suite_env.py lib/refusals.json lib/refusal.py lib/guard.py lib/commands.py lib/help.py tests/fixtures.sh tests/handseal.py
 fast | par | 300 | 4 | bash tests/test_project_profile.sh | lib/project_profile.py
 # tests/test_local.sh runs as four parts beside the pool (PART: clean, refs, list, saved; see the header of the file), the longest step when it was one: 1031 s
@@ -305,7 +310,9 @@ fast | par | 300 | 16 | python3 tests/test_packs_origin.py | lib/packs_origin.py
 fast | par | 300 | 5 | python3 tests/test_research.py | lib/research.py lib/research_fetch.py lib/packs_origin.py lib/procenv.py lib/noticed.py catalog/sources.json tests/fixtures/research/*
 # The capability record and its verbs (lib/capability.py, qargi capability): 33 cases, each a few starts of qargi; measured 77s alone on the development host (not the reference machine) while others worked on it; budget +10%, timeout five times.
 full | par | 750 | 85 | python3 tests/test_capability.py | lib/capability.py lib/discover.py lib/noticed.py lib/packs_check.py lib/packs_compat.py lib/packs_origin.py lib/packs_render.py lib/research.py lib/research_fetch.py lib/refusal.py lib/refusals.json lib/commands.py bin/qargi catalog/tools.json catalog/sources.json
-full | par | 882 | 204 | bash tests/test_packs_render.sh | lib/packs*.sh lib/packs*.py lib/release_layout.py lib/skill_meta.py
+full | par | 700 | 128 | bash tests/test_packs_render.sh claude | lib/packs*.sh lib/packs*.py lib/release_layout.py lib/skill_meta.py
+full | par | 400 | 36 | bash tests/test_packs_render.sh fake | lib/packs*.sh lib/packs*.py lib/release_layout.py lib/skill_meta.py
+full | par | 400 | 40 | bash tests/test_packs_render.sh codex | lib/packs*.sh lib/packs*.py lib/release_layout.py lib/skill_meta.py
 # tests/test_pack_targets.py runs as three steps, one per class (its 28 cases are independent: each makes its own fixture in setUp). Measured alone on this host,
 # one class at a time with a scratch HOME, while other members worked on it (load average 5 to 8): TokensAndApproval 264 s, Cleanup 206 s, SecondaryTargets 178 s
 # (the whole file 714 s the same way at load 1 to 11). Budgets ceil(x * 1.1); timeouts at least 2.5x twice the measure (the time under heavy load).

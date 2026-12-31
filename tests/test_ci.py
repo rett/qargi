@@ -992,7 +992,8 @@ class Manifest(unittest.TestCase):
         which discover install uses) and test_help.py, which imports it: each of those steps is selected by a change of that file alone, whatever its tier."""
         manifest = text(os.path.join(ROOT, "tests", "suite.txt"))
         commands = ["bash tests/test_changelog_renumber.sh", "bash tests/test_attach.sh", "python3 tests/test_help.py", "python3 tests/test_discover.py",
-                    "bash tests/test_packs_render.sh", "bash tests/test_dry_run.sh", "bash tests/test_plan_record.sh", "bash tests/test_plan_record_sites.sh",
+                    "bash tests/test_packs_render.sh claude", "bash tests/test_packs_render.sh fake", "bash tests/test_packs_render.sh codex",
+                    "bash tests/test_dry_run.sh", "bash tests/test_plan_record.sh", "bash tests/test_plan_record_sites.sh",
                     "bash tests/test_resume.sh", "bash tests/test_resume_push.sh", "bash tests/test_backlog.sh", "bash tests/test_flow.sh",
                     "bash tests/test_journal.sh"]
         rows = [next(l for l in manifest.splitlines() if l.count("|") >= 4 and l.split("|")[4].strip() == c) for c in commands]
