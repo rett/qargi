@@ -165,14 +165,16 @@ journal_push() {
 # The batch is a mode of this function and not a function of its own on purpose, and the helper is a script in it and not a file beside this one:
 # tests/test_release_cut.sh cuts journal_line out of this file with sed (from its name to the first line that is a lone closing brace) and runs it
 # from another directory for the lock cases, with git_common and the lock helpers extracted from lib/lib.sh the same way.
+JOURNAL_BY=''   # who writes the lines of this process, as the first one found it
 journal_line() {
   dry_stop journal_line
   local repo ref=$2 verb=$5 zero=0000000000000000000000000000000000000000 f=${DA_STATE:-}/ref-journal.jsonl jrc=0
   if [ "${3:-}" != - ]; then journal_line "$1" "$2" - '' "$5" "$6" "${7:-}" "${8:-}" <<<"${3:-$zero} ${4:-$zero}"; return; fi
+  [ -n "${JOURNAL_BY:-}" ] || JOURNAL_BY="$(id -un 2>/dev/null || echo unknown)@$(hostname 2>/dev/null || echo unknown)"
   repo=$(git_common "$1") && [ -n "${DA_STATE:-}" ] && case $ref in refs/heads/?*|refs/tags/?*) ;; *) false;; esac \
     && ( umask 077; lock_open9 "$f.lock"; flock 9 || exit 4; lock_ok 9 "$f.lock"
-         lines=$(jq -Rc --arg at "$(now)" --argjson ep "$(date +%s)" --arg v "$verb" --arg p "${PROJ:-}" --arg r "$repo" \
-           --arg ref "$ref" --arg by "$(id -un 2>/dev/null || echo unknown)@$(hostname 2>/dev/null || echo unknown)" \
+         lines=$(jq -Rc --arg at "$(now)" --argjson ep "$EPOCHSECONDS" --arg v "$verb" --arg p "${PROJ:-}" --arg r "$repo" \
+           --arg ref "$ref" --arg by "$JOURNAL_BY" \
            --arg u "$6" --arg w "${7:-}" \
            'select(length > 0) | (. / " ") as [$o, $n]
             | {at:$at, epoch:$ep, verb:$v, project:$p, repo:$r, ref:$ref, old:$o, new:$n, by:$by}
@@ -275,19 +277,22 @@ journal_reach_scan() {
   REACH_STEPS=() REACH_URL='' REACH_NONE=''
   [ -n "${DA_STATE:-}" ] && [[ $tip =~ ^[0-9a-f]{40}([0-9a-f]{24})?$ ]] || return 0
   rp=$(git_common "$REPO") || { REACH_NONE="cannot resolve the common git directory"; return 0; }
-  rs=$(journal_old_keys "$REPO") || rs='[]'   # the lines of the older form of this repository count as its own: steps they hold are not written again
   if [ "$side" = remote ]; then o=$(g remote get-url origin 2>/dev/null) || return 0; REACH_URL=$(url_key "$o"); [ -n "$REACH_URL" ] || return 0; fi
   # the lines of this branch on this side since it was last created (that line included) or deleted: OLD and NEW of each
   if [ -f "$f" ]; then
-    journal_warn_bad "$f"
+    # the lines that are not JSON, and whether a line of this name has another repo than the common directory: only then can a key of the older form matter
+    o=$(jq -nRr --arg r "$rp" --arg ref "$ref" 'reduce (inputs | select(length > 0) | try [fromjson] catch null) as $x ([0, 0];
+      if $x == null then .[0] += 1 elif ($x[0] | type) == "object" and $x[0].ref == $ref and $x[0].repo != $r then .[1] += 1 else . end) | "\(.[0]) \(.[1])"' "$f" 2>/dev/null) || o=''
+    [ "${o%% *}" = 0 ] || journal_warn_bad "$f"
     # Fail closed: the other readers skip a line that is not JSON, because it explains no change and the run is refused for it. Here a skipped
     # line is not safe: it may be the line that created or deleted this branch, and without it the lines of an earlier life of the branch
     # (before that deletion) would be read as this one's, and the steps written from them would reach back to a commit the branch had then.
     # So with a line that cannot be read no step is written, and the note says why (an unreadable journal counts as a bad line).
-    if [ "$(jq -nR '[inputs | select(length > 0) | try (fromjson | empty) catch 1] | length' "$f" 2>/dev/null)" != 0 ]; then
+    if [ "${o%% *}" != 0 ]; then
       REACH_NONE="the ref journal has a line that is not JSON, which may be the creation or the deletion of a branch of this name, so the lines that can be read are not enough to say where it was; remove or repair that line"
       return 0
     fi
+    rs='[]'; [ "${o#* }" = 0 ] || rs=$(journal_old_keys "$REPO") || rs='[]'   # the lines of the older form of this repository count as its own: steps they hold are not written again
     while read -r o n; do
       [ "$o" = "$zero" ] || known[$o]=1
       [ "$n" = "$zero" ] || known[$n]=1
@@ -324,14 +329,14 @@ branch_exists() { [ -n "$(sha_of "$1")" ]; }
 # refs/heads/BRANCH is there, because the remote-tracking refs are as old as the last fetch. RSTATE is none (no origin),
 # found (RTIP), absent, or unchecked (RWHY says why). It never fails and never prompts.
 remote_tip() {
-  local out rc
+  local out rc r
   RSTATE=none RTIP='' RWHY=''
   g remote get-url origin >/dev/null 2>&1 || return 0
   command -v timeout >/dev/null 2>&1 || { RSTATE=unchecked RWHY="no timeout command to bound the check"; return 0; }
   out=$(GIT_TERMINAL_PROMPT=0 timeout "${QARGI_REMOTE_TIMEOUT:-10}" git -C "$REPO" ls-remote origin "refs/heads/$1" 2>&1) && rc=0 || rc=$?
   if [ "$rc" = 124 ]; then RSTATE=unchecked RWHY="no answer from origin within ${QARGI_REMOTE_TIMEOUT:-10}s"; return 0; fi
   if [ "$rc" != 0 ]; then RSTATE=unchecked RWHY=$(printf '%s' "$out" | grep -v '^[[:space:]]*$' | head -1 | cut -c1-120); RWHY=${RWHY:-"git ls-remote failed"}; return 0; fi
-  RTIP=$(printf '%s\n' "$out" | awk -v r="refs/heads/$1" '$2 == r {print $1; exit}')
+  while IFS=$' \t' read -r rc r _; do [ "$r" != "refs/heads/$1" ] || { RTIP=$rc; break; }; done <<<"$out"
   if [ -n "$RTIP" ]; then RSTATE=found; else RSTATE=absent; fi
 }
 # origin_push_differs -> 0 when a push to origin goes elsewhere than its fetch: the push addresses (git remote get-url --push --all origin, every
@@ -340,8 +345,9 @@ remote_tip() {
 # (git remote set-url --add) pushes to both and is asked at the first only, so it differs. 1 when they are the same, or without an origin.
 origin_push_differs() {
   local f p
-  g remote get-url origin >/dev/null 2>&1 || return 1
-  f=$(g remote get-url origin 2>/dev/null); p=$(g remote get-url --push --all origin 2>/dev/null | LC_ALL=C sort -u)
+  f=$(g remote get-url origin 2>/dev/null) || return 1
+  p=$(g remote get-url --push --all origin 2>/dev/null) || p=''
+  case $p in *$'\n'*) p=$(LC_ALL=C sort -u <<<"$p");; esac
   [ "$f" != "$p" ]
 }
 # push_tip BRANCH -> RSTATE, RTIP and RWHY as remote_tip sets them, for the repositories a push to origin goes to. When origin pushes where it fetches
@@ -486,7 +492,7 @@ worktree() { # commit-ish [DIR] -> a detached temporary worktree there (WT): DIR
   # Without git's replace objects: a replacement of a blob or a tree below the root changes the bytes checked out while the commit's own tree id stays the same.
   GIT_NO_REPLACE_OBJECTS=1 g worktree add -q --detach "$WT" "$1" 2>/dev/null || { rm -rf "$WT"; WT=''; die "could not make a temporary worktree of $1"; }
 }
-held() { g worktree list --porcelain | awk -v b="refs/heads/$1" '/^worktree /{w=substr($0,10)} $1=="branch" && $2==b {print w}' | head -1; }
+held() { g worktree list --porcelain | awk -v b="refs/heads/$1" '/^worktree /{w=substr($0,10)} $1=="branch" && $2==b && !n++ {print w}'; }
 need_free() { # BRANCH... -> dies when one is checked out anywhere; for the project's main checkout it names the parking branch
   local b w hint
   for b in "$@"; do
@@ -664,6 +670,7 @@ detached_mix() {
 gates_load() {
   local out rc=0
   GATES=''
+  ! jq -se 'length == 1 and (.[0] | type == "object" and (has("gates") | not))' "$af" >/dev/null 2>&1 || return 0   # none declared: no python to say so
   out=$(pymod gates select "$af" "$@" 2>&1) || rc=$?
   [ "$rc" = 0 ] || die "$out"
   [ -n "$out" ] || return 0
@@ -737,6 +744,9 @@ SE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/suite_env.py
 suite_env_load() {
   local decl out='' rc=0 chk
   SUITE_ENV='' SUITE_ENV_ID='' SUITE_ENV_FINDING=''
+  # off in the answers and no project of this host ever had it accepted (suite_env.py STATE_NAME): python would find no problem and no difference
+  if [ -x "$DA_STATE" ] && [ ! -e "$DA_STATE/verify-env.json" ] && [ ! -L "$DA_STATE/verify-env.json" ] \
+     && jq -se 'length == 1 and (.[0] | type == "object" and ((.verify | type) != "object" or .verify.environment == null))' "$af" >/dev/null 2>&1; then return 0; fi
   # a finding the verbs that refuse die on; status keeps it (the first one) and goes on as if the setting were off, so a damaged file never stops a status
   decl=$(jq -c 'if (.verify | type) == "object" and (.verify | has("environment")) then .verify.environment else null end' "$af" 2>/dev/null) \
     || { suite_env_finding "$1" "the answers of $PROJ cannot be read (verify.environment)"; return 0; }
@@ -1246,7 +1256,7 @@ rdir_put() {
 }
 # skips_reference COMMAND ENV_ID -> the file that holds the skip reference of the project for that identity (what `verified` compares: the test command or the gates, and
 # the id of verify.environment, empty when off). The dot after the project keeps it apart from every record (rec: PROJECT-BRANCH.json); no release verb reads it.
-skips_reference() { printf '%s/%s.skips-%s.json' "$RDIR" "$PROJ" "$(printf '%s\n%s' "$1" "$2" | sha256sum | cut -c1-16)"; }
+skips_reference() { local h; h=$(printf '%s\n%s' "$1" "$2" | sha256sum); printf '%s/%s.skips-%s.json' "$RDIR" "$PROJ" "${h:0:16}"; }
 # skips_local -> the record on standard input held to the skip reference of its identity (lib/suite_remote.py local_skips), as JSON; {"ok": false, "text"} when it cannot be
 skips_local() {
   local j out; j=$(cat)

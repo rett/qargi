@@ -22,7 +22,7 @@
 519 bash tests/test_runtime_run.sh
 192 bash tests/test_packs_link.sh
 139 bash tests/test_marshal_refs.sh
-1058 bash tests/test_release_site.sh
+734 bash tests/test_release_site.sh
 282 bash tests/test_packs_render.sh
 287 python3 tests/test_pack_targets.py SecondaryTargets
 244 bash tests/test_medium.sh
@@ -60,7 +60,7 @@
 227 bash tests/test_release_preflight.sh
 164 bash tests/test_open_providers.sh
 227 bash tests/test_release_push_dest.sh
-992 bash tests/test_release_cut.sh
+672 bash tests/test_release_cut.sh
 160 python3 tests/test_doctor.py
 109 bash tests/test_json_live.sh
 166 bash tests/test_marshal_shape.sh
