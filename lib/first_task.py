@@ -336,9 +336,9 @@ class Try:
         row("the form of what came back", "%s%s" % (self.find(r"^\d+ fail, \d+ warn\w*", "no result"), "" if passes else "   (form only: nobody has run the check yet)"))
         self.run("review-apply", "qargi review apply {run}", run=run)
         row("the patch, on a branch of its own", branch + ("" if passes else "   (nothing is merged)"))
-        self.run("gate-merge", "qargi gate merge --repo {repo} --into main --from {branch} --checks {checks} --key {key} --ledger {records} -- {merger} {repo} {branch} {base} {tree}",
+        self.run("gate-merge", "qargi gate merge --repo {repo} --into main --from {branch} --checks {checks} --key {key} --ledger {records} -- {merger} {repo} {base} {commit}",
                  want=0 if passes else 1, branch=branch, checks=self.path("checks.txt"), records=self.path("records"), merger=os.path.join(PREPARED, "merge.sh"),
-                 base="{expect-base}", tree="{expect-tree}")
+                 base="{expect-base}", commit="{expect-commit}")
         answer = re.search(r"^check-record/1 (\S+) tree=(\S+)[^\n]*\s*\Z", self.last[1], re.M)
         if not answer:
             self.unexpected("the last line is no result of the gate")
@@ -349,8 +349,11 @@ class Try:
             record = self.record(tree, "pass" if passes else "fail")
         now = self.git("rev-parse", "main", "main^{tree}").split()
         if passes:
-            if now[1] != tree:
-                self.unexpected("main does not hold the tree that was checked")
+            with self.reading("the signed record"):
+                with open(record, encoding="utf-8") as f:
+                    tested = json.load(f)["subject"]["commit"]
+            if now[0] != tested:
+                self.unexpected("main is not the commit that was tested")
             row("qargi runs the check on that exact tree", "pass")
             row("merge into main", "merged, because of that pass")
             row("the signed record", self.place.show(record))

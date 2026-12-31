@@ -2,7 +2,7 @@
 
 The fixtures of `check-record/1` (the exact-commit gate): one fixture per rule of the spec, run against any implementation of the verbs `run`, `check`, `merge` and `gc-subjects` (spec section 13). qargi's own implementation is `qargi gate`; any other implementation can run the same suite. This directory is not `tests/conformance.sh` and `lib/conformance/`, which are the conformance checks of the provider adapters.
 
-The suite tests check-record/1 as `qargi gate` implements it. The specification (called spec here, with its section numbers) and the plan of the fixtures are not published. The pins of bootstrap commits are a rule of qargi's own. The fixture ids come from the plan (`fixtures-plan.md`): it gives each one an id (a group letter, two digits, an optional lower-case letter) and its expected exit code, status word, ledger and record fields. `ERRATA.md` holds the changes to how the suite reads the plan, and the rules that go beyond it with their fixtures (O24 to O34, R22 to R24, S15, X12, X13 and Y29 to Y34 for E4, and L13, M23, R25 to R27, T27, Z30 and Z31 for E5, which no frozen file lists); `ERRATA.sha256` holds the sha256 of that file.
+The suite tests check-record/1 as `qargi gate` implements it. The specification (called spec here, with its section numbers) and the plan of the fixtures are not published. The pins of bootstrap commits are a rule of qargi's own. The fixture ids come from the plan (`fixtures-plan.md`): it gives each one an id (a group letter, two digits, an optional lower-case letter) and its expected exit code, status word, ledger and record fields. `ERRATA.md` holds the changes to how the suite reads the plan, and the rules that go beyond it with their fixtures (O24 to O44, R22 to R24, S15, X12, X13 and Y29 to Y34 for E4, L13, M23, R25 to R27, T27, Z30 and Z31 for E5, and M05b, M05c, M14a, M14b and M24 to M55 for E6, which no frozen file lists); `ERRATA.sha256` holds the sha256 of that file.
 
 ## Files
 
@@ -67,6 +67,7 @@ After a `not ok` line come the last lines of the fixture's log, each starting wi
 - **What a crash or a full disk leaves**: records are written to a temporary name, synced, and put in place with the signature first (spec 9.1). A fixture cannot stop the machine between two of these.
 - **The machine of the check is found out by trial, never by a version number** (spec 6.4), and no shell joins the argument lists of git and ssh-keygen (spec 10.2). The result is the same until a machine differs.
 - **What the caller of the verifier gives it**: the target, the checks file, the env, the owner signers file and the job come from the target branch or from a setting, and the commit that lands is the one that was judged (`ERRATA.md` E4, condition 4). The verifier sees only the values.
+- **That the merger of a project moves the target only from the base** it is given (spec 12). The suite brings its own mergers.
 
 The list names what matters most. It does not say that each other rule has a fixture for every case.
 

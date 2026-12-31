@@ -353,6 +353,35 @@ expect_ledger_unchanged() {
   [ "$now" = "$SNAP" ] || fail "the ledger changed: was [$(printf '%s' "$SNAP" | tr '\n' ' ')], now [$(printf '%s' "$now" | tr '\n' ' ')]"
 }
 
+# plant_forged TREE KEYDIR PREFIX KEYFILE CODE: the pending and the pass record of KEYDIR rewritten by the python CODE (the record is r), signed
+# again with KEYFILE and planted below PREFIX as the first commit of rem.git's record ref of TREE: what a signer that breaks the rules can write.
+plant_forged() {
+  local tree=$1 k=$2 prefix=$3 key=$4 code=$5 n t c dir=$FX/forged
+  rm -rf "$dir" "$FX/forged-index"; mkdir -p "$dir" || fail "cannot make $dir"
+  python3 -I -c '
+import hashlib, json, os, sys
+src, dst, code = sys.argv[1:4]
+old = new = None
+for name in ("0000.pending.json", "0001.pass.json"):
+    data = open(os.path.join(src, name), "rb").read()
+    r = json.loads(data)
+    r = {k: new if old is not None and v == old else v for k, v in r.items()}
+    exec(code, {"r": r})
+    out = json.dumps(r, sort_keys=True, separators=(",", ":")).encode("ascii")
+    open(os.path.join(dst, name), "wb").write(out)
+    old, new = hashlib.sha256(data).hexdigest(), hashlib.sha256(out).hexdigest()
+' "$k" "$dir" "$code" 2>"$FX/forged.err" || fail "cannot rewrite the records: $(cr_tail "$FX/forged.err")"
+  GIT_INDEX_FILE=$FX/forged-index cr_git -C "$REM" read-tree --empty || fail "cannot make an index"
+  for n in 0000.pending.json 0001.pass.json; do
+    env -u SSH_AUTH_SOCK ssh-keygen -Y sign -n check-record/1 -f "$key" "$dir/$n" >/dev/null 2>"$FX/forged.err" || fail "cannot sign $n: $(cr_tail "$FX/forged.err")"
+    for t in "$n" "$n.sig"; do
+      GIT_INDEX_FILE=$FX/forged-index cr_git -C "$REM" update-index --add --cacheinfo "100644,$(cr_git -C "$REM" hash-object -w "$dir/$t"),$prefix/$t" || fail "cannot plant $t"
+    done
+  done
+  t=$(GIT_INDEX_FILE=$FX/forged-index cr_git -C "$REM" write-tree) && c=$(cr_git -C "$REM" commit-tree "$t" -m "check-record/1 $tree") &&
+    cr_git -C "$REM" update-ref "refs/check-record/1/$tree" "$c" || fail "cannot plant the record ref"
+}
+
 # ---- the implementation under test --------------------------------------------------------------------------------------------------
 
 # cr_has_opt OPTION ARGS...: ARGS (up to a "--") name OPTION.
@@ -563,4 +592,8 @@ fx_init() {
   cd "$W" || fail "cannot enter the working directory"
 }
 # mkfixrepo [sha1|sha256]: mkrepo "$REPO" with the check that it worked.
-mkfixrepo() { mkrepo "$REPO" "${1:-sha1}" || fail "mkrepo failed"; }
+mkfixrepo() {
+  mkrepo "$REPO" "${1:-sha1}" || fail "mkrepo failed"
+  # the identity of the merge commit; without one merge is a usage error, which would hide the reason a fixture looks for
+  cr_git -C "$REPO" config user.name 'Merge Caller' && cr_git -C "$REPO" config user.email merge-caller@example.invalid || fail "cannot set the identity"
+}

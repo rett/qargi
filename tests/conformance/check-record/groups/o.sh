@@ -835,37 +835,12 @@ fx_O31() {
 
 # ---- ERRATA.md E4 conditions 10, 12 and 13 -----------------------------------------------------------------------------------------------
 
-# o_forge TREE CODE: S1's pass for $CHECKS (a run without --remote) rewritten by the python CODE (the record is r), signed again by k-good
-# and planted as the first commit of rem.git's record ref of TREE. The records are what a signer that does not follow the rules can write.
+# o_forge TREE CODE: S1's pass for $CHECKS (a run without --remote), rewritten by CODE and planted as the record ref of TREE (plant_forged).
 o_forge() {
-  local tree=$1 code=$2 dig k n t c dir=$FX/o-forge
-  dig=$(digest "$CHECKS"); k=$(keydir "$TREE_S1" "$B0" "$dig" none)
+  local dig; dig=$(digest "$CHECKS")
   gate run --commit "$S1" --checks "$CHECKS"
   expect_status 0 pass
-  rm -rf "$dir" "$FX/o-index"; mkdir -p "$dir" || fail "cannot make $dir"
-  python3 -I -c '
-import hashlib, json, os, sys
-src, dst, code = sys.argv[1:4]
-old = new = None
-for name in ("0000.pending.json", "0001.pass.json"):
-    data = open(os.path.join(src, name), "rb").read()
-    r = json.loads(data)
-    r = {k: new if old is not None and v == old else v for k, v in r.items()}
-    exec(code, {"r": r})
-    out = json.dumps(r, sort_keys=True, separators=(",", ":")).encode("ascii")
-    open(os.path.join(dst, name), "wb").write(out)
-    old, new = hashlib.sha256(data).hexdigest(), hashlib.sha256(out).hexdigest()
-' "$k" "$dir" "$code" 2>"$FX/o-forge.err" || fail "cannot rewrite the records: $(cr_tail "$FX/o-forge.err")"
-  GIT_INDEX_FILE=$FX/o-index cr_git -C "$REM" read-tree --empty || fail "cannot make an index"
-  for n in 0000.pending.json 0001.pass.json; do
-    env -u SSH_AUTH_SOCK ssh-keygen -Y sign -n check-record/1 -f "$KEY" "$dir/$n" >/dev/null 2>"$FX/o-forge.err" || fail "cannot sign $n: $(cr_tail "$FX/o-forge.err")"
-    for t in "$n" "$n.sig"; do
-      GIT_INDEX_FILE=$FX/o-index cr_git -C "$REM" update-index --add --cacheinfo "100644,$(cr_git -C "$REM" hash-object -w "$dir/$t"),$B0/$dig/none/$PA/$t" ||
-        fail "cannot plant $t"
-    done
-  done
-  t=$(GIT_INDEX_FILE=$FX/o-index cr_git -C "$REM" write-tree) && c=$(cr_git -C "$REM" commit-tree "$t" -m "check-record/1 $tree") &&
-    cr_git -C "$REM" update-ref "refs/check-record/1/$tree" "$c" || fail "cannot plant the record ref"
+  plant_forged "$1" "$(keydir "$TREE_S1" "$B0" "$dig" none)" "$B0/$dig/none/$PA" "$KEY" "$2"
 }
 
 # O32 a signer's pass that names the checks file and says that other steps ran: with --checks FILE, CI rejects a step command, a step name
@@ -932,4 +907,280 @@ fx_O34() {
     o_expect_ci rejected pass
     grep -q "^reject: the commit's own tree has a .check-record entry and no valid trust set" "$CI_OUT" || fail "CI does not say why: $(cr_tail "$CI_OUT")"
   done
+}
+
+# O35 (E4 condition 14) --remote with --trust: a valid set of the base has to list the signer, the env and the profile too, else exit 2 with
+# nothing made. The same for a base that is missing (a shallow clone; `merge` always has its base). A base with no valid set does not stop it.
+fx_O35() {
+  local tr=$FX/trust f sha s
+  local -a b set_=()
+  o_setup
+  mkchecks 'a true\n'
+  mkdir "$tr" && for f in allowed_signers sandbox_profiles envs; do cr_git -C "$REPO" show "$B0:.check-record/$f" > "$tr/$f" || fail "cannot copy the trust set"; done
+  sha=$(profile other) || fail "cannot make a profile"
+  { cr_signers_line k-other; echo; } >> "$tr/allowed_signers"; echo "other $sha" >> "$tr/sandbox_profiles"; echo more >> "$tr/envs"
+  # shellcheck disable=SC2034
+  FX_TRUST=$tr
+  snap_ledger
+  for f in "--key $KEY2" "--env more" "--sandbox other"; do
+    # shellcheck disable=SC2086
+    gate run --commit "$S1" --checks "$CHECKS" --trust "$tr" --remote "$REM" $f
+    expect_status 2 -
+    expect_ledger_unchanged
+    expect_eq "$(o_tip "$TREE_S1")" "" "the record ref after run $f"
+  done
+  cr_git clone -q --depth 1 "file://$REPO" "$FX/shallow" && ! cr_git -C "$FX/shallow" cat-file -e "$B0" 2>/dev/null || fail "cannot make a shallow clone"
+  gate run --repo "$FX/shallow" --commit "$S1" --checks "$CHECKS" --trust "$tr" --key "$KEY2" --remote "$REM"
+  expect_status 2 -
+  expect_ledger_unchanged
+  expect_eq "$(o_tip "$TREE_S1")" "" "the record ref after a run in a shallow clone"
+  gate run --commit "$S1" --checks "$CHECKS" --trust "$tr" --remote "$REM"
+  expect_status 0 pass
+  [ -n "$(o_tip "$TREE_S1")" ] || fail "a listed signer with --trust pushed nothing"
+  for f in allowed_signers sandbox_profiles envs; do set_+=(".check-record/$f=$(sed ':a;N;$!ba;s/\n/\\n/g' "$tr/$f")\n"); done
+  for f in "a damaged set" "no set"; do
+    b=(.check-record/envs=-); [ "$f" = "a damaged set" ] || b+=(.check-record/allowed_signers=- .check-record/sandbox_profiles=-)
+    s=$(mkc "$REPO" "$B0" "$f" "${b[@]}") && s=$(mkc "$REPO" "$s" "on $f" "x.txt=$f\n" "${set_[@]}") || fail "cannot make the commits"
+    gate run --commit "$s" --checks "$CHECKS" --trust "$tr" --key "$KEY2" --remote "$REM"
+    expect_status 0 pass
+  done
+  return 0
+}
+
+# O36 (E4 condition 15) --remote with a record of another commit under the same tree, base and env in the record ref, whatever its digest:
+# `refused`, nothing recorded or pushed, and CI still accepts that commit. A pass that the ledger has stays the answer.
+fx_O36() {
+  local ca x d tip
+  o_setup_k
+  mkchecks 'a true\n' "$W/ca"; ca=$CHECKS; d=$(digest "$ca")
+  x=$(mkct "$REPO" "$TREE_SK" 'another commit with this tree and base' "$BK") && cr_git -C "$REPO" update-ref refs/heads/other "$x" || fail "cannot make the commit"
+  gate run --commit "$x" --checks "$ca" --ledger "$FX/ledger-x" --key "$KEY2"
+  expect_status 0 pass
+  gate run --commit "$SK" --checks "$ca" --remote "$REM"
+  expect_status 0 pass
+  tip=$(o_tip "$TREE_SK")
+  mkchecks 'a true\n# b\n' "$W/cb"
+  for ca in "$ca" "$CHECKS"; do
+    gate run --commit "$x" --checks "$ca" --ledger "$L2" --key "$KEY2" --remote "$REM"
+    expect_status 1 refused
+    expect_eq "$(ledger_files "$L2")" "" "the records of the second ledger"
+    expect_eq "$(o_tip "$TREE_SK")" "$tip" "the record ref"
+  done
+  o_ci "$SK" "$BK" "$d"
+  o_expect_ci accepted pass
+  gate run --commit "$x" --checks "$W/ca" --ledger "$FX/ledger-x" --key "$KEY2" --remote "$REM"
+  expect_status 0 pass
+  expect_eq "$(o_tip "$TREE_SK")" "$tip" "the record ref after the call that has its pass"
+}
+
+# O37 (E4 condition 15) the record of another commit is in the ledger only, made without a remote: a run with one would push it, so `refused`
+# with nothing recorded or pushed. Without --remote the run goes on.
+fx_O37() {
+  local x
+  o_setup
+  x=$(mkct "$REPO" "$TREE_S1" 'another commit with this tree and base' "$B0") || fail "cannot make the commit"
+  mkchecks 'a true\n' "$W/ca"
+  gate run --commit "$x" --checks "$CHECKS"
+  expect_status 0 pass
+  mkchecks 'a true\n# b\n' "$W/cb"
+  gate run --commit "$S1" --checks "$CHECKS" --remote "$REM"
+  expect_status 1 refused
+  expect_eq "$(ledger_files | grep -c 'json$')" 2 "the number of records in the ledger"
+  expect_eq "$(o_tip "$TREE_S1")" "" "the record ref"
+  gate run --commit "$S1" --checks "$CHECKS"
+  expect_status 0 pass
+}
+
+# O38 (E4 condition 16) two runs at the same moment on two commits with the same tree and base: the one that ends later does not push its pass, its
+# word stays, and CI still accepts the other commit. A fail is pushed.
+fx_O38() {
+  local x tip end dur d
+  o_setup_k
+  x=$(mkct "$REPO" "$TREE_SK" 'another commit with this tree and base' "$BK") && cr_git -C "$REPO" update-ref refs/heads/other "$x" || fail "cannot make the commit"
+  mkchecks 'a true\n' "$W/ca"; d=$(digest "$CHECKS")
+  for end in true false; do
+    dur=$(cr_dur 6)
+    rm -rf "$L" "$L2"
+    cr_git -C "$REM" update-ref -d "refs/check-record/1/$TREE_SK"
+    mkchecks "a sleep $dur\nb $end\n" "$W/cb"
+    gate_bg a run --commit "$SK" --checks "$CHECKS" --remote "$REM"
+    wait_until 20 alive "sleep $dur" || fail "the step did not start within 20 seconds"
+    gate run --commit "$x" --checks "$W/ca" --ledger "$L2" --key "$KEY2" --remote "$REM"
+    expect_status 0 pass
+    alive "sleep $dur" || fail "the first run ended before the second one: this host is too slow for the fixture"
+    tip=$(o_tip "$TREE_SK")
+    gate_wait a
+    if [ "$end" = true ]; then
+      expect_status 0 pass
+      expect_eq "$(o_tip "$TREE_SK")" "$tip" "the record ref"
+      grep -q 'held back' "$ERR" || fail "the message does not say that the records are held back: $(cr_tail "$ERR")"
+      o_ci "$x" "$BK" "$d"
+      o_expect_ci accepted pass
+    else
+      expect_status 1 fail
+      [ "$(o_tip "$TREE_SK")" != "$tip" ] || fail "the fail was not pushed"
+    fi
+  done
+}
+
+# o_branch: N, the merge commit of BK and SK, whose tree is SK's. o_ci_two N-WORD SK-WORD: CI's decision on N, and on SK alone.
+o_branch() { N=$(mkct "$REPO" "$TREE_SK" 'a merge commit' "$BK" "$SK") && cr_git -C "$REPO" update-ref refs/heads/n "$N" || fail "cannot make the merge commit"; }
+o_ci_two() {
+  o_ci "$N" "$BK" "$d"; o_expect_ci "$1"
+  o_ci "$SK" "$BK" "$d"; o_expect_ci "$2"
+}
+
+# O39 (E4 condition 15) the tested commit of an up-to-date branch is part of its merge commit N. A run on N finds the pass in the same ledger and
+# writes nothing. From another ledger it writes a record, CI accepts N, and SK alone only with N beside it.
+fx_O39() {
+  local d tip before N
+  o_setup_k
+  o_branch
+  mkchecks 'a true\n'; d=$(digest "$CHECKS")
+  gate run --commit "$SK" --checks "$CHECKS" --remote "$REM"
+  expect_status 0 pass
+  tip=$(o_tip "$TREE_SK"); before=$(ledger_files)
+  gate run --commit "$N" --checks "$CHECKS" --remote "$REM"
+  expect_status 0 pass
+  expect_eq "$(ledger_files)" "$before" "the records of the ledger"
+  expect_eq "$(o_tip "$TREE_SK")" "$tip" "the record ref"
+  o_ci_two accepted accepted
+  gate run --commit "$N" --checks "$CHECKS" --ledger "$L2" --key "$KEY2" --remote "$REM"
+  expect_status 0 pass
+  [ "$(o_tip "$TREE_SK")" != "$tip" ] || fail "the records of the other ledger were not pushed"
+  o_ci_two accepted rejected
+  o_ci "$SK" "$BK" "$d" none "$N"
+  o_expect_ci accepted pass
+}
+
+# O40 (E4 condition 16) SK's pass reaches the ref while the run on N goes on. When neither knew an earlier record of the tree, N's records would be
+# a late root: they are held back, and CI accepts both commits on SK's pass. With an earlier record they are pushed, and CI accepts N.
+fx_O40() {
+  local d tip dur N y part; dur=$(cr_dur 6)
+  o_setup_k
+  o_branch
+  y=$(mkct "$REPO" "$TREE_SK" 'the same tree on another base' "$S1") || fail "cannot make the commit"
+  mkchecks 'a true\n' "$W/cy"
+  mkchecks "a if [ -n \"\$GATE_FROM\" ]; then sleep $dur; fi\n"; d=$(digest "$CHECKS")
+  for part in none earlier; do
+    rm -rf "$L" "$L2"
+    if [ "$part" = earlier ]; then
+      cr_git -C "$REM" update-ref -d "refs/check-record/1/$TREE_SK"
+      gate run --commit "$y" --checks "$W/cy" --ledger "$FX/ledger-y" --remote "$REM"
+      expect_status 0 pass
+    fi
+    gate_bg n run --commit "$N" --checks "$CHECKS" --ledger "$L2" --key "$KEY2" --remote "$REM"
+    wait_until 20 alive "sleep $dur" || fail "the step did not start within 20 seconds"
+    gate run --commit "$SK" --checks "$CHECKS" --remote "$REM"
+    expect_status 0 pass
+    alive "sleep $dur" || fail "the run on N ended before the one on SK: this host is too slow for the fixture"
+    tip=$(o_tip "$TREE_SK")
+    gate_wait n
+    expect_status 0 pass
+    if [ "$part" = none ]; then
+      expect_eq "$(o_tip "$TREE_SK")" "$tip" "the record ref"
+      o_ci_two accepted accepted
+    else
+      [ "$(o_tip "$TREE_SK")" != "$tip" ] || fail "the records of N were not pushed"
+      o_ci_two accepted rejected
+    fi
+  done
+}
+
+# O41 (E4 condition 15) what stays `refused` beside SK's records: an amended SK, the merge commit of the amended one, and N in a repository that does
+# not have SK. That one passes once SK is fetched.
+fx_O41() {
+  local d N a m c tip
+  o_setup_k
+  o_branch
+  mkchecks 'a true\n'; d=$(digest "$CHECKS")
+  gate run --commit "$SK" --checks "$CHECKS" --remote "$REM"
+  expect_status 0 pass
+  tip=$(o_tip "$TREE_SK")
+  a=$(mkct "$REPO" "$TREE_SK" 'the amended commit' "$BK") && m=$(mkct "$REPO" "$TREE_SK" 'its merge commit' "$BK" "$a") || fail "cannot make the commits"
+  for c in "$a" "$m"; do
+    gate run --commit "$c" --checks "$CHECKS" --ledger "$L2" --key "$KEY2" --remote "$REM"
+    expect_status 1 refused
+  done
+  cr_git -C "$REPO" update-ref refs/heads/base "$BK" && cr_git init -q "$FX/cut" && cr_git -C "$FX/cut" fetch -q --depth 1 "file://$REPO" refs/heads/n:refs/heads/n refs/heads/base:refs/heads/base ||
+    fail "cannot make the shallow clone"
+  ! cr_git -C "$FX/cut" cat-file -e "$SK" 2>/dev/null || fail "the shallow clone has SK"
+  gate run --repo "$FX/cut" --commit "$N" --checks "$CHECKS" --ledger "$L2" --key "$KEY2" --remote "$REM"
+  expect_status 1 refused
+  expect_eq "$(ledger_files "$L2")" "" "the records of the second ledger"
+  expect_eq "$(o_tip "$TREE_SK")" "$tip" "the record ref"
+  o_ci "$N" "$BK" "$d"
+  cr_git -C "$FX/ci.git" rev-parse -q --verify "$SK^{commit}" >/dev/null || fail "the CI repository lacks SK"
+  o_expect_ci accepted pass
+  cr_git -C "$FX/cut" fetch -q --unshallow "file://$REPO" refs/heads/n || fail "cannot fetch SK"
+  gate run --repo "$FX/cut" --commit "$N" --checks "$CHECKS" --ledger "$L2" --key "$KEY2" --remote "$REM"
+  expect_status 0 pass
+}
+
+# O42 (E4 condition 8) CI needs the commits that the records name: with N fetched at depth 1 it lacks SK and rejects, at depth 2 it accepts.
+fx_O42() {
+  local d N want
+  o_setup_k
+  o_branch
+  mkchecks 'a true\n'; d=$(digest "$CHECKS")
+  gate run --commit "$SK" --checks "$CHECKS" --remote "$REM"
+  expect_status 0 pass
+  cr_git -C "$REPO" update-ref refs/heads/base "$BK"
+  for want in rejected accepted; do
+    rm -rf "$FX/ci.git"
+    cr_git init -q --bare "$FX/ci.git" &&
+      cr_git -C "$FX/ci.git" fetch -q --depth "$([ $want = accepted ] && echo 2 || echo 1)" "file://$REPO" refs/heads/n:refs/heads/n refs/heads/base:refs/heads/base &&
+      cr_git -C "$FX/ci.git" fetch -q "$REM" "+refs/check-record/1/*:refs/check-record/1/*" || fail "cannot make the CI repository"
+    o_decide "$N" "$BK" "$d" none
+    o_expect_ci "$want"
+  done
+}
+
+# O43 (E4 condition 16) the pending record of the run on SK is on the ref already, pushed by another run of its ledger, when somebody else pushes a pass
+# of the merge commit N. CI counts SK's run as a fail until its end is there, so the end is pushed, and CI accepts N.
+fx_O43() {
+  local d dur N y p
+  dur=$(cr_dur 8)
+  o_setup_k
+  o_branch
+  y=$(mkct "$REPO" "$TREE_SK" 'the same tree on another base' "$S1") || fail "cannot make the commit"
+  mkchecks "a sleep $dur\n" "$W/cs"; p=$BK/$(digest "$CHECKS")/none/$PA
+  mkchecks 'a true\n'; d=$(digest "$CHECKS")
+  gate_bg a run --commit "$SK" --checks "$W/cs" --remote "$REM"
+  wait_until 20 alive "sleep $dur" || fail "the step did not start within 20 seconds"
+  gate run --commit "$y" --checks "$CHECKS" --remote "$REM"
+  expect_status 0 pass
+  cr_git -C "$REM" cat-file -e "$(o_tip "$TREE_SK"):$p/0000.pending.json" || skip "a push of this implementation leaves out the pending record of another run"
+  gate run --commit "$N" --checks "$CHECKS" --ledger "$L2" --key "$KEY2" --remote "$REM"
+  expect_status 0 pass
+  o_ci "$N" "$BK" "$d"
+  o_expect_ci rejected
+  alive "sleep $dur" || fail "the first run ended before the others: this host is too slow for the fixture"
+  gate_wait a
+  expect_status 0 pass
+  cr_git -C "$REM" cat-file -e "$(o_tip "$TREE_SK"):$p/0001.pass.json" || fail "the end of the run was not pushed: $(cr_tail "$ERR")"
+  o_ci "$N" "$BK" "$d"
+  o_expect_ci accepted pass
+}
+
+# O44 (E4 condition 16) as O38 on a base that has no trust set: CI accepts nothing there, so there is nothing to protect and the pass is pushed.
+fx_O44() {
+  local tr=$FX/trust f b s x dur T
+  dur=$(cr_dur 6)
+  o_setup_k
+  mkdir "$tr" && for f in allowed_signers sandbox_profiles envs; do cr_git -C "$REPO" show "$BK:.check-record/$f" > "$tr/$f" || fail "cannot copy the trust set"; done
+  # shellcheck disable=SC2034
+  FX_TRUST=$tr
+  b=$(mkc "$REPO" "$BK" 'no trust set' .check-record/{allowed_signers,sandbox_profiles,envs}=-) && s=$(mkc "$REPO" "$b" 'a commit on it' 'x.txt=x\n') &&
+    T=$(treeof "$s") && x=$(mkct "$REPO" "$T" 'another commit with this tree and base' "$b") || fail "cannot make the commits"
+  mkchecks 'a true\n' "$W/ca"
+  mkchecks "a sleep $dur\n" "$W/cs"
+  gate_bg a run --commit "$s" --checks "$W/cs" --trust "$tr" --remote "$REM"
+  wait_until 20 alive "sleep $dur" || fail "the step did not start within 20 seconds"
+  gate run --commit "$x" --checks "$W/ca" --trust "$tr" --ledger "$L2" --key "$KEY2" --remote "$REM"
+  expect_status 0 pass
+  alive "sleep $dur" || fail "the first run ended before the second one: this host is too slow for the fixture"
+  gate_wait a
+  expect_status 0 pass
+  cr_git -C "$REM" cat-file -e "$(o_tip "$T"):$b/$(digest "$W/cs")/none/$PA/0001.pass.json" || fail "the pass was not pushed: $(cr_tail "$ERR")"
 }

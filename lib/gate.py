@@ -15,8 +15,8 @@ The command line of spec section 13, which the conformance suite (tests/conforma
 There is no force, skip, retry, keep-going or override option (spec 1, R4): an unknown option is a usage error.
 
 Exit 0 pass (merged for merge), 1 any other verdict (fail, busy, none, invalid, refused, error, mismatch), 2 a usage or configuration error
-with nothing written and no status line; a gate stopped by SIGTERM, SIGINT or SIGHUP exits 128 + the signal with no status line and leaves
-its pending record, which a later run of the key turns into an interrupted fail. On exit 0 or 1 the last line of standard output is
+with nothing written and no status line; a gate stopped by SIGTERM, SIGINT or SIGHUP exits 128 + the signal, with no status line but one
+printed before (it holds); a later run makes a pending record an interrupted fail. On exit 0 or 1 the last line of standard output is
 `check-record/1 WORD tree=... base=... digest=... env=...` (`check-record/1 gc-subjects removed=N kept=M` for gc-subjects).
 
 Defaults of qargi (spec 5, 6.4, 9.1, 10.1): the ledger is --ledger, else GATE_LEDGER, else $QARGI_STATE/check-records; the key is --key, else
@@ -57,6 +57,7 @@ import gate_sandbox as GS  # noqa: E402
 TOOL = 'qargi-gate'
 SUBJECT_PREFIX = 'refs/check-record/subject/'
 CLONE_SUBJECT = 'refs/check-record/subject'
+FETCH_BASE = 'fetch the base (git fetch --unshallow, or --deepen=1)'
 REAL_CONFIG = ['-c', 'core.hooksPath=/dev/null']
 CLONE_CONFIG = ['-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false', '-c', 'core.untrackedCache=false',
                 '-c', 'core.excludesFile=/dev/null', '-c', 'core.attributesFile=/dev/null', '-c', 'advice.detachedHead=false']
@@ -67,7 +68,7 @@ OPTS = {
             "--private-root"),
     "check": ("--repo", "--commit", "--checks", "--pin", "--ledger", "--trust", "--env", "--private-root"),
     "merge": ("--repo", "--into", "--from", "--checks", "--pin", "--ledger", "--key", "--trust", "--env", "--sandbox", "--profiles",
-              "--remote", "--private-root"),
+              "--remote", "--private-root", "--message-file"),
     "gc-subjects": ("--repo", "--ledger"),
     "key": ("--key",),
 }
@@ -77,7 +78,7 @@ REPEATABLE = ("--pin",)
 USAGE = ("usage: qargi gate run --repo DIR --commit REV --checks FILE [--pin FILE]... [--ledger DIR] [--key FILE] [--trust DIR] [--env ID]\n"
          "                      [--sandbox ID] [--profiles DIR] [--remote REMOTE] [--private-root DIR]\n"
          "       qargi gate check --repo DIR --commit REV --checks FILE [--pin FILE]... [--ledger DIR] [--trust DIR] [--env ID] [--private-root DIR]\n"
-         "       qargi gate merge --repo DIR --into BRANCH --from BRANCH --checks FILE [options of run] -- MERGER...\n"
+         "       qargi gate merge --repo DIR --into BRANCH --from BRANCH --checks FILE [--message-file FILE] [options of run] -- MERGER...\n"
          "       qargi gate gc-subjects --repo DIR [--ledger DIR]\n"
          "       qargi gate key [--key FILE]")
 
@@ -126,19 +127,23 @@ def status(word, key=None):
 
 class Signals:
     """SIGTERM, SIGINT and SIGHUP raise Terminated in the main thread, except inside held(), which defers them to its end (a record, HEAD
-    or a ref is never left half written by the gate's own hand)."""
+    or a ref is never left half written by the gate's own hand). Once one has raised it, the later ones are ignored: they would cut off the
+    clean-up and change the exit status."""
 
     def __init__(self):
-        self.depth, self.got = 0, None
+        self.depth, self.got, self.stopping = 0, None, False
 
     def install(self):
         for s in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
             signal.signal(s, self._handler)
 
     def _handler(self, signum, frame):
+        if self.stopping:
+            return
         if self.depth:
             self.got = self.got or signum
             return
+        self.stopping = True
         raise Terminated(signum)
 
     @contextlib.contextmanager
@@ -149,7 +154,7 @@ class Signals:
         finally:
             self.depth -= 1
             if not self.depth and self.got:
-                got, self.got = self.got, None
+                got, self.got, self.stopping = self.got, None, True
                 raise Terminated(got)
 
 
@@ -309,18 +314,49 @@ def remote_fetch(repo, remote, tree):
         raise RemoteError(str(e) or e.__class__.__name__)
 
 
-def remote_push(repo, remote, ledger, tree, report=None):
+def remote_push(repo, remote, ledger, tree, report=None, judge=None):
     """Spec 9.3: push this ledger's records of TREE (ledger: a CR.Ledger, or its root directory) to REMOTE as a fast-forward of
     refs/check-record/1/<tree>, and no other ref -> gate_refs.PushResult. Never raises: a failed fetch, a conflict, a rejection or an
-    error of the push is reported through report (default: say) and returned, and the records stand in the ledger."""
+    error of the push is reported through report (default: say) and returned, and the records stand in the ledger. judge: as
+    gate_refs.push_records takes it; what it holds back is not reported."""
     report = report or say
     if not isinstance(ledger, CR.Ledger):
         ledger = CR.Ledger(ledger)
     try:
-        return GR.push_records(repo.path, remote, ledger, tree, report=report)
+        return GR.push_records(repo.path, remote, ledger, tree, report=report, judge=judge)
     except Exception as e:                 # push_records reports its own failures; anything else is a defect, and still not the verb's result
         report('refs/check-record/1/%s not pushed to %s: %s: %s' % (tree, remote, e.__class__.__name__, e))
         return GR.PushResult('failed', detail=str(e))
+
+
+def shows_fail(new):
+    """Is one of the records NEW ({mirror path: bytes}) a fail, or a pending record with no later record of its run, which CI counts as one?"""
+    for p in new:
+        d, name = p.rsplit('/', 1)
+        if name.endswith('.fail.json') or name.endswith('.pending.json') and \
+                not any('%s/%04d.%s.json' % (d, int(name[:4]) + 1, r) in new for r in CR.RESULTS):
+            return True
+    return False
+
+
+def ends_run(new, mirror, base, env):
+    """Is one of the records NEW the missing end of a run whose pending record is the last of its chain in MIRROR, under (BASE, any digest, ENV)?"""
+    for p in new:
+        b, d, e, principal, name = p.split('/')
+        if name.endswith('.json') and (b, e) == (base or 'root', env):
+            there, n = mirror.keys.get((b, d, e), {}).get(principal, {}), int(name[:4])
+            if '%04d.pending.json' % (n - 1) in there and not any('%04d.%s.json' % (n, r) in there for r in CR.RESULTS):
+                return True
+    return False
+
+
+def held(new):
+    n = sum(p.endswith('.json') for p in new)
+    return '%d record%s of this ledger held back' % (n, '' if n == 1 else 's')
+
+
+def listed(new):
+    return ''.join('\n  ' + p for p in sorted(new) if p.endswith('.json'))
 
 
 # ---- the clean check and the snapshot (spec 6.5, 6.6) -----------------------------------------------------------------------------------
@@ -508,7 +544,7 @@ class Gate:
     """One run of one key (spec 6.1): `run`, and the gate phase of `merge` (lib/gate_merge.py). configure(commit) makes the private copies
     and checks the configuration (steps 1 to 3; Usage is exit 2 with nothing written); execute() does steps 4 to 14 and returns the status
     word; close() removes what configure made when execute did not run. configure(base=O, tree=T) checks the same configuration with no
-    subject commit, O as the trusted revision: merge's step 1 (spec 12), before its preview commit exists; such a gate is closed, never
+    subject commit, O as the trusted revision: merge's step 1 (spec 12), before its merge commit exists; such a gate is closed, never
     executed. The refs merge keeps beside the run's subject ref (its preview ref) are never touched here."""
 
     def __init__(self, o, verb='run'):
@@ -518,6 +554,11 @@ class Gate:
         self.log_fd = None
         self.subject_ref = None
         self.pending_written = False
+        self.push = None               # of the records, after the last one: None, 'begun' or 'done' (its failure is reported then)
+        self.last_written = None      # the result of the final, aborted or interrupted record that this run wrote
+        self.guard = None      # of merge: called under the lock of the key, after the fetch -> why this run must not go on, or None
+        self.judge = None      # of merge: what a push asks after _judge's own rules
+        self.other = None      # the commit for whose sake _judge held the records back
 
     # -- steps 1 to 3 -------------------------------------------------------------------------------------------------------------------
 
@@ -555,6 +596,8 @@ class Gate:
         elif self.base is None:
             raise Usage('%s is a root commit: its trust set needs --trust DIR (or CHECK_RECORD_TRUST)' % self.commit)
         else:
+            if self.repo.gr.commit(self.base) is None:
+                raise Usage('the base %s, which holds the trust set, is not in the repository: %s' % (self.base, FETCH_BASE))
             self.trust = self.repo.gr.trust(self.base)
         self.trust.require_signer(self.signer)
         self.env = o.get('--env') or 'none'
@@ -576,10 +619,36 @@ class Gate:
         self.remote = o.get('--remote')
         if self.remote is not None:
             GR.check_remote(self.remote)         # a remote name, URL or path; anything else is a usage error (exit 2)
+            if d and self.base is not None:
+                self._listed_at_base()
         self.host, self.tool = _instance_id(), '%s/%s' % (TOOL, _version())
         self.shell_argv, self.shell = GS.shell(path)
         self.ledger = CR.Ledger(self.ledger_root)
         self.keydir = self.ledger.keydir(self.key)
+
+    def _listed_at_base(self):
+        """With --remote and a trust set of the caller's: Usage when the base has a valid set of its own that lacks the signer, the env or the
+        profile. CI judges by that one, and a record that it cannot verify blocks the tree on the remote. A base with no valid set is no
+        reason to stop a run: CI accepts nothing on it, and this is the way a set is repaired. A merge would run every check to be refused."""
+        if self.repo.gr.commit(self.base) is None:       # as in a shallow clone; gr.trust raises the same error for it as for a set that is not valid
+            raise Usage('with --remote and a trust set of your own, the base %s has to be in the repository, since CI reads its trust set: %s'
+                        % (self.base, FETCH_BASE))
+        try:
+            at_base = self.repo.gr.trust(self.base)
+        except CR.TrustError as e:
+            if self.verb == 'merge':
+                raise Usage('with --remote, the target %s has to hold a valid trust set (%s), whatever --trust or CHECK_RECORD_TRUST says: CI reads '
+                            'that set and would refuse the merge. Repair the set first' % (self.base, e))
+            return
+        try:
+            at_base.require_signer(self.signer)
+            at_base.require_env(self.env)
+            at_base.require_profile(self.profile['id'], self.profile_sha)
+        except CR.TrustError as e:
+            raise Usage('with --remote, the trust set of the base %s has to list the signer, the env and the profile too, whatever --trust or '
+                        'CHECK_RECORD_TRUST says: CI reads that set, and records that it cannot verify block the tree. %s' % (self.base, e))
+        finally:
+            at_base.close()
 
     # -- steps 4 to 14 ------------------------------------------------------------------------------------------------------------------
 
@@ -596,14 +665,77 @@ class Gate:
                                               'run is over' if self.pending_written else ''))
             word = 'error'
         self._finish()
-        # step 14: the push, after the run's last record (final, interrupted fail or aborted); its outcome never changes the word
-        if self.remote is not None and self.pushable:
-            res = remote_push(self.repo, self.remote, self.ledger, self.tree)
-            if not res.ok:
+        # step 14: the push, after the run's last record (final, interrupted fail or aborted); its outcome never changes the word. A merge
+        # pushes its pass itself, since the landing depends on that push.
+        if self.remote is not None and self.pushable and not (self.verb == 'merge' and word == 'pass'):
+            res = self.push_records()
+            if res.status == 'held':
+                say(res.detail)
+            elif not res.ok:
                 say('the records of %s were not pushed to %s (%s); they stand in the ledger' % (self.tree, self.remote, res.status))
         return word
 
     pushable = False
+
+    def push_records(self):
+        self.push = 'begun'
+        res = remote_push(self.repo, self.remote, self.ledger, self.tree, judge=self._judge)
+        self.push = 'done'
+        return res
+
+    def _judge(self, tip, joined, new):
+        """The judge of push_records. A fail or an unfinished run goes out before anything that can raise is asked. So does the end of a run that is
+        open on the ref: until it is there CI accepts nothing under (tree, base, env), so no record beside it can spoil anything. Else the records
+        stay when the ref names another commit there by now, unless this is a run on a merge commit that contains it and CI accepts it with them."""
+        self.other = None
+        if tip is None or shows_fail(new):
+            return None
+        ref = 'the record ref refs/check-record/1/%s of %s' % (self.tree, self.remote)
+        mirror = self.repo.gr.mirror(tip)
+        if ends_run(new, mirror, self.base, self.env):
+            return None
+        others = sorted(set(CR.mirror_subject_commits(mirror, self.base, self.env, ref, skip=True)) - {self.commit})
+        if others and self._ci_judges():
+            ci = self.repo.gr.ci(self.commit, self.key.digest, self.env, self.base, ref=joined)[0]
+            part = all(self.contains(c) for c in others)
+            if not ci.evidence and not (part and ci.accepted and self.verb == 'run'):
+                self.other = others[0]
+                return '%s: %s names the commit %s by now, and records of %s beside it %s%s' % (
+                    held(new), ref, others[0], self.commit, 'would make CI refuse it alone until the merge commit is on the server'
+                    if part and self.verb == 'merge' else 'could only make CI refuse both', listed(new))
+        return self.judge and self.judge(tip, joined, new)
+
+    def contains(self, commit):
+        """Is COMMIT in this repository and an ancestor of the subject? CI has it with the subject then."""
+        return self.repo.gr.commit(commit) is not None and (
+            commit in self.parents or git(self.repo.path, 'merge-base', '--is-ancestor', commit, self.commit)[0] == 0)
+
+    def _ci_judges(self):
+        """Does the base hold a valid trust set? Without one CI accepts nothing on it, so no push can spoil anything."""
+        if self.base is None:
+            return False
+        try:
+            self.repo.gr.trust(self.base).close()
+        except CR.TrustError:
+            return False
+        return True
+
+    def _other_commit(self):
+        """Why a run with --remote must write no record: one of another commit under (tree, base, env) is in the record ref or in the
+        ledger, or None. A commit that the subject contains is no reason, as the one of a branch in its merge commit. A record that cannot be read
+        is none either: this run neither makes it worse nor can repair it."""
+        key = self.key
+        ref = 'the record ref refs/check-record/1/%s of %s' % (self.tree, self.remote)
+        for where, found in ((ref, CR.mirror_subject_commits(self.fetched.mirror, key.base, key.env, ref, skip=True)),
+                             ('the ledger', CR.subject_commits(self.ledger, key.tree, key.base, key.env, skip=True))):
+            others = sorted(c for c in set(found) - {self.commit} if not self.contains(c))
+            if others:
+                return '%s has a record of the commit %s, not of %s, for the same tree, base and env (checks digest %s). CI looks for the commit of ' \
+                       'every record, so a record of %s could make it refuse both. Nothing is run, recorded or pushed. Go on with %s, or make a ' \
+                       'commit with another tree or on another base%s' \
+                       % (where, others[0], self.commit, min(found[others[0]]), self.commit, others[0], '' if self.repo.gr.commit(others[0]) else
+                          '. This repository does not have %s: when it is part of %s, fetch it and call again' % (others[0], self.commit))
+        return None
 
     def _execute(self):
         key = self.key
@@ -629,6 +761,9 @@ class Gate:
             if merges:
                 say('refs/check-record/1/%s of %s has a commit with more than one parent in its history (%s): no pass of this tree is accepted '
                     'by CI while the ref is there' % (self.tree, self.remote, merges[0]))
+        why = self.guard and self.guard()
+        if why:
+            raise Stop('refused', key, why)
         # step 6: the verdict of the key
         res = CR.verify_key(self.ledger, key, self.trust, objects=self.repo.gr.subject, checks=self.priv, lock='free')
         if res.verdict == 'pass':
@@ -642,6 +777,10 @@ class Gate:
             return self._interrupted(res.last)
         if res.verdict != 'none':
             raise Stop('error', key, 'unexpected verdict %s' % res.verdict)
+        if self.remote is not None and self.guard is None:
+            why = self._other_commit()
+            if why:
+                raise Stop('refused', key, why)
         last = max(res.records, key=lambda r: r.seq) if res.records else None
         seq, prev = (0, None) if last is None else (last.seq + 1, last.sha)
         self.before = {r.name for r in res.records}
@@ -821,6 +960,7 @@ class Gate:
         try:
             with SIGNALS.held():
                 self.ledger.append(key, obj, self.signer, known=self.known)
+                self.last_written = result
         except CR.LedgerError as e:
             raise Stop('invalid', key, 'the ledger refuses the %s record: %s (the pending record stays and counts as a fail)' % (result, e))
         except Exception as e:
@@ -848,6 +988,7 @@ class Gate:
         try:
             with SIGNALS.held():
                 self.ledger.append(self.key, obj, self.signer, known=self.known)
+                self.last_written = 'aborted'
         except Exception as e:
             say('the aborted record cannot be written: %s (the pending record stays and counts as a fail once this run is over)' % e)
         return 'error'
@@ -861,6 +1002,7 @@ class Gate:
         try:
             with SIGNALS.held():
                 self.ledger.append(self.key, obj, self.signer, known=self.known)
+                self.last_written = 'fail'
                 self.pushable = True
         except CR.LedgerError as e:
             raise Stop('invalid', self.key, 'the ledger refuses the interrupted fail: %s' % e)
@@ -898,11 +1040,11 @@ class Gate:
             self.lock = None
 
     def abandon(self):
-        """After Terminated: every step process killed, the private directory removed; the pending record stays (a later run writes its
-        interrupted fail) and so does the subject ref that keeps its subject (gc-subjects removes it then). A subject ref with no pending
-        record names no run and is deleted."""
+        """After Terminated: every step process killed, the private directory removed; a pending record that is the last of the run stays (a
+        later run writes its interrupted fail) and so does the subject ref that keeps its subject (gc-subjects removes it then). Any other
+        subject ref is deleted."""
         kill_children()
-        if self.subject_ref and not self.pending_written:
+        if self.subject_ref and (self.last_written or not self.pending_written):
             self.repo.delete_ref(self.subject_ref, self.commit)
         if self.log_fd is not None:
             try:
@@ -945,14 +1087,41 @@ def parse(argv):
     for r in REQUIRED[verb]:
         if r not in o:
             raise Usage('%s needs %s' % (verb, r))
-    if verb == 'merge' and '{expect-tree}' not in tail:
-        raise Usage('the merger command after -- must hold the argument {expect-tree}')
+    if verb == 'merge':
+        if '{expect-tree}' in tail:
+            raise Usage('{expect-tree} is gone: the merger builds no merge any more, it moves the target from {expect-base} to {expect-commit}, the tested commit')
+        for want in ('{expect-commit}', '{expect-base}'):
+            if want not in tail:
+                raise Usage('the merger command after -- must hold the argument %s' % want)
     return verb, o, tail
+
+
+def name_others(repo, ledger, key, commit):
+    """After a pass: a line for each other commit that a record of the same tree, base and env names. The word stays."""
+    try:
+        others = sorted(set(CR.subject_commits(ledger, key.tree, key.base, key.env)) - {commit})
+    except (OSError, ValueError) as e:
+        return say('the commits that the records of this tree name cannot be read: %s' % e)
+    for c in others:
+        if repo.gr.commit(c) is not None and git(repo.path, 'merge-base', '--is-ancestor', c, commit)[0] == 0:
+            say('a record of this tree, base and env names the commit %s, which is part of %s: CI has to have both, so its clone must not be cut above %s'
+                % (c, commit, c))
+            continue
+        say('a record of this tree, base and env names the commit %s, not %s: CI accepts neither of them unless it finds %s' % (c, commit, c))
+
+
+def unpushed(g):
+    """What a run that a signal stopped says of the push of its last record, with --remote."""
+    if g.remote is None or g.push == 'done':
+        return ''
+    return '. The records of this tree %s to %s: the next run --remote that writes a record of this tree pushes them, for example %s' \
+           % ('may not have been pushed' if g.push else 'were not pushed', g.remote,
+              'the same call again' if g.last_written == 'aborted' else 'a passing one with another checks file')
 
 
 def verb_run(o):
     SIGNALS.install()
-    g = Gate(o)
+    g, printed = Gate(o), False
     try:
         try:
             g.configure()
@@ -960,12 +1129,18 @@ def verb_run(o):
             g.close()
             raise
         word = g.execute()
+        if word == 'pass':
+            name_others(g.repo, g.ledger, g.key, g.commit)
+        with SIGNALS.held():
+            status(word, g.key)
+            printed = True
     except Terminated as t:
         g.abandon()
-        say('stopped by signal %d: %s' % (t.signum, 'the pending record stays, and a later run of the key writes its interrupted fail'
-                                          if g.pending_written else 'nothing was recorded'))
+        say('stopped by signal %d: %s' % (t.signum, 'the status line was printed before, and it holds' if printed
+                                          else 'the %s record is written, and a later run of the key goes by it%s' % (g.last_written, unpushed(g)) if g.last_written
+                                          else 'the pending record stays, and a later run of the key writes its interrupted fail' if g.pending_written
+                                          else 'nothing was recorded'))
         return 128 + t.signum
-    status(word, g.key)
     return 0 if word == 'pass' else 1
 
 
@@ -996,6 +1171,8 @@ def verb_check(o):
         for line in res.lines():
             if not line.startswith('ok ') and not line.startswith('verdict '):
                 say(line)
+    if res.verdict == 'pass':
+        name_others(repo, CR.Ledger(ledger_root), key, commit)
     status(res.verdict, key)
     return 0 if res.verdict == 'pass' else 1
 
@@ -1068,6 +1245,8 @@ def main(argv):
         if verb == 'key':
             return verb_key(o)
         return verb_merge(o, tail)
+    except Terminated as t:            # outside the part of a verb that cleans up: nothing is made yet, or everything is done
+        return 128 + t.signum
     except (Usage, CR.UsageError, GS.Refused) as e:
         say(str(e))
         if not isinstance(e, PathRefused):

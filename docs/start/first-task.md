@@ -105,9 +105,9 @@ which files changed, and whether a secret slipped in. It does not run the task's
 **The patch, on a branch of its own.** `qargi review apply` puts the patch on a new branch. Your main branch does not move.
 
 **qargi runs the check on that exact tree.** A **tree** is git's id for one exact set of files. `qargi gate merge` builds
-the merge of the branch into `main`, runs the test on the tree of that merge, and writes a signed record of the result.
+the merge commit of the branch and `main`, runs the test on its tree, and writes a signed record of the result.
 
-**Merge into main.** The same command merges only when that tree passed.
+**Merge into main.** The same command moves `main` to the commit that it tested, and only when that commit passed.
 
 ## 4. Why the first attempt was stopped
 

@@ -1597,6 +1597,7 @@ class CiAcceptance(unittest.TestCase):
         self.w.push(self.tree, dict(self.files(A, ka), **self.files(A, kb)))
         res = self.w.ci_both(self.w.s1, kb.digest, accepted=False, verdict='pass')   # O12
         self.assertTrue(any(r.startswith('item 6') for r in res.reasons))
+        self.assertTrue(res.evidence)
         # O14: the fail under env none does not refuse env abc123def456
         kc, _ = self.w.run('pass', private=pb, env='abc123def456')
         self.w.push(self.tree, dict(self.files(A, ka), **self.files(A, kb), **self.files(A, kc)))
@@ -1622,6 +1623,7 @@ class CiAcceptance(unittest.TestCase):
         # refusal blocks A's digest too (spec 14, "honest late roots are refused for good")
         res = self.w.ci_both(self.w.s1, ka.digest, accepted=False, verdict='pass')
         self.assertEqual([r[:6] for r in res.reasons], ['item 6'])
+        self.assertFalse(res.evidence)
         self.w.push(self.tree, self.files(A, ka))                                      # B's records gone again: item 7 holds,
         self.w.ci_both(self.w.s1, ka.digest, accepted=True, verdict='pass')          # nothing names them
 
@@ -1645,6 +1647,7 @@ class CiAcceptance(unittest.TestCase):
         self.w.push(self.tree, dict(only_pending, **self.files(B, kb)))
         res = self.w.ci_both(self.w.s1, kb.digest, accepted=False)
         self.assertTrue(any(r.startswith('item 7') for r in res.reasons), res.reasons)
+        self.assertTrue(res.evidence)
 
     def test_o21_fork_accepted(self):
         pa, pb = self.w.checks(b'a true\n'), self.w.checks(b'b true\n')

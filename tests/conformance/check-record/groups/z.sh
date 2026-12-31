@@ -87,7 +87,8 @@ z_open_dir() {
     # not over a mount: a bwrap below 0.13 leaves a covered one read-write, and the implementation then has to refuse the run
     { [ -d "$d" ] && [ ! -L "$d" ] && [ -z "$(ls -A "$d" 2>&1)" ] && ! z_hidden_area "$d" && ! grep -q " $d " /proc/self/mountinfo; } || continue
     printf '#!/bin/bash\nexec bwrap --dev-bind / / --bind %q %q "$@"\n' "$FX/open" "$d" > "$W/z-view"
-    bash "$W/z-view" true 2>/dev/null || continue
+    # the implementation makes its sandbox inside this view: a machine that cannot nest one cannot take this way
+    bash "$W/z-view" bwrap --unshare-user --unshare-pid --unshare-net --ro-bind / / --proc /proc --dev /dev true >/dev/null 2>&1 || continue
     OPEN=$d OPEN_HERE=$FX/open Z_VIEW=(bash "$W/z-view") GATE_IMPL="bash $W/z-view $GATE_IMPL"
     return 0
   done
@@ -228,9 +229,8 @@ fx_Z05() {
   z_private_root_empty "the overlay"
 }
 
-# Z06 key, ledger and state hidden (absent, or an empty mount point): the key, the ledger and the profiles directory lie outside $HOME, /tmp, /var/tmp and /dev/shm, so
-# only the protected-path rule can hide them. The scratch directory is used when it is outside those areas; otherwise they move to a
-# directory made beside this suite (removed when the fixture ends); the fixture skips when neither can be had.
+# Z06 key, ledger and state hidden (absent, or an empty mount point): the key, the ledger and the profiles directory lie in the directory of
+# z_open_dir, outside every area that is hidden anyway, so only the protected-path rule can hide them.
 fx_Z06() {
   z_setup
   local d
