@@ -1,8 +1,6 @@
 #!/usr/bin/env python3
-"""Memory tiers, slice 1 (read-only): lib/tiers.py and `qargi memory tiers|check`. Offline: tempdir HOME and QARGI_HOME,
-directories for the dir tiers, a JSONL fixture (QARGI_CANON_FIXTURE_DIR) for the cloud tier, no real ant.
-Run: python3 tests/test_tiers.py"""
-import hermetic  # noqa: F401  (first: scrubs the caller's environment)
+"""lib/tiers.py and `qargi memory tiers|check`, offline, no real ant. Run: python3 tests/test_tiers.py"""
+import hermetic  # first: scrubs the caller's environment
 import atexit, json, os, re, shutil, subprocess, sys, tempfile, unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -11,8 +9,8 @@ LIB = os.path.join(ROOT, "lib")
 BIN = os.path.join(ROOT, "bin", "qargi")
 TIERS = os.path.join(LIB, "tiers.py")
 sys.path.insert(0, LIB)
-import canon as C  # noqa: E402
-import tiers as T  # noqa: E402
+import canon as C
+import tiers as T
 
 STORE = "memstore_FIX1"
 REF = "memstore_REF1"
@@ -21,7 +19,6 @@ SEED = os.path.join(ROOT, "provision", "canon-seed")
 
 
 def seed_files(project, roles="build,write"):
-    """A canon-2 memory store with no notes: what a plan against an empty store creates."""
     st = tempfile.NamedTemporaryFile("w", suffix=".jsonl", delete=False)
     st.close()
     r = subprocess.run([sys.executable, os.path.join(LIB, "canon.py"), "plan", "--kind", "memory", "--project", project, "--roles", roles,
@@ -41,7 +38,6 @@ def put(root, files):
 
 
 def snapshot(*dirs_and_files):
-    """Everything under the given directories (and the given files): directories, files and bytes. Missing stays missing."""
     snap = {}
     for d in dirs_and_files:
         if os.path.isdir(d):
@@ -65,8 +61,7 @@ NOTE = "# n\n\nKind: sandbox\nApplies to: any\nSources: test run\nCheck: true\nV
 
 
 def without_ant(path):
-    """PATH entries for a machine with no `ant`. A directory that holds ant (on a CI runner that is /usr/bin, which also holds bash) cannot
-    simply be dropped: its other programs are linked into one stub directory, ant is not."""
+    """PATH without `ant`: a directory that holds it (/usr/bin on CI, with bash) has its other programs linked into a stub one."""
     dirs = path.split(os.pathsep)
     stub = tempfile.mkdtemp(prefix="noant-")
     atexit.register(shutil.rmtree, stub, True)
@@ -83,11 +78,9 @@ def without_ant(path):
     return keep
 
 class Env:
-    """A fake home with a project's answers, tier directories and a cloud fixture."""
-
     def __init__(self, tiers=None, store=STORE, reference=REF, roles=("build", "write")):
         self.tmp = tempfile.mkdtemp(prefix="tiers.")
-        self.home = os.path.join(self.tmp, "qhome")           # QARGI_HOME
+        self.home = os.path.join(self.tmp, "qhome")
         self.conf = os.path.join(self.tmp, "conf")
         self.state = os.path.join(self.tmp, "state")
         self.repo = os.path.join(self.tmp, "src", P)
@@ -114,7 +107,6 @@ class Env:
         with open(os.path.join(self.conf, "projects", P + ".json"), "w") as f:
             json.dump(a, f)
 
-    # the default locations
     def d(self, tier):
         return {"repo": os.path.join(self.repo, "qargi", "memory"), "project": os.path.join(self.home, "memory", "projects", P),
                 "shared": os.path.join(self.home, "memory", "shared"), "system": os.path.join(self.home, "memory", "system")}[tier]
@@ -219,7 +211,7 @@ class Status(Base):
         os.makedirs(e.d("project"))
         self.assertEqual(T.status(by["project"]), "empty")
         os.makedirs(os.path.join(e.d("project"), "emptysub"))
-        self.assertEqual(T.status(by["project"]), "empty")             # directories alone are not notes
+        self.assertEqual(T.status(by["project"]), "empty")
         put(e.d("project"), {"/a.md": "x"})
         self.assertEqual(T.status(by["project"]), "present")
 
@@ -264,7 +256,7 @@ class Listing(Base):
         by = {t["tier"]: t for t in T.resolve(e.answers, P)}
         l = T.listing(by["project"])
         self.assertEqual(sorted(l), ["/roles/build/b.md", "/shared/a.md"])
-        self.assertIsNone(T.listing(by["system"]))                     # missing
+        self.assertIsNone(T.listing(by["system"]))
 
     def test_cloud_listing_from_fixture(self):
         e = self.mk()
@@ -366,8 +358,8 @@ class Cli(Base):
         put(e.d("repo"), {"/shared/r.md": NOTE})
         e.cloud(seed_files(P))
         put(e.d("shared"), seed_files("shared"))
-        os.makedirs(e.d("system"))                                       # empty
-        return e                                                         # project tier missing
+        os.makedirs(e.d("system"))
+        return e
 
     def test_tiers_lines(self):
         e = self.populated()
@@ -440,7 +432,7 @@ class Cli(Base):
         self.assertIn("== tier repo (dir %s)" % e.d("repo"), out)
         self.assertIn("== tier cloud (cloud %s" % STORE, out)
         self.assertIn("== tier shared (dir %s)" % e.d("shared"), out)
-        self.assertNotIn("== tier project", out)                         # missing: not checked
+        self.assertNotIn("== tier project", out)
         self.assertIn("== tiers", out)
         self.assertRegex(out, r"INFO tier project: missing \(qargi memory init project\)")
         self.assertRegex(out, r"INFO tier system: .*empty|INFO tier system: missing")
@@ -448,7 +440,7 @@ class Cli(Base):
 
     def test_check_collision_is_a_fail(self):
         e = self.populated()
-        put(e.d("shared"), {"/shared/r.md": NOTE})                       # also in the repo tier
+        put(e.d("shared"), {"/shared/r.md": NOTE})
         r = e.qargi("memory", "check", "--project", P)
         self.assertEqual(r.returncode, 1, r.stdout)
         self.assertIn("FAIL /shared/r.md: in tiers repo, shared (a note lives in one tier; qargi memory move PATH --from T --to T)", r.stdout)
@@ -464,7 +456,7 @@ class Cli(Base):
 
     def test_check_structural_repeats_are_not_collisions(self):
         e = self.populated()
-        r = e.qargi("memory", "check", "--project", P)                    # README, CANON, _template, INDEX repeat in every tier
+        r = e.qargi("memory", "check", "--project", P)
         self.assertNotIn("a note lives in one tier", r.stdout)
 
     def test_check_unreachable_cloud_is_info(self):
@@ -489,14 +481,14 @@ class Cli(Base):
 
     def test_check_half_initialised_tier_says_init_finishes_it(self):
         e = self.mk()
-        put(e.d("repo"), {k: v for k, v in seed_files(P).items() if k in ("/shared/INDEX.md", "/roles/build/INDEX.md")})   # init stopped before its marker
+        put(e.d("repo"), {k: v for k, v in seed_files(P).items() if k in ("/shared/INDEX.md", "/roles/build/INDEX.md")})
         r = e.qargi("memory", "check", "--project", P)
         self.assertEqual(r.returncode, 0, r.stdout)
         self.assertIn("INFO tier repo: a set-up that was interrupted before it wrote the marker (qargi memory init repo finishes it)", r.stdout)
         self.assertNotIn("no canon marker", r.stdout)
         self.assertNotIn("project set", r.stdout)
         self.assertRegex(r.stdout.strip().splitlines()[-1], r"^0 fail, 0 warn, 1 tiers checked$")
-        put(e.d("repo"), {"/shared/stray.md": "# a note\n"})                       # a store with other files is not an interrupted set-up
+        put(e.d("repo"), {"/shared/stray.md": "# a note\n"})
         r = e.qargi("memory", "check", "--project", P)
         self.assertEqual(r.returncode, 1, r.stdout)
         self.assertIn("FAIL tier repo: no canon marker and no known layout", r.stdout)
@@ -504,7 +496,7 @@ class Cli(Base):
     def test_shared_tier_is_checked_as_shared_for_the_union_of_roles(self):
         e = self.mk(roles=("build", "test"))
         put(e.d("repo"), seed_files(P, "build,test"))
-        put(e.d("shared"), seed_files("shared", "build,write"))           # written for build,write
+        put(e.d("shared"), seed_files("shared", "build,write"))
         r = e.qargi("memory", "check", "--project", P)
         sect = r.stdout.split("== tier shared", 1)[1].split("== ", 1)[0]
         self.assertNotIn("FAIL", sect, r.stdout)
@@ -519,11 +511,10 @@ class Cli(Base):
         env = dict(e.env, PATH=os.pathsep.join(keep))
         e.qargi("memory", "check", "--project", P, env=env)
         self.assertEqual(e.snap(), before)
-        self.assertFalse(os.path.exists(e.d("project")))                 # a missing tier is not created
+        self.assertFalse(os.path.exists(e.d("project")))
 
 
 class Slice2Messages(Base):
-    """Slice 2 makes `qargi memory init` and `move` real: the hints of the check name them without "later slice" or "comes later"."""
     populated = Cli.populated
 
     def test_missing_and_empty_hints_name_init_without_later_slice(self):
@@ -543,8 +534,6 @@ class Slice2Messages(Base):
 
 
 class LinkWithoutProjectTier(Base):
-    """`project link` of memory when the resolved tiers hold no project tier: a refusal that names the project, not a StopIteration traceback."""
-
     def test_no_project_tier_is_a_refusal(self):
         import contextlib, io
         import project_link as PL

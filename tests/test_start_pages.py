@@ -1,7 +1,5 @@
 #!/usr/bin/env python3
-"""The pages of docs/start/: their sh blocks run in order in a copy of the repository with no qargi on PATH and print what the
-page shows, their outside links are the ones listed here, and what they quote from files is what the files say.
-Run: python3 tests/test_start_pages.py"""
+"""The pages of docs/start/: their sh blocks run and print what the page shows. Run: python3 tests/test_start_pages.py"""
 import hermetic  # first: scrubs the caller's environment
 import glob, json, os, re, shutil, subprocess, sys, tempfile, unittest
 
@@ -11,7 +9,7 @@ import commands as C
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 RECORD_PAGE = "docs/start/check-a-record.md"
 FIRST_PAGE, OWN_PAGE = "docs/start/first-task.md", "docs/start/own-repository.md"
-# a new outside link is added here only after somebody read the page it names
+# add an outside link only after reading the page it names
 LINKS = {
     FIRST_PAGE: set(),
     OWN_PAGE: set(),
@@ -26,7 +24,6 @@ LINKS = {
         "https://github.com/secure-systems-lab/dsse/blob/master/protocol.md",
     },
 }
-# the programs a page's blocks may call
 TOOLS = ("sh", "git", "ssh-keygen", "env", "sed", "ls", "cat", "cp", "rm", "mkdir", "mktemp", "find", "dirname")
 FENCE = re.compile(r"^```(\w*)\n(.*?)^```$", re.M | re.S)
 
@@ -56,7 +53,6 @@ def outside_links(text):
 
 
 def commands_of(text):
-    """The words of every qargi command in the code blocks of sh and the code spans of TEXT."""
     code = [b for lang, b in blocks(text) if lang == "sh"]
     code += [m.group(2) for m in re.finditer(r"(`+)((?:(?!\1).)+?)\1", FENCE.sub("", text), re.S)]
     out = []
@@ -69,7 +65,6 @@ def commands_of(text):
 
 
 def unknown(words):
-    """What lib/commands.py does not know of one command, or None."""
     entry = C.COMMANDS.get(words[0])
     if entry is None:
         return "no command " + words[0]
@@ -89,7 +84,6 @@ def without_ids(text):
 
 
 def cut_like(out, shown):
-    """OUT with a key fingerprint cut as SHOWN cuts it, when it begins as the shown one does."""
     for start in re.findall(r"SHA256:([A-Za-z0-9+/]+)\.\.\.", shown):
         rest = r"[A-Za-z0-9+/]{%d}(?![A-Za-z0-9+/])" % (43 - len(start))
         out = re.sub("SHA256:" + re.escape(start) + rest, "SHA256:%s..." % start, out)
@@ -123,7 +117,6 @@ class Scratch:
         return sh(["git", "-C", self.repo, "status", "--porcelain", "--ignored"])
 
     def run(self, bodies):
-        """(exit status, output of each block) of the blocks run in one sh, stopping at the first failure."""
         script = "set -eu\nexec 2>&1\n" + "".join(b + "echo '@@end of block'\n" for b in bodies)
         p = subprocess.run(["sh", "-c", script], cwd=self.repo, env=self.env, capture_output=True, text=True, timeout=200)
         return p.returncode, p.stdout.split("@@end of block\n")
@@ -186,7 +179,6 @@ class CheckARecord(unittest.TestCase):
             self.shortens(json.loads(sample), json.load(f), "record")
 
     def shortens(self, short, full, where):
-        """SHORT says what FULL says: a subset of its fields, a string that ends in ... a beginning of the value."""
         if isinstance(short, dict):
             for k, v in short.items():
                 self.assertIn(k, full, where)
