@@ -1,29 +1,6 @@
 #!/usr/bin/env python3
-"""The static lint of the JSON kinds: lib/kinds/*.json against the fixtures of tests/fixtures/json/ (design J1, section 5.3). It fails when
-
-  1. a file of lib/kinds/ breaks the registry format, or two files name the same kind;
-  2. a fixture marked valid does not validate against the live registry, one marked invalid validates or fails by another rule than the one named,
-     a fixture breaks an `x-open` enum (a word outside it is no break), or a file the test makes (the minimal and the unknown-field fixtures, the broken files, cases.json, rules.json) differs from what it makes now;
-  3. a kind has no v<schema> directory, a rule that applies to the kind has no broken file, or a file of the directory is in no cases.json;
-     points 2, 3 and 5 hold for each older v directory too, against the registry.json frozen in it (a reader of an old integer keeps qualifying); point 4 reports an older directory with no frozen registry;
-  4. lib/kinds/KIND.json differs from the frozen KIND/vN/registry.json by more than R-J3 allows (a field removed or renamed, a type changed, an enum
-     word lost, added to a closed enum, or a null added to any enum, a new entry in `required`, a changed pattern or constant: the fix is a new integer and a new vN directory),
-     or its `document` is not the frozen one (parsed equality, apart from fields added with an x-since and words added to an x-open enum): only the envelope may differ between the two, because a
-     frozen file keeps the registry format of the day it was frozen and no code reads its envelope (it is judged by `check_shape`, never by `load_registry`);
-  5. a field of the live registry appears in no valid fixture;
-  6. a frozen registry.json differs from the same file at the last release tag (skipped, with one line, where there is no repository history or no tag);
-  7. lib/kinds/MANIFEST.json (each kind with its status, schema, the sha256 of its registry file and the sha256 of each frozen copy: `python3 lib/jsonkind.py manifest`)
-     is missing or is not what the registry files and the frozen copies make now, or a file of lib/kinds/ is marked export-ignore, so the release archive would not hold it.
-
-A kind whose `status` is draft is held to point 1 only (and to the rules text of point 2): it has no fixtures, no frozen copy and no case file until it is pinned.
-
-The fixtures are plain files: valid.json is the real output of the scenario of tests/fixtures/json/scenario.sh (the machine's own values replaced by
-fixed ones); the other files are made from the valid ones by this file. `--regen` runs the scenario and writes them, `--regen --check` runs it and says
-whether the files in the tree are what it makes now (it needs a checkout outside any run directory), `--freeze` copies the live registry files, byte for byte, to
-the frozen file of their integer where there is none yet (at the pin), and never rewrites a frozen file. `--self-test` copies the tree to a scratch directory, breaks it in turn and expects the lint to fail by the right point.
-Offline; a scratch home; no fixed sleep.
-Run: python3 tests/test_json_registry.py [--root DIR] | --self-test | --regen [--tool DIR] [--check] [--keep-raw DIR] | --freeze"""
-import hermetic  # noqa: F401  (first: scrubs the caller's environment)
+"""The static lint of lib/kinds/*.json against the fixtures of tests/fixtures/json/; --regen and --freeze rewrite them."""
+import hermetic  # first: scrubs the caller's environment
 import argparse, copy, importlib.util, json, os, re, shutil, subprocess, sys, tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -33,13 +10,12 @@ FIX = os.path.join("tests", "fixtures", "json")
 PREFIX_BASE = "qargi-refusal/"
 UNKNOWN_FIELD = "x_unknown_field_a_reader_ignores"
 FIXED_WORKTREE = "0123456789abcdef"
-FIXED_INSTANCE = "0123456789abcdef0123456789abcdef"      # the id the scenario runs as; --regen puts it back whatever id the scenario ran with
-FIXED_SNAPSHOT = "5" * 64      # the `snapshot` of a status or a check names the oids of the scenario's commits, which no clock holds still: --regen puts this in its place
-SCRATCH_LENGTH = 64     # the length of the directory the scenario makes its scratch directory in (regen)
+FIXED_INSTANCE = "0123456789abcdef0123456789abcdef"
+FIXED_SNAPSHOT = "5" * 64      # `snapshot` names the oids of the scenario's commits, which no clock holds still: --regen fixes it
+SCRATCH_LENGTH = 64
 RELEASE_TAG = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+$")
 
-# The rules of the broken files (design 5.2): id, the sentence, who must reject it (`both`: a reader and qargi's own validator; `writer`: qargi's validator
-# and lint, a reader's parser may not see it), and what the kind needs to have a case (None: every kind).
+# rules of the broken files: id, sentence, who must reject (`both`, or `writer` when a reader's parser may not see it), kinds needed
 RULES = [
     ("not-an-object", "the document is an array", "both", None),
     ("truncated", "the text ends before the object closes", "both", None),
@@ -65,7 +41,6 @@ RULES = [
 ]
 RULE_IDS = [r[0] for r in RULES]
 
-# The raw outputs of scenario.sh that each valid file of a kind is made from (the file name in the scenario's output directory).
 GOLDEN = {
     "qargi-marshal-status": {"valid.json": "status.local.json", "valid-name.json": "status.local-name.json", "valid-refs.json": "status.refs.json",
                              "valid-none.json": "status.local-none.json", "valid-moved.json": "status.local-moved.json", "valid-old-records.json": "status.local-old-records.json",
@@ -104,7 +79,6 @@ def read(path):
         return f.read()
 
 
-# ---- shapes: types, references, the paths of a registry ---------------------------------------------------------------------------
 
 def types_of(node):
     t = node.get("type")
@@ -118,7 +92,6 @@ def resolve(node, defs):
 
 
 def children(node, defs):
-    """[(step, child node)] of a resolved shape node: a property name, "[]" for an item, "{}" for the value of a map."""
     out = [(k, v) for k, v in (node.get("properties") or {}).items()]
     if isinstance(node.get("items"), dict):
         out.append(("[]", node["items"]))
@@ -128,8 +101,6 @@ def children(node, defs):
 
 
 def registry_paths(reg):
-    """The set of every field path of the live registry's document: ('features', '[]', 'lead', 'id'); a node that is a reference is followed, and a
-    reference that leads back to itself is followed once."""
     defs = reg["document"].get("$defs", {})
     seen = set()
 
@@ -139,7 +110,7 @@ def registry_paths(reg):
             return
         for step, child in children(node, defs):
             p = path + (step,)
-            if step == "[]" and not children(resolve(child, defs), defs):      # an item with no fields of its own: the array says it
+            if step == "[]" and not children(resolve(child, defs), defs):
                 continue
             seen.add(p)
             walk(child, p, trail | {id(node)})
@@ -148,7 +119,6 @@ def registry_paths(reg):
 
 
 def value_paths(reg, doc):
-    """The registry paths that this document holds (a key present, even with the value null)."""
     defs = reg["document"].get("$defs", {})
     seen = set()
 
@@ -173,7 +143,6 @@ def value_paths(reg, doc):
 
 
 def sites(reg, doc):
-    """(path, node, value) of every value of doc that the registry shapes, depth first, the markers left out: where a broken file can break the document."""
     defs = reg["document"].get("$defs", {})
     out = []
 
@@ -203,19 +172,16 @@ def set_at(doc, path, value):
     doc[path[-1]] = value
 
 
-# ---- the files made from a valid one -----------------------------------------------------------------------------------------------
 
 def body_text(doc, stderr):
     return json.dumps(doc, separators=(",", ":")) if stderr else json.dumps(doc, indent=1) + "\n"
 
 
 def file_text(body, stderr, number=1):
-    """A fixture file: a document as the verb prints it, or for the line of standard error the prefix, the object and the end of the line."""
     return "%s%d %s\n" % (PREFIX_BASE, number, body.rstrip("\n")) if stderr else body
 
 
 def minimal(node, v, defs, top=False):
-    """The document with only the required fields; a nullable required field is null; an array keeps its first item."""
     node = resolve(node, defs)
     if isinstance(v, dict):
         req = node.get("required") or []
@@ -236,7 +202,6 @@ def minimal(node, v, defs, top=False):
 
 
 def with_unknown(node, v, defs):
-    """The document with a field the registry does not name in every object that has named fields."""
     node = resolve(node, defs)
     if isinstance(v, dict):
         props = node.get("properties") or {}
@@ -256,7 +221,6 @@ def other_kind(kind, kinds):
 
 
 def literal(doc, path, lit, stderr):
-    """The text of doc with the value at path replaced by the literal text lit (a number JSON has no way to write from a Python value)."""
     d = copy.deepcopy(doc)
     set_at(d, path, "@@LITERAL@@")
     return body_text(d, stderr).replace('"@@LITERAL@@"', lit)
@@ -270,7 +234,6 @@ def int_site(reg, doc):
 
 
 def broken(kind, reg, valid, kinds, rule):
-    """The text of the broken file of rule, made from the valid document, or None when the kind has no place to break for that rule."""
     stderr = reg["stream"] == "stderr"
     doc = copy.deepcopy(valid)
     top_req = [k for k in reg["document"].get("required", []) if k not in ("schema", "kind")]
@@ -322,7 +285,7 @@ def broken(kind, reg, valid, kinds, rule):
     if rule == "schema-float":
         return file_text(literal(doc, ("schema",), "%d.0" % doc["schema"], stderr), stderr)
     if rule == "enum-unknown":
-        for path, node, v in sites(reg, doc):      # a closed enum only: a reader treats a word outside an x-open enum as `unknown`, it is no break
+        for path, node, v in sites(reg, doc):      # a reader takes a word outside an x-open enum as `unknown`: no break
             if path and "enum" in node and isinstance(v, str) and "const" not in node and not node.get("x-open"):
                 set_at(doc, path, "not-a-listed-word")
                 return file_text(body_text(doc, stderr), stderr)
@@ -344,7 +307,6 @@ def broken(kind, reg, valid, kinds, rule):
 
 
 def derived_files(kind, reg, valid_docs):
-    """{name relative to KIND/vN: text} of every file made from the valid ones: valid-minimal, valid-unknown-field, the broken files, cases.json."""
     stderr = reg["stream"] == "stderr"
     defs = reg["document"].get("$defs", {})
     valid = valid_docs["valid.json"]
@@ -363,20 +325,18 @@ def derived_files(kind, reg, valid_docs):
     return out
 
 
-KINDS_SEEN = []        # the kinds of the registry directory the lint reads (for the `kind-wrong` file)
+KINDS_SEEN = []
 
 
 def rules_text():
     return json.dumps({"rules": [{"id": i, "sentence": s, "applies": a, "needs": n} for i, s, a, n in RULES]}, indent=1) + "\n"
 
 
-# ---- the verdict of the validator on a fixture ---------------------------------------------------------------------------------------
 
 PATH_STEP = re.compile(r'\.([A-Za-z_][A-Za-z0-9_-]*)|\[([0-9]+)\]|\[("(?:[^"\\]|\\.)*")\]')
 
 
 def node_at(reg, path):
-    """The shape node of the registry at the JSONPath-like path of a finding ($.gates[0].tier), references followed; None where the registry has no node."""
     defs = reg["document"].get("$defs", {})
     node, pos = reg["document"], 1
     while pos < len(path):
@@ -396,7 +356,6 @@ def node_at(reg, path):
 
 
 def open_enum_breaks(J, reg, text, stderr):
-    """The paths where the document breaks an enum that the registry declares x-open: a fixture never does, because a word outside such an enum is not a break."""
     if stderr:
         text = text.split(" ", 1)[1] if text.startswith(PREFIX_BASE) else text
     out = []
@@ -408,7 +367,6 @@ def open_enum_breaks(J, reg, text, stderr):
 
 
 def findings_of(J, reg, text, stderr):
-    """The rules the fixture breaks, in order: the line of standard error is first split into prefix and object."""
     if not stderr:
         return [f.rule for f in J.validate_doc(reg, text)]
     line = text[:-1] if text.endswith("\n") else text
@@ -423,12 +381,10 @@ def findings_of(J, reg, text, stderr):
     return found
 
 
-# ---- the additive comparison of two registry files (point 4) ---------------------------------------------------------------------------
 
 def compare(frozen, live):
-    """The reasons the live registry file is not the frozen one plus additions that R-J3 allows: a list of sentences, empty when it is."""
     out = []
-    for k in ("kind", "schema", "status", "since", "stream", "history"):      # not `registry`, `writes` or `forms`: a frozen file keeps the envelope of the day it was frozen
+    for k in ("kind", "schema", "status", "since", "stream", "history"):
         if frozen.get(k) != live.get(k):
             out.append("%s changed: %r is now %r" % (k, frozen.get(k), live.get(k)))
     lost = [v for v in frozen.get("verbs", []) if v not in live.get("verbs", [])]
@@ -453,7 +409,7 @@ def compare(frozen, live):
             if gone:
                 out.append("%s: the enum lost %s" % (where, ", ".join(map(repr, gone))))
             if any(e is None for e in new):
-                # null is not a word: a reader that was told the field is never null breaks on it, so it raises the integer even where the enum is x-open
+                # null is not a word: it raises the integer even where the enum is x-open
                 out.append("%s: the enum now allows null (a nullability change, whether or not the enum is x-open)" % where)
             words = [e for e in new if e is not None]
             if words and not a.get("x-open"):
@@ -488,8 +444,6 @@ def compare(frozen, live):
 
 
 def without_additions(frozen, live, in_map=False):
-    """The live document without what point 4 lets it add to the frozen one: a property or a definition that the frozen node does not have, and a word of an
-    enum that the frozen node declares x-open. What is left is compared with the frozen document as it is, so that a changed sentence or annotation is seen too."""
     if isinstance(frozen, dict) and isinstance(live, dict):
         out = {k: (without_additions(frozen[k], v, k in ("properties", "$defs")) if k in frozen else v) for k, v in live.items() if k in frozen or not in_map}
         if frozen.get("x-open") and isinstance(frozen.get("enum"), list) and isinstance(live.get("enum"), list):
@@ -500,7 +454,6 @@ def without_additions(frozen, live, in_map=False):
     return live
 
 
-# ---- git: the last release tag ---------------------------------------------------------------------------------------------------------
 
 def git(root, *args):
     p = subprocess.run(["git", "-C", root] + list(args), capture_output=True, text=True)
@@ -517,12 +470,11 @@ def last_release_tag(root):
     return None
 
 
-# ---- the lint -----------------------------------------------------------------------------------------------------------------------------
 
 class Lint:
     def __init__(self, root):
         self.root = os.path.abspath(root)
-        self.problems = []          # (point, text)
+        self.problems = []
         self.notes = []
         self.J = load_module(self.root, "jsonkind")
         self.kinds_dir = os.path.join(self.root, "lib", "kinds")
@@ -533,7 +485,7 @@ class Lint:
 
     def run(self):
         J = self.J
-        for f in J.check_dir(self.kinds_dir):                                                                   # point 1
+        for f in J.check_dir(self.kinds_dir):
             self.fail(1, f.line())
         names = J.kind_names(self.kinds_dir)
         regs = {}
@@ -541,12 +493,12 @@ class Lint:
             reg, fs = J.load_registry(os.path.join(self.kinds_dir, n + ".json"))
             if reg is not None:
                 regs[n] = reg
-        KINDS_SEEN[:] = sorted(n for n, r in regs.items() if r["status"] != "draft")      # the `kind-wrong` file names a pinned kind, as regen makes it (a draft has no fixtures)
+        KINDS_SEEN[:] = sorted(n for n, r in regs.items() if r["status"] != "draft")
         expected_rules = rules_text()
         if not os.path.isfile(os.path.join(self.fix, "rules.json")) or read(os.path.join(self.fix, "rules.json")) != expected_rules:
             self.fail(2, "%s/rules.json is not the list of rules of this test (python3 tests/test_json_registry.py --regen)" % FIX)
         for kind, reg in sorted(regs.items()):
-            if reg["status"] == "draft":      # a draft is registered and may change: its fixtures, frozen copy and release check come with the pin
+            if reg["status"] == "draft":
                 self.notes.append("%s is a draft: points 3 to 5 wait for its pin" % kind)
                 continue
             try:
@@ -558,12 +510,11 @@ class Lint:
         return self.problems
 
     def manifest(self):
-        """Point 7: the manifest is what the registry files make now, and the release archive (git archive of the tag) holds it and them."""
         J = self.J
         text, fs = J.manifest(self.kinds_dir)
         rel = "lib/kinds/" + J.MANIFEST_NAME
         if text is None:
-            return                      # the registry files are not well formed: point 1 says which
+            return
         p = os.path.join(self.kinds_dir, J.MANIFEST_NAME)
         if not os.path.isfile(p):
             self.fail(7, "%s is missing (python3 lib/jsonkind.py manifest > MANIFEST.new && mv MANIFEST.new %s)" % (rel, rel))
@@ -581,7 +532,6 @@ class Lint:
                 self.fail(7, "%s is marked export-ignore (%s): the release archive would not hold it" % (name, value))
 
     def kind(self, kind, reg):
-        """The live directory of the kind (points 2 to 5), then each older v directory against the registry file frozen in it (points 2, 3 and 5)."""
         self.fixtures(kind, reg, reg["schema"], live=True)
         kdir = os.path.join(self.fix, kind)
         for n in sorted(os.listdir(kdir)) if os.path.isdir(kdir) else []:
@@ -602,10 +552,9 @@ class Lint:
         stderr = reg["stream"] == "stderr"
         vdir = os.path.join(self.fix, kind, "v%d" % schema)
         rel = "%s/%s/v%d" % (FIX, kind, schema)
-        if not os.path.isdir(vdir):                                                                              # point 3
+        if not os.path.isdir(vdir):
             self.fail(3, "%s has no directory %s" % (kind, rel))
             return
-        # the valid files, the made files, cases.json
         valid_files = sorted(n for n in os.listdir(vdir) if re.match(r"^valid(-[a-z0-9-]+)?\.json$", n) and n not in ("valid-minimal.json", "valid-unknown-field.json"))
         docs, parsed = {}, {}
         for n in valid_files:
@@ -622,13 +571,13 @@ class Lint:
                     self.fail(2, "%s/%s: not JSON" % (rel, n))
             return
         made = derived_files(kind, reg, parsed)
-        for name, text in sorted(made.items()):                                                                  # point 2: nothing is hand edited
+        for name, text in sorted(made.items()):
             p = os.path.join(vdir, name)
             if not os.path.isfile(p):
                 self.fail(3 if name.startswith("broken/") else 2, "%s/%s is missing (python3 tests/test_json_registry.py --regen)" % (rel, name))
             elif read(p) != text:
                 self.fail(2, "%s/%s is not what the test makes from valid.json (python3 tests/test_json_registry.py --regen)" % (rel, name))
-        for rule, _, _, needs in RULES:                                                                          # point 3: a rule that applies has a file
+        for rule, _, _, needs in RULES:
             if "broken/%s.json" % rule not in made and needs is None:
                 self.fail(3, "%s: the rule %s has no broken file" % (kind, rule))
         try:
@@ -642,7 +591,7 @@ class Lint:
                 r = os.path.relpath(os.path.join(dirpath, n), vdir)
                 if r not in listed and r not in ("registry.json", "cases.json"):
                     self.fail(3, "%s/%s is in no cases.json" % (rel, r))
-        for c in cases:                                                                                          # point 2: each case against the live registry
+        for c in cases:
             p = os.path.join(vdir, c["file"])
             if not os.path.isfile(p):
                 self.fail(3, "%s lists %s, which does not exist" % (rel + "/cases.json", c["file"]))
@@ -657,7 +606,6 @@ class Lint:
                     self.fail(2, "%s/%s is marked invalid and validates" % (rel, c["file"]))
                 elif set(found) != {c["rule"]}:
                     self.fail(2, "%s/%s is marked %s and breaks %s" % (rel, c["file"], c["rule"], ", ".join(found)))
-        # point 4: the frozen copy against the live registry (an older directory holds its own registry: its fixtures were held to it above)
         fp = os.path.join(vdir, "registry.json")
         if not live:
             pass
@@ -670,7 +618,6 @@ class Lint:
             else:
                 for why in compare(frozen, reg):
                     self.fail(4, "%s: the live registry differs from %s/registry.json: %s (a new integer and a new v directory, not an edit)" % (kind, rel, why))
-        # point 5: every field of the live registry is in some valid fixture
         seen = set()
         for n, d in parsed.items():
             seen |= value_paths(reg, d)
@@ -678,7 +625,6 @@ class Lint:
             self.fail(5, "%s: the field %s appears in no valid fixture" % (kind, "$" + "".join(("[]" if s == "[]" else ".{}" if s == "{}" else "." + s) for s in p)))
 
     def release_tag(self, regs):
-        """Point 6: a frozen registry.json equals the file at the last release tag."""
         rc, out = git(self.root, "rev-parse", "--show-toplevel")
         if rc != 0 or os.path.realpath(out.strip()) != os.path.realpath(self.root):
             self.notes.append("point 6 skipped: %s is not the top of a git repository (no history here)" % self.root)
@@ -714,11 +660,8 @@ def lint_main(root):
     return 1 if problems else 0
 
 
-# ---- regeneration: the scenario -> the valid files -----------------------------------------------------------------------------------------
 
 def normalise(value, ctx):
-    """The machine's own values replaced by fixed ones: the scratch directory, the host and the user, the instance id the scenario ran as, the digest of a work tree, and the bind word of the instance file
-    (`none` where the host has no machine id to bind it to, `machine` where it has; null, no instance file, stays null)."""
     scratch = [ctx["scratch"], os.path.realpath(ctx["scratch"])]
 
     def walk(v, key=None):
@@ -746,7 +689,6 @@ def normalise(value, ctx):
 
 
 def make_valid(kind, raw_text, ctx, reg):
-    """The text of a valid file from the raw output of the scenario: the same JSON as the verb printed, with the machine's values replaced."""
     stderr = reg["stream"] == "stderr"
     line = raw_text.rstrip("\n")
     if stderr:
@@ -764,13 +706,12 @@ def regen(root, tool, check, keep=None):
     regs = {}
     for n in J.kind_names(os.path.join(root, "lib", "kinds")):
         reg, _ = J.load_registry(os.path.join(root, "lib", "kinds", n + ".json"))
-        if reg["status"] != "draft":      # a draft has no fixtures yet
+        if reg["status"] != "draft":
             regs[n] = reg
     KINDS_SEEN[:] = sorted(regs)
     base = os.path.realpath(tempfile.mkdtemp(prefix="j."))
     raw = os.path.join(base, "raw")
-    # the size cut of a handoff counts bytes, so the paths the scenario prints must have the same length wherever it runs: its scratch directory is
-    # made inside a directory with a name padded to a fixed length
+    # a handoff's size cut counts bytes, so the scratch path is padded to a fixed length
     pad = SCRATCH_LENGTH - len(base) - 1
     if pad < 1:
         print("the temporary directory %s is too long (%d characters of %d): set TMPDIR to a shorter one" % (base, len(base), SCRATCH_LENGTH - 2))
@@ -784,7 +725,7 @@ def regen(root, tool, check, keep=None):
             print("the scenario failed (exit %d): %s" % (p.returncode, (p.stdout + p.stderr)[-600:]))
             return 1
         if keep:
-            shutil.copytree(raw, keep, dirs_exist_ok=True)     # the raw output, for tests/test_json_live.sh
+            shutil.copytree(raw, keep, dirs_exist_ok=True)
         ctx = read_json(os.path.join(raw, "_context.json"))
         files = {os.path.join(FIX, "rules.json"): rules_text()}
         for kind, reg in regs.items():
@@ -815,7 +756,6 @@ def regen(root, tool, check, keep=None):
 
 
 def freeze(root):
-    """Copy the live registry file of each pinned kind, byte for byte, to KIND/v<schema>/registry.json when there is no such file yet. A frozen file is never rewritten."""
     J = load_module(root, "jsonkind")
     froze, kept = [], []
     for n in J.kind_names(os.path.join(root, "lib", "kinds")):
@@ -833,7 +773,6 @@ def freeze(root):
     return 0
 
 
-# ---- the self-test ------------------------------------------------------------------------------------------------------------------------
 
 def strip_key(v, key):
     if isinstance(v, dict):
@@ -846,8 +785,6 @@ def strip_key(v, key):
 
 
 def self_test():
-    """Each case copies the tree to a scratch directory (the validator, lib/kinds and the fixtures; a repository only where the case says so), breaks the
-    copy in one way and runs this lint on it as a program: it must exit 1 and name the point (and the text) the break belongs to."""
     fails = 0
     tmp = tempfile.mkdtemp(prefix="json-registry-self.")
     env = dict(os.environ, GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_NOSYSTEM="1")
@@ -867,8 +804,6 @@ def self_test():
         return p.returncode, p.stdout + p.stderr
 
     def expect(name, root, points, text=None, exact=False, absent=()):
-        """The lint on root exits 1 and prints the points (all of them, or exactly them with exact), the text, and none of the points in absent;
-        with no points it exits 0 and prints the text."""
         nonlocal fails
         rc, out = lint(root)
         got = sorted({int(m) for m in re.findall(r"^FAIL point ([0-9]+):", out, re.M)})
@@ -883,7 +818,6 @@ def self_test():
             print("     wanted points %s%s, text %r; got:\n%s" % (points, " exactly" if exact else "", text, "\n".join("     " + l for l in out.splitlines()[-12:])))
 
     def edit(root, kind, fn, remake=True):
-        """fn changes the registry file of kind in the copy; the manifest is made again (point 7 is not what the case is about), unless remake is False."""
         p = os.path.join(root, "lib", "kinds", kind + ".json")
         reg = read_json(p)
         fn(reg)
@@ -902,7 +836,6 @@ def self_test():
 
     try:
         expect("the tree as it is passes", copy_tree(), [])
-        # point 4: what R-J2 raises the integer for, done to a live registry copy
         r = copy_tree()
         edit(r, "qargi-marshal-check", lambda g: (g["document"]["properties"].pop("warnings"), g["document"]["required"].remove("warnings")))
         expect("a field removed from a live registry copy fails point 4", r, [4], "the field warnings was removed or renamed")
@@ -936,11 +869,9 @@ def self_test():
         r = copy_tree()
         edit(r, "qargi-marshal-status", lambda g: g["document"]["properties"]["project"].update(description="another sentence"))
         expect("a changed sentence of the live document fails point 4: only the envelope may differ from the frozen file", r, [4], "the document is not the frozen one")
-        # the envelope of the live file may differ from the frozen copy of its integer (the registry format, `writes`, `forms`): no finding
         r = copy_tree()
         edit(r, "qargi-marshal-status", lambda g: g.update(about=g["about"] + " More words.", writes=dict(g["writes"], **{"marshal status --json --no-write": []})))
         expect("a live envelope that differs from the frozen one passes point 4", r, [], None)
-        # points 1 to 3 and 5
         r = copy_tree()
         edit(r, "qargi-marshal-check", lambda g: g["writes"].pop("marshal check --json --no-write"))
         expect("a form missing from `writes` fails point 1", r, [1], "writes-forms")
@@ -980,7 +911,6 @@ def self_test():
                     strip_key(d, "signer")
                     write(os.path.join(v, n), json.dumps(d, indent=1) + "\n")
         expect("a field of the registry that no valid fixture holds fails point 5", r, [5], "the field $.features[].signer appears in no valid fixture")
-        # the directories of an older integer are held to the registry frozen in them
         r = copy_tree()
         p = os.path.join(r, FIX, "qargi-marshal-check", "v1", "valid.json")
         write(p, read(p).replace('"remote": "none"', '"remote": "maybe"'))
@@ -995,7 +925,6 @@ def self_test():
         r = copy_tree()
         os.remove(os.path.join(r, FIX, "qargi-marshal-status", "v1", "registry.json"))
         expect("an older directory with no frozen registry fails point 4", r, [4], "v1 has no well-formed registry.json")
-        # point 6: a frozen copy edited in a scratch repository that has a tag
         r = copy_tree()
         for args in (["init", "-q"], ["add", "-A"], ["-c", "user.name=t", "-c", "user.email=t@example.net", "commit", "-q", "-m", "pinned"], ["tag", "0.0.1"]):
             subprocess.run(["git", "-C", r] + args, check=True, capture_output=True, env=env)
@@ -1008,7 +937,6 @@ def self_test():
         write(fp, json.dumps(frozen, indent=2) + "\n")
         expect("a frozen copy edited together with the live one is seen by the tag (point 6), not by point 4", r, [6], "differs from the file at the release 0.0.1", absent=(4,))
         expect("a tree with no repository passes, with point 6 skipped", copy_tree(), [], "point 6 skipped")
-        # --freeze writes the live bytes where there is no frozen file yet, and never rewrites one
         r = copy_tree()
         frozen = os.path.join(vdir(r, "qargi-handoff"), "registry.json")
         before = read(frozen)
@@ -1021,7 +949,6 @@ def self_test():
         subprocess.run([sys.executable, "-B", SELF, "--root", r, "--freeze"], check=True, capture_output=True, env=env)
         fails += 0 if read(frozen) == live and read(frozen) != before else 1
         print("%s self-test: --freeze never rewrites a frozen file" % ("ok  " if read(frozen) == live and read(frozen) != before else "FAIL"))
-        # point 7: the manifest of the registry files
         r = copy_tree()
         p = os.path.join(r, FIX, "qargi-marshal-status", "v1", "registry.json")
         write(p, read(p) + "\n")
