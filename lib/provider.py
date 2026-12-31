@@ -79,7 +79,7 @@ class Clash(Refused):
 
 
 class Conflict(Refused):
-    """Two packs add the same thing to one runtime: refused, never resolved."""
+    """Two packs add the same thing to one runtime, or one adds what it already has: refused, never resolved."""
 
 
 class Drift(Refused):
@@ -554,7 +554,7 @@ The message has the declared paths (~/PATH), never a real one."""
 
 
 def pack_env(home, tmp):
-    """Nothing of the caller's. The same shape as the environment of a renderer (render.py) and a member (local_run.py)."""
+    """Of the caller's only the absolute entries of PATH. The same shape as the environment of a renderer (render.py) and a member (local_run.py)."""
     path = os.pathsep.join(p for p in os.environ.get("PATH", "").split(os.pathsep) if p.startswith("/")) or "/usr/local/bin:/usr/bin:/bin"
     return {"PATH": path, "HOME": home, "TMPDIR": tmp, "LANG": "C.UTF-8", "LC_ALL": "C.UTF-8", "TZ": "UTC", "TERM": "dumb"}
 
@@ -1553,7 +1553,7 @@ def qualify_problems(disp, cells, shape=False):
     return bad
 
 
-# A runtime reads an instruction file only up to this budget: the tail of a longer one never reaches the member, and nothing says so.
+# A runtime reads an instruction file only up to this budget: the tail of a longer one never reaches the member, and the runtime does not say so.
 # Raising it (models.instruction_budget.RUNTIME) is the project's decision, so nothing raises it by itself.
 INSTRUCTION_BUDGET_KEYS = ("files", "max_bytes", "config_key", "note")
 INSTRUCTION_BUDGET_MAX = 262144          # the largest value of the answer (bytes)
@@ -1904,7 +1904,7 @@ def validate_extension(d, name=None):
 
 
 def validate2(d, name=None):
-    """[("fail"|"warn", message)]: warn for a capability that is claimed and not verified. name: the file or directory name the document must carry."""
+    """[("fail"|"warn", message)]: warn for a claimed capability that is not verified and for a missing spawn note. name: the file or directory name the document must carry."""
     if not isinstance(d, dict):
         return [("fail", "the document is not a JSON object")]
     ctl = _control_problems(d)
@@ -2266,7 +2266,7 @@ def _merge(out, x, doc, prov, name):
 
 
 def compose(name, surface, project=None, extensions=None, root=None, library=None, conf=None, render=False, operation=None):
-    """{definition (a copy), provenance {path: pack}, extensions, ignored [{extension, why}]}. An extension for another runtime or surface, or with unmet requires, is ignored;
+    """{definition (a copy), provenance {path: pack}, extensions, ignored [{extension, why}]}. An extension for another runtime or surface, or with unmet requires, is ignored (Refused with render);
 a key that another extension or the runtime already has is Conflict; a missing extension is Refused, an unsealed or changed one Drift. extensions=[...] composes exactly these, without a project."""
     # only local rendering composes the project's extensions onto a runtime that is not the project's own
     if render and project and extensions is None:
@@ -2419,7 +2419,7 @@ def _no_provider(project, surface=None):
 
 
 def project_provider(answers, project, surface=None, root=None, library=None):
-    """An object that names two things is Refused without a surface: the verb must say which one it means."""
+    """Without a surface an object is Refused unless both surfaces name the same: the verb must say which one it means."""
     if surface is not None:
         return provider_of(answers, surface, project, root, library)
     p = _provider_answer(answers)
@@ -2516,7 +2516,7 @@ def member_runtime(prov, project=None):
 
 
 def render_runtime(project, target=None, root=None, library=None, conf=None, qualify=True):
-    """The member runtime wins for its own target; a secondary one must match exactly one entry and pass the same checks. Project extensions cannot silently disappear."""
+    """The member runtime wins for its own target; a secondary one must match exactly one entry, and only that one is checked here for its skills and its layout."""
     answers = _stored_answers(project, conf)
     default = provider_of(answers, "local", project, root, library)
     runtime = default
@@ -3284,7 +3284,7 @@ def accept_command(provider, surface, project=None):
 
 def require_barrier(provider, surface, project=None, root=None, conf=None, library=None):
     """(state, text): yes, partial, accepted, refused (text names the command) or missing. The barrier belongs to the runtime the role runs on, never to the project:
-the acceptance was given for the project's own runtime, so it never counts for an extra one or any other, which is then missing."""
+the acceptance was given for the project's own runtime, so it never counts for an extra one (missing) or any other (refused, or missing when an acceptance is recorded)."""
     v = effective(provider, surface, "read_only_barrier", root, library, project=project, conf=conf)
     if v == "yes":
         return "yes", ""
@@ -3528,7 +3528,7 @@ def _option_effective_runtime(profile_entry, own):
 
 
 def option_plan(project, name, option, verb, conf=None, root=None, library=None):
-    """As runtime_plan, with not_enabled (NAME is no runtime of the project: the shell refuses) and digests, the declaration of each enabled option that the approval binds."""
+    """As runtime_plan, with not_enabled (NAME is no runtime of the project: the shell refuses) and digests, that of each enabled option's declaration, which the approval binds."""
     conf = conf or _conf()
     answers = _stored_answers(project, conf)
     out = {"not_enabled": False, "lines": [], "refusal": None, "nothing": None, "new": None, "digests": None, "needs_phrase": False, "phrase": None}
@@ -4088,7 +4088,7 @@ def run_adapter(name, surface, verb, data, root=None, library=None, env=None):
 
 
 def cmd_adapter(args):
-    """adapter-run NAME SURFACE VERB [--check]: the exit status is the adapter's; --check runs nothing and exits 3 with the reason when it could not run."""
+    """adapter-run NAME SURFACE VERB [--check]: the exit status is the adapter's; --check runs nothing and exits 3 with the reason when it could not run (2 for a pack that is not sealed)."""
     check = "--check" in args
     pos = [a for a in args if a != "--check"]
     if len(pos) != 3 or pos[1] not in SURFACES:
@@ -4254,7 +4254,7 @@ def _run_runtime(run, project=None):
 def _notes_for_lead(topic, project, surface, lead, source, runtime=None):
     """The lead runtime alone answers the topics about the lead's session, the project's runtime the others. A topic about a lead session on the project's runtime, and START_NOTES
 of an in-session one, are Unsupported (exit 3): they would send this lead to a tool of a session it is not in.
-source: what named the lead runtime; every refusal ends with it, since a name from the environment is not on the command line."""
+source: what named the lead runtime; a refusal about that runtime ends with it, since a name from the environment is not on the command line."""
     project = project or _project_in_effect()
     _stored_answers(project)                       # no project, or no such project: exit 2
     by = "; the lead runtime is named by %s" % source if source else "; the lead runtime is the project's own, %s, as none was named" % lead
@@ -4410,7 +4410,7 @@ def cmd_layout(name, field, would, home, project=None, render=False):
 
 
 def cmd_of(args, if_set=False):
-    """of PROJECT [--conf DIR] [--surface S], exit 2 without a provider. of-if-set prints nothing and succeeds when none is set; one that is set and cannot be resolved is still exit 2."""
+    """of PROJECT [--conf DIR] [--surface S], exit 2 without a provider. of-if-set prints nothing and succeeds when none is set or it does not serve the surface; one that is set and cannot be resolved is still exit 2."""
     opts, pos, i = {}, [], 0
     while i < len(args):
         if args[i] in ('--conf', "--surface") and i + 1 < len(args):

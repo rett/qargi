@@ -87,7 +87,7 @@ def command_problem(name, c, example):
 
 
 def problems(rel):
-    """Unknown keys are the caller's concern."""
+    """Unknown keys are the caller's concern, but for those of changelog."""
     out = []
     if not isinstance(rel, dict):
         return out

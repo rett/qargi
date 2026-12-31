@@ -242,7 +242,7 @@ COMPATIBLE = ipaddress.ip_network("::/96")           # the IPv4-compatible form 
 
 
 def _embedded_ipv4(ip):
-    """Mapped, 6to4, Teredo (server and client), NAT64 or compatible; else none."""
+    """Mapped, 6to4, Teredo (the client), NAT64 or compatible; else none."""
     if ip.ipv4_mapped:
         return ip.ipv4_mapped
     if ip.sixtofour:

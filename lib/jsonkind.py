@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """The kinds of the JSON documents qargi prints: the registry files of lib/kinds/ and the checker of a document against one.
-jsonkind.py check [FILE|-] | validate KIND FILE|- | manifest [--check]. Exit 0 valid, 1 invalid (a finding per line on stderr), 2 usage, unreadable or not well formed.
+jsonkind.py check [FILE|-] | validate KIND FILE|- | manifest [--check]. Exit 0 valid, 1 invalid (findings on stderr), 2 usage, an unreadable file or, for validate, a KIND whose registry file is not well formed.
 The parser's hooks find what a parsed value no longer shows (a float, NaN, a duplicate key), so pass text, never a parsed value.
 `writes` is an upper bound per form of a verb; `forms` maps a call to its key. A frozen copy (tests/fixtures/json) is judged by its `document` alone."""
 import hashlib
@@ -844,14 +844,13 @@ def validate_doc(reg, text):
     return out
 
 
+# Raises RegistryError for a registry file that is not well formed. A writer calls this before it prints (R-J9).
 def validate(kind_file, text):
     reg, fs = load_registry(kind_file)
     if reg is None:
         raise RegistryError(kind_file, fs)
     return validate_doc(reg, text)
 
-
-# Raises RegistryError for a registry file that is not well formed. A writer calls this before it prints (R-J9).
 
 USAGE = "usage: jsonkind.py check | check FILE|- | validate KIND FILE|- | manifest [--check]"
 

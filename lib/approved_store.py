@@ -37,7 +37,7 @@ def get(path, name, what):
 
 
 def update(path, name, entry, what):
-    """ENTRY None removes. True when the file was changed."""
+    """ENTRY None removes. True when the file was written, the same ENTRY again included."""
     if entry is None and not os.path.exists(path):
         return False
     d = os.path.dirname(path)

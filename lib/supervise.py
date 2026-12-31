@@ -260,7 +260,7 @@ def fold_files(st, rows, wait_types):
                     rows[key]["agent_id"] = key
                     rows[key]["run_id"] = os.path.basename(e["run"]) if e.get("run") else key
                 fold_event(rows[key], e, wait_types)
-            else:   # an event of the run's own session: apply it to the newest unfinished agent of that run
+            else:   # an event of the run's own session: apply it to the agent of that run that started last
                 cand = [k for k, r in rows.items() if r["kind"] == "local" and r["run"] == e.get("run") and r["agent_id"]]
                 if cand:
                     key = max(cand, key=lambda k: rows[k]["started_at"] or "")

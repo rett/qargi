@@ -21,7 +21,7 @@ SPECIAL = "\\*?["
 
 
 class Failure(Exception):
-    """Nothing was written. `readonly`: the file or its directory cannot be written here."""
+    """No line was written. `readonly`: the file or its directory cannot be written here."""
 
     def __init__(self, text, readonly=False):
         super().__init__(text)
@@ -342,7 +342,7 @@ def other_trees(where):
 
 
 class Change:
-    """data before and after; None: the file was not there."""
+    """data before and after; None: no file was read or made. A file that the edit made counts as empty before."""
 
     def __init__(self, added=(), removed=(), before=None, after=None):
         self.added, self.removed, self.before, self.after = list(added), list(removed), before, after

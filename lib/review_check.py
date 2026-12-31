@@ -168,7 +168,7 @@ def run_base(out, reg, man):
     return None
 
 def project_repo(project):
-    """[] for a run of a URL: it is applied to its project's repository."""
+    """[repo.path] of the project's answers, or []: a run of a URL is applied to its project's repository."""
     if not project or not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9._-]*", project):
         return []
     sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))

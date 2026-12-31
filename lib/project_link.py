@@ -156,7 +156,7 @@ def quiet(fn, *a):
 
 
 def select(ctx, verb, named):
-    """([(resource, Link, facts)], [notes]). A named resource that cannot be done is a refusal, an unnamed one a note; named [] is every one that applies."""
+    """([(resource, Link, facts)], [notes]). A named resource that cannot be done is a refusal, an unnamed one a note (to unlink: left out without one); named [] is every one that applies."""
     out, notes = [], []
     for resource in (named or RESOURCES):
         try:

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""qargi cloud: which `ant` profile and workspace each project uses (the answer `cloud`). It never reads, copies or writes a token.
+"""qargi cloud: which `ant` profile and workspace each project uses (the answer `cloud`). It never uses, copies or writes a token.
 cloud.py list | show [PROJECT] | set PROJECT --profile NAME --workspace-id ID | unset PROJECT | check [PROJECT] | login PROJECT | workspace PROFILE
 cloud.py for-args WORDS... prints project, profile and workspace id, one per line, for the dispatcher (lib/help.py)"""
 import contextlib, json, os, re, sys
@@ -96,7 +96,7 @@ def _json(path):
 
 def workspaces_of(profile):
     """(effective, config, login). The login wins: `ant profile set` edits the config and does not rebind the token.
-Only the workspace_id of the credential file is read, never a token."""
+Only the workspace_id of the credential file is used, never a token."""
     base = os.environ.get("ANTHROPIC_CONFIG_DIR") or os.path.join(os.path.expanduser("~"), ".config", "anthropic")
     cfg = _json(os.path.join(base, "configs", profile + ".json"))
     cpath = (cfg.get("authentication") or {}).get("credentials_path") or os.path.join(base, "credentials", profile + ".json")

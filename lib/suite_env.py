@@ -47,7 +47,7 @@ NAME_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 QUOTA_RE = re.compile(r"([1-9][0-9]*)%")
 STATE_NAME = "verify-env.json"
 STATE_DAMAGED = 3               # the state file cannot be read: never "no entry" (1)
-REFUSED_STATUS = 125            # the launcher refused, or could not start the command
+REFUSED_STATUS = 125            # the launcher refused or failed; a command that cannot be started is 126 or 127
 CLEANUP_ROUNDS, CLEANUP_STEP = 5, 0.4          # at most 5 rounds over 2 seconds
 
 CODE_INVALID = "verify-env-invalid"

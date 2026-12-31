@@ -327,7 +327,8 @@ RESOURCE = "skills"
 
 
 def acceptance_key(table, resource, prov, name):
-    """The name, or "resource/provider/name" when another provider's record holds the name. A record that lacks its resource or provider is nobody's."""
+    """The name, or "resource/provider/name" when another provider's record holds the name. A record that lacks its resource or provider is nobody's.
+Without a provider (prov None) whatever record holds the name counts."""
     k = "%s/%s/%s" % (resource, prov, name)
     if isinstance(table.get(k), dict) and table[k].get("resource") == resource and table[k].get("provider") == prov:
         return k

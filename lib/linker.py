@@ -824,7 +824,7 @@ def copy_entry(sfd, sname, dfd, dname, made=None):
 
 
 def remove_entry(dfd, name):
-    """Only ever called on a copy qargi made and checked."""
+    """Only ever called on a copy qargi made."""
     st = os.lstat(name, dir_fd=dfd)
     if stat.S_ISDIR(st.st_mode):
         sub = os.open(name, DIRFLAGS, dir_fd=dfd)
@@ -1023,7 +1023,7 @@ def apply_copy(verb, facts, lk, pfd):
             journal.add("created the directory %s" % q(link), lambda: os.rmdir(leaf, dir_fd=pfd))
         if verb == "link":
             sfd = os.open(lk.source, DIRFLAGS)
-        # nothing is changed before every entry is as the plan saw it
+        # no entry is changed before every one is as the plan saw it
         for n, a, hs, old in facts["entries"]:
             cur = hash_at(dfd, n) if kind_of(dfd, n) != "absent" else None
             if a == "new":

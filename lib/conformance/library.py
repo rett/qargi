@@ -936,7 +936,7 @@ def show_pack(name, as_json, project=None):
 
 
 def run(verb, rest):
-    """The exit status; the caller prints Usage and Failure."""
+    """The exit status. Usage, Refusal and Failure are printed here."""
     try:
         if verb == "new":
             return cmd_new(rest)

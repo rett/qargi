@@ -187,7 +187,7 @@ def waiters(d):
 
 
 def position(d):
-    """(ahead, total), this one included; (0, 1) when it is not among them."""
+    """(ahead, total), this one included; behind all of them when it is not among them."""
     mine = os.getpid()
     ws = waiters(d)
     for i, w in enumerate(ws):

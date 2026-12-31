@@ -144,7 +144,7 @@ def doubt(ctx, mine):
 
 
 def verdict(ctx):
-    """land, drop, anew (a new request), open, stuck, look, or none (it was never requested)"""
+    """land, drop, anew (a new request), open, stuck, look, or none (no request was sent)"""
     recs, merge, form = P.take_in(ctx), ctx["merge"], ctx["form"]
     mine = [r for r in recs if (r["req"]["branch"], r["req"]["new"]) == ("develop", merge)]
     if not mine and ctx.get("sent"):

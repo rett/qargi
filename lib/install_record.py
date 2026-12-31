@@ -263,7 +263,8 @@ def refuse_tracked(project, paths):
 
 
 def remove(m, say, keep=frozenset()):
-    """What is no longer what the install made is kept and said; c lines are left to the caller."""
+    """A link goes only while it points at a recorded target, a directory only once it is empty, but a recorded file of a copy goes even when it was edited.
+A link or a copy that stays is said; c lines are left to the caller."""
     targets = {}
     for k, p, t in m.lines:
         if k == "L":
