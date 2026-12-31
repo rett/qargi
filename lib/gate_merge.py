@@ -40,7 +40,7 @@ MAX_DATE = (1 << 63) - 1     # git writes no commit object with a later one (fsc
 # The settings of the trial merge in its worktree: no hook (gate.git adds core.hooksPath=/dev/null), no rerere, no fsmonitor.
 TRIAL_CONFIG = ['-c', 'rerere.enabled=false', '-c', 'rerere.autoUpdate=false', '-c', 'core.fsmonitor=false', '-c', 'merge.autoStash=false']
 NONE_REMOTE = 'CI accepts no pass under the sandbox profile none: merge without --remote, or with a sandboxed profile (a key that has its pass stays as ' \
-              'it is: then a new commit is needed)'
+              'it is: then it takes a commit that changes the content, or any commit on the target)'
 
 
 def read_message(G, path):

@@ -510,7 +510,7 @@ g config user.email caller@example.invalid
 # with --remote the profile none is refused before anything runs, and the message says the two ways out
 mkbare "$T/remn.git" || no "cannot make the bare remote"
 run mu --remote "$T/remn.git" -- "$T/merger" "$R" tgta '{expect-commit}' '{expect-base}'
-{ [ "$RC" = 1 ] && word refused && grep -q 'merge without --remote, or with a sandboxed profile' "$T/e" && [ -z "$(recs_of "$T/LU")" ] && [ "$(g rev-parse tgta)" = "$S1" ]; } \
+{ [ "$RC" = 1 ] && word refused && grep -q 'merge without --remote, or with a sandboxed profile .*a commit that changes the content, or any commit on the target' "$T/e" && [ -z "$(recs_of "$T/LU")" ] && [ "$(g rev-parse tgta)" = "$S1" ]; } \
   && ok "merge --remote under the profile none: refused, with no record" || { no "merge --remote --sandbox none (rc=$RC)"; shown; }
 rm -rf "$T/LU"
 
