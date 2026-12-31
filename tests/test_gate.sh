@@ -528,6 +528,17 @@ except G.Terminated:
 EOF
 )
 [ "$out" = $'merged\nthe status line was printed before, and it holds' ] && ok "a signal while the status line is printed: the line stands, and the message says that it holds" || no "signal at the status line: $out"
+# a fail or an unfinished run is pushed whatever else goes wrong: it is decided before the record ref is read, which has no repository here
+out=$(python3 -I - "$ROOT/lib" 2>&1 <<'EOF'
+import sys
+sys.path.insert(0, sys.argv[1])
+import gate as G
+g = G.Gate({})
+pend, last, fail = 'b/d/e/p/0000.pending.json', 'b/d/e/p/0001.aborted.json', 'b/d/f/p/0001.fail.json'
+print(g._judge('tip', 'joined', {pend: b''}), g._judge('tip', 'joined', {fail: b''}), G.shows_fail({pend: b'', last: b''}), G.shows_fail({pend: b'', last.replace('/e/', '/f/'): b''}))
+EOF
+)
+[ "$out" = 'None None False True' ] && ok "a fail or an unfinished run is pushed before anything else is asked" || no "the judge of a push: $out"
 # signals at chosen moments of a real call. sig.py LIB MOMENTS ARGS...: TERM at each moment named, and with `again` a HUP while the first is handled
 cat > "$T/sig.py" <<'EOF'
 import os, signal, sys

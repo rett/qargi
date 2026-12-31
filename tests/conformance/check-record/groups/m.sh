@@ -1,5 +1,5 @@
 # shellcheck shell=bash source=../lib.sh
-# Group M of the check-record/1 conformance suite: merge (spec 11.3 and 12; fixtures-plan section 17). M01 to M44, M05b, M05c and M07b; M14 is
+# Group M of the check-record/1 conformance suite: merge (spec 11.3 and 12; fixtures-plan section 17). M01 to M47, M05b, M05c and M07b; M14 is
 # M14a and M14b. ERRATA.md E6 says which of them differ from the plan or go beyond it.
 #
 # Setup of every fixture (m_setup): the repository of mkfixrepo, branch refs/heads/dev at D = S1 (it holds the trust set of B0), branch
@@ -1133,4 +1133,95 @@ fx_M44() {
   m_expect_dev "$D"
   m_expect_merger_not_run
   m_expect_no_previews
+}
+
+# M45 (condition 9) as M39, and the ledger also has the pending record of a killed run of the tree on another base. CI counts it as a fail, so
+# all is pushed and the merge is `refused`.
+fx_M45() {
+  local y dur p; dur=$(cr_dur 30)
+  m_setup_k
+  mkremote || fail "mkremote failed"
+  mkchecks "a sleep $dur\n" "$W/checks-k"; p=$BK/$(digest "$CHECKS")/none/qargi-00000000000000a1/0000.pending.json
+  y=$(mkct "$REPO" "$T" 'the same tree on another base' "$BK") || fail "cannot make the commit"
+  gate_bg k run --commit "$y" --checks "$CHECKS"
+  wait_until 20 alive "sleep $dur" || fail "the step did not start within 20 seconds"
+  kill -9 "$BG_PID"
+  gate_wait k
+  mkchecks 'a true\n'
+  m_offline "$CHECKS"
+  m_first "$CHECKS"
+  m_merger conforming
+  m_merge --remote "$REM"
+  m_expect_refused
+  cr_git -C "$REM" cat-file -e "$(m_tip):$p" || fail "the pending record of the killed run was not pushed"
+}
+
+# m_beside: while the merge of this seat runs its step (DUR), somebody else with a clone, a name, a key and a ledger of their own lands the same
+# branches with --remote. BEFORE, if set, runs first. Sets B, their merge commit, and TIP.
+m_beside() {
+  local own=$REPO
+  m_merger conforming
+  gate_bg m merge --into dev --from feat --checks "$W/checks-slow" --remote "$REM" -- "${MGR[@]}"
+  wait_until 20 alive "sleep $DUR" || fail "the step of the merge did not start within 20 seconds"
+  [ -z "${BEFORE:-}" ] || $BEFORE || fail "$BEFORE failed"
+  rm -rf "$FX/b" "$L2"
+  cr_git clone -q "$own" "$FX/b" && cr_git -C "$FX/b" update-ref refs/heads/dev "$D" && cr_git -C "$FX/b" update-ref refs/heads/feat "$F" &&
+    cr_git -C "$FX/b" config user.name 'Somebody Else' && cr_git -C "$FX/b" config user.email else@example.invalid || fail "cannot make the second clone"
+  REPO=$FX/b
+  m_merger conforming --marker "$W/marker-b" --log "$W/merger-b.log"
+  m_merge --ledger "$L2" --key "$KEY2" --remote "$REM"
+  expect_status 0 merged
+  B=$(m_rev refs/heads/dev); TIP=$(m_tip)
+  expect_eq "$(m_ci "$B")" accepted "CI on the merge of the other seat"
+  REPO=$own
+  alive "sleep $DUR" || fail "the step of the merge ended before the other one landed: this host is too slow for the fixture"
+  gate_wait m
+  m_expect_refused
+}
+
+# M46 (condition 10) two people merge at the same moment. The second one's records are held back: `refused`, and CI still accepts the commit that
+# was first. A fail in the second ledger, or a pass that names a deleted record, is pushed all the same.
+fx_M46() {
+  local y ref own p part
+  DUR=$(cr_dur 10)
+  m_setup_k
+  mkremote || fail "mkremote failed"
+  ref=refs/check-record/1/$T
+  mkchecks "a sleep $DUR\n" "$W/checks-slow"
+  y=$(mkct "$REPO" "$T" 'the same tree on another base' "$BK") || fail "cannot make the commit"
+  mkchecks 'a false\n' "$W/checks-f"
+  mkchecks 'a true\n'
+  m_beside
+  expect_eq "$(m_tip)" "$TIP" "the record ref"
+  own=$REPO; REPO=$FX/b
+  expect_eq "$(m_ci "$B")" accepted "CI on the first commit after the second merge"
+  REPO=$own
+  p=$D/$(digest "$W/checks-slow")/none/qargi-00000000000000a1/0001.pass.json
+  for part in fail gap; do
+    rm -rf "$L"
+    cr_git -C "$REM" update-ref -d "$ref" || fail "cannot delete the record ref"
+    BEFORE=
+    if [ "$part" = fail ]; then gate run --commit "$y" --checks "$W/checks-f"; expect_status 1 fail
+    else gate run --commit "$y" --checks "$CHECKS" --ledger "$FX/ledger-y" --remote "$REM"; expect_status 0 pass; BEFORE=m_drop_ref; fi
+    m_beside
+    cr_git -C "$REM" cat-file -e "$(m_tip):$p" || fail "the records of the second merge were not pushed ($part)"
+  done
+}
+m_drop_ref() { cr_git -C "$REM" update-ref -d "refs/check-record/1/$T"; }
+
+# M47 (condition 9) CI does not accept M yet, so there is nothing to protect: an older pass that is a late root is pushed, and the merge is `refused`.
+fx_M47() {
+  local y
+  m_setup_k
+  mkremote || fail "mkremote failed"
+  mkchecks 'a true\n'
+  m_offline "$CHECKS"
+  y=$(mkct "$REPO" "$T" 'the same tree on another base' "$BK") || fail "cannot make the commit"
+  gate run --commit "$y" --checks "$CHECKS" --ledger "$L2" --key "$KEY2" --remote "$REM"
+  expect_status 0 pass
+  rm -f "$W/marker"
+  m_merger conforming
+  m_merge --remote "$REM"
+  m_expect_refused
+  cr_git -C "$REM" cat-file -e "$(m_tip):$D/$(digest "$CHECKS")/none/$PA/0001.pass.json" || fail "the older pass was not pushed"
 }

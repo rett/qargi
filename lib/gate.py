@@ -329,6 +329,25 @@ def remote_push(repo, remote, ledger, tree, report=None, judge=None):
         return GR.PushResult('failed', detail=str(e))
 
 
+def shows_fail(new):
+    """Is one of the records NEW ({mirror path: bytes}) a fail, or a pending record with no later record of its run, which CI counts as one?"""
+    for p in new:
+        d, name = p.rsplit('/', 1)
+        if name.endswith('.fail.json') or name.endswith('.pending.json') and \
+                not any('%s/%04d.%s.json' % (d, int(name[:4]) + 1, r) in new for r in CR.RESULTS):
+            return True
+    return False
+
+
+def held(new):
+    n = sum(p.endswith('.json') for p in new)
+    return '%d record%s of this ledger held back' % (n, '' if n == 1 else 's')
+
+
+def listed(new):
+    return ''.join('\n  ' + p for p in sorted(new) if p.endswith('.json'))
+
+
 # ---- the clean check and the snapshot (spec 6.5, 6.6) -----------------------------------------------------------------------------------
 
 def refuse_gitlinks(repo, tree):
@@ -527,7 +546,8 @@ class Gate:
         self.push = None               # of the records, after the last one: None, 'begun' or 'done' (its failure is reported then)
         self.last_written = None      # the result of the final, aborted or interrupted record that this run wrote
         self.guard = None      # of merge: called under the lock of the key, after the fetch -> why this run must not go on, or None
-        self.judge = None      # of merge: what push_records asks before each push
+        self.judge = None      # of merge: what a push asks after _judge's own rules
+        self.other = None      # the commit for whose sake _judge held the records back
 
     # -- steps 1 to 3 -------------------------------------------------------------------------------------------------------------------
 
@@ -648,9 +668,33 @@ class Gate:
 
     def push_records(self):
         self.push = 'begun'
-        res = remote_push(self.repo, self.remote, self.ledger, self.tree, judge=self.judge)
+        res = remote_push(self.repo, self.remote, self.ledger, self.tree, judge=self._judge)
         self.push = 'done'
         return res
+
+    def _judge(self, tip, joined, new):
+        """The judge of push_records. A fail or an unfinished run among the records NEW goes out before anything that can raise is asked. Else they
+        stay when the ref names another commit under (tree, base, env) by now: they could only make CI refuse that one."""
+        self.other = None
+        if tip is None or shows_fail(new):
+            return None
+        ref = 'the record ref refs/check-record/1/%s of %s' % (self.tree, self.remote)
+        others = sorted(set(CR.mirror_subject_commits(self.repo.gr.mirror(tip), self.base, self.env, ref, skip=True)) - {self.commit})
+        if others and self._ci_judges() and not self.repo.gr.ci(self.commit, self.key.digest, self.env, self.base, ref=joined)[0].evidence:
+            self.other = others[0]
+            return '%s: %s names the commit %s by now, and records of %s beside it could only make CI refuse both%s' \
+                   % (held(new), ref, others[0], self.commit, listed(new))
+        return self.judge and self.judge(tip, joined, new)
+
+    def _ci_judges(self):
+        """Does the base hold a valid trust set? Without one CI accepts nothing on it, so no push can spoil anything."""
+        if self.base is None:
+            return False
+        try:
+            self.repo.gr.trust(self.base).close()
+        except CR.TrustError:
+            return False
+        return True
 
     def _other_commit(self):
         """Why a run with --remote must write no record: one of another commit under (tree, base, env) is in the record ref or in the

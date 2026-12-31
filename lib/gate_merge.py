@@ -254,21 +254,21 @@ class Merge:
 
     def judge(self, g, M, checks, tip, joined, new):
         """Gate.judge: the ref TIP is to become JOINED, with the ledger's records NEW -> why they stay here, or None. They stay when CI accepts M
-        now and would refuse it afterwards. A fail, or a record that names a missing one, is pushed all the same: CI has to see it."""
+        now and would refuse it afterwards. A record that names a missing one is pushed all the same: CI has to see it."""
         def look(ref):
             ci = self.repo.gr.ci(M, g.key.digest, g.env, self.base, ref=ref, checks=checks)[0]
             return ci, ci.reasons + ci.notes if not ci.accepted else [x for x in [self.mirror_other(g, self.repo.gr.mirror(ref), M)] if x]
         try:
-            if tip is None or look(tip)[1]:
+            if look(tip)[1]:
                 return None
         except (self.G.CR.UsageError, ValueError, OSError):      # no decision, so nothing that this push could spoil
             return None
         ci, why = look(joined)
-        if not why or ci.evidence or any(p.endswith('.fail.json') for p in new):
+        if not why or ci.evidence:
             return None
-        return 'CI accepts %s on refs/check-record/1/%s of %s as it is, and would refuse it with the records that only this ledger has (%s). They are ' \
-               'not pushed: %s. A later `qargi gate run --remote` that writes a record of this tree still pushes them, and blocks the commit then' \
-               % (M, g.tree, g.remote, '; '.join(why)[:1000], ', '.join(sorted(p for p in new if p.endswith('.json'))))
+        return '%s: CI accepts %s on refs/check-record/1/%s of %s as it is, and would refuse it with them. A later `qargi gate run --remote` that ' \
+               'writes a record of this tree still pushes them, and blocks the commit then. Why: %s%s' \
+               % (self.G.held(new), M, g.tree, g.remote, '; '.join(why)[:1000], self.G.listed(new))
 
     def ci_look(self, g, M, checks):
         """With --remote, before the landing: the missing records pushed (or held, see judge), the ref fetched again, and CI's own decision -> why CI
@@ -277,6 +277,8 @@ class Merge:
         res = g.push_records()
         if res.status == 'held':
             self.say(res.detail)
+            if g.other:
+                return 'CI would refuse %s beside %s' % (M, g.other)
         elif not res.ok:
             return 'the records of %s were not pushed to %s (%s: %s), and CI looks for them there' % (g.tree, g.remote, res.status, res.detail)
         try:

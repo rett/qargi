@@ -990,3 +990,35 @@ fx_O37() {
   gate run --commit "$S1" --checks "$CHECKS"
   expect_status 0 pass
 }
+
+# O38 (E4 condition 16) two runs at the same moment on two commits with the same tree and base: the one that ends later does not push its pass, its
+# word stays, and CI still accepts the other commit. A fail is pushed.
+fx_O38() {
+  local x tip end dur d
+  o_setup_k
+  x=$(mkct "$REPO" "$TREE_SK" 'another commit with this tree and base' "$BK") && cr_git -C "$REPO" update-ref refs/heads/other "$x" || fail "cannot make the commit"
+  mkchecks 'a true\n' "$W/ca"; d=$(digest "$CHECKS")
+  for end in true false; do
+    dur=$(cr_dur 6)
+    rm -rf "$L" "$L2"
+    cr_git -C "$REM" update-ref -d "refs/check-record/1/$TREE_SK"
+    mkchecks "a sleep $dur\nb $end\n" "$W/cb"
+    gate_bg a run --commit "$SK" --checks "$CHECKS" --remote "$REM"
+    wait_until 20 alive "sleep $dur" || fail "the step did not start within 20 seconds"
+    gate run --commit "$x" --checks "$W/ca" --ledger "$L2" --key "$KEY2" --remote "$REM"
+    expect_status 0 pass
+    alive "sleep $dur" || fail "the first run ended before the second one: this host is too slow for the fixture"
+    tip=$(o_tip "$TREE_SK")
+    gate_wait a
+    if [ "$end" = true ]; then
+      expect_status 0 pass
+      expect_eq "$(o_tip "$TREE_SK")" "$tip" "the record ref"
+      grep -q 'held back' "$ERR" || fail "the message does not say that the records are held back: $(cr_tail "$ERR")"
+      o_ci "$x" "$BK" "$d"
+      o_expect_ci accepted pass
+    else
+      expect_status 1 fail
+      [ "$(o_tip "$TREE_SK")" != "$tip" ] || fail "the fail was not pushed"
+    fi
+  done
+}
