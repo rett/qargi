@@ -124,7 +124,7 @@ def refuse_run(run, commit, repo, now, age):
 
 
 def jobs_ok(run_id, repo, tree, event):
-    """None when the run qualifies, else the reason. The tree is read from the job's name: the run's `pull_requests` lists those open now, not the one that started it."""
+    """None when the run qualifies, else the reason. The tree is read from the job's name: the run's list of pull requests names those open now, not the one that started it."""
     doc = api("/repos/%s/actions/runs/%d/jobs" % (repo, run_id), {"filter": "latest", "per_page": "100"})
     jobs = doc.get("jobs")
     if not isinstance(jobs, list) or not all(isinstance(j, dict) for j in jobs):
