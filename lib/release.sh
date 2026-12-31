@@ -702,9 +702,15 @@ sign_gate() {
 RSITE=$(dirname "$0")/release_site.py
 SITE_SUBJECT="Site: built from release"   # the subject of the commit `site` makes, followed by the version: `status` finds it by it
 # site_answers -> SITE_ON (true|false), SITE_BR, SITE_CONF, SITE_PAGES; fails when the site answers are not valid
+SITE_AF='' SITE_AF_LINE=''   # the answers file as site_answers last read it, and what it gave: the same text gives the same answers
 site_answers() {
-  local line
-  line=$(python3 -I "$RSITE" config "$af") || return 1
+  local line text
+  text=$(< "$af")
+  if [ -n "$text" ] && [ "$text" = "$SITE_AF" ]; then line=$SITE_AF_LINE
+  else
+    line=$(python3 -I "$RSITE" config "$af") || return 1
+    if [ "$text" = "$(< "$af")" ]; then SITE_AF=$text SITE_AF_LINE=$line; fi
+  fi
   IFS=$'\t' read -r SITE_ON SITE_BR SITE_CONF SITE_PAGES <<<"$line"
 }
 # dest_spell URL -> URL as the approval of a push shows it and stores it for the eye: the push address as git gives it, with its credentials left out (what binds the
