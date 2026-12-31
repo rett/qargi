@@ -201,7 +201,9 @@ full | par | 300 | 30 | bash tests/test_release_assets.sh | lib/release*.sh lib/
 full | par | 2800 | 350 | bash tests/test_release_site.sh | lib/release*.sh lib/release*.py lib/gitflow.sh
 full | par | 300 | 44 | python3 tests/test_home.py | install.sh lib/install_record.py lib/guard.py bin/* lib/gitleaks.py
 full | par | 550 | 64 | bash tests/test_install.sh | install.sh bin/qargi lib/install_record.py lib/guard.py lib/provider.py lib/gitleaks.py
-full | par | 950 | 59 | bash tests/test_install_runtimes.sh | install.sh lib/install_record.py lib/gitleaks.py
+full | par | 600 | 33 | bash tests/test_install_runtimes.sh chain | install.sh lib/install_record.py lib/gitleaks.py
+full | par | 400 | 13 | bash tests/test_install_runtimes.sh legacy | install.sh lib/install_record.py lib/gitleaks.py
+full | par | 400 | 13 | bash tests/test_install_runtimes.sh rest | install.sh lib/install_record.py lib/gitleaks.py
 full | par | 300 | 60 | bash tests/test_install_shows.sh | install.sh lib/install_record.py Makefile tests/hermetic.py lib/providers/*.json lib/gitleaks.py
 fast | par | 300 | 2 | python3 tests/test_install_record.py | lib/install_record.py
 fast | par | 300 | 2 | python3 tests/test_instance_id.py | lib/instance_id.py
