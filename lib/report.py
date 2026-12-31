@@ -388,6 +388,38 @@ def render_local(loc, out):
                 out.append("      saved copy %s (review apply --from-saved %s)" % (r["saved"], rid))
 
 
+def unchecked_merges(conf):
+    """The work of runs that plain projects took in without a pass of its task check, and the projects that could not be read. A merge by hand with git is
+    the one thing that brings it there: qargi review merge asks for the pass."""
+    import glob
+    import gate
+    import gated_answers
+    import methodology
+    import task_check
+    runs, unread = [], []
+    for path in sorted(glob.glob(os.path.join(glob.escape(os.path.join(conf, "projects")), "*.json"))):
+        name = os.path.basename(path)[:-len(".json")]
+        try:
+            with open(path, encoding="utf-8") as f:
+                doc = json.load(f)
+            if doc.get("methodology", "gitflow") == "gitflow" or methodology.flow(doc["methodology"]) != "plain":
+                continue
+            repo = gate.Repo(os.path.expanduser(doc["repo"]["path"]))
+            box = task_check.Box(gated_answers.sandbox_spec(doc.get("task_check")))
+            runs += [{"project": name, "result": k, "run": r, "branch": b, "why": w}
+                     for k, r, b, w in task_check.unchecked(repo, repo.commit(doc["repo"]["long_lived"][0]), name, box)]
+        except (task_check.NoVerdict, gate.Usage, OSError, ValueError, KeyError, IndexError, TypeError, AttributeError) as e:
+            unread.append({"project": name, "why": "%s: %s" % (e.__class__.__name__, e)})
+    return {"runs": runs, "unread": unread}
+
+
+def render_unchecked(got, out):
+    if got["runs"]:
+        out += ["", "Merged by hand without a passing task check (plain projects; docs/flow/task-check.md)"]
+        out += ["  %s  %s (%s): %s: %s" % (r["project"], r["run"], r["branch"], r["result"], r["why"]) for r in got["runs"]]
+    out += ["  %s: the merges could not be checked (%s)" % (u["project"], u["why"]) for u in got["unread"]]
+
+
 def render(rep):
     out = ["qargi report, %s%s" % (rep["generated"], (", sessions created since " + rep["since"]) if rep["since"] else "")]
     if not rep["total"]["sessions"]:
@@ -402,6 +434,8 @@ def render(rep):
     elif rep.get("local_skipped"):
         out.append("")
         out.append("Local runs: not shown (%s)" % rep["local_skipped"])
+    if rep.get("unchecked_merges"):
+        render_unchecked(rep["unchecked_merges"], out)
     if rep.get("supervisor") is not None:
         render_supervisor(rep["supervisor"], out)
     nt = rep.get("noticed")
@@ -464,6 +498,7 @@ def main(argv):
         rep["local_skipped"] = "local runs belong to no instance, so --instance leaves them out"
     else:
         rep["local"] = local_section([inspect_run(e) for e in find_local_runs(STATE, root)], now, lstale, since)
+        rep["unchecked_merges"] = unchecked_merges(P.conf())
         runs = read_json(os.path.join(STATE, "runs.json"))
         nudges = []
         try:

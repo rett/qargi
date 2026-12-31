@@ -49,7 +49,7 @@ QARGI_MEMBER_RUN=$T/some-run at $LATE "$DA" marshal check lm --renew; rc=$?
 at $LATE $F status lm; rc=$?
 [ $rc = 0 ] && [ "$(j lm .renewed_at)" = "$(iso $LATE)" ] && ok "the same command without the mark renews (the mark is what made the difference)" || no "SPEC member mark absent: rc=$rc $(out) $(j lm .renewed_at)"
 
-git -C "$R" branch agent/t1 develop; commit_on agent/t1 t1.txt
+git -C "$R" branch agent/t1 develop; commit_on agent/t1 t1.txt; task_pass "$R" agent/t1
 now=$LATE
 for step in "merge l1 agent/t1" "sync l1" "verify l1"; do
   now=$((now + 4000))   # each verb meets a lease that lapsed since the last renewal

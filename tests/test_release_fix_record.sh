@@ -44,7 +44,7 @@ cm() { # FILE TEXT MESSAGE: a commit in the fix worktree, by hand
 head_of() { git -C "$R" rev-parse "refs/heads/$1"; }
 cutget() { jq -r "$1" "$CR"; }
 jhas() { [ -f "$J" ] && jq -Rc --arg r "$1" --arg o "$2" --arg n "$3" 'fromjson? | select((.ref | endswith($r)) and .old == $o and .new == $n)' "$J" | grep -q .; }
-mkrun() { $DA local prepare --repo "$R" --base develop --slug "$1" --scratch "$T/scr" | sed -n 's/^RUN=//p'; }
+mkrun() { $DA local prepare --done true --repo "$R" --base develop --slug "$1" --scratch "$T/scr" | sed -n 's/^RUN=//p'; }
 leftover() { find "$T/s" -maxdepth 1 -name '.release-*'; }   # what a verb left in the state directory: its scratch files are removed on every exit
 snap() { { git -C "$R" for-each-ref; git -C "$R" worktree list --porcelain; [ ! -f "$J" ] || cat "$J"; cat "$T/s/release/"*.cut.json "$T/s/audit.log" 2>/dev/null; } | md5sum; }
 

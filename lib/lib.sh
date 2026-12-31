@@ -1370,3 +1370,50 @@ prompt_record() {
   json_update "$REG" 'if has($n) then .[$n].prompt = ($p + {at: $t}) else . end' --arg n "$n" --argjson p "$st" --arg t "$(now)"
 }
 
+# applied_line RUN BRANCH BASE TIP (a reg_rewrite FN): the run's line gets applied_tip. The gate of the merges reads it: this line outlives `local clean`.
+applied_line() {
+  local r
+  case $line in *"${1##*/}"*) ;; *) return 0;; esac
+  r=$(_reg_run_of)
+  [ -n "$r" ] && [ "$(readlink -m -- "$r" 2>/dev/null)" = "$1" ] || return 0
+  line=$(jq -c --arg b "$2" --arg f "$3" --arg t "$4" '.applied_tip = {branch: $b, base: $f, tip: $t}' <<<"$line") && hit=1
+}
+# done_check DONE REPO BASE [SCOPE...]: refuses a DONE that is no command line with real command words (the rules: taskblock_check in local.sh)
+done_check() {
+  local done=$1 repo=$2 base=$3 s p ok w0 tw first; shift 3
+  [ -n "$done" ] || usage_die "the task needs --done COMMAND: the check that says the task is done, as a command (make test, bash tests/x.sh)"
+  case $done in *$'\n'*) usage_die "--done is one command line, not several lines: put them in a script and give its path";; esac
+  bash -n -c "$done" >/dev/null 2>&1 || usage_die "--done '$done' is not a command line: bash cannot parse it (it reads as prose)"
+  tw=$(python3 -I "$(dirname "$0")/done_words.py" "$done" 2>/dev/null) || fail "could not read the --done line: python3 is needed to check it"
+  [ -n "$tw" ] || usage_die "--done '$done' is not a command: it has no command word"
+  first=1
+  while IFS= read -r w0; do
+    case $w0 in
+      *'$'*|*'`'*) ;;   # a variable or a substitution as the command word: there is nothing to look up
+      */*)
+        if [ -n "$first" ]; then   # a later command may follow a cd, so only the first one is looked up
+          p=${w0#./}; ok=''
+          case $w0 in
+            /*) [ -f "$w0" ] && ok=1;;
+            *) if [ -z "$repo" ]; then ok=1
+               else
+                 git -C "$repo" cat-file -e "refs/heads/$base:$p" 2>/dev/null && ok=1
+                 for s in "$@"; do
+                   s=${s#./}; s=${s%/}
+                   # shellcheck disable=SC2053  # a --scope path may be a glob
+                   if [ "$p" = "$s" ] || [[ $p == "$s"/* ]] || [[ $p == $s ]]; then ok=1; fi
+                 done
+               fi;;
+          esac
+          [ -n "$ok" ] || usage_die "--done '$done' is not a command: $w0 is not an existing script (it is not a file of $base, nor under a --scope path)"
+        fi;;
+      *) type -P -- "$w0" >/dev/null || compgen -b -- "$w0" | grep -qxF -- "$w0" || compgen -k -- "$w0" | grep -qxF -- "$w0" \
+           || usage_die "--done '$done' is not a command: $w0 is not an executable, a shell builtin or an existing script (it reads as prose)";;
+    esac
+    first=''
+  done <<<"$tw"
+  ! python3 -I "$(dirname "$0")/done_words.py" --joined "$done" \
+    || echo "qargi: note: the --done line joins commands with ';': only the last one's exit status counts. Join them with && or start with set -e;" >&2
+  ! python3 -I "$(dirname "$0")/done_words.py" --piped "$done" \
+    || echo "qargi: note: the --done line has a pipe: only the exit status of its last command counts. Start with set -o pipefail;" >&2
+}

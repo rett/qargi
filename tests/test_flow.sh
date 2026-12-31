@@ -24,7 +24,7 @@ jq -n --arg p "$R" '{schema:1, project:"app", methodology:"gitflow", repo:{url:"
 F="$DA feature"; REL="$DA release"
 task() { # name: a task branch with one commit, cut from develop (as an applied, verified series would be)
   git -C "$R" branch "agent/$1" develop; local w; w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R" worktree add -q "$w" "agent/$1"
-  echo "$1" > "$w/$1.txt"; git -C "$w" add -A; git -C "$w" commit -q -m "task $1"; git -C "$R" worktree remove --force "$w"
+  echo "$1" > "$w/$1.txt"; git -C "$w" add -A; git -C "$w" commit -q -m "task $1"; git -C "$R" worktree remove --force "$w"; task_pass "$R" "agent/$1"
 }
 # rstart ARGS: release start through its plan (a token) and the approval; a refusal of the plan is printed and fails
 rstart() { local p t; p=$($REL start "$@" 2>&1); t=$(tok <<<"$p"); [ -n "$t" ] || { printf '%s\n' "$p"; return 1; }; $REL start "$@" --plan "$t" --approved go; }
@@ -552,7 +552,7 @@ $F start never >/dev/null 2>&1
 [ -z "$(oref feature/never)" ] && ok "branches.push_features defaults to never: feature start pushes nothing" || no "pushed by default"
 setans '.branches={push_features:"when-shared"}'; $F start shared1 >/dev/null 2>&1
 [ -z "$(oref feature/shared1)" ] && ok "when-shared: a branch origin does not have is not pushed" || no "when-shared pushed a new branch"
-git -C "$R6" push -q origin feature/shared1; task6() { git -C "$R6" branch "agent/$1" "feature/shared1"; local w; w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R6" worktree add -q "$w" "agent/$1"; echo "$1" > "$w/$1.txt"; git -C "$w" add -A; git -C "$w" commit -q -m "task $1"; git -C "$R6" worktree remove --force "$w"; }
+git -C "$R6" push -q origin feature/shared1; task6() { git -C "$R6" branch "agent/$1" "feature/shared1"; local w; w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R6" worktree add -q "$w" "agent/$1"; echo "$1" > "$w/$1.txt"; git -C "$w" add -A; git -C "$w" commit -q -m "task $1"; git -C "$R6" worktree remove --force "$w"; task_pass "$R6" "agent/$1"; }
 task6 s1; $F merge shared1 agent/s1 >/dev/null 2>&1
 [ "$(oref feature/shared1)" = "$(git -C "$R6" rev-parse feature/shared1)" ] && ok "when-shared: a branch origin has is pushed after a merge into it" || no "when-shared did not push"
 setans '.branches={push_features:"always"}'; $F start pushed1 >/dev/null 2>&1
@@ -588,11 +588,11 @@ WR=$T/wtroot; jq --arg r "$WR" '.worktrees={root:$r}' "$T/c/projects/app7.json" 
 $F start w1 --worktree --purpose "in a worktree" 2>&1 | grep -q "^worktree: $WR/feature/w1\$" && ok "worktrees.root moves the root" || no "custom root"
 mkdir -p "$WR/feature/w4"; out=$($F start w4 --worktree 2>&1) && no "a start over an existing path was accepted" || { grep -q "exists already" <<<"$out" && ! git -C "$R7" rev-parse -q --verify refs/heads/feature/w4 >/dev/null && ok "a path in the way is refused before the branch is made" || no "w4: $out"; }
 rmdir "$WR/feature/w4"
-w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R7" worktree add -q "$w" -b agent/wa develop; echo a > "$w/a.txt"; git -C "$w" add -A; git -C "$w" commit -q -m "task wa"; git -C "$R7" worktree remove --force "$w"
+w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R7" worktree add -q "$w" -b agent/wa develop; echo a > "$w/a.txt"; git -C "$w" add -A; git -C "$w" commit -q -m "task wa"; git -C "$R7" worktree remove --force "$w"; task_pass "$R7" agent/wa
 $F merge w1 agent/wa >/dev/null 2>&1; rc=$?
 [ $rc = 0 ] && [ -f "$WR/feature/w1/a.txt" ] && [ "$(git -C "$WR/feature/w1" rev-parse HEAD)" = "$(git -C "$R7" rev-parse feature/w1)" ] && [ "$(git -C "$WR/feature/w1" branch --show-current)" = feature/w1 ] && ok "a merge into a feature whose worktree is under the root brings the worktree along" || no "merge with worktree rc=$rc"
 echo wip > "$WR/feature/w1/wip.txt"
-w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R7" worktree add -q "$w" -b agent/wb develop; echo b > "$w/b.txt"; git -C "$w" add -A; git -C "$w" commit -q -m "task wb"; git -C "$R7" worktree remove --force "$w"
+w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R7" worktree add -q "$w" -b agent/wb develop; echo b > "$w/b.txt"; git -C "$w" add -A; git -C "$w" commit -q -m "task wb"; git -C "$R7" worktree remove --force "$w"; task_pass "$R7" agent/wb
 out=$($F merge w1 agent/wb 2>&1) && no "a merge went under a dirty worktree" || { grep -q "uncommitted changes" <<<"$out" && ok "a dirty worktree of the feature stops a merge into it" || no "dirty merge: $out"; }
 $F verify w1 >/dev/null 2>&1
 out=$($F finish --without-review w1 2>&1) && no "finish planned over a dirty worktree" || { grep -q "uncommitted changes" <<<"$out" && ok "and the finish, before any plan" || no "dirty finish: $out"; }
@@ -616,7 +616,7 @@ jq -n --arg p "$R8" '{schema:1, project:"app8", methodology:"gitflow", repo:{url
 export QARGI_PROJECT=app8
 task8() { # name [base]: agent/NAME with one commit
   git -C "$R8" branch "agent/$1" "${2:-develop}"; local w; w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R8" worktree add -q "$w" "agent/$1"
-  echo "$1" > "$w/$1.txt"; git -C "$w" add -A; git -C "$w" commit -q -m "task $1"; git -C "$R8" worktree remove --force "$w"
+  echo "$1" > "$w/$1.txt"; git -C "$w" add -A; git -C "$w" commit -q -m "task $1"; git -C "$R8" worktree remove --force "$w"; task_pass "$R8" "agent/$1"
 }
 $F start f1 --worktree >/dev/null 2>&1; task8 ta; task8 tb; $F merge f1 agent/ta >/dev/null 2>&1; $F merge f1 agent/tb >/dev/null 2>&1; $F verify f1 >/dev/null 2>&1
 t=$($F finish --without-review f1 --keep | tok); $F finish --without-review f1 --keep --plan "$t" --approved go >/dev/null 2>&1
@@ -703,7 +703,7 @@ jq -n --arg p "$R9" '{schema:1, project:"app9", methodology:"gitflow", repo:{url
 export QARGI_PROJECT=app9
 cltask() { # name base awk-program: agent/NAME, cut from BASE, with one commit that rewrites CHANGELOG.md through the awk program
   git -C "$R9" branch "agent/$1" "$2"; local w; w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R9" worktree add -q "$w" "agent/$1"
-  awk "$3" "$w/CHANGELOG.md" > "$w/CL.new" && mv "$w/CL.new" "$w/CHANGELOG.md"; git -C "$w" commit -q -am "task $1"; git -C "$R9" worktree remove --force "$w"
+  awk "$3" "$w/CHANGELOG.md" > "$w/CL.new" && mv "$w/CL.new" "$w/CHANGELOG.md"; git -C "$w" commit -q -am "task $1"; git -C "$R9" worktree remove --force "$w"; task_pass "$R9" "agent/$1"
 }
 add_after() { printf '{ print } $0 == "%s" { print "%s" }' "$1" "$2"; }   # the awk program that adds the line $2 after the line $1
 cl9() { git -C "$R9" show "$1:CHANGELOG.md"; }
@@ -763,14 +763,14 @@ export QARGI_PROJECT=app10
 dtask() { # name base: agent/NAME from BASE with one commit that adds code and a skill draft
   git -C "$R10" branch "agent/$1" "$2"; local w; w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R10" worktree add -q "$w" "agent/$1"
   mkdir -p "$w/.qargi-drafts/skills/$1"; printf -- '---\nname: %s\n---\n' "$1" > "$w/.qargi-drafts/skills/$1/SKILL.md"; echo "$1" > "$w/$1.txt"
-  git -C "$w" add -A; git -C "$w" commit -q -m "task $1 with a draft"; git -C "$R10" worktree remove --force "$w"
+  git -C "$w" add -A; git -C "$w" commit -q -m "task $1 with a draft"; git -C "$R10" worktree remove --force "$w"; task_pass "$R10" "agent/$1"
 }
 $F start dr >/dev/null 2>&1; dtask d1 develop; h10=$(git -C "$R10" rev-parse feature/dr)
 out=$($F merge dr agent/d1 2>&1); rc=$?
 { [ $rc = 1 ] && grep -q 'refused \[draft-not-mergeable\] feature merge: agent/d1 adds .qargi-drafts/skills/d1/SKILL.md under .qargi-drafts/; nothing was merged' <<<"$out" \
   && [ "$(git -C "$R10" rev-parse feature/dr)" = "$h10" ] && [ "$(git -C "$R10" rev-list --merges --count develop..feature/dr)" = 0 ]; } \
   && ok "feature merge refuses a branch that adds a path under .qargi-drafts/, and the feature does not move" || no "draft merge rc=$rc: $out"
-w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R10" worktree add -q "$w" agent/d1; git -C "$w" rm -q -r .qargi-drafts; git -C "$w" commit -q -m "drop the draft"; git -C "$R10" worktree remove --force "$w"
+w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R10" worktree add -q "$w" agent/d1; git -C "$w" rm -q -r .qargi-drafts; git -C "$w" commit -q -m "drop the draft"; git -C "$R10" worktree remove --force "$w"; task_pass "$R10" agent/d1
 out=$($F merge dr agent/d1 2>&1); rc=$?
 [ $rc = 0 ] && git -C "$R10" cat-file -e feature/dr:d1.txt && ! git -C "$R10" cat-file -e feature/dr:.qargi-drafts 2>/dev/null && ok "a branch that drops its draft again merges, with its code" || no "dropped draft merge rc=$rc: $out"
 dtask d2 pages; p10=$(git -C "$R10" rev-parse pages)
@@ -788,7 +788,7 @@ out=$($F finish --without-review dr --dry-run 2>&1); rc=$?
 [ $rc = 1 ] && grep -q '\[draft-not-mergeable\]' <<<"$out" && grep -q '"detail":"dry=1 ' <<<"$out" && ok "and its dry run names the same refusal" || no "draft finish dry run rc=$rc: $out"
 # the merge as built is held to the rule too: neither side adds a draft, but the resolution of a conflict stages one. Refused after the resolution, before any ref
 # moves, and the kept resolution is named; for feature finish (whose merge cannot conflict: develop is in the feature) a kept resolution of its merge stands for it
-fe() { local w; w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R10" worktree add -q "$w" "$1"; printf '%s\n' "$3" > "$w/$2"; git -C "$w" add -A; git -C "$w" commit -q -m "$2 on $1"; git -C "$R10" worktree remove --force "$w"; }
+fe() { local w; w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R10" worktree add -q "$w" "$1"; printf '%s\n' "$3" > "$w/$2"; git -C "$w" add -A; git -C "$w" commit -q -m "$2 on $1"; git -C "$R10" worktree remove --force "$w"; task_pass "$R10" "$1"; }
 # rdraft DIR: resolve the conflict in DIR, a file each way, and stage a draft with the resolution
 rdraft() { local f; for f in $(git -C "$1" diff --name-only --diff-filter=U); do printf 'resolved\n' > "$1/$f"; done
   mkdir -p "$1/.qargi-drafts/skills/res"; printf -- '---\nname: res\n---\n' > "$1/.qargi-drafts/skills/res/SKILL.md"; git -C "$1" add -A; git -C "$1" commit -q --no-edit; }

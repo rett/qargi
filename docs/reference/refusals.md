@@ -19,7 +19,7 @@ qargi: refused [plan-stale] ...
 lines only; in `detail` it is a digest of 12 hex digits. A list prints three items and `+N`. The line stays under 4 KiB. The object names
 its document with `schema` (an integer, 1; equal to the number in the prefix) and `kind` (`qargi-refusal`), its last two keys; a new field
 after them keeps the integer. `exit` is the exit status of the process: 1 for a refusal, 2 for a guard's deny, a verb that does not
-apply or an owner signature asked outside the owner's own session (the class `owner-context`), 3 for a remote of the shared records that
+apply, an owner signature asked outside the owner's own session (the class `owner-context`) or a PATH that reaches the files of a task (the class `path-lookup`), 3 for a remote of the shared records that
 could not be asked (the class `marshal-remote`), for a push request whose remote the relay could not ask (the class `seat-push`)
 and for a local run that finds no native program to start for a runtime's command (the class `runtime-lookup`),
 77 for a refusal of the lead seat. `notice`
@@ -87,6 +87,10 @@ compares them with that page.
 | [`signoff-history-damaged`](#signoff-history-damaged) | feature | 1 | live | A sign-off counts only beside a history that can be read whole |
 | [`signoff-not-taken`](#signoff-not-taken) | feature | 1 | live | A sign-off is written only for a whole review of exactly this head |
 | [`feature-merge-unverified`](#feature-merge-unverified) | feature | 1 | live | A task branch is merged into a feature only when each of its runs passed local verify |
+| [`task-check-missing`](#task-check-missing) | feature | 1 | live | The work of a task is merged only after its task check passed on it |
+| [`task-check-failed`](#task-check-failed) | feature | 1 | live | The work of a task whose check failed is not merged |
+| [`task-check-kept`](#task-check-kept) | feature | 1 | live | A task check that failed is not replaced by another one for the same content |
+| [`review-merge-behind`](#review-merge-behind) | feature | 1 | live | A task is merged into the one branch of a plain project only while that branch stands where the checked work begins |
 | [`merge-tree-unexpected`](#merge-tree-unexpected) | feature | 1 | live | A merge given --expect-tree moves a ref only when the merge has that tree |
 | [`finish-tree-unverified`](#finish-tree-unverified) | feature | 1 | live | feature finish moves develop only to a merge whose tree is the tree the whole suite passed on |
 | [`finish-suite-unproven`](#finish-suite-unproven) | feature | 1 | live | feature finish takes its steps only on one whole-suite record that is a pass at the feature head it merges |
@@ -229,6 +233,7 @@ compares them with that page.
 | [`medium-role`](#medium-role) | packs | 1 | live | A medium is produced only by the roles its pack names |
 | [`medium-mode`](#medium-mode) | packs | 1 | live | A task takes a medium only by a mode this build has |
 | [`tool-unlisted-unattended`](#tool-unlisted-unattended) | packs | 1 | live | A tool of a pack the owner did not create has a recorded listing before its policy is always_allow or auto |
+| [`task-check-path`](#task-check-path) | path-lookup | 2 | live | A task check is run with a PATH that names no directory of the task |
 | [`plan-missing`](#plan-missing) | plan | 1 | live | A token covers the plan the person saw |
 | [`plan-stale`](#plan-stale) | plan | 1 | live | A token covers the plan the person saw |
 | [`plan-unknown`](#plan-unknown) | plan | 1 | live | qargi plan show answers for a plan that this build kept a record of |
@@ -258,7 +263,7 @@ compares them with that page.
 | [`owner-answer-unapproved`](#owner-answer-unapproved) | project-rule | 1 | live | A change of an owner answer takes a plan token and the owner's words |
 | [`repo-path-unapproved`](#repo-path-unapproved) | project-rule | 1 | live | A change of the repository of a project whose rules ask more takes a plan token and the owner's words |
 | [`push-answer-unapproved`](#push-answer-unapproved) | project-rule | 1 | live | A widening of a push answer takes a plan token and the owner's words |
-| [`check-answer-unapproved`](#check-answer-unapproved) | project-rule | 1 | live | Changing what a whole-suite run checks takes a plan token and the owner's words |
+| [`check-answer-unapproved`](#check-answer-unapproved) | project-rule | 1 | live | Changing the checks of a project takes a plan token and the owner's words |
 | [`trailer-rule-unapproved`](#trailer-rule-unapproved) | project-rule | 1 | live | Weakening the attribution rule takes a plan token and the owner's words |
 | [`repo-url-sign-in`](#repo-url-sign-in) | project-rule | 1 | live | The stored address of a repository holds no sign-in |
 | [`project-no-url`](#project-no-url) | project-rule | 1 | live | A verb that needs the repository's address on a host runs only on a project that has one |
@@ -362,6 +367,8 @@ compares them with that page.
 | [`apply-lead-only`](#apply-lead-only) | state | 1 | live | Only the lead applies the patches of a run |
 | [`apply-not-done`](#apply-not-done) | state | 1 | live | review apply applies only a series whose verified manifest says status DONE |
 | [`prepare-tmp-replaced`](#prepare-tmp-replaced) | state | 1 | live | A run is recorded with the TMP that prepare made for it |
+| [`prepare-no-done`](#prepare-no-done) | state | 1 | live | a run of a role that writes has a DONE from the start |
+| [`task-block-changed`](#task-block-changed) | state | 1 | live | the task block of a run stays as prepare wrote it |
 | [`suite-queue-busy`](#suite-queue-busy) | suite-queue | 1 | live | A whole-suite run that was given a bound on its wait for the suite queue is refused when the bound runs out |
 | [`suite-check-refused`](#suite-check-refused) | suite-queue | 1 | live | qargi suite run --at runs a command only on a commit of the repository of a stored project, in the environment the official run gets |
 | [`suite-host-busy`](#suite-host-busy) | suite-queue | 1 | live | With the quiet start of this host set (qargi suite quiet), a whole-suite run that has the slot starts only on a host whose load per CPU fell to the bound within the wait, and whose scratch filesystem has the free space named |
@@ -742,6 +749,42 @@ compares them with that page.
 - Fields: `verb` (verb), `branch` (ref), `count` (count), `runs` (name-list).
 - Message: `{count} run(s) of {branch} have no passing verify: {runs}`
 - Next, for a lead: run qargi local verify RUN for each run named (or qargi local clean RUN --discard for a run you dropped, which cannot pass verify), then run {verb} again; nothing was merged or changed
+
+### task-check-missing
+
+- Rule: The work of a task is merged only after its task check passed on it.
+- Why: the member's own report of its check is a claim; the verdict that counts is the one qargi got on the commit that would be merged, in a sandbox.
+- Exit 1, live.
+- Fields: `verb` (verb), `branch` (ref), `count` (count), `runs` (name-list).
+- Message: `{verb}: {count} task(s) in {branch} have no task check for the work as it stands: {runs}`
+- Next, for a lead: run the command that the line of each task above names (qargi review done), then {verb} again; nothing was merged or changed, and no option passes this
+
+### task-check-failed
+
+- Rule: The work of a task whose check failed is not merged.
+- Why: the member's own report of its check is a claim; the verdict that counts is the one qargi got on the commit that would be merged, in a sandbox.
+- Exit 1, live.
+- Fields: `verb` (verb), `branch` (ref), `count` (count), `runs` (name-list).
+- Message: `{verb}: the task check of the work in {branch} failed ({count} task(s) without a pass): {runs}`
+- Next, for a lead: read the log named above; send the task back, or commit a fix, then run the qargi review done that the line above names, and {verb} again: with --at BRANCH the check of the run is run where the fix is, and with --done and --why behind it a command that is itself wrong is replaced there. When the check cannot run in the sandbox, docs/flow/task-check.md says how it is made to; nothing was merged or changed, and no option passes this
+
+### task-check-kept
+
+- Rule: A task check that failed is not replaced by another one for the same content.
+- Why: a check that says no would otherwise be answered with an easier one; the lead may correct a check, and then the work it judges is a commit with other content.
+- Exit 1, live.
+- Fields: `branch` (ref), `commit` (sha).
+- Message: `review done: a task check of {branch} failed at {commit}, so no other check stands in for it there; nothing was changed or run`
+- Next, for a lead: read the log named above; send the task back, or commit a fix on the task branch and run the same command again: it counts for the new content. When the work was reworked on another branch, --at BRANCH replaces the check there
+
+### review-merge-behind
+
+- Rule: A task is merged into the one branch of a plain project only while that branch stands where the checked work begins.
+- Why: no whole-suite run follows the merge in such a project, so the tree that is merged has to be the tree the task check passed on.
+- Exit 1, live.
+- Fields: `branch` (ref), `into` (ref).
+- Message: `review merge: {into} has moved on since {branch} was cut from it; nothing was merged`
+- Next, for a lead: merge {into} into the task branch by hand (git worktree add DIR {branch}, then git -C DIR merge {into}), run qargi review done, whose check is due for the new content, and this command again; or discard the run and apply the work on the new {into}
 
 ### merge-tree-unexpected
 
@@ -1542,7 +1585,7 @@ compares them with that page.
 - Exit 2, live.
 - Fields: `verb` (verb), `methodology` (label).
 - Message: `{verb} is refused: the project follows the {methodology} methodology, which has no feature, release or hotfix flow (its flow is plain, or cannot be read: qargi methodology check)`
-- Next, for a lead: work goes on a branch cut from the project's one long-lived branch: qargi local prepare, run and verify with --base BRANCH, qargi review check, save and apply, qargi local close and clean, and qargi backlog; the feature, release and hotfix verbs belong to a methodology of the git-flow shape
+- Next, for a lead: work goes on a branch cut from the project's one long-lived branch: qargi local prepare, run and verify with --base BRANCH, qargi review check, save, apply, done and merge, qargi local close and clean, and qargi backlog; the feature, release and hotfix verbs belong to a methodology of the git-flow shape
 
 ## Class owner-context
 
@@ -2120,6 +2163,17 @@ compares them with that page.
 - Next, for a lead: record the listing with qargi tool seal {name} --tool-list FILE (its review shows the tools), or set the policy to always_ask
 - Printed at 1 site; the catalogue lists them.
 
+## Class path-lookup
+
+### task-check-path
+
+- Rule: A task check is run with a PATH that names no directory of the task.
+- Why: an executable of the task with the name of the shell or of a tool would be run in its place and could give the verdict.
+- Exit 2, live.
+- Fields: `verb` (verb).
+- Message: `{verb}: PATH has an entry in which a file of the task could be found as a command; nothing was changed or run`
+- Next, for a lead: call it with a PATH of absolute directories outside the repository, the runs and /proc, for example PATH=/usr/bin:/bin, or set PATH in the sandbox profile of the project (docs/flow/task-check.md)
+
 ## Class plan
 
 ### plan-missing
@@ -2400,12 +2454,12 @@ compares them with that page.
 
 ### check-answer-unapproved
 
-- Rule: Changing what a whole-suite run checks takes a plan token and the owner's words.
-- Why: test_command, gates and release.test_command are what a pass means, and every step that runs by itself rests on it; no rule can tell a weaker command from a stronger one, so every change is asked; a second project on the same repository with other checks would go round them, so bringing one there is asked too.
+- Rule: Changing the checks of a project takes a plan token and the owner's words.
+- Why: test_command, gates and release.test_command are what a pass of the whole suite means and task_check.sandbox what the task check can see, and every step that runs by itself rests on them; no rule can tell a weaker command from a stronger one, so every change is asked, but for a sandbox profile built into qargi that is no looser than the stored one; a second project on the same repository with other checks would go round them, so bringing one there is asked too.
 - Exit 1, live.
 - Fields: none.
 - Message: `the change of the checks has no plan token and owner's words that cover it`
-- Next, for a lead: show the plan of the three answers to the owner, then apply with qargi project set|unset PROJECT PATH --plan TOKEN --approved and the owner's own words; a whole answers file (project init --force) holds them as they are stored; the first set-up of a project stores them under its own approval, with the checks of the projects that hold the repository already
+- Next, for a lead: show the plan of the four answers to the owner, then apply with qargi project set|unset PROJECT PATH --plan TOKEN --approved and the owner's own words; a whole answers file (project init --force) holds them as they are stored; the first set-up of a project stores them under its own approval, with the checks of the projects that hold the repository already
 - Printed at 4 sites; the catalogue lists them.
 
 ### trailer-rule-unapproved
@@ -3355,6 +3409,24 @@ compares them with that page.
 - Fields: `path` (path).
 - Message: `the directory at the run's TMP {path} is not the one prepare made for it before it cloned the repository: the run is not recorded, prepare removed what it made, and the directory there is left as it is`
 - Next, for a lead: find what put a directory at {path} (it is the lead's own: another process of yours under /dev/shm, QARGI_RUN_TMP or the scratch directory), then run qargi local prepare again
+
+### prepare-no-done
+
+- Rule: a run of a role that writes has a DONE from the start.
+- Why: qargi runs the DONE on the task branch before the task can be merged, and takes it from what prepare recorded; a run without one could never be merged.
+- Exit 1, live.
+- Fields: `role` (label).
+- Message: `role {role} writes, and --done names no check; no run was made`
+- Next, for a lead: give the command that says the task is done with --done COMMAND (make test, bash tests/x.sh), with or without --task-file; it runs in a sandbox without network, on a bare checkout of the commit
+
+### task-block-changed
+
+- Rule: the task block of a run stays as prepare wrote it.
+- Why: the block says which check and which paths the lead set; a block that says something else would have the returned work compared with a member's own terms.
+- Exit 1, live.
+- Fields: `run` (path), `part` (enum:missing,done,scope).
+- Message: `the task block task.md of {run} is not the one that prepare wrote ({part}); nothing was taken in`
+- Next, for a lead: do not trust the results of the run: look at what changed the file (the member, or an edit by hand), then prepare the task again; the DONE and the SCOPE of the run stand in the lead's registry
 
 ## Class suite-queue
 

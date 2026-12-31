@@ -41,6 +41,7 @@ defaults, changeable later (qargi project show notesapp)
 to know
   An agent started on this machine can read what your account can read. Its copy of the repository stops an
   ordinary push; that is an obstacle, not a proof. See docs/members-and-providers/README.md.
+  Before a task is merged, qargi runs its check itself, in a sandbox without network. See docs/flow/task-check.md.
 the plan: one approval for these 3 commands
   qargi project attach /home/you/src/notesapp --name notesapp --methodology plain --provider-local claude-code
       stores these answers in /home/you/.qargi/config/projects/notesapp.json, outside the repository (run alone, it prints them in full)
@@ -112,11 +113,18 @@ qargi review check $RUN/out && qargi review apply $RUN
 ```
 
 `qargi setup` prints these lines for your repository. The patches are now on the branch `agent/first`, and your own checkout
-has not moved. These commands did not run your test: run it yourself before you merge.
+has not moved. The last command ended with the task's check: qargi ran `make test` itself on that branch, in a sandbox
+without network. A test that needs more than the committed files and the programs of the system
+[has to be made to run there](../flow/task-check.md#the-sandbox).
+
+After a pass, merge it. The first line prints the plan and a token; the second one approves it:
 
 ```sh
-git switch agent/first && make test
+qargi review merge agent/first
+qargi review merge agent/first --plan TOKEN --approved "merge it"
 ```
+
+In a repository with `develop` and `master` a task is merged into a feature instead: [git-flow](../flow/git-flow.md).
 
 ## The same by hand
 

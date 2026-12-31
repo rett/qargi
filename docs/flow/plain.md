@@ -11,6 +11,7 @@ comes back as patches, the lead checks them, applies them on a branch of its own
 | tags, `VERSION`, `CHANGELOG.md`, CI workflow | yes | none |
 | `qargi feature`, `release` (hotfixes too), `branch prune`, `upstream`, `changelog renumber` | the flow | refused (`methodology-no-flow`) |
 | `qargi local`, `review`, `backlog` | yes | yes, with `--base main` |
+| `qargi review merge` | refused: `feature merge` does it | a task branch into `main` |
 
 ## Start a project
 
@@ -46,13 +47,23 @@ qargi local prepare --repo DIR --base main --slug first-note --scratch DIR2 \
   --task-file task.txt --done 'test -s artifacts/a.md' --scope artifacts/
 qargi local verify RUN
 qargi review check RUN/out
-qargi review apply RUN            # agent/first-note, cut at main
+qargi review apply RUN            # agent/first-note, cut at main; then the --done check on it
+qargi review merge agent/first-note                                  # prints the plan
+qargi review merge agent/first-note --plan TOKEN --approved "..."
+qargi local clean RUN
 ```
 
 A read-only review run on the applied branch (`qargi local prepare --role review --base agent/first-note`) returns a report with findings and a
-verdict, and `qargi review check` reads it as it reads any review. The lead merges the reviewed branch into `main` with `--no-ff` and then
-`qargi local clean RUN`: after a passing verify, `local verify` and `local clean` accept a fast-forward or a merge of `main`, the one long-lived
-branch of a plain project, as they accept one of `develop` and `master` in a git-flow project, and nothing else that the ref journal does not name.
+verdict, and `qargi review check` reads it as it reads any review.
+
+`qargi review merge` takes a branch `agent/SLUG` whose run has a passing verify and whose content has a passing [task check](task-check.md). It makes a
+`--no-ff` merge on this machine and pushes nothing. No whole-suite run follows in a plain project, so the branch must contain the tip of `main`: what is
+merged is then exactly what the check ran on. When `main` moved on (`review-merge-behind`), merge `main` into the task branch in a worktree of your own,
+then `qargi review done RUN` for the new content. When `main` is checked out, the refusal prints the commands that free it.
+
+A merge made by hand with git works too: `local verify` and `local clean` accept a fast-forward or a merge of `main`, the one long-lived branch of a plain
+project, as they accept one of `develop` and `master` in a git-flow project. `local clean` then asks for the verdict that the merge did not
+(`task-check-missing`), and `qargi report` lists such a run until its content has a pass.
 
 ## The methodology file
 

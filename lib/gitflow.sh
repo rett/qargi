@@ -319,6 +319,43 @@ journal_reach_scan() {
 # remote_was BRANCH -> what origin had for BRANCH as far as this repository knows: the remote-tracking ref (current after a fetch)
 remote_was() { g rev-parse -q --verify "refs/remotes/origin/$1" 2>/dev/null || true; }
 branch_exists() { [ -n "$(sha_of "$1")" ]; }
+# task_check_box -> the sandbox profile of the project's task checks (empty: the built-in one), with the sha256 the owner approved: NAME@SHA256
+task_check_box() { jq -r '(.task_check? // {}) | objects | (.sandbox // "") + (if .sandbox_sha256 then "@" + .sandbox_sha256 else "" end)' "$af"; }
+TC_NOTES='' TC_REPLACED=''
+# task_check_rows TARGET HEAD BRANCH [KIND] -> TC_CODE and TC_LINES, a line for each run whose work the merge of HEAD (BRANCH) into TARGET brings in without a passing
+# task check (docs/flow/task-check.md), TC_RUNS their names, TC_N how many. TC_CODE is task-check-failed when one of them failed. TC_NOTES: the checks the lead named; TC_REPLACED: set when one is in the place of another
+task_check_rows() {
+  local out rc=0 kind run br why sb
+  sb=$(task_check_box) || fail "could not read task_check.sandbox of $PROJ"
+  TC_CODE='' TC_LINES='' TC_RUNS='' TC_N=0 TC_NOTES='' TC_REPLACED=''
+  out=$(python3 -I "$QARGI_TOOL/lib/task_check.py" gate --repo "$REPO" --target "$1" --head "$2" --branch "$3" --project "$PROJ" --sandbox "$sb" --kind "${4:-}" </dev/null 2>&1) || rc=$?
+  case $rc:$out in 0:) return 0;; [01]:*) ;; *) fail "the task checks could not be read (${out#qargi: }); nothing was changed";; esac
+  while IFS=$'\t' read -r kind run br why; do
+    case $kind in
+      note|earlier|replaced) [ "$kind" != replaced ] || TC_REPLACED=1; TC_NOTES+="  $run ($br): $why"$'\n'; continue;;
+      failed) TC_CODE=task-check-failed; TC_LINES+=$'\n'"  $run ($br): failed, $why";;
+      missing) TC_CODE=${TC_CODE:-task-check-missing}; TC_LINES+=$'\n'"  $run ($br): $why";;
+      *) fail "the task checks could not be read ($out); nothing was changed";;
+    esac
+    TC_N=$((TC_N + 1)); TC_RUNS+=${TC_RUNS:+,}$(printf '%s' "${run##*/}" | tr ',' '_' | cut -c1-200)
+  done <<<"$out"
+}
+# task_check_gate VERB TARGET HEAD BRANCH -> refuses when task_check_rows has a line. No option passes it
+# shellcheck disable=SC2034  # REFUSE_MORE and DRY_INDEP are read by refuse (lib/gitflow.sh)
+task_check_gate() {
+  local kind=''
+  case $1 in *" merge") kind=merge;; release*) kind=release;; esac
+  task_check_rows "$2" "$3" "$4" "$kind"
+  [ -n "$TC_CODE" ] || return 0
+  REFUSE_MORE="runs without a passing task check:$TC_LINES"
+  DRY_INDEP=1
+  if [ "$TC_CODE" = task-check-failed ]; then refuse task-check-failed verb="$1" branch="$4" count="$TC_N" runs="$TC_RUNS"
+  else refuse task-check-missing verb="$1" branch="$4" count="$TC_N" runs="$TC_RUNS"; fi
+  DRY_INDEP=''
+}
+# task_check_notes -> the checks that the lead named or replaced, for the plan; and their digest, for its token
+task_check_notes() { [ -z "$TC_NOTES" ] || printf 'task checks of the lead:\n%s' "$TC_NOTES"; }
+task_check_digest() { printf '%s' "$TC_NOTES" | sha256sum | cut -c1-40; }
 
 # remote_tip BRANCH -> RSTATE and RTIP, RWHY: asks the live remote (git ls-remote, bounded by QARGI_REMOTE_TIMEOUT, 10s) what
 # refs/heads/BRANCH is there, because the remote-tracking refs are as old as the last fetch. RSTATE is none (no origin),
@@ -2055,6 +2092,11 @@ project_load() {
   RDIR=$DA_STATE/releases; [ "${QARGI_DRY:-}" = 1 ] || mkdir -p "$RDIR"   # a dry run makes no directory
 }
 
+# plain_branch -> the one long-lived branch of the project when its methodology has the plain flow, else nothing
+plain_branch() {
+  [ "$METH" != gitflow ] && [ "$(python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import methodology as M; print(M.flow(sys.argv[2]))' "$QARGI_TOOL/lib" "$METH" 2>/dev/null)" = plain ] || return 0
+  jq -r '(.repo.long_lived // [])[0] // ""' "$af"
+}
 # marshal_flow FUNC ARGS...: runs the shell API function FUNC (marshal_check or marshal_start) for a flow verb. Unless the lead gave --assume-unreachable-ok
 # (ASSUME_UNREACHABLE, set by the verb's option parsing) it adds --need-remote: a shared marshal whose remote cannot be asked is then an exit 3 and nothing
 # is changed. With the flag the verb goes on, and what marshal_store.py wrote into the override file becomes an audit line marshal:unreachable-ok. A project

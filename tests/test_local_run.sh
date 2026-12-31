@@ -133,7 +133,8 @@ prep() { # repo slug [ability [prepare options...]] -> exports RUN CLONE OUT. pr
   # (lib/rolecard.py dispatch_sandbox): a review is prepared with the stand-in box, so the cases below reach what the run itself checks; the run probes again.
   local bw=${QARGI_BWRAP-}
   [ "${3:-}" != review ] || bw=$T/box/bwrap
-  eval "$(QARGI_BWRAP=$bw $DA local prepare --repo "$1" --base main --slug "$2" --scratch "$T" ${3:+--role "$3"} "${@:4}" | sed '/^$/,$d' | sed 's/^/export /')"; }
+  done_arg "$@"
+  eval "$(QARGI_BWRAP=$bw $DA local prepare ${DONE_ARG[@]+"${DONE_ARG[@]}"} --repo "$1" --base main --slug "$2" --scratch "$T" ${3:+--role "$3"} "${@:4}" | sed '/^$/,$d' | sed 's/^/export /')"; }
 old_request() { # Trusted fixture of a schema-1 lifecycle record from before command requests.
   # Only cases deliberately switching runtime after prepare use this fixture;
   # prepared_request_cases.py checks that current records refuse drift.
@@ -390,7 +391,7 @@ out=$($DA local run "$RUN" 2>&1); rc=$?
 { [ "$rc" = 1 ] && grep -qF '[member-sandbox-off]' <<<"$out" && [ ! -e "$RUN/dispatch.json" ]; } \
   && ok "the same acceptance never permits an unboxed review: the run refuses one prepared while the probe passed" || no "weak review: rc=$rc $out"
 setprov fakever
-out=$($DA local prepare --repo "$T/r" --base main --slug nomodes --scratch "$T" 2>&1); rc=$?
+out=$($DA local prepare --done true --repo "$T/r" --base main --slug nomodes --scratch "$T" 2>&1); rc=$?
 { [ "$rc" = 1 ] && grep -qF '[member-sandbox-off] local prepare' <<<"$out" && ! grep -q '^RUN=' <<<"$out"; } \
   && ok "a missing sandbox declaration refuses even with another runtime's acceptance (prepare)" || no "no declaration: rc=$rc $out"
 setprov fakecmd
@@ -922,7 +923,7 @@ out=$($DA local prepare --repo "$T/r" --base main --slug hd1 --scratch "$HID" --
   && [ -z "$(ls -A "$HID")" ]; } \
   && ok "hidden paths: prepare refuses a read-only run in a place the sandbox hides, naming each path, the prefix, the note and the fix, and makes nothing" \
   || no "hidden ro prepare: rc=$rc $out $(ls -A "$HID")"
-out=$($DA local prepare --repo "$T/r" --base main --slug hd2 --scratch "$HID" 2>&1); rc=$?
+out=$($DA local prepare --done true --repo "$T/r" --base main --slug hd2 --scratch "$HID" 2>&1); rc=$?
 { [ "$rc" = 2 ] && grep -qF "CONTRACT $HID/qargi.XXXXXX/contract" <<<"$out" && grep -qF "GIT $HID/qargi.XXXXXX/git" <<<"$out" && ! grep -q '^  CLONE\|^  OUT\|^  TMP' <<<"$out" \
   && [ -z "$(ls -A "$HID")" ]; } \
   && ok "and a write run there: its class shows the clone, OUT and TMP, not the contract or the git wrapper" || no "hidden write prepare: rc=$rc $out"
@@ -932,7 +933,7 @@ out=$($DA local prepare --repo "$T/r" --base main --slug hd3 --scratch "$T/lnk" 
 # the place TMP would be made in is hidden by the runtime's sandbox (QARGI_RUN_TMP here, /dev/shm for the shipped codex): TMP is made on disk, in the run,
 # whatever the class and whatever the class shows, with the same mode, one line says so, and clean removes it
 for slug in hd4:write:fakehid hd5:read-only:fakehid hd6:write:fakehidtmp; do
-  IFS=: read -r sl cl rtn <<<"$slug"; setprov "$rtn"; ra=(); [ "$cl" = write ] || ra=(--role review)
+  IFS=: read -r sl cl rtn <<<"$slug"; setprov "$rtn"; ra=(--done true); [ "$cl" = write ] || ra=(--role review)
   out=$(QARGI_RUN_TMP=$T/lnk $DA local prepare --repo "$T/r" --base main --slug "$sl" --scratch "$T/ok" ${ra[@]+"${ra[@]}"} 2>"$T/err"); rc=$?
   hrun=$(sed -n '1,/^$/s/^RUN=//p' <<<"$out"); htmp=$(sed -n '1,/^$/s/^TMP=//p' <<<"$out")
   { [ "$rc" = 0 ] && [ -n "$hrun" ] && [ "$htmp" = "$hrun/tmp" ] && [ -d "$htmp" ] && [ ! -L "$htmp" ] && [ "$(stat -c %a "$htmp")" = 700 ] && [ "$(cat "$hrun/tmpdir")" = "$htmp" ] \
@@ -946,7 +947,7 @@ done
 mk fakehidother "$(jq --arg h "$HID/other" '.provider = "fakehidother" | .dispatch.hidden_paths = {prefixes: [$h], note: "the sandbox hides another place"}' "$LIB/fakecmd/definition.json")"
 for rtn in fakecmd fakehidother; do
   setprov "$rtn"
-  out=$(QARGI_RUN_TMP=$T/lnk $DA local prepare --repo "$T/r" --base main --slug "hn$rtn" --scratch "$T/ok" 2>"$T/err"); rc=$?
+  out=$(QARGI_RUN_TMP=$T/lnk $DA local prepare --done true --repo "$T/r" --base main --slug "hn$rtn" --scratch "$T/ok" 2>"$T/err"); rc=$?
   hrun=$(sed -n '1,/^$/s/^RUN=//p' <<<"$out")
   { [ "$rc" = 0 ] && grep -q "^TMP=$HID/qargi-run\.[A-Za-z0-9]\{6\}\$" <<<"$out" && ! grep -q 'qargi: note: TMP is' "$T/err"; } \
     && ok "a runtime ($rtn) that does not hide the place keeps TMP in it, with no line about disk" || no "unhidden tmp $rtn: rc=$rc [$out] $(cat "$T/err")"
@@ -962,7 +963,7 @@ out=$($DA local run "$RUN" --dry-run 2>&1); rc=$?
 { [ "$rc" = 2 ] && grep -qF "CONTRACT $RUN/contract lies under $HID" <<<"$out" && ! grep -q '^ARGV=' <<<"$out"; } && ok "local run refuses a read-only run in the hidden place (dry run)" || no "hidden ro run, dry: rc=$rc $out"
 out=$($DA local run "$RUN" 2>&1); rc=$?
 { [ "$rc" = 2 ] && grep -q 'Nothing was started' <<<"$out" && [ ! -e "$RUN/dispatch.json" ] && [ ! -e "$OUT/transcript" ]; } && ok "and a real one starts nothing" || no "hidden ro run: rc=$rc $out"
-setprov fakecmd; eval "$($DA local prepare --repo "$T/r" --base main --slug hd9 --scratch "$HID" | sed '/^$/,$d' | sed 's/^/export /')"; task; old_request
+setprov fakecmd; eval "$($DA local prepare --done true --repo "$T/r" --base main --slug hd9 --scratch "$HID" | sed '/^$/,$d' | sed 's/^/export /')"; task; old_request
 setprov fakehid
 out=$($DA local run "$RUN" --dry-run 2>&1); rc=$?
 { [ "$rc" = 2 ] && grep -qF "GIT $RUN/git lies under $HID" <<<"$out" && ! grep -qF "CLONE $RUN" <<<"$out"; } && ok "and a write run there, for what its class does not show" || no "hidden write run: rc=$rc $out"
@@ -1045,11 +1046,12 @@ out=$(QARGI_BWRAP=$T/box/bwrap $DA local prepare --repo "$T/r" --base main --slu
 { [ "$rc" = 2 ] && grep -qF "this read-only run of codex" <<<"$out" && grep -qF "CLONE $CXHID/qargi.XXXXXX/clone lies under $CXHID" <<<"$out" \
   && grep -q 'mounts a /dev of its own' <<<"$out" && [ -z "$(ls -A "$CXHID")" ]; } \
   && ok "codex: prepare refuses a review run where its sandbox hides the run, and makes nothing" || no "codex hidden ro: rc=$rc $out"
-out=$($DA local prepare --repo "$T/r" --base main --slug cxh2 --scratch "$CXHID" 2>&1); rc=$?
+out=$($DA local prepare --done true --repo "$T/r" --base main --slug cxh2 --scratch "$CXHID" 2>&1); rc=$?
 { [ "$rc" = 2 ] && grep -qF "CONTRACT $CXHID/qargi.XXXXXX/contract" <<<"$out" && ! grep -q '^  CLONE' <<<"$out"; } \
   && ok "codex: and a build run there, whose clone, OUT and TMP the sandbox binds in but whose contract it hides" || no "codex hidden write: rc=$rc $out"
 for r in build review; do
-  out=$(QARGI_BWRAP=$T/box/bwrap QARGI_RUN_TMP=$CXHID $DA local prepare --repo "$T/r" --base main --slug "cxh3$r" --scratch "$T" --role "$r" 2>&1); rc=$?
+  done_arg "$r"
+  out=$(QARGI_BWRAP=$T/box/bwrap QARGI_RUN_TMP=$CXHID $DA local prepare ${DONE_ARG[@]+"${DONE_ARG[@]}"} --repo "$T/r" --base main --slug "cxh3$r" --scratch "$T" --role "$r" 2>&1); rc=$?
   { [ "$rc" = 0 ] && grep -q '^TMP=.*/qargi[.][A-Za-z0-9]*/[t]mp$' <<<"$out" && ! grep -q "^TMP=$CXHID" <<<"$out" && grep -qF 'qargi: note: TMP is ' <<<"$out" && grep -qF "the sandbox of codex hides $CXHID from the member" <<<"$out"; } \
     && ok "codex: a $r run whose TMP place is hidden gets its TMP on disk in the run" || no "codex hidden tmp $r: rc=$rc $out"
 done
@@ -1312,7 +1314,7 @@ nmade() { ls -d "$T"/qargi* 2>/dev/null | wc -l; }
 setprov codex; prep "$T/r" sr0; task; SR=$RUN
 refused() { # LABEL EXPECTED-TEXT: prepare and run (a dry run and a real one) refuse, name the path and the login, and make or start nothing
   local n0 out rc; n0=$(nmade); SRN=$((SRN + 1))
-  out=$($DA local prepare --repo "$T/r" --base main --slug "sr$SRN" --scratch "$T" 2>&1); rc=$?
+  out=$($DA local prepare --done true --repo "$T/r" --base main --slug "sr$SRN" --scratch "$T" 2>&1); rc=$?
   { [ "$rc" = 2 ] && grep -qF "$2" <<<"$out" && grep -qF "$DECL" <<<"$out" && grep -qxF "$LOGIN" <<<"$out" && [ "$(nmade)" = "$n0" ] && ! grep -q Traceback <<<"$out"; } \
     && ok "$1: local prepare refuses (exit 2), names ~/.codex-members/auth.json and the login, and makes nothing" || no "$1 prepare: rc=$rc $out"
   out=$($DA local run "$SR" --dry-run 2>&1); rc=$?
@@ -1335,7 +1337,7 @@ refused "a members' directory that is ~/.codex" "resolves inside ~/.codex"
 rm -f "$MEM"; mv "$MEM.keep" "$MEM"; mv "$MEM/auth.keep" "$MEM/auth.json"
 { [ "$(sha256sum < "$HOME/.codex/auth.json" | cut -c1-64)" = "$OWNSUM" ] && [ "$(ls -A "$HOME/.codex")" = auth.json ]; } \
   && ok "the user's own ~/.codex is as it was after the refusals: the file unchanged, nothing added (no lock file)" || no "own codex touched: $(ls -lA "$HOME/.codex")"
-out=$($DA local prepare --repo "$T/r" --base main --slug srok --scratch "$T" 2>&1); rc=$?
+out=$($DA local prepare --done true --repo "$T/r" --base main --slug srok --scratch "$T" 2>&1); rc=$?
 { [ "$rc" = 0 ] && grep -q '^RUN=' <<<"$out"; } && ok "with the members' sign-in in place, prepare is as before" || no "prepare with the sign-in: rc=$rc $out"
 
 # the user's own sign-in is never linked, written or changed by a run, whatever the runtime does to its link: its sha256 before and after

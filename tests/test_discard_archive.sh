@@ -22,7 +22,7 @@ git init -q --bare "$T/remote.git" && git -C "$REPO" remote add origin "$T/remot
 cd "$T" || exit 1   # not below the checkout: when that is a member's run directory, the verbs below refuse
 newrun() { # SLUG -> a run with a commit and its patch, a file changed after the commit, an untracked and an ignored file; G_RUN: the git to use in the clone
   local o r g c
-  o=$($DA local prepare --repo "$REPO" --base main --slug "$1" --scratch "$SCR" 2>/dev/null) || return 1
+  o=$($DA local prepare --done true --repo "$REPO" --base main --slug "$1" --scratch "$SCR" 2>/dev/null) || return 1
   r=$(sed -n '1,/^$/s/^RUN=//p' <<<"$o"); g=$(sed -n '1,/^$/s/^GIT=//p' <<<"$o"); c=$(sed -n '1,/^$/s/^CLONE=//p' <<<"$o")
   printf 'committed\n' > "$c/work.txt"; echo '*.log' > "$c/.gitignore"; "$g" -C "$c" add -A; "$g" -C "$c" commit -q -m "work $1"
   mkdir -p "$r/out/patches"; "$g" -C "$c" format-patch -q --binary main~0..HEAD -o "$r/out/patches" >/dev/null 2>&1 || "$g" -C "$c" format-patch -q --binary -1 -o "$r/out/patches" >/dev/null

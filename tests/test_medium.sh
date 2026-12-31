@@ -569,7 +569,7 @@ J1=$(jrun)
 # the owner's rule always_ask is about the verb the lead runs, not about what that verb runs on the way
 mkdir -p "$T/c/preferences"; asks() { jq -n --arg v "$1" '{schema: 1, values: {always_ask: {value: [$v], since: "2026-01-01T00:00:00Z"}}}' > "$T/c/preferences/person.json"; chmod 600 "$T/c/preferences/person.json"; }
 asks "local prepare"; judge tale "$GOOD" --rubric fit --scratch "$T/scr" --repo "$R"; { [ "$RC" = 0 ] && [ -d "$(jrun)" ]; } && ok "always_ask on local prepare does not stop medium judge" || { no "judge under always_ask local prepare (rc=$RC)"; shown; }
-run "$DA" local prepare --repo "$R" --scratch "$T/scr"; { [ "$RC" = 1 ] && has 'refused \[always-ask\]'; } && ok "  while local prepare itself is refused" || { no "local prepare under always_ask (rc=$RC)"; shown; }
+run "$DA" local prepare --done true --repo "$R" --scratch "$T/scr"; { [ "$RC" = 1 ] && has 'refused \[always-ask\]'; } && ok "  while local prepare itself is refused" || { no "local prepare under always_ask (rc=$RC)"; shown; }
 rm -r "$T/c/preferences"; rm -f "$(pending)"   # the brief of the run above, which nobody judges
 TASKB=$(sed -n '/^TASK:$/,/^DONE: /p' "$J1/task.md")
 { grep -q '^ROLE: review (class read-only)$' "$J1/task.md" && grep -qxF "DONE: $DA review check ../out" "$J1/task.md" && [ "$(cat "$J1/class")" = read-only ]; } \
@@ -850,7 +850,7 @@ mprep --slug dr --role write --medium storybook-dr
   && ok "a medium whose content moved from its approval is refused too" || { no "drifted medium (rc=$RC)"; shown; }
 mprep --slug ../x --role write --medium storybook
 [ "$RC" = 2 ] && ok "a bad slug is still a usage error" || { no "slug (rc=$RC)"; shown; }
-QARGI_RUN_TMP=$T run "$QA" local prepare --repo "$MR" --base main --scratch "$MS" --slug nofile --role write --medium storybook
+QARGI_RUN_TMP=$T run "$QA" local prepare --done true --repo "$MR" --base main --scratch "$MS" --slug nofile --role write --medium storybook
 { [ "$RC" = 2 ] && has -- '--medium goes with --task-file' && [ "$(mruns)" = "$n0" ]; } && ok "--medium without --task-file is a usage error" || { no "medium without a task file (rc=$RC)"; shown; }
 
 # the skills a medium requires are listed, and a skill the role is not linked to is warned of (the delivery of skills is not changed)

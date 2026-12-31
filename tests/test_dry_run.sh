@@ -43,7 +43,7 @@ mkproj() { # NAME [with-origin]: a repository with master and develop, the proje
 }
 task() { # NAME: a task branch with one commit, cut from develop (as an applied, verified series would be)
   git -C "$R" branch "agent/$1" "${2:-develop}"; local w; w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R" worktree add -q "$w" "agent/$1"
-  echo "$1" > "$w/$1.txt"; git -C "$w" add -A; git -C "$w" commit -q -m "task $1"; git -C "$R" worktree remove --force "$w"
+  echo "$1" > "$w/$1.txt"; git -C "$w" add -A; git -C "$w" commit -q -m "task $1"; git -C "$R" worktree remove --force "$w"; task_pass "$R" "agent/$1"
 }
 # rstart ARGS: release start through its plan (a token) and the approval; a refusal of the plan is printed and fails
 rstart() { local p t; p=$($REL start "$@" 2>&1); t=$(tok <<<"$p"); [ -n "$t" ] || { printf '%s\n' "$p"; return 1; }; $REL start "$@" --plan "$t" --approved go; }
@@ -197,7 +197,7 @@ dry $B prune --dry-run
 mkproj agp with-origin
 $F start fa >/dev/null 2>&1; task t1 feature/fa; task t2 feature/fa; task t5 feature/fa; task t6 feature/fa
 git -C "$R" branch agent/hand develop; $DA ref note agent/hand >/dev/null 2>&1   # a branch the lead made and noted, then committed on with git
-w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R" worktree add -q "$w" agent/hand; echo by-hand > "$w/hand.txt"; git -C "$w" add -A; git -C "$w" commit -q -m "by hand"; git -C "$R" worktree remove --force "$w"
+w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R" worktree add -q "$w" agent/hand; echo by-hand > "$w/hand.txt"; git -C "$w" add -A; git -C "$w" commit -q -m "by hand"; git -C "$R" worktree remove --force "$w"; task_pass "$R" agent/hand
 for b in t1 t2 t5 t6 hand; do $F merge fa "agent/$b" >/dev/null 2>&1; done   # merged into the open feature
 task t3   # not merged anywhere: kept
 $F start pb >/dev/null 2>&1; task t4 feature/pb; $F merge pb agent/t4 >/dev/null 2>&1; $F verify pb >/dev/null 2>&1
@@ -310,7 +310,7 @@ mkdir "$QARGI_RUN_TMP" "$run_root/scr" || exit 1
 scratch=$(readlink -f -- "$run_root/scr") || exit 1
 mkrun() {
   local prepared run
-  prepared=$("$DA" local prepare --repo "$R" --base "$2" --slug "$1" --scratch "$scratch") || {
+  prepared=$("$DA" local prepare --done true --repo "$R" --base "$2" --slug "$1" --scratch "$scratch") || {
     no "(setup) orun $1 ($2): local prepare failed" >&2; return 1
   }
   # Read exactly one RUN from the assignments before the blank line.

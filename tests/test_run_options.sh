@@ -269,7 +269,8 @@ ro_set r1 fakeimg '["image_generation"]' || no "could not enable the option of r
 pin_stub r1 fakeimg
 prep() { # PROJECT ARGS...: local prepare in the project's repository: PREP (standard error too), PREP_RC, RUN
   local p=$1; shift
-  PREP=$("$DA" local prepare --repo "$T/repo-$p" --base main --scratch "$T/scr" "$@" 2>&1); PREP_RC=$?
+  done_arg "$@"
+  PREP=$("$DA" local prepare ${DONE_ARG[@]+"${DONE_ARG[@]}"} --repo "$T/repo-$p" --base main --scratch "$T/scr" "$@" 2>&1); PREP_RC=$?
   PREP=$(grep -v '^qargi: warning: --scratch .* is on a tmpfs' <<<"$PREP")     # the suite may run under a tmpfs
   RUN=$(sed -n 's/^RUN=//p' <<<"$PREP")
   [ -z "$RUN" ] || printf 'TASK: write a file\nDONE: true\n' > "$RUN/task.md"

@@ -3547,7 +3547,8 @@ class Marshal(HookCase):
     def test_the_resume_record_directories_are_protected_and_readable(self):
         """$STATE/finish-intent and $STATE/apply hold what a re-run of the finishing verbs and of review apply completes from; a member who could write them
         would steer the re-run (which branch it makes, which tip it believes was built, what origin was meant to hold)."""
-        for d, rec in (("finish-intent", "proj-feature-x.json"), ("apply", "qargi.abcdef.json"), ("push-requests", "0123456789abcdef0123456789abcdef.json")):
+        for d, rec in (("finish-intent", "proj-feature-x.json"), ("apply", "qargi.abcdef.json"), ("push-requests", "0123456789abcdef0123456789abcdef.json"),
+                       ("task-checks", "0123.json")):
             p = os.path.join(self.state, d)
             os.makedirs(p)
             with open(os.path.join(p, rec), "w") as f:
@@ -11494,7 +11495,7 @@ class LeadScriptsDirect(HookCase):
 
     def test_the_script_behind_qargi_review_is_judged_as_the_verb(self):
         bad = ("bash lib/review.sh apply ../out", "sh lib/review.sh apply ../out", "./lib/review.sh apply ../out", "/opt/q/lib/review.sh apply ../out",
-               "bash /opt/q/lib/review.sh save ../out", "bash lib/review.sh widen ../out", "qargi review widen ../out", "env X=1 bash lib/review.sh apply x",
+               "bash /opt/q/lib/review.sh save ../out", "bash lib/review.sh widen ../out", "qargi review widen ../out", "qargi review done ../x", "bash lib/review.sh done ../x", "qargi review merge agent/x", "bash lib/feature.sh review-merge agent/x", "python3 -I lib/task_check.py run --run x", "env X=1 bash lib/review.sh apply x",
                ". lib/review.sh apply x", "source lib/review.sh save x", "bash -c 'lib/review.sh apply x'", "bash -o errexit lib/review.sh apply x", "cd lib && ./review.sh apply x",
                "bash lib/review.sh $V x", "qargi review $V x", "echo x | xargs bash lib/review.sh apply", "timeout 5 lib/review.sh apply x",
                "python3 lib/transfer.py import b.tgz", "python3 -I /opt/q/lib/transfer.py import b.tgz", "cd lib && python3 transfer.py import b.tgz")

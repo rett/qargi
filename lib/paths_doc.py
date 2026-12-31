@@ -86,7 +86,7 @@ _CREDENTIALS = "writes the credentials directory of the configuration, which is 
 _MEMORY = "writes a memory tier (the memory entry, writable)"
 _CLOUD = "creates or changes cloud resources, which a managed lead does not reach"
 NOT_WRITERS = {
-    "feature merge": _REPO_STATE, "feature verify": _REPO_STATE, "feature finish": _REPO_STATE,
+    "review merge": _REPO_STATE, "feature merge": _REPO_STATE, "feature verify": _REPO_STATE, "feature finish": _REPO_STATE,
     "marshal takeover": _REPO_STATE, "marshal enable": _REPO_STATE, "marshal signers": _REPO_STATE, "marshal resign": _REPO_STATE,
     "marshal forget": _REPO_STATE, "marshal disable": _REPO_STATE, "marshal key": _CREDENTIALS,
     "branch prune": _REPO_STATE, "push-request looked": _REPO_STATE, "upstream sync": _REPO_STATE, "backlog done": _REPO_STATE,
@@ -412,12 +412,13 @@ def _cleaned_tmp(row):
         pin = row["report_scan_sha256"]
         if lifecycle or row.get("class") != "read-only" or not isinstance(pin, str) or not re.fullmatch("[0-9a-f]{64}", pin):
             return False
-    extra = source | snapshot | {"tmpdir", "verified", "verify_timings", "closed", "closed_by", "scope_widened", "report_scan_sha256"}
+    extra = source | snapshot | {"tmpdir", "verified", "verify_timings", "closed", "closed_by", "scope_widened", "report_scan_sha256",
+                                 "done", "done_from", "done_replaced", "applied_tip"}
     if lifecycle:
         if not _parents_without_links(run) or not _parents_without_links(tmp):
             return False
         extra |= {"lifecycle", "in_session_runtime", "actor", "feature", "medium", "medium_content",
-                  "command_request", "runtime", "model_confirmed", "model", "effort", "repo_profile"}
+                  "command_request", "runtime", "model_confirmed", "model", "effort", "repo_profile", "scope", "task_block"}
     return _absent_historical_run(row, extra) and _absent(tmp)
 
 
@@ -657,7 +658,7 @@ def _paths(ctx):
     s("ref-journal", "ref-journal.jsonl", "file")
     s("sessions", "sessions.json", "file", must=True, note="made by qargi's setup together with instances.json and agents.json of the configuration: provide it with them")
     for role, rel in (("history", "history"), ("suite-logs", "suite-logs"), ("suite-queue", "suite-queue"), ("suite-remote", "suite-remote"), ("busy", "busy"), ("apply", "apply"),
-                      ("finish-intent", "finish-intent"), ("push-requests", "push-requests"), ("scrub-ok", "scrub_ok"), ("render", "render"), ("render-gate", "render-gate"),
+                      ("finish-intent", "finish-intent"), ("push-requests", "push-requests"), ("task-checks", "task-checks"), ("scrub-ok", "scrub_ok"), ("render", "render"), ("render-gate", "render-gate"),
                       ("capabilities", "capabilities"), ("research", "research"), ("media", "media"), ("artifacts", "artifacts"),
                       ("packs-state", "packs"), ("providers-state", "providers"), ("backups", "backups")):
         s(role, rel, "dir")

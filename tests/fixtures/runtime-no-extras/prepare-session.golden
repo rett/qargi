@@ -41,6 +41,7 @@ exit 0
   },
   "base": "develop",
   "class": "write",
+  "done": "true",
   "effort": "low",
   "in_session_runtime": "claude-code",
   "lead": null,
@@ -55,7 +56,9 @@ exit 0
   },
   "run": "RUN",
   "runtime": "claude-code",
+  "scope": [],
   "slug": "nxa",
+  "task_block": false,
   "tmpdir": "TMP"
 }
 --- prepare nxsession --slug nxb --role review

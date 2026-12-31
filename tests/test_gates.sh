@@ -31,7 +31,7 @@ setgates() { jq --argjson g "$1" '.gates = $g' "$P" > "$P.new" && mv "$P.new" "$
 gate() { jq -nc --arg n "$1" --arg c "$2" --arg t "$3" '{name:$n, command:$c, tier:$t}'; }
 task() { # name: a task branch with one commit, cut from develop
   git -C "$R" branch "agent/$1" develop; local w; w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R" worktree add -q "$w" "agent/$1"
-  echo "$1" > "$w/$1.txt"; git -C "$w" add -A; git -C "$w" commit -q -m "task $1"; git -C "$R" worktree remove --force "$w"
+  echo "$1" > "$w/$1.txt"; git -C "$w" add -A; git -C "$w" commit -q -m "task $1"; git -C "$R" worktree remove --force "$w"; task_pass "$R" "agent/$1"
 }
 devfile() { # path content: a commit on develop that adds a file
   local w; w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R" worktree add -q --detach "$w" develop
@@ -350,7 +350,7 @@ done
 mkdir -p "$T/scr1" "$T/scr2" "$T/cwd"
 prep() { # LABEL BASE SLUG SCRATCH -> the run directory
   local result run
-  result=$(QARGI_ACTOR=$1 "$DA" local prepare --repo "$R" --base "$2" --slug "$3" --scratch "$4" </dev/null) || return 1
+  result=$(QARGI_ACTOR=$1 "$DA" local prepare --done true --repo "$R" --base "$2" --slug "$3" --scratch "$4" </dev/null) || return 1
   run=$(sed -n '1,/^$/s/^RUN=//p' <<<"$result")
   [[ $run == "$4"/qargi.?????? && -d $run ]] || return 1
   printf '%s\n' "$run"
@@ -379,7 +379,7 @@ gate_alone() { # WORDS...: the early gate of lib/help.py, run alone under the la
 # Prepare can renew alpha's lease before the allocation check.
 allocation_snap() { { sha256sum "$T/s/local-runs.jsonl"; find "$RB" -printf '%p %s %T@\n' | sort; } | sha256sum; }
 before=$(allocation_snap)
-out=$(QARGI_ACTOR=$LBL "$DA" local prepare --repo "$R" --base feature/alpha --slug cc --scratch "$RB" 2>&1 </dev/null); rc=$?
+out=$(QARGI_ACTOR=$LBL "$DA" local prepare --done true --repo "$R" --base feature/alpha --slug cc --scratch "$RB" 2>&1 </dev/null); rc=$?
 [ "$rc" != 0 ] && grep -qF "unsafe --scratch $RB: inside a member RUN" <<<"$out" && [ "$before" = "$(allocation_snap)" ] \
   && ok "prepare refuses a scratch inside beta's run without changing it or the registry" || no "nested prepare rc=$rc: $out"
 # Recreate a pre-lifecycle nested run from alpha's files, with its own name and internal TMP.
@@ -442,7 +442,7 @@ out=$(QARGI_ACTOR=$LBL "$DA" local verify "$RC" 2>&1 </dev/null); ! grep -q 'ref
 out=$(QARGI_ACTOR=$LBL "$DA" local run "$RC" --dry-run 2>&1 </dev/null); ! grep -q 'refused under the coordinator label' <<<"$out" && ok "nor by run" || no "own run refused by run: $out"
 out=$(env -u QARGI_ACTOR "$DA" local verify "$RB" 2>&1 </dev/null); ! grep -qi 'coordinator' <<<"$out" && ok "without the variable a verify of beta's run says nothing of a coordinator" || no "unset: $out"
 # the base of prepare is checked where --base is parsed
-b=$(snap); out=$(QARGI_ACTOR=$LBL "$DA" local prepare --repo "$R" --base feature/beta --slug zz --scratch "$T/scr1" 2>&1 </dev/null); rc=$?
+b=$(snap); out=$(QARGI_ACTOR=$LBL "$DA" local prepare --done true --repo "$R" --base feature/beta --slug zz --scratch "$T/scr1" 2>&1 </dev/null); rc=$?
 [ $rc = 2 ] && grep -qF "prepare a run on feature/beta" <<<"$out" && [ "$b" = "$(snap)" ] && ok "prepare on another feature's base is refused, no run made" || no "prepare on beta rc=$rc: $out"
 
 exit "$fail"
