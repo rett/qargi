@@ -56,7 +56,7 @@ class Base(unittest.TestCase):
         return "\n".join(lines) + "\n"
 
     def apply(self, text, force=False):
-        R.apply(self.conf, text, force, kept=self.kept)
+        R.apply(self.conf, text, force, self.kept)
 
     def refused(self, fn, *a, **k):
         with self.assertRaises(R.Refused) as cm:
@@ -548,7 +548,7 @@ class Edited(Base):
         spit(self.ref, "mine\n")
         listed = []
         alt = os.path.join(self.home, ".alt", "skills")
-        R.apply(self.conf, self.plan(copy=True, root=alt), False, listed.append, self.kept)
+        R.apply(self.conf, self.plan(copy=True, root=alt), False, self.kept, listed.append)
         self.assertIn("would save your version of %s below %s" % (self.ref, self.kept), listed)
         self.install(root=alt)
         self.assertEqual(self.saved()[1][self.ref], "mine\n")
@@ -766,7 +766,7 @@ class Edited(Base):
         self.install()
         spit(self.ref, "mine\n")
         listed = []
-        R.apply(self.conf, self.plan(copy=True), False, listed.append, self.kept)
+        R.apply(self.conf, self.plan(copy=True), False, self.kept, listed.append)
         self.assertIn("would save your version of %s below %s" % (self.ref, self.kept), listed)
         self.assertFalse(os.path.lexists(self.kept))
 
@@ -781,7 +781,7 @@ class Edited(Base):
         spit(tool, "mine\n")
         listed = []
         plan = "M\t%s\tkind=shared\tdata=%s\tslot=%s\nL\t%s\t%s/man/qargi.1\n" % (self.shared, self.data, self.man, self.man, self.tool)
-        R.apply(self.conf, plan, False, listed.append, self.kept)
+        R.apply(self.conf, plan, False, self.kept, listed.append)
         self.assertNotIn("would remove " + tool, listed)
         self.assertNotIn("would remove " + self.data, listed)
         self.assertIn("would remove " + os.path.join(self.data, "man"), listed)

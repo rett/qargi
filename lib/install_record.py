@@ -744,7 +744,7 @@ def records_dir(conf):
     return d
 
 
-def apply(conf, text, force, say=None, kept=None):
+def apply(conf, text, force, kept, say=None):
     """With say, every check is made and nothing is written. Without it, prints which files of yours were kept or replaced; those replaced are
 saved below KEPT first."""
     records = records_dir(conf)
@@ -1075,7 +1075,7 @@ def main(argv):
                 print(row)
         elif o.verb == "apply" and o.dry_run:
             listed = []
-            apply(conf, sys.stdin.read(), o.force, listed.append, norm(os.path.abspath(o.kept)))
+            apply(conf, sys.stdin.read(), o.force, norm(os.path.abspath(o.kept)), listed.append)
             more = would_compile(o.here, o.tool)
             if o.state:                                # a project install records no tool and seeds no packs
                 more += [os.path.join(conf, "install.json")] + would_seed(os.path.join(o.here, "packs"), conf, norm(os.path.abspath(o.state)))
@@ -1083,7 +1083,7 @@ def main(argv):
             for x in lines if o.verbose else summed(lines):
                 print(x)
         elif o.verb == "apply":
-            apply(conf, sys.stdin.read(), o.force, kept=norm(os.path.abspath(o.kept)))
+            apply(conf, sys.stdin.read(), o.force, norm(os.path.abspath(o.kept)))
         elif o.verb == "programs":
             for name, program, found in programs(o.definitions):
                 print("%s\t%s\t%s" % (name, program, "yes" if found else "no"))

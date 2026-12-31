@@ -2100,7 +2100,7 @@ class Install(Base):
                 plan.append("M\t%s/project-42-%s.manifest\tkind=project\tname=%s\tproject=%s\troot=%s" % (rd, r, r, project, sk))
             plan.append("D\t" + sk)
             plan += ["L\t%s/%s\t%s/skills/%s" % (sk, s, self.tool, s) for s in SKILLS]
-        self.IR.apply(self.conf, "\n".join(plan) + "\n", False)
+        self.IR.apply(self.conf, "\n".join(plan) + "\n", False, os.path.join(self.home, "kept"))
         if record and project is None:
             self.IR.record(self.conf, self.tool, "0.3.2", "link")
 
