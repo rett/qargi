@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """qargi help, the manual page and the completion candidates, all from lib/commands.py.
 
-  help.py show [ARGS...]      qargi help, qargi help COMMAND [VERB], qargi help TOPIC, qargi COMMAND --help
+  help.py show [ARGS...]      qargi help [all|COMMAND [VERB]|TOPIC], qargi COMMAND --help
   help.py man [--keep-date F] the manual page (roff) on stdout; its .TH date is the one in F (default man/qargi.1, else the
                               copy committed at HEAD, as `> man/qargi.1` empties the file before this runs), empty when none
   help.py complete WORDS...   completion candidates for the last word (qargi __complete, used by the bash completion)
@@ -118,11 +118,28 @@ def opts_block(opts, indent):
     return lines
 
 
+def show_first():
+    """The first screen: the core commands (C.CORE) in 80 columns and about 24 lines."""
+    w = max(len(c) for _, rows in C.CORE for c, _ in rows) + 3
+    out = [C.FIRST_SCREEN_TITLE, "New here? Run: qargi try", ""]
+    for title, rows in C.CORE:
+        out.append(b(title))
+        out += ["  qargi " + c.ljust(w) + line for c, line in rows]
+    out += ["  qargi " + "help all".ljust(w) + "List every command, the extras included, and the help topics"]
+    return "\n".join(out)
+
+
+def command_groups():
+    """[(title, area, [names])]: the groups of the first screen, then what C.GROUPS has beyond them."""
+    return ([(t, "core", [c for c, _ in rows]) for t, rows in C.CORE]
+            + [(t, "extra", x) for t, cs in C.GROUPS for x in [[c for c in cs if C.COMMANDS[c]["area"] == "extra"]] if x])
+
+
 def show_overview():
     out = [b("qargi") + " - " + C.TAGLINE, "", wrap(C.INTRO), "", "Usage: qargi COMMAND [VERB] [ARGUMENTS]     qargi help COMMAND", ""]
-    w = max(len(c) for _, cs in C.GROUPS for c in cs) + 2
-    for title, cmds in C.GROUPS:
-        out.append(b(title))
+    w = max(len(c) for c in C.COMMANDS) + 2
+    for title, area, cmds in command_groups():
+        out.append(b(title) + ("  (extras)" if area == "extra" else ""))
         for c in cmds:
             out.append(fill(C.COMMANDS[c]["summary"], width(), "  " + c.ljust(w), "  " + " " * w))
         out.append("")
@@ -431,8 +448,8 @@ def show(args):
     if args and args[0] == "--man":
         sys.stdout.write(man())
         return 0
-    if not args:
-        print(show_overview())
+    if not args or args[0] == "all":
+        print(show_overview() if args else show_first())
         return 0
     name = args[0]
     if name == "refusal":
@@ -509,9 +526,13 @@ def man(date_from=None):
     w("[\\fIverb\\fR] [\\fIarguments\\fR]")
     w(".br")
     w(".B qargi help")
-    w("[\\fIcommand\\fR|\\fItopic\\fR]")
+    w("[\\fBall\\fR|\\fIcommand\\fR|\\fItopic\\fR]")
     w(".SH DESCRIPTION")
     w(esc(C.INTRO))
+    w(".PP")
+    core = [c for _, rows in C.CORE for c, _ in rows]
+    w(esc("qargi help shows the core commands: %s and %s. Every other command is an extra: it works the same way, and qargi help all lists it."
+          % (", ".join(core[:-1]), core[-1])))
     w(".PP")
     w("Every command takes \\fB\\-\\-help\\fR. " + esc(APPROVAL_GUIDANCE))
     w(".SH GLOBAL OPTIONS")
@@ -863,7 +884,7 @@ def by_type(t, words):
         except (OSError, ValueError, KeyError):
             return []
     if base == "help":
-        return [(c, C.COMMANDS[c]["summary"]) for c in sorted(C.COMMANDS)] + [(k, v[0]) for k, v in C.TOPICS.items()]
+        return [("all", "every command, the extras included")] + [(c, C.COMMANDS[c]["summary"]) for c in sorted(C.COMMANDS)] + [(k, v[0]) for k, v in C.TOPICS.items()]
     if base == "file":
         return [("@file", "")]
     if base == "dir":

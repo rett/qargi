@@ -20,13 +20,12 @@ with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "preferences.
 TAGLINE = "A gathering place for agent work: dispatch, review, remember."
 
 INTRO = (
-    "qargi dispatches one-off, task-scoped development tasks to agents and takes the work back as "
-    "reviewable patches. An agent is a member on this machine (local, the default) or a "
-    "cloud agent (only when you ask for it in that request). Members are instructed to work in their own clone and "
-    "return patches without pushing. Lead push grants are separate (qargi help push). A team adds a lead that "
-    "coordinates members for build, write and review on one task. User installations default to ~/.qargi for "
-    "configuration and state. Paths are configurable, and development mode uses checkout-local .qargi (qargi help dev). "
-    "Inside a project's repository you can leave out its name."
+    "You describe one development task and the check that says when it is done. An agent works on it in its own copy of "
+    "your repository and returns its changes as patches. You look at them, run your checks, and merge what passes. "
+    "Such an agent is called a member when it runs on this computer; one in the cloud is used only when you ask for it. "
+    "Members are instructed not to push. qargi keeps its settings and records in ~/.qargi, and inside your repository you "
+    "can leave out the project's name. qargi help concepts explains the words, qargi help push says who may push, and "
+    "qargi help dev how to run a checkout of qargi itself."
 )
 
 ROLES = ("build", "write", "review", "test", "lead")
@@ -270,6 +269,21 @@ GROUPS = [
     ("Lead and credentials", ["lead", "prefs", "credential", "owner", "hook"]),
     ("Export and import", ["export", "import"]),
     ("Other", ["upgrade", "help", "version"]),
+]
+
+FIRST_SCREEN_TITLE = "qargi: hand a task to a coding agent, and check the result before you merge it."
+
+CORE = [   # the first screen, at most ten commands; every other command is an extra (COMMANDS[name]["area"], set at the end of this file)
+    ("Try it", [("try", "Watch a first task from start to end: no account, no network")]),
+    ("Set it up", [("setup", "Set up your own repository: you see a plan and approve it"),
+                   ("project", "Show or change the settings of your repository"),
+                   ("agent", "Name the agents that work for you, and list them")]),
+    ("Hand out work", [("local", "Give an agent a task, in its own copy of your repository")]),
+    ("Check the result and take it in", [("review", "Check what the agent returned, then put it on its own branch"),
+                                         ("gate", "Run your checks, merge only what passes, keep a signed record"),
+                                         ("feature", "With a develop branch: collect tasks, test once, merge once")]),
+    ("Release", [("release", "With a develop branch: make a release or an urgent fix")]),
+    ("More", [("help", "Explain a command, for example: qargi help local")]),
 ]
 
 COMMANDS = {
@@ -3400,9 +3414,9 @@ COMMANDS = {
     },
     "help": {
         "summary": "Show help",
-        "desc": "qargi help shows the commands; qargi help COMMAND the verbs and options of one; qargi help TOPIC explains an idea, and qargi help TOPIC SUBTOPIC one part of it that the topic lists (qargi help guard barriers). Every command also takes --help.",
+        "desc": "qargi help shows the commands to start with; qargi help all every command, the extras included; qargi help COMMAND the verbs and options of one; qargi help TOPIC explains an idea, and qargi help TOPIC SUBTOPIC one part of it that the topic lists (qargi help guard barriers). Every command also takes --help.",
         "scripts": [],
-        "usage": [("COMMAND|TOPIC", "help", True)],
+        "usage": [("all|COMMAND|TOPIC", "help", True)],
         "opts": [opt("--man", "print the manual page source (roff); view it with: qargi help --man | man -l -")],
     },
     "version": {"summary": "Print the version and the tool's root directory",
@@ -4219,3 +4233,7 @@ WORKFLOW = [
                          'qargi send acme-build "$BRIEF" --label rename-verb --asked "use the cloud builder"',
                          "qargi watch SID    # in the background", "qargi collect SID ./out", "qargi review check ./out"]),
 ]
+
+_CORE_NAMES = {c for _, rows in CORE for c, _ in rows}
+for _name, _spec in COMMANDS.items():
+    _spec["area"] = "core" if _name in _CORE_NAMES else "extra"

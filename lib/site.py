@@ -1129,7 +1129,7 @@ def check_words(cmds, words, prog=SITE_NAME):
             if is_placeholder(w) or w.startswith("-"):
                 return None
             if k == 0:
-                if w not in cmds.topics and w not in cmds.commands:
+                if w != "all" and w not in cmds.topics and w not in cmds.commands:
                     return "%s help: no command or topic '%s'" % (prog, w)
             else:
                 vs = Cmds.verbs(cmds.commands.get(rest[0], {}))

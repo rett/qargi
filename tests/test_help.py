@@ -146,6 +146,16 @@ class Sync(unittest.TestCase):
         listed = [c for _, cs in C.GROUPS for c in cs]
         self.assertEqual(sorted(listed), sorted(C.COMMANDS))
 
+    def test_every_command_is_core_or_extra_and_the_core_is_short_and_on_the_first_path(self):
+        core = [c for _, rows in C.CORE for c, _ in rows]
+        self.assertLessEqual(len(core), 10)
+        self.assertEqual(len(core), len(set(core)))
+        self.assertEqual({c: s["area"] for c, s in C.COMMANDS.items()}, {c: "core" if c in core else "extra" for c in C.COMMANDS})
+        pages = glob.glob(os.path.join(ROOT, "docs/start/*.md")) + [os.path.join(ROOT, "skills", "qargi-" + s, "SKILL.md") for s in ("project", "task", "verify", "flow")]
+        path = "\n".join(map(slurp, pages))
+        for c in core:
+            self.assertRegex(path, r"\bqargi %s\b" % c, "%s is named neither in docs/start nor in the skills of a first task" % c)
+
     def test_documented_verbs_and_flags_exist_in_the_scripts(self):
         for cmd, spec in C.COMMANDS.items():
             src = "".join(slurp(os.path.join(LIB, s)) for s in spec.get("scripts", []))
@@ -218,13 +228,39 @@ class Render(unittest.TestCase):
     def test_overview_names_everything(self):
         out = H.show_overview()
         self.assertIn(C.TAGLINE, out)
-        for title, cmds in C.GROUPS:
-            self.assertIn(title, out)
-            for c in cmds:
-                self.assertIn(c, out)
+        listed = [(t, a, c) for t, a, cs in H.command_groups() for c in cs]
+        self.assertEqual(sorted(c for _, _, c in listed), sorted(C.COMMANDS))
+        self.assertEqual([a for _, a, _ in listed], sorted(a for _, a, _ in listed), "the core comes first")
+        for title, area, c in listed:
+            self.assertRegex(out, r"(?m)^%s%s$" % (re.escape(title), r"  \(extras\)" if area == "extra" else ""))
+            self.assertRegex(out, r"(?m)^  %s " % re.escape(c))
         for t in C.TOPICS:
             self.assertIn(t, out)
         self.assertNotIn("\033", out)
+
+    def test_the_first_screen_is_short_and_plain(self):
+        out = H.show_first()
+        lines = out.splitlines()
+        self.assertLessEqual(len(lines), 24)
+        self.assertLessEqual(max(map(len, lines)), 80)
+        shown = re.findall(r"(?m)^  qargi ([a-z-]+(?: all)?) ", out)
+        self.assertEqual(shown, [c for _, rows in C.CORE for c, _ in rows] + ["help all"])
+        words = re.sub(r"(?m)^  qargi (help all|[a-z-]+)", "", out)
+        terms = [t for t in slurp(os.path.join(ROOT, "tests", "readme-terms.txt")).split("\n") if t]
+        self.assertEqual([t for t in terms if re.search(r"\b%ss?\b" % re.escape(t), words, 0 if t.isupper() else re.I)], [])
+
+    def test_the_first_screen_and_the_full_list_are_what_the_command_prints(self):
+        def run(*args):
+            r = subprocess.run([BIN, *args], capture_output=True, text=True, stdin=subprocess.DEVNULL, env=dict(os.environ, COLUMNS="100"))
+            return r.returncode, r.stdout, r.stderr
+        first = H.show_first() + "\n"
+        for args in (("help",), ("--help",), ("-h",)):
+            self.assertEqual(run(*args), (0, first, ""))
+        self.assertEqual(run(), (2, "", first))
+        rc, out, _ = run("help", "all")
+        self.assertEqual((rc, out.splitlines()[0]), (0, "qargi - " + C.TAGLINE))
+        self.assertIn("qargi help all", run("nosuch")[2])
+        self.assertIn("all", H.complete(["help", ""]))
 
     def test_interrupted_apply_help_preserves_advanced_branches(self):
         flat = " ".join(H.show_command("review", "apply").split())
@@ -1231,7 +1267,7 @@ class RefusalHelp(Env):
             self.assertIn(code, r.stdout)
             self.assertIn("(%s, exit %d, %s)" % (e["class"], e["exit"], e["status"]), flat)
         self.assertIn("qargi help refusal CODE", r.stdout)
-        self.assertIn("refusal", self.cli("help").stdout)                        # the overview lists the topic
+        self.assertIn("refusal", self.cli("help", "all").stdout)                 # the overview lists the topic
 
     def test_a_code_prints_its_rule_why_class_exit_fields_and_next(self):
         for code, e in self.entries().items():
