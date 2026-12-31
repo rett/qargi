@@ -382,6 +382,7 @@ class Credential(Hostile):
 
 
 class PinnedLoopback(PO.HttpsTransport):
+    """The production pinning over http, without the public-address rule."""
 
     def __init__(self, port):
         super().__init__()

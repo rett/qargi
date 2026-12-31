@@ -70,7 +70,8 @@ def native_stop(directory, names=None):
 
 
 def hide_tool(directory, path, names=("qargi",)):
-    """PATH without the programs NAMES: a directory holding one is replaced by one below DIRECTORY that lacks them."""
+    """PATH without the programs NAMES: a directory holding one is replaced by one below DIRECTORY that lacks them.
+    No failing decoy instead: a lookup would still find it."""
     out = []
     for i, d in enumerate(path.split(os.pathsep)):
         if os.path.isabs(d) and any(os.path.lexists(os.path.join(d, n)) for n in names):
@@ -97,9 +98,11 @@ if __name__ == "__main__":
 _pyc = os.environ.get("QARGI_TEST_PYC", "")
 for _k in [k for k in os.environ if k.startswith(("ANTHROPIC_", "QARGI_", "PR_TEST_"))]:
     del os.environ[_k]
+# with the session's own configuration directory the guard would read its real settings
 for _k in ("CLAUDECODE", "CLAUDE_CONFIG_DIR", "CLAUDE_CODE_MANAGED_SETTINGS_PATH", "CLAUDE_CODE_SAFE_MODE", "CLAUDE_CODE_SIMPLE", "CLAUDE_CODE_SHELL", "CLAUDE_ENV_FILE", "CLAUDE_CODE_SHELL_PREFIX",
            "DIE_BEFORE", "DIE_AFTER", "DIE_ARM", "DIE_FLAG", "LOSE_PUSH", "TIP_OUTAGE", "XDG_CACHE_HOME"):
     os.environ.pop(_k, None)
+# out of the environment, so that nothing the test starts writes to the step's skip report
 _skips = os.environ.pop("SUITE_SKIPS", "")
 if _skips:
     import unittest
@@ -126,7 +129,7 @@ def link_bytecode(tool):
     if not PYC:
         return
     at = ROOT + "/pyc" + os.path.realpath(tool)
-    for d in ("bin", "tests"):
+    for d in ("bin", "tests"):  # for a path spelled bin/../lib
         os.makedirs(os.path.join(at, d), exist_ok=True)
     if not os.path.lexists(os.path.join(at, "lib")):
         os.symlink(os.path.join(PYC, "lib"), os.path.join(at, "lib"))
@@ -194,6 +197,8 @@ def managed_settings_below(tool, base):
 
 # Wait for a blocked writer by /proc/locks, not a fixed sleep: a blocked process is a line "N: ->" with the lock file's device and inode.
 def lock_table_waiters(lines, st_dev, st_ino):
+    """The inode alone counts only when no line has the exact device and one side is anonymous (major 0): btrfs and overlays report
+    one device to stat and another to /proc/locks. A process counts once, since a table read in parts can repeat it."""
     exact, exact_n, loose_n, seen = False, 0, 0, set()
     for line in lines:
         parts = line.split()
@@ -223,7 +228,7 @@ def lock_waiters(path):
 
 
 def wait_lock_waiters(path, n, procs=(), timeout=60):
-    """True when n processes are blocked on the lock; False at once when one of procs ends."""
+    """True when n processes are blocked on the lock; False at once when one of procs ends, or after timeout."""
     end = time.monotonic() + timeout
     while True:
         if lock_waiters(path) >= n:

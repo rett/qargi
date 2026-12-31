@@ -42,6 +42,7 @@ def sha(data):
 
 
 def digest(file_bytes, pins=()):
+    """Spec 5, written again so the test does not trust the verifier's own digest."""
     pin_list = sorted(({'name': n, 'sha256': sha(b)} for n, b in pins), key=lambda p: p['name'])
     return sha(canonical({'file_sha256': sha(file_bytes), 'pins': pin_list, 'schema': 'check-record/1'}))
 
@@ -67,6 +68,7 @@ def first_parent(repo, commit):
 
 
 class Keys:
+    """Copies at mode 0600: git keeps the keys at 0644, and ssh-keygen refuses a private key others can read."""
 
     def __init__(self, tmp):
         self.dir = os.path.join(tmp, 'keys')

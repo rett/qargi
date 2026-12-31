@@ -164,7 +164,7 @@ out=$(IMP skill "$R0" .qargi-drafts/skills/demo 2>&1); rc=$?
 [ $rc = 1 ] && grep -q '\[draft-run-unverified\].*(unverified)' <<<"$out" && ok "a run with no verified generation is refused (unverified)" || no "unverified: rc=$rc $out"
 mkdir -p "$R0/clone/.qargi-drafts/skills/demo"; printf '%b' "$SKILL_MD" > "$R0/clone/.qargi-drafts/skills/demo/SKILL.md"; draft "$R0"
 $DA local verify "$R0" >/dev/null 2>&1 || no "setup: verify of the unapplied run"
-printf '%s %s now\n' agent/raw "$(git -C "$A" rev-parse develop)" > "$R0/applied"
+printf '%s %s now\n' agent/raw "$(git -C "$A" rev-parse develop)" > "$R0/applied"  # a member could write this file: it proves nothing
 out=$(IMP skill "$R0" .qargi-drafts/skills/demo 2>&1); rc=$?
 [ $rc = 1 ] && grep -q '\[draft-run-unverified\].*(unapplied)' <<<"$out" && ok "a verified run with no apply record is refused (unapplied), whatever its own applied file says" || no "unapplied: rc=$rc $out"
 cp "$(arec "$R1")" "$T/arec.keep"

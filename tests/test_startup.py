@@ -688,6 +688,7 @@ class Budget(unittest.TestCase):
               "\nWARNING: over the ceiling of tests/startup-budget.txt (a loaded machine, or startup got slower: measure it again alone)"), file=sys.stderr)
 
     def test_the_guard_against_its_ceiling(self):
+        """fails, unlike the others: a hook runs the guard before every tool call; three measurements, so that load alone does not fail it"""
         with open(BUDGET) as f:
             ceiling, comment = read_budget(f.read())["__guard"]
         self.assertTrue(enforced(comment))

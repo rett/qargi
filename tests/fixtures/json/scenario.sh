@@ -92,6 +92,7 @@ keep check.local-name.json L marshal check f1 --as bob --json
 keep check.local-successor.json L marshal check f2 --as bob --json
 keep handoff.local.json L marshal handoff --as alice --json
 
+# three other states: no instance id yet, a copy moved from another machine, records of the shape before 0.3.11
 mkdir -p "$T/n/s/features"
 cp -a "$L0/s" "$T/mv.s"
 jq '.bind = "0000000000000000"' "$L0/s/marshal/instance.json" > "$T/mv.tmp" && cp "$T/mv.tmp" "$T/mv.s/marshal/instance.json" || die "the moved copy"

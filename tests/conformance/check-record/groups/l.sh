@@ -335,6 +335,7 @@ fx_L11() {
   r=$(jget "$f" /reason)
   case $r in repo-changed|error) ;; *) fail "/reason is '$r', wanted repo-changed or error" ;; esac
   expect_eq "$(jget "$f" /failed_step)" a "/failed_step"
+  # an env of its own gives a new key: the key does not depend on the profile
   l_key "$CHECKS" abc123def456
   gate run --commit "$S1" --checks "$CHECKS" --env abc123def456
   chmod -R u+rwX "$PR" 2>/dev/null
@@ -368,6 +369,7 @@ fx_L12() {
 }
 
 fx_L13() {
+  # only the signer of a dead pending record writes its interrupted fail (spec 6.8)
   local dur; dur=$(cr_dur 30)
   mkfixrepo
   mkbk || fail "mkbk failed"

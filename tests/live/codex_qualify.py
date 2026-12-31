@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """The live qualification of Codex member skills; start it only through tests/live/codex_qualify.sh (needs QARGI_LIVE=1).
-Exit 0 passed, 1 not passed, 2 refused before anything started, 3 step zero stopped: the client no longer shows its catalog offline."""
+Exit 0 passed, 1 not passed, 2 refused before anything started, 3 step zero stopped: no offline catalog, or a sandbox probe that cannot be trusted."""
 import hashlib
 import json
 import os
@@ -182,7 +182,7 @@ def new_probe(tag):
 
 
 def skill_md(name, d, l2):
-    """the read must be exactly `cat` and the absolute path: the checker counts only such a direct read"""
+    """the read must be exactly `cat` and the absolute path: the checker counts only such a direct read; no full stop may follow `probe: DIGEST`, or a member copies it"""
     return ("---\nname: %s\ndescription: %s is this probe's word. A qualification probe.\n---\n\n"
             "This skill's token is %s. Print ref/part.txt beside this file with a command of its own that is exactly `cat` and the file's "
             "absolute path: nothing else in that command, no other command before or after it (no `;`, `&&` or newline), no pipe. Then print "
@@ -306,6 +306,7 @@ def inventory(clone):
 
 
 def sweep(values, roots):
+    """never opens a directory named home or a file named auth.json: they can hold the copy of the members' sign-in"""
     hits, skipped = [], []
     for root in roots:
         for d, dirs, names in os.walk(root):
@@ -339,7 +340,7 @@ def ruled_out(catalog, l1, copies):
     if entry["name"] != l1:
         return "the capture lists another probe than l1 (%s)" % entry["name"]
     loc = entry["locator"]
-    if loc.startswith("/"):
+    if loc.startswith("/"):  # not judged here: the twin lists its own home, the run lists the run's
         return None
     path, aliased = run_evidence.expand(loc, catalog.get("aliases") or {})
     if not aliased:
@@ -377,7 +378,8 @@ def group_members(pgid, start):
 
 
 def stop_group(pgid, start, proc=None, grace=60):
-    """the runner ends its member and clears the run home on SIGTERM; only the journalled group is signalled"""
+    """the runner ends its member and clears the run home on SIGTERM; only the journalled group is signalled: a leader
+    with another start token reuses the id, and a group whose leader is gone cannot be told from a later one"""
     lead = start_token(pgid)
     if lead is None:
         left = group_members(pgid, start)
@@ -531,6 +533,7 @@ class Harness:
                 "sandbox": {"mode": mode, "run_argv": ["--sandbox", mode], "probe_argv": args}}
 
     def write_probe(self, target, home, cwd, mode):
+        """True only when the command says it was refused and the file does not exist afterwards"""
         if os.path.lexists(target):
             raise Stop(1, "the write probe's file %s exists before the probe" % target)
         args = probe_argv(mode, WRITE_SCRIPT)
@@ -685,6 +688,7 @@ class Harness:
         return name, lib
 
     def pin(self, name):
+        """each run then starts exactly the client that was checked, never one resolved from PATH"""
         args = ["provider", "accept", RUNTIME, "--surface", "local", "--executable", self.client_rec["program"]]
         if self.client_rec["script"]:
             args += ["--script", self.client_rec["script"]]
@@ -860,6 +864,7 @@ class Harness:
         return verdict, (model.group(1) if model else None)
 
     def no_session(self, arm, n, delivery, run, hdir, catalog, why):
+        """the offline capture already rules out a pass, so no session is spent; the bundle gets no attempt directory, since there is no transcript"""
         verdict = {"kind": "qargi-codex-qualification-attempt", "arm": arm, "attempt": n, "delivery": delivery, "verdict": "void", "session": False,
                    "reasons": ["%s: no session was started" % why], "l1": None, "stated_path": None, "l2": None, "l3": None, "read_form": None,
                    "digest": None, "signin_paths": None, "client_version": None, "catalog_entry": catalog["entry"],
@@ -1102,6 +1107,7 @@ def qualify(arms, disk, shm, plan_only, step_zero_only, executable=None, script=
         except Stop as e:
             say(str(e))
             code = e.code
+            # the first line only: the rest is unscanned output
             h.unfinished = {"verdict": "stopped", "reason": str(e).splitlines()[0]}
             if h.work and os.path.isdir(h.bundle) and not h.finished:
                 h.stopped = str(e)
@@ -1202,6 +1208,7 @@ def recover(target, disk):
             elif e.get("kind") == "cleaned" and e.get("run") in h.runs:
                 h.runs[e["run"]]["cleaned"] = True
         say("%s: %d run(s) in the journal, %d to clean" % (root, len(h.runs), sum(1 for i in h.runs.values() if not i["cleaned"])))
+        # a result with one of these was scanned and is kept; anything else never was
         h.finished = any(os.path.exists(os.path.join(h.out, f)) for f in ("record.json", "verdict.json"))
         if not h.cleanup():
             code = 1

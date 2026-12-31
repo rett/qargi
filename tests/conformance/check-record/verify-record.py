@@ -10,7 +10,8 @@ Usage:
   verify-record.py bootstrap --repo R --commit C --target T --owner-signers FILE
                          [--policy qargi-owner --principal P --application A [--pins PINS]]
 
-Exit 0 accepted or intact, 1 invalid, broken or rejected, 2 usage or a missing or invalid trust set. ERRATA.md E2 and E4 add to the spec."""
+Exit 0 accepted or intact, 1 invalid, broken or rejected, 2 usage or a missing or invalid trust set. ERRATA.md E2 and E4 add to the spec.
+key exits 0 when nothing in the directory is invalid, whatever the verdict; with --expect only when the verdict is WORD."""
 import argparse
 import base64
 import datetime
@@ -1063,6 +1064,7 @@ def _misplaced_record(data, place):
 
 
 def misplaced(mirror, tree):
+    """Checks no signature: tree_prev fixes a record's bytes, so a moved one still says where it belongs (ERRATA.md E4)."""
     out = []
     for (base, digest, env), principals in sorted(mirror.keys.items()):
         for principal, entries in sorted(principals.items()):
@@ -1095,13 +1097,14 @@ def _tree_prev(data):
 
 def first_root(git, ref):
     history = [git.record_tree(commit) for commit in git.first_parent_history(ref)]
+    # git does not list what is under a tree entry (record_tree): what such a commit added cannot be known
     if any(typ == 'tree' for items in history for _, typ, _, _ in items):
         return None
     prev = set()
     for cur in map(record_set, history):
         added = cur - prev
         if added:
-            if any(not oid.strip('0') for _, oid in added):
+            if any(not oid.strip('0') for _, oid in added):  # the all-zero id names no object
                 return None
             roots = [sha256(git.blob(oid)) for path, oid in added if _tree_prev(git.blob(oid)) is None]
             return roots[0] if len(roots) == 1 else None
@@ -1612,6 +1615,7 @@ def ow_signers(data):
 
 
 def ow_distinct(entries, allowed_signers):
+    """Compares Ed25519 keys by raw public key too, so the same key under the other type is caught."""
     blobs, raws = set(), set()
     for line in allowed_signers.decode('ascii', 'replace').splitlines():
         tokens = line.split()
@@ -1664,7 +1668,7 @@ def ow_keygen_verify(signers_data, sig_blob, message, principal, namespace, when
 
 
 def owner_check(signers_data, principal, application, namespace, message, armored, workdir, now=None, allowed_signers=None):
-    """The receipt dict of an owner signature over MESSAGE under the policy; the signers bytes are read once."""
+    """The receipt dict of an owner signature over MESSAGE under the policy. The order of the checks is owner_sig.py's: a signature that breaks two rules gives the same code in both."""
     when = (now or datetime.datetime.now(datetime.timezone.utc)).astimezone(datetime.timezone.utc).replace(microsecond=0)
     entries = ow_signers(signers_data)
     if allowed_signers is not None:

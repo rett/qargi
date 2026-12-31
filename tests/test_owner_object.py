@@ -452,7 +452,7 @@ class Identity(Base):
 
 
 
-# 25b67cf4), run in a copy of the module's namespace: the same helpers, the old order of the code.
+# verify_object() with its checks and object read in one piece (now _load_object()), run in a copy of the module's namespace
 BEFORE = r'''
 def verify_object(git_dir, oid, kind, *, signers, principal, application, tag_name=None, target=None, now=None, keygen=None, git=None):
     """The receipt (dict) of the owner's signature on the Git object OID of the repository GIT_DIR, KIND "tag" (a signed release tag) or

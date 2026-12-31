@@ -3746,7 +3746,7 @@ class RegistryAndLocks(_AttemptCase):
                     r = self.shell(limit + call, self.run)
                     if fails:
                         self.assertNotEqual(r.returncode, 0, r.stderr)
-                    else:
+                    else:  # reg_mark reports no failure: the mark is a record, not the caller's decision
                         self.assertEqual(r.returncode, 0, r.stderr)
                     try:
                         self.assertEqual(registry.read_bytes(), before)
@@ -4251,6 +4251,7 @@ class Receipts(_OutcomeCase):
                          {"version": 2, "run": "qargi.Abc123", "disposition": "discarded, no receipt"})
 
     def worst_case(self):
+        """every bound at its maximum, in the characters JSON escapes the most; false is a byte longer than true"""
         wide = "\u00e9" * 512
         quoted = '"' * 80
         stamp = "2026-01-01T00:00:00Z"
@@ -4631,6 +4632,7 @@ class Receipts(_OutcomeCase):
             self.assertEqual((planted.read_text(), stat.S_IMODE(planted.stat().st_mode)), ("kept", 0o644))
 
     def limited(self, code):
+        """SIGXFSZ is ignored, so a write past the limit fails part way, as on a full file system"""
         driver = ("import os, resource, signal, sys\n"
                   "sys.path.insert(0, sys.argv[1])\n"
                   "import attempts as A\n"
@@ -5168,6 +5170,7 @@ class CleanupOutputs(_OutcomeCase):
             tomb.mkdir(mode=0o700)
             (tomb / "out").mkdir()
             self.assertEqual([g["label"] for g in self.store.clean_outputs()["generations"]], ["saved"] + retained)
+            # an inode number that is given out again must not make a new directory deletable
             item["inode"] = [self.run.stat().st_dev, self.run.stat().st_ino]
             self.store._clean_commit(row)
             self.assertIsNone(self.store.clean_outputs()["live"])
@@ -5231,7 +5234,7 @@ class CleanupOutputs(_OutcomeCase):
             self.assertEqual(self.store.clean_pending()["kept_files"], [])
             self.finish_clean()
 
-    # btrfs gives a new device number at each mount, which needs root: the record is edited and subvolume() and boot_time() patched instead
+    # btrfs gives a new device number at each mount and a test cannot mount without root: the record is edited, and subvolume() and boot_time() are patched
 
     def btrfs(self, uuid="5" * 32, made=1):
         for name, value in (("subvolume", lambda fd: uuid and (uuid, made)), ("boot_time", lambda: 0)):
@@ -5274,7 +5277,7 @@ class CleanupOutputs(_OutcomeCase):
         times = path.stat()
         path.write_text(json.dumps(doc))
         os.utime(path, ns=(times.st_atime_ns, times.st_mtime_ns))
-        A.boot_time = lambda: int(time.time()) + 100
+        A.boot_time = lambda: int(time.time()) + 100  # btrfs() patched it and puts the real one back
 
     def edit(self, path, change):
         doc = json.loads(path.read_text())

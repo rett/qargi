@@ -15,7 +15,8 @@ FIXED_SNAPSHOT = "5" * 64      # `snapshot` names the oids of the scenario's com
 SCRATCH_LENGTH = 64
 RELEASE_TAG = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+$")
 
-# rules of the broken files: id, sentence, who must reject (`both`, or `writer` when a reader's parser may not see it), kinds needed
+# rules of the broken files: id, sentence, who must reject (`both`, or `writer` when a reader's parser may not see it),
+# what a kind must have for a case (None: nothing, every kind has one)
 RULES = [
     ("not-an-object", "the document is an array", "both", None),
     ("truncated", "the text ends before the object closes", "both", None),
@@ -384,6 +385,7 @@ def findings_of(J, reg, text, stderr):
 
 def compare(frozen, live):
     out = []
+    # not `registry`, `writes` or `forms`: a frozen file keeps the envelope of its day
     for k in ("kind", "schema", "status", "since", "stream", "history"):
         if frozen.get(k) != live.get(k):
             out.append("%s changed: %r is now %r" % (k, frozen.get(k), live.get(k)))
@@ -480,6 +482,8 @@ class Lint:
         self.kinds_dir = os.path.join(self.root, "lib", "kinds")
         self.fix = os.path.join(self.root, FIX)
 
+    # points: 1 the registry format, 2 the fixtures, 3 a directory and a case for each rule, 4 only additions since the freeze,
+    # 5 each field in a valid fixture, 6 frozen files as at the last release tag, 7 the manifest
     def fail(self, point, text):
         self.problems.append((point, text))
 

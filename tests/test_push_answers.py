@@ -279,6 +279,7 @@ COVER = ("qargi: the plan token or the approval given does not cover this change
          "these values)")
 GIT_ID = {"GIT_AUTHOR_NAME": "Example Author", "GIT_AUTHOR_EMAIL": "author@example.com", "GIT_COMMITTER_NAME": "Example Author",
           "GIT_COMMITTER_EMAIL": "author@example.com"}
+# detection finds no push answer, so PUSH_TEST_EXTRA merges one into what attach and new store
 WRAPPER = """import json, os, subprocess, sys
 r = subprocess.run([sys.executable, "-I", %r] + sys.argv[1:], stdout=subprocess.PIPE, universal_newlines=True)
 out = r.stdout

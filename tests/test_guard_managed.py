@@ -316,6 +316,7 @@ class EmptiedEnvironment(Managed):
                     seen.add((own.returncode, managed.returncode))
                     self.assertFalse(own.returncode and not managed.returncode, (member, cwd, inp, own.stderr))
         self.assertLessEqual({(0, 0), (2, 2)}, seen)
+        # the outer hook refuses or passes on these itself: the guard, called with an emptied environment, does not see them
         for name, value, c in (("BASH_ENV", w.t + "/f", "echo x > %s/f" % w.t), ("CLAUDE_ENV_FILE", w.t + "/f", "echo x > %s/f" % w.t), ("CDPATH", w.conf, "cd packs && touch x")):
             env = {name: value}
             self.assertEqual(self.call("Bash", {"command": c}, args=OWN[BUILDER], cwd=w.repo, env=env).returncode, 2, name)

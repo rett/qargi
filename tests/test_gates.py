@@ -439,6 +439,7 @@ class ActorVerbTable(unittest.TestCase):
                     if "QARGI_ACTOR" in h.read():
                         users.append(os.path.basename(f))
         users.sort()
+        # beside the gate and the run's record: lane.py only displays it; owner_sig.py, prefs.py, release.sh and release_sign.py only refuse when it is set
         self.assertEqual(users, ["commands.py", "help.py", "lane.py", "lib.sh", "local.sh", "owner_sig.py", "prefs.py", "release.sh", "release_sign.py"])
 
 
@@ -579,7 +580,8 @@ class ActorFeatureNarrowing(unittest.TestCase):
         self.assertEqual(gate(["feature", "status", "--project", "alpha", "beta"])[0], 2)
 
     def test_an_undeclared_option_fails_closed(self):
-        # feature.sh reads --purpose with a value and --keep and --resolved without, and verify declares none of them: all must be gated
+        # feature.sh reads --purpose with a value and --keep and --resolved without, and verify declares none of them:
+        # a gate that let them pass would read alpha where the verb runs beta
         for line in (["feature", "verify", "--purpose", "alpha", "beta"], ["feature", "verify", "--keep", "alpha", "beta"], ["feature", "status", "--purpose", "alpha", "beta"],
                      ["feature", "verify", "--purpose=x", "alpha"], ["feature", "verify", "alpha", "--bogus"], ["feature", "verify", "-x", "alpha"], ["feature", "verify", "--", "alpha"]):
             rc, err = gate(line)
