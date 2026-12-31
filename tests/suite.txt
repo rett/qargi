@@ -184,7 +184,10 @@ full | par | 300 | 30 | bash tests/test_release_checks.sh | lib/release*.sh lib/
 # of 8 CPUs (not the reference machine) at a load under 2; budget ceil(19 * 1.10) = 21s.
 full | par | 300 | 21 | bash tests/test_release_local_pass.sh | lib/release*.sh lib/release*.py lib/gitflow.sh
 full | par | 300 | 32 | bash tests/test_release_unrelated.sh | lib/release*.sh lib/release*.py lib/gitflow.sh
-full | par | 1000 | 59 | bash tests/test_release_master_merge.sh | lib/release*.sh lib/release*.py lib/gitflow.sh
+full | par | 1000 | 98 | bash tests/test_release_master_merge.sh 4 | lib/release*.sh lib/release*.py lib/gitflow.sh
+full | par | 1000 | 88 | bash tests/test_release_master_merge.sh 1,2 | lib/release*.sh lib/release*.py lib/gitflow.sh
+full | par | 1000 | 93 | bash tests/test_release_master_merge.sh 3,5,8 | lib/release*.sh lib/release*.py lib/gitflow.sh
+full | par | 1000 | 88 | bash tests/test_release_master_merge.sh 6,7 | lib/release*.sh lib/release*.py lib/gitflow.sh
 # Initial scheduling uses targeted runs on eight CPUs under load (243s recovery,
 # 234s requests), with budgets rounded up after adding 10%. The lead must
 # refresh durations.txt from a whole run before acceptance.

@@ -102,7 +102,10 @@
 136 bash tests/test_session_profiles.sh
 309 bash tests/test_install_runtimes.sh
 54 bash tests/test_install_shows.sh
-333 bash tests/test_release_master_merge.sh
+89 bash tests/test_release_master_merge.sh 4
+80 bash tests/test_release_master_merge.sh 1,2
+84 bash tests/test_release_master_merge.sh 3,5,8
+80 bash tests/test_release_master_merge.sh 6,7
 816 python3 tests/test_attempt_integration.py ApplyAndSignals
 66 bash tests/test_marshal_sign.sh review-b
 54 bash tests/test_check_record_conformance.sh M
