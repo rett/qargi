@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# Sourced by lib/conformance/run.sh right after `set -u`: clears ANTHROPIC_* and QARGI_*, gives fresh HOME, config and state, and puts failing stubs of the
+# Sourced by lib/conformance/run.sh right after `set -u`: clears the vendor's and QARGI_* variables, gives fresh HOME, config and state, and puts failing stubs of the
 # vendor tools first on PATH. A copy of tests/hermetic.sh, since the shipped harness has no tests/. The ladder of a local run (lib/runtime_exec.py) passes over
 # scripts, so HERMETIC/native-stop holds copies of the host's `false`: without them a real client further down PATH would be started.
 for _v in $(compgen -e); do case $_v in ANTHROPIC_*|QARGI_*) unset "$_v";; esac; done

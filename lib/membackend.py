@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Memory store backends (directory, JSONL dump, cloud store through `ant`): a store is {path: {type, id, path, content, content_sha256}}.
+"""Memory store backends (directory, JSONL dump, cloud store through the cloud command line): a store is {path: {type, id, path, content, content_sha256}}.
 
 No backend can delete a note: what a plan would remove moves under /_archive/. apply_ops() runs a plan's steps for every backend."""
 import contextlib, errno, fcntl, hashlib, json, os, re, subprocess, tempfile, threading, unicodedata
