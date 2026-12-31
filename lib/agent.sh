@@ -386,7 +386,7 @@ member_project() { # name -> the project whose member NAME is: --project, else t
   fi
   held=$(jq -r --arg n "$n" '(.projects // {}) | to_entries[] | select(.value[$n] != null) | .key' "$MEMBERS_FILE")
   [ -n "$held" ] || die "no member named $n (qargi agent list)"
-  cur=$(pymod help infer)
+  cur=$(infer_project)
   if [ -n "$cur" ]; then
     grep -qx -- "$cur" <<<"$held" && { echo "$cur"; return 0; }
     echo "qargi: no member named $n in project $cur, the project in effect; it is a member of $(tr '\n' ' ' <<<"$held" | sed 's/ $//; s/ /, /g'): give --project NAME" >&2
@@ -654,7 +654,7 @@ role_classes() { # -> {role: class} for every role (a role without a readable cl
 models() { # the bases, the profiles with the project's own merged in, the escalation and the registered members
   local proj=$PROJ pf prov pd tiers aliases rc out noeff=false st mode xr
   if [ -n "$proj" ]; then [ -f "$DA_CONF/projects/$proj.json" ] || die "no stored answers for $proj"
-  else proj=$(pymod help infer); fi   # no project at all is refused just below, by provider_for: the provider is the project's
+  else proj=$(infer_project); fi   # no project at all is refused just below, by provider_for: the provider is the project's
   pf=$(pf_json "$proj")
   prov=$(provider_for "$proj" local) || exit $?   # the members are local
   if [ -z "${MODELS_OWN:-}" ]; then   # a project with extra runtimes: each profile is resolved in its own runtime (models_extras asks this function for the project's own)
@@ -1081,7 +1081,7 @@ print("yes" if re.fullmatch(json.load(sys.stdin)["model_pattern"], sys.argv[1]) 
 # The records checked are those of the project the verb is about (--project, else the project in effect; `list` without --project shows every project, so it
 # checks every one): one hand-broken record of another project does not stop the work of this one.
 scope=$PROJ
-[ "$verb" = list ] || [ -n "$scope" ] || scope=$(pymod help infer 2>/dev/null) || scope=''
+[ "$verb" = list ] || [ -n "$scope" ] || scope=$(infer_project 2>/dev/null) || scope=''
 members_shape_ok || { echo "qargi: agents.json is not in the current shape: move it aside and add the members again (qargi agent add NAME --project P)" >&2; exit 2; }
 bad=$(jq -r --arg scope "$scope" '(.projects // {}) | to_entries[] | select($scope == "" or .key == $scope) | .key as $p | .value | to_entries[] | .key as $n | .value
     | (if (.roles | type) != "array" or (.roles | length) == 0 or (.roles | any(type != "string")) then "roles (a non-empty list of role names)"
@@ -1177,12 +1177,12 @@ case $verb in
     [ -n "$a" ] && [ "$a" != lead ] && valid_role "$a" || usage_die "usage: qargi agent for ROLE [--profile P] [--runtime NAME] [--project P] [--json]   (a role of: $DA_ROLES)"
     [ -z "$PROFILE" ] || printf '%s' "$PROFILE" | grep -Eq '^[a-z][a-z0-9-]{0,30}$' || usage_die "--profile: a profile name (lower-case letters, digits and '-', at most 31)"
     [ -z "$RUNTIME" ] || printf '%s' "$RUNTIME" | grep -Eq '^[a-z][a-z0-9-]{0,40}$' || usage_die "--runtime: a runtime name (lower-case letters, digits and '-', at most 41)"
-    [ -n "$PROJ" ] || PROJ=$(pymod help infer)
+    [ -n "$PROJ" ] || PROJ=$(infer_project)
     case $SURFACE in
       ''|local) resolve_for "$a" "$PROFILE" "$PROJ" || exit $?
         [ -n "$JSON" ] || echo "SANDBOX=$sandbox";;
       cloud) [ -z "$RUNTIME" ] || usage_die "--runtime is for the local surface: a cloud instance runs on its own platform"
-        [ -n "$PROJ" ] || PROJ=$(pymod help infer); resolve_cloud "$a" "$PROFILE" "$PROJ";;
+        [ -n "$PROJ" ] || PROJ=$(infer_project); resolve_cloud "$a" "$PROFILE" "$PROJ";;
       *) usage_die "--surface: local or cloud";;
     esac;;
   *) usage_die "usage: qargi agent add|list|models|rename|refresh|remove|for ...";;

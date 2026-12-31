@@ -39,6 +39,12 @@ export BETA=managed-agents-2026-04-01
 # takes the whole argv, the others take it without the name.
 PYMOD_SRC='import sys; sys.path.insert(0, sys.argv.pop(1)); m = __import__(sys.argv.pop(1)); sys.argv[0] = m.__file__; sys.exit(m.main(sys.argv if m.__name__ == "gates" else sys.argv[1:]))'
 pymod() { python3 -I -c "$PYMOD_SRC" "$QARGI_TOOL/lib" "$@"; }
+# infer_project: the project in effect in the current directory (lib/help.py infer), or an empty line. bin/qargi has asked already for the directory it was
+# called in: that answer is taken only by the process it started this script as ($$, kept over exec) and while the directory is the same.
+_INFERRED=${QARGI_INFERRED:-}; unset QARGI_INFERRED
+infer_project() {
+  case $_INFERRED in "$$:$PWD:"*) printf '%s\n' "${_INFERRED#"$$:$PWD:"}";; *) pymod help infer;; esac
+}
 # python3 -I LIB/X.py ARGS... in a script that has sourced this file runs X.py as the same script (__name__ __main__, __file__, sys.argv, no directory added
 # to sys.path), from the bytecode python keeps of an imported X: it compiles a script again at every start. The path and ARGS stay together on the command
 # line. Every other call is the plain python3, and so are the two scripts that agent for knows by their command line (request_lookup of lib/agent.sh).

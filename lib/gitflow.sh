@@ -2033,7 +2033,7 @@ backlog_note() {
 # flow that cannot be read or is not a valid value: methodology.py flow says unknown) is refused too: the flow verbs fail closed, never run as gitflow. The verbs
 # of the other kinds pass no name.
 project_load() {
-  [ -n "$PROJ" ] || PROJ=$(pymod help infer)
+  [ -n "$PROJ" ] || PROJ=$(infer_project)
   af=$DA_CONF/projects/$PROJ.json
   [ -f "$af" ] || die "no stored answers for '$PROJ': qargi project attach DIR, or --project"
   local -a _a=()

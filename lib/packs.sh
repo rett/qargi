@@ -740,7 +740,7 @@ if [ "$KIND" = packs ]; then
       # Evaluated from the links when called: the index of what the role has enabled, or one pack's text and the path of its files in the
       # pack's verified generation (STATE/packs/verified). Refuses what render refuses (a pack that fails its review or changed since
       # approved), and a member's run.
-      PRJ=${PROJECT:-$(pymod help infer)}; ROL=$ROLE; LN=${ARGS[0]:-}
+      PRJ=${PROJECT:-$(infer_project)}; ROL=$ROLE; LN=${ARGS[0]:-}
       [ -n "$PRJ" ] || usage_die "load: name the project with --project P (none was inferred from here)"
       valid_role "$ROL" || usage_die "load: --role is one of: $DA_ROLES"
       vet() { # kind name -> ends the verb unless the pack is sound; sets S, the pack in its verified generation (packs_txn.py snapshot), which the
