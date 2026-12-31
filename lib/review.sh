@@ -761,10 +761,23 @@ done_path_gate() {
 }
 # done_is_suite DONE -> is it, as a string, the test command of the project or the command of a gate it declares? Those wait their turn in the suite queue
 done_is_suite() { jq -e --arg d "$1" '.test_command == $d or any((.gates // [])[]; .command == $d)' "$af" >/dev/null 2>&1; }
+# done_release BRANCH -> "VERSION" or "VERSION --hotfix" when BRANCH is the release or hotfix branch of a version, by the names of the methodology
+done_release() {
+  python3 -I - "$QARGI_TOOL/lib" "$METH" "$1" <<'PY'
+import re, sys; sys.path.insert(0, sys.argv[1]); import methodology as M
+names = M.load(sys.argv[2])[2].get("branches") or {}
+for kind, flag in (("release", ""), ("hotfix", " --hotfix")):
+    before, version, after = names.get(kind, "").partition("{version}")
+    got = version and re.fullmatch(re.escape(before) + r"([0-9]+\.[0-9]+\.[0-9]+)" + re.escape(after), sys.argv[3])
+    if got:
+        print(got[1] + flag)
+        break
+PY
+}
 # done_check_run RUN BRANCH BASE [TIP] -> the task check of RUN (empty: the lead's --done) on the tip of BRANCH, or on TIP when the branch is gone; its exit status is that of
 # lib/task_check.py run
 done_check_run() {
-  local t sb rc=0 d base; local -a tc
+  local t sb rc=0 d base v; local -a tc
   t=$(sha_of "$2"); [ -n "$t" ] || t=$(g rev-parse -q --verify "${4:-}^{commit}") || fail "no local branch $2, so there is nothing to check${1:+: apply the run first (qargi review apply)}"
   done_path_gate "$1"
   base=${3:-$([ -n "$1" ] || done_base "$t")}
@@ -780,6 +793,8 @@ done_check_run() {
   squeue_release
   [ "$rc" = 0 ] || return "$rc"
   echo "next:"
+  v=$(done_release "$2") || fail "the branch names of the methodology $METH could not be read; the verdict above is recorded"
+  if [ -n "$v" ]; then echo "  qargi release verify $v, then qargi release finish $v"; return 0; fi
   if [ -n "$DAT" ] || [[ $2 = feature/* ]]; then case $2 in agent/*) ;; *) echo "  the merge or finish that asked for this check, again"; return 0;; esac; fi
   if [ -n "$(plain_branch)" ]; then echo "  qargi review merge $2"; else echo "  qargi feature merge NAME $2    (NAME: the feature this task belongs to)"; fi
   [ -z "$1" ] || echo "  qargi local clean $1$([ -d "$1" ] || echo "   (its directory is gone: once the work is merged, clean drops its record and the saved copy)")"

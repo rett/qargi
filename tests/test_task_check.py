@@ -591,7 +591,14 @@ class Merge(Base):
             self.assertEqual((self.gate(), self.notes), ([], []), change)
         self.run_line("qargi.first1", done="make a", **self.applied("agent/x", self.git("rev-parse", "gone")))
         self.git("checkout", "-q", "gone")
-        self.verdict(self.commit("mended", {"tracked.txt": "mended\n"}), "make a", run=first)     # it passed later
+        self.verdict(self.commit("older", {"tracked.txt": "older\n"}), "make a", run=first, ended="2025-12-31T00:00:00Z")
+        self.gate()
+        self.assertEqual([n[:14] for n in self.notes], ["another check "])                  # a pass before the failure takes nothing back
+        self.verdict(self.commit("worse", {"tracked.txt": "worse\n"}), "make a", "fail", run=first, ended="2026-01-01T06:00:00Z")
+        self.verdict(self.commit("mended", {"tracked.txt": "mended\n"}), "make a", run=first, ended="2026-01-01T03:00:00Z")
+        self.gate()
+        self.assertEqual([n[:14] for n in self.notes], ["another check "])                  # nor one before the last failure
+        self.verdict(self.commit("mended again", {"tracked.txt": "again mended\n"}), "make a", run=first, ended="2026-01-01T09:00:00Z")
         self.assertEqual((self.gate(), self.notes), ([], []))
 
     def test_a_release_branch_is_asked_what_a_feature_is(self):

@@ -321,18 +321,18 @@ remote_was() { g rev-parse -q --verify "refs/remotes/origin/$1" 2>/dev/null || t
 branch_exists() { [ -n "$(sha_of "$1")" ]; }
 # task_check_box -> the sandbox profile of the project's task checks (empty: the built-in one), with the sha256 the owner approved: NAME@SHA256
 task_check_box() { jq -r '(.task_check? // {}) | objects | (.sandbox // "") + (if .sandbox_sha256 then "@" + .sandbox_sha256 else "" end)' "$af"; }
-TC_NOTES=''
+TC_NOTES='' TC_REPLACED=''
 # task_check_rows TARGET HEAD BRANCH [KIND] -> TC_CODE and TC_LINES, a line for each run whose work the merge of HEAD (BRANCH) into TARGET brings in without a passing
-# task check (docs/flow/task-check.md), TC_RUNS their names, TC_N how many. TC_CODE is task-check-failed when one of them failed. TC_NOTES: the checks the lead named
+# task check (docs/flow/task-check.md), TC_RUNS their names, TC_N how many. TC_CODE is task-check-failed when one of them failed. TC_NOTES: the checks the lead named; TC_REPLACED: set when one is in the place of another
 task_check_rows() {
   local out rc=0 kind run br why sb
   sb=$(task_check_box) || fail "could not read task_check.sandbox of $PROJ"
-  TC_CODE='' TC_LINES='' TC_RUNS='' TC_N=0 TC_NOTES=''
+  TC_CODE='' TC_LINES='' TC_RUNS='' TC_N=0 TC_NOTES='' TC_REPLACED=''
   out=$(python3 -I "$QARGI_TOOL/lib/task_check.py" gate --repo "$REPO" --target "$1" --head "$2" --branch "$3" --project "$PROJ" --sandbox "$sb" --kind "${4:-}" </dev/null 2>&1) || rc=$?
   case $rc:$out in 0:) return 0;; [01]:*) ;; *) fail "the task checks could not be read (${out#qargi: }); nothing was changed";; esac
   while IFS=$'\t' read -r kind run br why; do
     case $kind in
-      note|earlier|replaced) TC_NOTES+="  $run ($br): $why"$'\n'; continue;;
+      note|earlier|replaced) [ "$kind" != replaced ] || TC_REPLACED=1; TC_NOTES+="  $run ($br): $why"$'\n'; continue;;
       failed) TC_CODE=task-check-failed; TC_LINES+=$'\n'"  $run ($br): failed, $why";;
       missing) TC_CODE=${TC_CODE:-task-check-missing}; TC_LINES+=$'\n'"  $run ($br): $why";;
       *) fail "the task checks could not be read ($out); nothing was changed";;

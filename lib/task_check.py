@@ -245,13 +245,13 @@ def failed_before(repo, branch, commit, base, done, box):
 
 
 def reruns(run, table, applied, repo, project, target, brought):
-    """The checks that failed for an earlier run with the slug of RUN, and that no run of the slug passed since. Not for work that TARGET has."""
+    """The last fail of each check of an earlier run with the slug of RUN that no run of the slug passed since. Not for work that TARGET has."""
     def kin(r, row):
         a = applied[r]
         return r not in brought and row_slug(row) == row_slug(table[run]) and row.get("class") != "read-only" and ours(row, repo, project) \
             and not (a and GA.git(repo.path, "merge-base", "--is-ancestor", a["tip"], target)[0] == 0)
     kins = {r for r, row in table.items() if kin(r, row)} if row_slug(table[run]) else set()
-    fails, passes = {}, {}
+    fails, passes = [], {}
     for path in sorted(glob.glob(os.path.join(glob.escape(os.path.join(PA.state(), "task-checks")), "*", "*.json"))) if kins else ():
         try:
             r = read_record(path, os.path.basename(os.path.dirname(path)))
@@ -261,8 +261,10 @@ def reruns(run, table, applied, repo, project, target, brought):
         if r and r["result"] == "pass" and (of == run or of in kins):
             passes[r["done"]] = max(str(r.get("ended")), passes.get(r["done"], ""))
         elif r and of in kins:
-            fails[r["done"]] = r
-    return [r for d, r in sorted(fails.items()) if d not in passes and str(r.get("ended")) <= passes.get(done_of(table[run]), "~")]
+            fails.append(r)
+    own = done_of(table[run])
+    last = {r["done"]: r for r in sorted(fails, key=lambda r: str(r.get("ended"))) if str(r.get("ended")) <= passes.get(own, "~")}
+    return [r for d, r in sorted(last.items()) if d != own and str(r.get("ended")) >= passes.get(d, "")]
 
 
 def earlier(row):

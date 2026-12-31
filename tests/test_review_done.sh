@@ -169,6 +169,12 @@ $DA local clean "$AG2" >/dev/null 2>&1; $DA feature verify ag >/dev/null 2>&1
 x $DA feature finish ag; is "and the finish lists it" 0 "  tasks: ${AG2##*/} (agent/again): another check" "$CHECK failed for $AG1" "plan token:"
 grep -q "no task check was replaced\|owner's words: .*tasks" <<<"$out" && no "the finish says too much: $out" || ok "without asking for words"
 
+A0=$(newrun aa feature/ag "good, first"); x $DA review apply "$A0"; [ "$rc" = 0 ] || no "setup: aa 1"; $DA local clean "$A0" --discard >/dev/null 2>&1; git -C "$R" branch -D agent/aa >/dev/null 2>&1; sleep 1
+A1=$(newrun aa feature/ag "bad, second"); x $DA review apply "$A1"; [ "$rc" = 1 ] || no "setup: aa 2"; $DA local clean "$A1" --discard >/dev/null 2>&1; git -C "$R" branch -D agent/aa >/dev/null 2>&1
+A2=$(newrun aa feature/ag "bad, third" true); x $DA review apply "$A2"; [ "$rc" = 0 ] || no "setup: aa 3"
+git -C "$R" branch lead/aa agent/aa; x $DA feature merge ag lead/aa
+grep -qF "$CHECK failed for $A1" <<<"$out" && ok "an old pass of the first run does not silence the failure of the second" || no "no note: rc=$rc $out"
+
 echo "== a run closed by hand"
 $DA feature start cls >/dev/null 2>&1 || no "setup: feature cls"
 CLS=$(newrun cls feature/cls bad); $DA local verify "$CLS" >/dev/null 2>&1 || no "setup: verify cls"

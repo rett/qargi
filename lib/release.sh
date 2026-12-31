@@ -2292,7 +2292,7 @@ cut_push_why() {
 }
 # cut_why STEP OWN_TOKEN -> sets CW_CODE (empty when the cut may stand in for this step now; else the refusal code: cut-not-covering, cut-branch-moved), CW_ARGS (the
 # fields of that code besides the verb) and CW_TEXT (what is particular: the heads, the sentence step_gate adds to the refusal). It reads what the verb has at that point:
-# h and second (push, finish), tc (site).
+# h and second (push, finish), TC_REPLACED (finish), tc (site).
 cut_why() {
   local s=$1 tok=$2 need='' p anchor scope
   CW_CODE='' CW_ARGS=() CW_TEXT='' CW_FIX=''
@@ -2341,7 +2341,8 @@ cut_why() {
     finish)
       if [ "$h" != "$anchor" ]; then CW_CODE=cut-branch-moved CW_ARGS=(ref="$BR") CW_TEXT="$BR is at ${h:0:7}, not at ${anchor:0:7} where the cut left it (the head the pull request's checks ran on): something was committed on it"
       elif [ "$(sha_of master)" != "$(cut_get .master_sha)" ]; then CW_CODE=cut-branch-moved CW_ARGS=(ref=master) CW_TEXT="master is at $(sha_of master | cut -c1-7), not at $(cut_get .master_sha | cut -c1-7) where the plan showed it"
-      elif [ "$second" != "$(cut_get .second)" ]; then CW_CODE=cut-not-covering CW_ARGS=(step=finish) CW_TEXT="the second merge goes into $second, the plan said $(cut_get .second)"; fi
+      elif [ "$second" != "$(cut_get .second)" ]; then CW_CODE=cut-not-covering CW_ARGS=(step=finish) CW_TEXT="the second merge goes into $second, the plan said $(cut_get .second)"
+      elif [ -n "$TC_REPLACED" ]; then CW_CODE=cut-not-covering CW_ARGS=(step=finish) CW_TEXT="the lead replaced a task check of the work in $BR, which the plan of the cut did not show"; fi
       # the cut's push step and the origin remote must agree: finish pushes master, the second target and the tag whenever origin exists, and the plan of a cut with no push step said
       # nothing is pushed (and one with a push step, that they are pushed to origin)
       if [ -z "$CW_CODE" ]; then

@@ -43,7 +43,8 @@ x $REL verify 1.0.1 --hotfix; is "release verify refuses before the suite is run
 x $REL finish 1.0.1 --hotfix; is "and so does the plan of the finish" 1 "refused [task-check-failed]" "$T/s/task-checks/"
 grep -q "^plan token" <<<"$out" && no "a plan token was printed: $out" || ok "which prints no token"
 on hotfix/1.0.1 work good mend || no "setup: mend"
-x $DA review "done" --branch hotfix/1.0.1 --done "$CHECK"; is "the check passes on the mend" 0 "task check: pass"
+x $DA review "done" --branch hotfix/1.0.1 --done "$CHECK"; is "the check passes on the mend" 0 "task check: pass" "qargi release verify 1.0.1 --hotfix, then qargi release finish 1.0.1 --hotfix"
+grep -q "feature merge" <<<"$out" && no "a feature merge is named for a hotfix branch: $out" || ok "and no feature merge is named"
 x $REL verify 1.0.1 --hotfix; is "which clears release verify" 0
 x $REL finish 1.0.1 --hotfix; is "and the finish" 0 "plan token: "; t=$(tok <<<"$out")
 grep -q "task check" <<<"$out" && no "nothing was replaced, and the plan says: $out" || ok "whose plan has nothing to say about it"
@@ -66,10 +67,34 @@ x $DA review "done" --branch agent/rf --done "grep -q absent work.txt"; [ "$rc" 
 on release/1.1.0 git merge -q --no-ff -m "Merge by hand" agent/rf || no "setup: merge rf"
 x $REL finish 1.1.0; is "a failure in a commit of the release branch refuses" 1 "refused [task-check-failed]" "qargi review done --branch release/1.1.0 --done 'grep -q absent work.txt'"
 on release/1.1.0 work better mend2 || no "setup: mend2"
-x $DA review "done" --branch release/1.1.0 --done "test -e rf.txt" --why "the word was never asked for"; is "another check in its place, with a reason" 0 "task check: pass"
+x $DA review "done" --branch release/1.1.0 --done "test -e rf.txt" --why "the word was never asked for"; is "another check in its place, with a reason" 0 "task check: pass" "qargi release verify 1.1.0, then qargi release finish 1.1.0"
 x $REL verify 1.1.0; is "clears release verify" 0
 x $REL finish 1.1.0; is "and the plan names both" 0 "task checks of the lead:" "check replaced by the lead: grep -q absent work.txt -> test -e rf.txt (the word was never asked for)" "plan token: "
 x $REL finish 1.1.0 --plan "$(tok <<<"$out")" --approved go; is "the plan is applied with the owner's words" 0
 git -C "$R" rev-parse -q --verify refs/tags/1.1.0 >/dev/null && ok "and the release is tagged" || no "no tag 1.1.0"
+
+echo "== a release under a cut"
+$REL verify 1.2.0 >/dev/null 2>&1; x $REL plan 1.2.0 --allow-empty-notes; cut=$(tok <<<"$out"); [ -n "$cut" ] || no "setup: plan: $out"
+x $REL plan 1.2.0 --allow-empty-notes --plan "$cut" --approved "cut it"; [ "$rc" = 0 ] || no "setup: cut: $out"
+x $REL start 1.2.0 --allow-empty-notes --plan "$cut"; [ "$rc" = 0 ] || no "setup: start under the cut: $out"
+x $DA review "done" --branch release/1.2.0 --done "grep -q absent work.txt"; [ "$rc" = 1 ] || no "setup: the failure: $out"
+line() { printf -- '- one more line\n' >> CHANGELOG.md; git commit -qam "notes"; }
+on release/1.2.0 line || no "setup: line"
+x $REL fix 1.2.0 --record; is "a commit inside the cut" 0 "inside the cut"
+x $DA review "done" --branch release/1.2.0 --done true --why easier; is "an easier check in the place of the one that failed" 0 "task check: pass"
+$REL verify 1.2.0 >/dev/null 2>&1 || no "setup: verify 1.2.0"; was=$(refs)
+jq '.release.tag_sign = true' "$T/c/projects/app.json" > "$T/m" && cp "$T/c/projects/app.json" "$T/plain.json" && cat "$T/m" > "$T/c/projects/app.json"
+x $REL finish 1.2.0 --plan "$cut"; is "the cut does not cover it for a tag that the owner signs" 1 "refused [cut-not-covering]" "the lead replaced a task check"
+cat "$T/plain.json" > "$T/c/projects/app.json"
+x $REL finish 1.2.0 --plan "$cut"; is "nor without one" 1 "refused [cut-not-covering]" "the lead replaced a task check" "qargi release finish 1.2.0, then --plan and --approved"
+[ "$(refs)" = "$was" ] && ok "and no ref moved" || no "refs: $was / $(refs)"
+x $REL finish 1.2.0; is "the finish has a plan of its own" 0 "check replaced by the lead: grep -q absent work.txt -> true (easier)" "plan token: "; t=$(tok <<<"$out")
+x $REL finish 1.2.0 --plan "$t"; [ "$rc" != 0 ] && [ "$(refs)" = "$was" ] && ok "which takes words" || no "without words: rc=$rc $out"
+x $REL finish 1.2.0 --plan "$t" --approved "yes, with that check"; is "and is applied with them" 0
+git -C "$R" rev-parse -q --verify refs/tags/1.2.0 >/dev/null && ok "and tagged" || no "no tag 1.2.0"
+$REL verify 1.3.0 >/dev/null 2>&1; x $REL plan 1.3.0 --allow-empty-notes; cut=$(tok <<<"$out")
+$REL plan 1.3.0 --allow-empty-notes --plan "$cut" --approved "cut it" >/dev/null 2>&1; $REL start 1.3.0 --allow-empty-notes --plan "$cut" >/dev/null 2>&1; $REL verify 1.3.0 >/dev/null 2>&1
+x $REL finish 1.3.0 --plan "$cut"; is "a cut whose checks nobody replaced still covers its finish" 0
+git -C "$R" rev-parse -q --verify refs/tags/1.3.0 >/dev/null && ok "and tags it" || no "no tag 1.3.0"
 
 [ $fail = 0 ] && echo "task checks of a release: passed" || { echo "task checks of a release: FAILED"; exit 1; }

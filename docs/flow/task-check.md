@@ -78,7 +78,9 @@ These are the lead's acts; a member is refused.
 A replaced check counts as a weaker one, also when the new command passed and the content had changed. So `feature finish` of a feature that holds such a
 task is never automatic: it takes the owner's words (the condition [`tasks`](git-flow.md#without-your-words)), and the plan shows the old command, the new
 one and the reason. It takes none for it once the run has its first command again (`--done` with that command, `--why`) and passed it. For a branch without
-a run, another command after a failed one needs `--why` too, and counts the same. `qargi review merge` on a plain project always takes the owner's words.
+a run, another command after a failed one needs `--why` too, and counts the same. The approval of a [release cut](git-flow.md) does not cover it either:
+`release finish` then refuses the cut's token (`cut-not-covering`) and takes its own plan and the owner's words.
+`qargi review merge` on a plain project always takes the owner's words.
 
 In a project without features (the [plain](plain.md#work-on-a-document) methodology) `qargi review merge` asks for the pass. A merge by hand is caught
 afterwards: `qargi local clean` refuses a run without a verdict, and `qargi report` lists the runs whose work is in the long-lived branch without a pass.
@@ -159,5 +161,6 @@ can verify use [the exact-tree gate](gate.md).
   `qargi review done` yourself before you open it.
 - The check says that the command passes on this commit, on this machine. A branch that moved on meanwhile is covered by the whole-suite run before
   `feature finish`, not by this check.
-- A machine without a working sandbox gives no verdict, and there no task is merged. The row `task-check` of `qargi doctor PROJECT` says what is missing.
+- A machine without a working sandbox gives no verdict, and there no task is merged, and no release or hotfix is finished that holds a task without a
+  pass. The row `task-check` of `qargi doctor PROJECT` says what is missing.
 - The logs are kept until you remove them.
