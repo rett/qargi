@@ -192,7 +192,7 @@ def receipt_line(r):
 
 
 def report_answer(answer, verb, attempt=None):
-    """Prints the answer and returns the exit status: 0, 1 refused, 75 when a catch-up waits or no verified receipt of ATTEMPT came back."""
+    """Prints the answer and returns the exit status: 0, 1 refused or an unsigned error, 75 when a catch-up waits or no verified receipt of ATTEMPT came back."""
     v = answer["verdict"]
     for r in answer["receipts"]:
         print(esc(receipt_line(r)))
@@ -376,7 +376,8 @@ def derive(g, body):
 
 
 def plan_launch(env, m, mdigest, g, gdigest, body, spec_raw, item):
-    """The arguments of Gate.launch. What the broker would refuse is refused here, with its code and in its order, before a launch is signed or journaled."""
+    """The arguments of Gate.launch. A launch that contradicts the envelope or the pack is refused here, with the broker's code and in its order (section 6.2,
+    A5), before it is signed or journaled."""
     gen = env["generator"]
     if gen["pack"] != g["name"] or gen["pack_sha256"] != gdigest:
         raise Refused("PACK_MISMATCH", "the envelope names the generator %s (%s), and this is %s (%s)" % (gen["pack"], gen["pack_sha256"], g["name"], gdigest))

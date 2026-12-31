@@ -28,7 +28,7 @@ def refuse(code, pairs, verb):
 
 
 def load(name, role, verb):
-    """(exit status or None, medium, content hash, schema bytes, findings); with a status the refusal is already printed."""
+    """(exit status or None, medium, content hash, schema bytes); with a status the refusal is already printed."""
     if not M.SLUG.match(name):
         sys.stderr.write("qargi: %s: %s is not a medium name\n" % (verb, M.esc(name)))
         return 2, None, None, None

@@ -445,7 +445,8 @@ def held(ctx, rec):
 
 
 def origin_has(ctx, recs, branch, new):
-    """The commits that origin is known to have had at BRANCH: refs/remotes/origin/, and what an answer to a request made here says is there, not one it only names.
+    """The commits that origin is known to have had at BRANCH: refs/remotes/origin/, and what an answer to a request made here, or the person
+    who ended one, says is there, not one it only names.
     The scan of what is sent starts at these. Without NEW, the commit to request."""
     found = {r["req"]["new"] for r in recs if r["req"]["branch"] == branch and held(ctx, r)} | {tip(ctx, "refs/remotes/origin/" + branch)}
     for s in found - {None, new}:
