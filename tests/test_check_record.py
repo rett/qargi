@@ -3,7 +3,7 @@
 and is never imported. Skips when ssh-keygen or git is not installed.
 Run: python3 tests/test_check_record.py"""
 import hermetic  # first: scrubs the caller's environment
-import base64, hashlib, json, os, shutil, stat, subprocess, sys, tempfile, threading, unittest
+import base64, copy, hashlib, json, os, shutil, stat, subprocess, sys, tempfile, threading, unittest
 from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -1890,6 +1890,278 @@ class CiAcceptance(unittest.TestCase):
         self.assertEqual((m.records, m.files), ({}, [b'{}']))
         late = C.late_check(m, None)
         self.assertIn('not in the mirror', late('0' * 64))
+
+
+def golden(*path):
+    with open(os.path.join(GOLDEN, *path), 'rb') as f:
+        return f.read()
+
+
+GOLDEN_FILES = [('pass', '0000.pending.json'), ('pass', '0001.pass.json'), ('fail', '0000.pending.json'), ('fail', '0001.aborted.json'),
+                ('fail', '0002.pending.json'), ('fail', '0003.fail.json')]
+ORDER = 2 ** 252 + 27742317777372353535851937790883648493
+
+
+def unarmor(armored):
+    return base64.b64decode(b''.join(armored.split(b'\n')[1:-2]))
+
+
+def rearmor(blob, width=70, end=b'\n'):
+    text = base64.b64encode(blob)
+    return b'\n'.join([b'-----BEGIN SSH SIGNATURE-----'] + [text[i:i + width] for i in range(0, len(text), width)] + [b'-----END SSH SIGNATURE-----']) + end
+
+
+class RecordFile(unittest.TestCase):
+    """The one form of a record file. Every refusal is asked of the library and of the reference verifier."""
+
+    def test_golden_files(self):
+        line = golden('allowed_signers').decode().split()
+        trust = C.Trust({'allowed_signers': golden('allowed_signers'), 'sandbox_profiles': b'default %s\n' % DEFAULT_SHA.encode(), 'envs': b'none\n'})
+        self.assertEqual(len(GOLDEN_FILES), sum(len(os.listdir(os.path.join(GOLDEN, d))) for d in ('pass', 'fail')))
+        for path in GOLDEN_FILES:
+            with self.subTest(path):
+                data = golden(*path)
+                rec = C.read_record(data)
+                self.assertEqual((rec.obj, rec.sha, rec.statement), (flat(data), hsh(data), payload(data)))
+                self.assertEqual(rec.obj['result'], path[1].split('.')[1])
+                self.assertEqual(C.envelope(C.canonical(C.to_statement(rec.obj)), rec.sig), data)
+                self.assertIsNone(trust.verify_sig(line[0], rec.sig, rec.statement))
+
+    def test_the_shell_check_takes_what_the_library_writes(self):
+        w = World(self, signers=(A, B))
+        signers = write(os.path.join(w.tmp, 'signers'), w.trust_files['allowed_signers'])
+        for principal, final in ((A, 'pass'), (B, 'fail')):
+            for rel, data, sha256 in w.run(final, principal=principal)[1]:
+                path = os.path.join(w.ledger[principal].root, C.LEDGER_DIR, rel) if not os.path.isabs(rel) else rel
+                path = path if os.path.exists(path) else os.path.join(w.ledger[principal].root, rel)
+                p = subprocess.run(['sh', os.path.join(GOLDEN, 'check.sh'), path, signers], stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60)
+                self.assertEqual((p.returncode, p.stdout, sha(p.stdout)), (0, payload(data), sha256), p.stderr)
+
+    def both(self, w, key, data, name='0001.pass.json'):
+        """-> what the library says of DATA, which the verifier has to refuse as well."""
+        with self.assertRaises(ValueError) as e:
+            C.read_record(data)
+        w.put(key, name, file=data)
+        self.assertEqual(C.verify_key(w.ledger[A], key, w.trust()).verdict, 'invalid')
+        rc, out, err = verifier('key', w.ledger[A].keydir(key), '--repo', w.repo, '--trust-rev', w.b0)
+        self.assertEqual((rc, out.strip().splitlines()[-1]), (1, 'verdict invalid'), out + err)
+        return str(e.exception)
+
+    def test_other_forms_of_the_envelope(self):
+        w = World(self, signers=(A,))
+        key, out = w.run('pass')
+        good = out[1][1]
+        env, body = json.loads(good), payload(good)
+        text, sig = env['payload'].encode(), base64.b64decode(env['signatures'][0]['sig'])
+        blob = unarmor(sig)
+        self.assertEqual((rearmor(blob), sealed(body, sig), len(blob), len(sig)), (sig, good, 184, 310))
+
+        def written(obj):
+            return json.dumps(obj, separators=(',', ':')).encode()
+        self.assertEqual(written(env), good)
+        middle = blob.index(b'check-record/2') + 14
+        filled = blob[:middle] + b'\0\0\0\1x' + blob[middle + 4:]
+        s = (int.from_bytes(blob[-32:], 'little') + ORDER).to_bytes(32, 'little')
+        one = 'not an envelope in the one form'
+        for name, data, says in (
+                ('spaces', json.dumps(env).encode(), one), ('a newline at the end', good + b'\n', one), ('nothing', b'', one),
+                ('another order', written(dict(reversed(env.items()))), one), ('an extra field', written(dict(env, x=1)), one),
+                ('no signature', written(dict(env, signatures=[])), one), ('two signatures', written(dict(env, signatures=env['signatures'] * 2)), one),
+                ('a filled keyid', good.replace(b'"keyid":""', b'"keyid":"k"'), one), ('no keyid', good.replace(b'"keyid":"",', b''), one),
+                ('a field twice', good.replace(b'"keyid":""', b'"keyid":"","keyid":""'), one),
+                ('another payloadType', good.replace(b'vnd.in-toto', b'vnd.other'), one), ('an escape', good.replace(b'"sig"', b'"\\u0073ig"'), one),
+                ('URL-safe base64', good.replace(b'"sig":"', b'"sig":"-_'), one),
+                ('no padding', written(dict(env, payload=env['payload'].rstrip('=') if text.endswith(b'=') else env['payload'][:-1])), 'base64'),
+                ('other armor lines', sealed(body, rearmor(blob, 76)), 'not armored'), ('no newline after the armor', sealed(body, rearmor(blob, end=b'')), 'not armored'),
+                ('CRLF armor', sealed(body, sig.replace(b'\n', b'\r\n')), 'not armored'),
+                ('a filled reserved string', sealed(body, rearmor(filled)), 'nothing else in it'),
+                ('a byte more in the signature', sealed(body, rearmor(blob + b'\0')), ''),
+                ('S not below the group order', sealed(body, rearmor(blob[:-32] + s)), 'group order')):
+            with self.subTest(name):
+                self.assertIn(says, self.both(w, key, data))
+
+    def test_unused_bits_of_the_base64(self):
+        w = World(self, signers=(A,))
+        key, out = w.run('pass')
+        body, alphabet = payload(out[1][1]), b'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
+        good = sealed(body, w.sign(A, pae(body)))
+        self.assertTrue(good.endswith(b'=="}]}'))  # 310 bytes of armor leave two padding signs, whatever the statement
+        last = good[-7:-6]
+        self.assertIn('unused bits', self.both(w, key, good[:-7] + alphabet[alphabet.index(last) + 1:][:1] + good[-6:]))
+
+    def test_other_statements(self):
+        w = World(self, signers=(A,))
+        key, out = w.run('pass')
+        st = json.loads(payload(out[1][1]))
+
+        def signed(obj):
+            body = obj if isinstance(obj, bytes) else canon(obj)
+            return sealed(body, w.sign(A, pae(body)))
+
+        def but(*path, **to):
+            new = copy.deepcopy(st)
+            at = new
+            for p in path:
+                at = at[p]
+            at.update(to)
+            return new
+
+        def raw(old, new):
+            self.assertEqual(canon(st).count(old), 1, old)
+            return canon(st).replace(old, new)
+        self.assertEqual(signed(st), out[1][1])
+        commit, other = {'digest': {'gitCommit': w.s1}}, 'https://example.invalid/'
+        exit_ = b'"exit":%d' % st['predicate']['steps'][0]['exit']
+        seq = b'"ledgerSeq":%d' % st['predicate']['ledgerSeq']
+        for name, obj, says in (
+                ('another _type', but(_type=other), '_type is not'), ('another predicateType', but(predicateType=other), 'predicateType is not'),
+                ('an extra field', but(x=1), 'four fields'), ('no subject', but(subject=[]), 'subject is not'), ('two subjects', but(subject=[commit, commit]), 'subject is not'),
+                ('a name in the subject', but(subject=[dict(commit, name='x')]), 'subject is not'),
+                ('a second digest', but('subject', 0, 'digest', sha1=w.s1), 'subject is not'), ('a sha1 digest only', but(subject=[{'digest': {'sha1': w.s1}}]), 'subject is not'),
+                ('a short commit', but(subject=[{'digest': {'gitCommit': w.s1[:12]}}]), 'not an oid'),
+                ('an extra field of the predicate', but('predicate', schema='check-record/2'), 'predicate'),
+                ('a field of version 1', but('predicate', 'key', checks_digest='0' * 64), 'key'), ('parents that are no list', but('predicate', parents=w.b0), ''),
+                ('2^53', raw(seq, b'"ledgerSeq":9007199254740992'), ''), ('-1', raw(seq, b'"ledgerSeq":-1'), ''), ('1.0', raw(seq, b'"ledgerSeq":1.0'), ''),
+                ('1e0', raw(seq, b'"ledgerSeq":1e0'), ''), ('01', raw(seq, b'"ledgerSeq":01'), ''), ('exit 256', raw(exit_, b'"exit":256'), ''),
+                ('exit -1', raw(exit_, b'"exit":-1'), ''),
+                ('a newline at the end', canon(st) + b'\n', 'canonical'), ('a field twice', raw(seq, seq + b',' + seq), '')):
+            with self.subTest(name):
+                self.assertIn(says, self.both(w, key, signed(obj)))
+
+    def test_the_greatest_integer(self):
+        w = World(self, signers=(A,))
+        _, out = w.run('pass')
+        obj = dict(flat(out[1][1]), ledger_seq=2 ** 53 - 1)
+        body = canon(statement(obj))
+        self.assertEqual(C.read_record(sealed(body, w.sign(A, pae(body)))).obj, obj)
+
+    def test_signatures_that_sign_no_record(self):
+        """M8. An allowed_signers line can only hold an ssh-ed25519 key, so the kind is refused before any trust is asked."""
+        w = World(self, signers=(A,))
+        key, out = w.run('pass')
+        body = payload(out[1][1])
+        for flags in (1, 5):
+            self.assertIn('security keys and certificates sign no record',
+                          self.both(w, key, sealed(body, forge_sig('sk-ed25519', 'check-record/2', flags, pae(body)))))
+        ca, kf = os.path.join(w.tmp, 'ca'), os.path.join(w.tmp, 'kc')
+        subprocess.run(['ssh-keygen', '-q', '-t', 'ed25519', '-N', '', '-f', ca], check=True, timeout=60)
+        shutil.copy(w.keyfile[A], kf)
+        shutil.copy(w.keyfile[A] + '.pub', kf + '.pub')
+        subprocess.run(['ssh-keygen', '-q', '-s', ca, '-I', 'x', '-n', A, kf + '.pub'], check=True, timeout=60)
+        msg = write(os.path.join(w.tmp, 'm'), pae(body))
+        subprocess.run(['ssh-keygen', '-q', '-Y', 'sign', '-n', 'check-record/2', '-f', kf + '-cert.pub', msg], check=True, timeout=60)
+        with open(msg + '.sig', 'rb') as f:
+            self.assertIn('security keys and certificates sign no record', self.both(w, key, sealed(body, f.read())))
+
+    def test_the_type_file(self):
+        """The address is in one file; without it nothing is read or written."""
+        with mock.patch.object(C, 'TYPE_FILE', '/nonexistent/predicate-type'):
+            C.predicate_type.cache_clear()
+            self.addCleanup(C.predicate_type.cache_clear)
+            with self.assertRaisesRegex(C.UsageError, 'predicate-type'):
+                C.read_record(golden('pass', '0001.pass.json'))
+
+
+class OldRecords(unittest.TestCase):
+    """Records of version 1: looked up by name, never read."""
+
+    def setUp(self):
+        self.w = World(self, signers=(A, B))
+        self.key, _ = self.w.run('pass')
+        self.w.push(self.w.tree_of(self.w.s1), self.w.mirror_files(A, self.key))
+        self.tree = self.key.tree
+        self.at = '%s/%s/none/%s/0001.fail.json' % (self.key.base, 'e' * 64, B)
+
+    def commit(self, files, *parents):
+        """-> a commit in the repository with FILES, and nothing else in it checked."""
+        w = self.w
+        idx = os.path.join(w.tmp, 'old-index')
+        if os.path.exists(idx):
+            os.unlink(idx)
+        for path, data in files.items():
+            git(w.repo, 'update-index', '--add', '--cacheinfo', '100644,%s,%s' % (git(w.repo, 'hash-object', '-w', '--stdin', data=data), path), GIT_INDEX_FILE=idx)
+        tree = git(w.repo, 'write-tree', GIT_INDEX_FILE=idx) if files else git(w.repo, 'mktree', data=b'')
+        return git(w.repo, 'commit-tree', tree, '-m', 'old', *[x for p in parents for x in ('-p', p)])
+
+    def old(self, oid):
+        git(self.w.repo, 'update-ref', 'refs/check-record/1/' + self.tree, oid)
+
+    def ci(self, accepted, says=()):
+        return self.w.ci_both(self.w.s1, self.key.digest, accepted=accepted, verdict='pass', says=says)
+
+    def test_ci(self):
+        self.ci(True)
+        first = self.commit({self.at: b'{}'})
+        plain = self.commit({'x': b''})
+        base = self.key.base
+        for name, tip, accepted in (
+                ('there', first, False), ('taken away on top (M1)', self.commit({}, first), False),
+                ('only under a second parent (M1)', self.commit({}, plain, first), False),
+                ('a pass', self.commit({self.at.replace('fail', 'pass'): b'{}'}), False), ('another file below', self.commit({base + '/x/none/y/z': b''}), False),
+                ('no record at all', plain, True), ('another base', self.commit({self.at.replace(base, 'b' * 40): b'{}'}), True),
+                ('another env', self.commit({self.at.replace('/none/', '/e2e/'): b'{}'}), True)):
+            with self.subTest(name):
+                self.old(tip)
+                self.ci(accepted, ['item 12'] if not accepted else [])
+
+    def test_a_ref_that_cannot_be_read(self):
+        """No decision, or a rejection, but never an acceptance."""
+        w = self.w
+        blob = git(w.repo, 'hash-object', '-w', '--stdin', data=b'x')
+        tree = git(w.repo, 'mktree', data=b'')
+        tip = git(w.repo, 'rev-parse', 'refs/check-record/2/' + self.tree)
+        for oid in (blob, tree, '0' * 39 + '1'):
+            with self.subTest(oid):
+                try:
+                    self.assertFalse(w.git.ci(w.s1, self.key.digest, 'none', w.b0, tip=tip, old_tip=oid)[0].accepted)
+                except C.UsageError:
+                    pass
+                rc, out, err = verifier('ci', '--repo', w.repo, '--commit', w.s1, '--digest', self.key.digest, '--env', 'none', '--target', w.b0,
+                                        '--require-objects', '--record-ref', tip, '--old-record-ref', oid)
+                self.assertIn(rc, (1, 2), out + err)
+
+    def test_the_decision_is_for_the_given_ids(self):
+        """N3: what is on the server, or in the local refs, does not count beside the ids that are handed in."""
+        w = self.w
+        tip = git(w.repo, 'rev-parse', 'refs/check-record/2/' + self.tree)
+        old = self.commit({self.at: b'{}'})
+        self.old(old)
+        git(w.repo, 'update-ref', 'refs/check-record/2/' + self.tree, self.commit({'x': b''}))
+        self.assertTrue(w.git.ci(w.s1, self.key.digest, 'none', w.b0, tip=tip, old_tip=None)[0].accepted)
+        self.assertFalse(w.git.ci(w.s1, self.key.digest, 'none', w.b0, tip=tip, old_tip=old)[0].accepted)
+        self.assertFalse(w.git.ci(w.s1, self.key.digest, 'none', w.b0, tip=None, old_tip=None)[0].accepted)
+
+    def test_the_ledger(self):
+        root = self.w.ledger[A].root
+        self.assertEqual(C.old_records(root, self.tree, self.key.base, 'none'), [])
+        for tree, base, env, name, there in ((self.tree, self.key.base, 'none', '0001.fail.json', True), (self.tree, self.key.base, 'none', '0000.pending.json', True),
+                                             (self.tree, 'root', 'none', '0001.fail.json', False), (self.tree, self.key.base, 'e2e', '0001.fail.json', False),
+                                             ('c' * 40, self.key.base, 'none', '0001.fail.json', False), (self.tree, self.key.base, 'none', 'lock', False)):
+            with self.subTest((tree, base, env, name)):
+                path = write(os.path.join(root, 'check-record-1', tree, base, 'e' * 64, env, name), b'not read')
+                self.assertEqual(C.old_records(root, self.tree, self.key.base, 'none'), [path] if there else [])
+                os.unlink(path)
+        write(os.path.join(root, 'check-record-1', self.tree, 'root', 'e' * 64, 'none', '0001.fail.json'), b'')
+        self.assertEqual(len(C.old_records(root, self.tree, None, 'none')), 1)
+
+    def test_a_ledger_that_cannot_be_listed(self):
+        root = self.w.ledger[A].root
+        path = write(os.path.join(root, 'check-record-1', self.tree, self.key.base, 'e' * 64, 'none', '0000.pending.json'), b'')
+        env = os.path.dirname(path)
+        for d in (env, os.path.dirname(os.path.dirname(env)), os.path.join(root, 'check-record-1')):
+            with self.subTest(d):
+                os.rename(d, d + '.away')
+                os.symlink(d + '.gone', d)
+                with self.assertRaises(OSError):
+                    C.old_records(root, self.tree, self.key.base, 'none')
+                os.unlink(d)
+                os.mkdir(d, 0)
+                if os.geteuid() != 0:
+                    with self.assertRaises(OSError):
+                        C.old_records(root, self.tree, self.key.base, 'none')
+                os.rmdir(d)
+                os.rename(d + '.away', d)
+                self.assertEqual(C.old_records(root, self.tree, self.key.base, 'none'), [path])
 
 
 class GcSubjects(unittest.TestCase):

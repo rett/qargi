@@ -1672,12 +1672,15 @@ def _safe_relpath(rel):
 def old_records(ledger_root, tree, base, env):
     """-> the paths of the records of version 1 for (TREE, BASE, any checks digest, ENV) in the ledger. The names decide and no file is opened: a fail of
     version 1 must not disappear, and this program has no reader for it. OSError when a directory cannot be listed: then it is not known."""
-    top = os.path.join(ledger_root, OLD_LEDGER_DIR, tree, base or 'root')
-    out = []
-    for digest in _names(top):
-        d = os.path.join(top, digest, env)
-        out += [os.path.join(d, n) for n in _names(d) if REC_NAME_RE.fullmatch(n)]
-    return out
+    def names(*parts):
+        d = ledger_root
+        for p in parts:
+            d = os.path.join(d, p)
+            if os.path.islink(d):
+                os.stat(d)  # a link to nothing, such as a ledger on a disk that is not mounted, is not an empty ledger
+        return _names(d)
+    top = (OLD_LEDGER_DIR, tree, base or 'root')
+    return [os.path.join(ledger_root, *top, digest, env, n) for digest in names(*top) for n in names(*top, digest, env) if REC_NAME_RE.fullmatch(n)]
 
 
 def old_record_why(path, where):

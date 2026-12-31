@@ -372,19 +372,20 @@ class Signers(Base):
                 M.signers_remove(self.signers, bad)
 
 
-CR = 'check-record/1'
+CR = 'check-record/2'
 MIB = 1024 * 1024
-BAD_NS = ('', '/', 'check-record//1', '/check-record/1', 'check-record/1/', 'Check-record/1', 'check-record/.1', 'check-record/-1',
-          '.check-record', '-check-record', 'check record/1', 'check-record/1\n', 'check-record/1\x00', 'check-record/1,qargi-marshal',
-          'qargi-marshal,check-record/1', '*', 'check-record/*', 'check-record/1"', '!qargi-marshal', 'check-record/1 ', 'сheck-record/1',
-          'a' * 65, 'a/' * 32 + 'b', None, b'check-record/1', ['check-record/1'], 1)
+CAP = MIB + len(b'DSSEv1 28 application/vnd.in-toto+json 1048576 ')  # a statement of 1 MiB with the head that is signed with it
+BAD_NS = ('', '/', 'check-record//2', '/check-record/2', 'check-record/2/', 'Check-record/2', 'check-record/.1', 'check-record/-1',
+          '.check-record', '-check-record', 'check record/2', 'check-record/2\n', 'check-record/2\x00', 'check-record/2,qargi-marshal',
+          'qargi-marshal,check-record/2', '*', 'check-record/*', 'check-record/2"', '!qargi-marshal', 'check-record/2 ', 'сheck-record/2',
+          'a' * 65, 'a/' * 32 + 'b', None, b'check-record/2', ['check-record/2'], 1)
 
 
-# spec check-record/1 sections 10 and 10.1, fixtures S04 and V13
+# spec check-record/2 sections 10 and 10.1, fixtures S04 and V13
 class CheckRecordNamespace(Base):
     def setUp(self):
         super().setUp()
-        self.crline = self.line.replace('namespaces="qargi-marshal"', 'namespaces="check-record/1"')
+        self.crline = self.line.replace('namespaces="qargi-marshal"', 'namespaces="check-record/2"')
         self.assertNotEqual(self.crline, self.line)
         self.crsigners = os.path.join(self.tmp, 'trust', 'allowed_signers')
         M.signers_add(self.crsigners, self.crline, CR)
@@ -395,27 +396,27 @@ class CheckRecordNamespace(Base):
 
     def test_the_constants(self):
         self.assertEqual(M.CHECK_RECORD_NS, CR)
-        self.assertEqual((M.max_payload(M.NS), M.max_payload(CR)), (8192, MIB))
+        self.assertEqual((M.max_payload(M.NS), M.max_payload(CR)), (8192, CAP))
         self.assertEqual(M.MAX_ARMOR, 2048)
-        for other in ('other-ns', 'check-record/2', 'check-record', 'qargi-marshal-r2', None, ['x'], b'check-record/1'):
+        for other in ('other-ns', 'check-record/1', 'check-record', 'qargi-marshal-r2', None, ['x'], b'check-record/2'):
             self.assertEqual(M.max_payload(other), 8192, repr(other))
 
-    def test_a_one_mib_record_signs_and_verifies(self):
-        rec = self.record(MIB)
-        self.assertEqual(len(rec), MIB)
+    def test_a_full_size_record_signs_and_verifies(self):
+        rec = self.record(CAP)
+        self.assertEqual(len(rec), CAP)
         arm = M.sign(rec, self.key, CR)
         self.assertLessEqual(len(arm), M.MAX_ARMOR)
         self.assertEqual(M.verify(rec, arm, self.crsigners, 'alice@laptop', CR), (True, ''))
         self.assertFalse(M.verify(rec[:-1] + b'!', arm, self.crsigners, 'alice@laptop', CR)[0])
         self.assertFalse(M.verify(rec[:-1], arm, self.crsigners, 'alice@laptop', CR)[0])
 
-    def test_over_one_mib_is_refused_under_check_record(self):
+    def test_over_the_size_is_refused_under_check_record(self):
         with self.assertRaises(M.SignError) as c:
-            M.sign(self.record(MIB + 1), self.key, CR)
-        self.assertIn('%d bytes' % MIB, str(c.exception))
-        arm = M.sign(self.record(MIB), self.key, CR)
-        self.assertEqual(M.verify(self.record(MIB) + b' ', arm, self.crsigners, 'alice@laptop', CR),
-                         (False, 'the signed payload is empty or over %d bytes' % MIB))
+            M.sign(self.record(CAP + 1), self.key, CR)
+        self.assertIn('%d bytes' % CAP, str(c.exception))
+        arm = M.sign(self.record(CAP), self.key, CR)
+        self.assertEqual(M.verify(self.record(CAP) + b' ', arm, self.crsigners, 'alice@laptop', CR),
+                         (False, 'the signed payload is empty or over %d bytes' % CAP))
         with self.assertRaises(M.SignError):
             M.sign(b'', self.key, CR)
 
@@ -443,7 +444,7 @@ class CheckRecordNamespace(Base):
         self.assertFalse(M.verify(rec, check, self.crsigners, 'alice@laptop')[0])
         both = os.path.join(self.tmp, 'both.signers')
         with open(both, 'w') as f:
-            f.write(self.line.replace('namespaces="qargi-marshal"', 'namespaces="qargi-marshal,check-record/1"') + '\n')
+            f.write(self.line.replace('namespaces="qargi-marshal"', 'namespaces="qargi-marshal,check-record/2"') + '\n')
         self.assertTrue(M.verify(rec, marshal, both, 'alice@laptop')[0])
         self.assertTrue(M.verify(rec, check, both, 'alice@laptop', CR)[0])
         ok, why = M.verify(rec, marshal, both, 'alice@laptop', CR)
@@ -509,8 +510,8 @@ class CheckRecordNamespace(Base):
             M.signers_add(self.crsigners, self.line, CR)
         with self.assertRaises(M.SignError):
             M.signers_add(self.signers, self.crline)
-        for bad in (self.crline.replace('check-record/1', 'check-record/1,qargi-marshal'), self.crline.replace('check-record/1', 'check-record/*'),
-                    self.crline.replace('check-record/1', 'check-record/1x'), self.crline.replace('"check-record/1"', 'check-record/1'),
+        for bad in (self.crline.replace('check-record/2', 'check-record/2,qargi-marshal'), self.crline.replace('check-record/2', 'check-record/*'),
+                    self.crline.replace('check-record/2', 'check-record/2x'), self.crline.replace('"check-record/2"', 'check-record/2'),
                     self.crline.replace('ssh-ed25519', 'ssh-rsa'), self.crline + '\n' + self.crline):
             with self.assertRaises(M.SignError, msg=repr(bad)):
                 M.signers_add(os.path.join(self.tmp, 'new.signers'), bad, CR)
@@ -523,7 +524,7 @@ class CheckRecordNamespace(Base):
         key = self.line.split()[-1]
         f = os.path.join(self.tmp, 'by-hand.signers')
         bad = ['bob namespaces="qargi-marshal" ssh-ed25519 %s\tnote' % key, ' bob namespaces="qargi-marshal" ssh-ed25519 %s' % key, 'bob ssh-ed25519 %s' % key,
-               '* namespaces="qargi-marshal,check-record/1" ssh-ed25519 %s' % key, 'bob namespaces="qargi-marshal" ssh-ed25519 %s\x0b\u2028x' % key]
+               '* namespaces="qargi-marshal,check-record/2" ssh-ed25519 %s' % key, 'bob namespaces="qargi-marshal" ssh-ed25519 %s\x0b\u2028x' % key]
         with open(f, 'w', encoding='utf-8') as h:
             h.write('\n'.join([self.line, '', '  # note', self.crline] + bad) + '\n')
         got = M.signers_unread(f)
@@ -940,15 +941,15 @@ class Cli(unittest.TestCase):
     def test_check_record_namespace(self):
         rc, out, err = self.run_cli('keygen', '--key', self.key, '--principal', 'alice@laptop')
         self.assertEqual((rc, err), (0, ''))
-        crline = out.decode().strip().replace('namespaces="qargi-marshal"', 'namespaces="check-record/1"')
+        crline = out.decode().strip().replace('namespaces="qargi-marshal"', 'namespaces="check-record/2"')
         trust = os.path.join(self.tmp, 'allowed_signers')
         self.assertEqual(self.run_cli('signers', 'add', '--file', trust, '--line', crline, '--ns', CR)[:3:2], (0, ''))
         self.assertEqual(self.run_cli('signers', 'add', '--file', trust, '--line', crline)[0], 2)
         self.assertEqual(self.run_cli('signers', 'list', '--file', trust)[1], b'')
         rc, out, _ = self.run_cli('signers', 'list', '--file', trust, '--ns', CR)
         self.assertEqual((rc, out.decode().split()[0]), (0, 'alice@laptop'))
-        rec = b'{"pad":"' + b'y' * (MIB - 10) + b'"}'
-        self.assertEqual(len(rec), MIB)
+        rec = b'{"pad":"' + b'y' * (CAP - 10) + b'"}'
+        self.assertEqual(len(rec), CAP)
         rc, arm, err = self.run_cli('sign', '--key', self.key, '--ns', CR, stdin=rec)
         self.assertEqual((rc, err), (0, ''))
         sig = os.path.join(self.tmp, 'sig')
@@ -960,11 +961,11 @@ class Cli(unittest.TestCase):
         self.assertEqual(self.run_cli('verify', '--signers', trust, '--principal', 'alice@laptop', '--sig', sig, '--ns', CR, stdin=rec + b' ')[0], 1)
         rc, out, err = self.run_cli('sign', '--key', self.key, '--ns', CR, stdin=rec + b' ')
         self.assertEqual((rc, out), (2, b''))
-        self.assertIn('%d bytes' % MIB, err)
+        self.assertIn('%d bytes' % CAP, err)
         rc, out, err = self.run_cli('sign', '--key', self.key, stdin=b'x' * 8193)
         self.assertEqual((rc, out), (2, b''))
         self.assertIn('8192 bytes', err)
-        for bad in ('check-record//1', 'check-record/1,qargi-marshal', '/x', 'x/'):
+        for bad in ('check-record//2', 'check-record/2,qargi-marshal', '/x', 'x/'):
             rc, out, err = self.run_cli('sign', '--key', self.key, '--ns', bad, stdin=b'payload')
             self.assertEqual((rc, out), (2, b''), bad)
             self.assertIn('not a namespace', err)

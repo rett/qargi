@@ -23,7 +23,6 @@ run() { "$@" >"$T/o" 2>"$T/e"; RC=$?; LAST=$(tail -n 1 "$T/o"); }
 shown() { sed 's/^/    | /' "$T/o" "$T/e" | tail -n 12; }
 stm() { jq -r .payload "$1" | base64 -d; }          # the statement of a record file
 rj() { stm "$2" | jq -r ".predicate | $1"; }      # rj FILTER FILE
-sub() { stm "$1" | jq -r '.subject[0].digest.gitCommit'; }
 word() { [[ $LAST =~ ^check-record/2\ $1\  ]]; }
 
 g() { env GIT_AUTHOR_NAME=T GIT_AUTHOR_EMAIL=t@example.invalid GIT_COMMITTER_NAME=T GIT_COMMITTER_EMAIL=t@example.invalid git -C "$R" "$@"; }
@@ -682,6 +681,118 @@ sys.stdout.buffer.write(gate.git(sys.argv[2], "check-attr", "eol", "one.txt", cl
 else
   echo "skip the machine's attributes file: a mount namespace (bwrap) is not available here"
 fi
+
+# records of version 1 for the same tree, base and env refuse every digest; nothing opens them
+old_at() { printf '%s/check-record-1/%s/%s/%s/%s/%s' "$1" "$2" "$3" "$(printf 'e%.0s' {1..64})" "$4" "$5"; }
+plant_old() { mkdir -p "$(dirname "$1")" && echo 'not opened' > "$1"; }
+sees_old() {  # WHAT: refused with the place of the record and the way on
+  { [ "$RC" = 1 ] && word "$1" && grep -qF "$2" "$T/e" && grep -qF 'change the content of the commit, or put it on another base' "$T/e"; } && ok "$3" || { no "$3 (rc=$RC)"; shown; }
+}
+for res in fail pass pending; do
+  l=$T/LO-$res; f=$(old_at "$l" "$TREE_S1" "$B0" none "0001.$res.json"); plant_old "$f"
+  run rgate "$l" --checks "$T/pass"; sees_old refused "$f" "run beside a $res of version 1: refused"
+  [ -z "$(find "$l/check-record-2" -name '*.json' 2>/dev/null)" ] && [ "$(cat "$f")" = 'not opened' ] || no "a record was written or changed beside version 1"
+  run gate check --repo "$R" --ledger "$l" --commit "$S1" --checks "$T/pass"; sees_old refused "$f" "check beside a $res of version 1: refused"
+done
+l=$T/LO2; run rgate "$l" --checks "$T/pass"; f=$(old_at "$l" "$TREE_S1" "$B0" none 0001.pass.json); plant_old "$f"
+run gate check --repo "$R" --ledger "$l" --commit "$S1" --checks "$T/pass"; sees_old refused "$f" "a pass of version 1 beside a pass of version 2: refused"
+l=$T/LO3; plant_old "$(old_at "$l" "$TREE_S1" "$S1" none 0001.fail.json)"; plant_old "$(old_at "$l" "$TREE_S1" "$B0" e2e 0001.fail.json)"; plant_old "$(old_at "$l" "$S1" "$B0" none 0001.fail.json)"
+run rgate "$l" --checks "$T/pass"
+{ [ "$RC" = 0 ] && word pass; } && ok "records of version 1 for another base, env or tree do not count" || { no "run beside other records of version 1 (rc=$RC)"; shown; }
+l=$T/LO4; mkdir -p "$l"; ln -s "$T/nowhere" "$l/check-record-1"
+for v in "run --private-root $PR --key $KEY --profiles $P --sandbox none" check; do
+  # shellcheck disable=SC2086
+  run gate $v --repo "$R" --ledger "$l" --commit "$S1" --checks "$T/pass"
+  { [ "$RC" = 1 ] && word error && grep -q 'record of version 1 .*cannot be told' "$T/e" && [ -z "$(recs_of "$l")" ]; } && ok "gate ${v%% *} with a ledger of version 1 that cannot be listed: error, nothing written" || { no "unlistable version 1, ${v%% *} (rc=$RC)"; shown; }
+done
+bo=$T/remo.git; mkbare "$bo" || no "cannot make $bo"
+OLDREF=refs/check-record/1/$TREE_S1
+ocommit() {  # PATH PARENT...: a commit in $bo whose tree has PATH, or nothing when it is empty
+  local p=$1 t x=$T/old.idx a=(); shift; rm -f "$x"
+  if [ -n "$p" ]; then GIT_INDEX_FILE=$x git -C "$bo" update-index --add --cacheinfo "100644,$(echo x | git -C "$bo" hash-object -w --stdin),$p"; t=$(GIT_INDEX_FILE=$x git -C "$bo" write-tree)
+  else t=$(git -C "$bo" mktree </dev/null); fi
+  for c in "$@"; do a+=(-p "$c"); done
+  env GIT_AUTHOR_NAME=T GIT_AUTHOR_EMAIL=t@example.invalid GIT_COMMITTER_NAME=T GIT_COMMITTER_EMAIL=t@example.invalid git -C "$bo" commit-tree "$t" "${a[@]}" -m old
+}
+op=$B0/$(printf 'e%.0s' {1..64})/none/$PA/0001.fail.json
+o1=$(ocommit "$op"); o2=$(ocommit '' "$o1"); o3=$(ocommit '' "$(ocommit x)" "$o1")
+n=0; while read -r tip what; do
+  n=$((n + 1)); git -C "$bo" update-ref "$OLDREF" "$tip"
+  run rgate "$T/LOR$n" --checks "$T/pass" --remote "$bo"; sees_old refused "$op" "run --remote, $what: refused"
+  [ -z "$(recs_of "$T/LOR$n")$(rtip "$bo")" ] || no "records written or pushed beside version 1"
+done <<EOF
+$o1 a fail of version 1 on the remote
+$o2 a fail of version 1 that a commit on top took away
+$o3 a fail of version 1 only under the second parent of a merge
+EOF
+git -C "$bo" update-ref "$OLDREF" "$(echo x | git -C "$bo" hash-object -w --stdin)"
+run rgate "$T/LOB" --checks "$T/pass" --remote "$bo"
+{ [ "$RC" = 1 ] && word error && [ -z "$(recs_of "$T/LOB")$(rtip "$bo")" ]; } && ok "run --remote, a ref of version 1 that is no commit: error, nothing written or pushed" || { no "blob in the ref of version 1 (rc=$RC)"; shown; }
+git -C "$bo" update-ref -d "$OLDREF"; git -C "$bo" update-ref "refs/heads/$OLDREF" "$o1"
+run rgate "$T/LOH" --checks "$T/pass" --remote "$bo"
+{ [ "$RC" = 0 ] && word pass && [ -n "$(rtip "$bo")" ]; } && ok "a branch whose name only ends in the ref of version 1 does not count" || { no "look-alike ref (rc=$RC)"; shown; }
+
+mo() {  # LEDGER STEP ARGS...: a merge whose step runs the shell text STEP
+  local l=$1; printf 'a %s\n' "$2" > "$T/mo.checks"; shift 2; g update-ref refs/heads/tgto "$S1"
+  run gate merge --repo "$R" --ledger "$l" --private-root "$PR" --key "$KEY" --profiles "$P" --checks "$T/mo.checks" --into tgto --from src "$@" -- "$T/merger" "$R" tgto '{expect-commit}' '{expect-base}'
+}
+unmoved() { [ "$(g rev-parse tgto)" = "$S1" ] || no "the target moved: $1"; }
+f=$(old_at "$T/LMO1" "$MT" "$S1" none 0001.fail.json); plant_old "$f"
+mo "$T/LMO1" true --sandbox none; sees_old refused "$f" "merge beside a fail of version 1: refused"; unmoved "version 1"
+[ -z "$(find "$T/LMO1/check-record-2" -name '*.json' 2>/dev/null)" ] || no "the merge beside version 1 wrote a record"
+f=$(old_at "$T/LMO2" "$MT" "$S1" none 0001.fail.json)
+mo "$T/LMO2" "mkdir -p '$(dirname "$f")'; echo x > '$f'" --sandbox none; sees_old refused "$f" "merge, a fail of version 1 comes into the ledger during the step: refused"; unmoved "version 1 during the step"
+mo "$T/LMO3" "mkdir -p '$T/LMO3'; ln -s nowhere '$T/LMO3/check-record-1'" --sandbox none
+{ [ "$RC" = 1 ] && word refused; } && ok "merge, a ledger of version 1 that cannot be listed before the landing: refused" || { no "merge with an unlistable version 1 (rc=$RC)"; shown; }; unmoved "unlistable version 1"
+mo "$T/LMO4" true --sandbox none; { [ "$RC" = 0 ] && word merged; } && ok "(setup) the same merge without them lands" || { no "merge without version 1 (rc=$RC)"; shown; }
+if command -v bwrap >/dev/null && bwrap --unshare-user --unshare-pid --dev-bind / / true 2>/dev/null; then
+  mlate() {  # LEDGER REMOTE SCRIPT ARGS: SCRIPT runs right after the pass, before the push
+    python3 -I -c 'import subprocess, sys
+sys.path.insert(0, sys.argv[1])
+import gate as G
+real, script = G.remote_push, sys.argv[2]
+def push(*a, **k):
+    subprocess.run(["sh", "-c", script], check=True)
+    return real(*a, **k)
+G.remote_push = push
+sys.exit(G.main(sys.argv[3:]))' "$ROOT/lib" "$3" merge --repo "$R" --ledger "$1" --private-root "$PR" --key "$KEY" --profiles "$P" --checks "$T/pass" --sandbox default --remote "$2" \
+      --into tgto --from src -- "$T/merger" "$R" tgto '{expect-commit}' '{expect-base}'
+  }
+  g update-ref refs/heads/tgto "$S1"; bo=$T/remo2.git; mkbare "$bo" || no "cannot make $bo"
+  o1=$(ocommit "$S1/$(printf 'e%.0s' {1..64})/none/$PA/0001.fail.json")
+  run mlate "$T/LMO5" "$bo" "git -C '$bo' update-ref refs/check-record/1/$MT $o1"
+  sees_old refused "refs/check-record/1/$MT" "merge --remote, a fail of version 1 comes onto the remote before the push: refused"; unmoved "version 1 on the remote"
+  bo=$T/remo3.git; mkbare "$bo" || no "cannot make $bo"
+  g update-ref "refs/check-record/2/$MT" "$B0"
+  run mlate "$T/LMO6" "$bo" true
+  { [ "$RC" = 0 ] && word merged; } && ok "merge --remote decides on what the server has, not on a stale ref of the repository" || { no "stale local record ref (rc=$RC)"; shown; }
+  g update-ref -d "refs/check-record/2/$MT"
+  g update-ref refs/heads/tgto "$S1"; bo=$T/remo4.git; mkbare "$bo" || no "cannot make $bo"; git -C "$bo" update-ref refs/check-record/2 "$B0"
+  run mlate "$T/LMO7" "$bo" true
+  { [ "$RC" = 1 ] && word refused && grep -q 'not pushed' "$T/e"; } && ok "merge --remote where a ref named refs/check-record/2 takes the place of the record refs: refused" || { no "a ref in the way (rc=$RC)"; shown; }; unmoved "a ref in the way"
+  run rgate "$T/LMO8" --checks "$T/pass" --remote "$bo"
+  { [ "$RC" = 0 ] && word pass && grep -q 'not pushed' "$T/e"; } && ok "and run --remote says that nothing was pushed" || { no "run with a ref in the way (rc=$RC)"; shown; }
+else
+  echo "skip gate merge --remote beside records of version 1: unprivileged namespaces (bwrap) are not available here"
+fi
+
+# a trust set of version 1 is no trust set; without the file of the predicate type nothing starts
+mkdir -p "$T/trust3"; sed 's,check-record/2,check-record/1,' "$R/.check-record/allowed_signers" > "$T/trust3/allowed_signers"; cp "$R/.check-record/sandbox_profiles" "$R/.check-record/envs" "$T/trust3/"
+run rgate "$T/LT1" --checks "$T/pass" --trust "$T/trust3"
+{ [ "$RC" = 2 ] && [ ! -e "$T/LT1" ]; } && ok "a trust set of version 1: exit 2, nothing written" || { no "trust set of version 1 (rc=$RC)"; shown; }
+mkdir -p "$T/notype" && cp -r "$ROOT/lib" "$T/notype/lib"
+run python3 -I "$T/notype/lib/gate.py" run --repo "$R" --ledger "$T/LT2" --private-root "$PR" --key "$KEY" --profiles "$P" --commit "$S1" --sandbox none --checks "$T/pass"
+{ [ "$RC" = 2 ] && [ -z "$LAST" ] && grep -q 'predicate-type' "$T/e" && [ ! -e "$T/LT2" ]; } && ok "an installation without the predicate type: exit 2, nothing written" || { no "no predicate type (rc=$RC)"; shown; }
+
+# what the gate writes, judged by the reference verifier and by the check with ssh-keygen alone
+g cat-file -e "$S1" && for l in "$T/LR1" "$T/LMO4" "$T/LS3"; do
+  while IFS= read -r kd; do
+    run python3 -I "$CRD/verify-record.py" key "$kd" --repo "$R" --require-objects
+    { [ "$RC" = 0 ] && [ "$(grep -c '^ok ' "$T/o")" = "$(recs_of "$kd" | wc -l)" ]; } && ok "the reference verifier takes the records of ${kd##*/check-record-2/}" || { no "the reference verifier on $kd (rc=$RC)"; shown; }
+    while IFS= read -r f; do sh "$CRD/golden/check-record-2/check.sh" "$f" "$R/.check-record/allowed_signers" 2>"$T/e" | cmp -s - <(stm "$f") || { no "check.sh on $f"; sed 's/^/    | /' "$T/e"; }; done < <(recs_of "$kd")
+  done < <(recs_of "$l" | xargs -r -n 1 dirname | sort -u)
+  run python3 -I "$CRD/verify-record.py" audit "$l"; [ "$RC" = 0 ] || { no "the audit of $l (rc=$RC)"; shown; }
+done
 
 guard() { jq -nc --arg c "$1" '{tool_name:"Bash", tool_input:{command:$c}, cwd:"/"}' | HOME=$T/gh QARGI_CONF=$T/gc "$Q" __guard >"$T/g" 2>&1; }
 mkdir -p "$T/gh" "$T/gc"
