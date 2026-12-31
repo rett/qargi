@@ -261,7 +261,7 @@ def parse_jobs(text):
 
 def scan(gates, tree, not_gates=()):
     """([(kind, file, job id, name)], unmatched count). kind:
-    "unmatched": no gate name, ci_jobs or not_gates covers the job; name is "" when it has none;
+    "unmatched": no gate name, ci_jobs or not_gates covers the job; name is "" when it has none or it is the id;
     "covered": a gate lists it in ci_jobs; name is the gate;
     "unknown": job id "" when the workflow's jobs cannot be read, name "" when the job's name cannot be read;
     "missing": a listed name that no workflow has; file "-", name "ci.not_gates" or "gate NAME". Not reported when there is no workflow

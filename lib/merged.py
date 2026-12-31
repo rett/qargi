@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Is the work of a run merged? The one test local list, local clean and lead compact-check / feature finish share.
 
-merged.py REPO TIP --state DIR [--branch NAME] [--answers JSON]: exit 0 merged, 1 not merged, 2 no full hex object name. --batch and --batch-runs read
+merged.py REPO TIP --state DIR [--branch NAME] [--answers JSON]: exit 0 merged, 1 not merged, 2 no full hex object name, 64 usage. --batch and --batch-runs read
 NUL-ended words. A member can write TIP and create branches: the lead's journal overrides TIP, and agent/*, bridge and owned refs settle nothing."""
 import importlib.util, json, os, re, subprocess, sys
 

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Refs a runtime or harness creates in the repository, declared by the lead: the project answer runs.owned_refs, a list of glob patterns.
 
-owned_refs.py match ANSWERS_FILE REFNAME [--base BRANCH]...: exit 0 and the pattern, 1 no match (with --explicit "no" and 0), 3 unreadable answers.
+owned_refs.py match ANSWERS_FILE REFNAME [--base BRANCH]...: exit 0 and the pattern, 1 no match (with --explicit "no" and 0), 3 unreadable answers, 64 usage.
 owned_refs.py declared: yes or no for the answers on standard input. A pattern must never become a way round the ref check."""
 import fnmatch, json, re, sys
 

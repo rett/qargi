@@ -448,6 +448,7 @@ class Store:
                                        dst_dir_fd=session.campaign)
                         except OSError:
                             # After EIO rename does not guarantee an unchanged destination: observe once, under the held lock.
+                            # https://man7.org/linux/man-pages/man3/rename.3p.html
                             try:
                                 session.lock_check()
                                 observed = session.head()

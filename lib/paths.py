@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Where qargi keeps its per-user data: the one place the Python scripts ask. lib/lib.sh does the same for the shell scripts; keep the two in step.
 
-QARGI_CONF and QARGI_STATE win, then QARGI_HOME, else ~/.qargi. A checkout other than the installed tool root (install.json) is a dev run and keeps
+QARGI_CONF and QARGI_STATE win, then QARGI_HOME, else ~/.qargi. With none of them set, a checkout other than the installed tool root (install.json) is a dev run and keeps
 its data in <tool root>/.qargi. Importing this module never creates anything."""
 import json, os, pwd
 

@@ -2,7 +2,7 @@
 """The artifact store: a medium's binary items, kept by content in STATE/artifacts beside git; git holds only a text pointer.
 
 artifact.py import | check | show | list. Exit: 0 checked, 1 not checked or refused, 2 usage or a member's call of a lead's verb, 70 a check document that
-fails its registry file."""
+fails its registry file. In a member's run check reads the pointer alone, never the store."""
 import errno
 import hashlib
 import json

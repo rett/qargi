@@ -1528,7 +1528,7 @@ def update_registry(o, lib, kind, name, verb, old, origin, oldp, oldrec, researc
 
 def update_apply(o, lib, kind, name, verb, old, origin, oldp, oldrec, content, research, neworigin, at_origin, nothing, source, origin_line,
                  detail, done, registry=None, research_args=None):
-    """Call it under the lock. The library must still be the generation the update was planned against."""
+    """Takes the lock itself: call it without. The library must still be the generation the update was planned against."""
     lib.lock()
     try:
         p, rec, now_old, fork = update_refusals(lib, kind, name, verb, o)
@@ -1941,7 +1941,7 @@ def age_of(when):
 
 
 def cmd_outdated(o):
-    """One research budget for all; what it does not reach is not-checked. Offline an old observation is shown only while the origin is the one it was made of."""
+    """One research budget for all registry entries; what it does not reach is not-checked. Offline an old observation is shown only while the origin is the one it was made of."""
     verb = "packs outdated"
     if o.online:
         require_lead(verb)

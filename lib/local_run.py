@@ -3,7 +3,8 @@
 
 Called by lib/local.sh with the runtime it resolved. The run directory is a member's to write: nothing in it is opened through a link, waited on as a
 pipe, or believed over the lead's registry. No environment value and no token is ever printed or recorded.
-Exit: 0 ok, 1 failed (or a usage error), 2 refused, 3 the runtime cannot be run this way, 4 transport, 128+N interrupted by signal N."""
+Exit: 0 ok, 1 failed, a usage error or a catalogue refusal such as lane-busy, 2 refused, 3 the runtime cannot be run this way, 4 transport,
+128+N interrupted by signal N; --drift-check: 0 or DRIFT_EXIT."""
 import base64
 import contextlib
 from contextlib import ExitStack
@@ -466,7 +467,7 @@ def foreign_holder(d):
 
 
 def take_flock(fd, d, again=0):
-    """Never waits. False also when the record names another live holder: the flock just taken is then let go again. again: tries repeated because a
+    """Never blocks. False also when the record names another live holder: the flock just taken is then let go again. again: more tries, a pause apart, for a
     probe of `local list --lanes` can hold the lock at that moment."""
     try:
         taken = SQ.try_flock(fd, again)
@@ -1983,7 +1984,7 @@ def group_left(pgid):
 
 def kill_group(proc, grace=KILL_GRACE, kill_watch=KILL_WATCH):
     """0 only when the kernel reports the group gone, else a count or a nonzero sentinel. Descendants outlive the member, so the group is watched after it is
-    reaped; a process that moved to another group is beyond reach."""
+    reaped; a process that moved to another group is beyond reach. OSError when the group cannot be probed at the end."""
     pg = proc.pid
     for sig, watch in ((signal.SIGTERM, grace), (signal.SIGKILL, kill_watch)):
         try:
@@ -2546,7 +2547,7 @@ def check_series(series, base, applied):
 
 
 def collected_source(gd, saved, base, applied):
-    """Proves the original linear series; its tip is not equal to git am's."""
+    """Proves the original linear series; its tip need not equal git am's."""
     observed = source_head(saved)
     patches = patch_series(saved)
     if patches is None:
@@ -3408,7 +3409,7 @@ def check_launch_files(plan):
 
 
 def process_view(plan, row):
-    """The program and its pinned script are bound alone, never their directory."""
+    """The program and its pinned script are each bound alone, read only, when a hidden place holds them: never their directory."""
     # The process cannot follow an absolute link into the masked host home: refuse before the first copy, refresh or lane lock.
     if (plan.get("home") or {}).get("links"):
         sandbox_off("plain dispatch.home links cannot reach the masked home in the process sandbox. Use a supported private copy")
@@ -3921,8 +3922,8 @@ TRANSCRIPT_DRAIN_S = 5    # for what a process outside the member's group still 
 
 
 class TranscriptCopy:
-    """The member writes into a pipe, never into the file, so the recorded hash tells a file the member rewrote. The copy ends once the pipe is quiet or after
-    TRANSCRIPT_DRAIN_S: a process that left the group may hold the pipe open."""
+    """The member writes into a pipe, never into the file, so the recorded hash tells a file the member rewrote. After finish() the copy ends once the
+    pipe is quiet or after TRANSCRIPT_DRAIN_S: a process that left the group may hold the pipe open."""
 
     def __init__(self, fd):
         import hashlib

@@ -274,7 +274,7 @@ class CacheUnreadable(Exception):
 
 def read(repo, check=None, verify=None, heads=None, prefetch=None):
     """(features {name: (oid, rec)}, done {name: (oid, rec)}, ignored [(ref, why)]); raises CacheUnreadable.
-    
+
     check(rec) and verify(kind, name, oid, rec, parents, message) return a reason or None. heads is filled with {ref: oid} of every ref, valid or not.
     prefetch gets all of verify's items once, before the first; verify still decides for each."""
     feats, done, ignored = {}, {}, []

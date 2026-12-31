@@ -2,7 +2,7 @@
 """The packs renderer: a project's enabled skills and tools as a directory its local runtime loads, with a manifest and a drift check.
 
 Called by packs.sh with an INPUTS file: prep INPUTS | plan INPUTS TOKENFILE | swap INPUTS STAGEFILE TOKEN | check INPUTS (read only, exit 1 on any
-finding) | label PROVIDER [PROJECT]. The runtime's definition decides what is written; the caller holds the project's lock."""
+finding) | label PROVIDER [PROJECT]. The runtime's definition decides what is written; the caller holds the project's lock for plan and swap."""
 import copy
 import ctypes
 import hashlib
