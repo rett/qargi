@@ -569,9 +569,8 @@ def check_roundtrip(fmt, content, data, body=None):
         _fail("yaml: the content is not in canonical form")
 
 
-# The map renderer. In a field: `resolve` sends the value through resolver(kind, value, definition), where None means "cannot say"; `degrade` omits (with a
-# note) or refuses what the runtime cannot express; `guarantee_for` names the classes for which a missing or inexpressible value always refuses.
-# A value that is not there is left out silently unless the field is required.
+# The map renderer; the keys of its spec: docs/members-and-providers/providers.md, The map renderer. A `resolve` field sends its value through
+# resolver(kind, value, definition), where None means "cannot say".
 
 ENGINE_VERSION = 1                           # part of inputs_hash: a change of the emitters or of this engine makes renders STALE
 CLASSES = ("write", "read-only")

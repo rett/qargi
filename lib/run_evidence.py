@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Run evidence: what the event stream of one member run shows, judged offline from a bundle of the run's files (BUNDLE/ARM/N). Writes nothing.
+The files of a bundle and the fields of a verdict: docs/members-and-providers/codex.md, The evidence bundle.
 
 run_evidence.py verdict ATTEMPT_DIR [--definition FILE]   one attempt's verdict as JSON; exit 0 only when it is pass
 run_evidence.py check BUNDLE_DIR                          exit 0 only when the bundle is intact, every kept verdict is reproduced and every arm passes
@@ -94,7 +95,7 @@ def evidence_of(definition):
 
 
 def words(command):
-    """Out of its shell wrapper, split as a POSIX shell splits; None when it is no text or does not split."""
+    """COMMAND, already out of its shell wrapper, split as a POSIX shell splits; None when it is no text or does not split."""
     if not isinstance(command, str):
         return None
     try:
