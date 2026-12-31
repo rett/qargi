@@ -47,11 +47,12 @@ infer_project() {
 }
 # python3 -I LIB/X.py ARGS... in a script that has sourced this file runs X.py as the same script (__name__ __main__, __file__, sys.argv, no directory added
 # to sys.path), from the bytecode python keeps of an imported X: it compiles a script again at every start. The path and ARGS stay together on the command
-# line. Every other call is the plain python3, and so are the two scripts that agent for knows by their command line (request_lookup of lib/agent.sh).
+# line. Every other call is the plain python3, and so are the two scripts that agent for knows by their command line (request_lookup of lib/agent.sh) and
+# two that their tests replace by a python3 that reads the arguments by position (release_sign.py, packs_render.py).
 PYSCRIPT_SRC='import sys; from importlib.machinery import SourceFileLoader; del sys.argv[0]; __file__ = sys.argv[0]; exec(SourceFileLoader("__main__", __file__).get_code("__main__"))'
 python3() {
   case ${1:-}:${2:-} in
-    */prepared_request.py|*/local_run.py) command python3 "$@";;
+    */prepared_request.py|*/local_run.py|*/release_sign.py|*/packs_render.py) command python3 "$@";;
     "-I:$QARGI_TOOL/lib/"*.py) shift; command python3 -I -c "$PYSCRIPT_SRC" "$@";;
     *) command python3 "$@";;
   esac
