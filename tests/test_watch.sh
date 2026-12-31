@@ -32,4 +32,10 @@ out=$(QARGI_WATCH_INTERVAL=soon timeout 20 bin/qargi watch sesn_x 60 2>&1); rc=$
 touch "$FAKE/unread"; out=$(timeout 20 bin/qargi watch sesn_x 1 2>&1); rc=$?
 [ "$rc" = 2 ] && [ "$out" = "QARGI WATCH sesn_x timeout -" ] && ok "a session that cannot be read while the sign-in is valid ends the watch at its limit" || no "unread: rc=$rc $out"
 rm "$FAKE/unread"
+# rescheduling after running: the session goes on (lib/registry.sh and lib/report.py count it with the running ones)
+echo running > "$FAKE/status"; echo rescheduling > "$FAKE/then"; echo 100 > "$FAKE/cost"
+out=$(timeout 20 bin/qargi watch sesn_x 2 2>&1); rc=$?
+[ "$rc" = 2 ] && [ "$out" = "QARGI WATCH sesn_x timeout -" ] && [ "$(cat "$FAKE/status")" = rescheduling ] && ok "a session that is rescheduling has not stopped: the watch goes on" || no "rescheduling: rc=$rc $out"
+echo terminated > "$FAKE/then"; out=$(timeout 20 bin/qargi watch sesn_x 60 2>&1); rc=$?
+[ "$rc" = 0 ] && grep -q "^QARGI WATCH sesn_x terminated " <<<"$out" && ok "and ends when it stops after that" || no "rescheduling, then terminated: rc=$rc $out"
 rm -rf "$T"; exit $fail

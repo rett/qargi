@@ -174,6 +174,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `qargi lead revoke` says when it could not list the credentials of the vault, so that you archive them by hand. It passed over them without a word.
 - `qargi import` stops when a memory store cannot be listed. It took the store for an empty one, wrote the notes as new ones and kept no backup of those that were there.
 - `qargi watch` keeps its time limit while the session cannot be read: it ends with the `timeout` line and exit 2. It ran on without an end when only the reads failed and the sign-in was valid.
+- `qargi watch` goes on while a session is `rescheduling`. It ended with exit 0, as if the session had stopped.
 
 ### Security
 - A change of what a whole-suite run runs, `test_command`, `gates` or `release.test_command`, takes a plan token and the owner's words, where a plain `qargi project set` or `unset` did it: a first value and a whole `release` object that holds one are asked too (`check-answer-unapproved`, exit 1, nothing changed; audit line `project:checks-changed`). A member run is refused, also with `project init`, `new` and `attach`. `project init --force` stores no file that changes one; the plan of `project attach --force` shows the old and the new test command and its token covers both. `qargi import` and `qargi lead state import` keep the stored ones of a project that is stored here, in both directions. The first set-up of a project stores them as before.

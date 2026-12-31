@@ -24,10 +24,10 @@ while :; do
     limit; sleep "$interval"; continue
   fi
   st=$(jq -r .status <<<"$s"); why=$(jq -r '.stop_reason.type // "-"' <<<"$s")
-  [ "$st" = running ] && seen_running=1
+  going=; case $st in running|rescheduling) going=1; seen_running=1;; esac
   elapsed=$(( $(date +%s) - start ))
   # just after a send the session can still read idle
-  if [ "$st" != running ] && { [ -n "$seen_running" ] || [ "$elapsed" -ge 90 ]; }; then
+  if [ -z "$going" ] && { [ -n "$seen_running" ] || [ "$elapsed" -ge 90 ]; }; then
     trk_refresh "$sid" >/dev/null 2>&1; kept=$?
     # the session object carries no stop reason: trk_refresh read it from the events
     [ "$why" != "-" ] || [ "$kept" = 2 ] || why=$(jq -r --arg s "$sid" '.[$s].stop_reason // "-"' "$TRK" 2>/dev/null || echo -)
