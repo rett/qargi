@@ -114,17 +114,18 @@ step() {
   QARGI_NESTED='' "$qargi" "$@" --plan "$tok" --approved "$approval" 2>&1 | tail -4
 }
 
-lead_state() { # sets: INST AGENT AVER HAS_TOOL HAS_PUSH MEMBERS DEPVAULTS
+lead_state() { # sets: INST AGENT AVER HAS_TOOL HAS_PUSH MEMBERS DEPVAULTS, and UNREAD, the words for a cloud read that failed
   INST=$(jq -c --arg n "$LEAD" '.[$n] // empty' "$REG" 2>/dev/null)
-  AGENT='' AVER='' HAS_TOOL='' HAS_PUSH='' DEPVAULTS=''
+  AGENT='' AVER='' HAS_TOOL='' HAS_PUSH='' MEMBERS='[]' DEPVAULTS='' UNREAD=''
   [ -n "$INST" ] || return 0
   AGENT=$(jq -r .agent.id <<<"$INST")
-  local ag; ag=$(ant beta:agents retrieve --agent-id "$AGENT" </dev/null 2>/dev/null) || return 0
-  AVER=$(jq -r .version <<<"$ag")
+  local ag; ag=$(ant beta:agents retrieve --agent-id "$AGENT" </dev/null 2>/dev/null) && AVER=$(jq -er .version <<<"$ag") || { AVER='' UNREAD="the lead's agent $AGENT"; return 0; }
   HAS_TOOL=$(jq -r '[.mcp_servers[]? | select(.name == "github")] | length > 0' <<<"$ag")
   HAS_PUSH=$(jq -r '(.system // "") | contains("# Push") and contains("branches named")' <<<"$ag")
   MEMBERS=$(jq -c '[.multiagent.agents[]? | {id, version}]' <<<"$ag")
-  DEPVAULTS=$(ant beta:deployments retrieve --deployment-id "$(jq -r .deployment_id <<<"$INST")" </dev/null 2>/dev/null | jq -r '(.vault_ids // []) | join(" ")')
+  local did dp; did=$(jq -r .deployment_id <<<"$INST")
+  dp=$(ant beta:deployments retrieve --deployment-id "$did" </dev/null 2>/dev/null) && [ -n "$dp" ] || { UNREAD="the lead's deployment $did"; return 0; }
+  DEPVAULTS=$(jq -r '(.vault_ids // []) | join(" ")' <<<"$dp")
 }
 
 flow_line() { python3 -I "$here/gated_answers.py" push-flow "$PCFG"; }
@@ -162,8 +163,8 @@ words_line() {
   ok "words" "$text"
 }
 
-status() {
-  local lp tf vid mode
+status() { # 1 when the cloud could not be read
+  local lp tf vid mode creds bad=0
   lp=$(jq -c '.lead.push // {}' "$PCFG")
   echo "Lead of $PROJECT: who may push"
   echo "  members     instructed to return patches without pushing; protection depends on their runtime"
@@ -180,24 +181,28 @@ status() {
   tf=$(jq -r '.credential_file // ""' <<<"$lp"); vid=$(jq -r '.vault_id // ""' <<<"$lp")
   if [ -f "$tf" ]; then mode=$(stat -c %a "$tf"); [ "$mode" = 600 ] && ok "token file" "$tf (mode 600)" || ok "token file" "$tf has mode $mode: chmod 600 it"; else ok "token file" "MISSING ($tf)"; fi
   if [ -n "$vid" ]; then
-    local n; n=$(ant beta:vaults:credentials list --vault-id "$vid" </dev/null 2>/dev/null | jq -r 'select((.archived_at // null) == null) | .id' | grep -c . || true)
-    [ "$n" -ge 1 ] && ok "vault" "$vid with $n active credential" || ok "vault" "$vid has NO active credential: qargi lead grant $PROJECT"
+    if creds=$(ant beta:vaults:credentials list --vault-id "$vid" </dev/null 2>/dev/null); then
+      local n; n=$(jq -r 'select((.archived_at // null) == null) | .id' <<<"$creds" | grep -c . || true)
+      [ "$n" -ge 1 ] && ok "vault" "$vid with $n active credential" || ok "vault" "$vid has NO active credential: qargi lead grant $PROJECT"
+    else bad=1; ok "vault" "NOT KNOWN: the credentials of $vid could not be read; run it again"; fi
   else ok "vault" "MISSING: qargi lead grant $PROJECT"; fi
   lead_state
-  if [ -z "$INST" ]; then ok "lead agent" "not provisioned: qargi provision plan $LEAD"; return 0; fi
+  if [ -z "$INST" ]; then ok "lead agent" "not provisioned: qargi provision plan $LEAD"; return "$bad"; fi
+  if [ -z "$AVER" ] && [ -n "$UNREAD" ]; then ok "lead agent" "NOT KNOWN: $UNREAD could not be read; run it again"; return 1; fi
   ok "lead agent" "$AGENT v$AVER"
   [ "$HAS_TOOL" = true ] && ok "GitHub tool" "attached" || ok "GitHub tool" "MISSING: qargi packs apply $LEAD"
   [ "$HAS_PUSH" = true ] && ok "Push rules" "in its prompt" || ok "Push rules" "MISSING from its prompt: qargi instances refresh-prompt $LEAD"
-  case " $DEPVAULTS " in *" $vid "*) ok "deployment" "the vault is attached";; *) ok "deployment" "the vault is NOT attached: qargi lead grant $PROJECT";; esac
+  if [ -n "$UNREAD" ]; then bad=1; ok "deployment" "NOT KNOWN: $UNREAD could not be read; run it again"
+  else case " $DEPVAULTS " in *" $vid "*) ok "deployment" "the vault is attached";; *) ok "deployment" "the vault is NOT attached: qargi lead grant $PROJECT";; esac; fi
   # members are pinned by version; a newer member version means the lead should be updated
   local line id v cur stale=0
   for line in $(jq -r '.[] | "\(.id):\(.version)"' <<<"$MEMBERS"); do
     id=${line%%:*}; v=${line##*:}
-    cur=$(ant beta:agents retrieve --agent-id "$id" </dev/null 2>/dev/null | jq -r .version)
+    cur=$(ant beta:agents retrieve --agent-id "$id" </dev/null 2>/dev/null) && cur=$(jq -er .version <<<"$cur") || { bad=1 stale=1; ok "member" "$id: its current version could not be read; run it again"; continue; }
     [ "$cur" = "$v" ] || { stale=1; ok "member" "$id pinned at v$v, current v$cur: re-point the lead: qargi instances refresh-prompt $LEAD"; }
   done
   [ "$stale" = 0 ] && ok "members" "all pinned at their current versions"
-  return 0
+  return "$bad"
 }
 
 grant() {
@@ -205,6 +210,7 @@ grant() {
   jq -e '(.teams // {}) | length > 0' "$PCFG" >/dev/null || die "$PROJECT defines no teams, so there is no lead to grant"
   lead_state
   [ -n "$INST" ] || die "the lead is not provisioned yet: qargi provision plan $LEAD, then apply it"
+  [ -z "$UNREAD" ] || fail "could not read $UNREAD; nothing was changed: run it again"
   local slug; slug=$(jq -r .repo.url "$PCFG"); slug=${slug#https://github.com/}; slug=${slug%.git}
   echo "Grant the cloud lead of $PROJECT the right to push to $slug."
   echo "Only the lead pushes, never a member. It may create agent/* branches and open pull requests;"
@@ -228,11 +234,11 @@ EOF
   [ -s "$tf" ] || die "no token given"
   step --words "1/3 Check the token, store it, create the vault and record the grant" \
     credential setup lead-push "$PROJECT" --from-file "$tf" --asked "$ASKED" || return 1
-  lead_state
+  lead_state; [ -n "$AVER" ] || fail "the grant is recorded, but could not read $UNREAD: run qargi lead grant $PROJECT again for the steps that are left"
   if [ "$HAS_TOOL" = true ]; then echo; echo "== 2/3 GitHub tool: already attached to the lead"; else
     step "2/3 Give the lead the GitHub tool" packs apply "$LEAD" --asked "$ASKED" || return 1
   fi
-  lead_state
+  lead_state; [ -n "$AVER" ] || fail "the grant is recorded, but could not read $UNREAD: run qargi lead grant $PROJECT again for the step that is left"
   if [ "$HAS_PUSH" = true ]; then echo; echo "== 3/3 Push rules: already in the lead's prompt"; else
     step "3/3 Give the lead its Push rules" instances refresh-prompt "$LEAD" --asked "$ASKED" || return 1
   fi
@@ -254,20 +260,22 @@ revoke() {
   "$here/project.sh" set "$PROJECT" lead.push "$(jq -c '.cloud = "none" | del(.credential_file, .vault_id)' <<<"$lp")" >/dev/null || die "could not update the project answers"
   step "1/2 Remove the GitHub tool from the lead" packs apply "$LEAD" --asked "$ASKED" || true
   step "2/2 Rebuild the lead's prompt without the Push rules" instances refresh-prompt "$LEAD" --asked "$ASKED" || true
-  local li did c creds
+  local li did c creds left=0
   li=$(jq -c --arg n "$LEAD" '.[$n] // empty' "$REG")
   if [ -n "$li" ] && [ -n "$vid" ]; then
     did=$(jq -r .deployment_id <<<"$li")
-    ant beta:deployments update --deployment-id "$did" --vault-id '[]' </dev/null >/dev/null 2>&1 && echo "vault detached from the deployment" || echo "could not detach the vault from the deployment: do it by hand"
-    creds=$(ant beta:vaults:credentials list --vault-id "$vid" </dev/null 2>/dev/null) || echo "could not list the credentials of the vault $vid: archive them by hand"
+    ant beta:deployments update --deployment-id "$did" --vault-id '[]' </dev/null >/dev/null 2>&1 && echo "vault detached from the deployment" || { left=1; echo "could not detach the vault from the deployment: do it by hand"; }
+    creds=$(ant beta:vaults:credentials list --vault-id "$vid" </dev/null 2>/dev/null) || { left=1; echo "could not list the credentials of the vault $vid: archive them by hand"; }
     for c in $(jq -r 'select((.archived_at // null) == null) | .id' <<<"$creds"); do
-      ant beta:vaults:credentials archive --vault-id "$vid" --credential-id "$c" </dev/null >/dev/null 2>&1 && echo "credential $c archived"
+      ant beta:vaults:credentials archive --vault-id "$vid" --credential-id "$c" </dev/null >/dev/null 2>&1 && echo "credential $c archived" \
+        || { left=1; echo "could not archive the credential $c of the vault $vid: archive it by hand"; }
     done
   fi
   [ -z "$tf" ] || { rm -f "$tf" && echo "token file deleted"; }
   audit_log lead-revoke "$PROJECT"
   echo
   echo "Last step, which only you can do: revoke the token on GitHub (Settings -> Developer settings -> Fine-grained tokens)."
+  return "$left"
 }
 
 case $verb in

@@ -184,7 +184,10 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `qargi provision plan` and `apply` stop when the cloud's environments cannot be listed. The failed list was read as "no environment", so a second environment of the project would have been created.
 - `qargi provision apply` stops when the shared environment cannot be read. It went on without adding the role's packages and reported success.
 - `qargi credential setup lead-push` (and `qargi lead grant`) stops when the cloud's vaults, the credentials of the vault or the lead's deployment cannot be read. A failed list of the vaults created a second vault, a failed list of the credentials left the old one active, and a deployment that could not be read was updated all the same.
-- `qargi lead revoke` says when it could not list the credentials of the vault, so that you archive them by hand. It passed over them without a word.
+- `qargi lead revoke` says when it could not list the credentials of the vault, so that you archive them by hand. It passed over them without a word. The same holds for a credential that it could not archive, and it ends with exit status 1 when something is left to do by hand.
+- `qargi lead status` says `NOT KNOWN` and exits 1 when the cloud could not be read. It said that the vault has no active credential, that it is not attached or that the GitHub tool is missing. `qargi lead grant` stops before its first step when the lead's agent or deployment cannot be read.
+- `qargi collect` says when it could not list the output files of a session. It said that there are none.
+- `qargi provision apply` says that the cloud resources exist, which deployment it is, that it is not registered yet and how to go on, when a step after their creation fails.
 - `qargi import` stops when a memory store cannot be listed. It took the store for an empty one, wrote the notes as new ones and kept no backup of those that were there.
 - `qargi watch` keeps its time limit while the session cannot be read: it ends with the `timeout` line and exit 2. It ran on without an end when only the reads failed and the sign-in was valid.
 - `qargi watch` goes on while a session is `rescheduling`. It ended with exit 0, as if the session had stopped.

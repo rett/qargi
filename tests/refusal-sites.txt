@@ -15,7 +15,7 @@
 40 lib/packs.sh
 30 lib/project.sh
 2 lib/provider.sh
-22 lib/provision.sh
+18 lib/provision.sh
 9 lib/ref.sh
 33 lib/registry.sh
 97 lib/release.sh
