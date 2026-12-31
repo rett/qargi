@@ -145,6 +145,7 @@
 216 bash tests/test_taskblock.sh
 54 bash tests/test_release_checks.sh
 19 bash tests/test_release_local_pass.sh
+20 bash tests/test_task_check_release.sh
 76 bash tests/test_marshal_flow.sh
 95 bash tests/test_release_unrelated.sh
 41 bash tests/test_release_assets.sh

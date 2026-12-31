@@ -61,9 +61,9 @@ concurrency:
 # That is only the lower bound: pr runs the fast tier and every step covering a changed file in one job, which can exceed one shard.
 # The widest pull requests need an estimated 91 to 110 min, so pr has 115 min.
 # CI balances the six suite shards by measured durations in tests/durations.txt. The commands in the heaviest
-# shard by budget add up to 4052 s, so 1.5 x 4052 s + 600 s = 6678 s = 111.3 min; suite has 115 min.
+# shard by budget add up to 4072 s, so 1.5 x 4072 s + 600 s = 6708 s = 111.8 min; suite has 115 min.
 # Running all steps in sequence at the slow threshold would take over eight hours before setup
-# (now 21057 s x 1.5 = 526 min to the nearest minute).
+# (now 21102 s x 1.5 = 528 min to the nearest minute).
 # The smoke job runs only the fast tier. The fast tier's budgets add up to
 # 1763 s, so 1.5 x 1763 s + 600 s = 3244.5 s = 54.1 min. Smoke has 60 min.
 # The carry job reads the list of runs and the git history, a few seconds each, and has 5 min.
