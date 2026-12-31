@@ -22,6 +22,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "lib"))
 import attempts as A
+import handseal
 import local_run as R
 from attempt_fixture import as_run
 
@@ -136,8 +137,7 @@ class PreparedRequests(unittest.TestCase):
         path = self.lib / name
         path.mkdir(parents=True, exist_ok=True)
         (path / "definition.json").write_text(json.dumps(doc))
-        p = subprocess.run([sys.executable, "-I", str(ROOT / "tests/handseal.py"), str(path)], env=self.env, capture_output=True, text=True, timeout=10)
-        self.assertEqual(p.returncode, 0, p.stderr)
+        handseal.seal(str(path))
         if verify and doc["kind"] == "provider":
             P = R.P
             P.record_verification(name, {k: {"hash": P.definition_hash(name), "by": "attest", "at": "2026-11-02", "note": "fixture"}
