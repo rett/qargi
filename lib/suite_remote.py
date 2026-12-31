@@ -1,37 +1,8 @@
 #!/usr/bin/env python3
-"""A whole-suite run made on one host for another (docs/reference/suite-serve.md): what `qargi suite serve` (lib/suite_serve.sh) reads, checks, builds and signs on the
-host that runs, and what `qargi feature verify NAME --on DEST` (lib/suite_on.sh) sends, reads and judges on the host that asks.
+"""A whole-suite run made on one host for another (docs/reference/suite-serve.md): the serving side of lib/suite_serve.sh and the asking side of lib/suite_on.sh.
 
-Every subcommand prints one JSON object. The exit status is 0 when the object says how the question was answered, whatever the answer is, and 1 for a fault of the host.
-
-  request                                 the request on standard input: {"ok": true, "request": {...}} or {"ok": false, "cause": CAUSE, "text": TEXT}
-  bundle --out FILE --bytes N --sha256 H  the N bytes that follow a request on standard input, written to FILE when they have that digest
-  code                                    {"version", "code"}: the version of this qargi and the digest of its code (code_digest)
-  key --key FILE                          whether the key signs, shown on a constant text: {"ok", "principal", "key"}
-  live --dir DIR                          {"live": true|false}: whether the run of the directory of a commit is alive
-  ask --state DIR --tool-key FILE         the answer to `ask`: {"request", "project"} on standard input
-  clone --repo REPO --dir DIR             the clone of a run, DIR/clone, for the request in DIR/request.new (with DIR/bundle when it has a bundle)
-  doctor --repo DIR --answers FILE        the project's doctor command run in the checkout DIR: {"command", "exit", "lines"}; command is null when the project has none
-  differs                                 {"asked", "found"} on standard input, two such objects: {"equal": true} or {"equal": false, "what", "asked", "found", "text"}
-  reason --dir DIR [--code C --text T]    writes DIR/reason.json, why a run ended without a result: C and T, else what the messages in DIR/errors say. With --difference
-                                          the answer of `differs` is read on standard input, and its text, `what`, `asked` and `found` are the reason of the code C
-  document --dir DIR --key FILE [--log F] the document of a run, from its record on standard input, and its signature: DIR/document and DIR/signature
-  record --file FILE --signers FILE       a record that holds a document (its member `remote`): whether it says what the signed text says and the signature verifies
-  skips                                   {"report", "reference"} on standard input, two skip reports
-  local --reference FILE                  see local_skips
-
-  The asking side. What the other host wrote is checked member by member here, and its texts are printable when they leave this file.
-  offer --repo REPO --commit H            what is asked about: {"commit", "tree", "refs", "candidates"}
-  pack --repo REPO --feature N --out F    {"commit", "refs", "held"} on standard input: the git bundle of what the other host lacks: {"ok", "bundle": null or {"bytes",
-                                          "sha256"}, "commits"}
-  compose --out FILE                      a request on standard input, written to FILE as it is sent (its first line and the JSON)
-  answer --file FILE                      an answer of the other host, checked: {"ok": true, "answer": {...}}
-  meet --signers FILE                     {"answer", "command", "environment_id"} on standard input: whether the owner accepted the key that the other host names, and whether
-                                          its project and its qargi are the ones of this host: {"ok"}, else {"ok": false, "code", "what", ...}
-  judge --signers FILE                    {"answer", "want", "reference"} on standard input: the document of the answer against what this host asked for and what holds here:
-                                          {"ok": true, "record", ...}, else {"ok": false, "code", "what", ...}
-
-The directory of a commit is STATE/suite-remote/PROJECT/COMMIT (lib/suite_serve.sh makes and empties it). Standard library only."""
+Every subcommand prints one JSON object. Exit 0 when it says how the question was answered, whatever the answer is, 1 for a fault of the host.
+What the other host wrote is checked member by member, and its texts are printable when they leave this file."""
 import argparse
 import calendar
 import collections
@@ -50,8 +21,8 @@ import time
 LIB = os.path.dirname(os.path.realpath(__file__))
 if LIB not in sys.path:
     sys.path.insert(0, LIB)
-import gates as G  # noqa: E402
-import marshal_sign as S  # noqa: E402
+import gates as G
+import marshal_sign as S
 
 NS = "qargi-suite-run/1"
 TOOL = os.path.dirname(LIB)
@@ -69,7 +40,7 @@ CODE_RE = re.compile(r"[a-z][a-z0-9]*(?:-[a-z0-9]+)+")
 TRACKING = ("refs/remotes/origin/develop", "refs/remotes/origin/master")   # the refs besides the tags that a run's clone has
 CANDIDATES_MAX = 256
 LINES_SHOWN = 5
-NAMES_MAX, NAME_CUT = 200, 300   # the failing tests a document names, as the entry of the history has them
+NAMES_MAX, NAME_CUT = 200, 300   # as the entry of the history has them
 DOCTOR_SECONDS = 900
 KEY_CHECK = b"qargi suite serve: this key signs\n"
 ASK_KEYS = {"op", "project", "commit", "candidates"}
@@ -82,7 +53,7 @@ AHEAD_SECONDS = 600              # how far the clock of the other host may be ah
 
 
 class Bad(Exception):
-    """What was asked is refused: `cause` is a word of suite-serve-refused (lib/refusals.json), the text says what is wrong."""
+    """`cause` is a word of suite-serve-refused (lib/refusals.json)."""
 
     def __init__(self, cause, text):
         super().__init__(text)
@@ -90,16 +61,14 @@ class Bad(Exception):
 
 
 def shown(value, limit=80):
-    """A value of a request in a message: printable ASCII of bounded length, so that nothing a caller sends reaches a terminal as it is."""
+    """Nothing a caller sends reaches a terminal as it is."""
     text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=True, default=str)
     text = json.dumps(text, ensure_ascii=True)
     return text if len(text) <= limit else text[:limit] + '..."'
 
 
-# ---- the request ----------------------------------------------------------------------------------------------------------------
-
 def read_exactly(fd, count):
-    """At most `count` bytes of the descriptor, fewer only at its end; never a byte more, since a bundle may follow."""
+    """Never a byte more than `count`: a bundle may follow. Fewer only at the end."""
     parts = []
     while count:
         chunk = os.read(fd, min(count, 1 << 20))
@@ -126,7 +95,7 @@ def parse_json(text):
 
 
 def read_request(fd):
-    """The request: the line `qargi-suite 1 LEN` and LEN bytes of JSON."""
+    """The line `qargi-suite 1 LEN` and LEN bytes of JSON."""
     head = b""
     while not head.endswith(b"\n") and len(head) < 32:
         byte = read_exactly(fd, 1)
@@ -161,7 +130,7 @@ def matches(pattern, value):
 
 
 def ref_ok(name):
-    """One of the two remote-tracking refs, or a tag whose name git takes. The name is an argument here and later; no shell reads it."""
+    """The name is an argument here and later; no shell reads it."""
     if name in TRACKING:
         return True
     return name.startswith("refs/tags/") and "\0" not in name and subprocess.run(["git", "check-ref-format", name], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
@@ -172,14 +141,14 @@ def text_ok(value, limit):
     if not isinstance(value, str) or not 0 < len(value) <= limit or "\0" in value:
         return False
     try:
-        value.encode("utf-8")        # a lone surrogate is no text and could not be handed to a program
+        value.encode("utf-8")        # a lone surrogate could not be handed to a program
     except UnicodeError:
         return False
     return True
 
 
 def checked(doc):
-    """The request with every member checked; a member that is missing or not known is refused, so that nothing asked for is passed over."""
+    """A member that is missing or not known is refused, so that nothing asked for is passed over."""
     if not isinstance(doc, dict) or doc.get("op") not in ("ask", "run"):
         raise Bad("request-invalid", "the request is not an object whose op is ask or run")
     want = ASK_KEYS if doc["op"] == "ask" else RUN_KEYS
@@ -215,7 +184,6 @@ def checked(doc):
 
 
 def read_bundle(fd, out, size, digest):
-    """`size` bytes of the descriptor into the file `out`, which must have the digest."""
     h, left = hashlib.sha256(), size
     with os.fdopen(os.open(out, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600), "wb") as f:
         while left:
@@ -229,11 +197,8 @@ def read_bundle(fd, out, size, digest):
         raise Bad("bundle-digest", "the bundle does not have the sha256 that the request names: %s, not %s" % (h.hexdigest(), digest))
 
 
-# ---- this qargi and its key -----------------------------------------------------------------------------------------------------
-
 def code_digest(tool=TOOL):
-    """{"version", "code"}. `code` is the sha256 over one line `SHA256  PATH` for each file below bin/ and lib/ and for VERSION, in the order of the paths, without
-    __pycache__ and *.pyc: two hosts with the same digest run the same code, which the version alone does not say of an install that is not released."""
+    """The version alone does not say that two hosts run the same code when an install is not released."""
     files = []
     for top in ("bin", "lib"):
         for base, dirs, names in os.walk(os.path.join(tool, top)):
@@ -249,7 +214,7 @@ def code_digest(tool=TOOL):
 
 
 def public_key(keyfile):
-    """(principal, "ssh-ed25519 KEY") as the .pub file beside the key says, or (None, None)."""
+    """(principal, "ssh-ed25519 KEY"), or (None, None)."""
     try:
         parts = S._read_regular(keyfile + ".pub", 4096).decode("ascii", "replace").split()
     except (S.SignError, OSError):
@@ -260,7 +225,7 @@ def public_key(keyfile):
 
 
 def key_check(keyfile):
-    """Signs a constant text and verifies it with the public half, before a run of an hour or more ends with a result that nobody can take."""
+    """Before a run of an hour or more ends with a result that nobody can take."""
     principal, key = public_key(keyfile)
     if principal is None:
         raise Bad("key", "%s.pub is missing or holds no ssh-ed25519 key with a name: qargi marshal key init makes one" % keyfile)
@@ -278,10 +243,8 @@ def key_check(keyfile):
     return {"ok": True, "principal": principal, "key": key}
 
 
-# ---- the state of a run ---------------------------------------------------------------------------------------------------------
-
 def start_token(pid):
-    """The start time of the process (field 22 of /proc/PID/stat), as proc_token of lib/gitflow.sh reads it; None when it cannot be read."""
+    """As proc_token of lib/gitflow.sh reads it; None when it cannot be read."""
     try:
         with open("/proc/%d/stat" % pid, encoding="ascii", errors="replace") as f:
             return f.read().rpartition(") ")[2].split()[19]
@@ -290,7 +253,7 @@ def start_token(pid):
 
 
 def live(d):
-    """The process that holds the lock of the directory (pid_lock of lib/gitflow.sh): its pid, 0 when the lock is being taken, None when nobody holds it."""
+    """The pid that holds the lock (pid_lock of lib/gitflow.sh), 0 when it is being taken, None when nobody holds it."""
     lock = os.path.join(d, "lock")
     try:
         with open(os.path.join(lock, "pid"), encoding="ascii", errors="replace") as f:
@@ -319,11 +282,11 @@ def read_text(path, limit=2 * REQUEST_MAX):
 
 
 def queue_place(state, pid):
-    """(word, place) of the process in the queue of the whole-suite runs: running, with the length that is expected, or queued, with its place when it has one."""
+    """(word, place): running, or queued with its place when it has one."""
     import suite_queue as Q
     doc = Q.status_data(state)
     holder = doc["holder"]
-    name = lambda r: " ".join(x for x in (r["project"], r["verb"], r["name"]) if x)   # noqa: E731
+    name = lambda r: " ".join(x for x in (r["project"], r["verb"], r["name"]) if x)
     if holder and holder["pid"] == pid:
         return "running", {"place": 0, "behind": None, "seconds": holder["age_seconds"], "expected_seconds": holder["expected_seconds"],
                            "expected_approximate": holder["expected_approximate"]}
@@ -337,8 +300,7 @@ def queue_place(state, pid):
 
 
 def run_state(state, project, commit):
-    """What there is of a run of the commit: {"state": none | queued | running | done | gone, ...}. A run that is alive comes first; then a stored document; then a run
-    that ended without one. Nothing is concluded from a log."""
+    """A run that is alive comes first, then a stored document, then a run that ended without one. Nothing is concluded from a log."""
     d = os.path.join(state, "suite-remote", project, commit)
     pid = live(d)
     if pid is not None:
@@ -356,15 +318,13 @@ def run_state(state, project, commit):
     return {"state": "gone", "reason": reason if isinstance(reason, dict) else None}
 
 
-# ---- git ------------------------------------------------------------------------------------------------------------------------
-
 LOCATORS = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_COMMON_DIR", "GIT_NAMESPACE", "GIT_SHALLOW_FILE",
             "GIT_GRAFT_FILE", "GIT_REPLACE_REF_BASE")
 QUIET = ("-c", "core.hooksPath=/dev/null", "-c", "gc.auto=0", "-c", "maintenance.auto=false")   # no hook runs and no collection starts while the clone is built
 
 
 def git(repo, *args, data=None):
-    """git in the repository -> the finished process. Its words are arguments and never a command line; replace objects are off, so an id means the object itself."""
+    """Replace objects are off, so an id means the object itself."""
     env = {k: v for k, v in os.environ.items() if k not in LOCATORS}
     env.update(GIT_NO_REPLACE_OBJECTS="1", GIT_NO_LAZY_FETCH="1", GIT_TERMINAL_PROMPT="0", LC_ALL="C")
     where = ["-C", repo] if repo else []
@@ -378,7 +338,6 @@ def said(done):
 
 
 def types_of(repo, oids):
-    """{id: type} of the ids the repository has."""
     oids = list(dict.fromkeys(oids))
     if not oids:
         return {}
@@ -392,7 +351,7 @@ def types_of(repo, oids):
 
 
 def held(repo, oids):
-    """The commits of `oids` that a ref of the repository reaches, in the order asked: a commit no ref reaches may lack its history and may be collected."""
+    """Only commits a ref reaches: any other may lack its history and may be collected."""
     types = types_of(repo, oids)
     have = [o for o in types if types[o] == "commit"]
     if not have:
@@ -405,14 +364,13 @@ def held(repo, oids):
 
 
 def build_clone(repo, d, req):
-    """DIR/clone: the objects of the repository and of the bundle, and of the refs only those the request names, at the values it names. The repository itself is read and
-    never written."""
+    """Holds only the refs the request names, at its values. The repository itself is never written."""
     bundle, clone = os.path.join(d, "bundle"), os.path.join(d, "clone")
     if req["bundle"] is not None:
         done = git(repo, "bundle", "verify", "-q", bundle)
         if done.returncode:
             raise Bad("bundle-invalid", "git does not accept the bundle here: %s" % said(done))
-    # without --local: git links the objects either way, but with the option it stops where it cannot link (the state and the repository on two file systems) instead of copying
+    # without --local: with it git stops where it cannot link (two file systems) instead of copying
     done = git(None, "clone", "-q", "--no-checkout", "--template=", "--origin", "origin", "--", repo, clone)
     if done.returncode:
         raise Bad("clone", "the clone of the run could not be made: %s" % said(done))
@@ -449,11 +407,8 @@ def build_clone(repo, d, req):
     return {"ok": True, "clone": clone}
 
 
-# ---- the doctor -----------------------------------------------------------------------------------------------------------------
-
 def doctor(checkout, answers):
-    """The project's own doctor command (env.effective) run in the checkout: the command, its exit status and the lines it prints, both streams in the order written.
-    The caller starts it as the suite is started: without the project's cloud binding (run_clean of lib/lib.sh) and without git's replace objects."""
+    """The caller starts it as the suite is started: without the project's cloud binding and without git's replace objects."""
     import env as E
     command = (E.effective(checkout, answers)["commands"].get("doctor_command") or {}).get("command")
     if not command:
@@ -472,9 +427,8 @@ def doctor(checkout, answers):
 
 
 def doctor_differs(asked, found):
-    """The first difference between two doctor results, the command first, then the lines, then the exit status."""
     def no(what, a, b):
-        say = lambda v: "nothing" if v is None else shown(v, 200)   # noqa: E731
+        say = lambda v: "nothing" if v is None else shown(v, 200)
         return {"equal": False, "what": what, "asked": a, "found": b, "text": "doctor (%s): the asking host has %s, this host has %s" % (what, say(a), say(b))}
     if found["command"] is None:
         return no("missing", asked["command"], None)
@@ -489,10 +443,8 @@ def doctor_differs(asked, found):
     return {"equal": True}
 
 
-# ---- the end of a run -----------------------------------------------------------------------------------------------------------
-
 def put(path, data):
-    """The file at once or not at all."""
+    """At once or not at all."""
     fd, tmp = tempfile.mkstemp(prefix=".new.", dir=os.path.dirname(path))
     try:
         with os.fdopen(fd, "wb") as f:
@@ -506,7 +458,7 @@ def put(path, data):
 
 
 def reason_of(errors):
-    """(code, text) from what a verb wrote on standard error: the code of the last refusal (its contract line, or the word before the first colon of a message) and its last lines."""
+    """(code, text)"""
     code, lines = None, []
     for line in errors.splitlines():
         if line.startswith("qargi-refusal/"):
@@ -526,14 +478,14 @@ def write_reason(d, code, text, difference=None):
     if code is None:
         code, text = reason_of(read_text(os.path.join(d, "errors"), 64 * REQUEST_MAX) or "")
     reason = {"code": code, "text": text}
-    if difference is not None:       # both values as they are: the text says `this host`, which is another one for the reader on the asking side
+    if difference is not None:       # both values as they are: the text's `this host` is another one for the reader on the asking side
         reason.update({k: difference[k] for k in ("text", "what", "asked", "found")})
     put(os.path.join(d, "reason.json"), (json.dumps(reason, sort_keys=True) + "\n").encode())
     return {"ok": True, "code": code}
 
 
 def failing(log):
-    """What the log names as failed, as suite_failing_names of lib/gitflow.sh reads it."""
+    """As suite_failing_names of lib/gitflow.sh reads it."""
     names = {}
     try:
         with open(log, encoding="utf-8", errors="replace") as f:
@@ -550,7 +502,7 @@ def canonical(doc):
 
 
 def write_document(d, record, doctor_found, keyfile, log):
-    """The document of the run and its signature. The signature is there before the document, so a document never stands without one that was to come."""
+    """The signature is written first, so a document never stands without one that was to come."""
     req = parse_json(read_text(os.path.join(d, "request.json")))
     if not set(record) <= RECORD_KEYS or record["sha"] != req["commit"] or record.get("tree") != req["tree"]:
         raise Bad("record", "the record of the run is not one of the commit and tree asked")
@@ -571,10 +523,8 @@ def write_document(d, record, doctor_found, keyfile, log):
     return {"ok": True}
 
 
-# ---- what the asking host decides from ------------------------------------------------------------------------------------------
-
 def check_record(record, signers):
-    """Whether a record that came from another host still says what the signed text says, member for member, and the signature verifies under the signers file as it is now."""
+    """The record must say what the signed text says, and the signature verify under the signers file as it is now."""
     def no(why):
         return {"ok": False, "why": why}
     remote = record.get("remote") if isinstance(record, dict) else None
@@ -594,8 +544,7 @@ def check_record(record, signers):
 
 
 def compare_skips(report, reference):
-    """Whether a pass with this skip report counts on a host whose own last pass has the reference. Lines are compared with their repeats. `what` is the first of: missing (no
-    report), empty (the reference has lines), short (more than half of the lines of the reference are not in it), extra (a line that the reference does not have)."""
+    """Lines are compared with their repeats. `what` is the first of: missing (no report), empty, short (more than half of the reference is not in it), extra."""
     ref = collections.Counter(reference)
     got = collections.Counter(report or [])
     extra, lacking = list((got - ref).elements()), list((ref - got).elements())
@@ -616,7 +565,7 @@ def some_lines(lines):
 
 
 def read_reference(path):
-    """The skip reference in the file PATH, None when there is none. Raises Bad for one that cannot be read, a link that leads nowhere too."""
+    """None when there is none; Bad for one that cannot be read, a link that leads nowhere too."""
     try:
         os.lstat(path)
     except FileNotFoundError:
@@ -632,15 +581,14 @@ def read_reference(path):
 
 
 def other_references(path):
-    """The skip references of the project beside PATH (lib/gitflow.sh skips_reference names them)."""
+    """lib/gitflow.sh skips_reference names them."""
     stem = re.sub(r"\.skips-[0-9a-f]+\.json\Z", "", os.path.basename(path))
     return glob.glob(os.path.join(glob.escape(os.path.dirname(path)), glob.escape(stem) + ".skips-*.json"))
 
 
 def local_skips(record, path):
-    """The same rule for a pass of this host, held to its skip reference in the file PATH: {ok, what, sha (of the reference), text}. Without a reference a pass that left lines
-    out does not count (first); a suite that never reported any (silent) is not held to anything, or no project without skip reports could finish.
-    Whether it ever did is asked of the lists of every identity of the project: another test command or environment has no list of its own yet."""
+    """{ok, what, sha, text}. A suite that never reported skips is held to nothing, or no project without skip reports could finish; whether it ever did is asked of
+    every identity of the project, since a new test command or environment has no list yet."""
     report, ref = record.get("skips"), read_reference(path)
     if ref is None:
         if report is None and other_references(path):
@@ -664,15 +612,12 @@ def local_skips(record, path):
     return {"ok": s["ok"], "what": s["what"], "sha": ref["sha"], "text": text}
 
 
-# ---- the asking side: what is sent ----------------------------------------------------------------------------------------------
-
 def lines_of(done):
     return done.stdout.decode("utf-8", "surrogateescape").split("\n")[:-1]
 
 
 def offer(repo, commit):
-    """The refs that a verify here resolves by name, at their values now (the tags and the two remote-tracking refs, null for one that is not here), and the commits the other
-    host is asked about, so that the bundle leaves out what it has: the commit, the long-lived branches, the newest ancestors of develop on its own line, and the tags."""
+    """The candidates are commits the other host may have, so that the bundle leaves them out."""
     refs, tagged = dict.fromkeys(TRACKING), []
     done = git(repo, "for-each-ref", "--sort=-creatordate", "--format=%(objectname) %(objecttype) %(*objecttype) %(*objectname) %(refname)", "refs/tags/", *TRACKING)
     if done.returncode:
@@ -693,8 +638,7 @@ def offer(repo, commit):
 
 
 def pack(repo, name, out, given):
-    """The bundle of the feature branch and of the refs that are named, less the commits that the other host has; none when it has every object. The branch must still be at the
-    commit: what is sent holds it under that name."""
+    """bundle is null when the other host has every object. The branch must still be at the commit: the bundle holds it under that name."""
     branch, commit = "refs/heads/feature/" + name, given["commit"]
     if git(repo, "rev-parse", "--verify", "-q", branch).stdout.decode("ascii", "replace").strip() != commit:
         raise Bad("moved", "feature/%s moved while the request was made: run the same command again" % name)
@@ -703,7 +647,7 @@ def pack(repo, name, out, given):
     if count.returncode:
         raise Bad("bundle", "the commits to send could not be counted: %s" % said(count))
     commits = int(count.stdout)
-    # without a commit there may still be a tag object, or a tag of something that is no commit
+    # there may still be a tag object, or a tag of something that is no commit
     if not commits and not git(repo, "rev-list", "--objects", "--stdin", data=want).stdout:
         return {"ok": True, "bundle": None, "commits": 0}
     done = git(repo, "bundle", "create", "-q", out, "--stdin", data=want)
@@ -726,16 +670,13 @@ def compose(out, req):
     return {"ok": True}
 
 
-# ---- the asking side: what came back --------------------------------------------------------------------------------------------
-
 def plain(text, limit=300):
-    """A text of the other host on one line of this terminal: what is not printable is a question mark (a tab stays: it parts the fields of a skip line)."""
+    """On one line; what is not printable is a question mark (a tab stays: it parts the fields of a skip line)."""
     text = "".join(c if c.isprintable() or c == "\t" else "?" for c in str(text))
     return text if len(text) <= limit else text[:limit] + "..."
 
 
 def plain_lines(text):
-    """The last ten lines of it."""
     return "\n".join([plain(x, 1000) for x in str(text).split("\n") if x.strip()][-10:])
 
 
@@ -744,7 +685,7 @@ def qargi_ok(q):
 
 
 def read_answer(path):
-    """The answer in the file with every member checked, reduced to what the asking side reads. Anything else is Bad("no-answer")."""
+    """Every member checked; anything else is Bad("no-answer")."""
     def fail(what):
         raise Bad("no-answer", "the answer is not one of qargi suite serve (%s)" % what)
     text = read_text(path, ANSWER_MAX)
@@ -794,13 +735,11 @@ def read_answer(path):
 
 
 def value(v):
-    """A value of a comparison as it is shown: nothing for none."""
     return "nothing" if v is None else shown(plain(v), 200)
 
 
 def told(document):
-    """When a document says its run ended, and the nonce of the request it was started with, each None when it says none: what the newest run is decided from, before the
-    document is judged."""
+    """(at, nonce), each None when it says none, before the document is judged."""
     try:
         doc = parse_json(document)
         at, nonce = doc.get("at"), doc.get("nonce")
@@ -810,7 +749,7 @@ def told(document):
 
 
 def stamp(at):
-    """The seconds since the epoch of a UTC time as a record writes it, None for any other text."""
+    """None for any text that is not a UTC time as a record writes it."""
     try:
         return calendar.timegm(time.strptime(at, "%Y-%m-%dT%H:%M:%SZ")) if matches(TIME_RE, at) else None
     except ValueError:
@@ -830,7 +769,7 @@ def qargi_text(q):
 
 
 def meet(a, command, environment_id, signers):
-    """The other host before anything is sent to it: its key must be one that the owner accepted for the whole-suite runs of the project, and its project and qargi the same."""
+    """Before anything is sent there: its key must be one the owner accepted, its project and qargi the same."""
     who, key = a["principal"], a["key"]
     if who is None:
         return no("host-unknown", "no-key")
@@ -854,8 +793,7 @@ def meet(a, command, environment_id, signers):
 
 
 def malformed(doc):
-    """The first member of a document that this host shows and that does not have the form a run gives it, or None. A fail is taken without a signature, so its texts are those of
-    anyone who answered: the names of the gates have no control character, and every other text is one of known words or of a narrow pattern."""
+    """The first member of a wrong form, or None. A fail is taken without a signature, so its texts are those of anyone who answered."""
     if not isinstance(doc.get("mode"), str) or not re.fullmatch(r"[a-z0-9/, -]{0,200}", doc["mode"]):
         return "mode"
     if doc.get("run") not in ("command", "gates"):
@@ -873,7 +811,7 @@ def malformed(doc):
 
 
 def judge(a, want, reference, signers):
-    """The document of an answer: is it a result of the commit under the identity asked for, and does a pass count here? A fail needs no signature: it refuses nothing."""
+    """A fail needs no signature: it refuses nothing."""
     try:
         doc = parse_json(a["document"])
     except (ValueError, RecursionError):
@@ -928,14 +866,12 @@ def judge(a, want, reference, signers):
     return dict(out, **lists)
 
 
-# ---- the command line -----------------------------------------------------------------------------------------------------------
-
 def stdin_json():
     return json.load(sys.stdin)
 
 
 def ask(a):
-    """The answer to `ask`. It reads only."""
+    """It reads only."""
     given = stdin_json()
     req, project = given["request"], given["project"]
     principal, key = public_key(a.tool_key)

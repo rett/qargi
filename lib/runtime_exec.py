@@ -1,36 +1,8 @@
 #!/usr/bin/env python3
 """The program a runtime's command starts: which file runs as argv[0], found by a ladder the lead reads and never executes.
 
-A library of pure functions; it does nothing when run and prints nothing. A refusal is a RuntimeExecError carrying its code, its exit
-status and its fields; the caller says it.
-
-  resolve(exe, answer=None, runtime=None, platform=None)
-      the launch record of the command exe: {program, sha256, prefix, chain, passed, source, notes}
-        program  the real path of the native program to start as argv[0]
-        sha256   its sha256
-        prefix   the words that go between program and the runtime's own arguments: the answer's script flags and script path, else []
-        chain    [{path, sha256, discarded_arg_count}] of each plain launcher followed to reach program, in order
-        passed   [(path, why)] of each PATH entry named exe that was passed over before program was found
-        source   "answer", "path" (a native program on PATH) or "launcher" (a native program reached through plain launchers)
-        notes    lines for the caller to report: how many arguments each launcher supplied that were not carried
-  argv(record, args)   [program, *prefix, *args]
-  answer_problems(answer)  the problems of the shape of an answer models.runtime_exec.local.RUNTIME, [] when there are none
-  native_magic(platform=None)  the leading bytes of a native program on the platform (lib/member-sandbox.json "native")
-  is_native(path, magic)  does the file at path start with one of magic?
-  launcher(path)       (target, chain entry) of a plain launcher, else None
-
-The ladder:
-  1. The project's answer models.runtime_exec.local.RUNTIME, when there is one, wins and never falls back to PATH:
-     {program, sha256, script?: {path, sha256, flags?}, by, at}. program is absolute, normal, its own real path, a native program and
-     its sha256 matches; the script is pinned by its sha256 alike; flags are at most four words of the form -X. prefix = flags + [script
-     path]. Anything else is the refusal runtime-program-drift (exit 1), with no fallback.
-  2. PATH (procenv.clean_path) in order, each entry named exe: a native program named exe (procenv.program_named) is taken; a plain
-     launcher is followed to its absolute target, at most two launchers deep (a loop or a third launcher passes the entry over); any other
-     script is passed over with a note. No native program: the refusal runtime-program-unresolved (exit 3).
-  3. A plain launcher is a regular file of at most 4096 bytes that matches LAUNCHER as a whole: `#!/bin/sh` or `#!/bin/bash`, then only
-     comment and blank lines, then `exec /ABSOLUTE/TARGET [WORDS] "$@"` and nothing but line ends after it.
-  4. A native program starts with one of the magic numbers of the platform in lib/member-sandbox.json ("native": {"linux": ["7f454c46"]}).
-"""
+The project's answer models.runtime_exec.local.RUNTIME wins and never falls back to PATH; else PATH in order, through at most two plain launchers.
+A refusal is a RuntimeExecError: runtime-program-drift (exit 1) or runtime-program-unresolved (exit 3); the caller prints it."""
 import hashlib
 import json
 import os
@@ -41,7 +13,7 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 if HERE not in sys.path:
     sys.path.insert(0, HERE)
-from procenv import clean_path, program_named  # noqa: E402
+from procenv import clean_path, program_named
 
 LAUNCHER = re.compile(rb'\A#!/bin/(ba)?sh\n((#[^\n]*)?\n)*exec (/[A-Za-z0-9_./+-]+)(( [A-Za-z0-9_.,:=/+@%-]+)*) "\$@"\n*\Z')
 LAUNCHER_MAX = 4096
@@ -56,7 +28,7 @@ DRIFT = "runtime-program-drift"
 
 
 class RuntimeExecError(Exception):
-    """A refusal of the ladder: code (runtime-program-unresolved or runtime-program-drift), exit (3 or 1) and the fields of its message."""
+    """code, exit and the fields of its message"""
 
     def __init__(self, code, exit_status, **fields):
         self.code, self.exit, self.fields = code, exit_status, fields
@@ -73,7 +45,7 @@ class RuntimeExecError(Exception):
 
 
 def native_magic(platform=None):
-    """The leading bytes of a native program of platform (sys.platform when None) from lib/member-sandbox.json; [] when it names none."""
+    """[] when lib/member-sandbox.json names none for the platform."""
     with open(POLICY) as f:
         table = json.load(f).get("native", {})
     return [bytes.fromhex(h) for h in table.get(platform or sys.platform, [])]
@@ -85,8 +57,7 @@ def sha256_file(path):
 
 
 def _read_regular(path, limit):
-    """The first limit bytes of the regular file at path, or None when it is not a regular file. Opened without blocking, so a fifo
-    never stalls the lead."""
+    """None when it is not a regular file. Opened without blocking, so a fifo never stalls the lead."""
     fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOCTTY)
     try:
         if not stat.S_ISREG(os.fstat(fd).st_mode):
@@ -97,7 +68,6 @@ def _read_regular(path, limit):
 
 
 def is_native(path, magic):
-    """Does the regular file at path start with one of the byte strings of magic?"""
     if not magic:
         return False
     head = _read_regular(path, max(len(m) for m in magic))
@@ -105,21 +75,19 @@ def is_native(path, magic):
 
 
 def launcher(path):
-    """(target, chain entry) of the plain launcher at path, read and matched, never run; None when it is not one (not a regular file, larger
-    than LAUNCHER_MAX bytes, or not of the form of LAUNCHER)."""
+    """(target, chain entry), read and never run; None when it is not a plain launcher."""
     data = _read_regular(path, LAUNCHER_MAX + 1)
     if data is None or len(data) > LAUNCHER_MAX:
         return None
     m = LAUNCHER.match(data)
     if not m:
         return None
-    # Each extra word starts with exactly one space. Its contents may be sensitive.
+    # Each extra word starts with exactly one space; its contents may be sensitive, so only the count is kept.
     return m.group(4).decode("ascii"), {"path": path, "sha256": hashlib.sha256(data).hexdigest(),
                                        "discarded_arg_count": m.group(5).count(b" ")}
 
 
 def argv(record, args):
-    """The argv that starts the runtime: its program, the record's prefix, then args."""
     return [record["program"], *record["prefix"], *args]
 
 
@@ -128,7 +96,7 @@ def _pinned_path(p):
 
 
 def answer_problems(answer):
-    """The problems of the shape of an answer models.runtime_exec.local.RUNTIME (the files are not read): [] when it has none."""
+    """Its shape only: the files are not read."""
     if not isinstance(answer, dict):
         return ["the answer is not an object"]
     problems = []
@@ -158,7 +126,7 @@ def answer_problems(answer):
 
 
 def _pinned_file(path, want, native, magic):
-    """(sha256 of the file at path or "(none)", why it is not the approved file or "")."""
+    """(sha256 or "(none)", why it is not the approved file or "")"""
     try:
         if os.path.realpath(path) != path:
             return "(not read)", "it is not its own real path (%s)" % os.path.realpath(path)
@@ -199,7 +167,7 @@ def _from_answer(exe, answer, runtime, magic):
 
 
 def _executable_file(path):
-    """Why the real path is not a file the lead could start, or ""."""
+    """Why the lead could not start it, or ""."""
     if not os.path.exists(path):
         return "a link to nothing"
     if not os.path.isfile(path):
@@ -210,7 +178,7 @@ def _executable_file(path):
 
 
 def _follow(real, exe, magic, platform):
-    """(program, chain) of the PATH entry whose real path is real, or (None, why it is passed over)."""
+    """(program, chain), or (None, why it is passed over)"""
     chain = []
     cur = real
     while True:
@@ -240,8 +208,7 @@ def _follow(real, exe, magic, platform):
 
 
 def resolve(exe, answer=None, *, runtime=None, platform=None):
-    """The launch record of the command exe of runtime runtime (exe when None): the answer when there is one, else the PATH ladder.
-    Raises RuntimeExecError: runtime-program-drift (the answer's files are not the approved ones) or runtime-program-unresolved."""
+    """{program, sha256, prefix, chain, passed, source, notes}; raises RuntimeExecError. source is answer, path or launcher."""
     runtime = runtime or exe
     magic = native_magic(platform)
     if answer is not None:

@@ -1,41 +1,21 @@
 #!/usr/bin/env python3
 """Plans for writing a memory tier: `qargi memory init TIER` and `qargi memory move PATH --from T --to T`.
 
-  tierplan.py plan-init TIER [--project P] [--worktree DIR] [--today D] --out FILE
-  tierplan.py plan-move PATH --from T --to T [--project P] [--worktree DIR] [--today D] --out FILE
-  tierplan.py show FILE
-  tierplan.py apply FILE
-
-The approval gate (token, audit log, --approved) is in tierwrite.sh; this module only plans and applies, through the
-same steps memplan.py uses (create, update, marker, archive), so nothing is ever deleted and every store is checked
-against the notes the plan read before the first change (membackend.apply_ops). The target is written first.
-
-init writes the canon-2 seed (memplan.canon_plan on an empty store) into one directory tier. It refuses a directory
-that has other content, a repo tier that leaves its checkout, and locations that overlap another tier's.
-
-The repo tier lives inside the project's checkout (repo.path) and qargi never commits it. --worktree DIR (the repo tier of init, or a
-move that has it at one end) writes it into DIR instead, a worktree of the same repository, at the same path inside it, so the files
-can be made on the branch that must hold them; the warning in the plan says in which directory and on which branch to commit.
-
-move copies notes from one tier to another and archives the originals (/_archive/<date>/<path>), moving their index
-rows too. A note lives in one tier, so the plan refuses a path that any other tier holds. A stale plan (a tier
-changed after it was made) refuses with "plan again" before anything is written.
-
-Exit codes: 0 done (also "nothing to do"), 1 refusal or failure, 2 usage. Messages go to stderr as `qargi: ...`
-except what show prints and the "already initialised" line."""
+tierplan.py plan-init | plan-move | show FILE | apply FILE; the approval gate is in tierwrite.sh. Nothing is ever deleted, every store is checked
+against the plan before the first change, and qargi never commits the repo tier. Exit: 0 done, 1 refusal or failure, 2 usage."""
 import argparse, json, os, re, subprocess, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 if HERE not in sys.path:
     sys.path.insert(0, HERE)
-import canon as C  # noqa: E402
-import membackend as B  # noqa: E402
-import memplan as M  # noqa: E402
-import tiers as T  # noqa: E402
+import canon as C
+import membackend as B
+import memplan as M
+import tiers as T
 
 NOT_CANON = "not empty and not a canon-%d store; use qargi canon plan or another path" % C.LATEST
 PLACEHOLDER = "| (none yet) | | |"
-PRIVATE = ("project", "shared", "system")          # tiers that are the user's own directories: created with umask 077
+PRIVATE = ("project", "shared", "system")          # the user's own directories: created with umask 077
 
 
 class Refused(Exception):
@@ -55,7 +35,7 @@ def seed_dir():
 
 
 def real(path):
-    """The real path of path even when its tail does not exist yet: the nearest existing ancestor, resolved, plus the rest."""
+    """Works when the tail does not exist yet."""
     path = os.path.abspath(path)
     rest = []
     while not os.path.lexists(path) and path != os.path.dirname(path):
@@ -77,7 +57,7 @@ def load_answers(project):
 
 
 def checkout_of(a, tier):
-    """For the repo tier: (checkout path, location relative to it); a Refused when it cannot be written safely."""
+    """(checkout path, location relative to it); Refused when it cannot be written safely."""
     repo = (a.get("repo") or {}).get("path") or ""
     if not repo:
         raise Refused("the repo tier needs repo.path in the project's answers (qargi project set P repo.path DIR)")
@@ -95,7 +75,7 @@ def checkout_of(a, tier):
     return repo, os.path.relpath(loc, repo)
 
 
-def git_out(path, *args):   # (the flags in the calls below are git's, in single quotes: the help test reads double-quoted ones as this script's own)
+def git_out(path, *args):   # git's own flags stand in single quotes below: the help test reads double-quoted ones as this script's own
     try:
         r = subprocess.run(["git", "-C", path] + list(args), capture_output=True, text=True, timeout=10, stdin=subprocess.DEVNULL)
     except (OSError, subprocess.SubprocessError):
@@ -104,7 +84,6 @@ def git_out(path, *args):   # (the flags in the calls below are git's, in single
 
 
 def branch_of(path):
-    """The branch checked out in a work tree, or 'a detached HEAD at SHA'."""
     b = git_out(path, "symbolic-ref", '--short', "-q", "HEAD")
     if b:
         return b
@@ -118,8 +97,7 @@ def common_dir(path):
 
 
 def repo_place(a, tier, worktree):
-    """For the repo tier: (the directory to commit in, the tier's path inside it, the tier with its location there). Without a worktree that is the project's
-    checkout; with one, DIR must be the top of a work tree of the same repository."""
+    """(the directory to commit in, the tier's path inside it, the tier located there); DIR must be the top of a work tree of the same repository."""
     repo, rel = checkout_of(a, tier)
     if not worktree:
         return repo, rel, tier
@@ -139,7 +117,6 @@ def repo_place(a, tier, worktree):
 
 
 def repo_warning(repo, rel, worktree=False):
-    """Where the repo tier is written and where its files must be committed; qargi never commits them."""
     branch = branch_of(repo)
     if worktree:
         return ("WARNING: this writes into %s at %s, a worktree of the project's repository (%s checked out there); qargi never commits it: commit %s on that "
@@ -155,7 +132,7 @@ def tier_named(a, project, name):
 
 
 def state_of(t):
-    """-> (status, listing, why) with 'marker' checked: status becomes 'canon' when the tier holds a canon-LATEST memory store."""
+    """(status, listing, why); status becomes 'canon' for a store of the latest canon."""
     st, lst, why = T.probe(t)
     if st == "present" and C.detect("memory", lst)[0] == C.LATEST:
         return "canon", lst, ""
@@ -173,7 +150,7 @@ def ref_of(t):
 
 
 def open_ref(ref, write):
-    """A backend from a plan's store reference: a directory, or a memstore_ id (QARGI_CANON_FIXTURE_DIR replaces the cloud)."""
+    """QARGI_CANON_FIXTURE_DIR replaces the cloud for a memstore_ id."""
     if ref.startswith("memstore_"):
         fd = os.environ.get("QARGI_CANON_FIXTURE_DIR")
         if fd:
@@ -183,8 +160,6 @@ def open_ref(ref, write):
         return B.CloudBackend(ref)
     return B.DirBackend(ref)
 
-
-# --- init
 
 def plan_init(tier_name, project_arg, today, worktree=None):
     if tier_name == "cloud":
@@ -227,16 +202,14 @@ def plan_init(tier_name, project_arg, today, worktree=None):
     return plan
 
 
-# --- move
-
 def index_parts(path):
-    """('/shared' or '/roles/R', rest) for a note path."""
+    """('/shared' or '/roles/R', rest)"""
     m = re.match(r"^(/shared|/roles/[^/]+)/(.+)$", path)
     return m.group(1), m.group(2)
 
 
 def drop_row(content, rel):
-    """(content without the row for rel, the row line or None)."""
+    """(content without the row, the row line or None)"""
     lines = content.split("\n")
     row, keep = None, []
     for l in lines:
@@ -256,7 +229,6 @@ def drop_row(content, rel):
 
 
 def add_row(content, row):
-    """content with row after its last table row (in place of the placeholder when the table is empty, else at the end)."""
     lines = content.split("\n")
     last = None
     for i, l in enumerate(lines):
@@ -391,8 +363,6 @@ def plan_move(path, frm, to, project_arg, today, worktree=None):
     return plan
 
 
-# --- show, apply
-
 def show(plan):
     if plan["verb"] == "init":
         head = "init tier %s -> %s" % (plan["tier"], plan["stores"]["target"])
@@ -405,7 +375,7 @@ def show(plan):
 
 
 def apply(plan):
-    """Check every store, then write: the target first. Files a private tier gets are created with umask 077."""
+    """The target is written first."""
     backends = {k: open_ref(v, bool(plan.get(k) and plan[k]["ops"])) for k, v in plan["stores"].items()}
     M.apply_plan(plan, backends, dry_run=True)          # all stores checked before the first change
     n = 0
