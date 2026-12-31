@@ -52,19 +52,17 @@
 # line (one for each step, also with --repeat), `STEP COMMAND<TAB>not run: phase P was not started (phase F failed)`, before `end`. A run that was cut off, or could not write a line, leaves no `end`. The report
 # never changes the result, and no step sees the file: each has one of its own.
 set -u
-# hermetic: nothing of the caller's cloud binding or qargi setup reaches the tests, and HOME is a fresh directory
-# (each test also scrubs itself, see tests/hermetic.sh and tests/hermetic.py)
+# hermetic: nothing of the caller's cloud binding or qargi setup reaches the tests
 for _v in $(compgen -e); do case $_v in ANTHROPIC_*|QARGI_*) unset "$_v";; esac; done
-# python writes no bytecode into the checkout from the steps: tests/hermetic.py is imported before it can say so itself
-# (python3 -I ignores this variable; the python3 of tests/hermetic.sh and tests/hermetic.py adds -B)
+# tests/hermetic.py is imported before it can turn bytecode writing off itself
 export PYTHONDONTWRITEBYTECODE=1
-SKIPS=${SUITE_SKIPS:-}; unset SUITE_SKIPS   # the skip report of this run, or empty: a step gets a file of its own (run_one), so a run.sh a test starts never writes here
+SKIPS=${SUITE_SKIPS:-}; unset SUITE_SKIPS   # empty when off; unset so a run.sh a test starts never writes to this run's report
 case $SKIPS in ''|/*) ;; *) SKIPS=$PWD/$SKIPS;; esac
-SUITE_TMP=${TMPDIR:-/tmp}   # the caller's temporary directory: WORK is made in it, and its top level is watched (dirset below)
+SUITE_TMP=${TMPDIR:-/tmp}   # the caller's temporary directory: its top level is watched (dirset)
 WORK=$(mktemp -d) || exit 1
 HOME=$WORK/home; export HOME; mkdir -p "$HOME" "$WORK/out"
 KEEP=
-PYC=   # the bytecode cache of the run (below), read-only: made writable before it is removed
+PYC=   # read-only, made writable before removal
 trap 'for _p in $(jobs -p); do kill "$_p" 2>/dev/null; done; [ ! -d "$WORK/pyc" ] || chmod -R u+rwX "$WORK/pyc"; rm -rf "$WORK"' EXIT
 trap 'exit 130' INT TERM
 cd "$(dirname "$0")/.." || exit 1
@@ -75,7 +73,7 @@ usage_die() {
   exit 2
 }
 need_val() { [ "$2" -ge 2 ] || usage_die "$1 needs a value"; }
-# the CPUs the run may use: nproc, at most the quota of the cgroup (quota / period, rounded up) when one is set
+# nproc, at most the cgroup quota
 cpus=$(nproc 2>/dev/null || echo 1)
 if [ -r /sys/fs/cgroup/cpu.max ]; then
   read -r _q _p < /sys/fs/cgroup/cpu.max
@@ -122,7 +120,6 @@ fi
 [ -z "$changed_from" ] || [ -z "$changed_files" ] || usage_die "--changed-from and --changed-files exclude each other"
 [ -z "$changed_files" ] || [ -f "$changed_files" ] || usage_die "no file of changed paths: $changed_files"
 
-# ---- the manifest
 s_tier=(); s_mode=(); s_tmo=(); s_bud=(); s_cmd=(); s_cov=(); bad=()
 trim() { local v=$1; v=${v#"${v%%[![:space:]]*}"}; v=${v%"${v##*[![:space:]]}"}; printf '%s' "$v"; }
 n=0
@@ -140,10 +137,9 @@ while IFS= read -r line || [ -n "$line" ]; do
 done < "$manifest"
 total_steps=${#s_cmd[@]}
 
-# ---- the inventory: every tests/test_* is listed, every tests/ path a step names exists, no step is listed twice
 inventory() {
   local f c w i j listed
-  local -a ws   # the words of a command, read without expanding them (the linter's step names globs)
+  local -a ws   # read without expanding them: the linter's step names globs
   for f in tests/test_*; do
     [ -f "$f" ] || continue
     listed=0
@@ -162,17 +158,14 @@ inventory() {
 }
 inventory
 
-# ---- the weight of a step for ordering and sharding: its recorded duration, else its budget
 declare -A rec=()
 if [ -n "$durfile" ]; then
   while read -r d c; do [[ $d =~ ^[0-9]+$ ]] && [ -n "$c" ] && rec["$c"]=$d; done < "$durfile"
 fi
 weight() { local c=${s_cmd[$1]}; echo "${rec[$c]:-${s_bud[$1]}}"; }
-# the steps given, longest first, ties in manifest order
+# longest first, ties in manifest order
 by_weight() { local i; for i in "$@"; do printf '%s %s\n' "$((100000 - $(weight "$i")))" "$i"; done | sort -n -k1,1 -k2,2n | awk '{print $2}'; }
 
-# ---- the changed files: a step outside the tier is selected when one of its `covers` globs matches a changed file, or its command
-# names one (a changed test runs). Without --changed-from / --changed-files nothing is changed and this selects nothing.
 changed=()
 load_changed() {
   if [ -n "$changed_from" ]; then
@@ -184,7 +177,7 @@ load_changed() {
     mapfile -t changed < "$changed_files"
   fi
 }
-covers_any() {   # covers_any STEP FILE...: 0 when one of the files matches a covers glob of the step or is a word of its command
+covers_any() {   # 0 when a FILE matches a covers glob of the step or is a word of its command
   local i=$1 f g w
   local -a gs ws
   shift
@@ -200,10 +193,9 @@ covers_any() {   # covers_any STEP FILE...: 0 when one of the files matches a co
   done
   return 1
 }
-changed_covers() { covers_any "$1" "${changed[@]+"${changed[@]}"}"; }   # changed_covers STEP: covers_any of the changed files
+changed_covers() { covers_any "$1" "${changed[@]+"${changed[@]}"}"; }
 load_changed
 
-# ---- the selection
 sel=()
 for ((i = 0; i < total_steps; i++)); do
   [ "$tier" = all ] || [ "${s_tier[i]}" = fast ] || changed_covers "$i" || continue
@@ -227,15 +219,14 @@ if [ "$shard_k" -gt 1 ]; then
   for ((i = 0; i < shard_k; i++)); do plan+=" $((i + 1))/$shard_k=${load[i]}s(${cnt[i]} steps)"; done
 fi
 
-if [ "$plan_only" = 1 ]; then   # the selection and the plan, nothing run
+if [ "$plan_only" = 1 ]; then
   [ -z "$plan" ] || echo "$plan"
   for i in "${sel[@]+"${sel[@]}"}"; do printf '%s %s\n' "$(weight "$i")" "${s_cmd[i]}"; done
   [ ${#bad[@]} -eq 0 ] || { printf '%s\n' "${bad[@]}"; exit 1; }
   exit 0
 fi
 
-# ---- the phases (see the head of this file): phase_files are the changed files phase 2 is chosen by, phase_from says what they are; with no
-# file given and neither develop nor origin/develop to compare with, phase_from is empty and phase 2 has no step
+# phase_from empty (no changed files given, no develop to compare with): phase 2 has no step
 CHEAP=30
 phase_files=(); phase_from=
 nfiles() { if [ "$1" = 1 ]; then echo "1 file"; else echo "$1 files"; fi; }
@@ -258,8 +249,7 @@ for i in "${sel[@]+"${sel[@]}"}"; do
   elif covers_any "$i" "${phase_files[@]+"${phase_files[@]}"}"; then s_phase[i]=2
   else s_phase[i]=3; fi
 done
-# the work list, phase by phase: the parallel steps of the phase (longest first, or shuffled), each repeated, then its serial ones (phase 3 only).
-# ph_from[P], ph_ser[P] and ph_to[P] are where the items of phase P, its serial ones and the next phase start in it_step.
+# the work list: ph_from[P], ph_ser[P], ph_to[P] index it_step (phase P, its serial items, the next phase)
 it_step=(); it_rep=(); ph_from=(); ph_ser=(); ph_to=(); ph_steps=()
 for p in 1 2 3; do
   pool=(); ser=()
@@ -286,12 +276,12 @@ for p in 1 2 3; do
   for ((r = 1; r <= repeat; r++)); do for i in "${ser[@]+"${ser[@]}"}"; do it_step+=("$i"); it_rep+=("$r"); done; done
   ph_to[p]=${#it_step[@]}
 done
-# the phases hold the selection, each step once: a work list that does not is the runner's fault, and the run fails on it
+# a work list that does not hold each selected step once is the runner's fault: fail
 if [ "$((ph_steps[1] + ph_steps[2] + ph_steps[3]))" != "${#sel[@]}" ] || [ "${#it_step[@]}" != "$((${#sel[@]} * repeat))" ]; then
   echo "tests/run.sh: the phases hold ${#it_step[@]} items for ${#sel[@]} selected steps: a fault of the runner" >&2; exit 2
 fi
-nsteps() { if [ "$1" = 1 ]; then echo "1 ${2:+$2 }step"; else echo "$1 ${2:+$2 }steps"; fi; }   # nsteps N [WORD]: "1 step", "2 parallel steps"
-phase_text() {   # phase_text P: what phase P runs
+nsteps() { if [ "$1" = 1 ]; then echo "1 ${2:+$2 }step"; else echo "$1 ${2:+$2 }steps"; fi; }
+phase_text() {
   case $1 in
     1) echo "$(nsteps "${ph_steps[1]}" parallel) budgeted at ${CHEAP} s or less";;
     2) if [ -n "$phase_from" ]; then echo "$(nsteps "${ph_steps[2]}" other) that cover$([ "${ph_steps[2]}" != 1 ] || echo s) $phase_from"
@@ -300,12 +290,7 @@ phase_text() {   # phase_text P: what phase P runs
   esac
 }
 
-# ---- the bytecode cache of the run: the compiled lib/ and the modules of python it uses (tests/bytecode.py), so that a python3 a test starts does not
-# compile them again. Every file is checked by hash against its source at each import, so an edited source is never run from an old file. That says
-# nothing of the code in the file, so nothing may change in the cache once it is made: it is outside the checkout, made fresh by every run and read-only,
-# and its state (pyc_state: each entry's mode, inode, size and time of last change, which no program can set back) is compared before and after every step. A
-# step during which it changed fails, whatever it said, and the steps that start later run without the cache. A cache that cannot be made is said and
-# left out: the steps are then slower, nothing else.
+# the cache's hashes check sources, not the code in the files: it is outside the checkout, read-only, and a step that changes it fails
 pyc_state() { find "$WORK/pyc" -printf '%P|%y|%m|%i|%s|%C@\n' 2>&1 | LC_ALL=C sort | cksum; }
 make_pyc() {
   local i need=0
@@ -319,23 +304,17 @@ make_pyc() {
   fi
 }
 
-# ---- one step. It runs in a session of its own (so a timeout, or the end of the step, reaches every process it started), with
-# no standard input and no open file but its output. Its output goes to $WORK/out/K.log, its seconds to K.sec, its process group
-# to K.pgid, the processes left over to K.left and its status to K.rc (written last).
+# a session of its own, so a timeout or the step's end reaches every process it started
 step_exec() {   # step_exec PGIDFILE TIMEOUT COMMAND...
   local pf=$1 t=$2 f n
   shift 2
   echo $$ > "$pf"
-  # no redirection on the loop itself: bash keeps the original standard error on a high descriptor while the loop runs, and this loop closes it
+  # no redirection on the loop: bash keeps the original stderr on a high descriptor meanwhile, and this loop closes it
   for f in /proc/self/fd/*; do n=${f##*/}; if [ "$n" -gt 2 ] 2>/dev/null; then eval "exec $n>&-"; fi; done
   exec timeout -k 5 "$t" "$@"
 }
-# the linter, in batches of twenty files through xargs, $SC_JOBS at a time, one log per batch: the output of a failed batch is
-# printed whole, after all have ended. The step's options go to every batch as they are written; each operand is expanded here, and one that
-# names no file (a glob that matches nothing, or a name that is not there) fails the step before anything is linted: the shell would pass
-# the word itself on.
-# sc_parse STEP -> SC_OPTS (the options of a shellcheck step, `--` among them, an option's value beside it) and SC_FILES (its operands, each
-# expanded as the shell expands it); 1, said on standard output, when an operand names no file or the step has none.
+# an operand that names no file fails the step before linting: the shell would pass the word itself on
+# sc_parse STEP sets SC_OPTS and SC_FILES; 1, said on stdout, when an operand names no file or there is none
 sc_parse() {
   local -a words names; local w i=1 end=0
   SC_OPTS=() SC_FILES=()
@@ -355,7 +334,7 @@ sc_parse() {
     # shellcheck disable=SC2206
     names=($w)
     shopt -u nullglob
-    # a glob expands to names that are there; a name without a glob character stays as it is, there or not
+    # a name without a glob character stays as it is, there or not
     { [ "${#names[@]}" -gt 0 ] && [ -e "${names[0]}" ]; } || { echo "shellcheck: $w names no file (in the step: $1)"; return 1; }
     SC_FILES+=("${names[@]}")
   done
@@ -372,16 +351,11 @@ run_shellcheck() {
   echo "shellcheck: a batch failed (xargs exit status $rc)"
   return 1
 }
-# ---- the shared place a step could touch: the top level of the suite's TMPDIR. Every step's own directory is under WORK, so what is there is
-# the caller's and the steps' neighbours, and nothing of the suite makes or removes one there while the steps run. The set of directories
-# there is taken before and after each step: one that is gone was removed by the step, one that is new was left by it. Both are named in the
-# step's block and in the summary, as a warning: with TMPDIR unset the place is /tmp, shared with every process on the host, and a change can
-# be another's. (/dev/shm is not watched: on a host that dispatches work, the temporary directories of other runs come and go there during a
-# step, and every step running at that moment would be blamed.) The runner's own directory of kept logs is left out of the set.
-dirset() {   # the directories at the top level of the suite's TMPDIR, one path per line, sorted
+# the top level of the suite's TMPDIR, compared around every step (warning only); /dev/shm is not watched: other runs come and go there
+dirset() {
   find "$SUITE_TMP" -mindepth 1 -maxdepth 1 -type d ! -name 'qargi-suite-logs.*' 2>/dev/null | LC_ALL=C sort
 }
-dirs_changed() {   # dirs_changed BEFORE AFTER -> a line "removed PATH" per directory gone, then "left PATH" per new one; nothing when the sets are the same
+dirs_changed() {   # prints "removed PATH" and "left PATH" lines; nothing when the sets are the same
   LC_ALL=C comm -23 "$1" "$2" | sed 's/^/removed /'
   LC_ALL=C comm -13 "$1" "$2" | sed 's/^/left /'
 }
@@ -390,7 +364,7 @@ run_one() {
   local -a words
   mkdir -p "$h" "$t"
   case ${s_cmd[i]} in
-    shellcheck\ *) words=(bash -c "$(declare -f sc_parse run_shellcheck); run_shellcheck \"\$1\"" _ "${s_cmd[i]}");;   # a step that runs shellcheck, whatever its options
+    shellcheck\ *) words=(bash -c "$(declare -f sc_parse run_shellcheck); run_shellcheck \"\$1\"" _ "${s_cmd[i]}");;
     *) read -ra words <<<"${s_cmd[i]}";;
   esac
   [ -z "$pyc" ] || [ "$(pyc_state)" = "$PYC_STATE" ] || pyc=
@@ -418,16 +392,11 @@ run_one() {
 }
 
 rc=0; inv_failed=0; failed=(); slow=(); dirs=(); times=(); done_cmd=(); done_sec=()
-keep_log() {   # keep_log K: copies the log of a failed step where it stays after the run, and prints where
+keep_log() {   # copies a failed step's log where it stays after the run; prints where
   cp "$WORK/out/$1.log" "$KEEP/$1-$(tr -c 'A-Za-z0-9._' '_' <<<"${s_cmd[${it_step[$1]}]}" | cut -c1-80).log"
   ls -d "$KEEP/$1-"*
 }
-# merge_skips K: the skips of a finished step go to the report of the run: the step's own report (unittest's skips), then the lines of its log that hold the
-# word skip. The count unittest prints, `OK (skipped=N)`, is left out when the N cases are in the step's own report: it names no case, and a host that
-# skips fewer cases would print a line that no other run has. The counts of the conformance runners (SKIP_COUNTS), which print a line of its own for every
-# case they skip, stay out for the same reason, and so does the name of the run's own directory, new in every run: a path below it is written as TMP. Control
-# characters are dropped, so that a line stays one line.
-# SKIP_COUNTS: `# 25 ok, 1 skipped, 0 not ok` and `# sandbox skips (1): Z01` (tests/conformance/check-record/run.sh), `conformance: codex: 5 ok, 0 FAIL, 2 skip` (lib/conformance/run.sh)
+# left out of the skip report: unittest's and the conformance runners' counts (they differ by host); the run's directory is written TMP
 SKIP_COUNTS='# [0-9]+ ok, [0-9]+ skipped, [0-9]+ not ok|# sandbox skips \([0-9]+\):( [A-Z][0-9]+)+|conformance: [a-z0-9-]+: [0-9]+ ok, [0-9]+ FAIL, [0-9]+ skip'
 skips_cut=0
 merge_skips() {
@@ -443,8 +412,7 @@ merge_skips() {
     }
     print ENVIRON["STEP"] "\t" line $0 }' >> "$SKIPS" || skips_cut=1
 }
-# excerpt LOG: what the block of a failed step shows of its log, in the log's order, `--` where lines are left out: the first 60 lines that name a failure,
-# with the 6 after each of the first 15, the first 10 other lines that speak of an error with the 6 after each, and the last 20. A line is cut at 1500 characters.
+# the excerpt of a failed log: lines naming a failure or an error, with context, and the last 20
 excerpt() {
   LC_ALL=C awk '
     function keep(n, more,  i) { for (i = n; i <= n + more; i++) show[i] = 1 }
@@ -457,7 +425,7 @@ excerpt() {
       if (named > 60) print "(" named - 60 " more lines name a failure: see the log)"
     }' "$1"
 }
-report() {   # the block of one finished step, printed in one piece
+report() {
   local k=$1 i=${it_step[$1]} r sec text label over=0 fail=0
   r=$(cat "$WORK/out/$k.rc"); sec=$(cat "$WORK/out/$k.sec"); label="== ${s_cmd[i]}"
   [ "$repeat" -le 1 ] || label+=" (run ${it_rep[k]} of $repeat)"
@@ -497,14 +465,14 @@ if [ ${#bad[@]} -gt 0 ]; then
   printf '%s\n' "${bad[@]}"
   echo "FAILED: inventory"; rc=1; failed+=("inventory"); inv_failed=1
 fi
-if [ ${#sel[@]} -eq 0 ]; then   # a run that checked nothing is no pass (--plan, which only prints, is exempt)
+if [ ${#sel[@]} -eq 0 ]; then   # a run that checked nothing is no pass
   echo "tests/run.sh: no step selected (tier $tier, only ${only:-none}, shard ${shard:-none}): nothing was checked"
   echo "FAILED: no step selected"; rc=1; failed+=("no step selected")
 fi
 
 make_pyc
 running=()
-reap() {   # prints the finished steps not printed yet
+reap() {
   local x
   for x in "${!running[@]}"; do
     if [ -e "$WORK/out/${running[x]}.rc" ]; then report "${running[x]}"; unset "running[$x]"; fi
@@ -524,14 +492,14 @@ for p in 1 2 3; do
   done
   while [ ${#running[@]} -gt 0 ]; do wait -n 2>/dev/null; reap; done
   wait
-  # the steps that run alone (the linter, which uses every CPU itself)
+  # the steps that run alone (the linter uses every CPU itself)
   for ((k = ph_ser[p]; k < ph_to[p]; k++)); do run_one "$k"; report "$k"; done
   [ "$rc" = 0 ] || [ "$keep_going" = 1 ] || stopped=$p
 done
 if [ ${#notrun[@]} -gt 0 ]; then
   why=; [ "$inv_failed" = 0 ] || [ "$stopped" != "$first" ] || why=" (the failed inventory counts in it, the first phase that has steps)"
   echo "-- phase $stopped failed$why, so the run stops: not run $(printf '%s, ' "${notrun[@]}" | sed 's/, $//'); --keep-going runs every phase"
-  if [ -n "$SKIPS" ]; then   # a step that was not started is a line of the report
+  if [ -n "$SKIPS" ]; then
     for ((k = ph_to[stopped]; k < ${#it_step[@]}; k++)); do
       [ "${it_rep[k]}" = 1 ] || continue   # one line for each step: with --repeat N a step has N items
       for p in 1 2 3; do [ "$k" -ge "${ph_from[p]}" ] && [ "$k" -lt "${ph_to[p]}" ] && break; done
@@ -543,7 +511,6 @@ if [ -n "$SKIPS" ]; then   # the last line says that the report is whole
   { [ "$skips_cut" = 0 ] && echo end >> "$SKIPS"; } || echo "tests/run.sh: the skip report $SKIPS could not be written: it has no last line 'end'" >&2
 fi
 
-# ---- the summary
 read -r l1 l5 l15 _ < /proc/loadavg 2>/dev/null || { l1='?'; l5='?'; l15='?'; }
 echo "== summary: ${#sel[@]} of $total_steps steps$([ ${#changed[@]} -eq 0 ] || echo ", ${#changed[@]} changed files"); -j $jobs (nproc $(nproc 2>/dev/null || echo ?), load $l1 $l5 $l15), tier $tier, only ${only:-none}, shard ${shard:-none}, shuffle seed ${shuffle:-none}, repeat $repeat"
 if [ ${#failed[@]} -gt 0 ]; then echo "failed steps (${#failed[@]}):"; printf '  %s\n' "${failed[@]}"; else echo "failed steps: none"; fi
@@ -555,7 +522,7 @@ fi
 if [ ${#slow[@]} -gt 0 ]; then echo "over 1.5x their budget$([ "$enforce" = 1 ] || echo ' (warning)'):"; printf '  %s\n' "${slow[@]}"; fi
 if [ ${#dirs[@]} -gt 0 ]; then echo "directories outside a step's own changed (warning; the top level of $SUITE_TMP):"; printf '  %s\n' "${dirs[@]}"; fi
 [ -z "$KEEP" ] || echo "logs of the failed steps: $KEEP"
-if [ "$shard_k" -gt 1 ]; then   # planned against actual for this part (the seconds of its steps added up)
+if [ "$shard_k" -gt 1 ]; then
   actual=0; for sec in "${done_sec[@]+"${done_sec[@]}"}"; do actual=$((actual + sec)); done
   echo "shard $shard_i/$shard_k: planned ${load[shard_i - 1]}s, the steps took ${actual}s together"
 fi
