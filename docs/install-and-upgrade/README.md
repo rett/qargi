@@ -66,6 +66,8 @@ files, the directories it had to create) before it writes it, in manifests under
 runtime in one project. `--uninstall` removes exactly what they list, copies included, and
 nothing else: a file of yours inside a copied skill is kept, and so is `~/.qargi`,
 unless the install made its `config` directory and nothing else is left in it.
+A manifest is text, its fields separated by tabs. The header is `#qargi-manifest`, `2` and `KEY=VALUE` fields; every other line is one path: `L` a link with its target (removed only while it still has that target),
+`C` the root of a copy, `f` and `d` a file and a directory in it, `P` a directory the install had to make and `c` the configuration directory or a parent of it (both removed only when empty).
 Every line of a manifest is checked when it is read, and one bad line stops the run with nothing changed. A run holds `install.lock`
 (beside `install.d/`) while it reads or changes the records, so a second run waits briefly and then refuses.
 Without a manifest `--uninstall` removes nothing and says so (exit status 1),

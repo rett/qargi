@@ -46,6 +46,7 @@ State (`state/`), what the commands write as they run:
 | `ref-journal.jsonl` | lead branch and tag moves used in snapshot comparisons. The `repo` field holds the absolute, resolved Git common directory shared by all worktrees. A push also records origin's URL key in `url`. Readers also read a line whose `repo` is of the older form, the resolved path of a directory that is a work tree of the same repository now (`lib/journal_keys.py`); a line of a path that is gone or belongs to another repository is not read. |
 | `features/`, `marshal/` | the marshal's local records, and per project its switch and trusted signers |
 | `sessions.json` | the tracker of cloud sessions (role, profile, model, effort, state) |
+| `run-events/`, `runs.json`, `nudges.jsonl`, `supervisor.log` | `qargi supervise`: one small file of events for each agent (ids, times, a tool's name and a hash of its input, never content), what the last tick made of them, the nudges it prepared and what it reported |
 | `campaigns/UUID/` | declaration objects, the publishing head and permanent local writer lock (`lib/campaign_store.py`) |
 | `render/`, `providers/`, `env/` | rendered packs, provider verification records, environment records |
 
