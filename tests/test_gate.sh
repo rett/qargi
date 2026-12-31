@@ -448,13 +448,13 @@ grep -q 'commit.gpgsign is set, but the merge commit of this verb is not signed'
 for k in "${cfg[@]}"; do g config --unset "${k%%=*}"; done; rm -f "$R"/.git/hooks/{commit-msg,pre-merge-commit,prepare-commit-msg,pre-commit}
 # another identity or another message is another commit, and the records name the first one
 g config committer.name Other; again "$T/merger"; g config --unset committer.name
-{ [ "$RC" = 1 ] && word refused && [ "$M" != "$first" ] && grep -qF "has a record of the commit $first, not of the merge commit $M" "$T/e" && grep -qF "git update-ref refs/heads/tgta $first $S1" "$T/e" \
-    && [ "$(g rev-parse tgta)" = "$S1" ] && [ "$(recs_of "$T/LA")" = "$before" ]; } && ok "the same call with another identity is refused: the message names the tested commit and how to land it" || { no "another identity (rc=$RC)"; shown; }
+{ [ "$RC" = 1 ] && word refused && [ "$M" != "$first" ] && grep -qF "has a record of the commit $first, not of the merge commit $M" "$T/e" && ! grep -q 'update-ref\|gate check' "$T/e" && grep -q 'docs/flow/gate.md' "$T/e" \
+    && [ "$(g rev-parse tgta)" = "$S1" ] && [ "$(recs_of "$T/LA")" = "$before" ]; } && ok "the same call with another identity is refused: the message names the tested commit and the guide, and no command" || { no "another identity (rc=$RC)"; shown; }
 printf 'another message\n' > "$T/msg"; MSG=(--message-file "$T/msg"); again "$T/merger"
 { [ "$RC" = 1 ] && word refused && [ "$M" != "$first" ] && [ "$(g rev-parse tgta)" = "$S1" ]; } && ok "and so it is with another message" || { no "another message (rc=$RC)"; shown; }
-# with two commits in the ledger no single one is the tested one, and the message offers none
+# two commits in the ledger
 gate run --repo "$R" --ledger "$T/LA" --private-root "$PR" --key "$KEY" --profiles "$P" --checks "$T/other" --sandbox none --commit "$M" > /dev/null 2>&1; MSG=(); again "$T/merger"
-{ [ "$RC" = 1 ] && word refused && ! grep -q 'git update-ref' "$T/e" && grep -q 'a new commit on either branch' "$T/e"; } && ok "when the records name two commits the message does not say to land one" || { no "two commits (rc=$RC)"; shown; }
+{ [ "$RC" = 1 ] && word refused && ! grep -q 'git update-ref' "$T/e" && grep -q 'A new commit on either branch' "$T/e"; } && ok "when the records name two commits it is refused, and the message has no command" || { no "two commits (rc=$RC)"; shown; }
 
 # a commit whose message was changed after its gate has the pass of the old one, and run and check say that CI looks for that one
 reworded=$(g commit-tree "$TREE_S1" -p "$B0" -m reworded)

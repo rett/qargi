@@ -228,14 +228,12 @@ class Merge:
         others = sorted(set(subjects) - {M})
         if not others:
             return None
-        S, way = others[0], ''
+        S = others[0]
         if all(g.contains(c) for c in others):
             return self.branch_tested(g, subjects, S, M, where)
-        if len(subjects) == 1:
-            way = 'When `qargi gate check --commit %s` says pass, that commit is the tested one and can be landed: git update-ref %s %s %s. Else ' \
-                  % (S, self.into, S, self.base)
-        return '%s has a record of the commit %s, not of the merge commit %s, under the checks digest %s, and CI looks for the commit of every record. %schange ' \
-               'what is merged: a new commit on either branch gives a new key' % (where, S, M, min(subjects[S]), first + (way or 'To go on, '))
+        return '%s has a record of the commit %s, not of the merge commit %s, under the checks digest %s, and CI looks for the commit of every record. ' \
+               '%sThe ways on are in docs/flow/gate.md, "When the merge did not land". A new commit on either branch gives a new key' \
+               % (where, S, M, min(subjects[S]), first)
 
     def branch_tested(self, g, subjects, S, M, where):
         """other_commit for the commit S of an up-to-date branch, which is part of M. The refusal stands whatever goes wrong while this text is made."""
