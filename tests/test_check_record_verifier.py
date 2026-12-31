@@ -1793,7 +1793,9 @@ class CI(CIBase):
             real = getattr(V, name)
             setattr(V, name, value)
             self.addCleanup(setattr, V, name, real)
-            self.rejected(why)
+            out = self.rejected(why)
+            if name == 'MAX_FILE':
+                self.assertRegex(out, 'the blob [0-9a-f]{40} is larger than 100 bytes')   # said before its bytes are read
             setattr(V, name, real)
         self.accepted()
 
