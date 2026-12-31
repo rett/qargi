@@ -135,7 +135,7 @@ mkdir -p "$T/scr"
 out=$("$DA" local prepare --repo "$T/repo-alpha" --base main --slug rv1 --scratch "$T/scr" --role review 2>&1); rc=$?
 refused "local prepare: a read-only role is refused where local has no barrier" "$rc" "$out" nobarrier-local local alpha
 [ -z "$(ls "$T/scr")" ] && ok "and no run directory was made" || no "run dir made: $(ls "$T/scr")"
-"$DA" local prepare --repo "$T/repo-alpha" --base main --slug b1 --scratch "$T/scr" --role build >/dev/null 2>&1 && ok "a write role prepares as before" || no "build prepare refused"
+"$DA" local prepare --done true --repo "$T/repo-alpha" --base main --slug b1 --scratch "$T/scr" --role build >/dev/null 2>&1 && ok "a write role prepares as before" || no "build prepare refused"
 out=$("$DA" local prepare --repo "$T/repo-gamma" --base main --slug rv2 --scratch "$T/scr" --role review 2>&1); rc=$?
 { [ "$rc" = 0 ] && grep -q 'partial read-only barrier on local' <<<"$out"; } && ok "claude local: prepare passes with the note" || no "claude prepare: rc=$rc $out"
 
@@ -160,7 +160,7 @@ out=$("$DA" local prepare --repo "$T/repo-alpha" --base main --slug rv3 --scratc
 # --- the backstop: a read-only run's product is a report, never patches
 # (gamma is on claude: a partial local barrier passes, so a read-only run can be made; alpha accepted local above)
 out=$("$DA" local prepare --repo "$T/repo-gamma" --base main --slug rep --scratch "$T/scr" --role review 2>/dev/null); RO=$(sed -n 's/^RUN=//p' <<<"$out")
-out=$("$DA" local prepare --repo "$T/repo-gamma" --base main --slug wr --scratch "$T/scr" --role build 2>/dev/null); WR=$(sed -n 's/^RUN=//p' <<<"$out")
+out=$("$DA" local prepare --done true --repo "$T/repo-gamma" --base main --slug wr --scratch "$T/scr" --role build 2>/dev/null); WR=$(sed -n 's/^RUN=//p' <<<"$out")
 printf '# Review\n\n## Findings\n\nnone\n' > "$RO/out/report.md"
 "$DA" local verify "$RO" >/dev/null 2>&1 && ok "verify passes a read-only run that returned a report" || no "verify of a report-only run"
 mkdir -p "$RO/out/patches" "$WR/out/patches"

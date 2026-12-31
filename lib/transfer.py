@@ -920,7 +920,7 @@ GATED_KEYS = ("models.extensions", "models.accept_no_barrier", "models.accept_no
               "lead.push", "branches.push_features", "branches.push_develop", "branches.develop_deploys",   # the push answers (lib/gated_answers.py PUSH_ANSWERS): a widening in project set or unset takes a plan token and the owner's words
               "push_request",           # REQUEST_HELD, below
               "review.trailer_policy", "repo.long_lived", "upstream",   # with review.reject_trailers the attribution rule (TRAILER_HELD, below)
-              "test_command", "gates", "release.test_command")   # the checks (lib/gated_answers.py CHECK_ANSWERS): every change in project set or unset takes a plan token and the owner's words
+              "test_command", "gates", "release.test_command", "task_check")   # the checks (lib/gated_answers.py CHECK_ANSWERS): a change in project set or unset takes a plan token and the owner's words
 OWNER_HELD = ("owner", "grants", "release.tag_sign")   # the ones above held to the stored value in both directions (_held_exact): dropping release.tag_sign, or grants.epoch, is the weakening
 PIN_HELD = ("models.runtime_exec",)   # held whole the same way: without the pin a member is started with what PATH finds, which is wider than the one approved file
 # the push answers, held whole the same way: what is pushed to origin without the owner being asked each time (lead.push.local, cloud, branch_pattern, merge and
@@ -1025,7 +1025,7 @@ def gate_answers(archive):
     So are the push answers (PUSH_HELD: lead.push, branches.push_features, branches.push_develop, branches.develop_deploys), which only qargi project set and unset change, a widening
     with a plan token and the owner's words: an archive brings no grant, and drops none either.
     The attribution rule (TRAILER_HELD) is not weakened by an archive while the stored one is on (_trailer_hold).
-    The checks (CHECK_HELD: test_command, gates, release.test_command) of a project stored here stay as they are, also where the archive lacks them; a project that is not stored takes the archive's.
+    The checks (CHECK_HELD) of a project stored here stay as they are, also where the archive lacks them; a project that is not stored takes the archive's.
     Returns the paths changed and the keys, for a note."""
     changed = []
     for path in sorted(archive):

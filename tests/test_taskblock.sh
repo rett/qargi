@@ -93,7 +93,7 @@ prep --slug ccbuild --role build --task-file "$T/task.txt" --done 'bash tests/ch
 guard_card build
 
 # --- a run without the flags is as before: no task.md
-prep --slug plain || no "plain prepare failed"
+prep --slug plain --done true || no "plain prepare failed"
 [ ! -e "$RUN/task.md" ] && ok "without --task-file there is no task.md (as before)" || no "task.md without the flag"
 
 # --- the repository profile a run gets (lib/project_profile.py resolve, the one resolver): prepare prints REPO_PROFILE= after the blank line, and the registry
@@ -194,8 +194,9 @@ refuse_raw "prepare with an option it does not have" "unknown option" --repo "$R
 refuse "an absolute --scope" "relative" --slug r11 --task-file "$T/task.txt" --done 'bash tests/check.sh' --scope /etc
 refuse "a --scope with .." "relative" --slug r12 --task-file "$T/task.txt" --done 'bash tests/check.sh' --scope ../x
 refuse "a --scope with a comma" "relative" --slug r13 --task-file "$T/task.txt" --done 'bash tests/check.sh' --scope 'a,b'
-refuse "--done without --task-file" "go with --task-file" --slug r14 --done 'bash tests/check.sh'
-refuse "--scope without --task-file" "go with --task-file" --slug r15 --scope lib/
+refuse "--done of a read-only role without --task-file" "goes with --task-file" --slug r14 --role review --done 'bash tests/check.sh'
+refuse "--scope without --task-file" "goes with --task-file" --slug r15 --done true --scope lib/
+refuse "a prose DONE without --task-file" "reads as prose" --slug r16 --done 'the output looks right'
 # what a DONE may be: an executable, a builtin, a script of the repository, with leading NAME=value words
 n=0; for d in 'make test' 'true' 'FOO=1 bash tests/check.sh' './tests/check.sh' 'cd tests && ./check.sh'; do
   n=$((n+1)); prep --slug "d$n" --task-file "$T/task.txt" --done "$d" >/dev/null 2>&1 && grep -qxF "DONE: $d" "$RUN/task.md" && ok "DONE '$d' is accepted" || no "DONE '$d' refused"
@@ -273,6 +274,26 @@ out=$($Q review check "$RUN/out" 2>&1); rc=$?
 jq '.done.command = "make test"' "$RUN/out/manifest.json" > "$RUN/out/m.json" && mv "$RUN/out/m.json" "$RUN/out/manifest.json"
 out=$($Q review check "$RUN/out" 2>&1); rc=$?
 { [ "$rc" = 1 ] && grep -q 'FAIL the manifest.s done.command (`make test`) is not the DONE of the task block (`bash tests/check.sh`)' <<<"$out"; } && ok "a manifest whose done.command is another command fails review check, both commands named" || no "other done: rc=$rc $out"
+# the DONE and the SCOPE are those prepare registered: a task block edited afterwards is refused, with a manifest that agrees with the edit
+G1ROW=$(row "$G1" '[.done, .scope, .task_block]'); [ "$G1ROW" = '["bash tests/check.sh",["lib/","docs/guide.md"],true]' ] && ok "the registry line of a run keeps its DONE and its SCOPE" || no "registry line: $G1ROW"
+block_refused() { # LABEL PART: review check of RUN refuses its task block
+  out=$($Q review check "$RUN/out" 2>&1); rc=$?
+  { [ "$rc" = 1 ] && grep -qF "refused [task-block-changed] the task block task.md of $RUN is not the one that prepare wrote ($2)" <<<"$out"; } && ok "$1 is refused" || no "$1: rc=$rc $out"
+}
+cp "$T/doneok.json" "$RUN/out/manifest.json"; chmod u+w "$RUN/task.md"; cp "$RUN/task.md" "$T/block"
+sed '$s/.*/DONE: true/' "$T/block" > "$RUN/task.md"; jq '.done.command = "true"' "$T/doneok.json" > "$RUN/out/manifest.json"
+block_refused "a DONE line edited after prepare, quoted by the manifest," "done"
+cp "$T/doneok.json" "$RUN/out/manifest.json"
+sed 's/^SCOPE: .*/SCOPE: none/' "$T/block" > "$RUN/task.md"; block_refused "a SCOPE line edited after prepare" scope
+rm -f "$RUN/task.md"; block_refused "a task block that is gone" missing
+cp "$T/block" "$RUN/task.md"; out=$($Q review check "$RUN/out" 2>&1); [ $? = 0 ] && ok "and the block as prepare wrote it passes" || no "the block again: $out"
+# a role that writes has a DONE from the start; it needs no task file, and a line that loses a failure gets a note
+b=$(runs); out=$($Q local prepare --repo "$R" --base main --scratch "$T" --slug nodone 2>&1); rc=$?
+{ [ "$rc" = 1 ] && [ "$(runs)" = "$b" ] && grep -q 'refused \[prepare-no-done\] role build writes' <<<"$out"; } && ok "a run of a write role without --done is refused, and no run is made" || no "no --done: rc=$rc $out"
+prep --slug doneonly --done 'bash tests/check.sh' && [ "$(row "$RUN" '[.done, .task_block]')" = '["bash tests/check.sh",false]' ] && [ ! -e "$RUN/task.md" ] && ! grep -q "joins commands" <<<"$PREP" \
+  && ok "--done without --task-file is recorded, and no task block is written" || no "--done alone: $PREP"
+prep --slug joined --done 'true; bash tests/check.sh' && grep -q "note: the --done line joins commands with ';'" <<<"$PREP" && ok "a --done whose first command may fail unseen gets a note" || no "the note: $PREP"
+
 # a task text with a line of its own that starts DONE: is not mistaken for the DONE of the block
 printf 'Fix the thing.\nDONE: not the check\n\nMore text.\n' > "$T/task-done.txt"
 prep --slug donetext --task-file "$T/task-done.txt" --done 'bash tests/check.sh' --scope lib/ || no "prepare donetext"

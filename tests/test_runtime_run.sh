@@ -49,7 +49,8 @@ nx_project() { # NAME FIXTURE: the stored answers of a fixture project, with a r
 nx_prep() { # PROJECT ARGS...: a prepare in the project's repository, its output (standard error too) masked; the run is left in RUN
   local p=$1; shift
   # the goldens were recorded with the scratch on disk: the warning of a scratch on a tmpfs (this suite may run on one) is not part of what is compared
-  PREP=$("$DA" local prepare --repo "$T/repo-$p" --base develop --scratch "$T/scr" "$@" 2>&1); PREP_RC=$?
+  done_arg "$@"
+  PREP=$("$DA" local prepare ${DONE_ARG[@]+"${DONE_ARG[@]}"} --repo "$T/repo-$p" --base develop --scratch "$T/scr" "$@" 2>&1); PREP_RC=$?
   PREP=$(grep -v '^qargi: warning: --scratch .* is on a tmpfs' <<<"$PREP")
   RUN=$(sed -n 's/^RUN=//p' <<<"$PREP")
   echo "--- prepare $p $*"; mask <<<"$PREP"; echo "exit $PREP_RC"
@@ -122,7 +123,8 @@ mkproj two "$CC" '["fakecx","fakever","fakeno","fakedis","fakechg","fakeuse"]' "
 mkproj cmd '{"local":"fakeown"}' '["fakeno","fakecx"]' null "$ACC"
 prep() { # PROJECT ARGS...: local prepare in the project's repository, standard error with standard output: PREP, PREP_RC and RUN
   local p=$1; shift
-  PREP=$("$DA" local prepare --repo "$T/repo-$p" --base main --scratch "${SCRATCH:-$T/scr}" "$@" 2>&1); PREP_RC=$?
+  done_arg "$@"
+  PREP=$("$DA" local prepare ${DONE_ARG[@]+"${DONE_ARG[@]}"} --repo "$T/repo-$p" --base main --scratch "${SCRATCH:-$T/scr}" "$@" 2>&1); PREP_RC=$?
   RUN=$(sed -n 's/^RUN=//p' <<<"$PREP")
 }
 line() { sed -n "s/^$1=//p" <<<"$PREP" | head -1; }          # the value of a KEY= line of the last prepare
@@ -404,7 +406,7 @@ invops2() { # RUN: verify, close (the patches were applied by hand) and clean
     echo "--- ${op%% $1*}"; "$DA" $op 2>&1 | invmask "$1"; echo "exit ${PIPESTATUS[0]}"
   done
 }
-invops "$RA" inva > "$T/inv-a.out"; invops "$RB" invb > "$T/inv-b.out"
+invops "$RA" inva > "$T/inv-a.out"; rm -r "$T/s/task-checks"; invops "$RB" invb > "$T/inv-b.out"
 invops2 "$RC" > "$T/inv-c.out"; invops2 "$RD" > "$T/inv-d.out"
 INVCASES_A=$(grep -c . "$T/inv-a.out")
 diff <(grep -v '^runtime=' "$T/inv-b.out") <(grep -v '^runtime=' "$T/inv-a.out") >"$T/inv-ab.diff" 2>&1; ab=$?

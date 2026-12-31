@@ -25,7 +25,8 @@ echo a > "$A/a.txt"; git -C "$A" add -A; git -C "$A" commit -q -m base; git -C "
 jq -n --arg p "$A" '{schema:1, project:"app", methodology:"gitflow", repo:{url:"https://github.com/acme/app", path:$p, long_lived:["master","develop"]}, models:{provider:{local:"claude-code", cloud:"claude-platform"}}, test_command:"true"}' > "$T/c/projects/app.json"
 prep() {
   local output run
-  output=$("$DA" local prepare --repo "$A" --base develop --slug "$1" --scratch "$T/scr" --role "${2:-review}") \
+  done_arg "${2:-review}"
+  output=$("$DA" local prepare ${DONE_ARG[@]+"${DONE_ARG[@]}"} --repo "$A" --base develop --slug "$1" --scratch "$T/scr" --role "${2:-review}") \
     || { no "(setup) prepare $1 failed: $output" >&2; return 1; }
   run=$(sed -n 's/^RUN=//p' <<<"$output")
   [[ -n $run && -d $run/clone && -d $run/out ]] || { no "(setup) prepare $1 returned no usable run: $output" >&2; return 1; }

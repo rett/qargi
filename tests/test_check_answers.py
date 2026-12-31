@@ -10,7 +10,7 @@
              the change in its plan, and its token covers it; none of these in a member run
 The two imports are in tests/test_transfer.py and tests/test_lead_state.sh. Offline. Run: python3 tests/test_check_answers.py"""
 import hermetic  # noqa: F401  (first: scrubs the caller's environment)
-import json, os, subprocess, sys, unittest
+import hashlib, json, os, subprocess, sys, unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -18,7 +18,7 @@ sys.path[:0] = [os.path.join(ROOT, "lib"), HERE]
 import gated_answers as G  # noqa: E402
 import test_push_answers as P  # noqa: E402
 
-PATHS = ["test_command", "gates", "release.test_command"]
+PATHS = ["test_command", "gates", "release.test_command", "task_check"]
 GATE = [{"name": "lint", "command": "make lint", "tier": "feature"}]
 WORDS = "yes, run make check from now on"
 
@@ -28,18 +28,18 @@ def kinds(new, old):
 
 
 class Changed(unittest.TestCase):
-    def test_the_three_answers(self):
+    def test_the_four_answers(self):
         self.assertEqual(list(G.CHECK_ANSWERS), PATHS)
-        same = ["unchanged"] * 3
-        a = {"test_command": "make check", "gates": GATE, "release": {"test_command": ["make", "all"]}}
+        same = ["unchanged"] * 4
+        a = {"test_command": "make check", "gates": GATE, "release": {"test_command": ["make", "all"]}, "task_check": {"sandbox": "own"}}
         self.assertEqual(kinds(a, a), same)
-        self.assertEqual(kinds(a, None), ["changed"] * 3)
-        self.assertEqual(kinds({}, a), ["changed"] * 3)
+        self.assertEqual(kinds(a, None), ["changed"] * 4)
+        self.assertEqual(kinds({}, a), ["changed"] * 4)
         for none in (None, "", [], {}):
             self.assertEqual(kinds({"test_command": none, "gates": none, "release": {"test_command": none}}, None), same, none)
         self.assertEqual(kinds({"release": None}, None), same)
         self.assertEqual(kinds(dict(a, release=dict(a["release"], tag_sign=True), lint_command="x", ci={"not_gates": ["b"]}), a), same)
-        self.assertEqual(kinds(dict(a, gates=GATE * 2), a), ["unchanged", "changed", "unchanged"])          # one more gate is a change too
+        self.assertEqual(kinds(dict(a, gates=GATE * 2), a), ["unchanged", "changed", "unchanged", "unchanged"])          # one more gate is a change too
 
     def test_a_file_that_cannot_be_read_exits_2(self):
         for args in ([], ["/nonexistent"], ["a", "b", "c"]):
@@ -61,7 +61,7 @@ class Verbs(unittest.TestCase):
         self.assertEqual(r.returncode, 1, (path, args, r.stdout, r.stderr))
         self.assertTrue(r.stderr.startswith("qargi: check-answer-unapproved: %s would change the checks of demo (" % path), r.stderr)
         out = r.stdout.splitlines()
-        self.assertEqual(out[0], "plan: project %s demo %s changes the checks of demo (what a whole-suite run of a feature or a release runs):" % (verb, path))
+        self.assertEqual(out[0], "plan: project %s demo %s changes the checks of demo (what a whole-suite run of a feature or a release runs, and the sandbox of the task check):" % (verb, path))
         self.assertEqual([line.split(":")[0] for line in out[1:-1]], ["  " + p for p in PATHS])
         self.assertTrue(P.TOKEN_RE.match(out[-1]), r.stdout)
         self.assertEqual((self.raw(), len(self.audit())), (before, lines))
@@ -69,7 +69,7 @@ class Verbs(unittest.TestCase):
 
     def test_a_change_takes_the_token_and_the_words(self):
         r = self.refused("set", "test_command", "make fast")
-        self.assertEqual(r.stdout.splitlines()[1:4], ['  test_command: "make check" -> "make fast"', "  gates: null (unchanged)", "  release.test_command: null (unchanged)"])
+        self.assertEqual(r.stdout.splitlines()[1:5], ['  test_command: "make check" -> "make fast"', "  gates: null (unchanged)", "  release.test_command: null (unchanged)", "  task_check: null (unchanged)"])
         t = self.token(r)
         for args in (("--plan", t), ("--approved", WORDS), ("--plan", "0" * 12, "--approved", WORDS), ("--plan", "", "--approved", WORDS)):
             self.assertIn("does not cover this change", self.refused("set", "test_command", "make fast", *args).stderr)
@@ -115,6 +115,54 @@ class Verbs(unittest.TestCase):
         self.assertEqual({a["verb"] for a in self.audit()[lines:]}, {"project:set", "project:unset"})
         self.assertEqual(self.q("project", "set", "demo", "lint_command", "x", "--plan", "0" * 12, "--approved", "x").returncode, 2)
 
+    def profile(self, name, **more):
+        """A sandbox profile file of the configuration; its sha256."""
+        doc = dict({"binds": [], "env": {"pass": [], "set": []}, "id": name, "network": "loopback", "schema": "check-record-sandbox/1", "unshare": ["ipc", "net", "pid"]}, **more)
+        data = json.dumps(doc, sort_keys=True, separators=(",", ":")).encode()
+        os.makedirs(os.path.join(self.t, "c", "check-record", "profiles"), exist_ok=True)
+        with open(os.path.join(self.t, "c", "check-record", "profiles", name + ".json"), "wb") as f:
+            f.write(data)
+        return hashlib.sha256(data).hexdigest()
+
+    def approve(self, verb, path, *args):
+        r = self.q("project", verb, "demo", path, *args, "--plan", self.token(self.refused(verb, path, *args)), "--approved", WORDS)
+        self.assertEqual((r.returncode, self.audit()[-1]["verb"], self.audit()[-1]["approved"]), (0, "project:checks-changed", WORDS), r.stderr)
+
+    def test_the_sandbox_of_the_task_check(self):
+        said = lambda: self.stored().get("task_check")
+        sha = self.profile("own")
+        self.approve("set", "task_check.sandbox", "own")
+        self.assertEqual(said(), {"sandbox": "own", "sandbox_sha256": sha})                             # the name and the content
+        self.assertEqual(self.q("project", "set", "demo", "task_check.sandbox", "own").returncode, 0)
+        new = self.profile("own", unshare=["net", "pid"])                                               # the same name with other content
+        r = self.refused("set", "task_check.sandbox", "own")
+        self.assertIn(new, r.stdout)
+        self.approve("set", "task_check", '{"sandbox": "own", "sandbox_sha256": "%s"}' % sha)            # the file is read, not the value given
+        self.assertEqual(said(), {"sandbox": "own", "sandbox_sha256": new})
+        self.assertEqual(self.q("project", "set", "demo", "task_check.sandbox_sha256", sha).returncode, 0)
+        self.assertEqual(said()["sandbox_sha256"], new)
+        for args in (("set", "task_check.sandbox", "default"), ("set", "task_check.sandbox", "terminal"), ("unset", "task_check")):
+            self.profile("own")
+            self.put(task_check={"sandbox": "own", "sandbox_sha256": self.profile("own")})              # unshares as much, and has no terminal
+            if args[-1] == "default":
+                r = self.q("project", args[0], "demo", *args[1:])                                       # a built-in one that shows no more
+                self.assertEqual((r.returncode, said()), (0, {"sandbox": "default"}), r.stderr)
+            else:
+                self.refused(*args)
+        self.put(task_check={"sandbox": "own", "sandbox_sha256": sha})
+        self.profile("own", unshare=["net", "pid"])                                                     # not the approved file: nothing to compare with
+        self.refused("set", "task_check.sandbox", "default")
+        self.put(task_check={"sandbox": "terminal"})
+        self.assertEqual(self.q("project", "set", "demo", "task_check.sandbox", "default").returncode, 0)
+        self.refused("set", "task_check.sandbox", "terminal")
+        self.refused("unset", "task_check.sandbox")
+        before = self.raw()
+        self.profile("terminal")
+        for value in ("none", "nowhere", "../x"):
+            self.assertEqual(self.q("project", "set", "demo", "task_check.sandbox", value).returncode, 1, value)
+        self.assertEqual(self.q("project", "set", "demo", "task_check.sandbox", "own", env=dict(self.env, QARGI_MEMBER_RUN=self.t)).returncode, 2)
+        self.assertEqual(self.raw(), before)
+
     def test_a_member_run_changes_none(self):
         self.put(release={"test_command": "make all"})
         before = self.raw()
@@ -129,7 +177,7 @@ class Verbs(unittest.TestCase):
 
     def test_init_force_stores_them_only_as_they_are(self):
         f, doc, before = os.path.join(self.t, "w.json"), self.stored(), self.raw()
-        for change in ({"test_command": "true"}, {"gates": GATE}, {"release": {"test_command": "true"}}, {"test_command": None}):
+        for change in ({"test_command": "true"}, {"gates": GATE}, {"release": {"test_command": "true"}}, {"test_command": None}, {"task_check": {"sandbox": "own", "sandbox_sha256": self.profile("own")}}):
             self.write(f, dict(doc, **change))
             for env in (self.env, self.member):
                 r = self.q("project", "init", "demo", "--answers", f, "--force", env=env)

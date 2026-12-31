@@ -26,6 +26,7 @@ plan fa
 rows='  review: accept at this head (s0000000000000002, 2026-01-01T00:00:02Z)
   suite: a pass at this head, and no run of it that did not pass
   skips: the suite does not report lines that it did not run
+  tasks: no task check was replaced by the lead
   paths: none of the 1 changed path(s) is one the owner is asked about
   rule: finish is auto and autonomy is act for app
   seat: the project has no seat
@@ -134,6 +135,24 @@ feature fc 'echo c > c.txt'; verify fc; review fc; rules person finish '"ask"'; 
 [ "$rc" = 0 ] && ! saw '^note: .*no sign-off' && [[ $(tail -n 1 "$S/audit.log" | jq -r .detail) == "app fc merge $(tip develop) "*" review "[0-9a-f]*", with the owner's words, unmet rule" ]] \
   && ok "a finish with words that was cut off says what was not met when it began" || no "completed with words: rc=$rc $(out) $(tail -n 1 "$S/audit.log")"
 norules
+
+# --- a task check that the lead replaced (docs/flow/task-check.md): the finish asks, and shows both commands and the reason
+feature ra 'echo a > ra.txt'; task_pass "$R" feature/ra; verify ra; review ra; h=$(tip feature/ra)
+ranrun() { # DONE_REPLACED: the registry has a run whose work is in feature/ra, checked with `true`
+  jq -nc --arg r "$T/runs/qargi.ra" --arg p "$R" --arg h "$h" --arg b "$(tip develop)" --argjson old "$1" \
+    '{run: $r, repo: $p, project: "app", base: "develop", slug: "ra", role: "build", class: "write", done: "true", verified: "2026-01-01T00:00:00Z", cleaned: "2026-01-01T00:00:00Z",
+      applied_tip: {branch: "agent/ra", tip: $h, base: $b}} + (if $old then {done_replaced: $old, done_from: "lead"} else {} end)' > "$S/local-runs.jsonl"
+}
+ranrun null; plan ra; [ "$rc" = 0 ] && saw '^  tasks: no task check was replaced by the lead$' && saw '^needs no words of the owner' && ! saw 'check replaced' && ok "a run with the check it was given needs no words" || no "not replaced: rc=$rc $(out)"
+ranrun '[{"old": "make unit", "new": "true", "why": "the suite is gone"}]'; plan ra
+saw '^  .*/qargi\.ra \(agent/ra\): check replaced by the lead: make unit -> true \(the suite is gone\)$' && saw "^needs the owner's words: tasks$" && saw "^plan token: .*--approved" \
+  && ok "a replaced check is in the plan, which asks for words" || no "replaced: rc=$rc $(out)"
+refused ra finish-needs-words tasks "a check that the lead replaced"
+grep -q 'tasks: needs words: qargi.ra (agent/ra): check replaced by the lead: make unit -> true (the suite is gone)' "$T/why" && ok "  the refusal has both commands and the reason" || no "tasks text: $(cat "$T/why")"
+ranrun '[{"old": "true", "new": "false", "why": "x"}, {"old": "false", "new": "true", "why": "back"}]'; plan ra; saw '^needs no words of the owner' && ok "the check it was given, put back, asks for none" || no "put back: rc=$rc $(out)"
+ranrun '[{"old": "make unit", "new": "true", "why": "the suite is gone"}]'; plan ra; finish ra --plan "$TOK" --approved "yes"
+[ "$rc" = 0 ] && [ "$(tip feature/ra)" = none ] && [[ $(tail -n 1 "$S/audit.log" | jq -r .detail) == *", with the owner's words, unmet tasks" ]] && ok "with words it goes on, and the audit line says what for" || no "words for a replaced check: rc=$rc $(out)"
+rm "$S/local-runs.jsonl"
 
 # --- the lines that the suite left out, held to the list of develop (docs/reference/skip-report.md)
 left() { printf '%s\n' "$@" > "$T/skips"; }      # what the next run of the suite says of itself

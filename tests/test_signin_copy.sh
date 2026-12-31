@@ -22,7 +22,7 @@ LC="git -c user.name=t -c user.email=t@example.net"
 git init -q -b main "$T/r" && $LC -C "$T/r" commit -q --allow-empty -m one
 proj() { jq -n --arg n "$1" --arg p "$2" --arg v "$3" '{schema:1,project:$n,repo:{url:("https://github.com/example/" + $n),path:$p,long_lived:["main"]},roles:{build:{base:"main",push:{mode:"none"}}},models:{provider:$v},memory:{},budget_cents:500}' > "$T/c/projects/$1.json"; }
 prep() { # slug -> exports RUN CLONE OUT
-  eval "$($DA local prepare --repo "$T/r" --base main --slug "$1" --scratch "$T" | sed '/^$/,$d' | sed 's/^/export /')"; }
+  eval "$($DA local prepare --done true --repo "$T/r" --base main --slug "$1" --scratch "$T" | sed '/^$/,$d' | sed 's/^/export /')"; }
 task() { printf 'TASK: change the thing\nDONE: it is changed\n' > "$RUN/task.md"; }
 
 # the dummy sign-in: a JWT-shaped access token whose payload says when it ends, and two more dummy tokens; nothing of it is a credential
@@ -132,7 +132,7 @@ out=$($DA local run "$RUN" --dry-run 2>&1); rc=$?
 { [ "$rc" = 0 ] && grep -qxF "HOME_COPIES=auth.json<-$(realpath "$SRC")" <<<"$out" && grep -qxF "HOME_LINKS=settings.json<-$(realpath "$MEM/settings.json")" <<<"$out"; } \
   && ok "a home with a private and a plain link prints both lines" || no "dry run mixed: rc=$rc $out"
 rm -f "$SRC"
-out=$($DA local prepare --repo "$T/r" --base main --slug nopre --scratch "$T" 2>&1); rc=$?
+out=$($DA local prepare --done true --repo "$T/r" --base main --slug nopre --scratch "$T" 2>&1); rc=$?
 { [ "$rc" = 2 ] && grep -qF "$DECL" <<<"$out" && grep -qF 'does not exist' <<<"$out"; } \
   && ok "prepare applies the source rule to a private link too: a source that does not exist is refused (exit 2), naming the declared path" || no "prepare no source: rc=$rc $out"
 signin 259200
@@ -372,7 +372,7 @@ out=$($DA local run "$R" --dry-run 2>&1); rc=$?
 { [ "$rc" = 0 ] && grep -qF 'HOME_REFRESH=auth.json: when the sign-in would not last the run' <<<"$out" && grep -qF '["fakesi","--refresh","{scratch}","fake-m-1"]' <<<"$out" \
   && grep -qF 'a dry run refreshes nothing' <<<"$out" && [ ! -e "$T/refresh.count" ] && [ ! -e "$LOCKF" ] && [ "$(sum "$SRC")" = "$BEFORE" ] && notext "$out"; } \
   && ok "a dry run prints what it would do (HOME_REFRESH=) and refreshes nothing: no command, no lock file, the source as it was" || no "dry refresh: rc=$rc $out"
-out=$($DA local prepare --repo "$T/r" --base main --slug rnprep --scratch "$T" 2>&1); rc=$?
+out=$($DA local prepare --done true --repo "$T/r" --base main --slug rnprep --scratch "$T" 2>&1); rc=$?
 { [ "$rc" = 0 ] && [ ! -e "$T/refresh.count" ] && [ "$(sum "$SRC")" = "$BEFORE" ]; } && ok "local prepare never refreshes" || no "prepare refresh: rc=$rc $out"
 out=$($DA local run "$R" 2>&1); rc=$?
 NEWACC=$(jq -r .tokens.access_token "$SRC")

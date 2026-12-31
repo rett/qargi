@@ -163,7 +163,7 @@ run $F verify f --waive-environment cpu --plan "$tokb" --approved "the owner sai
 reset; run $F verify f --waive-environment cpu --plan "$tokb" --approved "the owner said so again"
 [ "$rc" = 1 ] && saw 'verify-env-waive-used' && [ ! -f "$T/ran" ] && ok "and that token is spent too" || no "third use: rc=$rc: $(out)"
 # the token is of this head: a feature that moved needs a new refusal
-git -C "$R" branch -q agent/x develop; w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R" worktree add -q "$w" agent/x; echo x > "$w/x.txt"; git -C "$w" add -A; git -C "$w" commit -q -m x; git -C "$R" worktree remove --force "$w"
+git -C "$R" branch -q agent/x develop; w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R" worktree add -q "$w" agent/x; echo x > "$w/x.txt"; git -C "$w" add -A; git -C "$w" commit -q -m x; git -C "$R" worktree remove --force "$w"; task_pass "$R" agent/x
 $F merge f agent/x >/dev/null 2>&1
 run $F verify f --waive-environment cpu --plan "$tok" --approved "the owner said run it without the scope"
 [ "$rc" = 1 ] && saw 'verify-env-waive-unapproved' && ok "the token of an earlier head does not cover the new one" || no "old token: rc=$rc: $(out)"

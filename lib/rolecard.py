@@ -339,7 +339,7 @@ def lead_lines(root=None, project=None, state=None):
     live = lambda c: codes.get(c, {}).get("status") == "live"
     lines = ["Lead card, the rules that refuse late (qargi role card lead):"]
     lines.append("Verbs with --plan, by area: %s (`qargi AREA`). They print a token; an asked one (`qargi help approvals`) takes --plan TOKEN --approved \"the owner's words\". "
-                 "Run --dry-run just before asking: tokens die when the plan changes." % ", ".join(plan_areas()))
+                 "Run --dry-run before asking: tokens die when the plan changes." % ", ".join(plan_areas()))
     lines.append("The person's, at a terminal: %s." % ", ".join(TERMINAL))
     lines.append("Plain git: any push, and any merge into a long-lived branch, is asked; lead.push covers only its pattern's pushes.")
     lines.append("Wait for runs with `qargi local list`, never a process loop.")

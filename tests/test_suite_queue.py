@@ -1371,7 +1371,7 @@ class QuietLines(Base):
                 spin.kill()
                 spin.wait()
         self.assertLessEqual(len(names), 3)
-        self.assertTrue(all(" " not in n and "an-argument" not in n for n in names), names)
+        self.assertFalse([n for n in names if "an-argument" in n or len(os.fsencode(n)) > 15], names)          # comm holds 15 bytes, and a name can hold a space
 
 
 if __name__ == "__main__":

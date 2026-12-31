@@ -745,7 +745,7 @@ class MemberSkills(unittest.TestCase):
                 out = self.cmd(*args, code=2)
                 self.assertIn('[skill-md-nested] skill pack fixture holds a SKILL.md below its top folder: deep/er/skill.md, inner/SKILL.md', out)
         out = self.cmd('local', 'prepare', '--repo', self.repo, '--base', 'main', '--slug', 'fixture-nested', '--scratch', self.root,
-                       '--role', 'build', code=1)
+                       '--done', 'true', '--role', 'build', code=1)
         self.assertIn('[skill-md-nested]', out)
         self.assertNotIn('RUN=', out)
         self.assertIn('[skill-md-nested]', self.cmd('local', 'run', prepared, code=2))

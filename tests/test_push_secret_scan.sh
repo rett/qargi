@@ -23,11 +23,11 @@ command -v gitleaks >/dev/null 2>&1 && ok "gitleaks is on PATH" || no "gitleaks 
 keyfile() { ssh-keygen -q -t ed25519 -N '' -C test -f "$T/key.$$" </dev/null && mv "$T/key.$$" "$1" && rm -f "$T/key.$$.pub"; }   # FILE: a private key made now
 plant() { # REPO BRANCH FILE: a commit on BRANCH that adds a private key made now (never printed) as FILE
   local w; w=$(mktemp -d "$T/w.XXXXXX"); git -C "$1" worktree add -q "$w" "$2"
-  keyfile "$w/$3"; git -C "$w" add -A; git -C "$w" commit -q -m "add $3"; git -C "$1" worktree remove --force "$w"
+  keyfile "$w/$3"; git -C "$w" add -A; git -C "$w" commit -q -m "add $3"; git -C "$1" worktree remove --force "$w"; task_pass "$1" "$2"
 }
 task() { # REPO BRANCH FROM NAME: BRANCH with one clean commit, cut from FROM
   git -C "$1" branch "$2" "$3"; local w; w=$(mktemp -d "$T/w.XXXXXX"); git -C "$1" worktree add -q "$w" "$2"
-  echo "$4" > "$w/$4.txt"; git -C "$w" add -A; git -C "$w" commit -q -m "task $4"; git -C "$1" worktree remove --force "$w"
+  echo "$4" > "$w/$4.txt"; git -C "$w" add -A; git -C "$w" commit -q -m "task $4"; git -C "$1" worktree remove --force "$w"; task_pass "$1" "$2"
 }
 refused() { grep -q "^qargi-refusal/1 {\"code\":\"$1\",\"exit\":1,\"verb\":\"$2\"" <<<"$3"; }   # CODE VERB OUTPUT: the contract line of the refusal
 rev() { git -C "$1" rev-parse -q --verify "$2" 2>/dev/null || echo none; }

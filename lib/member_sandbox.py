@@ -605,16 +605,9 @@ def _helper(box, exp):
         raise Refused("unknown gate helper exec handling")
     cmd[-1] = cmd[-1].replace(failure, "code = 125").replace("gate: the step's shell", "qargi box: the command")
     if box.modes["dev"] == "full":
-        # For devpts bwrap maps the caller through id zero in an intermediate
-        # namespace. /proc/self/{uid,gid}_map shows only the last hop. Require
-        # a single mapping and verify its end-to-end identity on the pipe
-        # created by the caller, which crosses both hops. Fail on engine drift.
-        check = "if rows != [[str(want), str(want), \"1\"]]:"
-        if cmd[-1].count(check) != 1:
+        if cmd[-1].count(gate.ID_CHECK) != 1:
             raise Refused("unknown gate helper id check")
-        cmd[-1] = cmd[-1].replace(check, '''owner = os.fstat(REPORT)
-    if ((owner.st_uid, owner.st_gid) != (exp["uid"], exp["gid"]) or
-            rows not in ([[str(want), str(want), "1"]], [[str(want), "0", "1"]])):''')
+        cmd[-1] = cmd[-1].replace(gate.ID_CHECK, gate.TWO_HOP_ID_CHECK)
     return cmd
 
 

@@ -23,7 +23,7 @@ jq -n --arg p "$R" '{schema:1, project:"app", methodology:"gitflow", repo:{url:"
 F="$DA feature"
 task() { # name base file: agent/NAME cut from BASE with one commit adding FILE
   git -C "$R" branch "agent/$1" "$2"; local w; w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R" worktree add -q "$w" "agent/$1"
-  echo "$1" > "$w/$3"; git -C "$w" add -A; git -C "$w" commit -q -m "task $1"; git -C "$R" worktree remove --force "$w"
+  echo "$1" > "$w/$3"; git -C "$w" add -A; git -C "$w" commit -q -m "task $1"; git -C "$R" worktree remove --force "$w"; task_pass "$R" "agent/$1"
 }
 $DA project validate app >/dev/null 2>&1 && ok "the answers with repo.detached validate" || no "validate: $($DA project validate app 2>&1)"
 
@@ -56,7 +56,7 @@ task fromdev develop x.txt
 out=$($F merge docs-site agent/fromdev 2>&1) && no "a task cut from develop went into the detached branch" || { grep -q "would bring in history of develop" <<<"$out" && ok "a task cut from develop is refused as a merge into the detached branch" || no "message: $out"; }
 # the draft gate of a branch that shares no history with the target counts every path of the branch: a draft in it is refused, the rest is left to the check above
 w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R" worktree add -q -b agent/drdev "$w" develop; mkdir -p "$w/.qargi-drafts/skills"; echo x > "$w/.qargi-drafts/skills/x.md"
-git -C "$w" add -A; git -C "$w" commit -q -m "task drdev"; git -C "$R" worktree remove --force "$w"; dsd=$(git -C "$R" rev-parse docs-site)
+git -C "$w" add -A; git -C "$w" commit -q -m "task drdev"; git -C "$R" worktree remove --force "$w"; task_pass "$R" agent/drdev; dsd=$(git -C "$R" rev-parse docs-site)
 out=$($F merge docs-site agent/drdev 2>&1); rc=$?
 [ $rc = 1 ] && grep -q 'refused \[draft-not-mergeable\] feature merge: agent/drdev adds .qargi-drafts/skills/x.md under .qargi-drafts/' <<<"$out" && ! grep -q 'no merge base' <<<"$out" \
   && [ "$(git -C "$R" rev-parse docs-site)" = "$dsd" ] && ok "a branch with no history in common with the detached branch that carries a draft is refused draft-not-mergeable" || no "unrelated draft: rc=$rc $out"
@@ -65,7 +65,7 @@ out=$($F merge docs-site develop 2>&1) && no "develop went into the detached bra
 link() { # name path: agent/NAME cut from docs-site with one commit that adds a submodule entry at PATH
   local GIT_INDEX_FILE=$T/link.idx t c; export GIT_INDEX_FILE; rm -f "$GIT_INDEX_FILE"
   git -C "$R" read-tree docs-site && git -C "$R" update-index --add --cacheinfo "160000,$(git -C "$R" rev-parse docs-site),$2" && t=$(git -C "$R" write-tree) \
-    && c=$(git -C "$R" commit-tree "$t" -p docs-site -m "task $1") && git -C "$R" branch "agent/$1" "$c"
+    && c=$(git -C "$R" commit-tree "$t" -p docs-site -m "task $1") && git -C "$R" branch "agent/$1" "$c" && task_pass "$R" "agent/$1"
 }
 printf '[submodule "%s"]\n\tpath = %s\n\turl = ./x\n\tignore = all\n' vendor/sub vendor/sub .qargi-drafts/sub .qargi-drafts/sub > "$R/.gitmodules"
 link sub1 vendor/sub; link sub2 .qargi-drafts/sub
@@ -103,11 +103,11 @@ out=$($DA release finish 0.9.0 2>&1) && no "release finish planned a merge of de
 ! grep -q "plan token" <<<"$out" && [ "$(git -C "$R" rev-parse master)" = "$m0" ] && [ "$(git -C "$R" rev-parse develop)" = "$dev0" ] && [ "$(git -C "$R" tag | wc -l)" = "$tags0" ] && ok "no token was offered; master, develop and the tags did not move" || no "release finish changed something: $out"
 
 # --- tasks may be based on the detached branch
-out=$($DA local prepare --repo "$R" --base docs-site --slug page --scratch "$T" 2>&1); rc=$?
+out=$($DA local prepare --done true --repo "$R" --base docs-site --slug page --scratch "$T" 2>&1); rc=$?
 [ $rc = 0 ] && grep -q "^BASE_SHA=$(git -C "$R" rev-parse docs-site)" <<<"$out" && ok "local prepare accepts the detached branch as the base" || no "prepare rc=$rc: $out"
 
 # --- a run based on the detached branch: review apply puts agent/SLUG at the branch's head, and feature merge takes it into the branch
-out=$($DA local prepare --repo "$R" --base docs-site --slug guide --scratch "$T" 2>&1); r=$(sed -n 's/^RUN=//p' <<<"$out"); c=$r/clone
+out=$($DA local prepare --done true --repo "$R" --base docs-site --slug guide --scratch "$T" 2>&1); r=$(sed -n 's/^RUN=//p' <<<"$out"); c=$r/clone
 b=$(git -C "$c" rev-parse HEAD); ds=$(git -C "$R" rev-parse docs-site)
 ( cd "$c" || exit 1; export GIT_AUTHOR_NAME=agent GIT_AUTHOR_EMAIL=agent@example.invalid GIT_COMMITTER_NAME=agent GIT_COMMITTER_EMAIL=agent@example.invalid
   echo "how to build the site" > guide.md; git add -A; git commit -q -m "docs: add the guide page" -m "The guide says how the site is built, because the home page only links to it."

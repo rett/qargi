@@ -248,7 +248,8 @@ class Setup:
             return
         say("defaults, changeable later (qargi project show %s)\n  agents never push: they return patches, and you apply them; cloud agents are off" % self.name)
         say("to know\n  An agent started on this machine can read what your account can read. Its copy of the repository stops an\n"
-            "  ordinary push; that is an obstacle, not a proof. See docs/members-and-providers/README.md.")
+            "  ordinary push; that is an obstacle, not a proof. See docs/members-and-providers/README.md.\n"
+            "  Before a task is merged, qargi runs its check itself, in a sandbox without network. See docs/flow/task-check.md.")
         for n in self.notes:
             say("  " + n)
         say("the plan: one approval for %s" % ("this command" if len(self.steps) == 1 else "these %d commands" % len(self.steps)))

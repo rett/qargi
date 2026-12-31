@@ -199,6 +199,7 @@ drv_selftest() {
   case $(cat "$d/fix2.json") in *expose*) st_fail "profile.py: an empty expose is written" ;; esac
   sed 's/"env"/"expose":[],"env"/' "$d/fix.json" > "$d/empty-expose.json"
   python3 -I "$CR_DIR/profile.py" canonical "$d/empty-expose.json"; st_eq "$?" 1 "profile.py: \"expose\":[] is not canonical"
+  st_eq "$(python3 -I "$CR_DIR/profile.py" write terminal --terminal)" '{"binds":[],"env":{"pass":[],"set":[]},"id":"terminal","network":"loopback","schema":"check-record-sandbox/1","terminal":"private","unshare":["ipc","net","pid"]}' "profile.py: --terminal adds the field"
 
   # the errata record
   ( cd "$CR_DIR" && sha256sum -c --quiet ERRATA.sha256 >/dev/null 2>&1 ); st_eq "$?" 0 "ERRATA.sha256 holds the sha256 of ERRATA.md"

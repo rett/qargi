@@ -273,7 +273,7 @@ class Local(unittest.TestCase):
         repo = os.path.join(self.t, "repo")
         subprocess.run(["git", "init", "-q", "-b", "main", repo], check=True)
         subprocess.run(["git", "-C", repo, "-c", "user.name=t", "-c", "user.email=t@example.net", "commit", "-q", "--allow-empty", "-m", "one"], check=True)
-        p = subprocess.run([BIN, "local", "prepare", "--repo", repo, "--base", "main", "--slug", "live-job", "--scratch", self.root],
+        p = subprocess.run([BIN, "local", "prepare", "--done", "true", "--repo", repo, "--base", "main", "--slug", "live-job", "--scratch", self.root],
                            capture_output=True, text=True, env=self.env, stdin=subprocess.DEVNULL)
         self.assertEqual(p.returncode, 0, p.stderr)
         out = self.report().stdout

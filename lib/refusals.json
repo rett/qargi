@@ -611,6 +611,58 @@
       "message": "{count} run(s) of {branch} have no passing verify: {runs}",
       "next": {"lead": "run qargi local verify RUN for each run named (or qargi local clean RUN --discard for a run you dropped, which cannot pass verify), then run {verb} again; nothing was merged or changed", "host": "run qargi local verify RUN for each run named (or qargi local clean RUN --discard for a run you dropped, which cannot pass verify), then run {verb} again; nothing was merged or changed"}
     },
+    "task-check-missing": {
+      "rule": "The work of a task is merged only after its task check passed on it",
+      "why": "the member's own report of its check is a claim; the verdict that counts is the one qargi got on the commit that would be merged, in a sandbox",
+      "class": "feature",
+      "exit": 1,
+      "status": "live",
+      "fields": {"verb": "verb", "branch": "ref", "count": "count", "runs": "name-list"},
+      "message": "{verb}: {count} task(s) in {branch} have no task check for the work as it stands: {runs}",
+      "next": {"lead": "run the command that the line of each task above names (qargi review done), then {verb} again; nothing was merged or changed, and no option passes this",
+               "host": "run the command that the line of each task above names (qargi review done), then {verb} again; nothing was merged or changed, and no option passes this"}
+    },
+    "task-check-failed": {
+      "rule": "The work of a task whose check failed is not merged",
+      "why": "the member's own report of its check is a claim; the verdict that counts is the one qargi got on the commit that would be merged, in a sandbox",
+      "class": "feature",
+      "exit": 1,
+      "status": "live",
+      "fields": {"verb": "verb", "branch": "ref", "count": "count", "runs": "name-list"},
+      "message": "{verb}: the task check of the work in {branch} failed ({count} task(s) without a pass): {runs}",
+      "next": {"lead": "read the log named above; send the task back, or commit a fix, then run the qargi review done that the line above names, and {verb} again: with --at BRANCH the check of the run is run where the fix is, and with --done and --why behind it a command that is itself wrong is replaced there. When the check cannot run in the sandbox, docs/flow/task-check.md says how it is made to; nothing was merged or changed, and no option passes this",
+               "host": "read the log named above; send the task back, or commit a fix, then run the qargi review done that the line above names, and {verb} again: with --at BRANCH the check of the run is run where the fix is, and with --done and --why behind it a command that is itself wrong is replaced there. When the check cannot run in the sandbox, docs/flow/task-check.md says how it is made to; nothing was merged or changed, and no option passes this"}
+    },
+    "task-check-path": {
+      "rule": "A task check is run with a PATH that names no directory of the task",
+      "why": "an executable of the task with the name of the shell or of a tool would be run in its place and could give the verdict",
+      "class": "path-lookup",
+      "exit": 2,
+      "status": "live",
+      "fields": {"verb": "verb"},
+      "message": "{verb}: PATH has an entry in which a file of the task could be found as a command; nothing was changed or run",
+      "next": {"lead": "call it with a PATH of absolute directories outside the repository, the runs and /proc, for example PATH=/usr/bin:/bin, or set PATH in the sandbox profile of the project (docs/flow/task-check.md)", "host": "call it with a PATH of absolute directories outside the repository, the runs and /proc, for example PATH=/usr/bin:/bin, or set PATH in the sandbox profile of the project (docs/flow/task-check.md)"}
+    },
+    "task-check-kept": {
+      "rule": "A task check that failed is not replaced by another one for the same content",
+      "why": "a check that says no would otherwise be answered with an easier one; the lead may correct a check, and then the work it judges is a commit with other content",
+      "class": "feature",
+      "exit": 1,
+      "status": "live",
+      "fields": {"branch": "ref", "commit": "sha"},
+      "message": "review done: a task check of {branch} failed at {commit}, so no other check stands in for it there; nothing was changed or run",
+      "next": {"lead": "read the log named above; send the task back, or commit a fix on the task branch and run the same command again: it counts for the new content. When the work was reworked on another branch, --at BRANCH replaces the check there", "host": "read the log named above; send the task back, or commit a fix on the task branch and run the same command again: it counts for the new content. When the work was reworked on another branch, --at BRANCH replaces the check there"}
+    },
+    "review-merge-behind": {
+      "rule": "A task is merged into the one branch of a plain project only while that branch stands where the checked work begins",
+      "why": "no whole-suite run follows the merge in such a project, so the tree that is merged has to be the tree the task check passed on",
+      "class": "feature",
+      "exit": 1,
+      "status": "live",
+      "fields": {"branch": "ref", "into": "ref"},
+      "message": "review merge: {into} has moved on since {branch} was cut from it; nothing was merged",
+      "next": {"lead": "merge {into} into the task branch by hand (git worktree add DIR {branch}, then git -C DIR merge {into}), run qargi review done, whose check is due for the new content, and this command again; or discard the run and apply the work on the new {into}", "host": "merge {into} into the task branch by hand (git worktree add DIR {branch}, then git -C DIR merge {into}), run qargi review done, whose check is due for the new content, and this command again; or discard the run and apply the work on the new {into}"}
+    },
     "merge-tree-unexpected": {
       "rule": "A merge given --expect-tree moves a ref only when the merge has that tree",
       "why": "a pass counts only for the exact tree it ran on, and --expect-tree names the tree the gates passed; a merge of another tree would put on the branch a tree no gate passed",
@@ -869,7 +921,7 @@
       "status": "live",
       "fields": {"verb": "verb", "methodology": "label"},
       "message": "{verb} is refused: the project follows the {methodology} methodology, which has no feature, release or hotfix flow (its flow is plain, or cannot be read: qargi methodology check)",
-      "next": {"lead": "work goes on a branch cut from the project's one long-lived branch: qargi local prepare, run and verify with --base BRANCH, qargi review check, save and apply, qargi local close and clean, and qargi backlog; the feature, release and hotfix verbs belong to a methodology of the git-flow shape", "host": "work goes on a branch cut from the project's one long-lived branch: qargi local prepare, run and verify with --base BRANCH, qargi review check, save and apply, qargi local close and clean, and qargi backlog; the feature, release and hotfix verbs belong to a methodology of the git-flow shape"}
+      "next": {"lead": "work goes on a branch cut from the project's one long-lived branch: qargi local prepare, run and verify with --base BRANCH, qargi review check, save, apply, done and merge, qargi local close and clean, and qargi backlog; the feature, release and hotfix verbs belong to a methodology of the git-flow shape", "host": "work goes on a branch cut from the project's one long-lived branch: qargi local prepare, run and verify with --base BRANCH, qargi review check, save, apply, done and merge, qargi local close and clean, and qargi backlog; the feature, release and hotfix verbs belong to a methodology of the git-flow shape"}
     },
     "project-id-change": {
       "rule": "The id of a project is made once by qargi and no verb changes it",
@@ -1480,6 +1532,28 @@
       "fields": {"path": "path"},
       "message": "the directory at the run's TMP {path} is not the one prepare made for it before it cloned the repository: the run is not recorded, prepare removed what it made, and the directory there is left as it is",
       "next": {"lead": "find what put a directory at {path} (it is the lead's own: another process of yours under /dev/shm, QARGI_RUN_TMP or the scratch directory), then run qargi local prepare again", "host": "find what put a directory at {path} (it is the lead's own: another process of yours under /dev/shm, QARGI_RUN_TMP or the scratch directory), then run qargi local prepare again"}
+    },
+    "prepare-no-done": {
+      "rule": "a run of a role that writes has a DONE from the start",
+      "why": "qargi runs the DONE on the task branch before the task can be merged, and takes it from what prepare recorded; a run without one could never be merged",
+      "class": "state",
+      "exit": 1,
+      "status": "live",
+      "fields": {"role": "label"},
+      "message": "role {role} writes, and --done names no check; no run was made",
+      "next": {"lead": "give the command that says the task is done with --done COMMAND (make test, bash tests/x.sh), with or without --task-file; it runs in a sandbox without network, on a bare checkout of the commit",
+               "host": "give the command that says the task is done with --done COMMAND (make test, bash tests/x.sh), with or without --task-file; it runs in a sandbox without network, on a bare checkout of the commit"}
+    },
+    "task-block-changed": {
+      "rule": "the task block of a run stays as prepare wrote it",
+      "why": "the block says which check and which paths the lead set; a block that says something else would have the returned work compared with a member's own terms",
+      "class": "state",
+      "exit": 1,
+      "status": "live",
+      "fields": {"run": "path", "part": "enum:missing,done,scope"},
+      "message": "the task block task.md of {run} is not the one that prepare wrote ({part}); nothing was taken in",
+      "next": {"lead": "do not trust the results of the run: look at what changed the file (the member, or an edit by hand), then prepare the task again; the DONE and the SCOPE of the run stand in the lead's registry",
+               "host": "do not trust the results of the run: look at what changed the file (the member, or an edit by hand), then prepare the task again; the DONE and the SCOPE of the run stand in the lead's registry"}
     },
     "runtime-hidden-path": {
       "rule": "A member sees its clone, contract and OUT",
@@ -3604,17 +3678,17 @@
       ]
     },
     "check-answer-unapproved": {
-      "rule": "Changing what a whole-suite run checks takes a plan token and the owner's words",
-      "why": "test_command, gates and release.test_command are what a pass means, and every step that runs by itself rests on it; no rule can tell a weaker command from a stronger one, so every change is asked; a second project on the same repository with other checks would go round them, so bringing one there is asked too",
+      "rule": "Changing the checks of a project takes a plan token and the owner's words",
+      "why": "test_command, gates and release.test_command are what a pass of the whole suite means and task_check.sandbox what the task check can see, and every step that runs by itself rests on them; no rule can tell a weaker command from a stronger one, so every change is asked, but for a sandbox profile built into qargi that is no looser than the stored one; a second project on the same repository with other checks would go round them, so bringing one there is asked too",
       "class": "project-rule",
       "exit": 1,
       "status": "live",
       "fields": {},
       "message": "the change of the checks has no plan token and owner's words that cover it",
-      "next": {"lead": "show the plan of the three answers to the owner, then apply with qargi project set|unset PROJECT PATH --plan TOKEN --approved and the owner's own words; a whole answers file (project init --force) holds them as they are stored; the first set-up of a project stores them under its own approval, with the checks of the projects that hold the repository already", "host": "show the plan of the three answers to the owner, then apply with qargi project set|unset PROJECT PATH --plan TOKEN --approved and the owner's own words; a whole answers file (project init --force) holds them as they are stored; the first set-up of a project stores them under its own approval, with the checks of the projects that hold the repository already"},
+      "next": {"lead": "show the plan of the four answers to the owner, then apply with qargi project set|unset PROJECT PATH --plan TOKEN --approved and the owner's own words; a whole answers file (project init --force) holds them as they are stored; the first set-up of a project stores them under its own approval, with the checks of the projects that hold the repository already", "host": "show the plan of the four answers to the owner, then apply with qargi project set|unset PROJECT PATH --plan TOKEN --approved and the owner's own words; a whole answers file (project init --force) holds them as they are stored; the first set-up of a project stores them under its own approval, with the checks of the projects that hold the repository already"},
       "sites": [
         {"verbs": ["project set", "project unset"], "text": "qargi: check-answer-unapproved: PATH would change the checks of PROJECT (N); a change takes a plan token and the owner's words; nothing changed"},
-        {"verbs": ["project init"], "text": "qargi: check-answer-unapproved: the answers would change the checks of PROJECT (N), which no whole answers file does: hold test_command, gates and release.test_command as they are stored, and change them after with qargi project set PROJECT PATH VALUE, which takes a plan token and the owner's words; nothing stored"},
+        {"verbs": ["project init"], "text": "qargi: check-answer-unapproved: the answers would change the checks of PROJECT (N), which no whole answers file does: hold test_command, gates, release.test_command and task_check.sandbox as they are stored, and change them after with qargi project set PROJECT PATH VALUE, which takes a plan token and the owner's words; nothing stored"},
         {"verbs": ["project set", "project unset"], "text": "qargi: check-answer-unapproved: PATH would bring PROJECT onto a repository that is held with other checks (OTHER PATH its value, here VALUE); it takes a plan token and the owner's words; nothing changed"},
         {"verbs": ["project init", "project new", "project attach"], "text": "qargi: check-answer-unapproved: PROJECT would hold a repository that is held with other checks (OTHER PATH its value, here VALUE), which no whole answers file does: store PROJECT with the same checks (qargi project init PROJECT --answers FILE), and change them after with qargi project set PROJECT PATH VALUE, which takes a plan token and the owner's words; nothing stored"}
       ]

@@ -675,11 +675,12 @@ cmdparents() {   # Entry snapshots, including absence, of all scratch/TMP parent
 cmdprep() {   # CLASS [SCRATCH [TMP-PARENT]]: a run of the class made by qargi local prepare (write: the build role, read-only: review) in SCRATCH (default W/cscratch), its TMP in a directory of TMP-PARENT
               # (default W/cshm; a parent that is no directory gives RUN/tmp); CRUN, or CRC and the reason in W/cmd.err
   local cls=$1 role=review out
-  [ "$cls" != write ] || role=build
+  local -a done_opt=()
+  [ "$cls" != write ] || { role=build; done_opt=(--done true); }
   CRUN=""; COUT=""; CRC=0
   if ! { cmd_fixture && cmdtools "$cls"; }; then echo "internal: could not make the fixture of the run" > "$W/cmd.err"; CRC=1; return; fi
   mkdir -p "${2:-$CSCR}"
-  out=$( umask 077; QARGI_RUN_TMP=${3:-$CSHM} "$PTOOL/bin/qargi" local prepare --repo "$CREPO" --base main --slug "conf-$cls" --scratch "${2:-$CSCR}" --role "$role" ${CPROFILE:+--profile "$CPROFILE"} 2>"$W/cmd.err" ) || { CRC=$?; return; }
+  out=$( umask 077; QARGI_RUN_TMP=${3:-$CSHM} "$PTOOL/bin/qargi" local prepare --repo "$CREPO" --base main --slug "conf-$cls" --scratch "${2:-$CSCR}" --role "$role" ${done_opt[@]+"${done_opt[@]}"} ${CPROFILE:+--profile "$CPROFILE"} 2>"$W/cmd.err" ) || { CRC=$?; return; }
   CPREP=$out
   CRUN=$(sed -n 's/^RUN=//p' <<<"$out" | head -1)
   if [ -z "$CRUN" ]; then echo "internal: qargi local prepare named no run" > "$W/cmd.err"; CRC=1; return; fi

@@ -4,7 +4,7 @@
 # using the documented exclusions and accepted-difference rules.
 #
 #   local.sh prepare (--repo DIR | --repo-url URL [--credential-file FILE]) --base BRANCH --slug SLUG --scratch DIR [--role R] [--profile NAME]
-#                                        [--task-file F --done CMD [--scope PATH]...]   (writes RUN/task.md, the task block, for every runtime: taskblock_write)
+#                                        [--done CMD] [--task-file F --done CMD [--scope PATH]...]   (writes RUN/task.md, the task block: taskblock_write)
 #                                        [--medium NAME]   (with --task-file: a task of a medium pack, an added attribute: lib/medium_task.py check, the MEDIUM section of the task block, the
 #                                        registry fields medium and medium_content; verify then runs qargi medium check on the spec the member returned)
 #                                        (the submodules the role declares in roles.R.tools are checked out in the clone from the lead's
@@ -16,7 +16,7 @@
 #                                        origin are asked once for all the runs (the first run that needs them asks; kept for this call only)
 #                                        --timings: one `timings:` line when it ends, the seconds of each phase (checks, registry, snapshot, compare, save; for --mine added up over the
 #                                        runs, runs=N); the phases of each run are recorded in its registry line (verify_timings) whether it is given or not
-#   local.sh close RUN_DIR --applied-by-am   mark a verified run whose patches the lead applied by hand (git am) closed: not open any more, files kept
+#   local.sh close RUN_DIR --applied-by-am [--at REV]   mark a verified run whose patches the lead applied by hand (git am) closed: not open, files kept
 #   local.sh clean RUN_DIR [--discard [--plan TOKEN --approved WORDS]] [--timings]   remove a collected, verified run and its temporary directory (--discard: whatever verify says, once
 #                                        it is archived in STATE/runs-archive; the token and the words are for one that cannot be archived); --timings: one `timings:` line,
 #                                        the seconds of each phase (checks, removal, prune; --applied and --stale: added up, runs=N), recorded in the run's registry line (clean_timings)
@@ -939,6 +939,51 @@ legacy_clean_product() {
   check_apply_merge "$auth"
 }
 
+# plain_main_of RUN -> the one long-lived branch of the plain project RUN was made for, else nothing
+plain_main_of() { local RUN_ANS; RUN_ANS=$(reg_json "$1" '.answers // empty') && plain_main_of_answers; }
+# plain_check_gate REPO TIP BRANCH: in a plain project nothing asks for the task check after a merge made by hand with git, so the run is kept until it has a
+# verdict; a fail is one, and qargi report goes on listing the run
+plain_check_gate() {
+  local main out rc=0 pj af sb
+  main=$(plain_main_of "$RUN") || fail "whether $RUN is of a plain project could not be read: nothing was removed"
+  [ -n "$main" ] || return 0
+  pj=$(run_project "$RUN"); af=$DA_CONF/projects/$pj.json
+  sb=$(jq -r '(.task_check? // {}) | objects | (.sandbox // "") + (if .sandbox_sha256 then "@" + .sandbox_sha256 else "" end)' "$af" 2>/dev/null) || fail "could not read task_check.sandbox of ${pj:-the project of $RUN}: nothing was removed"
+  out=$(python3 -I "$(dirname "$0")/task_check.py" unchecked --repo "$1" --target "$main" --project "$pj" --run "$RUN" --sandbox "$sb" </dev/null) || rc=$?
+  case $rc:$out in
+    0:*|1:failed*) return 0;;
+    1:missing*) ;;
+    *) fail "the task check of $RUN could not be read: nothing was removed";;
+  esac
+  echo "qargi: merged into $main without a task check: $RUN ($3): ${out##*$'\t'}" >&2
+  refuse task-check-missing verb="local clean" branch="$(refusal_text "$3")" count=1 runs="$(printf '%s' "${RUN##*/}" | tr ',' '_')"
+}
+# close_tip RUN [AT] -> CT_TIP, CT_BRANCH, CT_BASE: the commit that a git am by hand ended at, all empty when it is not known: AT, else the commit with the patch
+# id of the run's last patch, else the tip of agent/SLUG. Non-zero when AT is none or has no work after the base of the run
+close_tip() {
+  local repo base b last pid
+  CT_TIP='' CT_BRANCH='' CT_BASE=''
+  repo=$(reg_get "$1" repo); b=$(reg_get "$1" base)
+  if [ -z "$repo" ] || ! git -C "$repo" rev-parse -q --git-dir >/dev/null 2>&1; then [ -z "$2" ]; return; fi
+  if reg_is "$1" 'has("lifecycle")'; then base=$(lc_base_sha "$1") || return 1
+  else base=$(awk -v b="refs/heads/$b" '$1=="local" && $2==b {print $3; exit}' "$1/refs.before"); fi
+  git -C "$repo" cat-file -e "$base^{commit}" 2>/dev/null || { [ -z "$2" ]; return; }
+  b=refs/heads/agent/$(reg_get "$1" slug)
+  if [ -n "$2" ]; then
+    CT_TIP=$(git -C "$repo" rev-parse -q --verify "refs/heads/$2^{commit}") && b=refs/heads/$2 || CT_TIP=$(git -C "$repo" rev-parse -q --verify "$2^{commit}") || return 1
+    [ "$CT_TIP" != "$base" ] && git -C "$repo" merge-base --is-ancestor "$base" "$CT_TIP" || { CT_TIP=''; return 1; }
+  else
+    last=$(find "$1/out/patches" -maxdepth 1 -type f -name '*.patch' 2>/dev/null | sort | tail -n 1)
+    pid=$([ -z "$last" ] || git patch-id --stable < "$last" 2>/dev/null | awk '{print $1; exit}')
+    [ -z "$pid" ] || CT_TIP=$(git -C "$repo" -c diff.noprefix=false -c diff.mnemonicPrefix=false log -p -M --no-ext-diff --no-textconv --no-merges --branches --not "$base" 2>/dev/null \
+      | git patch-id --stable | awk -v p="$pid" '$1 == p {t = $2} END {print t}')
+    [ -n "$CT_TIP" ] || CT_TIP=$(git -C "$repo" rev-parse -q --verify "$b^{commit}") || return 0
+    [ "$CT_TIP" != "$base" ] || { CT_TIP=''; return 0; }
+  fi
+  if ! git -C "$repo" merge-base --is-ancestor "$CT_TIP" "$b" 2>/dev/null; then b=$(git -C "$repo" for-each-ref --contains "$CT_TIP" --format='%(refname)' refs/heads/ | head -n 1); fi
+  CT_BRANCH=${b#refs/heads/} CT_BASE=$base
+  [ -n "$CT_BRANCH" ] || CT_BRANCH=agent/$(reg_get "$1" slug)
+}
 check_apply_merge() {
   local auth=$1 branch tip rp current advice hint run=$RUN answers=''
   [ "$auth" != null ] || return 0
@@ -950,10 +995,11 @@ check_apply_merge() {
     reg_val rp "$RUN" repo
   fi
   [ -n "$rp" ] || refuse clean-merge-repo run="$(refusal_text "$RUN")"
-  merged_tip "$rp" "$tip" "" "$run" "$answers" && return 0
+  if merged_tip "$rp" "$tip" "" "$run" "$answers"; then [ "${2:-}" = resume ] || plain_check_gate "$rp" "$tip" "$branch"; return 0; fi
   advice="merge of applied tip $tip is unconfirmed. Preserve it and inspect that commit"
   if [ -z "${QARGI_SNAP_CACHE:-}" ] && current=$(git -C "$rp" rev-parse -q --verify "refs/heads/$branch^{commit}" 2>/dev/null) && [ "$current" = "$tip" ]; then
-    printf -v advice 'qargi feature merge NAME %q, then clean' "$branch"
+    if [ -n "$(plain_main_of "$RUN")" ]; then printf -v advice 'qargi review merge %q, then clean' "$branch"
+    else printf -v advice 'qargi feature merge NAME %q, then clean' "$branch"; fi
   fi
   hint=$(rewrite_hint "$rp" "$branch" "$tip")
   echo "qargi: $RUN's work (${tip:0:12}) is not merged into any branch yet: $advice${hint:+$'\n'$hint}" >&2
@@ -2048,7 +2094,7 @@ render_warning() {
 TB_SCOPE_RE='^[[:space:]]*([-*][[:space:]]+)?SCOPE:'
 # The command words of a DONE line, one per line, come from lib/done_words.py (the scanner and its limits are described there; qargi flow plan check reads a DONE with it too).
 taskblock_check() {
-  local f=$1 done=$2 role=$3 repo=$4 base=$5 s rd p ok w0 tw first; shift 5
+  local f=$1 done=$2 role=$3 repo=$4 base=$5 s rd; shift 5
   [ ! -L "$f" ] || usage_die "--task-file $f is a link: give the file itself"
   [ -f "$f" ] || usage_die "--task-file $f: no such file"
   # the one read of the task file: TASK_TEXT is the text the block carries (prepare passes it to taskblock_write), and every check of the file below
@@ -2065,37 +2111,7 @@ sys.exit(3 if len(d) > 1048576 else 4 if b"\0" in d else sys.stdout.buffer.write
   TASK_TEXT=${TASK_TEXT%x}
   grep -q '[^[:space:]]' <<<"$TASK_TEXT" || usage_die "--task-file $f is empty: the task block needs the task"
   ! grep -Eq "$TB_SCOPE_RE" <<<"$TASK_TEXT" || usage_die "--task-file $f has a line that starts SCOPE:, which review check would read as the limit: give the paths with --scope"
-  [ -n "$done" ] || usage_die "--task-file needs --done COMMAND: the check that says the task is done, as a command (make test, bash tests/x.sh)"
-  case $done in *$'\n'*) usage_die "--done is one command line, not several lines: put them in a script and give its path";; esac
-  bash -n -c "$done" >/dev/null 2>&1 || usage_die "--done '$done' is not a command line: bash cannot parse it (it reads as prose)"
-  tw=$(python3 -I "$(dirname "$0")/done_words.py" "$done" 2>/dev/null) || die "could not read the --done line: python3 is needed to check it"
-  [ -n "$tw" ] || usage_die "--done '$done' is not a command: it has no command word"
-  first=1
-  while IFS= read -r w0; do
-    case $w0 in
-      *'$'*|*'`'*) ;;   # a variable or a substitution as the command word: there is nothing to look up
-      */*)
-        if [ -n "$first" ]; then   # a later command may follow a cd, so only the first one is looked up
-          p=${w0#./}; ok=''
-          case $w0 in
-            /*) [ -f "$w0" ] && ok=1;;
-            *) if [ -z "$repo" ]; then ok=1
-               else
-                 git -C "$repo" cat-file -e "refs/heads/$base:$p" 2>/dev/null && ok=1
-                 for s in "$@"; do
-                   s=${s#./}; s=${s%/}
-                   # shellcheck disable=SC2053  # a --scope path may be a glob
-                   if [ "$p" = "$s" ] || [[ $p == "$s"/* ]] || [[ $p == $s ]]; then ok=1; fi
-                 done
-               fi;;
-          esac
-          [ -n "$ok" ] || usage_die "--done '$done' is not a command: $w0 is not an existing script (it is not a file of $base, nor under a --scope path)"
-        fi;;
-      *) type -P -- "$w0" >/dev/null || compgen -b -- "$w0" | grep -qxF -- "$w0" || compgen -k -- "$w0" | grep -qxF -- "$w0" \
-           || usage_die "--done '$done' is not a command: $w0 is not an executable, a shell builtin or an existing script (it reads as prose)";;
-    esac
-    first=''
-  done <<<"$tw"
+  done_check "$done" "$repo" "$base" "$@"
   for s in "$@"; do
     case $s in ''|/*|*[[:space:],]*|..|../*|*/..|*/../*) usage_die "--scope '$s': a path inside the repository, relative, with no space, comma or .. in it";; esac
   done
@@ -2247,7 +2263,13 @@ case $verb in
     if [ -n "$TASKF" ]; then
       taskblock_check "$TASKF" "$DONE" "$ROLE" "${REPO:-}" "$BASE" ${SCOPES[@]+"${SCOPES[@]}"}
     else
-      { [ -z "$DONE" ] && [ ${#SCOPES[@]} = 0 ]; } || usage_die "--done and --scope go with --task-file: they are written to the task block it makes"
+      [ ${#SCOPES[@]} = 0 ] || usage_die "--scope goes with --task-file: it is written to the task block it makes"
+      if [ "$CLASS" = write ]; then
+        [ -n "$DONE" ] || refuse prepare-no-done role="$ROLE"
+        done_check "$DONE" "${REPO:-}" "$BASE"
+      else
+        [ -z "$DONE" ] || usage_die "--done of a read-only role goes with --task-file: it is written to the task block it makes"
+      fi
     fi
     # a task of a medium (lib/medium_task.py): the medium is approved in the lead's library, this role produces it and its mode is built, or nothing is made
     if [ -n "$MEDIUM" ]; then
@@ -2575,8 +2597,9 @@ WRAP
       die "cannot initialize prepared authority"
     fi
     REGROW=$(jq -nec --arg r "$RUN" --arg s "$SLUG" --arg a "$ROLE" --arg b "$BASE" --arg t "$(now)" --arg l "$LEAD" --arg p "$PROFILE" --arg d "$TMPD" --arg rp "$REPO" --arg ru "$URL" --arg rc "$CRED" --arg pj "$CPJ" --argjson ans "$ANS" --arg cl "$CLASS" --argjson request "$REQUEST" --arg actor "$ACTOR" --arg afeat "$ACTOR_FEATURE" --arg mc "$MCONF" --arg md "$MODEL" --arg med "$MEDIUM" --arg medh "$MEDIUM_HASH" \
-      --arg mode "$CMODE" --arg selected "$R" --argjson rprof "$RPROF" --arg ef "$EFFORT" \
+      --arg "done" "$DONE" --argjson block "$([ -n "$TASKF" ] && echo true || echo false)" --arg mode "$CMODE" --arg selected "$R" --argjson rprof "$RPROF" --arg ef "$EFFORT" \
       '{lifecycle:1, run:$r, slug:$s, ability:$a, profile:$p, base:$b, started:$t, lead:(if $l == "" then null else $l end), tmpdir:$d, class:$cl, project:$pj, answers:$ans}
+       + (if $done == "" then {} else {done:$done, scope:$ARGS.positional, task_block:$block} end)
        + {repo_profile: ($rprof | {file} + (if .sha256 == null then {} else {sha256} end) + (if .why == null then {} else {why} end))}
        + (if ($ef | test("^[a-z]{1,16}$")) then {effort:$ef} else {} end)
        + (if $mode == "in-session" then {in_session_runtime:$selected} else {} end)
@@ -2586,7 +2609,7 @@ WRAP
        + (if $selected == "" then {} else {runtime:$selected} end)
        + (if $mc == "" then {} else {model_confirmed:($mc == "true")} end)
        + (if $md == "" or $md == "-" then {} else {model:$md} end)
-       + (if $ru == "" then {repo:$rp} else {url:$ru} + (if $rc == "" then {} else {cred:$rc} end) end)') || fail "could not build the registration for $RUN"
+       + (if $ru == "" then {repo:$rp} else {url:$ru} + (if $rc == "" then {} else {cred:$rc} end) end)' --args ${SCOPES[@]+"${SCOPES[@]#./}"}) || fail "could not build the registration for $RUN"
     ( umask 077
       lock_open9 "$DA_STATE/local-runs.jsonl.lock" && prepare_registry_wait -x && lock_ok 9 "$DA_STATE/local-runs.jsonl.lock" &&
         printf '%s\n' "$REGROW" >> "$DA_STATE/local-runs.jsonl"
@@ -3363,15 +3386,16 @@ print(*result)' "$(dirname "$0")" "$RUN/clone" </dev/null); then
   close)
     # the lead took a verified run's patches in by hand (git am): the run is closed, so it is no longer open (compact-check, feature finish, marshal status). The
     # mark is in the lead's registry (closed: a time, closed_by: applied-by-am), never in the run directory, which a member can write. The files are kept: clean removes them.
-    CLOSE_RUN='' HOW=''
+    CLOSE_RUN='' HOW='' AT=''
     while [ $# -gt 0 ]; do
       case $1 in
         --applied-by-am) HOW=applied-by-am; shift;;
+        --at) need_val "$1" $#; AT=$2; shift 2;;
         -*) usage_die "close: unknown option $1";;
         *) [ -z "$CLOSE_RUN" ] || usage_die "close takes one RUN dir"; CLOSE_RUN=$1; shift;;
       esac
     done
-    [ -n "$CLOSE_RUN" ] && [ -n "$HOW" ] || usage_die "usage: qargi local close RUN_DIR --applied-by-am   (the way the run was taken in: its patches applied by hand with git am)"
+    [ -n "$CLOSE_RUN" ] && [ -n "$HOW" ] || usage_die "usage: qargi local close RUN_DIR --applied-by-am [--at BRANCH-OR-COMMIT]   (the way the run was taken in: its patches applied by hand with git am)"
     RUN=$CLOSE_RUN
     while [ "${RUN%/}" != "$RUN" ] && [ "$RUN" != / ]; do RUN=${RUN%/}; done
     [ -d "$RUN" ] && [ ! -L "$RUN" ] && [ -f "$RUN/refs.before" ] && [ -f "$RUN/ability" ] && case $(basename "$RUN") in qargi.??????) ;; *) false;; esac \
@@ -3407,10 +3431,16 @@ print(*result)' "$(dirname "$0")" "$RUN/clone" </dev/null); then
     [ "$vrc" != 4 ] || { printf '%s\n' "$vout" >&2; refuse close-diagnostics-unpublished run="$(refusal_text "$RUN")"; }
     [ "$vrc" = 0 ] || die "the refs of the repository changed, or could not be checked, since the run's passing verify: keep $RUN as evidence and look at it (qargi local verify $RUN)${vout:+
 $vout}"
+    close_tip "$RUN" "$AT" || fail "$AT is no branch or commit of the repository of $RUN with work after its base: nothing was closed"
     reg_mark "$RUN" closed "$(now)"; reg_mark "$RUN" closed_by "$HOW"
+    if [ -n "$CT_TIP" ]; then
+      reg_rewrite --hit applied_line "$RUN" "$CT_BRANCH" "$CT_BASE" "$CT_TIP" || fail "could not record in the lead's registry where $RUN was applied; it is marked closed"
+    fi
     reg_load; [ -n "$(reg_get "$RUN" closed)" ] || die "could not mark $RUN closed in $DA_STATE/local-runs.jsonl"
     audit_log "local:close" "$HOW $RUN"
-    echo "closed $RUN: its patches were applied by hand ($HOW). It is no longer an open run (lead compact-check, feature finish); its files are kept: qargi local clean $RUN removes them";;
+    echo "closed $RUN: its patches were applied by hand ($HOW). It is no longer an open run (lead compact-check, feature finish); its files are kept: qargi local clean $RUN removes them"
+    if [ -n "$CT_TIP" ]; then echo "applied at $CT_BRANCH ${CT_TIP:0:12}: the merges ask for its task check from there (qargi review done $RUN)"
+    else echo "note: no commit with its last patch was found, so where it was applied is not recorded; the merge of agent/$(reg_get "$RUN" slug) asks for its task check, a merge under another name does not"; fi;;
   report)
     # qargi local report RUN [--findings] [--from FILE] [--force]: the member's own way to put its report into OUT when its file tool is refused (the lead's
     # way for the final message is review save). Standard input, or FILE under OUT, becomes OUT/report.md (--findings: OUT/findings.md), with a minimal

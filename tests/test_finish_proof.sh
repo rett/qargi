@@ -32,7 +32,7 @@ git -C "$R" config merge.log true   # a shortlog would be appended to a message 
 F="$DA feature"; REL="$DA release"
 task() { # name: a task branch with one commit, cut from develop
   git -C "$R" branch "agent/$1" develop; local w; w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R" worktree add -q "$w" "agent/$1"
-  echo "$1" > "$w/$1.txt"; git -C "$w" add -A; git -C "$w" commit -q -m "task $1"; git -C "$R" worktree remove --force "$w"
+  echo "$1" > "$w/$1.txt"; git -C "$w" add -A; git -C "$w" commit -q -m "task $1"; git -C "$R" worktree remove --force "$w"; task_pass "$R" "agent/$1"
 }
 setcmd() { jq --arg c "$1" '.test_command = $c' "$P" > "$P.new" && mv "$P.new" "$P"; }   # the project's test command
 rec() { echo "$T/s/releases/app-$1.json"; }   # the record of a branch's last run (feature/x is feature_x)
@@ -173,7 +173,7 @@ rm -f "$R/.git/hooks/prepare-commit-msg"
 setcmd 'grep -qx canonical sub/rp.txt && test "$(git show HEAD:sub/rp.txt)" = canonical'   # the checkout and git must agree
 $F start rp >/dev/null 2>&1
 git -C "$R" branch agent/trp develop; w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R" worktree add -q "$w" agent/trp
-mkdir "$w/sub"; echo canonical > "$w/sub/rp.txt"; git -C "$w" add -A; git -C "$w" commit -q -m trp; git -C "$R" worktree remove --force "$w"
+mkdir "$w/sub"; echo canonical > "$w/sub/rp.txt"; git -C "$w" add -A; git -C "$w" commit -q -m trp; git -C "$R" worktree remove --force "$w"; task_pass "$R" agent/trp
 $F merge rp agent/trp >/dev/null 2>&1   # the feature holds the canonical files before any replacement is made
 sub=$(git -C "$R" rev-parse agent/trp:sub); other=$(printf '100644 blob %s\trp.txt\n' "$(echo other | git -C "$R" hash-object -w --stdin)" | git -C "$R" mktree)
 git -C "$R" replace "$sub" "$other"
