@@ -187,7 +187,7 @@ out=$(bash "$INSTALL" --project "$P7b" --uninstall 2>&1); rc=$?
   && [ -d "$P7b/.claude/skills/qargi-flow" ] && cmp -s "$T/x7b" "$P7b/.git/info/exclude"; } \
   && ok "an uninstall over a tracked copied file is refused and removes nothing" || no "uninstall tracked (rc=$rc): $out"
 M7b=$(grep -l -F "proj-untrack" "$QARGI_CONF"/install.d/project-*.manifest | head -1)
-out=$(python3 -I "$ROOT/lib/install_record.py" uninstall --conf "$QARGI_CONF" "$M7b" 2>&1); rc=$?
+out=$(python3 -I "$ROOT/lib/install_record.py" uninstall --conf "$QARGI_CONF" --kept "$QARGI_STATE/install-kept" "$M7b" 2>&1); rc=$?
 { [ "$rc" = 1 ] && echo "$out" | grep -q 'refused \[checkout-tracked-conflict\]' && grep -q "owner edit" "$P7b/.claude/skills/qargi-task/SKILL.md" && [ -f "$M7b" ]; } \
   && ok "and install_record.py refuses it on its own" || no "records uninstall tracked (rc=$rc): $out"
 git -C "$P7b" rm -q --cached .claude/skills/qargi-task/SKILL.md; $G -C "$P7b" commit -q -m unmine
@@ -261,6 +261,28 @@ files=$(cd "$H2" && find . -type f | sort | tr '\n' ' ')
 [ "$files" = "./.claude/skills/mine/SKILL.md ./.local/share/man/man1/other.1 ./.local/share/qargi/keep-me.txt " ] && ok "nothing else of qargi's is left under the home" || no "files left under the home: $files"
 rm -rf "$H2"; mkdir -p "$H2"
 [ -d "$QARGI_CONF/packs" ] && ok "uninstall leaves the user's data (the pack library under the config) alone" || no "uninstall removed the pack library"
+
+# qargi's own data inside the tool copy, and an output that takes nothing
+HD=$T/hd; DC=$HD/.local/share/qargi; mkdir -p "$HD"
+instd() { HOME=$HD XDG_CONFIG_HOME=$HD/.config bash "$INSTALL" "$@"; }
+instd --user --copy >/dev/null 2>&1
+echo mine >> "$HD/.claude/skills/qargi-task/SKILL.md"
+instd --user --copy >/dev/full 2>&1
+{ "$HD/.local/bin/qargi" help >/dev/null 2>&1 && cmp -s "$ROOT/skills/qargi-task/SKILL.md" "$HD/.claude/skills/qargi-task/SKILL.md" \
+  && [ "$(tail -qn 1 "$QARGI_STATE"/install-kept/*"$HD/.claude/skills/qargi-task/SKILL.md")" = mine ]; } \
+  && ok "a --copy refresh whose output takes nothing still replaces the copy and saves your edit" || no "refresh with a full output: $(ls "$DC" "$HD/.claude/skills" 2>&1)"
+mkdir "$DC/state"; echo mine > "$DC/state/sessions.json"; echo mine >> "$HD/.claude/skills/qargi-task/SKILL.md"
+h0=$(find "$HD" "$QARGI_CONF/install.d" -printf '%p %y %i %s\n' | sort)
+for how in "--copy" "--copy --force" "--copy --force --dry-run" "--uninstall"; do
+  # shellcheck disable=SC2086  # the options are words
+  out=$(QARGI_STATE=$DC/state instd --user $how 2>&1); rc=$?
+  { [ "$rc" = 1 ] && grep -qF "the state directory $DC/state lies at or below $DC, which this run would replace or remove; nothing was changed" <<<"$out" \
+    && [ "$(find "$HD" "$QARGI_CONF/install.d" -printf '%p %y %i %s\n' | sort)" = "$h0" ]; } && ok "--user $how with the state directory inside the tool copy is refused with nothing changed" || no "state in the tool copy, $how (rc=$rc): $out"
+done
+out=$(QARGI_CONF='' QARGI_STATE='' QARGI_HOME=$DC instd --user --copy --force 2>&1); rc=$?
+{ [ "$rc" = 1 ] && grep -qF "the configuration directory $DC/config lies at or below" <<<"$out" && [ ! -e "$DC/config" ]; } \
+  && ok "so is one with the configuration directory there" || no "configuration in the tool copy (rc=$rc): $out"
+instd --user --uninstall >/dev/null 2>&1
 
 H5=$T/h5 DEV=$T/dev; mkdir -p "$H5" "$DEV"; cp -r "$ROOT/lib" "$DEV/lib"; mkdir -p "$DEV/lib/__pycache__"; echo dev > "$DEV/lib/__pycache__/x.pyc"
 inst5() { HOME=$H5 XDG_CONFIG_HOME=$H5/.config bash "$INSTALL" "$@"; }
