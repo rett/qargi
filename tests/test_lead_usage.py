@@ -2,21 +2,21 @@
 """qargi lead usage | compact-check and the advice line (lib/lead_usage.py), from fixture transcripts, run registries and git repositories.
 Nothing reads the real session files: HOME is a fresh directory and the transcripts are written under it, where the runtime's definition
 (resources.transcripts of lib/providers/claude-code.json) says they live. Offline. Run: python3 tests/test_lead_usage.py"""
-import hermetic  # noqa: F401  (first: scrubs the caller's environment)
+import hermetic  # first: scrubs the caller's environment
 import argparse, io, json, locale, os, re, subprocess, sys, tempfile, time, unittest
 from unittest.mock import patch
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "lib"))
-import lead_usage  # noqa: E402
-import run_state  # noqa: E402
-import provider as P  # noqa: E402
+import lead_usage
+import run_state
+import provider as P
 BIN = os.path.join(ROOT, "bin", "qargi")
 LEADPY = os.path.join(ROOT, "lib", "lead_usage.py")
 GIT_ENV = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.net", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.net"}
 
 
-UNKNOWN = "window unknown; set lead.context_window"             # what stands for a percentage while the window is only the runtime's guess
+UNKNOWN = "window unknown; set lead.context_window"             # stands for a percentage while the window is only a guess
 
 
 def turn(inp=3, read=0, create=0, model="model-a", side=False, kind="assistant"):
@@ -36,7 +36,7 @@ class Base(unittest.TestCase):
         self.git("branch", "develop")
         self.answers = {"schema": 1, "project": "app", "methodology": "gitflow", "repo": {"url": "https://example.net/acme/app", "path": self.repo},
                         "models": {"provider": {"local": "claude-code", "cloud": "claude-platform"}}, "test_command": "true",
-                        "lead": {"context_window": 200000}}                                              # a known window, so the fixtures' unknown model ids still give percentages
+                        "lead": {"context_window": 200000}}
         self.write_answers()
         key = re.sub(r"[^A-Za-z0-9]", "-", self.repo)
         self.tdir = os.path.join(self.home, ".claude", "projects", key)
@@ -119,8 +119,8 @@ class Usage(Base):
         self.transcript("old", [turn(1, 1000, 0)], mtime=1000)
         self.transcript("mine", [turn(1, 20000, 0)], mtime=2000)
         self.transcript("newest", [turn(1, 90000, 0)], mtime=3000)
-        self.assertIn("90,001", self.run_cli("lead", "usage")[1])                                    # no session: the newest of the directory
-        self.assertIn("20,001", self.run_cli("lead", "usage", QARGI_LEAD="mine")[1])                 # QARGI_LEAD is the session id
+        self.assertIn("90,001", self.run_cli("lead", "usage")[1])
+        self.assertIn("20,001", self.run_cli("lead", "usage", QARGI_LEAD="mine")[1])
         self.assertIn("1,001", self.run_cli("lead", "usage", "--session", "old", QARGI_LEAD="mine")[1])
         rc, out, _ = self.run_cli("lead", "usage", "--session", "nosuch")
         self.assertEqual(rc, 0)
@@ -141,7 +141,7 @@ class Usage(Base):
             self.assertEqual((d["known"], d["tokens"], d["percent"], d["transcript"]), (False, None, None, ""), ident)
         rc, out, _ = self.run_cli("lead", "usage", QARGI_LEAD="codex-lead")
         self.assertIn("no transcript of session codex-lead in ", out)
-        for unset in (None, ""):                                                                      # no id (unset or empty): the newest of the work tree
+        for unset in (None, ""):
             self.assertIn("90,001", self.run_cli("lead", "usage", QARGI_LEAD=unset)[1])
         rc, out, _ = self.run_cli("lead", "compact-check", "--advise", QARGI_LEAD="codex-lead")
         self.assertIn("context: unknown", out)
@@ -167,7 +167,7 @@ class Usage(Base):
         self.write_answers()
         d = json.loads(self.run_cli("lead", "usage", "--json")[1])
         self.assertEqual((d["window"], d["percent"], d["window_source"]), (1000000, 10.0, "answer"))
-        self.answers["lead"] = {"context_window": "big"}                                              # not a number: the runtime's window
+        self.answers["lead"] = {"context_window": "big"}
         self.write_answers()
         self.assertEqual(json.loads(self.run_cli("lead", "usage", "--json")[1])["window"], 200000)
 
@@ -178,7 +178,7 @@ class Usage(Base):
         self.assertEqual((d["window"], d["window_source"], d["percent"], d["model"]), (1000000, "model", 19.2, "model-b[1m]"))
         self.transcript("s1", [turn(1, 192117, 0, model="model-b-1m")])
         self.assertEqual(json.loads(self.run_cli("lead", "usage", "--json")[1])["window"], 1000000)
-        self.transcript("s1", [turn(1, 192117, 0, model="model-b[1m]"), turn(1, 99999, 0, model="model-a")])      # the last turn's model, not an earlier one
+        self.transcript("s1", [turn(1, 192117, 0, model="model-b[1m]"), turn(1, 99999, 0, model="model-a")])
         d = json.loads(self.run_cli("lead", "usage", "--json")[1])
         self.assertEqual((d["window"], d["window_source"]), (200000, "assumed"))
 
@@ -209,7 +209,6 @@ class Usage(Base):
                       "claude-opus-4-5-20251101", "claude-haiku-4-5-20251001", "claude-opus-4-1-20250805", "claude-opus-4-20250514",
                       "claude-sonnet-4-20250514", "claude-sonnet-4-5-20250929", "claude-opus-4-0", "claude-sonnet-4-0"):
             self.assertEqual(self.shipped_window(model), two, model)
-        # a generation the data does not name, a family of no entry, and an id of another runtime: only the assumed window
         for model in ("claude-opus-9", "claude-opus-6", "claude-sonnet-6", "claude-haiku-6", "claude-fable-6", "claude-opus-4-9", "claude-opus-5-60", "claude-sonnet-5-60",
                       "claude-opus-5-60-20261215", "claude-sonnet-5-6x", "claude-opus-5-6-x",
                       "claude-opus-50", "claude-opus-4-10", "claude-opus-4-100", "claude-haiku-5", "claude-haiku-4", "claude-sonnet-4-9", "claude-mythos-6",
@@ -223,13 +222,13 @@ class Usage(Base):
         self.assertEqual(patterns[:2], ["*[1m]", "*-1m"])                                              # the suffixes come first and win
         self.assertLessEqual(len(patterns), P.WINDOWS_MAX)
         self.assertEqual(len(patterns), len(set(patterns)))
-        # past the two suffix entries the entries do not overlap: an id is taken by one of them, so their order does not matter
+        # past the suffix entries the entries do not overlap, so order does not matter
         for model in ("claude-opus-4", "claude-opus-4-1", "claude-opus-4-5", "claude-opus-4-6", "claude-opus-4-6-20260101", "claude-opus-4-20250514",
                       "claude-opus-4-1-20250805", "claude-opus-4-5-20251101", "claude-sonnet-4", "claude-sonnet-4-5", "claude-sonnet-4-6", "claude-sonnet-4-20250514",
                       "claude-opus-5", "claude-opus-5-5", "claude-opus-5-6", "claude-sonnet-5-6", "claude-opus-5-6-20261215", "claude-sonnet-5-6-20261215", "claude-fable-5", "claude-fable-5-1", "claude-fable-5-2", "claude-mythos-5-2", "claude-haiku-4-5", "claude-haiku-5-5",
                       "claude-opus-4-0", "claude-sonnet-4-0"):
             self.assertEqual(sum(1 for pat in patterns[2:] if P._glob(pat, model)), 1, model)
-        self.assertEqual(self.shipped_window("claude-opus-4"), (200000, "model"))                      # claude-opus-4 is no prefix of claude-opus-4-6, nor the reverse
+        self.assertEqual(self.shipped_window("claude-opus-4"), (200000, "model"))
         self.assertEqual(self.shipped_window("claude-opus-4-6"), (1000000, "model"))
         self.assertEqual(self.shipped_window("claude-sonnet-4"), (200000, "model"))
         self.assertEqual(self.shipped_window("claude-sonnet-4-6"), (1000000, "model"))
@@ -249,7 +248,7 @@ class Usage(Base):
         self.transcript("s1", [turn(1, 99999, 0, model="model-a")])
         d = json.loads(self.run_cli("lead", "usage", "--json")[1])
         self.assertEqual((d["window"], d["window_source"], d["percent"], d["tokens"], d["window_exceeded"]), (200000, "assumed", None, 100000, False))
-        for k in ("known", "tokens", "window", "percent", "model", "session", "transcript", "bytes", "why"):      # the keys that were there stay
+        for k in ("known", "tokens", "window", "percent", "model", "session", "transcript", "bytes", "why"):
             self.assertIn(k, d)
 
     def test_an_assumed_window_shows_the_tokens_and_no_percentage(self):
@@ -266,7 +265,7 @@ class Usage(Base):
         self.assertIn("context: 192,118 of 1,000,000 tokens in use (19.2%)\n", out)
         self.assertNotIn("unknown", out)
         self.transcript("s1", [turn(1, 192117, 0, model="model-a")])
-        self.answers["lead"] = {"context_window": 200000}                                                # the answer, even when it equals the guess
+        self.answers["lead"] = {"context_window": 200000}
         self.write_answers()
         out = self.run_cli("lead", "usage")[1]
         self.assertIn("context: 192,118 of 200,000 tokens in use (96.1%)\n", out)
@@ -281,14 +280,14 @@ class Usage(Base):
         self.assertNotIn("%", out)
         d = json.loads(self.run_cli("lead", "usage", "--json")[1])
         self.assertEqual((d["window"], d["window_source"], d["percent"], d["window_exceeded"]), (200000, "assumed", None, True))
-        self.transcript("s1", [turn(1, 199999, 0, model="model-a")])                                   # exactly the window: not beyond it
+        self.transcript("s1", [turn(1, 199999, 0, model="model-a")])
         d = json.loads(self.run_cli("lead", "usage", "--json")[1])
         self.assertIs(d["window_exceeded"], False)
         self.assertIn("context: 200,000 tokens in use; " + UNKNOWN + "\n", self.run_cli("lead", "usage")[1])
-        self.transcript("s1", [turn(1, 249999, 0, model="model-b[1m]")])                               # a window from the model, not exceeded: a known one
+        self.transcript("s1", [turn(1, 249999, 0, model="model-b[1m]")])                               # a window from the model, not exceeded, is a known one
         self.assertIs(json.loads(self.run_cli("lead", "usage", "--json")[1])["window_exceeded"], False)
         self.transcript("s1", [turn(1, 249999, 0, model="model-a")])
-        self.answers["lead"] = {"context_window": 200000}                                              # the answer: the owner's number, not flagged
+        self.answers["lead"] = {"context_window": 200000}
         self.write_answers()
         d = json.loads(self.run_cli("lead", "usage", "--json")[1])
         self.assertIs(d["window_exceeded"], False)
@@ -296,10 +295,10 @@ class Usage(Base):
 
     def test_tokens_beyond_a_window_from_the_model_make_it_an_assumed_one(self):
         self.assume()
-        self.transcript("s1", [turn(1, 999999, 0, model="model-b[1m]")])                               # exactly the window: still the model's
+        self.transcript("s1", [turn(1, 999999, 0, model="model-b[1m]")])
         d = json.loads(self.run_cli("lead", "usage", "--json")[1])
         self.assertEqual((d["window"], d["window_source"], d["percent"], d["window_exceeded"]), (1000000, "model", 100.0, False))
-        self.transcript("s1", [turn(1, 1100000, 0, model="model-b[1m]")])                              # beyond it: the table is wrong for this id
+        self.transcript("s1", [turn(1, 1100000, 0, model="model-b[1m]")])
         rc, out, _ = self.run_cli("lead", "usage")
         self.assertEqual(rc, 0)
         self.assertIn("context: 1,100,001 tokens in use; window unknown (tokens exceed the assumed 1,000,000); set lead.context_window\n", out)
@@ -310,7 +309,7 @@ class Usage(Base):
         self.assertIn("no advice on compacting: 1.1M tokens in use, window unknown (tokens exceed the assumed 1,000,000); set lead.context_window", out)
         self.assertNotIn("compact advised", out)
         self.assertNotIn("strongly", out)
-        self.answers["lead"] = {"context_window": 2000000}                                             # the answer is never doubted
+        self.answers["lead"] = {"context_window": 2000000}
         self.write_answers()
         d = json.loads(self.run_cli("lead", "usage", "--json")[1])
         self.assertEqual((d["window"], d["window_source"], d["percent"], d["window_exceeded"]), (2000000, "answer", 55.0, False))
@@ -323,7 +322,7 @@ class Usage(Base):
         self.assertEqual((d["window"], d["window_source"], d["percent"]), (400000, "answer", 25.0))
 
     def test_everything_that_cannot_be_read_is_unknown_with_exit_0(self):
-        rc, out, _ = self.run_cli("lead", "usage")                                                    # an empty transcripts directory
+        rc, out, _ = self.run_cli("lead", "usage")
         self.assertEqual(rc, 0)
         self.assertRegex(out, r"^context: unknown \(no transcript under ")
         self.transcript("s1", ['{"type":"user"}'])
@@ -358,7 +357,7 @@ class Usage(Base):
 
     def test_it_writes_nothing(self):
         self.transcript("s1", [turn(1, 1000, 0)])
-        self.run_cli("lead", "usage")                                                                     # the first call makes the state files every verb makes
+        self.run_cli("lead", "usage")
         before = sorted(os.listdir(self.state))
         self.run_cli("lead", "usage")
         self.run_cli("lead", "compact-check", "--advise")
@@ -379,7 +378,7 @@ class Check(Base):
                 f.write(text)
         rec = {"run": d, "slug": slug or name, "ability": "build", "base": base, "started": "1", "repo": repo or self.repo}
         if cls is not None:
-            rec["class"] = cls                                                                            # the class prepare records in the lead's registry
+            rec["class"] = cls
         self.registry(dict(rec, **fields))
         return d
 
@@ -611,7 +610,7 @@ class Check(Base):
         names = ",".join(os.path.basename(d) for d in runs)
         detail = "count=%d runs=%s" % (len(runs), refusal.digest(names))
         self.assertEqual(record["detail"], ("dry=1 " if flags else "") + detail)
-        if flags:  # the fixture also lacks a passing suite, an independent refusal
+        if flags:
             self.assertIn("dry-run: 2 would refuse; nothing was changed", out)
         self.assertIn("Nothing was changed.", err)
         return err
@@ -866,10 +865,10 @@ class Check(Base):
         rc, out, _ = self.check()
         self.assertEqual(rc, 1)
         self.assertIn("a local run is applied and not merged: " + d, out)
-        self.git("branch", "feature/lc", tip)                                                          # the work is on a feature branch now
+        self.git("branch", "feature/lc", tip)
         rc, out, _ = self.check()
         self.assertEqual(rc, 0, out)
-        with open(os.path.join(d, "applied"), "w") as f:                                                 # a word that is not a commit is not merged
+        with open(os.path.join(d, "applied"), "w") as f:
             f.write("agent/x not-a-sha\n")
         self.assertEqual(self.check()[0], 1)
 
@@ -887,27 +886,27 @@ class Check(Base):
         self.git("commit", "-q", "--allow-empty", "--amend", "-m", "work, reworded")
         new = self.git("rev-parse", "HEAD")
         self.git("checkout", "-q", "master")
-        self.git("branch", "-D", "agent/x")                                                              # only the rewritten commit is left, on the feature branch
+        self.git("branch", "-D", "agent/x")
         self.git("branch", "feature/lc", new)
         old_scratch = os.path.join(self.t, "scratch-from-last-month")
         os.makedirs(old_scratch)
         d = os.path.join(old_scratch, "qargi.old001")
         os.makedirs(d)
-        for fn, text in (("applied", "agent/x %s\n" % old), ("refs.before", ""), ("ability", "build\n")):                # what local list needs of a run directory
+        for fn, text in (("applied", "agent/x %s\n" % old), ("refs.before", ""), ("ability", "build\n")):
             with open(os.path.join(d, fn), "w") as f:
                 f.write(text)
         self.registry({"run": d, "slug": "old", "ability": "build", "class": "write", "base": "feature/lc", "started": "1", "repo": self.repo})
         rc, out, _ = self.check()
-        self.assertEqual(rc, 1)                                                                          # not journaled: the old commit is nowhere, so the run is not merged
+        self.assertEqual(rc, 1)
         self.assertIn("a local run is applied and not merged: " + d, out)
         self.journal_rewrite(old, new)
         rc, out, _ = self.check()
-        self.assertEqual(rc, 0, out)                                                                     # journaled: merged, wherever its directory is
+        self.assertEqual(rc, 0, out)
         self.assertIn("open runs: none", out)
         rc, out, _ = self.run_cli("feature", "finish", "lc")
         self.assertNotIn("open run", out)
         rc, out, _ = self.run_cli("local", "list")
-        self.assertRegex(out, r"build +old +\S+ +yes +yes +[a-z]+ +" + re.escape(d))                                    # the same verdict in local list
+        self.assertRegex(out, r"build +old +\S+ +yes +yes +[a-z]+ +" + re.escape(d))
         os.remove(os.path.join(self.state, "ref-journal.jsonl"))
         self.journal_rewrite(old, new, repo=os.path.join(self.t, "elsewhere"))                           # a rewrite of another repository is not this run's
         self.assertEqual(self.check()[0], 1)
@@ -925,11 +924,11 @@ class Check(Base):
         self.git("branch", "feature/lc", c)
         d = self.run_dir("r1", ("applied", "agent/x %s\n" % a))
         self.journal_rewrite(a, b)
-        self.assertEqual(self.check()[0], 1)                                                             # a -> b: b is on no branch yet
+        self.assertEqual(self.check()[0], 1)
         self.journal_rewrite(b, c)
-        self.assertEqual(self.check()[0], 0)                                                             # a -> b -> c: c is on feature/lc
+        self.assertEqual(self.check()[0], 0)
         os.remove(os.path.join(self.state, "ref-journal.jsonl"))
-        self.journal_rewrite(a, c, verb="ref:note")                                                      # another verb is no rewrite
+        self.journal_rewrite(a, c, verb="ref:note")
         self.assertEqual(self.check()[0], 1)
         self.assertTrue(os.path.isdir(d))
 
@@ -957,7 +956,7 @@ class Check(Base):
             self.assertEqual(len(fields), 5)
             return fields[4]
 
-        self.assertNotIn("feature merge", advice())  # marker alone
+        self.assertNotIn("feature merge", advice())
         for status in ("started", "built"):
             record(status, "agent/custom")
             result = advice()
@@ -1025,10 +1024,10 @@ class Check(Base):
             make(os.path.join(d, "out"))
         rc, out, _ = self.run_cli("lead", "compact-check")
         self.assertEqual(rc, 1)
-        self.assertNotIn("a read-only local run is open: " + fg, out)          # the registry says write; the member's file does not matter
+        self.assertNotIn("a read-only local run is open: " + fg, out)
         self.assertIn("a local run has an unknown class: " + none, out)
         self.assertIn("a local run has an unknown class: " + old, out)
-        self.assertIn("close it: qargi local clean %s (once the member has written OUT/report.md" % sym, out)   # a link is no report
+        self.assertIn("close it: qargi local clean %s (once the member has written OUT/report.md" % sym, out)
         self.assertIn("close it: qargi local clean %s (once the member has written OUT/report.md" % pre, out)
         with open(os.path.join(pre, "out", "review-report.md"), "w") as f:
             f.write("# report\n")
@@ -1064,7 +1063,7 @@ class Check(Base):
         self.assertIn("a merge waits to be resolved or applied (app-feature-lc-merge-agent_x", out)
         self.assertNotIn("other-feature-z", out)
         subprocess.run(["rm", "-rf", os.path.join(self.state, "conflicts", "app-feature-lc-merge-agent_x")])
-        with open(os.path.join(self.state, "conflicts", "app-feature-lc-merge-agent_x.done"), "w") as f:      # resolved, not yet applied
+        with open(os.path.join(self.state, "conflicts", "app-feature-lc-merge-agent_x.done"), "w") as f:
             f.write("a b c\n")
         self.assertEqual(self.check()[0], 1)
 
@@ -1096,7 +1095,7 @@ class Check(Base):
         os.makedirs(os.path.join(self.state, "finish-intent", "app-release-0.2.0.json.run"))
         rc, out, _ = self.check()
         self.assertEqual((rc, "a merge waits" in out), (0, False), out)
-        os.makedirs(os.path.join(self.state, "conflicts", "app-release-0.2.0-into-develop"))                  # the parked worktree of the same merge
+        os.makedirs(os.path.join(self.state, "conflicts", "app-release-0.2.0-into-develop"))
         rc, out, _ = self.check()
         self.assertEqual(rc, 1)
         self.assertIn("a merge waits to be resolved or applied (app-release-0.2.0-into-develop under", out)
@@ -1115,7 +1114,7 @@ class Check(Base):
         finally:
             proc.kill()
             proc.wait()
-        self.assertEqual(self.check()[0], 0)                                                           # the process is gone: the file is stale
+        self.assertEqual(self.check()[0], 0)
         with open(pidf, "w") as f:
             f.write("not a pid\n")
         self.assertEqual(self.check()[0], 0)
@@ -1125,18 +1124,18 @@ class Check(Base):
         note = os.path.join(self.t, "note.md")
         with open(os.path.join(self.state, "handoff", "app.json"), "w") as f:
             json.dump({"epoch": 1000, "at": "x", "file": note, "by": "me", "features": []}, f)
-        self.assertEqual(self.check()[0], 0)                                                           # no merge yet
+        self.assertEqual(self.check()[0], 0)
         with open(os.path.join(self.state, "ref-journal.jsonl"), "w") as f:
             for e, verb, proj in ((900, "feature:merge", "app"), (2000, "feature:merge", "other"), (3000, "review:apply", "app"), (4000, "feature:start", "app")):
                 f.write(json.dumps({"epoch": e, "verb": verb, "project": proj}) + "\n")
-        self.assertEqual(self.check()[0], 0)                                                           # merges before the note, other projects, other verbs
+        self.assertEqual(self.check()[0], 0)
         with open(os.path.join(self.state, "ref-journal.jsonl"), "a") as f:
             f.write(json.dumps({"epoch": 2500, "verb": "feature:merge", "project": "app"}) + "\n")
         rc, out, _ = self.check()
         self.assertEqual(rc, 1)
         self.assertIn("the handoff note (written 1970-01-01 00:16:40Z) is older than the last merge (1970-01-01 00:41:40Z)", out)
         self.assertIn("read the handoff note: " + note, out)                                          # the restart block names the note
-        with open(os.path.join(self.state, "handoff", "app.json"), "w") as f:                          # written again after the merge
+        with open(os.path.join(self.state, "handoff", "app.json"), "w") as f:
             json.dump({"epoch": 2600, "file": note}, f)
         self.assertEqual(self.check()[0], 0)
 
@@ -1165,7 +1164,7 @@ class Check(Base):
             self.assertEqual(rc, 0)
             self.assertIn(word, out)
             self.assertIn("tokens in use", out)
-        self.run_dir("r1")                                                                                 # not safe: the advice says so, the exit status is the check's
+        self.run_dir("r1")
         rc, out, _ = self.check("--advise")
         self.assertEqual(rc, 1)
         self.assertIn("compact strongly advised (70%, 140k tokens of the context), but not safe yet", out)
@@ -1187,7 +1186,7 @@ class Check(Base):
             self.assertIn("set lead.context_window", out)
             for word in ("compact advised", "compact strongly advised", "no compact needed", "compact now", "safe yet"):
                 self.assertNotIn(word, out)
-        self.run_dir("r1")                                                                                 # not safe: still no word of compacting in the advice
+        self.run_dir("r1")
         self.pct(140000)
         rc, out, _ = self.check("--advise")
         self.assertEqual(rc, 1)
@@ -1196,7 +1195,7 @@ class Check(Base):
         self.assertEqual((d["usage"]["window_source"], d["usage"]["percent"], d["usage"]["tokens"]), ("assumed", None, 140000))
         self.assertEqual(d["advice"], "no advice on compacting: 140k tokens in use, " + UNKNOWN)
         self.assertIs(d["safe"], False)
-        self.transcript("s1", [turn(1, 139999, 0, model="model-b[1m]")])                                   # a recognised model: a verdict, 14% of 1,000,000
+        self.transcript("s1", [turn(1, 139999, 0, model="model-b[1m]")])                                   # a recognised model: a verdict
         rc, out, _ = self.check("--advise")
         self.assertIn("no compact needed (14%, 140k tokens of the context)", out)
         self.assertNotIn("unknown", out)
@@ -1244,9 +1243,9 @@ class SharedMergedTest(Base):
         tree = self.git("write-tree")
         self.c = [self.git("commit-tree", tree, "-m", "c%d" % i) for i in range(7)]
         for branch, tip in (("feature/lc", 0), ("agent/x", 1), ("worktree-bridge-y", 2), ("runtime-own", 3), ("develop", 5)):
-            self.git("update-ref", "refs/heads/" + branch, self.c[tip])                                  # c4 is on no branch: a rewrite takes it to c0
+            self.git("update-ref", "refs/heads/" + branch, self.c[tip])
         r = subprocess.run([b"git", b"-C", self.repo.encode(), b"update-ref", b"refs/heads/\xffhostile", self.c[6].encode()], capture_output=True)
-        self.assertEqual(r.returncode, 0, r.stderr)                                                      # c6 only on a branch whose name is not UTF-8
+        self.assertEqual(r.returncode, 0, r.stderr)
         self.common = os.path.join(self.repo, ".git")
         env = patch.dict(os.environ, QARGI_STATE=self.state)
         env.start()
@@ -1325,7 +1324,7 @@ class SharedMergedTest(Base):
             if where < 0.7:
                 row["repo"] = self.repo
             elif where < 0.85:
-                row["url"] = self.URL                                                                    # matched by the url: merged in the project's repository
+                row["url"] = self.URL                                                                    # matched by the url
             else:
                 row["repo"] = os.path.join(self.t, "elsewhere")
             answers = rng.choice((None, {}, {"runs": {"owned_refs": ["refs/heads/runtime-*"]}}, {"runs": {"owned_refs": ["refs/heads/runtime-*"]}},
@@ -1338,8 +1337,8 @@ class SharedMergedTest(Base):
                 row[rng.choice(("cleaned", "closed"))] = "1"
             rows.append(row)
             if rng.random() < 0.08:
-                rows.append(dict(row, slug="again"))                                                     # the same name again: the later line holds
-        self.answers["repo"] = {"url": self.URL, "path": self.repo} if rng.random() < 0.85 else {"url": self.URL}   # the project's repository by its url alone
+                rows.append(dict(row, slug="again"))
+        self.answers["repo"] = {"url": self.URL, "path": self.repo} if rng.random() < 0.85 else {"url": self.URL}
         self.write_answers()
         text = "".join(json.dumps(r) + "\n" for r in rows)
         if rng.random() < 0.05:
@@ -1350,11 +1349,11 @@ class SharedMergedTest(Base):
 
     def outcome(self, fn):
         import merged
-        merged._warned = False                                                                           # the journal's warning is given once in a process
+        merged._warned = False                                                                           # the journal's warning is given once per process
         with patch("sys.stdout", io.StringIO()) as out, patch("sys.stderr", io.StringIO()) as err:
             try:
                 value = fn()
-            except Exception as e:                                                                      # noqa: BLE001  (a failure is a result to compare)
+            except Exception as e:
                 value = ("raised", type(e).__name__, str(e))
         return value, out.getvalue(), err.getvalue()
 
@@ -1386,13 +1385,13 @@ class SharedMergedTest(Base):
             if isinstance(value, list):
                 seen.update(r[0][4] for r in value)
             else:
-                seen.add(value[1])                                                                       # the name of what was raised
+                seen.add(value[1])
             if "ref journal" in err:
                 seen.add("warned")
         expected = {"applied, not merged", "verified, not applied", "prepared, not verified", run_state.INSPECTION_FAILED, "warned",
                     "merged", "not merged", "no tip"}
         if locale.getpreferredencoding(False).lower().replace("-", "") == "utf8":
-            expected.add("UnicodeDecodeError")                                                           # git's answer names the branch that is not UTF-8
+            expected.add("UnicodeDecodeError")                                                           # git's answer names the non-UTF-8 branch
         self.assertLessEqual(expected, seen)
 
     def test_open_runs_parses_the_journal_once_and_resolves_the_repository_once(self):
@@ -1407,7 +1406,7 @@ class SharedMergedTest(Base):
                 patch.object(merged, "journal_keys", wraps=merged.journal_keys) as common, \
                 patch.object(merged, "excluder", wraps=merged.excluder) as excluder:
             runs = run_state.open_runs(self.state, self.repo, "")
-        self.assertEqual([r[0] for r in runs], [names[1], names[2], names[3]])                        # c0 on feature/lc, c4 rewritten to c0: merged
+        self.assertEqual([r[0] for r in runs], [names[1], names[2], names[3]])
         self.assertEqual((journal.call_count, common.call_count, excluder.call_count), (1, 1, 2))
 
 
@@ -1419,16 +1418,16 @@ class Advice(Base):
         return r.stdout
 
     def test_it_speaks_from_the_threshold_up(self):
-        self.pct(78000)                                                                                   # 39%
+        self.pct(78000)
         self.assertEqual(self.advice(), "")
-        self.pct(80000)                                                                                   # 40%
+        self.pct(80000)
         self.assertEqual(self.advice(), "lead: 40%, 80k tokens of context; compact is safe now: compact the session\n")
 
     def test_the_threshold_is_the_rounded_percent_on_a_known_window_and_the_raw_ratio_on_an_assumed_one(self):
-        self.pct(79990)                                                                                   # 39.995%: the percent rounds to 40.0, the raw ratio is below 40
+        self.pct(79990)                                                                                   # the percent rounds to 40.0; the raw ratio is below 40
         self.assertEqual(self.advice(), "lead: 40%, 80k tokens of context; compact is safe now: compact the session\n")
         self.assume()
-        self.assertEqual(self.advice(), "")                                                               # assumed window: the raw ratio decides, so it stays silent
+        self.assertEqual(self.advice(), "")                                                               # an assumed window: the raw ratio decides
         self.pct(80000)
         self.assertEqual(self.advice(), "lead: 80k tokens of context, " + UNKNOWN + "\n")
 
@@ -1444,7 +1443,7 @@ class Advice(Base):
 
     def test_a_known_window_has_no_label_in_the_line(self):
         self.assume()
-        self.transcript("s1", [turn(1, 499999, 0, model="model-b[1m]")])                                    # 50% of 1,000,000
+        self.transcript("s1", [turn(1, 499999, 0, model="model-b[1m]")])
         self.assertEqual(self.advice(), "lead: 50%, 500k tokens of context; compact is safe now: compact the session\n")
 
     def test_the_stage_line_on_an_assumed_window_names_the_tokens_and_no_percentage_or_compact(self):
@@ -1453,17 +1452,17 @@ class Advice(Base):
         self.assertEqual(self.advice(), "lead: 100k tokens of context, " + UNKNOWN + "\n")
         self.pct(250000)
         self.assertEqual(self.advice(), "lead: 250k tokens of context, window unknown (tokens exceed the assumed 200,000); set lead.context_window\n")
-        self.pct(78000)                                                                                   # below the threshold of the guess: nothing to say
+        self.pct(78000)
         self.assertEqual(self.advice(), "")
-        self.transcript("s1", [turn(1, 1099999, 0, model="model-b[1m]")])                                 # beyond a window the model gave: the same line, no percentage
+        self.transcript("s1", [turn(1, 1099999, 0, model="model-b[1m]")])
         self.assertEqual(self.advice(), "lead: 1.1M tokens of context, window unknown (tokens exceed the assumed 1,000,000); set lead.context_window\n")
-        d = os.path.join(self.t, "r1")                                                                    # a compact that is not safe: still no word of it
+        d = os.path.join(self.t, "r1")
         os.makedirs(d)
         with open(os.path.join(self.state, "local-runs.jsonl"), "w") as f:
             f.write(json.dumps({"run": d, "slug": "r1", "ability": "build", "class": "write", "base": "feature/lc", "repo": self.repo}) + "\n")
         self.pct(100000)
         self.assertEqual(self.advice(), "lead: 100k tokens of context, " + UNKNOWN + "\n")
-        self.answers["lead"] = {"context_window": 200000}                                                 # the answer: the percentage and the advice are back
+        self.answers["lead"] = {"context_window": 200000}
         self.write_answers()
         self.assertIn("lead: 50%, 100k tokens of context; compact is not safe yet", self.advice())
 
@@ -1494,16 +1493,16 @@ class Advice(Base):
         os.makedirs(d)
         with open(os.path.join(self.state, "local-runs.jsonl"), "w") as f:
             f.write(json.dumps({"run": d, "slug": "r1", "ability": "build", "class": "write", "base": "feature/lc", "repo": self.repo}) + "\n")
-        self.assertEqual(self.advice("--feature", "lc"), "")                                              # a run of feature/lc is still open
-        self.assertIn("compact is not safe yet", self.advice("--feature", "other"))                       # not a run of that feature
+        self.assertEqual(self.advice("--feature", "lc"), "")
+        self.assertIn("compact is not safe yet", self.advice("--feature", "other"))
         subprocess.run(["rm", "-rf", d])
         self.assertIn("compact is safe now", self.advice("--feature", "lc"))
 
     def test_it_never_fails_and_prints_nothing_when_it_cannot_tell(self):
-        self.assertEqual(self.advice(), "")                                                               # no transcript
+        self.assertEqual(self.advice(), "")
         r = subprocess.run([sys.executable, "-I", LEADPY, "advice", "--state", self.state, "--conf", self.conf, "--project", "nosuch"], capture_output=True, text=True, env=self.env())
         self.assertEqual((r.returncode, r.stdout), (0, ""))
-        os.makedirs(os.path.join(self.state, "ref-journal.jsonl"))                                          # a journal that is a directory
+        os.makedirs(os.path.join(self.state, "ref-journal.jsonl"))
         self.pct(100000)
         self.assertIn("lead: 50%, 100k tokens of context;", self.advice())
 

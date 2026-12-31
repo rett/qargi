@@ -3,7 +3,7 @@
 relative link of README.md, CONTRIBUTING.md and docs/**/*.md points at a file or directory that exists (a link with a #fragment, at a
 heading of the Markdown file it names). Links in code fences and code spans are not links; http(s) and mailto addresses are not checked.
 Offline. Run: python3 tests/test_docs_links.py"""
-import hermetic  # noqa: F401  (first: scrubs the caller's environment)
+import hermetic  # first: scrubs the caller's environment
 import glob, os, re, sys, tempfile, unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -12,7 +12,7 @@ LINK = re.compile(r"(?<!\!)\[(?:[^\]\[]|\[[^\]]*\])*\]\(\s*<?([^)\s>]+)>?(?:\s+\
 FENCE = re.compile(r"^\s*(```+|~~~+)")
 CODE_SPAN = re.compile(r"(`+)(?:(?!\1).)+?\1")
 HEADING = re.compile(r"^(#{1,6})\s+(.*?)\s*#*\s*$")
-EXTERNAL = re.compile(r"^[a-zA-Z][a-zA-Z0-9+.-]*:")     # https:, mailto:, ...
+EXTERNAL = re.compile(r"^[a-zA-Z][a-zA-Z0-9+.-]*:")
 
 
 def read(path):

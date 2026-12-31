@@ -2,7 +2,7 @@
 """README.md is the front page for a newcomer: short, without the words of tests/readme-terms.txt, its commands known and its links
 resolving. tests/readme-old.txt holds what it said when it was longer: for each part the page that took it, a key sentence of that
 page (= when the sentence is the part's own, ~ when the page says it in other words) and the part. Run: python3 tests/test_readme.py"""
-import hermetic  # noqa: F401  (first: scrubs the caller's environment)
+import hermetic  # first: scrubs the caller's environment
 import os, re, unittest
 
 import test_docs_links as DL

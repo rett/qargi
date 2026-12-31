@@ -1,5 +1,5 @@
 """Process group cleanup deadlines, with a simulated clock and kernel probes."""
-import hermetic  # noqa: F401
+import hermetic
 from pathlib import Path
 import signal
 import sys
@@ -18,7 +18,7 @@ class KillGroup(unittest.TestCase):
 
         def advance(seconds):
             nonlocal now
-            now += 1  # simulate a loaded host resuming once a second
+            now += 1  # a loaded host that resumes once a second
             self.assertLessEqual(now, 35)
 
         def killpg(pgid, sig):

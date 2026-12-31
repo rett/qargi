@@ -8,14 +8,14 @@ the two scripts lib/agent.sh knows by their command line are started without the
 warning is seen; a cache of another user is not used;
 a test started by hand has the plain python3 wrapper. On this checkout: an import of the large modules of lib/ compiles nothing.
 Run: python3 tests/test_bytecode.py"""
-import hermetic  # noqa: F401  (first: scrubs the caller's environment)
+import hermetic  # first: scrubs the caller's environment
 import glob, os, shutil, stat, subprocess, sys, tempfile, unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
-PATH = os.pathsep.join(d for d in os.environ["PATH"].split(os.pathsep) if d != os.path.join(hermetic.ROOT, "bin"))   # without the wrapper of this test
+PATH = os.pathsep.join(d for d in os.environ["PATH"].split(os.pathsep) if d != os.path.join(hermetic.ROOT, "bin"))
 SAY = 'python3 -I -v -c "import sys; sys.path.insert(0, sys.argv[1]); import probe; print(probe.WORD)" "%s/lib" 2>"$T/v"'
-FROM = """grep -c "^# code object from '.*probe\\." "$T/v" """      # python -v quotes the path of a compiled file and leaves that of a source bare
+FROM = """grep -c "^# code object from '.*probe\\." "$T/v" """      # python -v quotes a compiled file's path and leaves a source's bare
 HEAD = '#!/usr/bin/env bash\nset -u\nSRC=$(cd "$(dirname "$0")/.." && pwd)\n. "$SRC/tests/hermetic.sh"\nT=$(mktemp -d)\n'
 CACHE = 'C=$(readlink "$HERMETIC/pyc$SRC/lib"); C=${C%/lib}; P=$(echo "$C"/lib/probe.*.pyc)\n'
 
@@ -52,7 +52,7 @@ class Case(unittest.TestCase):
         rows = []
         for i, body in enumerate(bodies):
             self.write("tests/test_%d.sh" % i, HEAD + body)
-            rows.append("full | par | 60 | %d | bash tests/test_%d.sh\n" % (len(bodies) - i, i))   # the longest first: in this order
+            rows.append("full | par | 60 | %d | bash tests/test_%d.sh\n" % (len(bodies) - i, i))
         self.write("tests/suite.txt", "".join(rows))
         p = subprocess.run(["bash", "tests/run.sh", *args], cwd=self.src, env=dict(self.env, **(env or {})), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         return p.returncode, p.stdout
@@ -79,9 +79,9 @@ class Runner(Case):
     def test_a_step_reads_the_compiled_modules_and_writes_none(self):
         rc, out = self.run_steps((SAY % "$SRC") + "\n" + FROM + '\ncopy_tool "$SRC" "$T/tool" lib\n' + (SAY % "$T/tool") + "\n" + FROM)
         self.assertEqual(rc, 0, out)
-        self.assertIn("\n1\nfirst\n1\n", out)            # the last three lines: the checkout's module was read compiled, and the copy's
+        self.assertIn("\n1\nfirst\n1\n", out)            # the checkout's module was read compiled
         self.assertEqual([f for _, _, fs in os.walk(self.src) for f in fs if f.endswith(".pyc")], [])
-        self.assertEqual(sorted(os.listdir(self.tmp)), ["src"])   # the run removed its cache, read-only as it is
+        self.assertEqual(sorted(os.listdir(self.tmp)), ["src"])
 
     def test_a_python_test_has_the_cache_too(self):
         self.write("tests/test_p.py", "import hermetic, os, shutil, subprocess\n"
@@ -145,7 +145,7 @@ class Runner(Case):
             with self.subTest(what=what):
                 rc, out = self.run_steps(CACHE + 'chmod -R u+w "$C"; ' + what + "; " + (SAY % "$SRC"))
                 self.assertEqual(rc, 1, out)
-                self.assertIn("first\n", out)            # python itself compiled the source
+                self.assertIn("first\n", out)
                 self.assertIn("BYTECODE CACHE CHANGED", out)
 
     def test_a_run_whose_cache_cannot_be_made_says_so_and_goes_on(self):

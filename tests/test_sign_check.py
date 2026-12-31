@@ -28,15 +28,15 @@ and runs the checker as a separate process.
   lint           the checker imports only the standard library, never qargi, and stays under its line limit; the project name, a listed
                  name and the tagger line are read by the same pattern here and in lib/release_sign.py, which writes the request
 Offline; needs the real git (2.38 or newer) and ssh-keygen. No agent, no ~/.ssh and no device. Run: python3 tests/test_sign_check.py"""
-import hermetic  # noqa: F401  (first: scrubs the caller's environment)
+import hermetic  # first: scrubs the caller's environment
 import ast, base64, datetime, hashlib, json, os, shutil, subprocess, sys, tempfile, unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 CHECKER = os.path.join(ROOT, "bin", "qargi-sign-check")
 sys.path.insert(0, os.path.join(ROOT, "lib"))
-import owner_sig as O  # noqa: E402
-import owner_sig_harness as H  # noqa: E402
+import owner_sig as O
+import owner_sig_harness as H
 
 LINE_LIMIT = 350
 with open(os.path.join(HERE, "fixtures", "owner-sig", "vectors.json")) as _f:
@@ -200,7 +200,7 @@ class Tag(Base):
         out = self.expect(self.check(put(self.dir(), payload, fields), p.remote), 0,
                           "it differs from the release head in 1 paths:\n             M b.txt\n", "PASS",
                           "1 commits on release/1.0 since master %s; what they change:\n              a.txt | 2 +-\n" % p.m0)
-        self.assertNotIn("b.txt |", out)                     # the release's own change, from the merge base: not master's fix
+        self.assertNotIn("b.txt |", out)                     # from the merge base: not master's fix
 
     def test_the_release_branch_is_tied_to_the_version(self):
         p = self.same
@@ -401,7 +401,7 @@ class Tag(Base):
         payload, fields = p.tag_fields()
         d = put(self.dir(), payload, fields)
         write(os.path.join(d, "proj-1.0.tag.sig"), "a signature\n")
-        self.expect(self.check(d, p.remote), 0, "PASS")                          # a .sig beside them is the one other file
+        self.expect(self.check(d, p.remote), 0, "PASS")
         for extra in ("notes.txt", "chk", ".hidden", "proj-1.0.tag.sig.old"):
             path = os.path.join(d, extra)
             os.mkdir(path) if extra == "chk" else write(path, "x\n")
@@ -418,7 +418,7 @@ class Tag(Base):
             write(os.path.join(fake, tool), '#!/bin/sh\necho "%s $(pwd)" >> %s\nexec %s "$@"\n' % (tool, log, shutil.which(tool)))
             os.chmod(os.path.join(fake, tool), 0o755)
         env = dict(os.environ, PATH=fake + os.pathsep + os.environ["PATH"])
-        here = os.path.dirname(d)                                               # relative paths of yours still name your files
+        here = os.path.dirname(d)
         self.expect(checker("check", os.path.basename(d), "--remote", os.path.relpath(p.remote, here), cwd=here, env=env), 0, "PASS")
         with open(log) as f:
             seen = [x.split(" ", 1) for x in f.read().splitlines()]
@@ -689,7 +689,7 @@ class Lint(unittest.TestCase):
         loader.exec_module(c)
         self.assertEqual(c.RULES["project"] + r"\Z", RS.PROJECT_RE.pattern)
         self.assertEqual(c.NAME + r"\Z", RS.LIST_NAME_RE.pattern)
-        self.assertEqual(c.PERSON.pattern.decode(), RS.TAGGER_RE.pattern)     # the tagger seconds: the same limit on both sides
+        self.assertEqual(c.PERSON.pattern.decode(), RS.TAGGER_RE.pattern)
 
 
 if __name__ == "__main__":

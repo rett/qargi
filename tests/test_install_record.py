@@ -5,14 +5,14 @@ complete manifest is on disk before an install changes anything, so an interrupt
 the next run converges; a link is removed only while it points at its recorded target and one already pointing at its target is left as it
 is; nothing is replaced that no record lists, without --force; one skills directory holds one runtime; an uninstall leaves no record, lock
 or empty configuration directory it made. Offline, temporary directories only. Run: python3 tests/test_install_record.py"""
-import hermetic  # noqa: F401  (first: scrubs the caller's environment)
+import hermetic  # first: scrubs the caller's environment
 import io, json, os, shutil, stat, subprocess, sys, tempfile, unittest
 from contextlib import redirect_stderr, redirect_stdout
 from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "lib"))
-import install_record as R  # noqa: E402
+import install_record as R
 
 SKILLS = ("qargi-task", "qargi-flow")
 
@@ -105,11 +105,11 @@ class Lines(Base):
                "C\t%s/qargi-task\t/x\t/y" % sk: "not KIND",
                "L\t%s/qargi-task\trelative" % sk: "target",
                "C\t%s/qargi-task\t/x" % sk: "third field",
-               "C\t%s/mine" % sk: "not a place",                        # not a qargi-* entry
-               "C\t%s/qargi-task" % self.home: "not a place",           # not in the root
-               "f\t%s/qargi-task" % sk: "not a place",                  # a file directly in the root
+               "C\t%s/mine" % sk: "not a place",
+               "C\t%s/qargi-task" % self.home: "not a place",
+               "f\t%s/qargi-task" % sk: "not a place",
                "f\t/etc/passwd": "not a place",
-               "P\t%s/qargi-task" % sk: "not a place",                  # below the root
+               "P\t%s/qargi-task" % sk: "not a place",
                "c\t" + self.conf: "configuration directory in a runtime"}
         for line, why in bad.items():
             with self.subTest(line=line):
@@ -132,12 +132,12 @@ class Lines(Base):
 
     def test_the_header_must_fit_the_file_and_its_kind(self):
         sk = self.sk("codex")
-        cases = [("runtime-codex.manifest", ["kind=runtime", "name=claude-code", "root=" + sk]),     # names another runtime
-                 ("runtime-codex.manifest", ["kind=runtime", "name=codex"]),                       # no root
+        cases = [("runtime-codex.manifest", ["kind=runtime", "name=claude-code", "root=" + sk]),
+                 ("runtime-codex.manifest", ["kind=runtime", "name=codex"]),
                  ("runtime-codex.manifest", ["kind=runtime", "name=codex", "root=/"]),
                  ("runtime-codex.manifest", ["kind=shared", "data=/a/qargi", "slot=/a/qargi"]),
-                 ("shared.manifest", ["kind=shared", "data=/a/other", "slot=/a/bin/qargi"]),      # data is not named qargi
-                 ("shared.manifest", ["kind=shared", "data=/a/qargi", "slot=/a/bin/rm"]),         # a slot of another name
+                 ("shared.manifest", ["kind=shared", "data=/a/other", "slot=/a/bin/qargi"]),
+                 ("shared.manifest", ["kind=shared", "data=/a/qargi", "slot=/a/bin/rm"]),
                  ("project-1-codex.manifest", ["kind=project", "name=codex", "project=/p", "root=/q/.agents/skills"]),
                  ("runtime-codex.manifest", ["kind=runtime", "name=codex", "root=" + sk, "colour=red"])]
         for name, hdr in cases:
@@ -154,7 +154,7 @@ class Lines(Base):
         hdr = ["kind=project", "name=codex", "project=" + p, "root=" + root]
         ok = self.write_raw("project-7-codex.manifest", hdr, "P\t%s/.agents" % p, "L\t%s/qargi-task\t/x" % root, "c\t" + self.conf)
         self.assertEqual(R.excludes(ok), ["/.agents/skills/qargi-task"])
-        self.refused(R.read, self.write_raw("project-7-codex.manifest", hdr, "P\t" + p))      # the project directory itself is not made by it
+        self.refused(R.read, self.write_raw("project-7-codex.manifest", hdr, "P\t" + p))
 
     def test_a_manifest_that_is_a_link_is_not_read(self):
         real = self.runtime()
@@ -257,7 +257,6 @@ class Apply(Base):
             self.apply(self.plan())
         self.assertTrue(os.path.islink(calls[0]))
         self.assertIn(calls[0], R.read(self.mf()).paths(), "what was made is recorded")
-        # an interrupted copy install over the links: the record lists the links and the copies
         self.apply(self.plan())
         before = self.snapshot(self.sk())
         with mock.patch.object(R, "run", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
@@ -295,11 +294,11 @@ class Apply(Base):
         again = (self.plan("codex") + self.plan()).replace(self.tool, moved)     # one run: codex first, then claude-code, from a moved tool
         task, flow = os.path.join(self.sk(), "qargi-task"), os.path.join(self.sk(), "qargi-flow")
         os.unlink(task)
-        spit(task, "#!/bin/sh\nexec mine\n")                         # a wrapper of yours where the install recorded a link
+        spit(task, "#!/bin/sh\nexec mine\n")
         os.unlink(flow)
-        os.mkdir(flow)                                               # and an empty directory of yours
+        os.mkdir(flow)
         snap, recs = self.snapshot(self.home), {n: slurp(os.path.join(self.rdir, n)) for n in os.listdir(self.rdir)}
-        for _ in range(2):                                           # a second run refuses the same way: no change, no loop
+        for _ in range(2):
             msg = self.refused(self.apply, again)
             self.assertIn("refusing to replace %s: the install recorded a link there and it is now a file, which is yours" % task, msg)
             self.assertIn("nothing was changed: move it aside and install again, or install with --force", msg)
@@ -326,8 +325,8 @@ class Apply(Base):
     def test_a_copied_skill_with_a_file_of_yours_is_not_ours(self):
         self.apply(self.plan(copy=True))
         sk = self.sk()
-        self.apply(self.plan(copy=True))                            # its own copy: no --force needed
-        os.makedirs(os.path.join(sk, "qargi-task", "__pycache__"))  # bytecode inside a copied directory is the copy's
+        self.apply(self.plan(copy=True))
+        os.makedirs(os.path.join(sk, "qargi-task", "__pycache__"))
         self.apply(self.plan(copy=True))
         spit(os.path.join(sk, "qargi-task", "notes.md"), "mine\n")
         self.assertIn("refusing to replace existing %s/qargi-task" % sk, self.refused(self.apply, self.plan(copy=True)))
@@ -372,7 +371,7 @@ class Remove(Base):
                    + "c\t%s\nc\t%s\n" % (conf, made))
         spit(os.path.join(conf, "install.lock"), "")
         os.unlink(os.path.join(sk, "qargi-flow"))
-        os.symlink("/mine", os.path.join(sk, "qargi-flow"))         # retargeted by you
+        os.symlink("/mine", os.path.join(sk, "qargi-flow"))
         said = []
         self.assertEqual(R.excludes(pm), ["/.claude/skills/" + s for s in SKILLS])
         R.uninstall(conf, [pm], False, said.append)
@@ -401,10 +400,10 @@ class Remove(Base):
             spit(os.path.join(dev, d, "__pycache__", "x.pyc"), "dev\n")
         lib = os.path.join(sk, "qargi-task", "lib")
         subprocess.run(["rm", "-rf", lib], check=True)
-        os.symlink(os.path.join(dev, "lib"), lib)                   # a directory inside a copy pointed at a development checkout
+        os.symlink(os.path.join(dev, "lib"), lib)
         flow = os.path.join(sk, "qargi-flow")
         subprocess.run(["rm", "-rf", flow], check=True)
-        os.symlink(os.path.join(dev, "flow"), flow)                 # and a copied skill itself
+        os.symlink(os.path.join(dev, "flow"), flow)
         snap, devsnap = self.snapshot(self.home), self.snapshot(dev)
         self.assertIn("refusing to replace existing %s/qargi-task" % sk, self.refused(self.apply, self.plan(copy=True)))
         self.assertEqual(self.snapshot(self.home), snap, "a refresh refuses before it changes anything")

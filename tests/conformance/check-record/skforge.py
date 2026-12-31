@@ -39,7 +39,7 @@ TYPES = {'sk-ed25519': SK_ED, 'sk-ecdsa': SK_EC}
 LABELS = {'sk-ed25519': b'check-record/1 conformance suite: test-only sk-ssh-ed25519 credential (public, never trusted)',
           'sk-ecdsa': b'check-record/1 conformance suite: test-only sk-ecdsa-sha2-nistp256 credential (public, never trusted)'}
 
-# ---- Ed25519 (RFC 8032) ---------------------------------------------------------------------------------------------------------
+# Ed25519 (RFC 8032)
 
 EP = 2 ** 255 - 19
 EL = 2 ** 252 + 27742317777372353535851937790883648493
@@ -102,7 +102,7 @@ class Ed25519:
         return R + ((r + k * self.a) % EL).to_bytes(32, 'little')
 
 
-# ---- ECDSA on P-256 (SEC 2), Jacobian coordinates --------------------------------------------------------------------------------
+# ECDSA on P-256 (SEC 2), Jacobian coordinates
 
 PP = 0xFFFFFFFF00000001000000000000000000000000FFFFFFFFFFFFFFFFFFFFFFFF
 PN = 0xFFFFFFFF00000000FFFFFFFFFFFFFFFFBCE6FAADA7179E84F3B9CAC2FC632551
@@ -181,7 +181,6 @@ class P256:
             R, k = _jadd(R, G), k + 1
 
 
-# ---- SSH wire ------------------------------------------------------------------------------------------------------------------------
 
 def sstr(b):
     return len(b).to_bytes(4, 'big') + b

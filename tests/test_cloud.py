@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """qargi cloud: the per-project ant profile binding, with a stub ant. Offline; temporary state.
 Run: python3 tests/test_cloud.py"""
-import hermetic  # noqa: F401  (first: scrubs the caller's environment)
+import hermetic  # first: scrubs the caller's environment
 import fcntl, json, os, stat, subprocess, sys, tempfile, unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -69,13 +69,13 @@ class T(unittest.TestCase):
         for name in ("alpha-build", "alpha-lead", "alpha-worker", "alpha-reviewer"):
             self.assertEqual(self.for_args(name), "alpha", name)
         self.assertEqual(self.for_args("alpha-docs"), "", "a role nobody defined")
-        os.makedirs(os.path.join(self.conf, "roles", "docs"))                         # a role of your own
+        os.makedirs(os.path.join(self.conf, "roles", "docs"))
         with open(os.path.join(self.conf, "roles", "docs", "role.json"), "w") as f:
             json.dump({"class": "write", "description": "d"}, f)
         self.assertEqual(self.for_args("alpha-docs"), "alpha")
         with open(self.proj) as f:
             d = json.load(f)
-        d["roles"]["audit"] = d["roles"]["build"]                                       # a role of the project's answers
+        d["roles"]["audit"] = d["roles"]["build"]
         with open(self.proj, "w") as f:
             json.dump(d, f)
         self.assertEqual(self.for_args("alpha-audit"), "alpha")
@@ -88,7 +88,7 @@ class T(unittest.TestCase):
         self.assertIn(WS, self.q("cloud", "show", "alpha").stdout)
         self.assertIn("qargi -> " + WS, self.q("cloud", "list").stdout)
         self.assertEqual(oct(os.stat(self.proj).st_mode & 0o777), "0o600")
-        self.assertEqual(self.q("project", "show", "alpha").returncode, 0)          # the answers stay readable
+        self.assertEqual(self.q("project", "show", "alpha").returncode, 0)
         self.q("cloud", "unset", "alpha")
         self.assertIn("no cloud binding", self.q("cloud", "show", "alpha").stdout)
 
@@ -99,7 +99,7 @@ class T(unittest.TestCase):
                 r = self.q("cloud", verb, "alpha", *opts)
                 self.assertEqual(r.returncode, 2, (verb, opts, r.stdout, r.stderr))
                 self.assertIn("--profile and --workspace-id belong to `qargi cloud set`", r.stderr)
-        self.assertIn(WS, self.q("cloud", "show", "alpha").stdout)                  # the refused unset left the binding alone
+        self.assertIn(WS, self.q("cloud", "show", "alpha").stdout)
         self.assertFalse([l for l in self.calls() if "login" in l])
 
     def test_check(self):
@@ -125,11 +125,10 @@ class T(unittest.TestCase):
         with open(os.path.join(self.conf, "instances.json"), "w") as f:
             json.dump({"alpha-build": {"location": "cloud", "agent": {"id": "a"}, "deployment_id": "dep_1"}}, f)
         open(self.log, "w").close()
-        # a command about the project's instance: the profile is chosen from the name
         r = self.q("instances", "show", "alpha-build")
         self.assertNotIn("does not reach", r.stderr)
         calls = [l for l in self.calls() if l.strip()]
-        self.assertTrue(any("deployments retrieve" in l for l in calls), calls)       # a cloud call really happened
+        self.assertTrue(any("deployments retrieve" in l for l in calls), calls)
         self.assertTrue(all(l.startswith("qargi ") for l in calls), calls)
 
     def test_refuses_when_the_workspace_differs(self):
@@ -164,7 +163,7 @@ class T(unittest.TestCase):
                            capture_output=True, text=True, env=self.env)
         self.assertEqual(r.returncode, 0, r.stderr)
 
-    # --- the lock of the answers (CONF/projects/.NAME.lock): set and unset read the answers again under it, so a project id made meanwhile is kept
+    # set and unset read the answers again under the lock, so a project id made meanwhile is kept
     def hold(self):
         fd = os.open(os.path.join(self.conf, "projects", ".alpha.lock"), os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
         fcntl.flock(fd, fcntl.LOCK_EX)
@@ -189,7 +188,7 @@ class T(unittest.TestCase):
             p = self.spawn(*args)
             waiting = self.blocked(1, p)
             same = self.answers() == before
-            os.close(fd)                                                                # the lock is free
+            os.close(fd)
             out, err = p.communicate(timeout=60)
             self.assertTrue(waiting, "%s did not wait for the lock: %s %s" % (args, out, err))
             self.assertTrue(same, "%s changed the answers while the lock was held" % (args,))
@@ -203,7 +202,7 @@ class T(unittest.TestCase):
             p = self.spawn(*args)
             self.assertTrue(self.blocked(1, p), "%s did not wait for the lock" % (args,))
             doc = self.answers()
-            doc["id"] = ident                                                           # what a project id does under the lock, while the writer waits
+            doc["id"] = ident
             with open(self.proj, "w") as f:
                 json.dump(doc, f)
             os.close(fd)

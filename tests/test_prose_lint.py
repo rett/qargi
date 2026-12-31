@@ -6,11 +6,11 @@ list item, is ONE physical line, so a viewer narrower than the text wraps it who
 it is non-blank prose or a list item and the line itself is not blank, a heading, a list item, a table row, a quote or a fence;
 a line with trailing spaces fails too. The lint is unit-tested on fixtures, then run over the directories.
 Offline. Run: python3 tests/test_prose_lint.py"""
-import hermetic  # noqa: F401  (first: scrubs the caller's environment)
+import hermetic  # first: scrubs the caller's environment
 import glob, os, re, sys, unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-# The texts under the rule, as globs relative to the repository root.
+# globs relative to the repository root
 GLOBS = ["contract/*.md", "roles/*/*.md", "agents/*.md", "packs/skills/*/*.md", "skills/*/*.md", "provision/templates/*.md",
          "lib/providers/*/*.md", "packs/media/*/rubrics/*/*.md"]
 

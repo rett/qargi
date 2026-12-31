@@ -3,7 +3,7 @@
 completion files (completions/) hold no list of their own, they ask `qargi __complete`, which reads lib/commands.py, so what is tested is that description:
 every verb and every option it describes completes, the values of the new options complete, and the three files are still the thin callers they are.
 Offline, a scratch home. Run: python3 tests/test_completions.py"""
-import hermetic  # noqa: F401  (first: scrubs the caller's environment)
+import hermetic  # first: scrubs the caller's environment
 import os, subprocess, sys, tempfile, unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -11,8 +11,8 @@ ROOT = os.path.join(HERE, "..")
 LIB = os.path.join(ROOT, "lib")
 BIN = os.path.join(ROOT, "bin", "qargi")
 sys.path.insert(0, LIB)
-import commands as C  # noqa: E402
-import help as H  # noqa: E402
+import commands as C
+import help as H
 
 
 def offered(*words):
@@ -23,7 +23,7 @@ class Surface(unittest.TestCase):
     def test_every_option_of_every_described_verb_completes(self):
         missing = []
         for cmd, spec in sorted(C.COMMANDS.items()):
-            if cmd == "help":                      # its first word is a topic, a command or a verb: the words after it complete those, and its one option stays out of the list
+            if cmd == "help":                      # its first word is a topic, command or verb; its one option stays out of the list
                 continue
             verbs = spec.get("verbs")
             forms = [(cmd, v, s["opts"]) for v, s in sorted(verbs.items())] if isinstance(verbs, dict) else [(cmd, None, spec.get("opts", []))]
@@ -91,7 +91,7 @@ class Files(unittest.TestCase):
             with open(os.path.join(ROOT, "completions", name), encoding="utf-8") as f:
                 text = f.read()
             self.assertIn("qargi __complete", text, name)
-            for verb in ("capability", "outdated", "archive-unmanaged"):          # no list of verbs or flags of their own to go stale
+            for verb in ("capability", "outdated", "archive-unmanaged"):
                 self.assertNotIn(verb, text, "%s names %s itself" % (name, verb))
 
     def test_the_command_that_the_files_call_answers_for_the_new_verbs(self):

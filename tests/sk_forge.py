@@ -212,7 +212,7 @@ def main():
         add("ed-owner-file", "ed-owner", NS_FILE, None, "accept", "software key, release file")
         add("ed-owner-grant", "ed-owner", NS_GRANT, None, "sig-type", "software key, grant: a software key never signs a grant")
 
-        # P-256 integers of every length class, for r and for s: (33, 33), (32, 32), (33, 32), (32, 33), r of 31 or fewer, s of 31 or fewer
+        # P-256 r and s of every length class
         want = {"r33-s33": lambda r, s: r == 33 and s == 33, "r32-s32": lambda r, s: r == 32 and s == 32,
                 "r33-s32": lambda r, s: r == 33 and s == 32, "r32-s33": lambda r, s: r == 32 and s == 33,
                 "r-short": lambda r, s: r <= 31, "s-short": lambda r, s: s <= 31}
