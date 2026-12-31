@@ -301,6 +301,12 @@ rm -rf "$H5" "$DEV"
 inst2 --user --copy >/dev/null 2>&1; rc=$?
 inst2 --user --copy >/dev/null 2>&1; rc2=$?
 [ "$rc" = 0 ] && [ "$rc2" = 0 ] && ok "a copy install repeated over its own copy needs no --force" || no "repeated copy install: rc=$rc rc2=$rc2"
+# a file you edited is replaced, and your version is in the state directory, outside every directory a runtime reads
+echo mine >> "$H2/.claude/skills/qargi-task/SKILL.md"
+out=$(inst2 --user --copy 2>&1); rc=$?
+kept=$(sed -n "s#^replaced $H2/.claude/skills/qargi-task/SKILL.md (it was not what the install wrote); your version is saved: ##p" <<<"$out")
+{ [ "$rc" = 0 ] && [[ $kept == "$QARGI_STATE"/install-kept/* ]] && [ "$(tail -n 1 "$kept")" = mine ] && cmp -s "$ROOT/skills/qargi-task/SKILL.md" "$H2/.claude/skills/qargi-task/SKILL.md"; } \
+  && ok "a --copy refresh saves a file you edited in the state directory, replaces it and says where it is" || no "refresh over an edited file (rc=$rc): $out"
 # but not over a file no install wrote in the tool copy ($data): the run refuses with nothing changed, and a bare --uninstall keeps the file
 echo stray > "$H2/.local/share/qargi/stray.txt"
 h0=$(find "$H2" "$QARGI_CONF/install.d" -printf '%p %y %i\n' | sort)

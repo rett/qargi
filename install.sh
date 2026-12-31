@@ -195,6 +195,7 @@ fishcomp=${XDG_CONFIG_HOME:-$HOME/.config}/fish/completions/qargi.fish
 src=$here
 liveconf=${QARGI_CONF:-${QARGI_HOME:-$HOME/.qargi}/config}   # where the install records go: the live location, never a dev sandbox
 rdir=$liveconf/install.d
+livestate=${QARGI_STATE:-${QARGI_HOME:-$HOME/.qargi}/state}
 [ -z "$copy" ] || [ "$mode" != user ] || src=$data   # where links/copies come from
 
 key=
@@ -420,8 +421,8 @@ if [ -n "$dry" ]; then
   if [ -n "$copy" ]; then echo "$what would be copies of the files in $here"
   else echo "$what would be symbolic links to the files in $here, so keep that directory"; fi
   how_found
-  state=''; [ "$mode" != user ] || state=${QARGI_STATE:-${QARGI_HOME:-$HOME/.qargi}/state}
-  printf '%s' "$plan" | records apply --conf "$liveconf" ${force:+--force} --dry-run --from "$here" --tool "$src" ${state:+--state "$state"} ${verbose:+--verbose} || exit 1
+  state=''; [ "$mode" != user ] || state=$livestate
+  printf '%s' "$plan" | records apply --conf "$liveconf" --kept "$livestate/install-kept" ${force:+--force} --dry-run --from "$here" --tool "$src" ${state:+--state "$state"} ${verbose:+--verbose} || exit 1
   d=$proj; while [ "$mode" = project ] && [ ! -d "$d" ] && [ "$d" != / ]; do echo "would write $d"; d=$(dirname "$d"); done
   if [ -n "$exclude_file" ] && [ -n "$runs" ]; then
     [ -d "$(dirname "$exclude_file")" ] || echo "would write $(dirname "$exclude_file")"
@@ -431,7 +432,7 @@ if [ -n "$dry" ]; then
   exit 0
 fi
 
-printf '%s' "$plan" | records apply --conf "$liveconf" ${force:+--force} || { undo_conf; exit 1; }
+printf '%s' "$plan" | records apply --conf "$liveconf" --kept "$livestate/install-kept" ${force:+--force} || { undo_conf; exit 1; }
 
 # The bytecode of the tool, compiled now, as you, beside the source: the guard (qargi __guard, run on every tool call of a member) is imported
 # from lib/ (bin/qargi), and python caches only what it imports. A tool you cannot write to (a checkout installed with sudo) is compiled by

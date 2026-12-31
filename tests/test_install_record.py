@@ -34,6 +34,7 @@ class Base(unittest.TestCase):
         self.home = os.path.join(self.t, "home")
         self.conf = os.path.join(self.t, "conf")
         self.rdir = os.path.join(self.conf, "install.d")
+        self.kept = os.path.join(self.t, "state", "install-kept")
         self.tool = os.path.join(self.t, "tool")
         for s in SKILLS:
             spit(os.path.join(self.tool, "skills", s, "SKILL.md"), "---\nname: %s\n---\n" % s)
@@ -60,7 +61,7 @@ class Base(unittest.TestCase):
         return "\n".join(lines) + "\n"
 
     def apply(self, text, force=False):
-        R.apply(self.conf, text, force)
+        R.apply(self.conf, text, force, kept=self.kept)
 
     def refused(self, fn, *a, **k):
         with self.assertRaises(R.Refused) as cm:
@@ -524,19 +525,124 @@ class Edited(Base):
         self.assertFalse(os.path.lexists(self.task))
         self.assertIn("removed without a comparison, since the record has no digests: 2 files of %s" % self.task, said)
 
-    def test_force_and_a_refresh_replace_an_edited_file_and_say_so(self):
-        self.install()
-        for force in (True, False):
-            spit(self.ref, "mine\n")
-            self.assertEqual(self.install(force), ["replaced %s (it was not what the install wrote)" % self.ref])
-            self.assertEqual(slurp(self.ref), "ref\n")
-        self.assertEqual(self.install(), [])
+    def saved(self):
+        """What the last run saved: its directory, and {the original path: the content, or ("link", target)}."""
+        runs = sorted((os.path.join(self.kept, n) for n in (os.listdir(self.kept) if os.path.isdir(self.kept) else [])), key=lambda p: os.stat(p).st_ctime_ns)
+        if not runs:
+            return None, {}
+        return runs[-1], {p[len(runs[-1]):]: ("link", os.readlink(p)) if os.path.islink(p) else slurp(p)
+                          for p in R.tree(runs[-1]) if os.path.islink(p) or os.path.isfile(p)}
 
-    def test_force_says_that_it_replaced_what_no_install_wrote(self):
-        notes = os.path.join(self.task, "notes.md")
+    def test_a_refresh_and_force_save_your_version_and_then_replace_the_file(self):
+        self.install()
+        for n, force in enumerate((True, False), 1):
+            spit(self.ref, "mine %d\n" % n)
+            os.chmod(self.ref, 0o751)
+            said = self.install(force)
+            run, files = self.saved()
+            self.assertEqual(files, {self.ref: "mine %d\n" % n})
+            self.assertEqual(said, ["replaced %s (it was not what the install wrote); your version is saved: %s%s" % (self.ref, run, self.ref)])
+            self.assertEqual(slurp(self.ref), "ref\n")
+            self.assertEqual(stat.S_IMODE(os.stat(run + self.ref).st_mode), 0o751)
+            d = os.path.dirname(run + self.ref)
+            while d != os.path.dirname(self.kept):
+                self.assertEqual(stat.S_IMODE(os.stat(d).st_mode), 0o700, d)
+                d = os.path.dirname(d)
+        self.assertEqual(self.install(), [])
+        self.assertEqual(len(os.listdir(self.kept)), 2)
+
+    def test_an_edit_that_is_what_the_new_version_holds_is_not_saved(self):
+        self.install()
+        spit(self.ref, "ref 2\n")
+        spit(os.path.join(self.tool, "skills", "qargi-task", "ref.md"), "ref 2\n")
+        self.assertEqual(self.install(), [])
+        self.assertFalse(os.path.lexists(self.kept))
+
+    def test_force_saves_what_no_install_wrote(self):
+        notes, flow = os.path.join(self.task, "sub", "notes.md"), os.path.join(self.sk(), "qargi-flow")
         spit(notes, "mine\n")
-        self.assertEqual(self.install(force=True), ["replaced %s (it held what no install wrote)" % self.task])
+        spit(flow, "a file\n")
+        said = self.install(force=True)
+        run, files = self.saved()
+        self.assertEqual(files, {notes: "mine\n", flow: "a file\n"})
+        self.assertEqual(sorted(said), ["replaced %s (it held what no install wrote); that is saved: %s%s" % (p, run, p) for p in (flow, self.task)])
         self.assertFalse(os.path.lexists(notes))
+
+    def test_a_version_that_cannot_be_saved_is_not_replaced(self):
+        self.install()
+        spit(self.ref, "mine\n")
+        records = slurp(self.mf())
+        os.makedirs(os.path.dirname(self.kept))
+        for name in ("a file is in the way", "not writable"):
+            for force in (False, True):
+                with self.subTest(name, force=force):
+                    if name == "not writable":
+                        if os.geteuid() == 0:
+                            self.skipTest("running as root")
+                        if os.path.lexists(self.kept):
+                            os.unlink(self.kept)
+                        os.chmod(os.path.dirname(self.kept), 0o500)
+                    else:
+                        spit(self.kept, "")
+                    snap = self.snapshot(self.home)
+                    msg = self.refused(self.install, force)
+                    self.assertIn("cannot save your version of %s below %s" % (self.ref, self.kept), msg)
+                    self.assertIn("nothing was replaced", msg)
+                    self.assertEqual((self.snapshot(self.home), slurp(self.ref), slurp(self.mf())), (snap, "mine\n", records))
+        os.chmod(os.path.dirname(self.kept), 0o700)
+
+    def test_a_rerun_after_an_interruption_does_not_take_a_half_copied_file_for_yours(self):
+        self.install()
+        flow = os.path.join(self.sk(), "qargi-flow", "SKILL.md")
+        real = R.run
+
+        def half(argv, cwd=None):
+            real(argv, cwd)
+            if argv[-1] == self.task:
+                spit(self.ref, "re")
+                raise KeyboardInterrupt
+        with mock.patch.object(R, "run", half), self.assertRaises(KeyboardInterrupt):
+            self.install()
+        spit(os.path.join(self.task, "SKILL.md"), "mine\n")          # edited after the interruption
+        said = self.install()
+        run, files = self.saved()
+        self.assertEqual(files, {os.path.join(self.task, "SKILL.md"): "mine\n"})
+        self.assertEqual(len(said), 1)
+        self.assertEqual((slurp(self.ref), os.path.isfile(flow)), ("ref\n", True))
+        spit(self.ref, "re")                                         # after a finished run the same content is a shortened file of yours
+        self.install()
+        self.assertEqual(self.saved()[1], {self.ref: "re"})
+
+    def test_a_link_is_saved_as_a_link_and_not_followed(self):
+        self.install()
+        dev = os.path.join(self.t, "dev")
+        spit(os.path.join(dev, "x.md"), "dev\n")
+        os.unlink(self.ref)
+        os.symlink(os.path.join(dev, "x.md"), self.ref)              # a file of the copy, and a directory beside it
+        os.symlink(dev, os.path.join(self.task, "more"))
+        snap = self.snapshot(dev)
+        self.install(force=True)
+        self.assertEqual(self.saved()[1], {self.ref: ("link", os.path.join(dev, "x.md")), os.path.join(self.task, "more"): ("link", dev)})
+        self.assertEqual((self.snapshot(dev), slurp(os.path.join(dev, "x.md"))), (snap, "dev\n"))
+        self.assertFalse(os.path.islink(self.ref))
+
+    def test_files_that_cannot_be_compared_are_saved_with_one_line(self):
+        self.install()
+        self.strip_digests()
+        R.record(self.conf, self.tool, "1", "link")
+        spit(self.ref, "mine\n")
+        said = self.install()
+        run, files = self.saved()
+        self.assertEqual(files, {self.ref: "mine\n"}, "what the new version holds too is not saved")
+        self.assertEqual(said, ["replaced 1 file of %s that could not be compared, since the record has no digests; saved: %s%s" % (self.task, run, self.task)])
+
+    def test_a_dry_run_says_what_would_be_saved(self):
+        self.install()
+        spit(self.ref, "mine\n")
+        listed = []
+        R.apply(self.conf, self.plan(copy=True), False, listed.append, self.kept)
+        self.assertIn("would save your version of %s below %s" % (self.ref, self.kept), listed)
+        self.assertFalse(os.path.lexists(self.kept))
 
     def test_a_refresh_that_leaves_a_copy_keeps_its_edited_files(self):
         self.install()
@@ -549,7 +655,7 @@ class Edited(Base):
         spit(tool, "mine\n")
         listed = []
         plan = "M\t%s\tkind=shared\tdata=%s\tslot=%s\nL\t%s\t%s/man/qargi.1\n" % (self.shared, self.data, self.man, self.man, self.tool)
-        R.apply(self.conf, plan, False, listed.append)
+        R.apply(self.conf, plan, False, listed.append, self.kept)
         self.assertNotIn("would remove " + tool, listed)
         self.assertNotIn("would remove " + self.data, listed)
         self.assertIn("would remove " + os.path.join(self.data, "man"), listed)
@@ -657,7 +763,7 @@ class Verbs(Base):
         os.unlink(self.mf())
         os.rmdir(self.rdir)
         os.symlink(self.t, self.rdir)
-        rc, _, err = self.cli("apply", "--conf", self.conf, stdin=self.plan())
+        rc, _, err = self.cli("apply", "--conf", self.conf, "--kept", self.kept, stdin=self.plan())
         self.assertEqual(rc, 1)
         self.assertIn("is not a directory", err)
 

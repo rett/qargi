@@ -174,7 +174,7 @@ run_seq() {   # run_seq PLANT: the output of the runs, then the files they left;
   echo mine > "$PP/.claude/skills/qargi-task/SKILL.md"
   { inst --user 2>&1; echo "rc=$?"; inst --project "$PP" 2>&1; echo "rc=$?"; inst --project "$PP" --force 2>&1; echo "rc=$?"; inst --user 2>&1; echo "rc=$?"
     inst --project "$PP" --uninstall 2>&1; echo "rc=$?"; inst --user --uninstall 2>&1; echo "rc=$?"; inst --user --uninstall 2>&1; echo "rc=$?"
-    (cd "$H" && find . -not -path './pp/.git' -not -path './pp/.git/*' | sort | sed "s#$key#KEY#g"); } | sed "s#$H#HOME#g"
+    (cd "$H" && find . -not -path './pp/.git' -not -path './pp/.git/*' | sort | sed "s#$key#KEY#g"); } | sed "s#install-kept/[0-9TZ]*-[0-9]*#install-kept/RUN#g; s#$H#HOME#g"
 }
 without=$(run_seq 0); with=$(run_seq 1)
 diff_out=$(diff <(echo "$without") <(echo "$with"))

@@ -13,7 +13,7 @@ import release_layout as RL
 
 MAGIC, SCHEMA = "#qargi-manifest", "2"
 KINDS = ("L", "C", "f", "d", "P", "c")
-SINGLE, MULTI = ("kind", "name", "project"), ("root", "data", "slot")
+SINGLE, MULTI = ("kind", "name", "project", "unfinished"), ("root", "data", "slot")
 SLOT_NAMES = ("qargi", "qargi.1", "_qargi", "qargi.fish")     # the command and the bash completion, the man page, zsh, fish
 RUNTIME_FILE = re.compile(r"^runtime-([a-z0-9-]+)\.manifest$")
 PROJECT_FILE = re.compile(r"^project-([0-9]+)-([a-z0-9-]+)\.manifest$")
@@ -56,7 +56,7 @@ class Manifest:
 
 def header_text(h):
     f = [MAGIC, SCHEMA, "kind=" + h["kind"]]
-    f += ["%s=%s" % (k, h[k]) for k in ("name", "project") if h.get(k)]
+    f += ["%s=%s" % (k, h[k]) for k in ("name", "project", "unfinished") if h.get(k)]
     for k in MULTI:
         f += ["%s=%s" % (k, v) for v in h.get(k, [])]
     return "\t".join(f)
@@ -102,6 +102,8 @@ def check_header(h, fname, where):
             bad = "a project header whose roots are not inside its project"
     else:
         bad = "an unknown kind %r" % kind
+    if h.get("unfinished", "yes") != "yes":
+        bad = "an unfinished field that is not yes"
     if not bad:
         bad = next(("%r is not an absolute normalized path" % p for p in paths if not clean(p)), None)
     if bad:
@@ -326,7 +328,7 @@ A path has the digests of two installs while a run is unfinished; either counts.
 
 def remove(m, say, found, keep=frozenset(), replaced=(), tell=None):
     """A link goes only while it points at a recorded target, a directory only once it is empty, a copied file unless FOUND, the answer of
-compare(), has it as changed; below a path in REPLACED, which the caller writes again, it goes all the same.
+compare(), has it as changed; below a path in REPLACED, which the caller has saved and writes again, it goes all the same.
 What stays is said; TELL (SAY without it) gets the lines on copied files. c lines are left to the caller."""
     tell = tell or say
     changed, unknown = found
@@ -369,9 +371,7 @@ What stays is said; TELL (SAY without it) gets the lines on copied files. c line
                 tell("kept %s (it is not what the install wrote)" % p)
                 continue
             os.unlink(p)
-            if p in changed:
-                tell("replaced %s (it was not what the install wrote)" % p)
-            elif p in unknown - again:
+            if p in unknown - again:
                 top = max((x for x in tops if at_or_above(x, p)), key=len, default=p)
                 blind[top] = blind.get(top, 0) + 1
             if k == "C":
@@ -562,6 +562,88 @@ def check_overlap(records, parts):
             seen[rr] = (r, m.path)
 
 
+def half_copied(p, new):
+    """Whether p is a regular file that holds the start of NEW and no more: what a copy that was stopped leaves."""
+    if os.path.islink(p) or not os.path.isfile(p) or not os.path.isfile(new):
+        return False
+    with open(p, "rb") as f, open(new, "rb") as g:
+        while True:
+            a = f.read(1 << 20)
+            if not a:
+                return True
+            if g.read(len(a)) != a:
+                return False
+
+
+def yours(part):
+    """[(path, top, why)]: what the run would destroy and no install wrote, as far as can be told. A link is listed itself, never followed."""
+    lines = part.old.lines if part.old else []
+    files, dirs = {p for k, p, _ in lines if k in "fC"}, {p for k, p, _ in lines if k in "Cd"}
+    links = {(p, t) for k, p, t in lines if k == "L"}
+    changed, unknown = part.found
+    sources, out = part.links + [(p, src) for p, src, _ in part.copies], []
+    for top, src in sources:
+        if top not in part.replaced or not os.path.lexists(top):
+            continue
+        for x in tree(top):
+            if os.path.isdir(x) and not os.path.islink(x):
+                continue
+            if x in changed or x in unknown:
+                why = "changed" if x in changed else "unknown"
+            elif x in files or os.path.islink(x) and (x, os.readlink(x)) in links:
+                continue
+            elif os.path.basename(os.path.dirname(x)) == "__pycache__" and os.path.dirname(os.path.dirname(x)) in dirs:
+                continue
+            else:
+                why = "other"
+            new = src + x[len(top):]
+            have = digest(x)
+            if have is not None and have == digest(new) or why != "other" and part.old.header.get("unfinished") and half_copied(x, new):
+                continue
+            out.append((x, top, why))
+    return out
+
+
+def save(kept, paths):
+    """Copy PATHS below a new directory of KEPT, each at its whole path, before anything is replaced; the directory."""
+    name, n, base, p = "%s-%d" % (time.strftime("%Y%m%dT%H%M%SZ", time.gmtime()), os.getpid()), 1, None, paths[0]
+    try:
+        for d in to_make(kept):
+            os.mkdir(d, 0o700)
+        while base is None:
+            try:
+                os.mkdir(os.path.join(kept, name + (".%d" % n if n > 1 else "")), 0o700)
+                base = os.path.join(kept, name + (".%d" % n if n > 1 else ""))
+            except FileExistsError:
+                n += 1
+        for p in paths:
+            to = base + p
+            for d in to_make(os.path.dirname(to)):
+                os.mkdir(d, 0o700)
+            shutil.copy2(p, to, follow_symlinks=False)
+            if digest(to) != digest(p):
+                raise OSError("the copy differs")
+    except (OSError, shutil.Error) as e:
+        if base:
+            shutil.rmtree(base, ignore_errors=True)
+        raise Refused("cannot save your version of %s below %s (%s); nothing was replaced" % (p, kept, e))
+    return base
+
+
+def replaced_lines(items, base):
+    out, unknown, others = [], {}, []
+    for p, top, why in items:
+        if why == "changed":
+            out.append("replaced %s (it was not what the install wrote); your version is saved: %s%s" % (p, base, p))
+        elif why == "unknown":
+            unknown[top] = unknown.get(top, 0) + 1
+        elif top not in others:
+            others.append(top)
+    out += ["replaced %d file%s of %s that could not be compared, since the record has no digests; saved: %s%s" % (n, "" if n == 1 else "s", t, base, t)
+            for t, n in unknown.items()]
+    return out + ["replaced %s (it held what no install wrote); that is saved: %s%s" % (t, base, t) for t in others]
+
+
 def records_dir(conf):
     d = os.path.join(conf, "install.d")
     if os.path.lexists(d) and (os.path.islink(d) or not os.path.isdir(d)):
@@ -569,8 +651,9 @@ def records_dir(conf):
     return d
 
 
-def apply(conf, text, force, say=None):
-    """With say, every check is made and nothing is written. Without it, prints which files of yours were kept or replaced."""
+def apply(conf, text, force, say=None, kept=None):
+    """With say, every check is made and nothing is written. Without it, prints which files of yours were kept or replaced; those replaced are
+saved below KEPT first."""
     records = records_dir(conf)
     if not say:
         tidy(conf)
@@ -603,9 +686,16 @@ def apply(conf, text, force, say=None):
         if part.header.get("kind") == "project":
             old = [p for k, p, _ in (part.old.lines if part.old else []) if k in "LCfd"]
             refuse_tracked(part.header.get("project"), list(part.state) + old)
+    for part in parts:
+        part.yours = yours(part)
     if say:
         would(conf, records, parts, say)
+        for part in parts:
+            for p, _, _ in part.yours:
+                say("would save your version of %s below %s" % (p, kept))
         return
+    mine = [p for part in parts for p, _, _ in part.yours]
+    base = save(kept, mine) if mine else None
     if not os.path.isdir(records):
         os.mkdir(records, 0o700)
     os.chmod(records, 0o700)
@@ -614,6 +704,8 @@ def apply(conf, text, force, say=None):
         if part.old:
             for k in MULTI:
                 h[k] = unique(part.header[k] + part.old.header[k])
+        if part.copies:
+            h["unfinished"] = "yes"
         write(part.path, h, (part.old.lines if part.old else []) + part.final)
         keep = {("L", p) for p, s in part.state.items() if s == "keep"} | {(k, p) for k, p, _ in part.carried}
         if part.old:
@@ -627,7 +719,8 @@ def apply(conf, text, force, say=None):
                     shutil.rmtree(p)
                 else:
                     os.unlink(p)
-                print("replaced %s (it held what no install wrote)" % p)
+        for line in replaced_lines(part.yours, base):
+            print(line, flush=True)
         for d in part.dirs:
             os.makedirs(d, exist_ok=True)
         for p, t in part.links:
@@ -851,6 +944,7 @@ def main(argv):
     a = sub.add_parser("apply")
     a.add_argument("--conf", required=True)
     a.add_argument("--force", action="store_true")
+    a.add_argument("--kept", required=True, help="where your versions of replaced files are saved")
     a.add_argument("--dry-run", action="store_true")
     a.add_argument("--from", dest="here", help="with --dry-run: the checkout installed from")
     a.add_argument("--tool", help="with --dry-run: the tool the install runs from")
@@ -877,7 +971,7 @@ def main(argv):
                 print(row)
         elif o.verb == "apply" and o.dry_run:
             listed = []
-            apply(conf, sys.stdin.read(), o.force, listed.append)
+            apply(conf, sys.stdin.read(), o.force, listed.append, norm(os.path.abspath(o.kept)))
             more = would_compile(o.here, o.tool)
             if o.state:                                # a project install records no tool and seeds no packs
                 more += [os.path.join(conf, "install.json")] + would_seed(os.path.join(o.here, "packs"), conf, norm(os.path.abspath(o.state)))
@@ -885,7 +979,7 @@ def main(argv):
             for x in lines if o.verbose else summed(lines):
                 print(x)
         elif o.verb == "apply":
-            apply(conf, sys.stdin.read(), o.force)
+            apply(conf, sys.stdin.read(), o.force, kept=norm(os.path.abspath(o.kept)))
         elif o.verb == "programs":
             for name, program, found in programs(o.definitions):
                 print("%s\t%s\t%s" % (name, program, "yes" if found else "no"))

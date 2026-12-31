@@ -67,7 +67,7 @@ runtime in one project. `--uninstall` removes exactly what they list, copies inc
 nothing else: a file of yours inside a copied skill is kept, and so is `~/.qargi`,
 unless the install made its `config` directory and nothing else is left in it.
 A copied file that you changed is kept too, with its directory, and named: the record holds the digest of each copied file (one written by an older version has none; the uninstall then compares with the tool copy, or says which files it removed without a comparison).
-A refresh with `--copy`, and `--force`, replace such a file and name it.
+A refresh with `--copy`, and `--force`, replace such a file, but first save your version in `~/.qargi/state/install-kept/DATE-PID/` below its whole path and print where it is; when it cannot be saved, nothing is replaced and the run ends with an error.
 Every line of a manifest is checked when it is read, and one bad line stops the run with nothing changed. A run holds `install.lock`
 (beside `install.d/`) while it reads or changes the records, so a second run waits briefly and then refuses.
 Without a manifest `--uninstall` removes nothing and says so (exit status 1),
