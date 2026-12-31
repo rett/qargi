@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+"""A new project seeds a role and `canon check` must be clean. Usage: role_seed_sim.py ROLE"""
 import hermetic
 import json, os, subprocess, sys, tempfile
 role = sys.argv[1]

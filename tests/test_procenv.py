@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+"""lib/procenv.py and the modules that start child processes with it."""
 import hermetic
 import hashlib, json, os, shutil, signal, socket, subprocess, sys, tempfile, time, unittest
 from unittest import mock

@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+"""lib/backlog.py: reading a markdown file as items and removing one."""
 import hermetic
 import io
 import os

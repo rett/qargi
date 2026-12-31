@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+"""qargi memory init TIER and memory move (lib/tierwrite.sh, lib/tierplan.py)."""
 import hermetic
 import json, os, re, shutil, subprocess, sys, unittest
 

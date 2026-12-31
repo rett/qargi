@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+"""lib/packs_origin.py: the confined acquisition of a pack source; no network."""
 import hermetic  # first: scrubs the caller's environment
 import hashlib, http.server, json, os, shutil, stat, subprocess, sys, tempfile, threading, unittest
 from unittest import mock

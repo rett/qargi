@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+"""No random part of a codex_qualify.py result may be flagged by the secret scan it runs on it."""
 import hermetic
 import json, os, random, re, secrets, stat, string, sys, tempfile, tomllib, unittest
 

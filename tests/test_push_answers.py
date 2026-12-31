@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+"""The push answers (lib/gated_answers.py PUSH_ANSWERS)."""
 import hermetic
 import hashlib, json, os, re, shutil, subprocess, sys, tempfile, unittest
 

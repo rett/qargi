@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+"""lib/shell_vars.py: which variable of a command line only the member's shell knows."""
 import hermetic
 # hermetic: allow-file tmp (the command lines are text that nothing runs)
 import json, os, subprocess, sys, unittest

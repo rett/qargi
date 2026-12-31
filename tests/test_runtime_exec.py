@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+"""lib/runtime_exec.py: the ladder that finds the program a runtime starts."""
 import hermetic
 import hashlib, json, os, shutil, sys, tempfile, unittest
 from unittest import mock

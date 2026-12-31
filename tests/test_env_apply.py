@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+"""qargi env plan and env apply (lib/env_apply.py)."""
 import hermetic
 import json, os, re, stat, subprocess, sys, unittest
 

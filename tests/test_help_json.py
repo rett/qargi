@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+"""`qargi help json` against the registry files of lib/kinds/."""
 import hermetic
 import glob, json, os, re, subprocess, sys, unittest
 

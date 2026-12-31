@@ -1,3 +1,4 @@
+"""Cases run by test_runs_close.sh with a hermetic prepared run."""
 import json
 from datetime import datetime
 import os

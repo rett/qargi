@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+"""The reader of the proof line (.github/proof.py)."""
 import hermetic
 import hashlib, json, os, shutil, subprocess, tempfile, unittest
 

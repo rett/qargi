@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+"""lib/keep_files.py: the durable copy behind the keeping of side files by `qargi local clean`."""
 import hermetic
 import io
 import os

@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+"""Every shipped SKILL.md has a front matter the strict reader accepts."""
 import glob, json, os, re, shutil, sys, tempfile, unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))

@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+"""lib/finish_request.py: what each answer means for a finish that waits for origin; offline."""
 import hermetic
 import base64
 import json

@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+"""The reference verifier (conformance/check-record/verify-record.py) on hand-built ledgers and mirrors."""
 import hermetic  # first: scrubs the caller's environment
 import base64, datetime, fcntl, hashlib, importlib.util, json, os, shutil, subprocess, sys, tempfile, unittest
 import owner_sig_harness as H

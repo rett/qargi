@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+"""`qargi __guard --managed`, the hook command of an administrator's managed hook."""
 import hermetic
 # hermetic: allow-file tmp,lock (the commands and paths the guard judges are text; the fixtures make their own directories)
 import json, os, re, shutil, subprocess, unittest

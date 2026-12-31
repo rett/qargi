@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+"""review.trailer_policy reject is weakened only with a plan token and the owner's words."""
 import hermetic
 import hashlib, json, os, re, subprocess, sys, tempfile, unicodedata, unittest
 

@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+"""lib/instance_id.py: the id of one qargi state directory on one machine."""
 import hermetic
 import contextlib, hashlib, json, os, re, stat, subprocess, sys, tempfile, shutil, unittest
 

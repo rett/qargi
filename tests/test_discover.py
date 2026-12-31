@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+"""qargi discover: search, recommend, show and install; offline."""
 import hermetic  # first: scrubs the caller's environment
 import errno, json, os, re, shlex, shutil, subprocess, sys, tempfile, unittest
 

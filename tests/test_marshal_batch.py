@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+"""lib/marshal_refs.py read(): the batched reads of the records."""
 import hermetic
 import json, os, shutil, subprocess, sys, tempfile, threading, types, unittest
 

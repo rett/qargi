@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+"""The owner answers (lib/gated_answers.py OWNER_ANSWERS)."""
 import hermetic
 import json, os, re, subprocess, sys, tempfile, unittest
 

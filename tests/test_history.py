@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """The history of the whole-suite runs and review reports (lib/history.py)."""
-import hermetic  # noqa: F401  (first: scrubs the caller's environment)
+import hermetic  # first: scrubs the caller's environment
 import argparse
 import datetime
 import io
