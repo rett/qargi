@@ -137,12 +137,12 @@ def archive_path(path):
     real = os.path.realpath(path)
     d, name = os.path.split(real)
     stem = name[:-3] if name.endswith(".md") and len(name) > 3 else name
-    if OPTS["archive"]:
-        a = os.path.abspath(OPTS["archive"])
-        if a.endswith(".md"):
-            return a
-        d = a
-    return os.path.join(d, "%s-archive-%s.md" % (stem, today().strftime("%Y-%m")))
+    a = os.path.abspath(OPTS["archive"]) if OPTS["archive"] else d
+    if not (OPTS["archive"] and a.endswith(".md")):
+        a = os.path.join(a, "%s-archive-%s.md" % (stem, today().strftime("%Y-%m")))
+    if os.path.islink(a) and not os.path.exists(a):
+        raise BacklogError("the archive %s is a link to %s, which is not there; nothing was changed: make that file, or remove the link" % (a, os.readlink(a)))
+    return a
 
 
 def today():
@@ -265,14 +265,18 @@ def write_atomic(path, text):
         raise
 
 
-def take_back(arch, size, why):
-    """The archive as it was before the entry: SIZE bytes, or absent for None."""
+def take_back(arch, size, text, why):
+    """The archive as it was before TEXT, or a part of it, was appended: SIZE bytes, or absent for None."""
     try:
-        if size is None:
-            if os.path.lexists(arch):
+        if os.path.lexists(arch):
+            with open(arch, "rb") as f:
+                f.seek(size or 0)
+                if not text.encode("utf-8").startswith(f.read()):          # no lock: another run may have appended meanwhile
+                    raise OSError("something else was written to it")
+            if size is None:
                 os.unlink(arch)
-        else:
-            os.truncate(arch, size)
+            else:
+                os.truncate(arch, size)
     except OSError as e:
         raise BacklogError("%s; %s may keep the entry although the items are still open, remove it there: %s" % (why, arch, e))
 
@@ -307,7 +311,7 @@ def cmd_apply(path, ident, evidence):
             os.fsync(f.fileno())
         write_atomic(path, "\n".join(rest))
     except Exception as e:
-        take_back(arch, size, e)
+        take_back(arch, size, head + sep + entry, e)
         raise
     for it in found:
         print("done [%s]: moved to %s and removed from %s" % (it["id"], arch, path))

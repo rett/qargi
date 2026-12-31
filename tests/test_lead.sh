@@ -37,18 +37,19 @@ case $1 in
   auth) [ ! -f "$FAKE/noauth" ];;
   beta:agents)
     case $2 in
-      retrieve) if [ "$(arg --agent-id "$@")" = agent_D ]; then jq -nc --argjson v "$(cat "$FAKE/dver" 2>/dev/null || echo 1)" '{id:"agent_D",version:$v}'; exit 0; fi
+      retrieve) if [ "$(arg --agent-id "$@")" = agent_D ]; then [ ! -e "$FAKE/member-fails" ] || exit 1; jq -nc --argjson v "$(cat "$FAKE/dver" 2>/dev/null || echo 1)" '{id:"agent_D",version:$v}'; exit 0; fi
+        [ ! -e "$FAKE/agent-fails" ] || exit 1
         jq -nc --argjson t "$([ -f "$FAKE/agent_tool" ] && echo true || echo false)" --argjson p "$([ -f "$FAKE/agent_push" ] && echo true || echo false)" \
         '{id:"agent_L",version:1,system:("Lead contract"+(if $p then "\n# Push\nYou may create branches named agent/*" else "" end)),mcp_servers:(if $t then [{name:"github",url:"u"}] else [] end),tools:[{type:"agent_toolset_20260401"}],multiagent:{type:"coordinator",agents:[{id:"agent_D",version:1}]}}';;
       update) if has --mcp-server "$@"; then touch "$FAKE/agent_tool"; else touch "$FAKE/agent_push"; fi; has --multiagent "$@" && arg --multiagent "$@" > "$FAKE/multiagent"; echo '{}';;
     esac;;
   beta:deployments)
     case $2 in
-      retrieve) jq -nc --slurpfile v <(cat "$FAKE/dep_vaults" 2>/dev/null || echo '[]') '{id:"depl_L",vault_ids:$v[0],agent:{id:"agent_L",version:1}}';;
+      retrieve) [ ! -e "$FAKE/dep-fails" ] || exit 1; jq -nc --slurpfile v <(cat "$FAKE/dep_vaults" 2>/dev/null || echo '[]') '{id:"depl_L",vault_ids:$v[0],agent:{id:"agent_L",version:1}}';;
       update) if has --vault-id "$@"; then arg --vault-id "$@" > "$FAKE/dep_vaults"; fi; echo "$*" >> "$FAKE/dep-update"; echo '{}';;
     esac;;
   beta:vaults) case $2 in list) [ ! -f "$FAKE/vault" ] || echo '{"id":"vlt_NEW","display_name":"alpha-vault-lead"}';; create) touch "$FAKE/vault"; echo '{"id":"vlt_NEW"}';; esac;;
-  beta:vaults:credentials) case $2 in list) [ ! -e "$FAKE/cred-list-fails" ] || exit 1; [ ! -f "$FAKE/cred" ] || echo '{"id":"vcrd_1"}';; create) cat > /dev/null; touch "$FAKE/cred";; archive) rm -f "$FAKE/cred";; esac;;
+  beta:vaults:credentials) case $2 in list) [ ! -e "$FAKE/cred-list-fails" ] || exit 1; [ ! -f "$FAKE/cred" ] || echo '{"id":"vcrd_1"}';; create) cat > /dev/null; touch "$FAKE/cred";; archive) [ ! -e "$FAKE/cred-archive-fails" ] || exit 1; rm -f "$FAKE/cred";; esac;;
   *) echo "{}";;
 esac
 EOS
@@ -99,6 +100,11 @@ for v in grant revoke; do
     && [ ! -s "$FAKE/ant.log" ] && cmp -s "$T/alpha.before" "$T/c/projects/alpha.json" && ok "lead $v in a member run is refused (member-lead-verb, exit 2) before the terminal or the cloud is asked" || no "member $v: rc=$rc $out"
 done
 
+touch "$FAKE/agent-fails"
+out=$($DA lead grant alpha --from-file "$T/tokfile" 2>&1); rc=$?
+[ $rc = 1 ] && grep -qF "could not read the lead's agent agent_L; nothing was changed" <<<"$out" && ! grep -q "== 1/3" <<<"$out" && cmp -s "$T/alpha.before" "$T/c/projects/alpha.json" \
+  && ok "grant stops before its first step when the lead's agent cannot be read" || no "grant, agent read fails: rc=$rc $out"
+mv "$FAKE/agent-fails" "$T/agent-fails"
 # a step reads its plan token from the call's --json output
 echo n > "$T/no0"
 out=$(QARGI_TTY_IN=$T/no0 $DA lead grant alpha --from-file "$T/tokfile" 2>&1); rc=$?
@@ -141,6 +147,18 @@ n1=$(grep -c "beta:agents update" "$FAKE/ant.log"); out=$($DA lead grant alpha -
 # status flags a missing token file
 mv "$T/c/credentials/alpha-lead-push" "$T/gone"; $DA lead status alpha 2>&1 | grep -q "token file.*MISSING" && ok "status reports a missing token file" || no "status missing file"; mv "$T/gone" "$T/c/credentials/alpha-lead-push"
 
+# a cloud read that fails is not an answer
+while IFS='|' read -r f want never; do
+  touch "$FAKE/$f"; out=$($DA lead status alpha 2>&1); rc=$?; mv "$FAKE/$f" "$T/$f"
+  [ $rc = 1 ] && grep -qF "$want" <<<"$out" && ! grep -qF "$never" <<<"$out" && ok "status with $f: not known, and exit 1" || no "status with $f: rc=$rc $out"
+done <<'EOS'
+cred-list-fails|NOT KNOWN: the credentials of vlt_NEW could not be read|NO active credential
+dep-fails|NOT KNOWN: the lead's deployment depl_L could not be read|NOT attached
+agent-fails|NOT KNOWN: the lead's agent agent_L could not be read|GitHub tool
+member-fails|agent_D: its current version could not be read|all pinned
+EOS
+$DA lead status alpha >/dev/null 2>&1 && ok "status with every read answered exits 0" || no "status exit"
+
 # a newer member version: status says so, refresh-prompt plans it and points the lead at it
 echo 2 > "$FAKE/dver"
 $DA lead status alpha 2>&1 | grep -q "pinned at v1, current v2: re-point the lead" && ok "status reports a member that has a newer version" || no "status member: $($DA lead status alpha 2>&1 | tail -3)"
@@ -155,9 +173,14 @@ jq -e '.type == "coordinator" and .agents == [{"type":"agent","id":"agent_D","ve
 echo n > "$T/no"; QARGI_TTY_IN=$T/no $DA lead revoke alpha >/dev/null 2>&1; jq -e '.lead.push.cloud == "branches"' "$T/c/projects/alpha.json" >/dev/null && ok "answering no to revoke changes nothing" || no "revoke no"
 # it is said, not passed over (then everything is put back for the revoke below)
 touch "$FAKE/cred"; cp -r "$T/c" "$T/c.keep"; cp -r "$FAKE" "$T/fake.keep"; cp "$T/s/audit.log" "$T/audit.keep"; touch "$FAKE/cred-list-fails"
-out=$($DA lead revoke alpha 2>&1)
-grep -qF "could not list the credentials of the vault vlt_NEW: archive them by hand" <<<"$out" && [ -f "$FAKE/cred" ] && ok "revoke says so when it could not list the credentials to archive" || no "revoke, failed list: $out"
+out=$($DA lead revoke alpha 2>&1); rc=$?
+[ $rc = 1 ] && grep -qF "could not list the credentials of the vault vlt_NEW: archive them by hand" <<<"$out" && [ -f "$FAKE/cred" ] && ok "revoke says so when it could not list the credentials to archive" || no "revoke, failed list: $out"
 rm -rf "$T/c" "$FAKE"; mv "$T/c.keep" "$T/c"; mv "$T/fake.keep" "$FAKE"; mv "$T/audit.keep" "$T/s/audit.log"
+# nor is a credential that could not be archived
+cp -r "$T/c" "$T/c.keep"; cp -r "$FAKE" "$T/fake.keep"; cp "$T/s/audit.log" "$T/audit.keep"; touch "$FAKE/cred-archive-fails"
+out=$($DA lead revoke alpha 2>&1); rc=$?
+[ $rc = 1 ] && grep -qF "could not archive the credential vcrd_1 of the vault vlt_NEW: archive it by hand" <<<"$out" && ok "revoke names a credential it could not archive, and exits 1" || no "revoke, failed archive: rc=$rc $out"
+mv "$T/c" "$T/c.used"; mv "$FAKE" "$T/fake.used"; mv "$T/c.keep" "$T/c"; mv "$T/fake.keep" "$FAKE"; mv "$T/audit.keep" "$T/s/audit.log"
 g0=$(jq -c 'select(.verb == "project:push-grant")' "$T/s/audit.log" | grep -c .)
 out=$($DA lead revoke alpha 2>&1)
 jq -e '.lead.push.cloud == "none" and (.lead.push | has("vault_id") | not) and .lead.push.local == true' "$T/c/projects/alpha.json" >/dev/null && ok "revoke sets the cloud grant to none and keeps the local one" || no "revoke answers: $out"

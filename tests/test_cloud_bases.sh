@@ -24,7 +24,8 @@ case $1 in
     esac;;
   beta:environments) case ${2:-} in
       list) [ ! -e "$FAKE/env-list-fails" ] || exit 1; cat "$FAKE/envs" 2>/dev/null;;
-      retrieve) exit 1;;
+      retrieve) [ -e "$FAKE/env-reads" ] || exit 1; echo '{"config":{"packages":{"apt":["not-in-the-plan"]}}}';;
+      update) exit 1;;
     esac;;
   beta:agents) echo '{"id":"agent_P","version":1,"model":{"id":"a-model"}}';;
   beta:sessions) echo '{"status":"idle","budget":{"max_list_cost":{"amount":"500"}}}';;
@@ -265,6 +266,13 @@ echo '{"name":"gamma-environment","id":"env_1"}' > "$FAKE/envs"
 t=$($DA provision plan gamma-worker "${PA[@]}" 2>&1 | tok)
 out=$($DA provision apply gamma-worker "${PA[@]}" --asked x --approved go --plan "$t" 2>&1); rc=$?
 [ $rc = 1 ] && grep -qF "cannot read the shared environment env_1" <<<"$out" && ok "provision apply: a shared environment that cannot be read stops it" || no "environment read fails (rc=$rc): $out"
+exists="The cloud resources of gamma-worker exist (the deployment depl_P), but this apply stopped before it registered gamma-worker. Plan and apply it again: that goes on with what exists"
+grep -qF "$exists" <<<"$out" && ok "and says that the deployment exists and how to go on" || no "environment read fails, what exists: $out"
+touch "$FAKE/env-reads"; cp "$T/c/projects/gamma.json" "$T/g.keep"; jq '.roles.build.apt = ["jq"]' "$T/g.keep" > "$T/c/projects/gamma.json"
+t=$($DA provision plan gamma-worker "${PA[@]}" 2>&1 | tok)
+out=$($DA provision apply gamma-worker "${PA[@]}" --asked x --approved go --plan "$t" 2>&1); rc=$?
+[ $rc = 1 ] && grep -qF "could not add the packages to the shared environment env_1. $exists" <<<"$out" && ok "provision apply: packages that cannot be added say the same" || no "environment update fails (rc=$rc): $out"
+cp "$T/g.keep" "$T/c/projects/gamma.json"
 rm "$FAKE/envs"
 
 # fakecloud is in the pack library only: no file in lib/providers
