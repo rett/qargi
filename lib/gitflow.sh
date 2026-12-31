@@ -735,12 +735,12 @@ SE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/suite_env.py
 # report (status) it is only SUITE_ENV_FINDING, which suite_env_status prints (an invalid declaration or an unreadable state file too: status goes on and treats the
 # setting as off). Called wherever gates_load is, so `verified` knows the id.
 suite_env_load() {
-  local decl out rc=0 chk
+  local decl out='' rc=0 chk
   SUITE_ENV='' SUITE_ENV_ID='' SUITE_ENV_FINDING=''
   # a finding the verbs that refuse die on; status keeps it (the first one) and goes on as if the setting were off, so a damaged file never stops a status
   decl=$(jq -c 'if (.verify | type) == "object" and (.verify | has("environment")) then .verify.environment else null end' "$af" 2>/dev/null) \
     || { suite_env_finding "$1" "the answers of $PROJ cannot be read (verify.environment)"; return 0; }
-  out=$(python3 -I "$SE" problems "$decl" 2>&1) || rc=$?
+  [ "$decl" = null ] || out=$(python3 -I "$SE" problems "$decl" 2>&1) || rc=$?   # no declaration has no problem; the approved check below runs for it too
   if [ "$rc" != 0 ]; then
     suite_env_finding "$1" "verify-env-invalid: verify.environment of $PROJ is not valid:"$'\n'"$(printf '%s\n' "$out" | sed 's/^/  /')"$'\n'"fix it with qargi project set $PROJ verify.environment JSON"
     return 0
