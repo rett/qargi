@@ -1,19 +1,8 @@
-"""The owner's lasting rules: `qargi prefs` (docs/flow/owner-rules.md). Standard library only.
+"""The owner's lasting rules: `qargi prefs` (docs/flow/owner-rules.md).
 
-One file for the person, CONF/preferences/person.json, and one for a project, CONF/preferences/projects/NAME.json:
-{"schema": 1, "values": {KEY: {"value": V, "since": UTC}}}. The keys, their values and their order are data (lib/preferences.json).
-
-What a rule reads as: the project's value, else the person's, else the built-in one; lists and notes add up. A value of an ordered key that is not known
-reads as the one that asks most (or allows least), and a file, a key or a list entry that cannot be read makes every ordered key read so. Where several stored projects hold the
-repository (holding), a session reads the strictest value of an ordered key over all of them.
-
-Which way a change goes (direction): `more` or `less` asking, `style`, or `same`. An ordered choice has three steps: the loose value, not set, the strict
-value. Not set is in the middle because a loose value that is written down also wins over a strict one the person stores later. A list word that is added
-asks more, one that goes asks less. A note can say anything and so has no order: every change of one counts as `less`, and so does the removal of a key
-this version does not know. A `less` is stored only after a yes at the person's own terminal (owner_context); the rest a lead may store after the owner
-said it. A member's run reads and writes nothing here: this module refuses it, whatever the guard does.
-
-What that does not prove: a lead is a process of the same user. It can write the files by hand, or start a process that is cut loose from its session."""
+A value of an ordered key that is not known reads as the one that asks most; so does every ordered key when a file, a key or a list entry cannot be
+read. A change that asks less is stored only after a yes at the person's own terminal.
+That proves no consent: a lead is a process of the same user and can write the files by hand."""
 import contextlib
 import fcntl
 import json
@@ -27,10 +16,10 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 if HERE not in sys.path:
     sys.path.insert(0, HERE)
-import approvals  # noqa: E402
-import paths  # noqa: E402
-import procenv  # noqa: E402
-import refusal  # noqa: E402
+import approvals
+import paths
+import procenv
+import refusal
 
 SCHEMA = 1
 FILE_MAX = 65536
@@ -48,7 +37,7 @@ LIMITS = ("A stored rule is no approval of any one act, and none passes a failed
 
 
 def is_stamp(v):
-    """A UTC stamp as procenv.now writes it, and a real time."""
+    """As procenv.now writes it, and a real time."""
     try:
         return isinstance(v, str) and len(v) == 20 and bool(time.strptime(v, "%Y-%m-%dT%H:%M:%SZ"))
     except ValueError:
@@ -56,11 +45,11 @@ def is_stamp(v):
 
 
 class Usage(Exception):
-    """A call that is wrong: exit 2."""
+    """Exit 2."""
 
 
 class Refused(Exception):
-    """A rule refuses: (code, pairs, the lines to print after it)."""
+    """(code, pairs, the lines to print after it)"""
 
     def __init__(self, code, pairs=(), after=()):
         Exception.__init__(self, code)
@@ -75,8 +64,6 @@ def keys():
 def ordered():
     return [k for k, s in keys().items() if s.get("order")]
 
-
-# ---- the store -------------------------------------------------------------------------------------------------------
 
 def base():
     return os.path.join(paths.conf(), "preferences")
@@ -95,7 +82,7 @@ def printable(text, limit):
 
 
 def built_in_looser(old, new):
-    """What differs in the ordered keys of two texts of preferences.json (bytes), one text each: a changed default, order or read can make a rule ask less."""
+    """A changed default, order or read can make a rule ask less."""
     try:
         old, new = (json.loads(d.decode("utf-8")) for d in (old, new))
         if old["schema"] != new["schema"]:
@@ -107,7 +94,7 @@ def built_in_looser(old, new):
 
 
 def item_problem(key, word):
-    """What is wrong with WORD as an entry of the list KEY, or None."""
+    """What is wrong with WORD, or None."""
     if not isinstance(word, str):
         return "an entry is text"
     if keys()[key]["items"] == "verbs":
@@ -128,7 +115,7 @@ def empty():
 
 
 def load(path):
-    """(document, problem): the file as stored; an absent one is an empty document, one that is not of the form is None with the reason."""
+    """(document, problem): an absent file is an empty document, one that is not of the form is None with the reason."""
     try:
         with open(path, "rb") as f:
             raw = f.read(FILE_MAX + 1)
@@ -152,7 +139,7 @@ def form_problem(doc):
 
 
 def judge(doc, scope):
-    """(values that are understood {key: (value, since)}, defects, strict): strict when something is there that could have asked more."""
+    """(understood values, defects, strict): strict when something is there that could have asked more."""
     out, defects, strict = {}, [], False
     spec = keys()
     for key, e in doc["values"].items():
@@ -181,8 +168,7 @@ def judge(doc, scope):
 
 
 def effective(project=None):
-    """The rules as they read for a project, for the person (None) or for the projects of a list together (_strictest): {"values": {choice key: (value, from, since)}, "lists": {key: [(word, from, since)]}, "away": (until, since) or None,
-    "defects": [text], "strict": bool}. from is `built in`, `person` or `project`."""
+    """{"values": {key: (value, from, since)}, "lists": {key: [(word, from, since)]}, "away": (until, since) or None, "defects": [text], "strict": bool}."""
     if isinstance(project, (list, tuple)):
         if len(project) > 1:
             return _strictest(project)
@@ -213,8 +199,7 @@ def effective(project=None):
 
 
 def _strictest(names):
-    """effective() of several projects that hold one repository: of an ordered key the value that asks most, of a key about style the first that a project
-    stores, the lists together. from says `project NAME`."""
+    """Of an ordered key the value that asks most, of a style key the first that a project stores, the lists together."""
     spec, own = keys(), lambda n, frm: "project " + n if frm == "project" else frm
     each = [(n, effective(n)) for n in names]
     out = {"values": {}, "lists": {}, "away": each[0][1]["away"], "defects": [], "strict": any(r["strict"] for _, r in each)}
@@ -230,17 +215,15 @@ def _strictest(names):
     return out
 
 
-# ---- a change and its direction ---------------------------------------------------------------------------------------
-
 def _step(spec, entry):
-    """The step of a stored choice (0 asks least): the loose value 0, not set 1, the strict value and an unknown one 2."""
+    """Not set is in the middle: a loose value that is written down also wins over a strict one the person stores later."""
     if entry is None:
         return 1
     return 0 if entry["value"] == spec["order"][0] else 2
 
 
 def direction(key, old, new):
-    """Which way the entry of KEY goes from OLD to NEW (an entry of the document, or None): same, style, more or less."""
+    """same, style, more or less. A note can say anything and has no order: every change of one is less, as is the removal of an unknown key."""
     spec = keys().get(key)
     if (old is None) == (new is None) and (old is None or old["value"] == new["value"]):
         return "same"
@@ -258,7 +241,7 @@ def direction(key, old, new):
 
 
 def repair():
-    """(what is not understood in the person's rules so that they read as asking, the way to repair it), the first one; None when nothing is."""
+    """(what makes the person's rules read as asking, the way to repair it), or None."""
     path, spec = file_of(), keys()
     doc, problem = load(path)
     if doc is None:
@@ -281,7 +264,7 @@ def show_value(entry):
 
 
 def apply_edits(doc, scope, edits):
-    """(new document, [(key, old entry, new entry, direction)]) of the edits [(op, key, word)]: op set, add, drop or unset. Usage for an edit that is wrong."""
+    """(new document, [(key, old entry, new entry, direction)]); Usage for an edit that is wrong."""
     spec, stamp = keys(), procenv.now()
     values = {k: dict(e) for k, e in doc["values"].items()}
     for op, key, word in edits:
@@ -326,7 +309,7 @@ def apply_edits(doc, scope, edits):
         old, new = doc["values"].get(key), values.get(key)
         d = direction(key, old, new)
         if d != "same" and old is not None and (key not in spec or scope not in spec[key]["scopes"]):
-            d = "less"                                               # a key that is not of this file makes every ordered key read as asked: taking it away asks less
+            d = "less"                                               # an unknown key makes every ordered key read as asked: taking it away asks less
         if d == "same":
             if old is not None:
                 values[key] = old
@@ -363,35 +346,32 @@ def write(path, doc):
 
 
 def record(project, changes, approved="", verb="prefs:set"):
-    """The audit line of a change: the scope, the keys and their directions, never a value."""
+    """The keys and their directions, never a value."""
     procenv.audit(verb, "%s %s" % ("project=" + project if project else "person", " ".join("%s:%s" % (k, d) for k, _, _, d in changes)), approved=approved)
 
 
-# ---- who writes -------------------------------------------------------------------------------------------------------
-
 def in_member():
-    """True in a member's run, False outside one, None when it cannot be told."""
+    """None when it cannot be told."""
     try:
         import marshal_refs
         return bool(marshal_refs.in_member_run())
-    except Exception:  # noqa: BLE001  the callers decide what an unknown means: a verb refuses, a start text is the strict line
+    except Exception:  # the callers decide what an unknown means: a verb refuses, a start text is the strict line
         return None
 
 
 def refuse_member():
-    """Refused in a member's run, and when that cannot be told."""
+    """Refused also when it cannot be told."""
     if in_member() is not False:
         raise Refused("member-lead-verb")
 
 
 class Untold(Exception):
-    """A runtime definition whose session marks cannot be read; the text names it and the way out."""
+    pass
 
 
 def session_marks():
-    """(variables, programs) that show a session of a runtime, each with the definition it comes from: qargi's own, and those of every runtime definition and
-    surface, both when a name is defined twice. A pack that is not sealed or was changed counts too: its marks can only refuse. Untold when a definition cannot be
-    read: a session of that runtime could not be told from the owner."""
+    """(variables, programs) that show a session of a runtime. An unsealed or changed pack counts too: its marks can only refuse. Untold when a definition
+    cannot be read: such a session could not be told from the owner."""
     import provider
     marks, programs = dict.fromkeys(("QARGI_LEAD", "QARGI_MEMBER_RUN", "QARGI_NESTED", "QARGI_ACTOR"), "qargi"), {}
     for name, file, twice, read in provider.every_definition():
@@ -406,7 +386,7 @@ def session_marks():
                         raise ValueError("lead_session.%s is no list of names" % key)
                     for w in words:
                         into.setdefault(w, "the runtime definition %s" % file)
-        except Exception as e:  # noqa: BLE001  whatever is wrong with one definition is said of that one
+        except Exception as e:  # whatever is wrong with one definition is said of that one
             raise Untold("the runtime definition %s cannot be read, so a session of it could not be told from you (%s). Repair it, or take it out: %s"
                          % (name, " ".join(ascii(str(e))[1:-1].split())[:200],
                             "remove the directory %s" % os.path.dirname(file) if twice else "qargi provider remove %s" % name))
@@ -420,8 +400,7 @@ ANCESTORS_MAX = 100
 
 
 def ancestors(pid=None):
-    """[(pid, names it runs under, names of its variables)] of the processes above this one, from /proc; an OSError when that cannot be read. The
-    variables of a process of another user stay unknown (an empty set): a login daemon is one."""
+    """[(pid, names, variables)] from /proc. The variables of another user's process (a login daemon) stay unknown, an empty set."""
     out, pid = [], pid or os.getppid()
     while pid > 0:
         if len(out) >= ANCESTORS_MAX:
@@ -459,7 +438,7 @@ def not_the_owner():
                 return "session", "process %d above this one has %s set: a session started it (a mark of %s)" % (pid, shown[0], marks[shown[0]])
     except Untold as e:
         return "unknown", str(e)
-    except Exception as e:  # noqa: BLE001  what cannot be told is not the owner
+    except Exception as e:  # what cannot be told is not the owner
         return "unknown", "the processes above this one cannot be read (%s: %s)" % (type(e).__name__, ascii(str(e))[1:-1][:120])
     if not os.isatty(0):
         return "no-terminal", "standard input is no terminal"
@@ -471,7 +450,6 @@ def not_the_owner():
 
 
 def at_terminal(lines, command):
-    """Ask at the terminal; True for a yes. Refused prefs-terminal, with the command for the person, anywhere else."""
     why = not_the_owner()
     if why:
         raise Refused("prefs-terminal", [("cause", why[0])], ["  here: %s" % why[1], "  the owner runs, in a terminal no session started: %s" % command])
@@ -503,7 +481,7 @@ def _names(projects):
 
 
 def change(project, edits, command, asked=False):
-    """Store the edits, all or none. Returns the exit status. asked: the person already answered at the terminal (setup)."""
+    """All or none; the exit status. asked is not used."""
     path, scope = file_of(project), "project" if project else "person"
     with locked():
         doc, problem = load(path)
@@ -541,11 +519,8 @@ def user():
         return "uid %d" % os.getuid()
 
 
-# ---- a project that is removed ---------------------------------------------------------------------------------------
-
 def leftover(project):
-    """What `qargi project remove` does with the rules of PROJECT: None without a file, else (keep, [keys]). They are kept when taking them away could make qargi
-    ask less (the keys that say so), or when the file cannot be read (no keys)."""
+    """None without a file, else (keep, [keys]). Kept when the loss could make qargi ask less, or when the file cannot be read."""
     path = file_of(project)
     if not os.path.lexists(path):
         return None
@@ -558,8 +533,7 @@ def leftover(project):
 
 
 def cmd_moves(argv):
-    """For lib/project.sh: `_moves NAME NEWFILE` prints OLD, NEW and the keys, tab separated, when the answers NEWFILE give the project another repository than
-    the stored ones while it has rules whose loss makes qargi ask less: a session in the old one would no longer read them. Nothing otherwise."""
+    """For lib/project.sh: OLD, NEW and the keys, tab separated, when the project gets another repository while it has rules whose loss makes qargi ask less."""
     import help
     project, new = argv[1], argv[2]
     old, new = (_repo(help.load_json(f)) for f in (os.path.join(paths.conf(), "projects", project + ".json"), new))
@@ -571,7 +545,7 @@ def cmd_moves(argv):
 
 
 def cmd_removed(argv):
-    """For lib/project.sh, once the project's removal is approved: `_removed NAME WORDS` takes the rules file away unless leftover() keeps it, with an audit line."""
+    """For lib/project.sh, once the project's removal is approved."""
     project, approved = argv[1], argv[2]
     with locked():
         got = leftover(project)
@@ -587,12 +561,9 @@ def cmd_removed(argv):
     return 0
 
 
-# ---- an archive -------------------------------------------------------------------------------------------------------
-
 def incoming(project, data, keep):
-    """What an archive's rules file would change here: (edits, [command that stores what is left out], [note]). An archive proves nobody's consent and its
-    questions can be answered by a program, so what asks less, and every note, is left out with the command for the owner's terminal. keep (mode merge): a
-    choice stored here stays. A key the archive lacks stays in every mode."""
+    """(edits, [command that stores what is left out], [note]). An archive proves nobody's consent: what asks less, and every note, is left out for the
+    owner's terminal."""
     scope, where = ("project", "--project " + project) if project else ("person", "--person")
     name = "the rules of %s in the archive" % label(project)
     try:
@@ -641,7 +612,7 @@ def incoming(project, data, keep):
 
 
 def take_in(project, data, keep, approved):
-    """Store what incoming() lets in, worked out again under the lock; the bytes of the file it replaced (None without one)."""
+    """Worked out again under the lock. Returns the bytes of the file it replaced, or None."""
     with locked():
         edits, _, _ = incoming(project, data, keep)
         path = file_of(project)
@@ -661,15 +632,13 @@ def take_in(project, data, keep, approved):
         return old
 
 
-# ---- what a session reads at its start --------------------------------------------------------------------------------
-
 BLOCK_MAX = 4200
 UNREADABLE = ("The owner's rules could not be read (qargi prefs show). Until they are, ask before every operation that changes something others use. "
               "No rule passes a failed or missing check.")
 
 
 def block(project=None):
-    """The start text of a lead session of a project, of the person (None) or of a list of projects that hold the repository, at most BLOCK_MAX characters: long lists are shortened, never the sentences."""
+    """At most BLOCK_MAX characters: long lists are shortened, never the sentences."""
     rules, table = effective(project), approvals.load()
     for most in (60, 12, 6, 3, 1):
         text = _block(project, rules, table, most)
@@ -728,21 +697,19 @@ def _block(project, rules, table, most):
 
 
 def block_or_line(project=None):
-    """block() of the projects that hold the repository of PROJECT and the current directory; None in a member's run, and the strict line when the rules cannot be
-    put together, when it cannot be told whether this is a member's run and when the project of the repository cannot be told (lost)."""
+    """None in a member's run; the strict line when the rules, the project or the kind of run cannot be told."""
     try:
         member = in_member()
         if member or member is None:
             return None if member else UNREADABLE
         projects = holding(project)
         return lost(projects) or block(projects)
-    except Exception:  # noqa: BLE001  a start must not fail, and must not be silent
+    except Exception:  # a start must not fail, and must not be silent
         return UNREADABLE
 
 
 def leads(skipped=None):
-    """{runtime: its lead_session or None} of the runtimes a session can run on. A definition that is not used (not sealed, changed, not readable, defined twice)
-    is left out, and its name is added to SKIPPED."""
+    """A definition that is not used is left out, and its name is added to SKIPPED."""
     import provider
     out = {}
     for name in provider.names():
@@ -758,11 +725,11 @@ def leads(skipped=None):
     return out
 
 
-CAP_UNKNOWN = 7500                                                   # no definition can be read
+CAP_UNKNOWN = 7500                                                   # no definition gives a cap
 
 
 def start_cap(runtime=None):
-    """The most characters the start text of a session may have: that of RUNTIME, else the smallest of the runtimes known to run the start hook."""
+    """The cap of RUNTIME, the smallest of all when it has none; without RUNTIME the smallest of those known to run the start hook."""
     have = {n: l for n, l in leads().items() if l and l["context_cap_chars"] is not None}
     if runtime in have:
         return have[runtime]["context_cap_chars"]
@@ -779,8 +746,7 @@ def digest(text):
 
 
 def start(argv):
-    """For lib/hook.sh: {"text", "cap", "receipt"} on one line; receipt is what the hook keeps once it has printed the text. In a member's run {"member": true};
-    every other end than exit 0 gives the session the strict line."""
+    """For lib/hook.sh, on one line; every end but exit 0 gives the session the strict line. The hook keeps receipt once it has printed the text."""
     member = in_member()
     if member is None:
         raise OSError("it cannot be told whether this is a member's run")
@@ -795,7 +761,6 @@ def start(argv):
 
 
 def delivery(projects):
-    """The lines of the view on who gets the rules, and when one last did."""
     import provider
     out = []
     if projects:
@@ -820,10 +785,8 @@ def delivery(projects):
     return out + ["  not reached: cloud sessions, members, and a session outside the repository of a stored project"]
 
 
-# ---- the verbs --------------------------------------------------------------------------------------------------------
-
 def scope_of(argv, need=True, gone=False):
-    """(project or None, the other words). A write names its scope: --person or --project P. gone: a removed project whose rules are still kept will do."""
+    """(project or None, the other words). gone: a removed project whose rules are still kept will do."""
     rest, project, person = [], None, False
     it = iter(argv)
     for a in it:
@@ -845,7 +808,7 @@ def scope_of(argv, need=True, gone=False):
 
 
 def _repo(answers):
-    """The real path of repo.path of the answers, or None. Only a leading ~ is a home directory, as help.infer_project reads it."""
+    """Only a leading ~ is a home directory, as help.infer_project reads it."""
     repo = answers.get("repo") if isinstance(answers, dict) else None
     path = repo.get("path") if isinstance(repo, dict) else None
     if not isinstance(path, str) or not path:
@@ -854,7 +817,7 @@ def _repo(answers):
 
 
 def stored():
-    """{name: (answers, real path of its repository or None)} of the stored projects, in name order; the answers are None when they cannot be read."""
+    """The answers are None when they cannot be read."""
     import help
     out = {}
     for f in help.project_files():
@@ -869,15 +832,14 @@ def stored():
 
 
 def git_dir(path=None):
-    """The real path of the git directory that the work trees of the repository at PATH (the current directory) share; None when there is no repository."""
+    """Shared by the work trees of the repository; None when there is none."""
     rc, out, _ = procenv.git("rev-parse", "--path-format=absolute", "--git-common-dir", repo=path, timeout=3)
     return os.path.realpath(out.strip()) if rc == 0 and out.strip() else None
 
 
 def holding(project=None, cwd=True):
-    """The names of the stored projects whose rules a session reads: PROJECT, else the project in effect (help.infer_project), then each other one whose
-    repository contains the current directory (cwd) or the repository of the first, or has the current directory in one of its work trees. Real paths are
-    compared. Another project stored for the same repository takes no rule away so. A removed project is held by its name alone."""
+    """PROJECT or the project in effect first, whether or not it holds the repository, then every other stored project that does, by real path: another project stored
+    for the same repository takes no rule away."""
     import help
     have, first, places, common = stored(), project or help.infer_project(), [], None
     if first in have and have[first][1]:
@@ -896,10 +858,8 @@ def holding(project=None, cwd=True):
 
 
 def lost(held=()):
-    """The strict line for a session in a repository that could be that of a project whose rules ask more: the repository stored for that project is gone, or is
-    none any more. None when there is no such project. HELD are the projects that hold this repository (holding). With none, a repository with a remote is left
-    alone when the project names another URL: without that, one lost project would make every repository of the machine ask. With some, only a remote that has the
-    URL of the lost project counts: a project stored for the new place of a moved checkout takes no rule away, and other projects are left alone."""
+    """The strict line when this could be the repository of a project whose own is gone and whose rules ask more, else None. Without HELD a repository is left
+    alone when its remote has another URL (else one lost project would make every repository ask), with HELD only the lost project's URL counts."""
     gone = []
     for name, (doc, repo) in stored().items():
         got = leftover(name)
@@ -919,8 +879,7 @@ def lost(held=()):
 
 
 def _url(text):
-    """A remote as two of them are compared: host/path. The scheme, user information, a port, .git and slashes at the ends do not count, so the ssh://, the
-    https:// and the scp-like form (git@host:path) of one repository are equal. Any other text, such as a directory, is compared as it is."""
+    """host/path, so the ssh://, https:// and scp-like forms of one repository are equal; any other text is compared as it is."""
     text = text.strip()
     m = re.match(r"[A-Za-z][A-Za-z0-9+.-]*://(?:[^/]*@)?(\[[^]/]+\]|[^/:]+)(?::\d*)?/(.*)\Z", text) or "://" not in text and re.match(r"(?:[^/:]*@)?(\[[^]/]+\]|[^/:]+):(.*)\Z", text)
     host, path = (m.group(1).lower() + "/", m.group(2).strip("/")) if m else ("", text.rstrip("/"))
@@ -1027,7 +986,6 @@ def local(stamp):
 
 
 def away_now(rules):
-    """The stamp the owner is away until, or None."""
     a = rules["away"]
     return a[0] if a and a[0] > procenv.now() else None
 
@@ -1082,8 +1040,7 @@ VERBS = {"show": cmd_show, "set": cmd_set, "unset": cmd_unset, "note": cmd_note,
 
 
 def in_effect(argv):
-    """For lib/hook.sh, `_project`: the name of the project in effect, or nothing. Exit 3 with the strict line when the project of this repository cannot be
-    told (lost) and this is no member's run."""
+    """For lib/hook.sh: exit 3 with the strict line when the project of this repository cannot be told, unless this is a member's run."""
     projects = holding()
     line = lost(projects)
     if line and not in_member():
@@ -1098,11 +1055,10 @@ def removed(argv):
     return cmd_removed(argv)
 
 
-INTERNAL = {"_project": (1, in_effect), "_start": (3, start), "_removed": (3, removed), "_moves": (3, cmd_moves)}     # for lib/hook.sh and lib/project.sh: the words, the verb
+INTERNAL = {"_project": (1, in_effect), "_start": (3, start), "_removed": (3, removed), "_moves": (3, cmd_moves)}     # for lib/hook.sh and lib/project.sh: (the number of words, the verb)
 
 
 def main(argv):
-    """The public verbs: qargi prefs."""
     return _run(argv, VERBS)
 
 

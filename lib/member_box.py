@@ -16,12 +16,12 @@ SCRIPT_LIMIT = 1 << 20
 
 
 def open_run(run):
-    """Only the lead's registry supplies policy. Never consult RUN/tmpdir or the other run files."""
+    """Only the lead's registry supplies policy: never RUN/tmpdir or the other run files."""
     registry = os.path.join(paths.state(), "local-runs.jsonl")
     if os.path.islink(registry) or not os.path.isfile(registry):
         raise ValueError("cannot read the run registry")
     row = local_run.registry_line(run)
-    # The reader resolves aliases. Require the exact name prepare recorded.
+    # The reader resolves aliases: require the exact name prepare recorded.
     if row.get("run") != run:
         raise ValueError("unknown run or unreadable registry")
     if row.get("closed") or row.get("cleaned"):
@@ -38,18 +38,13 @@ def open_run(run):
     if not isinstance(tmp, str) or os.path.realpath(tmp) != tmp or not os.path.isdir(tmp):
         raise ValueError("missing or redirected registry TMP")
     if "lifecycle" in row:
-        # For prepared runs verify the directory's identity and generation
-        # against private state as local run does, even if the name still fits.
+        # Against private state as local run does, even if the name still fits.
         member_sandbox.check_prepared_run(row)
     return row
 
 
 def child_stderr(reader, output):
-    """Hold a short bwrap diagnostic until we know whether the helper ran.
-
-    A member can write arbitrarily much. Stream larger output straight
-    through, without a writable host file or an unbounded buffer.
-    """
+    """Holds a short bwrap diagnostic until we know whether the helper ran. A member can write any amount: larger output is streamed."""
     with reader:
         first = reader.read(4096)
         if len(first) < 4096:
@@ -60,8 +55,7 @@ def child_stderr(reader, output):
 
 
 def launch(row, script):
-    # run() reports setup failures itself, separately from fd 2 of bwrap
-    # and bash. A script that exits 125 still owns all of its stderr.
+    # run() reports setup failures apart from fd 2: a script that exits 125 still owns all of its stderr.
     output = sys.stderr.buffer
     diagnostic = io.StringIO()
     with ThreadPoolExecutor(max_workers=1) as pool:

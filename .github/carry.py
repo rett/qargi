@@ -1,40 +1,8 @@
 #!/usr/bin/env python3
-"""Carry the verdict of a passed whole-suite run to a push whose tree equals the tree that run tested.
+"""Carry the verdict of a passed whole-suite run to a push whose tree equals the tree that run tested: `python3 -I .github/carry.py`, in the checkout.
 
-Run by the `carry` job of .github/workflows/test.yml (push to develop only) as `python3 -I .github/carry.py`, in the checkout of the
-pushed commit (full history). Standard library only. It ALWAYS exits 0: on any doubt (an API error, a rate limit, a missing object,
-no matching run, anything unexpected) it answers carried=false and the workflow runs the whole suite. It never fails open to skipping.
-
-What it does: T is the tree of the pushed commit. The candidates are the commits among the first ten behind it through its parents
-(`git log --max-count=10 SHA^@`) whose own tree is T (for the push of `release finish`: the release head the pull request into
-master ran on, and the tagged master merge). For each candidate it asks for the successful runs of the workflow test.yml at that
-commit and takes the first that passes every rule:
-  - the run is a `push` or a `pull_request` run (a `workflow_dispatch` run is never a source); its workflow is
-    .github/workflows/test.yml; it is completed with the conclusion success; its head commit is the candidate; its head repository is
-    this repository (no fork run);
-  - it is no older than CARRY_MAX_AGE_DAYS (default 7);
-  - its jobs (latest attempt) include exactly one job named `tested tree <40 hex> <source>` with the conclusion success, the hash T
-    and a source that fits the run: `push` for a push run, `pull_request into master` for a pull request run (a pull request into
-    another branch, with the label that gives it the whole suite, is no source). Every run of the workflow says in that job's name
-    which tree its checkout had (for a pull request the merge ref it tested) and what started it, so a pull request run of a head
-    whose pull request is merged since still names its tree (the `pull_requests` of the run object is not read: it lists pull requests
-    open at the time of reading, not the one that triggered the run);
-  - its jobs include `shard 1 of 6` to `shard 6 of 6` and `result`, all with the conclusion success (a fast-tier pull request run, or
-    a run that was itself carried, has no such shards and is refused). A run of an older workflow has no `tested tree` job: refused.
-A candidate must have the pushed tree itself, and its run must name it too: both hold, so a run at a commit that has another tree is
-never read, whatever its jobs say. It trusts GitHub's record of the run and of its jobs, git's tree hash, and the workflow of this
-repository that names the tree; people with write access to the repository are trusted (a branch with a changed workflow could name
-any tree on a commit that has the pushed tree).
-
-Environment: GITHUB_REPOSITORY (owner/name), GITHUB_SHA (default HEAD), GITHUB_TOKEN, GITHUB_OUTPUT, GITHUB_STEP_SUMMARY,
-GITHUB_SERVER_URL, GITHUB_API_URL, CARRY_MAX_AGE_DAYS. CARRY_API replaces the API base. CARRY_FIXTURES, a directory, replaces HTTP
-altogether (used by tests/test_ci_carry.py): the answer to the list of runs of a commit is KEY.json with KEY the request path with
-every `/` as `__` and `@COMMIT` at the end (`repos__o__r__actions__workflows__test.yml__runs@SHA.json`), the answer to the jobs of
-a run is the same key of its path (`repos__o__r__actions__runs__12__jobs.json`); a file KEY.status holding a number is an HTTP error
-with that status, and a missing file is a 404.
-
-Writes to GITHUB_OUTPUT, in this order, one write for each: carried_from=<URL of the source run, empty when false>, tree=<T>, and last
-carried=true|false (so a write cut short never leaves carried=true without the source); prints one reason line and adds it to the step summary."""
+ALWAYS exits 0: on any doubt it answers carried=false and the workflow runs the whole suite. CARRY_API replaces the API base, CARRY_FIXTURES (a directory)
+replaces HTTP for the tests."""
 import json
 import os
 import re
@@ -48,10 +16,10 @@ from datetime import datetime, timedelta, timezone
 WORKFLOW = "test.yml"
 WORKFLOW_PATH = ".github/workflows/test.yml"
 SHARDS = 6
-CANDIDATES = 10        # how many commits behind the pushed one are looked at
-PER_PAGE = 50          # runs asked for at one commit
-TESTED = "tested tree "   # the job of every run that names the tree the run tested and what started it: `tested tree <40 hex> push`
-# what a source run says started it, by the event of the run: a push run, or a pull request run into master only
+CANDIDATES = 10
+PER_PAGE = 50
+TESTED = "tested tree "
+# a pull request into another branch is no source
 SOURCES = {"push": "push", "pull_request": "pull_request into master"}
 NAMED = re.compile(re.escape(TESTED) + r"([0-9a-f]{40}) (push|workflow_dispatch|pull_request into [^\s]+)")
 DEADLINE = 120         # seconds for all the requests together
@@ -61,7 +29,7 @@ SHA = re.compile(r"[0-9a-f]{40}")
 
 
 class Refuse(Exception):
-    """Not carried, with the reason (one line)."""
+    pass
 
 
 def git(*args):
@@ -77,7 +45,6 @@ def fixture_key(path, query):
 
 
 def api(path, query):
-    """The decoded JSON answer of GET path?query; Refuse on any error."""
     fixtures = os.environ.get("CARRY_FIXTURES")
     if fixtures:
         key = os.path.join(fixtures, fixture_key(path, query))
@@ -130,7 +97,6 @@ def same_repo(name, repo):
 
 
 def refuse_run(run, commit, repo, now, age):
-    """None when the run qualifies as a source (before its jobs are read), else the reason."""
     if not isinstance(run.get("id"), int) or isinstance(run.get("id"), bool):
         return "a run with no numeric id"
     path = run.get("path")
@@ -158,8 +124,7 @@ def refuse_run(run, commit, repo, now, age):
 
 
 def jobs_ok(run_id, repo, tree, event):
-    """None when the latest attempt tested exactly `tree` (one job named `tested tree <40 hex> <source>`, success, the source that fits
-    the event of the run) and has all six shards and the result job with the conclusion success, else the reason."""
+    """None when the run qualifies, else the reason. The tree is read from the job's name: the run's list of pull requests names those open now, not the one that started it."""
     doc = api("/repos/%s/actions/runs/%d/jobs" % (repo, run_id), {"filter": "latest", "per_page": "100"})
     jobs = doc.get("jobs")
     if not isinstance(jobs, list) or not all(isinstance(j, dict) for j in jobs):
@@ -192,7 +157,6 @@ def jobs_ok(run_id, repo, tree, event):
 
 
 def decide(repo, sha):
-    """(source run URL, tree) or Refuse."""
     started = time.monotonic()
     age = max_age()
     now = datetime.now(timezone.utc)
@@ -231,7 +195,7 @@ def decide(repo, sha):
 
 
 def append(var, text):
-    """Append text to the file that the environment variable VAR names (nothing when it is not set); False when it could not be written."""
+    """False when it could not be written; nothing to write to is True."""
     path = os.environ.get(var)
     if not path:
         return True
@@ -245,8 +209,7 @@ def append(var, text):
 
 
 def emit(carried, source, tree, reason):
-    """The outputs, the positive flag last: a write that stops half way can leave the source or the tree, never `carried=true` without them (as
-    .github/proof.py writes its flag). The workflow takes a carried verdict only with `carried_from` set as well."""
+    """The positive flag last: a write that stops half way never leaves `carried=true` without its source."""
     reason = " ".join(str(reason).split())[:600]
     line = "carry: %s" % reason
     print(line)

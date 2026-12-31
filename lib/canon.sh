@@ -1,15 +1,6 @@
 #!/usr/bin/env bash
-# Reconcile a project's memory stores with the canon (canon/CANON.md).
-#
-#   canon.sh check   PROJECT [--kind memory|reference]
-#   canon.sh plan    PROJECT [--kind K]
-#   canon.sh apply   PROJECT [--kind K] --approved "<go-ahead>"
-#   canon.sh seed-role PROJECT --role R|shared --approved "..."   write the role's baseline (provision/role-seeds/R/; "shared" seeds shared/) without overwriting
-#   canon.sh audit   PROJECT [--kind K]        who wrote under which role folder (read-only)
-#   canon.sh promote PROJECT --kind K --path /roles/R/... --approved "<go-ahead>"
-#
-# PROJECT's stores come from its stored answers (qargi project init). Without
-# --kind, both stores are handled. `plan` and `check` change nothing.
+# Reconcile a project's memory stores with the canon (canon/CANON.md); `plan` and `check` change nothing.
+# canon.sh check|plan|apply|seed-role|audit|promote PROJECT [--kind memory|reference]; without --kind, both stores.
 . "$(dirname "$0")/lib.sh"
 
 here=$(dirname "$(readlink -f "$0")")
@@ -36,7 +27,7 @@ PCFG=$DA_CONF/projects/$PROJECT.json
 [ -f "$PCFG" ] || die "no stored answers for $PROJECT: run /qargi-project first"
 ROLES=$(jq -r '([.roles | keys[]] + (if ((.teams // {}) | length) > 0 then ["lead"] else [] end)) | join(",")' "$PCFG")
 TODAY=$(date -u +%F)
-# every temporary file and directory of a verb lives under WORK, which is removed when the verb ends, by its status or by die
+# die leaves by exit, so the trap removes everything below WORK
 WORK=$(mktemp -d) || die "cannot make a temporary directory"
 trap 'rm -rf "$WORK"' EXIT
 case $KIND in ''|memory|reference) ;; *) usage_die "--kind memory|reference";; esac
@@ -45,11 +36,10 @@ kinds=${KIND:-"memory reference"}
 store_of() { jq -r --arg k "$1" '.memory[$k + "_store"] // ""' "$PCFG"; }
 
 dump() { mem_dump "$@"; }
-# probe STORE FILE -> the memories of STORE in FILE; when the store cannot be listed (the cloud tool missing, not logged in, no access) it sets WHY to the
-# reason and fails: an unreachable store is never an empty one, and nothing is planned from it.
+# probe STORE FILE: fails with the reason in WHY when the store cannot be listed: an unreachable store is never an empty one
 WHY=''
 probe() { WHY=$(dump "$1" 2>&1 >"$2") || { rm -f "$2"; return 1; }; }
-# reach_all -> every kind's store listed (probe), or one "unreachable: reason" line under its heading for each that is not; status 1 then
+# status 1 when a store cannot be listed, after one line for each
 reach_all() {
   local k s t bad=0
   for k in $kinds; do
@@ -59,7 +49,7 @@ reach_all() {
   return "$bad"
 }
 
-show_plan() { # plan.json
+show_plan() {  # plan.json
   jq -r '"from \(.from_version) to canon version \(.to_version): \(.ops|length) step(s)"' "$1"
   jq -r '.ops[] | if .op=="move" then "  move   \(.from) -> \(.to)" elif .op=="create" then "  create \(.path)" elif .op=="update" then "  update \(.path)" else "  mark   \(.path)" end' "$1"
   jq -r '.notes[] | "  note: " + .' "$1"
@@ -67,8 +57,7 @@ show_plan() { # plan.json
 
 exec_ops() { mem_exec_ops "$@"; }
 
-# make_plan KIND -> sets PLAN_FILE to the plan json of KIND. Call it in the shell of the verb and not in $(...): a die inside a command
-# substitution leaves only that subshell, and the verb would go on with no plan.
+# Sets PLAN_FILE. Never call it in $(...): a die there leaves only the subshell, and the verb goes on with no plan.
 PLAN_FILE=''
 make_plan() {
   local k=$1 store; store=$(store_of "$k"); [ -n "$store" ] || die "the project has no $k store recorded"
@@ -137,10 +126,8 @@ case $verb in
       rm -f "$tmp"
     done;;
   audit)
-    # Isolation between roles is by convention; the memory version history makes it auditable:
-    # a session titled <project>-<role>-... that wrote under another role's folder is reported. A session of a cloud base is
-    # titled <project>-worker-... or <project>-reviewer-...: its role is the one in the local tracker row of the session id
-    # (read-only). A session with no row, or a row without a role, is not attributed and is counted in one NOTE at the end.
+    # A session of a cloud base is titled <project>-worker-... or <project>-reviewer-...: its role is in the tracker row of the session id. One without a
+    # role is counted in a NOTE, not reported.
     bad=0
     declare -A unattr=()
     for k in $kinds; do
