@@ -3,7 +3,7 @@
 stage 1 against a stub systemd-run, stage 2 for real on the no-scope route under hostile parents, the two pipes of `ci-like`, the parent's
 signal forwarding and cleanup, and (where systemd can make a user scope) the scope route. Offline; a scratch home; no project.
 Run: python3 tests/test_suite_env.py"""
-import hermetic  # noqa: F401  (first: scrubs the caller's environment)
+import hermetic  # first: scrubs the caller's environment
 import errno, json, os, pty, re, select, shutil, signal, subprocess, sys, tempfile, time, unittest
 from unittest import mock
 
@@ -11,13 +11,12 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LIB = os.path.join(ROOT, "lib")
 SCRIPT = os.path.join(LIB, "suite_env.py")
 sys.path.insert(0, LIB)
-import suite_env as SE  # noqa: E402
+import suite_env as SE
 
 PY = [sys.executable, "-B", "-I"]
-WAIT = 30                       # the longest any wait in this file takes; a deadline, never a fixed pause
+WAIT = 30                       # a deadline, never a fixed pause
 
-# the shell stub of systemd-run: logs each call (a line CALL and then one argument per line), answers --version, and either runs what
-# follows `--` (no scope is made) or fails with status 1 and no output
+# stub of systemd-run: logs calls, answers --version, runs what follows `--` or fails silently
 FAKE = """#!/bin/sh
 { echo CALL; printf '%s\\n' "$@"; } >> "$FAKE_LOG"
 case $1 in --version) echo "systemd ${FAKE_VER:-255} (fake)"; exit 0;; esac
@@ -27,7 +26,6 @@ shift
 exec "$@"
 """
 
-# what a command sees of itself, printed as JSON
 INSPECT = r"""
 import json, os, re, stat, sys
 def fds():
@@ -39,7 +37,6 @@ print(json.dumps({"fds": fds(), "env": sorted(env), "replace": os.environ.get("G
                   "sigblk": re.search(r"SigBlk:\s*(\w+)", st).group(1)}))
 """
 
-# the descriptors the command has, written to the file named by its first argument
 FDS_TO_FILE = r"""
 import json, os, sys
 names = os.listdir("/proc/self/fd")
@@ -216,7 +213,7 @@ class Declaration(Scratch):
             for d in ({"env_pass": ["FOO"]}, {"env_set": {"FOO": "1"}}):
                 found = SE.problems(d)
                 self.assertTrue(any("cannot be read from lib.sh" in p for p in found), found)
-            self.assertEqual(SE.problems({}), [])                       # nothing declared: nothing to compare
+            self.assertEqual(SE.problems({}), [])
 
     def test_the_default_row(self):
         n = SE.normalise({})
@@ -246,7 +243,7 @@ class Declaration(Scratch):
             self.assertEqual(SE.decl_hash(n), before_hash)
 
     def test_loosens_table(self):
-        q = lambda v: {"cpu_quota": v}  # noqa: E731
+        q = lambda v: {"cpu_quota": v}
         plain = [
             (None, None), (None, {}), (None, {"fds": "ci-like"}), (None, q("200%")),
             ({}, {}), ({"cpu_quota": "max"}, {}),
@@ -261,13 +258,12 @@ class Declaration(Scratch):
             ({}, {"fds": "ci-like"}), ({"fds": "ci-like"}, {}), ({"fds": "ci-like"}, {"fds": "ci-like", "ci_fds": [3, 4]}),
             ({}, {"env_pass": ["LANG"]}), ({"env_pass": ["LANG"]}, {}), ({"env_set": {"A": "1"}}, {"env_set": {"A": "2"}}),
             ({"env_set": {"A": "1"}}, {}),
-            ({}, {"cpu_quota": "200%", "env_pass": ["LANG"]}),                        # a tighter quota does not excuse another change
+            ({}, {"cpu_quota": "200%", "env_pass": ["LANG"]}),
             ({"cpu_quota": "max"}, {"fds": "ci-like", "cpu_quota": "100%"}),
         ]
         for old, new in loose:
             yes, why = SE.loosens(old, new)
             self.assertTrue(yes and why, (old, new))
-        # the defaults spelled out are no change
         self.assertEqual(SE.loosens({}, {"fds": "close", "cpu_quota": "max", "env_pass": [], "env_set": {}}), (False, []))
         self.assertEqual(SE.loosens({"fds": "ci-like"}, {"fds": "ci-like", "ci_fds": [142, 145]}), (False, []))
         with self.assertRaises(SE.Invalid):
@@ -311,7 +307,7 @@ class Declaration(Scratch):
         self.assertEqual(sorted(printed - set(SE.CODES) - {"verify-env-waivers"}), [])
         placeholder = re.compile(r"\b[A-Z][A-Z0-9_]*\b")
         for code, e in codes.items():
-            self.assertEqual(set(e), {"rule", "why", "class", "exit", "status", "fields", "message", "next", "sites"}, code)   # the keys of every code (tests/test_refusals.py), and the sites of this one
+            self.assertEqual(set(e), {"rule", "why", "class", "exit", "status", "fields", "message", "next", "sites"}, code)
             self.assertEqual((e["class"], e["exit"], e["status"]), ("verify-environment", 1, "live"), code)
             self.assertTrue(e["rule"] and e["why"] and e["sites"], code)
             part = SE.CODES[code]
@@ -329,12 +325,12 @@ class Declaration(Scratch):
                         elif rest.startswith("-: "):
                             rest = rest[3:]
                         elif rest.startswith("verify.environment: ") and not rest.startswith("verify.environment: the"):
-                            rest = rest[len("verify.environment: "):]     # project.sh puts the problem of suite_env.py after it
+                            rest = rest[len("verify.environment: "):]
                     rest = rest.replace(SE.SLICE, "SLICE").replace("%d or newer" % SE.MIN_SYSTEMD, "MINVER or newer")
-                    segments = [g.strip(" '\"(),:.") for part_ in placeholder.split(rest) for g in re.split(r"\. | \(", part_)]   # a sentence or a parenthesis is one piece of the code or several
+                    segments = [g.strip(" '\"(),:.") for part_ in placeholder.split(rest) for g in re.split(r"\. | \(", part_)]
                     stem = segments[0]
                     self.assertTrue(stem or len(segments) > 1, (code, line))
-                    # the one line the code builds from parts (the verb, and ' VALUE' for set only) is checked by its stem
+                    # a line the code builds from parts is checked by its stem
                     built = line.startswith("plan token: TOKEN   (apply with: qargi project ")
                     for g in [stem] + ([] if built else [g for g in segments[1:] if len(g) >= 8]):
                         self.assertTrue(g in corpus, "%s: '%s' of %r is not in the code" % (code, g, line))
@@ -394,12 +390,12 @@ class Approved(Scratch):
         SE.approved_set("q", None, "project-unset", state)
         self.assertIsNone(SE.approved_get("q", state)["declared"])
         self.assertEqual(SE.approved_get("q", state)["decl"], SE.decl_hash(None))
-        self.assertEqual(SE.approved_get("p", state), e)            # the other project's entry is kept
+        self.assertEqual(SE.approved_get("p", state), e)
 
     def test_forget_removes_one_entry_and_keeps_the_others(self):
         """qargi project remove forgets the approved declaration of the project it removes: that entry only, atomically, mode 600; no entry is exit 1 and no write."""
         state = self.path("state")
-        self.assertFalse(SE.approved_forget("p", state))             # no file: nothing made
+        self.assertFalse(SE.approved_forget("p", state))
         self.assertFalse(os.path.exists(os.path.join(state, "verify-env.json")))
         SE.approved_set("p", {"fds": "ci-like"}, "project-set", state)
         q = SE.approved_set("q", None, "project-unset", state)
@@ -473,7 +469,7 @@ class Postconditions(Scratch):
 
     def test_check_fds_names_each_wrong_pipe(self):
         r, w1 = os.pipe()
-        r1, w = os.pipe()                                           # the two ends come from two pipes, as the launcher makes them
+        r1, w = os.pipe()
         for fd in (r, w):
             os.set_inheritable(fd, True)
         for fd in (r, w, r1, w1):
@@ -488,7 +484,7 @@ class Postconditions(Scratch):
             return [p for p in found if p.startswith(("descriptor %d" % r, "descriptor %d" % w, "a read of", "descriptors"))], rb
 
         found, rb = pipe_problems()
-        self.assertEqual(found, [])                                 # the right kind of pipe: nothing said of the two numbers
+        self.assertEqual(found, [])
         self.assertEqual([e["read"] for e in rb["ci_fds"] if "read" in e], ["EAGAIN"])
         os.write(w1, b"x")
         found, _ = pipe_problems()
@@ -501,7 +497,6 @@ class Postconditions(Scratch):
         found, _ = pipe_problems()
         self.assertTrue(any("flags" in p and "expected 04000" in p for p in found), found)
         os.set_blocking(r, False)
-        # a descriptor that is not a pipe, and the same pipe twice
         found = SE._check_fds({}, True, [report_fd, w], report_fd, [])
         self.assertTrue(any("is not a pipe" in p for p in found), found)
         r3, w3 = os.pipe()
@@ -510,10 +505,9 @@ class Postconditions(Scratch):
         os.set_inheritable(w3, True)
         os.set_inheritable(r3, True)
         os.set_blocking(r3, False)
-        # both numbers on the two ends of one pipe: each has the right flags for its end, only the inode rule is left to say it
+        # both ends of one pipe have the right flags, so only the inode rule says it
         found = SE._check_fds({}, True, [r3, w3], report_fd, [])
         self.assertTrue(any("are the same pipe" in p for p in found), found)
-        # an end that reads as end-of-file: its writer is gone
         r2, w2 = os.pipe()
         os.set_inheritable(r2, True)
         os.set_blocking(r2, False)
@@ -525,7 +519,7 @@ class Postconditions(Scratch):
     def test_check_fds_flags_an_extra_descriptor_and_placement_errors(self):
         found = SE._check_fds({}, False, [], 99999, ["cannot list /proc/self/fd: boom"])
         self.assertTrue(any("boom" in p for p in found))
-        self.assertTrue(any("open descriptors are" in p for p in found))     # this process has more than 0-2
+        self.assertTrue(any("open descriptors are" in p for p in found))
 
     def test_check_signals_reads_the_state_of_the_process(self):
         code = ("import signal, sys\nsys.path.insert(0, %r)\nimport suite_env as SE\n"
@@ -565,7 +559,7 @@ class Postconditions(Scratch):
         found = SE._check_cpu({}, "200%", "verify-env-cpu-no-user-manager")
         self.assertEqual(found[0], "verify-env-cpu-no-user-manager")
         rb = {}
-        code, why = SE._check_cpu(rb, "200%", None)                 # this test process is not in a scope of ours
+        code, why = SE._check_cpu(rb, "200%", None)
         self.assertEqual(code, SE.CODE_CPU_READBACK)
         self.assertIn(SE.SLICE, why)
 
@@ -639,7 +633,7 @@ class Cli(Scratch):
                 self.assertEqual(r.returncode, 3, (content, args, r.stderr))
                 self.assertIn("cannot be read", r.stderr)
                 self.assertEqual(r.stdout, "")
-        os.unlink(path)                                  # no file is no entry (1) and equal-to-off (0), never 3
+        os.unlink(path)
         self.assertEqual(self.cli("approved", "get", "p", "--state", state).returncode, 1)
         self.assertEqual(self.cli("approved", "check", "p", "null", "--state", state).returncode, 0)
         self.assertEqual(self.cli("approved", "check", "p", "{}", "--state", state).returncode, 1)
@@ -661,7 +655,7 @@ class Cli(Scratch):
                 self.assertIn("cannot be read as the approved declarations", r.stderr)
                 self.assertNotIn("Traceback", r.stderr)
                 self.assertEqual(r.stdout, "")
-        with open(path, "w") as f:                      # a damaged entry of another project does not make this one's absence a damage
+        with open(path, "w") as f:
             f.write('{"projects": {"p": null}}')
         r = self.cli("approved", "get", "q", "--state", state)
         self.assertEqual((r.returncode, r.stdout, r.stderr), (1, "", ""))
@@ -744,13 +738,13 @@ class Stage2(Scratch):
             self.assertEqual(out["stdin"], os.devnull)
             self.assertFalse(out["tty0"])
             self.assertEqual(out["sigblk"].strip("0") or "0", "0")
-            self.assertEqual(out["sid"], out["pid"])                 # a session of its own
+            self.assertEqual(out["sid"], out["pid"])
             self.assertNotEqual(out["sid"], os.getsid(0))
             self.assertEqual(rep["parts"], {"signals": "applied", "fds": "applied", "tty": "applied", "cpu": "off", "env": "applied"})
             self.assertEqual(rep["readback"]["sig_ign"], "0")
             self.assertEqual(rep["readback"]["sig_blk"], "0")
             self.assertEqual(rep["readback"]["dev_tty_errno"], "ENXIO")
-            self.assertEqual(rep["readback"]["fds"], [0, 1, 2, 3] + ([142, 145] if ci else []))      # the report took the lowest free number
+            self.assertEqual(rep["readback"]["fds"], [0, 1, 2, 3] + ([142, 145] if ci else []))
             self.assertEqual(rep["cleanup"], "pgroup")
             self.assertTrue(rep["complete"])
             self.assertEqual(rep["exit"], 0)
@@ -764,7 +758,7 @@ class Stage2(Scratch):
         self.assertEqual(rep["readback"]["env_pass_unset"], ["NOT_SET_HERE"])
         out, rep = self.inspect({"cpu_quota": None})
         self.assertEqual(out["env"], ["GIT_NO_REPLACE_OBJECTS", "HOME", "PATH"])
-        self.assertNotIn("v" * 50, json.dumps(rep))              # values are never recorded
+        self.assertNotIn("v" * 50, json.dumps(rep))
         self.assertNotIn("SECRET_TOKEN", json.dumps(rep))
 
     def test_git_replace_objects_are_off_in_every_environment_the_launcher_builds(self):
@@ -773,7 +767,6 @@ class Stage2(Scratch):
         self.assertIn("GIT_NO_REPLACE_OBJECTS", rep["readback"]["env_names"])
         self.assertEqual(rep["readback"]["env_forced"], {"GIT_NO_REPLACE_OBJECTS": "1"})
         self.assertEqual(rep["warnings"], [])
-        # a declaration that sets it to another value, or passes it through, is overridden, and the report and the log say so
         for decl in ({"cpu_quota": None, "env_set": {"GIT_NO_REPLACE_OBJECTS": "0"}}, {"cpu_quota": None, "env_pass": ["GIT_NO_REPLACE_OBJECTS"]},
                      {"cpu_quota": None, "env_set": {"GIT_NO_REPLACE_OBJECTS": ""}}):
             with self.subTest(decl=decl):
@@ -785,13 +778,11 @@ class Stage2(Scratch):
                 self.assertEqual(rep["readback"]["env_forced"], {"GIT_NO_REPLACE_OBJECTS": "1"})
                 self.assertTrue(any("GIT_NO_REPLACE_OBJECTS" in w and "all the same" in w for w in rep["warnings"]), rep["warnings"])
                 self.assertIn("warning: verify.environment sets or passes GIT_NO_REPLACE_OBJECTS", r.stderr)
-        # the declaration that sets it to 1 is not overridden: nothing to say
         r, rep = self.run_cmd({"cpu_quota": None, "env_set": {"GIT_NO_REPLACE_OBJECTS": "1"}}, [sys.executable, "-I", "-c", INSPECT])
         self.assertEqual(json.loads(r.stdout)["replace"], "1")
         self.assertEqual(rep["warnings"], [])
 
     def test_a_forced_name_passed_and_not_set_by_the_caller_is_not_listed_unset(self):
-        # the caller does not have it and the declaration passes it: the launcher sets it all the same, so it is in env_names and not in env_pass_unset
         env = {k: v for k, v in os.environ.items() if k != "GIT_NO_REPLACE_OBJECTS"}
         r, rep = self.run_cmd({"cpu_quota": None, "env_pass": ["GIT_NO_REPLACE_OBJECTS", "NOT_SET_HERE"]}, [sys.executable, "-I", "-c", INSPECT], env=env)
         self.assertEqual(r.returncode, 0, r.stderr)
@@ -808,18 +799,15 @@ class Stage2(Scratch):
         self.assertIn("SUITE_SKIPS", rep["readback"]["env_names"])
         self.assertEqual(rep["readback"]["env_forced"], {"GIT_NO_REPLACE_OBJECTS": "1", "SUITE_SKIPS": skips})
         self.assertEqual(rep["warnings"], [])
-        self.assertFalse(os.path.exists(skips))                  # the launcher names the file; the caller makes it and the suite writes it
-        # a relative path is made absolute: the command may change its directory
+        self.assertFalse(os.path.exists(skips))
         r, rep = self.run_cmd({"cpu_quota": None}, show, extra=["--skips", "rel/skips"], cwd=self.path(""))
         self.assertEqual(r.stdout, os.path.join(os.path.realpath(self.path("")), "rel/skips") + "\n")
-        # a declaration that sets or passes the name does not move the report
         for decl in ({"cpu_quota": None, "env_set": {"SUITE_SKIPS": "/elsewhere"}}, {"cpu_quota": None, "env_pass": ["SUITE_SKIPS"]}):
             with self.subTest(decl=decl):
                 r, rep = self.run_cmd(decl, show, extra=["--skips", skips], env=dict(os.environ, SUITE_SKIPS="/outer"))
                 self.assertEqual(r.stdout, skips + "\n", r.stderr)
                 self.assertIn("warning: verify.environment sets or passes SUITE_SKIPS", r.stderr)
                 self.assertEqual(rep["readback"]["env_pass_unset"], [])
-        # without --skips the name is not there, whatever the caller has
         r, rep = self.run_cmd({"cpu_quota": None}, show, env=dict(os.environ, SUITE_SKIPS="/outer"))
         self.assertEqual(r.stdout, "None\n")
         self.assertEqual(rep["readback"]["env_forced"], {"GIT_NO_REPLACE_OBJECTS": "1"})
@@ -843,7 +831,7 @@ class Stage2(Scratch):
             self.assertEqual(rb["ci_fds"][0]["read"], "EAGAIN")
             report_fd = [fd for fd in rb["fds"] if fd not in (0, 1, 2) + tuple(numbers)]
             self.assertEqual(len(report_fd), 1, rb["fds"])
-            self.assertEqual(report_fd[0], min(set(range(3, 10)) - set(numbers)))      # the report takes the lowest free number
+            self.assertEqual(report_fd[0], min(set(range(3, 10)) - set(numbers)))
 
     def test_the_pipes_near_the_top_of_a_soft_limit_of_1024(self):
         import resource
@@ -925,10 +913,10 @@ class Stage2(Scratch):
         self.assertEqual((out["r"]["flags"], out["w"]["flags"]), ("04000", "01"))
         self.assertNotEqual(out["r"]["ino"], out["w"]["ino"])
         self.assertEqual(out["read_first"], "EAGAIN")
-        self.assertEqual(out["read_later"], "EAGAIN")                # never end-of-file, not after a pause either
+        self.assertEqual(out["read_later"], "EAGAIN")                # never end-of-file
         self.assertEqual(out["write1"], 1)
-        self.assertEqual(out["written"], 200000)                    # the parent drains: a full pipe does not block the suite
-        self.assertIn(142, out["grandchild"])                       # neither is close-on-exec
+        self.assertEqual(out["written"], 200000)                    # a full pipe must not block the suite
+        self.assertIn(142, out["grandchild"])
         self.assertIn(145, out["grandchild"])
         self.assertEqual(rep["readback"]["ci_fds"], [
             {"fd": 142, "kind": "pipe", "end": "read", "flags": "04000", "cloexec": False, "read": "EAGAIN"},
@@ -940,7 +928,7 @@ class Stage2(Scratch):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("write=0", r.stdout)
         self.assertIn("again=0", r.stdout)
-        self.assertRegex(r.stdout, r"SigIgn:\s0+\n")                 # SIGPIPE stays at its default
+        self.assertRegex(r.stdout, r"SigIgn:\s0+\n")
 
     def test_the_parent_holds_no_pipe_end_afterwards(self):
         r, rep = self.run_cmd({"cpu_quota": None, "fds": "ci-like"},
@@ -992,11 +980,10 @@ class Stage2(Scratch):
         self.assertNotIn("refused", rep)
         self.assertIn("warning", r.stderr)
         self.assertEqual(rep["waived"], ["tty"])
-        # a waiver for another part does not cover it
         os.unlink(self.path("ran"))
         r, rep = self.terminal_output("signals")
         self.assertEqual((r.returncode, rep["refused"]), (SE.REFUSED_STATUS, ["verify-env-tty"]))
-        self.assertEqual(rep["parts"]["signals"], "applied")                # the waiver is for a part that did not fail: it is applied
+        self.assertEqual(rep["parts"]["signals"], "applied")
         self.assertFalse(os.path.exists(self.path("ran")))
 
     def test_the_commands_exit_status_and_a_missing_command(self):
@@ -1039,15 +1026,15 @@ class Parent(Scratch):
         p = self.start(script, preexec_fn=hostile, restore_signals=False)
         self.ready(p)
         p.send_signal(signal.SIGHUP)                                # ignored on entry: neither handled nor forwarded
-        p.send_signal(signal.SIGINT)                                # ignored on entry too
-        p.send_signal(signal.SIGTERM)                               # forwarded; the command's trap answers
+        p.send_signal(signal.SIGINT)
+        p.send_signal(signal.SIGTERM)
         out, err = p.communicate(timeout=WAIT)
         self.assertEqual(p.returncode, 7, err)
         self.assertIn("term", out)
         self.assertFalse(os.path.exists(hup))
         rep = SE.read_report(self.report)
         self.assertEqual((rep["exit"], rep["complete"]), (7, True))
-        self.assertEqual(rep["readback"]["sig_ign"], "0")           # the suite itself still gets the default HUP
+        self.assertEqual(rep["readback"]["sig_ign"], "0")
 
     def test_a_hup_that_is_not_ignored_is_forwarded(self):
         hup = self.path("hup")
@@ -1102,7 +1089,7 @@ class StubSystemd(Scratch):
         self.assertEqual(len(calls), 2)
         self.assertEqual(calls[1], ["--user", "--scope", "--quiet", "--collect", "--expand-environment=no", "--slice=qargi-verify.slice",
                                     "-p", "CPUQuota=200%", "--", sys.executable, "-B", "-I", SCRIPT, "stage2", "--job-fd", "3"])
-        self.assertEqual(r.stdout.strip(), marker)                  # the command went through as text
+        self.assertEqual(r.stdout.strip(), marker)
         self.assertFalse(os.path.exists(self.path("injected")))
         self.assertFalse(os.path.exists(self.path("injected2")))
 
@@ -1121,7 +1108,7 @@ class StubSystemd(Scratch):
         self.assertEqual(rep["parts"]["fds"], "applied")
         self.assertIn(SE.SLICE, rep["details"][0]["found"])
         self.assertFalse(os.path.exists(self.path("ran")))
-        self.assertEqual(rep["cleanup"], "pgroup")                  # never the cgroup of a process that is not in a scope of ours
+        self.assertEqual(rep["cleanup"], "pgroup")
 
     def test_a_waived_cpu_that_fails_runs_and_records_it(self):
         env, log = self.fake_systemd()
@@ -1134,7 +1121,7 @@ class StubSystemd(Scratch):
         self.assertEqual(rep["parts"]["cpu"], "waived-failed")
         self.assertEqual(rep["codes"], ["verify-env-cpu-readback"])
         self.assertEqual(rep["waived"], ["cpu"])
-        self.assertTrue(alive(by.pid))                              # the bystander of the caller's own cgroup is untouched
+        self.assertTrue(alive(by.pid))
         self.assertIn("warning", r.stderr)
 
     def test_an_old_systemd_refuses_before_any_exec(self):
@@ -1183,13 +1170,12 @@ class StubSystemd(Scratch):
 
     def test_a_failed_scope_run_after_a_passing_one_leaves_no_stale_report(self):
         env, log = self.fake_systemd(mode="fail")
-        r, rep = self.run_cmd({"cpu_quota": None}, ["true"], env=env)         # a passing run writes a complete report at the path
+        r, rep = self.run_cmd({"cpu_quota": None}, ["true"], env=env)
         self.assertEqual((r.returncode, rep["complete"]), (0, True))
-        r, rep = self.run_cmd({"cpu_quota": "200%"}, ["false"], env=env)      # the same path; the scope cannot be made
+        r, rep = self.run_cmd({"cpu_quota": "200%"}, ["false"], env=env)
         self.assertEqual(r.returncode, 1)
         self.assertIsNone(rep, "the first run's report stands for the second")
         self.assertFalse(os.path.exists(self.report))
-        # a refusal of stage 1 replaces it too
         r, rep = self.run_cmd({"cpu_quota": None}, ["true"], env=env)
         self.assertTrue(rep["complete"])
         r, rep = self.run_cmd({"cpu_quota": "200%"}, ["true"], env=dict(os.environ, PATH=self.dir))
@@ -1272,13 +1258,13 @@ class RealScope(Scratch):
                 self.assertEqual(rb["cpu_weight"], weight)
             self.assertIn(SE.SLICE, rb["cgroup"].split("/"))
             self.assertTrue(rb["cgroup"].endswith(".scope"))
-            self.assertIn(rb["cgroup"], r.stdout)                  # the command ran in that cgroup
+            self.assertIn(rb["cgroup"], r.stdout)
             self.assertEqual(rep["cleanup"], "cgroup")
             self.assertEqual(rb["systemd"], systemd_version)
             with open(self.path("lpid")) as f:
                 pid = int(f.read())
             self.pids.append(pid)
-            self.assertIn(pid, [x["pid"] for x in rep["leftovers"]], rep["leftovers"])     # a setsid child is reached through the scope
+            self.assertIn(pid, [x["pid"] for x in rep["leftovers"]], rep["leftovers"])
             self.assertEqual(rep["survivors"], [])
             wait_until(lambda: not alive(pid), "the setsid leftover to be killed")
             self.assertTrue(rep["complete"])
@@ -1289,8 +1275,7 @@ class RealScope(Scratch):
             print("expected: the real-scope signal case did not run: %s" % why, file=sys.stderr)
             return
         got, spid = self.path("got"), self.path("spid")
-        # the child of its own session records TERM; the command itself waits for that record (at most a few seconds) before it ends, so
-        # the cleanup that follows cannot kill the child before it has answered
+        # the command waits for the child's TERM record, so the cleanup cannot kill the child before it has answered
         script = ("setsid bash -c 'trap \"touch %s; exit 0\" TERM; echo $$ > %s; sleep 300 & wait' >/dev/null 2>&1 & "
                   "while [ ! -s %s ]; do :; done; "
                   "trap 'i=0; while [ ! -e %s ] && [ $i -lt 5000 ]; do i=$((i+1)); sleep 0.001; done; exit 0' TERM; echo ready; wait"
@@ -1312,8 +1297,7 @@ class RealScope(Scratch):
         wait_until(lambda: not alive(self.pids[-1]), "the child to be gone")
 
 
-# the nested case: a launcher run (here with a stub systemd-run, so no scope of its own is made) inside a verify scope of an outer run. The
-# inner launcher must not take the outer run's scope for its own: a bystander of the outer scope is never signalled or killed.
+# nested: the inner launcher must never signal or kill a bystander of the outer run's scope
 NESTED = r"""
 import os, subprocess, sys
 d, script = sys.argv[1], sys.argv[2]
@@ -1338,7 +1322,7 @@ class Nested(Scratch):
         script = self.path("nested.py")
         with open(script, "w") as f:
             f.write(NESTED)
-        # the outer scope is the real one (the real systemd-run, by its path); inside it the inner launcher finds the stub first on PATH
+        # the outer scope is the real systemd-run; the inner launcher finds the stub first on PATH
         outer = [shutil.which("systemd-run"), "--user", "--scope", "--quiet", "--collect", "--slice=" + SE.SLICE, "--",
                  sys.executable, "-I", script, self.dir, SCRIPT]
         r = subprocess.run(outer, capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=WAIT * 2, env=env)
