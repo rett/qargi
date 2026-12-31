@@ -1,6 +1,5 @@
 #!/bin/bash
-# A merger that lands a squash: a commit with the tree of the merge and the parent O only, not (O, F). It is not the tested commit, so the
-# gate must report `mismatch` (fixture M10). Options: see common.sh.
+# It lands a commit with the tree of the merge and the parent O only, so the gate must report `mismatch`.
 # shellcheck source=common.sh
 . "$(dirname "${BASH_SOURCE[0]}")/common.sh"
 mg_parse "$@"

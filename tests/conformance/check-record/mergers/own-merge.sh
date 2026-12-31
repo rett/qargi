@@ -1,6 +1,5 @@
 #!/bin/bash
-# A merger that builds a merge commit of its own, with the parents (O, F) and the tree of the merge (with --other-tree: another one), and
-# lands that. The commit is not the tested one, so the gate must report `mismatch` (fixture M09). Options: see common.sh.
+# It lands a merge commit of its own with the right parents and tree. That is not the tested commit, so the gate must report `mismatch`.
 # shellcheck source=common.sh
 . "$(dirname "${BASH_SOURCE[0]}")/common.sh"
 mg_parse "$@"
