@@ -1,13 +1,7 @@
 #!/usr/bin/env python3
-"""Validate a request or a response of a provider adapter verb against lib/providers/adapter-schema.json.
+"""Validate a provider adapter verb's request or response against lib/providers/adapter-schema.json (a stdlib subset of JSON Schema).
 
-Usage: validate.py [--schema FILE] VERB request|response|error     reads one JSON value on stdin
-       exit 0 valid; 1 invalid (one problem per line on stdout); 2 usage or an unreadable schema
-As a library: check(value, node, root) -> [(path, message)]; problems(schema, verb, kind, value) -> [str].
-
-A stdlib subset of JSON Schema, enough for adapter-schema.json: type (a name or a list), enum, const, pattern, required,
-properties, additionalProperties (false or a schema), items, minItems, minLength, minimum, anyOf and a local $ref.
-Run isolated: python3 -I."""
+Usage: validate.py [--schema FILE] VERB request|response|error < JSON; exit 0 valid, 1 invalid (one problem per line), 2 usage or an unreadable schema."""
 import json
 import os
 import re
@@ -92,7 +86,6 @@ def check(v, s, root, path="$"):
 
 
 def problems(schema, verb, kind, value):
-    """The problems of value as the request, the response or the error body of verb; a missing verb or kind is a problem."""
     if kind == "error":
         node = schema["error"]
     else:

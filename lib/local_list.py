@@ -1,23 +1,8 @@
 #!/usr/bin/env python3
-"""The part of `qargi local list` that reads processes and builds a document: the STATE of each run, and the JSON of --json (kind qargi-local-list).
+"""local_list.py states|json|json-lanes: the STATE of each run of `qargi local list`, and the document of its --json (kind qargi-local-list).
 
-  local_list.py states            read run directories (NUL-ended) on standard input, print for each, NUL-ended, the directory, its STATE and its lock wait (whole seconds)
-  local_list.py json              read the rows of the list (one line each, fields separated by a tab) on standard input, print the document of the runs
-  local_list.py json-lanes        print the document of the lanes (what `local list --lanes` prints as text)
-
-STATE is display only, derived from RUN/dispatch.json (what the runner of `qargi local run` wrote) and from the runner's process; nothing is signalled, nothing is
-written, and nothing of it decides what verify, clean or apply do:
-
-  prepared   the run has no dispatch.json: it was prepared, and no `qargi local run` has started it (a run of an in-session member is always this)
-  waiting    the runner is alive and its record says waiting_since: it waits for the lane or for the lock of a refresh
-  running    the runner is alive and does not wait (the member runs, or the runner is making ready: no member is recorded yet)
-  ended      the record says the run ended (any outcome), or it says running and its runner is gone (a runner that was killed)
-  unknown    the record cannot be read or understood, or the runner cannot be compared with a process (no /proc)
-
-The runner is alive when the process with its pid has the start token the record names (runner_start, field 22 of /proc/PID/stat, as lib/lane.py compares it, so a
-pid that was reused is not the runner); a record written before the token was kept is compared by the runner's command line, which names local_run.py and the run
-(lib/local_run.py proc_of_run). The files of a run are a member's to write: every value read from one is checked for its type and nothing else is believed.
-Run as python3 -I lib/local_list.py; standard library only (lib/local_run.py is imported for the command line of a record with no start token)."""
+STATE is display only: nothing decides by it. The files of a run are a member's to write, so every value read from one is checked. `states` reads NUL-ended run
+directories and prints directory, STATE and lock wait, each NUL-ended."""
 import json
 import math
 import os
@@ -26,7 +11,7 @@ import sys
 
 HERE = os.path.dirname(os.path.realpath(__file__))
 sys.path.insert(0, HERE)
-import lane as LN  # noqa: E402
+import lane as LN
 
 KIND = "qargi-local-list"
 SCHEMA = 1
@@ -35,8 +20,7 @@ STATES = ("prepared", "waiting", "running", "ended", "unknown")
 
 
 def read_record(run):
-    """(record, why): the JSON object of RUN/dispatch.json (a regular file, never a link, at most MAX_RECORD bytes), or (None, 'absent') when there is none, or
-    (None, 'unreadable') when there is one that cannot be read as an object."""
+    """(record, ''), (None, 'absent') or (None, 'unreadable')."""
     path = os.path.join(run, "dispatch.json")
     try:
         st = os.lstat(path)
@@ -63,14 +47,14 @@ def read_record(run):
 
 
 def whole_seconds(value):
-    """The seconds of a wait as a whole number, rounded up (a wait of a fraction of a second is 1); 0 for anything that is not a finite number of 0 or more."""
+    """Rounded up; 0 for anything that is not a positive finite number."""
     if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value <= 0:
         return 0
     return min(int(math.ceil(value)), 2 ** 31)
 
 
 def runner_alive(rec, run):
-    """True or False, or None when the runner cannot be compared with a process: the pid and its start token of the record, else the command line of the runner."""
+    """None when it cannot be told. By pid and start token, so a reused pid is not the runner; by command line when the record has no token."""
     pid = rec.get("runner")
     if isinstance(pid, bool) or not isinstance(pid, int) or pid <= 1:
         return None
@@ -82,12 +66,12 @@ def runner_alive(rec, run):
     try:
         import local_run
         return bool(local_run.proc_of_run(pid, os.path.realpath(run), "runner"))
-    except Exception:                                   # a runner found by its command line is a best effort: any failure is "cannot tell"
+    except Exception:                                   # best effort: any failure is "cannot tell"
         return None
 
 
 def state_of(run):
-    """(STATE, whole seconds the runner waited for a lock) of the run directory."""
+    """(STATE, whole seconds the runner waited for a lock)."""
     rec, why = read_record(run)
     if rec is None:
         return ("prepared" if why == "absent" else "unknown"), 0
@@ -126,7 +110,6 @@ def text_or_none(value):
 
 
 def row_of(fields):
-    """The row of the document from the 12 fields of a line of the list (a malformed line is a defect of qargi, not of a run)."""
     if len(fields) != 12:
         raise ValueError("a row of the list has %d fields, not 12" % len(fields))
     run, role, slug, age, applied, merged, runtime, state, waited, repo, gone, saved = fields
@@ -138,7 +121,6 @@ def row_of(fields):
 
 
 def lanes_rows(now=None):
-    """The lanes of `local list --lanes` as rows of the document (lib/lane.py lanes_data)."""
     import time
     now = now or time.time()
     out = []
@@ -155,7 +137,7 @@ def document(mode, rows):
 
 
 def checked_text(doc):
-    """The text of the document, checked against the registry file of its kind before anything is printed (R-J9): (text, None), or (None, why)."""
+    """(text, None), or (None, why)."""
     import jsonkind as K
     try:
         text = json.dumps(doc, sort_keys=True, ensure_ascii=True, indent=1, allow_nan=False) + "\n"

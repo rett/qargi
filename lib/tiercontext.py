@@ -1,17 +1,9 @@
 #!/usr/bin/env python3
-"""What a session or a task is told about the memory tiers. Read-only: nothing here writes to a tier or to any store.
+"""What a session or a task is told about the memory tiers. Read-only, and a failure is a row of the result, never an exception to the caller.
 
-  python3 -I tiercontext.py hook   --project P [--role R] [--cap N]        JSON {context, files, tiers, cloud_why, why}; at most N characters (default CAP)
-  python3 -I tiercontext.py packet --project P --role R [--repo-tier DIR] [--checkout REPO]   the dispatch context packet
-  python3 -I tiercontext.py repo-rel --project P                           the repo tier's path inside the checkout
-
-The SessionStart hook (lib/hook.sh) composes, in the order of tiers.ORDER, the README of the highest tier that has one,
-then per tier its two indexes (/shared/INDEX.md, /roles/R/INDEX.md) and the notes those indexes mark `always`, then the
-reference store's. A directory tier is read from disk, only those paths: each must pass membackend.path_problem, be a note
-(or one of the fixed index paths), stay inside the tier root's realpath, and not be a symlink; at most per_file+1 bytes
-are read. A cloud tier and the reference store are read with `ant ... list --view basic` and `retrieve` of the wanted
-paths only, each call under a 4 s timeout and the whole under a deadline; QARGI_CANON_FIXTURE_DIR replaces ant.
-Whatever fails is reported in the tier's row; the module never raises to its caller. Importing it creates nothing."""
+  python3 -I tiercontext.py hook   --project P [--role R] [--cap N]        JSON {context, files, tiers, cloud_why, why}
+  python3 -I tiercontext.py packet --project P --role R [--repo-tier DIR] [--checkout REPO]
+  python3 -I tiercontext.py repo-rel --project P                           the repo tier's path inside the checkout"""
 import json, os, re, shutil, subprocess, sys, threading, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -20,7 +12,7 @@ if HERE not in sys.path:
 import canon, membackend, paths, tiers
 
 PER_FILE = 4000
-PART_MIN = 1000                                                    # a file that does not fit whole is cut to the room that is left when this much of it fits
+PART_MIN = 1000                                                    # a file that does not fit whole is cut when at least this much of it fits
 CAP = 16000
 PACKET_CAP = 3000
 CALL_TIMEOUT = 4
@@ -34,7 +26,7 @@ def _role_index(role):
 
 
 def always_refs(index_path, content):
-    """[(note path, row text)] of the rows of an index whose Load cell is `always`; unsafe or non-note refs are dropped."""
+    """[(note path, row text)]; unsafe or non-note refs are dropped."""
     out = []
     base = index_path.rsplit("/", 1)[0]
     for m in canon.ROW.finditer(content or ""):
@@ -48,10 +40,8 @@ def always_refs(index_path, content):
     return out
 
 
-# ---- directory tiers
-
 def _read_dir_file(root, path, limit):
-    """-> (text, size) | ("", None) when not usable | (None, size) when not UTF-8. root is a realpath."""
+    """(text, size), ("", None) when not usable, (None, size) when not UTF-8. root is a realpath."""
     if membackend.path_problem(path):
         return "", None
     f = os.path.join(root, *path[1:].split("/"))
@@ -92,7 +82,7 @@ def _count_notes_dir(root):
 
 
 def _dir_tier(t, role, limit, light):
-    """-> (row, files, notloaded, meta) for one directory tier."""
+    """(row, files, notloaded, meta)."""
     row = dict(t, status="missing", detail="(not initialised)", notes=None, why="")
     files, nl, meta = [], [], {}
     loc = t.get("location") or ""
@@ -141,8 +131,6 @@ def _dir_tier(t, role, limit, light):
     return row, files, nl, meta
 
 
-# ---- cloud stores
-
 def _ant_json(ant, args, timeout):
     r = subprocess.run([ant, "beta:memory-stores:memories"] + args, capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL)
     if r.returncode != 0:
@@ -151,7 +139,7 @@ def _ant_json(ant, args, timeout):
 
 
 def _cloud_store(t, role, ant, deadline, light):
-    """-> (row, files, notloaded, meta, why). Never raises."""
+    """(row, files, notloaded, meta, why). Never raises."""
     store = t.get("store_id") or ""
     row = dict(t, status="missing", detail="(no memory store recorded)", notes=None, why="")
     files, nl, meta = [], [], {}
@@ -231,10 +219,8 @@ def _cloud_store(t, role, ant, deadline, light):
     return row, files, nl, meta, ""
 
 
-# ---- the repo tier's uncommitted changes
-
 def repo_rel(answers):
-    """The repo tier's path relative to the checkout, or None when the project has no checkout."""
+    """None when the project has no checkout."""
     rp = ((answers or {}).get("repo") or {}).get("path") or ""
     if not rp:
         return None
@@ -245,7 +231,7 @@ def repo_rel(answers):
 
 
 def branch_of(checkout):
-    """The branch checked out in a work tree, or the words for a detached HEAD; '' when git cannot say."""
+    """'' when git cannot be run; a branch it does not name reads as a detached HEAD."""
     if not checkout or not shutil.which("git") or not os.path.isdir(checkout):
         return ""
     try:
@@ -256,7 +242,7 @@ def branch_of(checkout):
 
 
 def dirty_count(checkout, rel):
-    """Number of paths with uncommitted changes under rel in the checkout; 0 when git is missing or anything fails."""
+    """0 also when git is missing or anything fails."""
     if not checkout or not rel or not shutil.which("git") or not os.path.isdir(checkout):
         return 0
     try:
@@ -269,11 +255,8 @@ def dirty_count(checkout, rel):
     return len([ln for ln in r.stdout.splitlines() if ln.strip()])
 
 
-# ---- collect, compose, packet
-
 def collect(answers, project, role, ant, deadline, repo_tier=None, checkout=None, per_file=PER_FILE, light=False):
-    """-> {project, role, rows, files:[(tier,label,path,text)], notloaded:[(tier,path,why)], meta, reference, repo_dirty,
-    repo_rel, cloud_why}. light skips the READMEs, the always notes and the reference store (the packet needs the indexes only)."""
+    """light skips the READMEs, the always notes and the reference store: the packet needs only the indexes."""
     answers = answers or {}
     role = role or "lead"
     tl = tiers.resolve(answers, project)
@@ -348,7 +331,7 @@ def collect(answers, project, role, ant, deadline, repo_tier=None, checkout=None
             meta.update({("reference", p): v for (_t, p), v in m.items()})
     elif ref_id:
         reference["status"] = "not read"
-    # one README: from the highest present tier that has one
+    # only the README of the highest present tier that has one
     chosen = next((x[0] for x in files if x[2] == README), None)
     files = [x for x in files if x[2] != README or x[0] == chosen]
     ordered = [x for x in files if x[2] == README]
@@ -423,8 +406,7 @@ def _where(where, path):
 
 
 def compose(c, cap=CAP, per_file=PER_FILE):
-    """-> (text, number of files loaded). The whole text stays within cap. The files keep their order: the first that does not fit whole is cut to the room that is
-    left, when at least PART_MIN characters of it fit; it and the later ones are listed after the files otherwise."""
+    """(text, number of files loaded): the files loaded are always the first ones."""
     head = _head(c)
     secs = [(f, _section(c, f, per_file)) for f in c["files"]]
     nl = ["not loaded (%s): %s %s" % (why, t, p) for t, p, why in c["notloaded"]]
@@ -449,8 +431,7 @@ def compose(c, cap=CAP, per_file=PER_FILE):
 
 
 def packet(c, role, cap=PACKET_CAP):
-    """The text of the dispatch packet; empty when no tier exists at all (every row is missing): there is nothing to tell. Only the tiers that exist are listed:
-    a member has nothing to read in a missing one."""
+    """Empty when no tier exists. A missing tier is not listed: a member has nothing to read there."""
     present = [r for r in c["rows"] if r["status"] != "missing"]
     if not present:
         return ""
@@ -481,8 +462,6 @@ def packet(c, role, cap=PACKET_CAP):
         room -= len(a) + 1
     return "\n".join(lines + tail)
 
-
-# ---- command line
 
 def _grant(prj, role):
     if role != "lead":
@@ -539,9 +518,9 @@ def main(argv):
         cap = int(a["--cap"]) if a.get("--cap", "").isdigit() else CAP
         text, n = compose(c, cap=cap)
         why = ""
-        if len(text) > cap:                                        # the head alone is too long for the room the runtime leaves
+        if len(text) > cap:                                        # the head alone is too long
             text, n, why = "", 0, "no room for them in the start text"
-        used = {f[0] for f in c["files"][:n]} - {"reference"}      # the files that fit are the first n; the reference store is not a tier
+        used = {f[0] for f in c["files"][:n]} - {"reference"}      # the reference store is not a tier
         print(json.dumps({"context": text, "files": n, "tiers": len(used), "cloud_why": c["cloud_why"], "why": why}))
         return 0
     c = collect(answers, prj, role, ant, time.time() + 6, repo_tier=a.get("--repo-tier"), checkout=a.get("--checkout"), light=True)

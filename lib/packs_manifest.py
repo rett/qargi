@@ -1,45 +1,10 @@
 #!/usr/bin/env python3
-"""`qargi packs manifest`: the pack manifest, one record for each pack of the library (or for each pack a role gets), read only.
+"""`qargi packs manifest`: one record for each pack of the library, or with --scope for each pack a role gets; read only (kind qargi-pack-manifest).
 
   packs_manifest.py PACKS [--json] [--scope PROJECT ROLE --conf CONF]
-      without --scope every pack of the library; with it the packs the role gets: those linked at a scope that reaches it (PACKS/links.json),
-      less its packs_off (CONF/projects/PROJECT.json), less what the compatibility filter of lib/packs_check.py skips, decided from the records
-      read here (role_packs, usable): no record is opened by its path, so a pipe at a record's name blocks nothing
-
-For each pack: its name and kind, its compatible_providers, the content hash that approval stores (16 hex digits, lib/packs_check.py), the full
-SHA-256 of its files (content_sha256, below), its files, its origin, and its approval as `check` reports it. The document is of the kind
-qargi-pack-manifest (lib/kinds/qargi-pack-manifest.json), checked against its registry file before it is printed.
-
-The pack is read once, through descriptors: the library's directory is opened, then `skills` or `tools` from it, the pack from that, and
-every directory and file below it from the directory above it, each without following a link (O_NOFOLLOW); nothing is opened again by its
-path. That one collection gives the files, their SHA-256 and exec bits, content_sha256 and the content hash that approval stores (the hash
-of lib/packs_check.py, computed here from the same bytes and modes, never by a second walk). Every file is read through a descriptor that is
-still the entry the listing judged (device and inode), and its fstat before and after the read must agree (inode, mode, links, size, times),
-as must the fstat of each directory before and after its walk and the record's: an entry that changed while it was read is refused
-(`changed`), and the approval is then `unverified`. A symbolic link is listed as a refused entry and never read, nor is anything it points to;
-a special file (a pipe, a socket, a device) is refused and never opened for reading, so a pipe cannot block the verb. A name that is not
-valid UTF-8 or holds a control character is refused too (its path is written out with the bytes escaped), as is a directory deeper than
-MAX_DEPTH (31, so that no path has more than 32 parts): neither is read, so the content hash, which would need them, is not computed (null, approval `unverified`). The pack is not
-modified, no lock is taken, nothing is written, and nothing is printed of a file but its path, its size and its SHA-256: no file content, no
-credential, no path outside the library.
-
-content_sha256 is the SHA-256 (64 hex digits) of the text that holds one line for each regular file that was read, sorted by the bytes of its
-path, `<exec bit> <sha256 of the file> <path>` and a newline: the exec bit is 1 when the file's mode has an execute bit (user, group or other),
-else 0; the path is relative to the pack's directory with `/` between its parts; the top-level .pack.json (the record, which holds the approval)
-is left out, as it is in the content hash. For a tool pack the one file is its JSON file, its path the name of that file. A refused entry is
-no line of the text; a pack with one is not described whole by its hash, and every reader looks at `refused` before it trusts it.
-
-content_sha256 is superseded by manifest_sha256 and stays as it is for one release. manifest_sha256 is the hash of the shared rule that
-manifest_rule names, skill-manifest/1: the SHA-256 of the text with one line `path TAB sha256 TAB exec LF` for each file, sorted by the bytes of
-its path, exec being 1 when the OWNER's execute bit of the file's mode (as the descriptor gives it) is set and 0 when it is not (the owner_exec
-of a file row; `exec` stays the any-bit that content_sha256 uses). A path is printable ASCII (0x20-0x7e) without a double quote, backslash, `<`,
-`>` or `&`, relative, with no empty, `.` or `..` part, and no two paths differ only by ASCII case. A directory name counts too: no two names (a path or a directory above it)
-differ only by ASCII case, and none is both a file and a directory (file-dir-conflict); a path has at most 32 parts (too-deep). A file that breaks it is refused as
-non-ascii, bad-char, bad-path, case-collision (every file under a colliding name), file-dir-conflict or too-deep, though it was read, keeps its SHA-256 and still has its line in
-content_sha256. A pack with no file is refused as empty-pack. A pack with any refused entry, of any reason, has manifest_sha256 null.
-
-Exit status: 0 with the document or the text, 2 for a wrong call, 1 when what the document needs cannot be read (Failure) or standard output
-cannot take the text, 70 for a document that breaks its registry file."""
+Everything is read once, through descriptors, following no link and opening no special file; what changed while it was read is refused. manifest_sha256 is the hash of
+skill-manifest/1 (apply_manifest_rule), null when any entry is refused; content_sha256 is superseded by it.
+Exit status: 0, 2 a wrong call, 1 something needed cannot be read, 70 the document breaks its registry file."""
 import errno
 import hashlib
 import json
@@ -50,19 +15,19 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-import packs_check as C  # noqa: E402
-import packs_compat  # noqa: E402
-import packs_origin as PO  # noqa: E402
+import packs_check as C
+import packs_compat
+import packs_origin as PO
 
 KIND = "qargi-pack-manifest"
 SCHEMA = 1
 MANIFEST_RULE = "skill-manifest/1"
-FORBIDDEN = frozenset('"\\<>&')      # printable ASCII a path of skill-manifest/1 may not hold
+FORBIDDEN = frozenset('"\\<>&')      # printable ASCII that a skill-manifest/1 path may not hold
 SLUG = re.compile(r"[a-z0-9][a-z0-9-]{0,40}\Z")
-MAX_PARTS = 32                       # the most parts (names between slashes) a path of skill-manifest/1 has: a file at the 33rd is refused
-MAX_DEPTH = MAX_PARTS - 1            # directories below the pack's own that are entered (a file in one is at most MAX_PARTS parts); deeper is refused, not followed
+MAX_PARTS = 32                       # of a skill-manifest/1 path
+MAX_DEPTH = MAX_PARTS - 1
 CHUNK = 1 << 20
-RECORD_MAX = 16 << 20                # a record is read whole (the approval hash covers what it declares); a larger one is refused
+RECORD_MAX = 16 << 20                # read whole, since the approval hash covers what it declares
 DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
 FILE_FLAGS = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
 CONTROL = re.compile(r"[\x00-\x1f\x7f]")
@@ -71,7 +36,6 @@ TOKEN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._@+:/-]{0,199}")
 
 
 def shown(rel):
-    """The path as the document carries it: valid UTF-8 as it is, other bytes and control characters written as \\xNN."""
     text = os.fsencode(rel).decode("utf-8", "backslashreplace")
     return CONTROL.sub(lambda m: "\\x%02x" % ord(m.group()), text)
 
@@ -89,7 +53,6 @@ def entry(path, sha=None, exec_bit=False, size=None, refused=None, owner_exec=Fa
 
 
 class Item:
-    """One entry of a pack's collection: what the files list shows, and what the content hash needs (its kind, links, link target, entries)."""
     __slots__ = ("rel", "kind", "nlink", "sha", "exec_bit", "size", "refused", "target", "kids", "listed", "owner_exec")
 
     def __init__(self, rel, kind=b"U", nlink=1, sha=None, exec_bit=False, size=None, refused=None, target=b"", kids=None, listed=True,
@@ -98,8 +61,7 @@ class Item:
         self.refused, self.target, self.kids, self.listed, self.owner_exec = refused, target, kids, listed, owner_exec
 
     def blocks_hash(self):
-        """True when the content hash needs what this entry did not give: its bytes (a file not read), its name (an unsafe one) or what is below it.
-        A link, a special file and an empty directory give all it needs (their kind, links, name and a link's target), though they are refused."""
+        """A link, a special file and an empty directory are refused, yet give the content hash all it needs."""
         return self.refused not in (None, "symlink", "not-regular", "empty-dir")
 
     def row(self):
@@ -107,7 +69,7 @@ class Item:
 
 
 def ident(st):
-    """What must not change while an entry is read: the file it is, its type and mode, its links, its size and its times."""
+    """What must not change while an entry is read."""
     return (st.st_dev, st.st_ino, st.st_mode, st.st_nlink, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
 
 
@@ -116,9 +78,8 @@ def same_file(a, b):
 
 
 def read_at(dir_fd, name, lst, limit=None, one_link=False):
-    """Read the regular file NAME below DIR_FD, which lstat saw as LST: (why it is refused or None, its fstat, sha256 hex, size, its bytes when a
-    LIMIT is given). The descriptor must still be the entry LST judged, and its fstat after the read must be the one before it. ONE_LINK (a file
-    of a pack, or its record): a file with another name too is refused as hard-link and not read, since it can be changed through that name."""
+    """(why refused or None, fstat, sha256, size, bytes when limit is given). The descriptor must still be the entry lstat judged. one_link: a file with a second name
+is refused, since it can be changed through that name."""
     try:
         fd = os.open(name, FILE_FLAGS, dir_fd=dir_fd)
     except OSError as e:
@@ -153,9 +114,7 @@ def read_at(dir_fd, name, lst, limit=None, one_link=False):
 
 
 def walk_dir(dfd, prefix, depth, items):
-    """Every entry below the open directory DFD into ITEMS, each one by lstat first: a link and a special file are refused, a directory is entered.
-    Returns the number of names the directory holds (None when it cannot be listed); a directory whose fstat changed during its walk adds a
-    `changed` entry."""
+    """The number of names, or None when the directory cannot be listed; one that changed during its walk adds a `changed` entry."""
     before = os.fstat(dfd)
     try:
         names = sorted(os.listdir(dfd))
@@ -165,7 +124,7 @@ def walk_dir(dfd, prefix, depth, items):
     for name in names:
         rel = prefix + name
         if not prefix and name == ".pack.json":
-            continue                 # the record: it holds the approval and is no file of the pack's content (Record reads it)
+            continue                 # it holds the approval and is no content; Record reads it
         if not safe_name(name):
             items.append(Item(rel, refused="unsafe-name"))
             continue
@@ -198,7 +157,7 @@ def walk_dir(dfd, prefix, depth, items):
                 d = Item(rel, kind, st.st_nlink, listed=False)
                 items.append(d)
                 d.kids = walk_dir(sub, rel + "/", depth + 1, items)
-                if d.kids == 0:              # listed, as the content hash covers it, and refused: qargi takes in no pack with one
+                if d.kids == 0:              # the content hash covers it, but qargi takes in no pack with one
                     d.listed, d.refused = True, "empty-dir"
             finally:
                 os.close(sub)
@@ -214,9 +173,7 @@ def walk_dir(dfd, prefix, depth, items):
 
 
 class Record:
-    """The pack's record (.pack.json), read once through the descriptor of the directory that holds it. data is what packs_check._record gives
-    for it (MISSING when there is none, BAD when it is no clean JSON document); refused says why it was not read when it is there but no plain
-    file, could not be read, or changed."""
+    """data as packs_check._record gives it; refused: why it is there but was not read."""
 
     def __init__(self, dir_fd, name, label):
         self.dir_fd, self.name, self.label = dir_fd, name, label
@@ -245,8 +202,7 @@ class Record:
             self.data = C.BAD
 
     def check_unchanged(self):
-        """Refuse the record as `changed` when it is no longer the one read (asked after the pack's walk, so the approval binds the collection it
-        was read with)."""
+        """Ask after the pack's walk, so that the approval binds the collection it was read with."""
         if self.refused:
             return
         try:
@@ -260,7 +216,6 @@ class Record:
             self.refused = "changed"
 
     def ask(self, args):
-        """jq on the record's text, for the values the plain code of packs_check does not read."""
         return C.jq(args, text=self.raw.decode("utf-8", "surrogateescape"))
 
     def row(self):
@@ -268,9 +223,7 @@ class Record:
 
 
 def approval_hash(kind, items, rec):
-    """The content hash of lib/packs_check.py (content_hash) of the collection ITEMS with the record REC, computed from what was read; None when the
-    collection does not hold what the hash needs (a file not read, an unsafe name, an entry below the depth limit, an entry or a record that
-    changed or could not be read)."""
+    """packs_check.content_hash, computed from what was read; None when something it needs was not."""
     if rec.refused or any(it.blocks_hash() for it in items):
         return None
     regs = [it for it in items if it.kind == b"f" and it.refused is None]
@@ -280,7 +233,7 @@ def approval_hash(kind, items, rec):
         for name in sorted(by_name, key=C.coll):
             esc, name_shown = C.sha256sum_name(name)
             lines.append((b"\\" if esc else b"") + by_name[name].encode() + b"  " + name_shown + b"\n")
-        if not lines:                      # sha256sum of nothing read its empty standard input
+        if not lines:                      # packs_check.content_hash hashes empty input then
             lines.append(hashlib.sha256(b"").hexdigest().encode() + b"  -\n")
         h = hashlib.sha256(b"".join(lines)).hexdigest()[:16]
         odd = [it.kind + b" " + str(it.nlink).encode() + b" " + os.fsencode(it.rel) + b" -> " + it.target for it in items
@@ -303,8 +256,7 @@ def approval_hash(kind, items, rec):
 
 
 def collect(kind, kind_fd, name):
-    """(items, record, whether the pack's own path is refused) of the pack NAME below the open directory KIND_FD (skills or tools), read once;
-    None when there is no such entry."""
+    """(items, record, whether the pack's own path is refused), or None when there is no such entry."""
     base = name if kind == "skill" else name + ".json"
     root = "." if kind == "skill" else base
     try:
@@ -345,9 +297,7 @@ def content_sha256(files):
 
 
 def path_problem(path):
-    """Why PATH (a file's path, as the document carries it) breaks the path rule of skill-manifest/1, or None: only printable ASCII 0x20-0x7e
-    (non-ascii), none of FORBIDDEN (bad-char), and relative with `/` between its parts and no empty, `.` or `..` part, so that nothing a path
-    normalisation would change is left (bad-path), and at most MAX_PARTS parts (too-deep). A control character is `unsafe-name`, found where the directory is listed."""
+    """None when it fits. A control character is found where the directory is listed (`unsafe-name`)."""
     if not all(0x20 <= ord(c) <= 0x7e for c in path):
         return "non-ascii"
     if any(c in FORBIDDEN for c in path):
@@ -363,18 +313,13 @@ def ascii_fold(path):
 
 
 def names_of(path):
-    """The path and each directory name above it (its prefixes): `a/b/c` is a/b/c, a/b and a."""
     parts = path.split("/")
     return ["/".join(parts[:i]) for i in range(1, len(parts) + 1)]
 
 
 def apply_manifest_rule(files):
-    """Mark in FILES (rows, in place) the files that were read but break the rule of skill-manifest/1: path_problem; a name that is a file and a
-    directory (file-dir-conflict: `a` and `a/b`, every file concerned); and names, a file's path or a directory name above it, that differ only by
-    ASCII case (case-collision, every file under any of them: `Docs/a` with `docs/b`, the file `A` with `a/x`; none is the one to keep). A pack with
-    no entry at all is refused as empty-pack. The row keeps what was read (SHA-256, exec bits, size); only `refused` says why the manifest does not
-    take it. Returns the skill-manifest/1 hash: None when any entry is refused, for any reason, else the SHA-256 of the lines
-    `path TAB sha256 TAB exec LF`, sorted by the bytes of the path, exec being 1 when the owner's execute bit is set and 0 when it is not."""
+    """Sets `refused` in place and returns the skill-manifest/1 hash, None when any entry is refused. Names compare as prefixes too, so `Docs/a` collides with `docs/b`,
+and every file under a colliding name is refused. Here exec is the owner's bit only."""
     for f in files:
         if f["refused"] is None:
             f["refused"] = path_problem(f["path"])
@@ -403,7 +348,6 @@ def apply_manifest_rule(files):
 
 
 def checked(check, v):
-    """V when the validator of lib/packs_origin.py CHECK takes it as it is (an import refuses anything else), else None."""
     try:
         got = check(v, "manifest")
     except PO.Refused:
@@ -412,15 +356,11 @@ def checked(check, v):
 
 
 def token(v):
-    """V when it is a plain token (an id or a version), else None."""
     return v if isinstance(v, str) and TOKEN.fullmatch(v) else None
 
 
 def origin_of(rec):
-    """The origin the record names, or None when it names none. Only the fields of its type are given, and only values that the validators
-    of an import (lib/packs_origin.py) take: an https URL with no user, password, query or fragment, a strict ref, a 40-hex commit, a
-    relative path in the source; an id or a version is a plain token. Anything else is null, so no credential, no absolute local path (the
-    `source` of a dir origin is never given) and no line break reaches the document. A type that is no word is `unknown`."""
+    """Only values an import's validators take; anything else is null, so that no credential and no absolute local path reaches the document."""
     d = rec.data
     if not (isinstance(d, dict) and "origin" in d):
         return None
@@ -442,7 +382,6 @@ def origin_of(rec):
 
 
 def compat_of(rec):
-    """The record's compatible_providers when packs_compat takes it as a declaration (runtime or family names, or any), else None."""
     try:
         v = json.loads(C.compat_from(rec.data, rec.ask) or "null")
     except (ValueError, RecursionError):
@@ -451,7 +390,7 @@ def compat_of(rec):
 
 
 def pack_of(kind_fd, kind, name):
-    """The row of the pack, or None when the library holds no such pack. Everything in it comes from one collection (collect)."""
+    """None when the library holds no such pack."""
     got = collect(kind, kind_fd, name) if kind_fd is not None else None
     if got is None:
         return None
@@ -460,13 +399,13 @@ def pack_of(kind_fd, kind, name):
     if rec is not None and rec.refused:
         files.append(rec.row())
     files.sort(key=lambda e: e["path"].encode("utf-8"))
-    content = content_sha256(files)        # before the manifest rule: it is what it was, a line for each file that was read
+    content = content_sha256(files)        # before the manifest rule, which refuses files that content_sha256 still covers
     manifest = apply_manifest_rule(files)
     record_ok = rec is not None and not rec.refused
     have = None if root_refused or rec is None else approval_hash(kind, items, rec)
     want = C.approved_from(rec.data, rec.ask) if record_ok else ""
     if not record_ok:
-        approval = "unverified"          # the pack's own path or its record is there but was not read: whether it is approved is not known
+        approval = "unverified"          # it is there but was not read: whether the pack is approved is not known
     elif not want:
         approval = "unapproved"
     else:
@@ -478,13 +417,11 @@ def pack_of(kind_fd, kind, name):
 
 
 class Failure(Exception):
-    """What the manifest cannot be made without: the verb fails (exit 1) with this sentence, and prints no document."""
+    """Exit 1, no document."""
 
 
 class Library:
-    """The library's directory, opened once as the configuration names it (the trusted anchor), and its skills and tools directories opened from
-    it without following a link. A part that is not there is None: an empty library is one whose parts are missing or empty, nothing else.
-    A part that is there but cannot be opened or listed (no permission, a link, no directory) is a Failure, never an empty list."""
+    """A missing part is None (an empty library); one that is there but cannot be opened is a Failure, never an empty list."""
 
     def __init__(self, packs):
         self.fds = {"skill": None, "tool": None}
@@ -505,7 +442,6 @@ class Library:
                 raise Failure("the %s directory of the pack library cannot be read (%s)" % (sub, why)) from None
 
     def names(self):
-        """[(kind, name)] of the library, skills then tools, each in the order of their names."""
         res = []
         for kind in ("skill", "tool"):
             if self.fds[kind] is None:
@@ -522,8 +458,7 @@ class Library:
 
 
 def read_json_at(dir_fd, name, what):
-    """The JSON document NAME below DIR_FD, read once through a descriptor without following a link or blocking; None when there is none. Failure
-    when it is no plain file, cannot be read, changed while it was read or is no JSON document."""
+    """None when there is none; Failure when it is no plain file, changed while it was read or is no JSON."""
     try:
         lst = os.stat(name, dir_fd=dir_fd, follow_symlinks=False)
     except FileNotFoundError:
@@ -542,7 +477,6 @@ def read_json_at(dir_fd, name, what):
 
 
 def project_answers(conf, project):
-    """The project's stored answers (CONF/projects/PROJECT.json), read through a descriptor; None when there are none."""
     try:
         fd = os.open(os.path.join(conf, "projects"), os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
     except FileNotFoundError:
@@ -559,9 +493,7 @@ def project_answers(conf, project):
 
 
 def role_packs(lib, answers, project, role):
-    """[(kind, name)] of the packs the role gets: what `effective` of lib/packs.sh prints (every pack linked at a scope that reaches the role, less
-    the role's packs_off), read from links.json through the library's descriptor. A link whose pack is no KIND:NAME is validated before anything
-    is looked up, and fails the verb, as does a links.json that is not the document qargi writes."""
+    """What `effective` of lib/packs.sh prints. A malformed link fails the verb."""
     links = read_json_at(lib.root, "links.json", "the links of the pack library (links.json)") if lib.root is not None else None
     if links is None:
         return []
@@ -600,28 +532,25 @@ def role_packs(lib, answers, project, role):
 
 
 def usable(row, answers, project):
-    """True unless the compatibility filter of lib/packs_check.py (usable) skips the pack for the role: only a pack whose record declares a valid
-    list other than "any", which is approved or has no approval (a drifted or unverified one stays, to fail loudly where it is used), and that names
-    no provider of the project on the local or the cloud surface, is skipped. Decided from the record the manifest read, never by its path."""
+    """As `usable` of lib/packs_check.py, from the record already read. A drifted or unverified pack stays, to fail loudly where it is used."""
     declared = row["compatible_providers"]
     if not declared or declared == ["any"] or row["approval"] not in ("approved", "unapproved") or packs_compat.problem(declared) is not None:
         return True
     try:
         ok, _ = packs_compat.evaluate(declared, answers, project, list(packs_compat.SURFACES))
-    except Exception:  # noqa: BLE001  the filter's own script fails then, which skips nothing it would keep: the pack is not usable
+    except Exception:  # the filter's own script fails then too: the pack is not usable
         return False
     return ok
 
 
 def missing_row(kind, name):
-    """The row of a pack that is linked (or was listed) but is not in the library: approval `missing`, nothing else known."""
     return {"name": name, "pack_kind": kind, "compatible_providers": None, "content_hash": None, "content_sha256": None, "manifest_sha256": None, "manifest_rule": MANIFEST_RULE,
             "files": [], "origin": None,
             "approval": "missing", "drift": False, "exec_bound": False}
 
 
 def build(lib, wanted, project, role, answers=None):
-    """The document; a pack in WANTED that the library does not hold is a row of its own (missing_row), never left out."""
+    """A pack in wanted that the library lacks is a row of its own, never left out."""
     rows = []
     for kind, name in wanted:
         row = pack_of(lib.fds[kind], kind, name)
