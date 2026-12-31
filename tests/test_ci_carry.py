@@ -6,7 +6,7 @@ the shape of a release finish (the release head h that the pull request into mas
 and the merge of nm into develop). The runs are as GitHub has them after the merge: `pull_requests` is empty. One class runs the
 script against a local HTTP server to cover the real request path.
 Run: python3 tests/test_ci_carry.py"""
-import hermetic  # noqa: F401  (first: scrubs the caller's environment)
+import hermetic  # first: scrubs the caller's environment
 import contextlib, http.server, io, json, os, shutil, subprocess, tempfile, threading, unittest
 from datetime import datetime, timedelta, timezone
 
@@ -52,16 +52,16 @@ class World:
         g("init", "-q", "-b", "develop")
         self.write("a.txt", "one\n")
         g("add", "."); g("commit", "-q", "-m", "base")
-        self.base = g("rev-parse", "HEAD")                      # master == develop here
+        self.base = g("rev-parse", "HEAD")
         g("branch", "master")
         g("checkout", "-q", "-b", "release/1")
         self.write("VERSION", "1\n")
         g("add", "."); g("commit", "-q", "-m", "bump")
-        self.h = g("rev-parse", "HEAD")                          # the release head the pull request into master ran on
-        self.h_tree = g("rev-parse", "HEAD^{tree}")              # the tree its merge ref had (master is an ancestor of h)
+        self.h = g("rev-parse", "HEAD")
+        self.h_tree = g("rev-parse", "HEAD^{tree}")              # its merge ref's tree (master is an ancestor of h)
         g("checkout", "-q", "master")
         g("merge", "-q", "--no-ff", "-m", "Merge branch release/1", "release/1")
-        self.nm = g("rev-parse", "HEAD")                         # the master merge (tagged): master is no push trigger, no run
+        self.nm = g("rev-parse", "HEAD")                         # master is no push trigger, no run
         g("checkout", "-q", "develop")
         if develop_moved:
             self.write("b.txt", "other feature\n")
@@ -88,7 +88,6 @@ class World:
     def close(self):
         shutil.rmtree(self.dir, ignore_errors=True)
 
-    # ---- the fixtures
     def put(self, name, doc, raw=False):
         with open(os.path.join(self.fix, name + ".json"), "w") as f:
             f.write(doc if raw else json.dumps(doc))
@@ -130,7 +129,6 @@ class World:
         git(self.repo, "checkout", "-q", "develop")
         return commits
 
-    # ---- the script
     def carry(self, env=None, cwd=None, fixtures=True, script=SCRIPT):
         e = {"PATH": os.environ["PATH"], "HOME": os.environ.get("HOME", ""), "GITHUB_REPOSITORY": REPO, "GITHUB_SHA": self.head,
              "GITHUB_OUTPUT": self.out, "GITHUB_STEP_SUMMARY": self.summary, "GITHUB_SERVER_URL": "https://github.com"}
@@ -176,7 +174,7 @@ class Carry(unittest.TestCase):
         self.assertIn("carried the verdict of the whole suite of https://github.com/%s/actions/runs/%d" % (REPO, run_id), p.stdout)
 
     def assertRefused(self, p, out, why):
-        self.assertEqual(p.returncode, 0, p.stderr)         # it never fails the job
+        self.assertEqual(p.returncode, 0, p.stderr)
         self.assertEqual(out.get("carried"), "false", p.stdout + p.stderr)
         self.assertEqual(out.get("carried_from"), "")
         self.assertIn("not carried", p.stdout)
@@ -184,7 +182,6 @@ class Carry(unittest.TestCase):
         with open(self.w.summary) as f:
             self.assertIn("not carried", f.read())
 
-    # ---- carried
     def test_the_run_of_the_release_pull_request_with_no_pull_request_left_is_carried(self):
         w = self.w
         self.assertEqual(w.h_tree, w.tree)                           # the shape the flow makes: develop's tree is the release head's
@@ -198,13 +195,13 @@ class Carry(unittest.TestCase):
     def test_the_pull_requests_of_the_run_object_are_not_read(self):
         w = self.w
         stale = [{"number": 9, "head": {"ref": "x", "sha": "1" * 40}, "base": {"ref": "develop", "sha": "2" * 40}}, "junk"]
-        w.runs(w.h, w.release_run(203, prs=stale))                   # an entry of another pull request, or nothing sensible
+        w.runs(w.h, w.release_run(203, prs=stale))
         w.jobs(203)
         self.assertCarried(*w.carry(), 203)
 
     def test_a_push_run_that_tested_the_tree_is_carried(self):
         w = self.w
-        chain = w.chain(6, "push")                                   # develop pushes that left the tree as it was
+        chain = w.chain(6, "push")
         tree = git(w.repo, "rev-parse", w.base + "^{tree}")
         w.runs(chain[2], w.run(204, chain[2]))
         w.jobs(204, tree=tree, how="push")
@@ -212,11 +209,10 @@ class Carry(unittest.TestCase):
         self.assertEqual(out.get("carried"), "true", p.stdout)
         self.assertEqual((out["carried_from"], out["tree"]), ("https://github.com/%s/actions/runs/204" % REPO, tree))
 
-    # ---- what started the source run: a push, or a pull request into master
     def test_a_pull_request_into_master_is_a_source_and_one_into_another_branch_is_not(self):
         w = self.w
         w.runs(w.h, w.release_run(206))
-        w.jobs(206, how="pull_request into develop")                # a pull request into develop with the whole suite (full-suite)
+        w.jobs(206, how="pull_request into develop")
         self.assertRefused(*w.carry(), "'pull_request into develop' (only 'pull_request into master' fits a pull_request run)")
         w.jobs(206, how="pull_request into master")
         self.assertCarried(*w.carry(), 206)
@@ -226,12 +222,12 @@ class Carry(unittest.TestCase):
     def test_the_source_the_run_names_must_fit_its_event(self):
         w = self.w
         w.runs(w.h, w.release_run(207))
-        for how in ("push", "workflow_dispatch"):                    # a pull request run that says it was something else
+        for how in ("push", "workflow_dispatch"):
             w.jobs(207, how=how)
             with self.subTest(pull_request_run_says=how):
                 self.assertRefused(*w.carry(), "only 'pull_request into master' fits a pull_request run")
         w.runs(w.h, w.run(207, w.h, event="push"))
-        w.jobs(207, how="pull_request into master")                  # a push run that says it was a pull request into master
+        w.jobs(207, how="pull_request into master")
         self.assertRefused(*w.carry(), "only 'push' fits a push run")
         w.jobs(207, how="push")
         self.assertCarried(*w.carry(), 207)
@@ -270,7 +266,6 @@ class Carry(unittest.TestCase):
         w.jobs(8)
         self.assertCarried(*w.carry(), 8)
 
-    # ---- refused: the tree the run named
     def test_a_run_whose_named_tree_differs_is_refused(self):
         w = self.w
         w.runs(w.h, w.release_run(11))
@@ -278,31 +273,30 @@ class Carry(unittest.TestCase):
         self.assertRefused(*w.carry(), "the run tested tree 000000000000, not %s" % w.tree[:12])
 
     def test_a_push_after_develop_moved_is_refused_because_the_trees_differ(self):
-        w = World(develop_moved=True)       # another feature reached develop between the release start and the finish
+        w = World(develop_moved=True)
         self.addCleanup(w.close)
         self.assertNotEqual(w.tree, w.h_tree)
         w.runs(w.h, w.release_run(12))
-        w.jobs(12, tree=w.h_tree)                                    # the pull request run did name the release head's tree
+        w.jobs(12, tree=w.h_tree)
         p, out = w.carry()
         self.assertEqual(out.get("carried"), "false", p.stdout)
-        self.assertIn("nothing to carry", p.stdout)                  # no commit behind the push has its tree
+        self.assertIn("nothing to carry", p.stdout)
 
     def test_a_run_at_a_commit_with_another_tree_is_never_read_whatever_its_jobs_say(self):
-        # X changes test.yml so that its pull request (or push) run is green and names the tree T of a later commit, with shards that do
-        # nothing; Y reverts it. The run at X must not be carried to the push of Y, or of any commit of tree T.
+        # a run at a commit that was reverted names a later tree with shards that do nothing: it must not be carried
         w = self.w
-        x = w.base                                                   # a commit whose own tree is not T
+        x = w.base
         self.assertNotEqual(git(w.repo, "rev-parse", x + "^{tree}"), w.tree)
         for event, how in (("pull_request", "pull_request into master"), ("push", "push")):
             w.runs(x, w.run(301, x, event=event))
-            w.jobs(301, how=how)                                     # all green, and it names exactly the pushed tree
+            w.jobs(301, how=how)
             with self.subTest(event=event):
                 p, out = w.carry({"GITHUB_SHA": w.head})
                 self.assertEqual(out.get("carried"), "false", p.stdout)
-                self.assertNotIn("301", p.stdout)                    # not even looked at
+                self.assertNotIn("301", p.stdout)
         w.runs(x, w.run(301, x, event="push"))
         self.assertEqual(w.carry({"GITHUB_SHA": w.head})[1].get("carried"), "false")
-        # the same run is a source when its commit really has the tree: the check is the commit's tree, then the name
+        # the commit's tree is checked, then the name
         chain = w.chain(3, "forged")
         tree = git(w.repo, "rev-parse", x + "^{tree}")
         w.runs(chain[0], w.run(302, chain[0]))
@@ -312,7 +306,7 @@ class Carry(unittest.TestCase):
     def test_a_run_with_no_tree_in_its_jobs_is_refused(self):
         w = self.w
         w.runs(w.h, w.release_run(13))
-        w.jobs(13, [j for j in suite_jobs(w.tree) if not j["name"].startswith("tested tree")])      # a run of the older workflow
+        w.jobs(13, [j for j in suite_jobs(w.tree) if not j["name"].startswith("tested tree")])
         self.assertRefused(*w.carry(), "the run does not say which tree it tested")
 
     def test_a_fast_tier_run_that_names_the_same_tree_is_refused_for_want_of_shards(self):
@@ -343,7 +337,6 @@ class Carry(unittest.TestCase):
             with self.subTest(name=bad):
                 self.assertRefused(*w.carry(), "is not named 'tested tree <40 lower-case hex>")
 
-    # ---- refused: the source run
     def test_a_fork_run_is_refused(self):
         w = self.w
         w.runs(w.h, w.release_run(21, repository=OTHER))
@@ -431,10 +424,9 @@ class Carry(unittest.TestCase):
 
     def test_the_push_of_a_feature_finish_has_no_run_to_carry(self):
         w = self.w
-        p, out = w.carry()                                           # no run at any commit behind the push
+        p, out = w.carry()
         self.assertRefused(p, out, "no successful run at the")
 
-    # ---- the commits looked at
     def test_a_commit_with_no_parent_is_refused(self):
         w = self.w
         p, out = w.carry({"GITHUB_SHA": w.base})
@@ -445,7 +437,7 @@ class Carry(unittest.TestCase):
     def test_only_the_first_ten_commits_behind_are_looked_at(self):
         w = self.w
         g = lambda *a: git(w.repo, *a)
-        g("checkout", "-q", "-b", "chain", w.base)                  # base has a run; empty commits after it have its tree
+        g("checkout", "-q", "-b", "chain", w.base)                  # empty commits after base have its tree
         chain = []
         for i in range(12):
             g("commit", "-q", "--allow-empty", "-m", "empty %d" % i)
@@ -455,17 +447,16 @@ class Carry(unittest.TestCase):
         w.jobs(91, tree=base_tree, how="push")
         for c in chain:
             w.runs(c)
-        # the push is chain[11]: the ten commits behind it are chain[10] .. chain[1]; base is further, out of reach
+        # the push is chain[11]: base is out of reach
         p, out = w.carry({"GITHUB_SHA": chain[11]})
         self.assertEqual(out.get("carried"), "false", p.stdout)
         self.assertIn("no successful run", p.stdout)
-        # the push is chain[9]: base is the tenth commit behind it, in reach
+        # the push is chain[9]: base is in reach
         p, out = w.carry({"GITHUB_SHA": chain[9]})
         self.assertEqual(out.get("carried"), "true", p.stdout)
         self.assertEqual(out.get("carried_from"), "https://github.com/%s/actions/runs/91" % REPO)
         self.assertEqual(out.get("tree"), base_tree)
 
-    # ---- refused: the API
     def test_an_api_error_is_refused(self):
         w = self.w
         w.status(w.runs_key(w.h), 500)
@@ -505,7 +496,6 @@ class Carry(unittest.TestCase):
         w.status(w.jobs_key(62), 502)
         self.assertRefused(*w.carry(), "answered 502")
 
-    # ---- the script never fails the job
     def test_it_exits_0_with_no_environment_a_bad_repository_or_no_git_repository(self):
         w = self.w
         for env, cwd in (({"GITHUB_REPOSITORY": "not a repository"}, None), ({"GITHUB_REPOSITORY": ""}, None), ({}, w.dir),
@@ -624,7 +614,7 @@ class Http(unittest.TestCase):
             self.assertEqual(accept, "application/vnd.github+json")
         first = self.seen[0][0]
         w = self.w
-        first_candidate = next(c for c in w.behind if git(w.repo, "rev-parse", c + "^{tree}") == w.tree)   # the first commit behind the push that has its tree
+        first_candidate = next(c for c in w.behind if git(w.repo, "rev-parse", c + "^{tree}") == w.tree)
         self.assertIn("head_sha=%s" % first_candidate, first)
         self.assertIn("status=success", first)
 
@@ -637,7 +627,7 @@ class Http(unittest.TestCase):
 
     def test_a_server_that_is_not_there_is_refused(self):
         self.server.shutdown()
-        self.server.server_close()          # nothing listens on the port any more: the connection is refused
+        self.server.server_close()          # nothing listens on the port: connection refused
         p, out = self.w.carry(self.env, fixtures=False)
         self.assertEqual(p.returncode, 0)
         self.assertEqual(out.get("carried"), "false")

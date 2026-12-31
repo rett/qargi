@@ -4,7 +4,7 @@ changelog section is shortened at an entry boundary, the "**Action" entries firs
 with the count of what is not shown; characters, not bytes; the edge cases (an entry longer than the limit, action entries that alone exceed
 it, a limit that cannot hold the notice); a section of a custom released-heading template; random sections never over the limit.
 Offline; a scratch home. Run: python3 tests/test_release_notes.py"""
-import hermetic  # noqa: F401  (first: scrubs the caller's environment)
+import hermetic  # first: scrubs the caller's environment
 import importlib.util, os, random, re, subprocess, sys, tempfile, unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -89,17 +89,15 @@ class Shortened(Base):
         self.assertLessEqual(len(out), 2000)
         self.assertEqual(int(st[2]), len(out))
         lines = out.splitlines()
-        # the first entry is whole with its continuation and its fenced block
         self.assertIn("- one\n  a continuation line\n\n  ```\n  - not an item\n  # not a heading\n  ```\n", out)
         body = [l for l in lines if l.startswith("- added")]
         self.assertTrue(body)
-        for l in body:                        # never cut inside one
+        for l in body:
             self.assertIn(l + "\n", text)
         shown, hidden, total = int(st[4]), int(st[5]), int(st[6])
         self.assertEqual((total, shown + hidden), (31, 31))
         self.assertEqual(shown, 1 + len(body))
         self.assertEqual(lines[-1], "%d of 31 entries are not shown here: see [CHANGELOG.md at 1.2.3](%s/blob/1.2.3/CHANGELOG.md)." % (hidden, URL))
-        # the entries shown are the first ones, in order: the next one would not have fit
         self.assertEqual(body, [entry("added", i, 200).rstrip("\n") for i in range(len(body))])
 
     def test_the_paragraph_says_it_is_shortened_and_where_the_full_list_is(self):
@@ -114,7 +112,7 @@ class Shortened(Base):
         st, out = self.fit(text, 900, "--repo-url", "https://user:secret@example.test/acme/widget?x=1#y", "--tag", "v1.2.3", "--file", "NEWS.md")
         self.assertIn("[NEWS.md at v1.2.3](https://example.test/acme/widget/blob/v1.2.3/NEWS.md)", out)
         self.assertNotIn("secret", out)
-        # an address that is no https://SERVER/OWNER/REPO costs only the link: under the limit it is not read, over it the notes name the file
+        # a non-https://SERVER/OWNER/REPO address costs only the link; over the limit the notes name file and tag, with a warning
         # and the tag, with a warning
         for bad in ("http://example.test/a/b", "https://example.test/onlyone", "ssh://git@example.test/a/b", "git@example.test:a/b.git",
                     "https://example.test:x/a/b", "https://example.test:99999/a/b", "https://[::1/a/b"):
@@ -139,7 +137,6 @@ class Shortened(Base):
         self.assertLessEqual(len(out), 1200)
 
     def test_a_heading_with_no_entry_left_is_dropped(self):
-        # Changed holds only the action entry (shown above), Empty holds nothing, Fixed is past the cut
         text = "### Added\n" + "".join(entry("added", i) for i in range(5)) + "\n### Changed\n- **Action: now.**\n\n### Empty\n\n### Fixed\n" \
                + "".join(entry("fixed", i, 300) for i in range(20))
         st, out = self.fit(text, 1200)
@@ -156,7 +153,7 @@ class Shortened(Base):
         st, out = self.fit(text, 1000)
         self.assertLessEqual(len(out), 1000)
         self.assertNotIn("huge", out)
-        self.assertNotIn("small", out)            # the cut is after the last whole entry that fits: none
+        self.assertNotIn("small", out)
         self.assertNotIn("### Fixed", out)
         self.assertEqual(st[4:], ["0", "2", "2"])
         self.assertTrue(out.endswith("2 of 2 entries are not shown here: see `CHANGELOG.md` at the tag 1.2.3.\n"))
@@ -168,12 +165,12 @@ class Shortened(Base):
         self.assertLessEqual(len(out), 1500)
         shown = re.findall(r"^- \*\*Action (\d+)", out, re.M)
         self.assertTrue(shown)
-        self.assertEqual(shown, [str(i) for i in range(len(shown))])   # in order, while they fit
-        self.assertNotIn("- changed", out)                              # no room left for the rest
+        self.assertEqual(shown, [str(i) for i in range(len(shown))])
+        self.assertNotIn("- changed", out)
         hidden = 15 - len(shown)
         self.assertEqual(st[4:], [str(len(shown)), str(hidden), "15"])
         self.assertIn("%d of 15 entries are not shown here, %d of them asking the reader to act:" % (hidden, 10 - len(shown)), out)
-        # an action entry longer than the limit is not shown at all, and no empty heading stands for it
+        # and no empty heading stands for it
         text = "### Changed\n- **Action:** " + "y" * 3000 + "\n" + entry("changed", 0)
         st, out = self.fit(text, 1000)
         self.assertNotIn("Action needed", out)
@@ -182,9 +179,7 @@ class Shortened(Base):
         self.assertLessEqual(len(out), 1000)
 
     def test_every_entry_shown_and_the_rest_left_out_fills_the_page(self):
-        # every entry fits but the prose of a trailing heading does not: the last line is then the one without counts, longer than the
-        # counted one. A body that fills the room to the character still leaves the notes at or under the limit: swept over the size of the
-        # last entry (in process, so that one case of each is exact), and through the command at the real limit
+        # the line without counts is longer than the counted one: swept so a body filling the room still stays within the limit
         spec = importlib.util.spec_from_file_location("release_notes", RN)
         rn = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(rn)
@@ -206,12 +201,12 @@ class Shortened(Base):
                         self.assertIn("The rest of the section is not shown here", out)
                         self.assertNotIn("### Notes", out)
                         full += len(out) >= limit - 1
-        self.assertGreater(full, 0)   # some case shows every entry, leaves the prose out and fills the page
+        self.assertGreater(full, 0)
         src = self.write("t.md", section(10, 12360, 928, 6000))
         out = os.path.join(self.d, "t.out")
         r = self.run_rn("fit", src, out, "--version", "1.0.0", "--repo-url", "https://github.com/o/r")
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertEqual(r.stdout.split()[:2], ["shortened", "125000"])   # the last entry, which filled the page, now waits for the longer line
+        self.assertEqual(r.stdout.split()[:2], ["shortened", "125000"])
         with open(out, encoding="utf-8") as f:
             self.assertLessEqual(len(f.read()), 125000)
 
@@ -275,7 +270,6 @@ class Random(Base):
             with open(out, encoding="utf-8") as f:
                 got = f.read()
             self.assertLessEqual(len(got), limit, case)
-            # every entry shown is whole (with its continuation line when it has one)
             for m in re.finditer(r"^- (?:\*\*Action [^*]*\*\* )?(\d+-\d+) ", got, re.M):
                 k = m.group(1)
                 orig = re.search(r"^- .*?%s .*\n(  continued %s\n)?" % (re.escape(k), re.escape(k)), text, re.M).group(0)

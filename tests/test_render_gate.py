@@ -29,15 +29,15 @@
 The skill-manifest vectors' manifest texts and fixture pack directories are not vendored (qargi reads no manifest text; its pack hash is
 computed from a directory by lib/packs_manifest.py), so only the cases of entries are checked here.
 Offline. Run: python3 tests/test_render_gate.py"""
-import hermetic  # noqa: F401  (first: scrubs the caller's environment)
+import hermetic  # first: scrubs the caller's environment
 import base64, hashlib, json, os, pickle, shutil, stat, subprocess, sys, tempfile, unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 LIB = os.path.join(HERE, "..", "lib")
 sys.path.insert(0, LIB)
-import render_codec as C  # noqa: E402
-import render_gate as G  # noqa: E402
-import packs_manifest  # noqa: E402
+import render_codec as C
+import render_gate as G
+import packs_manifest
 
 FIX = os.path.join(HERE, "fixtures", "render-broker")
 VEC = os.path.join(FIX, "vectors")
@@ -107,7 +107,6 @@ class Tmp(unittest.TestCase):
         self.state = os.path.join(self.tmp, "state")
 
 
-# =============================================================================================== the vendored set
 
 class VendoredSet(unittest.TestCase):
     def test_the_files_are_exactly_the_manifest_lines(self):
@@ -132,7 +131,6 @@ class VendoredSet(unittest.TestCase):
         self.assertIn(OVERALL, text)
 
 
-# =============================================================================================== canonical JSON and digests
 
 class Canonical(unittest.TestCase):
     V = load("common/canonical-json.json")
@@ -202,7 +200,6 @@ class WireBounds(unittest.TestCase):
         self.assertEqual(e.exception.code, "MALFORMED")
 
 
-# =============================================================================================== keys
 
 class Keys(Tmp):
     def test_the_derived_keys_and_their_ids(self):
@@ -245,7 +242,6 @@ class Keys(Tmp):
             self.assertEqual(C.public_from_ssh_line(r.stdout), PUBLIC["gate"])
 
 
-# =============================================================================================== signatures
 
 class Signatures(Tmp):
     def test_every_case_verifies_as_the_vector_says(self):
@@ -314,7 +310,7 @@ class Signatures(Tmp):
         ]
         for name, rec, code in cases:
             self.assertEqual(C.owner_check(rec, OWNER_PIN, "render-envelope"), code, name)
-        if SSH_KEYGEN:      # the cases the blob decides (5 to 8) are refused by ssh-keygen too; the valid ones are accepted
+        if SSH_KEYGEN:      # the cases the blob decides (5 to 8) are refused by ssh-keygen too
             for name, rec, code in cases[9:] + [("valid", good, None)]:
                 ok = keygen_verify(self.tmp, OWNER_PIN["principal"], "render-envelope", rec["signature"]["value"],
                                    C.canonical(C.unsigned(rec)))
@@ -419,7 +415,6 @@ class Points(Tmp):
         self.assertFalse(os.path.exists(self.state))
 
 
-# =============================================================================================== the pack hash (skill-manifest/1)
 
 class PackHash(unittest.TestCase):
     def test_the_entry_cases_against_the_packs_manifest_rule(self):
@@ -449,7 +444,6 @@ class PackHash(unittest.TestCase):
         self.assertEqual(len(sm["cases"]), 22)
 
 
-# =============================================================================================== the qargi vectors
 
 def page_broker(history):
     """A fake broker's render-receipts/1: the vector's page, whatever is asked."""
@@ -547,11 +541,11 @@ class QargiVectors(Tmp):
                     {"answer": "history", "history": [None], "next_sequence": None}):
             self.assertEqual(run(lambda frm, bad=bad: bad), ("stop", "RECEIPT_MALFORMED", None, []), repr(bad)[:60])
         self.assertEqual(run(lambda frm: {"answer": "history", "history": [], "next_sequence": frm + 1}),
-                         ("stop", "RECEIPT_MALFORMED", None, []))       # pages without end
+                         ("stop", "RECEIPT_MALFORMED", None, []))
         pages = {1: {"answer": "history", "history": hist[:2], "next_sequence": 3},
                  3: {"answer": "history", "history": hist[2:], "next_sequence": None}}
         self.assertEqual(run(lambda frm: pages[frm]), ("ok", None, None, [1, 2, 3]))
-        # every page asked for must come whole: no next_sequence member is malformed, a continuation that fails leaves the gap open
+        # every page asked for must come whole
         self.assertEqual(run(lambda frm: {"answer": "history", "history": hist}), ("stop", "RECEIPT_MALFORMED", None, []))
         self.assertEqual(run(lambda frm: {"answer": "history", "next_sequence": None}), ("stop", "RECEIPT_MALFORMED", None, []))
         broken = {1: {"answer": "history", "history": hist[:2], "next_sequence": 3}, 3: {"answer": "error", "code": "STORE_STALE"}}
@@ -606,11 +600,11 @@ class Order(unittest.TestCase):
     def test_the_order(self):
         link = C.record_digest(self.r1)
         self.assertEqual(self.code([self.r1]), (None, None))
-        self.assertEqual(self.code([dict(self.r1, units=None)]), ("RECEIPT_BAD_SIGNATURE", 1))                  # 1 before 2
+        self.assertEqual(self.code([dict(self.r1, units=None)]), ("RECEIPT_BAD_SIGNATURE", 1))
         self.assertEqual(self.code([C.sign_ed(self.r1, SEED["rogue"])]), ("RECEIPT_BAD_SIGNATURE", 1))
-        self.assertEqual(self.code([self.resign(self.r1, units=None, envelope=self.other)]), ("RECEIPT_MALFORMED", 1))   # 2 before 3
-        self.assertEqual(self.code([self.resign(self.r1, envelope=self.other, sequence=5)]), ("ENVELOPE_DIGEST_MISMATCH", 5))  # 3 before 4
-        self.assertEqual(self.code([self.resign(self.r1, intent_id="intent-x")], {1: self.r1}), ("RECEIPT_FORK", 1))    # 4 before 5
+        self.assertEqual(self.code([self.resign(self.r1, units=None, envelope=self.other)]), ("RECEIPT_MALFORMED", 1))
+        self.assertEqual(self.code([self.resign(self.r1, envelope=self.other, sequence=5)]), ("ENVELOPE_DIGEST_MISMATCH", 5))
+        self.assertEqual(self.code([self.resign(self.r1, intent_id="intent-x")], {1: self.r1}), ("RECEIPT_FORK", 1))
         bad_link = receipt(self.ref, 2, "sha256:" + "0" * 64, launch=self.stray)
         self.assertEqual(self.code([bad_link], {1: self.r1}), ("RECEIPT_FORK", 2))
         gap = receipt(self.ref, 3, link, launch=self.stray)
@@ -618,7 +612,7 @@ class Order(unittest.TestCase):
         stray = receipt(self.ref, 2, link, launch=self.stray, outputs=[{"slot": "intent-9-image-1", "sha256": C.bytes_digest(b"x"),
                                                                         "media_type": "image/png", "size": 1}])
         wrong = [{"attempt_id": "att-9", "slot": "intent-9-image-1", "body_b64": base64.b64encode(b"y").decode()}]
-        self.assertEqual(self.code([stray], {1: self.r1}, wrong), ("INTENT_MISMATCH", 2))                     # 5 before 6
+        self.assertEqual(self.code([stray], {1: self.r1}, wrong), ("INTENT_MISMATCH", 2))
 
     def test_a_transport_refusal_is_a_refused_attempt_receipt(self):
         """TRANSPORT_REFUSED (section 6.2): a submission the transport refused before any connection is a `refused` attempt receipt with its
@@ -681,7 +675,7 @@ class Order(unittest.TestCase):
                                       history=history)
                 self.assertEqual((v["verdict"], v["code"], v["at_sequence"], v["head"]), ("stop", code, 3, 1), code)
         self.assertEqual(calls, [])
-        # a gap later in the delivery does not hide an earlier receipt that fails: the receipts before it are taken, then its code
+        # a later gap does not hide an earlier failing receipt
         r2 = receipt(self.ref, 2, link, launch=self.l2)
         gap = receipt(self.ref, 5, "sha256:" + "6" * 64, launch=self.l2)
         for history in (unreachable, malformed):
@@ -689,7 +683,6 @@ class Order(unittest.TestCase):
             v = G.verify_receipts(broker_public=PUBLIC["broker"], envelope=self.ref, journal=self.journal, held=held,
                                   stream=[self.r1, C.sign_ed(r2, SEED["rogue"]), gap], history=history)
             self.assertEqual((v["code"], v["at_sequence"], v["head"]), ("RECEIPT_BAD_SIGNATURE", 2, 1))
-        # receipts before the failing one that need the history still wait for it, and the failing one's code still stands
         held = {}
         v = G.verify_receipts(broker_public=PUBLIC["broker"], envelope=self.ref, journal=self.journal, held=held,
                               stream=[gap, C.sign_ed(r2, SEED["rogue"])], history=unreachable)
@@ -719,7 +712,7 @@ class Order(unittest.TestCase):
             journal = dict(self.journal, **{"att-1": dict(self.journal["att-1"], **{field: value})})
             self.assertEqual(self.code([self.r1], journal=journal), ("INTENT_MISMATCH", 1), field)
         self.assertEqual(self.code([self.r1], journal={}), ("INTENT_MISMATCH", 1))
-        # the declared body digest is the journal's, not the digest the broker computed
+        # the declared body digest is the journal's, not the broker's
         r = self.resign(self.r1, request=dict(self.r1["request"], sha256="sha256:" + "4" * 64))
         self.assertEqual(self.code([r]), (None, None))
 
@@ -732,7 +725,7 @@ class Order(unittest.TestCase):
         for bad in (dict(good, body_b64=base64.b64encode(body + b"!").decode()), dict(good, slot="intent-1-image-2"),
                     dict(good, attempt_id="att-2"), dict(good, body_b64="not base64!"), {"slot": "intent-1-image-1"}, "x"):
             self.assertEqual(self.code([r1], delivered=[bad]), ("OUTPUT_MISMATCH", None), repr(bad)[:50])
-        # the base64 length is compared with the signed size before anything is decoded
+        # base64 length is compared with the signed size before decoding
         texts = (base64.b64encode(body + b"!" * 4000).decode(), "A" * 10**6, base64.b64encode(body[:-3]).decode())
         decoded, real = [], C.b64decode_strict
         C.b64decode_strict = lambda text: (text in texts and decoded.append(text)) or real(text)
@@ -743,17 +736,16 @@ class Order(unittest.TestCase):
         finally:
             C.b64decode_strict = real
         cap = G.MAX_OUTPUT_BYTES
-        G.MAX_OUTPUT_BYTES = len(body) - 1                              # a signed size above the bound is refused, whatever the bytes
+        G.MAX_OUTPUT_BYTES = len(body) - 1
         try:
             self.assertEqual(self.code([r1], delivered=[good]), ("OUTPUT_MISMATCH", None))
         finally:
             G.MAX_OUTPUT_BYTES = cap
-        # the latest receipt of the attempt decides: a later one without the slot's output refuses the bytes
+        # the latest receipt of the attempt decides
         r2 = receipt(self.ref, 2, C.record_digest(r1), launch=self.l1)
         self.assertEqual(self.code([r1, r2], delivered=[good]), ("OUTPUT_MISMATCH", None))
 
 
-# =============================================================================================== the gate's records
 
 def launch_args(attempt, intent, body=None):
     vec = CHECK["launch-gate"]["record"]
@@ -806,7 +798,6 @@ class Records(Tmp):
         self.assertEqual(rec["request"]["sha256"], C.bytes_digest(C.canonical(body)))
 
 
-# =============================================================================================== the envelope
 
 class Envelope(Tmp):
     key = G.GateKey.from_seed(SEED["gate"])
@@ -855,7 +846,6 @@ class Envelope(Tmp):
                                           C.canonical(C.unsigned(env))))
 
 
-# =============================================================================================== the gate key file
 
 class KeyFile(Tmp):
     def path(self):
@@ -1025,7 +1015,6 @@ class KeyFile(Tmp):
         self.refused(G.STATE_UNSAFE)
 
 
-# =============================================================================================== a fake broker and the round trip
 
 def receipt(ref, seq, prev, *, launch=None, outputs=(), stop=None, time_="2026-12-09T10:00:00Z", calls=0):
     r = {"format": "render-receipt/1", "envelope": ref, "sequence": seq, "previous_sha256": prev, "owner_record_sha256": None,
@@ -1151,13 +1140,12 @@ class RoundTrip(GateCase):
         self.assertEqual(res["decision"], {"action": "send"})
         self.assertIsNone(res["launch"]["prior_receipt"])
         ok1 = {"verdict": "ok", "code": None, "at_sequence": None, "head": 1, "send_stop": False}
-        self.assertEqual(res["answer"]["verdict"], ok1)                 # the reply was checked before it came back
+        self.assertEqual(res["answer"]["verdict"], ok1)
         self.assertEqual(res["answer"]["receipts"], broker.ledger[:1])
-        self.assertEqual(gate.verify(res["answer"]["receipts"]), ok1)   # and checking it again is an idempotent read
+        self.assertEqual(gate.verify(res["answer"]["receipts"]), ok1)
         out = gate.output("att-1", "intent-1-image-1")
         self.assertEqual(out["body"], broker.bodies[("att-1", "intent-1-image-1")])
         self.assertEqual(out["output"], dict(broker.ledger[0]["outputs"][0], body_b64=base64.b64encode(out["body"]).decode()))
-        # a receipt the broker withheld is caught up from the history while the next launch's reply is checked
         broker.withhold = 1
         res2 = gate.launch(**launch_args("att-2", "intent-2"))
         self.assertEqual(res2["launch"]["prior_receipt"], {"sequence": 1, "sha256": C.record_digest(broker.ledger[0])})
@@ -1165,7 +1153,7 @@ class RoundTrip(GateCase):
         res3 = gate.launch(**launch_args("att-3", "intent-3"))
         self.assertEqual(res3["answer"]["verdict"]["head"], 3)
         self.assertEqual(gate.state()["head"]["sequence"], 3)
-        # bytes that do not match: the gate stops, sends the stop itself and alerts; the broker acknowledges it
+        # bytes that do not match: the gate sends the stop itself and alerts
         broker.serve[("att-3", "intent-3-image-1")] = b"other"
         n = len(broker.sent)
         a = self.alert(lambda: gate.output("att-3", "intent-3-image-1"), "OUTPUT_MISMATCH")
@@ -1179,7 +1167,6 @@ class RoundTrip(GateCase):
         with self.assertRaises(G.GateError) as e:
             gate.launch(**launch_args("att-4", "intent-4"))
         self.assertEqual((e.exception.code, len(broker.sent)), ("ENVELOPE_STOPPED", n))
-        # a fresh gate over the same state sees the same chain
         gate2 = G.Gate.open(gate.key, gate.envelope, OWNER_PIN, BROKER_KEY, broker, self.state)
         self.addCleanup(gate2.close)
         self.assertEqual(gate2.state()["head"]["sequence"], 4)
@@ -1233,7 +1220,7 @@ class RoundTrip(GateCase):
         gate2 = G.Gate.open(gate.key, gate.envelope, OWNER_PIN, BROKER_KEY, broker, self.state)
         self.addCleanup(gate2.close)
         self.assertEqual(gate2.state()["catch_up"], 2)
-        self.assertEqual(gate2.verify([])["verdict"], "pending")        # still down: still waiting, no stop
+        self.assertEqual(gate2.verify([])["verdict"], "pending")
         broker.history_down = False
         self.assertEqual(gate2.verify([])["head"], 2)
         self.assertIsNone(gate.state()["catch_up"])
@@ -1264,7 +1251,7 @@ class Replies(GateCase):
         a = self.alert(lambda: gate.launch(**launch_args("att-1", "intent-1")), "RECEIPT_BAD_SIGNATURE")
         self.assertEqual((a.verdict["at_sequence"], a.stop["code"], a.stop["at_sequence"], a.sent), (1, "RECEIPT_BAD_SIGNATURE", 1, True))
         self.assertEqual([s["code"] for s in broker.stops], ["RECEIPT_BAD_SIGNATURE"])
-        self.assertFalse(a.acknowledged)                # the broker's stop receipt is not signed by its pinned key either
+        self.assertFalse(a.acknowledged)
         self.assertEqual(gate.state()["qargi_stop"]["code"], "RECEIPT_BAD_SIGNATURE")
         self.assertIn("att-1", gate.journal.entries())
 
@@ -1322,7 +1309,7 @@ class Replies(GateCase):
     def test_a_stop_the_broker_cannot_receive_is_kept_and_refuses_sending(self):
         gate, broker = self.gate()
         broker.down = True
-        gate.launch(**launch_args("att-1", "intent-1"))                 # journaled, not delivered
+        gate.launch(**launch_args("att-1", "intent-1"))
         broker.down = False
         broker.withhold = 1
         gate.launch(**launch_args("att-2", "intent-2"))
@@ -1340,13 +1327,13 @@ class Replies(GateCase):
         stop = gate.stop_request()
         self.assertEqual((stop["code"], stop["at_sequence"]), ("OUTPUT_MISMATCH", None))
         self.assertTrue(C.verify_ed(stop, gate.key.public))
-        # the same failure again is the same obligation, not a second stop
+        # the same failure again is not a second stop
         self.alert(lambda: gate.verify([], bad), "OUTPUT_MISMATCH")
         self.assertEqual(len(gate.journal.read().stops), 1)
         broker.stop_down = False
         out = gate.send_stop()
         self.assertEqual((out["sent"], out["acknowledged"]), (True, True))
-        self.assertEqual(broker.stops, [stop])                           # the exact record journaled
+        self.assertEqual(broker.stops, [stop])
         self.assertIsNone(gate.state()["qargi_stop"])
 
     def test_only_a_matching_stop_receipt_acknowledges(self):
@@ -1415,7 +1402,7 @@ class Durability(GateCase):
             gate.launch(**launch_args("att-2", "intent-2"))
         self.assertEqual(e.exception.code, G.STATE_UNSYNCED)
         with open(path, "rb") as f:
-            self.assertEqual(f.read(), before)                          # the line was cut off again
+            self.assertEqual(f.read(), before)
         self.assertEqual(len(broker.sent), 1)
         for fn in (lambda: gate.launch(**launch_args("att-2", "intent-2")), lambda: gate.retransmit("att-1"), gate.state):
             with self.assertRaises(G.GateError) as e:
@@ -1439,7 +1426,7 @@ class Durability(GateCase):
             G.Journal._write_head = real
         self.assertEqual(broker.sent, [])
         view = gate.journal.read()
-        self.assertEqual((len(view.lines), view.count), (1, 0))       # written, not committed
+        self.assertEqual((len(view.lines), view.count), (1, 0))
         path = os.path.join(gate.dir.path, G.JOURNAL_NAME)
         events = self.fsyncs()
         broker.on_send = lambda record: events.append("sent")
@@ -1467,7 +1454,6 @@ class Durability(GateCase):
 
 
 
-# =============================================================================================== the journal
 
 class JournalFile(Tmp):
     def setUp(self):
@@ -1505,7 +1491,7 @@ class JournalFile(Tmp):
         n = len(self.broker.sent)
         with self.assertRaises(G.GateError):
             self.g.launch(**launch_args("att-9", "intent-9"))
-        self.assertEqual(len(self.broker.sent), n)            # nothing is sent on a journal that does not read
+        self.assertEqual(len(self.broker.sent), n)
 
     def commit_to(self, count, head):
         """journal.head as the gate writes it, committing COUNT lines ending in HEAD."""
@@ -1652,7 +1638,6 @@ class JournalFile(Tmp):
         self.assertEqual(e.exception.code, G.STATE_UNSAFE)
 
 
-# =============================================================================================== the held chain on disk
 
 class HeldFile(Tmp):
     def setUp(self):

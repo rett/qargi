@@ -9,16 +9,16 @@
   a round trip            a launch through the command, its receipt verified, a gap filled from the history, a fork, a signed refusal
 
 Offline; a scratch home. Run: python3 tests/test_render_cmd.py"""
-import hermetic  # noqa: F401  (first: scrubs the caller's environment)
+import hermetic  # first: scrubs the caller's environment
 import base64, hashlib, json, os, shutil, subprocess, sys, tempfile, unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 LIB = os.path.join(ROOT, "lib")
 sys.path.insert(0, LIB)
-import render_codec as C  # noqa: E402
-import render_gate as G  # noqa: E402
-import render_adapter as A  # noqa: E402
+import render_codec as C
+import render_gate as G
+import render_adapter as A
 
 VEC = os.path.join(HERE, "fixtures", "render-broker", "vectors")
 FAKE = os.path.join(HERE, "fixtures", "render-broker-fake", "fake_broker.py")
@@ -202,10 +202,10 @@ class Adapter(unittest.TestCase):
         self.assertEqual(res["answer"]["verdict"]["verdict"], "ok")
         st = self.fake.read()
         self.assertEqual(st["requests"], ["render-launch/1"])
-        self.assertEqual(st["stdin"], [C.bytes_digest(C.canonical(res["launch"]))])     # the canonical bytes of the signed launch, nothing else
-        self.assertEqual(st["argv"], [self.fake.path, "$HOME", "$(id)", "a b"])              # no shell read the argv
-        self.assertEqual(st["environ"], A.ENV)                                                # the fixed environment, nothing of the caller's
-        self.assertNotIn("journal_missing", st)                                              # the launch was journaled before the broker saw it
+        self.assertEqual(st["stdin"], [C.bytes_digest(C.canonical(res["launch"]))])
+        self.assertEqual(st["argv"], [self.fake.path, "$HOME", "$(id)", "a b"])
+        self.assertEqual(st["environ"], A.ENV)
+        self.assertNotIn("journal_missing", st)
         self.assertEqual(res["answer"]["receipts"], st["ledger"])
 
     def test_an_unreachable_broker_and_the_identical_retransmission(self):
@@ -219,7 +219,7 @@ class Adapter(unittest.TestCase):
         again = gate.retransmit("att-1")
         st = self.fake.read()
         self.assertEqual(again["answer"]["verdict"]["verdict"], "ok")
-        self.assertEqual(st["stdin"][0], st["stdin"][1])                                     # the identical signed launch, byte for byte
+        self.assertEqual(st["stdin"][0], st["stdin"][1])
         self.assertEqual(st["stdin"][1], C.bytes_digest(C.canonical(res["launch"])))
 
     def test_a_command_past_its_timeout_is_unreachable_and_killed(self):
@@ -307,11 +307,10 @@ class RoundTrip(Adapter):
         self.assertEqual((res["answer"]["verdict"]["verdict"], r["status"], r["code"], r["outputs"]), ("ok", "refused", "CAP_CALLS", []))
 
 
-# =============================================================================================== the verbs (qargi render)
 
 QARGI = os.path.join(ROOT, "bin", "qargi")
 BOOK = os.path.join(HERE, "fixtures", "media", "book-good.json")
-LIBRARY = {}                    # the pack library seeded once (qargi packs seed --install), copied for each test
+LIBRARY = {}                    # seeded once, copied for each test
 
 
 def seeded_library():
@@ -394,7 +393,6 @@ class Verbs(unittest.TestCase):
         self.assertEqual(self.fake.read().get("requests", [])[before:], [])
         self.assertEqual([l for l in self.journal() if l["kind"] == "launch"], [])
 
-    # ------------------------------------------------------------------------------------------- key and envelopes
 
     def test_key_prints_the_public_line_and_id_only(self):
         r = self.run_ok("key")
@@ -466,7 +464,7 @@ class Verbs(unittest.TestCase):
         self.answers({"owner": dict(OWNER, principal="someone@test.invalid"), "broker": broker_answer(self.fake.command())})
         r = self.qargi("envelope", "add", path)
         self.assertIn("OWNER_PRINCIPAL", r.stderr)
-        r = self.qargi("envelope", "show", "renv-test-0001")                 # a kept envelope is verified again at each use
+        r = self.qargi("envelope", "show", "renv-test-0001")
         self.assertEqual(r.returncode, 1)
         self.assertIn("OWNER_PRINCIPAL", r.stderr)
         self.answers({"owner": OWNER, "broker": broker_answer(self.fake.command())})
@@ -481,14 +479,13 @@ class Verbs(unittest.TestCase):
         self.assertEqual(r.returncode, 2)
         self.assertIn("which project?", r.stderr)
 
-    # ------------------------------------------------------------------------------------------- launch, status, fetch
 
     def test_launch_status_fetch(self):
         r = self.launch()
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         att = self.attempt_of(r.stdout)
         st = self.fake.read()
-        self.assertNotIn("journal_missing", st)                               # the journal line was there before the broker saw the launch
+        self.assertNotIn("journal_missing", st)
         self.assertEqual(st["requests"], ["render-launch/1"])
         launch = [l for l in self.journal() if l["kind"] == "launch"][0]["entry"]["launch"]
         with open(BOOK) as f:
@@ -503,7 +500,6 @@ class Verbs(unittest.TestCase):
         self.assertIn("receipt 1 attempt %s settled" % att, r.stdout)
         slot = launch["output_slots"][0]["slot"]
         self.assertIn("next: qargi render fetch renv-test-0001 %s %s --to DIR" % (att, slot), r.stdout)
-        # the same item again is the same intent, a new attempt
         r2 = self.launch()
         self.assertEqual(r2.returncode, 0, r2.stderr)
         two = [l["entry"] for l in self.journal() if l["kind"] == "launch"]
@@ -512,7 +508,6 @@ class Verbs(unittest.TestCase):
         self.assertIn("verdict: ok; head 2", r.stdout)
         r = self.run_ok("status", "renv-test-0001")
         self.assertIn("renv-test-0001 sha256:%s: open; head 2" % C.record_digest(self.envelope)[7:], r.stdout)
-        # fetch: the bytes the receipt signs, into the store; the pointer and the production record into DIR
         out = os.path.join(self.repo, "images")
         r = self.run_ok("fetch", "renv-test-0001", att, slot, "--to", out)
         ptr_path = os.path.join(out, slot + ".png.pointer.json")
@@ -534,13 +529,11 @@ class Verbs(unittest.TestCase):
         chk = subprocess.run([QARGI, "artifact", "check", ptr_path], capture_output=True, text=True, env=self.env, cwd=self.repo)
         self.assertEqual(chk.returncode, 0, chk.stdout + chk.stderr)
         self.assertIn("format       pass  1024x1024", chk.stdout)
-        # and against the medium it was rendered for: storybook's spec is JSON, and it renders PNG and JPEG images (produce.output_media_types)
         chk = subprocess.run([QARGI, "artifact", "check", ptr_path, "--medium", "storybook"], capture_output=True, text=True, env=self.env, cwd=self.repo)
         self.assertEqual(chk.returncode, 0, chk.stdout + chk.stderr)
         self.assertRegex(chk.stdout, r"(?m)^media-type +pass")
         self.assertRegex(chk.stdout, r"(?m)^dimensions +pass")
         self.assertRegex(chk.stdout, r"(?m)^state: checked")
-        # the same fetch again writes the same bytes; another file in the way is never written over
         r = self.run_ok("fetch", "renv-test-0001", att, slot, "--to", out)
         self.assertIn("(present)", r.stdout)
         with open(prod_path, "w") as f:
@@ -571,7 +564,7 @@ class Verbs(unittest.TestCase):
         r = self.run_ok("retransmit", "renv-test-0001", att)
         self.assertIn("receipt 1 attempt %s settled" % att, r.stdout)
         sent = self.fake.read()["stdin"]
-        self.assertEqual(len(set(sent)), 1)                                     # three sends of one signed launch, byte for byte
+        self.assertEqual(len(set(sent)), 1)
         r = self.qargi("retransmit", "renv-test-0001", "att-unknown")
         self.assertEqual(r.returncode, 1)
         self.assertIn("ATTEMPT_UNKNOWN", r.stderr)
@@ -579,7 +572,7 @@ class Verbs(unittest.TestCase):
     def test_an_answer_without_a_receipt_of_the_attempt_is_not_done(self):
         empty = os.path.join(self.tmp, "empty_broker.py")
         with open(empty, "w") as f:
-            f.write("import sys\nsys.stdin.buffer.read()\nsys.stdout.write('{}')\n")          # a JSON object with no receipts, for every request
+            f.write("import sys\nsys.stdin.buffer.read()\nsys.stdout.write('{}')\n")
         self.answers({"owner": OWNER, "broker": broker_answer([sys.executable, "-I", empty], 30)})
         r = self.launch()
         self.assertEqual(r.returncode, 75, r.stdout + r.stderr)
@@ -587,7 +580,7 @@ class Verbs(unittest.TestCase):
         self.assertIn("no receipt of attempt %s came back" % att, r.stdout)
         self.assertIn("no verified receipt of the attempt %s came back" % att, r.stderr)
         self.assertNotIn("next: qargi render fetch", r.stdout)
-        self.assertEqual([l["entry"]["attempt_id"] for l in self.journal() if l["kind"] == "launch"], [att])      # journaled, so it can be sent again
+        self.assertEqual([l["entry"]["attempt_id"] for l in self.journal() if l["kind"] == "launch"], [att])
         r = self.qargi("retransmit", self.envelope["id"], att)
         self.assertEqual(r.returncode, 75, r.stdout + r.stderr)
         self.assertIn("no receipt of attempt %s came back" % att, r.stdout)
@@ -595,7 +588,7 @@ class Verbs(unittest.TestCase):
     def test_a_gap_is_filled_from_the_history(self):
         self.fake.set(modes=["gap"])
         r = self.launch()
-        self.assertEqual(r.returncode, 75, r.stdout + r.stderr)                 # the answer left the attempt's receipt out: not a success
+        self.assertEqual(r.returncode, 75, r.stdout + r.stderr)                 # the answer left out the attempt's receipt: not a success
         self.fake.set(modes=[])
         r = self.launch(item=2)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
@@ -609,7 +602,6 @@ class Verbs(unittest.TestCase):
         self.assertIn("refused CAP_CALLS", r.stdout)
         self.assertIn("the broker refused the attempt (CAP_CALLS): nothing was rendered", r.stderr)
 
-    # ------------------------------------------------------------------------------------------- owner alerts
 
     def audit_lines(self, verb):
         with open(os.path.join(self.state, "audit.log")) as f:
@@ -626,7 +618,7 @@ class Verbs(unittest.TestCase):
         for want in ("qargi: OWNER ALERT: a check of the render gate failed", "  code: OUTPUT_MISMATCH", "  envelope: renv-test-0001 sha256:",
                      "  sequence: none", "  render-stop/1: sent and acknowledged by the broker"):
             self.assertIn(want, r.stderr)
-        self.assertEqual(os.listdir(out), [])                                  # nothing of the bytes was kept
+        self.assertEqual(os.listdir(out), [])
         self.assertFalse(os.path.exists(os.path.join(self.state, "artifacts")))
         line = self.audit_lines("render-alert")
         self.assertEqual(len(line), 1)
@@ -648,11 +640,10 @@ class Verbs(unittest.TestCase):
     def test_an_alert_whose_stop_cannot_be_delivered_then_render_stop(self):
         att = self.attempt_of(self.launch().stdout)
         self.fake.set(modes=["fork"])
-        self.qargi("status", "renv-test-0001", att)                           # acknowledged: the envelope is stopped
+        self.qargi("status", "renv-test-0001", att)
         r = self.qargi("stop", "renv-test-0001")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn("is stopped already (receipt 2)", r.stdout)
-        # a second envelope: the stop cannot be delivered, so the alert says so and render stop sends it later
         self.envelope = self.add_envelope(id="renv-test-0002")
         self.fake.set(modes=["garbage"], ledger=[], bodies={})
         r = self.launch()
@@ -677,7 +668,6 @@ class Verbs(unittest.TestCase):
         self.assertEqual(r.returncode, 1)
         self.assertIn("ENVELOPE_STOPPED", r.stderr)
 
-    # ------------------------------------------------------------------------------------------- what is refused before anything is sent
 
     def library_medium(self, name, edit):
         """A copy of the library's storybook named NAME, its medium.json changed by EDIT, approved by its own content hash."""
@@ -761,7 +751,6 @@ class Verbs(unittest.TestCase):
             self.envelope = self.add_envelope(id="renv-%s" % code.lower().replace("_", "-"), **changes)
             self.refused(code)
 
-    # ------------------------------------------------------------------------------------------- a member's run
 
     def test_a_member_s_run_is_refused_by_the_verbs_and_by_the_guard(self):
         for args in (["key"], ["envelope", "list"], ["launch", "renv-test-0001", "--medium", "storybook", "--spec", BOOK, "--item", "1", "--generator", "flux-3-1"],

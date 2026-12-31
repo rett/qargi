@@ -1,7 +1,6 @@
 """The per-call member sandbox through bin/qargi, including its refusal status."""
 import os
 
-# hermetic clears the caller's QARGI_* variables.
 REQUIRE = os.environ.get("QARGI_TEST_REQUIRE_SANDBOX") == "1"
 import hermetic
 import fcntl
@@ -48,7 +47,7 @@ class Box(fixtures.Scratch):
         self.registry.chmod(0o600)
         self.run_dir.chmod(0o700)
         store = attempts.Store(self.run_dir)
-        self.registry.write_text("")  # prepare allocates before registration
+        self.registry.write_text("")
         tmp = store.make_tmp()
         work = {"run": store._work_identity(str(self.run_dir)), "tmp": tmp}
         Path(store.path).mkdir(mode=0o700, parents=True)
@@ -300,7 +299,7 @@ class Product(Box):
         self.assertIn("kept", self.member(command))
         self.assertEqual(json.loads(manifest.read_text())["task"], "mine")
         self.assertTrue(published.exists())
-        # The lead's call still takes the base from the private record alone, with or without a manifest.
+        # the lead's call takes the base from the private record alone
         refs.write_text(local)
         published.unlink()
         for step in (lambda: None, manifest.unlink):

@@ -67,19 +67,16 @@ def in_loop_py(lines, i):
     return False
 
 
-# the words that open and close a loop, as shell reads them: at the head of a command (line start, or after ; & | ( { ) }), in a script or in the text of
-# a fake that a test writes (a sleep in that text is a wait of the fake, not of the test, when a loop encloses it there)
+# shell loop words at a command head, also in the text of a fake a test writes (its sleep is the fake's wait)
 LOOP_WORD = re.compile(r"(?:^|[;&|({)}])\s*(for|while|until|done|do)\b(?![-\w./])")
 
 
 HEREDOC = re.compile(r"<<(-?)[ \t]*")
-# the characters that end a shell word when no quote is open
+# what ends a shell word outside quotes
 WORD_END = " \t\n;&|()<>"
-# a `do` that opened this many lines back or more and has no `done` yet counts for nothing: the longest loop of the tests is under forty lines, and
-# a `do` that the reader took for a loop but is not (a word in text it did not understand) must not open one for the rest of the file
+# a `do` this many lines back with no `done` is ignored: a misread word must not open a loop for the rest of the file
 MAX_LOOP_LINES = 100
-# a quoted string of several lines that is not closed within this many lines is not followed (the longest of the tests is far shorter): a quote that the reader
-# paired wrongly cannot swallow the rest of the file
+# an unclosed quoted string is followed this far: a wrong pairing cannot swallow the file
 MAX_STRING_LINES = 100
 
 

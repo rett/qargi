@@ -27,13 +27,13 @@ accept(): the same checks without the terminal and the key file, for a signature
                  askpass variables of the caller are not used
 The seam is tests/owner_sig_harness.py (an owner_sig.SignContext passed as an argument). Offline; needs the real ssh-keygen (a bootstrap
 tool); no agent, ~/.ssh or device is used. Run: python3 tests/test_owner_sign.py"""
-import hermetic  # noqa: F401  (first: scrubs the caller's environment)
+import hermetic  # first: scrubs the caller's environment
 import datetime, hashlib, json, os, shutil, subprocess, sys, tempfile, unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-import owner_sig_harness as H  # noqa: E402
-import release_sign as RS  # noqa: E402  (lib/, on the path through the harness)
+import owner_sig_harness as H
+import release_sign as RS  # lib/, on the path through the harness
 
 O = H.O
 with open(os.path.join(HERE, "fixtures", "owner-sig", "vectors.json")) as _f:
@@ -50,8 +50,7 @@ SK_NS = "git,qargi-release-file/1,qargi-grant/1"
 FILE_PAYLOAD = b"the bytes of a release file\n"
 OID = "0123456789abcdef0123456789abcdef01234567"
 
-# the test keys, made once (each encrypted key costs a bcrypt round): an encrypted owner key and its unencrypted twin (the stand-in signs
-# with it), an unencrypted key, another encrypted key and its twin
+# made once: each encrypted key costs a bcrypt round; the stand-in signs with the unencrypted twins
 FIX = tempfile.mkdtemp(prefix="owner-sign-keys.")
 KEY, KEY_PUB = H.software_key(FIX)
 TWIN = H.decrypted_copy(KEY, os.path.join(FIX, "owner.twin"))
@@ -135,7 +134,6 @@ class Base(unittest.TestCase):
             return f.read()
 
 
-# ---- the key tool -------------------------------------------------------------------------------------------------
 
 class KeyTool(Base):
     def first_system(self):
@@ -177,7 +175,7 @@ class KeyTool(Base):
                         self.assertNotIn(b"QARGI_OWNER_KEYGEN", f.read(), os.path.join(dirpath, n))
         with open(O.__file__) as f:
             src = f.read()
-        # the module reads no environment of its own: the caller's is sign()'s argument environ (QARGI_NESTED, QARGI_ACTOR, TERM)
+        # the module reads no environment of its own, only sign()'s environ
         self.assertNotIn("os.environ", src)
         self.assertNotIn("getenv", src)
         self.assertNotIn("shutil.which", src)
@@ -233,7 +231,6 @@ class KeyTool(Base):
         self.assertIn("at import", msg)
 
 
-# ---- the context ---------------------------------------------------------------------------------------------------
 
 class Context(Base):
     def test_each_refusal_before_anything_is_shown_or_run(self):
@@ -261,7 +258,7 @@ class Context(Base):
         self.assertTrue(receipt["software_key"])
 
     def test_the_live_context_of_a_checkout_never_signs(self):
-        # this test runs from a checkout (no install record in the hermetic configuration, or a member run): refused, whatever the key
+        # from a checkout or a member run: refused, whatever the key
         s = self.signers()
         msg = self.refused_any(("sign-context", "sign-checkout"), O.sign, self.key, O.NS_FILE, FILE_PAYLOAD, signers=s, principal=PRINCIPAL,
                                automated=(), environ=os.environ, name="f")
@@ -300,10 +297,9 @@ class Context(Base):
         self.refused("usage", self.sign, environ=None)
         with self.assertRaises(TypeError):
             O.sign(self.key, O.NS_FILE, FILE_PAYLOAD, signers=self.signers(), principal=PRINCIPAL, automated=(), name="f",
-                   context=self.ctx())                                          # the caller's environment is never left out by accident
+                   context=self.ctx())
 
 
-# ---- the environment and the arguments of the key tool --------------------------------------------------------------
 
 class Environment(Base):
     def test_minimal_environment_and_private_copies(self):
@@ -348,7 +344,6 @@ class Environment(Base):
         self.assertIn(O.SOFTWARE_NOTE, before)
 
 
-# ---- software owner keys (R13) --------------------------------------------------------------------------------------
 
 class SoftwareKey(Base):
     def test_signs_and_the_signature_verifies(self):
@@ -450,7 +445,6 @@ class SoftwareKey(Base):
         self.assertIn("qargi directory", msg)
         self.nothing_signed()
         self.refused("owner-key-unprotected", self.sign, ctx=self.ctx(qargi_dirs=[self.root]))
-        # a directory whose name only starts the same is not above the key
         self.assertTrue(self.sign(ctx=self.ctx(qargi_dirs=[self.keys[:-1], os.path.join(self.root, "keys-other")]))[1])
 
     def test_an_automated_key(self):
@@ -547,7 +541,6 @@ class SoftwareKey(Base):
         self.assertIn("file        a\\x0ab\\x1b", self.shown())
 
 
-# ---- what the key tool gives back ------------------------------------------------------------------------------------
 
 class Outcomes(Base):
     def test_the_tool_fails(self):
@@ -578,7 +571,6 @@ class Outcomes(Base):
         self.refused("sig-armor", self.sign)
 
 
-# ---- security key files (sk), answered from the fixed vectors ---------------------------------------------------------
 
 class SecurityKey(Base):
     def stub(self, name):
@@ -635,14 +627,13 @@ class SecurityKey(Base):
         self.nothing_signed()
 
     def test_the_software_rules_are_for_software_keys(self):
-        # an sk key file is a handle the device needs: where it lies does not make a signature without a touch
+        # an sk key file is a handle the device needs: its place makes no signature without a touch
         repo = os.path.join(self.root, "repo")
         subprocess.run(["git", "init", "-q", repo], check=True, stdin=subprocess.DEVNULL)
         key = H.sk_stub(repo, "ske-owner", VKEYS["ske-owner"])
         self.assertEqual(self.sk_sign("ske-owner", "ske-owner-file-05", key=key)[1]["flags"], 5)
 
 
-# ---- a signature made elsewhere: accept() -----------------------------------------------------------------------------
 
 class Accept(Base):
     """The owner signs on the laptop with plain `ssh-keygen -Y sign` over the payload file (TWIN stands in for the laptop's key: the
@@ -678,7 +669,7 @@ class Accept(Base):
                                  (namespace, hashlib.sha256(payload).hexdigest(), s.sha256))
                 self.nothing_signed()
                 self.assertEqual(self.shown(), before, "accept() shows nothing")
-                # sign() with the same key over the same bytes: Ed25519 is deterministic, so the very same signature and receipt
+                # Ed25519 is deterministic: the same signature and receipt
                 signed, sign_receipt = self.sign(namespace=namespace, payload=payload, signers=s, git_object=namespace == O.NS_GIT,
                                                  name="release-1.2.3.tar.gz" if namespace == O.NS_FILE else None)
                 self.assertEqual(signed, armored)
@@ -725,7 +716,7 @@ class Accept(Base):
                 self.assertEqual((receipt["flags"], receipt["flags_required"], receipt["note"], receipt["origin"]), (5, 5, "touch and PIN", "request"))
 
     def test_an_sk_signature_without_the_pin_flag(self):
-        # authentic signatures of the forged sk keys (tests/sk_forge.py) whose flags lack PIN (0x01), touch (0x04) or both
+        # authentic signatures of the forged sk keys (tests/sk_forge.py) lacking PIN (0x01) or touch (0x04)
         lines = [sk_line(k) for k in sorted(VKEYS) if k != "ed-owner"]
         for vector in ("ske-owner-file-01", "skp-owner-file-01", "ske-owner-file-04", "skp-owner-file-00"):
             with self.subTest(vector=vector):
@@ -750,7 +741,7 @@ class Accept(Base):
             with self.subTest(what=what):
                 self.refused(code, self.accept, payload, sent, **kw)
                 self.nothing_asked()
-        # the size bound is on the file as it came, before anything is removed: one byte under it is taken in
+        # the size bound is on the file as it came, before anything is removed
         armored, _ = self.accept(FILE_PAYLOAD, sig + b"\n" * (O.MAX_ARMOR - len(sig)))
         self.assertEqual(armored, sig)
 
@@ -764,7 +755,7 @@ class Accept(Base):
                  ({"installed_root": elsewhere}, {}, "sign-checkout", "never runs from a checkout"),
                  ({"tool_root": elsewhere}, {}, "sign-checkout", "never runs from a checkout")]
         for fields, environ, code, words in cases:
-            for sent in (sig, b"not a signature"):              # refused before the signature is read at all
+            for sent in (sig, b"not a signature"):
                 with self.subTest(fields=fields, environ=environ, sent=sent[:3]):
                     msg = self.refused(code, self.accept, FILE_PAYLOAD, sent, ctx=self.ctx(terminal=False, **fields), environ=environ)
                     self.assertIn(words, msg)
@@ -780,7 +771,7 @@ class Accept(Base):
         saved = dict(os.environ)
         self.addCleanup(lambda: (os.environ.clear(), os.environ.update(saved)))
         os.environ.update(QARGI_NESTED="1", QARGI_ACTOR="lead-a:coord:f:1", SSH_AUTH_SOCK=os.path.join(self.root, "no-agent"))
-        # the process environment says nested and coordinator; the module reads only its argument ENVIRON, which says neither
+        # the process environment says nested and coordinator; only ENVIRON counts
         armored, receipt = self.accept(FILE_PAYLOAD, self.laptop(FILE_PAYLOAD), ctx=self.ctx(terminal=False, qargi_dirs=[self.root]))
         self.assertEqual(receipt["origin"], "request")
         self.nothing_asked()
@@ -829,7 +820,6 @@ class Accept(Base):
         self.refused("usage", O.describe, O.NS_FILE, FILE_PAYLOAD, principal=PRINCIPAL, name="f", key_file="/k")
 
 
-# ---- the owner answer owner.signing request, in lib/release_sign.py itself --------------------------------------------------
 
 class SignOnHostOff(Base):
     """sign-tag and sign-list of lib/release_sign.py refuse a key on this host under owner.signing request (sign-on-host-off), first: before the
@@ -877,7 +867,7 @@ class SignOnHostOff(Base):
         rc, err = self.run_main(self.argv("sign-tag", af))
         self.assertEqual(rc, 1, err)
         self.assertNotIn("sign-on-host-off", err)
-        self.assertIn("release.tag_sign is not true", err)               # past the gate, at the owner answers of the tag
+        self.assertIn("release.tag_sign is not true", err)
         rc, err = self.run_main(self.argv("sign-list", af))
         self.assertNotIn("sign-on-host-off", err)
         self.nothing_signed()
@@ -894,7 +884,6 @@ class SignOnHostOff(Base):
             RS.sign_on_host_off(os.path.join(self.root, "missing.json"))
 
 
-# ---- at a terminal, with the real ssh-keygen ---------------------------------------------------------------------------
 
 class Terminal(Base):
     def setUp(self):
