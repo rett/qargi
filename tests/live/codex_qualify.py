@@ -260,12 +260,12 @@ def reading(defn, client):
     return rec
 
 
-def pin_check(defn, rec):
+def pin_check(defn, rec, state="nothing was started"):
     have = codex_version.version(rec["version"]) or "(nothing)"
     if have != defn["pin"]:
         shown = rec["path"] + (" " + rec["script"]["path"] if rec.get("script") else "")
-        raise Stop(2, "refused: the client %s says %s (version %s), and the pin (dispatch.qualify.client_version of %s) is %s; nothing was started"
-                      % (shown, json.dumps(rec["version"]), have, DEFINITION, defn["pin"]))
+        raise Stop(2, "refused: the client %s says %s (version %s), and the pin (dispatch.qualify.client_version of %s) is %s; %s"
+                      % (shown, json.dumps(rec["version"]), have, DEFINITION, defn["pin"], state))
 
 
 
@@ -425,7 +425,8 @@ class Harness:
         self.stopped = None
         self.logf = None
         self.closed = False
-        self.finished = False
+        self.finishing = False
+        self.finished = False       # the scan of OUT has completed: only then does cleanup() keep what OUT holds
         self.unfinished = {"verdict": "interrupted"}
 
 
@@ -515,7 +516,7 @@ class Harness:
 
     def client(self):
         rec = reading(self.defn, self.client_rec)
-        pin_check(self.defn, rec)
+        pin_check(self.defn, rec, "no further run is started")
         return rec
 
     def sandbox_probe(self, paths, home, cwd, mode):
@@ -954,6 +955,7 @@ class Harness:
         return model
 
     def finish(self, step_zero, step_only=False):
+        self.finishing = True
         result = {"verdict": "fail"}
         if os.path.isdir(self.bundle):
             with open(DEFINITION, "rb") as f:
@@ -985,10 +987,12 @@ class Harness:
                 shutil.rmtree(p) if os.path.isdir(p) and not os.path.islink(p) else os.unlink(p)
             write_json(os.path.join(self.out, "verdict.json"), {"kind": "qargi-codex-qualification", "verdict": "scan-failed",
                                                                 "scan": line or (err.strip().splitlines() or ["(no verdict line)"])[-1]}, 0o644)
+            self.finished = True
             say("the secret scan of the result did not pass: %s" % (line or err.strip()))
             say("the result's content is removed; %s holds only the verdict scan-failed. If a credential was found, replace the members' "
                 "token: %s" % (self.out, LOGIN))
             return 1
+        self.finished = True
         say(line)
         bundled = os.path.isdir(self.bundle)
         if bundled or any(self.attempts.values()):
@@ -1025,6 +1029,8 @@ class Harness:
     def cleanup(self):
         if self.closed or not self.work:
             return True
+        if not self.finished:
+            self.void_result(self.unfinished)
         ok = all([self.close_run(run) for run in list(self.runs)])
         residual = self.residual()
         if not ok or residual:
@@ -1034,8 +1040,6 @@ class Harness:
         if self.logf is not None:
             self.logf.close()
             self.logf = None
-        if not self.finished:
-            self.void_result(self.unfinished)
         for entry in os.listdir(self.work):
             if entry not in ("state", "journal.jsonl"):
                 p = os.path.join(self.work, entry)
@@ -1093,13 +1097,11 @@ def qualify(arms, disk, shm, plan_only, step_zero_only, executable=None, script=
             say("WORK=%s" % h.work)
             sz = h.step_zero()
             if step_zero_only:
-                h.finished = True
                 code = h.finish(sz, step_only=True)
             else:
                 _, model, _ = h.q("provider", "model", RUNTIME, "local", TIER)
                 h.plan(arms, model.strip())
                 h.qualify(arms)
-                h.finished = True
                 code = h.finish(sz)
         except Interrupted as e:
             say("interrupted (%s): cleaning up" % e)
@@ -1109,9 +1111,8 @@ def qualify(arms, disk, shm, plan_only, step_zero_only, executable=None, script=
             code = e.code
             # the first line only: the rest is unscanned output
             h.unfinished = {"verdict": "stopped", "reason": str(e).splitlines()[0]}
-            if h.work and os.path.isdir(h.bundle) and not h.finished:
+            if h.work and os.path.isdir(h.bundle) and not h.finishing:
                 h.stopped = str(e)
-                h.finished = True
                 try:
                     h.finish(None)
                 except Stop as e2:
