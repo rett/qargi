@@ -28,10 +28,10 @@ import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-import done_words  # noqa: E402
-import gate as GA  # noqa: E402
-import gate_sandbox as GS  # noqa: E402
-import paths as PA  # noqa: E402
+import done_words
+import gate as GA
+import gate_sandbox as GS
+import paths as PA
 
 SCHEMA = "qargi-task-check/1"
 PAGE = "docs/flow/task-check.md"
@@ -39,7 +39,7 @@ DEFAULT_PROFILE = "terminal"
 BUILT_IN = ("default", "none", "terminal")
 PRIVATE = "qargi-task-check."
 NOTE, EARLIER = "note", "earlier"
-SAID = (NOTE, EARLIER, "replaced")             # these stop no merge
+SAID = (NOTE, EARLIER, "replaced")  # these stop no merge
 UNCHECKED = "no task check: nothing was checked at %s, and a branch with this name is asked for none"
 WRONG = "; when the command itself is wrong, with --done 'COMMAND' --why TEXT behind it"
 MAKEFILES = ("GNUmakefile", "Makefile", "makefile")
@@ -64,8 +64,6 @@ def out(text):
 def shown(text):
     return "".join(c if c.isprintable() or c == "\t" else "\\x%02x" % ord(c) for c in text)
 
-
-# ---- the registry and the records -------------------------------------------------------------------------------------------------------
 
 def rows():
     """{real path of the run: its last registry line}"""
@@ -105,7 +103,7 @@ def notes(row):
 
 
 def weaker(row):
-    """Did the lead put another check in the place of the first one, and leave it there? Then the finish asks the owner (lib/finish_auto.py)."""
+    """The finish then asks the owner (lib/finish_auto.py)."""
     return bool(replaced(row)) and done_of(row) != replaced(row)[0]["old"]
 
 
@@ -114,7 +112,7 @@ def told(row):
 
 
 def applied_of(run, row, repo, project):
-    """{branch, tip, base} or None. The registry line outlives `local clean`, the apply record does not."""
+    """The registry line outlives `local clean`, the apply record does not."""
     a = row.get("applied_tip")
     if not isinstance(a, dict):
         try:
@@ -158,7 +156,7 @@ def load_profile(name):
 
 
 class Box:
-    """The sandbox profile NAME or NAME@SHA256, read once: a verdict is looked up by the bytes a run would use."""
+    """Read once: a verdict is looked up by the bytes a run would use."""
 
     def __init__(self, spec):
         name, _, self.approved = spec.partition("@")
@@ -212,7 +210,7 @@ def elsewhere(tree, done, box):
 
 
 def failures(tree, box):
-    """Every fail on TREE, whatever its run, branch or profile, of a command that did not pass on it in the present profile."""
+    """Whatever the run, branch or profile of the fail; the pass has to be of the present profile."""
     recs = records(tree)
     good = {r["done"] for r in recs if r["result"] == "pass" and r["profile"]["sha256"] == box.sha}
     return [r for r in recs if r["result"] == "fail" and r["done"] not in good]
@@ -223,7 +221,7 @@ def barred(tree, box, dones=None, but=""):
 
 
 def failed_before(repo, branch, commit, base, done, box):
-    """The other checks that failed in BASE..COMMIT, or on this branch by its name, and did not pass on COMMIT. None: DONE failed itself."""
+    """None: DONE failed itself."""
     tree = repo.subject(commit)[1]
     mine = set(git(repo.path, "log", "--format=%T", *([base + ".."] if base else []), commit).split())
     good = {r["done"] for r in records(tree) if r["result"] == "pass" and r["profile"]["sha256"] == box.sha}
@@ -235,7 +233,7 @@ def failed_before(repo, branch, commit, base, done, box):
         except NoVerdict:
             if at in mine or GA.git(repo.path, "cat-file", "-e", at)[0] == 0:
                 raise
-            continue                                           # the content of another repository
+            continue
         if not r or r["result"] != "fail" or r["done"] in good:
             continue
         if at in mine or not r.get("run") and r.get("branch") == branch and GA.git(repo.path, "cat-file", "-e", r["commit"] + "^{commit}")[0] == 0 \
@@ -245,7 +243,6 @@ def failed_before(repo, branch, commit, base, done, box):
 
 
 def reruns(run, table, applied, repo, project, target, brought):
-    """The last fail of each check of an earlier run with the slug of RUN that no run of the slug passed since. Not for work that TARGET has."""
     def kin(r, row):
         a = applied[r]
         return r not in brought and row_slug(row) == row_slug(table[run]) and row.get("class") != "read-only" and ours(row, repo, project) \
@@ -256,7 +253,7 @@ def reruns(run, table, applied, repo, project, target, brought):
         try:
             r = read_record(path, os.path.basename(os.path.dirname(path)))
         except NoVerdict:
-            continue                                           # a note only: what comes in is read strictly by the caller
+            continue  # a note only: the caller reads what comes in strictly
         of = os.path.realpath(r["run"]) if r and r.get("run") else None
         if r and r["result"] == "pass" and (of == run or of in kins):
             passes[r["done"]] = max(str(r.get("ended")), passes.get(r["done"], ""))
@@ -313,8 +310,6 @@ def store(rec):
     finally:
         os.close(d)
 
-
-# ---- the run ---------------------------------------------------------------------------------------------------------------------------
 
 def git(repo, *args):
     rc, data, err = GA.git(repo, *args)
@@ -462,7 +457,7 @@ def subject(a):
 
 
 def bar(tree, done, box):
-    """What keeps DONE from being run on TREE. A command that failed there itself stands in for no other."""
+    """A command that failed there itself stands in for no other."""
     return None if any(r["done"] == done and r["result"] == "fail" for r in records(tree)) else barred(tree, box, but=done)
 
 
@@ -554,8 +549,6 @@ def verb_status(a):
         return 3
     return verdict(a, rec, False)
 
-
-# ---- the gate of a merge ---------------------------------------------------------------------------------------------------------------
 
 def same_repo(row, repo, project):
     r = row.get("repo")
@@ -710,8 +703,7 @@ def verb_gate(a):
 
 
 def unchecked(repo, target, project, box, only=None):
-    """[(kind, run, branch, why)]: the applied runs of PROJECT whose work TARGET holds without a pass, for a project whose merges qargi cannot stop. A pass on
-    the applied tip counts, and one on a commit after it that TARGET holds."""
+    """For a project whose merges qargi cannot stop. A pass on the applied tip counts, and one on a commit after it that TARGET holds."""
     def holds(old, new):
         return GA.git(repo.path, "merge-base", "--is-ancestor", old, new)[0] == 0
     found = []

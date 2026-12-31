@@ -1,101 +1,9 @@
 #!/usr/bin/env python3
-"""Store dedicated gated answers for member skills and provider settings.
-
-The member-skills path is boolean and stores only through its dedicated packs
-gate. Project validation is shared; ordinary project writes cannot bypass it.
-The provider answers are models.extensions (what a project adds to its runtime), models.extra_runtimes.local (the other runtimes of the local
-surface it may start members on), models.run_options.local.RUNTIME (the options of its runtime's definition that a profile of the project may select: a
-tool that runs outside the member's sandbox, say) and models.accept_no_barrier.SURFACE (the owner's acceptance of a provider surface with no read-only
-barrier) and models.reads_ack.local.RUNTIME (the owner's acknowledgement that a command runtime whose sandbox does not confine reads exposes what the account
-can read: {by, at}). These change what an agent may run on or accept, so each has its own verb with a plan token and an approval (`qargi provider enable|disable`, with
-`--runtime` for the second, `--runtime NAME --option OPT` for the third, `qargi provider accept` with --no-barrier for the fourth and --reads for the fifth, which
-the enable of an extra runtime that does not confine reads stores too), and those verbs
-store through here, after their gate, and nowhere else: `qargi project set` and `qargi project init` refuse the keys always, and nothing a
-caller can set (no environment variable, no option) opens them there.
-
-The owner's models.accept_no_sandbox.local.RUNTIME permits only the write class to run without the member sandbox (provider accept --no-sandbox).
-The owner's models.runtime_exec.local.RUNTIME pins the program a member of RUNTIME is started with on the local surface (provider accept --executable PATH
-[--script PATH [--flag -X]...]; --clear removes it): {program, sha256, script?: {path, sha256, flags?}, by, at}. program and script.path are absolute, normal
-paths, each pinned by the sha256 of its content; flags are at most four words like -E, put before the script. When it is present the launch takes that
-program and never falls back to PATH, so a drift of either file is refused there (lib/runtime_exec.py); runtime_exec_answers() validates the shape.
-
-  gated_answers.py store PROJECT PATH JSON [--conf DIR]     check_path lists the dedicated paths
-  gated_answers.py remove PROJECT PATH [--conf DIR]         remove the answer at a dedicated path (an object left empty above it goes too)
-
-A module for lib/conformance/library.py (store()) and the script lib/provider.sh calls. The script has no gate of its own, as lib/project_link.py
-has none: the verb that calls it has passed its plan token first. The guard therefore refuses any use of the script to a member (lib/guard.py),
-like the other helpers behind a refused verb, and store() and remove() themselves also refuse packs.member_skills, models.accept_no_sandbox, models.reads_ack and models.runtime_exec (the owner's own answers,
-and any path under them) in a member run, whatever calls it. It stores nothing the answers' own validation (project.sh validate) would not accept.
-
-The owner answers are gated too, but not stored here: they say who the owner is to qargi and what the owner's keys sign, so every change of what
-they mean takes a plan token and the owner's words in qargi project set and unset (lib/project.sh owner_answer_gate), a member run never changes
-them, and a whole answers file (project init, new, attach) must hold them as stored (owner_refuse). The one list of them, OWNER_ANSWERS:
-  owner.principal          the principal of the owner's lines in the owner signers file (lib/owner_sig.py reads the file; its place is fixed)
-  owner.application        the application of the owner's release credential (ssh:..., made with verify-required: tags, release files, bootstrap)
-  owner.grant_application  the application of the owner's grant credential (ssh:..., touch only: root grants); not the same as owner.application
-  owner.signing            request: no key signs on this host for the project (release sign-tag --key and release sign with release.sign.key are refused,
-                           sign-on-host-off; --request and --signature FILE work); the only value; absent: a key signs here too
-  release.tag_sign         true: a release tag is signed by the owner's key (needs owner.principal and owner.application); absent is false
-  grants.enabled           true: grants are honoured (needs owner.principal and owner.grant_application); absent is false
-  grants.epoch             a whole number from 0; a grant of another epoch is dead, so a raise ends every grant of the project; absent is 0
-What is compared is the effective value (owner_policy): an absent answer counts as its default, so setting release.tag_sign false where it is
-absent changes nothing, and turning it off, removing it or removing the object that holds it (owner, release, grants) is a change. A set of a
-leaf, of its parent object and a whole file are compared the same way.
-
-  gated_answers.py owner-policy FILE              the effective owner answers of the answers FILE as one line of JSON (the basis of a plan token)
-  gated_answers.py owner-changed NEWFILE [STORED]  the owner answers NEWFILE changes against STORED (absent or empty: none stored), one per line
-
-The push answers say what is pushed to origin without the owner being asked each time. They are not stored here either: a change that widens
-one takes a plan token and the owner's words, a narrowing is plain, and a member run changes none of them. The one list of them, PUSH_ANSWERS,
-with the default an absent answer means and the order of its values from the narrowest to the widest:
-  lead.push.local           false, true                       the session leading may push agent branches and open pull requests
-  lead.push.cloud           none, branches                    the cloud lead may push agent branches and open pull requests
-  lead.push.branch_pattern  agent/* (default)                 the branches a lead may push; two patterns cannot be compared, so a change
-                                                              away from agent/* (the widest one project validate allows) is a narrowing
-                                                              and every other change a widening
-  lead.push.merge           never, ask (default)              the merges a lead may ask the person for
-  lead.push.release         never, ask (default)              the releases a lead may ask the person for
-  branches.push_features    never (default), when-shared, always   whether feature start, merge and sync push the feature branch
-  branches.push_develop     false, true (default)             whether feature finish pushes develop
-lead.push.credential_file and lead.push.vault_id (where the cloud token is kept) grant nothing and are not among them. What is compared is the
-effective value (push_policy): an absent answer counts as its default, and so does an answer under a holder that is not an object (lead,
-lead.push or branches given as a string, say), which no reader takes as a grant; the holder is kept under its own name, so the policy line of
-such a file never equals that of a valid one. A value outside its order (lead.push.local 1, say) cannot be compared, and a change from or to
-one counts as a widening.
-
-  gated_answers.py push-policy FILE              the effective push answers of the answers FILE as one line of JSON
-  gated_answers.py push-changed NEWFILE [STORED]  the eight push answers, NEWFILE against STORED (absent or empty: none stored), in the order
-                                                 above, one line each: PATH<TAB>OLD<TAB>NEW<TAB>KIND, the values as JSON and KIND widened,
-                                                 narrowed or unchanged
-  gated_answers.py push-text < ROWS              the lines a plan shows for those eight rows, with what the new value grants under each that
-                                                 changes (the texts of PUSH_ANSWERS); no token covers them
-  gated_answers.py push-flow FILE                what the flow pushes by itself under the answers FILE, one line in the same words (qargi lead status)
-
-The attribution rule (review.trailer_policy reject) makes qargi review check, feature verify and finish and the release verbs refuse a commit
-with an attribution line. The answers it is read from (lib/gitflow.sh trailer_load) are not stored here either: a change that weakens the rule
-while it is on takes a plan token and the owner's words in qargi project set and unset (lib/project.sh trailer_answer_gate), and no whole
-answers file weakens it. Switching it on, making it stricter and every change while it is off are plain. The one list of them, TRAILER_ANSWERS,
-with what counts as a weakening (trailer_changed):
-  review.trailer_policy   any value but reject: every other one (none, null, an unknown word, no review object) is read as off
-  review.reject_trailers  a key taken out that no key left covers (letter case does not count, and X-* covers X-Request-Id); so an emptied or
-                          removed list, and a value that is no list of keys
-  repo.long_lived         a branch the rule read until now: a finish never reads a commit that a long-lived branch or the upstream line holds
-  upstream.into           the same: the upstream line of a fork (null: no upstream object; "upstream" when the object names none)
-
-  gated_answers.py trailer-changed NEWFILE [STORED]  the four answers, NEWFILE against STORED (absent or empty: none stored, so no rule), in the
-                                                 order above, one line each: PATH<TAB>OLD<TAB>NEW<TAB>KIND, KIND weakened, changed or unchanged
-
-The checks of a project (CHECK_ANSWERS): what a whole-suite run runs and the sandbox of the task check. A change of one, a first value included, takes a plan token
-and the owner's words in qargi project set and unset, but not one to a built-in sandbox profile that is no looser. No whole answers file changes a stored one but the
-approved plan of project attach --force; the first set-up of a project stores them under its own approval. An empty value is none.
-
-  gated_answers.py check-peers NAME NEWFILE [STORED] the checks of the other stored projects that hold the repository of NEWFILE (repo.path: the same git common directory) and check
-                                                    otherwise, when NEWFILE brings the project NAME there (STORED, its stored answers, is absent or names another repository), one
-                                                    line each: PROJECT TAB PATH TAB its value TAB the value of NEWFILE. Exit 1 when that cannot be told
-  gated_answers.py check-changed NEWFILE [STORED]    the four answers, NEWFILE against STORED (absent or empty: none stored), one line each:
-                         PATH<TAB>OLD<TAB>NEW<TAB>KIND, KIND changed, unchanged or free (no weaker)
-  gated_answers.py sandbox-pin FILE   the sha256 of the profile file that FILE names
-A file that cannot be read exits 2."""
+"""The answers that need a plan token and the owner's words, and what counts as a change of one. store and remove write the dedicated ones
+(check_path); they have no gate of their own, so only a verb that has passed its plan token may call them, and the guard refuses the script to a
+member. For the owner, push, attribution and check answers it only compares (owner-policy, owner-changed, push-*, trailer-changed, check-*,
+sandbox-pin): lib/project.sh gates them. What is compared is the effective value: an absent answer counts as its default, and a holder that is
+not an object keeps its own name, so it never equals a valid one. A file that cannot be read exits 2."""
 import json
 import os
 import re
@@ -106,8 +14,8 @@ import tempfile
 HERE = os.path.dirname(os.path.realpath(__file__))
 if HERE not in sys.path:
     sys.path.insert(0, HERE)
-import paths  # noqa: E402
-import answers_lock  # noqa: E402
+import paths
+import answers_lock
 
 SURFACES = ("local", "cloud")
 
@@ -122,11 +30,11 @@ EPOCH_MAX = 2 ** 31 - 1
 
 
 class Refused(Exception):
-    """The value is not stored; the message says why."""
+    pass
 
 
 def _get(doc, path):
-    """(present, value) of the dotted PATH in DOC; not present when a step is missing or not an object."""
+    """Not present when a step is missing or not an object."""
     node = doc
     for k in path.split("."):
         if not isinstance(node, dict) or k not in node:
@@ -136,8 +44,6 @@ def _get(doc, path):
 
 
 def owner_policy(doc):
-    """The effective owner answers of the answers DOC: {path: value}, an absent answer as its default. A holder that is not an object (owner,
-    grants or release given as a string, say) is kept as it is under its own name, so it never compares equal to a valid one."""
     out = {}
     doc = doc if isinstance(doc, dict) else {}
     for root in ("owner", "grants", "release"):
@@ -150,14 +56,12 @@ def owner_policy(doc):
 
 
 def owner_changed(new, old):
-    """The owner answers whose effective value differs between the answers NEW and OLD (OLD None: nothing stored), in a fixed order."""
     a, b = owner_policy(new), owner_policy(old or {})
     return [p for p in sorted(set(a) | set(b)) if a.get(p, OWNER_ANSWERS.get(p)) != b.get(p, OWNER_ANSWERS.get(p))]
 
 
-# the push answers: path -> (default, order from the narrowest to the widest, what it is about, what each value of the order grants). An order of None: the
-# rule of push_kind for the branch pattern, whose one text stands for every value. The two texts are what a plan shows under a changed answer (push_text)
-# and what qargi lead status says of the flow (push_flow)
+# path -> (default, order from the narrowest to the widest, what it is about, what each value grants). An order of None: push_kind has the rule of the
+# branch pattern. The texts are printed by push_text and push_flow.
 _RELEASE_UNREAD = "nothing reads this answer yet: no lead gets a release tool, and each release takes its own approval"
 PUSH_ANSWERS = {"lead.push.local": (False, (False, True), "the session leading", (
                     "asks before every push it makes by hand",
@@ -189,14 +93,11 @@ PATTERN_RE = re.compile(r"agent/[A-Za-z0-9._*-]*")     # what project validate t
 
 
 def _json(value):
-    """The canonical JSON of VALUE, one line: what two values are compared by, so that true and 1 or 1 and 1.0 never count as equal."""
+    """Two values are compared by it, so that true and 1, or 1 and 1.0, never count as equal."""
     return json.dumps(value, sort_keys=True, separators=(",", ":"))
 
 
 def push_policy(doc):
-    """The effective push answers of the answers DOC: {path: value}, an absent answer as its default. A holder that is not an object (lead,
-    lead.push or branches) grants nothing, so the answers under it count as their defaults, and it is kept as it is under its own name, so
-    the policy never equals that of a valid file."""
     out = {}
     doc = doc if isinstance(doc, dict) else {}
     for holder in PUSH_HOLDERS:
@@ -211,7 +112,6 @@ def push_policy(doc):
 
 
 def _rank(value, order):
-    """The place of VALUE in ORDER, compared by type and value; None when it is not there."""
     for n, v in enumerate(order):
         if _json(v) == _json(value):
             return n
@@ -219,9 +119,8 @@ def _rank(value, order):
 
 
 def push_kind(path, old, new):
-    """widened, narrowed or unchanged: what the change of the push answer PATH from OLD to NEW does. A value outside the order of PATH
-    counts as a widening (fail closed); for the branch pattern a change away from agent/* to a pattern validate takes is a narrowing, and
-    every other change a widening."""
+    """A value outside the order counts as a widening. Two branch patterns cannot be compared: away from agent/*, the widest one validate allows,
+    is a narrowing, every other change a widening."""
     if _json(old) == _json(new):
         return "unchanged"
     order = PUSH_ANSWERS[path][1]
@@ -235,14 +134,11 @@ def push_kind(path, old, new):
 
 
 def push_changed(new, old):
-    """The eight push answers of the answers NEW against OLD (OLD None: nothing stored), in the order of PUSH_ANSWERS: a list of
-    (path, old value, new value, kind), kind widened, narrowed or unchanged."""
     a, b = push_policy(new), push_policy(old or {})
     return [(p, b[p], a[p], push_kind(p, b[p], a[p])) for p in PUSH_ANSWERS]
 
 
 def push_meaning(path, value):
-    """What VALUE of the push answer PATH grants, one line."""
     _, order, about, grants = PUSH_ANSWERS[path]
     if order is None:
         return "%s: %s" % (about, grants)
@@ -251,8 +147,7 @@ def push_meaning(path, value):
 
 
 def push_text(lines):
-    """The lines a plan shows for the eight rows LINES of push-changed: each answer, and under one that changes what its new value grants. The
-    token of a plan covers the rows and never this text. ValueError when LINES are not those rows."""
+    """The token of a plan covers the rows and never this text. ValueError when LINES are not those rows."""
     rows = [line.split("\t") for line in lines]
     if [r[0] for r in rows] != list(PUSH_ANSWERS) or any(len(r) != 4 or r[3] not in ("widened", "narrowed", "unchanged") for r in rows):
         raise ValueError("the eight rows of push-changed are expected")
@@ -266,8 +161,8 @@ def push_text(lines):
 
 
 def push_flow(doc):
-    """What the flow pushes by itself under the answers DOC, one line, read as lib/gitflow.sh reads it: a value of branches.push_features other than
-    when-shared and always pushes nothing, and only false keeps feature finish from pushing develop."""
+    """Read as lib/gitflow.sh reads it: any value of branches.push_features but when-shared and always pushes nothing, and only false keeps feature
+    finish from pushing develop."""
     branches = doc.get("branches") if isinstance(doc, dict) and isinstance(doc.get("branches"), dict) else {}
     features = branches.get("push_features")
     features = "never" if features is None or features is False else features
@@ -281,7 +176,7 @@ def push_flow(doc):
 TRAILER_ANSWERS = ("review.trailer_policy", "review.reject_trailers", "repo.long_lived", "upstream.into")
 
 
-# what the whole-suite runs run (lib/gitflow.sh gates_load, lib/release.sh: release.test_command stands in for test_command in release verify)
+# release.test_command stands in for test_command in release verify
 CHECK_ANSWERS = ("test_command", "gates", "release.test_command", "task_check")
 
 
@@ -291,8 +186,7 @@ def sandbox_spec(value):
 
 
 def sandbox_no_looser(new, old):
-    """Is the sandbox profile of the answer NEW a built-in one that shows and shares no more than the one of OLD? One that cannot be read, or that is not
-    the approved one, says nothing: False."""
+    """False when one cannot be read or is not the approved one."""
     import task_check
     try:
         box, was = (task_check.Box(sandbox_spec(v)) for v in (new, old))
@@ -303,7 +197,7 @@ def sandbox_no_looser(new, old):
 
 
 def check_changed(new, old):
-    """The answers of CHECK_ANSWERS in the answers NEW against OLD (OLD None: nothing stored): a list of (path, old value, new value, kind), kind changed, unchanged or free."""
+    """kind: changed, unchanged or free (no weaker)."""
     def held(doc, path):
         present, v = _get(doc or {}, path)
         return v if present and v not in (None, "", [], {}) else None
@@ -315,8 +209,7 @@ def check_changed(new, old):
 
 
 def trailer_policy(doc):
-    """The effective answers of the attribution rule in the answers DOC, {path: value}, as lib/gitflow.sh trailer_load reads them: null and false
-    count as absent, and an absent answer as its default. upstream.into is null when there is no upstream object, or an empty one."""
+    """As lib/gitflow.sh trailer_load reads them: null and false count as absent."""
     doc = doc if isinstance(doc, dict) else {}
     review = doc.get("review") if isinstance(doc.get("review"), dict) else {}
     repo = doc.get("repo") if isinstance(doc.get("repo"), dict) else {}
@@ -333,24 +226,22 @@ def trailer_policy(doc):
 
 
 def trailer_on(doc):
-    """Is the attribution rule on in the answers DOC? Only the value reject switches it on."""
+    """Only the value reject switches it on."""
     return trailer_policy(doc)["review.trailer_policy"] == "reject"
 
 
 def _trailer_unread(policy):
-    """The branches whose commits a finish never reads under the effective answers POLICY: the long-lived ones and the upstream line."""
     long_lived = policy["repo.long_lived"]
     return {b for b in (long_lived if isinstance(long_lived, list) else []) + [policy["upstream.into"]] if isinstance(b, str)}
 
 
 def _trailer_covers(wide, key):
-    """Does the refused key WIDE refuse every line the key KEY refuses? * stands for letters, digits and hyphens; letter case does not count."""
+    """* stands for letters, digits and hyphens; letter case does not count."""
     return re.fullmatch("[a-z0-9*-]*".join(re.escape(p) for p in wide.lower().split("*")), key.lower()) is not None
 
 
 def trailer_changed(new, old):
-    """The answers of the attribution rule in the answers NEW against OLD (OLD None: nothing stored), in the order of TRAILER_ANSWERS: a list of
-    (path, old value, new value, kind), kind weakened, changed or unchanged. Nothing is weakened while the rule of OLD is off."""
+    """Nothing is weakened while the rule of OLD is off."""
     a, b = trailer_policy(new), trailer_policy(old or {})
     on = b["review.trailer_policy"] == "reject"
     keys, had = a["review.reject_trailers"], b["review.reject_trailers"]
@@ -358,14 +249,14 @@ def trailer_changed(new, old):
     read_until_now = {"repo.long_lived": _trailer_unread(dict(a, **{"upstream.into": None})) - _trailer_unread(b),
                       "upstream.into": _trailer_unread(dict(a, **{"repo.long_lived": []})) - _trailer_unread(b)}
     weaker = {"review.trailer_policy": a["review.trailer_policy"] != "reject",
-              "review.reject_trailers": not lists or any(not any(_trailer_covers(k, h) for k in keys) for h in had),     # not comparable: fail closed
+              "review.reject_trailers": not lists or any(not any(_trailer_covers(k, h) for k in keys) for h in had),  # not comparable: fail closed
               "repo.long_lived": bool(read_until_now["repo.long_lived"]),
               "upstream.into": bool(read_until_now["upstream.into"])}
     return [(p, b[p], a[p], "unchanged" if _json(a[p]) == _json(b[p]) else "weakened" if on and weaker[p] else "changed") for p in TRAILER_ANSWERS]
 
 
 def sandbox_acceptances(doc):
-    """Validated local runtime records for the write class only. No record may extend its scope to review."""
+    """For the write class only: no record may extend its scope to review."""
     present, answer = _get(doc, "models.accept_no_sandbox")
     if not present:
         return {}
@@ -393,13 +284,11 @@ UTC_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
 
 
 def normal_path(p):
-    """Is p an absolute, normal path: one leading slash, no empty, . or .. segment, no trailing slash, no control character, at most 4096 bytes?"""
     return (isinstance(p, str) and p.startswith("/") and not p.startswith("//") and os.path.normpath(p) == p and p != "/"
             and len(p.encode("utf-8", "surrogateescape")) <= 4096 and not any(ord(c) < 32 or ord(c) == 127 for c in p))
 
 
 def flags_problem(flags, where):
-    """Why the interpreter flags FLAGS are not taken (one to four words, each a dash and one letter), or None."""
     if not isinstance(flags, list) or not flags or len(flags) > FLAGS_MAX:
         return "%s: a list of one to %d flags, each a dash and one letter (-E)" % (where, FLAGS_MAX)
     for f in flags:
@@ -409,7 +298,7 @@ def flags_problem(flags, where):
 
 
 def runtime_exec_record_problems(rec, path):
-    """The problems of one record of models.runtime_exec.local.RUNTIME, as lines (none: it is valid)."""
+    """No lines: it is valid."""
     if not isinstance(rec, dict) or not {"program", "sha256", "by", "at"} <= set(rec) or set(rec) - {"program", "sha256", "script", "by", "at"}:
         return ["%s: exactly {program, sha256, by, at} and an optional script" % path]
     out = []
@@ -438,8 +327,7 @@ def runtime_exec_record_problems(rec, path):
 
 
 def runtime_exec_answers(doc):
-    """The validated records of models.runtime_exec.local, {RUNTIME: {program, sha256, script?, by, at}} ({} when absent); Refused with the
-    first problem otherwise. Only the local surface has one."""
+    """Refused with the first problem. Only the local surface has one."""
     present, answer = _get(doc, "models.runtime_exec")
     if not present:
         return {}
@@ -456,8 +344,7 @@ def runtime_exec_answers(doc):
 
 
 def owner_problems(doc):
-    """The problems of the owner answers of the answers DOC (owner.*, grants.*; release.tag_sign's type is release_sign.problems'), as lines."""
-    import owner_sig      # lib/owner_sig.py: the one place owner keys are read; its principal grammar is the answer's
+    import owner_sig  # the one place owner keys are read; its principal grammar is the answer's
     out = []
     if not isinstance(doc, dict):
         return out
@@ -517,7 +404,6 @@ def owner_problems(doc):
 
 
 def check_path(path):
-    """Only the exact dedicated gated paths may be stored here."""
     if path in ("models.extensions", "models.extra_runtimes.local", "packs.member_skills"):
         return
     m = re.fullmatch(r"models\.accept_no_barrier\.([a-z]+)", path or "")
@@ -538,8 +424,7 @@ OWNER_ONLY = ("packs.member_skills", "models.reads_ack", "models.accept_no_sandb
 
 
 def _owner_only(path):
-    """Refused in a member run for a path at or under the owner's own answers (OWNER_ONLY); checked before the path check, so that no such path
-    gets further there."""
+    """Checked before the path check, so that no such path gets further in a member run."""
     for own in OWNER_ONLY:
         if path == own or (path or '').startswith(own + '.'):
             import marshal_refs
@@ -548,8 +433,7 @@ def _owner_only(path):
 
 
 def store(project, path, value, conf=None, *, remove=False):
-    """Set the answer at path (JSON value) in the stored answers of project, after the validation of project.sh; nothing changes when it fails.
-    With remove, take the answer at path out instead (value is not read), and every object above it, below the root, that is left empty."""
+    """Nothing changes when the validation of project.sh fails. remove: the objects above that are left empty go too."""
     _owner_only(path)
     check_path(path)
     conf = conf or paths.conf()
@@ -558,9 +442,9 @@ def store(project, path, value, conf=None, *, remove=False):
     pdir = os.path.join(conf, "projects")
     target = os.path.join(pdir, project + ".json")
     if not os.path.isfile(target):
-        raise Refused("no readable stored answers for project %s" % project)      # before the lock: no lock file is made for a name that has no answers
+        raise Refused("no readable stored answers for project %s" % project)  # before the lock: no lock file is made for a name that has no answers
     try:
-        # the lock of the answers (lib/answers_lock.py), from the read to the write: the whole file is written back, so an id made meanwhile must not be lost
+        # from the read to the write: the whole file is written back, so an id made meanwhile must not be lost
         with answers_lock.held(conf, project):
             _store(project, path, value, conf, pdir, target, remove)
     except answers_lock.LockError as e:
@@ -568,12 +452,10 @@ def store(project, path, value, conf=None, *, remove=False):
 
 
 def remove(project, path, conf=None):
-    """Remove the answer at a dedicated path (store(remove=True)); Refused when it is not stored, and nothing changes."""
     store(project, path, None, conf, remove=True)
 
 
 def _store(project, path, value, conf, pdir, target, remove=False):
-    """The read, the change, the validation and the write of store(), under the lock."""
     try:
         with open(target) as f:
             doc = json.load(f)
@@ -602,7 +484,7 @@ def _store(project, path, value, conf, pdir, target, remove=False):
         raise Refused("%s is not set for project %s" % (path, project))
     else:
         del node[key[-1]]
-        for n in range(len(key) - 1, 0, -1):          # an object left empty above it goes too, up to the one under the root
+        for n in range(len(key) - 1, 0, -1):
             if chain[n]:
                 break
             del chain[n - 1][key[n - 1]]
@@ -627,7 +509,7 @@ def _store(project, path, value, conf, pdir, target, remove=False):
 
 
 def _read_answers(path, empty_ok):
-    """The answers in the file PATH; {} for an empty or missing file when EMPTY_OK (nothing stored). ValueError when they cannot be read."""
+    """{} for an empty or missing file when EMPTY_OK; ValueError when it cannot be read."""
     try:
         with open(path, "rb") as f:
             data = f.read()
@@ -646,7 +528,6 @@ def _read_answers(path, empty_ok):
 
 
 def owner_main(argv):
-    """The verbs owner-policy and owner-changed (the module's header)."""
     try:
         if argv[0] == "owner-policy" and len(argv) == 2:
             print(json.dumps(owner_policy(_read_answers(argv[1], False)), sort_keys=True, separators=(",", ":")))
@@ -663,7 +544,6 @@ def owner_main(argv):
 
 
 def push_main(argv):
-    """The verbs push-policy, push-changed, push-text and push-flow (the module's header)."""
     try:
         if argv[0] == "push-text" and len(argv) == 1:
             print("\n".join(push_text(sys.stdin.read().splitlines())))
@@ -687,7 +567,6 @@ def push_main(argv):
 
 
 def trailer_main(argv):
-    """The verb trailer-changed (the module's header)."""
     if len(argv) not in (2, 3):
         print("usage: gated_answers.py trailer-changed NEWFILE [STOREDFILE]", file=sys.stderr)
         return 2
@@ -702,7 +581,6 @@ def trailer_main(argv):
 
 
 def check_main(argv):
-    """The verb check-changed (the module's header)."""
     if len(argv) not in (2, 3):
         print("usage: gated_answers.py check-changed NEWFILE [STOREDFILE]", file=sys.stderr)
         return 2
@@ -730,7 +608,7 @@ def pin_main(argv):
 
 
 def check_peers(name, new, old):
-    """[(project, path, its value, the value of NEW)]: see check-peers in the module's header. A path that is no repository yet is compared as a path."""
+    """The other projects of the same git common directory that check otherwise. A path that is no repository yet is compared as a path."""
     import prefs
     def held(path):
         got = prefs.git_dir(path) if path and os.path.isdir(path) else None
@@ -755,7 +633,6 @@ def check_peers(name, new, old):
 
 
 def peers_main(argv):
-    """The verb check-peers (the module's header)."""
     if len(argv) not in (3, 4):
         print("usage: gated_answers.py check-peers NAME NEWFILE [STOREDFILE]", file=sys.stderr)
         return 2
