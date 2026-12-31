@@ -1,44 +1,23 @@
 #!/usr/bin/env python3
 """The codec of the render broker protocol (draft revision 18, formats.md sections 2 and 3), the part the gate needs and no more.
 
-  parse_wire(bytes)        strict wire parsing (section 2.1): no byte order mark, valid UTF-8, no lone surrogate, no duplicate member
-                           (compared after unescaping), ASCII member names, integers only (no fraction, no exponent, no -0) within
-                           +-(2^53-1), no NaN or Infinity; anything else raises WireError. Bounded before anything is decoded: at most
-                           MAX_WIRE_BYTES bytes and MAX_NODES values (an upper bound counted on the raw bytes), so a large frame is
-                           refused before the decoder allocates its tree
-  canonical(value)         canonical bytes (section 2.2): members sorted by name, no whitespace, shortest integers, only `"`, `\\` and the
-                           controls escaped (lowercase \\u00XX), every other code point literal UTF-8 (U+007F, `/`, `<`, `>`, `&`, U+2028)
-  record_digest(record)    sha256 over the canonical bytes without the top-level `signature` member (section 2.3)
-  body_digest(body)        sha256 over the canonical bytes of the whole body, a member named `signature` included
-  bytes_digest(data)       sha256 over raw bytes; every digest is written `sha256:` and 64 lowercase hex digits
-  ed25519_*                RFC 8032 Ed25519 in pure Python (the standard library has none); checked against RFC 8032 test 1; a public
-                           key or an R point that is not canonically encoded or has small order is refused
-  key_id(public)           the OpenSSH SHA256 fingerprint of an Ed25519 key, as `ssh-keygen -l` prints it
-  sign_ed / verify_ed      the `sig-ed` signature object of a gate or broker record (section 3)
-  owner_check(...)         the eight ordered checks of an owner record's SSHSIG against the pinned principal and fingerprint (section 3)
-  openssh_private_*        the unencrypted openssh-key-v1 file the gate key is kept in (and the fake owner key of the test vectors)
-
-Nothing here reads or writes a file; nothing prints. A private seed is never part of an exception's text."""
+Reads and writes no file and prints nothing. A private seed is never part of an exception's text."""
 import base64
 import hashlib
 import json
 import os
 
 MAX_INT = 2**53 - 1
-MAX_WIRE_BYTES = 1 << 20        # the largest record or broker answer parse_wire takes unless the caller gives another bound
-MAX_NODES = 1 << 16             # the most JSON values (objects, lists, strings, numbers, literals) one parsed value may hold
+MAX_WIRE_BYTES = 1 << 20        # unless the caller gives another bound
+MAX_NODES = 1 << 16
 
 
 class WireError(ValueError):
-    """Bytes or a value that the wire rules of section 2.1 refuse (the broker's MALFORMED)."""
+    """The broker's MALFORMED."""
 
-
-# =============================================================================================== wire parsing and canonical bytes
 
 def check_value(value, max_nodes=MAX_NODES):
-    """Raise WireError unless VALUE holds only what the wire allows: null, booleans, integers within +-(2^53-1), strings that are valid
-    Unicode (no lone surrogate), lists, and objects whose member names are ASCII strings, and no more than MAX_NODES values (None: no
-    bound, for a value this process built). Iterative, so deep nesting cannot exhaust the stack."""
+    """Raises WireError. Iterative, so deep nesting cannot exhaust the stack. None: no bound, for a value this process built."""
     stack, nodes = [value], 0
     while stack:
         v = stack.pop()
@@ -72,9 +51,7 @@ def check_value(value, max_nodes=MAX_NODES):
 
 
 def canonical(value) -> bytes:
-    """The canonical bytes of VALUE (section 2.2). Python's encoder with ensure_ascii off escapes exactly `"`, `\\` and the controls below
-    U+0020 (\\b \\t \\n \\f \\r, the others as lowercase \\u00XX) and nothing else; member names are ASCII, so sorting them as strings is
-    sorting them as bytes."""
+    """Python's encoder with ensure_ascii off escapes exactly what section 2.2 asks; member names are ASCII, so their text order is the byte order."""
     check_value(value, None)
     try:
         return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False).encode("utf-8")
@@ -102,15 +79,12 @@ def _refuse_number(token):
 
 
 def wire_nodes(data: bytes) -> int:
-    """An upper bound on the number of JSON values DATA can hold, counted on the raw bytes without decoding them: every value but the
-    first follows a `,` or opens right after a `[` or `{`, so the values are at most 1 + the count of those three bytes (the ones inside
-    strings make the bound looser, never smaller)."""
+    """An upper bound without decoding: every value but the first follows a `,`, a `[` or a `{`. Those inside strings only make it looser."""
     return 1 + data.count(b",") + data.count(b"[") + data.count(b"{")
 
 
 def parse_wire(data: bytes, limit=MAX_WIRE_BYTES, max_nodes=MAX_NODES):
-    """Parse DATA under the strict rules of section 2.1, or raise WireError. DATA longer than LIMIT bytes, or able to hold more than
-    MAX_NODES values, is refused before it is decoded."""
+    """WireError; what is too long or could hold too many values is refused before it is decoded."""
     if not isinstance(data, (bytes, bytearray)):
         raise WireError("wire data must be bytes")
     if len(data) > limit:
@@ -132,14 +106,11 @@ def parse_wire(data: bytes, limit=MAX_WIRE_BYTES, max_nodes=MAX_NODES):
 
 
 def parse_record(data: bytes, limit=MAX_WIRE_BYTES) -> dict:
-    """A record off the wire: strict JSON whose top level is an object."""
     value = parse_wire(data, limit)
     if not isinstance(value, dict):
         raise WireError("a record is a JSON object")
     return value
 
-
-# =============================================================================================== digests
 
 def bytes_digest(data: bytes) -> str:
     return "sha256:" + hashlib.sha256(data).hexdigest()
@@ -150,37 +121,20 @@ def unsigned(record: dict) -> dict:
 
 
 def record_digest(record: dict) -> str:
-    """The record digest: the canonical bytes without the top-level `signature` member."""
+    """Without the top-level `signature` member."""
     return bytes_digest(canonical(unsigned(record)))
 
 
 def body_digest(body) -> str:
-    """The body digest: the canonical bytes of the whole body; nothing is removed, not even a member named `signature`."""
+    """The whole body: nothing is removed, not even a member named `signature`."""
     return bytes_digest(canonical(body))
 
 
-# =============================================================================================== Ed25519 (RFC 8032 section 5.1)
-#
-# Pure Python on the standard library, which has no Ed25519, and no tool the project installs signs raw Ed25519 either: `ssh-keygen -Y
-# sign` and ssh-agent sign only the SSHSIG wrapping (section 3's owner records), never the raw canonical bytes a `sig-ed` record needs. So the
-# gate signs here, and that has a cost that is stated plainly:
-#
-# Signing is NOT constant time. Python's integers take time that depends on their values, and so does every modular operation below.
-# _mul_fixed runs the same sequence of point operations for every scalar (a double and an add for each of 256 bits, the result picked by
-# index), so the gross control flow does not follow the key's bits, but the arithmetic underneath still varies with the secret scalar and
-# the nonce. A process that can time the gate's signing finely enough may learn something about the key. Who can do that:
-#   - the owner's own account, which can read the key file anyway;
-#   - ANOTHER LOCAL ACCOUNT on the same machine: file permissions keep it from the key file, but not from timers, caches and scheduling it
-#     shares with the gate's process. This is the case the permissions do not cover. No attack is known to us against this code, and none
-#     was tried, but nothing here rules one out; a gate on a machine shared with accounts that are not trusted is outside what this
-#     implementation protects;
-#   - the broker, which sees only when a request arrives, after the network's jitter.
-# What the key can do is bounded: it asks the broker for work inside an owner-signed envelope whose caps the broker meters, and the owner
-# replaces it by signing an envelope for a new gate key.
-#
-# Verification handles only public values and uses the faster _mul. It refuses a public key or an R point that is not canonically encoded
-# (y >= p, or x = 0 with the sign bit set) or has small order (8 * P is the identity): with such a pinned key the group equation can hold
-# for a signature that proves no possession of a key. S must be below the group order.
+# Ed25519 (RFC 8032 section 5.1) in pure Python: the standard library has none, and ssh-keygen and ssh-agent sign only the SSHSIG wrapping.
+# Signing is NOT constant time: _mul_fixed hides the control flow, but the arithmetic varies with the key and the nonce. Another local account that can
+# time the gate may learn something about the key; a machine shared with untrusted accounts is outside what this protects.
+# Verification refuses a key or an R point that is not canonical or has small order: with such a key the equation can hold for a signature that
+# proves no possession.
 
 _P = 2**255 - 19
 _Q = 2**252 + 27742317777372353535851937790883648493
@@ -203,7 +157,7 @@ def _add(p, q):
 
 
 def _mul(s, p):
-    """s * p by double and add (public scalars only)."""
+    """Public scalars only: its time depends on s."""
     q = _IDENTITY
     while s > 0:
         if s & 1:
@@ -214,7 +168,7 @@ def _mul(s, p):
 
 
 def _mul_fixed(s, p):
-    """s * p for a secret scalar 0 <= s < 2^256: the same 256 additions and 256 doublings whatever s is."""
+    """For a secret scalar 0 <= s < 2^256: the same additions and doublings whatever s is."""
     q = _IDENTITY
     for i in range(255, -1, -1):
         q = _add(q, q)
@@ -255,7 +209,7 @@ def _compress(p):
 
 
 def _decompress(s):
-    """The point S encodes, or None when S is not the canonical encoding of a point (y >= p, x = 0 with the sign bit set, no square root)."""
+    """None when S is not the canonical encoding of a point."""
     if len(s) != 32:
         return None
     y = int.from_bytes(s, "little")
@@ -266,15 +220,13 @@ def _decompress(s):
 
 
 def _small_order(p):
-    """True when 8 * P is the identity: P is one of the eight points of the torsion subgroup."""
     for _ in range(3):
         p = _add(p, p)
     return _equal(p, _IDENTITY)
 
 
 def ed25519_public_ok(public) -> bool:
-    """True when PUBLIC is 32 bytes that canonically encode a point of the curve that does not have small order: a key a signature can
-    prove possession of. Never raises."""
+    """Never raises. False for a key a signature cannot prove possession of."""
     if not isinstance(public, (bytes, bytearray)) or len(public) != 32:
         return False
     a = _decompress(bytes(public))
@@ -332,8 +284,7 @@ _SELFTEST = []
 
 
 def selftest():
-    """RFC 8032 section 7.1, test 1: the seed gives the public key, the signature of the empty message, and the signature verifies (and fails
-    for another message). Run once before the first signature; raises AssertionError if the arithmetic is wrong."""
+    """RFC 8032 section 7.1, test 1, run once before the first signature; AssertionError if the arithmetic is wrong."""
     if _SELFTEST:
         return
     seed = bytes.fromhex("9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60")
@@ -345,8 +296,6 @@ def selftest():
         raise AssertionError("Ed25519 does not reproduce RFC 8032 test 1")
     _SELFTEST.append(True)
 
-
-# =============================================================================================== SSH wire, key ids
 
 def _sstr(b: bytes) -> bytes:
     return len(b).to_bytes(4, "big") + b
@@ -383,7 +332,6 @@ def ssh_public_blob(public: bytes) -> bytes:
 
 
 def key_id(public: bytes) -> str:
-    """The OpenSSH SHA256 fingerprint of an Ed25519 public key (`SHA256:` and 43 base64 characters)."""
     return "SHA256:" + base64.b64encode(hashlib.sha256(ssh_public_blob(public)).digest()).decode().rstrip("=")
 
 
@@ -392,7 +340,7 @@ def ssh_public_line(public: bytes, comment: str) -> str:
 
 
 def public_from_ssh_line(line: str) -> bytes:
-    """The 32-byte key of an `ssh-ed25519 BASE64 [comment]` line; ValueError for anything else."""
+    """ValueError for anything but an `ssh-ed25519 BASE64 [comment]` line."""
     parts = line.split()
     if len(parts) < 2 or parts[0] != "ssh-ed25519":
         raise ValueError("not an ssh-ed25519 public key line")
@@ -406,7 +354,7 @@ def public_from_ssh_line(line: str) -> bytes:
 
 
 def b64decode_strict(text) -> bytes:
-    """Base64 with padding and nothing else, in its one canonical spelling (the bytes encode back to the same text); ValueError otherwise."""
+    """ValueError unless the bytes encode back to the same text: one canonical spelling."""
     if isinstance(text, str):
         if not text.isascii():
             raise ValueError("base64 text is ASCII")
@@ -424,15 +372,13 @@ def b64decode_strict(text) -> bytes:
     return out
 
 
-# =============================================================================================== openssh-key-v1 (unencrypted)
-
 _KEY_MAGIC = b"openssh-key-v1\x00"
 _KEY_BEGIN = "-----BEGIN OPENSSH PRIVATE KEY-----"
 _KEY_END = "-----END OPENSSH PRIVATE KEY-----"
 
 
 def openssh_private_key(seed: bytes, comment: str) -> str:
-    """The unencrypted openssh-key-v1 text of an Ed25519 seed, as `ssh-keygen -t ed25519 -N ''` writes it (a random check integer)."""
+    """As `ssh-keygen -t ed25519 -N ''` writes it."""
     seed = _seed_bytes(seed)
     public = ed25519_public(seed)
     check = os.urandom(4)
@@ -448,8 +394,7 @@ def openssh_private_key(seed: bytes, comment: str) -> str:
 
 
 def openssh_private_seed(text: str) -> bytes:
-    """The Ed25519 seed of an unencrypted openssh-key-v1 text holding one ssh-ed25519 key; ValueError (naming no key material) for an
-    encrypted key, another key type, a damaged check integer or padding, a public key that does not match the seed, or trailing bytes."""
+    """ValueError, which names no key material, for anything but one unencrypted, undamaged ssh-ed25519 key."""
     lines = text.strip().split("\n")
     if len(lines) < 3 or lines[0].strip() != _KEY_BEGIN or lines[-1].strip() != _KEY_END:
         raise ValueError("not an OpenSSH private key")
@@ -487,10 +432,8 @@ def openssh_private_seed(text: str) -> bytes:
     return seed
 
 
-# =============================================================================================== record signatures (section 3)
-
 def sign_ed(record: dict, seed: bytes) -> dict:
-    """RECORD with its `sig-ed` signature over the canonical bytes without `signature` (any old one is replaced)."""
+    """Any old signature is replaced."""
     selftest()
     body = unsigned(record)
     sig = ed25519_sign(seed, canonical(body))
@@ -500,8 +443,7 @@ def sign_ed(record: dict, seed: bytes) -> dict:
 
 
 def verify_ed(record, public: bytes) -> bool:
-    """True when RECORD carries a `sig-ed` signature by PUBLIC: `alg` ed25519, `key_id` the key's fingerprint (compared before the value),
-    a canonical base64 value of 64 bytes, verified over the canonical bytes without `signature`. Never raises."""
+    """Never raises. key_id is compared before the value."""
     try:
         sig = record.get("signature")
         if not isinstance(sig, dict) or sig.get("alg") != "ed25519" or sig.get("key_id") != key_id(public):
@@ -512,14 +454,12 @@ def verify_ed(record, public: bytes) -> bool:
         return False
 
 
-# =============================================================================================== owner SSHSIG (section 3)
-
 _SIG_BEGIN = "-----BEGIN SSH SIGNATURE-----"
 _SIG_END = "-----END SSH SIGNATURE-----"
 
 
 def sshsig_parse(armored: str) -> dict:
-    """The parts of an armoured SSHSIG of an ssh-ed25519 key; ValueError when the armour or the blob does not parse."""
+    """ValueError when the armour or the blob does not parse."""
     if not isinstance(armored, str):
         raise ValueError("armour")
     lines = armored.strip().split("\n")
@@ -546,16 +486,8 @@ def sshsig_parse(armored: str) -> dict:
 
 
 def owner_check(record, pin: dict, namespace: str):
-    """The owner signature of RECORD under PIN ({"principal", "key_id"}) for the format's NAMESPACE, checked in the order of section 3; the
-    first failure decides the code. None when it verifies, else OWNER_SIGNATURE, OWNER_NAMESPACE, OWNER_PRINCIPAL or OWNER_KEY. Never raises.
-      1 alg is sshsig                          OWNER_SIGNATURE
-      2 the stated namespace is NAMESPACE      OWNER_NAMESPACE
-      3 principal is the pinned principal      OWNER_PRINCIPAL
-      4 key_id is the pinned fingerprint       OWNER_KEY
-      5 the armour and the blob parse          OWNER_SIGNATURE
-      6 the blob's namespace is NAMESPACE      OWNER_NAMESPACE
-      7 the blob's key has the pinned print    OWNER_KEY
-      8 sha512 or sha256, and it verifies      OWNER_SIGNATURE"""
+    """None when it verifies, else OWNER_SIGNATURE, OWNER_NAMESPACE, OWNER_PRINCIPAL or OWNER_KEY. Never raises. The order of the checks is the one of section 3,
+    and the first failure decides the code."""
     sig = record.get("signature") if isinstance(record, dict) else None
     if not isinstance(sig, dict) or sig.get("alg") != "sshsig":
         return "OWNER_SIGNATURE"

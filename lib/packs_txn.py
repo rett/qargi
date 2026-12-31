@@ -90,15 +90,15 @@ import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-import packs_check as C  # noqa: E402
-import procenv  # noqa: E402
-import refusal  # noqa: E402
+import packs_check as C
+import procenv
+import refusal
 
 SLUG = re.compile(r"[a-z0-9][a-z0-9-]{0,40}\Z")
 DIGEST = re.compile(r"[0-9a-f]{64}\Z")
 CAPABILITY = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}\Z")
-DIFF_MAX = 400                      # diff lines an update prints before it keeps the staged tree for reading instead
-STAGED_DAYS = 7                     # how long a kept staged tree lives (the life of a plan)
+DIFF_MAX = 400                      # an update with a longer diff keeps the staged tree for reading instead
+STAGED_DAYS = 7                     # the life of a plan
 NOFOLLOW_DIR = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
 NOFOLLOW_FILE = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
 RENAME_EXCHANGE = 2
@@ -107,16 +107,16 @@ LABELS = [("operation", "label"), ("kind", "label"), ("name", "name"), ("origin"
           ("ref-kind", "label"), ("path", "path"), ("commit", "sha"), ("tree", "sha"), ("baseline", "sha"), ("old-approval", "sha"), ("old-origin", "sha"),
           ("new-content", "sha"), ("declaration", "name"), ("tool-listing", "sha"), ("exec", "name"), ("endpoint", "name"),
           ("vault-bindings", "name"), ("policies", "name"), ("write-ok", "label"), ("research", "sha"), ("replace-local", "label"), ("capability", "name")]
-# the lines a plan of an import from a run (lib/packs_run_draft.py) adds after LABELS: the run, its verified generation and the tip its apply recorded
+# an import from a run adds these (lib/packs_run_draft.py)
 DRAFT_LABELS = [("run", "name"), ("generation", "name"), ("tip", "sha")]
-# the lines a plan of an import with --registry-entry adds after LABELS: the entry's id, its version and the digest of its identity as read at the gate
+# an import with --registry-entry adds these
 REGISTRY_LABELS = [("registry-entry", "name"), ("entry-version", "name"), ("entry-digest", "sha")]
 TEMPLATE_SKILL = "---\nname: %s\ndescription: <when to use this skill, in one or two sentences>\n---\n\n# %s\n\n<the instructions the agent follows>\n"
 TEMPLATE_TOOL = {"name": "NAME", "url": "https://mcp.example.invalid/", "vault_ids": [], "tools": {"read_item": "always_allow"}}
-DIR_KINDS = ("skill", "medium", "generator")                 # the kinds whose pack is a directory with its record inside (a tool is a file and its record beside it)
+DIR_KINDS = ("skill", "medium", "generator")                 # a tool is a file with its record beside it
 UNFETCHABLE = ("created", "dir", "authored")     # origin-none: nothing to fetch again
 UNCONFIRMED = ("unknown", "restored")            # origin-unconfirmed: contacted only once --set-origin confirms it
-CAPABILITIES_MAX = 32                            # the capability ids a pack record keeps, the newest
+CAPABILITIES_MAX = 32
 
 
 def _point(name):
@@ -170,7 +170,7 @@ def member_run():
     try:
         import marshal_refs
         return marshal_refs.in_member_run()
-    except Exception:  # noqa: BLE001
+    except Exception:
         return True
 
 
@@ -178,8 +178,6 @@ def require_lead(verb):
     if member_run():
         refuse("member-lead-verb", [], verb)
 
-
-# ------------------------------------------------------------------------------------------------------------------------------ the library
 
 class Library:
     def __init__(self, packs, state, conf=None):
@@ -295,8 +293,6 @@ def bindings_shown(d):
         return [] if v in (None, False) else ["not a list"]
     return [x if isinstance(x, str) and re.match(C.VAULT_ID, x) else "binding %d (not a vault id; not shown)" % i for i, x in enumerate(v)]
 
-
-# ------------------------------------------------------------------------------------------------------------------------------ copies
 
 def plain_copy(src, dst, drop_record=True, file_mode=None):
     """Copy the pack at src (a directory, or one file) to dst, which this makes: only directories and regular files of one name, nothing
@@ -414,8 +410,6 @@ def private_dir(prefix):
     return tempfile.mkdtemp(prefix=prefix)
 
 
-# ------------------------------------------------------------------------------------------------------------------------------ a generation
-
 class Gen:
     """A new generation of a pack (its content and its record) built in a directory: path is the pack (a skill's directory, a tool's file)."""
 
@@ -457,8 +451,6 @@ def new_record(old, **fields):
     rec["stored"] = now()
     return rec
 
-
-# ------------------------------------------------------------------------------------------------------------------------------ plans
 
 def value_of(v):
     if v is None:
@@ -542,8 +534,6 @@ def nothing_out(o, verb):
     plan_out(o, {"token": None, "verb": verb, "state": "nothing"})
 
 
-# ------------------------------------------------------------------------------------------------------------------------------ publication
-
 def exchange(a, b):
     """renameat2(RENAME_EXCHANGE): a and b swap names in one step. OSError (EINVAL, ENOSYS) where the system or the file system cannot."""
     try:
@@ -622,8 +612,7 @@ def finish(lib, it):
         a = it["audit"]
         cap = a.get("capability")
         if isinstance(cap, str) and CAPABILITY.match(cap):
-            # the capability the import or update serves, in a field of its own: qargi capability close matches it exactly, never a word of the
-            # detail, which holds a source path (the line is the one procenv.audit writes, with that field beside the others)
+            # a field of its own: qargi capability close matches it exactly, never a word of the detail, which holds a source path
             line = {"ts": procenv.now(), "verb": a["verb"], "detail": a["detail"], "asked": a.get("asked", ""), "approved": a.get("approved", ""),
                     "nested": False, "capability": cap, "pack": it["name"]}
             os.makedirs(lib.state, exist_ok=True)
@@ -655,7 +644,7 @@ def start(lib, kind, name, old_exists, old, verb, detail, opts):
     it = {"schema": 1, "id": tid, "kind": kind, "name": name, "old_exists": old_exists, "old": old, "created": now(),
           "audit": {"verb": verb, "detail": "%s txn %s" % (detail, tid), "asked": opts.asked or "", "approved": opts.approved or ""}}
     if getattr(opts, "capability", None):
-        it["audit"]["capability"] = opts.capability        # written as a field of the audit line (finish), for qargi capability close
+        it["audit"]["capability"] = opts.capability
     return it, where
 
 
@@ -688,7 +677,7 @@ def recover(lib):
     for n in os.listdir(root):
         p = os.path.join(root, n)
         if re.fullmatch(r"[0-9a-f]{16}", n) and n not in intents and os.path.isdir(p) and not os.path.islink(p):
-            shutil.rmtree(p, ignore_errors=True)        # staging of a verb that stopped before its intent was written: nothing was published
+            shutil.rmtree(p, ignore_errors=True)        # the verb stopped before its intent was written: nothing was published
 
 
 def staged_is_new(lib, it, live, g, begun):
@@ -731,7 +720,7 @@ def recover_one(lib, it):
         sys.stderr.write("qargi: note: completed the unfinished %s of %s %s (transaction %s)\n" % (it["audit"]["verb"], it["kind"], it["name"], tid))
         finish(lib, it)
         return
-    # back: the library keeps the generation it holds (an aside or a replaced content is put back)
+    # back: the library keeps the generation it holds
     if it["kind"] in DIR_KINDS and not os.path.lexists(live) and os.path.lexists(g["aside"]):
         os.rename(g["aside"], live)
     if it["kind"] == "tool" and not os.path.lexists(g["content"]) and os.path.lexists(g["old_content"]):
@@ -745,8 +734,6 @@ def recover_one(lib, it):
                      % (it["audit"]["verb"], it["kind"], it["name"], tid))
 
 
-# ------------------------------------------------------------------------------------------------------------------------------ the verbs
-
 def taken(lib, name):
     return any(os.path.lexists(lib.item(k, name)) for k in ("skill", "tool", "medium", "generator"))
 
@@ -759,7 +746,7 @@ def check_research(o, verb):
     try:
         import research
         doc = research.load_report(o.research)
-    except Exception:  # noqa: BLE001
+    except Exception:
         doc = None
     if doc is None:
         fail("%s: there is no stored research report %s (qargi discover research ... --online makes one); nothing was planned" % (verb, o.research))
@@ -809,12 +796,12 @@ def research_check(o, verb, name, url=None, endpoint=None, kind=None, path=None,
     if registry is not None and (ident.get("source"), ident.get("entry")) != (registry["source"], registry["entry"]) and "entry" not in differs:
         differs.append("entry")
     if registry is None and kind == "tool" and ident.get("entry") and "entry" not in differs:
-        differs.append("entry")             # no entry id to hold the report's to: the gate of --registry-entry ID is what binds one
+        differs.append("entry")             # no entry id to hold the report's to: only --registry-entry ID binds one
     if not checked and registry is None and ident.get("entry") != name and "entry" not in differs:
         differs.append("entry")
     if differs:
         refuse("research-entry-mismatch", [("verb", verb), ("report", o.research[:12]), ("name", name), ("moved", ",".join(differs))], verb)
-    flags = R.review_flags(doc)          # the fixed vocabulary only: any other value is one signal, `unrecognised flags`, and no text
+    flags = R.review_flags(doc)          # the fixed vocabulary only: any other value is one signal and no text
     entry, source = (v if isinstance(v, str) and rx.fullmatch(v) else "?"
                      for v, rx in ((ident.get("entry"), R.RF.PLACEHOLDERS["name"]), (ident.get("source"), R.RF.SOURCE_ID_RE)))
     say("research report %s: entry %s of %s; flags: %s" % (o.research[:16], esc(entry), esc(source), ", ".join(flags) if flags else "none"))
@@ -1108,13 +1095,13 @@ def cmd_import(o):
     verb = "%s import" % kind
     require_lead(verb)
     if o.registry_entry is not None:
-        registry_usage(o, kind, src, verb)       # before anything is read: the form, then --online
+        registry_usage(o, kind, src, verb)       # before anything is read
     if o.draft and kind != "tool":
         fail("--draft goes with qargi tool import FILE (a tool draft, as qargi discover install prints it)", 2)
     live_draft(o, verb, src)                     # before anything is read: a member's draft comes from its run, never from a working copy
     compat = compat_given(o)
     check_capability(o)
-    select_research(o, verb)                     # --capability CAP without --research: the report its record holds
+    select_research(o, verb)
     research = check_research(o, verb)
     if o.url_like(src):
         stage, res = acquire(o, verb, o.name, url=src, ref=o.ref, commit=o.commit, path=o.path)
@@ -1126,11 +1113,11 @@ def cmd_import(o):
         srcrec = src + (" path %s" % o.path if o.path else "")
     content = content_of(kind, stage, res, verb)
     if o.draft:
-        draft_rules(verb, content)               # a tool draft that discover wrote: no binding, no write_ok, every policy always_ask
+        draft_rules(verb, content)
     entry = registry_gate(o, verb, content) if o.registry_entry is not None else None
 
     def origin_for(base):
-        if entry is not None:            # the identity the gate read, not what the draft says: an edit of the draft cannot change it
+        if entry is not None:            # the identity the gate read: an edit of the draft cannot change it
             return registry_origin(entry, os.path.abspath(src), base)
         if res.get("type") == "git":
             return git_origin(res, base)
@@ -1184,8 +1171,7 @@ def import_content(o, kind, verb, content, res, compat, research, srcrec, origin
         flags = research_flags(o)
         scripts = scripts_in(g.path) if kind == "skill" else []
         if flags and scripts and not o.approved:
-            # Q2: a first import of a skill with scripts whose research report has a flag; the owner decides, so the exact bytes acquired stay
-            # readable until the plan is applied or expires (the kept copy of the plan, as for a long update diff)
+            # the owner decides about flagged scripts, so the exact bytes stay readable until the plan is applied or expires
             kept = kept_for_reading(lib, plan.token, g.path, verb)
             say("research flags %s and %d script(s): the exact content is kept for reading at %s until the plan is applied or expires; read the "
                 "scripts there before you approve" % (esc(", ".join(flags)), len(scripts), esc(kept)))
@@ -1202,7 +1188,7 @@ def import_content(o, kind, verb, content, res, compat, research, srcrec, origin
             refuse("plan-stale", [("verb", verb), ("moved", "new-content"), ("token", plan.token)], verb)
         it["new"] = g2.hash
         transact(lib, where, it)
-        drop_staged(lib, os.path.basename(g.path))      # the copies kept for reading the plans of this pack: applied, they go
+        drop_staged(lib, os.path.basename(g.path))      # applied: the copies kept for reading go
         say("stored %s %s (content %s); link it to a scope to attach it" % (kind, name, g2.hash))
         return 0
     finally:
@@ -1244,7 +1230,7 @@ def cmd_seal(o):
         try:
             g = Gen(work, kind, name, p, new_record(rec, compatible_providers=compat, tool_list=tl, tool_list_endpoint=tle))
         except NotPlain:
-            review(kind, p, name)                     # the review of the library copy says what is not a plain file
+            review(kind, p, name)                     # the review says what is not a plain file
             refuse_nested(kind, p, name, verb)
             sys.stderr.write("refused: fix it first\n")
             raise Stop(1)
@@ -1462,7 +1448,7 @@ def keep_staged(lib, token, path):
                 and sorted(os.listdir(dest)) == [os.path.basename(path)])
     except OSError:
         same = False
-    if not same:                             # absent, or not what this plan stages: made again from the staged tree
+    if not same:                             # absent, or not what this plan stages
         if os.path.lexists(dest):
             if os.path.isdir(dest) and not os.path.islink(dest):
                 shutil.rmtree(dest)
@@ -1510,7 +1496,7 @@ def cmd_update(o):
     if not SLUG.match(name):
         fail("not a pack name: %s" % esc(name), 2)
     check_capability(o)
-    select_research(o, verb)                     # --capability CAP without --research: the report its record holds
+    select_research(o, verb)
     research = check_research(o, verb)
     if o.set_origin:
         return set_origin(o, kind, name, verb)
@@ -1732,7 +1718,7 @@ def follow_ups(lib, kind, name):
         try:
             import provider
             rt = provider.layout(provider.provider_of_project(prj, lib.conf, "local")).get("render_target")
-        except Exception:  # noqa: BLE001
+        except Exception:
             rt = None
         if rt:
             say("next: qargi packs apply --target %s %s" % (rt, prj))
@@ -1783,7 +1769,7 @@ def cmd_seed_one(o):
     try:
         live = lib.item(kind, name)
         if kind in ("medium", "generator"):
-            os.makedirs(os.path.dirname(live), mode=0o755, exist_ok=True)    # media/ and generators/ are made by the first pack of the kind the library gets
+            os.makedirs(os.path.dirname(live), mode=0o755, exist_ok=True)    # the first pack of a kind makes media/ or generators/
         old_exists = os.path.lexists(live)
         old = C.approved_of(live) if old_exists else None
         detail = "%s %s%s (content %s)" % (o.detail or "seed", "" if kind == "skill" else kind + " ", name, o.hash)
@@ -1871,9 +1857,8 @@ def cmd_snapshot(o):
         refuse_nested(kind, copy, name, verb)
         fail("attached pack %s:%s fails its review (qargi %s show %s); it is not delivered" % (kind, name, kind, name))
     final = os.path.join(root, "%s-%s-%s" % (kind, name, want))
-    # final is printed only after one of two things: generation_ok verified what is there, or this verified copy was renamed there. A generation that
-    # does not verify is removed first; whatever appears at the name after that (another snapshot's, or a damaged or incomplete directory) meets the
-    # rename, which replaces only an empty directory, and is used only when it verifies.
+    # A generation that does not verify is removed first. What appears at the name after that meets the rename, which replaces only an empty
+    # directory, and is used only when it verifies.
     if not generation_ok(final, kind, name, want):
         if os.path.lexists(final):
             try:
@@ -1887,7 +1872,7 @@ def cmd_snapshot(o):
         try:
             os.rename(scratch, final)
         except OSError as e:
-            # another snapshot of the pack published its generation first: the same content, used when it verifies, else refused (nothing delivered)
+            # another snapshot published first: used when it verifies, else refused
             if not generation_ok(final, kind, name, want):
                 fail("attached pack %s:%s: its verified generation could not be published at %s (%s), and what is there does not verify; "
                      "it is not delivered" % (kind, name, esc(final), esc(e.strerror or str(e))))
@@ -1911,8 +1896,6 @@ def plain_copy_record(src, dst):
         return "a record that is not a plain file"
     return plain_copy(src, dst)
 
-
-# ------------------------------------------------------------------------------------------------------------------------------ outdated
 
 def library_packs(lib):
     out = []
@@ -1946,7 +1929,7 @@ def local_state(lib, kind, name):
     if not want or want != have:
         return "drift", "the content is not the approved content (qargi %s check)" % kind
     t = origin_type(rec)
-    if t == "restored":     # came back through qargi import: the archive's origin is a hint, never contacted until --set-origin confirms one
+    if t == "restored":     # the archive's origin is a hint, never contacted until --set-origin confirms one
         url = rec["origin"].get("url")
         return "restored", "restored from an archive, not contacted until confirmed: qargi %s update %s --set-origin URL --ref REF%s" % (
             kind, name, " (the archive's origin, a hint only: %s)" % esc(url) if isinstance(url, str) and url else "")
@@ -2043,7 +2026,7 @@ def cmd_outdated(o):
         import packs_origin as PO
         import research_fetch as RF
         checked = {}
-        budget, spent = RF.Budget(), []          # one research budget for every registry entry this invocation reads
+        budget, spent = RF.Budget(), []          # one budget for every registry entry this invocation reads
         for kind, name in packs:
             st, origin = local_state(lib, kind, name)
             if st is not None and st != "local-fork":
@@ -2111,8 +2094,6 @@ def cmd_outdated(o):
         say("no packs")
     return rc
 
-
-# ------------------------------------------------------------------------------------------------------------------------------ the command line
 
 class Opts:
     VALUED = ("packs", "state", "conf", "plan", "approved", "asked", "plan-out", "compat", "name", "ref", "commit", "path", "tool-list-file",

@@ -1,4 +1,4 @@
-"""Release CI policy. Adapters supply observed identities and outcomes as data."""
+"""Release CI policy: adapters supply observed identities and outcomes as data."""
 
 import json
 from typing import NamedTuple
@@ -27,7 +27,6 @@ def require_run(expected: Scope, event: Scope, association: Scope, passed: bool)
 
 
 def require_success(required: list[str], jobs: list[Job], checks: list[Job]):
-    """Match each declared job once in the proven attempt and once in live checks."""
     if (not isinstance(required, list) or not required
             or not all(isinstance(name, str) and name.strip() for name in required)
             or len(set(required)) != len(required)):
@@ -36,7 +35,7 @@ def require_success(required: list[str], jobs: list[Job], checks: list[Job]):
     for name in required:
         for rows, place in ((jobs, "the run"), (checks, "the pull request's checks")):
             if len([row for row in rows if row.name == name]) != 1:
-                # Quoted as JSON, so a name cannot put control characters on a terminal.
+                # quoted as JSON, so a name cannot put control characters on a terminal
                 raise ValueError(f"the required job {json.dumps(name)} is not in {place} exactly once")
         job, = [row for row in jobs if row.name == name]
         check, = [row for row in checks if row.name == name]

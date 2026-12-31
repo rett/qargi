@@ -1,32 +1,7 @@
-"""qargi project profile check: read a repository's profile (~/.qargi/config/profiles/<repository>.md, or the file given) and say what is
-wrong with it; and the one resolver of the profile a run gets. Read only; nothing is written.
+"""qargi project profile check, and the one resolver of the profile a run gets. Read only.
 
-  project_profile.py check CONF ANSWERS PROFILE   print the findings; exit 1 when the profile still carries the shipped template header,
-                                                  0 otherwise (a gate command the repository does not know is a warning only)
-  project_profile.py warn CONF ANSWERS            print one WARN line when the project's profile carries the template header (project validate)
-  project_profile.py resolve CONF ANSWERS REPO URL
-                                                  one JSON line: the profile qargi local prepare puts into the task block (profile_for)
-
-CONF is the config directory, ANSWERS the project's answers file ("" for none: the repository is then the one the current directory is in),
-PROFILE a profile file ("" for CONF/profiles/<repository name>.md). The repository's name (repo_name) is the name of its directory (repo.path),
-else the last part of repo.url, else the project's name. It is the one name of a project's profile: check, warn, resolve and the export of
-qargi export (lib/transfer.py profile_owner) all use it.
-
-resolve: with ANSWERS (a run in a stored project: local prepare gives the project's answers file) the name is repo_name of the answers; without
-(a repository in no project) it is the name of the directory REPO, else the last part of URL. The file CONF/profiles/NAME.md goes into the task
-block unless it is absent, a link, not a regular file, cannot be read, has no character that is not white space, or has a line that review
-check reads as the run's SCOPE (then why says which). The JSON has file (NAME.md of the profile that goes in, when the name is of the form
-PROFILE_FILE; null when none goes in, and for a name out of that form, which is then not kept), path (null when there is no name), sha256 (of
-the bytes that were read; null when none goes in), why (null when it goes in, else a reason word of the form PROFILE_WHY), name (the name
-looked up, "" when there is none) and says, the text of prepare's REPO_PROFILE= line (one line: what does not print is escaped). name and path are written
-in the form of bash's printf %b (bytes_form), because a name of a file is bytes and a JSON text holds only characters. The forms are those of the outcome receipt's
-repo_profile (lib/attempts.py PROFILE_FILE, PROFILE_WHY).
-
-The shipped example (examples/myproject/profile.md) opens with an "Example profile" title and a "Copy to ~/.qargi/config/profiles/<repository-name>.md"
-line: a profile that still has either was copied and not adapted. The gate commands are the backticked commands of the profile's "Gates"
-section; each must be found in the repository's instruction files (DOC_FILES: the files `qargi attach` reads) or its Makefile: a make target of
-the Makefile, the text of the command in one of those files, or a script that exists in the repository.
-"""
+project_profile.py check CONF ANSWERS PROFILE (exit 1 when it still carries the shipped template header) | warn CONF ANSWERS (one WARN line) |
+resolve CONF ANSWERS REPO URL (one JSON line). name and path there are in the form of bash's printf %b: a file name is bytes, JSON holds characters."""
 import hashlib
 import json
 import os
@@ -48,23 +23,22 @@ def load(path):
         return {}
 
 
-# the forms of the outcome receipt's repo_profile (lib/attempts.py PROFILE_FILE, PROFILE_WHY; tests/test_project_profile.sh compares them)
+# the forms of lib/attempts.py PROFILE_FILE, PROFILE_WHY; tests/test_project_profile.sh compares them
 PROFILE_FILE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}\.md")
 PROFILE_WHY = re.compile(r"[a-z][a-z0-9-]{0,39}")
-# a line that review check reads as the run's SCOPE (lib/local.sh TB_SCOPE_RE, lib/review_check.py), on the bytes of the file
+# a line that review check reads as the run's SCOPE (lib/local.sh TB_SCOPE_RE, lib/review_check.py)
 SCOPE_LINE = re.compile(rb"^[ \t\v\f\r]*(?:[-*][ \t\v\f\r]+)?SCOPE:", re.M)
 BLANK = b" \t\n\v\f\r"
-# the placeholder of a repo.url that was not filled in: OWNER/REPO as whole parts of the address, not inside COWNER/REPOS
+# OWNER/REPO as whole parts of the address, not inside COWNER/REPOS
 PLACEHOLDER = re.compile(r"(?:^|[/:])OWNER/REPO(?:\.git)?(?:/|$)")
 
 
 def url_name(url):
-    """The last part of a repository URL, without .git."""
     return re.sub(r"\.git$", "", url.rstrip("/").rsplit("/", 1)[-1].rsplit(":", 1)[-1])
 
 
 def name_source(ans):
-    """(name, what it is named after) of the answers of a project: repo.path's directory, else repo.url's last part, else the project's name."""
+    """(name, the answer it comes from)"""
     repo = ans.get("repo") if isinstance(ans.get("repo"), dict) else {}
     path = repo.get("path") or ""
     if isinstance(path, str) and path.strip():
@@ -81,19 +55,17 @@ def repo_name(ans):
 
 
 def shown(text):
-    """Text for one printed line: a character that does not print (a newline in the name of a directory, an escape) is written as its escape."""
+    """A character that does not print is written as its escape."""
     return "".join(c if c.isprintable() else c.encode("unicode_escape", "backslashreplace").decode("ascii") for c in text)
 
 
 def bytes_form(text):
-    """The bytes of a file's name as printable ASCII, for bash's printf %b, which gives the same bytes back: a printable ASCII character other
-    than the backslash stands for itself, every other byte is \\xHH."""
+    """For bash's printf %b, which gives the same bytes back."""
     return "".join(chr(b) if 0x20 <= b < 0x7f and b != 0x5c else "\\x%02x" % b for b in os.fsencode(text))
 
 
 def profile_for(conf, answers, repo, url):
-    """The profile a run gets in its task block: {file, path, sha256, why, name, says} (the module text says what each is). answers is the
-    project's answers (a dict) for a run in a project, else None; repo and url are prepare's --repo (a real path) and --repo-url, one of them ""."""
+    """answers is None for a run in no project; then one of repo and url is ""."""
     if answers is not None:
         name, what = name_source(answers)
         after = "%s of project %s" % (what, answers.get("project"))
@@ -142,7 +114,6 @@ def profile_for(conf, answers, repo, url):
 
 
 def repo_dir(ans):
-    """The repository's directory: repo.path of the answers, else the repository the current directory is in, else None."""
     repo = ans.get("repo") if isinstance(ans.get("repo"), dict) else {}
     path = repo.get("path") or ""
     if isinstance(path, str) and path.strip():
@@ -158,7 +129,6 @@ def repo_dir(ans):
 
 
 def header_findings(lines):
-    """[(line number, text)] of the lines at the top of the profile that are the shipped example's."""
     out = []
     for n, ln in enumerate(lines[:HEAD_LINES], 1):
         if TITLE.match(ln) or COPY.search(ln):
@@ -167,7 +137,6 @@ def header_findings(lines):
 
 
 def gates_section(lines):
-    """[(line number, text)] of the lines under the profile's Gates heading, up to the next heading."""
     out, inside = [], False
     for n, ln in enumerate(lines, 1):
         if re.match(r"^#+\s", ln):
@@ -179,15 +148,13 @@ def gates_section(lines):
 
 
 def is_path(span):
-    """A backticked span that names files (internal/**, docs/, README.md) and not a command. A span that starts with a capital (an output
-    line such as GATE-GO PASS, a variable assignment) is not a command either; gate_commands skips those."""
+    """Names files, not a command."""
     if re.search(r"\s", span):
         return False
     return "*" in span or span.endswith("/") or bool(re.fullmatch(r"[\w./-]+\.(md|txt|json|ya?ml|toml|rst)", span))
 
 
 def make_targets(text):
-    """The targets a Makefile defines: the names before a colon (not :=) and the .PHONY lists."""
     out = set()
     for ln in text.splitlines():
         m = re.match(r"^([^\s#:=\t][^:=#]*?)\s*:(?![=:])", ln)
@@ -200,7 +167,6 @@ def make_targets(text):
 
 
 def gate_commands(lines):
-    """[(line number, command)] of the backticked commands of the Gates section, each once."""
     seen, out = set(), []
     for n, ln in gates_section(lines):
         for span in re.findall(r"`([^`\n]+)`", ln):

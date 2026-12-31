@@ -1,21 +1,8 @@
 #!/usr/bin/env python3
-"""Where qargi keeps its per-user data: the one place the Python scripts ask. lib/lib.sh does the same for the shell
-scripts (DA_CONF, DA_STATE); keep the two in step.
+"""Where qargi keeps its per-user data: the one place the Python scripts ask. lib/lib.sh does the same for the shell scripts; keep the two in step.
 
-  configuration   QARGI_CONF, else <root>/config      (instances, projects, packs, credentials)
-  state           QARGI_STATE, else <root>/state      (sessions, audit.log, runs, backups)
-  root            QARGI_HOME, else <tool root>/.qargi in a dev run (below), else ~/.qargi
-
-QARGI_CONF and QARGI_STATE win (tests use them); QARGI_HOME replaces the root. XDG_CONFIG_HOME and XDG_STATE_HOME are
-not used for qargi's own data (the ant CLI keeps its login under the former).
-
-Installed and dev runs: `install.sh --user` records the tool root it installed in <live config>/install.json. A checkout
-whose real path differs from that record, run without QARGI_HOME, QARGI_CONF or QARGI_STATE, is a dev run: it keeps its
-data in <tool root>/.qargi (git-ignored), so a branch checkout never touches live data. With no record, or the same
-tool root, the run is the installed one and uses ~/.qargi. The "live" locations (live_root, live_conf) are the ones an
-installed run uses; the record is read from there.
-Importing this module never creates anything. In a dev run banner() is the line the dispatcher's preamble (lib/help.py
-preamble) prints to stderr before every command except help, version, __complete, __guard and the run-event hooks."""
+QARGI_CONF and QARGI_STATE win, then QARGI_HOME, else ~/.qargi. A checkout other than the installed tool root (install.json) is a dev run and keeps
+its data in <tool root>/.qargi. Importing this module never creates anything."""
 import json, os, pwd
 
 
@@ -24,7 +11,6 @@ def tool_root():
 
 
 def explicit():
-    """True when the person named a location, so there is no default to choose between."""
     return any(os.environ.get(k) for k in ("QARGI_CONF", "QARGI_STATE", "QARGI_HOME"))
 
 
@@ -37,8 +23,8 @@ def live_conf():
 
 
 def elsewhere(root):
-    """What makes this call keep its data away from the live place of the tool at ROOT, one text each: QARGI_CONF, QARGI_STATE, QARGI_HOME or HOME. The owner's
-    rules, the runs and the audit log of the live place are not read then, so a verb that would go without the owner's words asks (upgrade_auto.py, finish_auto.py)."""
+    """One text for each variable that moves the data. The owner's rules, runs and audit log of the live place are not read then, so a verb that would go
+    without the owner's words asks."""
     out = []
     for name, sub in (("QARGI_CONF", "config"), ("QARGI_STATE", "state")):
         live, given = os.path.join(live_root(), sub), os.environ.get(name)
@@ -48,7 +34,7 @@ def elsewhere(root):
 
 
 def _own_home(root):
-    """QARGI_HOME and HOME move the live place itself. The home of the user's passwd entry has a record of this tool too: its suites, runs, rules and audit log are not read."""
+    """QARGI_HOME and HOME move the live place itself, away from the record in the home of the passwd entry."""
     try:
         own = os.path.join(pwd.getpwuid(os.getuid()).pw_dir, ".qargi")
     except KeyError:
@@ -67,13 +53,11 @@ def _own_home(root):
     return ["QARGI_HOME or HOME names %s, and this tool is installed for %s too" % (live_root(), own)]
 
 
-_RECORDED = {}                # install.json path -> (what stat says of it, the tool_root it holds): the record is read once while it is unchanged
+_RECORDED = {}                # install.json path -> (what stat says of it, the tool_root it holds)
 
 
 def installed_tool_root():
-    """The tool root install.sh recorded, or None (no record, or one that cannot be read). The guard asks dozens of times in one call (every
-    path it classifies asks for the protected roots): the file is read again only when it changed (its inode, size and times), so a record
-    that is rewritten, replaced or removed is seen at once, and a configuration directory that moves (QARGI_CONF, QARGI_HOME, HOME) is another file."""
+    """None without a readable record. The guard asks dozens of times in one call: the file is read again only when its stat changed."""
     path = os.path.join(live_conf(), "install.json")
     try:
         st = os.stat(path)

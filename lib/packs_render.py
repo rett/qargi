@@ -1,44 +1,8 @@
 #!/usr/bin/env python3
-"""The packs renderer: render a project's enabled skills and tools into a state directory that the project's local runtime loads
-(`claude --add-dir DIR` for Claude Code), with a manifest and a drift check.
+"""The packs renderer: a project's enabled skills and tools as a directory its local runtime loads, with a manifest and a drift check.
 
-Nothing here names a runtime. What the render looks like comes from the runtime's definition (lib/providers/NAME.json, read through
-lib/provider.py): the skills go under resources.skills.project_dir; the tool packs become MCP server entries in the file
-resources.mcp.file, built from resources.mcp.entry under resources.mcp.root_pointer, with a permission rule per tool from
-resources.mcp.permission_rule, the names in it written as the runtime writes them (resources.mcp.name_key, lib/packs_mcp.py: under the rule
-mcp__{server}__{tool} and the key nonword-underscore the tool platform.list_items of the pack kb is mcp__kb__platform_list_items); those rules go into a settings file (renderers.packs.settings.file) at resources.settings.allow_pointer
-and the ask_pointer and deny_pointer of renderers.packs.settings; renderers.packs.label is how the runtime is called in the plan, and
-session.render_target is the --target name. A runtime whose definition has no usable mcp resource gets its skills only: its tool packs
-are left out of the render and said so, like a pack the runtime cannot use. A tool pack is always an https URL with an explicit allowlist
-(the shell's review), so the only MCP server form the renderer makes is the URL one.
-
-The mcp file is JSON or TOML (resources.mcp.format; the TOML writer here writes tables, strings, whole numbers, booleans and lists of strings,
-nothing else). A runtime that holds the tools of a server in the server's own entry names the lists in resources.mcp.tool_lists ({allow, deny}:
-JSON pointers into the entry, /enabled_tools say): allow gets the tools a member may call for at least one role the pack reaches (lib/packs_mcp.py
-decides: never an always_ask tool, and for a role of the read-only class only a declared read), deny the pack's other tools; a server with an
-allow list and no tool on it is left out. run_config renders the same file for one member run (lib/local_run.py): the tools of the run's roles
-under its class.
-
-Called by packs.sh, which gathers the facts only the shell knows (links, review, hashes) into an inputs file:
-  {project, provider, state, home, checkout, packs:[{kind,name,path,sha256,approved,review_ok,exists,compatible_providers,roles[]}],
-   skipped:[{kind,name,why,roles[]}]}
-provider is the runtime of the project's local surface. packs is what that runtime can use; skipped are the enabled packs it cannot
-(their declaration, compatible_providers, does not match), left out of the render and said in the plan and the check.
-
-  packs_render.py prep   INPUTS             validate the output root, create it (the caller then takes the lock)
-  packs_render.py plan   INPUTS TOKENFILE   stage the tree (a private directory), print the plan, write the plan
-                                            token and TOKENFILE.stage; nothing is replaced
-  packs_render.py swap   INPUTS STAGEFILE TOKEN   install the staged tree if it is the one the token was made for
-  packs_render.py check  INPUTS             read only; exit 1 on any finding
-
-Layout under <state>/render/<project>/<provider>/: <skills dir>/<name>/..., the mcp file, the settings file, MANIFEST.json (for
-Claude Code: .claude/skills/<name>/..., mcp.json, settings.json, MANIFEST.json). The renders of a project's runtimes sit side by
-side under <state>/render/<project>/, which is also where a staged tree lives until it is swapped in; a lock file per project is
-<state>/render/.<project>.lock.
-
-  packs_render.py label PROVIDER [PROJECT]  how the plan calls the runtime (renderers.packs.label of its definition, with a project of the
-                                            composed one, else its name)
-"""
+Called by packs.sh with an INPUTS file: prep INPUTS | plan INPUTS TOKENFILE | swap INPUTS STAGEFILE TOKEN | check INPUTS (read only, exit 1 on any
+finding) | label PROVIDER [PROJECT]. The runtime's definition decides what is written; the caller holds the project's lock."""
 import copy
 import ctypes
 import hashlib
@@ -54,7 +18,7 @@ from datetime import datetime, timezone
 HERE = os.path.dirname(os.path.abspath(__file__))
 NAME_RE = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._-]*$')
 PROV_RE = re.compile(r'^[a-z][a-z0-9-]*$')
-TOOL_RE = re.compile(r'^[A-Za-z0-9_.-]{1,64}$')            # a tool name that goes into a rule as written (a runtime whose definition has no name_key)
+TOOL_RE = re.compile(r'^[A-Za-z0-9_.-]{1,64}$')            # a name that goes into a rule as written (a definition with no name_key)
 SKIP = ".pack.json"
 
 
@@ -73,13 +37,8 @@ def load(path):
 
 
 def write_whole(path, data, mode=None, keep=True):
-    """Replace the file at path with data (text is written as UTF-8) whole: a temporary file in the same directory, written, flushed, synced and
-    closed with each step checked, then renamed over path. mode is the new file's mode (default: the mode of the file there, else 0666 less the
-    umask). With keep (the default) the replacement stands in for a write in place: a file at path must be one the caller may write (it is opened
-    for writing, not truncated), and its owner, group and extended attributes, the access ACL among them, are kept (release_layout.keep_metadata),
-    or the write is refused before anything is replaced. On any failure the temporary file is removed, path is as it was, and the error is raised.
-    A symbolic link at path is replaced, not followed: resolve path first to write through one. The one checked writer of the packs scripts
-    (packs_audit.py and discover.py use it too)."""
+    """Replaces the file whole; on any failure path is as it was. A symbolic link at path is replaced, not followed: resolve path first to write through one.
+    keep: a file the caller may not write is refused, and its owner, group and extended attributes are kept or the write is refused."""
     d = os.path.dirname(os.path.abspath(path))
     try:
         st = os.stat(path)
@@ -116,8 +75,7 @@ def write_whole(path, data, mode=None, keep=True):
 
 
 def render_dir(state, project, runtime):
-    """Where the render of a project for a runtime lives: <state>/render/<project>/<runtime> (the state directory as it is written, not
-    resolved). The one place that says so; the link, the audit and the handoff read it from here."""
+    """The one place that says so; the link, the audit and the handoff read it from here."""
     if not isinstance(project, str) or not NAME_RE.match(project) or ".." in project:
         die("not a project name: %s" % (project,))
     if not isinstance(runtime, str) or not PROV_RE.match(runtime):
@@ -126,7 +84,7 @@ def render_dir(state, project, runtime):
 
 
 def release_layout_module():
-    """lib/release_layout.py, whose keep_metadata the checked writer shares (python -I does not put this directory on sys.path)."""
+    """python -I does not put this directory on sys.path."""
     if HERE not in sys.path:
         sys.path.insert(0, HERE)
     import release_layout
@@ -134,7 +92,7 @@ def release_layout_module():
 
 
 def provider_module():
-    """lib/provider.py (python -I does not put this directory on sys.path)."""
+    """python -I does not put this directory on sys.path."""
     if HERE not in sys.path:
         sys.path.insert(0, HERE)
     import provider
@@ -146,7 +104,7 @@ POINTER_KEYS = ("allow_pointer", "ask_pointer", "deny_pointer")
 
 
 def pointer_parts(ptr):
-    """The keys of a JSON pointer into nested objects (/a/b), or None when it is not one."""
+    """None when it is not a pointer into nested objects."""
     if not isinstance(ptr, str) or not ptr.startswith("/") or ptr == "/":
         return None
     parts = [x.replace("~1", "/").replace("~0", "~") for x in ptr[1:].split("/")]
@@ -154,7 +112,7 @@ def pointer_parts(ptr):
 
 
 def put(doc, ptr, value):
-    """Set value in doc at the pointer, making the objects on the way; TypeError when something on the way is not an object."""
+    """TypeError when something on the way is not an object."""
     parts = pointer_parts(ptr)
     for k in parts[:-1]:
         doc = doc.setdefault(k, {})
@@ -165,10 +123,10 @@ def put(doc, ptr, value):
     doc[parts[-1]] = value
 
 
-# ---- the TOML writer: the one form of TOML a render writes (the standard library reads TOML, it does not write it)
+# the standard library reads TOML, it does not write it
 
 class TomlError(ValueError):
-    """A value or a key the TOML writer does not write."""
+    pass
 
 
 BARE_KEY = re.compile(r"[A-Za-z0-9_-]+\Z")
@@ -177,7 +135,7 @@ TOML_INT = (-(1 << 63), (1 << 63) - 1)
 
 
 def toml_string(s):
-    """s as a TOML basic string: a quote, a backslash and every control character escaped, so no text ends the string or starts a line of its own."""
+    """Every control character is escaped, so no text ends the string or starts a line of its own."""
     out = []
     for ch in s:
         o = ord(ch)
@@ -188,7 +146,6 @@ def toml_string(s):
 
 
 def toml_key(k):
-    """A key as TOML writes it: bare when it is letters, digits, _ and -, else quoted. An empty key or one that is not text is refused."""
     if not isinstance(k, str) or not k:
         raise TomlError("%s is not a key (a non-empty text)" % json.dumps(k))
     return k if BARE_KEY.match(k) else toml_string(k)
@@ -209,8 +166,7 @@ def toml_value(v, where):
 
 
 def toml_dumps(doc):
-    """The UTF-8 bytes of doc (an object of objects) as TOML: in each table its plain keys in order, then its tables as [a.b] headers in order. Anything
-    but a text, a whole number, a boolean, a list of texts or an object is refused (TomlError), never written in another form."""
+    """Anything but a text, a whole number, a boolean, a list of texts or an object is refused (TomlError), never written in another form."""
     if not isinstance(doc, dict):
         raise TomlError("the document is not an object")
     lines = []
@@ -232,23 +188,20 @@ def toml_dumps(doc):
 
 
 def plain_file(name, skills_dir):
-    """True when name is a relative file name inside the render that cannot collide with the manifest or the skills."""
+    """False also for a name that would collide with the manifest or the skills."""
     if not isinstance(name, str) or not name or os.path.isabs(name) or any(x in ("", ".", "..") for x in name.split("/")):
         return False
     return name != "MANIFEST.json" and name != skills_dir and not name.startswith(skills_dir.rstrip("/") + "/")
 
 
 def mcp_form(mcp, lists):
-    """What the render reads of a usable resources.mcp: the file, its format, the root pointer, the entry template, the rule, the name key and the tool lists."""
     rule = mcp.get("permission_rule")
     return {"file": mcp["file"], "format": mcp.get("format", "json"), "root": mcp["root_pointer"], "entry": mcp["entry"],
             "rule": rule if isinstance(rule, str) else None, "name_key": mcp.get("name_key"), "lists": lists}
 
 
 def tool_lists_of(mcp):
-    """The tool lists of a server entry (resources.mcp.tool_lists): {"allow": pointer or None, "deny": pointer or None}; None when the definition gives
-    none; False when they cannot be written: a pointer that is not one, neither list, both at one place, a pointer onto or through a key of the entry
-    template, or a runtime whose tools have no names qargi can write (the member policy, lib/packs_mcp.py, judges a tool by that name)."""
+    """{"allow": pointer or None, "deny": pointer or None}; None when the definition gives none, False when they cannot be written."""
     tl = mcp.get("tool_lists")
     if tl is None:
         return None
@@ -270,14 +223,11 @@ def tool_lists_of(mcp):
 
 
 def target_of(inp):
-    """What the runtime's definition says about its render: the skills directory (relative to a render and to a checkout), the user
-    skills directory as the definition writes it, the --target name, the label, and the MCP and settings forms or None for a form the
-    definition does not give. Raises provider.Unsupported when the runtime has no project skills directory, ProviderError for a
-    definition that breaks its layout rules."""
+    """A form the definition does not give is None. Raises provider.Unsupported without a project skills directory, ProviderError for a broken definition."""
     P = provider_module()
     rt = inp["provider"]
     home = inp.get("home") or os.path.expanduser("~")
-    project = inp.get("project") if isinstance(inp.get("project"), str) else None   # with a project, the definition is the composed one (its extensions' resources and renderers)
+    project = inp.get("project") if isinstance(inp.get("project"), str) else None   # with a project, the definition is the composed one
     if "requested_target" in inp and P.render_runtime(project, inp["requested_target"] or None) != rt:
         raise P.Refused("the inputs name a different render runtime")
     context = P.render_context(project, rt) if project else False
@@ -314,7 +264,7 @@ def target_of(inp):
 
 
 def prepare(inp):
-    """Read the runtime's definition into inp["target"], and move the tool packs the runtime has no way to render to skipped."""
+    """Moves the tool packs the runtime has no way to render to skipped."""
     tg = target_of(inp)
     inp["target"] = tg
     if tg["mcp"] is None:
@@ -326,8 +276,7 @@ def prepare(inp):
 
 
 def roots(inp):
-    """(state realpath, live dir, the project's render directory, where the staging directories go); refuses anything that resolves
-    outside the state directory."""
+    """(state realpath, live dir, the project's render directory, the staging directory); refuses what resolves outside the state directory."""
     project = inp["project"]
     if not NAME_RE.match(project) or ".." in project:
         die("not a project name: " + project)
@@ -353,13 +302,12 @@ def roots(inp):
 
 
 def stage_re(runtime):
-    """Names of staging leftovers of this render: the old fixed name, its fallback-swap leftover, and mkdtemp names."""
     p = re.escape(runtime)
     return re.compile(r"^\.%s\.new(\.old|\.[A-Za-z0-9_]{8}(\.old)?)?$" % p)
 
 
 def sweep(base, runtime):
-    """Remove staging leftovers of crashed runs without following links. The caller holds the project's lock."""
+    """Follows no link. The caller holds the project's lock."""
     rx = stage_re(runtime)
     for n in os.listdir(base):
         if rx.match(n):
@@ -377,7 +325,7 @@ def rmpath(p):
 
 
 def mkdirs(path, stop):
-    """Create path and any missing parents below stop, each 0755 whatever the umask is."""
+    """Each 0755 whatever the umask is."""
     todo = []
     while path != stop and not os.path.isdir(path):
         todo.append(path)
@@ -388,8 +336,7 @@ def mkdirs(path, stop):
 
 
 def scan(root):
-    """(hashes, modes, perms): {relpath: sha256 or SYMLINK} of everything under root except the manifest, {relpath:
-    "755" or "644"} of regular files, and findings about group- or world-writable directories and files."""
+    """(hashes, modes, findings about group- or world-writable entries), without the manifest."""
     out, modes, perms = {}, {}, []
 
     def writable(p, rel, what):
@@ -424,7 +371,6 @@ def scan(root):
 
 
 def lib_hashes(p, tg):
-    """{rendered relpath: sha256} of what a skill pack's library directory should render to."""
     out = {}
     src = p["path"]
     for d, dirs, files in os.walk(src):
@@ -437,16 +383,11 @@ def lib_hashes(p, tg):
     return out
 
 
-# --- the private copy a render is made from
-# The inputs say what the library held when packs.sh asked (its hash, its approval, whether its review passed); the library can change after that.
-# So a plan reads each pack once, with bounded no-follow reads (lib/member_skills.py collect for a skill; the file and its record for a tool), into a
-# private directory, checks that copy again (its approval is the one of the inputs and matches its content hash, its review passes), and renders
-# the bytes, modes and tool settings of the copy alone. An edit of the library after the copy is not in the render; one before it is drift.
+# The library can change after packs.sh asked: a plan reads each pack once into a private copy, checks that copy again and renders it alone.
 MAX_TOOL_FILE = 4 * 1024 * 1024
 
 
 def copy_skill(src, dest):
-    """The skill directory SRC (its record included) copied into the new directory DEST/skills/NAME; the path of the copy."""
     MS = lib_module("member_skills")
     A = lib_module("attempts")
     try:
@@ -462,7 +403,6 @@ def copy_skill(src, dest):
 
 
 def copy_tool(src, dest):
-    """The tool pack file SRC and its record copied into DEST/tools (bounded, no-follow reads of plain files of one name); the path of the copy."""
     A = lib_module("attempts")
     root = os.path.join(dest, "tools")
     os.makedirs(root, 0o700, exist_ok=True)
@@ -482,8 +422,7 @@ def copy_tool(src, dest):
 
 
 def private_copies(inp, dest):
-    """Point every pack of INP that exists at a private copy under DEST that is checked again: the approval the inputs carry, matched by the copy's
-    content hash, and a passing review. Refuses (die) a pack that cannot be copied or whose copy is not that approved content."""
+    """Refuses a pack whose copy is not the content the inputs' approval names, or fails its review."""
     C = lib_module("packs_check")
     for p in inp["packs"]:
         if not p["exists"]:
@@ -497,15 +436,14 @@ def private_copies(inp, dest):
             die("%s: library drift, the copy read for the render is not the content approved (%s); review it and seal it again; refusing"
                 % (e, C.esc(p["approved"])))
         if p["kind"] == "skill":
-            refuse_nested(copy, p["name"])           # the copy that is rendered, checked by the one rule the review applies too
+            refuse_nested(copy, p["name"])
         if C.review(p["kind"], copy, name=p["name"])[1] != 0:
             die("%s: fails its review (qargi %s check); refusing" % (e, p["kind"]))
         p["path"] = copy
 
 
 def refuse_nested(path, name, verb="packs apply"):
-    """Exit with the refusal skill-md-nested when the skill at PATH holds a SKILL.md below its top folder (lib/packs_check.py nested_skill_md:
-    a client would list it as a skill no qargi list names); nothing otherwise."""
+    """A client would list a SKILL.md below the top folder as a skill no qargi list names."""
     C = lib_module("packs_check")
     found = C.nested_skill_md_at(path)
     if found:
@@ -514,7 +452,6 @@ def refuse_nested(path, name, verb="packs apply"):
 
 
 def nested_finding(p):
-    """The finding of vet about a skill of the inputs that holds a SKILL.md below its top folder, or None."""
     if p["kind"] != "skill":
         return None
     C = lib_module("packs_check")
@@ -526,7 +463,6 @@ def nested_finding(p):
 
 
 def vet(inp, strict):
-    """Findings about the library side of each pack: missing, failing review, changed since approved."""
     bad = []
     for p in inp["packs"]:
         e = p["kind"] + ":" + p["name"]
@@ -555,7 +491,7 @@ def vet(inp, strict):
 
 
 def check_front_matter(name, data):
-    """Refuse a SKILL.md whose front matter would make Claude Code load it under another name, or that never ends."""
+    """Refuses front matter that would load the skill under another name, or that never ends."""
     lines = data.decode("utf-8", "replace").replace("\r\n", "\n").replace("\r", "\n").split("\n")
     if not lines or lines[0].strip() != "---":
         return
@@ -576,8 +512,7 @@ def check_front_matter(name, data):
 
 
 def fill(tpl, values):
-    """tpl with every {name} that values has replaced, in one pass (a value is never read for placeholders again), through lists and
-    objects."""
+    """In one pass: a value is never read for placeholders again."""
     if isinstance(tpl, str):
         return re.sub(r"\{(\w+)\}", lambda m: values[m.group(1)] if m.group(1) in values else m.group(0), tpl)
     if isinstance(tpl, list):
@@ -588,7 +523,7 @@ def fill(tpl, values):
 
 
 def packs_mcp():
-    """lib/packs_mcp.py: how a runtime writes a server or a tool name inside the name of a tool (python -I does not put this directory on sys.path)."""
+    """python -I does not put this directory on sys.path."""
     if HERE not in sys.path:
         sys.path.insert(0, HERE)
     import packs_mcp as M
@@ -596,9 +531,7 @@ def packs_mcp():
 
 
 def tool_parts(p, tg):
-    """(server entry, allow rules, ask rules, needs credentials, the rule of every tool) of one tool pack; refuses tool names that are not tool names.
-    A rule names the server and the tool as the runtime writes them (the name_key of its definition): with one, every tool name a review accepts is
-    written by it; without one a name goes into the rule as written, and only a plain name does."""
+    """(server entry, allow rules, ask rules, needs credentials, the rule of every tool). Without a name_key only a plain tool name goes into a rule."""
     mcp = tg["mcp"]
     M = packs_mcp()
     key = mcp.get("name_key")
@@ -625,8 +558,7 @@ def tool_parts(p, tg):
 
 
 def one_rule_each(rules):
-    """Refuse when two tools get the same permission rule (the runtime writes a.b and a_b of one server the same way): a rule made for one would hold
-    for the other, whatever the other's policy is."""
+    """The runtime writes a.b and a_b of one server the same way: a rule made for one would hold for the other, whatever its policy."""
     seen = {}
     for rule, pack, tool in rules:
         if rule in seen:
@@ -636,9 +568,7 @@ def one_rule_each(rules):
 
 
 def shared_files(servers, allow, ask, tg):
-    """{name: bytes} of the MCP file and the settings file for the tool packs, or {} when there are none. A runtime that gave no
-    settings form gets the servers without a permission list (its own default policy then applies to every tool). The MCP file is
-    written in the format of the definition (TomlError for an entry TOML cannot hold); the settings file is JSON."""
+    """{name: bytes}. Without a settings form there is no permission list: the runtime's own default policy applies to every tool."""
     if not servers:
         return {}
     docs = {}
@@ -657,14 +587,14 @@ def shared_files(servers, allow, ask, tg):
 
 
 def lib_module(name):
-    """A module of this directory (python -I does not put it on sys.path)."""
+    """python -I does not put this directory on sys.path."""
     if HERE not in sys.path:
         sys.path.insert(0, HERE)
     return __import__(name)
 
 
 def role_read_only(name):
-    """True when the role is not of the write class; a role that cannot be read is held to the read-only class (as lib/agent.sh holds it)."""
+    """A role that cannot be read is held to the read-only class, as lib/agent.sh holds it."""
     try:
         return lib_module("role").role_class(name) != "write"
     except Exception:
@@ -672,9 +602,7 @@ def role_read_only(name):
 
 
 def member_lists(conf, project, roles, read_only, form, path_of=None):
-    """{pack: set of tool names as the pack writes them} of the tools a member may call for at least one of ROLES of PROJECT (read_only: {role: True
-    when it is of the read-only class}): the answer of lib/packs_mcp.py (refusal), grouped by the pack that gives the tool. A name of the runtime that
-    stands for two tools gives neither. PATH_OF(name) is the file each tool pack is read from (default: the library's)."""
+    """{pack: tool names} a member may call for at least one of ROLES. A name of the runtime that stands for two tools gives neither."""
     M = packs_mcp()
     out = {}
     for role in roles:
@@ -686,8 +614,7 @@ def member_lists(conf, project, roles, read_only, form, path_of=None):
 
 
 def with_lists(servers, every, allowed, lists):
-    """The server entries with their tool lists: allow the tools a member may call, deny the pack's other tools. A server with an allow list and no tool
-    on it is left out (an empty list would read as no list to a runtime that takes one as a filter). Returns the entries kept."""
+    """A server with an allow list and no tool on it is left out: a runtime may read an empty list as no filter."""
     kept = {}
     for name, entry in servers.items():
         on = sorted(allowed.get(name, ()))
@@ -702,11 +629,8 @@ def with_lists(servers, every, allowed, lists):
 
 
 def run_config(conf, project, roles, read_only, mcp):
-    """The MCP file of one member run (lib/local_run.py, dispatch.run_config): {"data": bytes, "tools": [the runtime's names], "servers": {pack: [tools]}}
-    for the tools a member serving ROLES of PROJECT may call (read_only: {role: True under the read-only class}), or None when no tool pack gives
-    it one. Only a runtime whose resources.mcp has tool lists gets one (the list in each server entry is what holds the tools: a run never gets a
-    server without it). Raises ValueError (TomlError) or packs_mcp.McpError when the file cannot be made; never reads a vault value, and the
-    bytes are the caller's to keep out of what it prints."""
+    """{"data", "tools", "servers"}, or None when no pack gives a tool. A run never gets a server without a tool list. The caller keeps the bytes out of what it
+    prints. Raises ValueError (TomlError) or packs_mcp.McpError."""
     mcp = mcp if isinstance(mcp, dict) else {}
     lists = tool_lists_of(mcp)
     if not lists or mcp.get("format", "json") not in ("json", "toml") or not pointer_parts(mcp.get("root_pointer")) or not isinstance(mcp.get("entry"), dict):
@@ -716,7 +640,7 @@ def run_config(conf, project, roles, read_only, mcp):
     C = lib_module("packs_check")
     copies, seen = tempfile.mkdtemp(prefix="qargi-packs-copy."), {}
 
-    def path_of(name):          # each pack read once into a private copy: its approval, review, tools and endpoint all come from that copy
+    def path_of(name):          # each pack read once: approval, review, tools and endpoint all come from that copy
         if name not in seen:
             try:
                 seen[name] = copy_tool(C.item_path(os.path.join(conf, "packs"), "tool", name), copies)
@@ -733,7 +657,6 @@ def run_config(conf, project, roles, read_only, mcp):
 
 
 def run_file(mcp, lists, form, got, docs):
-    """The run file of run_config from the tools a member may call (GOT) and the documents of their packs (DOCS, read from the same copies)."""
     M = packs_mcp()
     servers, every = {}, {}
     for pack in sorted(got):
@@ -752,9 +675,7 @@ def run_file(mcp, lists, form, got, docs):
 
 
 def tool_files(inp, tools):
-    """(the shared files {name: bytes}, the packs that need credentials, {pack: [the tools listed]} or None for a runtime without tool lists) of the
-    tool packs of a project render. The lists are the union over the roles each pack reaches of what a member may call for that role (member_lists).
-    Refuses (die) a pack that cannot be read, two tools with one rule, and a file the format cannot hold."""
+    """(the shared files, the packs that need credentials, {pack: [the tools listed]} or None). Refuses what the format or the rules cannot hold."""
     tg = inp["target"]
     servers, allow, ask, creds, rules, every = {}, [], [], [], [], {}
     for p in tools:
@@ -775,9 +696,8 @@ def tool_files(inp, tools):
     if lists:
         form = {"rule": tg["mcp"]["rule"], "name_key": tg["mcp"]["name_key"]}
         M = packs_mcp()
-        try:     # the tools of a role are those of the packs that reach it, so the union over the roles gives each pack what its own roles may call
-            # Compatibility follows this runtime, not member selection. Reuse approval/review facts and refusal policy from
-            # the member guard, with the render's explicit role membership; a missing approval must still withhold every tool.
+        try:     # the union over the roles gives each pack what its own roles may call
+            # Compatibility follows this runtime, not member selection; a missing approval must still withhold every tool.
             tables = {}
             for p in tools:
                 for t in M.pack_tools(p["path"], p["name"]):
@@ -795,14 +715,13 @@ def tool_files(inp, tools):
         servers = with_lists(servers, every, allowed, lists)
         listed = {n: sorted(allowed[n]) for n in sorted(allowed)}
     try:
-        files = shared_files(servers, sorted(allow), sorted(ask), tg)    # sorted, as the check builds them: the order of the names as the runtime writes them is not the order of the packs
+        files = shared_files(servers, sorted(allow), sorted(ask), tg)    # sorted, as the check builds them: the runtime's names do not sort as the packs do
     except TomlError as e:
         die("the MCP file %s cannot be written as TOML: %s; refusing" % (tg["mcp"]["file"], e))
     return files, creds, listed
 
 
 def render(inp, out):
-    """Write the tree into out; returns the manifest's pack list and the tool details (the shared files, the packs that need credentials, the tool lists)."""
     tg = inp["target"]
     mkdirs(os.path.join(out, tg["skills_dir"]), os.path.dirname(out))
     packs, tools = [], []
@@ -860,7 +779,7 @@ def shadows(inp, packs):
     if inp.get("checkout") and os.path.isabs(inp["checkout"]):
         homes.append(("the project checkout's " + tg["skills_dir"], os.path.join(inp["checkout"], tg["skills_dir"])))
     render = os.path.realpath(os.path.join(render_dir(inp["state"], inp["project"], inp["provider"]), tg["skills_dir"])) if inp.get("state") and inp.get("project") and inp.get("provider") else None
-    homes = [(lb, d) for lb, d in homes if render is None or os.path.realpath(d) != render]   # the checkout's skills directory linked to the render (packs link) is the render, not a competitor
+    homes = [(lb, d) for lb, d in homes if render is None or os.path.realpath(d) != render]   # a checkout's skills directory linked to the render is the render, not a competitor
     out = []
     for p in packs:
         if p["kind"] != "skill":
@@ -872,12 +791,12 @@ def shadows(inp, packs):
 
 
 def identity(manifest):
-    """The part of a manifest that says what is rendered (not when)."""
+    """What is rendered, not when."""
     return {k: v for k, v in manifest.items() if k != "generated"}
 
 
 def binding(inp):
-    """The project/runtime/target and composed definition the plan authorizes, including sealed executable content."""
+    """What the plan authorizes, including sealed executable content."""
     P = provider_module()
     rt, project = inp["provider"], inp["project"]
     comp = P.compose(rt, "local", project, render=P.render_context(project, rt))
@@ -896,7 +815,7 @@ def manifest_binding_problem(inp, manifest, current=False):
         P = provider_module()
         if inp["provider"] != P.provider_of_project(inp["project"], surface="local"):
             return "manifest has no runtime identity for a secondary target"
-        # Default-only metadata compatibility requires the paths to be ones this definition actually renders.
+        # Default-only metadata is accepted only when its paths are ones this definition renders.
         tg = inp.get("target") if isinstance(inp.get("target"), dict) else target_of(inp)
         prefix = tg["skills_dir"] + "/"
         if any(not r.startswith(prefix + p["name"] + "/") for p in manifest["packs"] if p["kind"] == "skill" for r in p["files"]):
@@ -913,7 +832,7 @@ def manifest_binding_problem(inp, manifest, current=False):
 
 
 def owned_manifest(inp, live, current=False):
-    """Refuse foreign or unsupported secondary metadata before replacing a render or linking it."""
+    """Refuses foreign or unsupported secondary metadata before a render is replaced or linked."""
     old = read_manifest(live)
     if old is None:
         try:
@@ -924,7 +843,7 @@ def owned_manifest(inp, live, current=False):
             die("manifest belongs to another project, runtime or target; refusing to overwrite or link it")
         if inp["provider"] != provider_module().provider_of_project(inp["project"], surface="local"):
             die("secondary render has no valid manifest; refusing to overwrite or link it")
-        return None                 # the existing default repair route
+        return None                 # the default repair route
     why = manifest_binding_problem(inp, old, current=current)
     if why:
         die(why + "; refusing to overwrite or link the render")
@@ -932,7 +851,7 @@ def owned_manifest(inp, live, current=False):
 
 
 def valid_manifest(m):
-    """None when m has the shape this adapter writes, else a sentence saying what is wrong."""
+    """None when m has the shape, else what is wrong."""
     if not isinstance(m, dict):
         return "the manifest is not a JSON object"
     if m.get("schema") != 1:
@@ -962,7 +881,7 @@ def valid_manifest(m):
 
 
 def read_manifest(live):
-    """The live manifest, or None when there is none or it does not have the right shape."""
+    """None when there is none or it does not have the right shape."""
     mpath = os.path.join(live, "MANIFEST.json")
     if not os.path.isfile(mpath):
         return None
@@ -983,8 +902,7 @@ def cmd_prep(inp):
 
 
 def write_or_die(path, data):
-    """write_whole through a symbolic link at path (the token files were written in place), or the plan stops (its staged tree is removed) with the
-    reason, path as it was."""
+    """Through a symbolic link at path; a failure stops the plan with path as it was."""
     try:
         write_whole(os.path.realpath(path), data)
     except OSError as e:
@@ -1078,7 +996,6 @@ def report(inp, live, manifest, old, creds, listed=None):
 
 
 def skipped_notes(inp):
-    """One line per enabled pack the project's provider cannot use: it is not in the render, and this says why."""
     return ["skipped %s %s: %s" % (s["kind"], s["name"], s["why"]) for s in sorted(inp.get("skipped") or [], key=lambda x: (x["kind"], x["name"]))]
 
 
@@ -1092,8 +1009,7 @@ def cmd_swap(inp, stagefile, token):
     if (os.path.dirname(stage) != base or not stage_re(inp["provider"]).match(os.path.basename(stage))
             or os.path.islink(stage) or not os.path.isdir(stage)):
         die("nothing staged; run the plan first")
-    # Only the tree this invocation built and the user approved goes live: its manifest (without the timestamp),
-    # together with the live one, must hash to the approved token, and its files must be what that manifest says.
+    # Only the tree the user approved goes live: its manifest with the live one must hash to the token, and its files must match that manifest.
     try:
         staged = load(os.path.join(stage, "MANIFEST.json"))
     except (OSError, ValueError):
@@ -1113,7 +1029,7 @@ def cmd_swap(inp, stagefile, token):
     if not os.path.lexists(live):
         os.rename(stage, live)
         return
-    try:  # atomic exchange of the two directories (Linux renameat2 RENAME_EXCHANGE); the old tree ends up at stage
+    try:  # atomic exchange (Linux renameat2 RENAME_EXCHANGE); the old tree ends up at stage
         libc = ctypes.CDLL(None, use_errno=True)
         ok = libc.renameat2(-100, stage.encode(), -100, live.encode(), 2) == 0
     except (OSError, AttributeError):
@@ -1132,7 +1048,7 @@ def cmd_check(inp):
     findings = []
     mpath = os.path.join(live, "MANIFEST.json")
     if not os.path.lexists(live):
-        # no render at all is a state of its own, not a broken render: the project was never applied, or it says it uses no project packs
+        # no render at all is a state of its own, not a broken render
         if inp.get("packs_none"):
             if inp["packs"]:
                 print("FAIL packs.none is true, but %d packs reach a role of %s (%s); unlink them or set packs.none false"
@@ -1222,13 +1138,13 @@ def cmd_check(inp):
 
 
 def skipped_note(inp):
-    """The notes about enabled packs the provider cannot use (never a finding: they are not in the render on purpose)."""
+    """Never a finding."""
     for note in skipped_notes(inp):
         print("note: " + note)
 
 
 def link_note(inp, live):
-    """One note line when the checkout exists and its skills directory is not linked to the render (qargi packs link). Never a finding."""
+    """Never a finding."""
     co = inp.get("checkout") or ""
     if not co or not os.path.isabs(co) or not os.path.isdir(co):
         return
