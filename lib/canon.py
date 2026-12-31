@@ -1,11 +1,9 @@
 #!/usr/bin/env python3
-"""Canon planner: pure functions from a store's memories to a list of steps.
+"""Canon planner: from a store's memories to a list of steps, which canon.sh applies. Nothing here talks to the API.
 
-Subcommands (all read JSON lines of {"id","path","content"} from --store and print JSON):
-  plan    --kind memory|reference --project P --roles build,write --store F --seed D
-  check   --kind K --project P --roles ... --store F   (structure, note format, indexes, hygiene)
-The executor (canon.sh) applies the steps with `ant`. Nothing here talks to the API.
-"""
+plan    --kind memory|reference --project P --roles build,write --store F --seed D
+check   --kind K --project P --roles ... --store F
+--store holds JSON lines of {"id","path","content"}; both print JSON."""
 import argparse, datetime, json, os, re, sys
 
 LATEST = 2
@@ -56,15 +54,11 @@ def parse_marker(text):
 
 
 def setup_paths(roles):
-    """The files `init` creates, in the order it creates them (the marker follows)."""
     return ["/shared/INDEX.md"] + ["/roles/%s/INDEX.md" % r for r in roles] + ["/_template.md", "/README.md"]
 
 
 def detect(kind, mems, roles=None):
-    """-> (state, why). state is LATEST (conforms), "empty" (no memories, or only the first files of a set-up that was
-    interrupted before it wrote the marker: it is set up from the seed) or "unknown" (a marker this qargi does not read,
-    or no marker). Without `roles` a store with no marker is empty only when it holds no memories. `mems` None is a store
-    that could not be read: "unreachable", which is neither empty nor unknown, so nothing is advised or planned for it."""
+    """-> (state, why): LATEST, "empty" (also a set-up interrupted before its marker), "unknown" (no marker, or one not read here) or "unreachable" (mems is None)."""
     if mems is None:
         return "unreachable", "the store could not be listed"
     if "/CANON.md" in mems:
@@ -87,14 +81,12 @@ def detect(kind, mems, roles=None):
 
 
 def is_note(p):
-    """A note is a Markdown file under shared/ or roles/<role>/ that is not an index and not under tools/."""
     parts = p.strip("/").split("/")
     return (parts[0] in ("shared", "roles") and len(parts) > 1 and parts[-1].endswith(".md")
             and parts[-1] != "INDEX.md" and not (parts[0] == "roles" and "tools" in parts[2:-1]))
 
 
 def fenced(lines):
-    """Indexes of the lines inside a fenced code block (the fence lines included)."""
     inside, out = False, set()
     for i, l in enumerate(lines):
         if l.lstrip().startswith(("```", "~~~")):
@@ -117,7 +109,6 @@ def note_fields(c):
 
 
 def kind_for(kind, p):
-    """The kind a note at path p is expected to have (None when the path does not say)."""
     parts = p.strip("/").split("/")
     inner = parts[2:] if parts[0] == "roles" else parts[1:]
     if kind == "memory":
@@ -140,7 +131,7 @@ def applies_for(kind, p, project):
 
 
 def add_header(kind, p, content, project, today):
-    """Insert the header lines a note lacks; the body is never edited. -> (content, [added fields])"""
+    """-> (content, [added fields]); the body is never edited."""
     f = note_fields(content)
     want = []
     k = kind_for(kind, p)
@@ -155,7 +146,7 @@ def add_header(kind, p, content, project, today):
     if not want:
         return content, []
     L = content.split("\n")
-    for name, val in want:                        # in canonical order, each after the nearest field before it
+    for name, val in want:
         skip = fenced(L)
         t = next((i for i, l in enumerate(L) if l.startswith("# ") and i not in skip), -1)
         pos = {FIELD.match(l).group(1): i for i, l in reversed(list(enumerate(L))) if FIELD.match(l) and i not in skip and i > t}
@@ -194,8 +185,7 @@ def role_lines(roles):
 
 
 def init(kind, mems, project, roles, seed, today):
-    """An empty store: the seed's README, template, shared index and one index per role. The marker follows (make_plan).
-    A file already there is left as it is: a set-up that was interrupted is finished, not redone."""
+    """A file already there is left as it is: an interrupted set-up is finished, not redone."""
     subs = {"{{PROJECT}}": project, "{{ROLES}}": role_lines(roles), "{{ROLE_LIST}}": " ".join(roles)}
     text = {"/shared/INDEX.md": lambda: seed_text(seed, "INDEX.shared.%s.md" % kind, subs),
             "/_template.md": lambda: slurp("%s/_template.%s.md" % (seed, kind)),
@@ -206,7 +196,6 @@ def init(kind, mems, project, roles, seed, today):
 
 
 def simulate(mems, ops):
-    """Apply steps to an in-memory store: {path: {id, path, content, content_sha256}}."""
     out = {p: dict(m) for p, m in mems.items()}
     n = 0
     for op in ops:
@@ -224,12 +213,10 @@ def simulate(mems, ops):
     return out
 
 
-# A state reaches LATEST through its steps: an empty store is set up; a store at LATEST is only maintained (below).
 CHAINS = {"empty": [init]}
 
 
 def maintain(kind, mems, project, roles, seed, today):
-    """At the current version: create missing indexes, keep the marker's roles current."""
     ops, notes = [], []
     subs = {"{{PROJECT}}": project, "{{ROLES}}": role_lines(roles), "{{ROLE_LIST}}": " ".join(roles)}
     if "/shared/INDEX.md" not in mems:
@@ -250,7 +237,7 @@ def maintain(kind, mems, project, roles, seed, today):
     rd = mems.get("/README.md")
     readme = rd["content"] if rd else ""
     block = re.compile(r"(Roles in this project:\n\n)((?:- `roles/[^\n]*\n?)+)")
-    if rd and block.search(readme):   # the README's own role list follows the project's roles
+    if rd and block.search(readme):
         fixed = block.sub(lambda m: m.group(1) + role_lines(roles) + ("\n" if m.group(2).endswith("\n") else ""), readme, count=1)
         if fixed != readme:
             ops.append({"op": "update", "id": rd["id"], "path": "/README.md", "content": fixed, "sha": rd.get("content_sha256", "")})
@@ -262,7 +249,6 @@ def maintain(kind, mems, project, roles, seed, today):
 
 
 def make_plan(kind, mems, project, roles, seed, today):
-    """The steps from a store's memories to the current canon: {from_version, to_version, why, ops, notes}."""
     state, why = detect(kind, mems, roles)
     out = {"from_version": state, "to_version": LATEST, "why": why, "ops": [], "notes": []}
     if state == "unknown":
@@ -282,7 +268,7 @@ def make_plan(kind, mems, project, roles, seed, today):
 
 
 def read_store(path):
-    """-> (memories, "") or (None, why): the listing file of a store, None when it cannot be read or is not a listing."""
+    """-> (memories, "") or (None, why)"""
     try:
         return load(path), ""
     except (OSError, ValueError, KeyError, AttributeError) as e:
@@ -309,7 +295,6 @@ def load_ok(cell):
 
 
 def always_set(mems, role):
-    """Paths an agent of this role loads before it knows the task: README, indexes, rows marked always."""
     out = ["/README.md", "/shared/INDEX.md", "/roles/%s/INDEX.md" % role]
     for idx in out[1:]:
         base = idx.rsplit("/", 1)[0]
@@ -320,7 +305,6 @@ def always_set(mems, role):
 
 
 def notes_check(kind, mems, roles, F, W):
-    """Canon 2: the note format, freshness, index form and hygiene."""
     assign = re.compile(r"(?i)\b(password|passwd|secret|token|api[_-]?key)\b\s*[:=]\s*[\"']?([A-Za-z0-9+/_=-]{16,})(?![\w(.])")
     docip = re.compile(r"^(192\.0\.2|198\.51\.100|203\.0\.113|127\.|0\.|10\.|172\.|192\.168\.)")
     banned = re.compile(r"(?i)\b(backlog|roadmap|todo|planned|plans?|later|ideas?)\b")
@@ -387,7 +371,7 @@ def cmd_check(a):
     mems, bad = read_store(a.store)
     roles = a.roles.split(",")
     ver, why = detect(a.kind, mems, roles)
-    if ver == "unreachable":   # readability first: nothing else is judged, and `canon plan` is not advised for a store that cannot be read
+    if ver == "unreachable":   # an unreadable store is not judged, and `canon plan` is not advised for it
         print("unreachable: %s" % bad)
         return 1
     fails, warns = [], []
@@ -415,8 +399,8 @@ def cmd_check(a):
                     F(p, "a role folder for a role the project does not use (%s)" % (parts[1] if len(parts) > 1 else "?"))
             elif parts[0] == "shared":
                 pass
-            elif parts[0] == "_archive":   # optional: notes qargi memory split moved aside; each says where from in Sources:
-                sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))   # run as python3 -I: the lib directory is not on the path
+            elif parts[0] == "_archive":
+                sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))   # python3 -I leaves the lib directory off the path
                 import memplan             # here, not at the top: memplan imports this module
                 if memplan.origin(mems[p]["content"])[0] != "archived":
                     W(p, "an archived note without the `archived from` segment qargi puts on its Sources: line; where did it come from?")
@@ -424,7 +408,6 @@ def cmd_check(a):
                 W(p, "unresolved conflict: merge it or delete it")
             else:
                 F(p, "outside the canon layout")
-        # every file is listed in its index (shared or role INDEX), by relative path
         scopes = {"/shared/": mems.get("/shared/INDEX.md", {}).get("content", "")}
         for r in roles:
             scopes["/roles/%s/" % r] = mems.get("/roles/%s/INDEX.md" % r, {}).get("content", "")

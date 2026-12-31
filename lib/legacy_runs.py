@@ -1,30 +1,17 @@
 #!/usr/bin/env python3
-"""What `qargi local clean --applied --legacy` needs of Python: sizes, liveness, and the archive that comes before a legacy run is removed.
+"""What `qargi local clean --applied --legacy` needs of Python; python3 -I. Writes nothing but the archive.
 
-  legacy_runs.py size RUN...                       one line for each run: its apparent size in bytes (the sum of what lstat says for every entry; no link followed), its number of entries, a
-                                                   fingerprint of the tree (sha256 over the sorted relative names, each with its lstat size and mtime in ns: it moves when a file is added, removed or
-                                                   rewritten, which the byte total need not do) and its path
-  legacy_runs.py live RUN...                       the runs (one path to a line) that have a live runner or member: the runner and the member the run's dispatch.json records
-                                                   (lib/local_run.py proc_of_run, the test `local run` and `local clean` use), and any process whose environment carries
-                                                   QARGI_MEMBER_RUN=RUN (the mark the marshal reads to tell that a member is working)
-  legacy_runs.py archive STATE RUN                 STATE/runs-archive/NAME.tar.gz (NAME is the run's directory name): out/, the run's records and bundle, the lead's saved copy of it
-                                                   (STATE/runs/NAME) and its registry line (read from standard input) in one archive; written beside it and moved into place only after
-                                                   it was read back in full (the gzip checksum too) and its list of entries (name, kind, size, link target, sha256 of each file) matched
-                                                   the list made from the files, and after it and the directory were flushed to disk (fsync), so that removing the run next leaves a
-                                                   copy even if the machine stops. An archive that is there already is checked the same way and kept when it matches; one that does not is never replaced.
-                                                   A hard link in out/ is archived as a file of its own; a socket cannot be archived and is named as the reason.
-                                                   Prints "archive PATH BYTES FILES" and exits 0; exits 1 with the reason on standard error.
-
-Read-only on the run, the saved copy and the state, except for the one archive it writes. python3 -I, standard library only."""
+legacy_runs.py size RUN...          for each run: bytes, entries, fingerprint, path
+legacy_runs.py live RUN...          the runs that have a live runner or member
+legacy_runs.py archive STATE RUN    STATE/runs-archive/NAME.tar.gz, with the run's registry line from standard input; prints "archive PATH BYTES FILES",
+                                    exit 1 with the reason. The run may be removed only after exit 0: the archive was then read back and synced."""
 import hashlib, io, json, os, stat, sys, tarfile
 
 RECORDS = ("refs.before", "refs.after", "refs.accepted", "refs.diff", "verified", "applied", "started", "ability", "class", "profile", "task.md", "run.bundle")
 
 
 def measure(path):
-    """(bytes, entries, fingerprint) of a run's tree, lstat only (no link is followed): bytes is the sum of st_size over the root and every entry below it; entries counts those below
-    the root; the fingerprint is the sha256 over the sorted relative names (the root is ".") each with its st_size and st_mtime_ns. The sum alone does not move when a file is added or
-    rewritten at the same length on a file system whose directories keep one size (ext4), so the plan token covers the fingerprint: a run whose files changed is another token."""
+    """(bytes, entries, fingerprint), lstat only. The byte total alone need not move when a file is added or rewritten, so the plan token covers the fingerprint."""
     try:
         st = os.lstat(path)
     except OSError:
@@ -48,7 +35,7 @@ def measure(path):
 
 
 def member_marks(home=None):
-    """The set of runs that some process names in QARGI_MEMBER_RUN: one pass over /proc. With HOME only of the processes that have this directory as their HOME."""
+    """The runs that some process names in QARGI_MEMBER_RUN; with HOME only of the processes that have it as their HOME."""
     seen = set()
     try:
         pids = [n for n in os.listdir("/proc") if n.isdigit()]
@@ -99,7 +86,7 @@ def live(runs):
 
 
 def entries(run, saved, name, record_text):
-    """[(arcname, path or None, kind, size, link target, sha256 of a file's content)] in a fixed order: the records, out/, the saved copy, the registry line."""
+    """[(arcname, path or None, kind, size, link target, sha256)] in a fixed order."""
     rows = []
 
     def add(arc, path):
@@ -138,7 +125,6 @@ def entries(run, saved, name, record_text):
 
 
 def digest_of(path):
-    """(sha256 hex, bytes read) of the file's content."""
     h, n = hashlib.sha256(), 0
     with open(path, "rb") as f:
         while True:
@@ -161,7 +147,7 @@ def kind_of(ti):
 
 
 def contents(dest):
-    """{name: (kind, size, link target, sha256)} of the archive at DEST, read back in full: the gzip checksum, every member and the sha256 of each file. Raises when it cannot be."""
+    """{name: (kind, size, link target, sha256)}, read back in full. Raises when it cannot be."""
     if os.path.getsize(dest) <= 0:
         raise OSError("the archive is empty")
     got = {}
@@ -187,7 +173,7 @@ def contents(dest):
 
 
 def check(dest, rows):
-    """None when the archive at DEST holds exactly ROWS (contents), else the reason."""
+    """None when the archive at DEST holds exactly ROWS, else the reason."""
     try:
         got = contents(dest)
     except (OSError, tarfile.TarError, EOFError) as e:
@@ -202,7 +188,6 @@ def check(dest, rows):
 
 
 def sync(path, extra=0):
-    """fsync the file (or, with O_DIRECTORY, the directory) at path."""
     fd = os.open(path, os.O_RDONLY | extra)
     try:
         os.fsync(fd)

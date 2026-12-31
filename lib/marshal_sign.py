@@ -1,65 +1,23 @@
 #!/usr/bin/env python3
-"""Signed marshal records: the signed payload, the signature (OpenSSH, one ed25519 key per lead machine), the allowed signers
-file and the accepted high-water mark.
+"""Signed marshal records: payload, OpenSSH ed25519 signature, allowed signers file and accepted high-water mark. A library and a command line (python3 -I).
 
-Signing makes a forged or altered record detectable; it cannot stop a deletion or a rewind (the high-water mark makes a rewind
-detectable on a machine that has seen the newer record). Standard library plus the OpenSSH key tool, started with an argument
-list (never a shell), with a timeout, in a scratch directory of mode 0700. The private key is only ever named by its path.
-
-  canonical_json(obj)          bytes: sorted keys, separators (',', ':'), ASCII only; a float, a non-string key or a type JSON has
-                               no form for raises ValueError
-  signed_payload(project, feature, kind, rev, parent, lead, record) -> bytes  the bytes that are signed; a reader rebuilds them
-                               from the commit and the record every time, nothing of them is stored
-  sign(payload, keyfile, ns)   armored signature text (SignError when it cannot sign; a key file that is no OpenSSH ssh-ed25519 private key, a
-                               security key (sk-ssh-ed25519, sk-ecdsa-sha2-nistp256) above all, is refused before the key tool is started)
-  verify(payload, armored, signers_file, principal, ns) -> (ok, why)  never raises; a signature that is not ssh-ed25519 (a security key's,
-                               whatever the signers file lists and OpenSSH says) is never good: an automated signer cannot be asked for a touch
-  signature_kind(armor) / private_key_type(file bytes)   what a signature or a private key file names, read from its own bytes
-  max_payload(ns)              the largest payload of a namespace: MAX_MESSAGE, and 1 MiB for check-record/1 (CHECK_RECORD_NS, whose
-                               records are files of up to 1 MiB); the signature namespace binds a signature to its record type, so a
-                               marshal signature is no check record's signature, and the reverse
-  armor_from_message(message)  the one signature block of a commit message -> (armor, why)
-  keygen(keyfile, principal)   a new ed25519 key (0600, never overwrites) -> the allowed signers line; the principal is given (marshal.sh
-                               passes qargi- and the first 16 characters of the instance id, lib/instance_id.py)
-  old_default_principal()      the principal 0.3.10 gave a key made without one: the sanitized OS user and short host name joined by @; a key
-                               that has it is refused (marshal-key-old), never written with
-  signers_add(file, line, ns) / signers_remove(file, principal, ns) / signers_list(file, ns)   atomic edits of the allowed signers
-                               file; only the lines of namespace `ns` (default qargi-marshal) are ours, every other line is kept as written
-                               a line is what stands between two line feeds, as OpenSSH reads the file, and a line to add is one line of printable ASCII
-  signers_unread(file, ns)     the lines of the file that are neither ours nor plainly another namespace's: OpenSSH may trust a key in one of them, so
-                               `signers list` names each on standard error instead of passing over it (and so does qargi marshal signers remove)
-  signer_re(ns)                the pattern of one allowed signers line of `ns` in the file (SignError for a malformed namespace)
-  record_ident(record, parent) -> (rev, record_sha256, parent) or None   what a signature covers of a record: two commits with the same
-                               identity carry the same signed record, whatever their own oids (committer dates, formatting) are
-  hw_load(file) / hw_record(file, name, rev, oid) / hw_check(marks, name, rev, oid, is_ancestor, same) / hw_drop(file, name)
-                               the accepted high-water mark {name: [rev, oid]}
-
-Environment: QARGI_MARSHAL_KEYGEN the key tool (default ssh-keygen; tests inject a fake); QARGI_MARSHAL_SIGN_TIMEOUT seconds
-for one call of it (default 10).
-
-Command line (the shell and the tests; python3 -I, standard library only):
-  keygen --key F --principal P                           create the key, print the signers line
-  sign --key F [--ns NS]                                 payload on stdin (at most max_payload(NS) bytes), armored signature on stdout
-  verify --signers F --principal P --sig FILE [--ns NS]  payload on stdin; exit 0 ok, 1 not verified (why on stderr)
-  signers add --file F --line L | remove --file F --principal P | list --file F | unread --file F   each with [--ns NS] (default qargi-marshal);
-                                                         remove exits 1, with nothing changed, when P is not listed
-  payload --project P --feature F --kind features|done --rev N [--parent OID] [--lead ID] --record FILE   the bytes to sign
-Exit status 2: the call itself is wrong (message on stderr)."""
+Signing makes a forged or altered record detectable; it cannot stop a deletion or a rewind. The private key is only ever named by its path.
+Environment: QARGI_MARSHAL_KEYGEN, the key tool; QARGI_MARSHAL_SIGN_TIMEOUT, seconds for one call of it.
+Exit status: 0; 1 not verified, or `signers remove` of a principal that is not listed; 2 the call itself is wrong."""
 import argparse, base64, binascii, fcntl, getpass, hashlib, json, os, re, shutil, signal, socket, stat, subprocess, sys, tempfile
 
 NS = 'qargi-marshal'
-CHECK_RECORD_NS = 'check-record/1'   # the signature namespace of a check record (spec check-record/1, section 10)
-PAYLOAD_NS = 'qargi-marshal-r2'   # the `ns` the payload names (the ssh signature namespace stays NS, so the signers files keep their lines): records of refs/qargi/r2/ are signed over it, and a signature of one is no signature of the same record on a ref of the namespace before
+CHECK_RECORD_NS = 'check-record/1'
+PAYLOAD_NS = 'qargi-marshal-r2'   # the `ns` inside the payload, not the ssh namespace: a signature of a record on refs/qargi/r2/ is none on another ref namespace
 PAYLOAD_V = 1
 KINDS = ('features', 'done')
-MAX_ARMOR = 2048          # the signature block
-MAX_MESSAGE = 8192        # a commit message with a signature in it; also the largest payload of a namespace not in MAX_PAYLOAD
-MAX_PAYLOAD = {NS: MAX_MESSAGE, CHECK_RECORD_NS: 1024 * 1024, 'qargi-suite-run/1': 1024 * 1024}   # a check record, and the document of a whole-suite run (lib/suite_remote.py), is at most 1 MiB, signed whole
-MAX_FILE = 1024 * 1024    # a signers file or a high-water mark file
+MAX_ARMOR = 2048
+MAX_MESSAGE = 8192        # also the largest payload of a namespace not in MAX_PAYLOAD
+MAX_PAYLOAD = {NS: MAX_MESSAGE, CHECK_RECORD_NS: 1024 * 1024, 'qargi-suite-run/1': 1024 * 1024}
+MAX_FILE = 1024 * 1024
 PRINCIPAL_RE = re.compile(r'[A-Za-z0-9][A-Za-z0-9._+@-]{0,127}')
 NS_MAX = 64
-# Segments joined by '/' (no empty segment, no leading or trailing '/'), at most NS_MAX characters in all. Nothing the allowed signers
-# format reads as a pattern or a separator ('*', '?', '!', ',', '"') and no white space.
+# Nothing the allowed signers format reads as a pattern or a separator ('*', '?', '!', ',', '"') and no white space.
 NS_RE = re.compile(r'(?=[a-z0-9./-]{1,%d}\Z)[a-z0-9][a-z0-9.-]{0,%d}(?:/[a-z0-9][a-z0-9.-]{0,%d})*' % (NS_MAX, NS_MAX - 1, NS_MAX - 1))
 OID_RE = re.compile(r'[0-9a-f]{40}([0-9a-f]{24})?')
 NAME_RE = re.compile(r'[a-z0-9]+(-[a-z0-9]+)*')
@@ -67,12 +25,12 @@ B64_RE = re.compile(r'[A-Za-z0-9+/]+={0,2}')
 BEGIN = '-----BEGIN SSH SIGNATURE-----'
 END = '-----END SSH SIGNATURE-----'
 _SIGNER_RES = {}
-OTHER_NS_RE = re.compile(PRINCIPAL_RE.pattern + r' namespaces="([^"]*)" ')   # the start of a signers line in our form, whatever its one namespace is
-COMMENT_RE = re.compile(r"(?: [ -&(-~]*)?")   # what may follow the key in a line to add: printable ASCII without the single quote, which would end the word in the printed command
+OTHER_NS_RE = re.compile(PRINCIPAL_RE.pattern + r' namespaces="([^"]*)" ')
+COMMENT_RE = re.compile(r"(?: [ -&(-~]*)?")   # no single quote: it would end the word in the printed command
 
 
 class SignError(Exception):
-    """A signing, key or file operation that could not be done; the message says why."""
+    pass
 
 
 def principal_ok(p):
@@ -84,15 +42,11 @@ def _ns_ok(ns):
 
 
 def max_payload(ns):
-    """The largest payload signed or verified under `ns`: its MAX_PAYLOAD entry, else MAX_MESSAGE (also for what is not a namespace,
-    which sign and verify then refuse)."""
     return MAX_PAYLOAD.get(ns, MAX_MESSAGE) if isinstance(ns, str) else MAX_MESSAGE
 
 
 def signer_re(ns=NS):
-    """The pattern of one allowed signers line of namespace `ns` as it stands in a file: `PRINCIPAL namespaces="NS" ssh-ed25519 KEY [COMMENT]`.
-    OpenSSH trusts such a line whatever its comment holds, so any comment matches, and the line can be listed and removed; signers_add takes
-    fewer (COMMENT_RE). A malformed namespace raises SignError: it never becomes part of a pattern."""
+    """One allowed signers line of `ns`. OpenSSH trusts a line whatever its comment holds, so any comment matches here; signers_add takes fewer. SignError for a malformed namespace."""
     if not _ns_ok(ns):
         raise SignError('%r is not a namespace' % (ns,))
     r = _SIGNER_RES.get(ns)
@@ -109,8 +63,6 @@ def timeout_secs():
         return 10.0
     return t if t > 0 else 10.0
 
-
-# ---- the signed payload --------------------------------------------------------------------------------------------
 
 def _check_json(v, depth=0):
     if depth > 20:
@@ -132,14 +84,13 @@ def _check_json(v, depth=0):
 
 
 def canonical_json(obj):
-    """The one byte form of a JSON value that is signed."""
+    """The one byte form that is signed; ValueError for a float, a non-string key or a type JSON has no form for."""
     _check_json(obj)
     return json.dumps(obj, sort_keys=True, separators=(',', ':'), ensure_ascii=True, allow_nan=False).encode('ascii')
 
 
 def signed_payload(project, feature, kind, rev, parent, lead, record):
-    """The bytes a record's signature covers: the record's digest and everything that places it (project, feature, ref kind, rev,
-    the parent commit it sits on, the lead). `record` is the whole record including its sig_v and signer."""
+    """The bytes a record's signature covers. `record` is the whole record including its sig_v and signer."""
     if not isinstance(project, str) or not isinstance(feature, str):
         raise ValueError('project and feature are strings')
     if kind not in KINDS:
@@ -157,9 +108,7 @@ def signed_payload(project, feature, kind, rev, parent, lead, record):
 
 
 def record_ident(record, parent):
-    """The identity of a signed record: (rev, sha256 of its canonical form, the parent oid it is signed on or None), or None when the
-    record has no such form. It is what the signature covers of the record's place in the chain, so it does not change when the commit
-    that carries the record is made again (same tree, parent and message, another committer date)."""
+    """(rev, sha256 of the canonical form, parent oid or None), or None. Two commits with one identity carry the same signed record, whatever their oids."""
     try:
         rev = record.get('rev')
         if type(rev) is not int or rev < 0:
@@ -169,11 +118,8 @@ def record_ident(record, parent):
         return None
 
 
-# ---- armor ---------------------------------------------------------------------------------------------------------
-
 def parse_armor(armored):
-    """The one SSH signature block in `armored` (str or bytes), checked and normalised -> (text ending in a newline, "") or
-    ("", why). Exactly one block and nothing else; the body is base64 only; at most MAX_ARMOR bytes."""
+    """(text ending in a newline, "") or ("", why): exactly one block and nothing else."""
     if isinstance(armored, (bytes, bytearray)):
         try:
             armored = bytes(armored).decode('ascii')
@@ -201,7 +147,6 @@ ED25519 = 'ssh-ed25519'
 
 
 def _wire_strings(blob, count):
-    """The first `count` SSH strings of `blob` (uint32 length, bytes) -> (list, rest), or None when it is short."""
     out, o = [], 0
     for _ in range(count):
         if o + 4 > len(blob):
@@ -215,14 +160,12 @@ def _wire_strings(blob, count):
 
 
 def _is_ed25519_blob(blob):
-    """Is `blob` exactly one ssh-ed25519 public key: string(type), string(32-byte key), nothing after?"""
     p = _wire_strings(blob, 2)
     return bool(p) and p[0][0] == ED25519.encode() and len(p[0][1]) == 32 and p[1] == b''
 
 
 def signature_kind(arm):
-    """(key type, algorithm) a signature block (as parse_armor returns it) names, or None when it is not a well-formed SSHSIG. A
-    security-key signature names sk-ssh-ed25519@openssh.com or sk-ecdsa-sha2-nistp256@openssh.com; nothing here accepts either."""
+    """(key type, algorithm) or None. A security-key signature names sk-*, which nothing here accepts."""
     try:
         blob = base64.b64decode(''.join(arm.strip().split('\n')[1:-1]), validate=True)
     except (ValueError, binascii.Error):
@@ -243,8 +186,7 @@ def signature_kind(arm):
 
 
 def private_key_type(data):
-    """The key type an OpenSSH private key file (`data`, bytes) names in its public part, or None when it is not one. The public part
-    is plain text even when the private part is encrypted, so a key of a security key (a stub that asks a device) is told apart."""
+    """The key type in the public part, or None. That part is plain text even in an encrypted key, so a security key's stub is told apart."""
     lines = data.decode('ascii', 'replace').strip().split('\n')
     if len(lines) < 3 or lines[0] != '-----BEGIN OPENSSH PRIVATE KEY-----' or lines[-1] != '-----END OPENSSH PRIVATE KEY-----':
         return None
@@ -255,17 +197,16 @@ def private_key_type(data):
     magic = b'openssh-key-v1\0'
     if not blob.startswith(magic):
         return None
-    head = _wire_strings(blob[len(magic):], 3)       # cipher name, kdf name, kdf options
+    head = _wire_strings(blob[len(magic):], 3)
     if not head or len(head[1]) < 4 or int.from_bytes(head[1][:4], 'big') != 1:
         return None
-    pub = _wire_strings(head[1][4:], 1)              # the one public key
+    pub = _wire_strings(head[1][4:], 1)
     k = _wire_strings(pub[0][0], 1) if pub else None
     return k[0][0].decode('ascii', 'replace') if k else None
 
 
 def armor_from_message(message):
-    """The signature block of a commit message -> (armor, "") or ("", why): the message is at most MAX_MESSAGE bytes and holds
-    exactly one BEGIN and one END line; whatever else it says (a subject) is ignored."""
+    """(armor, "") or ("", why): exactly one block; the rest of the message is ignored."""
     if isinstance(message, (bytes, bytearray)):
         message = bytes(message).decode('utf-8', 'replace')
     if not isinstance(message, str):
@@ -281,15 +222,12 @@ def armor_from_message(message):
     return parse_armor(message[a:b + len(END)] + '\n')
 
 
-# ---- the key tool --------------------------------------------------------------------------------------------------
-
 def keygen_bin():
     return os.environ.get('QARGI_MARSHAL_KEYGEN') or 'ssh-keygen'
 
 
 def _run(args, data=None):
-    """The key tool with ARGS -> (returncode, stdout bytes, stderr text, timed_out). No shell, no agent, no terminal, a timeout
-    that kills the whole process group."""
+    """(returncode, stdout bytes, stderr text, timed_out). No shell, no agent, no terminal; the timeout kills the whole process group."""
     env = {'PATH': os.environ.get('PATH', '/usr/bin:/bin'), 'LANG': 'C', 'LC_ALL': 'C'}
     try:
         p = subprocess.Popen([keygen_bin()] + list(args), stdin=subprocess.PIPE if data is not None else subprocess.DEVNULL,
@@ -330,7 +268,7 @@ def _why(rc, err, timed_out):
 
 
 def _read_regular(path, limit=MAX_FILE):
-    """The bytes of a regular file that is not a symlink, at most `limit`. SignError otherwise."""
+    """SignError for a symlink, no regular file or one over `limit` bytes."""
     try:
         if stat.S_ISLNK(os.lstat(path).st_mode):
             raise SignError('%s is a symlink' % path)
@@ -351,7 +289,7 @@ def _read_regular(path, limit=MAX_FILE):
 
 
 def _release_layout():
-    """lib/release_layout.py, whose keep_metadata the writer shares (python -I does not put this directory on sys.path)."""
+    """python -I does not put this directory on sys.path"""
     here = os.path.dirname(os.path.realpath(__file__))
     if here not in sys.path:
         sys.path.insert(0, here)
@@ -360,10 +298,7 @@ def _release_layout():
 
 
 def _atomic_write(path, data):
-    """Replace `path` with `data` by a rename of a temporary file .qargi-*.tmp in the same directory, written and synced first. A symlink
-    or a non-regular file at `path` is refused. The new file keeps the owner, group, mode and extended attributes (the access ACL among
-    them) of the file it replaces (release_layout.keep_metadata), or the write is refused (SignError) before anything is replaced; a new
-    file gets mode 0600. On any failure the temporary file is removed and `path` is as it was."""
+    """Refuses a symlink or non-regular file; keeps owner, group, mode and extended attributes, a new file gets 0600. On failure `path` is as it was."""
     try:
         st = os.lstat(path)
     except FileNotFoundError:
@@ -402,8 +337,7 @@ def _atomic_write(path, data):
 
 
 def sign(payload, keyfile, ns=NS):
-    """Sign `payload` (bytes, at most max_payload(ns)) with the private key in `keyfile` -> the armored signature text. The key must
-    be a regular file, not a symlink, with no group or other access; the tool is given its path, never its contents."""
+    """The armored signature. The key must be a regular file, no symlink, with no group or other access, and no security key; SignError otherwise."""
     cap = max_payload(ns)
     if not isinstance(payload, (bytes, bytearray)) or not payload or len(payload) > cap:
         raise SignError('nothing to sign, or more than %d bytes' % cap)
@@ -435,8 +369,7 @@ def sign(payload, keyfile, ns=NS):
 
 
 def verify(payload, armored, signers_file, principal, ns=NS):
-    """Is `armored` a signature over `payload` by the key the signers file lists for `principal`, in namespace `ns`?
-    -> (True, "") or (False, why). Never raises: whatever is wrong, hostile or missing is a (False, why)."""
+    """(True, "") or (False, why). Never raises. A security key's signature is never good: an automated signer cannot be asked for a touch."""
     try:
         return _verify(payload, armored, signers_file, principal, ns)
     except SignError as e:
@@ -483,18 +416,15 @@ def _verify(payload, armored, signers_file, principal, ns):
         shutil.rmtree(d, ignore_errors=True)
 
 
-# ---- keys and the allowed signers file -----------------------------------------------------------------------------
-
 def old_default_principal():
-    """The principal a key got in 0.3.10 when it was made without one (the OS user and the short host name): kept to recognise such a key, never to name a new one."""
+    """The principal keys once got by default: kept to recognise and refuse such a key (marshal-key-old), never to name a new one."""
     raw = '%s@%s' % (getpass.getuser(), socket.gethostname().split('.')[0])
     p = re.sub(r'[^A-Za-z0-9._+@-]', '-', raw).lstrip('-.@+_')[:128]
     return p or 'lead@machine'
 
 
 def keygen(keyfile, principal):
-    """Create an ed25519 key at `keyfile` (mode 0600, no passphrase, `keyfile`.pub beside it) -> the allowed signers line for it.
-    An existing file is never overwritten."""
+    """Creates a key (0600, no passphrase) -> its allowed signers line. An existing file is never overwritten."""
     if not principal_ok(principal):
         raise SignError('%r is not a valid signer id (letters, digits and . _ + @ -, not starting with -)' % (principal,))
     keyfile = os.path.abspath(keyfile)
@@ -527,8 +457,7 @@ def keygen(keyfile, principal):
 
 
 def _signer_lines(path):
-    """(lines of the file, kept as written) or [] when there is no file. Only a line feed ends a line, as for OpenSSH: str.splitlines() also
-    splits at other characters (U+2028, say), and what stands behind one in a comment would become a line, and a trusted key, at the next write."""
+    """Only a line feed ends a line, as for OpenSSH: splitlines() also splits at U+2028, and what follows in a comment would become a trusted key at the next write."""
     try:
         data = _read_regular(path)
     except SignError as e:
@@ -545,7 +474,6 @@ def _principal_of(line, ns=NS):
 
 
 def signers_list(path, ns=NS):
-    """[(principal, keytype, key)] of the lines in the file that are in our format for namespace `ns`; other lines are left out."""
     rx = signer_re(ns)
     out = []
     for ln in _signer_lines(path):
@@ -556,9 +484,7 @@ def signers_list(path, ns=NS):
 
 
 def signers_unread(path, ns=NS):
-    """[(line number, text)] of the lines that signers_list cannot read and OpenSSH may still trust in namespace `ns`: everything but an empty line, a
-    comment line, a line of ours and a line that names one other namespace in our own form. A tab before the comment, a space before the principal, a list
-    of namespaces or none at all are such lines. The text is one line of at most 200 characters, printable ASCII, every other character as `?`."""
+    """[(line number, text)] of the lines that signers_list cannot read and OpenSSH may still trust in namespace `ns`."""
     rx = signer_re(ns)
     out = []
     for n, ln in enumerate(_signer_lines(path), 1):
@@ -572,9 +498,7 @@ def signers_unread(path, ns=NS):
 
 
 def signers_add(path, line, ns=NS):
-    """Add one signers line of namespace `ns` (`PRINCIPAL namespaces="qargi-marshal" ssh-ed25519 KEY` by default). A principal that
-    is already listed for `ns` is an error: remove it first (a key is replaced, never silently). The line is taken as given: one line of
-    printable ASCII, so that what the owner approved is one signer and nothing in it is hidden. Atomic."""
+    """SignError for a principal already listed for `ns` (a key is never replaced silently) and for a line with anything hidden in it."""
     m = signer_re(ns).fullmatch(line) if isinstance(line, str) else None
     if not m:
         raise SignError('not a signers line: PRINCIPAL namespaces="%s" ssh-ed25519 KEY' % ns)
@@ -588,8 +512,7 @@ def signers_add(path, line, ns=NS):
 
 
 def signers_remove(path, principal, ns=NS):
-    """Drop every line of `principal` in namespace `ns` (a revoked key); every other line is kept as written. -> True when there
-    was one."""
+    """True when there was one; every other line is kept as written."""
     if not principal_ok(principal):
         raise SignError('%r is not a valid signer id' % (principal,))
     signer_re(ns)
@@ -601,10 +524,7 @@ def signers_remove(path, principal, ns=NS):
     return True
 
 
-# ---- the accepted high-water mark ----------------------------------------------------------------------------------
-# $DA_STATE/features/.accepted-r2-<project>.json: {name: [rev, oid]}, the newest record this machine has accepted for each
-# feature. A record whose rev is lower, or whose rev is the same with another oid (that is not the same signed record, see
-# record_ident), or that does not descend from the accepted oid, is a rollback. A machine with no mark yet trusts what it first sees.
+# The accepted high-water mark, {name: [rev, oid]}. A machine with no mark yet trusts what it first sees.
 
 def _mark_args(name, rev, oid):
     if not (isinstance(name, str) and 0 < len(name) <= 40 and NAME_RE.fullmatch(name)):
@@ -616,8 +536,7 @@ def _mark_args(name, rev, oid):
 
 
 def hw_load(path):
-    """The marks -> {name: [rev, oid]}; {} when there is no file. A file that is damaged (or a symlink) raises SignError: it is
-    never read as an empty mark, which would switch the protection off."""
+    """{} when there is no file. A damaged file raises SignError: read as an empty mark it would switch the protection off."""
     if not os.path.lexists(path):
         return {}
     data = _read_regular(path)
@@ -644,8 +563,7 @@ def _hw_save(path, marks):
 
 
 def hw_record(path, name, rev, oid):
-    """Accept (rev, oid) for `name`: True when the mark is now that. A mark never moves backward: a lower rev, or the same rev
-    with another oid, is left alone and gives False (hw_check is what says why). Atomic."""
+    """True when the mark is now (rev, oid). A mark never moves backward."""
     _mark_args(name, rev, oid)
     marks = hw_load(path)
     cur = marks.get(name)
@@ -660,7 +578,6 @@ def hw_record(path, name, rev, oid):
 
 
 def hw_drop(path, name):
-    """Forget `name` (its feature is done and the done record was seen). -> True when there was a mark."""
     marks = hw_load(path)
     if name not in marks:
         return False
@@ -670,10 +587,7 @@ def hw_drop(path, name):
 
 
 def hw_check(marks, name, rev, oid, is_ancestor, same=None):
-    """May the record (rev, oid) of `name` be accepted, given `marks` (hw_load)? -> (True, "") or (False, "rollback detected: ...").
-    is_ancestor(accepted_oid, oid) answers the git question (does the chain under oid hold the accepted record); one that raises or says
-    no is a rollback. same(accepted_oid, oid), when given, says that two commits carry the same signed record (record_ident): the same
-    rev under another oid is then the accepted record, not a fork."""
+    """(True, "") or (False, why). is_ancestor(accepted_oid, oid): an exception or no is a rollback. same(accepted_oid, oid): the same signed record under another oid is no fork."""
     _mark_args(name, rev, oid)
     cur = marks.get(name)
     if cur is None:
@@ -699,15 +613,12 @@ def hw_check(marks, name, rev, oid, is_ancestor, same=None):
     return True, ''
 
 
-# ---- command line ----------------------------------------------------------------------------------------------------
-
 def _no_float(x):
     raise ValueError('a float has no canonical form here')
 
 
 def _cli_hw(a):
-    """`hw show` prints the mark of a feature ("rev R" and "oid O"); `hw drop --rev R --oid O` drops it, but only while it still is that
-    mark (under the lock the marshal's own writes take, when --lock is given). Both exit 2 when there is no mark."""
+    """`hw drop` drops the mark only while it still is --rev and --oid, under the marshal's lock when --lock is given. Exit 2 when there is no mark."""
     try:
         _mark_args(a.name, 0, '0' * 40)
         if a.op == 'drop':

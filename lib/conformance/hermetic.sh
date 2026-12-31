@@ -1,12 +1,7 @@
 # shellcheck shell=bash
-# Sourced by the conformance harness (lib/conformance/run.sh), right after `set -u`. A copy of tests/hermetic.sh, so that the
-# harness, which ships with the tool, needs nothing from tests/. Makes the run independent of the caller: no ANTHROPIC_* or
-# QARGI_* variable gets through, HOME and qargi's config and state are fresh temporary directories, and the first `ant` and
-# `claude` on PATH are stubs that fail (and so is `codex`), so a check that did not bring its own fake cannot reach the real
-# tools. Those stubs are scripts, which the ladder of a local run (lib/runtime_exec.py) passes over, so a client of the host further
-# down PATH (a plain launcher of the real one) would be what a run starts: right after them, in HERMETIC/native-stop, a copy of the
-# host's `false` of each name, a native program the ladder takes, exits 1 and starts nothing. The temporary directory is removed
-# when the run exits.
+# Sourced by lib/conformance/run.sh right after `set -u`: clears ANTHROPIC_* and QARGI_*, gives fresh HOME, config and state, and puts failing stubs of the
+# vendor tools first on PATH. A copy of tests/hermetic.sh, since the shipped harness has no tests/. The ladder of a local run (lib/runtime_exec.py) passes over
+# scripts, so HERMETIC/native-stop holds copies of the host's `false`: without them a real client further down PATH would be started.
 for _v in $(compgen -e); do case $_v in ANTHROPIC_*|QARGI_*) unset "$_v";; esac; done
 unset _v
 HERMETIC=$(mktemp -d)

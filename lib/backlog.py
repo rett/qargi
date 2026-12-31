@@ -44,7 +44,7 @@ from datetime import date
 ID_FORM = re.compile(r"^\[([a-z0-9][a-z0-9-]*[a-z0-9])\] +(\S.*)$")
 FENCE = re.compile(r"^\s*(```|~~~)")
 HEADING = re.compile(r"^(#{1,6})[ \t]+(.*?)(?:[ \t]+#+)?[ \t]*$")
-OPTS = {"section": None, "archive": None}   # --section and --archive of the call (main sets them; the functions below read them)
+OPTS = {"section": None, "archive": None}
 MARKER = re.compile(r"^[-*] +(\S.*)$")
 
 
@@ -278,12 +278,12 @@ def cmd_apply(path, ident, evidence):
         with open(arch, encoding="utf-8") as f:
             existing = f.read()
     base = os.path.basename(arch)
-    named = re.match(r"(.*)-archive-\d{4}-\d{2}\.md$", base)   # the monthly file; an archive file of its own name is titled by that name
+    named = re.match(r"(.*)-archive-\d{4}-\d{2}\.md$", base)
     title = "%s archive %s" % (named.group(1), day.strftime("%Y-%m")) if named else re.sub(r"\.md$", "", base)
     head = "" if existing else "# %s\n\n" % title
     os.makedirs(os.path.dirname(arch), exist_ok=True)
     sep = "" if not existing or existing.endswith("\n\n") else ("\n" if existing.endswith("\n") else "\n\n")
-    with open(arch, "a", encoding="utf-8") as f:   # the archive first, every item in one write: an interruption then leaves the items in both files, never in neither
+    with open(arch, "a", encoding="utf-8") as f:   # the archive first: an interruption then leaves the items in both files, never in neither
         f.write(head + sep + entry)
         f.flush()
         os.fsync(f.fileno())
@@ -291,7 +291,7 @@ def cmd_apply(path, ident, evidence):
     for item in sorted(found, key=lambda it: -it["start"]):   # from the end, so the line numbers of the items still to remove stay right
         rest = rest[:item["start"]] + rest[item["end"]:]
         k = item["start"]
-        if 0 < k < len(rest) and rest[k - 1].strip() == "" and rest[k].strip() == "":   # the item stood between two blank lines: keep one
+        if 0 < k < len(rest) and rest[k - 1].strip() == "" and rest[k].strip() == "":
             del rest[k]
     write_atomic(path, "\n".join(rest))
     for it in found:
@@ -327,9 +327,9 @@ def cmd_add(path, ident, text, detail=None):
     while at > lo and lines[at - 1].strip() == "":
         at -= 1
     before = lines[at - 1] if at > 0 else ""
-    if before.strip() and not (MARKER.match(before) or before[:1] in " \t"):   # a heading or a paragraph: a blank line, then the list
+    if before.strip() and not (MARKER.match(before) or before[:1] in " \t"):
         entry.insert(0, "")
-    if at < len(lines) and lines[at].strip() and not lines[at][:1] in " \t":   # the next line abuts the list (a heading): keep a blank line between
+    if at < len(lines) and lines[at].strip() and not lines[at][:1] in " \t":
         entry.append("")
     write_atomic(path, "\n".join(lines[:at] + entry + lines[at:]))
     print("added [%s] to %s%s" % (ident, path, " under '%s'" % heading_text(OPTS["section"]) if OPTS["section"] else ""))
@@ -342,7 +342,7 @@ def cmd_named(path):
     try:
         found = parse(read_lines(path), OPTS["section"])
     except BacklogError:
-        if OPTS["section"]:   # informational: a heading that is not there names nothing, it is no failure
+        if OPTS["section"]:
             return 0
         raise
     for it in found:
