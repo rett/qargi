@@ -1,23 +1,15 @@
 #!/usr/bin/env python3
-"""lib/gate_refs.py, the record refs of the check-record/1 gate (spec 9.3, 9.4): the fetch of refs/check-record/1/<tree> into a private
-ref, the known records and tree_prev, the union tree <base>/<digest>/<env>/<principal>/..., a byte conflict reported and never pushed,
-the commit whose only parent is the fetched tip, the fast-forward push (never a +, --force or a delete), at most 5 attempts, and every
-git call without the caller's GIT_* variables.
-
-The remote is a local bare repository with a pre-receive hook that logs every update, rejects every push while a flag file exists, and
-rejects anything but a fast-forward of refs/check-record/1/<oid>; a racing writer (a second principal with its own repository and
-ledger) moves the ref between a fetch and its push, injected at the push, and in a threaded test pushes at the same time. Every git
-argv the module runs is recorded, and each test ends by checking that no push was other than COMMIT:refs/check-record/1/<tree>.
-Records are written with lib/check_record.py and the suite's test-only keys. Offline; skips when ssh-keygen or git is not installed.
+"""lib/gate_refs.py, the record refs of the check-record/1 gate, against a local bare remote whose hook takes only a fast-forward of the record ref.
+Skips when ssh-keygen or git is not installed.
 Run: python3 tests/test_gate_refs.py"""
-import hermetic  # noqa: F401  (first: scrubs the caller's environment)
-import os, shutil, subprocess, sys, tempfile, threading, unittest  # noqa: E401
+import hermetic  # first: scrubs the caller's environment
+import os, shutil, subprocess, sys, tempfile, threading, unittest
 from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, '..', 'lib'))
-import check_record as C  # noqa: E402
-import gate_refs as G  # noqa: E402
+import check_record as C
+import gate_refs as G
 
 KEYS = os.path.join(HERE, 'conformance', 'check-record', 'keys')
 A = 'qargi-00000000000000a1'
@@ -73,9 +65,7 @@ def write(path, data):
 
 
 class World:
-    """Repository `repo` (A's) with R0, B0 (R0 plus the trust set: signers A and B, profiles none and default, env none) and
-    S1 (B0 plus a file); branches main (B0) and topic (S1), tag t0. `rem` is its bare clone with the test hook; `repo_b` is B's
-    clone. One ledger per principal. Every git argv of gate_refs is recorded in .calls as (repo, argv)."""
+    """`rem` is the bare remote, `repo_b` the second principal's clone; .calls has every git argv of gate_refs as (repo, argv)."""
 
     def __init__(self, tc, fmt='sha1'):
         self.tc = tc
@@ -133,7 +123,6 @@ class World:
         tc.addCleanup(patcher.stop)
         tc.addCleanup(self.check_pushes)
 
-    # -- the repository
     def files(self, files):
         idx = os.path.join(self.tmp, 'index')
         if os.path.exists(idx):
@@ -149,10 +138,8 @@ class World:
             args += ['-p', p]
         return git(repo or self.repo, *args)
 
-    # -- records written by the library
     def run(self, principal=A, final='pass', variant=0, started='2026-01-01T00:00:00Z', known=()):
-        """A run of S1 by PRINCIPAL with checks variant VARIANT (each its own digest): a pending record and, unless FINAL is
-        'pending', a pass or a fail. -> (key, [(relpath, data, sha)])."""
+        """-> (key, [(relpath, data, sha)]). Each VARIANT has a checks digest of its own."""
         d = os.path.join(self.tmp, 'checks-%d' % len(os.listdir(self.proot)))
         pv = C.make_private(self.proot, write(os.path.join(d, 'checks'), b'a true\n' + b'# %d\n' % variant), [])
         key = C.Key(self.tree, self.b0, pv.digest, 'none')
@@ -185,7 +172,6 @@ class World:
         res = G.push_records(self.home[principal], self.rem, self.ledger[principal], self.tree, report=msgs.append, **kw)
         return res, msgs
 
-    # -- what the remote holds
     def remote_tip(self, repo=None):
         rc = subprocess.run(['git', '-C', repo or self.rem, 'rev-parse', '--verify', '--quiet', self.ref], stdout=subprocess.PIPE,
                             env=tool_env(), timeout=60)
@@ -207,7 +193,7 @@ class World:
         return git(repo, 'for-each-ref', '--format=%(refname) %(objectname)').splitlines()
 
     def ledger_files(self, principal=A):
-        """{mirror path: bytes} of every record and signature of the principal's ledger, built here from the directory walk."""
+        """Built here from the directory walk, not by the module under test."""
         out = {}
         base = os.path.join(self.ledger[principal].base, self.tree)
         for dirpath, _, names in os.walk(base):
@@ -225,7 +211,7 @@ class World:
             return [ln.split() for ln in f.read().splitlines()]
 
     def plant(self, files, parents=()):
-        """A commit holding FILES {path: bytes} made in the remote and set as its record ref directly (no push, no hook)."""
+        """Sets the remote's record ref directly: no push, no hook."""
         idx = os.path.join(self.tmp, 'plant-index')
         if os.path.exists(idx):
             os.unlink(idx)
@@ -241,7 +227,6 @@ class World:
         return [args for _, args in self.calls if args and args[0] == 'push']
 
     def check_pushes(self):
-        """The ruling, after every test: each push the module ran is `push OPTIONS -- REMOTE OID:refs/check-record/1/<tree>`."""
         for args in self.pushes():
             self.tc.assertEqual(args[1:1 + len(G.PUSH_OPTIONS)], list(G.PUSH_OPTIONS))
             self.tc.assertEqual(args[1 + len(G.PUSH_OPTIONS)], '--')
@@ -254,8 +239,6 @@ class World:
             self.tc.assertTrue(line[2].startswith('refs/check-record/1/'), line)
             self.tc.assertNotEqual(line[1].strip('0'), '', line)
 
-
-# ================================================================================================================ names and the guard
 
 class Names(unittest.TestCase):
     def test_ref_name(self):
@@ -273,7 +256,6 @@ class Names(unittest.TestCase):
                 G.check_remote(bad)
 
     def test_push_guard(self):
-        """Only `push OPTIONS -- REMOTE OID:refs/check-record/1/<oid>` passes; the guard runs before git starts."""
         oid, tree = 'c' * 40, 'd' * 40
         good = ['push'] + list(G.PUSH_OPTIONS) + ['--', 'rem', '%s:refs/check-record/1/%s' % (oid, tree)]
         G._push_guard(good)
@@ -305,11 +287,8 @@ class Names(unittest.TestCase):
             popen.assert_not_called()
 
 
-# ============================================================================================================================ the fetch
-
 class Fetch(unittest.TestCase):
     def test_absent_ref(self):
-        """A remote without the record ref is no error: no tip, no records, and no private ref is left."""
         w = World(self)
         before = w.refs(w.repo)
         f = G.fetch(w.repo, w.rem, w.tree)
@@ -318,7 +297,6 @@ class Fetch(unittest.TestCase):
         self.assertEqual(w.refs(w.repo), before)
 
     def test_unreachable(self):
-        """A remote that cannot be reached is RefError (run's step 5: error, nothing written), and nothing is left behind."""
         w = World(self)
         before = w.refs(w.repo)
         with self.assertRaises(G.RefError):
@@ -332,7 +310,6 @@ class Fetch(unittest.TestCase):
         self.assertEqual(w.calls, [])
 
     def test_not_a_commit(self):
-        """A record ref that names a blob is RefError for the fetch and `failed` for a push, which leaves the remote alone."""
         w = World(self)
         w.run()
         blob = git(w.rem, 'hash-object', '-w', '--stdin', data=b'not a commit\n')
@@ -347,8 +324,6 @@ class Fetch(unittest.TestCase):
         self.assertFalse([r for r in w.refs(w.repo) if r.startswith('refs/check-record/fetch/')])
 
     def test_known_records_and_tree_prev(self):
-        """Spec 9.4 (fixtures O03, O15): the known records are the local ledger's of the tree and the fetched mirror's, from every
-        principal; tree_prev is the latest tip, and Ledger.append with known=fetched.records writes the same value."""
         w = World(self)
         _, a_recs = w.run(A, variant=1, started='2026-01-01T00:00:00Z')
         _, b_recs = w.run(B, variant=2, started='2026-01-02T00:00:00Z')
@@ -365,13 +340,8 @@ class Fetch(unittest.TestCase):
         self.assertFalse([r for r in w.refs(w.repo) if r.startswith('refs/check-record/fetch/')])
 
 
-# ============================================================================================================================= the push
-
 class Push(unittest.TestCase):
     def test_new_ref(self):
-        """Fixtures O01, O02: a new ref gets a root commit `check-record/1 <tree>` whose tree is exactly the records and signatures
-        under <base>/<digest>/<env>/<principal>/, byte-equal to the ledger: no log, lock or HEAD. No other remote or local ref moves
-        but the local record ref (spec 9.3 MAY), and no private ref is left."""
         w = World(self)
         key, recs = w.run()
         rem_before, local_before = w.refs(w.rem), w.refs(w.repo)
@@ -392,7 +362,6 @@ class Push(unittest.TestCase):
         self.assertEqual(w.hook_log(), [['0' * 40, tip, w.ref]])
 
     def test_fast_forward_on_other_signer(self):
-        """Fixture O03: the new commit's only parent is the fetched tip; the other principal's files stay byte for byte."""
         w = World(self)
         w.run(B, variant=2)
         self.assertEqual(w.push(B)[0].status, 'pushed')
@@ -409,7 +378,6 @@ class Push(unittest.TestCase):
         self.assertEqual(len([p for p in files if '/%s/' % B in p]), 4)
 
     def test_later_records_and_up_to_date(self):
-        """A later push adds only the new records on top of the last one; with nothing new nothing is committed or pushed."""
         w = World(self)
         w.run(A, final='pending')
         self.assertEqual(w.push()[0].status, 'pushed')
@@ -435,7 +403,6 @@ class Push(unittest.TestCase):
         self.assertEqual(w.pushes(), [])
 
     def test_union_keeps_foreign_entries(self):
-        """The union changes only the directories on the new paths: every other entry of the fetched tree keeps its oid and mode."""
         w = World(self)
         planted = w.plant({'README': b'not a record\n', 'stray/x.txt': b'x\n'})
         empty = git(w.rem, 'mktree', data=b'')
@@ -455,7 +422,6 @@ class Push(unittest.TestCase):
         self.assertEqual(set(new) - set(old), {w.b0})
 
     def test_judge_holds_a_push(self):
-        """The judge is asked with the fetched tip, the commit to be pushed and what that commit adds; its text stops the push."""
         w = World(self)
         w.run()
         asked = []
@@ -473,8 +439,6 @@ class Push(unittest.TestCase):
         self.assertEqual(asked[1], (tip, w.remote_tip(), new))
 
     def test_conflict_is_never_pushed(self):
-        """Fixture O04: the remote holds other bytes at the path of this ledger's 0001.pass.json: nothing is pushed, the remote and
-        the ledger are unchanged, and the path is reported."""
         w = World(self)
         key, recs = w.run()
         path = '%s/%s/none/%s/0001.pass.json' % (w.b0, key.digest, A)
@@ -491,7 +455,6 @@ class Push(unittest.TestCase):
         self.assertEqual(w.ledger_files(A), before)
 
     def test_conflict_through_a_file(self):
-        """A path that runs through a file of the fetched tree is a conflict too: the file stays, nothing is pushed."""
         w = World(self)
         w.run()
         planted = w.plant({w.b0: b'a file where the base directory goes\n'})
@@ -503,7 +466,6 @@ class Push(unittest.TestCase):
         self.assertEqual(w.pushes(), [])
 
     def test_equal_bytes_are_no_conflict(self):
-        """A record the remote already holds byte for byte is no conflict: only the missing files are added."""
         w = World(self)
         key, recs = w.run()
         prefix = '%s/%s/none/%s/' % (w.b0, key.digest, A)
@@ -514,8 +476,6 @@ class Push(unittest.TestCase):
         self.assertEqual(w.tree_files(res.commit), w.ledger_files(A))
 
     def test_rejecting_hook(self):
-        """Fixture O05: a remote whose pre-receive hook rejects every push: one attempt (no retry), reported, `failed`; the remote
-        and the ledger are unchanged and no private ref is left."""
         w = World(self)
         w.run()
         before = w.ledger_files(A)
@@ -541,7 +501,6 @@ class Push(unittest.TestCase):
         self.assertEqual(w.pushes(), [])
 
     def test_bad_remote_or_tree(self):
-        """A refused remote or a tree that is not an oid is reported and `failed`; no git runs."""
         w = World(self)
         msgs = []
         self.assertEqual(G.push_records(w.repo, '-uhoh', w.ledger[A], w.tree, report=msgs.append).status, 'failed')
@@ -550,7 +509,6 @@ class Push(unittest.TestCase):
         self.assertEqual(w.calls, [])
 
     def test_keep_local_only_forward(self):
-        """The local record ref moves only forward: a local ref that is not an ancestor of the pushed commit stays, with a note."""
         w = World(self)
         other = w.commit({'x': b'x\n'}, [], 'unrelated')
         git(w.repo, 'update-ref', w.ref, other)
@@ -569,8 +527,6 @@ class Push(unittest.TestCase):
 
 class Race(unittest.TestCase):
     def test_racing_writer_retry(self):
-        """Spec 9.3 step 5: another writer moves the ref between A's fetch and A's push; A is rejected as not a fast-forward, fetches
-        again and pushes on top of the other writer's commit, keeping both principals' files."""
         w = World(self)
         w.run(A, variant=1)
         w.run(B, variant=2)
@@ -603,7 +559,6 @@ class Race(unittest.TestCase):
         return done
 
     def test_ref_made_after_the_fetch(self):
-        """Another writer makes the ref after A's fetch found none: A fetches it and pushes on top of it, in its first round."""
         w = World(self)
         w.run(A, variant=1)
         w.run(B, variant=2)
@@ -616,7 +571,6 @@ class Race(unittest.TestCase):
         self.assertEqual(w.tree_files(res.commit), dict(w.ledger_files(A), **w.ledger_files(B)))
 
     def test_ref_made_after_the_first_fetch_of_a_run(self):
-        """The same window in the fetch a run starts with: it returns the other writer's records, and no error."""
         w = World(self)
         _, recs = w.run(B)
         done = self.after_failed_fetch(w, lambda: w.push(B))
@@ -625,7 +579,6 @@ class Race(unittest.TestCase):
         self.assertEqual((f.tip, sorted(f.records)), (w.remote_tip(), sorted(r[1] for r in recs)))
 
     def test_ref_that_no_fetch_gets(self):
-        """A ref the remote lists and no fetch finds is an error after the second fetch; any other failed fetch is not repeated."""
         for err, fetches in (("fatal: couldn't find remote ref X", 2), ('fatal: early EOF', 1)):
             w = World(self)
             w.run(B)
@@ -642,14 +595,13 @@ class Race(unittest.TestCase):
             self.assertEqual(len(seen), fetches, err)
 
     def lock(self, w):
-        """The lock another push holds on the record ref of the remote, which it has not moved yet."""
+        """What another push holds before it has moved the ref."""
         path = os.path.join(w.rem, w.ref + '.lock')
         write(path, b'')
         return path
 
     def test_ref_locked_by_another_push(self):
-        """The remote refuses a push while another one holds the lock of the ref: the ref is still absent, or names the fetched tip, so
-        nothing shows that push yet. A waits and pushes again, for a new ref and for one that exists."""
+        """The ref is still absent, or names the fetched tip, so nothing shows the other push yet."""
         w = World(self)
         for variant in (1, 2):
             w.run(A, variant=variant)
@@ -665,7 +617,6 @@ class Race(unittest.TestCase):
             self.assertEqual(w.tree_files(w.remote_tip()), w.ledger_files(A))
 
     def test_lock_that_stays(self):
-        """A lock that nobody releases ends the call after five rounds, reported once, with the records in the ledger."""
         w = World(self)
         w.run(A)
         before = w.ledger_files(A)
@@ -680,8 +631,6 @@ class Race(unittest.TestCase):
         self.assertEqual(w.ledger_files(A), before)
 
     def test_at_most_five_attempts(self):
-        """A writer that wins every race: A stops after 5 fetch-and-push rounds in all, reports it, and its records stand. An
-        `attempts` above 5 is cut to 5."""
         w = World(self)
         w.run(A, variant=1)
         state = {'n': 0}
@@ -707,9 +656,7 @@ class Race(unittest.TestCase):
         self.assertEqual(res.status, 'pushed')
 
     def test_concurrent_writers(self):
-        """Two principals push at the same time, round after round: both always land (after git's non-fast-forward refusal, the
-        remote's lost compare-and-swap when both pushes passed the hook, or a lock the other push held), the history is linear and every update the
-        remote saw was a fast-forward of the one record ref."""
+        """The loser may see git's non-fast-forward refusal, the remote's lost compare-and-swap, or a lock."""
         w = World(self)
         results = {A: [], B: []}
         for rnd in range(3):
@@ -727,7 +674,7 @@ class Race(unittest.TestCase):
                 t.join(120)
         for p in (A, B):
             self.assertEqual([r.status for r in results[p]], ['pushed'] * 3, results[p])
-            self.assertTrue(all(r.attempts <= 3 for r in results[p]), results[p])      # one round lost to the lock, one to the moved ref
+            self.assertTrue(all(r.attempts <= 3 for r in results[p]), results[p])  # one round lost to the lock, one to the moved ref
         tip = w.remote_tip()
         self.assertEqual(w.tree_files(tip), dict(w.ledger_files(A), **w.ledger_files(B)))
         for line in git(w.rem, 'rev-list', '--parents', tip).splitlines():
@@ -737,11 +684,8 @@ class Race(unittest.TestCase):
         self.assertLessEqual(landed, {ln[1] for ln in w.hook_log()}, 'every landed commit passed the hook')
 
 
-# ======================================================================================================================== the ledger side
-
 class LedgerMirror(unittest.TestCase):
     def test_only_records_and_their_signatures(self):
-        """Logs, locks, HEAD, dotfiles, a lone .sig (an interrupted write) and names outside the layout are never pushed."""
         w = World(self)
         key, _ = w.run()
         kd = w.ledger[A].keydir(key)
@@ -757,7 +701,6 @@ class LedgerMirror(unittest.TestCase):
         self.assertEqual(G.ledger_mirror(w.ledger[A], 'e' * 40), {})
 
     def test_unreadable_signer(self):
-        """A record whose runner.signer cannot be read cannot be placed: MirrorError, and push_records reports `failed`."""
         w = World(self)
         key, _ = w.run()
         write(os.path.join(w.ledger[A].keydir(key), '0002.pending.json'), b'{"runner":{"signer":"../x"}}')
@@ -769,12 +712,8 @@ class LedgerMirror(unittest.TestCase):
         self.assertIsNone(w.remote_tip())
 
 
-# ============================================================================================================== the environment and CI
-
 class Environment(unittest.TestCase):
     def test_git_variables_dropped(self):
-        """Every git call runs without the caller's GIT_* variables: a GIT_DIR, GIT_NAMESPACE or GIT_INDEX_FILE that would send git
-        elsewhere changes nothing, and no GIT_* variable reaches a git process."""
         w = World(self)
         w.run()
         envs = []
@@ -800,7 +739,6 @@ class Environment(unittest.TestCase):
         self.assertEqual(git(w.rem, 'for-each-ref', '--format=%(refname)', 'refs/namespaces'), '')
 
     def test_sha256_repository(self):
-        """The round trip in a sha256 repository: 64-hex oids for the tree, the ref and the mirror's base directory."""
         w = World(self, fmt='sha256')
         self.assertEqual(len(w.tree), 64)
         key, _ = w.run()
@@ -813,8 +751,7 @@ class Environment(unittest.TestCase):
         self.assertEqual(len(f.records), 2)
 
     def test_ci_accepts_what_was_pushed(self):
-        """Fixtures O08 and O15 through the library's CI acceptance on the remote: A's sandboxed pass is accepted; B fetches first,
-        so B's pending record names A's pass in tree_prev, and B's pass under another digest is accepted with the chain intact."""
+        """B fetches first, so its pending record names A's pass in tree_prev."""
         w = World(self)
         key_a, a_recs = w.run(A, variant=1)
         self.assertEqual(w.push(A)[0].status, 'pushed')
