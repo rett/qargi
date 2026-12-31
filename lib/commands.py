@@ -1800,7 +1800,7 @@ COMMANDS = {
         "desc": ("qargi defines no file for this. A project declares its environment with a section of AGENTS.md (or README.md) headed "
                  "Development environment, Environment or Setup, the version pins in the standard files, and two runnable targets: bootstrap "
                  "(install or update, idempotent) and doctor (check only). qargi reads them; see qargi help environment."),
-        "scripts": ["env.py", "env_check.py"],
+        "scripts": ["env.py", "env_check.py", "env_apply.py"],
         "verbs": {
             "show": verb("Print what was found (section, pins, submodules, runner, targets) and the commands in effect", [],
                          [PROJECT_OPT, opt("--repo", "the repository directory (default: the project's repo.path, else the repository around here)", "DIR", "dir"),

@@ -164,7 +164,7 @@ class Sync(unittest.TestCase):
         ignore = {"--help"}
         # (script, flag) pairs a script does not parse itself: it hands them to git, systemd-run, unshare or local prepare, prints them
         # (discover.py) or only looks them up (rolecard.py)
-        passed_on = {("setup_project.py", "--data"), ("prefs.py", "--git-common-dir"), ("doctor.py", "--version"), ("doctor.py", "--null"), ("doctor.py", "--get-regexp"), ("doctor.py", "--git-dir"), ("doctor.py", "--batch"), ("doctor.py", "--porcelain"), ("doctor.py", "--git-common-dir"), ("doctor.py", "--show-toplevel"), ("doctor.py", "--get"), ("rolecard.py", "--plan"), ("review_check.py", "--keep-cr"), ("review_check.py", "--numstat"), ("discover.py", "--registry-entry"),
+        passed_on = {("env_apply.py", "--verify"), ("setup_project.py", "--data"), ("prefs.py", "--git-common-dir"), ("doctor.py", "--version"), ("doctor.py", "--null"), ("doctor.py", "--get-regexp"), ("doctor.py", "--git-dir"), ("doctor.py", "--batch"), ("doctor.py", "--porcelain"), ("doctor.py", "--git-common-dir"), ("doctor.py", "--show-toplevel"), ("doctor.py", "--get"), ("rolecard.py", "--plan"), ("review_check.py", "--keep-cr"), ("review_check.py", "--numstat"), ("discover.py", "--registry-entry"),
                      ("discover.py", "--draft"), ("medium.py", "--user"), ("medium.py", "--map-current-user"), ("medium.py", "--map-root-user"), ("medium.py", "--net"),
                      ("medium_judge.py", "--show-toplevel"), ("medium_judge.py", "--role"), ("medium_judge.py", "--slug"), ("medium_judge.py", "--task-file"),
                      ("medium_judge.py", "--done")}
