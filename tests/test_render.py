@@ -1,15 +1,13 @@
 #!/usr/bin/env python3
-"""The render engine, lib/render.py: qargi's emitters and parse-back readers for five formats, the declarative `map`
-renderer and the `command` renderer. Hermetic: every file is made in a temporary directory.
-Run: python3 tests/test_render.py"""
-import hermetic  # noqa: F401  (first: scrubs the caller's environment)
+"""lib/render.py, hermetic. Run: python3 tests/test_render.py"""
+import hermetic  # first: scrubs the caller's environment
 import hashlib, json, os, random, shutil, subprocess, sys, tempfile, time, tomllib, unittest
 from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 LIB = os.path.join(HERE, "..", "lib")
 sys.path.insert(0, LIB)
-import render as R  # noqa: E402
+import render as R
 
 SAMPLE = {
     "name": "builder",
@@ -27,7 +25,7 @@ SAMPLE = {
 
 
 class Goldens(unittest.TestCase):
-    """The exact bytes of each format. A change here is a change of every stored render: it makes them STALE."""
+    """The exact bytes of each format: a change here makes every stored render STALE."""
 
     def test_yaml(self):
         self.assertEqual(R.emit_yaml(SAMPLE), """\
@@ -150,7 +148,6 @@ Second paragraph.
         self.assertIn('["b c"]', out.replace("a.", ""))
 
 
-# strings that have to survive every format as the very same string
 CORPUS = [
     "", " ", "  leading", "trailing  ", " both ", "a: b", "a:b", "key: value: more", ":", "- item", "-", "# comment", "a #b", "a#b",
     "#", "'single'", '"double"', 'say "hi"', "it's", "back\\slash", "C:\\dir\\file", "\\", "\\n", "tab\there", "line\nbreak",
@@ -188,7 +185,7 @@ class Corpus(unittest.TestCase):
     def test_every_string_comes_back_as_markdown_meta_and_body(self):
         for s in CORPUS:
             if "\r" in s or "\x00" in s or "\x07" in s or "\x7f" in s:
-                continue  # a body takes no control characters (see the refusals)
+                continue
             with self.subTest(s=s):
                 content = roundtrip("markdown-frontmatter", {"v": s, "list": [s]}, s)
                 meta, body = R.split_markdown(content)
@@ -219,8 +216,6 @@ class Corpus(unittest.TestCase):
 
 
 class Random(unittest.TestCase):
-    """Property-style: generated strings, emit then parse back, equal."""
-
     ALPHABET = list("ab Z09_-./") + [": ", " #", "#", "\"", "'", "\\", "\n", "\t", "\r", "\x00", "\x1f", "\x7f", "\x85", "\u2028", "\ufeff",
                                      "\u00e9", "\u65e5", "\U0001F600", "\"\"\"", "- ", "--- ", ": ", "|", ">", "[", "]", "{", "}", ",", "%", "@", "`", "!", "&", "*", "?"]
 
@@ -298,8 +293,6 @@ class Refusals(unittest.TestCase):
 
 
 class YamlReader(unittest.TestCase):
-    """The reader reads what the emitter writes, nothing else, and says so."""
-
     def rejects(self, text, match=""):
         with self.assertRaisesRegex(R.RenderError, match):
             R.parse_yaml(text)
@@ -328,7 +321,6 @@ class YamlReader(unittest.TestCase):
         self.assertEqual(R.parse_yaml("[]\n"), [])
 
     def test_non_canonical_but_parseable_is_caught_by_the_roundtrip_check(self):
-        # the reader accepts this (a valid subset text) but the emitter would never write the quotes: the check says so
         content = 'a: "x"\n'
         self.assertEqual(R.parse_yaml(content), {"a": "x"})
         with self.assertRaisesRegex(R.RenderError, "canonical"):
@@ -356,8 +348,6 @@ class Markdown(unittest.TestCase):
                 with self.assertRaises(R.RenderError):
                     R.split_markdown(text)
 
-
-# ---------------------------------------------------------------- the map renderer
 
 DEF = {
     "name": "build-1",
@@ -495,8 +485,8 @@ class MapRenderer(unittest.TestCase):
         self.assertNotEqual(base, self.render(s=spec(path="x-{name}.md"))["inputs_hash"])
         self.assertNotEqual(base, self.render(extra={"catalog": "abc"})["inputs_hash"])
         self.assertEqual(self.render(extra={"catalog": "abc"})["inputs_hash"], self.render(extra={"catalog": "abc"})["inputs_hash"])
-        changed = lambda kind, value, d: "other-model" if kind == "model" else TABLES[kind].get(value)  # noqa: E731
-        self.assertNotEqual(base, self.render(resolver=changed)["inputs_hash"])      # a catalog change makes the render STALE
+        changed = lambda kind, value, d: "other-model" if kind == "model" else TABLES[kind].get(value)
+        self.assertNotEqual(base, self.render(resolver=changed)["inputs_hash"])
         self.assertEqual(base, self.render(resolver=lambda k, v, d: TABLES[k].get(v))["inputs_hash"])
 
     def test_the_resolver_may_be_tables_in_the_spec(self):
@@ -536,10 +526,10 @@ class MapRenderer(unittest.TestCase):
         d = defn(**{"class": "read-only"})
         d_no_tools = defn(tools=None, **{"class": "read-only"})
         self.assertIn("tools: Bash, Read, Edit", self.render(d=d)["content"])
-        self.refuses("tools", d=d_no_tools)                                          # absent for a read-only member
-        self.assertNotIn("tools", self.render(d=defn(tools=None))["content"])         # absent for a write member: fine
+        self.refuses("tools", d=d_no_tools)
+        self.assertNotIn("tools", self.render(d=defn(tools=None))["content"])
         fields = [dict(f, tool_map={"bash": "Bash"}) if f["to"] == "tools" else f for f in FIELDS]
-        self.refuses("tool", d=d, s=spec(fields=fields))                             # an unmapped REQUIRED tool always refuses
+        self.refuses("tool", d=d, s=spec(fields=fields))
 
     def test_tools_policy_required_and_optional(self):
         tools = {"required": ["bash"], "optional": ["monitor", "unknown"]}
@@ -548,7 +538,7 @@ class MapRenderer(unittest.TestCase):
         self.assertEqual(r["notes"], ["tools: the optional tool 'unknown' has no native name and was dropped"])
         self.refuses("unknown", d=defn(tools={"required": ["unknown"]}))
         fields = [dict(f, tool_map={"a": ["A", "B"], "b": "A"}) if f["to"] == "tools" else f for f in FIELDS]
-        self.assertIn("tools: A, B\n", self.render(d=defn(tools=["a", "b"]), s=spec(fields=fields))["content"])      # one tool, several natives; no repeats
+        self.assertIn("tools: A, B\n", self.render(d=defn(tools=["a", "b"]), s=spec(fields=fields))["content"])
 
     def test_when_class(self):
         fields = FIELDS + [{"value": "plan", "to": "mode", "when": {"class": "read-only"}}]
@@ -577,7 +567,7 @@ class MapRenderer(unittest.TestCase):
         self.assertEqual(one("x", {"prefix": "qargi-"}), "qargi-x")
         self.assertEqual(one("x", {"suffix": ".md"}), "x.md")
         self.assertEqual(one("x", {"map": {"x": "y"}}), "y")
-        self.assertEqual(one(["A", "B"], "lower"), ["a", "b"])                       # elementwise on a list
+        self.assertEqual(one(["A", "B"], "lower"), ["a", "b"])
         self.assertEqual(one(["a", "b"], {"join": "+"}), "a+b")
         self.assertEqual(one(["a", "b"], {"join": ""}), "ab")
         self.assertEqual(one(["a", 2], "join"), "a, 2")
@@ -587,15 +577,15 @@ class MapRenderer(unittest.TestCase):
     def test_transform_errors(self):
         def one(value, transform):
             self.refuses("transform|join|map|text|string|needs", s=spec(format="toml", fields=[{"value": value, "to": "k", "transform": transform}], body=None))
-        one("x", "shout")                                  # unknown
+        one("x", "shout")
         one("x", {"shout": 1})
         one("x", {"prefix": 3})
-        one("x", {"prefix": "a", "suffix": "b"})           # one name per entry
+        one("x", {"prefix": "a", "suffix": "b"})
         one("x", {"lower": 1})
         one("x", {"map": "nope"})
-        one("x", {"map": {"y": "z"}})                      # no entry
+        one("x", {"map": {"y": "z"}})
         one("x", {"map": {"x": [1]}})
-        one("x", "join")                                   # not a list
+        one("x", "join")
         one([[1]], "join")
         one(5, "lower")
         one(True, {"prefix": "x"})
@@ -610,9 +600,9 @@ class MapRenderer(unittest.TestCase):
             fields = [{"value": template, "to": "k"}]
             return tomllib.loads(self.render(d=d, s=spec(format="toml", fields=fields, body=None))["content"])["k"]
         self.assertEqual(val("{name}"), "build-1")
-        self.assertEqual(val("{abilities}"), ["build", "test"])                      # exactly one placeholder: its type
+        self.assertEqual(val("{abilities}"), ["build", "test"])
         self.assertEqual(val("x {abilities} y"), "x build, test y")
-        self.assertEqual(val("{missing|name}"), "build-1")                          # first non-empty
+        self.assertEqual(val("{missing|name}"), "build-1")
         self.assertEqual(val("{description|name}", defn(description="")), "build-1")
         self.assertEqual(val("{{name}} {name}"), "{name} build-1")
         self.assertEqual(val("{barrier.guard_command}"), "qargi __guard --provider p")
@@ -683,8 +673,6 @@ class MapRenderer(unittest.TestCase):
         self.assertEqual(json.loads(json.dumps(r)), r)
 
 
-# ---------------------------------------------------------------- the command renderer
-
 class CommandBase(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix="render.")
@@ -694,7 +682,6 @@ class CommandBase(unittest.TestCase):
         self.n = 0
 
     def script(self, body, name=None, mode=0o755, shebang=True):
-        """An executable python script in the pack; returns its path relative to the root."""
         self.n += 1
         rel = name or "renderers/r%d" % self.n
         with open(os.path.join(self.root, rel), "w") as f:
@@ -764,9 +751,9 @@ class CommandRenderer(CommandBase):
         with self.assertRaisesRegex(R.RenderError, "timed out"):
             R.render_command(defn(), self.spec(self.script("import time\ntime.sleep(30)\n"), timeout=0.5), root=self.root)
         self.assertLess(time.monotonic() - t0, 10)   # hermetic: allow clock (the script sleeps 30 s: the bound is its cut-off at 0.5 s, with a margin)
-        with self.assertRaisesRegex(R.RenderError, "timed out"):                        # the caller's limit is an upper bound
+        with self.assertRaisesRegex(R.RenderError, "timed out"):
             R.render_command(defn(), self.spec(self.script("import time\ntime.sleep(30)\n"), timeout=100), root=self.root, timeout=0.5)
-        with self.assertRaisesRegex(R.RenderError, "timed out"):                        # the default limit applies without either
+        with self.assertRaisesRegex(R.RenderError, "timed out"):
             with mock.patch.object(R, "DEFAULT_TIMEOUT", 0.5):
                 R.render_command(defn(), self.spec(self.script("import time\ntime.sleep(30)\n")), root=self.root)
 
@@ -803,7 +790,7 @@ class CommandRenderer(CommandBase):
         self.refuses("larger", "import sys\nsys.stdout.write('x' * %d)\n" % (R.MAX_BYTES + 1))
         self.assertEqual(len(self.run_("import sys\nsys.stdout.write('x' * %d)\n" % R.MAX_BYTES)["content"]), R.MAX_BYTES)
         t0 = time.monotonic()
-        self.refuses("larger", "import sys\nwhile True:\n    sys.stdout.write('x' * 65536)\n    sys.stdout.flush()\n")      # never stops: killed at the cap
+        self.refuses("larger", "import sys\nwhile True:\n    sys.stdout.write('x' * 65536)\n    sys.stdout.flush()\n")
         self.assertLess(time.monotonic() - t0, 20)   # hermetic: allow clock (a script that never stops: the bound is the cap that kills it)
 
     def test_the_declared_format_is_checked(self):
@@ -829,11 +816,9 @@ class CommandRenderer(CommandBase):
             f.write("# a comment\n")
         b = R.render_command(defn(), spec, root=self.root)
         self.assertEqual(a["content"], b["content"])
-        self.assertNotEqual(a["inputs_hash"], b["inputs_hash"])                           # a changed script makes the render stale
+        self.assertNotEqual(a["inputs_hash"], b["inputs_hash"])
         self.assertNotEqual(b["inputs_hash"], R.render_command(defn(description="x"), spec, root=self.root)["inputs_hash"])
         self.assertNotEqual(b["inputs_hash"], R.render_command(defn(), spec, root=self.root, extra={"catalog": 1})["inputs_hash"])
-
-    # ---- which file may be run
 
     def test_the_command_must_stay_inside_the_root(self):
         rel = self.script(self.ECHO)
@@ -857,7 +842,6 @@ class CommandRenderer(CommandBase):
         rel = self.script(self.ECHO)
         with self.assertRaisesRegex(R.RenderError, "root"):
             R.render_command(defn(), self.spec(rel), root=None)
-        # an absolute one is the caller's choice when it gives no root
         self.assertEqual(R.render_command(defn(), self.spec(os.path.join(self.root, rel)), root=None)["content"], "name=build-1\n")
 
     def test_only_a_regular_executable_text_file(self):
@@ -942,7 +926,7 @@ class Cli(CommandBase):
         self.assertIn("root", r.stderr)
 
     def test_errors_exit_1_and_usage_exits_2(self):
-        sp, df = self.files(defn(), spec())                       # no resolver for the model field
+        sp, df = self.files(defn(), spec())
         r = self.cli("render", sp, df)
         self.assertEqual((r.returncode, r.stdout), (1, ""))
         self.assertRegex(r.stderr, r"^render: .*resolver")
