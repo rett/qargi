@@ -22,13 +22,13 @@ fi
 # writes (GIT_OPTIONAL_LOCKS=0 keeps `status` from refreshing the index), and ends the verb with 70 on anything else, naming it (dry_deny): a dry path that reaches
 # a writing git is a defect of the verb, found by tests/test_release_cut.sh. Outside a dry run it is plain git.
 g() {
-  if [ "${QARGI_DRY:-}" = 1 ]; then dry_git_ok "$@" || dry_deny "git ${1:-}${2:+ $2}"; GIT_OPTIONAL_LOCKS=0 git -C "$REPO" "$@"; return; fi
+  if [ "${QARGI_DRY:-}" = 1 ]; then dry_go; dry_git_ok "$@" || dry_deny "git ${1:-}${2:+ $2}"; GIT_OPTIONAL_LOCKS=0 git -C "$REPO" "$@"; return; fi
   git -C "$REPO" "$@"
 }
 # ghq ARGS -> gh ARGS ($GH, else gh): the one way the verbs that have a dry run talk to GitHub. Outside a dry run it is plain gh; in one only the reading forms of
 # dry_gh_ok pass and anything else (gh api too: a method cannot be told from the subcommand) ends the verb with 70.
 ghq() {
-  if [ "${QARGI_DRY:-}" = 1 ]; then dry_gh_ok "$@" || dry_deny "gh ${1:-}${2:+ $2}"; fi
+  if [ "${QARGI_DRY:-}" = 1 ]; then dry_go; dry_gh_ok "$@" || dry_deny "gh ${1:-}${2:+ $2}"; fi
   "${GH:-gh}" "$@"
 }
 # dry_git_ok ARGS -> 0 when the git command (the arguments after `git -C REPO`) only reads. The subcommands that read, and these forms only: config --get and
@@ -55,22 +55,31 @@ dry_gh_ok() {
   esac
   return 1
 }
-# dry_deny WHAT -> a defect: the verb reached WHAT in a dry run. Exit 70; inside a command substitution the exit ends only the subshell, so the verb's USR1 trap
-# (dry_on sets it, and DRY_TRAP) ends the verb too.
+# dry_deny WHAT -> a defect: the verb reached WHAT in a dry run, which ends with 70 (dry_void, lib/lib.sh)
 dry_deny() {
   echo "qargi: defect: $1 was reached in a dry run (QARGI_DRY=1): a dry run changes nothing, so a git or gh command that is not on the allow-list (dry_git_ok, dry_gh_ok in lib/gitflow.sh) is refused; list it there only if it reads" >&2
-  [ -z "${DRY_TRAP:-}" ] || [ "${BASHPID:-$$}" = "$$" ] || kill -USR1 "$$" 2>/dev/null
-  exit 70
+  dry_void "$1"
 }
 # ---- the dry run of a verb (`--dry-run`: release start, release push and release fix --push). dry_on makes the verb one: QARGI_DRY=1 stops the helpers that write
 # (dry_stop in lib/lib.sh and in the journal, intent, cut, move_ref and commit helpers here), g and ghq pass only what reads, and the verb's refusals are printed as
 # they would be, with dry=1 first in the contract line's detail and counted; the last line of standard output says how many would refuse (dry_finish, from the exit
 # trap), and the status is 0, or 1 when any would. A refusal ends the verb, as it would, except a check the call site declares independent (DRY_INDEP=1 at the call):
 # that one is listed and the verb goes on, so several may be shown.
-DRYN=0 DRY_INDEP='' DRY_TRAP=''
+DRYN=0 DRY_INDEP='' DRY_ERR=2
 dry_on() {
   export QARGI_DRY=1 GIT_OPTIONAL_LOCKS=0
+  DRY_MARK=$(mktemp) || fail "could not make a temporary file, and a dry run does not start without one"
+  exec {DRY_ERR}>&2 || DRY_ERR=2   # the exit trap may run inside a call whose standard error goes to /dev/null
   DRY_TRAP=1; trap 'exit 70' USR1; trap 'exit 130' INT; trap 'exit 143' TERM
+  trap 'on_exit; [ "${PSF:-/dev/null}" = /dev/null ] || rm -f "$PSF"; dry_end' EXIT   # until the verb sets its own, which ends in dry_finish
+}
+# dry_end -> removes the mark of the dry run; a run that reached what it must not (dry_void) ends here with 70, whatever its status was
+dry_end() {
+  local said=''
+  [ -n "$DRY_MARK" ] || return 0
+  if [ ! -f "$DRY_MARK" ]; then said='a command whose name could not be kept'; elif [ -s "$DRY_MARK" ]; then said=$(head -n 1 "$DRY_MARK"); fi
+  rm -f -- "$DRY_MARK"; DRY_MARK=''
+  [ -z "$said" ] || { echo "qargi: defect: the dry run is void, it reached $said: do not use what it printed" >&"$DRY_ERR"; exit 70; }
 }
 # refuse CODE key=value... -> lib/lib.sh's refuse, redefined for the verbs that source this file. REFUSE_MORE, when set before the call, is printed as one `  more: TEXT`
 # line after the refusal's own lines: what is particular to this case (the commits, the route that fits); the contract line stays the first line. In a dry run (dry_on)
@@ -95,6 +104,7 @@ refuse() {
 # ones listed before it are what would refuse; a status other than 0 or 1 is a defect or a usage error and has no such line
 dry_finish() {
   local n
+  dry_end
   [ "${QARGI_DRY:-}" = 1 ] && [ "$1" -le 1 ] || return 0
   n=$((DRYN + $1))
   echo "dry-run: $n would refuse; nothing was changed"
@@ -413,7 +423,7 @@ changelog_check() {
 
 WT=''
 cleanup() {
-  [ -z "$WT" ] || { if [ "$WT" = "${BUMPWT:-}" ]; then bump_cleanup; else g worktree remove --force "$WT" >/dev/null 2>&1 || true; rm_checkout "$WT" || true; WT=''; fi; }
+  [ -z "$WT" ] || { if [ "$WT" = "${BUMPWT:-}" ]; then bump_cleanup; else [ "${QARGI_DRY:-}" = 1 ] || g worktree remove --force "$WT" >/dev/null 2>&1 || true; rm_checkout "$WT" || true; WT=''; fi; }
 }
 # rm_checkout DIR -> DIR, a temporary checkout, is gone, also when a program that ran in it left directories nobody may write to (rm -rf stops at those); status 1, with a
 # warning that names it, when it could not be removed

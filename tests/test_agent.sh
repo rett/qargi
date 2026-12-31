@@ -462,7 +462,7 @@ imp() { local t; t=$($DA provider import "$1" | sed -n 's/^plan token: \([0-9a-f
 # locov: a runtime that cannot set the model per dispatch; ovl, an extension, provides the capability and counts once it is verified for locov
 LIBV=$T/c/packs/providers/locov; mkdir -p "$LIBV"
 # Keep the synthetic models and TOML output, but dispatch through the shipped guard and its matching tool map.
-jq --slurpfile guarded "$ROOT/lib/providers/claude-code.json" '
+jq --slurpfile guarded "$T/tool/lib/providers/claude-code.json" '
   .provider = "locov" | .models.tiers = {fast: {model: "fake-s", alias: "swift", verified_on: null, source: "test"}, "*": {model: "fake-m", alias: null, verified_on: null, source: "test"}}
   | .barrier = $guarded[0].barrier | .resources.mcp = $guarded[0].resources.mcp
   | .renderers.agent.fields |= (map(select(.to != "tools")) + [$guarded[0].renderers.agent.fields[] | select(.to == "tools" or .to == "hooks")])

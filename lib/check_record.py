@@ -4,11 +4,11 @@ canonical JSON (7), the record and its consistency rules (8), the ledger and its
 (10.3), verification and the verdict of a key (11.1, 11.2), the any-digest refusal (11.3), the mirror verdict and CI acceptance (11.4),
 the ledger audit (11.5) and the ending record that gc-subjects looks for (13.1).
 
-The spec is check-record/1 revision 2 with the agreed changes of revision 3. Where it leaves a choice to the verifier, this library reads
+The text of the spec is not published: docs/flow/gate.md, the conformance suite and its ERRATA.md describe the rules. Where it leaves a choice to the verifier, this library reads
 it as the reference verifier (tests/conformance/check-record/verify-record.py) does: a record must also agree with its own definitions
 (its digest is the spec 5 digest of its checks, key.base is the subject's first parent, runner.shell is one of the two strings of 4.3,
 each step's fields match its result, a pass lists no ignored entry outside the declared paths); a mirror path outside the layout of 9.3
-rejects CI; a record whose signer differs from its mirror principal directory is invalid; a lone .sig without its .json is ignored; CI
+rejects CI; a record whose signer differs from its mirror principal directory is invalid; CI
 always checks the subject commits as present. It is never more lenient than that verifier.
 
 Signing goes through marshal_sign.sign and marshal_sign.verify under the namespace check-record/1 (marshal_sign.CHECK_RECORD_NS, whose
@@ -106,10 +106,10 @@ Verification (spec 11)
   first_root(history, load=None) -> sha256 or None                    history: the record files {path: token} of each commit of the
                                              record ref's first-parent history, oldest first; load(token) -> bytes (default: token is bytes)
   late_check(mirror, first) -> fn(sha) -> why or None
-  mirror_key_verdict(mirror, tree, (base, digest, env), trust, objects, late=None) -> (word, {principal: KeyResult})
-  ci_accept(tree, parents, target, trust, digest, env, mirror, first, objects) -> CiResult(accepted, verdict, reasons, notes, warnings)
+  mirror_key_verdict(mirror, tree, (base, digest, env), trust, objects, late=None, checks=None) -> (word, {principal: KeyResult})
+  ci_accept(tree, parents, target, trust, digest, env, mirror, first, objects, *, broken, merges, checks=None) -> CiResult
                                              spec 11.4 items 1 to 8; trust is a Trust or the TrustError of the trusted revision; mirror is
-                                             None when there is no record ref; the subject commits must be present (rev 3 D4)
+                                             None when there is no record ref; the subject commits must be present
   ending_record(ledger_root, tree, run_id, commit) -> relpath or None  spec 13.1 step 2
   status_line(word, key=None) -> the last line of a verb (spec 13)
 
@@ -117,7 +117,7 @@ Git (read only)
   GitRepo(path)                              every call with -c core.hooksPath=/dev/null, no GIT_* variable of the caller (spec 6.2)
                                              and --no-replace-objects (the objects as stored: no replace ref is followed);
                                              .object_format() .commit(rev) .subject(commit) .trust(rev) .tree_files(rev)
-                                             .first_root(rev) .mirror(rev) .ci(commit, digest, env, target, ref=None)
+                                             .first_root(rev) .mirror(rev) .ci(commit, digest, env, target, ref=None, checks=None)
                                              .graft_file() (a graft file that is not empty, which ci refuses)
                                              .gitlinks(rev) (the submodule entries of a tree, which the gate refuses)"""
 import base64, binascii, collections, datetime, errno, fcntl, hashlib, json, os, re, secrets, shutil, stat, subprocess, sys, tempfile, time  # noqa: E401
@@ -134,6 +134,8 @@ MAX_RECORD = 1048576
 MAX_SIG = 2048
 MAX_LOCK_WAIT = 60
 TRUST_FILES = ('allowed_signers', 'sandbox_profiles', 'envs')
+TRUST_NEEDS = {'allowed_signers': 'signer', 'sandbox_profiles': 'profile other than none', 'envs': 'env'}
+PRIVATE_PREFIX = 'check-record.'
 RESULTS = ('pending', 'pass', 'fail', 'aborted')
 STEP_REASONS = ('no-containment', 'exit', 'left-processes', 'worktree-changed', 'ignored-outside', 'ignored-special', 'repo-changed',
                 'error')
@@ -405,8 +407,8 @@ def _inside(child, parent):
 
 
 def check_private_root(root, forbidden=()):
-    """UsageError unless `root` is an existing directory that is not, and does not lie inside, a forbidden directory (the ledger, the
-    real repository's working tree and its common git directory), each compared with symlinks resolved."""
+    """UsageError unless `root` is an existing directory that is not, and does not lie inside, a forbidden directory (the ledger,
+    every working tree of the real repository and its common git directory), each compared with symlinks resolved."""
     if not root or not os.path.isdir(root):
         raise UsageError('the private root %s is not an existing directory' % root)
     real = os.path.realpath(root)
@@ -470,7 +472,7 @@ def make_private(root, checks_path, pin_paths=()):
         if name in names:
             raise UsageError('two pins are named %s' % name)
         names.append(name)
-    d = tempfile.mkdtemp(prefix='check-record.', dir=root)
+    d = tempfile.mkdtemp(prefix=PRIVATE_PREFIX, dir=root)
     try:
         os.chmod(d, 0o700)
         copy = os.path.join(d, 'checks')
@@ -909,7 +911,8 @@ def _trust_lines(name, data):
 
 
 class Trust:
-    """The trust set of spec 10.3, from {name: bytes or None} of its three files. TrustError when a file is missing or invalid."""
+    """The trust set of spec 10.3, from {name: bytes or None} of its three files. TrustError when a file is missing or invalid, or when the set
+    lists no signer, no env or no profile but none: under such a set no commit could be gated for CI, nor another set put in its place."""
 
     def __init__(self, files):
         for name in TRUST_FILES:
@@ -938,6 +941,9 @@ class Trust:
             if not ENV_RE.fullmatch(line):
                 raise TrustError('.check-record/envs: %r is not an env id' % line)
             self.envs.add(line)
+        for name, listed in (('allowed_signers', self.signers), ('sandbox_profiles', {i for i, _ in self.profiles} - {'none'}), ('envs', self.envs)):
+            if not listed:
+                raise TrustError('.check-record/%s lists no %s' % (name, TRUST_NEEDS[name]))
         self._dir = None
 
     @classmethod
@@ -993,8 +999,6 @@ class Trust:
             return 'the signature is larger than %d bytes' % MAX_SIG
         if not SIG_ARMOR_RE.fullmatch(sig):
             return 'the signature is not one armored SSH SIGNATURE block'
-        if not self.signer_lines:
-            return 'the trusted allowed signers list no key'
         ok, why = MS.verify(bytes(data), sig, self.signers_file(), principal, NS)
         return None if ok else why
 
@@ -1140,8 +1144,7 @@ class Ctx:
     """How one key directory is verified. trust: the Trust; key: the Key asked about; objects: commit -> None or (object_format,
     tree, parents) for item 9, or None; require_objects: a missing subject commit is invalid; checks: a Private, or (file_sha256,
     [(name, sha256)], [(step, command)], [ignored path]), for item 10, or None; lock: 'held' or 'free'; principal: the mirror
-    principal directory, or None for a ledger; keydir: the directory whose logs are checked, or None; late: sha256 -> why for a pass
-    that descends from a late root (spec 11.4 item 8), or None."""
+    principal directory, or None for a ledger; keydir: the directory whose logs are checked, or None; late: late_check's, or None."""
 
     def __init__(self, trust, key, objects=None, require_objects=False, checks=None, lock='free', principal=None, keydir=None,
                  late=None):
@@ -1857,14 +1860,14 @@ def late_check(mirror, first):
     return late
 
 
-def mirror_key_verdict(mirror, tree, mkey, trust, objects, late=None, require_objects=True):
+def mirror_key_verdict(mirror, tree, mkey, trust, objects, late=None, require_objects=True, checks=None):
     """Spec 11.4: the mirror verdict of one key path (base or 'root', digest, env) -> (word, {principal: KeyResult}): fail if any
     principal's verdict is fail, else invalid, else pass, else none. No lock: an unfinished pending record is a dead run."""
     base, digest, env = mkey
     key = Key(tree, None if base == 'root' else base, digest, env)
     results = {}
     for principal, entries in sorted(mirror.keys.get(tuple(mkey), {}).items()):
-        ctx = Ctx(trust, key, objects=objects, require_objects=require_objects, lock='free', principal=principal, late=late)
+        ctx = Ctx(trust, key, objects=objects, require_objects=require_objects, checks=checks, lock='free', principal=principal, late=late)
         results[principal] = verify_keydir(entries, ctx)
     words = {r.verdict for r in results.values()}
     for w in ('fail', 'invalid', 'pass'):
@@ -1908,20 +1911,22 @@ class CiResult:
                                                                              tree, base or 'root', digest, env)]
 
 
-def ci_accept(tree, parents, target, trust, digest, env, mirror, first, objects):
-    """Spec 11.4 items 1 to 8 for a commit of tree `tree` and parents `parents`: target is the trusted revision (the target head
-    before the push, or the base of the pull request), trust the Trust read from it or the TrustError it gave,
-    mirror the Mirror of the record ref (None when there is none), first its first root (first_root), objects the subject lookup (the
-    subjects must be present: rev 3 D4). -> CiResult."""
+def ci_accept(tree, parents, target, trust, digest, env, mirror, first, objects, *, broken, merges, checks=None):
+    """Spec 11.4 items 1 to 8 for a commit of tree `tree` and parents `parents`: target is the trusted revision, trust its Trust or the
+    TrustError it gave, mirror the Mirror of the record ref or None, first its first root (first_root), objects the subject lookup (the
+    subjects must be present), broken and merges what GitRepo.broken_trust and record_merges say, checks as Ctx takes it:
+    the digest covers the bytes of the file, not the steps a record names. -> CiResult."""
     if objects is None:
-        raise UsageError('CI checks the subject commits: it needs the objects (spec 11.4, rev 3 D4)')
+        raise UsageError('CI checks the subject commits: it needs the objects (spec 11.4)')
     reasons, notes = [], []
     first_parent = parents[0] if parents else None
     base = first_parent or 'root'
     if target is None:
         return CiResult('none', ['there is no trusted revision, and CI uses no override (spec 10.3)'])
+    if broken:
+        reasons.append("the commit's own tree has a .check-record entry and no valid trust set (%s): no commit on it could be gated" % broken)
     if not isinstance(trust, Trust):
-        return CiResult('none', ['item 1: the trusted revision %s holds no valid trust set (%s); only the bootstrap rule can accept'
+        return CiResult('none', reasons + ['item 1: the trusted revision %s holds no valid trust set (%s); only the bootstrap rule can accept'
                                  % (target, trust)])
     if first_parent != target:
         reasons.append("item 2: the commit's first parent %s is not the target %s" % (first_parent, target))
@@ -1935,12 +1940,14 @@ def ci_accept(tree, parents, target, trust, digest, env, mirror, first, objects)
     reasons += ['the mirror file %s does not belong at its place: %s' % (ascii(p), why) for p, why in astray[:5]]
     if len(astray) > 5:
         reasons.append('%d more mirror files do not belong at their place' % (len(astray) - 5))
+    if merges:
+        reasons.append('the history of the record ref holds a commit with more than one parent: %s' % ', '.join(merges[:5]))
     if mirror.records and first is None:
         reasons.append('item 8: the record ref has no first root, so no pass of it counts: the first commit of its history that adds a '
                        'record adds no root, several, or an entry that cannot be read, or a commit of the history holds a directory '
                        'with the all-zero id')
     late = late_check(mirror, first)
-    word, results = mirror_key_verdict(mirror, tree, (base, digest, env), trust, objects, late)
+    word, results = mirror_key_verdict(mirror, tree, (base, digest, env), trust, objects, late, checks=checks)
     for principal, res in sorted(results.items()):
         for r in res.records:
             if not r.valid:
@@ -1949,7 +1956,7 @@ def ci_accept(tree, parents, target, trust, digest, env, mirror, first, objects)
         reasons.append('item 4: the mirror verdict of the key is %s' % word)
     else:
         deciding = []
-        for principal, res in sorted(results.items()):   # item 5, rev 3 D5: one principal's pass and its own pending record
+        for principal, res in sorted(results.items()):   # item 5: one principal's pass and its own pending record
             if res.verdict != 'pass':
                 continue
             pend = res.pending_of(res.last)
@@ -2144,15 +2151,33 @@ class GitRepo:
     def mirror(self, rev):
         return Mirror(self.tree_files(rev))
 
-    def first_root(self, rev):
-        """The first root of the record ref REV (spec 11.4 item 8), from its whole first-parent history."""
+    def broken_trust(self, rev):
+        """Why REV has a .check-record entry and no valid trust set, or None."""
+        if not self._ls_tree(rev, '.check-record', recursive=False):
+            return None
+        try:
+            self.trust(rev).close()
+        except TrustError as e:
+            return str(e)
+        return None
+
+    def record_history(self, rev):
+        """The first-parent history of the record ref REV, oldest first; UsageError when it is not whole."""
         rc, out, err = self.run('rev-list', '--first-parent', '--reverse', rev)
         if rc != 0:
             raise UsageError('cannot read the history of %s: %s' % (rev, err.decode(errors='replace').strip()))
         commits = out.decode().split()
         if commits and self.subject(commits[0])[2]:
             raise UsageError('the history of %s is incomplete (a shallow fetch): its oldest commit names a parent' % rev)
-        trees = [self._record_tree(c) for c in commits]
+        return commits
+
+    def record_merges(self, rev):
+        """The commits of the record ref REV with more than one parent; with none, the first-parent history is the whole one."""
+        return [c for c in self.record_history(rev) if len(self.subject(c)[2]) > 1]
+
+    def first_root(self, rev):
+        """The first root of the record ref REV (spec 11.4 item 8), from its whole first-parent history."""
+        trees = [self._record_tree(c) for c in self.record_history(rev)]
         if any(typ == 'tree' for items in trees for _, typ, _, _ in items):   # what such a commit added cannot be known
             return None
         history = [{path: oid if oid.strip('0') else None for mode, typ, oid, path in items
@@ -2165,10 +2190,10 @@ class GitRepo:
             return cache[oid]
         return first_root(history, load)
 
-    def ci(self, commit, digest, env, target, ref=None):
+    def ci(self, commit, digest, env, target, ref=None, checks=None):
         """CI acceptance (spec 11.4) of COMMIT against the record ref (default refs/check-record/1/<tree>) as this repository holds
-        it -> (CiResult, tree, base). The trust set is read from target, the head of the target branch before the push or the base of the
-        pull request, never from the commit's own parent: a push of two commits could then bring its own signer."""
+        it -> (CiResult, tree, base). The trust set is read from target, the head of the target branch before the push or, for a pull request,
+        the present head of its target branch, never from the commit's own parent: a push of two commits could then bring its own signer."""
         if not target:
             raise UsageError('CI needs the target: the trust set is read there, not from the parent of the commit it judges')
         g = self.graft_file()
@@ -2193,7 +2218,8 @@ class GitRepo:
         mirror = self.mirror(tip) if tip else None
         first = self.first_root(tip) if tip else None
         try:
-            return ci_accept(tree, parents, tgt, trust, digest, env, mirror, first, self.subject), tree, first_parent
+            return ci_accept(tree, parents, tgt, trust, digest, env, mirror, first, self.subject, broken=self.broken_trust(c),
+                             merges=self.record_merges(tip) if tip else [], checks=checks), tree, first_parent
         finally:
             if isinstance(trust, Trust):
                 trust.close()

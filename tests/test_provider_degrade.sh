@@ -18,7 +18,7 @@ trap 'rm -rf "$T" "$HERMETIC"' EXIT
 
 # the tool, copied: the fake providers live in the copy only
 TOOL=$T/tool; mkdir -p "$TOOL"
-copy_tool "$SRC" "$TOOL"
+copy_tool "$SRC" "$TOOL"; no_managed_settings "$TOOL"
 DA=$TOOL/bin/qargi
 # nobarrier: no read-only barrier on either surface, no effort control. nomodel: claude, but the model cannot be set per dispatch on local.
 # Each is a family of two runtimes (NAME-local, NAME-cloud) built from the shipped claude-code and claude-platform (tests/fakeprov.sh).
@@ -26,8 +26,8 @@ DA=$TOOL/bin/qargi
 . tests/fakeprov.sh
 cd "$T" || exit 1   # not below the checkout: when that is a member's run directory, the verbs that are the lead's refuse
 NB='.capabilities.read_only_barrier |= (.value = "no" | .note = "nothing stops a write")'
-fake_family "$SRC" "$TOOL" nobarrier '.effort |= map_values(null)' "$NB" "$NB"
-fake_family "$SRC" "$TOOL" nomodel . '.capabilities.per_dispatch_model_override |= (.value = "no" | .note = "one model per agent")'
+fake_family "$TOOL" "$TOOL" nobarrier '.effort |= map_values(null)' "$NB" "$NB"
+fake_family "$TOOL" "$TOOL" nomodel . '.capabilities.per_dispatch_model_override |= (.value = "no" | .note = "one model per agent")'
 fam() { jq -nc --arg f "$1" '{local: ($f + "-local"), cloud: ($f + "-cloud")}'; }
 CLAUDE='{"local":"claude-code","cloud":"claude-platform"}'
 for r in nobarrier-local nobarrier-cloud nomodel-local; do python3 -I "$TOOL/lib/provider.py" check "$r" >/dev/null 2>&1 || bad=$r; done

@@ -1136,6 +1136,7 @@ feat_dry_end() {
   QARGI_STATE=$DRYTMP python3 -I "$QARGI_TOOL/lib/refusal.py" basis scratch "$tok" "$labels" < "$PSF" 2>/dev/null || true
   DA_STATE=$DRYTMP need_plan "$tok"
   [ $# = 0 ] || "$@"
+  dry_go
   [ "$DRYN" != 0 ] || echo "the plan $tok is the one shown: the apply of finish would go on"
   echo "not run in a dry run: the finish itself (the merge into develop, where a conflict is found when it is made, the push of develop and the deletion of the branches)"
   exit 0
@@ -1339,6 +1340,7 @@ feature_finish_resume() {
     if auto_begun; then AUTO=1; echo "needs no words of the owner: this finish was begun without them, and develop holds its merge"
     elif [ "$(sha_of develop)" = "$d0" ] && [ "$(sha_of "$BR")" = "$h" ]; then [ -z "$pushd" ] || AUTO_LANDED=$MERGED; auto_plan "$h" "$d0"
     else echo "needs the owner's words${NOREVIEW:+ for a finish without a review, as it began}: the audit log does not say that this finish was begun without them"; fi
+    dry_go
     echo "plan token: $tok   (apply with: qargi feature finish $NAME_ARG${EXPECT_TREE:+ --expect-tree $EXPECT_TREE}${NOREVIEW:+ --without-review} --plan $tok$([ -n "$AUTO" ] || echo ' --approved "..."'))"
     [ -n "$DRY_RUN" ] || exit 0
   fi
@@ -1685,6 +1687,7 @@ case $verb in
     if [ -z "$APPROVED" ] && { [ -z "$PLAN_ARG" ] || [ -n "$DRY_RUN" ]; }; then
       auto_plan "$h" "$d0"
       [ -z "$FR" ] || [ -n "$DRY_RUN" ] || fr_shown "$tok"
+      dry_go
       echo "plan token: $tok   (apply with: qargi feature finish $NAME_ARG${KEEP:+ --keep}${EXPECT_TREE:+ --expect-tree $EXPECT_TREE}${NOREVIEW:+ --without-review}${FIXES:+ --fixes-develop} --plan $tok$([ -n "$AUTO" ] || echo ' --approved "..."'))"
       [ -n "$DRY_RUN" ] || exit 0
     fi

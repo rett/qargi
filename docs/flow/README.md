@@ -15,7 +15,7 @@ How the work is named, who does it, how a project is developed and released, and
 - [Moving the lead's state](lead-state.md): `qargi lead move-check`, the bundle `qargi.lead-state/1` that `qargi lead state export` writes (its roots, what is never copied) and how `qargi lead state import` verifies it and takes it in step by step
 - [Push requests](push-requests.md): for a lead that cannot write to origin: `qargi push-request`, the form of a request, the checks before it, the words of the answers and what each asks for
 - [The task check](task-check.md): the check of a task (`--done`) run by qargi on the commit to be merged, in a sandbox; the profile that shows a project's tools, the record
-- [The exact-tree gate](gate.md): `qargi gate`, the checks of one exact tree run in a sandbox with a signed record that a fail never leaves, the trust set, the sandbox profiles, the ledger and its record refs, `gate merge`, and how a second implementation runs the conformance suite
+- [The exact-tree gate](gate.md): `qargi gate`, the checks of one exact tree run in a sandbox with a signed record that a fail never leaves, the trust set, the sandbox profiles, the ledger and its record refs, `gate merge`, and how another implementation runs the conformance suite
 
 ## One feature, start to finish
 
