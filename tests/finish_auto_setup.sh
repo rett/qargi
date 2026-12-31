@@ -9,8 +9,9 @@ export HOME=$T/home GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.net GIT_COMMITT
 unset QARGI_CONF QARGI_STATE QARGI_HOME
 C=$HOME/.qargi/config S=$HOME/.qargi/state
 mkdir -p "$C/projects" "$C/preferences/projects" "$S" "$T/bin"
-# PUSH_MODE: lie (push arrives, git exits 1), race (origin moves to $RACE first), stop, held, cut, torn (verb killed at a
-# worktree removal). The path of git is written in because some callers pass on no variable.
+# PUSH_MODE: lie (push arrives, git exits 1), race (origin moves to $RACE first), stop (develop cannot be moved), held (no
+# worktree is removed), cut (verb killed at a worktree removal), torn (the same with files already gone). The path of git is
+# written in because some callers pass on no variable.
 REALGIT=$(command -v git)
 { printf '#!/usr/bin/env bash\nREALGIT=%q ORIGIN=%q\n' "$REALGIT" "$T/origin.git"; cat <<'W'
 case "${PUSH_MODE:-}: $* " in
@@ -33,7 +34,7 @@ git -C "$R" add -A && git -C "$R" commit -q -m one && git -C "$R" branch develop
 git -C "$R" checkout -q -b parked
 jq -n --arg p "$R" --arg o "$O" '{schema: 1, project: "app", methodology: "gitflow", repo: {url: $o, path: $p, long_lived: ["master", "develop"]}, test_command: "true",
   branches: {develop_deploys: false}}' > "$P"
-cd "$T" || exit 1  # a verb run from below a member's run directory is a member run
+cd "$T" || exit 1  # outside any run directory: a verb run from below one is a member run
 run() { "$@" >"$T/o" 2>"$T/e"; rc=$?; }
 saw() { out | grep -qE -- "$1"; }
 code() { sed -n 's/^qargi-refusal\/1 .*"code":"\([a-z-]*\)".*/\1/p' "$T/e" | sort -u; }
@@ -57,7 +58,8 @@ plan() { finish "$@"; TOK=$(token); }
 begun() { grep -c '"verb":"feature:finish-begin"' "$S/audit.log" 2>/dev/null || true; }
 state() { printf '%s %s %s %s %s' "$(tip develop)" "$(otip develop)" "$(tip "feature/$1")" "$(begun)" "$(find "$S/finish-intent" -name '*.json' 2>/dev/null | wc -l)"; }
 # refused NAME CODE CONDITIONS WHAT [ENV...]: finish with TOK and no words is refused with CODE naming CONDITIONS and moves
-# nothing; with the owner's words the dry run would go on.
+# nothing; with the owner's words the dry run would go on. For a missing or unchecked review the words do not stand for it:
+# only the dry run of a finish --without-review goes on.
 refused() {
   local n=$1 want=$2 cond=$3 what=$4 s0 o='' t=$TOK; shift 4; s0=$(state "$n")
   run env "$@" "$DA" feature finish "$n" --plan "$TOK"

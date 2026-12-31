@@ -1,4 +1,4 @@
-"""`python3 -I -B tests/bytecode.py SRC DIR`: DIR gets the bytecode of SRC/lib and of the host modules it imports, for a suite run.
+"""`python3 -I -B tests/bytecode.py SRC DIR`: DIR gets the bytecode of SRC/lib and of the host modules that lib/, bin/ and tests/ import.
 Checked-hash files (PEP 552), so an edited source is never run from an old one; DIR is read-only.
 Layout: DIR/lib, DIR/std/PATH, DIR/roots."""
 import concurrent.futures

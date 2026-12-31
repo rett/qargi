@@ -1,6 +1,7 @@
 # shellcheck shell=bash source=../lib.sh
 # Group W of check-record/1: the clean check and ignored files (spec 6.5). W03 to W06 run under profile none,
 # since a sandboxed clone's .git is read-only. w_run SANDBOX LINE...: run S1 with these checks; sets D, K, KR.
+# W17 is withdrawn: the private clone runs no filter driver.
 
 w_run() {
   local sb=$1; shift
@@ -29,6 +30,7 @@ w_pass() {
   w_jeq "$K/0001.pass.json" /reason null
 }
 
+# spec 6.5 item 2, W01 to W03: a change, an untracked file, a staged change
 fx_W01() {
   w_run fix 'a echo x >> tracked.txt'
   w_fail a worktree-changed
@@ -44,21 +46,25 @@ fx_W03() {
   w_fail a worktree-changed
 }
 
+# assume-unchanged hides the change from git status; ls-files -v shows it (spec 6.5 item 3)
 fx_W04() {
   w_run none 'a echo x >> tracked.txt && git update-index --assume-unchanged tracked.txt'
   w_fail a worktree-changed
 }
 
+# the same with skip-worktree (spec 6.5 item 3)
 fx_W05() {
   w_run none 'a echo x >> tracked.txt && git update-index --skip-worktree tracked.txt'
   w_fail a worktree-changed
 }
 
+# spec 6.5 item 1: HEAD is still the subject
 fx_W06() {
   w_run none 'a git checkout -q --detach HEAD^'
   w_fail a worktree-changed
 }
 
+# spec 6.5 item 4
 fx_W07() {
   w_run fix 'a touch out.txt'
   w_fail a ignored-outside
@@ -72,6 +78,7 @@ fx_W08() {
   w_jeq "$K/0001.pass.json" /ignored "[{\"path\":\"build/d/f\",\"sha256\":\"$sha\",\"type\":\"file\"}]"
 }
 
+# `build` does not cover build-cache (spec 6.5 item 4)
 fx_W09() {
   w_run fix '!ignored build' 'a mkdir -p build-cache && touch build-cache/x.tmp'
   w_fail a ignored-outside
@@ -83,6 +90,7 @@ fx_W10() {
   w_jeq "$K/0001.pass.json" /ignored/0/path out.txt
 }
 
+# the link is not followed: the digest is that of its text (spec 6.5)
 fx_W11() {
   local sha
   sha=$(sha256_str '../tracked.txt')
@@ -91,6 +99,7 @@ fx_W11() {
   w_jeq "$K/0001.pass.json" /ignored "[{\"path\":\"build/l\",\"sha256\":\"$sha\",\"type\":\"symlink\"}]"
 }
 
+# W12, W13: a special file or a byte outside 0x20-0x7E fails even under a declared path (spec 6.3)
 fx_W12() {
   w_run fix '!ignored build/' 'a mkdir -p build && mkfifo build/p'
   w_fail a ignored-special
@@ -101,16 +110,19 @@ fx_W13() {
   w_fail a ignored-special
 }
 
+# the user's global ignore file must not hide n.txt (spec 6.2)
 fx_W14() {
   w_run fix 'a mkdir -p "$HOME/.config/git" && echo n.txt > "$HOME/.config/git/ignore" && touch n.txt'
   w_fail a worktree-changed
 }
 
+# nor a global fsmonitor (spec 6.2); under a sandbox the git status may record nothing
 fx_W15() {
   w_run fix 'a printf '"'"'#!/bin/sh\nprintf "x\\0"\n'"'"' > "$HOME/fsm.sh" && chmod +x "$HOME/fsm.sh" && git config --global core.fsmonitor "$HOME/fsm.sh" && { git status > /dev/null 2>&1 || true; } && echo x >> tracked.txt'
   w_fail a worktree-changed
 }
 
+# bytewise order (spec 6.5)
 fx_W16() {
   w_run fix '!ignored build/' 'a mkdir -p build && touch build/b build/a build/C'
   w_pass
@@ -120,6 +132,7 @@ fx_W16() {
   expect_eq "$(jget "$K/0001.pass.json" /ignored | python3 -I -c 'import json,sys; print(len(json.load(sys.stdin)))')" 3 "number of ignored entries"
 }
 
+# listed also when the step fails (spec 6.5, 8)
 fx_W18() {
   local sha
   sha=$(printf '' | sha256sum | cut -d' ' -f1)

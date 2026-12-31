@@ -58,7 +58,7 @@ jq -n --arg p "$R" --arg id "$PID" '{schema:1, project:"app", id:$id, methodolog
   models:{provider:{local:"claude-code",cloud:"claude-platform"}}, test_command:"true"}' > "$A/c/projects/app.json"
 git -C "$R" branch feature/f1 develop; commit_on "$R" feature/f1 a.txt
 git -C "$R" branch agent/a1 feature/f1; commit_on "$R" agent/a1 b.txt
-git -C "$R" branch feature/f2 develop
+git -C "$R" branch feature/f2 develop  # at a commit the origin holds: no bundle needed for it
 SA() { env HOME="$A/home" QARGI_CONF="$A/c" QARGI_STATE="$A/s" QARGI_LEAD=alice "$@"; }
 cd "$A/work" || exit 1
 SA "$DA" marshal claim f1 --project app --as alice --goal "ship the thing" >"$T/o" 2>&1 || no "setup: claim f1: $(tail -2 "$T/o")"
@@ -73,7 +73,7 @@ echo "$H1" > "$A/s/history/app.jsonl"
 mkdir -p "$A/s/history/signoff"; jq -n '{project: "app", verdict: "revise", base_sha: ("a" * 40), run: "qargi.kkkkkk"}' > "$A/s/history/signoff/app-f1.qargi.kkkkkk.kept.json"
 echo '{"token":"cafe00000000","approval":{"words":"the owner: cut it"},"steps":["sign","tag"],"done":{"sign":"x","tag":"y"}}' > "$A/s/release/app-1.0.0.cut.json"
 echo '{"schema":2,"state":"completed"}' > "$A/s/finish-intent/app-release-1.0.0.json"
-echo '{}' > "$A/c/projects/app-release.json"
+echo '{}' > "$A/c/projects/app-release.json"  # a stray answers file cannot claim app's finish intent
 echo 'lock' > "$A/s/finish-intent/app-release-1.0.0.json.lock"
 echo '{"pass":true}' > "$A/s/check-records/check-record-1/aa/bb/0001.pass.json"
 echo 'PRIVATE KEY' > "$A/s/credentials/grantee_lead_ed25519"

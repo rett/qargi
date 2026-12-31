@@ -380,6 +380,7 @@ BAD_NS = ('', '/', 'check-record//1', '/check-record/1', 'check-record/1/', 'Che
           'a' * 65, 'a/' * 32 + 'b', None, b'check-record/1', ['check-record/1'], 1)
 
 
+# spec check-record/1 sections 10 and 10.1, fixtures S04 and V13
 class CheckRecordNamespace(Base):
     def setUp(self):
         super().setUp()

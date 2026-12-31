@@ -4899,6 +4899,7 @@ class HiddenPaths(unittest.TestCase):
         self.assertEqual(r.returncode, 2, r.stderr)
         self.assertIn("the sign-in ~/.codex-members/auth.json for codex member runs does not exist", r.stderr)
         self.assertIn("CODEX_HOME=~/.codex-members codex login", r.stderr)
+        # -p and a separate chmod: the advice also fits a directory that exists, and mkdir -p -m sets no mode on one
         self.assertIn("\n  mkdir -p ~/.codex-members && chmod 700 ~/.codex-members && CODEX_HOME=~/.codex-members codex login", r.stderr)
         self.assertNotIn("-m 700", r.stderr)
         self.assertNotIn(home, r.stderr)

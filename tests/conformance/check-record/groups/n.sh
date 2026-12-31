@@ -141,6 +141,7 @@ fx_N03() {
   done
 }
 
+# an infrastructure error after the pending record: an aborted record (spec 6.9)
 fx_N04() {
   local a
   n_n04
@@ -183,6 +184,7 @@ fx_N06() {
   expect_status 1 fail
 }
 
+# HEAD as a crash leaves it between the rename of the pass and the update of HEAD (the one repair of spec 9.2)
 fx_N07() {
   local p
   n_k01
@@ -206,6 +208,7 @@ fx_N08() {
     || fail "a record was written for S2: $(find "$L/check-record-1/$TREE_S1/$P2" -type f -name '*.json' | tr '\n' ' ')"
 }
 
+# the harness marks the release before it unlocks: a pending record seen without the mark was written under the lock
 fx_N09() {
   mkfixrepo
   mkchecks 'a true\n'

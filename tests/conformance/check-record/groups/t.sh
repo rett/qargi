@@ -79,6 +79,7 @@ fx_T06() {
   t_refused "a sandbox_profiles line with 63 hex digits" --commit "$s" --checks "$CHECKS"
 }
 
+# spec 10.3: a wrong sha256 for none makes the file invalid
 fx_T07() {
   fx_unsandboxed
   t_setup
@@ -149,6 +150,7 @@ fx_T12() {
   t_refused "a profile without pid in unshare" --commit "$TS" --checks "$CHECKS" --sandbox nopid
 }
 
+# every profile that asks for host network is refused, so the second is refused for two reasons
 fx_T13() {
   t_setup
   local a b
@@ -159,6 +161,7 @@ fx_T13() {
   t_refused "host with net" --commit "$TS" --checks "$CHECKS" --sandbox hostnet
 }
 
+# each path exists: the refusal is the protected-path rule, not a missing bind directory
 fx_T14() {
   t_setup
   mkdir -p "$L" || fail "cannot make the ledger directory"
@@ -191,6 +194,7 @@ fx_T15() {
   done
 }
 
+# spec 6.4: none is built in, and a file none.json is refused
 fx_T16() {
   fx_unsandboxed
   t_setup
@@ -208,6 +212,7 @@ fx_T17() {
   t_refused "a.json whose id is b" --commit "$TS" --checks "$CHECKS" --sandbox a
 }
 
+# the second time nosuch is listed, so that only the missing file can refuse it
 fx_T18() {
   t_setup
   t_refused "an unknown profile" --commit "$SZ" --checks "$CHECKS" --sandbox nosuch
@@ -215,6 +220,7 @@ fx_T18() {
   t_refused "a listed profile with no file" --commit "$TS" --checks "$CHECKS" --sandbox nosuch
 }
 
+# implementation-defined, never scored; an unchanged ledger also means no fallback to none
 fx_T19() {
   mkfixrepo
   mkchecks 'a true\n'
@@ -260,6 +266,7 @@ fx_T21() {
   t_refused "an env change outside the listed sha256" --commit "$TS" --checks "$CHECKS" --sandbox e
 }
 
+# these profiles pass no FIX_* name, so the 16-name cap plays no part
 fx_T22() {
   t_setup
   local -a ids=(e-home e-tmpdir e-gate e-gitdir e-crkey e-sshsock e-path e-both)
@@ -288,6 +295,7 @@ fx_T23() {
   t_refused "17 pass-through names" --commit "$TS" --checks "$CHECKS" --sandbox many
 }
 
+# gate_raw: the uid refusal does not wait for namespaces
 fx_T24() {
   is_root || skip_na "skipped otherwise: T24 needs uid 0"
   mkfixrepo
@@ -320,6 +328,7 @@ fx_T26() {
   t_refused "a bind of a missing directory" --commit "$TS" --checks "$CHECKS" --sandbox gonebind
 }
 
+# ERRATA.md E4 condition 9
 fx_T27() {
   t_setup
   local wt=$FX/t27/wt i
