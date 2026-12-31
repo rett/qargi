@@ -285,7 +285,7 @@ refresh_prompt() {
     newm=$(jq -sc '.' <<<"$newm")
     [ "$members" = "$newm" ] || mdiff=1
   fi
-  [ "$cur" != "$new" ] || prompt_record "$n"   # the cloud has the prompt rendered now: remember its hash
+  [ "$cur" != "$new" ] || prompt_record "$n" || fail "the prompt of $n is current, but its hash could not be recorded in $REG"
   [ "$cur" != "$new" ] || [ -n "$mdiff" ] || { echo "the prompt of $aid v$aver is current"; return 0; }
   echo "PLAN: update $aid v$aver ($PROJECT/$ROLE) to the current contract and members; changes:"
   if [ "$cur" != "$new" ]; then
@@ -304,7 +304,7 @@ refresh_prompt() {
   ant beta:deployments update --deployment-id "$(jq -r .deployment_id <<<"$i")" --agent "$aid" </dev/null >/dev/null 2>&1 || die "agent updated but re-pointing the deployment failed"
   nv=$(ant beta:deployments retrieve --deployment-id "$(jq -r .deployment_id <<<"$i")" </dev/null 2>/dev/null | jq .agent.version)
   json_update "$REG" '.[$n].agent.version_pinned = $v' --arg n "$n" --argjson v "$nv" || fail "the prompt of $n was refreshed, but the pinned agent version could not be recorded in $REG"
-  prompt_record "$n"
+  prompt_record "$n" || fail "the prompt of $n was refreshed, but its hash could not be recorded in $REG"
   echo "prompt refreshed$([ -z "$mdiff" ] || echo ", members re-pointed"); the deployment now pins agent v$nv"
 }
 

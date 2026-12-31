@@ -1082,7 +1082,7 @@ print("yes" if re.fullmatch(json.load(sys.stdin)["model_pattern"], sys.argv[1]) 
 # checks every one): one hand-broken record of another project does not stop the work of this one.
 scope=$PROJ
 [ "$verb" = list ] || [ -n "$scope" ] || scope=$(pymod help infer 2>/dev/null) || scope=''
-members_shape_ok || { echo "qargi: agents.json is not in the current shape: move it aside and add the members again (qargi agent add NAME --project P)" >&2; exit 2; }
+members_shape_ok || { members_shape_say; exit 2; }
 bad=$(jq -r --arg scope "$scope" '(.projects // {}) | to_entries[] | select($scope == "" or .key == $scope) | .key as $p | .value | to_entries[] | .key as $n | .value
     | (if (.roles | type) != "array" or (.roles | length) == 0 or (.roles | any(type != "string")) then "roles (a non-empty list of role names)"
        elif (.file | type) != "string" or .file == "" then "file (the path of its definition)" else empty end) as $f

@@ -56,6 +56,6 @@ if [ -f "$dir/manifest.json" ]; then :
 elif ls "$dir"/*/manifest.json >/dev/null 2>&1 || [ -f "$dir/lead/team.json" ]; then echo "team outputs: $(cd "$dir" && ls -d */ | tr -d / | tr '\n' ' ')"
 else die "downloaded $n file(s) but there is no manifest.json; not marked collected"
 fi
-json_update "$TRK" '.[$s].outputs_collected = true' --arg s "$sid"
+json_update "$TRK" '.[$s].outputs_collected = true' --arg s "$sid" || fail "$n file(s) are in $dir, but $TRK could not record the collection of $sid: run it again once that file can be written"
 python3 -I "$(dirname "$(readlink -f "$0")")/noticed.py" ingest "$sid" "$dir" || echo "noticed: could not record the manifest's notes" >&2
 echo "collected $n file(s) into $dir"
