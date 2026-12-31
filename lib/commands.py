@@ -1,18 +1,15 @@
-"""The description of the qargi command line: the single source of the terminal help, the man page and
-the bash completion. tests/test_help.py checks it against the scripts, so a flag or a verb that is added
-without being described here fails the suite.
+"""The description of the qargi command line: the single source of the terminal help, the man page and the bash completion; tests/test_help.py
+checks it against the scripts. A verb is verb(summary, args=[(NAME, type[, optional])], opts=[opt(...)], desc=..., examples=[...]).
 
-A verb is  verb(summary, args=[(NAME, type[, optional])], opts=[opt(...)], desc=..., examples=[...])
-Argument and option value types drive completion: project (left out inside the project's repository; project:named is always given, as
-the verbs that remove a project take it), instance, team, role, session, pack-skill,
-pack-tool, member, file, dir, none, or a tuple of fixed words."""
+Argument and option value types drive completion: project (left out inside the project's repository; project:named is always given, as the verbs
+that remove a project take it), instance, team, role, session, pack-skill, pack-tool, member, file, dir, none, or a tuple of fixed words."""
 
 import os
 import sys
 
 if os.path.dirname(os.path.abspath(__file__)) not in sys.path:
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import approvals as _APPROVALS  # noqa: E402  the class table of the verbs that ask the owner (lib/approvals.json), for the topic `approvals`
+import approvals as _APPROVALS
 
 with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "preferences.json"), encoding="utf-8") as _f:
     _PREFERENCES = __import__("json").load(_f)["keys"]                   # the keys of the owner's rules, for qargi help prefs
@@ -29,12 +26,11 @@ INTRO = (
 )
 
 ROLES = ("build", "write", "review", "test", "lead")
-ABILITIES = ROLES[:-1]   # the work roles; each is defined by roles/<role>/ROLE.md
+ABILITIES = ROLES[:-1]  # the work roles; each is defined by roles/<role>/ROLE.md
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
 
 
 def _provider_models():
-    """The model ids and aliases of the shipped runtimes (lib/provider.py, their catalogs followed), for completion."""
     import provider as P
     out = []
     for n in P.names(P.PROVIDERS):
@@ -47,8 +43,7 @@ def _provider_models():
 
 
 def __getattr__(name):
-    """MODELS is read from the runtime descriptors the first time it is asked for (completion of a model value), not at import:
-    every qargi command imports this table before it runs, and reading the descriptors is the costly part."""
+    """Read when first asked for, not at import: every qargi command imports this table, and reading the descriptors is the costly part."""
     if name == "MODELS":
         globals()["MODELS"] = _provider_models()
         return globals()["MODELS"]
@@ -74,7 +69,7 @@ OPTION_GATE = opt("--option", "with --runtime: a run option of that runtime's de
 ASKED_WORDS = opt("--asked", "your request, in your words (with --runtime)", "WORDS")
 PLAN = opt("--plan", "the plan token printed by the same command without --approved", "TOKEN")
 APPROVED = opt("--approved", "your go-ahead for exactly that plan, in your words", "WORDS")
-# the two options of a verb whose token is enough (class go of lib/approvals.json, need_go_plan of lib/lib.sh)
+# the two options of a verb whose token is enough (class go of lib/approvals.json)
 GO_PLAN = opt("--plan", "the plan token printed by the same command without it; the token is enough to apply", "TOKEN")
 GO_APPROVED = opt("--approved", "not needed; words given with --plan are written to the audit log", "WORDS")
 GO_NOTE = "The token of the plan is enough to apply: no words are asked for. A changed plan has another token, and a member run is refused. "
@@ -97,7 +92,7 @@ KIND = opt("--kind", "which store: memory or reference (default: both)", "KIND",
 
 REASONS = ("wrong-scope", "broke-check", "style", "too-slow", "too-costly", "skill-ignored", "skill-wrong", "brief-unclear", "gate-noise", "other")
 
-# Options every verb takes, handled once by bin/qargi (lib/jsonplan.py), not by the verb. A verb that documents an option of the same name keeps it.
+# Options every verb takes, handled once by bin/qargi (lib/jsonplan.py). A verb that documents an option of the same name keeps it.
 GLOBAL_OPTS = [opt("--json", "print the result as one JSON object with the verb, the plan, the token, the command that applies it and the exit status "
                              "(the output instead, when the verb gave no token: skill|tool import, seal and update give it in a structured result, "
                              "any other verb only as its last line, the token line in full, so a --dry-run, which ends with its own report, gives none); never supplies --plan or --approved")]
@@ -273,7 +268,7 @@ GROUPS = [
 
 FIRST_SCREEN_TITLE = "qargi: hand a task to a coding agent, and check the result before you merge it."
 
-CORE = [   # the first screen, at most ten commands; every other command is an extra (COMMANDS[name]["area"], set at the end of this file)
+CORE = [  # the first screen, at most ten commands; every other command is an extra
     ("Try it", [("try", "Watch a first task from start to end: no account, no network")]),
     ("Set it up", [("setup", "Set up your own repository: you see a plan and approve it"),
                    ("project", "Show or change the settings of your repository"),
@@ -1163,7 +1158,7 @@ COMMANDS = {
         },
     },
     "gate": {
-        "global_opts": False,   # the command refuses --json (see desc): help and completion do not offer the global options
+        "global_opts": False,  # the command refuses --json: help and completion do not offer the global options
         "summary": "Run declared checks on one exact tree and keep a signed record (check-record/1)",
         "desc": ("A gate runs the steps of a checks file on one exact tree and writes a signed record of the result. The key of a record is (tree, base, checks digest, env): "
                  "the subject's tree, its first parent, the sha256 of the checks file and the pins, and the env id. A pass counts only for that key; the first failed step stops "
@@ -3045,7 +3040,7 @@ COMMANDS = {
                  "research and any verb given --online reach outside hosts, so a local member's run refuses them (member-lead-verb, exit 2) before anything is read or requested, and its guard refuses them too. "
                  "search, show, recommend and research take --json and print one document of their own (qargi-discover-search, qargi-discover-entry, qargi-discover-recommend, "
                  "qargi-research-report)."),
-        "scripts": ["discover.py", "research.py"],     # research.py parses the options of discover research (--online, --refresh, --dry-run, --json, --quotes)
+        "scripts": ["discover.py", "research.py"],  # research.py parses the options of discover research
         "verbs": {
             "sources": verb("List what is searched: the catalog, the library and each source of catalog/sources.json with its hosts", []),
             "search": verb("Search the catalog, your library and, with --online, the registries", [("QUERY", "none")],
@@ -3494,7 +3489,6 @@ IMPORT_NOTE = ("SOURCE is an https URL of a git repository (userinfo, a query, a
                "that the lead's registry of runs names (a link to one too), is refused before anything is read (exit 1, code draft-live-source); take it in "
                "with --from-run RUN. A skill with scripts planned with a research report (--research) that has a flag keeps the exact content acquired readable "
                "at a private path the review names (STATE/packs/staged/TOKEN/NAME) until the plan is applied or expires; a new plan of the pack replaces it. ")
-# skill and tool share one set of verbs
 PACK_VERBS = {
     "new": verb("Create a pack from a template", [("NAME", "none")], [opt("--compatible", "the providers the pack works with: runtime or family names, comma separated, or any", "LIST")]),
     "import": verb("Import a pack from a directory, file or pinned git URL, after a review (a top-level .pack.json in the source is qargi's own record: ignored, not copied)", [("SOURCE", "file", True)],
@@ -3730,7 +3724,6 @@ COMMANDS["medium"] = {
     },
 }
 
-# The artifact store (lib/artifact.py): the bytes of a medium's binary items on the lead's side, a text pointer in git for each
 COMMANDS["artifact"] = {
     "summary": "The lead's store of a medium's binary items, and the check of a pointer to one",
     "desc": ("A binary item of a medium (an image in this stage) never goes into git or into a patch. A small text pointer does, at PATH.pointer.json "
@@ -3834,7 +3827,7 @@ COMMANDS["generator"] = {
 
 RENDER_PROJECT = opt("--project", "the stored project whose render answers (render.owner, render.broker) the verb reads; without it QARGI_PROJECT, else the project whose repository holds the current directory", "NAME", "project")
 COMMANDS["owner"] = {
-    "global_opts": False,   # the command takes its own --json (the verb says so): help and completion do not offer the global one
+    "global_opts": False,  # the command takes its own --json
     "summary": "Show the owner signers file and what each line is accepted for",
     "desc": ("The owner's hardware security keys (sk-ssh-ed25519 and sk-ecdsa-sha2-nistp256) and software ssh-ed25519 keys sign release tags, release files and grants; "
              "lib/owner_sig.py is the one place that accepts them. Which keys are accepted is the owner signers file: /etc/qargi/owner_signers when it exists "
@@ -3856,7 +3849,7 @@ COMMANDS["owner"] = {
 }
 
 COMMANDS["render"] = {
-    "global_opts": False,   # the command refuses --json: help and completion do not offer the global options
+    "global_opts": False,  # the command refuses --json
     "summary": "The lead's render gate: send a medium's item to the broker, verify what returns",
     "desc": ("The lead's side of the render broker protocol (draft revision 18). The owner signs a render envelope (render-envelope/1: the generator pack, "
              "the model, the unit, caps, bounds, hosts and a validity window) with the SSH key the project pins as render.owner, naming this gate's key (qargi "
@@ -3952,15 +3945,10 @@ COMMANDS["render"] = {
     },
 }
 
-# The coordinator label (QARGI_ACTOR): a session that carries a valid one is of coordinator class. It may run the verbs listed here and no other: a
-# verb that is not listed is the lead's, and so is every verb added later until it is listed (tests/test_gates.py, ActorVerbTable, checks that each name here is a
-# verb, and lists what is allowed). The label is attribution, not an identity: it grants nothing, it only narrows (lib/help.py actor_gate decides, once, in
-# the dispatcher's preamble, before any verb changes anything).
-#   ACTOR_VERBS     (area, verb) -> what the verb names that the label narrows: "" nothing, "run" a run directory (its registry base must be
-#                   feature/<the label's feature>), "feature" a feature name (it must be the label's feature), "base" the --base option
-#                   (it must be feature/<the label's feature>). An area with no verbs (doctor, status) has the verb "".
-#   ACTOR_OPTS      (area, verb) -> options that make an allowed verb the lead's (a verb that acts beyond one run, or removes without a check)
-#   ACTOR_ANY_OPTS  options no coordinator's command line may carry, on any verb: --approved (a go-ahead is the lead's), --push (a push is the lead's)
+# A session that carries a valid coordinator label (QARGI_ACTOR) may run the verbs listed here and no other: a verb added later is the lead's until it
+# is listed. The label grants nothing, it only narrows (lib/help.py actor_gate, before any verb changes anything). ACTOR_VERBS: (area, verb) -> what the
+# label narrows: "" nothing, "run" a run of the label's feature, "feature" its name, "base" the --base option. An area with no verbs has the verb "".
+# ACTOR_OPTS: options that make an allowed verb the lead's. ACTOR_ANY_OPTS: options no coordinator's command line may carry.
 ACTOR_VERBS = {}
 for _area, _names, _words in (
     # only read
@@ -3969,7 +3957,7 @@ for _area, _names, _words in (
     ("backlog", "", "graph list"), ("flow", "", "plan"), ("history", "", ""), ("suite", "", "status"), ("release", "", "plan status"), ("doctor", "", ""), ("env", "", "show check"),
     ("instances", "", "list show"), ("skill", "", "list show effective check lint"), ("tool", "", "list show effective check lint"), ("packs", "", "check outdated manifest"), ("medium", "", "list show check lint"),
     ("capability", "", "list show"),
-    ("owner", "", "signers"),    # only with the subcommands of ACTOR_SUBVERBS (status reads the signers file, writes nothing and asks for no key)
+    ("owner", "", "signers"),  # only with the subcommands of ACTOR_SUBVERBS
     ("artifact", "", "check"),
     ("generator", "", "list show lint"),
     ("status", "", ""), ("report", "", ""), ("watch", "", ""), ("methodology", "", "list show check files deployment"),
@@ -3982,12 +3970,8 @@ for _area, _names, _words in (
 ):
     for _verb in (_words.split() or [""]):
         ACTOR_VERBS[(_area, _verb)] = _names
-# ACTOR_SUBVERBS  (area, verb) of ACTOR_VERBS whose script dispatches on the word after the verb -> the subcommands a coordinator may run. The first word
-#                 after the verb must be one of them, else the command line is refused as an unlisted verb is: a subcommand added to such a verb later is
-#                 the lead's until it is listed here (tests/test_gates.py, ActorSubverbTable, reads each one from the verb's dispatch, and checks that every
-#                 allowed verb whose first argument is a subcommand or a fixed word is a key here). No word after the verb is let through: the script prints its usage.
-#                 Every other row of ACTOR_VERBS takes no subcommand: its first word is a name or a value (a project, role, run, feature, version, id, file,
-#                 topic, query), not a word its script dispatches on, or it takes no word at all.
+# For each verb above whose script dispatches on the word after it: the subcommands a coordinator may run; any other is refused as an unlisted verb is.
+# A row of ACTOR_VERBS that is not here takes a name, a value or no word there.
 ACTOR_SUBVERBS = {
     ("owner", "signers"): ("status",),                  # lib/owner_sig.py main: status only reads the signers file
     ("project", "profile"): ("check",),                 # lib/project.sh profile: check only reads the profile
@@ -3995,15 +3979,15 @@ ACTOR_SUBVERBS = {
     ("flow", "plan"): ("check",),                       # lib/run_plan.py main: check only reads the plan file
 }
 ACTOR_OPTS = {
-    ("local", "clean"): ("--discard", "--applied", "--legacy", "--stale", "--orphans", "--yes"),   # only clean RUN: the other forms reach runs of other features
-    ("marshal", "handoff"): ("--write",),                                                # a coordinator does not change who leads
-    ("release", "plan"): ("--again",),                                                   # it discards a recorded cut
-    ("discover", "search"): ("--online",),                                               # it fetches from outside hosts (the research grant is the lead's)
+    ("local", "clean"): ("--discard", "--applied", "--legacy", "--stale", "--orphans", "--yes"),  # only clean RUN: the other forms reach runs of other features
+    ("marshal", "handoff"): ("--write",),  # a coordinator does not change who leads
+    ("release", "plan"): ("--again",),  # it discards a recorded cut
+    ("discover", "search"): ("--online",),  # it fetches from outside hosts
     ("discover", "show"): ("--online",),
-    ("packs", "outdated"): ("--online",),                                                # it asks each origin for its ref (the lead's, audited)
-    ("packs", "check"): ("--archive-unmanaged",),                                        # its plan and apply move files out of a checkout
+    ("packs", "outdated"): ("--online",),  # it asks each origin for its ref
+    ("packs", "check"): ("--archive-unmanaged",),  # its plan and apply move files out of a checkout
 }
-# ACTOR_WORDS     (area, verb) of a verb whose first word may be a name, an option or an action -> the actions of it that are the lead's (the form of a reader that writes)
+# A verb whose first word may be a name, an option or an action: its actions that are the lead's.
 ACTOR_WORDS = {("history", ""): ("repair",)}
 ACTOR_ANY_OPTS = ("--approved", "--push")
 
@@ -4198,7 +4182,7 @@ TOPICS = {
         "copy; put <checkout>/bin first on PATH to test the guard or the hooks of a branch."]),
 }
 
-# A topic may have subtopics (qargi help TOPIC SUBTOPIC): text that is read on its own and kept out of the topic so that this stays short. TOPIC: {SUBTOPIC: (title, [paragraphs])}.
+# A topic may have subtopics (qargi help TOPIC SUBTOPIC), text kept out of the topic: {TOPIC: {SUBTOPIC: (title, [paragraphs])}}.
 SUBTOPICS = {
     "guard": {
         "barriers": ("Which barrier holds on each runtime, and the places the guard protects", [
