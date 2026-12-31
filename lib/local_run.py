@@ -22,6 +22,7 @@ import subprocess
 import sys
 import time
 import tempfile
+from importlib import util as import_util
 
 HERE = os.path.dirname(os.path.realpath(__file__))
 sys.path.insert(0, HERE)
@@ -32,7 +33,6 @@ import prepared_request as PR
 import refusal
 import refusal as RF
 import member_skills as MS
-import member_sandbox as sandbox
 import provider as P
 import paths
 import paths_doc
@@ -44,6 +44,21 @@ import procenv as PE
 from procenv import clean_path
 import runtime_exec as RX
 from lead_usage import pointer
+
+
+def _lazy(name):
+    """The module NAME, loaded at the first use of one of its attributes: most verbs import this file and start no member, and member_sandbox
+    with what it imports is a third of the time the import takes."""
+    if name in sys.modules:
+        return sys.modules[name]
+    spec = import_util.find_spec(name)
+    spec.loader = import_util.LazyLoader(spec.loader)
+    module = sys.modules[name] = import_util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+sandbox = _lazy("member_sandbox")
 
 _print = print
 

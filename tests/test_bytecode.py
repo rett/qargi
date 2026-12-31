@@ -226,16 +226,29 @@ class ByHand(Case):
 
     def test_the_two_scripts_agent_for_knows_by_their_command_line_keep_it(self):
         """request_lookup of lib/agent.sh reads the asking process's command line: python, -B, -I, the script, nothing else."""
-        for name in ("prepared_request", "local_run"):
-            self.write("lib/%s.py" % name, "import sys\nprint(sys.orig_argv[1:] == ['-B', '-I', sys.argv[0], 'a'], sys.pycache_prefix)\n")
-        self.write("lib/other.py", "import sys\nprint(sys.orig_argv[1:] == ['-B', '-I', sys.argv[0], 'a'], sys.pycache_prefix is not None)\n")
+        self.write("lib/seen.py", "import sys\ndef seen():\n    return [sys.executable, sys.prefix, sys.exec_prefix, sys.path[1:], sorted(sys.flags)]\n")
+        text = ("import os, sys\nsys.path.insert(0, os.path.dirname(sys.argv[0]))\nimport probe, seen\nprint(sys.orig_argv[1:] == ['-B', '-I', sys.argv[0], 'a'], sys.pycache_prefix is not None,\n"
+                "      os.path.isfile(probe.__spec__.cached))\nprint(seen.seen(), file=open(sys.argv[0] + '.seen', 'w'))\n")
+        for name in ("prepared_request", "local_run", "other"):
+            self.write("lib/%s.py" % name, text)
         c = self.cache()
         body = 'for s in prepared_request local_run other; do python3 -I "$SRC/lib/$s.py" a; done'
-        self.assertEqual(self.by_hand(body, c), (0, "True None\nTrue None\nFalse True"))
+        self.assertEqual(self.by_hand(body, c), (0, "True True True\nTrue True True\nFalse True True"))
+        self.same_python()
         self.write("tests/test_p.py", "import hermetic, subprocess, sys\nfor s in ('prepared_request', 'local_run', 'other'):\n"
                    "    subprocess.run(['python3', '-I', sys.argv[1] + '/lib/%s.py' % s, 'a'])\n")
         p = subprocess.run([sys.executable, "-B", os.path.join(self.src, "tests", "test_p.py"), self.src], env=dict(self.env, QARGI_TEST_PYC=c), capture_output=True, text=True)
-        self.assertEqual(p.stdout, "True None\nTrue None\nFalse True\n", p.stderr)
+        self.assertEqual(p.stdout, "True True True\nTrue True True\nFalse True True\n", p.stderr)
+        self.same_python()
+
+    def same_python(self):
+        seen = {}
+        for name in ("prepared_request", "local_run", "other"):
+            path = os.path.join(self.src, "lib", name + ".py.seen")
+            with open(path) as f:
+                seen[name] = f.read()
+            os.unlink(path)
+        self.assertEqual(len(set(seen.values())), 1, seen)
 
 
 class Cache(unittest.TestCase):
@@ -250,7 +263,7 @@ class Cache(unittest.TestCase):
         subprocess.run([sys.executable, "-I", "-B", os.path.join(HERE, "bytecode.py"), ROOT, c, "2"], check=True, env=env)
         compiled = 0
         for base, _, files in os.walk(c):
-            for path in [base] + [os.path.join(base, f) for f in files]:
+            for path in [base] + [os.path.join(base, f) for f in files if (base, f) != (os.path.join(c, "py", "bin"), "python3")]:
                 self.assertEqual(stat.S_IMODE(os.stat(path).st_mode) & 0o222, 0, path)
             for f in files:
                 if f.endswith(".pyc"):

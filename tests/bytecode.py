@@ -1,6 +1,6 @@
 """`python3 -I -B tests/bytecode.py SRC DIR`: DIR gets the bytecode of SRC/lib and of the host modules that lib/, bin/ and tests/ import.
 Checked-hash files (PEP 552), so an edited source is never run from an old one; DIR is read-only.
-Layout: DIR/lib, DIR/std/PATH, DIR/roots."""
+Layout: DIR/lib, DIR/std/PATH, DIR/roots, DIR/py (the same python as a virtual environment that takes the cache with nothing on its command line)."""
 import concurrent.futures
 import contextlib
 import importlib
@@ -66,6 +66,30 @@ def compile_one(job):
     return 1
 
 
+STARTER = """import sys
+_env = sys.prefix
+sys.pycache_prefix = _env[:_env.rindex("/")] + "/pyc"
+sys.path[:] = [p for p in sys.path if not p.startswith(_env + "/")]
+sys.executable, sys.prefix, sys.exec_prefix = %r, sys.base_prefix, sys.base_exec_prefix
+del _env
+"""
+
+
+def starter(dest):
+    """Makes dest/py. A test links it as X/py, beside X/pyc: X/py/bin/python3 is this python with the cache X/pyc, set by the environment's
+    sitecustomize (python -I reads it). It is for a script that is known by its command line, which -X pycache_prefix would change; what the
+    script sees of the environment (sys.path, sys.prefix, sys.executable) is put back to what the plain python has."""
+    env = os.path.join(dest, "py")
+    site = os.path.join(env, "lib", "python%d.%d" % sys.version_info[:2], "site-packages")
+    os.makedirs(site)
+    os.mkdir(os.path.join(env, "bin"))
+    os.symlink(sys.executable, os.path.join(env, "bin", "python3"))
+    with open(os.path.join(env, "pyvenv.cfg"), "w") as f:
+        f.write("home = %s\ninclude-system-site-packages = true\n" % os.path.dirname(sys.executable))
+    with open(os.path.join(site, "sitecustomize.py"), "w") as f:
+        f.write(STARTER % sys.executable)
+
+
 def build(src, dest, jobs=None):
     """Make dest and fill it; returns the number of files. OSError when dest exists or cannot be written."""
     src = os.path.abspath(src)
@@ -83,11 +107,13 @@ def build(src, dest, jobs=None):
         os.makedirs(d, exist_ok=True)
     with concurrent.futures.ProcessPoolExecutor(jobs) as pool:
         made = sum(pool.map(compile_one, work, chunksize=8))
+    starter(dest)
     with open(os.path.join(dest, "roots"), "w") as f:
         f.write("".join(r + "\n" for r in roots))
     for base, _, files in os.walk(dest, topdown=False):
         for n in files:
-            os.chmod(os.path.join(base, n), 0o444)
+            if not os.path.islink(os.path.join(base, n)):   # py/bin/python3: the host's
+                os.chmod(os.path.join(base, n), 0o444)
         os.chmod(base, 0o555)
     return made
 

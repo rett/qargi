@@ -4,16 +4,13 @@
 Every transition needs fd 7 exclusively locked for this run (shell lc_lock; Python open_lock, dup2 to 7, flock EX|NB). Lock order: lifecycle, apply
 pid lock, short leaf locks. Children that need no authority must not inherit fd 7 (close_fds=True, 7>&-). Never trust RUN: members write it.
 CLI: COMMAND RUN, for a command with input one bounded JSON object on stdin; exit 1 refused, 2 a member's run, 3 TMP replaced (init), 4 report patches (clean)."""
-import calendar
 import contextlib
-import ctypes
 import fcntl
 import hashlib
 import json
 import math
 import os
 import re
-import secrets
 import shutil
 import stat
 import string
@@ -389,6 +386,7 @@ def subvolume(fd):
 def fs_identity(fd):
     """[file system, subvolume, birth] of an open directory: btrfs gives a new device number at each mount, so device and inode are not enough.
 Only with a btrfs subvolume uuid is the identity stable across mounts and apart from every snapshot, so only then may a changed device number pass."""
+    import ctypes
     fsid, sub, born = os.statvfs(fd).f_fsid, subvolume(fd), None
     with contextlib.suppress(AttributeError):            # a C library without statx
         buf = ctypes.create_string_buffer(256)
@@ -886,6 +884,7 @@ fs is not in the evidence: jq may round an integer above 2^53, and a creation ti
             parent, names = self.run, iter(('tmp',))
         else:
             need(not paths_doc.below(parent, self.run), "QARGI_RUN_TMP inside the new RUN")
+            import secrets
             alphabet = string.ascii_letters + string.digits
             names = ('qargi-run.' + ''.join(secrets.choice(alphabet) for _ in range(6)) for _ in range(100))
         reserved = excluded | historical
@@ -953,7 +952,8 @@ fs is not in the evidence: jq may round an integer above 2^53, and a creation ti
             except (Refuse, OSError) as e:
                 raise TmpReplaced('TMP %s holds no usable generation token of prepare (%s)' % (
                     path, 'missing' if isinstance(e, FileNotFoundError) else str(e)[:120])) from e
-            if not secrets.compare_digest(got.encode(), tmp['generation'].encode()):
+            import hmac
+            if not hmac.compare_digest(got.encode(), tmp['generation'].encode()):
                 raise TmpReplaced('TMP %s holds another generation token than the one prepare wrote' % path)
             return fs_identity(fd)
         finally:
@@ -1452,6 +1452,7 @@ evidence is a refusal. recorded is in seconds, born_by in ns; proof is asked onl
 
     @staticmethod
     def _prepared_at(prepared):
+        import calendar
         return calendar.timegm(time.strptime(prepared['at'], '%Y-%m-%dT%H:%M:%SZ'))
 
     def work_remounted(self, work, prepared, recorded=None, devices=None):

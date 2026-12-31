@@ -552,7 +552,9 @@ _reg_del_line() { # RR KEY: the line whose run resolves to RR loses KEY
 # Order: lifecycle -> apply pid lock -> leaf locks. Nested execs retain fd 7;
 # members and arbitrary/background children MUST close it (7>&-/close_fds=True).
 # This helper does not unlock; process exit releases the open description.
-lc_lock() {
+lc_lock() { lc_take "$1" && pymod attempts lock-check "$1"; }
+# lc_take RUN: the lock of lc_lock without the final lock-check, for a caller whose next lifecycle command starts with the same check (require_lock).
+lc_take() {
   local lc_path lc_read lc_write lc_pid lc_rc=0
   local -a QARGI_LC_OPEN
   local QARGI_LC_OPEN_PID
@@ -574,13 +576,12 @@ lc_lock() {
     [ "$lc_rc" = 0 ] || { echo 'qargi: could not open lifecycle lock; nothing was done' >&2; return 1; }
   fi
   flock -n 7 || { echo 'qargi: lifecycle lock busy or unsupported; nothing was done' >&2; return 1; }
-  pymod attempts lock-check "$1"
 }
 # Shared production entry points. Only an inherited, actually held fd grants
 # nesting; environment values never suppress a lifecycle check.
 lc() { pymod attempts "$@"; }
 lc_ready() {
-  lc_lock "$1" || return 1
+  lc_take "$1" || return 1   # ready and ready-clean check the lock first
   # shellcheck disable=SC2034 # consumed by local.sh/review.sh
   LC_SCHEMA=$(lc "${2:-ready}" "$1") || return 1
 }
