@@ -1,8 +1,5 @@
 #!/usr/bin/env python3
-"""`qargi __guard --managed`: the one hook command of an administrator's managed hook, which finds the member by the name in the hook's input. It judges as the
-member's own hook command does, and refuses a call it cannot tie to one registered member.
-Run: python3 tests/test_guard_managed.py"""
-import hermetic  # noqa: F401  (first: scrubs the caller's environment)
+import hermetic
 # hermetic: allow-file tmp,lock (the commands and paths the guard judges are text; the fixtures make their own directories)
 import json, os, re, shutil, subprocess, unittest
 
@@ -26,7 +23,6 @@ class Managed(TG.HookCase):
         self.members()
 
     def members(self, text=None, **projects):
-        """The registry: alpha's members, and those of the projects given ({name: {member: record}})."""
         doc = {"schema": 2, "projects": dict({"alpha": {n: self.record(r) for n, r in ROLES.items()}}, **projects)}
         TG.put_text(os.path.join(self.w.conf, "agents.json"), json.dumps(doc) if text is None else text)
 
@@ -114,7 +110,7 @@ class Managed(TG.HookCase):
         role = os.path.join(self.w.conf, "roles", "odd")
         TG.put_text(role + "/ROLE.md", "x")
         self.members(alpha={BUILDER: self.record(["odd"])})
-        for text in ("{nope", "[]", '{"class": 7}'):                               # the reader of the other verbs takes the first two as the write class
+        for text in ("{nope", "[]", '{"class": 7}'):
             TG.put_text(role + "/role.json", text)
             self.refused(self.call("ToolSearch", {}), "the role odd ", RECORD)
         if os.geteuid():
@@ -128,15 +124,13 @@ class Managed(TG.HookCase):
         for provider in ("codex", "claude-platform", "nosuch", None, 7):
             self.members(alpha={BUILDER: self.record(["build"], provider)})
             self.refused(self.call("ToolSearch", {}), "is not a member of the runtime claude-code", RECORD)
-        self.members(alpha={BUILDER: self.record(["build"], "claude")})            # the family, whose one runtime with a member renderer this is
+        self.members(alpha={BUILDER: self.record(["build"], "claude")})
         self.assertEqual(self.call("ToolSearch", {}).returncode, 0)
 
     def two(self):
-        """The same name in alpha (build) and beta (review)."""
         self.members(beta={BUILDER: self.record(["review"])})
 
     def at(self, where, **kw):
-        """What the member of that name may do in a session started in the directory: a write into the build run's clone, which beta's reviewer may not make."""
         return self.call("Edit", {"file_path": self.clone + "/src/a.py"}, env={"CLAUDE_PROJECT_DIR": where}, **kw)
 
     def test_the_directory_of_the_session_decides_between_two_projects(self):
@@ -154,7 +148,7 @@ class Managed(TG.HookCase):
     def test_a_session_that_belongs_to_none_or_two_of_them_refuses(self):
         w = self.w
         self.two()
-        for members in (self.two, self.members):                                  # a name of two projects, and one that only alpha has
+        for members in (self.two, self.members):
             members()
             for where in (None, "", "repo", "."):
                 self.refused(self.at(where), "CLAUDE_PROJECT_DIR, which names the directory the session was started in, is not set", "member-managed-hook")
@@ -168,8 +162,6 @@ class Managed(TG.HookCase):
         self.refused(self.at(w.repo), "the answers of project beta cannot be read", RECORD)
 
     def test_a_name_of_one_project_is_compared_with_the_directory_too(self):
-        """beta's lead renamed or removed its member, and a session there still runs it; or the session is in a project inside alpha's repository that has no members.
-        The own hook of that member holds it to the envelope, alpha's exception would let it go."""
         w = self.w
         w.answers(accept={"claude-code": ACCEPTED})
         self.members(beta={"helper": self.record(["build"])})
@@ -208,7 +200,6 @@ class Managed(TG.HookCase):
         self.assertEqual(self.at(w.repo).returncode, 0)
 
     def test_the_members_own_directory_never_decides(self):
-        """The hook's cwd follows the member's cd, and a run is named by the call: neither chooses the project, and neither moves the choice."""
         w = self.w
         self.two()
         beta = os.path.join(w.runs["beta"], "clone")
@@ -219,7 +210,6 @@ class Managed(TG.HookCase):
         self.refused(self.at(w.repo2, cwd=w.repo), "not of beta", "member-box-run")
 
     def test_a_run_of_another_member_refuses_the_call(self):
-        """With the owner's exception the member's own hook lets a writer work anywhere, so the run is what shows the wrong member."""
         w = self.w
         w.answers(accept={"claude-code": ACCEPTED})
         review = os.path.join(w.runs["review"], "clone")
@@ -235,7 +225,6 @@ class Managed(TG.HookCase):
         self.refused(self.call("ToolSearch", {}, REVIEWER, cwd=review), "this member is of the read-only class", "member-box-run")
 
     def test_a_member_cannot_change_what_says_whose_the_call_is(self):
-        """A writer the owner's exception leaves outside the sandbox could otherwise edit the registry or the answers, by hand or with a verb."""
         w = self.w
         w.answers(accept={"claude-code": ACCEPTED})
         paths = [os.path.join(w.conf, p) for p in ("agents.json", "projects/beta.json", "projects", "roles/build/role.json")]
@@ -287,13 +276,11 @@ class Managed(TG.HookCase):
                 self.assertIn("barrier.hook." + key, g.hook_problem(dict(g.DEFAULT_HOOK, **{key: v})) or "", v)
 
     def test_the_plain_call_ignores_the_name(self):
-        """Without --managed nothing of this is read: the member's own hook command says whose it is."""
         for name in (Ellipsis, "", "nobody"):
             self.assertEqual(self.call("Read", {"file_path": self.clone + "/src/a.py"}, name, args=OWN[BUILDER]), Verdict(0, "", ""))
 
 
 class EmptiedEnvironment(Managed):
-    """The same cases as the outer hook runs the guard: an empty environment with only what it sets itself, and qargi's data in the default place."""
     KEEPS = ("HOME", "CLAUDE_CONFIG_DIR", "XDG_CONFIG_HOME", "LC_ALL", "PATH", "CLAUDE_PROJECT_DIR")
 
     def setUp(self):
@@ -304,7 +291,7 @@ class EmptiedEnvironment(Managed):
         for name, sub in (("conf", "config"), ("state", "state")):
             os.rename(getattr(w, name), os.path.join(data, sub))
             setattr(w, name, os.path.join(data, sub))
-        w.tool = os.path.dirname(os.path.dirname(BIN))                             # else this checkout is a dev run, whose data lies in it
+        w.tool = os.path.dirname(os.path.dirname(BIN))
         TG.put_text(os.path.join(w.conf, "install.json"), json.dumps({"tool_root": w.tool}))
 
     def environment(self, managed, more):
@@ -313,8 +300,6 @@ class EmptiedEnvironment(Managed):
         return {k: v for k, v in env.items() if k in self.KEEPS or k == "QARGI_MEMBER_RUN"} if managed else env
 
     def test_no_call_the_own_hook_refuses_passes(self):
-        """The own hook has the member's whole environment. The variables the outer hook answers for (it refuses or passes on BASH_ENV, CDPATH, CLAUDE_ENV_FILE and
-        QARGI_MEMBER_RUN) are held by the last lines: with them the emptied environment would be the looser one."""
         w = self.w
         w.answers(accept={"claude-code": ACCEPTED})
         values = {"C": w.conf, "K": w.conf + "/credentials/marshal_x", "S": w.home + "/.ssh", "A": "add", "G": "git", "OUT": w.runs["review"] + "/out", "TMPDIR": w.conf, "OLDPWD": w.conf}
@@ -339,7 +324,6 @@ class EmptiedEnvironment(Managed):
 
 
 class Installed(unittest.TestCase):
-    """The command as a process, against the members `qargi agent add` makes and the hook command it writes into their files."""
 
     def setUp(self):
         self.w = w = TG.box_world(self)

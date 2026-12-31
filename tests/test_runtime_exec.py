@@ -1,17 +1,13 @@
 #!/usr/bin/env python3
-"""lib/runtime_exec.py: the ladder that finds the program a runtime's command starts (the project's answer, then PATH: a native program,
-a plain launcher followed, any other script passed over), the plain launcher pattern, the answer's shape and its drift, and the version probe
-of lib/codex_version.py that resolves the client through it. Offline; nothing found is run but copies of true.
-Run: python3 tests/test_runtime_exec.py"""
-import hermetic  # noqa: F401  (first: scrubs the caller's environment)
+import hermetic
 import hashlib, json, os, shutil, sys, tempfile, unittest
 from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT + "/lib")
-import runtime_exec as RX  # noqa: E402
-import codex_version  # noqa: E402
-import local_run  # noqa: E402
+import runtime_exec as RX
+import codex_version
+import local_run
 
 TRUE = os.path.realpath(shutil.which("true") or "/bin/true")
 
@@ -22,7 +18,6 @@ def sha(path):
 
 
 def native(path):
-    """A native program at path: a copy of true."""
     os.makedirs(os.path.dirname(path), exist_ok=True)
     shutil.copyfile(TRUE, path)
     os.chmod(path, 0o755)
@@ -52,7 +47,6 @@ class Base(unittest.TestCase):
 
 
 class Pattern(Base):
-    """What launcher() reads as a plain launcher: the whole file, never run."""
 
     ACCEPTED = [
         ('#!/bin/sh\nexec /opt/t/tool "$@"\n', "/opt/t/tool", 0),
@@ -122,7 +116,7 @@ class Pattern(Base):
     def test_a_non_regular_file_is_not_read_as_a_launcher(self):
         fifo = self.d + "/fifo"
         os.mkfifo(fifo)
-        self.assertIsNone(RX.launcher(fifo))                    # never blocks on the fifo
+        self.assertIsNone(RX.launcher(fifo))
         os.makedirs(self.d + "/dir")
         self.assertIsNone(RX.launcher(self.d + "/dir"))
         self.assertFalse(RX.is_native(fifo, RX.native_magic("linux")))
@@ -140,7 +134,6 @@ class Pattern(Base):
 
 
 class Ladder(Base):
-    """PATH in order: a native program is taken, a plain launcher followed, any other script passed over with a note."""
 
     def resolve(self, *dirs, exe="tool"):
         with on_path(*dirs):
@@ -329,7 +322,6 @@ class Ladder(Base):
 
 
 class Answer(Base):
-    """models.runtime_exec.local.RUNTIME wins over PATH and never falls back to it."""
 
     def setUp(self):
         super().setUp()
@@ -424,7 +416,6 @@ class Answer(Base):
 
 
 class VersionProbe(Base):
-    """lib/codex_version.py probes the program the ladder finds: the native target of a launcher, not the launcher."""
 
     def test_the_probe_hashes_and_runs_the_launchers_target(self):
         target = native(self.d + "/opt/tool-x86_64-unknown-linux-musl")
@@ -445,7 +436,6 @@ class VersionProbe(Base):
             self.assertIsNone(codex_version.installed("tool", ["--version"]))
 
     def test_a_script_first_on_path_is_never_skipped_for_a_client_further_down(self):
-        """A stub first on PATH (a hermetic test's) keeps a client later on PATH (the host's) from being started."""
         stub = text(self.d + "/a/tool", '#!/bin/sh\nexit 127\n')
         native(self.d + "/opt/tool")
         text(self.d + "/b/tool", plain(self.d + "/opt/tool"))

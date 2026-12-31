@@ -1,18 +1,5 @@
 #!/usr/bin/env python3
-"""The attribution rule (review.trailer_policy reject) is weakened only with a plan token and the owner's words (lib/gated_answers.py TRAILER_ANSWERS).
-
-  changed    trailer_changed: what is a weakening of each of the four answers the rule is read from, what is none, and that nothing is one while the
-             rule is off; the effective values are the ones lib/gitflow.sh trailer_load reads
-  readers    trailer_policy and trailer_load (lib/gitflow.sh) read odd answer files alike: the rule on or off, and the branches left out
-  command    trailer-changed prints four lines PATH<TAB>OLD<TAB>NEW<TAB>KIND (a missing or empty stored file: nothing stored); a file that cannot be
-             read exits 2
-  set        qargi project set and unset: every weakening is refused with the plan of the four rows and the token as the last line of standard output
-             (trailer-rule-unapproved, nothing stored, no audit line); it applies with that token and the owner's words, and both audit lines hold the
-             words; a wrong token, another value, a stored value changed meanwhile and missing words are refused; switching the rule on, a stricter
-             rule, every change while it is off and every other answer print the lines they printed before; a member run is refused both ways
-  whole      project init --force, new and attach --force store no file that weakens the stored rule, and store one that keeps it or has none to weaken
-Offline; the verbs run on a scratch configuration and state. Run: python3 tests/test_trailer_rule.py"""
-import hermetic  # noqa: F401  (first: scrubs the caller's environment)
+import hermetic
 import hashlib, json, os, re, subprocess, sys, tempfile, unicodedata, unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -20,8 +7,8 @@ ROOT = os.path.dirname(HERE)
 LIB = os.path.join(ROOT, "lib")
 sys.path.insert(0, LIB)
 sys.path.insert(0, HERE)
-import gated_answers as G  # noqa: E402
-import test_push_answers as P  # noqa: E402  the scratch configuration and the copy of the tool whose detection a test adds answers to
+import gated_answers as G
+import test_push_answers as P
 
 PATHS = ["review.trailer_policy", "review.reject_trailers", "repo.long_lived", "upstream.into"]
 WORDS = "yes, switch the attribution check off for this project"
@@ -59,7 +46,7 @@ class Changed(unittest.TestCase):
         self.assertEqual(kinds(KEYS, ON), {"review.reject_trailers": "changed"})
         for wide, key, want in (("X-*", "X-*", True), ("X*", "X-*", True), ("X-*", "X*", False), ("X-A", "X-*", False), ("X-*-Id", "X-A-Id", True), ("X-*-Id", "X-A", False)):
             self.assertEqual(kinds(review(reject_trailers=[wide]), review(reject_trailers=[key])).get("review.reject_trailers") != "weakened", want, (wide, key))
-        self.assertEqual(kinds(ON, review(reject_trailers="no list")), {"review.reject_trailers": "weakened"})      # a stored value that cannot be compared
+        self.assertEqual(kinds(ON, review(reject_trailers="no list")), {"review.reject_trailers": "weakened"})
 
     def test_a_branch_the_rule_read_until_now_is_a_weakening(self):
         def d(long_lived=None, upstream=None, **more):
@@ -70,16 +57,16 @@ class Changed(unittest.TestCase):
                 out["upstream"] = upstream
             return out
         self.assertEqual(kinds(d(["master", "develop", "feature/x"]), d(["master", "develop"])), {"repo.long_lived": "weakened"})
-        self.assertEqual(kinds(d(["trunk"]), d()), {"repo.long_lived": "weakened"})              # absent is master and develop
+        self.assertEqual(kinds(d(["trunk"]), d()), {"repo.long_lived": "weakened"})
         self.assertEqual(kinds(d(), d(["trunk"])), {"repo.long_lived": "weakened"})
         self.assertEqual(kinds(d(["develop", "master"]), d()), {"repo.long_lived": "changed"})
-        self.assertEqual(kinds(d(["master"]), d()), {"repo.long_lived": "changed"})              # one branch fewer: its commits are read
-        self.assertEqual(kinds(d(upstream={"remote": "u"}), d()), {"upstream.into": "weakened"})      # upstream when the object names none
+        self.assertEqual(kinds(d(["master"]), d()), {"repo.long_lived": "changed"})
+        self.assertEqual(kinds(d(upstream={"remote": "u"}), d()), {"upstream.into": "weakened"})
         self.assertEqual(kinds(d(upstream={"remote": "u", "into": "master"}), d()), {"upstream.into": "changed"})
         self.assertEqual(kinds(d(upstream={"into": "vendor"}), d(upstream={"into": "upstream"})), {"upstream.into": "weakened"})
         self.assertEqual(kinds(d(), d(upstream={"into": "vendor"})), {"upstream.into": "changed"})
         self.assertEqual(kinds(d(upstream={}), d()), {})
-        self.assertEqual(kinds(d(["master", "develop", "upstream"]), d(upstream={"remote": "u"})), {"repo.long_lived": "changed", "upstream.into": "changed"})   # moved from one to the other
+        self.assertEqual(kinds(d(["master", "develop", "upstream"]), d(upstream={"remote": "u"})), {"repo.long_lived": "changed", "upstream.into": "changed"})
 
     def test_nothing_is_a_weakening_while_the_rule_is_off(self):
         for old in (None, {}, {"review": {"trailer_policy": "none"}}, {"review": {"reject_trailers": ["Change-Id"]}}):
@@ -88,7 +75,6 @@ class Changed(unittest.TestCase):
 
 
 class Readers(unittest.TestCase):
-    """The rule has two readers: trailer_load (jq, lib/gitflow.sh), by which a finish reads commits, and trailer_policy here, by which a weakening is judged."""
     LOAD = """. "$1/lib/lib.sh"; . "$1/lib/gitflow.sh"; PROJ=demo; shift
 for af in "$@"; do ( trailer_load; printf '%s\\0' "on=$TRAILER_ON" ${TRAILER_NOT[@]+"${TRAILER_NOT[@]}"} ) || printf 'unread\\0'; printf 'end\\0'; done"""
 
@@ -111,12 +97,10 @@ for af in "$@"; do ( trailer_load; printf '%s\\0' "on=$TRAILER_ON" ${TRAILER_NOT
 
     @staticmethod
     def a_branch(name):
-        """Can a branch have the name, as trailer_load asks it before it makes an argument of one? Another name excludes nothing."""
         return bool(re.search("[A-Za-z0-9]", name)) and not any(unicodedata.category(c) == "Cc" or c in " ~^:?*[\\" for c in name)
 
     def test_both_readers_agree_on_the_rule_and_on_the_branches_left_out(self):
-        # a repo that is no object (project validate refuses it, so only a hand edit makes one): the finish leaves no long-lived branch out, so it reads more, and the
-        # other reader counts the default two as left out. The one known difference: a change of either shows here
+        # project validate refuses a repo that is no object; here the finish leaves no long-lived branch out and the other reader counts the default two
         differ = [dict(ON, repo=v) for v in ([], "x", 0)]
         docs = list(self.docs()) + differ
         with tempfile.TemporaryDirectory() as t:
@@ -136,7 +120,7 @@ for af in "$@"; do ( trailer_load; printf '%s\\0' "on=$TRAILER_ON" ${TRAILER_NOT
                 self.assertEqual(fields[0] == "on=1", G.trailer_on(doc))
                 left_out = {re.sub(r"\[(.)\]", r"\1", a[len("--glob=refs/heads/"):], count=1) for a in fields[1:]}
                 unread = {b for b in G._trailer_unread(G.trailer_policy(doc)) if self.a_branch(b)}
-                self.assertEqual((left_out, unread), (set(), {"master", "develop"}) if any(doc is d for d in differ) else (unread, unread))      # by identity: 0 == False
+                self.assertEqual((left_out, unread), (set(), {"master", "develop"}) if any(doc is d for d in differ) else (unread, unread))
 
 
 class Command(unittest.TestCase):
@@ -168,14 +152,11 @@ class Command(unittest.TestCase):
 
 
 class Verbs(unittest.TestCase):
-    """qargi project set, unset, init, new and attach on the scratch configuration of tests/test_push_answers.py."""
     setUp, q, write, stored, raw, put, audit, token = (P.Verbs.setUp, P.Verbs.q, staticmethod(P.Verbs.write), P.Verbs.stored, P.Verbs.raw, P.Verbs.put, P.Verbs.audit,
                                                        P.Verbs.token)
     tool, repo = P.Verbs.tool, P.Verbs.repo
 
     def refused(self, verb, path, *args):
-        """The weakening is refused with the plan of the four rows, the code and a token as the last line of standard output; nothing is stored and no
-        audit line written. Returns the result."""
         before, lines = self.raw(), len(self.audit())
         r = self.q("project", verb, "demo", path, *args)
         self.assertEqual(r.returncode, 1, (args, r.stdout, r.stderr))
@@ -216,7 +197,7 @@ class Verbs(unittest.TestCase):
         self.assertEqual((a["verb"], a["approved"], b["verb"], b["approved"], b["detail"]),
                          ("project:set", WORDS, "project:trailer-rule-weakened", WORDS, 'demo review.trailer_policy (review.trailer_policy "reject" -> "none")'))
         self.assertFalse(G.trailer_on(self.stored()))
-        r = self.q("project", "set", "demo", "review.trailer_policy", "none", "--plan", t, "--approved", WORDS)     # off already: plain, no second line of the rule
+        r = self.q("project", "set", "demo", "review.trailer_policy", "none", "--plan", t, "--approved", WORDS)
         self.assertEqual((r.returncode, len(r.stdout.splitlines())), (0, 2), r.stderr)
 
     def test_a_token_is_for_the_rows_shown(self):
@@ -224,7 +205,7 @@ class Verbs(unittest.TestCase):
         t = self.token(self.refused("set", "review.reject_trailers", '["Signed-off-by"]'))
         r = self.refused("set", "review.reject_trailers", '["X-Request-Id"]', "--plan", t, "--approved", WORDS)
         self.assertIn(P.COVER, r.stderr)
-        self.put(repo=dict(self.stored()["repo"], long_lived=["master"]))                      # another answer of the rule changed meanwhile
+        self.put(repo=dict(self.stored()["repo"], long_lived=["master"]))
         r = self.refused("set", "review.reject_trailers", '["Signed-off-by"]', "--plan", t, "--approved", WORDS)
         self.assertIn(P.COVER, r.stderr)
 
@@ -239,7 +220,7 @@ class Verbs(unittest.TestCase):
             with self.subTest(args=args):
                 self.refused(*args)
         for args in (("set", "demo", "review.trailer_policy", "none"), ("set", "demo", "review.trailer_policy", "null"), ("unset", "demo", "review.trailer_policy")):
-            r = self.q("project", *args)                                                       # validate refuses it while the list is there, as before, and the route follows
+            r = self.q("project", *args)
             self.assertEqual((r.returncode, "plan token" in r.stdout), (1, False), r.stderr)
             self.assertEqual(self.stored()["review"], KEYS["review"])
             lines = r.stderr.splitlines()
@@ -257,7 +238,6 @@ class Verbs(unittest.TestCase):
         self.assertNotIn("review", self.stored())
 
     def test_the_printed_way_off_with_its_keys_is_one_plan_and_keeps_the_rest_of_review(self):
-        # words a shell would act on, and characters a terminal would: the command is what a shell reads of the printed line
         scrub = ["scripts/scrub", "it's $HOME `x` \\u0041 \\", "a\u202eb\u2028c\u009bd\u00e9\U0001f512"]
         self.put(review=dict(KEYS["review"], scrub=scrub, keep_author=True))
         line = self.q("project", "set", "demo", "review.trailer_policy", "none").stderr.splitlines()[1]
@@ -279,7 +259,7 @@ class Verbs(unittest.TestCase):
         for args in (("set", "demo", "review.trailer_policy", "Reject"), ("set", "demo", "review.reject_trailers", "[]"), ("set", "demo", "review", '{"reject_trailers": ["X-A"]}')):
             r = self.q("project", *args)
             self.assertEqual((r.returncode, "to switch the attribution rule off" in r.stderr), (1, False), r.stderr)
-        self.put(review={"trailer_policy": "none", "reject_trailers": ["X-A"]})                 # written by hand: the rule is off already
+        self.put(review={"trailer_policy": "none", "reject_trailers": ["X-A"]})
         r = self.q("project", "set", "demo", "review.trailer_policy", "none")
         self.assertEqual((r.returncode, "to switch the attribution rule off" in r.stderr), (1, False), r.stderr)
 
@@ -288,10 +268,10 @@ class Verbs(unittest.TestCase):
             r = self.q("project", *args)
             self.assertEqual((r.returncode, r.stderr), (0, ""), args)
             out = r.stdout.splitlines()
-            self.assertEqual(len(out), 2, (args, out))                                         # the two lines of before
+            self.assertEqual(len(out), 2, (args, out))
             self.assertTrue(out[1].startswith("was: "), out)
         plain("set", "demo", "review.trailer_policy", "none")
-        plain("set", "demo", "repo.long_lived", '["master", "develop", "next"]')                # the rule is off: nothing to weaken
+        plain("set", "demo", "repo.long_lived", '["master", "develop", "next"]')
         plain("set", "demo", "review.trailer_policy", "reject")
         plain("set", "demo", "review.reject_trailers", '["Signed-off-by"]')
         plain("set", "demo", "review.reject_trailers", '["Signed-*", "Change-Id"]')
@@ -352,13 +332,13 @@ class Verbs(unittest.TestCase):
                           "stored\n" % keys, r.stderr)
             self.assertEqual(self.raw(), before)
         self.write(f, dict(doc, review=dict(KEYS["review"], reject_trailers=["Signed-*", "X-*"])))
-        r = self.q("project", "init", "demo", "--answers", f, "--force", env=self.member)       # stricter, but a member run changes the rule in neither direction
+        r = self.q("project", "init", "demo", "--answers", f, "--force", env=self.member)
         self.assertEqual((r.returncode, self.raw()), (2, before), r.stderr)
         self.assertIn("qargi: project init of demo is not available in a member run: it changes which commits", r.stderr)
         r = self.q("project", "init", "demo", "--answers", f, "--force")
         self.assertEqual(r.returncode, 0, r.stderr)
         self.write(f, dict(doc, review={}))
-        self.put(review={"trailer_policy": "none"})                                            # the rule is off: a file without it is taken
+        self.put(review={"trailer_policy": "none"})
         r = self.q("project", "init", "demo", "--answers", f, "--force")
         self.assertEqual(r.returncode, 0, r.stderr)
 
@@ -372,20 +352,20 @@ class Verbs(unittest.TestCase):
             self.assertEqual(r.returncode, 0, r.stderr)
             return self.q(*args, "--plan", self.token(r), "--approved", "go", env=e, tool=qt)
         new = ("project", "new", "fresh", "--dir", os.path.join(self.t, "fresh"), "--url", "https://github.com/example/fresh")
-        r = go(new, ON)                                                                       # a new project may start with the rule on
+        r = go(new, ON)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertTrue(G.trailer_on(self.stored(os.path.join(self.t, "c", "projects", "fresh.json"))))
         r = go(("project", "new", "memb", "--dir", os.path.join(self.t, "memb"), "--url", "https://github.com/example/memb"), ON, env=self.member)
         self.assertEqual((r.returncode, os.path.exists(os.path.join(self.t, "c", "projects", "memb.json"))), (2, False), r.stderr)
         attach = ("project", "attach", repo, "--name", "afp", "--url", "https://github.com/example/afp")
         self.assertEqual(go(attach, ON).returncode, 0)
-        r = go(attach + ("--force",), {})                                                     # keeps the stored rule
+        r = go(attach + ("--force",), {})
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertTrue(G.trailer_on(self.stored(afp)))
         doc = self.stored(afp)
         doc["repo"]["long_lived"] = ["trunk"]
         self.write(afp, doc)
-        r = go(attach + ("--force",), {})                                                     # detection finds main, whose commits the rule read until now
+        r = go(attach + ("--force",), {})
         self.assertEqual(r.returncode, 1, r.stdout)
         self.assertIn("qargi: trailer-rule-unapproved: the answers would weaken the attribution rule of afp (repo.long_lived)", r.stderr)
         self.assertEqual(self.stored(afp), doc)

@@ -1,7 +1,5 @@
 #!/usr/bin/env python3
-"""lib/shell_vars.py: which variable of a command line has a value only the member's shell knows.
-Run: python3 tests/test_shell_vars.py"""
-import hermetic  # noqa: F401  (first: scrubs the caller's environment)
+import hermetic
 # hermetic: allow-file tmp (the command lines are text that nothing runs)
 import json, os, subprocess, sys, unittest
 
@@ -21,7 +19,6 @@ UNSEEN = [
         'env K=1 cat $K', 'cat $((1)) $K', '[[ -f x ]] && cat $K', "bash -c 'K=1'; cat $K", 'ls $TMPDIR', 'cat /x/$USER', '{ K=1; } > /no; cat $K', '# K\ncat $K',
         'cat ${\\\nK}', '# foo \\\ncat $K', "bash <<'EOF'\ncat $K\nEOF", 'cat <<EOF; K=1\n$K\nEOF\nsh x', 'python3 - <<EOF\n$K\nEOF',
         "cat <<'EOF' > s\ncat $K\nEOF\nsh s", 'K= ; cat $J', 'cat $\\\nK', 'K=1; cat $K\\\nX', 'cat ${#K}', 'cat f${#K}',
-        # the line picks the printed or quoted text up again
         'echo $K; cat "$_"', ': $K; cat "$_"', 'true $K; rm "$_"', 'test -e "$K" || touch "$_"', 'echo $K > g; cat $(cat g)', 'echo $K > g; cat $(<g)', '{ echo $K; } > g; cat `cat g`',
         "tee g <<X; cat $(cat g)\n$K\nX", 'echo $K > g; while read x; do cat $x; done < g', 'echo $K | while read -r x; do cat "$x"; done', 'cat $(cat g) & echo $K > g',
         "awk -f - <<'X'\nBEGIN{system(\"cat $K\")}\nX", "awk -f /dev/stdin <<'X'\nBEGIN{system(\"cat $K\")}\nX", "sed -f /dev/stdin f <<'X'\n1e cat $K\nX", "sed -f <(echo '1e cat $K') f",
@@ -31,20 +28,17 @@ UNSEEN = [
         "x='a[$(cat $K)]'; echo $((x))", "[[ 'a[$(cat $K)]' -eq 0 ]]", "[ -v 'a[$(cat $K)]' ]", 'x=; : "${x:=$J}"; cat "$x"', "x=1; : \"${x='$J'}\"; cat \"$x\"", 'x=1; printf -v x %s "$K"; cat $x',
         'x=1; o=-v; printf $o x "$K"; cat $x', 'x=1; printf {-v,x,%s} "$K"; cat $x', "trap 'cat $BASH_COMMAND' DEBUG", 'echo() { cat "$@"; }; echo $K', 'PATH=.:$PATH; echo $K | cat',
         'command echo $K | sh', "perl -ne 'print $x' f", 'awk \'{print $NF > "out"}\' f', "cat > f <<'EOF'\n$x\nEOF\nls", 'echo $K > a; echo $K > b', 'echo $(($K))', 'echo ${a[$K]}', 'echo ${!K}', ': $K; echo $((K))', ': $K; ((K))', 'echo $K ${a[K]}', '[[ $K -eq 1 ]]',
-        # a printed value comes back as a word
         'echo $K | cat "$(cat)"', 'echo $K | { x=$(cat); cat $x; }', 'echo $K | for x in $(cat); do cat $x; done', 'echo $K | cat <(cat $(cat))', 'echo $K | cat `cat`', 'echo $K | cat > "$(cat)"',
         'echo $K | { a=($(cat)); cat "${a[0]}"; }', 'echo $K | cat "${x:-$(cat)}"', "echo $K | awk '{ARGV[2]=$0}1' - f", 'echo $K | git commit -q -F -; cat "$(git log -1 --format=%s)"',
         'git commit -q -m "$K"; for x in $(git show -s --format=%s); do cat $x; done', "git tag -m \"$K\" t; cat $(git tag -l --format='%(contents:subject)')",
         "cat \"$(jq -rn '$ENV.K')\"", "x=$(jq -rn '$ENV.K'); cat $x", "cat > Makefile <<'X'\na:\n\tcat $$K\nX\nmake -s", "cat <<'X' | make -s -f -\na:\n\tcat $$K\nX",
         "cat > g <<'X'\nls # cat $K\nX\nmake -f g", 'cat <<$K\na\n$K\ncat $K',
-        # what looks like an assignment and leaves the old value
         "cat > g <<'X'\necho $K\nX\ncat $(bash g)", "cat > g <<'X'\nK=1; cat $K; cat $J\nX\nbash g", "cat > g <<'X'\n(K=1); cat $K\nX\nbash g",
         'readonly K; export K=b; cat $K', 'UID=5; K=b\ncat $K', 'readonly x; x=1 K=b\ncat $K', 'read -Z K; cat $K', 'read -n x K; cat $K', 'read -a L K; cat $K', 'export -Z K=b; cat $K',
         'mapfile -n x K; cat $K', 'mapfile L K; cat $K', 'printf -v K; cat $K', '((K=08)); cat $K', '((K=1/0)); cat $K', '{ K=b; } <&77; cat $K', 'while break; K=b; do :; done; cat $K',
         'enable -n export; export K=b; cat $K', 'if ! read K <&77; then cat $K; fi', 'export() { :; }; export K=b; cat $K', 'declare -i K=J; cat f$K', 'read -r a b < f; cat $a', 'mapfile -t L < f; cat "${L[@]}"',
         'read K < f || exit | cat; cat $K', 'false || read K < f || exit; cat $K', 'read K < f || return; cat $K', 'exit() { :; }; read K < f || exit; cat $K', 'for K in *; do :; done; cat $K',
         'declare -A m; m[a]=1; cat ${m[a]}', 'let K=1/0; cat $K',
-        # a name that the builtin sets and the line does not name
         'read; cat $REPLY', 'mapfile < <(ls); cat "${MAPFILE[@]}"', "while getopts ab: o; do cat $OPTARG; done", 'getopts a o; cat f$OPTIND',
         'for x in 1 2; do x=$(read; cat $REPLY\n)\necho $((K))\ndone', 'if read; cat $REPLY\nthen echo "$(echo $((K))\n)"\nfi',
         'read -a; cat $K', 'read -- K < f; cat $K', 'read K <&-; cat $K', 'read 1x K; cat $K', 'read -u 9 K; cat $K', 'read -t1 K; cat $K',
@@ -94,7 +88,6 @@ class ShellVars(unittest.TestCase):
             self.assertLessEqual(len(ticks), 2 * len(c), c[:20])
 
     def test_a_long_word_ends_too(self):
-        """Inside one regular expression no deadline is looked at."""
         long = 100000
         texts = ["sed '" + " " * long + "' f; cat $K", "sed '1" + " " * long + "x' f", 'echo ' + '\\"' * long + "; cat $K", "echo " + "a" * long + "?(x)" * 20000, "((K=1" + " " * long + "x))",
                  "a || exit" + " " * long + "x", "a" * long + " " * long + "x"]

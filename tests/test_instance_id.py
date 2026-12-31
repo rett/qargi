@@ -1,17 +1,11 @@
 #!/usr/bin/env python3
-"""lib/instance_id.py: the opaque id of one qargi state directory on one machine. ensure makes the file and read never does; the modes; the file is
-never overwritten (the link race leaves one id and no temporary); a symlink or a malformed file is refused; QARGI_INSTANCE replaces only the id and is
-never written; read answers ok, none or moved (the bind of the machine fingerprint and the OS user), and the bind word machine or none; under
-QARGI_DRY=1 ensure makes nothing. Offline, standard library only. No test-only environment variable: the tests replace FINGERPRINT_FILES and the uid
-function in process.
-Run: python3 tests/test_instance_id.py"""
-import hermetic  # noqa: F401  (first: scrubs the caller's environment)
+import hermetic
 import contextlib, hashlib, json, os, re, stat, subprocess, sys, tempfile, shutil, unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 LIB = os.path.join(HERE, '..', 'lib')
 sys.path.insert(0, LIB)
-import instance_id as I  # noqa: E402
+import instance_id as I
 
 SCRIPT = os.path.join(LIB, 'instance_id.py')
 HEX32 = re.compile(r'^[0-9a-f]{32}$')
@@ -146,7 +140,6 @@ class Make(Base):
         self.assertEqual(self.stored(), self.good())
 
     def test_the_link_race_gives_one_id_and_leaves_no_temporary(self):
-        """Another process links its file between the check and the link: the loser reads the winner's, and its temporary is removed."""
         real = os.link
 
         def racing(src, dst, *a, **kw):
@@ -398,18 +391,14 @@ class Bind(Base):
         self.assertEqual(I.read(self.state).bind, 'machine')
 
     def test_the_four_none_pairs(self):
-        """The check compares the stored and the current value as strings: none = none passes, anything else but equal is a mismatch."""
-        # stored none, current none: ok
         self.no_machine()
         i = I.ensure(self.state)
         self.assertEqual(I.read(self.state), (i, 'ok', 'none'))
         self.assertEqual(I.ensure(self.state), i)
-        # stored none, current a machine: moved (a state made in a sandbox and read on a host)
         I.FINGERPRINT_FILES = (self.mid,)
         self.assertEqual(I.read(self.state), (None, 'moved', 'none'))
         with self.assertRaises(I.InstanceMoved):
             I.ensure(self.state)
-        # stored a machine, current none: moved (a host's state read in a sandbox)
         os.unlink(self.file)
         j = I.ensure(self.state)
         self.assertEqual(I.read(self.state), (j, 'ok', 'machine'))
@@ -417,7 +406,6 @@ class Bind(Base):
         self.assertEqual(I.read(self.state), (None, 'moved', 'machine'))
         with self.assertRaises(I.InstanceMoved):
             I.ensure(self.state)
-        # stored a machine, current another machine: moved (and the same machine again: ok)
         I.FINGERPRINT_FILES = (self.mid,)
         self.assertEqual(I.read(self.state), (j, 'ok', 'machine'))
         self.set_machine('another')

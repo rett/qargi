@@ -1,31 +1,12 @@
 #!/usr/bin/env python3
-"""The push answers (lib/gated_answers.py PUSH_ANSWERS): lead.push.local, lead.push.cloud, lead.push.branch_pattern, lead.push.merge,
-lead.push.release, branches.push_features, branches.push_develop and branches.develop_deploys.
-
-  table      the eight paths in their order, each with its default and the order of its values from the narrowest to the widest
-  policy     the effective value is compared: an absent answer counts as its default, so does an answer under a holder that is not an
-             object, and the holder is kept under its own name; credential_file, vault_id and every other answer are not among them
-  changed    every step of every order is widened one way and narrowed the other; the branch pattern: equal is unchanged, a change away
-             from agent/* is narrowed, any other change widened; a value outside its order is widened, from it and to it
-  command    push-policy prints one line of canonical JSON, push-changed eight lines PATH<TAB>OLD<TAB>NEW<TAB>KIND in the table's order
-             (a missing or empty stored file: nothing stored); a file that cannot be read exits 2
-             push-text prints the lines a plan shows for these rows, under a changed one what its new value grants; push-flow what the flow pushes
-  set        qargi project set and unset of a push answer: a widening is refused with the plan of the eight rows and the token as the last line
-             of standard output (push-answer-unapproved, nothing stored); it applies with that token and the owner's words, and the audit lines
-             project:set and project:push-grant both hold the words; a wrong token, another value, a stored value changed meanwhile, a plan with
-             another narrowing and missing words are refused; a narrowing and a change of nothing are plain; whole lead and branches objects
-             are judged key by key; a member run is refused both ways (member-lead-verb, exit 2)
-  whole      project init, new and attach store no file that widens the push answers (none stored: the defaults), store a narrower one with
-             a note, and refuse any change of them in a member run; attach --force keeps a stored grant
-Offline; the verbs run on a scratch configuration and state. Run: python3 tests/test_push_answers.py"""
-import hermetic  # noqa: F401  (first: scrubs the caller's environment)
+import hermetic
 import hashlib, json, os, re, shutil, subprocess, sys, tempfile, unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 LIB = os.path.join(ROOT, "lib")
 sys.path.insert(0, LIB)
-import gated_answers as G  # noqa: E402
+import gated_answers as G
 
 PATHS = ["lead.push.local", "lead.push.cloud", "lead.push.branch_pattern", "lead.push.merge", "lead.push.release",
          "branches.push_features", "branches.push_develop", "branches.develop_deploys"]
@@ -34,11 +15,10 @@ DEFAULTS = {"lead.push.local": False, "lead.push.cloud": "none", "lead.push.bran
 ORDERS = {"lead.push.local": [False, True], "lead.push.cloud": ["none", "branches"], "lead.push.merge": ["never", "ask"],
           "lead.push.release": ["never", "ask"], "branches.push_features": ["never", "when-shared", "always"],
           "branches.push_develop": [False, True],
-          "branches.develop_deploys": [True, None, False]}                  # narrowest first: yes asks, no answer asks, no lets the finish push without asking
+          "branches.develop_deploys": [True, None, False]}
 
 
 def doc_with(path, value, base=None):
-    """The answers BASE (none: empty) with VALUE at the dotted PATH."""
     doc = json.loads(json.dumps(base or {}))
     node = doc
     keys = path.split(".")
@@ -49,7 +29,6 @@ def doc_with(path, value, base=None):
 
 
 def kinds(new, old):
-    """{path: kind} of push_changed, for the paths whose kind is not unchanged."""
     return {p: k for p, _, _, k in G.push_changed(new, old) if k != "unchanged"}
 
 
@@ -66,7 +45,7 @@ class Table(unittest.TestCase):
             else:
                 self.assertEqual(json.dumps(list(order)), json.dumps(ORDERS[p]), p)
                 self.assertIn(default, order, p)
-                self.assertEqual(len(grants), len(order), p)                                  # one meaning for each value
+                self.assertEqual(len(grants), len(order), p)
 
     def test_the_answers_that_grant_nothing_are_not_in_the_table(self):
         for p in ("lead.push.credential_file", "lead.push.vault_id", "branches.delete_merged", "lead.model", "lead.effort", "lead.context_window"):
@@ -128,8 +107,8 @@ class Changed(unittest.TestCase):
         self.assertEqual(kinds(doc_with("branches.push_develop", False), None), {"branches.push_develop": "narrowed"})
         self.assertEqual(kinds(doc_with("lead.push.merge", "never"), None), {"lead.push.merge": "narrowed"})
         self.assertEqual(kinds(doc_with("lead.push.release", "never"), None), {"lead.push.release": "narrowed"})
-        self.assertEqual(kinds({}, doc_with("branches.push_develop", False)), {"branches.push_develop": "widened"})   # an unset of false
-        self.assertEqual(kinds({}, doc_with("lead.push.local", True)), {"lead.push.local": "narrowed"})              # an unset of true
+        self.assertEqual(kinds({}, doc_with("branches.push_develop", False)), {"branches.push_develop": "widened"})
+        self.assertEqual(kinds({}, doc_with("lead.push.local", True)), {"lead.push.local": "narrowed"})
 
     def test_a_whole_object_is_judged_key_by_key(self):
         stored = {"lead": {"push": {"local": True, "cloud": "branches", "merge": "never"}}, "branches": {"push_features": "when-shared"}}
@@ -148,7 +127,7 @@ class Changed(unittest.TestCase):
             self.assertEqual(kinds(doc_with(p, narrower), doc_with(p, "agent/*")), {p: "narrowed"}, narrower)
             self.assertEqual(kinds({}, doc_with(p, narrower)), {p: "widened"}, narrower)
             self.assertEqual(kinds(doc_with(p, "agent/*"), doc_with(p, narrower)), {p: "widened"}, narrower)
-        self.assertEqual(kinds(doc_with(p, "agent/b-*"), doc_with(p, "agent/a-*")), {p: "widened"})     # two others cannot be compared
+        self.assertEqual(kinds(doc_with(p, "agent/b-*"), doc_with(p, "agent/a-*")), {p: "widened"})
         self.assertEqual(kinds(doc_with(p, "agent/a"), doc_with(p, "agent/a-*")), {p: "widened"})
         for outside in ("*", "feature/*", "", 5, None, ["agent/*"]):
             self.assertEqual(kinds(doc_with(p, outside), None), {p: "widened"}, outside)
@@ -299,8 +278,6 @@ COVER = ("qargi: the plan token or the approval given does not cover this change
          "these values)")
 GIT_ID = {"GIT_AUTHOR_NAME": "Example Author", "GIT_AUTHOR_EMAIL": "author@example.com", "GIT_COMMITTER_NAME": "Example Author",
           "GIT_COMMITTER_EMAIL": "author@example.com"}
-# the detection of attach and new with the answers of PUSH_TEST_EXTRA (JSON) merged in: what detection finds holds no push answer, so this is
-# the way a test brings one into the file those verbs store
 WRAPPER = """import json, os, subprocess, sys
 r = subprocess.run([sys.executable, "-I", %r] + sys.argv[1:], stdout=subprocess.PIPE, universal_newlines=True)
 out = r.stdout
@@ -321,7 +298,6 @@ sys.exit(r.returncode)
 
 
 class Verbs(unittest.TestCase):
-    """qargi project set, unset, init, new and attach on a scratch configuration, run from a directory outside any run (the member check reads it)."""
 
     def setUp(self):
         self.t = tempfile.mkdtemp()
@@ -354,7 +330,6 @@ class Verbs(unittest.TestCase):
             return f.read()
 
     def put(self, **answers):
-        """Store ANSWERS (top-level keys) directly, as the owner's earlier approved sets would have."""
         doc = self.stored()
         doc.update(answers)
         self.write(self.stored_path, doc)
@@ -370,8 +345,6 @@ class Verbs(unittest.TestCase):
         return TOKEN_RE.search(r.stdout).group(1)
 
     def refused(self, verb, path, *args):
-        """The widening is refused with the plan of the eight rows, the code and a token as the last line of standard output; nothing is stored
-        and no audit line written. Returns the result."""
         before, lines = self.raw(), len(self.audit())
         r = self.q("project", verb, "demo", path, *args)
         self.assertEqual(r.returncode, 1, (args, r.stdout, r.stderr))
@@ -383,7 +356,7 @@ class Verbs(unittest.TestCase):
         rows = [line for line in out[1:-1] if not line.startswith("      ")]
         self.assertEqual([line.split(":")[0] for line in rows], ["  " + p for p in PATHS])
         self.assertEqual(len(out), 10 + sum(" -> " in line for line in rows), r.stdout)
-        for n, line in enumerate(out[1:-1], 1):                                               # under each changed row, and nowhere else, what its new value grants
+        for n, line in enumerate(out[1:-1], 1):
             if line in rows:
                 m = re.match(r"  (\S+): .* -> (.*) \((?:widened|narrowed)\)$", line)
                 self.assertEqual(out[n + 1] if out[n + 1].startswith("      ") else None, "      " + G.push_meaning(m[1], json.loads(m[2])) if m else None, r.stdout)
@@ -405,7 +378,6 @@ class Verbs(unittest.TestCase):
                                                    "\"<the owner's words>\")" % (t, t))
         self.assertEqual(r.stderr, "qargi: push-answer-unapproved: lead.push.local would widen the push answers of demo (lead.push.local); a widening "
                                    "takes a plan token and the owner's words; nothing changed\n")
-        # the token is of the project, the path and the eight rows shown (answer, old and new value), and the plan record keeps those lines
         rows = "".join("%s\t%s\t%s\n" % (p, G._json(old), G._json(new)) for p, old, new, _ in G.push_changed(doc_with("lead.push.local", True), self.stored()))
         self.assertEqual(t, hashlib.sha256(("demo\nlead.push.local\n" + rows).encode()).hexdigest()[:12])
         with open(os.path.join(self.t, "s", "plans", t + ".json")) as f:
@@ -429,19 +401,19 @@ class Verbs(unittest.TestCase):
         self.put(lead={"push": {"merge": "never"}})
         same = '{"local": true, "merge": "never"}'
         t = self.token(self.refused("set", "lead.push", same))
-        for value, more in ((same, ("--plan", t)),                                           # no words
-                            (same, ("--approved", WORDS)),                                   # no token
-                            (same, ("--plan", t, "--approved", "")),                         # empty words
-                            (same, ("--plan", "000000000000", "--approved", WORDS)),         # a wrong token
-                            ('{"local": true, "merge": "never", "release": "never"}', ("--plan", t, "--approved", WORDS)),   # another narrowing moved in
-                            ('{"local": true, "merge": "ask"}', ("--plan", t, "--approved", WORDS))):                        # another value
+        for value, more in ((same, ("--plan", t)),
+                            (same, ("--approved", WORDS)),
+                            (same, ("--plan", t, "--approved", "")),
+                            (same, ("--plan", "000000000000", "--approved", WORDS)),
+                            ('{"local": true, "merge": "never", "release": "never"}', ("--plan", t, "--approved", WORDS)),
+                            ('{"local": true, "merge": "ask"}', ("--plan", t, "--approved", WORDS))):
             r = self.refused("set", "lead.push", value, *more)
             self.assertIn(COVER, r.stderr, (value, more))
             if value == same:
                 self.assertEqual(self.token(r), t, more)
             else:
                 self.assertNotEqual(self.token(r), t, value)
-        self.put(lead={"push": {"merge": "never", "release": "never"}})      # a stored value changed meanwhile: other rows, another token
+        self.put(lead={"push": {"merge": "never", "release": "never"}})
         r = self.refused("set", "lead.push", same, "--plan", t, "--approved", WORDS)
         self.assertIn('  lead.push.release: "never" -> "ask" (widened)\n      releases by a lead: nothing reads this answer yet: no lead gets a release tool, and each release '
                       "takes its own approval\n", r.stdout)
@@ -464,18 +436,18 @@ class Verbs(unittest.TestCase):
             r = self.q("project", "set", "demo", path, value)
             self.assertEqual(r.returncode, 0, (path, r.stderr))
             self.assertRegex(r.stdout.splitlines()[-1], r"^push answers of demo: narrower \(%s .* -> .*\); a narrowing takes no plan token$" % re.escape(path))
-        r = self.q("project", "set", "demo", "lead.push.release", "ask", "--plan", "000000000000", "--approved", "x")   # the options are no usage error here
+        r = self.q("project", "set", "demo", "lead.push.release", "ask", "--plan", "000000000000", "--approved", "x")
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertEqual(r.stdout.splitlines()[1:], ["was: (not set)"])                                             # nothing of the push answers changed
+        self.assertEqual(r.stdout.splitlines()[1:], ["was: (not set)"])
         self.assertEqual([a["verb"] for a in self.audit()].count("project:push-grant"), 0)
-        r = self.refused("unset", "lead.push")        # it would put merge and the branch pattern back to their wider defaults
+        r = self.refused("unset", "lead.push")
         self.assertIn('  lead.push.merge: "never" -> "ask" (widened)', r.stdout.splitlines())
         self.put(lead={"push": {"local": True, "cloud": "none"}})
         r = self.q("project", "unset", "demo", "lead.push")
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(r.stdout.splitlines()[-1], "push answers of demo: narrower (lead.push.local true -> false); a narrowing takes no plan token")
         r = self.q("project", "set", "demo", "budget_cents", "600")
-        self.assertEqual((r.returncode, len(r.stdout.splitlines())), (0, 2), (r.stdout, r.stderr))    # another answer: the two lines of before
+        self.assertEqual((r.returncode, len(r.stdout.splitlines())), (0, 2), (r.stdout, r.stderr))
 
     def test_unset_of_push_develop_false_is_a_widening(self):
         self.put(branches={"push_develop": False})
@@ -492,7 +464,6 @@ class Verbs(unittest.TestCase):
         self.assertTrue(b["detail"].startswith("demo branches.push_develop (policy "), b["detail"])
 
     def test_the_set_up_answer_yes_is_plain_and_every_way_from_yes_or_to_no_takes_the_words(self):
-        """branches.develop_deploys: true asks more, so it is plain; false, and the unset of true, let a finish push without asking."""
         p = "branches.develop_deploys"
         r = self.refused("set", p, "false")
         self.assertIn("  branches.develop_deploys: null -> false (widened)\n      a push of develop: deploys and publishes nothing, so feature finish pushes develop "
@@ -501,7 +472,7 @@ class Verbs(unittest.TestCase):
         r = self.q("project", "set", "demo", p, "true")
         self.assertEqual((r.returncode, self.stored()["branches"]), (0, {"develop_deploys": True}), r.stderr)
         self.assertEqual(r.stdout.splitlines()[-1], "push answers of demo: narrower (branches.develop_deploys null -> true); a narrowing takes no plan token")
-        self.refused("set", p, "false", "--plan", no, "--approved", WORDS)                       # the plan from no answer to no is not the one from yes to no
+        self.refused("set", p, "false", "--plan", no, "--approved", WORDS)
         self.refused("set", "branches", "{}")
         r = self.refused("unset", p)
         self.assertIn("  branches.develop_deploys: true -> null (widened)", r.stdout.splitlines())
@@ -523,7 +494,7 @@ class Verbs(unittest.TestCase):
         self.refused("set", "lead", '{"push": {"local": true}, "context_window": null}')
         self.refused("set", "branches", '{"push_features": "always"}')
         self.put(lead={"push": {"local": True}, "context_window": None}, branches={"push_features": "when-shared", "delete_merged": "local"})
-        r = self.q("project", "set", "demo", "lead", '{"context_window": null}')       # leaves the stored grant out: narrows it
+        r = self.q("project", "set", "demo", "lead", '{"context_window": null}')
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(r.stdout.splitlines()[-1], "push answers of demo: narrower (lead.push.local true -> false); a narrowing takes no plan token")
         r = self.refused("set", "branches", '{"push_features": "always", "delete_merged": "local"}')
@@ -547,7 +518,7 @@ class Verbs(unittest.TestCase):
         r = self.q("project", "unset", "demo", "lead.push.local", env=self.member)
         self.assertEqual(r.returncode, 2, r.stderr)
         self.assertEqual(self.raw(), before)
-        r = self.q("project", "set", "demo", "lead.context_window", "null", env=self.member)   # not a push answer: as before
+        r = self.q("project", "set", "demo", "lead.context_window", "null", env=self.member)
         self.assertEqual(r.returncode, 0, r.stderr)
 
     def test_init_stores_no_wider_file_and_a_narrower_one_with_a_note(self):
@@ -571,7 +542,7 @@ class Verbs(unittest.TestCase):
         self.put(lead={"push": {"local": True}, "context_window": None})
         self.write(f, dict(doc, lead={"push": {"local": False}, "context_window": None}))
         before = self.raw()
-        r = self.q("project", "init", "demo", "--answers", f, "--force", env=self.member)       # a member: any change, either way
+        r = self.q("project", "init", "demo", "--answers", f, "--force", env=self.member)
         self.assertEqual(r.returncode, 2, r.stderr)
         self.assertIn("qargi: project init of demo is not available in a member run: it changes what is pushed to origin without the owner being asked "
                       "(lead.push.local true -> false)", r.stderr)
@@ -581,13 +552,12 @@ class Verbs(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("note: the answers narrow the push answers of demo (lead.push.local true -> false)", r.stdout.splitlines())
         self.assertIs(self.stored()["lead"]["push"]["local"], False)
-        self.write(f, self.stored())                                                              # as stored: no note, and a member may
+        self.write(f, self.stored())
         r = self.q("project", "init", "demo", "--answers", f, "--force", env=self.member)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertNotIn("push answers", r.stdout)
 
     def tool(self):
-        """A scratch copy of the tool whose attach.py adds the answers of PUSH_TEST_EXTRA to what detect finds."""
         tool = os.path.join(self.t, "tool")
         os.makedirs(os.path.join(tool, "lib"))
         for name in os.listdir(ROOT):
@@ -635,16 +605,14 @@ class Verbs(unittest.TestCase):
         doc["lead"] = {"push": {"local": True}}
         doc["branches"] = {"push_features": "always"}
         self.write(afp, doc)
-        r = attach({}, "--force")                                   # --force keeps the stored grant, which is no widening
+        r = attach({}, "--force")
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(G.push_policy(self.stored(afp)), G.push_policy(doc))
         self.assertNotIn("push answers", r.stdout)
-        r = attach({}, "--force", env=self.member)                  # nothing of them changes: a member is not refused for them
+        r = attach({}, "--force", env=self.member)
         self.assertEqual(r.returncode, 0, r.stderr)
 
     def test_no_way_to_store_a_project_turns_develop_deploys_loose_and_the_question_comes_once(self):
-        """branches.develop_deploys: init, init --force, attach, attach --force, and init after a removal store no `no` without the owner's words, keep a stored
-        answer or ask more; each ends with the set-up question once while there is no answer, and without it when there is one."""
         f, qt, repo = os.path.join(self.t, "w.json"), self.tool(), self.repo("repo")
         subprocess.run(["git", "-C", repo, "branch", "develop"], check=True, env=self.env)
         ask = "deploy or publish anything"
@@ -681,7 +649,7 @@ class Verbs(unittest.TestCase):
             self.write(afp, doc)
             done, plan = attach(None, "--force")
             self.assertEqual((done.returncode, done.stdout.count(ask), plan.stdout.count(ask), self.stored(afp)["branches"]["develop_deploys"]), (0, 0, 0, value), done.stdout + done.stderr)
-        self.put(branches={"develop_deploys": True})                       # removed and stored again
+        self.put(branches={"develop_deploys": True})
         r = self.q("project", "remove", "demo")
         r = self.q("project", "remove", "demo", "--plan", self.token(r), "--approved", "go")
         self.assertEqual((r.returncode, os.path.exists(self.stored_path)), (0, False), r.stdout + r.stderr)

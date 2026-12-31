@@ -1,4 +1,3 @@
-"""Focused cases invoked by test_runs_close.sh with a hermetic prepared run."""
 import json
 from datetime import datetime
 import os
@@ -21,8 +20,7 @@ env['QARGI_MARSHAL_NOW'] = str(int(renewed) + 600)  # deterministic renewal thre
 
 
 def call(args, environ=env):
-    # Outside any enclosing member checkout, so the lease positive control
-    # exercises a lead renewal even when the test itself runs as a member.
+    # outside any member checkout, so the lease is renewed as by a lead even when the test runs as a member
     return subprocess.run(args, env=environ, cwd=env['HOME'], capture_output=True)
 
 
@@ -38,7 +36,6 @@ try:
                 if 'value' in case:
                     row['class'] = case['value']
         text = ''.join(json.dumps(row) + '\n' for row in rows)
-        # Keep Unicode escapes in valid input: validate the decoded JSON enum.
         if case['name'] == 'escaped-write':
             text = text.replace('"class": "write"', '"class": "\\u0077rite"')
         if case['name'] == 'escaped-read-only':

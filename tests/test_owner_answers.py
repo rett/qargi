@@ -1,28 +1,13 @@
 #!/usr/bin/env python3
-"""The owner answers (lib/gated_answers.py OWNER_ANSWERS): owner.principal, owner.application, owner.grant_application, owner.signing,
-release.tag_sign, grants.enabled and grants.epoch.
-
-  form       project validate: a literal principal (the grammar of lib/owner_sig.py), two ssh: applications that differ, owner.signing request or
-             absent (no other value), a boolean
-             release.tag_sign that needs the principal and the release application, grants {enabled, epoch} with enabled needing the principal
-             and the grant application; unknown keys and owner.signers (its place is fixed) are refused
-  policy     the effective value is compared: an absent answer counts as its default, a holder that is not an object never equals a valid one
-  set        a set of a leaf, of the object that holds it (owner, grants, release) that changes what an owner answer means takes a plan token and
-             the owner's words, also when nothing was stored and when it turns release.tag_sign off; the token covers the value; a member run is
-             refused; a set that changes nothing of them is plain; the audit line keeps the words
-  unset      the same for a removal of a leaf or of its object; a removal that changes nothing of them is plain
-  whole      init, init --force and attach --force store no file whose owner answers mean something else than the stored ones
-  store      the dedicated store of lib/gated_answers.py never takes an owner answer
-Offline; a scratch configuration; no key, no agent, no signers file. Run: python3 tests/test_owner_answers.py"""
-import hermetic  # noqa: F401  (first: scrubs the caller's environment)
+import hermetic
 import json, os, re, subprocess, sys, tempfile, unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 LIB = os.path.join(ROOT, "lib")
 sys.path.insert(0, LIB)
-import gated_answers as G  # noqa: E402
-import release_sign  # noqa: E402
+import gated_answers as G
+import release_sign
 
 QARGI = os.path.join(ROOT, "bin", "qargi")
 OWNER = {"principal": "owner@example.org", "application": "ssh:example-owner", "grant_application": "ssh:example-grant"}
@@ -30,7 +15,6 @@ TOKEN_RE = re.compile(r"^plan token: ([0-9a-f]{12})", re.M)
 
 
 def problems(doc):
-    """The owner and release problems of the answers DOC, as project validate collects them."""
     return G.owner_problems(doc) + release_sign.problems(doc.get("release"))
 
 
@@ -103,7 +87,7 @@ class Policy(unittest.TestCase):
     def test_every_change_of_meaning_is_named(self):
         stored = {"owner": dict(OWNER), "release": {"tag_sign": True}, "grants": {"enabled": True, "epoch": 2}}
         self.assertEqual(G.owner_changed(stored, stored), [])
-        self.assertEqual(G.owner_changed({}, stored), sorted(set(G.OWNER_ANSWERS) - {"owner.signing"}))      # the stored answers have no owner.signing
+        self.assertEqual(G.owner_changed({}, stored), sorted(set(G.OWNER_ANSWERS) - {"owner.signing"}))
         self.assertEqual(G.owner_changed(dict(stored, release={}), stored), ["release.tag_sign"])
         self.assertEqual(G.owner_changed(dict(stored, release={"tag_sign": False}), stored), ["release.tag_sign"])
         self.assertEqual(G.owner_changed(dict(stored, grants={"enabled": True, "epoch": 3}), stored), ["grants.epoch"])
@@ -116,7 +100,7 @@ class Policy(unittest.TestCase):
         self.assertEqual(G.owner_changed(on, on), [])
         self.assertEqual(G.owner_changed({"owner": {"signing": "request"}}, {}), ["owner.signing"])
         self.assertEqual(G.owner_changed({}, {"owner": {"signing": "request"}}), ["owner.signing"])
-        self.assertEqual(G.owner_changed({"owner": {"signing": None}}, {}), [])      # not a valid answer, but it means what absent means: validate refuses it
+        self.assertEqual(G.owner_changed({"owner": {"signing": None}}, {}), [])
         self.assertIsNone(G.owner_policy({})["owner.signing"])
         self.assertEqual(G.owner_policy(on)["owner.signing"], "request")
 
@@ -141,7 +125,6 @@ class Policy(unittest.TestCase):
 
 
 class Verbs(unittest.TestCase):
-    """qargi project set, unset and init on a scratch configuration, run from a directory outside any run (the member check reads it)."""
 
     def setUp(self):
         self.t = tempfile.mkdtemp()
@@ -173,7 +156,6 @@ class Verbs(unittest.TestCase):
             return f.read()
 
     def put(self, **answers):
-        """Store ANSWERS (top-level keys) directly, as the owner's earlier approved sets would have."""
         doc = self.stored()
         doc.update(answers)
         self.write(self.stored_path, doc)
@@ -184,7 +166,6 @@ class Verbs(unittest.TestCase):
         return m.group(1)
 
     def refused(self, verb, *args):
-        """The change is refused with the code and a token, and nothing is stored; returns the token."""
         before = self.raw()
         r = self.q("project", verb, "demo", *args)
         self.assertEqual(r.returncode, 1, (args, r.stdout, r.stderr))
@@ -218,14 +199,14 @@ class Verbs(unittest.TestCase):
         self.put(owner=dict(OWNER))
         self.approved("set", "owner.signing", "request")
         self.assertEqual(self.stored()["owner"]["signing"], "request")
-        r = self.q("project", "set", "demo", "owner.signing", "request")        # the same value again: nothing changes, plain
+        r = self.q("project", "set", "demo", "owner.signing", "request")
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.refused("set", "owner", json.dumps(OWNER))                         # the parent object without it turns it off
+        self.refused("set", "owner", json.dumps(OWNER))
         self.refused("unset", "owner.signing")
         self.refused("unset", "owner")
         self.approved("unset", "owner.signing")
         self.assertNotIn("signing", self.stored()["owner"])
-        r = self.q("project", "unset", "demo", "owner.signing")                 # absent already: nothing to remove, no token
+        r = self.q("project", "unset", "demo", "owner.signing")
         self.assertEqual(r.returncode, 1, r.stderr)
         self.assertIn("nothing to remove", r.stderr)
         self.assertNotIn("plan token", r.stdout)
@@ -315,12 +296,12 @@ class Verbs(unittest.TestCase):
         self.refused("unset", "release")
         self.refused("unset", "grants.epoch")
         self.refused("unset", "grants")
-        r = self.q("project", "unset", "demo", "owner.principal")      # tag_sign and grants need it: validate refuses first
+        r = self.q("project", "unset", "demo", "owner.principal")
         self.assertEqual(r.returncode, 1)
         self.assertIn("needs owner.principal", r.stderr)
         self.approved("unset", "release.tag_sign")
         self.assertEqual(self.stored()["release"], {"assets": ["a"]})
-        r = self.q("project", "unset", "demo", "release.assets")       # no owner answer changes
+        r = self.q("project", "unset", "demo", "release.assets")
         self.assertEqual(r.returncode, 0, r.stderr)
 
     def test_unset_of_an_answer_that_means_its_default_is_plain(self):
@@ -354,7 +335,7 @@ class Verbs(unittest.TestCase):
             self.assertEqual(self.raw(), before)
         doc = json.loads(json.dumps(base))
         doc["budget_cents"] = 321
-        doc["grants"]["enabled"] = False      # its default: the same meaning
+        doc["grants"]["enabled"] = False
         self.write(f, doc)
         r = self.q("project", "init", "demo", "--answers", f, "--force")
         self.assertEqual(r.returncode, 0, r.stderr)

@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
-"""lib/finish_request.py: what each answer means for a finish that waits for origin, on a scratch repository and mailbox. Offline. Run: python3 tests/test_finish_request.py"""
-import hermetic  # noqa: F401  (first: scrubs the caller's environment)
+import hermetic
 import base64
 import json
 import os
@@ -10,10 +9,10 @@ import tempfile
 import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "lib"))
-import finish_request as F  # noqa: E402
-import push_request as P  # noqa: E402
+import finish_request as F
+import push_request as P
 
-# what the finish does after each word: the table of docs/flow/push-requests.md
+# the table of docs/flow/push-requests.md
 DOES = {"pushed": "land", "run-started": "open", "run-passed": "open", "malformed": "anew", "not-supported": "stuck", "tip-moved": "anew", "shape": "drop", "not-forward": "drop", "scan": "open",
         "origin-moved": "look", "owner-first": "open", "no-run": "open", "run-failed": "look", "run-broken": "open", "run-waits": "open", "review-open": "open", "develop-open": "open",
         "unclear": "look", "not-read": "open", "stopped": "open"}
@@ -111,7 +110,6 @@ class Verdict(unittest.TestCase):
                 self.assertEqual(self.says()["is"], "land")
 
     def look(self):
-        """What push-request looked notes: a person looked at the answers that wait for one."""
         ctx = self.ctx()
         for rec in P.take_in(ctx):
             rec["state"]["looked"] += P.judge(ctx, rec)["look"]
@@ -136,7 +134,7 @@ class Verdict(unittest.TestCase):
         self.look()
         self.put("origin-moved", origin=self.beside)
         self.assertEqual(self.says()["is"], "look")
-        self.setUp()                                           # one number, two words: neither proves a push, and neither lets the merge go
+        self.setUp()
         self.put("pushed", number=1)
         self.request("2" * 32)
         self.put("shape", number=2)
@@ -228,7 +226,7 @@ class Verdict(unittest.TestCase):
     def test_the_run_of_develop(self):
         ctx = self.ctx()
         self.put("run-failed")
-        self.assertEqual(F.broken(ctx, P.take_in(ctx)), [])                      # origin does not have it, as far as is known
+        self.assertEqual(F.broken(ctx, P.take_in(ctx)), [])
         self.put("pushed")
         self.assertEqual(F.broken(ctx, P.take_in(ctx)), [self.merge])
         for new, word, left in ((self.beside, "run-passed", [self.merge]), (self.above, "pushed", [self.merge]), (self.above, "run-passed", [])):

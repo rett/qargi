@@ -1,8 +1,5 @@
 #!/usr/bin/env python3
-"""lib/keep_files.py, behind the keeping of side files by `qargi local clean`. The copy still copies, and it makes the copy durable, syncing the
-file before its rename, the destination directory after it and the parent of each directory it makes. The inventory hashes each file from the
-descriptor it opened (no link followed, no FIFO waited on) and reads no more than the limit and one byte of it. Run: python3 tests/test_keep_files.py"""
-import hermetic  # noqa: F401
+import hermetic
 import io
 import os
 from pathlib import Path
@@ -30,7 +27,6 @@ class Copy(unittest.TestCase):
         (self.out / "b.txt").write_bytes(b"other\n")
 
     def copy_synced(self, rel):
-        """Copies OUT/REL and returns (the result, the (device, inode, is a directory) of each descriptor synced)."""
         synced = []
         real = os.fsync
 
@@ -60,7 +56,6 @@ class Copy(unittest.TestCase):
             self.assertIn(self.ident(d), synced, "%s is synced: %s" % (d, why))
 
     def test_a_copy_into_directories_that_are_there_syncs_them_and_their_parents(self):
-        # runs-kept/ID made by a copy that was killed before it synced their parents: the next copy syncs them, since it cannot tell
         kept = self.state / "runs-kept" / RID
         kept.mkdir(parents=True, mode=0o700)
         rc, synced = self.copy_synced(b"b.txt")
@@ -70,7 +65,7 @@ class Copy(unittest.TestCase):
             self.assertIn(self.ident(d), synced, "%s is synced although the copy did not make what is in it" % d)
 
     def test_a_copy_under_another_name_changes_nothing_of_the_source(self):
-        # clean compares the ctime of each file of a run with that before its archive was made: a link to the source would change it
+        # clean compares each file's ctime with that before its archive was made: a link to the source would change it
         src = self.out / "sub" / "a.txt"
         paths = src, src.parent, self.out
         before = [os.lstat(p) for p in paths]
@@ -121,7 +116,6 @@ class Copy(unittest.TestCase):
 
 
 class SyncKept(unittest.TestCase):
-    """keep_files.py sync: a copy that runs-kept holds already, which a clean keeps in place of copying it again, is made as durable as a copy."""
 
     def setUp(self):
         import hashlib
@@ -133,7 +127,6 @@ class SyncKept(unittest.TestCase):
         self.sha = hashlib.sha256(b"precious\n").hexdigest()
 
     def run_sync(self, rel="sub/a.txt", sha=None, fsync=None):
-        """(exit status, standard error, the (device, inode, is a directory) of each descriptor synced) of keep_files.py sync."""
         synced, real, err = [], os.fsync, io.StringIO()
 
         def record(fd):
@@ -146,7 +139,6 @@ class SyncKept(unittest.TestCase):
         return rc, err.getvalue(), synced
 
     def test_the_file_its_directory_and_the_parent_of_each_directory_on_its_way_are_synced(self):
-        # a copy killed after its rename and before its directory sync left the name: nothing proves it durable but a sync now
         rc, err, synced = self.run_sync()
         self.assertEqual((rc, err), (0, ""))
         self.assertIn(Copy.ident(self.kept / "sub" / "a.txt"), synced, "the file is synced")
@@ -197,7 +189,6 @@ class Inventory(unittest.TestCase):
         (self.out / "sub").mkdir(parents=True)
 
     def inventory(self, limit=LIMIT):
-        """(exit status, [(rel, size, sha)], the end of the list, standard error) of keep_files.py inventory LIMIT OUT."""
         r, w = os.pipe()
         err = io.StringIO()
         saved = os.dup(1)
@@ -234,7 +225,6 @@ class Inventory(unittest.TestCase):
         self.assertEqual(end, (b"", b"3", b"end"))
 
     def test_no_more_than_the_limit_and_one_byte_is_read_of_a_file_that_grows_past_it(self):
-        # the size taken says the file is within the limit; its bytes say otherwise (it grew after its size was taken)
         (self.out / "grow.bin").write_bytes(b"z" * (5 * self.LIMIT))
         real_fstat, real_read, got = os.fstat, os.read, []
 

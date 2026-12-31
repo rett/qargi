@@ -3,23 +3,22 @@
 description is in exactly one place of the table (a row, reads or unclassed), so a new verb fails here until somebody classes it; the ask rows are the verbs that take the owner's words; the verbs only a terminal runs have a row of class terminal; a shell script that checks a plan token, and every plan that is
 kept, belong to a verb with a row; what the table says runs by itself is a verb that takes no words or applies with its token alone, or names the form; a missing row, an unknown class and an
 unreadable table mean ask; the help topic names every verb of the table. Offline. Run: python3 tests/test_approvals.py"""
-import hermetic  # noqa: F401  (first: scrubs the caller's environment)
+import hermetic
 import json, os, re, shutil, sys, tempfile, unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LIB = os.path.join(ROOT, "lib")
 sys.path.insert(0, LIB)
-import approvals as A  # noqa: E402
-import commands as C  # noqa: E402
-import finish_auto  # noqa: E402
-import rolecard as RC  # noqa: E402
+import approvals as A
+import commands as C
+import finish_auto
+import rolecard as RC
 
 DOC = A.load()
 AT_A_TERMINAL = {"prefs set", "prefs unset"}     # at the terminal only for a change that asks less, and not on the lead's card
 
 
 def described():
-    """{verb: the options the command description gives it}, with the action of a verb that reads which writes (C.ACTOR_WORDS) as a verb of its own"""
     out = {}
     for area, spec in C.COMMANDS.items():
         verbs = spec.get("verbs")
@@ -69,7 +68,7 @@ class Table(unittest.TestCase):
         text = "; ".join(A.lead_asks(DOC))
         for need in ("budget_cents", "project init", "gate merge", "render", "cloud account", "skill"):
             self.assertIn(need, text)
-        for gone in ("test_command", "local clean"):            # the verb asks for these itself now: a change of the checks, and a discard that cannot be archived
+        for gone in ("test_command", "local clean"):
             self.assertNotIn(gone, text)
         self.assertIn("test_command", DOC["verbs"]["project set"]["why"])
         self.assertIn("once archived", DOC["verbs"]["local clean"]["go"])
@@ -93,7 +92,7 @@ class Table(unittest.TestCase):
                 with open(os.path.join(LIB, f), encoding="utf-8") as h:
                     found |= set(re.findall(r'(?m)^[^#\n]*\bneed_go_plan "\$\w+" "([a-z -]+)"', h.read()))
         self.assertEqual({v for v in found if A.class_of(DOC, v) == "go"}, with_token())
-        self.assertEqual({v for v in found if A.class_of(DOC, v) != "go"}, {"local clean"})     # one form of it still takes the words
+        self.assertEqual({v for v in found if A.class_of(DOC, v) != "go"}, {"local clean"})
         self.assertLessEqual(with_token(), of_class("go"))
         for v in with_token():
             helps = {o["flag"]: o["help"] for o in C.COMMANDS[v.split()[0]]["verbs"][v.split()[1]]["opts"]}
@@ -148,7 +147,6 @@ class Reading(unittest.TestCase):
         self.assertEqual(tuple(DOC["verbs"]["feature finish"]["checks"]), finish_auto.CHECKS)
 
     def test_what_a_table_asks_less_than_another(self):
-        """One change each way: what asks less is named, what asks the same or more is not."""
         def less(change):
             new = json.loads(json.dumps(DOC))
             change(new, new["verbs"])

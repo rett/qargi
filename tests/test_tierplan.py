@@ -1,15 +1,10 @@
 #!/usr/bin/env python3
-"""Memory tiers, slice 2: writing a tier. `qargi memory init TIER` and `qargi memory move PATH --from T --to T` (lib/tierwrite.sh,
-planned and applied by lib/tierplan.py), and the plan helpers they share with `memplan split`. Offline: tempdir QARGI_HOME,
-QARGI_CONF and QARGI_STATE, directories for the dir tiers, a JSONL fixture (QARGI_CANON_FIXTURE_DIR) for the cloud tier and a
-fake `ant` that only answers `auth status` (the fixture is the store). The fixtures and the Env come from test_tiers.py.
-Run: python3 tests/test_tierplan.py"""
-import hermetic  # noqa: F401  (first: scrubs the caller's environment)
+import hermetic
 import json, os, re, shutil, subprocess, sys, unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-from test_tiers import Env, NOTE, P, STORE, seed_files, put, snapshot  # noqa: E402
+from test_tiers import Env, NOTE, P, STORE, seed_files, put, snapshot
 LIB = os.path.join(HERE, "..", "lib")
 TIERPLAN = os.path.join(LIB, "tierplan.py")
 MEMPLAN = os.path.join(LIB, "memplan.py")
@@ -38,7 +33,7 @@ class Base(unittest.TestCase):
     def mk(self, **kw):
         e = Env(**kw)
         self.addCleanup(e.cleanup)
-        bindir = os.path.join(e.tmp, "bin")                       # a fake ant: logged in, and nothing else
+        bindir = os.path.join(e.tmp, "bin")
         os.makedirs(bindir)
         with open(os.path.join(bindir, "ant"), "w") as f:
             f.write("#!/bin/sh\nexit 0\n")
@@ -78,7 +73,7 @@ class Init(Base):
         before = e.snap()
         r = e.qargi("memory", "init", "shared", "--project", P)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        # the sentence on a line of its own, the token line in full as the last line (so --json reads the token)
+        # the token line in full is last, so --json reads the token
         self.assertRegex(r.stdout, r"(?m)^plan only, nothing was changed$")
         self.assertRegex(r.stdout.rstrip("\n").split("\n")[-1], r"\Aplan token: [0-9a-f]{12}   \(apply with: --plan [0-9a-f]{12} --approved \"\.\.\.\"\)\Z")
         self.assertEqual(e.snap(), before)
@@ -93,7 +88,7 @@ class Init(Base):
         r = e.qargi("memory", "init", "shared", "--project", P, "--plan", "000000000000", "--approved", "test")
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
         self.assertFalse(os.path.exists(e.d("shared")))
-        r = e.qargi("memory", "init", "shared", "--project", P, "--approved", "test")        # --approved without --plan
+        r = e.qargi("memory", "init", "shared", "--project", P, "--approved", "test")
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
         self.assertFalse(os.path.exists(e.d("shared")))
 
@@ -119,7 +114,7 @@ class Init(Base):
         self.assertRegex(files_under(e.d("project"))["/CANON.md"], r"(?m)^project: demo$")
         self.assertRegex(files_under(e.d("system"))["/CANON.md"], r"(?m)^project: system$")
         for t in ("project", "system"):
-            self.assertEqual(os.stat(e.d(t)).st_mode & 0o777, 0o700, t)         # created with umask 077
+            self.assertEqual(os.stat(e.d(t)).st_mode & 0o777, 0o700, t)
 
     def test_the_audit_log_records_the_plan_and_that_it_was_applied(self):
         e = self.mk()
@@ -197,17 +192,17 @@ class Init(Base):
 
     def test_overlapping_locations_are_refused(self):
         base = None
-        for inner in ("/inner", ""):                                  # nested, then the very same directory
+        for inner in ("/inner", ""):
             e = self.mk()
             base = os.path.join(e.tmp, "ov")
             e.write_answers(dict(e.answers, memory=dict(e.answers["memory"], tiers={"shared": {"path": base}, "system": {"path": base + inner}})))
-            for tier in ("shared", "system"):                         # the answers overlap, so neither tier may be created
+            for tier in ("shared", "system"):
                 r = e.qargi("memory", "init", tier, "--project", P)
                 self.assertEqual(r.returncode, 1, (inner, tier, r.stdout + r.stderr))
                 self.assertFalse(os.path.exists(base), (inner, tier))
 
     def test_the_repo_tier_needs_a_git_checkout(self):
-        e = self.mk()                                                 # the repo directory is not a git work tree
+        e = self.mk()
         r = e.qargi("memory", "init", "repo", "--project", P)
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
         self.assertFalse(os.path.exists(e.d("repo")))
@@ -248,11 +243,10 @@ class Init(Base):
         self.assertIn("?? qargi/memory/CANON.md", st)
         self.assertEqual(git(e.repo, "rev-parse", "HEAD").stdout, head)
         self.assertEqual(git(e.repo, "log", "--oneline").stdout.count("\n"), 1)
-        self.assertEqual(git(e.repo, "diff", "--cached", "--name-only").stdout, "")     # and nothing staged either
+        self.assertEqual(git(e.repo, "diff", "--cached", "--name-only").stdout, "")
 
 
 class Worktree(Base):
-    """--worktree DIR: the repo tier is written into another worktree of the project's repository, and the plan says where to commit it."""
     def test_init_writes_into_the_worktree_and_names_the_branch_to_commit_on(self):
         e = self.mk()
         wt = self.wt(e)
@@ -302,7 +296,6 @@ class Worktree(Base):
 
 
 class Plans(Base):
-    """The plan helper on its own: lib/tierplan.py plan-init|plan-move|show|apply, exit 1 for a refusal and 2 for usage."""
     def run_plan(self, e, *args):
         return subprocess.run([sys.executable, "-I", TIERPLAN, *args], capture_output=True, text=True, env=e.env)
 
@@ -312,7 +305,7 @@ class Plans(Base):
         r = self.run_plan(e, "plan-init", "shared", "--project", P, "--out", f)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertTrue(os.path.isfile(f))
-        self.assertFalse(os.path.exists(e.d("shared")))               # planning writes the plan file only
+        self.assertFalse(os.path.exists(e.d("shared")))
         r = self.run_plan(e, "show", f)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn("/CANON.md", r.stdout)
@@ -328,13 +321,12 @@ class Plans(Base):
         r = self.run_plan(e, "plan-init", "cloud", "--project", P, "--out", f)
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
         self.assertFalse(os.path.exists(f))
-        r = self.run_plan(e, "plan-move", "/shared/a.md", "--from", "project", "--to", "shared", "--project", P, "--out", f)    # neither tier exists
+        r = self.run_plan(e, "plan-move", "/shared/a.md", "--from", "project", "--to", "shared", "--project", P, "--out", f)
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
         self.assertFalse(os.path.exists(f))
 
 
 class Move(Base):
-    """Two present tiers (project, shared) holding canon stores; notes live in the project tier."""
     def two(self, extra=None, cloud=None):
         e = self.mk()
         proj = seed_files(P)
@@ -364,7 +356,7 @@ class Move(Base):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertRegex(r.stdout, r"(?m)^plan only, nothing was changed$")
         self.assertRegex(r.stdout.rstrip("\n").split("\n")[-1], r"\Aplan token: [0-9a-f]{12}   \(apply with: ")
-        self.assertIn("WARNING: tier cloud unreachable; collisions with it not checked", r.stdout + r.stderr)    # no fixture for the store
+        self.assertIn("WARNING: tier cloud unreachable; collisions with it not checked", r.stdout + r.stderr)
         self.assertEqual(e.snap(), before)
 
     def test_one_note_moves_with_its_provenance_and_its_index_row(self):
@@ -380,11 +372,11 @@ class Move(Base):
         arch = [p for p in src if re.match(r"/_archive/%s/roles/build/r\.md$" % DATE, p)]
         self.assertEqual(len(arch), 1, sorted(src))
         self.assertRegex(src[arch[0]], r"archived from /roles/build/r\.md@[0-9a-f]{12} on %s" % DATE)
-        self.assertIn("Verified: 2026-10-27 by test", src[arch[0]])      # the archived text is the note, not a stub
+        self.assertIn("Verified: 2026-10-27 by test", src[arch[0]])
         self.assertEqual(old.count("Kind: sandbox"), src[arch[0]].count("Kind: sandbox"))
         self.assertRegex(dst["/roles/build/INDEX.md"], r"(?m)^\| r\.md \|[^|\n]*\| always \|$")
         self.assertNotRegex(src["/roles/build/INDEX.md"], r"(?m)^\| r\.md \|")
-        self.assertRegex(src["/roles/build/INDEX.md"], r"(?m)^\| sub/a\.md \|")       # the other rows stay
+        self.assertRegex(src["/roles/build/INDEX.md"], r"(?m)^\| sub/a\.md \|")
         c = e.qargi("memory", "check", "--project", P)
         self.assertEqual(c.returncode, 0, c.stdout + c.stderr)
 
@@ -398,7 +390,7 @@ class Move(Base):
             self.assertTrue([p for p in src if re.match(r"/_archive/%s/roles/build/sub/%s\.md$" % (DATE, n), p)])
             self.assertRegex(dst["/roles/build/INDEX.md"], r"(?m)^\| sub/%s\.md \|" % n)
             self.assertNotRegex(src["/roles/build/INDEX.md"], r"(?m)^\| sub/%s\.md \|" % n)
-        self.assertIn("/roles/build/r.md", src)                           # a sibling outside the prefix stays
+        self.assertIn("/roles/build/r.md", src)
 
     def test_a_prefix_picks_notes_only(self):
         e = self.two({"/roles/build/tools/t.md": "# t\n", "/_archive/2026-01-01/roles/build/old.md": NOTE, "/_conflicts/2026-01-01/shared/c.md": NOTE})
@@ -407,13 +399,13 @@ class Move(Base):
         self.assertIn("/roles/build/r.md", dst)
         self.assertNotIn("/roles/build/tools/t.md", dst)
         self.assertIn("/roles/build/tools/t.md", src)
-        self.assertIn("/roles/build/INDEX.md", src)                       # the source keeps its index
-        self.assertNotRegex(dst["/roles/build/INDEX.md"], r"INDEX\.md \|")  # and the target does not get the source's index as a row
+        self.assertIn("/roles/build/INDEX.md", src)
+        self.assertNotRegex(dst["/roles/build/INDEX.md"], r"INDEX\.md \|")
         self.assertIn("/_archive/2026-01-01/roles/build/old.md", src)
         self.assertNotIn("/_archive/2026-01-01/roles/build/old.md", dst)
         self.assertNotIn("/_conflicts/2026-01-01/shared/c.md", dst)
         self.assertIn("/_conflicts/2026-01-01/shared/c.md", src)
-        self.assertIn("project: shared", dst["/CANON.md"])                # the target keeps its own marker
+        self.assertIn("project: shared", dst["/CANON.md"])
 
     def test_a_missing_target_index_is_created_from_the_seed(self):
         e = self.two()
@@ -440,7 +432,7 @@ class Move(Base):
         r = self.plan(e, "/roles/build/r.md", "project", "system")
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
         self.assertIn("tier system is missing: qargi memory init system", r.stdout + r.stderr)
-        r = self.plan(e, "/roles/build/r.md", "project", "cloud")        # the store has no fixture: unreachable
+        r = self.plan(e, "/roles/build/r.md", "project", "cloud")
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
         self.assertRegex(r.stdout + r.stderr, r"tier cloud is unreachable|unreachable \(")
         self.assertEqual(self.plan(e, "/roles/build/r.md", "project", "frobnicate").returncode, 2)
@@ -454,7 +446,7 @@ class Move(Base):
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
         self.assertIn("refused: /roles/build/r.md is also in tier shared; resolve it first (qargi memory check)", r.stdout + r.stderr)
         self.assertEqual(e.snap(), before)
-        r = self.plan(e, "/roles/build")                                  # one colliding note refuses the whole prefix
+        r = self.plan(e, "/roles/build")
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
         self.assertEqual(e.snap(), before)
 
@@ -475,13 +467,13 @@ class Move(Base):
         self.assertTrue(os.path.isfile(f), "plan-move wrote no plan file")
         with open(f) as h:
             plan = json.load(h)
-        self.assertIn("/roles/build/r.md", plan["source"]["expect"])      # the digests the plan read of the source
+        self.assertIn("/roles/build/r.md", plan["source"]["expect"])
         put(e.d("project"), {"/roles/build/r.md": NOTE + "\nedited after the plan\n"})
         before = e.snap()
         r = subprocess.run([sys.executable, "-I", TIERPLAN, "apply", f], capture_output=True, text=True, env=e.env)
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
         self.assertRegex(r.stdout + r.stderr, r"changed since the plan was made|plan again")
-        self.assertEqual(e.snap(), before)                                # neither tier was written
+        self.assertEqual(e.snap(), before)
 
     def test_a_stale_plan_through_the_verb_is_not_applied(self):
         e = self.two()
@@ -548,7 +540,6 @@ class Move(Base):
 
 
 class SplitUnchanged(Base):
-    """`memplan split` is refactored (archive_ops); what it plans stays the same."""
     def test_split_with_archive_keeps_its_plan(self):
         e = self.mk()
         src, dst, out = (os.path.join(e.tmp, n) for n in ("src", "dst", "plan.json"))
