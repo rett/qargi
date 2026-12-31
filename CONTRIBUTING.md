@@ -90,7 +90,8 @@ the same. A step's phase follows its budget in `tests/suite.txt`, not its record
 Tiers: `fast` is a quick run that has every area in it (about a minute); `full` steps run only in the whole run. `-j N` sets how many
 steps run at once (default: the CPUs); the verdict is the same at every `-j`, and `-j 1` is the serial run. A step marked `serial` runs
 alone after the others. A shard is one of K parts of the selected steps, dealt longest first to the least loaded part by the recorded
-duration of a step (`--durations FILE`) or else its budget.
+duration of a step (`--durations FILE`) or else its budget. Within a phase the steps start longest first, by the durations of `--durations` or else of
+`tests/durations.txt` (a budget can be a fraction of what a step takes, and a long step started late runs on alone at the end).
 
 Adding a step: put the test in `tests/`, add a line to `tests/suite.txt` with its tier (`fast` only for a step of a few seconds
 that covers an area the other fast steps do not), `par` unless it cannot run beside others, a timeout (several times the budget),
