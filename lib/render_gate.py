@@ -63,7 +63,7 @@ SECTION_10_CODES = frozenset("""
 
 class OwnerAlert(GateError):
     """A check of section 12 failed: the stop is journaled, and refuses every further launch until the broker acknowledges it. VERDICT is the verifier's result,
-    STOP the signed render-stop/1, SENT whether it reached the broker, ACKNOWLEDGED whether every stop the gate holds is acknowledged."""
+    STOP the signed render-stop/1, SENT is false when the broker could not be reached, ACKNOWLEDGED whether every stop the gate holds is acknowledged."""
 
     def __init__(self, verdict, outcome):
         super().__init__(verdict["code"], "a check of section 12 failed at sequence %s; render-stop/1 %s; the owner must look"
@@ -225,7 +225,7 @@ def parse_time(s):
 
 
 def validate(value, spec, path="$"):
-    """Raises SchemaError naming the path, never another exception."""
+    """Raises SchemaError for any VALUE that does not fit, never another exception."""
     kind = spec[0]
 
     def fail(msg="invalid"):
@@ -751,7 +751,7 @@ def build_output(key, ref, attempt_id, slot, issued_at=None):
 
 
 def build_stop(key, ref, code, at_sequence=None, evidence_sha256=None, issued_at=None):
-    """AT_SEQUENCE is kept only when it is a valid positive wire integer, else null, so the broker always accepts the stop."""
+    """AT_SEQUENCE is kept only when it is a valid positive wire integer, else null: it may come from a record the broker got wrong."""
     return _signed(key, {"format": "render-stop/1", "envelope": ref, "code": code, "at_sequence": wire_sequence(at_sequence),
                          "evidence_sha256": evidence_sha256, "issued_at": issued_at or now()}, "render-stop/1")
 
@@ -796,8 +796,8 @@ class JournalView:
 
 
 class Journal:
-    """The append-only journal of one envelope. A line is fsynced before journal.head counts it, and nothing beyond the count is sent. A failed write or fsync refuses
-    every further use in this process (STATE_UNSYNCED): Linux may report a failed fsync once and then call the pages clean, so a retry cannot trust what it reads
+    """The append-only journal of one envelope. A line is fsynced before journal.head counts it, and no launch beyond the count is sent. A failed write or fsync of a line refuses
+    every further use of this Gate (STATE_UNSYNCED): Linux may report a failed fsync once and then call the pages clean, so a retry cannot trust what it reads
     back. Reading checks every line, chain link and signature; any failure refuses the whole journal (JOURNAL_CORRUPT)."""
 
     def __init__(self, envdir, ref, gate_public):
@@ -1036,9 +1036,9 @@ def _b64_length(size):
 
 def verify_receipts(*, broker_public, envelope, journal, held, stream, history=None, delivered=(), known=None, want=None):
     """The checks of section 12, in their order; the first failure decides the code: 1 signature, 2 schema, 3 envelope, 4 sequence (gaps filled from HISTORY),
-    5 journal, 6 delivered bytes. HELD is updated in place. Nothing a receipt says is used before steps 1 to 3 pass for it, and a history that fails never
-    replaces the code of a failing live receipt. Verdict: ok, stopped-by-broker, stop (send render-stop/1), or pending (the broker cannot be reached: nothing
-    past the gap is taken). Never raises on what the broker sent."""
+    5 journal, 6 delivered bytes. HELD is updated in place. A receipt that fails steps 1 to 3 is never taken, and a history that cannot be read never
+    replaces the code of a failing live receipt. KNOWN pins sequences to digests; WANT is a sequence that HELD must reach. Verdict: ok, stopped-by-broker,
+    stop (send render-stop/1), or pending (the broker cannot be reached: nothing of STREAM is taken). Never raises on what the broker sent."""
     return _verify(broker_public=broker_public, envelope=envelope, journal=journal, held=held, stream=stream, history=history,
                    delivered=delivered, known=known, want=want)[0]
 
@@ -1251,8 +1251,8 @@ def _remove_dir(parent, name):
 
 
 class Gate:
-    """The gate for one owner-signed envelope and one broker. Every method holds the envelope's lock through the request, the reply and its checks. When a check
-    fails, the stop is journaled, then sent, then OwnerAlert raised. The state directory is renamed into place whole, so one that exists has all its files."""
+    """The gate for one owner-signed envelope and one broker. A method that asks the broker holds the envelope's lock through the request,
+    the reply and its checks. When a check fails, the stop is journaled, then sent, then OwnerAlert raised. The state directory is renamed into place whole, so one that exists has all its files."""
 
     def __init__(self, key, envelope, broker_key, broker, state=None):
         """ENVELOPE: a record verify_envelope accepted. BROKER_KEY: {"key_id", "public"} (base64), which the envelope must name."""
@@ -1373,7 +1373,7 @@ class Gate:
         return {"decision": gate_rule(True), "launch": record, "answer": self._checked(answer)}
 
     def _checked(self, answer):
-        """Only what passed the checks: {"answer", "code", "next_sequence", "receipts", "verdict"}; nothing else of the answer is passed on."""
+        """The receipts that passed and the verdict; of the rest only answer, code and next_sequence are passed on, which nothing signs."""
         stream = answer.get("receipts", []) if isinstance(answer, dict) else None
         verdict = self._audit(stream)
         self._alert_if_stop(verdict)
@@ -1424,7 +1424,7 @@ class Gate:
             return verdict
 
     def _audit(self, stream, delivered=(), stop_reply=None):
-        """Under the lock. The journal is written before the state that depends on it. Sends nothing; returns the verdict."""
+        """Under the lock. The journal is written before the state that depends on it. Sends no stop, but may ask for the history."""
         v = self._load()
         held = dict(v.held)
         before = max(held) if held else 0

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Owner signatures: the one place qargi accepts the owner's keys (hardware sk keys or a software ssh-ed25519 key) and verifies what they sign. The automated
-signers keep parsers of their own, which refuse sk types. No environment variable relocates or loosens anything here.
+signers keep parsers of their own, which refuse sk types. No environment variable moves /etc/qargi/owner_signers, ssh-keygen or git; QARGI_HOME moves only
+the home file, which every receipt marks unprotected.
 
 OpenSSH does not enforce the flags of an SSHSIG: `ssh-keygen -Y verify` accepts an sk signature with none, so POLICY's masks are checked here, on the
 bytes it authenticated.
@@ -909,7 +910,7 @@ def _git_read(git, git_dir, args, stdin, home, oid):
 
 
 def _read_object(git, git_dir, oid, home):
-    """(object format, type, raw bytes). The id is recomputed from the bytes and must be OID, so a substituted object does not pass; a grafts file refuses."""
+    """(object format, type, raw bytes). The id is recomputed from the bytes and must be OID, so a substituted object does not pass; a grafts file that is not empty refuses."""
     lines = _git_read(git, git_dir, ["rev-parse", "--show-object-format", "--git-path", "info/grafts"], b"", home, oid).split(b"\n")
     if len(lines) != 3 or lines[2] != b"":
         _object_error("object-read", oid, "git rev-parse did not answer with the object format and the grafts path")
@@ -1360,7 +1361,7 @@ def _git_dir(p):
 
 
 def _software_rules(path, real, st, cipher, ctx):
-    """Encrypted, this user's, one link, mode 0600 or stricter, outside every repository, run and qargi directory; else owner-key-unprotected."""
+    """Encrypted, one link, mode 0600 or stricter, outside every repository, run and qargi directory; else owner-key-unprotected."""
     def no(why):
         raise OwnerSigError("owner-key-unprotected", "the software owner key %s %s (R13: passphrase-encrypted, mode 0600, outside every "
                             "work tree, run directory and qargi directory)" % (path, why))
@@ -1611,7 +1612,8 @@ def canonical_armor(armored):
 
 
 def accept(namespace, payload, armored, *, signers, principal, application=None, environ, git_object=False, now=None, context=None):
-    """(canonical armour, receipt) of a signature made on another machine: every check of sign() but those of its terminal and key file. CONTEXT is for tests only."""
+    """(canonical armour, receipt) of a signature made on another machine: the checks of sign() without those of its terminal, its key file, the automated keys
+    (read_signers() refuses them) and the name of a release file. CONTEXT is for tests only."""
     if not isinstance(signers, Signers):
         raise OwnerSigError("usage", "signers is a snapshot from read_signers()")
     if not isinstance(payload, (bytes, bytearray)):

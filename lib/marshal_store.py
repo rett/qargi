@@ -99,7 +99,8 @@ class Ctx:
             self.be.dry, self.be.persist = True, False        # the cache of the remote records is read, never written
 
     def set_instance(self, a):
-        """Made only by a verb that writes a record. A malformed file or an invalid QARGI_INSTANCE is a refusal on every verb; a moved state is one on a write only."""
+        """Made only by a verb that writes a record, check --renew among them. A malformed file or an invalid QARGI_INSTANCE is a refusal on every verb;
+        a moved state is one on a write only."""
         inst = instance_mod()
         writes = (self.verb in WRITE_VERBS or (self.verb == "check" and bool(getattr(a, "renew", False)))) and not self.no_write and not refs_mod().in_member_run()
         try:
@@ -527,13 +528,13 @@ def soft_rec(path, ctx=None):
         return None
 
 
-STEPS = 3000                # commits one read of the cache looks at, in all: a forger's chains are not free
-WALK = 200                  # commits looked at under a head for the newest valid record: a lead's renewals make the chain long
+STEPS = 3000                # commits that descends() compares in one read of the cache, for all names: a forger's chains are not free
+WALK = 200                  # commits looked at under one head: a lead's renewals make the chain long
 
 
 class Snap:
-    """feats is what a reader shows, base what a write builds on (the last accepted record when the head is not one). Entries carry _oid (the head, which
-    a push leases), _acc (the oid the content comes from) and, with integrity on, _tag, _why and _signer."""
+    """feats is what a reader shows, base what a write builds on; with integrity on, both have an accepted record in the place
+    of a head that is refused. Entries carry _oid (the head, which a push leases), _acc (the oid the content comes from) and, with integrity on, _tag, _why and _signer."""
     def __init__(self, feats, done, bad, why, bad_done=frozenset(), base=None):
         self.feats, self.done, self.bad, self.why, self.bad_done = feats, done, bad, why, bad_done
         self.base = feats if base is None else base
@@ -762,7 +763,7 @@ def checked_signer(R, ctx):
 
 class RefsBackend:
     """The project's own refs/qargi/ is the cache; the local file keeps the flock and a claim that has not reached the remote (provisional). The lease is the
-    time an oid stayed unchanged on THIS machine's monotonic clock, never a wall-clock comparison. A read verb never pushes."""
+    time an oid stayed unchanged on THIS machine's monotonic clock, never a wall-clock comparison. Only check --renew makes a read verb push."""
     refs = True
     doubts = {}
     ghost_fix = False
@@ -775,7 +776,7 @@ class RefsBackend:
         self.remote = remote
         self.integrity = integrity
         self.member = self.R.in_member_run()
-        # a dry run reads like a member does: it moves no high-water mark, rewrites no observed cache and creates no lock file
+        # a dry run, like a member run, moves no high-water mark and rewrites no observed cache; it creates no lock file either
         self.dry = os.environ.get("QARGI_DRY") == "1"
         self.persist = not (self.member or self.dry)
         self.snap = None
@@ -801,7 +802,7 @@ class RefsBackend:
         return lk
 
     def load(self, ctx, fetch):
-        """snap.why is None when the remote was checked."""
+        """Why the fetch failed, or None; also None when FETCH is false (remote_of() tells the two apart)."""
         R = self.R
         if not ctx.repo:
             raise Refuse("the shared refs backend needs the project's repository (repo.path)")
@@ -1226,7 +1227,7 @@ def overlaps(ctx, name, files_cache):
 
 
 def registry_lines(ctx):
-    """One record per run directory (its last line wins), for this repository only; a line that names no repository, or a URL, is kept."""
+    """One record per run directory (its last line wins), for this repository only; a line that names no repository is kept."""
     p = os.path.join(ctx.state, "local-runs.jsonl")
     try:
         lines = open(p).read().splitlines()
@@ -2075,7 +2076,7 @@ def shown_url(url):
 
 
 def enable_facts(a):
-    """The facts of the plan as a dict; refuses in the order the checks stand. Changes nothing."""
+    """The facts of the plan as a dict. Changes nothing."""
     R, inst = refs_mod(), instance_mod()
     sw = R.switch_load(a.state, a.project)
     old_switch = bool(sw) and sw.get("switch") != R.SWITCH_V

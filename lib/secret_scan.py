@@ -2,7 +2,8 @@
 """qargi secret-scan: scan commits or a tree for secrets with gitleaks and check every finding against the project's allowlist.
 
 secret_scan.py [--project P] (--range A..B | --commit C | --tree DIR) [--allow FILE] [--json]
-Exit 0 pass, 1 fail, 2 a wrong call; the last line of standard output is the verdict. A scan that did not run, or did not read everything, is a fail.
+Exit 0 pass, 1 fail, 2 a wrong call (on standard error only). The last line of standard output is the verdict; with --json it is one object.
+A scan that did not run, or did not read everything, is a fail.
 No secret is ever printed, and nothing in the scanned repository (configuration, ignore file, inline comment) can allow a finding.
 
 An allowlist line is `key PATH SHA256:FINGERPRINT SHA256HEX` (one private key file of exactly these bytes) or `finding COMMIT:FILE:RULE:LINE`."""
@@ -212,8 +213,8 @@ def _resolve(repo, rev):
 
 
 def _graft_file(repo):
-    """The graft file when it is there and not empty, else None; a place that cannot be read counts. GIT_NO_REPLACE_OBJECTS does not turn grafts off, and one could
-    hide an octopus merge from the refusal."""
+    """The path of the graft file, or None when it is absent or an empty regular file; anything else there counts.
+    GIT_NO_REPLACE_OBJECTS does not turn grafts off, and one could hide an octopus merge from the refusal."""
     r = _git(repo, *"rev-parse --path-format=absolute --git-path info/grafts".split(), check=False)
     path = r.stdout.decode("utf-8", "surrogateescape").strip()
     if r.returncode != 0 or not path:
@@ -576,7 +577,8 @@ def _passed_over_by_name(name):
 
 
 def _passed_over_by_content(fd, size):
-    """The chunks as gitleaks reads them until the first newline: CHUNK bytes (or what its bufio buffer holds), then a read ahead of up to PEEK bytes to two newlines."""
+    """Why gitleaks passes the file over, or None. The type of each chunk is asked, as gitleaks reads them until the first newline:
+    CHUNK bytes (or what its bufio buffer holds), then a read ahead of up to PEEK bytes to two newlines."""
     pos = fetched = 0
     while pos < size:
         buffered = fetched - pos
@@ -695,7 +697,7 @@ def _key_entries(allow, repo, tree, revs, private):
 
 
 def _blob(fd, repo, tree):
-    """The blob at the finding's commit, or the file in the tree (not through a symbolic link)."""
+    """The blob at the finding's commit, or the file in the tree (its last name not a symbolic link)."""
     if tree:
         try:
             fdesc = os.open(os.path.join(tree, fd.file), os.O_RDONLY | os.O_NOFOLLOW)
