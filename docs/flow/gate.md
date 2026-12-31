@@ -36,6 +36,8 @@ The commit id, the branch names, the time, the host and the sandbox profile are 
 
 The tree, the base and the trust set are read from the objects as stored. Every git command of the gate runs with `--no-replace-objects` (the caller's `GIT_*` variables are removed first), so a replace ref (`git replace`) never puts another commit, tree or blob in place of the subject's. A graft file changes the parents git reads whatever that setting says, so every verb refuses a repository whose graft file (`.git/info/grafts`) is not empty, with exit 2 and nothing written, as `qargi feature finish` does.
 
+The gate's git calls on your repository and its remote run no hook and never ask at a terminal: a remote that wants a password fails instead of waiting. One call takes at most 120 seconds. Your git configuration stays in force for the remote, its address and its sign-in included. A fetch goes to a private ref below `refs/check-record/fetch/`, which is deleted again before the call returns, and fetches no tag and no submodule.
+
 ## The checks file
 
 One step per line, `NAME COMMAND`, with `#` comment lines and `!ignored PATH` lines. The file is printable ASCII and LF only, at most 65536 bytes, with at least one step and unique step names. A step runs as `bash -e -o pipefail -c COMMAND` (`sh -e -c COMMAND` where there is no bash), with its working directory at the root of a private clone. The shell's `-e` does not apply inside `if`, `&&` and the like, so a check that needs certainty is a script that tests each status itself.
