@@ -5,7 +5,7 @@ packs_audit.py store accept|unaccept FILE SCOPE PROJECT NAME [HASH PATH APPROVED
 packs_audit.py inventory INPUTS [--json] | archive-plan INPUTS TOKENFILE | archive-apply INPUTS TOKEN WORDS
 Exit 3: the provider cannot serve an audit. A provider's settings are only read, never written. Skills are compared with strict_hash; lib.hash and lib.approved are the
 shell's content_hash, which does not see links. The top-level .pack.json of a library pack is qargi's record, a deeper one is content.
-The archive moves only untracked, unmanaged paths reached through no link, records each move before it happens and deletes nothing."""
+The archive moves only untracked, unmanaged paths reached through no link and deletes nothing; archive.json is written before the first move and after each one."""
 import errno
 import hashlib
 import json

@@ -1,9 +1,5 @@
-"""What a scope entry accepts, in one place: the matcher that takes or refuses a member's path (qargi review check, review widen, the import of a draft from
-a run) and the question the run plan asks before any member starts, whether two entries can accept one path (qargi flow plan check).
-
-An entry with `*`, `?` or `[` is a glob matched against the whole path by fnmatch, so `*` and `?` match a `/` as well: `lib/*.py` accepts `lib/sub/a.py`.
-Any other entry is a path that accepts itself and everything beneath it, whatever else it holds (a brace, a backslash). One leading `./` is dropped.
-Standard library only; reads nothing."""
+"""What a scope entry accepts, for the review of a member's paths and the run plan. An entry with `*`, `?` or `[` is a glob in which `*` and `?` match a `/` as well
+(`lib/*.py` accepts `lib/sub/a.py`); any other accepts itself and everything beneath it. One leading `./` is dropped."""
 import fnmatch
 import functools
 
@@ -20,7 +16,6 @@ def is_glob(entry):
 
 
 def in_scope(path, scope):
-    """Whether an entry of scope accepts path."""
     for entry in map(bare, scope):
         if is_glob(entry):
             if fnmatch.fnmatchcase(path, entry):
@@ -32,8 +27,7 @@ def in_scope(path, scope):
 
 @functools.lru_cache(maxsize=4096)
 def forms(entry):
-    """The patterns an entry stands for, each a tuple of parts: a `*`, or a part that matches one character (the character, `?` or a `[...]` class), every
-    part an fnmatch pattern of its own. A glob is one pattern; a path is two, itself and what lies beneath it."""
+    """Tuples of parts: a `*`, or a part that matches one character. A path is two patterns, itself and what lies beneath it."""
     entry = bare(entry)
     if not is_glob(entry):
         path = tuple(entry.rstrip("/"))
@@ -57,14 +51,14 @@ def plain(part):
 
 
 def share_character(a, b):
-    """Whether one character can match both parts. Two parts that are both `?` or a class are taken to share one."""
+    """Two parts that are both `?` or a class are taken to share one."""
     if plain(a):
         return a == b or fnmatch.fnmatchcase(a, b)
     return not plain(b) or fnmatch.fnmatchcase(b, a)
 
 
 def patterns_meet(a, b):
-    """Whether some text matches both patterns: a search over (position in a, position in b)."""
+    """A search over (position in a, position in b)."""
     for x, y in zip(reversed(a), reversed(b)):      # two fixed ends that differ decide most pairs
         if not (plain(x) and plain(y)):
             break
@@ -93,5 +87,5 @@ def patterns_meet(a, b):
 
 
 def can_meet(a, b):
-    """Whether in_scope can accept one path through both entries. False only when no text can match both; a pair that is not decided meets."""
+    """False only when no text can match both; a pair that is not decided meets."""
     return any(patterns_meet(x, y) for x in forms(a) for y in forms(b))

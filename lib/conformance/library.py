@@ -896,6 +896,8 @@ def cmd_attest(args):
     return 0
 
 
+# ---- list, show for the packs that are not providers ---------------------------------------------------------------------------
+
 def list_other_kinds():
     for n, es in sorted(P._scan(None, None).items()):
         for e in es:

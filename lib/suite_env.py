@@ -1,47 +1,11 @@
 #!/usr/bin/env python3
-"""The launcher of a whole-suite run, and the declaration it applies (`verify.environment`).
-
-A suite that runs through this launcher starts from a known state: default signal dispositions and an empty mask, only the descriptors it
-is declared to have, a session of its own with no terminal, a transient cgroup with the cpu controller on, and an environment built from
-an allowlist. A part that cannot be applied refuses the run with a code; nothing is silently skipped. Standard library only.
-
-Subcommands (every JSON argument is the text of a JSON value; `null` means the setting is off):
-
-  run --decl DECL --waive PARTS --report FILE [--cpu-route no-scope --cpu-code CODE] [--skips FILE] -- COMMAND...
-        stage 1, in the caller's environment. Writes the job (declaration, argv, waived parts, report path) to an anonymous file on
-        descriptor 3 and replaces itself with `systemd-run --user --scope ...` (the scope route) or with stage 2 (the no-scope route).
-        The route is chosen before the exec and never after it. A refusal it can see itself (no systemd-run, one below
-        MIN_SYSTEMD, an invalid declaration) is written to the report as {"refused": [...]} and the exit status is 125.
-        --skips names the file of the skip report of this command (docs/reference/skip-report.md): the command gets its absolute path as
-        SUITE_SKIPS, whatever the declaration says, and the readback lists it.
-        PARTS is a comma-separated list of signals, fds, tty, cpu (empty: none). The exit status of a complete run is the command's
-        (128+N for a signal); the verdict is read from the report (its `complete` key), never from the status alone.
-  stage2 --job-fd N [--no-scope]
-        stage 2, inside the scope. Not called by hand.
-  probe --decl DECL
-        makes the attempt for a run before its worktree exists: runs a no-op command through `run` with a throwaway report and prints
-        {"ok", "route", "refused": [codes], "details": [{"part", "code", "found"}], "stderr": [last lines]} on standard output.
-        Exit 0 when everything applies, 1 when a part refuses, 3 when the launcher itself failed without a scope.
-  problems DECL           one line per problem with the declaration, exit 1 when there is one (exit 0: valid or null)
-  normalise DECL          the normalised declaration (defaults filled in, names sorted) as compact JSON, `null` for off
-  hash DECL               sha256 of the normalised declaration alone: the `decl` of the state entry (not the id; see id)
-  id DECL                 the first 12 hex digits of the sha256 of LAUNCHER_VERSION and the normalised declaration; empty for off
-  loosens OLD NEW         `loosens` and the reasons (exit 0), or `plain` (exit 1); exit 2 when a declaration is invalid
-  approved get NAME [--state DIR]
-  approved set NAME DECL --by VERB [--state DIR]
-  approved check NAME DECL [--state DIR]
-  approved forget NAME [--state DIR]
-        the declaration qargi last accepted for a project, kept in STATE/verify-env.json (mode 600, replaced atomically under a lock):
-        {"declared": NORMALISED-or-null, "decl": HASH, "at": TIME, "by": VERB}. `get` prints the entry, exit 1 when there is none.
-        `set` writes it (DECL `null` stores "declared": null). `check` prints {"equal", "answers", "state", "entry"} (the two hashes;
-        no entry counts as off, `entry` says whether there is one), exit 0 when equal and 1 when not.
-        `forget` removes the entry (qargi project remove does, with the project's answers): exit 0 when it removed one, 1 when there was none.
-        A state file that cannot be read (not JSON, no "projects" object) is exit 3 in all four verbs, with a message and nothing on standard
-        output: a caller that branches on 1 for "no entry" is never told that a damaged file is a first declaration.
-
-Library use: problems(decl), normalise(decl), loosens(old, new), decl_hash(n), suite_env_id(n), cpu_max_ok(text, quota), cgroup_path(text),
-sig_clean(ign, blk), and the refusal codes (CODES, and one constant for each).
-"""
+"""The launcher of a whole-suite run and the declaration it applies (`verify.environment`): signals, descriptors, terminal, cgroup and environment from a known state.
+A part that cannot be applied refuses the run with a code; nothing is silently skipped.
+suite_env.py run --decl DECL --waive PARTS --report FILE [--cpu-route no-scope --cpu-code CODE] [--skips FILE] -- COMMAND...: the command's exit status, 125 for a refusal;
+the verdict is read from the report (its `complete` key), never from the status alone. stage2 is not called by hand.
+probe --decl DECL: exit 0 when everything applies, 1 when a part refuses, 3 when the launcher itself failed.
+problems | normalise | hash | id DECL; loosens OLD NEW: exit 0 loosens, 1 plain, 2 invalid.
+approved get|set|check|forget NAME ... [--state DIR]: STATE/verify-env.json; exit 1 for no entry (check: not equal), 3 for a file that cannot be read, never taken for no entry."""
 import argparse
 import errno
 import contextlib
@@ -60,14 +24,14 @@ import tempfile
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import approved_store  # noqa: E402
-import procenv  # noqa: E402
+import approved_store
+import procenv
 
 LAUNCHER_VERSION = 1            # raised whenever what the launcher applies changes: it is part of the id, so earlier runs go stale
 DEFAULT_FDS = "close"
 DEFAULT_CI_FDS = (142, 145)     # [READ, WRITE]
 DEFAULT_CPU_QUOTA = "max"       # the controller on and no quota: what the reference runner has (cpu.max `max 100000`)
-CPU_WEIGHT = 100                # CPUWeight of the "max" scope: the reference runner's cpu.weight
+CPU_WEIGHT = 100                # the reference runner's cpu.weight
 QUOTA_MIN, QUOTA_MAX = 10, 12800
 CI_FD_MIN, CI_FD_MAX = 3, 1023
 SLICE = "qargi-verify.slice"
@@ -82,7 +46,7 @@ CGROUP_ROOT = "/sys/fs/cgroup"
 NAME_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 QUOTA_RE = re.compile(r"([1-9][0-9]*)%")
 STATE_NAME = "verify-env.json"
-STATE_DAMAGED = 3               # the exit status of an `approved` verb when the state file cannot be read: never "no entry" (1)
+STATE_DAMAGED = 3               # the state file cannot be read: never "no entry" (1)
 REFUSED_STATUS = 125            # the launcher refused, or could not start the command
 CLEANUP_ROUNDS, CLEANUP_STEP = 5, 0.4          # at most 5 rounds over 2 seconds
 
@@ -99,43 +63,34 @@ CODE_NO_LOG = "verify-env-no-log"
 CODE_WAIVE_UNAPPROVED = "verify-env-waive-unapproved"
 CODE_WAIVE_UNKNOWN = "verify-env-waive-unknown"
 CODE_WAIVE_USED = "verify-env-waive-used"       # printed by lib/gitflow.sh: a waiver token is good for one run
-CODE_WAIVER_DIR = "verify-env-waiver-dir"       # printed by lib/gitflow.sh: the claim, the count or the directory of the waivers of a head cannot be had
+CODE_WAIVER_DIR = "verify-env-waiver-dir"       # printed by lib/gitflow.sh
 # code -> the part it belongs to (None: no part)
 CODES = {CODE_INVALID: None, CODE_CHANGE_UNAPPROVED: None, CODE_NO_SYSTEMD_RUN: "cpu", CODE_SYSTEMD_TOO_OLD: "cpu",
          CODE_NO_USER_MANAGER: "cpu", CODE_CPU_READBACK: "cpu", CODE_SIGNALS: "signals", CODE_FDS: "fds", CODE_TTY: "tty",
          CODE_NO_LOG: "tty", CODE_WAIVE_UNAPPROVED: None, CODE_WAIVE_UNKNOWN: None, CODE_WAIVE_USED: None, CODE_WAIVER_DIR: None}
 RESERVED_NAMES = ("PATH", "HOME")
-# What the launcher sets in every environment it builds, after the declaration: the suite and the gates test the canonical files, so git's replace objects are off.
-# It is not a declared name: a declaration that sets it to another value, or passes it through, is overridden, and the report says so.
-# A run with --skips forces one name more, SKIPS_ENV, which holds the path of the skip report of that command.
+# set after the declaration, which cannot override it: the suite tests the canonical files, so git's replace objects are off
 FORCED_ENV = {"GIT_NO_REPLACE_OBJECTS": "1"}
 SKIPS_ENV = "SUITE_SKIPS"
 
 
 class Invalid(ValueError):
-    """A declaration that problems() refuses; .problems is the list of lines."""
-
     def __init__(self, found):
         super().__init__("; ".join(found))
         self.problems = list(found)
 
 
-# --------------------------------------------------------------------------------------------------------------------------------
-# the declaration
-
 _CLOUD_NAMES = None
 
 
 def _parse_cloud_names(text):
-    """The names that `env -u NAME` removes in the run_clean function of a lib.sh text; () when the function or the form is not found."""
+    """() when the function or the form is not found."""
     m = re.search(r"^run_clean\(\)[^\n]*\n(.*?)^\}", text, re.M | re.S)
     return tuple(re.findall(r"-u ([A-Za-z_][A-Za-z0-9_]*)", m.group(1))) if m else ()
 
 
 def cloud_binding_names():
-    """The variables run_clean (lib/lib.sh) removes before a suite runs, read from there so the two lists cannot drift; QARGI_* is refused
-    as a prefix anyway. () when lib.sh cannot be read or run_clean has another shape: _name_problems then refuses every name, since the
-    list that must not be passed on is not known."""
+    """Read from run_clean (lib/lib.sh) so that the two lists cannot drift. (): not known, and _name_problems then refuses every name."""
     global _CLOUD_NAMES
     if _CLOUD_NAMES is None:
         try:
@@ -165,7 +120,7 @@ def _name_problems(label, name, out):
 
 
 def problems(decl):
-    """The problems with a declaration as a list of lines (empty: valid). None (off) is valid."""
+    """None (off) is valid."""
     if decl is None:
         return []
     if not isinstance(decl, dict):
@@ -217,8 +172,7 @@ def problems(decl):
 
 
 def normalise(decl):
-    """The declaration with every default filled in and the names sorted: what the id and the state entry are computed from. None (off)
-    stays None. A declaration that problems() refuses raises Invalid."""
+    """None stays None; Invalid for a declaration that problems() refuses."""
     found = problems(decl)
     if found:
         raise Invalid(found)
@@ -234,25 +188,23 @@ def normalise(decl):
 
 
 def canonical(n):
-    """The one text a normalised declaration has: compact JSON with sorted keys."""
     return json.dumps(n, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
 
 
 def decl_hash(n):
-    """sha256 (hex) of the normalised declaration alone: the `decl` of the approved entry. It does not hold LAUNCHER_VERSION, so an upgrade
-    of qargi does not make every stored declaration differ."""
+    """Without LAUNCHER_VERSION: an upgrade of qargi must not make every stored declaration differ."""
     return hashlib.sha256(canonical(n).encode()).hexdigest()
 
 
 def suite_env_id(n):
-    """The first 12 hex digits of the sha256 of LAUNCHER_VERSION and the normalised declaration; "" for off. A run is stale when it changes."""
+    """With LAUNCHER_VERSION, "" for off. A run is stale when it changes."""
     if n is None:
         return ""
     return hashlib.sha256(("%d\n%s" % (LAUNCHER_VERSION, canonical(n))).encode()).hexdigest()[:12]
 
 
 def _quota_rank(q):
-    """Stricter is higher: null, then "max", then N% with a lower N stricter."""
+    """Stricter is higher."""
     if q is None:
         return (0, 0)
     if q == "max":
@@ -261,10 +213,7 @@ def _quota_rank(q):
 
 
 def loosens(old, new):
-    """(loosening, reasons): whether replacing the declaration OLD by NEW needs a plan token and the owner's words. Plain (tightening, or
-    no change): nothing was declared before, or only cpu_quota changed and became stricter (null to a value, "max" to N%, N% to a lower
-    N%). Everything else is a loosening: removal, a higher quota, any change of fds, ci_fds, env_pass or env_set. Both are the values of the
-    declaration, normalised or not; an invalid one raises Invalid."""
+    """(loosening, reasons). Plain is only a first declaration, no change, or a cpu_quota that alone became stricter; everything else needs the owner's words."""
     o, n = normalise(old), normalise(new)
     if o is None or o == n:
         return False, []
@@ -278,9 +227,6 @@ def loosens(old, new):
         why.append("cpu_quota goes from %s to the weaker %s" % (json.dumps(o["cpu_quota"]), json.dumps(n["cpu_quota"])))
     return bool(why), why
 
-
-# --------------------------------------------------------------------------------------------------------------------------------
-# the approved declaration (the state entry)
 
 def state_file(state=None):
     return os.path.join(state or _state_dir(), STATE_NAME)
@@ -296,7 +242,7 @@ STORE_WHAT = "the approved declarations"
 
 @contextlib.contextmanager
 def _store_read():
-    """A state file that cannot be read ends the verb with STATE_DAMAGED and the reason (lib/approved_store.py Damaged)."""
+    """Ends the verb with STATE_DAMAGED for a file that cannot be read."""
     try:
         yield
     except approved_store.Damaged as e:
@@ -310,13 +256,12 @@ def _read_state(path):
 
 
 def approved_get(name, state=None):
-    """The entry of a project, or None when it has none. An entry that is not an object (null included) is a damaged file, never "no entry"."""
+    """None when it has none; an entry that is not an object is a damaged file."""
     with _store_read():
         return approved_store.get(state_file(state), name, STORE_WHAT)
 
 
 def approved_set(name, decl, by, state=None, now=None):
-    """Store the declaration (None: off) as the one accepted for a project, by the verb BY; returns the entry (lib/approved_store.py update: whole, under a lock)."""
     n = normalise(decl)
     entry = {"declared": n, "decl": decl_hash(n), "at": now or procenv.now(), "by": by}
     with _store_read():
@@ -325,25 +270,21 @@ def approved_set(name, decl, by, state=None, now=None):
 
 
 def approved_forget(name, state=None):
-    """Remove the entry of a project (qargi project remove: the project's answers are gone, so is what vouched for them); True when there was one."""
+    """True when there was one."""
     with _store_read():
         return approved_store.update(state_file(state), name, None, STORE_WHAT)
 
 
 def approved_check(name, decl, state=None):
-    """{"equal", "answers", "state", "entry"}: the hash of the normalised DECL (the answers' declaration), the hash of the stored one (no
-    entry counts as off) and whether there is an entry. Equal when the two hashes are."""
+    """No entry counts as off."""
     entry = approved_get(name, state)
     a = decl_hash(normalise(decl))
     s = decl_hash(entry.get("declared")) if entry else decl_hash(None)
     return {"equal": a == s, "answers": a, "state": s, "entry": entry is not None}
 
 
-# --------------------------------------------------------------------------------------------------------------------------------
-# pure readers of what the kernel says
-
 def cgroup_path(text):
-    """The path of the unified-hierarchy line (`0::/path`) of /proc/PID/cgroup, or None."""
+    """The `0::/path` line of the unified hierarchy, or None."""
     for line in text.splitlines():
         if line.startswith("0::"):
             p = line[3:].strip()
@@ -354,7 +295,6 @@ def cgroup_path(text):
 
 
 def cpu_max_ok(text, quota):
-    """Whether the content of a cpu.max file is what the quota declares: first field `max` for "max", else quota/period equal to N/100."""
     f = text.split()
     if len(f) != 2 or quota is None:
         return False
@@ -367,8 +307,7 @@ def cpu_max_ok(text, quota):
 
 
 def sig_clean(ign, blk):
-    """(ok, libc_bits_set): the mask SigBlk is zero and SigIgn is zero apart from the bits of signals 32 and 33, which belong to the C library
-    and cannot be reset from python; the second value says whether those were set. Arguments are integers or hex strings."""
+    """(ok, libc_bits_set). The bits of signals 32 and 33 cannot be reset from python, so they are only told. Integers or hex strings."""
     ign = int(ign, 16) if isinstance(ign, str) else ign
     blk = int(blk, 16) if isinstance(blk, str) else blk
     return (blk == 0 and (ign & ~LIBC_BITS) == 0), bool(ign & LIBC_BITS)
@@ -392,8 +331,7 @@ def _read(path):
 
 
 def _list_fds():
-    """The open descriptors of this process. The listing itself holds one while it reads the directory; it is closed again by the time the
-    names are back, so a name whose /proc/self/fd entry is gone is that one."""
+    """The listing itself holds one descriptor, closed again by now: the name whose /proc/self/fd entry is gone."""
     names = os.listdir("/proc/self/fd")
     return sorted(int(n) for n in names if os.path.lexists("/proc/self/fd/" + n))
 
@@ -408,11 +346,7 @@ def _errname(e):
     return errno.errorcode.get(e.errno, str(e.errno))
 
 
-# --------------------------------------------------------------------------------------------------------------------------------
-# the report
-
 def write_report(path, obj):
-    """Write the report atomically (a temporary file beside it, mode 600, renamed)."""
     d = os.path.dirname(os.path.abspath(path))
     fd, tmp = tempfile.mkstemp(prefix=".report.", dir=d)
     try:
@@ -447,9 +381,6 @@ def _base_report(norm, waive):
             "codes": [], "details": [], "warnings": []}
 
 
-# --------------------------------------------------------------------------------------------------------------------------------
-# stage 1
-
 def _systemd_version(path):
     try:
         r = subprocess.run([path, "--version"], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=15)
@@ -461,7 +392,6 @@ def _systemd_version(path):
 
 
 def _refuse(report, norm, waive, code, found):
-    """Stage 1's own refusal: the report names the code, the exit status is 125."""
     rep = _base_report(norm, waive)
     part = CODES.get(code)
     rep.update(refused=[code], complete=True, exit=REFUSED_STATUS)
@@ -492,7 +422,7 @@ def _job_to_fd3(job):
 
 
 def _py_argv():
-    """The interpreter that runs every stage: the one running this stage, by its path, with -B when this one has it (no bytecode is written)."""
+    """With -B when this one has it."""
     return [sys.executable] + (["-B"] if sys.flags.dont_write_bytecode else [])
 
 
@@ -561,14 +491,8 @@ def cmd_run(args, command):
                      "-p", prop, "--"] + _py_argv() + ["-I", here, "stage2", "--job-fd", "3"])
 
 
-# --------------------------------------------------------------------------------------------------------------------------------
-# stage 2
-
 def _scope_dir(self_cgroup="/proc/self/cgroup", pid=None):
-    """The cgroup directory of this process when it is a scope below SLICE that holds this process alone: the scope `systemd-run --scope` has
-    just made for it, which moves only the process in and executes it, so every member is this run's. An enclosing run's scope (no scope was
-    made for this one, as with a stand-in for systemd-run) holds other processes, and is never ours to signal or clean: None. Called before
-    the fork."""
+    """None unless it is a scope below SLICE that holds this process alone: an enclosing run's scope is never ours to signal or clean. Called before the fork."""
     path = cgroup_path(_read(self_cgroup) or "")
     if not path:
         return None
@@ -582,7 +506,7 @@ def _scope_dir(self_cgroup="/proc/self/cgroup", pid=None):
 
 
 def _proc_state(pid):
-    """(comm, state letter, pgrp) of a process, or None when it is gone."""
+    """(comm, state letter, pgrp), or None when it is gone."""
     text = _read("/proc/%d/stat" % pid)
     if not text:
         return None
@@ -607,7 +531,7 @@ def _pgroup_pids(pgid):
 
 
 def _members(scope, pgid, me):
-    """The (pid, comm) of every live process of the scope or, without one, of the child's process group, not counting this process."""
+    """Of the scope or, without one, of the child's process group, not counting this process."""
     if scope:
         text = _read(scope + "/cgroup.procs") or ""
         pids = [int(x) for x in text.split() if x.isdigit()]
@@ -622,8 +546,7 @@ def _members(scope, pgid, me):
 
 
 def _child_fds(ci, ci_fds, ends, errs):
-    """Close every descriptor from 3 up except the child's two pipe ends and put those on their numbers (READ non-blocking). A failure is a
-    line in errs, which makes the fds part fail after the report is open."""
+    """READ is non-blocking. A failure is a line in errs, which makes the fds part fail after the report is open."""
     keep = set(ends) if ci else set()
     try:
         for fd in _list_fds():
@@ -638,7 +561,7 @@ def _child_fds(ci, ci_fds, ends, errs):
         return
     try:
         def off_target(fd):
-            """The lowest copy of fd from 3 up that is neither target: the soft limit on descriptors is often 1024, so no copy is made above them."""
+            """The lowest copy from 3 up that is neither target: the soft limit on descriptors is often 1024, so no copy is made above them."""
             n = fcntl.fcntl(fd, fcntl.F_DUPFD_CLOEXEC, 3)
             while n in ci_fds:
                 m = fcntl.fcntl(fd, fcntl.F_DUPFD_CLOEXEC, n + 1)
@@ -791,7 +714,7 @@ def _check_cpu(readback, quota, cpu_code, own_scope=True):
 
 
 def _child(job, ends, route, no_scope):
-    """Runs in the forked child: steps 3 to 8. Does not return: it executes the command or exits."""
+    """Runs in the forked child and does not return."""
     decl, argv, waive = job["decl"], job["argv"], set(job["waive"])
     ci = decl["fds"] == "ci-like"
     ci_fds = decl.get("ci_fds", [])
@@ -895,7 +818,7 @@ def _child(job, ends, route, no_scope):
 
 
 def _drain(fd):
-    """Read and discard what is waiting on a non-blocking descriptor; False at end-of-file."""
+    """False at end-of-file."""
     while True:
         try:
             if not os.read(fd, 65536):
@@ -909,7 +832,7 @@ def _drain(fd):
 
 
 def _wait(pid, b_r):
-    """Wait for the child, discarding what the suite writes to its pipe; returns the wait status."""
+    """Discards what the suite writes to its pipe, which would fill otherwise."""
     pfd = -1
     try:
         pfd = os.pidfd_open(pid)
@@ -935,7 +858,6 @@ def _wait(pid, b_r):
 
 
 def _cleanup(scope, pgid, me, report_path, status):
-    """After the child ended: list what is left, kill it, repeat; amend the report. Returns nothing."""
     left, survivors = [], []
     for rnd in range(CLEANUP_ROUNDS):
         ms = _members(scope, pgid, me)
@@ -965,7 +887,7 @@ def _cleanup(scope, pgid, me, report_path, status):
 
 
 def _ensure_std_fds():
-    """A caller that closed 0, 1 or 2 would have the first descriptors made here (the pipes) land on them; give each a /dev/null first."""
+    """With 0, 1 or 2 closed, the first descriptors made here (the pipes) would land on them."""
     for fd in (0, 1, 2):
         try:
             fcntl.fcntl(fd, fcntl.F_GETFD)
@@ -1045,9 +967,6 @@ def cmd_stage2(args):
     raise SystemExit(code)
 
 
-# --------------------------------------------------------------------------------------------------------------------------------
-# probe
-
 def cmd_probe(args):
     try:
         norm = normalise(_parse_json(args.decl, "DECL"))
@@ -1089,9 +1008,6 @@ def cmd_probe(args):
     print(json.dumps(out))
     return 0 if out["ok"] else 1
 
-
-# --------------------------------------------------------------------------------------------------------------------------------
-# the small verbs for the shell
 
 def _decl_arg(text, what="DECL"):
     return _parse_json(text, what)

@@ -1,22 +1,7 @@
 #!/usr/bin/env python3
-"""The documentation site of a release (the part of `qargi release site`, `release status` and `release finish` that is not shell).
-
-Answers, under `site` in the project's answers file (all optional; nothing happens while site.enabled is not true):
-  site.enabled   true: the project regenerates its site when a release ships (release finish under the approved cut does the site step
-                 itself and pushes the site branch, release finish with its own plan ends with the next step, release status has a site
-                 line, release site builds it, commits it and pushes it to origin)
-  site.branch    the detached branch that holds the hand pages and the built site (it must be in repo.detached); default gh-pages
-                 when repo.detached lists it
-  site.config    the site.json on that branch, relative to the branch's root (default site/site.json); the hand pages are the
-                 folder pages/ beside it
-
-  release_site.py problems AF                print the problems of the `site` answers; exit 1 if there are any
-  release_site.py config AF                  print "enabled<TAB>branch<TAB>config<TAB>pages"; exit 1 with the problems
-  release_site.py lead-only                  exit 2 in a member run or when QARGI_NESTED is set
-  release_site.py set-release FILE VERSION   set "release" in the site.json FILE to VERSION (rewritten only when it differs, whole or not at all:
-                                             release_layout.write_whole, which keeps the file's owner, group, mode and extended attributes)
-  release_site.py next AF METHODOLOGY VER    print "next: ..." for each after_release step of the methodology whose answer is true
-"""
+"""The documentation site of a release: the answers site.enabled, site.branch (default gh-pages when repo.detached lists it) and site.config (default site/site.json).
+release_site.py problems AF | config AF ("enabled<TAB>branch<TAB>config<TAB>pages") | lead-only (exit 2 in a member run or with QARGI_NESTED) |
+set-release FILE VERSION | next AF METHODOLOGY VER. Exit 1 with the problems."""
 import json, os, re, sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -24,20 +9,20 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 SITE_KEYS = ("enabled", "branch", "config")
 DEFAULT_BRANCH = "gh-pages"
 DEFAULT_CONFIG = "site/site.json"
-OUT_DIR = "_site"      # where the built site is written on the site branch
+OUT_DIR = "_site"
 CTRL_RE = re.compile(r"[\x00-\x1f\x7f]")
 VERSION_RE = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+$")
 
 
 def rel_ok(p):
-    """A file name inside the branch: relative, normal, no control character, not an option, not a hidden or _site folder."""
+    """Relative, normal, no control character, not an option, not a hidden or _site folder."""
     return (isinstance(p, str) and p != "" and not p.startswith(("/", "-", "~")) and not CTRL_RE.search(p)
             and os.path.normpath(p) == p and ".." not in p.split("/") and not any(x.startswith(".") for x in p.split("/"))
             and p.split("/")[0] != OUT_DIR)
 
 
 def resolved(c):
-    """(enabled, branch or None, config, pages) of the answers, the defaults filled in."""
+    """(enabled, branch or None, config, pages)"""
     site = c.get("site") if isinstance(c, dict) else None
     site = site if isinstance(site, dict) else {}
     det = ((c.get("repo") or {}).get("detached") or []) if isinstance(c, dict) else []
@@ -50,7 +35,6 @@ def resolved(c):
 
 
 def problems(c):
-    """The problems of the `site` answers of a whole answers object (a list; empty when there are none)."""
     if not isinstance(c, dict) or "site" not in c:
         return []
     site = c["site"]
@@ -81,9 +65,7 @@ def load(af):
 
 
 def set_release(path, version):
-    """Set "release" in the site.json at path; the file is rewritten only when the value differs, and then whole or not at all (release_layout.write_whole:
-    a temporary file in the same directory, synced and renamed over it, with the owner, group, mode and extended attributes of the file kept; a write that
-    fails ends the command with exit 1 and leaves the file as it was). Returns True when it changed."""
+    """True when it changed; the file is replaced whole or not at all (release_layout.write_whole)."""
     if not VERSION_RE.match(version):
         raise ValueError("%r is not a version like 0.1.1" % version)
     with open(path, encoding="utf-8") as f:
@@ -99,7 +81,6 @@ def set_release(path, version):
 
 
 def answer(c, dotted):
-    """The value at a dotted path of the answers, None when absent."""
     v = c
     for k in dotted.split("."):
         if not isinstance(v, dict) or k not in v:
@@ -109,7 +90,6 @@ def answer(c, dotted):
 
 
 def next_steps(c, steps, version):
-    """The lines of the after_release steps whose `when` answer is true, {version} replaced."""
     out = []
     for s in steps or []:
         if isinstance(s, dict) and isinstance(s.get("when"), str) and answer(c, s["when"]) is True and isinstance(s.get("next"), str):

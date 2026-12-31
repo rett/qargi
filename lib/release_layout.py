@@ -60,13 +60,13 @@ PLACEHOLDER_RE = re.compile(r"\{([^{}]*)\}")
 
 
 def rel_name_ok(p):
-    """A file name inside the repository: relative, normal, no control character, no #, not an option."""
+    """Relative, normal, no control character, no #, not an option."""
     return (isinstance(p, str) and p != "" and not p.startswith(("/", "-", "~")) and not CTRL_RE.search(p) and "#" not in p
             and os.path.normpath(p) == p and not p.startswith("../") and p != "..")
 
 
 def template_problem(name, t, allowed, example, required=()):
-    """Why a heading template is not usable (None when it is): one line, a heading, only the placeholders allowed."""
+    """The reason, or None."""
     if not isinstance(t, str) or not t.strip() or CTRL_RE.search(t) or not re.match(r"#{1,6} \S", t):
         return "%s: one heading line such as \"%s\" (it starts with # and a space)" % (name, example)
     names = PLACEHOLDER_RE.findall(t)
@@ -80,7 +80,6 @@ def template_problem(name, t, allowed, example, required=()):
 
 
 def command_problem(name, c, example):
-    """The problems of an answer that is a command: one command line (one line of text, run by a shell), or a list of words (run without a shell)."""
     if (isinstance(c, str) and c.strip() and "\n" not in c and "\r" not in c and "\x00" not in c) \
             or (isinstance(c, list) and c and all(isinstance(x, str) and x and "\x00" not in x for x in c)):
         return []
@@ -88,7 +87,7 @@ def command_problem(name, c, example):
 
 
 def problems(rel):
-    """The problems of the layout answers of the `release` object (a list; empty when there are none). Unknown keys are the caller's concern."""
+    """Unknown keys are the caller's concern."""
     out = []
     if not isinstance(rel, dict):
         return out
@@ -150,15 +149,14 @@ def load_release(af):
 
 
 def templates(rel):
-    """(unreleased, released) heading templates of the `release` object, the defaults where the answers name none."""
+    """(unreleased, released)"""
     c = (rel or {}).get("changelog")
     c = c if isinstance(c, dict) else {}
     return c.get("unreleased") or DEFAULT_UNRELEASED, c.get("released") or DEFAULT_RELEASED
 
 
 def heading_re(template, version=None, date=None):
-    """A regular expression for a heading line that follows the template: the literal text as written, {version} the given version (any
-    version when None), {date} the given date (a date-like word when None). It matches from the start of a line; what follows is free."""
+    """version None: any version; date None: a date-like word. It matches from the start of a line; what follows is free."""
     parts = []
     for i, piece in enumerate(PLACEHOLDER_RE.split(template)):
         if i % 2 == 0:
@@ -174,12 +172,11 @@ def level(template):
     return len(re.match(r"#+", template).group(0))
 
 
-ACL_XATTR = "system.posix_acl_access"   # the access ACL of a file, as the extended attribute the kernel keeps it in
+ACL_XATTR = "system.posix_acl_access"   # the access ACL of a file, as an extended attribute
 
 
 def xattrs_of(f):
-    """{name: value} of the extended attributes of the file f (a path, a link followed, or an open descriptor) that the caller can read, the access ACL among
-    them; none on a file system without them. An attribute the caller may not read is left out, but the access ACL never is: OSError when it cannot be read."""
+    """An attribute the caller may not read is left out, but the access ACL never is: OSError when it cannot be read."""
     try:
         names = os.listxattr(f)
     except OSError as e:
@@ -197,10 +194,8 @@ def xattrs_of(f):
 
 
 def keep_metadata(fd, st, xattrs, mode=None):
-    """Give the new file open at fd what a write in place would have kept of the file it replaces: the owner and group of st (that file's status), the mode
-    (mode, default st's) and the extended attributes xattrs (xattrs_of that file), with an access ACL that the new file inherited from a default ACL of its
-    directory and that file has not taken off; then read them back. PermissionError when one of them cannot be given or is not there after, so the caller
-    refuses before anything is replaced."""
+    """Give the new file at fd the owner, group, mode and extended attributes a write in place would have kept, then read them back. PermissionError when one of them is not
+there, so that the caller refuses before anything is replaced."""
     have = os.fstat(fd)
     if (have.st_uid, have.st_gid) != (st.st_uid, st.st_gid):
         try:
@@ -227,13 +222,8 @@ def keep_metadata(fd, st, xattrs, mode=None):
 
 
 def write_whole(path, text, **kw):
-    """Write text to path whole or not at all (kw: the arguments of open for the text, encoding, errors, newline): a temporary file in the same directory takes
-    it, is flushed, synced and closed with its errors checked, and is then renamed over path (os.replace, which follows no link, so a path that is a link is
-    written where it points). A write that fails (a full disk, a file size limit) leaves path as it was and no temporary file, and ends the command with exit 1
-    and the reason. Never open(path, "w"): it empties the file before the write that can fail. A file that exists is opened for writing first, without
-    truncating it: one the user may not write is refused as open(path, "w") refused it, though the rename into its directory would replace it. The new file
-    takes the owner, group, mode and extended attributes (the access ACL among them) of the file there (keep_metadata), or the write is refused the same way
-    before anything is replaced; a new path gets the mode open would give it."""
+    """Whole or not at all; ends the command with exit 1 when it cannot. Never open(path, "w"): it empties the file before the write that can fail. A file the user may not
+write is refused too, though the rename would replace it. The metadata of the old file is kept (keep_metadata); kw: the arguments of open."""
     real = os.path.realpath(path)
     d = os.path.dirname(real)
     tmp = None
@@ -268,9 +258,7 @@ def write_whole(path, text, **kw):
 
 
 def find_unreleased(text, template):
-    """The match of the unreleased heading line, or None. The default heading is found as it was written; a custom one case-insensitively. It is looked for
-    outside fenced code blocks (lines_outside_fences, as released_span looks), so a heading in an example above the real one is not taken for it; the offsets
-    are those of text itself."""
+    """The match, or None; the default heading as written, a custom one case-insensitively. Outside fenced code blocks, so that an example is not taken for it."""
     flags = re.M if template == DEFAULT_UNRELEASED else re.M | re.I
     pat = re.compile(r"^" + heading_re(template) + r"[^\n]*(?:\n|\Z)", flags)
     for line in lines_outside_fences(text):
@@ -280,18 +268,16 @@ def find_unreleased(text, template):
     return None
 
 
-LINE_RE = re.compile(r"[^\n]*\n|[^\n]+\Z")   # a line with its line ending, as `^...$` with re.M reads the text
+LINE_RE = re.compile(r"[^\n]*\n|[^\n]+\Z")   # a line with its ending, as `^...$` with re.M reads the text
 
 
-FENCE_RE = re.compile(r" {0,3}(`{3,}|~{3,})(.*)")   # a fence line as CommonMark reads it: up to three spaces, then three or more backticks or tildes
-QUOTE_RE = re.compile(r" {0,3}> ?")   # the marker of a block quote, with the one space after it that belongs to the marker
-ITEM_RE = re.compile(r" {0,3}(?:[-+*]|[0-9]{1,9}[.)])(?: +|\Z)")   # the marker of a list item, with the spaces after it
+FENCE_RE = re.compile(r" {0,3}(`{3,}|~{3,})(.*)")   # a fence line as CommonMark reads it
+QUOTE_RE = re.compile(r" {0,3}> ?")   # a block quote, with the one space that belongs to its marker
+ITEM_RE = re.compile(r" {0,3}(?:[-+*]|[0-9]{1,9}[.)])(?: +|\Z)")   # a list item, with the spaces after its marker
 
 
 def open_containers(s):
-    """(containers, rest) of a line s: the block quotes and list items the line opens or continues from its start, and the text of the line inside them. A
-    container is None for a block quote and the width of the marker with its spaces for a list item (the indent its continuation lines need, counted from the
-    text the containers before it leave); five spaces or more after a list marker are one space and indented code."""
+    """(containers, rest): None for a block quote, for a list item the indent its continuation lines need. Five spaces or more after a list marker are one space and indented code."""
     cs = []
     while True:
         q = QUOTE_RE.match(s)
@@ -310,8 +296,7 @@ def open_containers(s):
 
 
 def in_containers(s, cs):
-    """The text of the line s inside the containers cs (as open_containers gives them), or None when s leaves one of them: a block quote is continued by a line
-    with its marker, a list item by a blank line or one indented at least as far as its text. A fenced code block takes no lazy continuation line."""
+    """The text of s inside the containers cs, or None when it leaves one of them. A fenced code block takes no lazy continuation line."""
     for c in cs:
         if c is None:
             q = QUOTE_RE.match(s)
@@ -328,8 +313,7 @@ def in_containers(s, cs):
 
 
 def continued(s, cs):
-    """(k, rest): how many of the open containers cs (as open_containers gives them, the outermost first) the line s goes on in, and the text of the line inside
-    those k. A block quote goes on in a line with its marker, a list item in a blank line or one indented at least as far as its text."""
+    """(k, rest): how many of the containers cs, the outermost first, the line goes on in, and its text inside those."""
     k = 0
     for c in cs:
         if c is None:
@@ -352,19 +336,13 @@ BREAK_RE = re.compile(r" {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*\Z")   # a thematic b
 
 
 def starts_block(s):
-    """Whether the text s starts a block of its own (a heading, a thematic break, a fence, a block quote, a list item), so it is no lazy line of a paragraph."""
+    """Whether s starts a block of its own, so that it is no lazy line of a paragraph."""
     return bool(HEADING_RE.match(s) or BREAK_RE.match(s) or FENCE_RE.match(s) or QUOTE_RE.match(s) or ITEM_RE.match(s))
 
 
 def lines_outside_fences(t):
-    """The lines of t (matches of LINE_RE, so the offsets are t's own) that are outside fenced code blocks, as CommonMark reads them: a fence opens with three or
-    more backticks or tildes after at most three spaces (a backtick fence whose rest holds a backtick is no fence) and closes with a line of the same character, at
-    least as many, after at most three spaces and with nothing but spaces after them; one that is not closed runs to the end. The fence lines themselves are left
-    out too. A line indented four spaces or more is indented code, never a fence. The list items and block quotes a line opens (open_containers) stay open over the
-    lines that go on in them (continued: a blank line or one indented to the item's text, a line with the quote's marker) and over a lazy line of a paragraph in them
-    (one that starts no block of its own); a line that does neither closes them. A fence opened inside open containers, on the line that opens them or on a later
-    one, is a fence of those containers: its lines are read inside them (in_containers), so its closer is indented relative to the item's text or follows the
-    quote's marker, and a line that leaves a container ends the fence with it and is read again as a line of its own."""
+    """As CommonMark reads them, with block quotes, list items and lazy lines; the fence lines are left out too. A fence that is not closed runs to the end, or to the line that
+leaves the container it was opened in. The matches are of LINE_RE, so the offsets are t's own."""
     fence = None   # (character, length, containers) of the open fence
     held = []      # the containers open after the lines before, the outermost first
     para = False   # the line before is text of a paragraph, which a lazy line goes on
@@ -398,7 +376,7 @@ def lines_outside_fences(t):
 
 
 def section_end(rest, lvl):
-    """The index in rest (the text after a heading outside a fenced code block) of the next heading of level lvl or above outside a fenced code block, or the end."""
+    """The end of rest when there is none; headings in fenced code are not looked at."""
     for m in lines_outside_fences(rest):
         if re.match(r"#{1,%d} " % lvl, m.group(0)):
             return m.start()
@@ -406,14 +384,12 @@ def section_end(rest, lvl):
 
 
 def headings_of_level(t, lvl):
-    """(offset, line) of each heading of exactly level lvl, in order, leaving out the lines inside a fenced code block (lines_outside_fences)."""
+    """[(offset, line)] of exactly level lvl, outside fenced code blocks."""
     return [(m.start(), m.group(0).rstrip("\r\n")) for m in lines_outside_fences(t) if m.group(0).startswith("#" * lvl + " ")]
 
 
 def add_released_heading(t, released, lvl, rel_template, nl="\n"):
-    """t with the released heading, an empty section, above the first heading of level lvl that follows the released template (any version, any date),
-    else above the first heading of that level (a `## Format` note above the sections is not the place), else at the end. Headings in fenced code are
-    not looked at. nl is the newline the file uses."""
+    """Above the first heading that follows the released template, else the first of level lvl (a `## Format` note above the sections is not the place), else at the end."""
     hs = headings_of_level(t, lvl)
     pat = re.compile(heading_re(rel_template))
     at = next((o for o, line in hs if pat.match(line)), hs[0][0] if hs else None)
@@ -431,9 +407,8 @@ def cmd_changelog(argv):
     released = rel.replace("{version}", ver).replace("{date}", date)
     m = find_unreleased(t, unrel)
     if not m and hotfix and "{version}" in unrel:
-        # a hotfix is cut from master; only a project whose unreleased heading carries {version} renames it at a release, so only there master has none (any other
-        # layout that lacks it is refused below, as a release is). The branch
-        # brings the items: the heading is added empty, and `release finish` refuses until the branch has entries under it
+        # a hotfix is cut from master, which has no unreleased heading only when that heading carries {version}: the heading is added empty,
+        # and `release finish` refuses until the branch has entries under it
         write_whole(path, add_released_heading(t, released, level(unrel), rel, nl), encoding="utf-8", newline="")
         print("heading-added")
         return 0
@@ -448,7 +423,7 @@ def cmd_changelog(argv):
         return 3
     head = m.group(0).rstrip("\r\n")
     eol = nl if m.group(0).endswith("\n") else ""
-    if "{version}" in unrel:        # the unreleased heading carries the version: it is renamed, nothing is kept
+    if "{version}" in unrel:        # it carries the version: it is renamed, nothing is kept
         new = t[:m.start()] + released + eol + t[m.end():]
     else:
         new = t[:m.start()] + head + nl + nl + released + eol + t[m.end():]
@@ -457,7 +432,7 @@ def cmd_changelog(argv):
 
 
 def cmd_section_empty(argv):
-    """FILE (- for standard input) VER AF: exit 0 when the released section of VER has notes (a line that is not blank and not a heading), 1 when it is empty, 2 when the changelog has no such section."""
+    """FILE (- for standard input) VER AF: exit 0 when the released section has notes, 1 when it is empty, 2 when there is no such section."""
     path, ver, af = argv[:3]
     _, rel = templates(load_release(af))
     t = sys.stdin.buffer.read().decode("utf-8", "replace") if path == "-" else open(path, encoding="utf-8", errors="replace").read()
@@ -469,8 +444,7 @@ def cmd_section_empty(argv):
 
 
 def released_span(t, rel, ver):
-    """(start of the heading, end of the heading line, end of the section) of the released section of ver in t, or None. The heading and the end of the
-    section are looked for outside fenced code blocks (a heading in an example is neither), and the offsets are those of t itself, line endings included."""
+    """(start of the heading, end of the heading line, end of the section), or None; outside fenced code blocks, line endings included."""
     pat = re.compile(heading_re(rel, ver))
     for m in lines_outside_fences(t):
         if pat.match(m.group(0)):
@@ -483,9 +457,7 @@ def bare(line):
 
 
 def added_lines(tag_lines, lines):
-    """The indexes in lines of the lines that tag_lines lacks, when the others are tag_lines in order (None when a line of tag_lines is missing
-    or changed): each line of the tag is matched with the first line that is the same, as git's union keeps the lines of both sides in order.
-    Blank lines are not matched here: gives_back holds them to the tag's."""
+    """The indexes of the lines that tag_lines lacks, or None when a line of the tag is missing or changed. Blank lines are not matched: gives_back holds them to the tag's."""
     a = [bare(x) for x in tag_lines if bare(x).strip()]
     i, added = 0, []
     for j, x in enumerate(lines):
@@ -499,7 +471,7 @@ def added_lines(tag_lines, lines):
 
 
 def gaps_of(lines, removed=()):
-    """Indexes of retained nonblank lines and the blank lines in each gap, with whether a removed line stood in that gap."""
+    """(indexes of retained nonblank lines, the blank lines in each gap with whether a removed line stood there)"""
     full, gaps = [], [([], False)]
     for j, x in enumerate(lines):
         if j in removed:
@@ -513,13 +485,11 @@ def gaps_of(lines, removed=()):
 
 
 def gives_back(tag_lines, lines, removed):
-    """True when lines without the lines at the indexes in removed are tag_lines byte for byte, blank lines and line endings included, but for the gaps where a
-    removed line stood: there the blank lines may be more than the tag's (the separator of an entry goes with it), and the tag's are what is left of them. The
-    last line of the tag may have no line ending (the section ends the file): when only removed and blank lines follow it, the line ending it has in lines
-    is the separator of an entry appended at that end, and goes with the entry."""
+    """Byte for byte, but for the gaps where a removed line stood: there more blank lines are allowed, the separators of an entry. The same holds for the line ending that the tag's
+last line lacks when an entry was appended after it."""
     tf, tg = gaps_of(tag_lines)
     mf, mg = gaps_of(lines, removed)
-    # A removed category heading or continuation cannot account for a new line ending at the tag's EOF.
+    # a removed category heading or continuation cannot account for a new line ending at the tag's EOF
     last_entry = max((j for j in removed if BULLET_RE.match(lines[j])), default=-1)
     eof = len(tag_lines) - 1
 
@@ -546,14 +516,13 @@ def gives_back(tag_lines, lines, removed):
 
 
 def cmd_merged_section(argv):
-    """TAG MERGED VER AF OUT MODE: see the documentation of the module."""
     tag_path, merged_path, ver, af, out_path, mode = argv[:6]
     unrel, rel = templates(load_release(af))
     tag = open(tag_path, encoding="utf-8", errors="surrogateescape", newline="").read()
     t = open(merged_path, encoding="utf-8", errors="surrogateescape", newline="").read()
     ts = released_span(tag, rel, ver)
     if ts is None:
-        # nothing to hold the merge to: the caller refuses (a merge that dropped the file or the entries would pass unseen)
+        # the caller refuses: a merge that dropped the file or the entries would pass unseen
         print("why\tthe tagged changelog has no released section of %s" % ver)
         return 4
     ms = released_span(t, rel, ver)
@@ -578,14 +547,12 @@ def cmd_merged_section(argv):
                 print("added\t%s" % x)
         print("why\tthe merge changes or removes lines of the released section, and only entries it adds can be moved")
         return 1
-    # the added lines read in their place: a category heading that was added sets the category of the entries after it (else the category is the last heading of
-    # the section above them); an entry is a bullet with the indented lines that follow it and the blank lines between them (an entry of more than one paragraph).
-    # Anything else (text that is no entry, a line added inside an entry the tag has) cannot be moved exactly. What is left once the added lines are taken out must
-    # be the tag's section byte for byte: blank lines count (one between two paragraphs is part of the notes), but for the separators beside an added entry
+    # the added lines read in their place: an added category heading sets the category of the entries after it; an entry is a bullet with its indented lines and
+    # the blank lines between them. Anything else cannot be moved exactly, and what is left must be the tag's section byte for byte
     add = set(added)
     gone = set(added)   # the indexes that the entries take with them
     cats, entries, odd = [], {}, []
-    cat, cur, gap = None, None, []   # the category (its heading line; None above the first), the entry being read when it is an added one, the blank lines since
+    cat, cur, gap = None, None, []   # the category (None above the first), the added entry being read, the blank lines since
     for j, line in enumerate(lines):
         b = bare(line)
         if not b.strip():
@@ -632,7 +599,7 @@ def cmd_merged_section(argv):
         print("why\tthe changelog of the merge has no unreleased heading (%s) to move them under" % unrel)
         return 1
     nl = "\r\n" if "\r\n" in t else "\n"
-    # the released section becomes the tag's, byte for byte; the entries go under the unreleased heading
+    # the released section becomes the tag's, byte for byte
     t2 = t[:ms[1]] + tag[ts[1]:ts[2]] + t[ms[2]:]
     u = find_unreleased(t2, unrel)
     ub = t2[u.end():][:section_end(t2[u.end():], level(unrel))]
@@ -653,7 +620,7 @@ def cmd_merged_section(argv):
                 at -= 1
             body[at:at] = block
             continue
-        # a category the unreleased section lacks is made at its end, written as the released section writes it (a blank line after the heading or none)
+        # a category the unreleased section lacks is made at its end, written as the released section writes it
         hi = next(k for k, x in enumerate(lines) if bare(x) == c)
         gap = [nl] if hi + 1 < len(lines) and not bare(lines[hi + 1]).strip() else []
         last = len(body)
@@ -676,7 +643,7 @@ def cmd_merged_section(argv):
 
 
 def cmd_fragments(argv):
-    """The names on standard input (NUL separated: git ls-tree -r -z --name-only) that are changelog fragments: any file but README* and .gitkeep. Printed one to a line; exit 1 when there is none."""
+    """One to a line; exit 1 when there is none."""
     out = []
     for raw in sys.stdin.buffer.read().split(b"\0"):
         name = raw.decode("utf-8", "surrogateescape")
@@ -696,7 +663,7 @@ def cmd_has_section(argv):
 
 
 def has_version(text, ver):
-    """True when text holds ver as a whole version: not inside a longer number (0.2.1 is not in 0.2.10, 10.2.1 or 0.2.1.4)."""
+    """Not inside a longer number: 0.2.1 is not in 0.2.10, 10.2.1 or 0.2.1.4."""
     return re.search(r"(?<![0-9])(?<![0-9]\.)" + re.escape(ver) + r"(?![0-9]|\.[0-9])", text) is not None
 
 
@@ -713,8 +680,7 @@ BULLET_RE = re.compile(r"^(?:[-*+]|[0-9]+\.) +(.*\S)")
 
 
 def item_key(text):
-    """What a notes file has to mention of a changelog item: the leading `backticked term` when the item starts with one, else its first
-    three words (leading ** and trailing punctuation dropped)."""
+    """The leading `backticked term` of an item, else its first three words."""
     m = re.match(r"`([^`]+)`", text)
     if m:
         return m.group(1).strip()
@@ -727,8 +693,7 @@ def norm(text):
 
 
 def cmd_notes_missing(argv):
-    """The items of a changelog section (its lines that start at the margin with -, *, + or N.) whose key the notes do not mention,
-    compared without case and with the white space collapsed."""
+    """Items start at the margin with -, *, + or N.; compared without case and with white space collapsed."""
     section, notes = argv[:2]
     sec = open(section, encoding="utf-8", errors="replace").read()
     have = norm(open(notes, encoding="utf-8", errors="replace").read())
@@ -800,9 +765,8 @@ FILE_MODES = ("100644", "100755")
 
 
 def cmd_outside(argv):
-    """[--dir DIR]... [PATH]...: the entries of `git diff-tree -r --no-renames --raw -z` on standard input that the cut does not cover. A path is covered when it is a
-    PATH (the whole name: `VERSION/x` is not `VERSION`) or lies under a DIR (a directory, by prefix). An entry is outside too when it is a symlink or a gitlink on either
-    side (mode 120000, 160000), or when its mode changes (including the executable bit). The names are printed one to a line; exit 1 when there is one."""
+    """[--dir DIR]... [PATH]...: the entries of `git diff-tree -r --no-renames --raw -z` that the cut does not cover. A PATH is matched whole, a DIR by prefix. A symlink, a gitlink
+and a change of mode are outside whatever their path. Exit 1 when there is one."""
     paths, dirs, i = [], [], 0
     while i < len(argv):
         if argv[i] == "--dir" and i + 1 < len(argv):

@@ -80,7 +80,7 @@ def mode_of(res, key, scope):
 
 
 def kids_of(checkout, rel, conf):
-    """[name, whether the library has a pack of the same name]: the inputs of packs link."""
+    """[{name, in_library}]: the inputs of packs link."""
     sk = os.path.join(checkout, rel)
     kids = []
     if os.path.isdir(os.path.dirname(sk)) and not os.path.islink(os.path.dirname(sk)) and os.path.isdir(sk) and not os.path.islink(sk):
