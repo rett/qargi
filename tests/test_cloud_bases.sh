@@ -260,6 +260,13 @@ for v in plan apply; do
 done
 rm "$FAKE/env-list-fails"
 
+# the shared environment exists but cannot be read back: the packages are not in it, so the apply does not end well
+echo '{"name":"gamma-environment","id":"env_1"}' > "$FAKE/envs"
+t=$($DA provision plan gamma-worker "${PA[@]}" 2>&1 | tok)
+out=$($DA provision apply gamma-worker "${PA[@]}" --asked x --approved go --plan "$t" 2>&1); rc=$?
+[ $rc = 1 ] && grep -qF "cannot read the shared environment env_1" <<<"$out" && ok "provision apply: a shared environment that cannot be read stops it" || no "environment read fails (rc=$rc): $out"
+rm "$FAKE/envs"
+
 # fakecloud is in the pack library only: no file in lib/providers
 mkdir -p "$T/ext/fc"
 printf '#!/bin/sh\necho "{}"\n' > "$T/ext/fc/adapter"; chmod 755 "$T/ext/fc/adapter"
