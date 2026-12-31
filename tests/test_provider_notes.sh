@@ -459,7 +459,8 @@ run message --project oncodex --lead-runtime claude-code
 run member-out --project oncodex --lead-runtime claude-code
 { [ $rc = 1 ] && [ -z "$out" ]; } && ok "claude-code's note about its own members is not codex's members': exit 1" || no "member-out, codex members: rc=$rc out=$out err=$err"
 
-# lib/lib.sh may name the variable once (to unset it), lib/prefs.py for one number, lib/hook.sh in a comment
+# lib/lib.sh may name the variable once (to unset it), lib/prefs.py for one number, lib/hook.sh in a comment:
+# no approval, identity or authority may depend on it
 lead_pattern='QARGI_LEAD_RUNTIME|LEAD_RUNTIME_ENV|lead-runtime|lead_notes_of'
 readers=$(grep -rlE --exclude='*.pyc' --exclude='*.json' --exclude='*.md' "$lead_pattern" lib bin install.sh | LC_ALL=C sort | tr '\n' ' ')
 [ "$readers" = "lib/commands.py lib/doctor.py lib/hook.sh lib/lib.sh lib/prefs.py lib/provider.py " ] && ok "only the notes verb, its help, doctor, cloud_note and the length of the start text know the lead runtime" || no "the lead runtime is known to: $readers"

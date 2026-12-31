@@ -298,7 +298,7 @@ class Campaign(unittest.TestCase):
         child = copy.deepcopy(parent)
         child["participants"].pop()
         C.transition(parent, child, rev=2)
-        C.transition(child, parent, rev=3)
+        C.transition(child, parent, rev=3)  # a neutral UUID may return
         for binding in ("A", "a_", "a" * 65):
             doc = document()
             doc["participants"][0]["qargi_project"] = binding

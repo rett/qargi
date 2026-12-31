@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""`handseal.py DIR...`: write the record `qargi provider seal` leaves for hand-built library packs."""
+"""`handseal.py DIR...`: write the record `qargi provider seal` leaves for hand-built library packs (without one qargi does not use a
+pack). Files with an executable mode are recorded as approved."""
 import hashlib
 import json
 import os

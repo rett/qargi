@@ -47,7 +47,7 @@ HEREDOC = re.compile(r"<<(-?)[ \t]*")
 WORD_END = " \t\n;&|()<>"
 # a `do` this many lines back with no `done` is ignored: a misread word must not open a loop for the rest of the file
 MAX_LOOP_LINES = 100
-# an unclosed quoted string is followed this far: a wrong pairing cannot swallow the file
+# a quoted string not closed within this many lines is not followed: a wrong pairing cannot swallow the file
 MAX_STRING_LINES = 100
 
 
@@ -87,6 +87,8 @@ def heredoc_word(text, k):
 
 def scan_line(text, q=""):
     """Returns (code, tail, q, qcol, closed, heredocs, cont) for one line, read from the open quote stack q.
+q has one character per open thing: ' " quotes, $ for $'...', ( for $( ) or a group, ` a backtick, a arithmetic. heredocs holds (strip tabs, word,
+inner: started inside a string, fold: no part of the word quoted); cont: a backslash continues the command.
 A quote inside `$( )` inside a string is its own quote; comments and closed strings are blanked out of code."""
     out, buf, docs, st = [], [], [], q
     closed = opened = cont = False
@@ -217,7 +219,7 @@ def heredoc_bodies(lines, j, docs):
 
 
 def deferred(q, docs, cont):
-    """True when the here-document bodies do not begin on the next line because the command goes on with it."""
+    """True when the here-document bodies do not begin on the next line because the command goes on with it. The string a here-document is itself in does not defer it."""
     return cont or bool(q) and any(not inner for _, _, inner, _ in docs)
 
 

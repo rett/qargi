@@ -333,7 +333,7 @@ class Points(Tmp):
     IDENTITY = bytes.fromhex(SMALL[0])
 
     def test_small_order_keys_prove_nothing(self):
-        """With the identity as key and R and S zero, the group equation holds for every message."""
+        """With the identity as the key and as R, and S zero, the group equation holds for every message."""
         for message in (b"", b"any message", C.canonical(ENVELOPE)):
             self.assertFalse(C.ed25519_verify(self.IDENTITY, message, self.IDENTITY + bytes(32)))
         for h in self.SMALL:
@@ -571,11 +571,11 @@ class Order(unittest.TestCase):
     def test_the_order(self):
         link = C.record_digest(self.r1)
         self.assertEqual(self.code([self.r1]), (None, None))
-        self.assertEqual(self.code([dict(self.r1, units=None)]), ("RECEIPT_BAD_SIGNATURE", 1))
+        self.assertEqual(self.code([dict(self.r1, units=None)]), ("RECEIPT_BAD_SIGNATURE", 1))   # step 1 before 2
         self.assertEqual(self.code([C.sign_ed(self.r1, SEED["rogue"])]), ("RECEIPT_BAD_SIGNATURE", 1))
-        self.assertEqual(self.code([self.resign(self.r1, units=None, envelope=self.other)]), ("RECEIPT_MALFORMED", 1))
-        self.assertEqual(self.code([self.resign(self.r1, envelope=self.other, sequence=5)]), ("ENVELOPE_DIGEST_MISMATCH", 5))
-        self.assertEqual(self.code([self.resign(self.r1, intent_id="intent-x")], {1: self.r1}), ("RECEIPT_FORK", 1))
+        self.assertEqual(self.code([self.resign(self.r1, units=None, envelope=self.other)]), ("RECEIPT_MALFORMED", 1))   # 2 before 3
+        self.assertEqual(self.code([self.resign(self.r1, envelope=self.other, sequence=5)]), ("ENVELOPE_DIGEST_MISMATCH", 5))   # 3 before 4
+        self.assertEqual(self.code([self.resign(self.r1, intent_id="intent-x")], {1: self.r1}), ("RECEIPT_FORK", 1))   # 4 before 5
         bad_link = receipt(self.ref, 2, "sha256:" + "0" * 64, launch=self.stray)
         self.assertEqual(self.code([bad_link], {1: self.r1}), ("RECEIPT_FORK", 2))
         gap = receipt(self.ref, 3, link, launch=self.stray)
@@ -583,10 +583,10 @@ class Order(unittest.TestCase):
         stray = receipt(self.ref, 2, link, launch=self.stray, outputs=[{"slot": "intent-9-image-1", "sha256": C.bytes_digest(b"x"),
                                                                         "media_type": "image/png", "size": 1}])
         wrong = [{"attempt_id": "att-9", "slot": "intent-9-image-1", "body_b64": base64.b64encode(b"y").decode()}]
-        self.assertEqual(self.code([stray], {1: self.r1}, wrong), ("INTENT_MISMATCH", 2))
+        self.assertEqual(self.code([stray], {1: self.r1}, wrong), ("INTENT_MISMATCH", 2))   # 5 before 6
 
     def test_a_transport_refusal_is_a_refused_attempt_receipt(self):
-        self.assertIn("TRANSPORT_REFUSED", G.SECTION_10_CODES)
+        self.assertIn("TRANSPORT_REFUSED", G.SECTION_10_CODES)   # section 6.2
         refused = self.resign(self.r1, status="refused", code="TRANSPORT_REFUSED", provider={"job_ref": None, "http_status": None},
                               units={"unit": "image", "declared": 1, "derived": 1, "reserved": 0, "settled": 0, "overrun": 0},
                               delivery=None, outputs=[])
@@ -595,7 +595,7 @@ class Order(unittest.TestCase):
         self.assertEqual(self.code([kept]), ("RECEIPT_MALFORMED", 1))
 
     def test_a_spent_wall_clock_is_a_refused_attempt_receipt(self):
-        self.assertIn("WALL_CLOCK_SPENT", G.SECTION_10_CODES)
+        self.assertIn("WALL_CLOCK_SPENT", G.SECTION_10_CODES)   # sections 6.1, 6.2, 7.2
         refused = self.resign(self.r1, status="refused", code="WALL_CLOCK_SPENT", provider={"job_ref": None, "http_status": None},
                               units={"unit": "image", "declared": 1, "derived": 1, "reserved": 0, "settled": 0, "overrun": 0},
                               delivery=None, outputs=[])
@@ -1000,7 +1000,7 @@ def receipt(ref, seq, prev, *, launch=None, outputs=(), stop=None, time_="2026-1
 
 
 class FakeBroker(G.Broker):
-    """DOWN, HISTORY_DOWN, STOP_DOWN make requests unreachable; WITHHOLD drops receipts; SERVE replaces output; ON_SEND sees each launch."""
+    """Checks each request's signature and schema, and that a launch is journaled before it arrives. DOWN, HISTORY_DOWN, STOP_DOWN make requests unreachable; WITHHOLD drops receipts; SERVE replaces output; ON_SEND sees each launch."""
 
     def __init__(self, envelope, journal_path=None):
         self.ref = G.envelope_ref(envelope)

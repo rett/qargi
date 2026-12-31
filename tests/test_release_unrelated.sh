@@ -16,7 +16,7 @@ rstart() { local p t; p=$($REL start "$@" 2>&1); t=$(tok <<<"$p"); [ -n "$t" ] |
 cp "${DA%/bin/qargi}/tests/fixtures/release/gh" "$T/gh"
 chmod +x "$T/gh"; export QARGI_GH=$T/gh
 
-# mk NAME unrelated|related: unrelated master is a parentless snapshot that lacks a release file
+# mk NAME unrelated|related: unrelated master is a parentless snapshot with a file the release does not have
 mk() {
   local R=$T/$1
   git init -q -b develop "$R"

@@ -71,7 +71,7 @@ class Runner(Case):
     def test_a_step_reads_the_compiled_modules_and_writes_none(self):
         rc, out = self.run_steps((SAY % "$SRC") + "\n" + FROM + '\ncopy_tool "$SRC" "$T/tool" lib\n' + (SAY % "$T/tool") + "\n" + FROM)
         self.assertEqual(rc, 0, out)
-        self.assertIn("\n1\nfirst\n1\n", out)            # the checkout's module was read compiled
+        self.assertIn("\n1\nfirst\n1\n", out)            # the checkout's module and the copy's were read compiled
         self.assertEqual([f for _, _, fs in os.walk(self.src) for f in fs if f.endswith(".pyc")], [])
         self.assertEqual(sorted(os.listdir(self.tmp)), ["src"])
 

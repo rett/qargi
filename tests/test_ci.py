@@ -13,8 +13,8 @@ except ImportError:   # the text tests still run without yaml (outside CI: need_
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WF = os.path.join(ROOT, ".github", "workflows", "test.yml")
 ACTIONS = [WF, os.path.join(ROOT, ".github", "actions", "tools", "action.yml")]
-SLOW = 1.5
-SETUP = 600
+SLOW = 1.5      # the runner reports a step over 1.5 x its budget
+SETUP = 600     # seconds for checkout, packages and the git identity
 SHARDS = 6
 PROVIDER_PARTS = ("CasesPackHook", "CasesShippedHook", "CasesSealedAdapter", "ExceptCases")
 SANDBOX_TESTS = ["python3 tests/test_member_sandbox.py", "python3 tests/test_member_box.py",
@@ -318,8 +318,8 @@ class Workflow(unittest.TestCase):
 
     def test_concurrency(self):
         c = self.doc["concurrency"]
-        self.assertIn("github.sha", c["group"])
-        self.assertIn("github.ref", c["group"])
+        self.assertIn("github.sha", c["group"])      # a push: no run replaces another
+        self.assertIn("github.ref", c["group"])      # a pull request: a newer run replaces an older one
         self.assertEqual(c["cancel-in-progress"], "${{ github.event_name == 'pull_request' }}")
 
     def test_the_pull_request_job_runs_the_fast_tier_and_the_changed_areas(self):
@@ -350,7 +350,7 @@ class Workflow(unittest.TestCase):
         checkout, tools, identity, tests, check = job["steps"]
         self.assertEqual([checkout, tools, identity], self.doc["jobs"]["suite"]["steps"][:3])
         self.assertEqual(tests["env"]["QARGI_TEST_REQUIRE_SANDBOX"], "1")
-        self.assertEqual(tests["shell"], "bash")
+        self.assertEqual(tests["shell"], "bash")  # Actions runs an explicit bash with -e and pipefail
         self.assertIn('HOME=$(mktemp -d -p "$RUNNER_TEMP")', tests["run"])
         self.assertEqual([line.strip() for line in tests["run"].splitlines() if "tests/" in line], SANDBOX_TESTS)
         self.assertIn('2>&1 | tee "$RUNNER_TEMP/member-sandbox.log"', tests["run"])
@@ -860,6 +860,7 @@ class Manifest(unittest.TestCase):
                     self.assertFalse(expected.difference(c for _, c in steps))
 
     def test_a_change_of_the_member_sandbox_selects_every_attempt_group(self):
+        """lib/attempts.py asks the sandbox for the allocation of a TMP."""
         rows = [row for row in text(os.path.join(ROOT, "tests/suite.txt")).splitlines()
                 if row.count("|") >= 4 and row.split("|")[4].strip().startswith("python3 tests/test_attempts.py ")]
         commands = {row.split("|")[4].strip() for row in rows}
@@ -1064,7 +1065,7 @@ def run_sh_functions(*names):
 
 
 def shellcheck_coverage(manifest, root):
-    """Messages for the shellcheck steps of a manifest whose files differ from LINTED or name no file."""
+    """Messages for the shellcheck steps of a manifest: an operand that names no file, and where their files together differ from LINTED."""
     problems, linted = [], set()
     fn = run_sh_functions("sc_parse")
     for l in manifest.splitlines():

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# `project profile check`, `project validate` and lib/project_profile.py resolve. Offline. Run: tests/test_project_profile.sh
+# `project profile check`, `project validate` and lib/project_profile.py resolve. Offline.
 # Run: tests/test_project_profile.sh
 set -u
 cd "$(dirname "$0")/.." || exit 1

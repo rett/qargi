@@ -18,7 +18,7 @@ ORIGIN=$T/origin.git; LOG=$T/shim.log; : > "$LOG"
 mkdir -p "$T/m" "$T/shimbin" "$T/slow" "$T/hooks"
 WORDS="the shared refs are fine for this project"
 
-# the shim logs `SUB<TAB>prompt<TAB>cwd<TAB>args`; hangs the verbs in $T/slow/KEY, runs $T/hooks/KEY after the next fetch
+# the shim logs `SUB<TAB>prompt=VALUE<TAB>cwd<TAB>args`; hangs the verbs in $T/slow/KEY, runs $T/hooks/KEY after the next fetch
 git_shim "$T/shimbin" "$LOG" "$REALGIT" "$T"
 export PATH=$T/shimbin:$PATH
 nsub() { local n; n=$(grep -c "^$1	" "$LOG" 2>/dev/null); echo "${n:-0}"; }
@@ -42,7 +42,7 @@ oref() { OG rev-parse -q --verify "$1" 2>/dev/null || echo none; }
 ocount() { OG rev-list --count "$1" 2>/dev/null || echo 0; }
 orec() { OG cat-file -p "$1:record.json" 2>/dev/null; }
 lref() { git -C "$T/m/$1/app" for-each-ref "$2"; }
-hook_after_fetch() {
+hook_after_fetch() { # TARGET SRC ARGS...: right after TARGET's next fetch, run qargi as SRC
   local t=$1 s=$2; shift 2
   { printf 'env HOME=%q QARGI_CONF=%q QARGI_STATE=%q QARGI_PROJECT=app %q' "$T/m/$s/home" "$T/m/$s/c" "$T/m/$s/s" "$DA"; printf ' %q' "$@"; echo; } > "$T/hooks/$(printf '%s' "$T/m/$t/home" | tr / _)"
 }
@@ -373,7 +373,7 @@ for r in $HOSTILE refs/qargi/r2/features/hgood; do OG update-ref -d "$r"; done
 
 XE a marshal claim gh1 --as alice >/dev/null 2>&1
 GH=$(oref refs/qargi/r2/features/gh1)
-git -C "$T/m/a/app" branch -q -D feature/gh1
+git -C "$T/m/a/app" branch -q -D feature/gh1   # a ghost, which the local mode fixes on a read
 slow a "fetch push"; XE a QARGI_REMOTE_TIMEOUT=1 marshal claim off3 --as alice --assume-unreachable-ok >/dev/null 2>&1; unslow a
 np=$(nsub push); good=1
 for who in a b; do

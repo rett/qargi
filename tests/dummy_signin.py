@@ -1,4 +1,4 @@
-"""A made-up sign-in file for tests: `dummy_signin.py [SECONDS]` prints it, signin(seconds) returns it. No credential."""
+"""A made-up sign-in file for tests: `dummy_signin.py [SECONDS]` prints it, signin(seconds) returns it; SECONDS is the token's life (default ten days). No credential."""
 import base64
 import json
 import sys

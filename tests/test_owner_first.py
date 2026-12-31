@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""tests/owner-first.json against what the workflows, installer, upgrade and signature checks run. Run: python3 tests/test_owner_first.py [--show]"""
+"""tests/owner-first.json against what the workflows, installer, upgrade and signature checks run: a new file they start to run
+fails here until a person has judged it. Run: python3 tests/test_owner_first.py [--show]"""
 import hermetic  # first: scrubs the caller's environment
 import ast
 import json

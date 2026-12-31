@@ -1230,7 +1230,7 @@ class SharedMergedTest(Base):
         tree = self.git("write-tree")
         self.c = [self.git("commit-tree", tree, "-m", "c%d" % i) for i in range(7)]
         for branch, tip in (("feature/lc", 0), ("agent/x", 1), ("worktree-bridge-y", 2), ("runtime-own", 3), ("develop", 5)):
-            self.git("update-ref", "refs/heads/" + branch, self.c[tip])
+            self.git("update-ref", "refs/heads/" + branch, self.c[tip])      # c4 is on no branch: a rewrite takes it to c0
         r = subprocess.run([b"git", b"-C", self.repo.encode(), b"update-ref", b"refs/heads/\xffhostile", self.c[6].encode()], capture_output=True)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.common = os.path.join(self.repo, ".git")

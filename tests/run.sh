@@ -388,7 +388,7 @@ run_one() {
   dirset > "$WORK/out/$k.dirs1"
   dirs_changed "$WORK/out/$k.dirs0" "$WORK/out/$k.dirs1" > "$WORK/out/$k.dirs"
   rm -rf "$h" "$t" "$WORK/sc-$k"
-  echo $r > "$WORK/out/$k.rc"
+  echo $r > "$WORK/out/$k.rc"   # last: reap takes this file as the end of the step
 }
 
 rc=0; inv_failed=0; failed=(); slow=(); dirs=(); times=(); done_cmd=(); done_sec=()
@@ -396,7 +396,8 @@ keep_log() {   # copies a failed step's log where it stays after the run; prints
   cp "$WORK/out/$1.log" "$KEEP/$1-$(tr -c 'A-Za-z0-9._' '_' <<<"${s_cmd[${it_step[$1]}]}" | cut -c1-80).log"
   ls -d "$KEEP/$1-"*
 }
-# left out of the skip report: unittest's and the conformance runners' counts (they differ by host); the run's directory is written TMP
+# left out of the skip report: unittest's count when the step's own report has those cases, and the conformance runners' counts (they differ by host);
+# the run's directory is written TMP
 SKIP_COUNTS='# [0-9]+ ok, [0-9]+ skipped, [0-9]+ not ok|# sandbox skips \([0-9]+\):( [A-Z][0-9]+)+|conformance: [a-z0-9-]+: [0-9]+ ok, [0-9]+ FAIL, [0-9]+ skip'
 skips_cut=0
 merge_skips() {

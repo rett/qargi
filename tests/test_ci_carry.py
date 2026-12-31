@@ -27,7 +27,7 @@ def key(path, head_sha=None):
 
 
 def suite_jobs(tree, how="pull_request into master", **conclusions):
-    """The jobs of a whole-suite run; success unless a keyword gives another conclusion (_ for a space)."""
+    """The jobs of a whole-suite run; success unless a keyword gives another conclusion (_ for a space; `tested` for the job that names the tree)."""
     names = ["shard %d of 6" % i for i in range(1, 7)] + ["result"]
     jobs = [{"name": n, "conclusion": conclusions.get(n.replace(" ", "_"), "success")} for n in names]
     return jobs + [{"name": "tested tree %s %s" % (tree, how), "conclusion": conclusions.get("tested", "success")}]
@@ -440,7 +440,7 @@ class Carry(unittest.TestCase):
         w.jobs(91, tree=base_tree, how="push")
         for c in chain:
             w.runs(c)
-        # the push is chain[11]: base is out of reach
+        # ten commits behind the push are looked at; the push is chain[11]: base is out of reach
         p, out = w.carry({"GITHUB_SHA": chain[11]})
         self.assertEqual(out.get("carried"), "false", p.stdout)
         self.assertIn("no successful run", p.stdout)

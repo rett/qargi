@@ -1,7 +1,7 @@
 # shellcheck shell=bash source=../lib.sh
-# Group Q of the check-record/1 conformance suite: gc-subjects.
+# Group Q of the check-record/1 conformance suite: gc-subjects (spec 6.2, 13.1).
 #
-# a step to be found sleeps a duration unique to the fixture; Q02 retries with a longer step when gc-subjects ended too late to prove anything
+# a step to be found sleeps a duration unique to the fixture (cr_dur); Q02 retries with a longer step when the step ended before gc-subjects did
 
 q_running() { local s; s=$(cat "/proc/$1/stat" 2>/dev/null) || return 1; s=${s##*) }; [ "${s%% *}" != Z ]; }
 q_gone() { ! alive "$1"; }
@@ -15,10 +15,10 @@ q_wait() {
   done
   return 1
 }
-# "REFNAME OID" per line, sorted
+# q_refs [PREFIX]: "REFNAME OID" per line, sorted
 q_refs() { cr_git -C "$REPO" for-each-ref --format='%(refname) %(objectname)' "${1:-refs/check-record/subject/}" | LC_ALL=C sort; }
 q_has_ref() { [ -n "$(q_refs refs/check-record/subject/)" ]; }
-
+# q_gc REMOVED KEPT
 q_gc() {
   gate gc-subjects
   expect_status 0 gc-subjects
@@ -35,7 +35,7 @@ q_start() {
     fail "step a of run A never ran (exit $RC; status: ${STATUS:--}; stderr: $(cr_tail "$ERR"))"
   fi
 }
-# run A killed with SIGKILL (the gate only) mid-step; sets CHECKS, K, RID and REF
+# L04: run A killed with SIGKILL (the gate only) mid-step; sets CHECKS, K, RID and REF
 q_dead() {
   local dur; dur=$(cr_dur 30)
   mkfixrepo

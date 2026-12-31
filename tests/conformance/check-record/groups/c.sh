@@ -1,5 +1,5 @@
 # shellcheck shell=bash source=../lib.sh
-# Group C of the check-record/1 conformance suite: the checks file. Every refusal is exit 2, no status line, nothing in the ledger.
+# Group C of the check-record/1 conformance suite: the checks file (spec 4). Every refusal is exit 2 (spec 4.1, 13), no status line, nothing in the ledger.
 
 # run S1 with FILE and require the refusal; LABEL names the case
 c_try() {
@@ -17,14 +17,12 @@ c_refuse() {
   mkchecks "$1"
   c_try "the checks file" "$CHECKS"
 }
-# the record files of a key with a pending and a pass record
-# as ledger_files prints them.
+# the record files of a key with a pending and a pass record, as ledger_files prints them
 c_files() {
   local k=$1/$2/$3/$4
   printf '%s\n' "$k/0000.pending.json" "$k/0000.pending.json.sig" "$k/0001.pass.json" "$k/0001.pass.json.sig"
 }
 # run S1 passes and writes both records; a following check gives the same pass
-# of S1; a following check gives the same pass.
 c_accept() {
   local dig
   mkchecks "$1"
@@ -182,7 +180,7 @@ fx_C22() {
   done
 }
 
-fx_C23() {
+fx_C23() { # no final LF: the last line is still a line
   mkfixrepo
   c_accept 'a true'
 }
@@ -202,7 +200,7 @@ fx_C25() {
   k=$(keydir "$TREE_S1" "$B0" "$dig" none)
   gate_bg run run --commit "$S1" --checks "$CHECKS"
   wait_for "$k/0000.pending.json" 30 || fail "the pending record did not appear within 30 s"
-
+  # the copy is made before the pending record is written (spec 5, 6.1): the original may change now
   printf 'a sleep 2\nb false\n' > "$CHECKS"
   gate_wait run
   expect_status 0 pass

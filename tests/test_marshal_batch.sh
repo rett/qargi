@@ -74,7 +74,7 @@ OG() { git --git-dir="$ORIGIN" "$@"; }
 oref() { OG rev-parse -q --verify "$1" 2>/dev/null || echo none; }
 ocount() { OG rev-list --count "$1" 2>/dev/null || echo 0; }
 orec() { OG cat-file -p "$1:record.json" 2>/dev/null; }
-hook_after_fetch() {
+hook_after_fetch() { # TARGET SRC ARGS...: right after TARGET's next fetch, run qargi as SRC
   local t=$1 s=$2; shift 2
   { printf 'env HOME=%q QARGI_CONF=%q QARGI_STATE=%q QARGI_PROJECT=app %q' "$T/m/$s/home" "$T/m/$s/c" "$T/m/$s/s" "$DA"; printf ' %q' "$@"; echo; } > "$T/hooks/$(printf '%s' "$T/m/$t/home" | tr / _)"
 }

@@ -1,6 +1,7 @@
 # shellcheck shell=bash
 # shellcheck disable=SC2034  # the variables are read by the files that source this one
-# Shared by the `qargi feature review` tests: stand-in runtimes, scratch homes, a reviewer the case writes.
+# Shared by the `qargi feature review` tests: the projects app (a stand-in runtime) and sess (the lead's own session), a reviewer the case writes.
+# Sourced from the root of the checkout after tests/hermetic.sh.
 SRC=$PWD
 T=$(mktemp -d)
 # shellcheck source=fixtures.sh
@@ -32,10 +33,10 @@ S
 export PATH=$TOOL/stubs:$PATH
 cd "$T" || exit 1   # outside any run directory: a verb run below a member's run is a member run
 
-commit_on() {
+commit_on() { # REPO BRANCH SCRIPT: one commit, made by SCRIPT in a temporary worktree
   local w; w=$(mktemp -d "$T/w.XXXXXX"); git -C "$1" worktree add -q "$w" "$2"; ( cd "$w" && eval "$3" && git add -A && git commit -q -m "work" ); git -C "$1" worktree remove --force "$w"
 }
-project() {
+project() { # NAME RUNTIME
   local r=$T/$1
   git init -q -b master "$r"; mkdir -p "$r/.github/workflows" "$r/tests"
   printf 'name: old\non: push\njobs:\n  a:\n    steps:\n      - run: bash tests/run.sh --all\n' > "$r/.github/workflows/old.yml"
@@ -79,7 +80,7 @@ CHANGE='sed -e "s/name: old/name: new/" -e "s/--all/--quick/" .github/workflows/
 : > "$T/starts"
 mkfifo "$T/gate"
 go() { timeout 60 bash -c 'echo go > "$1"' go "$T/gate" || no "nobody waits at the gate"; }   # lets the reviewer of waits() go on; one that never came does not hold the test
-waits() {
+waits() { # after says(): its reviewer first waits for a line in $T/gate
   mv "$T/reviewer" "$T/reviewer.accept"; printf 'read -r _ < "%s"\n. "%s"\n' "$T/gate" "$T/reviewer.accept" > "$T/reviewer"
 }
 later() { # NAME [OPTION]: the review in the background (BG, $T/bg.out), up to where its reviewer waits on $T/gate

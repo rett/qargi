@@ -1,6 +1,7 @@
 """The per-call member sandbox through bin/qargi, including its refusal status."""
 import os
 
+# read before hermetic clears the caller's QARGI_* variables
 REQUIRE = os.environ.get("QARGI_TEST_REQUIRE_SANDBOX") == "1"
 import hermetic
 import fcntl
@@ -47,7 +48,7 @@ class Box(fixtures.Scratch):
         self.registry.chmod(0o600)
         self.run_dir.chmod(0o700)
         store = attempts.Store(self.run_dir)
-        self.registry.write_text("")
+        self.registry.write_text("")  # prepare allocates before registration
         tmp = store.make_tmp()
         work = {"run": store._work_identity(str(self.run_dir)), "tmp": tmp}
         Path(store.path).mkdir(mode=0o700, parents=True)

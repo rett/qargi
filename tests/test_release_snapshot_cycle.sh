@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# A whole release where master is an unrelated parentless snapshot and origin is bare. Run: tests/test_release_snapshot_cycle.sh
+# A whole release where master is an unrelated parentless snapshot and origin refuses anything but a fast-forward.
 # Run: tests/test_release_snapshot_cycle.sh
 set -u
 cd "$(dirname "$0")/.." || exit 1

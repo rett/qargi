@@ -1,6 +1,7 @@
 # shellcheck shell=bash
 # shellcheck disable=SC2034,SC2154  # shares its variables with tests/push_request_setup.sh and the tests that source this one
 # Shared by the two-half finish tests: a seat answering push_request, and the program outside.
+# Sourced from the root of the checkout after tests/hermetic.sh.
 # shellcheck source=push_request_setup.sh
 . tests/push_request_setup.sh
 answers ".push_request = {mailbox: \"$M\", project: \"example\", role: \"lead\"}"
@@ -18,7 +19,7 @@ outside() {
   else git -C "$O" fetch -q "$R" "$n" && git -C "$O" update-ref "refs/heads/$b" "$n" "${o/none/}" && answer pushed "$b" "$n" "{\"origin\":\"$n\"}"; fi
   unset NONCE
 }
-# NAME SCRIPT: a feature reviewed, suite-passed, pushed outside and passed there; only the first verify is real
+# ready NAME SCRIPT: a feature reviewed, suite-passed, pushed outside and passed there; only the first verify is real
 ready() { feature "$1" "$2"; suite "$1"; review "$1"; asked "$1"; }
 suite() {
   local h; h=$(tip "feature/$1")
@@ -27,14 +28,14 @@ suite() {
   jq -c --arg h "$h" --arg t "$(git -C "$R" rev-parse "$h^{tree}")" '.head = $h | .tree = $t' "$T/pass.line" >> "$HF"
 }
 asked() { pr feature "$1"; [ "$rc" = 0 ] || no "(setup) request of $1: rc=$rc $(out)"; outside; outside run-passed; }
-# the first half, on a plan without words
+# NAME [ARGS]: the first half, on a plan without words
 half() { local n=$1; shift; plan "$n" "$@"; finish "$n" "$@" --plan "$TOK"; [ "$rc" = 0 ] || no "(setup) the first half of $n: rc=$rc $(out)"; ME=$(tip "$NX"); }
-# develop is at the merge and nothing of the finish is left
+# NAME MERGE: develop here is at the merge and nothing of the finish is left
 landed() { [ "$(tip develop)" = "$2" ] && [ "$(tip "$NX")" = none ] && [ ! -e "$I/app-feature-$1.json" ] && [ "$(tip "feature/$1")" = none ]; }
 keep() { mkdir "$T/$1"; cp -a "$HOME" "$R" "$O" "$M" "$T/$1/"; }
 back() { rm -rf "$HOME" "$R" "$O" "$M"; cp -a "$T/$1/." "$T/"; }
 sent() { cat "$K"/*.state.json | jq -s 'map(.sent | length) | add'; }
-# the finish of fa is refused with CODE and sends nothing
+# asks CODE WHAT [ARGS]: the finish of fa is refused with CODE and sends nothing
 WAY='give-up gives it up'
 asks() {
   local want=$1 what=$2 was; shift 2; was=$(sent); finish fa "$@"

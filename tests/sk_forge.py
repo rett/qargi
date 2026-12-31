@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """`sk_forge.py OUT_DIR [--work DIR]`: makes the owner-signature vectors of tests/fixtures/owner-sig/ without a security key.
-No private key is written or committed; imports no qargi module."""
+The private keys live in a temporary directory removed at exit; imports no qargi module."""
 import argparse
 import base64
 import hashlib

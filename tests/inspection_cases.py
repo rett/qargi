@@ -327,7 +327,7 @@ class Inspection(unittest.TestCase):
                 with config.open('a') as f:
                     f.write('\n[filter "previously-unknown"]\n clean = ' + str(helper) + '\n required = true\n')
                 (self.clone / '.gitattributes').write_text('data filter=previously-unknown\n')
-                (self.clone / 'data').write_text('new\n')
+                (self.clone / 'data').write_text('new\n')  # same length as before
             return original(argv, **kwargs)
         with patch.object(L.subprocess, 'run', late_filter):
             result = L.worktree_changes(str(self.clone))
@@ -343,7 +343,7 @@ class Inspection(unittest.TestCase):
             path.parent.mkdir(parents=True, exist_ok=True)
             for kind in ('file', 'symlink', 'fifo'):
                 if kind == 'file' and name in ('objects/linked', 'refs/linked'):
-                    continue
+                    continue  # regular object and ref entries are supported
                 with self.subTest(name=name, kind=kind):
                     if kind == 'file':
                         path.write_text('unsupported\n')

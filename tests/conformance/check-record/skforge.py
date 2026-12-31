@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Test-only sk (security key) signatures without a key: `skforge.py pub|sign TYPE APPLICATION ...`. The keys derive from public labels:
+"""Test-only sk (security key) signatures without a key: `skforge.py pub|sign TYPE APPLICATION ...` (sign reads the
+message on standard input). The keys derive from public labels:
 never list one in a real signers file. Imports nothing of qargi or the verifier."""
 import argparse
 import base64

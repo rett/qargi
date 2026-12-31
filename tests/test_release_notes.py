@@ -109,7 +109,6 @@ class Shortened(Base):
         self.assertIn("[NEWS.md at v1.2.3](https://example.test/acme/widget/blob/v1.2.3/NEWS.md)", out)
         self.assertNotIn("secret", out)
         # a non-https://SERVER/OWNER/REPO address costs only the link; over the limit the notes name file and tag, with a warning
-        # and the tag, with a warning
         for bad in ("http://example.test/a/b", "https://example.test/onlyone", "ssh://git@example.test/a/b", "git@example.test:a/b.git",
                     "https://example.test:x/a/b", "https://example.test:99999/a/b", "https://[::1/a/b"):
             st, out = self.fit(text, len(text), "--repo-url", bad)

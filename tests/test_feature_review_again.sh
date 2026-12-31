@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# `qargi feature review` with a review already there, and two leads at once. Run: tests/test_feature_review_again.sh
+# `qargi feature review` with a review already there, and two leads at once.
 # Offline, scratch homes only (tests/feature_review_setup.sh). Run: tests/test_feature_review_again.sh
 set -u
 cd "$(dirname "$0")/.." || exit 1
