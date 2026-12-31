@@ -48,8 +48,8 @@ case $1 in
       retrieve) jq -nc --slurpfile v <(cat "$FAKE/dep_vaults" 2>/dev/null || echo '[]') '{id:"depl_L",vault_ids:$v[0],agent:{id:"agent_L",version:1}}';;
       update) if has --vault-id "$@"; then arg --vault-id "$@" > "$FAKE/dep_vaults"; fi; echo "$*" >> "$FAKE/dep-update"; echo '{}';;
     esac;;
-  beta:vaults) case $2 in list) [ -f "$FAKE/vault" ] && echo '{"id":"vlt_NEW","display_name":"alpha-vault-lead"}';; create) touch "$FAKE/vault"; echo '{"id":"vlt_NEW"}';; esac;;
-  beta:vaults:credentials) case $2 in list) [ -f "$FAKE/cred" ] && echo '{"id":"vcrd_1"}';; create) cat > /dev/null; touch "$FAKE/cred";; archive) rm -f "$FAKE/cred";; esac;;
+  beta:vaults) case $2 in list) [ ! -f "$FAKE/vault" ] || echo '{"id":"vlt_NEW","display_name":"alpha-vault-lead"}';; create) touch "$FAKE/vault"; echo '{"id":"vlt_NEW"}';; esac;;
+  beta:vaults:credentials) case $2 in list) [ ! -f "$FAKE/cred" ] || echo '{"id":"vcrd_1"}';; create) cat > /dev/null; touch "$FAKE/cred";; archive) rm -f "$FAKE/cred";; esac;;
   *) echo "{}";;
 esac
 EOS

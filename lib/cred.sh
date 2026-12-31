@@ -125,10 +125,12 @@ case $verb in
     mkdir -p "$(dirname "$dest")"; chmod 700 "$(dirname "$dest")"
     ( umask 077; printf '%s' "$tok" > "$dest" ); chmod 600 "$dest"
     vname=$PROJECT-vault-lead
-    vid=$(ant beta:vaults list </dev/null 2>/dev/null | jq -r --arg n "$vname" 'select(.display_name == $n and (.archived_at // null) == null) | .id' | head -1)
+    vs=$(ant beta:vaults list </dev/null 2>/dev/null) || fail "cannot list the vaults, so none was created (the token file is stored at $dest)"
+    vid=$(jq -r --arg n "$vname" 'select(.display_name == $n and (.archived_at // null) == null) | .id' <<<"$vs" | head -1)
     if [ -z "$vid" ]; then vid=$(ant beta:vaults create --display-name "$vname" </dev/null 2>/dev/null | jq -r '.id // empty'); fi
     [ -n "$vid" ] || die "could not create the vault $vname (the token file is stored at $dest)"
-    old=$(ant beta:vaults:credentials list --vault-id "$vid" </dev/null 2>/dev/null | jq -r 'select((.archived_at // null) == null) | .id')
+    old=$(ant beta:vaults:credentials list --vault-id "$vid" </dev/null 2>/dev/null) || fail "cannot list the credentials of the vault $vid, so none was stored in it (the token file is stored at $dest)"
+    old=$(jq -r 'select((.archived_at // null) == null) | .id' <<<"$old")
     # on standard input: an argument is readable in the process list
     printf '%s' "$tok" | jq -Rsc --arg u "https://api.githubcopilot.com/mcp/" --arg n "$PROJECT lead: GitHub write token" \
       '{display_name: $n, auth: {type: "static_bearer", mcp_server_url: $u, token: .}}' \
@@ -145,7 +147,8 @@ case $verb in
     li=$(jq -c --arg n "$PROJECT-lead" '.[$n] // empty' "$REG" 2>/dev/null)
     if [ -n "$li" ]; then
       did=$(jq -r .deployment_id <<<"$li")
-      vs=$(ant beta:deployments retrieve --deployment-id "$did" </dev/null 2>/dev/null | jq -c --arg v "$vid" '(.vault_ids // []) + [$v] | unique')
+      vs=$(ant beta:deployments retrieve --deployment-id "$did" </dev/null 2>/dev/null) || fail "the grant is recorded, but the vault $vid was not attached: cannot read the lead's deployment $did"
+      vs=$(jq -c --arg v "$vid" '(.vault_ids // []) + [$v] | unique' <<<"$vs")
       ant beta:deployments update --deployment-id "$did" --vault-id "$vs" </dev/null >/dev/null 2>&1 || die "could not attach the vault to the lead's deployment $did"
     fi
     echo "done: token file $dest, vault $vid, grant recorded (lead.push: agent branches and pull requests; merges asked of you; no releases through this tool)"
