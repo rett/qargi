@@ -266,8 +266,8 @@ H2=$T/h2; mkdir -p "$H2"
 inst2() { HOME=$H2 XDG_CONFIG_HOME=$H2/.config bash "$INSTALL" "$@"; }
 out=$(inst2 --user --copy 2>&1); rc=$?
 M=$QARGI_CONF/install.d/shared.manifest MR=$QARGI_CONF/install.d/runtime-claude-code.manifest
-{ [ "$rc" = 0 ] && [ -s "$M" ] && grep -q "^C	$H2/.local/share/qargi$" "$M" && grep -q "^C	$H2/.claude/skills/qargi-task$" "$MR" && grep -q "^C	$H2/.local/share/man/man1/qargi.1$" "$M" \
-  && grep -q "^f	$H2/.local/share/qargi/lib/install_record.py$" "$M" && grep -q "^f	$H2/.claude/skills/qargi-task/SKILL.md$" "$MR"; } \
+{ [ "$rc" = 0 ] && [ -s "$M" ] && grep -q "^C	$H2/.local/share/qargi$" "$M" && grep -q "^C	$H2/.claude/skills/qargi-task$" "$MR" && grep -q "^C	$H2/.local/share/man/man1/qargi.1	sha256:" "$M" \
+  && grep -q "^f	$H2/.local/share/qargi/lib/install_record.py	sha256:" "$M" && grep -q "^f	$H2/.claude/skills/qargi-task/SKILL.md	sha256:" "$MR"; } \
   && ok "a copy install records what it wrote in the manifests (the tool copy in the shared one, the skills in the runtime's)" || no "copy install manifest (rc=$rc): $out"
 echo mine > "$H2/.local/share/qargi/keep-me.txt"; mkdir -p "$H2/.claude/skills/mine"; echo mine > "$H2/.claude/skills/mine/SKILL.md"
 echo stray > "$H2/.local/share/man/man1/other.1"

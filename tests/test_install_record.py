@@ -105,6 +105,7 @@ class Lines(Base):
                "C\t%s/qargi-task\t/x\t/y" % sk: "not KIND",
                "L\t%s/qargi-task\trelative" % sk: "target",
                "C\t%s/qargi-task\t/x" % sk: "third field",
+               "f\t%s/qargi-task/a\tsha256:12" % sk: "third field",
                "C\t%s/mine" % sk: "not a place",                        # not a qargi-* entry
                "C\t%s/qargi-task" % self.home: "not a place",           # not in the root
                "f\t%s/qargi-task" % sk: "not a place",                  # a file directly in the root
@@ -413,6 +414,9 @@ class Remove(Base):
         self.assertEqual(self.snapshot(dev), devsnap, "nothing is removed through the links, the bytecode there included")
         self.assertIn("kept what the record lists under %s (a link now, not the directory the install made; not followed)" % lib, said)
         self.assertTrue(os.path.islink(lib))
+        self.assertEqual(os.readlink(flow), os.path.join(dev, "flow"), "a link of yours in the place of a copied skill is kept")
+        self.assertIn("kept %s (it is not what the install wrote)" % flow, said)
+        os.unlink(flow)
         self.assertFalse(os.path.lexists(os.path.join(sk, "qargi-task", "SKILL.md")), "what is not below a link goes")
         os.unlink(lib)
         os.rmdir(os.path.join(sk, "qargi-task"))
@@ -428,6 +432,154 @@ class Remove(Base):
         spit(os.path.join(pyc, "x.pyc"), "")
         R.uninstall(self.conf, [self.mf()], False, lambda _: None)
         self.assertFalse(os.path.lexists(self.sk()))
+
+
+class Edited(Base):
+    """A copied file is removed only while it is what the install wrote; an edited one is kept and named."""
+
+    def setUp(self):
+        super().setUp()
+        self.data = os.path.join(self.home, ".local", "share", "qargi")
+        self.man = os.path.join(self.home, ".local", "share", "man", "man1", "qargi.1")
+        self.shared = os.path.join(self.rdir, "shared.manifest")
+        self.task = os.path.join(self.sk(), "qargi-task")
+        self.ref = os.path.join(self.task, "ref.md")
+        spit(os.path.join(self.tool, "man", "qargi.1"), "manual\n")
+
+    def install(self, force=False, copy=True, root=None):
+        """What the install prints."""
+        shared = "M\t%s\tkind=shared\tdata=%s\tslot=%s\nD\t%s\nD\t%s\n" % (self.shared, self.data, self.man, os.path.dirname(self.man), os.path.dirname(self.data))
+        if copy:
+            shared += "C\t%s\t%s\tskills\tman\nC\t%s\t%s/man/qargi.1\n" % (self.data, self.tool, self.man, self.tool)
+        else:
+            shared += "L\t%s\t%s/man/qargi.1\n" % (self.man, self.tool)
+        out = io.StringIO()
+        with redirect_stdout(out):
+            self.apply(shared + self.plan(copy=copy, root=root), force)
+            R.record(self.conf, self.data if copy else self.tool, "1", "copy" if copy else "link")
+        return out.getvalue().splitlines()
+
+    def uninstall(self, *files):
+        said = []
+        R.uninstall(self.conf, list(files or (self.mf(), self.shared)), not files, said.append)
+        return said
+
+    def strip_digests(self):
+        """The records as a version without digests wrote them."""
+        for f in (self.mf(), self.shared):
+            rows = [r.split("\t") for r in slurp(f).splitlines()]
+            spit(f, "".join("\t".join(r[:2] if r[0] in ("f", "C") else r) + "\n" for r in rows))
+
+    def test_an_edited_file_is_kept_and_named_and_its_directory_stays(self):
+        self.install()
+        tool = os.path.join(self.data, "skills", "qargi-flow", "SKILL.md")
+        for p in (self.ref, self.man, tool):
+            spit(p, "mine\n")
+        said = self.uninstall()
+        for p in (self.ref, self.man, tool):
+            self.assertEqual(slurp(p), "mine\n")
+            self.assertIn("kept %s (it is not what the install wrote)" % p, said)
+        self.assertEqual(os.listdir(self.task), ["ref.md"], "the files as installed go")
+        self.assertFalse(os.path.lexists(os.path.join(self.sk(), "qargi-flow")))
+
+    def test_a_link_in_the_place_of_a_file_is_kept(self):
+        self.install()
+        os.unlink(self.ref)
+        os.symlink("/mine", self.ref)
+        self.assertIn("kept %s (it is not what the install wrote)" % self.ref, self.uninstall())
+        self.assertEqual(os.readlink(self.ref), "/mine")
+
+    def test_the_uninstall_of_one_runtime_keeps_an_edited_file(self):
+        self.install()
+        spit(self.ref, "mine\n")
+        self.assertIn("kept %s (it is not what the install wrote)" % self.ref, self.uninstall(self.mf()))
+        self.assertEqual(slurp(self.ref), "mine\n")
+        self.assertTrue(os.path.isfile(self.man))
+
+    def test_an_untouched_copy_goes_without_a_word_about_comparison(self):
+        self.install()
+        said = self.uninstall()
+        self.assertFalse([x for x in said if "kept" in x or "compar" in x], said)
+        self.assertEqual([p for p in R.tree(self.home) if os.path.isfile(p)], [])
+
+    def test_a_record_without_digests_is_compared_with_the_tool_copy(self):
+        self.install()
+        self.strip_digests()
+        spit(self.ref, "mine\n")
+        spit(self.man, "mine\n")
+        said = self.uninstall()
+        for p in (self.ref, self.man):
+            self.assertEqual(slurp(p), "mine\n")
+            self.assertIn("kept %s (it is not what the install wrote)" % p, said)
+        self.assertFalse(os.path.lexists(self.data))
+        self.assertEqual([x for x in said if "compar" in x],
+                         ["removed without a comparison, since the record has no digests: 4 files of %s" % self.data])
+
+    def test_a_record_without_digests_and_no_tool_copy_says_what_was_not_compared(self):
+        self.install()
+        self.strip_digests()
+        R.record(self.conf, self.tool, "1", "link")
+        spit(self.ref, "mine\n")
+        said = self.uninstall(self.mf())
+        self.assertFalse(os.path.lexists(self.task))
+        self.assertIn("removed without a comparison, since the record has no digests: 2 files of %s" % self.task, said)
+
+    def test_force_and_a_refresh_replace_an_edited_file_and_say_so(self):
+        self.install()
+        for force in (True, False):
+            spit(self.ref, "mine\n")
+            self.assertEqual(self.install(force), ["replaced %s (it was not what the install wrote)" % self.ref])
+            self.assertEqual(slurp(self.ref), "ref\n")
+        self.assertEqual(self.install(), [])
+
+    def test_force_says_that_it_replaced_what_no_install_wrote(self):
+        notes = os.path.join(self.task, "notes.md")
+        spit(notes, "mine\n")
+        self.assertEqual(self.install(force=True), ["replaced %s (it held what no install wrote)" % self.task])
+        self.assertFalse(os.path.lexists(notes))
+
+    def test_a_refresh_that_leaves_a_copy_keeps_its_edited_files(self):
+        self.install()
+        spit(self.ref, "mine\n")
+        alt = os.path.join(self.home, ".alt", "skills")
+        said = self.install(root=alt)                                # the skills directory moved
+        self.assertEqual(said, ["kept %s (it is not what the install wrote)" % self.ref])
+        self.assertEqual(slurp(self.ref), "mine\n")
+        tool = os.path.join(self.data, "skills", "qargi-task", "ref.md")
+        spit(tool, "mine\n")
+        listed = []
+        plan = "M\t%s\tkind=shared\tdata=%s\tslot=%s\nL\t%s\t%s/man/qargi.1\n" % (self.shared, self.data, self.man, self.man, self.tool)
+        R.apply(self.conf, plan, False, listed.append)
+        self.assertNotIn("would remove " + tool, listed)
+        self.assertNotIn("would remove " + self.data, listed)
+        self.assertIn("would remove " + os.path.join(self.data, "man"), listed)
+        self.assertEqual(self.install(copy=False, root=alt), ["kept %s (it is not what the install wrote)" % tool])     # links instead of copies
+        self.assertEqual(slurp(tool), "mine\n")
+
+    def test_bytecode_that_was_compiled_again_is_not_taken_for_yours(self):
+        pyc = os.path.join("skills", "qargi-task", "__pycache__", "x.pyc")
+        spit(os.path.join(self.tool, pyc), "1")
+        self.install()
+        spit(os.path.join(self.data, pyc), "2")
+        self.assertEqual(self.install(), [])
+        spit(os.path.join(self.data, pyc), "2")
+        self.assertFalse([x for x in self.uninstall() if "kept" in x or "compar" in x])
+        self.assertFalse(os.path.lexists(self.data))
+
+    def test_links_of_an_interrupted_install_are_not_taken_for_yours(self):
+        self.install(copy=False)
+        with mock.patch.object(R, "remove", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            self.install()
+        self.assertFalse([x for x in self.uninstall() if x.startswith("kept")])
+        self.assertFalse(os.path.lexists(self.task) or os.path.lexists(self.man))
+
+    def test_an_interrupted_refresh_knows_the_files_of_both_versions(self):
+        self.install()
+        spit(os.path.join(self.tool, "skills", "qargi-task", "ref.md"), "ref 2\n")
+        with mock.patch.object(R, "remove", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            self.install()
+        self.assertFalse([x for x in self.uninstall() if x.startswith("kept")])
+        self.assertFalse(os.path.lexists(self.ref))
 
 
 class Leftovers(Base):

@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """The install records of install.sh (CONF/install.d/*.manifest, install.json, install.lock): --uninstall removes exactly what an install made.
-A manifest is a header "#qargi-manifest", "2", KEY=VALUE..., then a tab-separated line per path: L PATH TARGET a link, C the root of a copy, f and d what is inside it,
+A manifest is a header "#qargi-manifest", "2", KEY=VALUE..., then a tab-separated line per path: L PATH TARGET a link, C the root of a copy, f and d what is inside it
+(a copied file, f or C, has the digest of what was written as a third field; in the record of an older version it has none),
 P a directory the install made, c the configuration directory or a parent. One bad line refuses the whole manifest.
 The complete manifest is written before anything changes, so an interrupted run lists more than is there, never less; an uninstall removes the manifest last.
 Verbs: state, apply, programs, uninstall, excludes, record; status 1 is a refusal, its reason on stderr.
 PLAN on standard input, tab-separated: "M FILE KEY=VALUE..." starts a part; "D DIR"; "L PATH TARGET"; "C PATH SRC [NAME...]"; "c DIR"."""
-import importlib.util, json, os, re, shutil, struct, subprocess, sys, tempfile, time
+import hashlib, importlib.util, json, os, re, shutil, struct, subprocess, sys, tempfile, time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import release_layout as RL
@@ -17,6 +18,7 @@ SLOT_NAMES = ("qargi", "qargi.1", "_qargi", "qargi.fish")     # the command and 
 RUNTIME_FILE = re.compile(r"^runtime-([a-z0-9-]+)\.manifest$")
 PROJECT_FILE = re.compile(r"^project-([0-9]+)-([a-z0-9-]+)\.manifest$")
 NAME = re.compile(r"^[a-z0-9-]+$")
+DIGEST = re.compile(r"^(sha256|link):[0-9a-f]{64}$")
 
 
 class Refused(Exception):
@@ -114,7 +116,7 @@ def check_line(h, conf, k, p, t):
         return "%r is not an absolute normalized path" % p
     if k == "L" and not clean(t):
         return "a link line with no absolute normalized target"
-    if k != "L" and t is not None:
+    if k != "L" and t is not None and not (k in "fC" and DIGEST.match(t)):
         return "a %s line with a third field" % k
     kind = h["kind"]
     if k == "c":
@@ -262,14 +264,79 @@ def refuse_tracked(project, paths):
         CE.refuse_tracked(t[0])
 
 
-def remove(m, say, keep=frozenset()):
-    """A link goes only while it points at a recorded target, a directory only once it is empty, but a recorded file of a copy goes even when it was edited.
-A link or a copy that stays is said; c lines are left to the caller."""
+def digest(p):
+    """Of a file's bytes or a link's target; None for anything else."""
+    if os.path.islink(p):
+        return "link:" + hashlib.sha256(os.fsencode(os.readlink(p))).hexdigest()
+    if not os.path.isfile(p):
+        return None
+    with open(p, "rb") as f:
+        return "sha256:" + hashlib.file_digest(f, "sha256").hexdigest()
+
+
+def tool_copy(conf):
+    """The tool of a --copy user install, or None. Every --copy run rewrites it with the skills, so it is what they were copied from."""
+    try:
+        with open(os.path.join(conf, "install.json"), encoding="utf-8") as f:
+            j = json.load(f)
+        return j["tool_root"] if j.get("source") == "copy" and clean(j["tool_root"]) else None
+    except (OSError, ValueError, KeyError, AttributeError):
+        return None
+
+
+def source_in(tool, m, p):
+    """The file of the tool copy that p was copied from, or None: a project's copy may be of another version."""
+    if tool is None or under(p, tool) or m.header["kind"] == "project":
+        return None
+    for r in m.header["root"]:
+        if under(p, r):
+            return os.path.join(tool, "skills", p[len(r) + 1:])
+    slots = {"qargi": "completions/qargi.bash", "qargi.1": "man/qargi.1", "_qargi": "completions/_qargi", "qargi.fish": "completions/qargi.fish"}
+    return os.path.join(tool, slots[os.path.basename(p)]) if p in m.header["slot"] else None
+
+
+def compare(m, tool):
+    """(changed, unknown): the recorded files that are not what an install wrote, and those nothing can be compared with.
+A path has the digests of two installs while a run is unfinished; either counts."""
+    known, links, changed, unknown = {}, set(), set(), set()
+    tops = copy_tops(m)
+    for k, p, t in m.lines:
+        if k == "L":
+            links.add((p, t))
+        elif k in "fC":
+            known.setdefault(p, set()).add(t)
+    for p, ts in known.items():
+        # the install compiles the bytecode again once it has copied it
+        if os.path.basename(os.path.dirname(p)) == "__pycache__" or linked_ancestor(p, tops) or os.path.islink(p) and (p, os.readlink(p)) in links:
+            continue
+        have = digest(p)
+        if have is None or have in ts:
+            continue
+        if None in ts and (p not in tops or p in m.header["slot"]):          # any other top is a directory, never a file
+            src = source_in(tool, m, p)
+            want = digest(src) if src else None
+            if want is None:
+                unknown.add(p)
+                continue
+            if have == want:
+                continue
+        changed.add(p)
+    return changed, unknown
+
+
+def remove(m, say, found, keep=frozenset(), replaced=(), tell=None):
+    """A link goes only while it points at a recorded target, a directory only once it is empty, a copied file unless FOUND, the answer of
+compare(), has it as changed; below a path in REPLACED, which the caller writes again, it goes all the same.
+What stays is said; TELL (SAY without it) gets the lines on copied files. c lines are left to the caller."""
+    tell = tell or say
+    changed, unknown = found
+    again = {p for p in changed | unknown if any(at_or_above(r, p) for r in replaced)}
+    blind = {}
     targets = {}
     for k, p, t in m.lines:
         if k == "L":
             targets.setdefault(p, set()).add(t)
-    dirs, links, tops, through = set(), set(), copy_tops(m), set()
+    dirs, links, files, tops, through = set(), set(), set(), copy_tops(m), set()
     for k, p, t in m.lines:
         if (k, p) in keep:
             continue
@@ -292,17 +359,27 @@ A link or a copy that stays is said; c lines are left to the caller."""
                     say("kept %s (a link to %s, not the one the install made)" % (p, os.readlink(p)))
             elif os.path.lexists(p):
                 say("kept %s (no longer the link the install made)" % p)
-        elif k == "f":
-            if os.path.islink(p) or os.path.isfile(p):
-                os.unlink(p)
-        elif k == "C":
-            if os.path.isdir(p) and not os.path.islink(p):
-                dirs.add((p, k))
-            elif os.path.islink(p) or os.path.isfile(p):
-                os.unlink(p)
+        elif k == "C" and os.path.isdir(p) and not os.path.islink(p):
+            dirs.add((p, k))
+        elif k in "fC":
+            if p in files or not (os.path.islink(p) or os.path.isfile(p)):
+                continue
+            files.add(p)
+            if p in changed and p not in again:
+                tell("kept %s (it is not what the install wrote)" % p)
+                continue
+            os.unlink(p)
+            if p in changed:
+                tell("replaced %s (it was not what the install wrote)" % p)
+            elif p in unknown - again:
+                top = max((x for x in tops if at_or_above(x, p)), key=len, default=p)
+                blind[top] = blind.get(top, 0) + 1
+            if k == "C":
                 say("removed " + p)
         elif k in "dP":
             dirs.add((p, k))
+    for top, n in sorted(blind.items()):
+        tell("removed without a comparison, since the record has no digests: %d file%s of %s" % (n, "" if n == 1 else "s", top))
     for d, k in sorted(dirs, key=lambda x: depth(x[0]), reverse=True):
         if not os.path.isdir(d) or os.path.islink(d):
             continue
@@ -398,7 +475,7 @@ def parse_plan(text, records):
 
 
 def contents(src, dest):
-    """As cp -r: a link is copied as a link (f)."""
+    """As cp -r: a link is copied as a link (f). A file has its digest."""
     out = []
 
     def fail(e):
@@ -407,15 +484,16 @@ def contents(src, dest):
         rel = os.path.relpath(dp, src)
         base = dest if rel == "." else os.path.join(dest, rel)
         for n in sorted(dns):
-            out.append(("f" if os.path.islink(os.path.join(dp, n)) else "d", os.path.join(base, n), None))
+            s = os.path.join(dp, n)
+            out.append(("f", os.path.join(base, n), digest(s)) if os.path.islink(s) else ("d", os.path.join(base, n), None))
         for n in sorted(fns):
-            out.append(("f", os.path.join(base, n), None))
+            out.append(("f", os.path.join(base, n), digest(os.path.join(dp, n))))
     return out
 
 
 def copy_lines(path, src, names):
     """From the source tree: known before anything is copied."""
-    out = [("C", path, None)]
+    out = [("C", path, None if names else digest(src))]
     for n in names:
         s = os.path.join(src, n)
         if not os.path.lexists(s):
@@ -425,7 +503,7 @@ def copy_lines(path, src, names):
         if os.path.isdir(s) and not os.path.islink(s):
             out += [("d", os.path.join(path, n), None)] + contents(s, os.path.join(path, n))
         else:
-            out.append(("f", os.path.join(path, n), None))
+            out.append(("f", os.path.join(path, n), digest(s)))
     if not names:
         if not os.path.lexists(src):
             raise Refused("cannot copy %s: it is not there" % src)
@@ -456,7 +534,7 @@ def slot_state(p, target, old, force):
         if force:
             return "force"
         raise Refused("refusing to replace %s, a link to %s that no install recorded (use --force)" % (p, to))
-    copied = old is not None and ("C", p, None) in old.lines
+    copied = old is not None and any(k == "C" and q == p for k, q, _ in old.lines)
     if copied and ours(p, old):
         return "ours"
     if force:
@@ -492,7 +570,7 @@ def records_dir(conf):
 
 
 def apply(conf, text, force, say=None):
-    """With say, every check is made and nothing is written."""
+    """With say, every check is made and nothing is written. Without it, prints which files of yours were kept or replaced."""
     records = records_dir(conf)
     if not say:
         tidy(conf)
@@ -516,6 +594,10 @@ def apply(conf, text, force, say=None):
     for part in parts:
         part.state = {p: slot_state(p, t, part.old, force) for p, t in part.links}
         part.state.update({p: slot_state(p, None, part.old, force) for p, _, _ in part.copies})
+    tool = tool_copy(conf)
+    for part in parts:                             # before the first change: one part's files are compared with another's
+        part.found = compare(part.old, tool) if part.old else (set(), set())
+        part.replaced = [p for p, s in part.state.items() if s != "keep"]
     # what the repository tracks is never written over or removed, --force or not
     for part in parts:
         if part.header.get("kind") == "project":
@@ -535,7 +617,7 @@ def apply(conf, text, force, say=None):
         write(part.path, h, (part.old.lines if part.old else []) + part.final)
         keep = {("L", p) for p, s in part.state.items() if s == "keep"} | {(k, p) for k, p, _ in part.carried}
         if part.old:
-            remove(part.old, lambda _: None, keep)
+            remove(part.old, lambda _: None, part.found, keep, part.replaced, print)
         for p, s in part.state.items():
             if s != "keep" and os.path.lexists(p):
                 if not force:
@@ -545,6 +627,7 @@ def apply(conf, text, force, say=None):
                     shutil.rmtree(p)
                 else:
                     os.unlink(p)
+                print("replaced %s (it held what no install wrote)" % p)
         for d in part.dirs:
             os.makedirs(d, exist_ok=True)
         for p, t in part.links:
@@ -568,10 +651,12 @@ def would(conf, records, parts, say):
         write_paths.append(part.path)
         new = {p for _, p, _ in part.final}
         keep = {p for p, s in part.state.items() if s == "keep"}
+        stay = [p for p in part.found[0] if not any(at_or_above(r, p) for r in part.replaced)]
         write_paths += [p for k, p, _ in part.final if (k in "LCfd" and p not in keep) or (k == "P" and not os.path.isdir(p))]
         for k, p, _ in (part.old.lines if part.old else []):
             if k in "LCfd" and p not in new and os.path.lexists(p):
-                gone.append(p)
+                if not any(at_or_above(p, x) for x in stay):
+                    gone.append(p)
                 pyc = os.path.join(p, "__pycache__")          # remove() takes a copied directory's bytecode with it
                 if k in "Cd" and os.path.isdir(pyc) and not os.path.islink(pyc):
                     gone += list(tree(pyc))
@@ -702,10 +787,11 @@ def uninstall(conf, files, drop_record, say):
     for m in ms:
         if m.header.get("kind") == "project":
             refuse_tracked(m.header.get("project"), [p for k, p, _ in m.lines if k in "LCfd"])
-    created = set()
-    for m in ms:
+    created, tool = set(), tool_copy(conf)
+    found = [compare(m, tool) for m in ms]         # before the first change: the skills are compared with the tool copy
+    for m, f in zip(ms, found):
         created |= {p for k, p, _ in m.lines if k == "c"}
-        remove(m, say)
+        remove(m, say, f)
         os.unlink(m.path)
     rec = os.path.join(conf, "install.json")
     if drop_record and os.path.lexists(rec):
