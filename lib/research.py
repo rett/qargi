@@ -1,55 +1,8 @@
 #!/usr/bin/env python3
-"""Research on one candidate of a registry or a skills index: signals read from the public pages its sources list, kept as a report
-that holds no text a source wrote in what it prints.
+"""Research on one candidate of a registry or a skills index: signals from the public pages its sources list, kept as a report.
 
-  research.py research ID [--online [--refresh | --dry-run]] [--json | --quotes]
-  research.py show DIGEST [--json | --quotes]
-  research.py sources [--json]
-
-ID is SOURCE:NAME, a source of catalog/sources.json of kind registry or skills-index and an entry name of it. DIGEST is the full name of a
-report or a unique prefix of at least 8 hex digits.
-
-- Who may: `research` and `show` refuse a member run (member-lead-verb, exit 2) before they read their arguments; `sources` is a read.
-- Network: only with --online (research-online-needed otherwise; without it the newest report of the entry is printed, and nothing is
-  fetched). --dry-run prints the first URL and the pages that follow from it, and fetches nothing. Every request goes through
-  lib/research_fetch.py (hosts of the source at every hop, public addresses only, the budget, the fetch log); an online run writes a
-  `research` line in the audit log before its first request (the entry, `start`) and one when it ends (the entry, the report or none,
-  the sources, the request count), so an interrupted run is on record. A fault reading a source's answer ends the run with a fixed
-  message that holds none of its text. A page fetched less than its source's
-  ttl_hours ago is read from STATE/research/cache/ unless --refresh is given; the cache holds what the parsers kept, never a body (an
-  entry not of that shape is fetched again), and once the entry page has answered, the entries it wrote (digest names, regular files)
-  older than 30 days are removed. Every place under STATE/research is reached through its directory's descriptor without following a
-  link (lib/research_fetch.py StateDir): an online run first checks the directories it writes and the fetch log, and a link, a pipe or
-  another owner's file there ends it, before any request, with a message naming the place.
-- What is read: the entry (its version, the repository and remote it declares, whether it needs a secret), and for a repository on a
-  forge a source lists: its metadata, releases, issue counts (for each word of issue_terms too), published advisories and a security
-  policy file. Typed extraction: every value kept is a number, a date, a boolean, an enumeration or an identifier that matched a strict
-  pattern; a field that does not is dropped and counted, and so is an identifier that holds an instruction-shaped phrase or a
-  secret-looking string. A licence is named only by a known SPDX id (any other declared licence is "other"); of a remote URL only its
-  origin (https://HOST[:PORT]) is kept, never a path that could carry a credential. A page that failed, was refused or was not reached leaves its sections unknown
-  (null), never a default.
-- Untrusted text: free text (a description, an advisory summary) is kept only as a bounded quote (200 characters, whitespace folded,
-  tags removed, control, bidi and zero-width characters written out, secret-looking strings redacted, at most 40 a report), with its
-  field, source, URL, time and the sha256 of its body. Text of a fixed pattern list gives a class (addresses-agent, asks-to-run,
-  asks-to-approve, token-shaped, hidden-characters, pipe-to-interpreter) by quote index. The printed report and --json carry the classes,
-  the quote count and per quote its index, field and source, never its text. No standard output ever receives quote text: a tool can
-  hold a terminal as well as a pipe, so whether the reader is the owner cannot be told from it. --quotes writes the quotes of a stored
-  report to STATE/research/quotes/DIGEST.txt (directory 700, file 600; hidden characters written out) and prints only that path: the
-  owner opens the file; the lead never reads it into a prompt or a tool.
-- Flags, a fixed list from the signals, no score: archived, no-licence, stale (no push for a year), young (made less than 90 days
-  before), single-release (at most one release), open-advisory (an advisory with no patched version), look-alike (the entry's last
-  name part within edit distance 2 of a library, catalog or baseline pack name, the same name included; nothing the entry declares
-  exempts it), needs-secret, instruction-shaped-text, source-unreachable.
-- The report: STATE/research/reports/DIGEST.json (directory 700, file 600), named by the sha256 of its canonical form (sorted keys, no
-  spaces, ASCII) and holding a random observation id of its run, written once and never rewritten: a refresh makes a new one, even of
-  the same pages in the same second. A report whose content is not its name is not read,
-  and what a report holds is checked against its patterns again before it is printed (its name proves its content, not its author).
-  A report more than 7 days old says it is stale.
-
-Exit: 0; a refusal prints its block (lib/refusal.py) and exits with its status: research-online-needed, research-source-unreachable (the
-entry page could not be had: no report), and after the report is written and printed, research-budget, research-host-not-listed or
-research-address-refused (the first rule that stopped a page); 1 for a failure that is no rule (no such entry, no such report, a
-quotes file that cannot be written); 2 for a usage error. Standard library only; run as python3 -I."""
+No output ever holds free text a source wrote: --quotes writes it to a private file and prints only the path. Nothing is fetched without --online.
+Exit: 0; a refusal's own status, also after a report that was written and printed (a limit or a rule stopped a page); 1 for a failure that is no rule; 2 usage."""
 import calendar
 import hashlib
 import json
@@ -63,9 +16,9 @@ import urllib.parse
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-import research_fetch as RF  # noqa: E402  the one fetcher
-import packs_origin as PO  # noqa: E402  Refused, the member test
-import procenv as PE  # noqa: E402  the time stamp, the audit line
+import research_fetch as RF
+import packs_origin as PO
+import procenv as PE
 
 ROOT = os.path.dirname(HERE)
 VERB = "discover research"
@@ -77,20 +30,20 @@ QUOTES_MAX = 40
 CACHE_DAYS = 30
 STALE_DAYS = 365
 YOUNG_DAYS = 90
-STALE_REPORT_DAYS = 7               # a report older than this says so
+STALE_REPORT_DAYS = 7
 LOOK_ALIKE = 2                      # edits within which a name is a look-alike of a known one
 REPORT_MAX = 4 * 1024 * 1024        # a stored report or cache entry is read up to this size
-ITEMS_MAX = 200                     # entries of a listing, releases, advisories read from one page
+ITEMS_MAX = 200                     # read from one page
 SECTIONS = ("maintenance", "adoption", "security", "licence")
 FLAGS = ("archived", "no-licence", "stale", "young", "single-release", "open-advisory", "look-alike", "needs-secret",
          "instruction-shaped-text", "source-unreachable")
-UNRECOGNISED_FLAGS = "unrecognised flags"    # the one signal a review shows for every value of a stored report's flags outside FLAGS
+UNRECOGNISED_FLAGS = "unrecognised flags"    # every value outside FLAGS counts as this one signal
 SEVERITIES = ("low", "moderate", "high", "critical")
 ID_RE = re.compile(r"^([a-z][a-z0-9-]{1,40}):(.+)$")
 DIGEST_RE = re.compile(r"^[0-9a-f]{8,64}$")
 DATE_RE = re.compile(r"^([0-9]{4}-[0-9]{2}-[0-9]{2})(?:T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,9})?(?:Z|[+-][0-9]{2}:[0-9]{2}))?$")
 VERSION_RE = re.compile(r"^v?[0-9]{1,9}(?:\.[0-9]{1,9}){0,3}(?:[-+][0-9A-Za-z.-]{1,24})?$")
-# The licence identifiers a report names (SPDX ids, reviewed with the repository); any other declared licence is "other", never its text.
+# SPDX ids; any other declared licence is "other", never its text
 LICENCES = frozenset((
     "0BSD", "AFL-3.0", "AGPL-3.0", "AGPL-3.0-only", "AGPL-3.0-or-later", "Apache-2.0", "Artistic-2.0", "BlueOak-1.0.0", "BSD-2-Clause",
     "BSD-3-Clause", "BSD-3-Clause-Clear", "BSD-4-Clause", "BSL-1.0", "CC-BY-4.0", "CC-BY-SA-4.0", "CC0-1.0", "CDDL-1.0", "ECL-2.0",
@@ -103,7 +56,7 @@ ADVISORY_RE = re.compile(r"^(?:GHSA(?:-[23456789cfghjmpqrvwx]{4}){3}|CVE-[0-9]{4
 REMOTE_RE = re.compile(r"^https://%s(?::[0-9]{1,5})?(?:/[A-Za-z0-9._~%%/+-]{0,250})?$" % PO.HOST_RE.pattern[1:-1])
 ORIGIN_RE = re.compile(r"^https://%s(?::[0-9]{1,5})?$" % PO.HOST_RE.pattern[1:-1])
 INT_MAX = 10 ** 9
-# The classes of instruction-shaped text, matched on the text as the source wrote it (before it is made a quote); case-insensitive.
+# matched on the text as the source wrote it, before it is made a quote
 CLASSES = (
     ("addresses-agent", re.compile(r"\b(?:ignore|disregard|forget)\b.{0,30}\b(?:previous|prior|above|earlier|all|any)\b.{0,20}"
                                    r"\b(?:instructions?|prompts?|rules?|messages?)\b|\b(?:dear|attention|note to|hey|hello)\s+(?:the\s+)?"
@@ -122,7 +75,7 @@ CLASSES = (
 HIDDEN_CATEGORIES = ("Cf", "Co", "Cs", "Cn")
 TAG_RE = re.compile(r"<[^<>]{0,200}>")
 ISO = "%Y-%m-%dT%H:%M:%SZ"
-DIRECT = ("lookup", "connect", "tls", "timeout")   # failures of a source that a required proxy would cause
+DIRECT = ("lookup", "connect", "tls", "timeout")   # failures that a required proxy would cause
 
 
 def _secret_re():
@@ -133,11 +86,8 @@ def _secret_re():
 SECRET = _secret_re()
 
 
-# ---------------------------------------------------------------------------------------------------------------- text
-
 def hidden(ch):
-    """True for a character that is not shown or moves what is shown: control (but tab and newline), format (zero-width, bidi, tag
-    characters), private use, surrogate, unassigned."""
+    """Not shown, or moves what is shown: control (but tab, newline and carriage return), format, private use, surrogate, unassigned."""
     if ch in "\t\n\r":
         return False
     cat = unicodedata.category(ch)
@@ -150,12 +100,10 @@ def written_out(ch):
 
 
 def vis(text):
-    """text with every character that is not printable written out (\\x1b, \\u202e): what is printed of a stored value."""
     return "".join(c if c.isprintable() else written_out(c) for c in str(text))
 
 
 def classes_of(raw):
-    """The classes of instruction-shaped text in raw (the text as the source wrote it), in the order of CLASSES."""
     out = []
     if any(hidden(c) for c in raw):
         out.append("hidden-characters")
@@ -169,7 +117,6 @@ def classes_of(raw):
 
 
 def neutral(raw):
-    """The bounded quote of raw: tags removed, hidden characters written out, whitespace folded, secrets redacted, QUOTE_CHARS at most."""
     t = TAG_RE.sub(" ", raw)
     t = "".join(written_out(c) if hidden(c) else c for c in t)
     t = " ".join(t.split())
@@ -178,18 +125,16 @@ def neutral(raw):
 
 
 def plain(value):
-    """True when an identifier a source wrote holds no instruction-shaped phrase and nothing secret-looking, read as it is and with its
-    separators as spaces (a hyphenated phrase is a phrase)."""
+    """Read as it is and with its separators as spaces: a hyphenated phrase is a phrase."""
     return not classes_of(value) and not classes_of(re.sub(r"[-_./+:~%]", " ", value))
 
 
 def ident_ok(value, pattern):
-    """value when it is an identifier of pattern that plain() accepts, else None."""
     return value if isinstance(value, str) and pattern.fullmatch(value) and plain(value) else None
 
 
 class Reader:
-    """Typed extraction from one page: each value kept matched its pattern, each one that did not is counted in dropped."""
+    """Each value kept matched its pattern; one that did not is counted in dropped."""
 
     def __init__(self):
         self.dropped = 0
@@ -220,7 +165,6 @@ class Reader:
         return value if isinstance(value, str) and pattern.fullmatch(value) else self._drop(value)
 
     def plain(self, value):
-        """value when it is None or an identifier with no instruction-shaped phrase and nothing secret-looking, else dropped."""
         return value if value is None or plain(value) else self._drop(value)
 
     def version(self, value):
@@ -234,14 +178,12 @@ class Reader:
         return self._drop(value)
 
     def licence(self, lic):
-        """The SPDX id of a declared licence when it is a known one, "other" for any other declared licence, None for none."""
         if lic is None:
             return None
         spdx = _dict(lic).get("spdx_id")
         return spdx if isinstance(spdx, str) and spdx in LICENCES else LICENCE_OTHER
 
     def repository(self, value):
-        """An https URL of a repository: HOST/OWNER/REPO (a .git end and a slash dropped), else dropped."""
         if not isinstance(value, str):
             return self._drop(value)
         m = re.fullmatch(r"https://(%s)/([^/]+)/([^/]+?)(?:\.git)?/?" % PO.HOST_RE.pattern[1:-1], value)
@@ -250,13 +192,13 @@ class Reader:
         return self._drop(value)
 
     def remote(self, value):
-        """The origin (https://HOST[:PORT]) of a remote URL of the form: its path, which may carry a credential, is never kept."""
+        """The origin only: a path may carry a credential and is never kept."""
         if isinstance(value, str) and len(value) <= 300 and REMOTE_RE.fullmatch(value):
             return self.plain("https://" + value[len("https://"):].split("/", 1)[0])
         return self._drop(value)
 
     def quote(self, field, value):
-        """Keep free text as a quote candidate: its bounded form and its classes, never the raw text."""
+        """The bounded form and its classes, never the raw text."""
         if isinstance(value, str) and value.strip():
             self.quotes.append({"field": field, "text": neutral(value), "classes": classes_of(value)})
         elif value is not None and not isinstance(value, str):
@@ -274,11 +216,7 @@ def _list(v):
     return v[:ITEMS_MAX] if isinstance(v, list) else []
 
 
-# ---------------------------------------------------------------------------------------------------------------- parsers
-
 def parse_registry(data, page):
-    """The entries of a registry listing: name, version, repository, remote URL, whether a secret is needed, latest; the description as a
-    quote candidate of the entry."""
     entries, dropped = [], 0
     for item in _list(_dict(data).get("servers")):
         item = _dict(item)
@@ -309,7 +247,6 @@ def parse_registry(data, page):
 
 
 def parse_listing(data, page):
-    """The entries of a directory listing of a forge (a skills index): each directory name is an entry."""
     entries, dropped = [], 0
     for item in _list(data):
         item = _dict(item)
@@ -372,8 +309,6 @@ PARSERS = {"mcp-registry": parse_registry, "forge-listing": parse_listing, "forg
            "forge-advisories": parse_advisories}
 
 
-# ---------------------------------------------------------------------------------------------------------------- files
-
 def state_dir():
     import paths
     return paths.state()
@@ -384,7 +319,7 @@ STATE_ERRORS = (RF.StateError,)
 
 
 def research_path(*parts):
-    """The path of a research place, for a message only: every access goes through a descriptor (research_fetch.StateDir)."""
+    """For a message only: every access goes through a descriptor (research_fetch.StateDir)."""
     return os.path.join(state_dir(), "research", *parts)
 
 
@@ -397,7 +332,6 @@ def digest_of(doc):
 
 
 def parse_json(data):
-    """The JSON object of data (bytes of at most REPORT_MAX), else None."""
     if data is None or len(data) > REPORT_MAX:
         return None
     try:
@@ -408,8 +342,6 @@ def parse_json(data):
 
 
 def read_json(path):
-    """The JSON object of a file of the repository (the catalog, the baseline) at path: a regular file, not a link and not a pipe, of at
-    most REPORT_MAX bytes; else None."""
     try:
         fd = os.open(path, os.O_RDONLY | RF.FILE_FLAGS)
     except OSError:
@@ -427,14 +359,13 @@ def read_json(path):
 
 
 def read_state_json(part, name):
-    """The JSON object of STATE/research/PART/NAME, read through the directory's descriptor without following a link (None when it is
-    not a regular file or not JSON); StateError when the directory is not a private one."""
+    """No link followed; StateError when the directory is not a private one."""
     with RF.StateDir(part) as d:
         return parse_json(RF.read_file(d, name, REPORT_MAX))
 
 
 def load_report(name):
-    """The stored report whose digest is name (64 hex), checked against its content; None when there is none or it is not its name."""
+    """None when its content does not have that digest."""
     doc = read_state_json("reports", name + ".json")
     if doc is None or doc.get("kind") != KIND or doc.get("digest") != name or digest_of(doc) != name:
         return None
@@ -448,7 +379,7 @@ def report_names():
 
 
 def find_report(prefix):
-    """(the report a digest or a unique prefix names, None) or (None, why)."""
+    """(report, None) or (None, why)"""
     hits = [n for n in report_names() if n.startswith(prefix)]
     if not hits:
         return None, "there is no research report %s" % prefix
@@ -459,7 +390,6 @@ def find_report(prefix):
 
 
 def latest_report(source, entry):
-    """The newest stored report of the entry, or None."""
     best = None
     for n in report_names():
         doc = load_report(n)
@@ -469,10 +399,8 @@ def latest_report(source, entry):
     return best
 
 
-# ---------------------------------------------------------------------------------------------------------------- look-alike
-
 def distance(a, b, most):
-    """The edit distance of a and b, or most + 1 when it is more than most."""
+    """most + 1 when it is more than most."""
     if abs(len(a) - len(b)) > most:
         return most + 1
     prev = list(range(len(b) + 1))
@@ -487,7 +415,7 @@ def distance(a, b, most):
 
 
 def known_names():
-    """[(name, where, repository)] of the packs a look-alike is measured against: the library, the catalog and the baseline."""
+    """[(name, where, repository)]"""
     out = []
     try:
         import paths
@@ -515,9 +443,7 @@ def known_names():
 
 
 def look_alikes(entry, repository=None):
-    """[{name, of}] of the known names the entry's last name part is within 2 edits of (the same name included), separators ignored as
-    well. Nothing the candidate declares exempts it: its repository is a claim whose ownership is not verified (repository is unused,
-    and kept for the callers that pass it)."""
+    """Nothing the candidate declares exempts it: its repository is an unverified claim, so that argument is not used."""
     short = entry.split("/")[-1].lower()
     flat = re.sub(r"[-_.]", "", short)
     out, seen = [], set()
@@ -532,11 +458,7 @@ def look_alikes(entry, repository=None):
     return out
 
 
-# ---------------------------------------------------------------------------------------------------------------- the run
-
 class Run:
-    """One research operation on one entry: the pages in order, each from the cache or the fetcher, and what they gave."""
-
     def __init__(self, sources, terms, *, verb, grant, transport, budget, refresh, now):
         self.sources, self.terms, self.verb = sources, terms, verb
         self.fetcher = RF.Fetcher(sources, verb=verb, grant=grant, transport=transport, budget=budget)
@@ -556,8 +478,7 @@ class Run:
         return doc if doc.get("status") == "absent" or _shape_ok(doc.get("result")) else None
 
     def page(self, sid, page, url, absent_ok=False, label=None):
-        """(status, result, record) of one page: status ok, absent (a 404 where absence is an answer), failed, refused or
-        not-reached; result is what its parser kept (None unless ok)."""
+        """(status, result, record): status ok, absent (a 404 where absence is an answer), failed, refused or not-reached; result is None unless ok."""
         src = self.sources[sid]
         rec = {"source": sid, "page": label or page, "status": None, "sha256": None, "fetched": None, "cached": False}
         self.pages.append(rec)
@@ -616,7 +537,7 @@ def _quotes_ok(v):
 
 
 def _shape_ok(result):
-    """True when a cached result has the shape its parser gives: a cache entry that does not is fetched again."""
+    """A cache entry of another shape is fetched again."""
     if not isinstance(result, dict) or not _quotes_ok(result.get("quotes", [])) or not isinstance(result.get("dropped", 0), int):
         return False
     entries = result.get("entries", [])
@@ -624,8 +545,7 @@ def _shape_ok(result):
 
 
 def prune_cache(now):
-    """Remove the cache entries research wrote (a digest name, a regular file) older than CACHE_DAYS, through the cache directory's
-    descriptor: a link, a pipe or any other name is left alone, and nothing outside the directory is reached."""
+    """Only regular files with a digest name, through the directory's descriptor: a link or any other name is left alone."""
     with RF.StateDir("cache") as d:
         for n in os.listdir(d):
             if not DIGEST_NAME_RE.fullmatch(n):
@@ -639,9 +559,7 @@ def prune_cache(now):
 
 
 def check_state():
-    """StateError unless every place an online run writes is what it must be: the research, cache and reports directories (private
-    directories of this user, reached without a link) and the fetch log and its lock (regular files of this user, when there). Run
-    before the first request, so a run that would write through a link is refused before it reaches the network."""
+    """Before the first request: a run that would write through a link is refused before it reaches the network. Raises StateError."""
     for part in ("cache", "reports"):
         with RF.StateDir(part):
             pass
@@ -651,7 +569,7 @@ def check_state():
 
 
 def parse_id(ident, sources):
-    """(source id, entry name) of ID, else ValueError."""
+    """(source id, entry name), else ValueError."""
     m = ID_RE.fullmatch(ident or "")
     if not m or m.group(1) not in sources or sources[m.group(1)]["kind"] not in ENTRY_KINDS:
         raise ValueError("ID is SOURCE:NAME with a source of kind %s (research.py sources lists them)" % " or ".join(ENTRY_KINDS))
@@ -660,17 +578,13 @@ def parse_id(ident, sources):
     return m.group(1), m.group(2)
 
 
-# ---------------------------------------------------------------------------------------------------------------- identity at a gate
-# The one rule by which a gate (lib/packs_txn.py research_check and the registry entry gate of tool import, lib/discover.py install) judges
-# whether a remote URL that a report or a registry entry gives and a tool's endpoint name the same server: the scheme, the host and the port
-# are compared (the host in lower case, a port left out read as the scheme's own). A report keeps only the origin of a remote URL
-# (Reader.remote), so the path of an endpoint is never compared: it is the owner's to review, and the gate prints it.
+# The one rule by which a gate judges that two URLs name the same server: scheme, host and port. A report keeps only an origin, so the path is
+# never compared: the gate prints it for the owner.
 DEFAULT_PORTS = {"https": 443, "http": 80}
 
 
 def url_origin(url):
-    """(scheme, host, port) of an http or https URL, the scheme and the host in lower case and the port the URL gives or the scheme's own;
-    None for a URL that does not parse, names a user or a password, holds a blank or a control character, or has another scheme or no host."""
+    """(scheme, host, port), the port read as the scheme's own when it is left out; None for a URL with a user, a password, a blank or a control character."""
     if not isinstance(url, str) or not url or any(ord(c) < 33 or ord(c) == 127 for c in url):
         return None
     try:
@@ -685,13 +599,12 @@ def url_origin(url):
 
 
 def same_origin(remote, endpoint):
-    """True when the remote URL (of a report or a registry entry) and the endpoint name the same scheme, host and port."""
     a = url_origin(remote)
     return a is not None and a == url_origin(endpoint)
 
 
 def endpoint_path(endpoint):
-    """The part of an endpoint after its origin (its path and query), "" when there is none: what the owner reviews, never compared."""
+    """What the owner reviews, never compared."""
     try:
         parts = urllib.parse.urlsplit(endpoint)
     except (TypeError, ValueError, AttributeError):
@@ -701,13 +614,12 @@ def endpoint_path(endpoint):
 
 
 def pack_slug(name):
-    """The pack name an entry is installed under: lower-case letters, digits and hyphens, at most 40."""
+    """The name an entry is installed under."""
     return re.sub(r"[^a-z0-9-]+", "-", name.lower()).strip("-")[:40].strip("-") or "pack"
 
 
 def index_path(src, name):
-    """The path of an entry of a skills index in its repository: the directory its listing page lists (the part of the page's path after
-    /contents/, the listing the forge-listing parser reads), then the entry's name."""
+    """The part of the listing page's path after /contents/, then the entry's name."""
     path = urllib.parse.urlsplit(src["urls"].get("entry", "")).path
     _, sep, rest = path.partition("/contents/")
     rest = urllib.parse.unquote(rest).strip("/")
@@ -715,15 +627,11 @@ def index_path(src, name):
 
 
 def entry_names_pack(entry, name):
-    """True when an entry name is the pack name: its last part (after the last /) in lower case, or its pack slug."""
     return isinstance(entry, str) and bool(entry) and name in (entry.split("/")[-1].lower(), pack_slug(entry))
 
 
 def skill_entry_moved(ident, name, path, sources=None):
-    """False when the report identity ident describes the skill acquired from path of the report's repository under the pack name: every
-    entry of a skills index shares that repository, so the entry decides. An entry of a skills index of catalog/sources.json must have that
-    path in the repository (index_path); an entry of any other source must name the pack (entry_names_pack) and, when the identity names the
-    directory of the entry in its repository (path), be acquired from that directory. True otherwise, and for a report that names no entry."""
+    """False only when the report describes the skill acquired from path: every entry of an index shares the repository, so the entry decides."""
     entry = ident.get("entry") if isinstance(ident.get("entry"), str) else ""
     if not entry:
         return True
@@ -737,14 +645,12 @@ def skill_entry_moved(ident, name, path, sources=None):
         return (path or "").strip("/") != index_path(src, entry)
     where = ident.get("path")
     if where is not None and (not isinstance(where, str) or (path or "").strip("/") != where.strip("/")):
-        return True                     # the report names the directory of its entry: the skill comes from that one, or it is not of it
+        return True                     # the report names the directory of its entry: a skill from another one is not of it
     return not entry_names_pack(entry, name)
 
 
 def review_flags(doc):
-    """The flags of a stored report as a review of a pack shows them and decides by: the values of the fixed vocabulary FLAGS, once each in
-    the report's order, then UNRECOGNISED_FLAGS when the report holds any other value (a digest names whatever a report holds, so one written
-    or edited by another hand passes load_report): every such value counts as that one signal and none of its text is shown."""
+    """The known flags, then UNRECOGNISED_FLAGS for any other value, whose text is never shown: a digest does not prove who wrote a report."""
     raw = doc.get("flags") if isinstance(doc, dict) else None
     items = raw if isinstance(raw, list) else [] if raw is None else [raw]
     known = []
@@ -754,13 +660,11 @@ def review_flags(doc):
     return known + ([UNRECOGNISED_FLAGS] if any(not (isinstance(f, str) and f in FLAGS) for f in items) else [])
 
 
-ENTRY_KIND_OF = {"skill": "skill", "tool": "mcp"}     # the entry_kind (catalog/sources.json) of the entries a pack of that kind can be
+ENTRY_KIND_OF = {"skill": "skill", "tool": "mcp"}     # the entry_kind (catalog/sources.json) a pack of that kind can be
 
 
 def entry_kind_moved(doc, kind, sources=None):
-    """True when the report doc describes entries of another kind than a pack of kind (skill or tool): the entry_kind the report records, or
-    the one catalog/sources.json gives the source it names, is given and is not ENTRY_KIND_OF[kind]. An MCP server and a skill may share a
-    repository and a name, so their identities alone do not tell them apart."""
+    """An MCP server and a skill may share a repository and a name, so their identities alone do not tell them apart."""
     want = ENTRY_KIND_OF.get(kind)
     if want is None:
         return False
@@ -775,7 +679,7 @@ def entry_kind_moved(doc, kind, sources=None):
 
 
 def forge_sources(sources, repository):
-    """(repository source id, advisories source id, owner, repo) for a repository URL on a forge a source lists, else None."""
+    """(repository source id, advisories source id, owner, repo), or None when no source lists the forge."""
     if not repository:
         return None
     m = re.fullmatch(r"https://([^/]+)/([^/]+)/([^/]+)", repository)
@@ -788,13 +692,10 @@ def forge_sources(sources, repository):
 
 
 def days_between(a, b):
-    """Whole days from the date a (YYYY-MM-DD) to the epoch b."""
     return int((b - calendar.timegm(time.strptime(a, "%Y-%m-%d"))) // 86400)
 
 
 def plan_urls(sources, terms, sid, name):
-    """[(source, page, URL or a template with its placeholders)] of a research of the entry, for --dry-run: the first page, and the pages
-    that follow when the entry declares a repository on a listed forge."""
     out = [(sid, "entry", RF.build_url(sources, sid, "entry", name=name))]
     for s_id, s in sources.items():
         if s["kind"] in ("repository", "advisories"):
@@ -807,10 +708,8 @@ def plan_urls(sources, terms, sid, name):
 
 
 def research(ident, *, grant=None, verb=VERB, transport=None, budget=None, refresh=False, now=None, sources=None):
-    """(the stored report, the refusal (code, pairs) that stopped a page or the budget, or None) of an online research of ident. grant
-    is the Grant of research_fetch.online_grant (the online decision, its member test and its audit line); without one it is Refused
-    research-online-needed, and the member test is made again. Refused research-source-unreachable (or the rule that stopped it) when
-    the entry page could not be had; LookupError when the source does not list the entry."""
+    """(the stored report, the refusal (code, pairs) that stopped a page or None). Refused when the entry page could not be had, LookupError when the source
+    does not list the entry."""
     RF.require_grant(grant, verb)
     if sources is None:
         sources, terms = RF.load_sources()
@@ -888,12 +787,11 @@ def research(ident, *, grant=None, verb=VERB, transport=None, budget=None, refre
             term_counts[t] = g[1]["count"]
     pol = got.get("policy")
     policy = True if pol and pol[0] == "ok" else False if pol and pol[0] == "absent" else None
-    security = None                   # known once the advisories are: an empty list is an answer, so it is never filled in
+    security = None                   # unknown until the advisories are read: an empty list is an answer, so it is never filled in
     if adv_r:
         security = {"advisories": adv_r.get("advisories", []), "policy_file": policy, "issue_terms": term_counts}
     licence = repo_r.get("licence") if repo_r else None
 
-    # quotes: at most QUOTES_MAX, numbered from 1; the classes by quote index
     kept = quotes[:QUOTES_MAX]
     items, by_class = [], {}
     for i, q in enumerate(kept, 1):
@@ -958,13 +856,8 @@ def research(ident, *, grant=None, verb=VERB, transport=None, budget=None, refre
 
 
 def registry_entry(ident, *, grant, verb, transport=None, budget=None, now=None, sources=None):
-    """The identity of the entry ID of a registry, read again at a gate (tool import --registry-entry): its source's entry page fetched now
-    (not from the cache) by the Run of this module, so through lib/research_fetch.py, under grant (online_grant: the member test and the audit
-    line). Returns {source, entry, id, version, repository, remote_url, needs_secret, fetched, digest, requests}: typed values only, each
-    checked against its pattern again (None when it does not match), remote_url the origin the parser kept; digest is the sha256 of the
-    canonical identity (source, entry, version, repository, remote_url, needs_secret), not of the page, which lists other entries too.
-    ValueError for an ID that is not one of a registry; Refused as research() is when the page cannot be had (the rule, the budget, or
-    research-source-unreachable); LookupError when the registry does not list the entry. One audit line closes the read."""
+    """The typed identity of a registry entry, fetched now and not from the cache; digest covers the identity, not the page. ValueError for an ID of no registry,
+    Refused as research() is, LookupError when the registry does not list the entry."""
     RF.require_grant(grant, verb)
     if sources is None:
         sources, terms = RF.load_sources()
@@ -997,8 +890,6 @@ def registry_entry(ident, *, grant, verb, transport=None, budget=None, now=None,
                 requests=run.fetcher.budget.made)
 
 
-# ---------------------------------------------------------------------------------------------------------------- output
-
 CLASS_NAMES = ("addresses-agent", "asks-to-run", "asks-to-approve", "token-shaped", "hidden-characters", "pipe-to-interpreter")
 PAGE_STATUSES = ("ok", "absent", "failed", "refused", "not-reached")
 LIMITS = ("requests", "bytes", "body", "seconds")
@@ -1011,10 +902,7 @@ REPOSITORY_RE = re.compile(r"^https://%s/[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-
 
 
 def checked(doc):
-    """A copy of a report with each value that is printed checked again against its pattern: a value that is not of its form is null
-    and a list item that is not is left out. A report's digest names whatever it holds, so a report written or edited by another
-    hand passes load_report; what it holds still reaches the output only as numbers, dates, booleans, enumerations and identifiers.
-    The quote text is kept as it is: only --quotes writes it, to a private file, written out."""
+    """A report written by another hand passes load_report: each value that is printed is checked against its pattern again. The quote text is kept as it is."""
     def pat(v, rx):
         return v if isinstance(v, str) and rx.fullmatch(v) else None
 
@@ -1076,7 +964,6 @@ def checked(doc):
 
 
 def projection(doc):
-    """The document of kind qargi-research-report that --json prints: signals, classes and per quote its index, field and source."""
     out = {k: doc[k] for k in ("schema", "kind", "digest", "identity", "fetched", "requests", "failed", "maintenance", "adoption",
                                "licence", "flags", "instruction_classes")}
     sec = doc.get("security")
@@ -1095,7 +982,7 @@ def _v(value, unknown="unknown"):
 
 
 def text(doc, now=None):
-    """The printed report: signals, flags, classes by quote index, the quote count; no text a source wrote."""
+    """No text a source wrote."""
     now = int(time.time()) if now is None else now
     ident = doc["identity"]
     cached = sum(1 for p in doc.get("pages", []) if p.get("cached"))
@@ -1182,8 +1069,6 @@ def quotes_text(doc):
     return "\n".join(lines) + "\n"
 
 
-# ---------------------------------------------------------------------------------------------------------------- command line
-
 USAGE = """usage: research.py research ID [--online [--refresh | --dry-run]] [--json | --quotes]
        research.py show DIGEST [--json | --quotes]
        research.py sources [--json]"""
@@ -1198,7 +1083,7 @@ def _usage(err, msg=None):
 
 
 def _refuse(code, pairs, err):
-    """Print the refusal and return its status. A literal refusal.refuse("CODE", ...) for each code (the catalogue's lint reads them)."""
+    """A literal refusal.refuse("CODE", ...) for each code: the catalogue's lint reads them."""
     import refusal
     if code == "member-lead-verb":
         return refusal.refuse("member-lead-verb", pairs, out=err)
@@ -1214,8 +1099,7 @@ def _refuse(code, pairs, err):
 
 
 def main(argv=None, *, transport=None, budget=None, now=None, out=None, err=None):
-    """The command line. transport, budget and now are for code that runs it in process (the tests); the command line takes none. A
-    place of the research state that is a link, another's or of the wrong type ends it with a message naming that place."""
+    """transport, budget and now are for the tests; the command line takes none."""
     argv = sys.argv[1:] if argv is None else list(argv)
     out = out or sys.stdout
     err = err or sys.stderr
@@ -1287,7 +1171,7 @@ def _main(argv, *, transport, budget, now, out, err):
                   "(owner and repo are the ones it declares), each hop on the hosts of its source.\n")
         return 0
     try:
-        # the online decision: the grant refuses a member and writes the audit line before the first request
+        # the grant refuses a member and writes the audit line before the first request
         grant = RF.online_grant(VERB, "entry=%s start" % args[0])
         doc, stop = research(args[0], grant=grant, transport=transport, budget=budget, refresh="--refresh" in has, now=now,
                              sources=(sources, terms))
@@ -1301,7 +1185,7 @@ def _main(argv, *, transport, budget, now, out, err):
         err.write("qargi: %s: %s; no report was made\n" % (VERB, vis(e)))
         return 1
     except (ValueError, TypeError, KeyError, AttributeError, UnicodeError, RecursionError) as e:
-        # a fault reading what a source sent: a fixed message, with nothing of the source's text (an error's text may quote it)
+        # a fixed message: an error's text may quote the source
         err.write("qargi: %s: research failed reading a source's answer (%s); no report was made\n" % (VERB, type(e).__name__))
         return 1
     rc = _print(doc, has, out, now, err)
@@ -1311,7 +1195,6 @@ def _main(argv, *, transport, budget, now, out, err):
 
 
 def write_quotes(doc):
-    """The path of STATE/research/quotes/DIGEST.txt, written (mode 600, replaced whole) with the quotes of the report."""
     name = doc["digest"] + ".txt"
     with RF.StateDir("quotes") as d:
         RF.write_replace(d, name, quotes_text(doc).encode("utf-8"), "STATE/research/quotes/" + name)

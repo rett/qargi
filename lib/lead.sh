@@ -1,25 +1,6 @@
 #!/usr/bin/env bash
-# The lead session: its context, and the cloud lead's push grant as one guided flow. Only the lead ever pushes; members never do.
-#
-#   lead.sh grant  PROJECT [--from-file F]   create or rotate the grant: token, vault, GitHub tool, prompt
-#   lead.sh status PROJECT                   what is in place and what is missing (read-only; the cloud is asked only for a cloud grant)
-#   lead.sh revoke PROJECT                   take the grant away again
-#   lead.sh usage [--project P] [--session ID | --transcript FILE] [--json]
-#                                            how much of this session's context is in use (read-only, lib/lead_usage.py)
-#   lead.sh compact-check [--project P] [--advise] [--json]
-#                                            exit 0 when a compact is safe now, 1 when not, with the reasons and what to re-read after it
-#   lead.sh state export --out DIR [--project P] [--json]
-#   lead.sh state import DIR [--repo DIR] [--plan TOKEN --approved WORDS] [--json]
-#   lead.sh move-check [--project P] [--json]
-#                                            the lead's state as a bundle a new seat imports, and whether a move would lose anything (lib/lead_state.py)
-#
-# grant and revoke are interactive: each step prints its plan and asks you at the terminal. The first step of
-# grant records the cloud lead's push grant, a widening of the push answers: after your yes it asks you to type
-# your words, and those words, never a sentence qargi writes, are the approval it records (an empty line skips
-# the step and changes nothing). For the other steps, and for revoke, which only narrows the push answers, your
-# answer at the terminal is the approval that is recorded. They never run without a terminal, and a member run
-# is refused before anything is asked; the lead's session uses the separate verbs (credential setup, packs
-# apply, instances refresh-prompt) with your words in --approved.
+# The lead session: its context, its state, and the cloud lead's push grant (qargi help lead). Only the lead ever pushes; members never do.
+# grant and revoke are interactive and never run without a terminal: the answer typed there is the approval that is recorded.
 . "$(dirname "$0")/lib.sh"
 
 here=$(dirname "$(readlink -f "$0")")
@@ -28,7 +9,7 @@ TTY_IN=${QARGI_TTY_IN:-/dev/tty}; TTY_OUT=${QARGI_TTY_OUT:-/dev/tty}    # the te
 verb=${1:-}
 case $verb in
   usage|compact-check)
-    # the lead's context: read only; the project is --project or the one the checkout belongs to. An unreadable transcript is "unknown", not an error.
+    # an unreadable transcript is "unknown", not an error
     shift
     ctx_args=() ctx_proj=''
     while [ $# -gt 0 ]; do
@@ -45,8 +26,6 @@ case $verb in
     [ -n "$ctx_proj" ] || ctx_proj=$(pymod help infer)
     pymod lead_usage "$verb" --state "$DA_STATE" --conf "$DA_CONF" --project "$ctx_proj" ${ctx_args[@]+"${ctx_args[@]}"}; exit $?;;
   state|move-check)
-    # the lead's state as a bundle a new seat imports (lib/lead_state.py): export and move-check only read (export writes the bundle into
-    # --out DIR); import prints its plan and a plan token, and with --plan TOKEN --approved WORDS writes what the plan says, after verifying all of it
     shift
     st_verb=move-check st_proj='' st_dir='' st_args=()
     st_usage="usage: qargi lead state export --out DIR [--project P] [--json]; qargi lead state import DIR [--repo DIR] [--plan TOKEN --approved WORDS] [--json]; qargi lead move-check [--project P] [--json]"
@@ -92,8 +71,7 @@ interactive() { [ -r "$TTY_IN" ] && [ -w "$TTY_OUT" ]; }
 need_tty() { interactive || die "$verb is interactive: run it in a terminal (from Claude Code: ! qargi lead $verb $PROJECT)"; }
 ask() { local a=; printf '%s ' "$1" > "$TTY_OUT"; read -r a < "$TTY_IN" || true; printf '%s' "$a"; }
 confirm() { case $(ask "$1 [y/N]") in y|Y|yes|YES) return 0;; *) return 1;; esac; }
-# confirm_words PROMPT: ask PROMPT [y/N] and, on a yes, the owner's words, both from one opening of the terminal; prints the words. Fails on any other
-# answer and on an empty line of words
+# both answers come from one opening of the terminal; fails on anything but a yes and on an empty line of words
 confirm_words() {
   local a='' w=''
   {
@@ -104,8 +82,7 @@ confirm_words() {
   [ -n "$w" ] || return 1
   printf '%s' "$w"
 }
-# member_refuse: grant and revoke change the cloud lead's push grant, which a member never does: refused before anything is asked or read (member-lead-verb,
-# exit 2); a check that cannot tell is refused too (fail closed)
+# refused before anything is asked or changed (exit 2); a check that cannot tell is refused too (fail closed)
 member_refuse() {
   local mrc=0
   python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import marshal_refs; sys.exit(0 if marshal_refs.in_member_run() else 3)' "$here" || mrc=$?
@@ -120,9 +97,8 @@ ASKED="interactive: qargi lead $verb $PROJECT"
 APPROVAL="interactive: confirmed at the terminal by $(id -un) at $(now)"
 ok() { printf '  %-9s %s\n' "$1" "$2"; }
 
-# step [--words] TITLE QARGI-ARGUMENTS...: print the call's plan, ask, then apply exactly that plan. The plan is the call's --json
-# output (lib/jsonplan.py): its text and its token are read from the fields, not out of text. Error output follows the plan.
-# With --words the approval is the owner's words typed after the yes (confirm_words), else the confirmation at the terminal.
+# step [--words] TITLE QARGI-ARGUMENTS...: print the call's plan, ask, then apply exactly that plan. The text and the token come from the --json fields.
+# With --words the approval is the owner's words typed after the yes, else the confirmation.
 step() {
   local words='' title doc err tok approval=$APPROVAL qargi=$here/../bin/qargi
   [ "$1" != --words ] || { words=1; shift; }
@@ -138,7 +114,7 @@ step() {
   QARGI_NESTED='' "$qargi" "$@" --plan "$tok" --approved "$approval" 2>&1 | tail -4
 }
 
-lead_state() { # sets: INST AGENT AVER HAS_TOOL HAS_PUSH HAS_MEMBERS VAULT DEPVAULTS
+lead_state() { # sets: INST AGENT AVER HAS_TOOL HAS_PUSH MEMBERS DEPVAULTS
   INST=$(jq -c --arg n "$LEAD" '.[$n] // empty' "$REG" 2>/dev/null)
   AGENT='' AVER='' HAS_TOOL='' HAS_PUSH='' DEPVAULTS=''
   [ -n "$INST" ] || return 0
@@ -151,14 +127,8 @@ lead_state() { # sets: INST AGENT AVER HAS_TOOL HAS_PUSH HAS_MEMBERS VAULT DEPVA
   DEPVAULTS=$(ant beta:deployments retrieve --deployment-id "$(jq -r .deployment_id <<<"$INST")" </dev/null 2>/dev/null | jq -r '(.vault_ids // []) | join(" ")')
 }
 
-# flow_line: what the flow pushes by itself, in the words a plan of the push answers uses (lib/gated_answers.py push_flow)
 flow_line() { python3 -I "$here/gated_answers.py" push-flow "$PCFG"; }
-# words_line: for push answers wider than the defaults (a row of push-changed against nothing stored is widened: lead.push.local true,
-# lead.push.cloud branches, branches.push_features other than never), what the newest project:push-grant line of this project in the audit
-# log says of them: its words when its policy (the first 12 hex of the sha256 of the push-policy line it stored) is the one stored now, that
-# the grant changed since when it is another, or that none is recorded. Each form says the log is a record to read and not an approval: the
-# lead writes it, and an imported archive can bring lines. Nothing here approves or refuses anything. The path is named with the project set or
-# unset line written just before it by the same command, when that line is there; a character a line never shows is printed as ?
+# The audit log is a record to read, not an approval: the lead writes it, and an imported archive can bring lines. Nothing here approves or refuses.
 words_line() {
   local rows pol sha f=$DA_STATE/audit.log text src=/dev/null
   local caveat="The log is a record to read, not an approval: whoever writes it, or imports an archive, can add a line"
@@ -204,7 +174,7 @@ status() {
   if [ "$(jq -r '.cloud // "none"' <<<"$lp")" != branches ]; then
     ok "cloud lead" "no grant: it never pushes   (create one: qargi lead grant $PROJECT)"; return 0
   fi
-  # the cloud lines ask the cloud: only now is a login needed, so a project with no cloud grant reads the lines above without one
+  # only now is a login needed: a project with no cloud grant reads the lines above without one
   ant_ok
   ok "cloud lead" "may push $(jq -r '.branch_pattern // "agent/*"' <<<"$lp") and open pull requests (an instruction: its token can write to every branch that origin does not protect); merge: $(jq -r '.merge // "ask"' <<<"$lp"); releases: not through this tool"
   tf=$(jq -r '.credential_file // ""' <<<"$lp"); vid=$(jq -r '.vault_id // ""' <<<"$lp")
@@ -280,8 +250,7 @@ revoke() {
   echo "  - record cloud: none in the project answers, remove the GitHub tool and the Push rules from the lead"
   echo "  - detach and archive the vault credential ($vid) and delete the token file ($tf)"
   confirm "Revoke?" || { echo "Nothing changed."; return 1; }
-  # cloud none narrows the push answers, so the set is plain; were the stored grant changed meanwhile so that this value widened one of them, the gate
-  # of project set refuses it and nothing is taken away
+  # cloud none only narrows; were the stored grant changed meanwhile, the gate of project set refuses it and nothing is taken away
   "$here/project.sh" set "$PROJECT" lead.push "$(jq -c '.cloud = "none" | del(.credential_file, .vault_id)' <<<"$lp")" >/dev/null || die "could not update the project answers"
   step "1/2 Remove the GitHub tool from the lead" packs apply "$LEAD" --asked "$ASKED" || true
   step "2/2 Rebuild the lead's prompt without the Push rules" instances refresh-prompt "$LEAD" --asked "$ASKED" || true

@@ -1,19 +1,15 @@
 # shellcheck shell=bash
 # shellcheck disable=SC2034,SC2154  # REFUSE_MORE is read by refuse (lib/gitflow.sh); h, BR, NAME_ARG, ON_DEST and AGAIN are the ones of lib/feature.sh
-# The asking side of a whole-suite run on another host, `qargi feature verify NAME --on DEST` (docs/reference/suite-serve.md), sourced by lib/feature.sh after
-# lib/gitflow.sh. The other host answers with `qargi suite serve` (lib/suite_serve.sh); lib/suite_remote.py makes what is sent, checks what comes back and judges the
-# result. Every call is `ssh DEST qargi suite serve` with one request on its standard input: `ask`, which only reads there, and `run`, which starts a run there and
-# returns. This host decides everything: which result is taken, whether the commit runs again and whether a pass counts. A result that is taken becomes the record of the
-# branch with the signed text in it (its member `remote`), and remote_record_ok (gitflow.sh) checks that text again wherever a finish reads the record.
-#
-# QARGI_ON_POLL="FIRST NEXT": the seconds before the first question after a start, and between the next ones (5 and 60); the tests set it.
+# The asking side of a whole-suite run on another host, `qargi feature verify NAME --on DEST` (docs/reference/suite-serve.md), sourced by lib/feature.sh.
+# This host decides everything: which result is taken, whether the commit runs again and whether a pass counts.
+# QARGI_ON_POLL="FIRST NEXT": the seconds before the first question after a start and between the next ones (5 and 60); the tests set it.
 ON_SR=$QARGI_TOOL/lib/suite_remote.py
-ON_TMP=''     # the directory of this verb below the state: requests, answers, the bundle
+ON_TMP=''     # requests, answers, the bundle; below the state
 ON_PID=''     # the ssh or the sleep this shell waits for
 ON_NONCE=''   # a random value in the request of the last start, which the document of that run holds
 ON_WHY='' ON_SAID=''   # why no answer came (on_send)
 on_py() { python3 -I "$ON_SR" "$@"; }
-# on_clean -> what the exit trap of feature.sh calls
+# the exit trap of feature.sh calls it
 on_clean() {
   [ -z "$ON_PID" ] || { kill "$ON_PID" 2>/dev/null; wait "$ON_PID" 2>/dev/null; ON_PID=''; }
   [ -z "$ON_TMP" ] || rm -rf -- "$ON_TMP"
@@ -27,17 +23,16 @@ on_not_member() {
     *) echo "qargi: feature verify --on could not tell whether this is a member run (the check failed with status $mrc); refused: a whole-suite run on another host is the lead's" >&2; exit 2;;
   esac
 }
-# on_wait PID -> waits for a background job, so that a signal ends the verb at once (the traps of hold_begin), and returns its status
+# a wait on a background job, so that a signal ends the verb at once (the traps of hold_begin); its status
 on_wait() { local rc=0; ON_PID=$1; wait "$1" || rc=$?; ON_PID=''; return "$rc"; }
 on_sleep() { sleep "$1" & on_wait "$!"; }
 on_a() { jq -r "$1" "$ON_TMP/answer.json"; }
 on_v() { jq -r "$1" "$ON_TMP/verdict"; }
-# on_made JSON -> an answer of suite_remote.py that says ok; anything else ends the verb with its text
+# on_made JSON: anything but an answer of suite_remote.py that says ok ends the verb with its text
 on_made() { [ "$(jq -r '.ok' <<<"$1" 2>/dev/null)" = true ] || fail "the request could not be made: $(jq -r '.text // "see above"' <<<"${1:-null}")"; }
 
-# on_send SECONDS FILE... -> the files as the request; the checked answer is ON_TMP/answer.json. Status 1 when no usable answer came: ON_WHY (a cause of
-# remote-verify-unreachable) and ON_SAID (what ssh or the other host printed). The answer decides and not the status of ssh: a refusal is an answer too, and the other
-# host may answer before it has read all of the request
+# on_send SECONDS FILE...: the checked answer is ON_TMP/answer.json; status 1 when none came, with ON_WHY and ON_SAID set.
+# The answer decides and not the status of ssh: the other host may answer before it has read all of the request.
 on_send() {
   local secs=$1 rc=0 out; shift
   { cat -- "$@" 2>/dev/null; } | timeout "$secs" ssh -T -o BatchMode=yes -o ConnectTimeout=10 -- "$ON_DEST" qargi suite serve >"$ON_TMP/raw" 2>"$ON_TMP/errors" &
@@ -53,9 +48,9 @@ on_send() {
   esac
   return 1
 }
-# on_unreachable WHAT -> the refusal when no answer came; WHAT says what was sent
+# on_unreachable WHAT: the refusal when no answer came
 on_unreachable() { REFUSE_MORE="${ON_SAID:-$ON_DEST printed nothing}"$'\n'"  $1"; refuse remote-verify-unreachable host="$ON_DEST" cause="$ON_WHY"; }
-# on_refused -> the refusal of the other host, with its own text: what it calls `here` is that host
+# the text's `here` is the other host
 on_refused() {
   local c; c=$(on_a .code)
   REFUSE_MORE="$ON_DEST says: $(on_a .text)"
@@ -68,7 +63,7 @@ on_refused() {
 }
 # on_differs WHAT HERE THERE
 on_differs() { REFUSE_MORE="$1: here $2, there $3"; refuse remote-verify-differs host="$ON_DEST" what="$1"; }
-# on_meet -> the key that the other host names must be one the owner accepted, and its project and qargi the ones of this host, before anything of the project is sent there
+# before any content of the project is sent there: an accepted key, the same project and the same qargi
 on_meet() {
   local out who key add
   out=$(jq -nc --slurpfile a "$ON_TMP/answer.json" --arg c "$TESTCMD" --arg e "$SUITE_ENV_ID" '{answer: $a[0], command: $c, environment_id: (if $e == "" then null else $e end)}' \
@@ -85,22 +80,20 @@ on_meet() {
   refuse remote-verify-host-unknown host="$ON_DEST" cause="$(jq -r .what <<<"$out")"
 }
 
-# on_known -> when the newest run of the commit ended that this host knows of: the record of the branch, when it is of the commit, and the passes and fails of the commit in
-# the history, whatever command they ran. A run that was interrupted decided nothing (it leaves the record as it was) and is left out. Empty when there is none
+# when the newest run of the commit known here ended, whatever command it ran; empty when there is none. An interrupted run decided nothing.
 on_known() {
   { jq -r --arg h "$h" 'select(.sha == $h) | .at // empty' "$(rec "$BR")" 2>/dev/null
     on_history | jq -r '.entries[] | select(.result != "interrupted") | .ended // empty'
   } | LC_ALL=C sort | tail -n 1
 }
-# on_held FILE JQ -> the digest of a document: the one in the record of the branch or in the answer; empty when there is none
+# on_held FILE JQ: the digest of a document; empty when there is none
 on_held() { local d; d=$(jq -r "$2 // empty" "$1" 2>/dev/null) || d=''; [ -z "$d" ] || sha256sum <<<"$d" | cut -c1-64; }
-# on_recorded AT -> whether every run of the commit that is known here to have ended at AT is one of the host that answers
+# on_recorded AT: every run known here to have ended at AT is one of the host that answers
 on_recorded() {
   on_history | jq -e --arg w "$(on_a .principal)" --arg a "$1" '[.entries[] | select(.result != "interrupted" and .ended == $a) | .host] | length > 0 and all(. == $w)' >/dev/null 2>&1
 }
 on_history() { python3 -I "$(dirname "$HISTW")/history.py" --project "$PROJ" --kind suite --head "$h" --limit 1000 --json </dev/null 2>/dev/null; }
-# on_start true|false -> asks for a run of the commit, with true also when a result of it is stored there. The answer is ON_TMP/answer.json: started, running, done or
-# refused, or, when the answer of the request was lost, the answer to one more question
+# on_start true|false: with true also when a result is stored there. ON_TMP/answer.json is the answer, or, when it was lost, the one to one more question.
 on_start() {
   local out n again=$1
   rm -f -- "$ON_TMP/bundle"
@@ -121,7 +114,7 @@ on_start() {
   n=$(jq '[.refs | to_entries[] | select(.value != null and (.key | startswith("refs/tags/")))] | length' "$ON_TMP/offer")
   echo "sent ${h:0:7} to $ON_DEST ($(jq -r --arg n "$n" '"\(.commits) commit(s), \($n) tag(s) named, " + (if .bundle == null then "no bundle: it has every object" else "\((.bundle.bytes + 999) / 1000 | floor) kB" end)' "$ON_TMP/packed")); nothing was pushed to origin"
 }
-# on_queue DOCTOR -> where the run is, one line when it changed since the last one (ON_SEEN). DOCTOR is the text for a run this verb started, whose first doctor is done once it is in line
+# one line when it changed since the last one (ON_SEEN); DOCTOR is the text for a run this verb started
 ON_SEEN=''
 on_queue() {
   local key s
@@ -137,7 +130,7 @@ on_queue() {
     echo "  Ctrl-C leaves the run there; the same command shows it again and takes the result"
   fi
 }
-# on_ended -> the run ended there without a result: why. Nothing is recorded
+# nothing is recorded
 on_ended() {
   local c; c=$(on_a '.reason.code // ""')
   if [ "$c" = doctor-differs ] && [ "$(on_a '.reason | has("what")')" = true ]; then on_differs doctor "$(on_a .reason.here)" "$(on_a .reason.there)"; fi
@@ -145,9 +138,8 @@ on_ended() {
   on_a '.reason.text // empty' | sed 's/^/  there: /' >&2
 }
 
-# on_list FILTER -> up to 20 lines of the verdict, indented
 on_list() { jq -r "$1"' | (.[:20][] | "    " + .), (if length > 20 then "    ... and \(length - 20) more" else empty end)' "$ON_TMP/verdict"; }
-# on_collect -> judges the result in answer.json and takes it, or refuses it; status 0 for a pass that counts for the head of the branch
+# status 0 only for a pass that counts for the head of the branch
 on_collect() {
   local res who w at now moved='' f
   jq -nc --slurpfile a "$ON_TMP/answer.json" --slurpfile o "$ON_TMP/offer" --slurpfile d "$ON_TMP/doctor" --slurpfile r "$ON_TMP/reference" --arg p "$PROJ" --arg c "$TESTCMD" --arg e "$SUITE_ENV_ID" \
@@ -169,8 +161,8 @@ on_collect() {
     esac
   fi
   res=$(on_v .result) who=$(on_a .principal) at=$(on_v .at) f=$(rec "$BR")
-  # written also when a record with this very document is there: it may be one that was edited or lost its signature, and then this is what makes the pass count again. A newer
-  # run of the head the branch has now is not replaced by a result of the head it had
+  # written also over a record with this very document: it may have been edited or lost its signature. A newer run of the head the branch has now is not
+  # replaced by a result of the head it had.
   now=$(sha_of "$BR")
   if [ "$now" != "$h" ] && [ "$(jq -r '.sha' "$f" 2>/dev/null)" = "$now" ]; then moved=" The record of $BR is of that head and stays."
   else jq -c .record "$ON_TMP/verdict" > "$ON_TMP/record"; record_keep "$BR" "$h" "$res" < "$ON_TMP/record"; fi   # no pipe: a record that cannot be written ends the verb
@@ -193,13 +185,12 @@ on_collect() {
   echo "counts for qargi feature finish $NAME_ARG; not for a release (qargi release verify VERSION runs here)"
 }
 
-# verify_on -> the verb, from the head h of the branch on; its status is 0 only for a pass that counts
+# from the head h of the branch on; status 0 only for a pass that counts
 verify_on() {
   local first next state at known known0='' why started='' void='' fails starts=0 doctor old mine held0 doc
   ON_SIGNERS=$DA_STATE/marshal/$PROJ.suite-signers
-  # what this host knows before it asks: a result that becomes known here while the verb waits was taken by another call of it
+  # before it asks: a result that becomes known while the verb waits was taken by another call of it
   known0=$(on_known) held0=$(on_held "$(rec "$BR")" .remote.document)
-  # a pass at the head is enough while it counts; --again asks for one more run all the same
   if [ -z "$AGAIN" ] && [ "$(verified "$BR")" = "$h pass" ]; then
     if remote_record_ok "$(cat "$(rec "$BR")")"; then
       echo "full suite: pass at this head already ($(if [ -z "$RR_HOST" ]; then echo "run here"; else echo "on another host, $RR_HOST, signature good"; fi)); nothing to do"
@@ -208,7 +199,7 @@ verify_on() {
     void=1; echo "the pass recorded for this head was made on another host ($RR_HOST) and does not count: $RR_WHY"
   fi
   ON_TMP=$(mktemp -d "$DA_STATE/.verify-on.XXXXXX") || fail "could not make a directory in $DA_STATE: nothing was run or sent"
-  # what this host leaves out itself: without a list of its own it cannot tell a case that was skipped there from one that never runs
+  # without a list of its own this host cannot tell a case that was skipped there from one that never runs
   if ! jq -ce 'select((.sha | type) == "string" and (.sha | test("^([0-9a-f]{40}|[0-9a-f]{64})$")) and (.at | type) == "string" and (.skips | type) == "array")' \
       "$(skips_reference "$TESTCMD" "$SUITE_ENV_ID")" > "$ON_TMP/reference" 2>/dev/null; then
     REFUSE_MORE="$PROJ has no local whole-suite pass of develop under the feature's test command and verify.environment that lists the lines not run here"
@@ -222,7 +213,7 @@ verify_on() {
   ON_REF=${ON_REF:0:7}
   busy_begin verify-on "$NAME_ARG"
   hold_begin "$NAME_ARG"
-  # the doctor as the other host runs it: the same program, in a checkout of the commit that is removed again
+  # the doctor as the other host runs it, in a checkout that is removed again
   worktree "$h"
   # shellcheck disable=SC2154  # af is set by project_load
   run_clean "$WT" env GIT_NO_REPLACE_OBJECTS=1 python3 -I "$ON_SR" doctor --repo "$WT" --answers "$af" > "$ON_TMP/doctor" || fail "the doctor command of $PROJ could not be run: nothing was sent"
@@ -245,14 +236,13 @@ verify_on() {
   cp -- "$ON_TMP/answer.json" "$ON_TMP/first.json"
   read -r first next <<<"${QARGI_ON_POLL:-5 60}"
 
-  # one turn for each answer to `ask`: wait for a run that goes on, take the result, or start a run
   while :; do
     state=$(on_a .state) why=''
     case $state in
       queued|running) on_queue "${started:+doctor equal ($doctor); }"; on_sleep "$next";;
       done)
-        # the newest run decides: a stored result is taken only when it ended after every run of the commit that is known here. The run that this verb started is newer than
-        # all that was known at the start, whatever the two clocks say: the signed text of its document holds the nonce of that request, so no other result passes for it
+        # The newest run decides: a stored result is taken only when it ended after every run known here. The run this verb started is newer whatever the two clocks
+        # say: its signed text holds the nonce of that request.
         at=$(on_a '.at // ""') known=$(on_known)
         old='' mine='' doc=$(on_held "$ON_TMP/answer.json" .document)
         ! jq -e --slurpfile f "$ON_TMP/first.json" '.document == $f[0].document' "$ON_TMP/answer.json" >/dev/null || old=1
@@ -262,7 +252,7 @@ verify_on() {
           return 1
         elif [ -n "$AGAIN" ] && [ -z "$started" ] && [ -n "$old" ]; then why="a result is stored there (${at:-no time}) and --again asks for a new run"
         elif [ -z "$at" ] || [ -z "$known" ] || [[ $at > $known ]] || { [ -n "$mine" ] && [ "$known" = "$known0" ]; } || { [ -n "$void" ] && [ "$at" = "$known" ]; }; then on_collect; return
-        # another call that waited for the same run has taken it since: this one shows it too, and nothing runs again
+        # another call that waited for the same run has taken it: this one shows it too, and nothing runs again
         elif { [ "$doc" != "$held0" ] && [ "$doc" = "$(on_held "$(rec "$BR")" .remote.document)" ]; } || { [ "$at" = "$known" ] && [ "$known" != "$known0" ] && on_recorded "$at"; }; then on_collect; return
         elif [ -n "$started$ON_SEEN" ]; then
           echo "$ON_DEST: the result there ($at) is not taken: $([ -z "$started" ] || [ -n "$mine" ] || echo "it is not the one of the run that was started, and ")it is not newer than the last run of ${h:0:7} known here ($known), which decides. The first time is of the clock there and the other may be of the clock here: keep both set. qargi feature status $NAME_ARG shows the runs; the same command asks for a run there again; qargi feature verify $NAME_ARG runs the suite here"
@@ -278,7 +268,7 @@ verify_on() {
       starts=$((starts + 1)); [ "$starts" -le 5 ] || fail "$ON_DEST was asked 5 times to run ${h:0:7} and no run of it was seen: look at qargi suite status there. Nothing is recorded"
       known0=$(on_known) held0=$(on_held "$(rec "$BR")" .remote.document) void=''
       on_start "$(if [ "$state" = "done" ]; then echo true; else echo false; fi)"
-      case $(on_a .answer) in started) started=1;; refused) on_refused;; esac   # any other answer: there is a run of the commit, or one has just ended. The next question says which
+      case $(on_a .answer) in started) started=1;; refused) on_refused;; esac   # any other answer: there is a run of the commit, or one has just ended; the next question says which
       on_sleep "$first"
     fi
     fails=0

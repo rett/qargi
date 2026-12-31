@@ -1,10 +1,4 @@
-"""The offline client version reading shared with the live qualification harness.
-
-The client is the first program PATH names (procenv.resolve_on_path), as before; when that entry is a native program or a plain launcher of
-one, the PATH ladder of lib/runtime_exec.py (no project answer is plumbed here) gives its launch record, so the probe hashes and runs the
-native program the launcher starts, not the launcher. The ladder never reaches past that entry: a client that is a script (a stub first on
-PATH, as the test fixtures are) is probed itself, and a client further down PATH is never started in its place. A failed or unavailable
-probe supplies no evidence of a mismatch, and this warning is never a gate."""
+"""The offline client version reading shared with the live qualification harness. A failed probe is no evidence of a mismatch, and never a gate."""
 import subprocess
 
 from procenv import query_version as query, resolve_on_path
@@ -12,8 +6,7 @@ import runtime_exec
 
 
 def launch(command):
-    """The launch record of the client: the ladder's when the entry it starts from is the first program PATH names, else one of that
-    program itself; None when PATH names none."""
+    """The native program behind a launcher, but never past the first entry PATH names: a client further down PATH must not be started in its place."""
     real, passed = resolve_on_path(command)
     if not real:
         return None
@@ -41,7 +34,6 @@ def version(line):
 
 
 def installed(command, args):
-    """A failed or unavailable probe supplies no evidence of a mismatch."""
     rec = launch(command)
     if not rec:
         return None

@@ -47,30 +47,27 @@ LINE_BREAKS = "\n\r\x0b\x0c\x1c\x1d\x1e\x85  "   # what str.splitlines() and
 
 
 def has_line_break(s):
-    """True when the text holds a character that ends a line: a newline, a carriage return, a vertical tab, a form feed, a separator
-    (U+001C to U+001E), U+0085, U+2028 or U+2029. A line of a rendered file must not hold one."""
+    """Any character that ends a line, U+0085, U+2028 and U+2029 too: a line of a rendered file must not hold one."""
     return any(c in LINE_BREAKS for c in s)
 
 
 def has_control(s):
-    """True when the text holds a control character (C0, DEL or C1; every line break is one, or is in LINE_BREAKS)."""
+    """C0, DEL, C1 or a line break."""
     return any(ord(c) < 32 or 127 <= ord(c) < 160 for c in s) or has_line_break(s)
 
 
 def command_ok(c):
-    """A command line (one line, no control character) or a non-empty list of non-empty words (none with a line break)."""
     if isinstance(c, str):
         return bool(c.strip()) and not has_control(c)
     return isinstance(c, list) and bool(c) and all(isinstance(x, str) and x and "\x00" not in x and not has_line_break(x) for x in c)
 
 
 def command_line(c):
-    """The command as the one line `bash -c` runs: a string as it is, a list of words shell-quoted."""
     return c if isinstance(c, str) else " ".join(shlex.quote(x) for x in c)
 
 
 def problems(gates):
-    """The problems of the answer `gates` (a list of strings; none when it is valid). The answer is optional: an empty list declares none."""
+    """A list of strings, none when valid. The answer is optional."""
     if gates is None:
         return []
     if not isinstance(gates, list):
@@ -109,7 +106,6 @@ def problems(gates):
 
 
 def job_list_problems(v, where, what):
-    """The problems of a list of CI job names or ids: non-empty strings with no control character and no space at either end, each once."""
     if not (isinstance(v, list) and v):
         return ["%s: a non-empty list of %s" % (where, what)]
     out, seen = [], set()
@@ -124,7 +120,7 @@ def job_list_problems(v, where, what):
 
 
 def ci_problems(ci):
-    """The problems of the answer `ci` (a list of strings; none when it is valid): an object whose only key is not_gates, the CI jobs that are not gates."""
+    """A list of strings, none when valid."""
     if ci is None:
         return []
     if not isinstance(ci, dict):
@@ -145,7 +141,7 @@ def _answers(af):
 
 
 def declared(af):
-    """The valid gates of the answers file (a list; [] when the answer is absent or empty). Raises ValueError with the problems when it is not valid."""
+    """[] when the answer is absent. ValueError with the problems when it is not valid."""
     gates = _answers(af).get("gates")
     p = problems(gates)
     if p:
@@ -154,7 +150,7 @@ def declared(af):
 
 
 def not_gates(af):
-    """The CI jobs the answers list as not gates (ci.not_gates; [] when absent). Raises ValueError with the problems when the answer is not valid."""
+    """[] when absent. ValueError with the problems when the answer is not valid."""
     ci = _answers(af).get("ci")
     p = ci_problems(ci)
     if p:
@@ -163,29 +159,25 @@ def not_gates(af):
 
 
 def select(gates, tiers):
-    """The gates of the tiers, the tiers in the order named (feature gates, then release gates), each in the order declared."""
+    """The tiers in the order named, each in the order declared; covered_by is in a row that declares it."""
     return [dict({"name": g["name"], "tier": g["tier"], "command": command_line(g["command"])}, **({"covered_by": g["covered_by"]} if "covered_by" in g else {}))
             for t in tiers for g in gates if g["tier"] == t]
 
 
 def identity(gates, tiers):
-    """The identity of the gates of those tiers (what the run record keeps as `command`, and what a later run is compared with):
-    "gates: NAME=COMMAND; ..." or "gates: none". None when no gate is declared: test_command is the identity then."""
+    """What the run record keeps as `command` and a later run is compared with. None when no gate is declared: test_command is the identity then."""
     if not gates:
         return None
     sel = select(gates, tiers)
     return "gates: " + "; ".join("%s=%s" % (g["name"], g["command"]) for g in sel) if sel else "gates: none"
 
 
-# ---- the CI scan
-
 def _indent(line):
     return len(line) - len(line.lstrip(" "))
 
 
 def _scalar(v):
-    """The value of a plain or quoted one-line scalar after its comment; None when it is anything else (empty, block scalar, alias,
-    anchor, tag, flow collection, an expression)."""
+    """The value of a plain or quoted one-line scalar; None when it is anything else."""
     v = v.strip()
     if not v:
         return None
@@ -208,7 +200,7 @@ def _scalar(v):
                 return None     # an escape: not read
             buf.append(c)
             i += 1
-        return None             # no closing quote on the line
+        return None
     if v[0] in "|>&*!{[%@`,?-" and not (v[0] == "-" and len(v) > 1 and v[1] not in " "):
         return None
     m = re.search(r"\s#", v)
@@ -220,8 +212,8 @@ def _scalar(v):
 
 
 def parse_jobs(text):
-    """[(job id, name)] of a workflow file, name being the `name:` text, "" when the job has none (GitHub then shows the id), None when it has
-    one that cannot be read. None for the whole result when the jobs cannot be read at all."""
+    """[(job id, name)]: name is "" when the job has none (GitHub then shows the id), None when it cannot be read.
+    None for the whole result when the jobs cannot be read at all."""
     lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
     i, n = 0, len(lines)
     while i < n and not re.match(r"jobs:\s*(#.*)?$", lines[i]):
@@ -230,7 +222,7 @@ def parse_jobs(text):
         return None
     i += 1
     jobs, jind, kind = [], None, None
-    cur = None   # the index of the job being read in jobs
+    cur = None
     while i < n:
         raw = lines[i]
         i += 1
@@ -241,7 +233,7 @@ def parse_jobs(text):
             return None
         ind = _indent(raw)
         if ind == 0:
-            break                       # the next top-level key ends `jobs:`
+            break
         if jind is None:
             jind = ind
         if ind == jind:
@@ -259,7 +251,7 @@ def parse_jobs(text):
         if cur is None or jobs[cur][2]:
             continue                    # inside a flow mapping of a job: not read
         if kind is None:
-            kind = ind                  # the indent of the keys of this job
+            kind = ind
         if ind == kind:
             m = re.match(r"name\s*:(?:\s+(.*))?$", s)
             if m:
@@ -268,11 +260,12 @@ def parse_jobs(text):
 
 
 def scan(gates, tree, not_gates=()):
-    """([(kind, file, job id, name)], unmatched count): kind is "unmatched" (a job no gate name matches, that no gate lists in ci_jobs and that
-    is not in not_gates; name is its `name:` text, "" when it has none), "covered" (a job a gate lists in ci_jobs; name is the gate),
-    "unknown" (job id "" for a workflow whose jobs cannot be read; name "" for a job whose name cannot be read) or, after the jobs,
-    "missing" (a name of ci_jobs or not_gates that no workflow has; file "-"; name "ci.not_gates" or "gate NAME"). Nothing is missing
-    when there is no workflow, and nothing is reported missing when a workflow or a job name cannot be read: the name may be there."""
+    """([(kind, file, job id, name)], unmatched count). kind:
+    "unmatched": no gate name, ci_jobs or not_gates covers the job; name is "" when it has none or it is the id;
+    "covered": a gate lists it in ci_jobs; name is the gate;
+    "unknown": job id "" when the workflow's jobs cannot be read, name "" when the job's name cannot be read;
+    "missing": a listed name that no workflow has; file "-", name "ci.not_gates" or "gate NAME". Not reported when there is no workflow
+    or something could not be read: the name may be there."""
     names = {g["name"] for g in gates}
     covers = {}
     for g in gates:
