@@ -49,8 +49,6 @@ def show(value, most=300):
     return text if len(text) <= most else text[:most] + "... (%d characters)" % len(text)
 
 
-# ---- the answer push_request of the project
-
 def config_problems(doc):
     """What is wrong with push_request in DOC; [] when it is absent or right."""
     pr, repo = doc.get("push_request"), doc.get("repo") if isinstance(doc.get("repo"), dict) else {}
@@ -114,8 +112,6 @@ def owner_specs(entry):
     return [":(top,glob)" + at, ":(top,glob)%s/**" % at]
 
 
-# ---- git
-
 def git(ctx, *args, data=None, ok=(0,)):
     r = subprocess.run(["git", "-C", ctx["repo"]] + list(args), input=data, capture_output=True, env=RAW)
     if r.returncode not in ok:
@@ -148,8 +144,6 @@ def commit_of(ctx, sha):
 def shape(cause, more, **fields):
     return Refused("push-request-shape", more, cause=cause, **fields)
 
-
-# ---- what is kept: STATE/push-requests/PROJECT/NONCE.json (the bytes that were sent), NONCE.review.md, NONCE.state.json
 
 def put(path, data):
     tmp = "%s.%d.tmp" % (path, os.getpid())
@@ -192,8 +186,6 @@ def kept(ctx):
         out.append({"nonce": nonce, "req": req, "data": data, "review": review, "state": state, "seq": int(state["seq"])})
     return sorted(out, key=lambda r: (r["seq"], r["nonce"]))
 
-
-# ---- the mailbox
 
 def no_doubles(pairs):
     d = dict(pairs)
@@ -448,8 +440,6 @@ def runs_of(ctx, recs, new):
 def run_passed(ctx, recs, branch, new):
     return runs_of(ctx, recs, new)[-1:] == ["pass"] and any((r["req"]["branch"], r["req"]["new"]) == (branch, new) for r in recs)
 
-
-# ---- a new request
 
 def held(ctx, rec):
     return "push" in proofs(ctx, rec).values() or rec["state"].get("ended") == "has"
@@ -795,8 +785,6 @@ def journal(ctx, done):
         save(ctx, rec)
     return {"moves": moves}
 
-
-# ---- the answers
 
 def pick(ctx, recs):
     """The request the call names: of a branch and a commit, else the newest. One that waits for a person comes first: it holds back every other."""

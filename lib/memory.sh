@@ -204,6 +204,7 @@ for p, c in sorted(mems.items()):
         if d > today: F(p, "Verified date is in the future")
         elif (today - d).days > 90: W(p, "verified %d days ago; re-check" % (today - d).days)
 
+# index rows that point at files that do not exist
 for ip_, text in [("/README.md", readme or "")] + [(k, v) for k, v in mems.items() if k.endswith("/INDEX.md")]:
     base = ip_.rsplit("/", 1)[0]
     for ref in set(re.findall(r"`?((?:repos/[a-z0-9._-]+/)?(?:sandbox|setup|gates|pitfalls)/[a-z0-9._-]+\.md|repos/[a-z0-9._-]+/INDEX\.md)`?", text)):
