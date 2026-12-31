@@ -4,7 +4,7 @@ checkout with the real runner and helpers and steps of its own: a python3 that a
 of the tool; an edited source is run as it is now, also with its old size and modification time; a test cannot write to the cache with the rights it
 has, and a step during which the cache changed fails, also when the change was taken back, while the steps after it run without the cache; a file
 that is unreadable, of another python or cut off means a compilation or an error, never other code; a run whose cache cannot be made says so and goes on;
-the two scripts lib/agent.sh knows by their command line are started without the cache; a module python warns about when it compiles is not cached, so the
+the two scripts lib/agent.sh knows by their command line read the cache and keep that line; a module python warns about when it compiles is not cached, so the
 warning is seen; a cache of another user is not used;
 a test started by hand has the plain python3 wrapper. On this checkout: an import of the large modules of lib/ compiles nothing.
 Run: python3 tests/test_bytecode.py"""
@@ -235,17 +235,31 @@ class ByHand(Case):
         self.assertEqual((rc, out), (0, "1"))
 
     def test_the_two_scripts_agent_for_knows_by_their_command_line_keep_it(self):
-        """request_lookup of lib/agent.sh reads the command line of the process that asks: python, -B and -I, then the script, and nothing else."""
-        for name in ("prepared_request", "local_run"):
-            self.write("lib/%s.py" % name, "import sys\nprint(sys.orig_argv[1:] == ['-B', '-I', sys.argv[0], 'a'], sys.pycache_prefix)\n")
-        self.write("lib/other.py", "import sys\nprint(sys.orig_argv[1:] == ['-B', '-I', sys.argv[0], 'a'], sys.pycache_prefix is not None)\n")
+        """request_lookup of lib/agent.sh reads the command line of the process that asks: python, -B and -I, then the script, and nothing else. They read
+        the cache all the same, and see the python they would see without it."""
+        self.write("lib/seen.py", "import sys\ndef seen():\n    return [sys.executable, sys.prefix, sys.exec_prefix, sys.path[1:], sorted(sys.flags)]\n")
+        text = ("import os, sys\nsys.path.insert(0, os.path.dirname(sys.argv[0]))\nimport probe, seen\nprint(sys.orig_argv[1:] == ['-B', '-I', sys.argv[0], 'a'], sys.pycache_prefix is not None,\n"
+                "      os.path.isfile(probe.__spec__.cached))\nprint(seen.seen(), file=open(sys.argv[0] + '.seen', 'w'))\n")
+        for name in ("prepared_request", "local_run", "other"):
+            self.write("lib/%s.py" % name, text)
         c = self.cache()
         body = 'for s in prepared_request local_run other; do python3 -I "$SRC/lib/$s.py" a; done'
-        self.assertEqual(self.by_hand(body, c), (0, "True None\nTrue None\nFalse True"))
+        self.assertEqual(self.by_hand(body, c), (0, "True True True\nTrue True True\nFalse True True"))
+        self.same_python()
         self.write("tests/test_p.py", "import hermetic, subprocess, sys\nfor s in ('prepared_request', 'local_run', 'other'):\n"
                    "    subprocess.run(['python3', '-I', sys.argv[1] + '/lib/%s.py' % s, 'a'])\n")
         p = subprocess.run([sys.executable, "-B", os.path.join(self.src, "tests", "test_p.py"), self.src], env=dict(self.env, QARGI_TEST_PYC=c), capture_output=True, text=True)
-        self.assertEqual(p.stdout, "True None\nTrue None\nFalse True\n", p.stderr)
+        self.assertEqual(p.stdout, "True True True\nTrue True True\nFalse True True\n", p.stderr)
+        self.same_python()
+
+    def same_python(self):
+        seen = {}
+        for name in ("prepared_request", "local_run", "other"):
+            path = os.path.join(self.src, "lib", name + ".py.seen")
+            with open(path) as f:
+                seen[name] = f.read()
+            os.unlink(path)
+        self.assertEqual(len(set(seen.values())), 1, seen)
 
 
 class Cache(unittest.TestCase):
@@ -260,7 +274,7 @@ class Cache(unittest.TestCase):
         subprocess.run([sys.executable, "-I", "-B", os.path.join(HERE, "bytecode.py"), ROOT, c, "2"], check=True, env=env)
         compiled = 0
         for base, _, files in os.walk(c):
-            for path in [base] + [os.path.join(base, f) for f in files]:
+            for path in [base] + [os.path.join(base, f) for f in files if (base, f) != (os.path.join(c, "py", "bin"), "python3")]:
                 self.assertEqual(stat.S_IMODE(os.stat(path).st_mode) & 0o222, 0, path)
             for f in files:
                 if f.endswith(".pyc"):
