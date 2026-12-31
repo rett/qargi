@@ -74,8 +74,8 @@ def shown_key(k):
     return k if isinstance(k, str) and TOOL_KEY.match(k) else json.dumps(k, ensure_ascii=True)
 
 
-# tool_list, {"sha256", "tools": {name: hint}}, is part of the content hash. A tool the listing names without readOnlyHint is a write; one it does not name
-# has no entry
+# tool_list, {"sha256", "tools": {name: hint}}, is part of the content hash. A tool the listing names without readOnlyHint is a write, one with
+# destructiveHint is destructive whatever else is said; one it does not name has no entry
 HINTS = ("read-only", "write", "destructive")
 MAX_LISTING = 4 * 1024 * 1024
 SHA256 = re.compile(r"[0-9a-f]{64}\Z")

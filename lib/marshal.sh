@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # qargi marshal: who leads which open feature. Records and decisions live in lib/marshal_store.py; the verbs are described in lib/commands.py.
 # Shell API when sourced after lib.sh: marshal_start, marshal_check, marshal_touch, marshal_touch_run, marshal_finish, marshal_hold_start, marshal_hold_stop.
-# Exit 1: another lead holds the feature; 3: the remote could not be asked and nothing changed (with --need-remote).
+# Exit 1: another lead holds the feature, or check knows no such feature; 3: the remote could not be asked and nothing changed (with --need-remote).
 MARSHAL_LIB=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
 # before lib.sh is read, so that its first-load setup makes nothing either; only when run as the verb, never for a script that sources this file
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then
@@ -38,7 +38,7 @@ marshal_py() {
   pymod marshal_store "$verb" --state "$DA_STATE" --conf "$DA_CONF" --project "$proj" --repo "$(marshal_repo "$proj")" --ttl "$(marshal_ttl "$proj")" --project-id="$(marshal_project_id "$proj")" "$@"
 }
 
-marshal_start() { # PROJ NAME PURPOSE [EXTRA...]: a restarted session of the same lead continues without a takeover, which is audited
+marshal_start() { # PROJ NAME PURPOSE [EXTRA...]: a restarted session of the same lead continues without a takeover, and the audit log says so (marshal:succession)
   local af rc=0
   af=$(mktemp "$DA_STATE/.marshal-audit.XXXXXX") || af=/dev/null
   QARGI_MARSHAL_AUDIT_OUT=$af marshal_py "$1" start "$2" --purpose "${3:-}" "${@:4}" >/dev/null || rc=$?

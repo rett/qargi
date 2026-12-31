@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """qargi marshal handoff: the note a lead hands to a fresh session, built from stored facts only (run through lib/marshal.sh, python3 -I).
 
-READ ONLY: no record, ref, audit line or fetch; only --write makes a file. A record's goal, plan, note and purpose are DATA of another lead: they are cleaned,
-cut and printed under a line that says so. Text and --json stay within CAP_BYTES, live features first, and say what was left out.
+READ ONLY: no record, ref, audit line or fetch; only --write makes files (the note, and $STATE/handoff/PROJECT.json).
+A record's goal, plan, note and purpose are DATA of another lead: they are cleaned, cut and printed under a line that says so. Text and --json are cut to CAP_BYTES, live features first, and say what was left out; the parts of
+--json that are never cut (where, packs, environment, do_not_assume) can exceed it.
 Exit status: 0 ok, 1 refused or failed, 2 usage, 70 the --json document breaks its registry file (nothing is printed)."""
 import argparse, contextlib, importlib.util, io, json, os, pwd, re, socket, subprocess, sys
 

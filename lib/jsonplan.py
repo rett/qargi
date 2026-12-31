@@ -27,7 +27,7 @@ def verb_name(args):
     return (area + " " + verb).strip(), spec, verbs.get(verb) if verb else None
 
 
-# with these options the verb prints text and a plan, not its own JSON, so the wrapper takes the call
+# with these options the verb prints text or a plan, not its own JSON, so the wrapper takes the call
 OWN_JSON_NOT_WITH = {("packs", "check"): ("--target", "--archive-unmanaged")}
 
 

@@ -20,7 +20,7 @@ STATES = ("prepared", "waiting", "running", "ended", "unknown")
 
 
 def read_record(run):
-    """(record, None), (None, 'absent') or (None, 'unreadable')."""
+    """(record, ''), (None, 'absent') or (None, 'unreadable')."""
     path = os.path.join(run, "dispatch.json")
     try:
         st = os.lstat(path)

@@ -2159,7 +2159,7 @@ recorded directories are resolved, never a new RUN or save."""
 
     @staticmethod
     def tmp_generation(fd):
-        """The directory is a member's to write, so only a plain, private, unlinked-elsewhere file of the lead's passes."""
+        """The directory is a member's to write, so only a plain, private file of the lead's with no second name passes."""
         data = read_at(fd, TMP_TOKEN, 64, 0o600)
         need(re.fullmatch(rb'[0-9a-f]{32}\n', data), 'the generation token of TMP is malformed')
         return data[:-1].decode()

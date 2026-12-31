@@ -467,7 +467,8 @@ def dry_urls(srcs, plan, title):
 
 
 def find_entry(ident, verb="discover show", online=False, dry=False, transport=None, budget=None):
-    """The entry, or None. An online ID without online comes from the cache, else research-online-needed; a page that cannot be had ends the verb."""
+    """The entry, or None. An online ID without online comes from the cache, else research-online-needed; a page that cannot be had ends the verb,
+    and so does dry with online, exit 0, once the URLs are printed."""
     for e in load_catalog() + library_entries():
         if e["id"] == ident:
             return e

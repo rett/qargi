@@ -2,7 +2,7 @@
 """Attach qargi to an existing repository without changing it; `detect` and `adopt-plan` only read.
 
 adopt-apply creates only branches that did not exist and one commit of new files on a new branch, through a temporary index: the checked-out
-branch, the index and the working tree are never touched. Exit 2: refused."""
+branch, the index and the working tree are never touched. Exit 2: refused; holds-sign-in (a URL on standard input): 0 it does, 3 it does not."""
 import hashlib, json, os, re, subprocess, sys, tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
