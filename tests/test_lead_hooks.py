@@ -1,15 +1,13 @@
 #!/usr/bin/env python3
-"""The lead_session of a runtime definition (lib/providers/schema-2.json $defs/lead_session; lib/provider.py lead_session_of and the rules of
-_lead_session_problems): the values the shipped definitions carry, and each rule broken once, on a copy of the shipped definition.
-Run: python3 tests/test_lead_hooks.py"""
-import hermetic  # noqa: F401  (first: scrubs the caller's environment)
+"""The lead_session of a runtime definition (lib/provider.py). Run: python3 tests/test_lead_hooks.py"""
+import hermetic  # first: scrubs the caller's environment
 import copy, json, os, shlex, shutil, subprocess, sys, tempfile, unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 LIB = os.path.join(HERE, "..", "lib")
 sys.path.insert(0, LIB)
-import provider as P  # noqa: E402
-import supervise  # noqa: E402
+import provider as P
+import supervise
 
 
 def shipped(name):
@@ -25,8 +23,7 @@ def fails(d, name):
 
 
 def code(**over):
-    """A copy of the shipped claude-code definition without its contract addenda (their files stay in the shipped directory), with the
-    start hook keys in `over` set (a value of None deletes the key)."""
+    """A copy of the shipped claude-code definition without its contract addenda, with `over` set in the start hook (None deletes a key)."""
     d = copy.deepcopy(CODE)
     d["resources"].pop("contract_addenda", None)
     for k, v in over.items():
@@ -47,7 +44,7 @@ class Shipped(unittest.TestCase):
         self.assertEqual(h["input"], {"session_id_pointer": "/session_id", "source_pointer": "/source", "max_bytes": 65536})
         self.assertEqual(h["output"], {"message_pointer": "/systemMessage", "context_pointer": "/hookSpecificOutput/additionalContext",
                                        "event_pointer": "/hookSpecificOutput/hookEventName"})
-        self.assertIsNone(h["verified_on"])                  # read in the runtime's documentation; no real session has shown it
+        self.assertIsNone(h["verified_on"])                  # no real session has shown it
         self.assertTrue(h["source"])
         self.assertEqual(ls["context_cap_chars"], 10000)
         self.assertIn("not verified on a real session", ls["cap_source"])
@@ -78,7 +75,7 @@ class Shipped(unittest.TestCase):
         subprocess.run(["git", "init", "-q", repo], check=True)
         with open(os.path.join(conf, "demo.json"), "w") as f:
             json.dump({"schema": 1, "project": "demo", "repo": {"path": repo}}, f)
-        env = {k: v for k, v in os.environ.items() if k not in ("QARGI_CONF", "QARGI_STATE")}      # those of hermetic, which win over HOME
+        env = {k: v for k, v in os.environ.items() if k not in ("QARGI_CONF", "QARGI_STATE")}      # hermetic's variables win over HOME
         env["HOME"] = os.path.join(t, "home")
         ran = 0
         for name in P.names():
@@ -135,7 +132,6 @@ class Shipped(unittest.TestCase):
 
 
 class Rules(unittest.TestCase):
-    """Each rule broken once, and nothing else is reported."""
 
     def one(self, d, needle, name="claude-code"):
         f = fails(d, name)
@@ -157,7 +153,7 @@ class Rules(unittest.TestCase):
             self.one(d, "resources.shell.file_env: %s is not of type array" % P._show(v))
 
     def test_a_settings_files_value_that_is_no_list_breaks_no_rule_of_lead_session(self):
-        # validate2 itself fails on such a value in an older rule of resources (on the backlog), so the rules are called alone here.
+        # validate2 fails on such a value in an older resources rule, so the rules are called alone
         for v in (7, True, "user", None):
             d = code()
             d["resources"]["settings"]["files"] = v
@@ -175,8 +171,7 @@ class Rules(unittest.TestCase):
                 self.one(d, "resources.shell: %s is not of type object, null" % P._show(v))
 
     def test_a_settings_resource_that_is_no_object_breaks_no_rule_of_lead_session(self):
-        # an older rule of resources also reports the scopes of skills.exclusion then, so only the schema's error and the absence of a
-        # lead_session failure are checked.
+        # an older resources rule reports skills.exclusion too: only the schema error and no lead_session failure are checked
         for v in (7, [], "settings"):
             with self.subTest(v):
                 d = code()

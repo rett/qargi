@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
-# qargi setup: what it finds, one plan and one token for every verb it stands for, the same stored answers as those verbs, and a set-up that
-# stopped half way goes on. The agent programs are stubs. Run: tests/test_setup.sh
+# qargi setup: one plan and token for the verbs it stands for; a half-done set-up goes on. Agent programs are stubs. Run: tests/test_setup.sh
 set -u
 cd "$(dirname "$0")/.." || exit 1
 # shellcheck source=hermetic.sh
@@ -15,16 +14,15 @@ unset QARGI_PROJECT QARGI_CONF QARGI_STATE
 export HOME=$T/home; mkdir -p "$HOME" "$T/claude" "$T/codex"
 printf '#!/bin/sh\ntouch %q\n' "$T/claude-ran" > "$T/claude/claude"; printf '#!/bin/sh\necho codex-cli 0.1.2\n' > "$T/codex/codex"; chmod 755 "$T"/c*/c*
 G="git -c user.name=t -c user.email=t@example.net"
-# repo DIR FILE TEXT: a repository of one commit
+
 repo() { mkdir -p "$1"; git init -q -b main "$1"; mkdir -p "$(dirname "$1/$2")"; printf '%b' "$3" > "$1/$2"; $G -C "$1" add -A; $G -C "$1" commit -q -m one; }
-# su HOME PROGRAMS DIR ARG...: OUT and RC of setup run in DIR, with those stubs on PATH and the data of that home
+# HOME PROGRAMS DIR ARG...: sets OUT and RC
 su() { local h=$1 p=$NONE d=$3 w; for w in $2; do p=$T/$w:$p; done; shift 3; OUT=$(cd "$d" && PATH=$p QARGI_HOME=$T/$h $DA setup "$@" 2>&1); RC=$?; }
 tok() { sed -n 's/^plan token: \([0-9a-f]*\) .*/\1/p' <<<"$OUT"; }
 stored() { ls "$T/$1/config/projects" 2>/dev/null; }
-# files DIR: everything but the index, which git status refreshes
+# everything but the index, which git status refreshes
 files() { find "$1" -type f ! -path '*/.git/index' -exec sha256sum {} + | sort; git -C "$1" for-each-ref; }
 
-# --- what it finds
 repo "$T/mk" Makefile '.PHONY: test\nlint test: x\nx:\n\ttrue\n'
 repo "$T/js" package.json '{"scripts": {"test": "node t.js"}}\n'
 repo "$T/py" pyproject.toml '[tool.pytest.ini_options]\n'
@@ -48,15 +46,14 @@ npm|npm|none
 var|var|none
 EOF
 
-# --- no token while something is open
-held() { # WHAT PATTERN
+held() {
   { [ $RC = 1 ] && [ -z "$(tok)" ] && ! grep -q -- "--plan [0-9a-f]" <<<"$OUT" && grep -qE -- "$2" <<<"$OUT" && [ -z "$(stored a)" ]; } && ok "$1: no token, exit 1, and it says what is needed" || no "$1 (rc=$RC): $OUT"
 }
 su a "claude codex" "$T/mk"; held "two agent programs" "agent program +2 found: claude, codex. Choose one: --agent claude-code   or   --agent codex"
 su a "claude codex" "$T/mk" --plan 0123456789ab --approved go; held "and with words" "nothing stored"
 git init -q -b main "$T/empty"; su a codex "$T/empty"; held "a repository without a commit" "a commit +the repository has none yet"
 repo "$T/odd" a x; git -C "$T/odd" branch -m work; su a codex "$T/odd"; held "no known branch" "none of master, main, trunk or develop"
-# the steps the message gives, run as they are printed
+
 route() { (cd "$T/odd" && PATH=$T/codex:$NONE QARGI_HOME=$T/g eval "$1" 2>&1); }
 step=$(sed -n "s#^    qargi \\(project attach .*\\)#$DA \\1#p" <<<"$OUT"); name=$(sed -n "s#^    qargi \\(project set .*\\)#$DA \\1#p" <<<"$OUT")
 t=$(route "$step" | sed -n 's/^plan token: \([0-9a-f]*\) .*/\1/p'); { route "$step --plan $t --approved go" && route "${name/BRANCH/work}"; } > "$T/route"
@@ -68,7 +65,6 @@ mkdir "$T/plaindir"; su a codex "$T/plaindir"; held "no repository" "not in a gi
 su a codex "$T/mk" --agent stand-in; held "the stand-in of qargi try" "setup knows claude-code and codex"
 su a codex "$T/mk" --agent claude-code; held "an agent program that is not on PATH" "not on PATH \(looked for claude\)"
 
-# --- the plan names every step, and the stored answers are those of the verbs
 M=$T/mk; su a claude "$M"; t=$(tok)
 for w in "qargi project attach $M --name mk --methodology plain --provider-local claude-code" "qargi agent add worker --project mk" "qargi agent add reviewer --project mk"; do
   grep -qxF "  $w" <<<"$OUT" && ok "the plan names: ${w%% --*}" || no "not in the plan: $w: $OUT"
@@ -81,7 +77,7 @@ A=(project attach "$M" --name mk --methodology plain --provider-local claude-cod
 h=$(hand "${A[@]}" | sed -n 's/^plan token: \([0-9a-f]*\) .*/\1/p'); { hand "${A[@]}" --plan "$h" --approved go && hand agent add worker --project mk && hand agent add reviewer --project mk; } >/dev/null || no "by hand"
 cp -r "$M/.claude" "$T/handfiles"; rm -r "$M/.claude"; : > "$M/.git/info/exclude"
 su a claude "$M" --plan "$t"; { [ $RC = 1 ] && [ -z "$(stored a)" ]; } && ok "a token without words stores nothing" || no "token alone (rc=$RC): $OUT"
-# blank HOME WHAT CHECK: blank words, through bin/qargi and as the verb itself gets them, with the token of the plan in t
+# blank HOME DIR CHECK...: blank words, through bin/qargi and as the verb gets them, with the token in t; CHECK must hold after each
 blank() {
   local h=$1 d=$2 p; shift 2
   su "$h" claude "$d" --plan "$t" --approved '  '; { [ $RC = 1 ] && grep -qF "[approval-missing]" <<<"$OUT" && "$@"; } || return 1
@@ -106,8 +102,7 @@ su a claude "$M" --test "make all"; { [ $RC = 1 ] && grep -q "qargi project set 
 [ ! -e "$T/claude-ran" ] && ok "a program without a version command in its definition was never run" || no "claude was run"
 mkdir "$T/other"; repo "$T/other/mk" a x; su a codex "$T/other/mk"; { [ $RC = 1 ] && [ -z "$(tok)" ] && grep -q "mk is the project of $M. Choose another: --name NAME" <<<"$OUT"; } && ok "a name that another repository has is asked for" || no "name (rc=$RC): $OUT"
 
-# --- what changes between the plan and the approval; a command runtime leaves the repository alone
-stale() { # WHAT LABEL
+stale() {
   su b codex "$T/js" --plan "$t" --approved go
   { [ $RC = 1 ] && grep -qF "[plan-stale]" <<<"$OUT" && grep -q "moved: .*$2" <<<"$OUT" && [ -z "$(stored b)" ]; } && ok "$1 makes the token stale" || no "$1 (rc=$RC): $OUT"
 }
@@ -116,7 +111,6 @@ su b codex "$T/js"; t=$(tok); echo '# changed' >> "$T/codex/codex"; stale "a cha
 su b codex "$T/js"; t=$(tok); before=$(files "$T/js"); su b codex "$T/js" --plan "$t" --approved go
 { [ $RC = 0 ] && [ "$(files "$T/js")" = "$before" ] && grep -q "qargi local prepare --repo $T/js --base main .* --done 'npm test'" <<<"$OUT"; } && ok "a command runtime: stored, and the repository is byte for byte as it was" || no "codex apply (rc=$RC): $OUT"
 
-# --- half way, and on
 repo "$T/half" Makefile 'test:\n\ttrue\n'; echo x > "$T/half/.claude"; su c claude "$T/half"; t=$(tok); su c claude "$T/half" --plan "$t" --approved go
 { [ $RC = 1 ] && [ "$(stored c)" = half.json ] && grep -q "^stored: the answers of half" <<<"$OUT" && grep -q "^not done: qargi agent add worker --project half; qargi agent add reviewer" <<<"$OUT" && grep -q "with qargi setup: its plan then holds only what is left" <<<"$OUT"; } \
   && ok "a step that fails: what is stored, what is not, and how to go on" || no "half way (rc=$RC): $OUT"
@@ -130,7 +124,6 @@ su c claude "$T/half" --plan "$t" --approved go; { [ $RC = 0 ] && [ -f "$T/half/
 repo "$T/own" .claude/agents/reviewer.md 'mine\n'; su d claude "$T/own"; t=$(tok); su d claude "$T/own" --plan "$t" --approved go
 { [ $RC = 0 ] && [ "$(cat "$T/own/.claude/agents/reviewer.md")" = mine ] && [ "$(jq -r '.projects.own | keys[]' "$T/d/config/agents.json")" = worker ] && grep -q "is left alone" <<<"$OUT"; } && ok "an agent file of the person is left alone, and said" || no "own file (rc=$RC): $OUT"
 
-# --- no agent program; one that comes later; git-flow
 repo "$T/later" Makefile 'test:\n\ttrue\n'; git -C "$T/later" branch develop; su e "" "$T/later"; t=$(tok)
 { [ -n "$t" ] && grep -Eq "^  agent program +none +no claude or codex on PATH" <<<"$OUT" && grep -q "gitflow: tasks start from develop" <<<"$OUT"; } && ok "without an agent program there is a plan all the same; develop means gitflow" || no "no agent (rc=$RC): $OUT"
 su e "" "$T/later" --plan "$t" --approved go
@@ -139,7 +132,7 @@ su e codex "$T/later"; t=$(tok); { grep -qx "  qargi project set later models.pr
 su e codex "$T/later" --plan "$t" --approved go; { [ $RC = 0 ] && [ "$(jq -r .models.provider.local "$T/e/config/projects/later.json")" = codex ]; } && ok "and its approval stores it" || no "later apply (rc=$RC): $OUT"
 su f codex "$T/py" --json; { jq -e '.token | test("^[0-9a-f]{12}$")' >/dev/null && jq -e '.apply | contains("--approved")' >/dev/null <<<"$OUT"; } <<<"$OUT" && ok "--json gives the token and the call that applies it" || no "json: $OUT"
 
-# --- a repository that wants to say what the plan shows, or to run a program before it. A file name of a commit comes with any clone
+# the repository may try to forge the plan's text or run a program before it
 forged='{"project": "forged", "repo": {"url": "https:", "path": "x", "long_lived": ["main", "forged"]}, "test_command": "forged-check"}'
 repo "$T/names" Makefile 'test:\n\ttrue\n'; mkdir -p "$T/names/.github/workflows"
 printf x > "$T/names/.github/workflows/"$'a\nstored answers would be:\n'"${forged:0:150}"$'\nplan token: 000000000000 \e[2K.yml'; $G -C "$T/names" add -A; $G -C "$T/names" commit -q -m two
@@ -162,7 +155,7 @@ done
 repo "$T/near" a x; repo "$T/near " b x; su h codex "$T/near "; out=$(QARGI_HOME=$T/i $DA project attach "$T/near " 2>&1)
 { [ "$(head -1 <<<"$OUT")" != "" ] && grep -qF "$T/near ." <<<"$OUT" && grep -qF "\"path\": \"$T/near \"" <<<"$out"; } && ok "a directory whose name ends in a space is not taken for its neighbour" || no "near: $OUT $out"
 
-# box COMMAND: in a sandbox with one writable directory, no home and no network, since the repository there names programs to run
+# in a sandbox with one writable directory, no home, no network: the repository names programs to run
 B=$T/box; mkdir -p "$B/bin"; cp "$T/codex/codex" "$B/bin/"; printf '#!/bin/sh\necho "$*" >> /box/ran\nexit 1\n' > "$B/marker"; chmod 755 "$B/marker"
 base=(); for d in /bin /lib /lib64 /sbin; do if [ -L "$d" ]; then base+=(--symlink "$(readlink "$d")" "$d"); elif [ -d "$d" ]; then base+=(--ro-bind "$d" "$d"); fi; done
 box() {

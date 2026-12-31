@@ -1,14 +1,12 @@
 #!/usr/bin/env python3
-"""A usage error ends with exit 2, a refusal with exit 1 (the manual page promises both). In the shell scripts a usage error is
-`usage_die` (lib/lib.sh); `die` is exit 1. This lints lib/*.sh: no plain `die` may carry a usage line (a message that begins with
-`usage`), whatever its quotes. Offline. Run: python3 tests/test_usage_exit.py"""
-import hermetic  # noqa: F401  (first: scrubs the caller's environment)
+"""No plain `die` in lib/*.sh carries a usage line: a usage error exits 2 (usage_die), a refusal 1. Run: python3 tests/test_usage_exit.py"""
+import hermetic  # first: scrubs the caller's environment
 import glob, json, os, re, subprocess, tempfile, unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 QARGI = os.path.join(ROOT, "bin", "qargi")
-os.chdir(tempfile.gettempdir())   # not below the checkout: when that is a member's run directory, the verbs that are the lead's refuse
-# `die` as a command word (not usage_die, not a name that ends in die) followed by a message that begins with "usage"
+os.chdir(tempfile.gettempdir())   # not below the checkout: in a member's run directory the lead's verbs refuse
+# `die` (not usage_die) with a message that begins with "usage"
 PLAIN_DIE_USAGE = re.compile(r"(?<![A-Za-z0-9_])die\s+[\"']?usage")
 
 
@@ -24,7 +22,7 @@ def qargi(*argv, **kw):
     return p.returncode, p.stdout
 
 
-# a stub ant for qargi instances init --location cloud: a deployment with a budget whose name has no letters or digits
+# a stub ant: a deployment whose budget name has no letters or digits
 ANT = r'''#!/bin/sh
 case "$1 $2" in
   "auth status") exit 0;;
@@ -149,8 +147,7 @@ class OptionValue(unittest.TestCase):
 
 
 class ActorLabelUsage(unittest.TestCase):
-    """QARGI_ACTOR set and not of the form <lead-id>:coord:<feature>:<n> is a usage error (exit 2, the form shown) for every verb: it never counts as no label.
-    Unset or empty is no label. (The narrowing itself is tested in tests/test_gates.py and tests/test_gates.sh.)"""
+    """A malformed QARGI_ACTOR is a usage error for every verb, never "no label"."""
     FORM = "<lead-id>:coord:<feature>:<n>"
 
     def run_with(self, label, *argv):
@@ -161,7 +158,6 @@ class ActorLabelUsage(unittest.TestCase):
         return qargi(*argv, env=env)
 
     def test_each_malformed_form_is_refused_by_every_kind_of_verb(self):
-        # the forms are tested one by one in tests/test_gates.py; here each kind of route of bin/qargi (a script, a python module, campaign) is asked
         for bad in ("x", "lead:coord:alpha:0", "lead/x:coord:alpha:1", " "):
             for argv in (["feature", "list"], ["campaign", "show"], ["provider", "notes"], ["release", "push", "1.0.0"], ["doctor"]):
                 rc, out = self.run_with(bad, *argv)
@@ -173,7 +169,7 @@ class ActorLabelUsage(unittest.TestCase):
     def test_unset_and_empty_are_no_label_and_help_still_answers(self):
         for label in (None, ""):
             rc, out = self.run_with(label, "feature", "finish")
-            self.assertEqual(rc, 2)                              # the usage error of the verb itself (no name), not the label's
+            self.assertEqual(rc, 2)
             self.assertNotIn("coordinator", out)
             rc, out = self.run_with(label, "version")
             self.assertEqual(rc, 0)

@@ -1,14 +1,13 @@
 #!/usr/bin/env python3
-"""A test helper: write the record `qargi provider seal` leaves for each library pack directory given, so that a fixture a test builds by hand
-(a definition.json put in the library with jq) is a sealed pack. Without a record a library pack is "unrecorded" and qargi does not use it.
-usage: handseal.py DIR...   (each DIR holds a definition.json; its executables, the files with an executable mode, are recorded as approved)"""
+"""`handseal.py DIR...`: write the record `qargi provider seal` leaves for hand-built library packs (without one qargi does not use a
+pack). Files with an executable mode are recorded as approved."""
 import hashlib
 import json
 import os
 import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "lib"))
-import provider as P  # noqa: E402
+import provider as P
 
 for d in sys.argv[1:]:
     with open(os.path.join(d, "definition.json")) as f:

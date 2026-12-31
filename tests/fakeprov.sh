@@ -28,9 +28,7 @@
 #   The host's clients are out of reach without anything here: tests/hermetic.sh puts a native stop of each runtime's client first on PATH,
 #   which the ladder of a local run finds before a host client further down PATH (a plain launcher of the real codex).
 
-# Stand-in for the process-box launcher. Record the public prefix, the command
-# and its argv (never the environment). A marker beside it can suppress the probe
-# or launch report.
+# stand-in process-box launcher: records prefix and argv, never the environment; a marker beside it suppresses the probe or launch report
 fake_process_bwrap() {
   cat > "$1" <<'PY'
 #!/usr/bin/python3 -I
@@ -118,7 +116,7 @@ STUB
   chmod +x "$tool/stubs/$name"
 }
 
-native_copy() { # DEST [bash|python3]: a copy of a native program of the host
+native_copy() {
   local src
   case ${2:-bash} in
     bash) src=$(type -P bash);;
@@ -128,7 +126,7 @@ native_copy() { # DEST [bash|python3]: a copy of a native program of the host
   src=$(readlink -f "$src") && mkdir -p "$(dirname "$1")" && cp "$src" "$1" && chmod 755 "$1"
 }
 
-pin_program() { # ANSWERS RUNTIME PROGRAM [SCRIPT]: the owner's pin of RUNTIME, as a fixture of a scratch project
+pin_program() { # ANSWERS RUNTIME PROGRAM [SCRIPT]
   local rec
   rec=$(jq -n --arg p "$3" --arg h "$(sha256sum < "$3" | cut -c1-64)" '{program: $p, sha256: $h, by: "fixture", at: "2026-12-15T00:00:00Z"}') || return 1
   if [ -n "${4:-}" ]; then
@@ -137,7 +135,7 @@ pin_program() { # ANSWERS RUNTIME PROGRAM [SCRIPT]: the owner's pin of RUNTIME, 
   jq --arg r "$2" --argjson rec "$rec" '.models.runtime_exec.local[$r] = $rec' "$1" > "$1.pin" && mv "$1.pin" "$1"
 }
 
-pin_stubs() { # TOOL ANSWERS [NAME...]: the fake command runtimes of TOOL/stubs pinned in ANSWERS to a native bash and their stubs
+pin_stubs() {
   local tool=$1 answers=$2 n
   shift 2
   [ $# -gt 0 ] || { for n in "$tool"/stubs/*; do [ -f "$n" ] && set -- "$@" "${n##*/}"; done; }
@@ -145,7 +143,7 @@ pin_stubs() { # TOOL ANSWERS [NAME...]: the fake command runtimes of TOOL/stubs 
   for n; do pin_program "$answers" "$n" "$tool/native/bash" "$tool/stubs/$n" || return 1; done
 }
 
-unpin_program() { # ANSWERS RUNTIME
+unpin_program() {
   jq --arg r "$2" 'del(.models.runtime_exec.local[$r]) | if .models.runtime_exec.local == {} then del(.models.runtime_exec) else . end' "$1" > "$1.pin" \
     && mv "$1.pin" "$1"
 }

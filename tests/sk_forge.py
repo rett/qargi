@@ -1,29 +1,6 @@
 #!/usr/bin/env python3
-"""Makes the fixed owner-signature vectors of tests/fixtures/owner-sig/ once, without a security key (lib/owner_sig.py is the code they
-test; nothing here imports it or any other qargi module).
-
-  python3 tests/sk_forge.py OUT_DIR [--work DIR]
-
-writes OUT_DIR/vectors.json. The private keys are made in a temporary directory (under --work when given) and removed at exit: only public
-keys and signatures are written, so no private key is ever committed.
-
-How each kind is made:
-  ssh-ed25519                  the real `ssh-keygen -t ed25519` and `ssh-keygen -Y sign` (no agent: SSH_AUTH_SOCK is not passed)
-  sk-ssh-ed25519@openssh.com   an Ed25519 key made by `openssl genpkey` stands in for the authenticator's credential. The authenticator
-                               signs  sha256(application) || flags || uint32 counter || sha256(data)  where data is the SSHSIG signed
-                               blob ("SSHSIG", string namespace, string reserved, string hash algorithm, string H(message)); `openssl
-                               pkeyutl -sign -rawin` signs those bytes as they are (PureEd25519), the signature data is its 64 bytes
-  sk-ecdsa-sha2-nistp256@...   a P-256 key made by `openssl genpkey`; `openssl dgst -sha256 -sign` signs the same concatenation (ECDSA over
-                               its SHA-256), and the DER signature is re-encoded as two SSH mpints r and s. Signatures are made until each
-                               of the mpint lengths the tests need occurs (33 bytes with a leading zero, 32, and 31 or fewer, for r and
-                               for s), because ECDSA integers have no fixed length on the wire
-
-For both sk kinds the signature blob is string(algorithm), string(signature data), byte flags, uint32 counter, and the key blob carries
-the application; flags and counter are chosen per vector, so the refusal tests have authentic signatures that lack a flag. Each vector
-names its outcome (`expect`: accept, or the refusal code of lib/owner_sig.py) under a signers file that lists every key for the
-namespaces its row admits, with the owner application for git and release files and the grant application for grants.
-OpenSSH, not this script, decides whether a vector verifies: tests/test_owner_sig.py runs `ssh-keygen -Y verify` on every positive one.
-"""
+"""`sk_forge.py OUT_DIR [--work DIR]`: makes the owner-signature vectors of tests/fixtures/owner-sig/ without a security key.
+The private keys live in a temporary directory removed at exit; imports no qargi module."""
 import argparse
 import base64
 import hashlib
@@ -212,7 +189,7 @@ def main():
         add("ed-owner-file", "ed-owner", NS_FILE, None, "accept", "software key, release file")
         add("ed-owner-grant", "ed-owner", NS_GRANT, None, "sig-type", "software key, grant: a software key never signs a grant")
 
-        # P-256 integers of every length class, for r and for s: (33, 33), (32, 32), (33, 32), (32, 33), r of 31 or fewer, s of 31 or fewer
+        # P-256 r and s of every length class
         want = {"r33-s33": lambda r, s: r == 33 and s == 33, "r32-s32": lambda r, s: r == 32 and s == 32,
                 "r33-s32": lambda r, s: r == 33 and s == 32, "r32-s33": lambda r, s: r == 32 and s == 33,
                 "r-short": lambda r, s: r <= 31, "s-short": lambda r, s: s <= 31}

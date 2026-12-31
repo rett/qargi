@@ -1,7 +1,5 @@
 #!/usr/bin/env bash
-# A master that shares no history with develop (one parentless snapshot commit): `release start` and `status` say so, `finish` refuses with the
-# fix, `push` joins the history of master in its plan (a merge keeping the release tree, covered by the plan token), and the finish after it
-# is an ordinary --no-ff merge. A repository whose histories are related gets no extra commit.
+# A master sharing no history with develop: start and status say so, finish refuses, push joins the histories.
 # Run: tests/test_release_unrelated.sh
 set -u
 cd "$(dirname "$0")/.." || exit 1
@@ -13,13 +11,12 @@ T=$(mktemp -d); fail=0; DA=$PWD/bin/qargi
 export HOME=$T/home QARGI_CONF=$T/c QARGI_STATE=$T/s TMPDIR=$T/tmp GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.net GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.net
 mkdir -p "$HOME" "$T/c/projects" "$T/s" "$T/tmp"
 REL="$DA release"; tok() { sed -n 's/^plan token: \([0-9a-f]*\).*/\1/p'; }
-# rstart ARGS: release start through its plan (a token) and the approval; a refusal of the plan is printed and fails
+# a refusal of the plan is printed and fails
 rstart() { local p t; p=$($REL start "$@" 2>&1); t=$(tok <<<"$p"); [ -n "$t" ] || { printf '%s\n' "$p"; return 1; }; $REL start "$@" --plan "$t" --approved go; }
 cp "${DA%/bin/qargi}/tests/fixtures/release/gh" "$T/gh"
 chmod +x "$T/gh"; export QARGI_GH=$T/gh
 
-# mk NAME unrelated|related: a project with develop, a master and an origin. unrelated: master is a parentless snapshot commit (its tree
-# differs from develop's by a file the release does not have); related: master is where develop began.
+# mk NAME unrelated|related: unrelated master is a parentless snapshot with a file the release does not have
 mk() {
   local R=$T/$1
   git init -q -b develop "$R"
@@ -39,7 +36,6 @@ mk un unrelated; mk rel related
 U=$T/un; N=$T/rel
 git -C "$U" merge-base master develop >/dev/null 2>&1 && no "the fixture's master shares history with develop" || ok "the fixture: master and develop have no merge base"
 
-# --- unrelated: start says so, with the fix; status warns
 export QARGI_PROJECT=un
 $REL verify 0.2.0 >/dev/null 2>&1 || no "verify"
 out=$(rstart 0.2.0 --date 2026-01-02 2>&1); rc=$?
@@ -48,12 +44,10 @@ out=$($REL status 0.2.0 2>&1)
 grep -q "^warning: master and release/0.2.0 share no history" <<<"$out" && ok "status warns" || no "status: $out"
 n0=$(git -C "$U" rev-list --count develop..release/0.2.0); [ "$n0" = 1 ] && ok "start made the version commit only" || no "start made $n0 commits"
 
-# --- finish before the join refuses with the fix and changes nothing
 m0=$(git -C "$U" rev-parse master)
 out=$($REL finish 0.2.0 2>&1); rc=$?
 [ $rc = 1 ] && grep -q "share no history" <<<"$out" && grep -q "Run qargi release push 0.2.0" <<<"$out" && ! grep -qE "(^|[^[:alnum:]])fatal([^[:alnum:]]|$)|plan token" <<<"$out" && ok "finish refuses before the join and names the fix" || no "finish before the join: rc=$rc $out"
 
-# --- push: the plan lists the join; the token covers it
 out=$($REL push 0.2.0 2>&1); t=$(tok <<<"$out")
 grep -q "have no merge base" <<<"$out" && grep -q "join the history of master: merge master into the release branch keeping the release tree (-s ours --allow-unrelated-histories)" <<<"$out" && ok "the push plan has the join line" || no "push plan: $out"
 h0=$(git -C "$U" rev-parse release/0.2.0); tree0=$(git -C "$U" rev-parse 'release/0.2.0^{tree}')
@@ -74,7 +68,6 @@ git -C "$U" merge-base master release/0.2.0 >/dev/null 2>&1 && ok "master and th
 out=$($REL status 0.2.0 2>&1); ! grep -q "share no history" <<<"$out" && ok "status no longer warns" || no "status after: $out"
 out=$($REL push 0.2.0 2>&1); ! grep -q "join the history" <<<"$out" && ok "a second push plan has no join" || no "second push plan: $out"
 
-# --- the finish is an ordinary --no-ff merge
 out=$($REL finish 0.2.0 2>&1); t=$(tok <<<"$out")
 ! grep -qE "(^|[^[:alnum:]])fatal([^[:alnum:]]|$)|no merge base|share no history" <<<"$out" && grep -Eq "files changed: [0-9]+ file" <<<"$out" && ok "the finish plan names the files" || no "finish plan: $out"
 out=$($REL finish 0.2.0 --plan "$t" --approved go 2>&1); rc=$?
@@ -84,7 +77,7 @@ nm=$(git -C "$U" rev-parse master)
 [ -z "$(git -C "$U" ls-tree --name-only master OLD.txt)" ] && ok "the snapshot's own file is not kept: the release tree wins" || no "OLD.txt is still on master"
 git -C "$U" merge-base --is-ancestor "$h1" develop && ok "develop has the release" || no "develop lacks the release"
 
-# --- a join that would change the tree is refused and undone (a hook that edits the merge)
+# a join that would change the tree (a hook edits the merge) is refused and undone
 $REL verify 0.3.0 >/dev/null 2>&1
 git -C "$U" update-ref -d refs/heads/master
 git -C "$U" branch master "$(git -C "$U" commit-tree "$(git -C "$U" rev-parse 'develop^{tree}')" -m snapshot2)"
@@ -100,7 +93,7 @@ h0=$(git -C "$U" rev-parse release/0.3.0)
 t=$($REL push 0.3.0 | tok); out=$(PATH=$T/shim:$PATH $REL push 0.3.0 --plan "$t" --approved go 2>&1); rc=$?
 [ $rc != 0 ] && grep -q "would change the tree" <<<"$out" && [ "$(git -C "$U" rev-parse release/0.3.0)" = "$h0" ] && ! git -C "$T/un.git" rev-parse -q --verify refs/heads/release/0.3.0 >/dev/null && ok "a join that changes the tree is refused: nothing moved, nothing pushed" || no "tree check: rc=$rc $out"
 [ -z "$(find "$T/s" -maxdepth 1 -name 'release-wt.*')" ] && ok "no temporary worktree is left" || no "left: $(find "$T/s" -maxdepth 1 -name 'release-wt.*')"
-# a join edited to carry a draft (.qargi-drafts/) is held to the draft rule of every merge into a branch that is not an agent branch: refused by name
+# a draft (.qargi-drafts/) edited into the join is refused by name
 cat > "$shim" <<G
 #!/usr/bin/env bash
 "$realgit" "\$@" || exit \$?
@@ -112,7 +105,6 @@ t=$($REL push 0.3.0 | tok); out=$(PATH=$T/shim:$PATH $REL push 0.3.0 --plan "$t"
   && [ -z "$(find "$T/s" -maxdepth 1 -name 'release-wt.*')" ]; } \
   && ok "a join that carries a draft is refused draft-not-mergeable: nothing moved, nothing pushed, no worktree left" || no "draft join: rc=$rc $out"
 
-# --- the join uses the master the plan showed, not the one there is when it is made
 m3=$(git -C "$U" rev-parse master); h0=$(git -C "$U" rev-parse release/0.3.0)
 moved=$(git -C "$U" commit-tree "$(git -C "$U" rev-parse 'master^{tree}')" -p master -m moved)
 cp "$T/c/projects/un.json" "$T/un.json.keep"
@@ -123,29 +115,28 @@ out=$($REL push 0.3.0 --plan "$t" --approved go 2>&1); rc=$?
 [ $rc != 0 ] && grep -q "master is not at ${m3:0:7}, where the plan showed it" <<<"$out" && [ "$(git -C "$U" rev-parse release/0.3.0)" = "$h0" ] && ! git -C "$T/un.git" rev-parse -q --verify refs/heads/release/0.3.0 >/dev/null \
   && ok "a master that moved after the plan (during the preflight) is refused: the branch did not move, nothing was pushed" || no "master moved: rc=$rc $out"
 git -C "$U" update-ref refs/heads/master "$m3"; cp "$T/un.json.keep" "$T/c/projects/un.json"
-# --- the join runs none of the lead's hooks and is not signed, whatever the configuration says
+
 mkdir -p "$U/.git/hooks"; printf '#!/bin/sh\ntouch "%s/hook-ran"\nexit 1\n' "$T" > "$U/.git/hooks/pre-merge-commit"; chmod +x "$U/.git/hooks/pre-merge-commit"
 git -C "$U" config commit.gpgsign true; git -C "$U" config gpg.program /bin/false
 t=$($REL push 0.3.0 | tok); out=$($REL push 0.3.0 --plan "$t" --approved go 2>&1); rc=$?
 j=$(git -C "$U" rev-parse release/0.3.0)
 [ $rc = 0 ] && [ "$j" != "$h0" ] && [ ! -e "$T/hook-ran" ] && [ "$(git -C "$U" log -1 --format=%G? "$j")" = N ] && ok "the join ran no hook of the repository and was not signed (commit.gpgsign true, a failing gpg program)" || no "hooks/gpg: rc=$rc hook=$([ -e "$T/hook-ran" ] && echo ran) $out"
 rm -f "$U/.git/hooks/pre-merge-commit"; git -C "$U" config --unset commit.gpgsign; git -C "$U" config --unset gpg.program
-# --- the plan says a checked-out branch will refuse the join
+
 git -C "$U" update-ref refs/heads/master "$(git -C "$U" commit-tree "$(git -C "$U" rev-parse 'develop^{tree}')" -m snapshot3)"
 rstart 0.4.0 --allow-empty-notes >/dev/null 2>&1 || no "start 0.4.0: $(rstart 0.4.0 2>&1)"
 git -C "$U" checkout -q release/0.4.0
 out=$($REL push 0.4.0 2>&1)
 grep -q "^warning: release/0.4.0 is checked out in $U, which is not a worktree qargi made" <<<"$out" && ok "the plan warns that a branch checked out in the main checkout will refuse the join" || no "plan blocker: $out"
 git -C "$U" checkout -q parked
-# a worktree under qargi's root whose .git is gone: nothing can be read of it, and the plan names it
+# a worktree under qargi's root whose .git is gone
 W=$T/s/worktrees/un/release/0.4.0; mkdir -p "${W%/*}"; git -C "$U" worktree add -q "$W" release/0.4.0
 rm -f "$W/.git"; out=$($REL push 0.4.0 2>&1)
 grep -q "^warning: release/0.4.0 is checked out in $W: .*The join moves the branch, and that worktree stays as it is" <<<"$out" && ok "the plan names a worktree of the branch whose .git is gone" || no "torn worktree: $out"
 rm -rf "$W"; git -C "$U" worktree prune
 
-# --- a hotfix whose develop shares no history with master, with no release open: no release is named that does not exist
 mk hf unrelated; export QARGI_PROJECT=hf
-# the start plan already says what to do first, naming the commands (a release whose push joins, or one merge on develop), before any token
+# the start plan says what to do first, before any token
 out=$($REL start 0.1.1 --hotfix --allow-empty-notes 2>&1)
 grep -q "^warning: develop and master share no history (no merge base) and no release is open, so finish could not merge hotfix/0.1.1 into develop" <<<"$out" && grep -q "qargi release start VERSION, qargi release push VERSION, qargi release finish VERSION" <<<"$out" \
   && grep -q "git switch develop && git merge -s ours --allow-unrelated-histories master" <<<"$out" && grep -q "^plan token: " <<<"$out" && ok "hotfix start plan: develop is unrelated to master, no release open: the line names the release verbs and the git merge" || no "hotfix start plan: $out"
@@ -155,9 +146,7 @@ grep -q "^warning: develop and master share no history" <<<"$out" && ok "hotfix 
 out=$($REL finish 0.1.1 --hotfix 2>&1); rc=$?
 [ $rc = 1 ] && grep -q "develop and master share no history" <<<"$out" && grep -q "no release is open" <<<"$out" && ! grep -q "finish that release first" <<<"$out" && ok "a hotfix with an unrelated develop and no open release does not tell the lead to finish a release" || no "hotfix unrelated develop: rc=$rc $out"
 
-# --- a hotfix related to master but not to develop (develop and master are related): the fallback line, not the develop-and-master note
-# master is a merge of two histories: develop's line (A) and a second root (B); the hotfix branch grows from B alone, so it has a merge base with master
-# and none with develop, while develop and master have one. hotfix_develop_note is empty then, and finish says only that the branch and develop are unrelated.
+# the hotfix grows from a second root merged into master: merge base with master, none with develop, so only "unrelated" is said
 R=$T/hb; git init -q -b develop "$R"
 echo 0.1.0 > "$R/VERSION"; printf '# Changelog\n\n## [Unreleased]\n\n### Added\n- a change\n' > "$R/CHANGELOG.md"
 git -C "$R" add -A && git -C "$R" commit -q -m A
@@ -180,7 +169,6 @@ out=$($REL finish 0.1.1 --hotfix 2>&1); rc=$?
   && ! grep -q "develop and master share no history\|git switch develop\|finish that release first\|plan token" <<<"$out" && ok "a hotfix unrelated to develop only (develop and master related): finish says so, without the develop-and-master advice" || no "hotfix fallback: rc=$rc $out"
 [ -z "$(git -C "$R" tag)" ] && ok "and nothing was tagged" || no "tagged"
 
-# --- a repository with related histories is unchanged: no extra commit, no join in the plan, no note
 export QARGI_PROJECT=rel
 $REL verify 0.2.0 >/dev/null 2>&1
 out=$(rstart 0.2.0 --date 2026-01-02 2>&1); ! grep -q "share no history" <<<"$out" && ok "start has no note in a normal repository" || no "normal start: $out"
@@ -192,8 +180,7 @@ out=$($REL push 0.2.0 --plan "$t" --approved go 2>&1); rc=$?
 t=$($REL finish 0.2.0 | tok); out=$($REL finish 0.2.0 --plan "$t" --approved go 2>&1); rc=$?
 [ $rc = 0 ] && git -C "$N" rev-parse -q --verify refs/tags/0.2.0 >/dev/null && [ "$(git -C "$N" rev-parse master^2)" = "$h0" ] && ok "the normal finish is unchanged" || no "normal finish: rc=$rc $out"
 
-# --- a release fix commit that carries a draft (.qargi-drafts/) never reaches origin: release push checks the head it would send, related histories or not,
-# before the plan is offered (no token), and a token made before the draft was committed is refused by the same rule; nothing is pushed
+# release push checks the head it would send before the plan, and refuses a token made before the draft was committed
 for kind in related unrelated; do
   mk "d$kind" "$kind"; export QARGI_PROJECT="d$kind"; D=$T/d$kind
   $REL verify 0.2.0 >/dev/null 2>&1

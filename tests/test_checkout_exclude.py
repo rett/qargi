@@ -1,12 +1,6 @@
 #!/usr/bin/env python3
-"""lib/checkout_exclude.py, the exclude line of each file qargi writes in a checkout: the exact anchored, escaped line, which hides that
-one path and no other; the owner's lines kept byte for byte; a second add or remove changes nothing; the line removed again; a linked
-worktree writes the file git resolves for it (its repository's); a tracked path refused with checkout-tracked-conflict and nothing
-written; the file locked against writers at the same time; no write through a symbolic link. And the writer the link engine
-(lib/linker.py, behind packs link and project link) is, in each of its modes: the plan shows the lines, link adds them first and a failed
-link that put everything back takes them out again, the lines of removed entries and of an unlink go, a tracked path is refused in the
-plan, and scope user writes none. Offline, temporary directories only. Run: python3 tests/test_checkout_exclude.py"""
-import hermetic  # noqa: F401  (first: scrubs the caller's environment)
+"""lib/checkout_exclude.py and the link engine that writes through it. Offline. Run: python3 tests/test_checkout_exclude.py"""
+import hermetic  # first: scrubs the caller's environment
 import fcntl
 import os
 import subprocess
@@ -18,8 +12,8 @@ from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "lib"))
-import checkout_exclude as CE  # noqa: E402
-import linker  # noqa: E402
+import checkout_exclude as CE
+import linker
 
 TOOL = os.path.join(ROOT, "lib", "checkout_exclude.py")
 
@@ -484,7 +478,7 @@ class Safety(Base):
             tmp = self.x + ".new"
             with open(tmp, "wb") as f:
                 f.write(b"# mine\n/early\n")
-            os.rename(tmp, self.x)                      # another writer replaced the file while p waited on the old one
+            os.rename(tmp, self.x)
         finally:
             os.close(old)
         self.assertEqual(p.wait(timeout=30), 0, p.stderr.read())
@@ -507,7 +501,7 @@ class Engine(Base):
         for n in ("a.md", "b.md", "c*d.md"):
             touch(os.path.join(self.src, n))
         self.here = os.getcwd()
-        os.chdir(self.t)                    # the engine refuses to apply in a member run, which the working directory may be
+        os.chdir(self.t)                    # the engine refuses to apply in a member run, which the cwd may be
         self.env = mock.patch.dict(os.environ, {"QARGI_TEST_FAULT": ""})
         self.env.start()
 
@@ -580,7 +574,7 @@ class Engine(Base):
         self.assertEqual(untracked(self.repo), [".rt/agents/mine.md"], "the leftover name does not show; the restored directory does")
 
     def test_entries_each_link_has_its_line_and_the_owners_stay(self):
-        touch(os.path.join(self.repo, ".rt", "agents", "axd.md"))          # the user's own file beside the links
+        touch(os.path.join(self.repo, ".rt", "agents", "axd.md"))
         rc, out, err = self.go("link", self.link("entry-symlinks"))
         self.assertEqual(rc, 0, err)
         want = ["/.rt/agents/a.md", "/.rt/agents/b.md", "/.rt/agents/c\\*d.md"]
@@ -654,14 +648,14 @@ class Engine(Base):
         rc, out, err = self.go("link", self.link("entry-symlinks"))
         self.assertEqual(rc, 0, err)
         esc = "\x1b[31mred.md"
-        os.symlink(os.path.join(self.src, esc), os.path.join(self.repo, ".rt", "agents", esc))   # a link of ours whose entry is gone
+        os.symlink(os.path.join(self.src, esc), os.path.join(self.repo, ".rt", "agents", esc))
         rc, out, err = self.go("link", self.link("entry-symlinks"))
         self.assertEqual(rc, 0, err)
         self.assertFalse(os.path.lexists(os.path.join(self.repo, ".rt", "agents", esc)))
         self.assertEqual(self.lines(), ["# mine", "build/", "/.rt/agents/a.md", "/.rt/agents/b.md", "/.rt/agents/c\\*d.md"])
 
     def test_a_failed_link_that_changed_nothing_gives_back_the_exact_bytes(self):
-        mine = b"/.rt/agents/a.md\n!/.rt/agents/a.md\n# owner\n/x\n/x\nbuild/"   # a negation after the line, a duplicate, no last newline
+        mine = b"/.rt/agents/a.md\n!/.rt/agents/a.md\n# owner\n/x\n/x\nbuild/"
         with open(self.x, "wb") as f:
             f.write(mine)
         os.environ["QARGI_TEST_FAULT"] = "after-entry-2"
@@ -760,8 +754,7 @@ class Refusal(unittest.TestCase):
             self.assertIn('refusal.refuse("checkout-tracked-conflict"', f.read())
 
     def test_the_sites_name_every_verb_that_raises_it(self):
-        # the removals refuse a tracked member file (lib/agent.sh refuse_if_tracked, lib/project.sh remove_refuse_tracked) and the unlinks a
-        # tracked link or backup (lib/linker.py refuse_tracked), as the adds and links do
+        # removals refuse tracked files and links, as adds and links do
         import json
         with open(os.path.join(ROOT, "lib", "refusals.json"), encoding="utf-8") as f:
             sites = json.load(f)["codes"]["checkout-tracked-conflict"]["sites"]

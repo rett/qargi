@@ -1,13 +1,14 @@
 # shellcheck shell=bash
 # shellcheck disable=SC2034,SC2154  # shares its variables with tests/push_request_setup.sh and the tests that source this one
-# What the tests of the finish in two halves share, sourced from the root of the checkout after tests/hermetic.sh: a seat with the answer push_request, and the program outside.
+# Shared by the two-half finish tests: a seat answering push_request, and the program outside.
+# Sourced from the root of the checkout after tests/hermetic.sh.
 # shellcheck source=push_request_setup.sh
 . tests/push_request_setup.sh
 answers ".push_request = {mailbox: \"$M\", project: \"example\", role: \"lead\"}"
 I=$S/finish-intent NX=push/develop-next
 req() { newest | jq -r ".$1"; }
 rec_of() { jq -r "$2" "$I/app-feature-$1.json" 2>/dev/null || echo none; }
-# outside [WORD [JSON]]: the program outside takes the newest request. Without a word it checks what it can see, pushes and says pushed; the run of the commit is a word of its own
+# outside [WORD [JSON]]: without a word the outside program checks what it can, pushes and says pushed
 outside() {
   local b n o; b=$(req branch) n=$(req new) o=$(req old); NONCE=$(req nonce)
   if [ -n "${1:-}" ]; then answer "$1" "$b" "$n" "${2:-{\}}"; unset NONCE; return; fi
@@ -18,7 +19,7 @@ outside() {
   else git -C "$O" fetch -q "$R" "$n" && git -C "$O" update-ref "refs/heads/$b" "$n" "${o/none/}" && answer pushed "$b" "$n" "{\"origin\":\"$n\"}"; fi
   unset NONCE
 }
-# ready NAME SCRIPT: a feature that was reviewed, passed the whole suite here, was pushed outside and passed its run there. Only the first verify is a real one
+# ready NAME SCRIPT: a feature reviewed, suite-passed, pushed outside and passed there; only the first verify is real
 ready() { feature "$1" "$2"; suite "$1"; review "$1"; asked "$1"; }
 suite() {
   local h; h=$(tip "feature/$1")
@@ -27,9 +28,9 @@ suite() {
   jq -c --arg h "$h" --arg t "$(git -C "$R" rev-parse "$h^{tree}")" '.head = $h | .tree = $t' "$T/pass.line" >> "$HF"
 }
 asked() { pr feature "$1"; [ "$rc" = 0 ] || no "(setup) request of $1: rc=$rc $(out)"; outside; outside run-passed; }
-# half NAME [ARGS]: the first half, on a plan without words
+# NAME [ARGS]: the first half, on a plan without words
 half() { local n=$1; shift; plan "$n" "$@"; finish "$n" "$@" --plan "$TOK"; [ "$rc" = 0 ] || no "(setup) the first half of $n: rc=$rc $(out)"; ME=$(tip "$NX"); }
-# landed NAME MERGE: develop here is at the merge and nothing of the finish is left
+# NAME MERGE: develop here is at the merge and nothing of the finish is left
 landed() { [ "$(tip develop)" = "$2" ] && [ "$(tip "$NX")" = none ] && [ ! -e "$I/app-feature-$1.json" ] && [ "$(tip "feature/$1")" = none ]; }
 keep() { mkdir "$T/$1"; cp -a "$HOME" "$R" "$O" "$M" "$T/$1/"; }
 back() { rm -rf "$HOME" "$R" "$O" "$M"; cp -a "$T/$1/." "$T/"; }

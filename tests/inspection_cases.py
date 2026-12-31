@@ -1,5 +1,5 @@
 """Hermetic inspection cases, also run by test_local_run.sh."""
-import hermetic  # noqa: F401
+import hermetic
 import importlib
 import os
 from pathlib import Path
@@ -26,7 +26,7 @@ class Inspection(unittest.TestCase):
         self.git('-C', str(self.clone), '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '-qm', 'base')
         self.git('-C', str(self.clone), 'update-ref', 'refs/remotes/origin/main', 'HEAD')
         self.gd = self.clone / '.git'
-        # qargi's own verify runs a suite with GIT_NO_REPLACE_OBJECTS=1; the control of the replacement test needs replacements active, so the fixture clears it
+        # verify runs suites with GIT_NO_REPLACE_OBJECTS=1; the replacement test's control needs replacements active
         env = patch.dict(os.environ)
         env.start()
         self.addCleanup(env.stop)
@@ -186,8 +186,7 @@ class Inspection(unittest.TestCase):
         self.git(*args, 'update-ref', 'refs/remotes/origin/main', extra)
         self.assertEqual(counts(), (2, 1))
 
-        # A manual close has no private apply record. A repeat save
-        # copied refs.before from RUN, but observed the real base.
+        # a manual close has no private apply record; a repeat save copies refs.before from RUN but observes the real base
         private.unlink()
         for marker in markers:
             marker.unlink()
@@ -243,8 +242,7 @@ class Inspection(unittest.TestCase):
         self.assertIsNone(cleanup())
         self.assertEqual(self.git(*args, 'rev-parse', 'HEAD').stdout.decode().strip(), extra)
 
-        # Deinitialization removes the gitfile but leaves a repository,
-        # potentially under a name unrelated to the checkout path.
+        # deinitialization removes the gitfile but leaves a repository, maybe under an unrelated name
         (sub / '.git').unlink()
         custom = metadata.parent / 'vendor/custom'
         custom.parent.mkdir()
@@ -324,13 +322,12 @@ class Inspection(unittest.TestCase):
         helper.chmod(0o755)
         original = subprocess.run
         def late_filter(argv, **kwargs):
-            # Immediately before status executes: after all config preflight and
-            # after any driver enumeration. Rechecking names cannot close this race.
+            # just before status, after config preflight and driver enumeration: rechecking names cannot close this race
             if 'status' in argv:
                 with config.open('a') as f:
                     f.write('\n[filter "previously-unknown"]\n clean = ' + str(helper) + '\n required = true\n')
                 (self.clone / '.gitattributes').write_text('data filter=previously-unknown\n')
-                (self.clone / 'data').write_text('new\n')  # different content, same length
+                (self.clone / 'data').write_text('new\n')  # same length as before
             return original(argv, **kwargs)
         with patch.object(L.subprocess, 'run', late_filter):
             result = L.worktree_changes(str(self.clone))
@@ -346,7 +343,7 @@ class Inspection(unittest.TestCase):
             path.parent.mkdir(parents=True, exist_ok=True)
             for kind in ('file', 'symlink', 'fifo'):
                 if kind == 'file' and name in ('objects/linked', 'refs/linked'):
-                    continue  # regular object/ref entries are part of the supported copy
+                    continue  # regular object and ref entries are supported
                 with self.subTest(name=name, kind=kind):
                     if kind == 'file':
                         path.write_text('unsupported\n')
@@ -500,7 +497,7 @@ class Inspection(unittest.TestCase):
             if 'status' in argv:
                 copied = Path(kwargs['env']['GIT_DIR']) / 'index'
                 self.assertEqual(copied.stat().st_mtime_ns, timestamp)
-                # Test-only controls remove inode/ctime detection as an explanation.
+                # rule out inode/ctime detection as an explanation
                 argv = argv[:1] + ['-c', 'core.checkstat=minimal', '-c', 'core.trustctime=false'] + argv[1:]
                 if lose_timestamp:
                     newer = timestamp + 10_000_000_000
@@ -509,7 +506,7 @@ class Inspection(unittest.TestCase):
         with patch.object(L.subprocess, 'run', inspect):
             self.assertEqual(L.worktree_changes(str(self.clone)), (['data'], []))
             lose_timestamp = True
-            self.assertEqual(L.worktree_changes(str(self.clone)), ([], []))  # negative control
+            self.assertEqual(L.worktree_changes(str(self.clone)), ([], []))
             lose_timestamp = False
             self.assertEqual(L.worktree_changes(str(self.clone)), (['data'], []))
 

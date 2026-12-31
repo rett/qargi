@@ -1,9 +1,4 @@
-"""A dummy sign-in file for the tests of a runtime whose members' sign-in is a private copy (dispatch.home.link[].private): a JSON object whose access
-token is JWT-shaped and ends in a chosen number of seconds. Every value is made up here; nothing in it is a credential and nothing reads a real file.
-
-  python3 tests/dummy_signin.py [SECONDS]      prints the file (default: ten days of life)
-  signin(seconds)                              the same, as text, for a test written in Python
-"""
+"""A made-up sign-in file for tests: `dummy_signin.py [SECONDS]` prints it, signin(seconds) returns it; SECONDS is the token's life (default ten days). No credential."""
 import base64
 import json
 import sys

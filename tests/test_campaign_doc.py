@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Pure campaign v1 snapshots and transitions; no store or CLI fixtures."""
-import hermetic  # noqa: F401
+import hermetic
 import copy
 import importlib
 import json
@@ -11,8 +11,8 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
-import backlog_graph as G  # noqa: E402
-import campaign_doc as C  # noqa: E402
+import backlog_graph as G
+import campaign_doc as C
 
 CAMPAIGN = "6f1c2a9e-3b7d-4c1e-9a55-0d2f8e4b7a10"
 P = "0b9d4c7e-51aa-4e0f-8c2b-7d1e9f3a6b20"
@@ -74,11 +74,7 @@ def value_count(value):
 
 
 def dense_document(values=32761):
-    """Reconstruct the supplied dense declaration without an external fixture.
-
-    Complete links contribute 17 values. One requirement and distinct work
-    references fill the remainder for exact boundary counts.
-    """
+    """The dense declaration: links give 17 values; one requirement and work references fill the rest."""
     doc = document()
     doc.update(label="l", objective="o", requirements=[], work=[], coordination=[])
     for number in range(59):
@@ -302,7 +298,7 @@ class Campaign(unittest.TestCase):
         child = copy.deepcopy(parent)
         child["participants"].pop()
         C.transition(parent, child, rev=2)
-        C.transition(child, parent, rev=3)  # Neutral UUID may return.
+        C.transition(child, parent, rev=3)  # a neutral UUID may return
         for binding in ("A", "a_", "a" * 65):
             doc = document()
             doc["participants"][0]["qargi_project"] = binding
@@ -382,7 +378,7 @@ class Campaign(unittest.TestCase):
         self.bad_transition(parent, child)
         child = document()
         child["work"][1]["design"]["rev"] = 2
-        C.validate(child)  # Valid historical snapshot, invalid create.
+        C.validate(child)  # valid as a historical snapshot, invalid to create
         self.bad_transition(None, child, rev=1)
         child = document()
         child["work"].append(work("r2:new"))
@@ -458,7 +454,7 @@ class Campaign(unittest.TestCase):
         child = copy.deepcopy(parent)
         child["coordination"].append(dict(id="r2:reverse", dependent="r1:api-design", upstream="r1:client",
                                           briefed=None, graph_pin=None))
-        C.transition(parent, child, rev=2)  # Notification cycles are valid.
+        C.transition(parent, child, rev=2)
         child = copy.deepcopy(parent)
         c = child["coordination"][0]
         c["dependent"], c["upstream"] = c["upstream"], c["dependent"]
@@ -529,7 +525,7 @@ class Campaign(unittest.TestCase):
         pin = child["coordination"][0]["graph_pin"]
         pin.update(status="confirmed", **{"from": "feature:new-source"})
         pin["graph"]["digest"] = "sha256:" + "b" * 64
-        C.transition(parent, child, rev=2)  # Same relation ID grants no authority.
+        C.transition(parent, child, rev=2)
 
     def test_graph_pin_refuses_same_source_endpoint(self):
         doc = graph_document()
@@ -541,7 +537,7 @@ class Campaign(unittest.TestCase):
         doc["work"][0]["design"] = design()
         doc["coordination"].append(dict(id="r1:reverse", dependent="r1:api-design", upstream="r1:client",
                                         briefed=None, graph_pin=None))
-        C.transition(None, doc, rev=1)  # Unpinned notification cycles still work.
+        C.transition(None, doc, rev=1)
 
     def test_graph_rule_parity(self):
         self.assertIs(C.typed_ref, G.typed_ref)
@@ -584,8 +580,7 @@ class Campaign(unittest.TestCase):
                 C.validate(doc)
 
     def test_v1_literal_typed_ref_and_date_grammar(self):
-        # Literal v1 expectations complement helper parity; future helper changes
-        # must be reviewed against the campaign version contract, not inherited silently.
+        # literal v1 expectations: a helper change must be reviewed against the campaign version contract
         refs = (("backlog:aa", True), ("backlog:a", False), ("backlog:a--b", True),
                 ("backlog:0a", True), ("backlog:a-", False), ("backlog:-a", False),
                 ("backlog:develop", True), ("backlog:雪", False), ("backlog:Aa", False),
@@ -843,7 +838,7 @@ class Campaign(unittest.TestCase):
         doc["requirements"] = [dict(id="r1:req%d" % i, text="😀" * 512, state="active") for i in range(50)]
         for w in doc["work"]:
             w["requirements"] = []
-        # Input UTF-8 is below 512 KiB; ensure_ascii expansion still exceeds envelope budget.
+        # input is under 512 KiB; ensure_ascii expansion exceeds the envelope budget
         raw = json.dumps(doc, ensure_ascii=False).encode()
         self.assertLess(len(raw), C.MAX_SPEC_BYTES)
         self.invalid(C.validate, C.decode(raw), "bounds")
@@ -904,7 +899,7 @@ class Campaign(unittest.TestCase):
         self.assertEqual(doc, before)
 
     def test_pure_api_calls_and_campaign_reload_under_io_mocks(self):
-        # Dependencies were imported earlier; their import behavior is a static review.
+        # dependencies' import behavior is not checked here
         doc = graph_document()
         original = copy.deepcopy(doc)
         raw = json.dumps(doc).encode()

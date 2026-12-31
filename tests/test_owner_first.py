@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
-"""tests/owner-first.json: the paths of this repository that only the owner changes at origin (docs/flow/push-requests.md, Set up). A workflow, the installer, an upgrade or a
-signature check that starts to run another file fails here until a person has judged it. Reads files only.
-Run: python3 tests/test_owner_first.py [--show]"""
-import hermetic  # noqa: F401  (first: scrubs the caller's environment)
+"""tests/owner-first.json against what the workflows, installer, upgrade and signature checks run: a new file they start to run
+fails here until a person has judged it. Run: python3 tests/test_owner_first.py [--show]"""
+import hermetic  # first: scrubs the caller's environment
 import ast
 import json
 import os
@@ -13,7 +12,7 @@ import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "lib"))
-import push_request as P  # noqa: E402
+import push_request as P
 
 LIST = json.load(open(os.path.join(ROOT, "tests", "owner-first.json")))
 PROGRAM = re.compile(r"\.(py|sh|bash|js|mjs|rb|pl|mk)$|^bin/[^/]+$|(^|/)Makefile$")
@@ -46,7 +45,7 @@ def texts(path, body):
 
 
 def named(path, body, programs):
-    """The files of PROGRAMS that BODY, the text of PATH, names. Where a name fits several, the one beside PATH when there is one."""
+    """The PROGRAMS files BODY names; where a name fits several, the one beside PATH."""
     by, found = {}, set()
     for f in programs:
         by.setdefault(os.path.basename(f), set()).add(f)

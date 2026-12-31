@@ -1,7 +1,5 @@
 #!/usr/bin/env bash
-# The skip report of a suite run: tests/run.sh with SUITE_SKIPS naming a file. One line per case that did not run, `STEP COMMAND<TAB>TEXT`, and a
-# last line `end`: the skips of unittest through tests/hermetic.py, and the lines of a step's log that hold the word skip. A step has a report of
-# its own, so a tests/run.sh that a test starts leaves the report of the run around it alone. The runner is run on a scratch copy with small steps.
+# The skip report of tests/run.sh (SUITE_SKIPS), shown on a scratch copy. Run: tests/test_runner_skips.sh
 # Run: tests/test_runner_skips.sh
 set -u
 cd "$(dirname "$0")/.." || exit 1
@@ -12,7 +10,7 @@ trap 'rm -rf "$T" "$HERMETIC"' EXIT
 # shellcheck source=fixtures.sh
 . tests/fixtures.sh
 
-# ---- the scratch suites: N is the one the steps of S start themselves
+# N is the suite the steps of S start themselves
 N=$T/n; S=$T/s; mkdir -p "$N/tests" "$S/tests"; cp tests/run.sh "$N/tests/"; cp tests/run.sh "$S/tests/"
 printf '#!/bin/sh\necho "skip: the inner case"\n' > "$N/tests/test_inner.sh"
 echo 'fast | par | 60 | 5 | sh tests/test_inner.sh' > "$N/tests/suite.txt"
@@ -34,7 +32,7 @@ class C(unittest.TestCase):
     def test_two(self): self.skipTest("two")
 unittest.main()
 EOF
-# a shell test and a python test that start tests/run.sh, and show whether the variable reached them
+
 cat > "$S/tests/test_nest.sh" <<EOF
 #!/usr/bin/env bash
 . "$ROOT/tests/hermetic.sh"
@@ -64,7 +62,6 @@ fast | serial | 60 | 9 | sh tests/test_z.sh
 EOF
 R() { (cd "$S" && bash tests/run.sh "$@" 2>&1); }
 
-# ---- the report of a run
 rep=$T/report; : > "$rep"
 out=$(SUITE_SKIPS=$rep R -j 3 --only 'test_[abc]\.'); rc=$?
 cat > "$T/want" <<EOF
@@ -80,7 +77,7 @@ grep -q '^OK (skipped=2)$' <<<"$out" && ! grep -qF 'skipped=2' "$rep" && ok "the
 : > "$rep"; out=$(SUITE_SKIPS=$rep R -j 1 --only 'test_[bz]\.'); rc=$?
 [ "$rc" = 1 ] && [ "$(cat "$rep")" = "sh tests/test_z.sh${TAB}skip: before it failed"$'\n'end ] && ok "a failed run, and a serial step, are reported the same way" || no "failed run (rc=$rc): $(cat "$rep") / $out"
 
-# the conformance runners print a count of their own: it names no case and changes with the number of cases, so it is no line, and the cases it counts are
+# the counts of the conformance runners name no case and differ by host, so they are no lines
 cat > "$S/tests/test_b.sh" <<'EOF'
 #!/bin/sh
 echo "skip T24: caller is not root"
@@ -99,7 +96,7 @@ end
 EOF
 cmp -s "$rep" "$T/want.b" && grep -q '^conformance: codex: 1 ok, 4 FAIL, 1 skip$' <<<"$out" && ok "the counts of the conformance runners are in the log and are no lines of the report; the cases they skip are" || no "conformance counts: $(cat "$rep") / $out"
 
-# a path below the directory of the run is another one in every run: two runs of the same case give the same line
+# the run's directory differs per run: two runs give the same line
 cat > "$S/tests/test_b.sh" <<'EOF'
 #!/bin/sh
 echo "skip: the scratch $TMPDIR/x.$$ (under TMPDIR) and HOME $HOME lie there: 'none'"
@@ -108,13 +105,11 @@ two=$(for _ in 1 2; do : > "$rep"; SUITE_SKIPS=$rep R -j 1 --only 'test_b\.' >/d
 one="sh tests/test_b.sh${TAB}skip: the scratch TMP (under TMPDIR) and HOME TMP lie there: 'none'"$'\n'end
 [ "$two" = "$one"$'\n'"$one" ] && ok "a path below the run's temporary directory is written as TMP, so two runs report the same line" || no "paths: $two"
 
-# ---- a test that starts tests/run.sh itself
 : > "$rep"; out=$(SUITE_SKIPS=$rep R -j 1 --only 'test_(a|nest)\.'); rc=$?
 [ "$rc" = 0 ] && grep -q '^inner run: 0$' <<<"$out" && [ "$(sort "$rep")" = "$({ grep '^sh tests/test_a' "$T/want"; echo end; } | sort)" ] \
   && ok "a shell test and a python test that start tests/run.sh leave the report of the run alone" || no "nested (rc=$rc): $(cat "$rep") / $out"
 grep -qF 'variable: [unset]' <<<"$out" && ok "hermetic.sh takes the variable out of the environment of a shell test" || no "variable: $out"
 
-# ---- no report asked, a plan, a run cut off, a report that cannot be written
 out=$(R -j 1 --only 'test_[abc]\.'); rc=$?; [ "$rc" = 0 ] && ! grep -q 'skip report' <<<"$out" && ok "without the variable nothing is reported and nothing is said" || no "no variable (rc=$rc): $out"
 : > "$rep"; SUITE_SKIPS=$rep R --plan >/dev/null; [ ! -s "$rep" ] && ok "--plan runs nothing and writes no end" || no "plan: $(cat "$rep")"
 printf '#!/bin/sh\necho started > "%s"\nsleep 60\n' "$T/started" > "$S/tests/test_b.sh"
@@ -124,8 +119,7 @@ wait_until '[ -s "$T/started" ]' 30; kill "$p"; wait "$p"; rc=$?
 out=$(SUITE_SKIPS=$T/none/report R -j 1 --only 'test_a\.'); rc=$?
 [ "$rc" = 0 ] && grep -qF "the skip report $T/none/report could not be written" <<<"$out" && grep -q '(passed)$' <<<"$out" && ok "a report that cannot be written is said and does not change the result" || no "unwritable (rc=$rc): $out"
 
-# ---- the hook against unittest's own count, on three files of the suite that skip without a tool: a decorator, two of them, and a whole module
-# PATH has only what hermetic.py and these tests start; groff, zsh, fish, shellcheck and ssh-keygen are not on it
+# PATH holds only what these start: no groff, zsh, fish, shellcheck or ssh-keygen
 mkdir "$T/bin"; for t in python3 sh bash git locale; do ln -s "$(command -v "$t")" "$T/bin/$t"; done
 hook() { # FILE ARGS...: the report in $rep, the log in $T/log
   : > "$rep"; env PATH="$T/bin" SUITE_SKIPS="$rep" python3 "tests/$1" "${@:2}" >"$T/log" 2>&1; rc=$?

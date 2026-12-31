@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
-# While a finish waits for origin (lib/finish_request.sh): nobody else becomes the lead of its feature, the verbs that read and the start of a session name it, its record goes nowhere,
-# and another session completes it. Offline, scratch homes only. Run: tests/test_finish_request_waits.sh
+# While a finish waits for origin (lib/finish_request.sh). Offline. Run: tests/test_finish_request_waits.sh
 # shellcheck disable=SC2154  # rc and fail are set by the files sourced below
 set -u
 cd "$(dirname "$0")/.." || exit 1
@@ -10,14 +9,14 @@ cd "$(dirname "$0")/.." || exit 1
 . tests/finish_request_setup.sh
 
 W='the finish of feature/fa waits for origin \(sent\): qargi feature finish fa'
-names() { # WHAT ARGS...: a verb that names the waiting finish and succeeds
+names() { # WHAT ARGS...: succeeds and names the waiting finish
   local what=$1; shift; run "$DA" "$@"; [ "$rc" = 0 ] && saw "$W" && ok "$what names it" || no "$what: rc=$rc $(out)"
 }
 start() { (cd "$R" && "$ROOT/lib/hook.sh" session-start --project app </dev/null 2>"$T/e") | jq -r '.hookSpecificOutput.additionalContext' > "$T/o"; }
 stale() { jq '.renewed_at = "2026-01-01T00:00:00Z"' "$S/features/app-fa.json" > "$T/f" && cp "$T/f" "$S/features/app-fa.json"; }
 other() { run env QARGI_LEAD=lead-two "$DA" marshal "$@"; }
 
-# --- a project that pushes itself: a damaged record of a finish there holds nothing back
+# a damaged record holds nothing back in a project that pushes itself
 answers '.keep = .push_request | del(.push_request) | .models.provider = {local: "claude-code"}'; feature fz 'echo z > z.txt'; mkdir -p "$I"; echo '{' > "$I/app-feature-fz.json"
 jq '.lead = null | .status = "released"' "$S/features/app-fz.json" > "$T/f" && cp "$T/f" "$S/features/app-fz.json"
 other take fz; [ "$rc" = 0 ] && ok "a damaged record in a project that pushes itself does not stop marshal take" || no "take, damaged: rc=$rc $(out)"
@@ -51,7 +50,7 @@ outside; run env QARGI_LEAD=lead-two "$DA" feature finish fa
 [ "$rc" = 0 ] && landed fa "$ME" && [ "$(jq -r .status "$S/features/app-fa.json")" = finished ] && ok "another session completes it, and the feature is finished in the marshal's records" || no "other session: rc=$rc $(jq -c . "$S/features/app-fa.json") $(out)"
 start; saw 'waits for origin|run of develop' && no "start, landed: $(out)" || ok "after that the start says nothing of it"
 
-# --- a join: the request names its members, and they are held as it is
+# a join's request names its members, and they are held
 feature ga 'echo ga > ga.txt'; feature gb 'echo gb > gb.txt'; run "$DA" feature start jn; for m in ga gb; do run "$DA" feature merge jn "feature/$m"; [ "$rc" = 0 ] || no "(setup) join $m: $(out)"; done
 suite jn; review jn; asked jn; ga=$(tip feature/ga) gb=$(tip feature/gb); half jn
 [ "$(req 'members | sort | join(" ")')" = "$(printf '%s\n' "$ga" "$gb" | sort | paste -sd' ')" ] && ok "the request of a join names its members" || no "members: $(newest)"

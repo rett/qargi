@@ -1,21 +1,6 @@
 #!/usr/bin/env python3
-"""qargi paths [--project P] [--json] (lib/paths_doc.py): the document of the kind qargi-paths, which says what qargi reads, writes and executes for
-one project and which network destinations it contacts, so that a sandbox profile is built from data.
-
-  1. the three forms, run through bin/qargi in a scratch QARGI_HOME: without --project (no repository, work tree or network entry), a project
-     without a seat (at most the one https remote of the origin's fetch URL, read only, with no credential) and a seated project (the entries of
-     the assignment and projection directories, the mirror the assignment names and the spool, no network entry); each validates against the kind
-     with qargi's own validator (lib/jsonkind.py) and keeps the rules a validator cannot say (the checks of tests/test_kinds.py, the kind's own test);
-  2. an invalid seat marker and an assignment that names no mirror are refused, never read as unseated;
-  3. the table matches the real paths: the paths that qargi's own verbs make in a scratch QARGI_HOME each lie at or below an entry of the document,
-     every entry of the configuration and the state is where lib/paths.py, lib/lib.sh and the guard put it, and the verb itself writes nothing;
-  4. the writers of each entry come from the one table of the verbs of the owner's class, which is held against lib/commands.py: every verb of
-     it is a verb, every gated verb (one that takes --approved) is in it or named as one that writes no entry, and a verb a coordinator may run
-     because it only reads is in none;
-  5. the text form lists the same data.
-
-Offline; temporary state only. Run: python3 tests/test_paths_json.py"""
-import hermetic  # noqa: F401  (first: scrubs the caller's environment)
+"""qargi paths [--project P] [--json] (lib/paths_doc.py): valid, matching the real paths and the verb table. Run: python3 tests/test_paths_json.py"""
+import hermetic  # first: scrubs the caller's environment
 import contextlib, io, json, os, shutil, subprocess, sys, tempfile, unittest
 from unittest import mock
 
@@ -24,10 +9,10 @@ LIB = os.path.join(ROOT, "lib")
 BIN = os.path.join(ROOT, "bin", "qargi")
 sys.path.insert(0, LIB)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import commands as C  # noqa: E402
-import jsonkind as J  # noqa: E402
-import paths_doc as D  # noqa: E402
-import test_kinds as K  # noqa: E402  (the kind's own test: its rules of the example are the rules of every document)
+import commands as C
+import jsonkind as J
+import paths_doc as D
+import test_kinds as K  # the kind's own test: its example rules hold for every document
 
 KIND_FILE = os.path.join(LIB, "kinds", "qargi-paths.json")
 ORIGIN = "https://user:s3cret@git.example.org/example/demo.git"
@@ -194,7 +179,6 @@ class Forms(Scratch):
         key = "".join(c if c.isalnum() else "-" for c in work)
         self.assertEqual([(p["path"], p["runtime"], p["root"]) for p in mem], [(os.path.join(self.home, ".claude", "projects", key, "memory"), "claude-code", "SYSTEM")])
         self.assertEqual(mem[0]["writers"], ["project link", "project unlink"])
-        # outside the work tree the work tree is the repository, and it has no entry of its own
         d = self.doc("--project", "demo")
         self.assertEqual({r["name"]: r["path"] for r in d["roots"]}["WORK"], self.repo)
         self.assertFalse([p for p in d["paths"] if p["role"] == "work-tree"])
@@ -280,7 +264,7 @@ class TheTable(Scratch):
         entries = [p["path"] for p in d["paths"]]
         for path in sorted(made):
             if any(e.startswith(path.rstrip("/") + "/") for e in entries):
-                continue                                   # a directory above an entry (the configuration, bound file by file)
+                continue                                   # a directory above an entry
             with self.subTest(path=os.path.relpath(path, self.q)):
                 self.assertTrue(any(D.below(path, e) for e in entries), "%s is made by a verb and lies below no entry" % path)
         for p in d["paths"]:
@@ -299,7 +283,6 @@ class TheTable(Scratch):
             os.environ.clear()
             os.environ.update(self.env)
             self.assertEqual((os.path.join(PA.conf(), "instances.json"), os.path.join(PA.state(), "sessions.json")), (by["instances"], by["sessions"]))
-            # the directories of the state the guard protects are entries of the document
             for name in ("render", "render-gate", "providers", "features", "handoff", "busy", "runs", "scrub_ok", "history", "suite-logs", "suite-queue",
                          "finish-intent", "apply", "capabilities", "research", "packs", "media", "grants", "artifacts", "plans", "marshal"):
                 with self.subTest(state=name):
@@ -310,7 +293,6 @@ class TheTable(Scratch):
         finally:
             os.environ.clear()
             os.environ.update(env)
-        # lib/lib.sh resolves the setup files to the same places
         script = 'source "%s/lib.sh"; printf "%%s\\n" "$REG" "$TRK" "$MEMBERS_FILE"' % LIB
         r = subprocess.run(["bash", "-c", script], env=dict(self.env, DA_NOSETUP="1"), capture_output=True, text=True)
         self.assertEqual(r.stdout.split(), [by["instances"], by["sessions"], by["members"]], r.stderr)
