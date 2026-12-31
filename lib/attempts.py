@@ -201,16 +201,13 @@ stderr what it did. Legacy runs have no lifecycle state: their clean keeps
 its documented behaviour and gets no receipt. No command reads receipts yet
 and nothing removes them.
 """
-import calendar
 import contextlib
-import ctypes
 import fcntl
 import hashlib
 import json
 import math
 import os
 import re
-import secrets
 import shutil
 import stat
 import string
@@ -619,6 +616,7 @@ def fs_identity(fd):
     the device number, tmpfs makes a new one at each mount, overlay may pass on that of a layer), so only with one can a changed device number be
     accepted. Birth: the creation time of the directory in ns, which no call sets, None when the file system does not say; it tells a directory from a
     later one that was given its inode number."""
+    import ctypes
     fsid, sub, born = os.statvfs(fd).f_fsid, subvolume(fd), None
     with contextlib.suppress(AttributeError):            # statx: a C library without it says nothing
         buf = ctypes.create_string_buffer(256)
@@ -1131,6 +1129,7 @@ class Store:
             parent, names = self.run, iter(('tmp',))
         else:
             need(not paths_doc.below(parent, self.run), "QARGI_RUN_TMP inside the new RUN")
+            import secrets
             alphabet = string.ascii_letters + string.digits
             names = ('qargi-run.' + ''.join(secrets.choice(alphabet) for _ in range(6)) for _ in range(100))
         reserved = excluded | historical
@@ -1201,7 +1200,8 @@ class Store:
             except (Refuse, OSError) as e:
                 raise TmpReplaced('TMP %s holds no usable generation token of prepare (%s)' % (
                     path, 'missing' if isinstance(e, FileNotFoundError) else str(e)[:120])) from e
-            if not secrets.compare_digest(got.encode(), tmp['generation'].encode()):
+            import hmac
+            if not hmac.compare_digest(got.encode(), tmp['generation'].encode()):
                 raise TmpReplaced('TMP %s holds another generation token than the one prepare wrote' % path)
             return fs_identity(fd)
         finally:
@@ -1722,6 +1722,7 @@ class Store:
 
     @staticmethod
     def _prepared_at(prepared):
+        import calendar
         return calendar.timegm(time.strptime(prepared['at'], '%Y-%m-%dT%H:%M:%SZ'))
 
     def work_remounted(self, work, prepared, recorded=None, devices=None):
