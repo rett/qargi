@@ -183,7 +183,10 @@ full | par | 300 | 30 | bash tests/test_release_checks.sh | lib/release*.sh lib/
 # of 8 CPUs (not the reference machine) at a load under 2; budget ceil(19 * 1.10) = 21s.
 full | par | 300 | 21 | bash tests/test_release_local_pass.sh | lib/release*.sh lib/release*.py lib/gitflow.sh
 full | par | 300 | 32 | bash tests/test_release_unrelated.sh | lib/release*.sh lib/release*.py lib/gitflow.sh
-full | par | 1000 | 59 | bash tests/test_release_master_merge.sh | lib/release*.sh lib/release*.py lib/gitflow.sh
+full | par | 1000 | 98 | bash tests/test_release_master_merge.sh 4 | lib/release*.sh lib/release*.py lib/gitflow.sh
+full | par | 1000 | 88 | bash tests/test_release_master_merge.sh 1,2 | lib/release*.sh lib/release*.py lib/gitflow.sh
+full | par | 1000 | 93 | bash tests/test_release_master_merge.sh 3,5,8 | lib/release*.sh lib/release*.py lib/gitflow.sh
+full | par | 1000 | 88 | bash tests/test_release_master_merge.sh 6,7 | lib/release*.sh lib/release*.py lib/gitflow.sh
 # Initial scheduling uses targeted runs on eight CPUs under load (243s recovery,
 # 234s requests), with budgets rounded up after adding 10%. The lead must
 # refresh durations.txt from a whole run before acceptance.
@@ -192,7 +195,10 @@ full | par | 500 | 258 | bash tests/test_release_tag_sign.sh requests | lib/rele
 full | par | 300 | 92 | bash tests/test_release_tag_line.sh | lib/release*.sh lib/release_sign.py lib/owner_sig.py lib/gitflow.sh tests/owner_sig_harness.py
 full | par | 300 | 9 | bash tests/test_release_snapshot_cycle.sh | lib/release*.sh lib/release*.py lib/gitflow.sh
 full | par | 2700 | 180 | bash tests/test_release_cut.sh | lib/release*.sh lib/release*.py lib/gitflow.sh
-full | par | 1200 | 260 | bash tests/test_release_fix_record.sh | lib/release*.sh lib/release*.py lib/gitflow.sh
+full | par | 1200 | 83 | bash tests/test_release_fix_record.sh 1,2,9 | lib/release*.sh lib/release*.py lib/gitflow.sh
+full | par | 1200 | 91 | bash tests/test_release_fix_record.sh 3,7 | lib/release*.sh lib/release*.py lib/gitflow.sh
+full | par | 1200 | 102 | bash tests/test_release_fix_record.sh 4,6 | lib/release*.sh lib/release*.py lib/gitflow.sh
+full | par | 1200 | 86 | bash tests/test_release_fix_record.sh 5,8,10 | lib/release*.sh lib/release*.py lib/gitflow.sh
 full | par | 800 | 116 | bash tests/test_dry_run.sh | lib/feature.sh lib/branch.sh lib/release*.sh lib/gitflow.sh lib/refusal.py lib/refusals.json lib/marshal_store.py lib/lead_usage.py lib/merged.py lib/journal_keys.py lib/release_layout.py lib/run_state.py
 full | par | 300 | 24 | bash tests/test_release_after_steps.sh | lib/release*.sh lib/release*.py
 full | par | 300 | 30 | bash tests/test_release_assets.sh | lib/release*.sh lib/release*.py tests/owner_sig_harness.py
@@ -200,11 +206,16 @@ full | par | 300 | 30 | bash tests/test_release_assets.sh | lib/release*.sh lib/
 full | par | 2800 | 350 | bash tests/test_release_site.sh | lib/release*.sh lib/release*.py lib/gitflow.sh
 full | par | 300 | 44 | python3 tests/test_home.py | install.sh lib/install_record.py lib/guard.py bin/* lib/gitleaks.py
 full | par | 550 | 64 | bash tests/test_install.sh | install.sh bin/qargi lib/install_record.py lib/guard.py lib/provider.py lib/gitleaks.py
-full | par | 950 | 59 | bash tests/test_install_runtimes.sh | install.sh lib/install_record.py lib/gitleaks.py
+full | par | 600 | 33 | bash tests/test_install_runtimes.sh chain | install.sh lib/install_record.py lib/gitleaks.py
+full | par | 400 | 13 | bash tests/test_install_runtimes.sh legacy | install.sh lib/install_record.py lib/gitleaks.py
+full | par | 400 | 13 | bash tests/test_install_runtimes.sh rest | install.sh lib/install_record.py lib/gitleaks.py
 full | par | 300 | 60 | bash tests/test_install_shows.sh | install.sh lib/install_record.py Makefile tests/hermetic.py lib/providers/*.json lib/gitleaks.py
 fast | par | 300 | 2 | python3 tests/test_install_record.py | lib/install_record.py
 fast | par | 300 | 2 | python3 tests/test_instance_id.py | lib/instance_id.py
-full | par | 1350 | 188 | bash tests/test_project.sh | lib/project.sh lib/owned_refs.py
+full | par | 500 | 39 | bash tests/test_project.sh validate | lib/project.sh lib/owned_refs.py
+full | par | 600 | 52 | bash tests/test_project.sh set | lib/project.sh lib/owned_refs.py
+full | par | 900 | 80 | bash tests/test_project.sh env | lib/project.sh lib/owned_refs.py
+full | par | 300 | 17 | bash tests/test_project.sh link | lib/project.sh lib/owned_refs.py
 full | par | 300 | 63 | bash tests/test_project_remove.sh | lib/project.sh lib/project_remove.py lib/project_link.py lib/suite_env.py lib/refusals.json lib/refusal.py lib/guard.py lib/commands.py lib/help.py tests/fixtures.sh tests/handseal.py
 fast | par | 300 | 4 | bash tests/test_project_profile.sh | lib/project_profile.py
 # tests/test_local.sh runs as four parts beside the pool (PART: clean, refs, list, saved; see the header of the file), the longest step when it was one: 1031 s
@@ -298,7 +309,9 @@ fast | par | 300 | 16 | python3 tests/test_packs_origin.py | lib/packs_origin.py
 fast | par | 300 | 5 | python3 tests/test_research.py | lib/research.py lib/research_fetch.py lib/packs_origin.py lib/procenv.py lib/noticed.py catalog/sources.json tests/fixtures/research/*
 # The capability record and its verbs (lib/capability.py, qargi capability): 33 cases, each a few starts of qargi; measured 77s alone on the development host (not the reference machine) while others worked on it; budget +10%, timeout five times.
 full | par | 750 | 85 | python3 tests/test_capability.py | lib/capability.py lib/discover.py lib/noticed.py lib/packs_check.py lib/packs_compat.py lib/packs_origin.py lib/packs_render.py lib/research.py lib/research_fetch.py lib/refusal.py lib/refusals.json lib/commands.py bin/qargi catalog/tools.json catalog/sources.json
-full | par | 882 | 204 | bash tests/test_packs_render.sh | lib/packs*.sh lib/packs*.py lib/release_layout.py lib/skill_meta.py
+full | par | 700 | 128 | bash tests/test_packs_render.sh claude | lib/packs*.sh lib/packs*.py lib/release_layout.py lib/skill_meta.py
+full | par | 400 | 36 | bash tests/test_packs_render.sh fake | lib/packs*.sh lib/packs*.py lib/release_layout.py lib/skill_meta.py
+full | par | 400 | 40 | bash tests/test_packs_render.sh codex | lib/packs*.sh lib/packs*.py lib/release_layout.py lib/skill_meta.py
 # tests/test_pack_targets.py runs as three steps, one per class (its 28 cases are independent: each makes its own fixture in setUp). Measured alone on this host,
 # one class at a time with a scratch HOME, while other members worked on it (load average 5 to 8): TokensAndApproval 264 s, Cleanup 206 s, SecondaryTargets 178 s
 # (the whole file 714 s the same way at load 1 to 11). Budgets ceil(x * 1.1); timeouts at least 2.5x twice the measure (the time under heavy load).
@@ -322,7 +335,14 @@ full | par | 552 | 149 | bash tests/test_review.sh project | lib/review.sh lib/r
 full | par | 306 | 61 | bash tests/test_marshal.sh | lib/marshal.sh
 full | par | 300 | 32 | bash tests/test_marshal_flow.sh | lib/marshal*.sh lib/marshal*.py
 full | par | 300 | 20 | bash tests/test_marshal_lease.sh | lib/marshal*.sh lib/marshal*.py lib/review.sh lib/local.sh lib/feature.sh
-full | par | 1000 | 195 | bash tests/test_marshal_handoff.sh | lib/marshal*.sh lib/marshal*.py
+full | par | 1000 | 60 | bash tests/test_marshal_handoff.sh 2 | lib/marshal*.sh lib/marshal*.py
+full | par | 1000 | 66 | bash tests/test_marshal_handoff.sh 8 | lib/marshal*.sh lib/marshal*.py
+full | par | 1000 | 37 | bash tests/test_marshal_handoff.sh 16 | lib/marshal*.sh lib/marshal*.py
+full | par | 1000 | 66 | bash tests/test_marshal_handoff.sh 17,18,19,20 | lib/marshal*.sh lib/marshal*.py
+full | par | 1000 | 73 | bash tests/test_marshal_handoff.sh 5,6,7 | lib/marshal*.sh lib/marshal*.py
+full | par | 1000 | 68 | bash tests/test_marshal_handoff.sh 1,3,4,9 | lib/marshal*.sh lib/marshal*.py
+full | par | 1000 | 79 | bash tests/test_marshal_handoff.sh 10,11,12,13 | lib/marshal*.sh lib/marshal*.py
+full | par | 1000 | 51 | bash tests/test_marshal_handoff.sh 14,15,21 | lib/marshal*.sh lib/marshal*.py
 full | par | 744 | 197 | bash tests/test_marshal_refs.sh | lib/marshal*.sh lib/marshal*.py
 full | par | 1476 | 304 | bash tests/test_marshal_sign.sh main | lib/marshal*.sh lib/marshal*.py
 full | par | 300 | 27 | bash tests/test_marshal_sign.sh review-a | lib/marshal*.sh lib/marshal*.py
@@ -508,7 +528,10 @@ full | par | 1000 | 344 | bash tests/test_suite_on.sh | bin/qargi lib/feature.sh
 # review check fails a manifest that reports its own red check as DONE (lib/review_check.py, contract/write.md): a small test of the checker; budget 3s.
 fast | par | 300 | 3 | python3 tests/test_review_check_red.py | lib/review_check.py lib/scope_match.py contract/write.md
 # feature merge and finish held to the exact tree that passed (--expect-tree, finish-tree-unverified): builds feature repositories; budget 60s.
-full | par | 950 | 60 | bash tests/test_expect_tree.sh | lib/feature.sh lib/gitflow.sh lib/commands.py
+full | par | 950 | 117 | bash tests/test_expect_tree.sh 4 | lib/feature.sh lib/gitflow.sh lib/commands.py
+full | par | 950 | 92 | bash tests/test_expect_tree.sh 5,8 | lib/feature.sh lib/gitflow.sh lib/commands.py
+full | par | 950 | 95 | bash tests/test_expect_tree.sh 3,6 | lib/feature.sh lib/gitflow.sh lib/commands.py
+full | par | 950 | 44 | bash tests/test_expect_tree.sh 1,7 | lib/feature.sh lib/gitflow.sh lib/commands.py
 # check-record/1, the exact-tree gate (docs/flow/gate.md): the sandbox and the record refs (a few seconds each), then the library, the independent verifier and the verbs, then the conformance suite (tests/conformance/check-record) against bin/qargi gate, one step for each group of fixtures; budgets measured at -j 4 on eight CPUs.
 fast | par | 300 | 5 | python3 tests/test_gate_sandbox.py | lib/gate_sandbox.py lib/doctor.py lib/gitleaks.py
 fast | par | 300 | 9 | python3 tests/test_gate_refs.py | lib/gate_refs.py lib/check_record.py
@@ -564,7 +587,8 @@ fast | par | 300 | 2 | python3 tests/test_owner_first.py | tests/owner-first.jso
 # ceil(143 * 1.10) = 158s, timeout 500s. Release: release verify, push and finish, a hotfix, a release cut and the merges a finish makes or keeps, 54 runs of the
 # verbs: 95s on that host at load 3; budget ceil(95 * 1.10) = 105s, timeout 500s.
 full | par | 300 | 18 | bash tests/test_finish_trailers.sh read | lib/gitflow.sh lib/lib.sh lib/feature.sh lib/refusals.json
-full | par | 500 | 158 | bash tests/test_finish_trailers.sh feature | lib/gitflow.sh lib/lib.sh lib/feature.sh lib/refusals.json
+full | par | 500 | 213 | bash tests/test_finish_trailers.sh feature a,b,c,d,e,f,h | lib/gitflow.sh lib/lib.sh lib/feature.sh lib/refusals.json
+full | par | 500 | 132 | bash tests/test_finish_trailers.sh feature g,i | lib/gitflow.sh lib/lib.sh lib/feature.sh lib/refusals.json
 full | par | 500 | 105 | bash tests/test_finish_trailers.sh release | lib/gitflow.sh lib/lib.sh lib/release.sh lib/refusals.json
 # Verbs whose write fails: 53 cases measured 52s and 35s in a member run (not the reference machine); recorded 52s, budget ceil(52 * 1.10) = 58s.
 full | par | 300 | 58 | bash tests/test_store_fails.sh | lib/lib.sh lib/agent.sh lib/packs.sh lib/session.sh lib/provision.sh lib/project.sh

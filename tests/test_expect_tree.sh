@@ -64,7 +64,11 @@ refs() { { git -C "$R" for-each-ref --format='%(refname) %(objectname)'; git -C 
 refused() { grep -q "^qargi-refusal/1 {\"code\":\"$1\",\"exit\":1,\"verb\":\"$2\"" <<<"$3"; }   # CODE VERB OUTPUT: the contract line of the refusal
 marked() { jq -r '.done | join(",")' "$INTENT/app-feature-$1.json" 2>/dev/null; }   # NAME: the steps the intent record of the finish marks done
 
+SECTIONS=${1:-all}   # a comma list of section numbers (1 and 3-8, the numbers of the parts below; 1 holds parts 1 and 2), so that the suite runs them in steps beside each other: each uses features of its own
+RAN=0; sec() { case ",$SECTIONS," in *,all,*|*,"$1",*) RAN=$((RAN + 1)); return 0;; esac; return 1; }
+
 # --- 1. the option: a full tree id, and only for merge and finish
+if sec 1; then
 $F start fm >/dev/null 2>&1; task tfm
 out=$($F merge fm agent/tfm --expect-tree abc123 2>&1); rc=$?
 [ $rc = 2 ] && grep -q -- '--expect-tree takes the id of a tree in full' <<<"$out" && ok "an abbreviated tree is a usage error (exit 2)" || no "short tree: rc=$rc $out"
@@ -81,7 +85,9 @@ out=$($F merge fm agent/tfm --expect-tree "$(tree develop)" 2>&1); rc=$?
 out=$($F merge fm agent/tfm --expect-tree "$want" 2>&1); rc=$?
 [ $rc = 0 ] && [ "$(tree feature/fm)" = "$want" ] && [ "$(rev "$R" feature/fm^2)" = "$(rev "$R" agent/tfm)" ] && ok "feature merge: the matching tree lands" || no "merge match: rc=$rc $out"
 
+fi
 # --- 3. feature finish: the token covers TREE; a mismatch refuses with nothing moved; the matching tree lands
+if sec 3; then
 feat fx; fh=$(rev "$R" feature/fx); ft=$(tree feature/fx); d0=$(rev "$R" develop)
 t0=$($F finish --without-review fx 2>&1 | tok); out=$($F finish --without-review fx --expect-tree "$ft" 2>&1); t1=$(tok <<<"$out")
 t1b=$($F finish --without-review fx --expect-tree "$ft" 2>&1 | tok); t2=$($F finish --without-review fx --expect-tree "$(tree develop)" 2>&1 | tok)
@@ -101,7 +107,9 @@ out=$($F finish --without-review fx --expect-tree "$ft" --plan "$t1" --approved 
   && ok "feature finish: the matching tree lands on develop and origin" || no "finish match: rc=$rc $out"
 jq -e --arg s "$(rev "$R" develop)" --arg t "$ft" '.sha == $s and .tree == $t' "$(rec develop)" >/dev/null && ok "and develop's record is the run's, carried to the merge" || no "develop record: $(cat "$(rec develop)")"
 
+fi
 # --- 4. without --expect-tree: the merge into develop has the tree the whole suite passed on
+if sec 4; then
 feat fr; d0=$(rev "$R" develop)
 jq --arg t "$(tree develop)" '.tree = $t' "$(rec feature_fr)" > "$T/r.json" && mv "$T/r.json" "$(rec feature_fr)"   # a record that holds another tree than the head's
 # origin has advanced since the last fetch, as this repository sees it (its remote-tracking ref of develop is older), and a fetch would also write a local branch
@@ -156,7 +164,9 @@ git -C "$R" replace -d "$rrh" >/dev/null 2>&1
   && [ "$(rev "$R" develop)" = "$d0" ] && [ ! -e "$INTENT/app-feature-rr.json" ] \
   && ok "a replace ref of the head makes a merge of another tree: refused (finish-tree-unverified, head) before the push, nothing moved" || no "replaced head: rc=$rc $out"
 
+fi
 # --- 5. the completion of a finish that was cut off after its push asserts the same, before develop moves and its record is written
+if sec 5; then
 feat fc; d0=$(rev "$R" develop); fct=$(tree feature/fc)
 t=$($F finish --without-review fc 2>&1 | tok)
 ( DIE_AFTER="push --porcelain --no-progress --atomic" DIE_FLAG=$T/die-fc $F finish --without-review fc --plan "$t" --approved go; exit $? ) >/dev/null 2>&1; rc=$?   # a subshell that waits for it: the notice of the kill goes with its output
@@ -208,7 +218,9 @@ out=$($F finish --without-review fc --expect-tree "$fct" --plan "$rcc" --approve
   && jq -e --arg s "$m" --arg t "$fct" '.sha == $s and .tree == $t' "$(rec develop)" >/dev/null \
   && ok "the completion with the matching tree moves develop to what origin has and carries the record" || no "resume match: rc=$rc $out"
 
+fi
 # --- 6. a completion after develop moved here (the step refs is marked) still holds the merge to the tree and the run before it deletes a branch, here or on origin
+if sec 6; then
 setp '.branches.delete_merged = "local+remote"'
 feat fd; d0=$(rev "$R" develop); fdh=$(rev "$R" feature/fd); fdt=$(tree feature/fd)
 git -C "$R" push -q origin feature/fd
@@ -237,7 +249,9 @@ out=$($F finish --without-review fd --expect-tree "$fdt" --plan "$rmt" --approve
   && ok "with the matching tree and the passing record the completion deletes the branch here and on origin" || no "refs-marked match: rc=$rc $out"
 setp 'del(.branches)'
 
+fi
 # --- 7. a replace ref of the verified head that keeps its tree: the finish refuses it, and the ancestry with develop is read from the stored commits
+if sec 7; then
 feat fq; feat fp; fph=$(rev "$R" feature/fp); fpt=$(tree feature/fp); d0=$(rev "$R" develop)
 git -C "$R" replace "$fph" "$(git -C "$R" commit-tree "$fpt" -p "$(rev "$R" "$fph^1")" -p "$(rev "$R" "$fph^2")" -m "same tree, another message")"
 t=$($F finish --without-review fp 2>&1 | tok); before=$(refs)
@@ -257,7 +271,9 @@ git -C "$R" replace -d "$fqh" >/dev/null 2>&1
 [ $rc = 1 ] && grep -q 'develop has moved on since feature/fq was cut' <<<"$out" && [ -z "$(tok <<<"$out")" ] && [ "$after" = "$before" ] \
   && ok "a replacement that names newer parents does not pass the ancestry check (read with replace objects off): no plan, nothing moved" || no "reparenting replacement: rc=$rc $out"
 
+fi
 # --- 8. a graft file changes the parents git reads even with replace objects off: the finish refuses it (finish-graft-file) before any ancestry is read, nothing moved
+if sec 8; then
 feat fg; feat fk; fgh=$(rev "$R" feature/fg); d0=$(rev "$R" develop)
 t=$($F finish --without-review fg 2>&1 | tok)   # the plan while develop is where feature/fg was cut
 tk=$($F finish --without-review fk 2>&1 | tok); $F finish --without-review fk --plan "$tk" --approved go >/dev/null 2>&1; d1=$(rev "$R" develop)
@@ -279,5 +295,7 @@ out=$($F finish --without-review fg 2>&1); rc=$?
   && ok "an empty graft file is no refusal: the ancestry check reads develop moved on" || no "empty graft: rc=$rc $out"
 rm -f "$gf"
 
+fi
 [ "$fail" = 0 ] && echo "all expect-tree tests passed"
+[ "$RAN" -gt 0 ] || { echo "no such section: $SECTIONS" >&2; exit 1; }
 exit "$fail"

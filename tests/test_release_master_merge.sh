@@ -63,6 +63,9 @@ rstart() { # ARGS: release start through its plan and the approval
 rpush() { local t; t=$($REL push "$@" | tok); $REL push "$@" --plan "$t" --approved go >/dev/null 2>&1; }
 cnt() { git -C "$R" rev-list --count "$1"; }
 
+SECTIONS=${1:-all}   # a comma list of section numbers (1-8, the parts after the fixture), so that the suite runs them in steps beside each other
+RAN=0; sec() { case ",$SECTIONS," in *,all,*|*,"$1",*) RAN=$((RAN + 1)); return 0;; esac; return 1; }
+
 # --- the fixture: three releases finished the old way (the branch merged into master with a tag, then merged into develop a second time)
 for v in 0.1.1 0.1.2 0.1.3; do
   commit_on develop "dev-$v.txt"; git -C "$R" branch "release/$v" develop; commit_on "release/$v" "rel-$v.txt"
@@ -74,6 +77,7 @@ git -C "$R" push -q origin master develop --tags
   && ok "(setup) master holds three merge commits develop lacks" || no "setup: $(cnt develop..master) $(cnt master..develop)"
 
 # --- a release finished: the second merge is of the tagged master commit
+if sec 1; then
 $REL verify 0.2.0 >/dev/null 2>&1; rstart 0.2.0 --date 2026-01-02 && rpush 0.2.0
 d0=$(rev "$R" develop); m0=$(rev "$R" master)
 out=$($REL finish 0.2.0 2>&1); t=$(tok <<<"$out")
@@ -100,7 +104,9 @@ grep -q "origin develop: .*(same)" <<<"$out" && ! grep -Eq "local is [0-9]+ ahea
 [ "$(git -C "$O" rev-list --count develop..master)" = 0 ] && ok "and origin has master not ahead of develop either" || no "origin ahead"
 [ ! -e "$T/s/conflicts/app-release-0.2.0-into-develop.master" ] && [ -z "$(ls "$T/s/finish-intent" 2>/dev/null)" ] && ok "no record or bookkeeping file is left" || no "left: $(ls "$T/s/conflicts" "$T/s/finish-intent" 2>&1)"
 
+fi
 # --- a finish cut off after its push, and cut off again while it is resumed, ends on the refs origin has
+if sec 2; then
 commit_on develop late.txt; $REL verify 0.3.0 >/dev/null 2>&1; rstart 0.3.0 --date 2026-01-03 --allow-empty-notes && rpush 0.3.0
 t=$($REL finish 0.3.0 | tok); d0=$(rev "$R" develop)
 DIE_AFTER="push --porcelain --no-progress --atomic" DIE_FLAG=$T/die-a $REL finish 0.3.0 --plan "$t" --approved go >/dev/null 2>&1; rc=$?
@@ -122,7 +128,9 @@ out=$($REL finish 0.3.0 --plan "$t3" --approved "go on" 2>&1); rc=$?
 [ "$(rev "$R" develop^2)" = "$nm" ] && [ "$(cnt develop..master)" = 0 ] && [ "$(rev "$R" "develop^{tree}")" = "$(rev "$R" "master^{tree}")" ] && ok "and develop is the merge of the tagged master commit" || no "develop after resume"
 [ "$(jq -rs '[.[] | select(.verb == "release:finish")] | length' "$T/s/audit.log")" = 2 ] && ok "the audit line of each release is written once" || no "audit: $(cat "$T/s/audit.log")"
 
+fi
 # --- a hotfix with no release open: master merge and tag, then the tagged master commit into develop
+if sec 3; then
 $REL verify 0.3.1 >/dev/null 2>&1; rstart 0.3.1 --hotfix --allow-empty-notes && hotfix_commit hotfix/0.3.1 fix1.txt && rpush 0.3.1 --hotfix
 d0=$(rev "$R" develop); out=$($REL finish 0.3.1 --hotfix 2>&1); t=$(tok <<<"$out")
 grep -q "merge tag 0.3.1 (the master merge commit) into develop" <<<"$out" && ok "the hotfix plan says the master merge commit is merged into develop" || no "hotfix plan: $out"
@@ -132,7 +140,9 @@ out=$($REL finish 0.3.1 --hotfix --plan "$t" --approved go 2>&1); rc=$?; tg=$(re
 [ "$(cnt develop..master)" = 0 ] && [ "$(git -C "$R" describe --tags --abbrev=0 develop)" = 0.3.1 ] && [ "$(rev "$R" develop)" = "$(rev "$O" refs/heads/develop)" ] && [ "$(rev "$R" master)" = "$(rev "$O" refs/heads/master)" ] \
   && ok "master is not ahead of develop, describe names 0.3.1, origin matches" || no "after hotfix: $(cnt develop..master)"
 
+fi
 # --- a hotfix with a release open goes into the release branch; the version conflict exits 3, parks a merge of the master commit and resumes
+if sec 4; then
 $REL verify 0.4.0 >/dev/null 2>&1; rstart 0.4.0 --date 2026-01-04 --allow-empty-notes && rpush 0.4.0
 rstart 0.3.2 --hotfix --allow-empty-notes && hotfix_commit hotfix/0.3.2 fix2.txt && rpush 0.3.2 --hotfix
 d0=$(rev "$R" develop); r0=$(rev "$R" release/0.4.0); m0=$(rev "$R" master)
@@ -178,7 +188,9 @@ out=$($REL finish 0.4.0 --plan "$t" --approved go 2>&1); rc=$?; tg=$(rev "$R" "r
 out=$($REL status 0.4.0 2>&1)
 grep -q "origin develop: .*(same)" <<<"$out" && ! grep -Eq "local is [0-9]+ ahead, [0-9]+ behind" <<<"$out" && ok "and release status reports no divergence" || no "final status: $out"
 
+fi
 # --- the bookkeeping file of the master merge commit is used only when it names a merge of this master and this branch head; any other is removed
+if sec 5; then
 rstart 0.4.1 --hotfix --allow-empty-notes && hotfix_commit hotfix/0.4.1 fix3.txt && rpush 0.4.1 --hotfix
 m0=$(rev "$R" master); hh=$(rev "$R" hotfix/0.4.1); bogus=$(rev "$R" develop); mf=$T/s/conflicts/app-hotfix-0.4.1-into-develop.master
 mkdir -p "$T/s/conflicts"; echo "$m0 $hh $bogus" > "$T/s/conflicts/app-hotfix-0.4.1-into-develop.master"
@@ -187,7 +199,9 @@ out=$($REL finish 0.4.1 --hotfix --plan "$t" --approved go 2>&1); rc=$?; tg=$(re
 [ $rc = 0 ] && [ "$tg" != "$bogus" ] && [ "$(git -C "$R" rev-list --parents -n 1 "$tg")" = "$tg $m0 $hh" ] && [ "$(rev "$R" master)" = "$tg" ] && [ "$(rev "$R" develop^2)" = "$tg" ] && [ ! -e "$mf" ] \
   && ok "a file naming a commit that is not a merge of this master and this branch head is not used: the tag is on a new merge of them, and the file is gone" || no "bogus bookkeeping: rc=$rc tag=$tg: $out"
 
+fi
 # --- a check of the changelog of the develop merge that fails early (its CHANGELOG.md cannot be read) removes the bookkeeping file this run wrote: nothing is left, nothing moved
+if sec 6; then
 commit_on develop dev-050.txt; $REL verify 0.5.0 >/dev/null 2>&1; rstart 0.5.0 --date 2026-01-05 --allow-empty-notes && rpush 0.5.0
 m0=$(rev "$R" master); d0=$(rev "$R" develop); mf=$T/s/conflicts/app-release-0.5.0-into-develop.master
 t=$($REL finish 0.5.0 | tok)
@@ -198,7 +212,9 @@ out=$(FAIL_TAG_MERGE_READ=1 $REL finish 0.5.0 --plan "$t" --approved go 2>&1); r
 out=$($REL finish 0.5.0 --plan "$t" --approved go 2>&1); rc=$?
 [ $rc = 0 ] && [ "$(rev "$R" develop^2)" = "$(rev "$R" "refs/tags/0.5.0^{commit}")" ] && [ ! -e "$mf" ] && ok "the same plan applies once the read works" || no "finish after the early failure: rc=$rc $out"
 
+fi
 # --- the second merge fails without a conflict (as when a hook refuses the merge of the tag, after the master merge was made): the finish is refused, nothing
+if sec 7; then
 # moves, and the bookkeeping file this run wrote for the master merge commit is removed with it (only a conflict, exit 3, keeps it for --resolved)
 commit_on develop dev-051.txt; $REL verify 0.5.1 >/dev/null 2>&1; rstart 0.5.1 --date 2026-01-05 --allow-empty-notes && rpush 0.5.1
 m0=$(rev "$R" master); d0=$(rev "$R" develop); mf=$T/s/conflicts/app-release-0.5.1-into-develop.master
@@ -210,7 +226,9 @@ out=$(FAIL_TAG_MERGE=1 $REL finish 0.5.1 --plan "$t" --approved go 2>&1); rc=$?
 out=$($REL finish 0.5.1 --plan "$t" --approved go 2>&1); rc=$?
 [ $rc = 0 ] && [ "$(rev "$R" develop^2)" = "$(rev "$R" "refs/tags/0.5.1^{commit}")" ] && [ ! -e "$mf" ] && ok "the same plan applies once the merge works" || no "finish after the merge failure: rc=$rc $out"
 
+fi
 # --- a release branch whose CHANGELOG.md lacks its own dated section (start made it; here a commit removed it) has nothing to hold the merges to: the finish is refused
+if sec 8; then
 # before its plan, and nothing moves
 commit_on develop dev-060.txt; $REL verify 0.6.0 >/dev/null 2>&1; rstart 0.6.0 --date 2026-01-06 --allow-empty-notes
 w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R" worktree add -q "$w" release/0.6.0
@@ -221,4 +239,6 @@ out=$($REL finish 0.6.0 2>&1); rc=$?
 [ $rc = 1 ] && grep -q "the CHANGELOG.md of release/0.6.0 has no released section for 0.6.0 (release.changelog.released; release start dates it in the first commit of the branch)" <<<"$out" && [ -z "$(tok <<<"$out")" ] \
   && [ "$(rev "$R" master)" = "$m0" ] && [ "$(rev "$R" develop)" = "$d0" ] && [ "$(rev "$R" release/0.6.0)" = "$h0" ] && [ "$(rev "$R" refs/tags/0.6.0)" = none ] \
   && ok "a release branch whose CHANGELOG.md has no dated section of its version is refused before the finish plan, and nothing moves" || no "release branch without its section: rc=$rc $out"
+fi
+[ "$RAN" -gt 0 ] || { echo "no such section: $SECTIONS" >&2; exit 1; }
 exit $fail

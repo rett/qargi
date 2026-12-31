@@ -1,4 +1,7 @@
-327 bash tests/test_release_fix_record.sh
+75 bash tests/test_release_fix_record.sh 1,2,9
+82 bash tests/test_release_fix_record.sh 3,7
+92 bash tests/test_release_fix_record.sh 4,6
+78 bash tests/test_release_fix_record.sh 5,8,10
 337 bash tests/test_marshal_sign.sh main
 387 python3 tests/test_pack_targets.py TokensAndApproval
 494 bash tests/test_packs_audit.sh
@@ -23,12 +26,24 @@
 192 bash tests/test_packs_link.sh
 139 bash tests/test_marshal_refs.sh
 734 bash tests/test_release_site.sh
-282 bash tests/test_packs_render.sh
+176 bash tests/test_packs_render.sh claude
+50 bash tests/test_packs_render.sh fake
+56 bash tests/test_packs_render.sh codex
 287 python3 tests/test_pack_targets.py SecondaryTargets
 244 bash tests/test_medium.sh
 201 bash tests/test_no_default_provider.sh
-451 bash tests/test_marshal_handoff.sh
-447 bash tests/test_project.sh
+54 bash tests/test_marshal_handoff.sh 2
+60 bash tests/test_marshal_handoff.sh 8
+33 bash tests/test_marshal_handoff.sh 16
+60 bash tests/test_marshal_handoff.sh 17,18,19,20
+66 bash tests/test_marshal_handoff.sh 5,6,7
+61 bash tests/test_marshal_handoff.sh 1,3,4,9
+71 bash tests/test_marshal_handoff.sh 10,11,12,13
+46 bash tests/test_marshal_handoff.sh 14,15,21
+93 bash tests/test_project.sh validate
+123 bash tests/test_project.sh set
+192 bash tests/test_project.sh env
+42 bash tests/test_project.sh link
 743 python3 tests/test_member_skills.py
 264 bash tests/test_run_options.sh
 194 bash tests/test_fverify.sh
@@ -83,20 +98,29 @@
 310 python3 tests/test_attempt_integration.py PrepareAndVerify
 155 bash tests/test_finish_secret_scan.sh
 35 bash tests/test_finish_trailers.sh read
-313 bash tests/test_finish_trailers.sh feature
+193 bash tests/test_finish_trailers.sh feature a,b,c,d,e,f,h
+120 bash tests/test_finish_trailers.sh feature g,i
 208 bash tests/test_finish_trailers.sh release
 72 bash tests/test_marshal.sh
 259 bash tests/test_local.sh refs
 162 bash tests/test_plan_record_sites.sh
 275 bash tests/test_local.sh clean
 203 bash tests/test_provider_degrade.sh
-315 bash tests/test_expect_tree.sh
+106 bash tests/test_expect_tree.sh 4
+83 bash tests/test_expect_tree.sh 5,8
+86 bash tests/test_expect_tree.sh 3,6
+40 bash tests/test_expect_tree.sh 1,7
 882 bash tests/test_local_run.sh fake
 135 bash tests/test_check_record_conformance.sh Z
 136 bash tests/test_session_profiles.sh
-309 bash tests/test_install_runtimes.sh
+175 bash tests/test_install_runtimes.sh chain
+67 bash tests/test_install_runtimes.sh legacy
+67 bash tests/test_install_runtimes.sh rest
 54 bash tests/test_install_shows.sh
-333 bash tests/test_release_master_merge.sh
+89 bash tests/test_release_master_merge.sh 4
+80 bash tests/test_release_master_merge.sh 1,2
+84 bash tests/test_release_master_merge.sh 3,5,8
+80 bash tests/test_release_master_merge.sh 6,7
 816 python3 tests/test_attempt_integration.py ApplyAndSignals
 66 bash tests/test_marshal_sign.sh review-b
 54 bash tests/test_check_record_conformance.sh M

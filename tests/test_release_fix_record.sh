@@ -48,7 +48,13 @@ mkrun() { $DA local prepare --repo "$R" --base develop --slug "$1" --scratch "$T
 leftover() { find "$T/s" -maxdepth 1 -name '.release-*'; }   # what a verb left in the state directory: its scratch files are removed on every exit
 snap() { { git -C "$R" for-each-ref; git -C "$R" worktree list --porcelain; [ ! -f "$J" ] || cat "$J"; cat "$T/s/release/"*.cut.json "$T/s/audit.log" 2>/dev/null; } | md5sum; }
 
+SECTIONS=${1:-all}   # a comma list of section numbers (1-10), so that the suite runs them in steps beside each other: each section makes its own repositories
+RAN=0; sec() { case ",$SECTIONS," in *,all,*|*,"$1",*) RAN=$((RAN + 1)); return 0;; esac; return 1; }
+FRAG='.release = {changelog: {fragments: "changelog.d"}}'
+EMPTYCL="printf '# Changelog\n\n## [Unreleased]\n\n' > CHANGELOG.md; mkdir changelog.d; echo '- a fragment' > changelog.d/a.md; echo readme > changelog.d/README.md; : > changelog.d/.gitkeep"
+
 # --- a fix that stays inside the paths of the cut: --record journals it with no plan and no approval, says it is inside, and push goes on under the cut
+if sec 1; then
 cutup c1
 RA=$(mkrun ra); [ -n "$RA" ] || no "(setup) run: $RA"
 cm CHANGELOG.md "- a fixed thing" "fold a note"
@@ -68,7 +74,9 @@ out=$($REL push 0.2.0 --plan "$CT" 2>&1); rc=$?
 [ "$rc" = 0 ] && [ "$(git -C "$O" rev-parse refs/heads/release/0.2.0)" = "$h1" ] && [ "$(cutget '.done.push.head')" = "$h1" ] && [ "$(cutget '.done.push.via')" = cut ] && [ "$(cutget '.done.push.seq')" -gt "$(cutget '.done.fix.seq')" ] \
   && ok "push --plan CUT passes after the recorded fix: the branch is pushed, push is recorded after fix, and the cut's words are the push's" || no "push after record: rc=$rc $out"
 
+fi
 # --- --record with no cut journals and says nothing of a cut
+if sec 2; then
 mk c2
 $REL plan 0.2.0 >/dev/null 2>&1; t=$($REL start 0.2.0 | tok); $REL start 0.2.0 --plan "$t" --approved go >/dev/null 2>&1
 W=$($REL fix 0.2.0 | sed -n 's/^worktree: //p'); RB=$(mkrun rb)
@@ -85,14 +93,18 @@ mkdir -p "$T/memberrun"; : > "$T/memberrun/ability"; : > "$T/memberrun/refs.befo
 out=$(cd "$T/memberrun" && $REL fix 0.2.0 --record 2>&1); rc=$?
 [ "$rc" = 2 ] && grep -q "is not available in a member run" <<<"$out" && ok "--record is refused in a member run (it is the lead's)" || no "record in a member run: rc=$rc $out"
 
+fi
 # --- push under the cut with no --record before it gives the same result as with it
+if sec 3; then
 cutup c3
 RC=$(mkrun rc); cm CHANGELOG.md "- another" "fold"; h1=$(head_of release/0.2.0); s0=$(cutget '.done.start.head')
 out=$($REL push 0.2.0 --plan "$CT" 2>&1); rc=$?
 [ "$rc" = 0 ] && [ "$(cutget '.done.fix.head')" = "$h1" ] && [ "$(cutget '.done.push.head')" = "$h1" ] && jhas release/0.2.0 "$s0" "$h1" && ok "push under the cut with no --record: the same catch-up and check, fix and push are recorded, the journal has the step" || no "push without record: rc=$rc $out; $(cat "$CR")"
 $DA local verify "$RC" >/dev/null 2>&1 && ok "and a run prepared before the fix verifies" || no "verify after push: $($DA local verify "$RC" 2>&1)"
 
+fi
 # --- the sequence: a fold (inside), a code fix (outside), a text touch-up (inside)
+if sec 4; then
 cutup c4
 s0=$(cutget '.done.start.head'); RD=$(mkrun rd)
 cm CHANGELOG.md "- folded" "fold the notes"; a1=$(head_of release/0.2.0)
@@ -120,7 +132,9 @@ out=$($REL push 0.2.0 --plan "$CT" 2>&1); rc=$?
 out=$($REL finish 0.2.0 --plan "$CT" 2>&1); rc=$?
 [ "$rc" = 0 ] && git -C "$R" rev-parse -q --verify refs/tags/0.2.0 >/dev/null && ok "finish under the cut goes on from the pushed head" || no "finish: rc=$rc $out"
 
+fi
 # --- the paths come from the project's answers: the changelog fragments directory, CHANGELOG.md, the version file and release.version_files; docs/ and a manual page are outside
+if sec 5; then
 cutup c5 '.release = {changelog: {fragments: "changelog.d"}, version_files: ["pkg/version.txt"]}'
 [ "$(cutget '.fix_paths | join(" ")')" = "changelog.d CHANGELOG.md VERSION pkg/version.txt" ] && ok ".fix_paths are the fragments directory, CHANGELOG.md, the version file and the version_files of the answers, in the cut record" || no "fix_paths: $(cutget '.fix_paths')"
 grep -q "a fix that changes only these paths goes on under this approval: changelog.d CHANGELOG.md VERSION pkg/version.txt (docs/ and the manual pages are outside" <<<"$PLANOUT" && ok "the plan prints them" || no "plan text: $PLANOUT"
@@ -135,9 +149,9 @@ git -C "$W" mv CHANGELOG.md docs/CHANGELOG.md; git -C "$W" commit -q -m "rename 
 out=$($REL fix 0.2.0 --record 2>&1)
 grep -q "the commits ${r1:0:7},${r2:0:7} leave the paths\|the commits ${r1:0:7}, ${r2:0:7} leave the paths" <<<"$out" && ok "a rename counts on both sides: out of docs/ into the fragments directory, and out of the changelog into docs/, are both outside" || no "renames: $out"
 
+fi
 # --- changelog fragments (release.changelog.fragments): they count as notes at start, and push and finish refuse while one is left at the branch head or the released section is empty
-FRAG='.release = {changelog: {fragments: "changelog.d"}}'
-EMPTYCL="printf '# Changelog\n\n## [Unreleased]\n\n' > CHANGELOG.md; mkdir changelog.d; echo '- a fragment' > changelog.d/a.md; echo readme > changelog.d/README.md; : > changelog.d/.gitkeep"
+if sec 6; then
 PRE=$EMPTYCL mk f1 "$FRAG"; PRE=''
 out=$($REL start 0.2.0 2>&1); rc=$?
 [ "$rc" = 0 ] && grep -q "changelog fragments (release.changelog.fragments: changelog.d): 1 fragment, to be folded on the branch" <<<"$out" && ok "start with the answer: an empty unreleased section is fine when a fragment stands in for notes (README and .gitkeep are not fragments); the plan says 1 fragment, to be folded on the branch" || no "fragment plan: rc=$rc $out"
@@ -185,7 +199,9 @@ out=$($REL push 0.2.0 2>&1); rc=$?
 out=$($REL finish 0.2.0 2>&1); rc=$?
 [ "$rc" = 1 ] && grep -q '"code":"release-fragments-unfolded","exit":1,"verb":"release finish"' <<<"$out" && grep -q "has no CHANGELOG.md" <<<"$out" && ok "and finish refuses it" || no "finish, no changelog: rc=$rc $out"
 
+fi
 # --- coverage of the kinds of commit: a merge is judged against its first parent, a deleted file, names with a space and a newline, and a cut record of an older make
+if sec 7; then
 cutup c12 '.release = {changelog: {fragments: "changelog.d"}, version_files: ["pkg/version.txt"]}'
 git -C "$W" checkout -q -b side && cm src/code.go "from the side" "a code change on a side branch" && git -C "$W" checkout -q release/0.2.0
 cm CHANGELOG.md "- a note" "a note on the release branch"; n1=$(head_of release/0.2.0)
@@ -222,14 +238,18 @@ out=$($REL fix 0.2.0 --record 2>&1); rc=$?
 out=$($REL push 0.2.0 --plan "$CT" 2>&1); rc=$?
 [ "$rc" = 1 ] && grep -q '"code":"cut-fix-outside"' <<<"$out" && [ -z "$(git -C "$O" for-each-ref refs/heads/release/0.2.0)" ] && ok "and push under it is refused: the push takes its own plan" || no "push, old record: rc=$rc $out"
 
+fi
 # --- a dry run lists independent refusals: an unfolded fragment and a commit outside the cut's paths
+if sec 8; then
 PRE=$EMPTYCL cutup f4 "$FRAG"; PRE=''
 cm src/code.go "changed" "a code fix"
 before=$(snap); $REL fix 0.2.0 --push --dry-run --plan "$CT" >"$T/do" 2>"$T/de"; rc=$?
 [ "$rc" = 1 ] && [ "$(tail -n 1 "$T/do")" = "dry-run: 2 would refuse; nothing was changed" ] && grep -q '^qargi-refusal/1 {"code":"release-fragments-unfolded","exit":1,"verb":"release push".*"detail":"dry=1 count=1"' "$T/de" && grep -q '^qargi-refusal/1 {"code":"cut-fix-outside","exit":1,"verb":"release push".*"detail":"dry=1 commits=' "$T/de" && [ "$before" = "$(snap)" ] && [ -z "$(leftover)" ] \
   && ok "fix --push --dry-run lists both an unfolded fragment and a commit outside the cut's paths: 2 would refuse, nothing changed" || no "independent refusals: rc=$rc $(cat "$T/do" "$T/de")"
 
+fi
 # --- what is judged is what the commits contain, not what the configuration shows: a gitlink is a change of a path even when diff.ignoreSubmodules hides it, and a replace ref changes nothing
+if sec 9; then
 cutup c7
 git -C "$R" config diff.ignoreSubmodules all
 git -C "$W" update-index --add --cacheinfo "160000,$(head_of master),sub" && git -C "$W" commit -q -m "add a gitlink"; g1=$(head_of release/0.2.0)
@@ -249,7 +269,9 @@ out=$($REL fix 0.2.0 --record 2>&1); rc=$?
 [ "$rc" = 0 ] && grep -q "outside the cut: push will take its own plan" <<<"$out" && grep -q "the commits ${p1:0:7} leave the paths" <<<"$out" && [ "$(cutget '.done | has("fix")')" = false ] \
   && ok "a refs/replace entry that makes a code commit look empty does not change what is judged" || no "replace: rc=$rc $out; $(cat "$CR")"
 
+fi
 # --- a path entry of the cut is a whole name (a directory only for the fragments directory), and an entry is judged by its kind: a symlink, a gitlink or a mode change is outside
+if sec 10; then
 cutup c9 '.release = {changelog: {fragments: "changelog.d"}}'
 [ "$(cutget '.fix_dirs | join(" ")')" = "changelog.d" ] && ok "the cut record names the fragments directory as the one prefix entry (.fix_dirs)" || no "fix_dirs: $(cutget '.fix_dirs')"
 git -C "$W" rm -q VERSION && mkdir "$W/VERSION" && echo x > "$W/VERSION/x" && git -C "$W" add -A && git -C "$W" commit -q -m "VERSION becomes a directory"; l1=$(head_of release/0.2.0)
@@ -279,5 +301,7 @@ out=$({ RAWF 100644 100644 CHANGELOG.md; RAWF 100644 100755 VERSION; RAWF 000000
 [ "$rc" = 1 ] && [ "$out" = "$(printf 'VERSION\nCHANGELOG.md/x\nCHANGELOG.md')" ] && ok "the filter: a mode change, a name that only starts with an entry, and a gitlink are outside; a plain edit of an entry is inside" || no "filter matrix: rc=$rc $out"
 out=$({ RAWF 000000 100644 VERSION; RAWF 100755 000000 VERSION; } | python3 -I "$RLP" outside VERSION); rc=$?
 [ "$rc" = 0 ] && ok "the filter: an added or deleted regular file is inside" || no "filter add/delete: rc=$rc $out"
+fi
 
+[ "$RAN" -gt 0 ] || { echo "no such section: $SECTIONS" >&2; exit 1; }
 exit $fail
