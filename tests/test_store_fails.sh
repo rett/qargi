@@ -81,6 +81,31 @@ if unshare -rm true 2>/dev/null; then
   rm -rf "$T/c.full"
 else skip "a read-only mount and a full file system: this system lets no unprivileged user namespace mount one"; fi
 
+cat > "$T/files.json" <<'EOS'
+{"name":"files","url":"https://files.example/","tools":{"read_file":"always_ask"}}
+EOS
+$DA tool import "$T/files.json" --compatible any > "$T/o" 2>&1; k=$(tok < "$T/o"); $DA tool import "$T/files.json" --compatible any --plan "$k" --approved test > "$T/o" 2>&1 || no "(setup) tool import: $(cat "$T/o")"
+AL=$T/s/audit.log
+# stays HOW KIND NAME LINES: the entry stays, and the log has LINES lines more, the last one no removal
+stays() {
+  local how=$1 kind=$2 name=$3 more=$4 out rc=0 n; shift 4
+  snap > "$T/before"; n=$(stored)
+  out=$("$DA" "$kind" remove "$name" 2>&1) || rc=$?
+  { [ "$rc" != 0 ] && grep -qF "$kind $name was not removed" <<<"$out" && ! grep -q '^removed' <<<"$out" && snap | cmp -s "$T/before" - && [ "$(stored)" = $((n + more)) ] \
+    && { [ "$more" = 0 ] || tail -n 1 "$AL" | grep -qF "$name was not removed"; } && "$DA" "$kind" list 2>/dev/null | grep -q "^$name "; } \
+    && ok "$how: $kind remove leaves the entry in its place and says so" || no "$how: $kind remove $name: rc=$rc $out; $(snap | diff "$T/before" - | head -12)"
+}
+mv "$AL.lock" "$T/lock.keep" 2>/dev/null; mkdir "$AL.lock"
+stays "an audit log that cannot be locked" skill other 0; stays "an audit log that cannot be locked" tool files 0
+rmdir "$AL.lock"; mv "$T/lock.keep" "$AL.lock" 2>/dev/null
+if [ "$(id -u)" = 0 ]; then skip "an audit log without write permission: root writes anyway"
+else chmod 400 "$AL"; stays "an audit log without write permission" skill other 0; stays "an audit log without write permission" tool files 0; chmod 600 "$AL"; fi
+printf '#!/usr/bin/env bash\nfor a; do [ "$a" != "$(cat %q)" ] || exit 1; done\nexec %q "$@"\n' "$T/nomove" "$(command -v mv)" > "$T/bin/mv"; chmod 755 "$T/bin/mv"
+echo "$T/c/packs/skills/other" > "$T/nomove"; stays "an entry that cannot be moved" skill other 2
+echo "$T/c/packs/tools/files.pack.json" > "$T/nomove"; stays "a record that cannot be moved" tool files 2
+rm "$T/bin/mv"; hash -r
+$DA tool remove files > "$T/o" 2>&1 && [ ! -e "$T/c/packs/tools/files.json" ] && [ ! -e "$T/c/packs/tools/files.pack.json" ] || no "tool remove: $(cat "$T/o")"
+
 { $DA agent rename worker carrier --project alpha && $DA agent refresh drifted --project alpha && $DA agent remove carrier --project alpha && $DA skill disable alpha build style \
   && $DA skill remove other; } > "$T/o" 2>&1; rc=$?
 { [ $rc = 0 ] && [ "$(find "$A" "$T/c/agents" -type f -printf '%f ' )" = "drifted.md drifted.md " ] && [ ! -e "$T/c/packs/skills/other" ] && [ -z "$(find "$T/c" "$R" -name '*.qargi-undo.*' -o -name '*.removed.*')" ] \
