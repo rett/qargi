@@ -12,6 +12,7 @@ BIN = os.path.join(ROOT, "bin", "qargi")
 TIERS = os.path.join(LIB, "tiers.py")
 sys.path.insert(0, LIB)
 import canon as C  # noqa: E402
+import tiercontext as TC  # noqa: E402
 import tiers as T  # noqa: E402
 
 STORE = "memstore_FIX1"
@@ -561,6 +562,24 @@ class LinkWithoutProjectTier(Base):
             PL.tiers.resolve = real
         self.assertIn("no project memory tier", err.getvalue())
         self.assertIn(P, err.getvalue())
+
+
+class BranchOf(unittest.TestCase):
+    """tiercontext.branch_of: the branch named in the warning about an uncommitted repo tier."""
+
+    def test_only_a_detached_head_is_called_one(self):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        git = ["git", "-C", d, "-c", "user.name=t", "-c", "user.email=t@example.net"]
+        self.assertEqual(TC.branch_of(d), "")   # no repository
+        subprocess.run(git + ["init", "-q", "-b", "main"], check=True)
+        self.assertEqual(TC.branch_of(d), "main")
+        subprocess.run(git + ["commit", "-q", "--allow-empty", "-m", "one"], check=True)
+        subprocess.run(git + ["checkout", "-q", "--detach"], check=True)
+        self.assertEqual(TC.branch_of(d), "a detached HEAD")
+        with open(os.path.join(d, ".git", "HEAD"), "w") as f:
+            f.write("junk\n")
+        self.assertEqual(TC.branch_of(d), "")
 
 
 if __name__ == "__main__":

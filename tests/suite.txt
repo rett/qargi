@@ -19,7 +19,7 @@
 fast | par | 300 | 13 | python3 tests/test_canon.py | lib/canon.sh lib/canon.py
 fast | par | 300 | 1 | bash tests/test_canon_audit.sh
 fast | par | 300 | 5 | bash tests/test_canon_reach.sh | lib/canon.sh lib/canon.py lib/lib.sh
-full | par | 300 | 21 | python3 tests/test_tiers.py | lib/tiers.py
+full | par | 300 | 21 | python3 tests/test_tiers.py | lib/tiers.py lib/tiercontext.py
 full | par | 300 | 33 | bash tests/test_models.sh | lib/model-defaults.json lib/agent.sh lib/project.sh lib/providers/*
 full | par | 700 | 158 | bash tests/test_no_default_provider.sh | lib/*.sh lib/*.py bin/qargi lib/providers/*
 # Cases reached 300 s at -j 6. Divide its 46 s budget and 41 s duration by guard corpus runs
