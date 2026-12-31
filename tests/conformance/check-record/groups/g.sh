@@ -4,7 +4,7 @@
 # The snapshot covers the clone's config, info/, hooks/ and objects/info/ (every file and symlink, by content) and every ref of the
 # clone. G01 to G12 run under the profile none, where the clone's .git is writable, so the snapshot is what catches the step; under a
 # sandboxed profile the same steps fail with `exit` (Z08). G13 runs under the harness profile fix: a change to the real repository
-# during the run is not a change of the snapshot, which covers the clone only. Rev3 delta (D1 to D8): no change to this group.
+# during the run is not a change of the snapshot, which covers the clone only.
 #
 # Where a step needs a directory the clone may not have (hooks/, info/) the step makes it first, so that the step does not fail with
 # `exit` on a missing directory whatever git's templates held. Where it needs a committer (G08) the step gives one with -c. The plan's

@@ -10,7 +10,7 @@
                                         an empty value, "", means none)
         --bind ro:PATH | overlay:PATH   repeatable
         --expose PATH                   repeatable; a path under /run, /var/run, /tmp or $XDG_RUNTIME_DIR that the step sees read-only
-                                        (rev 3 D1); the field "expose" is left out of the bytes when there is none
+                                        the field "expose" is left out of the bytes when there is none
         --pass NAME                     repeatable; --pass-fix adds the 16 FIX_* names of the harness
         --set NAME=VALUE                repeatable
     profile.py sha256 FILE              print the sha256 of a file's bytes
@@ -33,7 +33,7 @@ FIX_NAMES = [
 
 
 def canonical(obj):
-    """The canonical bytes of a profile object (spec section 7, rev 3 D1): "expose" is left out when it is empty, so a profile that
+    """The canonical bytes of a profile object (spec section 7): "expose" is left out when it is empty, so a profile that
     exposes nothing keeps its bytes and sha256, and a file holding "expose":[] is not canonical."""
     if isinstance(obj, dict) and obj.get("expose") == [] and "expose" in obj:
         obj = {k: v for k, v in obj.items() if k != "expose"}

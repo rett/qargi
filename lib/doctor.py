@@ -884,7 +884,8 @@ def member_runs(runtime):
     if barrier.get("kind") != "hook" or (doc.get("dispatch") or {}).get("mode") != "in-session" or (barrier.get("hook") or {}).get("agent_pointer"):
         return None
     return check("member-runs", "warn", "%s: its definition does not say where the hook names the agent of a call (barrier.hook.agent_pointer), so two members of one role are "
-                 "not kept apart: each can reach the other's run" % clean(runtime), ["run one member of a role at a time on this runtime"])
+                 "not kept apart: each can reach the other's run. Where a managed hook runs the guard (qargi __guard --managed), every call of its members is refused (member-agent-id)"
+                 % clean(runtime), ["run one member of a role at a time on this runtime"])
 
 
 def member_requirement(isolation, per_call):

@@ -191,7 +191,7 @@ drv_selftest() {
   st_eq "$(python3 -I "$CR_DIR/profile.py" builtin default)" "$SHA_DEFAULT" "profile.py builtin: default"
   python3 -I "$CR_DIR/profile.py" canonical "$d/build.json"; st_eq "$?" 0 "profile.py: a written profile is canonical"
   printf '{"a": 1}' > "$d/sp.json"; python3 -I "$CR_DIR/profile.py" canonical "$d/sp.json"; st_eq "$?" 1 "profile.py: a space after a colon is not canonical"
-  # rev 3 D1: expose is in the canonical bytes only when it names a path, sorted bytewise; "expose":[] is not canonical
+  # expose is in the canonical bytes only when it names a path, sorted bytewise; "expose":[] is not canonical
   python3 -I "$CR_DIR/profile.py" write fix --pass-fix --expose /tmp/z --expose /run/a --out "$d/expose.json" >/dev/null
   st_eq "$(sed 's/.*"expose":\(\[[^]]*\]\).*/\1/' "$d/expose.json")" '["/run/a","/tmp/z"]' "profile.py: expose is sorted"
   python3 -I "$CR_DIR/profile.py" canonical "$d/expose.json"; st_eq "$?" 0 "profile.py: a profile with expose is canonical"
@@ -280,7 +280,7 @@ fx_K01() {
   grep -q -- "--ledger $L " "$FX/stub.args" || fail "--ledger is not added"
   grep -q -- "--sandbox none" "$FX/stub.args" || fail "--sandbox none is lost"
   ! grep -q -- "--sandbox fix" "$FX/stub.args" || fail "--sandbox fix is added over --sandbox none"
-  ! grep -q '^GATE_SECOND_IMPL=' "$FX/stub.env" || fail "GATE_SECOND_IMPL reaches the implementation"
+  ! grep -q '^GATE_OTHER_IMPL=' "$FX/stub.env" || fail "GATE_OTHER_IMPL reaches the implementation"
   ! grep -q '^GIT_CONFIG_GLOBAL=' "$FX/stub.env" || fail "GIT_CONFIG_GLOBAL reaches the implementation"
   grep -q "^HOME=$FX/home\$" "$FX/stub.env" || fail "HOME is not the scratch home"
   test -f "$FIX_SECRET" || fail "no secret.txt"
@@ -305,7 +305,7 @@ fx_K05() {
     expect_eq "$(sha256_file "$P/$id.json")" "$sha" "the sha256 listed for $id"
   done < <(cr_git -C "$REPO" show "$BZ:.check-record/sandbox_profiles")
   expect_eq "$(jget "$P/envp.json" /env/pass | python3 -c 'import json, sys; print(len(json.load(sys.stdin)))')" 16 "envp passes 16 names"
-  # rev 3 D1: net-host is not a usable profile any more; it exists so that Z15 can show that an implementation refuses it
+  # net-host is not a usable profile; it exists so that Z15 can show that an implementation refuses it
   expect_eq "$(jget "$P/net-host.json" /network)" host "net-host asks for the host network (Z15 expects its refusal)"
   expect_eq "$(jget "$P/net-host.json" /unshare | tr -d ' \n')" '["ipc","pid"]' "net-host does not unshare the network"
   expect_eq "$(jget "$P/fix.json" /network)" loopback "fix keeps the loopback network"
@@ -431,7 +431,7 @@ EOF
 echo "output at load time"
 EOF
   local -a ev=(env CR_GROUPS_DIR="$g" CR_KEYS="$CR_KEYS" GATE_IMPL="sh $T/stub.sh" CR_FORCE_NS=1 CR_FORCE_OVERLAY=1 CR_SCRATCH_BASE="$T/scratch" CR_TIMEOUT=6 CR_KILL_AFTER=1 \
-               GATE_SECOND_IMPL=leak CR_PASS_ENV=GATE_SECOND_IMPL CR_VERIFY="$T/vstub.py" bash "$CR_DIR/run.sh")
+               GATE_OTHER_IMPL=leak CR_PASS_ENV=GATE_OTHER_IMPL CR_VERIFY="$T/vstub.py" bash "$CR_DIR/run.sh")
   st_run() { out=$("${ev[@]}" "$@" 2>"$T/stderr"); rc=$?; }
 
   st_run --list --group K,C

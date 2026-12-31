@@ -145,6 +145,8 @@ wait_until() {
   while [ "$n" -gt 0 ]; do "$@" && return 0; sleep 0.05; n=$((n - 1)); done
   return 1
 }
+# cr_dur SECONDS: a sleep duration of about SECONDS whose text no other process on this host has, so that `alive` finds only this fixture's step.
+cr_dur() { printf '%s.%07d%05d' "$1" "$$" "$RANDOM"; }
 # alive STRING: a process whose command line holds STRING is running (a scan of /proc, no pgrep; this call's own process is not counted).
 alive() {
   python3 -I -c '
@@ -287,7 +289,7 @@ mkbk() {
 }
 # mkz: the scratch-path profiles of group Z. Writes tool, cache-ro, cache-ov, net-host, envp, path and gone to $P and builds BZ (a
 # child of B0 whose sandbox_profiles also lists them) and SZ (a child of BZ). Their oids depend on the scratch paths, so no golden
-# file may hold them. Since rev 3 D1 every sandboxed step runs in a private network namespace and a profile that asks for the host
+# file may hold them. Every sandboxed step runs in a private network namespace and a profile that asks for the host
 # network is refused: net-host (network host, unshare ipc and pid) exists only for Z15, which expects that refusal. Also makes
 # $HOME/tool/t.sh (exit 0) for the profile tool. envp passes Y, Z and 14 FIX_* names (not FIX_T2 and FIX_T3): a profile may pass 16
 # names at most (spec 6.4), so Y and Z do not fit beside all 16.
@@ -409,13 +411,13 @@ cr_impl_env() {
   [ -n "${GATE_IMPL:-}" ] || fail "GATE_IMPL is not set"
   read -r -a IMPL <<<"$GATE_IMPL"
 }
-# gate_raw ARGS...: call the implementation with exactly ARGS (GATE_SECOND_IMPL and the setup-only GIT_CONFIG_* variables are removed,
+# gate_raw ARGS...: call the implementation with exactly ARGS (GATE_OTHER_IMPL and the setup-only GIT_CONFIG_* variables are removed,
 # stdin is /dev/null). Sets RC, OUT and ERR (files), STATUS (the last line of stdout) and WORD, ST_TREE, ST_BASE, ST_DIGEST, ST_ENV
 # (its fields), GC_REMOVED and GC_KEPT; returns RC.
 gate_raw() {
   cr_impl_env
   CALLN=$((CALLN + 1)); OUT=$FX/out.$CALLN; ERR=$FX/err.$CALLN
-  env -u GIT_CONFIG_GLOBAL -u GIT_CONFIG_NOSYSTEM -u GATE_SECOND_IMPL -u GATE_IMPL "${IMPL[@]}" "$@" >"$OUT" 2>"$ERR" </dev/null
+  env -u GIT_CONFIG_GLOBAL -u GIT_CONFIG_NOSYSTEM -u GATE_OTHER_IMPL -u GATE_IMPL "${IMPL[@]}" "$@" >"$OUT" 2>"$ERR" </dev/null
   RC=$?
   cr_status
   return "$RC"
@@ -440,7 +442,7 @@ gate_bg() {
     [ "$sb" = none ] || need_ns
   fi
   cr_impl_env
-  ( exec env -u GIT_CONFIG_GLOBAL -u GIT_CONFIG_NOSYSTEM -u GATE_SECOND_IMPL -u GATE_IMPL "${IMPL[@]}" "${GA[@]}" >"$FX/bg.$name.out" 2>"$FX/bg.$name.err" </dev/null ) &
+  ( exec env -u GIT_CONFIG_GLOBAL -u GIT_CONFIG_NOSYSTEM -u GATE_OTHER_IMPL -u GATE_IMPL "${IMPL[@]}" "${GA[@]}" >"$FX/bg.$name.out" 2>"$FX/bg.$name.err" </dev/null ) &
   BG_PID=$!
   echo "$BG_PID" > "$FX/bg.$name.pid"
 }

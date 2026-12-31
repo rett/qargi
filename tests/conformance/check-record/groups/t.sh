@@ -170,8 +170,8 @@ fx_T12() {
   t_refused "a profile without pid in unshare" --commit "$TS" --checks "$CHECKS" --sandbox nopid
 }
 
-# T13 net and network disagree: network loopback with no net in unshare; and network host with net. Rev 3 D1 refuses every profile
-# that asks for host network, so the second case is refused for two reasons; the expectation (exit 2) is the same under rev 2.
+# T13 net and network disagree: network loopback with no net in unshare; and network host with net. Every profile
+# that asks for host network is refused, so the second case is refused for two reasons.
 fx_T13() {
   t_setup
   local a b
@@ -327,7 +327,7 @@ fx_T23() {
   t_refused "17 pass-through names" --commit "$TS" --checks "$CHECKS" --sandbox many
 }
 
-# T24 caller is root: only as uid 0 ("skipped otherwise"; C02 and T24 are the one exclusive pair, rev 3 D6). A sandboxed run of S1
+# T24 caller is root: only as uid 0 ("skipped otherwise"; C02 and T24 are the one exclusive pair). A sandboxed run of S1
 # is refused, and run S1 under none is not refused. The first call is gate_raw: the uid refusal does not wait for namespaces.
 fx_T24() {
   is_root || skip_na "skipped otherwise: T24 needs uid 0"
@@ -362,4 +362,19 @@ fx_T26() {
   [ ! -e "$FX/missing" ] || fail "$FX/missing exists"
   t_list gonebind "$sha"
   t_refused "a bind of a missing directory" --commit "$TS" --checks "$CHECKS" --sandbox gonebind
+}
+
+# T27 every working tree of the repository is protected (ERRATA.md E4 condition 9): a private root inside a linked worktree is refused, and so
+# is a listed profile that binds a directory in one, the worktree itself or the directory above it.
+fx_T27() {
+  t_setup
+  local wt=$FX/t27/wt i
+  mkdir "$FX/t27" && cr_git -C "$REPO" worktree add -q --detach "$wt" "$S1" && mkdir "$wt/dir" || fail "cannot make the linked worktree"
+  t_refused "a private root inside a linked worktree" --commit "$SZ" --checks "$CHECKS" --private-root "$wt/dir"
+  local -a paths=("$wt/dir" "$wt" "$FX/t27") lines=()
+  for i in "${!paths[@]}"; do lines+=("wt$i" "$(t_profile "wt$i" --pass-fix --bind "ro:${paths[$i]}")"); done
+  t_list "${lines[@]}"
+  for i in "${!paths[@]}"; do
+    t_refused "a bind of ${paths[$i]}" --commit "$TS" --checks "$CHECKS" --sandbox "wt$i"
+  done
 }

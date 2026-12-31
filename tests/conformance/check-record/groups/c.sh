@@ -48,7 +48,7 @@ fx_C01() { # missing
 }
 
 fx_C02() { # unreadable
-  # Rev 3, delta item D6: C02 (needs a normal user) and T24 (needs uid 0) are the one exclusive pair, so this skip never counts against
+  # C02 (needs a normal user) and T24 (needs uid 0) are the one exclusive pair, so this skip never counts against
   # "conformant": skip_na.
   is_root && skip_na "skipped as root"
   mkfixrepo

@@ -5,7 +5,6 @@
 #
 # W03 to W06 run under the profile none: under a sandboxed profile the clone's .git is read-only, so their steps would fail with
 # `exit` (Z08) and prove nothing about the clean check. Every other fixture runs under the harness profile fix.
-# Rev3 delta (D1 to D8): no change to this group.
 #
 # The helper names start with "w_":
 #   w_run SANDBOX LINE...    make the repository and the checks file (one LINE per line, no escape processing) and run S1; SANDBOX is
