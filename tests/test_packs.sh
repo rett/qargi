@@ -239,7 +239,7 @@ $DA skill enable gamma build loadme >/dev/null
 echo tampered >> "$T/c/packs/skills/loadme/SKILL.md"
 $DA packs load loadme --project gamma --role build >/dev/null 2>&1 && no "a drifted pack was loaded" || ok "load refuses a pack that changed since it was approved"
 $DA packs load --project gamma >/dev/null 2>&1 && no "load without a role" || ok "load needs a role"
-# --- compatible_providers: every pack declares which providers can use it; the declaration is approved with the content
+
 rec() { jq -c ".$2" "$(if [ "$1" = tool ]; then echo "$T/c/packs/tools/$3.pack.json"; else echo "$T/c/packs/skills/$3/.pack.json"; fi)"; }
 mkp() { # name compat: a sealed skill pack (the hash and record as `skill new` and seal write them)
   $DA skill new "$1" --compatible "$2" >/dev/null && sed -i "s/^description: .*/description: Use for $1./" "$T/c/packs/skills/$1/SKILL.md" && seal "$1"; }

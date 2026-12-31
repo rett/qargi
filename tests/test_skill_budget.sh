@@ -1,38 +1,5 @@
 #!/usr/bin/env bash
-# The weight of the texts a member or a lead loads, and five ways it is held in place.
-#
-# The texts: skills/**/*.md, contract/*.md, roles/*/ROLE.md, agents/member.md and agents/member.body.md, provision/templates/*.md,
-# packs/skills/**/*.md and the contract addenda of the shipped runtimes (lib/providers/*/*.md, which a cloud agent's prompt or a local run's contract directory carries). Every word of them costs context in every session that loads them, so:
-#
-#  1. Budget. tests/skill-budget.txt holds `PATH MAX_WORDS` per line (sorted; `#` starts a comment). A ceiling is exact: a text
-#     over its ceiling fails, and so does one under it ("lower the ceiling to N"), so a longer text and a text with slack both
-#     need an edit of the file, which shows in review. A text that is not listed fails, and a listed text that is gone fails.
-#  2. Duplicates. A sentence of 12 words or more (case and spacing ignored, fenced code left out) that stands in two or more
-#     different texts fails, unless tests/skill-dup-allowlist.txt lists it (`SHA12 file, file`, sorted) with exactly the texts it
-#     stands in: a sentence allowed in two texts fails when a third has it. An entry whose sentence is no longer duplicated, or
-#     no longer in those texts, fails: edit or delete it.
-#  3. Verbs. Every `qargi X Y` example in backticks (and every line of a code block that starts with `qargi `) must name a
-#     command of lib/commands.py (the table tests/test_help.py checks against the scripts) and, when that command has verbs,
-#     one of its verbs. Words that are placeholders (NAME, <x>, [x]), flags and quoted text end the example; `a|b` stands for
-#     both. A miss fails unless tests/skill-verbs-allowlist.txt lists it (`qargi X Y`, sorted); a stale entry fails too.
-#  4. Reference files. Every .md under skills/*/ other than SKILL.md is loaded on demand, so its first line must start with
-#     `Load when ` (the model decides from that line alone whether to read it), and the SKILL.md of its skill must send a session
-#     there: its path inside the skill, as a markdown link or inside backticks, on a line that also says "load" (any case), or
-#     nothing would tell the session when to read it. A file under skills/ that is not .md is budgeted like the texts (it needs a
-#     line in tests/skill-budget.txt and must be text), so a script or a data file cannot be added unseen.
-#
-#  5. Raising a ceiling. A ceiling above its value at the merge base with origin/develop (`git merge-base HEAD origin/develop`;
-#     the check is skipped with a notice when there is none) must carry a comment on its own line that says why:
-#         PATH 330 # raised: the new section on X, reviewed by NAME
-#     so a bigger text cannot be made to pass by editing the number alone. A new line (no value at the merge base), an unchanged
-#     one and a lowered one need no comment. The check itself is tried on small files each time the test runs.
-#
-# The notes of a runtime's definition (lib/providers/*.json, `notes`) are loaded on demand by `qargi provider notes`. All its topics
-# together are one text here, listed as `lib/providers/NAME.json:notes` with the words of the topic texts. They are not scanned for
-# vendor words (tests/test_neutral.sh): a runtime's definition is where its vendor is named.
-#
-# Run: tests/test_skill_budget.sh          the check
-#      tests/test_skill_budget.sh --report  the same, and every text with its count, ceiling and slack (nothing is changed)
+# The budget, duplicates, verbs and reference files of the texts a member or lead loads. Run: tests/test_skill_budget.sh [--report]
 set -u
 cd "$(dirname "$0")/.." || exit 1
 # shellcheck source=hermetic.sh
@@ -48,18 +15,16 @@ case ${1:-} in
 esac
 BUDGET=tests/skill-budget.txt DUPS=tests/skill-dup-allowlist.txt VERBS=tests/skill-verbs-allowlist.txt
 for f in "$BUDGET" "$DUPS" "$VERBS"; do [ -f "$f" ] || { no "no $f"; exit 1; }; done
-# the three lists are sorted (byte order, comments and blank lines left out), so a change to one is a small diff
+# the lists are sorted so a change is a small diff
 for f in "$BUDGET" "$DUPS" "$VERBS"; do
   if [ "$(grep -vE '^[[:space:]]*(#|$)' "$f")" = "$(grep -vE '^[[:space:]]*(#|$)' "$f" | LC_ALL=C sort)" ]; then ok "$f is sorted"
   else no "$f is not sorted (LC_ALL=C sort it, comments first)"; fi
 done
 
-# the shipped texts
 mapfile -t TEXTS < <({ find skills -type f; find packs/skills contract lib/providers -type f -name '*.md'; ls roles/*/ROLE.md agents/member.md agents/member.body.md provision/templates/*.md; } 2>/dev/null | sort)
 [ "${#TEXTS[@]}" -gt 10 ] || no "found only ${#TEXTS[@]} texts: the lookup is broken"
 
-# 1. the budget
-# the notes of a runtime's definition count as one more text each (words of the topic texts): NAME.json:notes
+# the notes of a runtime's definition count as one text each (NAME.json:notes)
 declare -A words=()
 for t in "${TEXTS[@]}"; do words[$t]=$(wc -w < "$t"); done
 ITEMS=("${TEXTS[@]}")
@@ -68,7 +33,7 @@ for j in lib/providers/*.json; do
   [ "$n" -gt 0 ] || continue
   words[$j:notes]=$n; ITEMS+=("$j:notes")
 done
-# budget_read FILE ARRAY_CEIL ARRAY_COMMENT: the lines `PATH MAX_WORDS [# comment]` of FILE; prints what is wrong with a line
+# budget_read FILE ARRAY_CEIL ARRAY_COMMENT: reads `PATH MAX_WORDS [# comment]`; prints bad lines
 budget_read() {
   local -n _c=$2 _m=$3; local line body path max extra bad=0
   while IFS= read -r line || [ -n "$line" ]; do
@@ -81,8 +46,7 @@ budget_read() {
   done < "$1"
   return $bad
 }
-# raised_without_reason OLD NEW: a line of NEW whose ceiling is above its value in OLD (a path OLD lacks is new, not raised) and
-# that has no `# raised: REASON` comment
+# raised_without_reason OLD NEW: lines of NEW raised above OLD without `# raised: REASON`
 raised_without_reason() {
   # shellcheck disable=SC2034  # om is filled through a name reference
   local -A oc=() om=() nc=() nm=(); local p
@@ -95,7 +59,7 @@ raised_without_reason() {
 }
 RT=$(mktemp -d); trap 'rm -rf "$RT" "$HERMETIC"' EXIT
 # shellcheck disable=SC2034
-declare -A ceil=() cmt=()   # cmt is filled through a name reference
+declare -A ceil=() cmt=()
 bad=0
 budget_read "$BUDGET" ceil cmt > "$RT/msgs" || bad=1       # not in a subshell: it fills ceil
 while IFS= read -r m; do no "$m"; done < "$RT/msgs"
@@ -118,7 +82,7 @@ for p in "${!ceil[@]}"; do
 done
 [ $((bad + over + missing + stale)) != 0 ] || ok "all ${#ITEMS[@]} texts (the notes of the runtimes among them) are listed, each with a ceiling equal to its word count"
 
-# 5. a raised ceiling carries its reason. First the check on files of its own, then on the budget against the merge base with develop.
+# a raised ceiling carries its reason: checked on scratch files first, then against the merge base with develop
 printf '%s\n' '# c' 'a.md 10' 'b.md 10' 'c.md 10' 'd.md 10' 'e.md 10' > "$RT/old"
 printf '%s\n' '# c' 'a.md 12' 'b.md 12 # raised: the new section' 'c.md 9' 'd.md 10 # note' 'e.md 11 # raised:' 'f.md 99' > "$RT/new"
 got=$(raised_without_reason "$RT/old" "$RT/new" | tr '\n' ';')
@@ -130,7 +94,6 @@ if base=$(git merge-base HEAD origin/develop 2>/dev/null) && git show "$base:$BU
   else while IFS= read -r m; do no "ceiling raised without a reason (add '# raised: why' to its line in $BUDGET): $m"; done <<<"$raised"; fi
 else echo "note: no merge base with origin/develop (or no $BUDGET there): the check for raised ceilings was skipped"; fi
 
-# 4. the reference files of the skills
 nref=0 refbad=0
 while IFS= read -r f; do
   if ! tr -d '\000' < "$f" | cmp -s - "$f"; then no "$f: a file under skills/ that is not .md must be text (it has a NUL byte)"; refbad=1; fi
@@ -148,7 +111,6 @@ while IFS= read -r f; do
 done < <(find skills -mindepth 2 -type f -name '*.md' ! -name SKILL.md | sort)
 [ "$refbad" != 0 ] || ok "all $nref reference files under skills/ start with 'Load when ' and are loaded from their SKILL.md; no file under skills/ is binary"
 
-# 2 and 3, from the same texts
 python3 -I - "$DUPS" "$VERBS" "${TEXTS[@]}" <<'PY' || fail=1
 import hashlib, os, re, sys
 sys.path.insert(0, os.path.join(os.getcwd(), "lib"))
