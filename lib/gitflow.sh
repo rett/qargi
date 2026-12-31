@@ -275,19 +275,22 @@ journal_reach_scan() {
   REACH_STEPS=() REACH_URL='' REACH_NONE=''
   [ -n "${DA_STATE:-}" ] && [[ $tip =~ ^[0-9a-f]{40}([0-9a-f]{24})?$ ]] || return 0
   rp=$(git_common "$REPO") || { REACH_NONE="cannot resolve the common git directory"; return 0; }
-  rs=$(journal_old_keys "$REPO") || rs='[]'   # the lines of the older form of this repository count as its own: steps they hold are not written again
   if [ "$side" = remote ]; then o=$(g remote get-url origin 2>/dev/null) || return 0; REACH_URL=$(url_key "$o"); [ -n "$REACH_URL" ] || return 0; fi
   # the lines of this branch on this side since it was last created (that line included) or deleted: OLD and NEW of each
   if [ -f "$f" ]; then
-    journal_warn_bad "$f"
+    # the lines that are not JSON, and whether a line of this name has another repo than the common directory: only then can a key of the older form matter
+    o=$(jq -nRr --arg r "$rp" --arg ref "$ref" 'reduce (inputs | select(length > 0) | try [fromjson] catch null) as $x ([0, 0];
+      if $x == null then .[0] += 1 elif ($x[0] | type) == "object" and $x[0].ref == $ref and $x[0].repo != $r then .[1] += 1 else . end) | "\(.[0]) \(.[1])"' "$f" 2>/dev/null) || o=''
+    [ "${o%% *}" = 0 ] || journal_warn_bad "$f"
     # Fail closed: the other readers skip a line that is not JSON, because it explains no change and the run is refused for it. Here a skipped
     # line is not safe: it may be the line that created or deleted this branch, and without it the lines of an earlier life of the branch
     # (before that deletion) would be read as this one's, and the steps written from them would reach back to a commit the branch had then.
     # So with a line that cannot be read no step is written, and the note says why (an unreadable journal counts as a bad line).
-    if [ "$(jq -nR '[inputs | select(length > 0) | try (fromjson | empty) catch 1] | length' "$f" 2>/dev/null)" != 0 ]; then
+    if [ "${o%% *}" != 0 ]; then
       REACH_NONE="the ref journal has a line that is not JSON, which may be the creation or the deletion of a branch of this name, so the lines that can be read are not enough to say where it was; remove or repair that line"
       return 0
     fi
+    rs='[]'; [ "${o#* }" = 0 ] || rs=$(journal_old_keys "$REPO") || rs='[]'   # the lines of the older form of this repository count as its own: steps they hold are not written again
     while read -r o n; do
       [ "$o" = "$zero" ] || known[$o]=1
       [ "$n" = "$zero" ] || known[$n]=1
