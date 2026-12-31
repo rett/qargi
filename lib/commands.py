@@ -2827,7 +2827,7 @@ COMMANDS = {
                                "A check that is the test_command or a declared gate of the project, as the same text, waits its turn in the queue of the whole-suite runs (qargi suite status); any other starts at once. "
                                "Exit status: 0 pass, 1 fail, 2 a PATH that a file of the task could be found in or that leads through /proc (task-check-path), 3 no verdict (stopped, or no working sandbox: nothing is stored and it can be run again). feature merge and feature finish ask for a pass. Not available in a member run."),
                          examples=["qargi review done ./run", "qargi review done qargi.Ab12Cd", "qargi review done qargi.Ab12Cd --at agent/fix-names-2",
-                                   "qargi review done qargi.Ab12Cd --at agent/fix-names-2 --done 'test -e names.txt' --why 'the first command had a wrong file name'", "qargi review done --branch agent/fix-names --done 'make test'",
+                                   "qargi review done qargi.Ab12Cd --at agent/fix-2 --done 'test -e a.txt' --why 'a wrong name'", "qargi review done --branch agent/fix-names --done 'make test'",
                                    "qargi review done ./run --done 'make unit' --why 'the first command named a suite that is gone'"]),
             "merge": verb("Merge a checked task branch into the one long-lived branch of a plain project, on this machine only", [("BRANCH", "branch")],
                           [PLAN, APPROVED, opt("--project", "the project (default: the one of the current directory)", "PROJECT", "project")],
