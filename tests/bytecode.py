@@ -1,19 +1,6 @@
-"""The bytecode cache of a suite run: `python3 -I -B tests/bytecode.py SRC DIR` makes DIR and fills it with the compiled form of every python
-module of SRC/lib and of the modules of the host's python they use. tests/run.sh makes one per run, in its own temporary directory, and names it
-to the steps in QARGI_TEST_PYC; tests/hermetic.sh and tests/hermetic.py read it. Without it every python3 a test starts compiles the modules of
-lib/ it imports again, because the tests' python3 writes no bytecode into the checkout.
-
-    DIR/lib/...       the compiled lib/ (the same names below it, without __pycache__), for the checkout and for a copy of the tool
-    DIR/std/PATH/...  the compiled modules of the host's python, each under the path of its source
-    DIR/roots         the directories of the host's python that DIR/std holds, one per line
-
-Every file is checked by hash (PEP 552, checked-hash): python compares the hash of the source with the one in the file at each import, whatever the
-modification times say, and compiles the source when they differ. So an edited source, in the checkout or in a copy, is never run from an old file.
-The hash covers the source, not the code beside it, so the files must not change once they are made: everything in DIR is read-only, and tests/run.sh
-compares the state of DIR before and after every step.
-The modules of the host's python are here because python looks for all bytecode below the one directory it is given (-X pycache_prefix) and no longer
-beside the source: the names that lib/, bin/ and tests/ import are imported once, and what that loads is compiled.
-"""
+"""`python3 -I -B tests/bytecode.py SRC DIR`: DIR gets the bytecode of SRC/lib and of the host modules that lib/, bin/ and tests/ import.
+Checked-hash files (PEP 552), so an edited source is never run from an old one; DIR is read-only.
+Layout: DIR/lib, DIR/std/PATH, DIR/roots."""
 import concurrent.futures
 import contextlib
 import importlib
@@ -27,14 +14,13 @@ import warnings
 
 SOURCES = ("lib", "bin", "tests")
 IMPORT = re.compile(r"\b(?:import|from)\s+([A-Za-z_][\w.]*(?:\s+as\s+\w+)?(?:\s*,\s*[A-Za-z_][\w.]*(?:\s+as\s+\w+)?)*)")
-# imported by name only: they act when imported (a browser, a text) or need a display
+# these act when imported (browser, text) or need a display
 SKIP = {"antigravity", "this", "idlelib", "turtle", "turtledemo", "tkinter", "__main__"}
-ALWAYS = ("runpy", "json.tool", "yaml")   # started with -m, or no module of the standard library
+ALWAYS = ("runpy", "json.tool", "yaml")
 
 
 def imported_names(src):
-    """The dotted names after an import in the text of the files of SOURCES (python files, and the programs inside shell files), as far as they
-    are modules of the standard library. A name too many costs its compilation, one too few the speed of its import."""
+    """Standard-library names imported anywhere under SOURCES: a name too many costs a compilation, one too few an import's speed."""
     names = set(ALWAYS)
     for top in SOURCES:
         for base, dirs, files in os.walk(os.path.join(src, top)):
@@ -47,17 +33,16 @@ def imported_names(src):
                     continue
                 for group in IMPORT.findall(text):
                     names.update(part.split()[0] for part in group.split(","))
-    names = {n for n in names if n.split(".")[-1] != "__main__"}   # a program: it runs when imported
+    names = {n for n in names if n.split(".")[-1] != "__main__"}  # a program: it runs when imported
     return sorted(n for n in names if n in ALWAYS or (n.split(".")[0] in sys.stdlib_module_names and n.split(".")[0] not in SKIP))
 
 
 def host_modules(src):
-    """The source files of the host's python that an import of imported_names loads."""
     with contextlib.redirect_stdout(io.StringIO()):
         for name in imported_names(src):
             try:
                 importlib.import_module(name)
-            except (Exception, SystemExit):   # a name that is no module here (from X import Y, a sample in a test), or a program: python says so where it is used
+            except (Exception, SystemExit):  # no module here, or a program that exits
                 continue
     own = os.path.abspath(__file__)
     files = {getattr(getattr(m, "__spec__", None), "origin", None) or getattr(m, "__file__", None) for m in list(sys.modules.values())}
@@ -74,15 +59,15 @@ def compile_one(job):
     cached = os.path.join(directory, os.path.basename(importlib.util.cache_from_source(source, optimization="")))
     try:
         with warnings.catch_warnings():
-            warnings.simplefilter("error", SyntaxWarning)   # python warns only when it compiles: a source it warns about is not cached, so every start says it
+            warnings.simplefilter("error", SyntaxWarning)  # python warns only when it compiles: leave such a source uncached, so every start says it
             py_compile.compile(source, cfile=cached, dfile=source, doraise=True, invalidation_mode=py_compile.PycInvalidationMode.CHECKED_HASH)
-    except (py_compile.PyCompileError, OSError, ValueError):   # python compiles that one itself, and says what is wrong with it
+    except (py_compile.PyCompileError, OSError, ValueError):
         return 0
     return 1
 
 
 def build(src, dest, jobs=None):
-    """Makes dest and fills it; returns the number of files. Raises OSError when dest exists or cannot be written."""
+    """Make dest and fill it; returns the number of files. OSError when dest exists or cannot be written."""
     src = os.path.abspath(src)
     os.mkdir(dest, 0o755)
     work, roots = [], set()

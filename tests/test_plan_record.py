@@ -1,30 +1,24 @@
 #!/usr/bin/env python3
-"""The stored plan record (qargi.plan/0): what `plan_token --basis LABELS --verb V --target P:O` keeps in STATE/plans/TOKEN.json, and `qargi plan show TOKEN [--json]`.
-The record binds the exact bytes that were hashed (input_sha256, input_newline), has one entry for each hashed line with its label and kind, and keeps the old `basis` key.
-`plan show` is read only (no file made, changed or removed, also under QARGI_DRY=1), opens the directory and the file without following a link, and refuses with
-plan-unknown, plan-expired or plan-record-invalid, each leaving the plans directory as it was. The five verbs that keep a record are driven by tests/test_plan_record.sh.
-Offline; a scratch home. Run: python3 tests/test_plan_record.py"""
-import hermetic  # noqa: F401  (first: scrubs the caller's environment)
+"""The stored plan record (qargi.plan/0) and `qargi plan show`, offline. Run: python3 tests/test_plan_record.py"""
+import hermetic  # first: scrubs the caller's environment
 import hashlib, json, os, shutil, subprocess, sys, tempfile, unittest
 from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LIB = os.path.join(ROOT, "lib")
 QARGI = os.path.join(ROOT, "bin", "qargi")
-os.chdir(tempfile.gettempdir())   # not below the checkout: when that is a member's run directory, the verbs that are the lead's refuse
+os.chdir(tempfile.gettempdir())  # not below the checkout: in a member's run directory the lead's verbs refuse
 sys.path.insert(0, LIB)
-import refusal as R  # noqa: E402
+import refusal as R
 
 
 def sh(script, **env):
-    """A bash script that has sourced lib/lib.sh: (status, standard output, standard error)."""
     r = subprocess.run(["bash", "-c", 'set -u; . "$1/lib.sh"; shift; ' + script, "bash", LIB], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                        universal_newlines=True, env=dict(os.environ, **env))
     return r.returncode, r.stdout, r.stderr
 
 
 def qargi(*args, **env):
-    """`qargi plan ...`, always through bin/qargi (which routes the command to lib/plan.py): the route is part of what is tested."""
     r = subprocess.run([QARGI] + list(args), stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, env=dict(os.environ, **env))
     return r.returncode, r.stdout, r.stderr
 
@@ -40,7 +34,6 @@ def plans_dir():
 
 
 def listing():
-    """Everything below the state directory: the names, the kinds, the sizes, the modes and the times of change (the nanoseconds too)."""
     out = []
     for base, dirs, files in os.walk(os.environ["QARGI_STATE"]):
         for n in sorted(dirs + files):
@@ -51,13 +44,12 @@ def listing():
 
 
 def keep(text, labels, verb="release start", target="acme:0.4.0", **env):
-    """plan_token --basis on the text: (status, token, standard error)."""
     rc, out, err = sh('printf "%s" "$PLAN" | plan_token --basis "$LABELS" --verb "$VERB" --target "$TARGET"', PLAN=text, LABELS=labels, VERB=verb, TARGET=target, **env)
     return rc, out.strip(), err
 
 
 def defect_keeps_the_token(case, text, labels, **kw):
-    """A plan the record refuses (a bad label, verb or target) is a defect on standard error, and still prints the token of its input and exits 0: the record never decides a token."""
+    """A plan the record refuses is a defect on stderr, but the token is still printed and the exit is 0."""
     rc, tok, err = keep(text, labels, **kw)
     case.assertEqual(rc, 0, err)
     case.assertEqual(tok, hashlib.sha256(text.encode()).hexdigest()[:12])
@@ -75,8 +67,6 @@ def rebuild(rec):
 
 
 class Scratch(unittest.TestCase):
-    """A state directory of its own for each test."""
-
     def setUp(self):
         self.state = tempfile.mkdtemp(prefix="planstate.")
         self.addCleanup(shutil.rmtree, self.state, True)
@@ -102,7 +92,6 @@ class TheRecord(Scratch):
         self.assertEqual(tok, hashlib.sha256(self.PLAN.encode()).hexdigest()[:12], "the token is the one plan_token always made")
 
     def test_a_copy_of_the_plan_that_cannot_be_written_loses_the_record_never_the_token(self):
-        """The temporary copy of the plan (a full TMPDIR) fails to write: the token is still the one of the input, not the hash of no bytes, and no record is kept under it."""
         for text in ("one\ntwo\n", "other plan\n"):
             rc, out, err = sh('tee() { command tee "$@" 2>/dev/null; return 1; }; cat() { :; }; '
                               'printf "%s" "$PLAN" | plan_token --basis "$LABELS" --verb "release start" --target "acme:0.4.0"', PLAN=text, LABELS="a b")
@@ -128,8 +117,6 @@ class TheRecord(Scratch):
                          [("project", "name", "p"), ("remote", "count", "r"), ("branches", "ref", "b1"), ("branches", "ref", "b2"), ("branches", "ref", "b3")])
 
     def test_a_label_given_again_for_the_next_line_covers_both_and_the_basis_groups_them(self):
-        # a list in the middle of a plan (the assets of a publish, the parts of a waiver) has as many words as it has lines: the basis key that plan-stale reads
-        # keeps one entry for the label, with the lines of all its words, so that `moved` names the label once and sees a change of any of its lines
         text = "p\nv\nx1\nx2\nx3\nsig\n"
         rc, tok, err = keep(text, "project:name version:name part:label part:label part:label sig:sha")
         self.assertEqual((rc, err), (0, ""))
@@ -192,11 +179,6 @@ class TheRecord(Scratch):
 
 
 class TheMemberRefusal(Scratch):
-    """The writers of STATE/plans are the lead's (the record says context lead, and plan show presents it as the lead's evidence): in a member's run, by the
-    variable the member is started with or by a working directory inside a run directory (the test `packs member-skills` uses), basis store and basis scratch
-    are refused with member-lead-verb (exit 2) before anything is read or written, whatever state directory they name, and basis_store refuses the same when it
-    is imported. plan_token still prints the token. basis moved only reads and stays open; the lead's dry run keeps its scratch copy in a state of its own."""
-
     MEMBER = {"QARGI_MEMBER_RUN": "1"}
 
     def test_plan_token_in_a_member_run_keeps_no_record_and_still_prints_the_token(self):
@@ -254,7 +236,6 @@ class ThePlanShow(Scratch):
         self.path = os.path.join(plans_dir(), self.tok + ".json")
 
     def refused(self, token, code, **env):
-        """plan show must refuse with code, change nothing and print nothing on standard output."""
         before = listing()
         rc, out, err = qargi("plan", "show", token, **env)
         self.assertEqual((rc, out), (1, ""), err)
@@ -368,7 +349,6 @@ class ThePlanShow(Scratch):
                     self.assertIn("problem=bad-json", self.refused(self.tok, "plan-record-invalid")[0]["detail"])
 
     def test_a_record_that_does_not_live_seven_days_is_not_shown(self):
-        # the hash does not cover the times, so the form does: expires is exactly created plus seven days
         for expires in ("2026-11-30T10:00:00Z", "2026-11-28T10:00:00Z", "2026-11-29T10:00:01Z", "2099-01-01T00:00:00Z", "2026-11-22T10:00:00Z"):
             with self.subTest(expires=expires):
                 self.rewrite(dict(stored(self.tok), expires=expires))
@@ -377,7 +357,7 @@ class ThePlanShow(Scratch):
         self.assertEqual(qargi("plan", "show", self.tok, QARGI_PLAN_NOW="2026-11-23T10:00:00Z")[0], 0, "a record made at another time is whole")
 
     def test_the_hash_binds_the_lines_only_so_an_edited_verb_target_or_label_is_still_shown(self):
-        # documents a limit of qargi.plan/0: a hand edit that keeps the verb, the target, the labels and the kinds well formed is not detected. The file is the owner's.
+        # a limit of qargi.plan/0: a well-formed hand edit is not detected; the file is the owner's
         rec = stored(self.tok)
         rec.update(verb="release push", target={"project": "other", "object": "9.9.9"})
         rec["lines"] = [dict(x, label="renamed", kind="ref") for x in rec["lines"]]

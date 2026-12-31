@@ -1,19 +1,13 @@
 #!/usr/bin/env python3
-"""lib/packs_mcp.py: what a runtime calls an MCP tool, which tools of its tool packs a role gets, and whether a member may call one.
-
-The render writes its permission rules with these names, the tool list of a member holds them and the guard judges a call by them, so the three agree by
-construction; this file holds the answers themselves. The packs of a role are checked against `qargi tool effective` and `qargi skill effective`, the
-shell's own list. The guard's side (the run, the hook command) is in tests/test_guard.py (McpTools), the member's in tests/test_agent.sh, the render's
-in tests/test_packs_render.sh.
-Run: python3 tests/test_packs_mcp.py"""
-import hermetic  # noqa: F401  (first: scrubs the caller's environment)
+"""lib/packs_mcp.py: MCP tool names, the tools a role gets and whether a member may call one. Run: python3 tests/test_packs_mcp.py"""
+import hermetic  # first: scrubs the caller's environment
 import json, os, shutil, subprocess, sys, tempfile, unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, ".."))
 sys.path.insert(0, os.path.join(ROOT, "lib"))
-import packs_check as C  # noqa: E402
-import packs_mcp as M  # noqa: E402
+import packs_check as C
+import packs_mcp as M
 
 CLAUDE = {"permission_rule": "mcp__{server}__{tool}", "name_key": "nonword-underscore"}
 
@@ -61,8 +55,6 @@ class Names(unittest.TestCase):
         self.assertFalse(M.is_name(dotted, "mcp__kb__search"))
 
     def test_the_names_the_runtime_keeps_for_its_mcp_tools(self):
-        """A name that starts as the runtime's MCP tool names do is claimed by them, of their shape or not; a rule that starts with a placeholder claims
-        the names of its shape alone."""
         form = M.form_of(CLAUDE)
         for name in ("mcp__kb__search", "mcp__kb", "mcp____", "mcp__kb__", "mcp____x", "mcp__"):
             self.assertTrue(M.is_claimed(form, name), name)
@@ -82,9 +74,6 @@ class Names(unittest.TestCase):
 
 
 class Roles(unittest.TestCase):
-    """The packs of a role and the tools they give it. The library: kb for every role of alpha, ops for build of alpha, look for review of every project, all
-    for every role of every project, a skill beside them, a pack of another project, a pack the project's runtime cannot use, and the role write opted out of kb."""
-
     def setUp(self):
         self.dir = tempfile.mkdtemp(prefix="mcp.")
         self.conf = os.path.join(self.dir, "conf")
@@ -115,8 +104,6 @@ class Roles(unittest.TestCase):
         shutil.rmtree(self.dir, ignore_errors=True)
 
     def tool(self, name, tools, link, write_ok=False, listing=None, compat=("any",)):
-        """A tool pack approved with the server's tool listing: LISTING, else one that marks each tool read-only unless its name is write-like (a
-        pack approved with no listing has no declared read: test_a_pack_with_no_listing_has_no_declared_read)."""
         p = os.path.join(self.conf, "packs", "tools", name + ".json")
         put(p, json.dumps(dict({"name": name, "url": "https://mcp.example.net/" + name, "tools": tools}, **({"write_ok": True} if write_ok else {}))))
         rec = {"kind": "tool", "source": "created", "stored": "2026-01-01T00:00:00Z", "compatible_providers": list(compat)}
@@ -138,7 +125,7 @@ class Roles(unittest.TestCase):
             mine = M.effective(self.conf, "alpha", role)
             shell = sorted(["tool:" + ln for ln in self.qargi("tool", "effective", "alpha", role).split("\n") if ln and not ln.startswith("skipped ")] +
                            ["skill:" + ln for ln in self.qargi("skill", "effective", "alpha", role).split("\n") if ln and not ln.startswith("skipped ")])
-            self.assertEqual([e for e in mine if e != "tool:other-rt"], shell, role)          # effective lists what the links say; the shell has taken the skipped pack out
+            self.assertEqual([e for e in mine if e != "tool:other-rt"], shell, role)
             self.assertIn("tool:other-rt", mine)
             self.assertIn("skipped tool other-rt", self.qargi("tool", "effective", "alpha", role))
         self.assertEqual(M.effective(self.conf, "alpha", "build"), ["skill:notes", "tool:all", "tool:kb", "tool:ops", "tool:other-rt"])
@@ -177,8 +164,6 @@ class Roles(unittest.TestCase):
             member("build")
 
     def test_the_tool_lists_of_a_server_entry_are_the_tool_list_of_a_member_by_pack(self):
-        """lib/packs_render.py member_lists, the enabled tools a runtime that holds the tools of a server in its entry gets (Codex: enabled_tools): the
-        same answer as member_tools, grouped by the pack that gives each tool and in the names the pack writes."""
         import packs_render as R
         ro = {"build": False, "write": False, "review": True, "test": False}
 
@@ -194,7 +179,6 @@ class Roles(unittest.TestCase):
         self.assertEqual(lists("build", "review"), {}, "no tool pack reaches the roles: no server")
 
     def test_the_mcp_file_of_a_run_holds_the_tools_of_its_role(self):
-        """lib/packs_render.py run_config, the file lib/local_run.py writes for one member run: the shipped codex form, read back as TOML."""
         import tomllib
         import packs_render as R
         with open(os.path.join(ROOT, "lib", "providers", "codex.json")) as f:
@@ -207,13 +191,11 @@ class Roles(unittest.TestCase):
         self.assertEqual(got["tools"], M.member_tools(self.conf, "alpha", ["review"], {"review": True}, M.form_of(mcp)))
         self.assertEqual(sorted(tomllib.loads(R.run_config(self.conf, "alpha", ["write"], {}, mcp)["data"].decode())["mcp_servers"]), ["all"])
         with self.assertRaises(ValueError):
-            R.run_config(self.conf, "alpha", ["build"], {}, dict(mcp, tool_lists=None))        # no list in the entry: a run gets no server unheld
+            R.run_config(self.conf, "alpha", ["build"], {}, dict(mcp, tool_lists=None))
         put(os.path.join(self.conf, "packs", "links.json"), json.dumps({"links": []}))
         self.assertIsNone(R.run_config(self.conf, "alpha", ["build"], {}, mcp))
 
     def test_a_run_file_takes_the_endpoint_from_the_copy_its_tools_were_judged_on(self):
-        """run_config reads each tool pack once into a private copy: the approval, the review, the tools a member may call and the endpoint all come
-        from it, so a library edit after the tools were judged does not reach the run file."""
         import tomllib
         from unittest import mock
         import packs_render as R
@@ -235,15 +217,11 @@ class Roles(unittest.TestCase):
         self.assertIsNone(R.run_config(self.conf, "alpha", ["write"], {}, mcp), "the next run finds the pack changed since its approval: no server")
 
     def test_a_codex_run_file_lists_raw_names_and_the_model_gets_the_mcp_names(self):
-        """The codex run file (packs_render.run_config): enabled_tools holds each tool as the server names it (a dot, a slash, a hyphen), the names the
-        model is given are the mcp__ form of permission_rule, two tools that name alike are given to no one, a tool the server lists but the pack does
-        not declare is never enabled, an always_ask tool never, and a read-only role never gets a write tool."""
         import tomllib
         import packs_render as R
         with open(os.path.join(ROOT, "lib", "providers", "codex.json")) as f:
             mcp = json.load(f)["resources"]["mcp"]
         form = M.form_of(mcp)
-        # the server also lists drop_all, a write tool the pack does not declare (the approved listing names it)
         self.tool("srv", {"read.doc": "always_allow", "repo/list": "always_allow", "x-y": "always_allow", "a.b": "always_allow", "a_b": "always_allow",
                           "wipe-all": "auto", "ask_me": "always_ask"}, {"scope": "project", "project": "alpha"}, write_ok=True,
                   listing={"read.doc": "read-only", "repo/list": "read-only", "x-y": "read-only", "a.b": "read-only", "a_b": "read-only", "wipe-all": "write",
@@ -266,8 +244,6 @@ class Roles(unittest.TestCase):
             self.assertFalse({"drop_all", "ask_me", "a.b", "a_b"} & set(run(role, ro)[0]), role)
 
     def test_a_pack_with_no_listing_has_no_declared_read(self):
-        """A read-like name never stands in for the server's tool listing: a pack approved with none gives a read-only role nothing, and an
-        always_allow tool of a pack the owner did not create fails its review (tool-unlisted-unattended), so no role gets it."""
         self.tool("bare", {"list_things": "always_allow"}, {"scope": "project", "project": "alpha"}, listing=False)
         put(os.path.join(self.conf, "packs", "links.json"), json.dumps({"links": self.links}))
         why = M.refusal(self.conf, "alpha", "review", True, "mcp__bare__list_things", self.form)

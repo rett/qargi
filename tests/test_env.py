@@ -1,14 +1,12 @@
 #!/usr/bin/env python3
-"""qargi env show and check, lib/env.py and lib/env_check.py: what a repository declares about its development environment, read from its
-own files, and whether a checkout is set up that way. Fixture repositories are invented (acme and others); show executes nothing, check
-runs only fixture scripts. Offline. Run: python3 tests/test_env.py"""
-import hermetic  # noqa: F401  (first: scrubs the caller's environment)
+"""qargi env show and check (lib/env.py, lib/env_check.py) on invented repositories, offline. Run: python3 tests/test_env.py"""
+import hermetic  # first: scrubs the caller's environment
 import json, os, shutil, stat, subprocess, sys, tempfile, time, unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BIN = os.path.join(ROOT, "bin", "qargi")
 sys.path.insert(0, os.path.join(ROOT, "lib"))
-import env as E  # noqa: E402
+import env as E
 
 
 def put(base, rel, text=""):
@@ -103,17 +101,17 @@ class Detect(Fixtures):
             ".devcontainer/devcontainer.json": "{}", ".github/workflows/copilot-setup-steps.yml": "steps: []\n", ".cursor/environment.json": "{}"})
         j = self.show(d)
         self.assertEqual((j["section"]["file"], j["section"]["heading"], j["section"]["line"]), ("AGENTS.md", "Development environment", 10))
-        self.assertEqual(j["section"]["mentions"], ["bootstrap", "doctor"])      # the heading inside the code fence was skipped
+        self.assertEqual(j["section"]["mentions"], ["bootstrap", "doctor"])
         pins = {(p["file"], p["tool"]): p["version"] for p in j["pins"]}
         self.assertEqual(pins[("go.mod", "go")], "1.22.3")
         self.assertEqual(pins[("go.mod", "toolchain")], "go1.22.5")
         self.assertEqual(pins[(".tool-versions", "shellcheck")], "0.10.0")
         self.assertEqual(pins[(".tool-versions", "bats")], "1.11.0 1.10.0")
-        self.assertEqual(j["submodules"], [{"name": "vendor/lib", "path": "vendor/lib", "url": "https://example.test/lib.git"}])   # credentials are not shown
+        self.assertEqual(j["submodules"], [{"name": "vendor/lib", "path": "vendor/lib", "url": "https://example.test/lib.git"}])
         self.assertEqual(j["runner"], "make")
         mk = j["runners"][0]
         self.assertEqual((mk["runner"], mk["file"]), ("make", "Makefile"))
-        self.assertEqual(mk["targets"], ["test", "bootstrap", "doctor"])         # variables, .PHONY and pattern rules are not targets
+        self.assertEqual(mk["targets"], ["test", "bootstrap", "doctor"])
         self.assertEqual(j["commands"]["bootstrap_command"]["command"], "make bootstrap")
         self.assertEqual(j["commands"]["doctor_command"]["command"], "make doctor")
         self.assertEqual(j["commands"]["dry_run_command"]["command"], "make -n bootstrap")
@@ -231,10 +229,10 @@ class Safety(Fixtures):
         d = self.repo("acme", {"go.mod": "go 1.22\n"})
         os.symlink(os.path.join(outside, "secret.md"), os.path.join(d, "AGENTS.md"))
         os.symlink(os.path.join(outside, "Makefile"), os.path.join(d, "Makefile"))
-        os.symlink(os.path.join(outside, "cursor"), os.path.join(d, ".cursor"))                      # a directory link
+        os.symlink(os.path.join(outside, "cursor"), os.path.join(d, ".cursor"))
         os.makedirs(os.path.join(d, ".devcontainer"))
         os.symlink(os.path.join(outside, "dc"), os.path.join(d, ".devcontainer", "devcontainer.json"))
-        os.symlink("../outside/secret.md", os.path.join(d, "README.md"))                         # relative
+        os.symlink("../outside/secret.md", os.path.join(d, "README.md"))
         j = self.show(d)
         self.assertIsNone(j["section"])
         self.assertEqual(j["runners"], [])
@@ -279,7 +277,7 @@ class Overrides(Fixtures):
         self.assertEqual(j["commands"]["bootstrap_command"]["command"], "make bootstrap PROFILE=ci")
         self.assertEqual(j["commands"]["dry_run_command"]["command"], "make -n bootstrap PROFILE=ci")
         self.assertEqual(j["known_failures"], ["expected: lint 1.2 is newer"])
-        self.assertEqual(j["targets"]["doctor"]["name"], "doctor")                     # the detection is still reported
+        self.assertEqual(j["targets"]["doctor"]["name"], "doctor")
         out = self.q("env", "show", "--project", "acme").stdout
         self.assertIn("[answers: env.doctor_command]", out)
         self.assertIn("expected: lint 1.2 is newer", out)
@@ -322,7 +320,7 @@ class Overrides(Fixtures):
         j = json.loads(r.stdout)
         self.assertEqual((j["project"], j["repo"]), ("acme", os.path.realpath(d)))
         self.assertEqual(j["commands"]["doctor_command"]["command"], "./doctor.sh")
-        j = json.loads(self.q("env", "show", "--repo", d, "--json", cwd=self.t).stdout)                # --repo: the project that contains it
+        j = json.loads(self.q("env", "show", "--repo", d, "--json", cwd=self.t).stdout)
         self.assertEqual(j["project"], "acme")
         j = json.loads(self.q("env", "show", "--json", env=dict(self.env, QARGI_PROJECT="acme"), cwd=self.t).stdout)
         self.assertEqual(j["repo"], os.path.realpath(d))
@@ -343,7 +341,7 @@ class Cli(Fixtures):
         self.assertEqual(self.q("env").returncode, 2)
         self.answers("nopath", "")
         self.assertEqual(self.q("env", "show", "--project", "nopath").returncode, 2)
-        for verb in ("plan", "apply"):                # lead-only verbs: no arguments is a usage error (tests/test_env_apply.py has the rest)
+        for verb in ("plan", "apply"):
             r = self.q("env", verb, "--repo", self.repo("bare", {}) if verb == "plan" else self.t)
             self.assertEqual(r.returncode, 2, verb)
 
@@ -379,8 +377,6 @@ GIT = ["git", "-c", "user.name=t", "-c", "user.email=t@example.net", "-c", "prot
 
 
 class Check(Fixtures):
-    """qargi env check: the doctor command, the built-in minimum, the verdict, the exit status and the state file."""
-
     def git(self, d, *a):
         r = subprocess.run(GIT + ["-C", d] + list(a), capture_output=True, text=True, stdin=subprocess.DEVNULL)
         self.assertEqual(r.returncode, 0, r.stderr)
@@ -426,7 +422,6 @@ class Check(Fixtures):
         self.assertIn("expected: expected: bats", out)
         j = json.loads(self.check(d, "--json")[1])
         self.assertEqual((j["exit"], j["missing"], len(j["expected"])), (0, [], 2))
-        # the same line without the accepted failure is red
         self.answers("acme", d, {"doctor_command": "sh ./doctor.sh"})
         rc, out, _ = self.check(d)
         self.assertEqual(rc, 1)
@@ -535,7 +530,7 @@ class Check(Fixtures):
         self.assertIn("2 missing", last)
         self.assertIn("no tags are fetched", last)
         self.assertIn("nosuchtool-xyz is not installed (pinned in .tool-versions)", last)
-        self.assertNotIn("python", last)                       # python answers --version and matches the major pin
+        self.assertNotIn("python", last)
         self.git(d, "tag", "1.0.0")
         os.remove(os.path.join(d, ".tool-versions"))
         with open(os.path.join(d, ".python-version"), "w") as fh:
@@ -545,11 +540,11 @@ class Check(Fixtures):
         self.assertRegex(out.splitlines()[-1], r"ENV INCOMPLETE: 1 missing \(python 3\.\d+ does not match \.python-version 1\.0\)")
         self.git(d, "tag", "-d", "1.0.0")
         os.remove(os.path.join(d, ".python-version"))
-        self.assertEqual(self.check(d)[0], 1)                  # still no tags, still a versioned project with a remote
+        self.assertEqual(self.check(d)[0], 1)
         os.remove(os.path.join(d, "VERSION"))
         rc, out, _ = self.check(d)
         self.assertEqual((rc, out.splitlines()[-1]), (0, "ENV OK"), out)
-        self.assertIn("git fetch --tags", out)                 # a note, not a missing item
+        self.assertIn("git fetch --tags", out)
 
     def test_the_version_rules(self):
         import env_check as C
@@ -575,8 +570,7 @@ class Check(Fixtures):
         self.assertEqual(tools["go"], [("go.mod", ">=1.22"), (".tool-versions", "1.22.3")])
 
     def test_a_member_state_after_a_long_path_is_read(self):
-        """agent list puts a member's state after the path of its file; the line is not cut to the 160 characters of a printed line before it is read,
-        or a member file under a long directory reads as current whatever its state."""
+        """agent list puts the state after the path: the line must not be cut before it is read, or a long directory reads as current."""
         from unittest import mock
         import env_check as C
         line = "acme  forge  build  m/high  /" + "deep/" * 60 + "forge.md (DRIFT: qargi agent refresh forge --project acme)"
@@ -592,7 +586,7 @@ class Check(Fixtures):
     def test_the_qargi_layer_for_a_stored_project(self):
         d = self.doctor_repo("echo 'ok: git'\n")
         rc, out, _ = self.check(d)
-        self.assertEqual(rc, 0, out)                           # no provider set: each part is a note, none is missing
+        self.assertEqual(rc, 0, out)
         self.assertIn("project:  acme (answers found)", out)
         self.assertIn("not checked", out)
         with open(os.path.join(self.conf, "projects", "acme.json")) as fh:
@@ -607,16 +601,15 @@ class Check(Fixtures):
         parts = {x["part"] + ":" + x["text"].split(" ")[0]: x["text"] for x in j["qargi"]}
         self.assertIn("members", {x["part"] for x in j["qargi"]})
         self.assertTrue(any(x["part"] == "members" and x["text"].startswith("1 current") for x in j["qargi"]), j)
-        self.assertFalse(any(m.startswith("skills") for m in j["missing"]), j["missing"])      # nothing is rendered yet: nothing to link
+        self.assertFalse(any(m.startswith("skills") for m in j["missing"]), j["missing"])
         packs = [x["text"] for x in j["qargi"] if x["part"] == "packs"]
-        self.assertEqual(packs, ["not applied (qargi packs apply --target claude-code acme)"], j)   # never applied: not "no drift", and not a missing item
+        self.assertEqual(packs, ["not applied (qargi packs apply --target claude-code acme)"], j)
         self.assertFalse(any(m.startswith("packs") for m in j["missing"]), j["missing"])
         os.makedirs(os.path.join(self.t, "state", "render", "acme", "claude-code", ".claude", "skills"))
         j = json.loads(self.check(d, "--json")[1])
         self.assertIn("skills are not linked in this checkout", j["missing"])
         self.assertTrue(any(m.startswith("packs drift") for m in j["missing"]), j["missing"])
         self.assertEqual(j["exit"], 1)
-        # a member whose file was edited by hand is DRIFT, a missing item
         listing = self.q("agent", "list", "--project", "acme", env=env).stdout.split()
         mf = next(w for w in listing if w.endswith(".md"))
         with open(mf, "a") as fh:

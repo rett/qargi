@@ -1,9 +1,6 @@
 #!/usr/bin/env bash
-# A push that exits non-zero may still have reached origin (the connection dropped after the server applied it). `feature finish` and `release finish`
-# keep their intent record (and the release's local tag) when the push reports a failure, and say origin may hold the result; the re-run asks origin and
-# either completes the finish (origin holds the new values) or starts it over (origin holds the old ones). A git shim makes the atomic push do the real
-# push and exit 1 (PUSH_MODE=lie), or exit 1 without pushing (PUSH_MODE=fail). Offline: a bare repository is the origin, gh is a fake.
-# Run: tests/test_resume_push.sh. The kill-after-push cases are in tests/test_resume.sh.
+# A push that exits non-zero may have reached origin: the finish keeps its record and the re-run asks origin.
+# Run: tests/test_resume_push.sh
 set -u
 cd "$(dirname "$0")/.." || exit 1
 # shellcheck source=hermetic.sh
@@ -16,7 +13,7 @@ export HOME=$T/home QARGI_CONF=$T/c QARGI_STATE=$T/s GIT_AUTHOR_NAME=t GIT_AUTHO
 export QARGI_PROJECT=app
 mkdir -p "$HOME" "$T/c/projects" "$T/bin"
 cp "${DA%/bin/qargi}/tests/fixtures/release/gh" "$T/bin/gh"
-# PUSH_MODE=lie: the atomic push reaches origin and git exits 1 (the answer was lost); PUSH_MODE=fail: it exits 1 and origin is unchanged
+# PUSH_MODE=lie: the push reaches origin and git exits 1; fail: it exits 1 and origin is unchanged
 REALGIT=$(command -v git); export REALGIT
 cat > "$T/bin/git" <<'S'
 #!/usr/bin/env bash
@@ -31,12 +28,11 @@ git -C "$R" checkout -q -b parked
 jq -n --arg p "$R" '{schema:1, project:"app", methodology:"gitflow", repo:{url:"https://github.com/acme/app", path:$p, long_lived:["master","develop"]}, test_command:"true"}' > "$T/c/projects/app.json"
 F="$DA feature"; REL="$DA release"
 rev() { git -C "$1" rev-parse -q --verify "$2" 2>/dev/null || echo none; }
-commit_on() { # BRANCH FILE: one commit on BRANCH, made in a temporary worktree
+commit_on() {  # BRANCH FILE: one commit on BRANCH, in a temporary worktree
   local w; w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R" worktree add -q "$w" "$1"; echo "$2" > "$w/$2"; git -C "$w" add -A; git -C "$w" commit -q -m "add $2"; git -C "$R" worktree remove --force "$w"
 }
 INTENT=$T/s/finish-intent
 
-# --- a push that exits non-zero: it may have reached origin (the answer was lost) or not; the record (and the release's tag) stay, and the re-run asks origin
 $F start lie >/dev/null 2>&1; commit_on feature/lie l1.txt; $F verify lie >/dev/null 2>&1
 t=$($F finish --without-review lie | tok); d0=$(rev "$R" develop)
 out=$(PUSH_MODE=lie $F finish --without-review lie --plan "$t" --approved go 2>&1); rc=$?
@@ -58,7 +54,7 @@ git -C "$R" update-ref refs/heads/develop "$(jq -r '.refs[0].new' "$INTENT/app-f
 grep -q "stopped before anything reached origin, though develop here holds its merge; its record is removed when this plan is applied" <<<"$out" && ok "with develop here moved to the merge by hand, the note says so" || no "feature bad, moved by hand: $out"
 out=$($F finish --without-review bad --plan "$t2" --approved go 2>&1); rc=$?
 [ $rc = 0 ] && [ "$(rev "$R" develop)" = "$(rev "$O" develop)" ] && [ "$(rev "$O" develop)" != "$od" ] && [ ! -e "$INTENT/app-feature-bad.json" ] && ok "and that finish goes through" || no "feature bad apply: rc=$rc $out"
-rel_ready() { # VERSION: a release branch ready to finish
+rel_ready() {  # VERSION: a release branch ready to finish
   commit_on develop "r$1.txt"; $REL verify "$1" >/dev/null 2>&1
   p=$($REL start "$1" --date 2026-02-01 --allow-empty-notes 2>&1); t=$(tok <<<"$p"); $REL start "$1" --date 2026-02-01 --allow-empty-notes --plan "$t" --approved go >/dev/null 2>&1
   t=$($REL push "$1" | tok); $REL push "$1" --plan "$t" --approved go >/dev/null 2>&1
@@ -80,9 +76,7 @@ out=$($REL finish 0.5.0 2>&1); rc=$?; t2=$(tok <<<"$out")
 [ $rc = 0 ] && [ -n "$t2" ] && grep -q "stopped before anything reached origin" <<<"$out" && [ -f "$INTENT/app-release-0.5.0.json" ] && [ "$(rev "$R" refs/tags/0.5.0)" != none ] && ok "the re-run finds origin unchanged and plans afresh (the plan alone keeps the tag and the record)" || no "release bad re-run: rc=$rc $out"
 out=$($REL finish 0.5.0 --plan "$t2" --approved go 2>&1); rc=$?
 [ $rc = 0 ] && [ "$(rev "$R" master)" = "$(rev "$O" refs/heads/master)" ] && [ "$(rev "$R" master)" != "$m0" ] && [ "$(rev "$O" refs/tags/0.5.0)" != none ] && [ ! -e "$INTENT/app-release-0.5.0.json" ] && ok "and that release goes through" || no "release bad apply: rc=$rc $out"
-# --- completing a cut-off finish asks the push address that is origin's fetch address through origin by its name, so the settings of remote origin apply to that
-# question as they do to the push (here an upload-pack and a receive-pack program without which the address does not answer); another push address is asked by
-# itself, and the plan says that the settings of remote origin do not apply to it
+
 V=$T/virt.git; M=$T/second.git; git init -q --bare "$M"
 printf '#!/bin/sh\ncase $1 in *virt.git) exec git-upload-pack %s;; *) exec git-upload-pack "$1";; esac\n' "$O" > "$T/up"
 printf '#!/bin/sh\ncase $1 in *virt.git) exec git-receive-pack %s;; *) exec git-receive-pack "$1";; esac\n' "$O" > "$T/rp"
@@ -101,9 +95,7 @@ out=$($F finish --without-review px --plan "$t2" --approved go 2>&1); rc=$?
 [ $rc = 0 ] && [ "$(rev "$R" develop)" = "$(rev "$O" develop)" ] && [ ! -e "$INTENT/app-feature-px.json" ] && ok "and the finish completes" || no "resume through origin's settings, apply: rc=$rc $out"
 git -C "$R" config --unset-all remote.origin.pushurl; git -C "$R" config --unset remote.origin.uploadpack; git -C "$R" config --unset remote.origin.receivepack
 git -C "$R" config remote.origin.url "$O"
-# --- the record of a finish cut off after its push that does not name the push addresses its plan covered (no ctx.dest, as a qargi before they were bound wrote
-# it) is completed with a plan of its own: the plan shows the push addresses origin has now, each asked and holding what the finish pushed, and its token covers
-# them; origin's release branch is not deleted, as the record names no addresses its approval covered
+
 rel_ready 0.6.0
 t=$($REL finish 0.6.0 | tok); m0=$(rev "$R" master)
 out=$(PUSH_MODE=lie $REL finish 0.6.0 --plan "$t" --approved go 2>&1); rc=$?
@@ -122,7 +114,7 @@ t3=$($REL finish 0.6.0 2>&1 | tok); out=$($REL finish 0.6.0 --plan "$t3" --appro
 [ $rc = 0 ] && [ "$(rev "$R" master)" = "$(rev "$O" refs/heads/master)" ] && [ "$(rev "$R" master)" != "$m0" ] && [ ! -e "$RF" ] && [ "$(rev "$O" refs/heads/release/0.6.0)" != none ] \
   && grep -qF "note: the record of this finish does not name the push addresses of origin its plan covered: origin/release/0.6.0 is not deleted" <<<"$out" \
   && ok "and with origin as the plan showed it the finish completes, leaving origin's release branch for the lead to delete" || no "resume of a record without push addresses, apply: rc=$rc $out"
-# the same for a feature finish whose record names no push addresses
+
 $F start fy >/dev/null 2>&1; commit_on feature/fy y1.txt; $F verify fy >/dev/null 2>&1
 t=$($F finish --without-review fy | tok); d0=$(rev "$R" develop)
 out=$(PUSH_MODE=lie $F finish --without-review fy --plan "$t" --approved go 2>&1); rc=$?

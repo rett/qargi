@@ -1,7 +1,5 @@
 #!/usr/bin/env bash
-# install.sh shows first and says what is missing: --dry-run writes nothing and lists what the real run then writes and removes; a first
-# install takes the runtimes whose programs are on PATH, or the command alone; the closing rows name the missing tools, with the package line
-# of the Makefile's bootstrap and, where its gitleaks is too old, the lines that fetch a release, all printed and never run. Hermetic homes and a copy of the tool. Run: tests/test_install_shows.sh
+# install.sh shows first and says what is missing, on hermetic homes and a copy of the tool. Run: tests/test_install_shows.sh
 set -u
 cd "$(dirname "$0")/.." || exit 1
 # shellcheck source=hermetic.sh
@@ -11,7 +9,7 @@ ROOT=$PWD; T=$(mktemp -d); fail=0
 trap 'rm -rf "$T" "$HERMETIC"' EXIT
 # shellcheck source=fixtures.sh
 . tests/fixtures.sh
-PATH=${PATH#"$HERMETIC/bin:"}   # the real python3: the bytecode these runs write, or must not write, is what a user's run writes
+PATH=${PATH#"$HERMETIC/bin:"}  # the real python3: these runs write, or must not write, what a user's run writes
 
 TL=$T/tool; copy_tool "$ROOT" "$TL"; cp "$ROOT/install.sh" "$ROOT/Makefile" "$TL/"; mkdir -p "$TL/completions" "$TL/man"; cp "$ROOT"/completions/* "$TL/completions/"; cp "$ROOT/man/qargi.1" "$TL/man/"
 cp -r "$ROOT/examples" "$TL/"
@@ -24,7 +22,7 @@ inst() { env -u QARGI_CONF -u QARGI_STATE -u QARGI_HOME HOME="$H" XDG_CONFIG_HOM
 paths() { find "$H" "$TL" | sort; }
 sums() { paths; find "$H" "$TL" -type f -exec md5sum {} + | sort; }
 stamps() { find "$H" "$TL" ! -type d -printf '%p\t%s %T@ %i\n' | sort; }
-# shows NAME FLAGS...: a dry run that must change nothing, then the real run; what it made and removed against what was listed
+# shows NAME FLAGS...: a dry run that changes nothing, then the real run, compared with what was listed
 shows() {
   local what=$1; shift
   local before out rc
@@ -36,7 +34,7 @@ shows() {
   [ "$rc" = 0 ] || no "$what: the real run (rc=$rc): $out"
   { comm -13 "$T/before" "$T/after"; comm -13 "$T/s0" "$T/s1" | cut -f1; } | sort -u > "$T/made"; comm -23 "$T/before" "$T/after" > "$T/gone"
 }
-# summed NAME: the list $short is $out but for the .pyc files, of which it gives the number and the directories
+# summed NAME: the list $short is $out but for the .pyc files, given as a number and directories
 summed() {
   local v n want=0 rest='s#^would \(write\|remove\) .*/__pycache__\(/[^/]*\.pyc\)\?$##; /^would [a-z]* [0-9]* compiled copies/d; /^$/d; /^checking this machine/,$d'
   for v in write remove; do
@@ -75,13 +73,11 @@ for P in "$T/repo/new/dir" "$T/plain"; do
   inst --project "$P" --uninstall >/dev/null 2>&1
 done
 
-# --- help: a line for each option that the installer takes, no more, and nothing written
 H=$T/home0; mkdir -p "$H"; out=$(inst --help 2>/dev/null); rc=$?
 { [ "$rc" = 0 ] && [ -z "$(ls -A "$H")" ] && [ "$(sed -nE 's/^  (--[a-z-]+)( [A-Z]+)?  +[^ ].*/\1/p' <<<"$out" | sort)" = "$({ echo --help; sed -nE 's/^    (--[a-z-]+)\).*/\1/p' "$TL/install.sh"; } | sort)" ]; } \
   && ok "--help has a line for each option and writes nothing" || no "--help (rc=$rc): $out"
 out=$(inst --nonsense 2>&1); rc=$?; { [ "$rc" = 2 ] && [ "$(wc -l <<<"$out")" = 1 ] && grep -q "^usage: install.sh " <<<"$out"; } && ok "an unknown option: the usage line, exit 2" || no "unknown option (rc=$rc): $out"
 
-# --- no agent program: the command alone, which later bare runs keep so
 ALL=$PATH
 NONE=$(python3 -I tests/hermetic.py hide "$T/noagent" claude codex) || exit 1
 H=$T/home2; mkdir -p "$H"
@@ -102,7 +98,6 @@ PATH=$(python3 -I tests/hermetic.py hide "$T/nocodex" codex); out=$(inst --user 
 out=$(inst --user 2>&1); rc=$?
 { [ "$rc" = 0 ] && [ ! -e "$H/.codex" ]; } && ok "and a later bare run keeps to the recorded runtime" || no "rerun added codex (rc=$rc): $out"
 
-# --- the missing tools and the package line
 H=$T/home4; mkdir -p "$H"
 sed -i "s#/etc/os-release#$T/os-release#g" "$TL/install.sh"
 BARE=$(python3 -I tests/hermetic.py hide "$T/bare" git jq flock setsid timeout cmp ssh-keygen bwrap gitleaks) || exit 1
@@ -138,7 +133,7 @@ out=$(rows "$NOGL"); ! grep -q "missing  .*gitleaks" <<<"$out" && ok "a gitleaks
 out=$(rows "$T/oldgl:$H/.local/bin:$PATH")
 { ! grep -q "missing  .*gitleaks" <<<"$out" && grep -q "^gitleaks 8.26.0 ($T/oldgl/gitleaks) is older .*~/.local/bin/gitleaks is new enough, but PATH finds the older one first and that one is used" <<<"$out" \
   && grep -qxF '    export PATH="$HOME/.local/bin:$PATH"' <<<"$out"; } && ok "an older gitleaks before it on PATH: which one is used, and the line that changes it" || no "hidden gitleaks: $out"
-# a fresh Debian machine without an agent program: the lines a newcomer reads
+
 echo 'ID=debian' > "$T/os-release"; H=$T/home6; mkdir -p "$H"
 FRESH=$(python3 -I tests/hermetic.py hide "$T/fresh" claude codex bwrap gitleaks) || exit 1
 PATH=$FRESH; out=$(inst --user 2>&1); rc=$?; PATH=$ALL
@@ -150,7 +145,7 @@ out=$(inst --user --verbose 2>&1); rc=$?
 out=$(PATH=$H/.local/bin:$PATH; inst --user 2>&1); ! grep -q "export PATH" <<<"$out" && ok "with ~/.local/bin on PATH there is no PATH line" || no "PATH line: $out"
 got=$(cd "$TL" && python3 -I -B -c 'import sys; sys.path.insert(0, "lib"); import gitleaks as G; print("\n".join(G.lines("aarch64") + G.lines("riscv64")))')
 { grep -q "linux_arm64.tar.gz" <<<"$got" && grep -q "^echo \"e4a487ee" <<<"$got" && grep -q "^# no build for this machine" <<<"$got"; } && ok "arm64 has its own file and checksum; another machine gets a note" || no "arches: $got"
-# --- a tool the installer itself needs: named with its package, before the lock, nothing written
+
 echo 'ID=debian' > "$T/os-release"
 H=$T/home5; mkdir -p "$H"
 # needs TOOL PACKAGE FLAGS...

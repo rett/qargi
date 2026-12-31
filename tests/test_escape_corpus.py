@@ -24,7 +24,7 @@ def local_case():
 
 class Corpus(unittest.TestCase):
     def test_box_imports_leave_no_bytecode(self):
-        # The corpus's fixed PATH bypasses hermetic's python3 wrapper. Stop after imports, before bwrap.
+        # The corpus's fixed PATH bypasses hermetic's python3 wrapper; stop after imports, before bwrap.
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         box = cases.EscapeRun(root)
         for name in ("bin", "lib"):
@@ -72,7 +72,7 @@ class Corpus(unittest.TestCase):
 
 
 class Fixture(unittest.TestCase):
-    """Exercise the targets and failure checks even on hosts without namespaces. Never run a row unboxed."""
+    """Exercise targets and failure checks on hosts without namespaces; never run a row unboxed."""
 
     def setUp(self):
         root = Path(self.enterContext(tempfile.TemporaryDirectory(prefix="escape test '")))

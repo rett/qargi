@@ -1,8 +1,5 @@
 #!/bin/sh
-# A stand-in for the go command in the tests (tests/test_tools.py, tests/test_env_apply.py). Offline; nothing is compiled.
-#   go install PKG@VERSION   appends "install PKG@VERSION" to go-log next to this script and writes $GOBIN/NAME (a script that prints
-#                            VERSION) with a side file naming the package and the version, as a go build would carry them
-#   go version -m FILE       prints the mod line of a FILE this script installed; exit 1 for any other file (not a go build)
+# Stand-in for go: `install PKG@VERSION` logs to go-log and writes $GOBIN/NAME; `version -m FILE` prints its mod line, else exit 1.
 d=$(dirname "$0")
 case "$1" in
   install)

@@ -1,18 +1,14 @@
 #!/usr/bin/env python3
-"""The time of `qargi marshal status --all --brief --no-fetch` on a project whose remote holds 14 signed records, integrity strict (a
-signature verified for each), against its ceiling in tests/startup-budget.txt: the median of 20 runs. Like `role list` the ceiling only
-warns (a machine under load is no failure; the count of git and key-tool processes is what tests/test_marshal_batch.sh gates). The records
-are built in a hermetic home with the real key tool and git. Offline. Skips when ssh-keygen or git is not installed.
-Run: python3 tests/test_marshal_startup.py"""
-import hermetic  # noqa: F401  (first: scrubs the caller's environment)
+"""Time of `qargi marshal status --all --brief --no-fetch` over 14 signed records against tests/startup-budget.txt; only warns."""
+import hermetic  # first: scrubs the caller's environment
 import json, os, shutil, subprocess, sys, time, unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(HERE, '..', 'lib'))
-import test_startup as S  # noqa: E402   (its Home, its budget reader and its median; no test of it runs from here)
-import marshal_refs as MR  # noqa: E402
-import marshal_sign as MS  # noqa: E402
+import test_startup as S
+import marshal_refs as MR
+import marshal_sign as MS
 
 COMMAND = "marshal status --all --brief --no-fetch"
 RECORDS = 14
@@ -29,18 +25,18 @@ class Ceiling(unittest.TestCase):
             def git(*a):
                 return subprocess.run(["git", "-C", h.repo] + list(a), check=True, capture_output=True, env=h.env)
             git("init", "-q", ".")
-            git("remote", "add", "origin", "/nonexistent/origin.git")        # the store checks that the switch's remote exists, and asks nothing of it (--no-fetch)
+            git("remote", "add", "origin", "/nonexistent/origin.git")  # the switch's remote must exist; nothing is asked of it (--no-fetch)
             line = MS.keygen(os.path.join(h.conf, "credentials/marshal_ed25519"), "lead@host")
             os.makedirs(os.path.join(h.state, "marshal"))
             MS.signers_add(os.path.join(h.state, "marshal", "alpha.signers"), line)
             with open(os.path.join(h.state, "marshal", "alpha.enabled"), "w") as f:
                 json.dump({"switch": 2, "backend": "refs", "remote": "origin", "enabled_at": "2026-01-01T00:00:00Z", "words": "w", "integrity": "strict"}, f)
-            MR.stamp_write(h.state, "alpha", "origin", "2026-01-01T00:00:00Z")      # a read that fetches nothing answers only after one fetch from the switch's remote
+            MR.stamp_write(h.state, "alpha", "origin", "2026-01-01T00:00:00Z")  # a read that fetches nothing answers only after one fetch of the switch's remote
             signer = MR.signer_for(h.conf, "alpha")
             self.assertIsNotNone(signer)
             when = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
             old_env = dict(os.environ)
-            os.environ.update(h.env)                                           # marshal_refs.write starts git with the environment it has
+            os.environ.update(h.env)  # marshal_refs.write starts git with this environment
             try:
                 for i in range(1, RECORDS + 1):
                     name = "feat-%02d" % i

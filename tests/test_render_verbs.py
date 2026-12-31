@@ -1,22 +1,14 @@
 #!/usr/bin/env python3
-"""lib/render_verbs.py report_answer: what the verbs print and return for the checked answer of a launch, a retransmission or a status.
-
-  admitted CLOCK_ROLLBACK   (draft revision 18, sections 6.1 and 6.2) an immediate launch that committed its admission and then found the
-                            clock behind the witnessed floor: the answer is `admitted` with the code, the call consumed, the units reserved,
-                            and no receipt. The verb prints the answer and its code and waits (exit 75): nothing says what the broker did
-                            with the attempt, so it is not known to have settled, and the lead asks again with status or retransmit
-
-Offline; no broker, no scratch home needed. Run: python3 tests/test_render_verbs.py"""
-import hermetic  # noqa: F401  (first: scrubs the caller's environment)
+"""lib/render_verbs.py report_answer. `admitted` with CLOCK_ROLLBACK waits (exit 75): the attempt is not known to have settled."""
+import hermetic  # first: scrubs the caller's environment
 import contextlib, io, os, sys, unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(os.path.dirname(HERE), "lib"))
-import render_verbs as V  # noqa: E402
+import render_verbs as V
 
 
 def checked(answer, code=None, receipts=()):
-    """The shape of a checked answer (Gate._checked): the broker's answer and code, its verified receipts and the verdict over them."""
     out = {"answer": answer, "receipts": list(receipts), "verdict": {"verdict": "ok", "code": None, "at_sequence": None, "head": None,
                                                                       "send_stop": False}}
     if code is not None:

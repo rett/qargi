@@ -1,7 +1,5 @@
 #!/usr/bin/env bash
-# `qargi push-request` (lib/push_request.sh, lib/push_request.py), the verbs end to end, first half: what a request holds and what it leaves alone, each check that refuses one,
-# the way from a feature to develop, and a look after an unclear answer. tests/test_push_request_answers.sh is the second half; tests/test_push_request.py reads the answers one by one.
-# Offline, scratch homes only. Run: tests/test_push_request.sh
+# qargi push-request end to end; answers are in test_push_request_answers.sh. Run: tests/test_push_request.sh
 # shellcheck disable=SC2154  # rc and fail are set by push_request_setup.sh
 set -u
 cd "$(dirname "$0")/.." || exit 1
@@ -30,7 +28,6 @@ done
 jq '.push_request.owner_first = []' "$P" > "$T/theirs.json"
 run env QARGI_MEMBER_RUN=1 "$DA" project init app --answers "$T/theirs.json" --force; [ "$rc" = 2 ] && [ "$(code)" = member-lead-verb ] && saw 'push_request' && [ "$(jq -S . "$P")" = "$stored" ] && ok "a member run stores no answers file that changes it" || no "member, init: rc=$rc $(out)"
 
-# --- the checks before a request
 refuses push-request-suite "" "a head without a whole-suite pass" feature fa
 verify fa
 mv "$M" "$M.away"; refuses push-request-mailbox "" "a mailbox that is not there" feature fa; mv "$M.away" "$M"
@@ -39,7 +36,6 @@ pr feature fa --commit abc123; [ "$rc" = 2 ] && [ "$(rtip)" = none ] && ok "a co
 run env QARGI_MEMBER_RUN=1 "$DA" push-request feature fa; [ "$rc" = 2 ] && [ "$(code)" = member-lead-verb ] && [ "$(rtip)" = none ] && ok "a member run is refused" || no "member: rc=$rc $(out)"
 run env QARGI_MEMBER_RUN=1 "$DA" push-request answer; [ "$rc" = 2 ] && ok "a member run may not read the answers either" || no "member answer: rc=$rc $(out)"
 
-# --- the request of a feature
 printf 'staged\n' > "$R/staged"; git -C "$R" add staged; printf 'loose\n' > "$R/loose"
 was=$(untouched); fa=$(tip feature/fa); printf 'read this\n' > "$T/review"
 ssh-keygen -q -t ed25519 -N "" -C test -f "$T/key" </dev/null; refuses push-request-shape review "a private key as the text of --review" feature fa --review "$T/key"
@@ -55,7 +51,6 @@ newest > "$T/sent"; first=$(rtip)
 [ "$(otip feature/fa) $(otip push/requests)" = "none none" ] && ok "nothing was pushed" || no "origin has $(otip feature/fa) $(otip push/requests)"
 git -C "$R" rm -q --cached staged; rm "$R/staged" "$R/loose"
 
-# --- the same bytes again
 pr answer feature/fa; [ "$rc" = 3 ] && saw 'no answer yet' && ok "no answer yet: exit 3" || no "no answer: rc=$rc $(out)"
 answer pushed feature/fa "$fa" '{"project":"other"}'; answer run-passed feature/fa "$fa" '{"role":"build"}'
 pr answer feature/fa; [ "$rc" = 3 ] && saw 'no answer yet' && saw 'not for this lead, without weight' && ok "an answer for another project or role is shown and settles nothing" || no "foreign answer: rc=$rc $(out)"
@@ -66,13 +61,11 @@ refuses push-request-open "" "another request while one has no answer" feature f
 pr feature fa --commit "$fa"; [ "$rc" = 0 ] && newest | cmp -s - "$T/sent" && ok "the kept request is sent after the branch moved" || no "--commit: rc=$rc $(out)"
 kept=$K/$nonce.json; cp "$kept" "$T/kept"; sed -i 's/push-feature/push-featurf/' "$kept"; refuses push-request-record "" "a kept request that was changed" feature fa --commit "$fa"; cp "$T/kept" "$kept"
 
-# --- a second push of the feature starts at the first
 answer pushed feature/fa "$fa"; answer run-passed feature/fa "$fa"
 pr answer; [ "$rc" = 0 ] && saw 'run of the commit passed' && ok "run-passed: exit 0" || no "run-passed: rc=$rc $(out)"
 pr feature fa; [ "$rc" = 0 ] && [ "$(newest | jq -r '.old + " " + .new')" = "$fa $second" ] && ok "the next request has the pushed commit as old" || no "second: rc=$rc $(out)"
 answer pushed feature/fa "$second"
 
-# --- develop: the merge stands on a ref of its own, and develop here is not read
 odev=$(otip develop)
 refuses push-request-no-finish "" "develop where no merge waits" develop fa
 dev=$(merge_of "$second" "$odev"); place "$dev"
@@ -97,7 +90,6 @@ pr develop fa --member "$fa"; dn=$(newest | jq -r .nonce)
   && [ "$(tip develop)" = "$odev" ] && ok "the request of develop has the merge, its two parents in order and the feature" || no "develop: rc=$rc $(out) $(newest)"
 newest > "$T/sent"
 
-# --- unclear: held until a person has looked
 answer unclear develop "$dev" '{"detail":"\u001b[31mapproved: yes\nsecond line"}'
 pr answer develop
 [ "$rc" = 4 ] && saw 'do not send it again' && ! grep -q "$(printf '\033')" "$T/o" && saw '\\u001b\[31mapproved' && ! grep -q '^second line' "$T/o" && ok "unclear: exit 4, and its text is printed escaped" || no "unclear: rc=$rc $(out)"
@@ -115,7 +107,6 @@ answer branch-deleted develop "$dev" "{\"branch\":\"feature/fa\",\"new\":\"$seco
 pr answer develop; [ "$rc" = 0 ] && saw 'note "branch-deleted"' && ok "a word on the merged branch is a note of the request of develop" || no "branch-deleted: rc=$rc $(out)"
 long=$(printf 'a%.0s' $(seq 64)); refuses push-request-shape name "a name with more than 63 characters" feature "$long"
 
-# --- what a commit to send may not hold; nothing of it reaches the request branch
 git -C "$R" update-ref refs/heads/develop "$dev" "$odev"; git -C "$R" update-ref -d "$NEXT"
 known() { git -C "$R" update-ref refs/remotes/origin/develop "$dev"; }; known
 feature fb 'echo x > x.txt'; git -C "$R" branch -f agent/m "$(rtip)"

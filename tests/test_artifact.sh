@@ -1,13 +1,5 @@
 #!/usr/bin/env bash
-# qargi artifact: the lead's content-addressed store of a medium's binary items (lib/artifact.py), the text pointer that names one (kind
-# qargi-artifact-pointer) and `qargi artifact check`. The tool is copied to a temporary directory (copy_tool) with a scratch configuration and state;
-# the images are made here, with python's standard library (no fixture file, no network, no generator). Covers: import and its dedupe (stored, then
-# present, the object never written over), the refusals of a source (a link, a linked directory, a FIFO, a file over the bound, a hard link, bytes that
-# are not their media type), each format's malformed bytes refused (PNG, JPEG, WebP), the dimensions reported, a changed byte of the store found by
-# check and by show, the pointer's own checks, the medium's media types and dimension bounds (--medium), a member's run (check reads no store and only
-# a pointer of its own clone; import, show and list refused), the guard (check allowed; the other verbs, reads and writes of STATE/artifacts refused),
-# the index append-only (a damaged index refused, never read in part), show and list, and no write by check. Offline, hermetic.
-# Run: bash tests/test_artifact.sh
+# qargi artifact (lib/artifact.py) and artifact check, on a copy of the tool, offline. Run: bash tests/test_artifact.sh
 set -u
 cd "$(dirname "$0")/.." || exit 1
 ROOT=$PWD
@@ -22,8 +14,7 @@ FX=$ROOT/tests/fixtures/media
 
 copy_tool "$ROOT" "$T/tool"
 DA=$T/tool/bin/qargi
-# The verbs run from the test's own directory: a checkout inside a run directory (a member's clone) would make every call a member's run, which
-# section 9 makes on purpose and nothing else should
+# run from the test's own directory: a checkout inside a run directory would make every call a member's run
 cd "$T" || exit 1
 fresh() { rm -rf "$T/c" "$T/s"; export QARGI_CONF=$T/c QARGI_STATE=$T/s; mkdir -p "$T/c/projects" "$T/s"; STORE=$T/s/artifacts; }
 run() { OUT=$("$@" 2>&1); RC=$?; }
@@ -36,7 +27,6 @@ obj() { echo "$STORE/sha256/${1:0:2}/${1:2}"; }
 sha() { sha256sum < "$1" | cut -c1-64; }
 mode() { stat -c %a "$1"; }
 
-# --- the images: good ones of each format and the malformed ones, made with the standard library
 F=$T/img; mkdir -p "$F"
 python3 -I - "$F" <<'PY'
 import os, struct, sys, zlib
@@ -109,7 +99,6 @@ PY
 [ -s "$F/good.png" ] && [ -s "$F/good.jpg" ] && [ -s "$F/good-extended.webp" ] && ok "the images are made with python's standard library" || no "the images were not made"
 PNG=$(sha "$F/good.png"); JPG=$(sha "$F/good.jpg")
 
-# --- 1. import: stored, the layout and its modes, the index line
 fresh
 run "$DA" artifact import "$F/good.png" --media-type image/png --from-run "$T/runs/qargi.Ab12Cd" --production-record "$(printf '%064d' 7)"
 { [ "$RC" = 0 ] && has "^stored sha256 $PNG \\($(wc -c < "$F/good.png") bytes, image/png 3x2\\)$" && has '"kind": "qargi-artifact-pointer"' && noword; } \
@@ -135,7 +124,6 @@ for f in good.jpg:image/jpeg:5x4 good-lossless.webp:image/webp:7x6 good-lossy.we
   { [ "$RC" = 0 ] && has "^stored sha256 $(sha "$F/$name") .*$t $dims\\)$"; } && ok "import stores $name ($t) and reports $dims" || { no "import $name (rc=$RC)"; shown; }
 done
 
-# --- 2. what import refuses: nothing is stored and the index is unchanged
 n_obj=$(objects); n_idx=$(lines)
 unchanged() { [ "$(objects)" = "$n_obj" ] && [ "$(lines)" = "$n_idx" ]; }
 ln -s "$F/good-lossy.webp" "$T/link.webp"
@@ -161,7 +149,6 @@ for a in "--media-type image/gif" "--media-type image/png --from-run .x" "--medi
   { [ "$RC" = 2 ] && unchanged; } && ok "import $a: a usage error (exit 2)" || { no "usage $a (rc=$RC)"; shown; }
 done
 
-# --- 3. each format's malformed bytes are refused (import parses what it stores)
 for b in "$F"/bad-*; do
   name=${b##*/}
   case $name in *.png) t=image/png;; *.jpg) t=image/jpeg;; *.webp) t=image/webp;; esac
@@ -169,9 +156,8 @@ for b in "$F"/bad-*; do
   { [ "$RC" = 1 ] && has "does not parse as $t \\(" && unchanged; } && ok "malformed $name is refused: $(grep -o 'does not parse.*' <<<"$OUT" | head -c 140)" || { no "malformed $name (rc=$RC)"; shown; }
 done
 
-# --- 4. check: a pointer of each format, its dimensions, and the pointer's own checks
 R=$T/repo; mkdir -p "$R/images"
-pointer() { # FILE PATH DIGEST SIZE TYPE [JQ]: a pointer document
+pointer() {  # FILE PATH DIGEST SIZE TYPE [JQ]: a pointer document
   jq -n --arg p "$2" --arg d "$3" --argjson s "$4" --arg t "$5" '{schema:1, kind:"qargi-artifact-pointer", path:$p, sha256:$d, size:$s, media_type:$t,
     production_record_sha256:null, derived_from:[]}' | jq "${6:-.}" > "$1"
 }
@@ -194,7 +180,7 @@ for f in good.jpg:image/jpeg:5x4 good-lossless.webp:image/webp:7x6 good-lossy.we
 done
 [ "$(cd "$T" && find s -printf '%p %s %m %T@\n' | LC_ALL=C sort)" = "$before" ] && ok "check writes nothing in the state" || no "check changed the state"
 P=$R/images/page-1.png.pointer.json
-badptr() { # NAME JQ CHECK TEXT: the pointer the program makes fails CHECK, with TEXT among its lines
+badptr() {  # NAME JQ CHECK TEXT: the changed pointer fails CHECK, with TEXT among its lines
   pointer "$T/$1.pointer.json" "$1" "$PNG" "$(wc -c < "$F/good.png")" image/png "$2"
   run "$DA" artifact check "$T/$1.pointer.json"
   { [ "$RC" = 1 ] && has "^$3 +fail" && has "$4" && has '^state: not checked'; } && ok "pointer $1: $3 fails" || { no "pointer $1 (rc=$RC)"; shown; }
@@ -222,9 +208,8 @@ ln -s "$P" "$T/linked.pointer.json"
 run "$DA" artifact check "$T/linked.pointer.json"
 { [ "$RC" = 1 ] && has 'symbolic link'; } && ok "a pointer that is a symbolic link is not read" || { no "linked pointer (rc=$RC)"; shown; }
 
-# --- 5. --medium: the medium's media types and the dimension bounds of generator_needs.constraints
 rm -rf "$T/tool/packs"; mkdir -p "$T/tool/packs/media"; cp "$ROOT/packs/skill-rules.json" "$T/tool/packs/"
-pic() { # NAME CONSTRAINTS: a render medium of PNG images with these bounds, from the fixture medium tale
+pic() {  # NAME CONSTRAINTS: a render medium of PNG images with these bounds
   cp -r "$FX/tale" "$T/tool/packs/media/$1"
   jq --arg n "$1" --argjson c "$2" '.name = $n | .produce.output_media_types = ["image/png"] | .produce.mode = "render" | .produce.modality = "image"
     | .generator_needs = {modality: "image", unit: "images", constraints: $c}' "$FX/tale/medium.json" > "$T/tool/packs/media/$1/medium.json"
@@ -258,7 +243,6 @@ jq '.generator_needs.constraints.depth = {min: 1, max: 2}' "$T/tool/packs/media/
 run "$DA" medium lint "$T/lint/pic-narrow"
 { [ "$RC" = 1 ] && has 'medium-invalid'; } && ok "and a constraint it does not define" || { no "lint unknown constraint (rc=$RC)"; shown; }
 
-# --- 6. a changed byte of the store is found by check and by show; import never writes over it
 o=$(obj "$JPG")
 chmod u+w "$o"; printf '\x00' | dd of="$o" bs=1 seek=30 conv=notrunc status=none; chmod 400 "$o"
 run "$DA" artifact check "$R/images/good.jpg.pointer.json"
@@ -274,7 +258,6 @@ rm -f "$o"
 run "$DA" artifact check "$R/images/good.jpg.pointer.json"
 { [ "$RC" = 1 ] && has '^store +fail' && has '^format +not-run'; } && ok "a missing object fails store, and its format is not run" || { no "missing object (rc=$RC)"; shown; }
 
-# --- 7. show and list
 run "$DA" artifact show "$PNG"
 { [ "$RC" = 0 ] && has "^artifact sha256 $PNG$" && has '^size: [0-9]+ bytes, media type image/png \(from the index\), 3x2$' && has '^store: checked \(the object hashes to its name\)$' \
   && has 'new +run qargi.Ab12Cd' && has 'present +run none'; } && ok "show prints the object, its dimensions, checked, and its two imports" || { no "show (rc=$RC)"; shown; }
@@ -286,7 +269,6 @@ run "$DA" artifact list
 { [ "$RC" = 0 ] && [ "$(wc -l <<<"$OUT")" = 5 ] && has "^$PNG +[0-9]+ image/png +3x2 .* 2 imports run qargi.Ab12Cd$" && has "^$JPG .*MISSING$"; } \
   && ok "list prints one line per object, its imports, and MISSING for one gone from the store" || { no "list (rc=$RC)"; shown; }
 
-# --- 8. the index is append-only: a damaged index is reported and gets nothing
 idx=$(cat "$STORE/index.jsonl"); n_obj=$(objects)
 chmod u+w "$STORE/index.jsonl"; printf '{"half": \n' >> "$STORE/index.jsonl"
 run "$DA" artifact list
@@ -299,7 +281,6 @@ run "$DA" artifact import "$F/wide.png" --media-type image/png
 grep -q 'O_APPEND' "$ROOT/lib/artifact.py" && grep -q 'LOCK_EX' "$ROOT/lib/artifact.py" && grep -q 'os.fsync(fd)' "$ROOT/lib/artifact.py" \
   && ok "the index is written on a descriptor opened with O_APPEND, under an flock, and fsynced" || no "the index writer"
 
-# --- 9. a member's run: check reads no store and only a pointer of its own clone; import, show and list are the lead's
 RUN=$T/runs/qargi.Mm11Nn; mkdir -p "$RUN/clone/images" "$RUN/out"; : > "$RUN/ability"; : > "$RUN/refs.before"
 cp "$P" "$RUN/clone/images/"
 run env QARGI_STATE="$T/no-state" bash -c "cd '$RUN/clone' && '$DA' artifact check images/page-1.png.pointer.json"
@@ -325,7 +306,6 @@ done
 QARGI_ACTOR=lead-1:coord:alpha:1 "$DA" artifact check "$P" >/dev/null 2>&1 && ok "a coordinator may run artifact check" || no "coordinator check"
 QARGI_ACTOR=lead-1:coord:alpha:1 "$DA" artifact list >/dev/null 2>&1; [ $? = 2 ] && ok "and not artifact list" || no "coordinator list"
 
-# --- 10. the guard: check allowed; the lead's verbs and the store refused
 guard() { jq -nc --arg c "$1" '{tool_name:"Bash", tool_input:{command:$c}, cwd:"/"}' | "$DA" __guard >/dev/null 2>&1; }
 gtool() { jq -nc --arg t "$1" --arg p "$2" '{tool_name:$t, tool_input:{file_path:$p, path:$p, pattern:"x"}, cwd:"/"}' | "$DA" __guard >/dev/null 2>&1; }
 O=$(obj "$PNG")
@@ -346,7 +326,6 @@ g=1; for tp in "Read:$STORE/index.jsonl" "Read:$O" "Grep:$STORE" "Grep:$T/s" "Wr
 [ "$g" = 1 ] && ok "the guard refuses the Read, Grep, Write and Edit tools on the store"
 guard "cat $T/s/x.json" && ok "the rest of the state stays readable" || no "the guard refused a read of the state outside the store"
 
-# --- 11. help
 run "$DA" artifact --help
 { [ "$RC" = 0 ] && has 'qargi artifact check POINTER_FILE' && has 'qargi artifact import FILE'; } && ok "qargi artifact --help describes the verbs" || { no "artifact --help (rc=$RC)"; shown; }
 run "$DA" help json qargi-artifact-pointer

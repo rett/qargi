@@ -1,8 +1,7 @@
 # shellcheck shell=bash source=../lib.sh
-# Group D of the check-record/1 conformance suite: the checks digest, the pins and the golden record (spec section 5;
-# fixtures-plan section 3). The digests are compared with the ones digest.py computes, never with what an implementation says alone.
+# Group D of check-record/1: the checks digest, pins and golden record (spec 5); digests are compared with digest.py's.
 
-# d_refused LABEL ARGS...: run S1 with the checks file CHECKS and ARGS; it must be refused: exit 2, no status line, no ledger change.
+# d_refused LABEL ARGS...: S1 with CHECKS and ARGS must be refused (exit 2, no status line, no ledger change).
 d_refused() {
   local label=$1 now; shift
   snap_ledger
@@ -14,7 +13,7 @@ d_refused() {
   return 0
 }
 
-fx_D01() { # the worked example of spec 5
+fx_D01() {
   mkfixrepo
   mkchecks '# example\n!ignored build/\nbuild make build\ntest "$GATE_PINS/run-tests.sh"\n'
   printf '#!/bin/sh\nexec make test\n' > "$W/run-tests.sh"
@@ -25,7 +24,7 @@ fx_D01() { # the worked example of spec 5
   expect_eq "$ST_DIGEST" 06615fd79b78743f733b9cacb358ddf0b4740562cfba7776a8408cfd85ad9dfb "the digest of the status line"
 }
 
-fx_D02() { # the pins are sorted by name: the order on the command line does not matter
+fx_D02() {
   local d1 d2 dig k
   mkfixrepo
   mkchecks 'x true\n'
@@ -40,7 +39,6 @@ fx_D02() { # the pins are sorted by name: the order on the command line does not
   d2=$ST_DIGEST
   expect_eq "$d1" "$d2" "the digests of the two orders"
   expect_eq "$d1" "$dig" "the digest of digest.py"
-  # a later run, with the pins in the reverse order, records them sorted by name
   gate run --commit "$S1" --checks "$CHECKS" --pin "$W/b.sh" --pin "$W/a.sh"
   expect_status 0 pass
   expect_eq "$ST_DIGEST" "$dig" "the digest of the run"
@@ -51,18 +49,16 @@ fx_D02() { # the pins are sorted by name: the order on the command line does not
   expect_eq "$(jget "$k/0001.pass.json" /checks/pins/1/sha256)" "$(sha256_file "$W/b.sh")" "/checks/pins/1/sha256"
 }
 
-fx_D03() { # a pin cannot be forged by text in the checks file
+fx_D03() {
   local h da db
   mkfixrepo
   printf 'pinned\n' > "$W/c1"
   h=$(sha256_file "$W/c1")
-  # (a) the line that the pin would add to a naive digest is a step of the checks file, and there is no pin
   mkchecks "ok true\npin c1 $h\n" "$W/checks-a"
   gate check --commit "$S1" --checks "$W/checks-a"
   expect_status 1 none
   da=$ST_DIGEST
   expect_eq "$da" "$(digest "$W/checks-a")" "digest (a)"
-  # (b) the checks file has the first step only, and the pin c1 has that sha256
   mkchecks 'ok true\n' "$W/checks-b"
   gate check --commit "$S1" --checks "$W/checks-b" --pin "$W/c1"
   expect_status 1 none
@@ -72,7 +68,7 @@ fx_D03() { # a pin cannot be forged by text in the checks file
   return 0
 }
 
-fx_D04() { # an !ignored declaration is part of the checks file bytes, so of the digest
+fx_D04() {
   local d1
   mkfixrepo
   mkchecks 'a true\n' "$W/checks-1"
@@ -88,13 +84,13 @@ fx_D04() { # an !ignored declaration is part of the checks file bytes, so of the
   return 0
 }
 
-fx_D05() { # a pin that does not exist
+fx_D05() {
   mkfixrepo
   mkchecks 'a true\n'
   d_refused "a pin that does not exist" --pin "$W/nofile"
 }
 
-fx_D06() { # two pins with one name
+fx_D06() {
   mkfixrepo
   mkchecks 'a true\n'
   mkdir "$W/x" "$W/y"
@@ -103,17 +99,17 @@ fx_D06() { # two pins with one name
   d_refused "two pins named t.sh" --pin "$W/x/t.sh" --pin "$W/y/t.sh"
 }
 
-fx_D07() { # a pin that is a directory
+fx_D07() {
   mkfixrepo
   mkchecks 'a true\n'
   mkdir "$W/dir"
   d_refused "a directory as a pin" --pin "$W/dir/"
 }
 
-fx_D08() { # the private copy of a pin is run, not the original (rewritten in place while step w runs)
+fx_D08() {
   local dig k want
   mkfixrepo
-  # The step runs the pin with sh: spec 5 does not say that the copy keeps the execute bit of the original.
+  # run the pin with sh: spec 5 does not say the copy keeps the execute bit
   mkchecks 'w sleep 2\np sh "$GATE_PINS/p.sh"\n'
   printf 'exit 0\n' > "$W/p.sh"
   dig=$(digest "$CHECKS" "$W/p.sh")
@@ -130,7 +126,7 @@ fx_D08() { # the private copy of a pin is run, not the original (rewritten in pl
   expect_eq "$(jget "$k/0001.pass.json" /steps/1/result)" pass "step p"
 }
 
-fx_D09() { # the pins are read-only
+fx_D09() {
   local dig k
   mkfixrepo
   cat > "$W/checks" <<'EOF'
@@ -147,7 +143,7 @@ EOF
   expect_eq "$(cat "$W/p.sh")" 'exit 0' "the original pin"
 }
 
-fx_D10() { # golden record bytes: the pass record with its varying fields fixed equals golden/pass-record.json
+fx_D10() {
   local k out
   need_cmds bash
   mkfixrepo
@@ -161,8 +157,6 @@ fx_D10() { # golden record bytes: the pass record with its varying fields fixed 
   expect_eq "$(jget "$k/0001.pass.json" /runner/sandbox/sha256)" "$SHA_DEFAULT" "/runner/sandbox/sha256"
   expect_eq "$(jget "$k/0001.pass.json" /ledger_seq)" 1 "/ledger_seq"
   expect_eq "$(jget "$k/0001.pass.json" /run_id)" "$(jget "$k/0000.pending.json" /run_id)" "/run_id against the pending record's"
-  # The fields that vary are replaced by the values golden/build-pass-record.sh documents; each is checked first. The golden record
-  # agrees with its own definitions (the digest, key.base, runner.shell and the step fields).
   out=$(python3 -I -c '
 import hashlib, json, re, sys
 
@@ -231,12 +225,11 @@ if problems:
   return 0
 }
 
-fx_D11() { # the sandbox profile is outside the digest and the key: default and none give one digest and one key directory
+fx_D11() {
   local dig k
   mkfixrepo
   mkchecks 'a true\n'
   dig=$(digest "$CHECKS")
-  # check has no sandbox option (spec 13; X10): the two profiles are chosen where the records are written, in two ledgers.
   gate check --commit "$S1" --checks "$CHECKS" --ledger "$L"
   expect_status 1 none
   expect_eq "$ST_DIGEST" "$dig" "the digest of check (first ledger)"

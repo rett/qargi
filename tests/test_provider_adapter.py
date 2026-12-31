@@ -1,25 +1,22 @@
 #!/usr/bin/env python3
-"""The adapters of the claude runtimes: claude-code (local: resolve, dispatch-local, barrier-check) and claude-platform (cloud: resolve,
-start-session), and the code that reaches them.
-Hermetic: every changed definition lives in a copy of the tool tree in a temporary directory, never in the checkout.
-Run: python3 tests/test_provider_adapter.py"""
-import hermetic  # noqa: F401  (first: scrubs the caller's environment)
+"""The claude runtimes' adapters; changed definitions live in a copy of the tool. Run: python3 tests/test_provider_adapter.py"""
+import hermetic  # first: scrubs the caller's environment
 import json, os, re, shutil, subprocess, sys, tempfile, unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.realpath(os.path.join(HERE, ".."))
 PROVIDERS = os.path.join(ROOT, "lib", "providers")
-os.chdir(tempfile.gettempdir())   # not below the checkout: when that is a member's run directory, the verbs that are the lead's refuse
-CODE = os.path.join(PROVIDERS, "claude-code", "adapter")          # the local runtime
-PLATFORM = os.path.join(PROVIDERS, "claude-platform", "adapter")  # the cloud runtime
+os.chdir(tempfile.gettempdir())  # not below the checkout: in a member's run directory the lead's verbs refuse
+CODE = os.path.join(PROVIDERS, "claude-code", "adapter")
+PLATFORM = os.path.join(PROVIDERS, "claude-platform", "adapter")
 TEMPLATE = os.path.join(ROOT, "agents", "member.md")
-TOOL = hermetic.TOOL_DIRS                                          # what a copy of the tool holds (tests/hermetic.sh)
+TOOL = hermetic.TOOL_DIRS
 
 with open(os.path.join(PROVIDERS, "catalogs", "claude.json")) as _f:
-    CATALOG = json.load(_f)                                      # the models of both runtimes
+    CATALOG = json.load(_f)
 
 
-BOTH = {"local": "claude-code", "cloud": "claude-platform"}     # what a project names to use the shipped runtimes
+BOTH = {"local": "claude-code", "cloud": "claude-platform"}
 
 
 def run(adapter, verb, req, env=None, raw=None):
@@ -32,8 +29,6 @@ def run(adapter, verb, req, env=None, raw=None):
 
 
 def sed_render(name, abilities, model, effort, cls, project=None):
-    """What lib/agent.sh rendered with sed before the adapter did: the golden text. With a project, the hook command names the project and
-    the roles of the member before its class, as guard_command of lib/agent.sh writes it."""
     ga = (" --project %s --roles %s" % (project, ",".join(abilities)) if project else "") + (" --class read-only" if cls == "read-only" else "")
     el = "/^{{EFFORT_LINE}}$/d" if not effort else "s/^{{EFFORT_LINE}}$/effort: %s/" % effort
     ab = ",".join(abilities).replace(",", ", ")
@@ -43,8 +38,6 @@ def sed_render(name, abilities, model, effort, cls, project=None):
 
 
 class Tree(unittest.TestCase):
-    """A copy of the tool tree in a temporary directory, so a descriptor can change without touching the checkout."""
-
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix="adapter.")
         self.addCleanup(shutil.rmtree, self.tmp, True)
@@ -61,8 +54,6 @@ class Tree(unittest.TestCase):
         self.platform = os.path.join(self.tool, "lib", "providers", "claude-platform", "adapter")
 
     def runtime(self, name, mutate, base="claude-code"):
-        """A runtime of another name: a copy of the shipped claude-code (or claude-platform) definition, in no family, changed by mutate, with
-        a copy of its adapter directory (an adapter finds its definition by the name of its directory) unless mutate leaves it none."""
         with open(os.path.join(PROVIDERS, base + ".json")) as f:
             d = json.load(f)
         d.update(provider=name, family=None)
@@ -73,11 +64,9 @@ class Tree(unittest.TestCase):
             shutil.copytree(os.path.join(PROVIDERS, base), os.path.join(self.tool, "lib", "providers", name), symlinks=True)
 
     def catalog(self, mutate):
-        """Change the claude catalog, the models of both runtimes."""
         self.change(os.path.join("catalogs", "claude.json"), mutate)
 
     def definition(self, name, mutate):
-        """Change the schema 2 definition of a runtime."""
         self.change(name + ".json", mutate)
 
     def change(self, rel, mutate):
@@ -209,7 +198,7 @@ class Protocol(Tree):
                         self.assertEqual(run(adapter, verb, None, raw=raw)[0], 1)
 
     def test_the_adapters_are_executable_and_run_isolated_from_any_directory(self):
-        env = dict(os.environ, PYTHONPATH=self.tmp)                      # a planted module is not imported
+        env = dict(os.environ, PYTHONPATH=self.tmp)
         with open(os.path.join(self.tmp, "json.py"), "w") as f:
             f.write("raise SystemExit(99)\n")
         for adapter, surface in ((self.code, "local"), (self.platform, "cloud")):
@@ -279,7 +268,6 @@ class Dispatch(Tree):
         self.assertIn('command: "qargi __guard --project alpha --roles review --class read-only"', out["definition"]["text"])
 
     def test_without_a_project_the_hook_names_only_the_class(self):
-        """The hook of an older member file, as guard_command of lib/agent.sh writes it with no project: the guard refuses its calls in a run."""
         for cls, hook in (("write", 'command: "qargi __guard"'), ("read-only", 'command: "qargi __guard --class read-only"')):
             with self.subTest(cls):
                 rc, out = run(CODE, "dispatch-local", {"member": "judge", "abilities": ["review"], "class": cls, "model": "haiku", "effort": "low"})
@@ -322,8 +310,6 @@ class Dispatch(Tree):
 
 
 class Barrier(unittest.TestCase):
-    """A run directory as `qargi local prepare` leaves it, the calls of tests/test_guard.py's Review, through the adapter."""
-
     def setUp(self):
         self.t = tempfile.mkdtemp(prefix="barrier.")
         self.addCleanup(shutil.rmtree, self.t, True)
@@ -342,7 +328,7 @@ class Barrier(unittest.TestCase):
         rc, out = self.check("read-only", "Edit", path=os.path.join(self.clone, "src", "a.go"))
         self.assertEqual((rc, out["decision"]), (0, "deny"))
         self.assertIn("review", out["reason"])
-        # A synthetic path outside every run. The test directory can itself be a member's writable TMP.
+        # the test directory can itself be a member's writable TMP, so use a path outside every run
         self.assertEqual(self.check("read-only", "Write", path="/nonexistent/elsewhere.txt")[1]["decision"], "deny")
 
     def test_a_read_only_member_may_not_redirect_into_the_clone_or_change_the_history(self):
@@ -394,9 +380,6 @@ class Barrier(unittest.TestCase):
 
 
 class AgentAdd(Tree):
-    """qargi agent add reaches the definition through the adapter the descriptor of the project's provider names. There is no default
-    provider: alpha, the project every member belongs to, names the shipped runtimes unless a test says otherwise."""
-
     def setUp(self):
         super().setUp()
         self.env = dict(os.environ, HOME=os.path.join(self.tmp, "home"), QARGI_CONF=os.path.join(self.tmp, "c"), QARGI_STATE=os.path.join(self.tmp, "s"),
@@ -447,8 +430,6 @@ class AgentAdd(Tree):
                 self.assertIn('command: "' + command + '"', out["definition"]["text"])
 
     def test_the_file_written_says_what_the_adapters_template_says(self):
-        """The member file is made from the renderers.agent data of claude-code, no longer by the adapter's dispatch-local; the template
-        (agents/member.md) stays for that verb. Both say the same: the same lines once the quotes the strict emitter leaves off are set aside."""
         def plain(text):
             return re.sub(r'(?m)^( *(?:- )?[A-Za-z]+: )"(.*)"$', r"\1\2", text)
         self.project()
@@ -499,21 +480,18 @@ class AgentAdd(Tree):
 
 
 class Derived(Tree):
-    """What was hardcoded for claude now follows the descriptor of the project's provider (models.provider; there is no default)."""
-
     def setUp(self):
         super().setUp()
         self.env = dict(os.environ, HOME=os.path.join(self.tmp, "home"), QARGI_CONF=os.path.join(self.tmp, "c"), QARGI_STATE=os.path.join(self.tmp, "s"))
         os.makedirs(os.path.join(self.env["HOME"]))
         os.makedirs(os.path.join(self.env["QARGI_CONF"], "projects"))
         os.makedirs(os.path.join(self.tmp, "bin"))
-        with open(os.path.join(self.tmp, "bin", "ant"), "w") as f:         # a fake ant: logged in, empty lists
+        with open(os.path.join(self.tmp, "bin", "ant"), "w") as f:
             f.write('#!/usr/bin/env bash\ncase "$1" in auth) exit 0;; *) echo "{}";; esac\n')
         os.chmod(os.path.join(self.tmp, "bin", "ant"), 0o755)
         self.env["PATH"] = os.path.join(self.tmp, "bin") + os.pathsep + self.env["PATH"]
 
     def other(self):
-        """A runtime (local) whose ids look nothing like the claude ones: its own catalog, the family zeta."""
         cat = json.loads(json.dumps(CATALOG))
         cat["family"] = "zeta"
         cat["pattern"] = "^zeta-[0-9]+$"
@@ -566,8 +544,8 @@ class Derived(Tree):
     def test_validate_follows_the_model_pattern_and_aliases_of_the_projects_provider(self):
         self.other()
         a, _ = self.answers("zeta")
-        self.assertEqual(self.validate(a)[0], 0)                      # the template names no model: nothing to refuse
-        a["roles"]["build"]["model"] = "claude-sonnet-5-5"            # another family's id does not fit zeta's pattern
+        self.assertEqual(self.validate(a)[0], 0)
+        a["roles"]["build"]["model"] = "claude-sonnet-5-5"
         rc, out = self.validate(a)
         self.assertEqual(rc, 1)
         self.assertIn("roles.build.model: a model id like zeta-2", out)
@@ -594,7 +572,7 @@ class Derived(Tree):
         self.assertEqual(rc, 0, out)
         self.assertIn("finding: models.provider is not set", out)
         a["roles"]["build"]["model"] = "gpt"
-        self.assertEqual(self.validate(a)[0], 0)      # a model that looks like an id: only the provider's own pattern could refuse it
+        self.assertEqual(self.validate(a)[0], 0)
         a["roles"]["build"]["model"] = "NOT AN ID"
         rc, out = self.validate(a)
         self.assertEqual(rc, 1)
@@ -608,7 +586,6 @@ class Derived(Tree):
                                capture_output=True, text=True, env=self.env)
             self.assertEqual(r.returncode, 0, r.stderr)
             return json.loads(r.stdout)
-        # no --provider: no provider is guessed, so no model and no models key are proposed
         a = detect()["answers"]
         self.assertNotIn("models", a)
         self.assertTrue(all("model" not in r for r in a["roles"].values()))
@@ -643,12 +620,12 @@ class Derived(Tree):
         with open(os.path.join(self.env["QARGI_CONF"], "projects", "zed.json"), "w") as f:
             json.dump(a, f)
         rc, out = self.qargi("provision", "plan", "--project", "zed", "--role", "build")
-        self.assertEqual(rc, 2)                                           # a name that is no runtime or family is a refusal (exit 2), not a failure
+        self.assertEqual(rc, 2)
         self.assertIn("no runtime or family 'nope' for the cloud surface", out)
 
 FIXTURES = os.path.join(HERE, "providers", "claude-platform", "start-session")
 sys.path.insert(0, os.path.join(HERE, "..", "lib", "conformance"))
-import validate  # noqa: E402
+import validate
 
 with open(os.path.join(ROOT, "lib", "providers", "adapter-schema.json")) as _f:
     SCHEMA = json.load(_f)
@@ -660,7 +637,6 @@ def fixture(name):
 
 
 def keys_anywhere(v):
-    """Every object key at any depth."""
     if isinstance(v, dict):
         return set(v) | set().union(*[keys_anywhere(x) for x in v.values()]) if v else set()
     if isinstance(v, list):
@@ -669,8 +645,6 @@ def keys_anywhere(v):
 
 
 class StartSession(Tree):
-    """start-session on the cloud surface builds the sessions-create body and makes no call: a pure request builder."""
-
     def req(self, **patch):
         r = fixture("worker.request")
         r.update(patch)
@@ -763,7 +737,7 @@ class StartSession(Tree):
         self.assertEqual(rc, 2)
         self.assertIn("100000", out["error"])
         self.assertIn("100000", err)
-        rc, _, _ = self.call(self.req(system="\u00e9" * 100000))          # characters, not bytes
+        rc, _, _ = self.call(self.req(system="\u00e9" * 100000))
         self.assertEqual(rc, 0)
 
     def test_a_read_only_base_or_profile_needs_the_acceptance(self):
@@ -801,7 +775,7 @@ class StartSession(Tree):
     def test_a_verified_barrier_on_cloud_needs_no_acceptance(self):
         def mutate(d):
             d["capabilities"]["read_only_barrier"] = {"value": "yes", "verified_on": "2026-10-31", "source": "test", "note": "a changed copy"}
-            d["barrier"] = {"kind": "adapter"}                                   # a claimed barrier needs one behind it, or the adapter refuses the definition
+            d["barrier"] = {"kind": "adapter"}
         self.definition("claude-platform", mutate)
         rc, out, _ = self.call(self.req(role="reviewer", profile="review"), adapter=self.platform)
         self.assertEqual(rc, 0, out)
@@ -844,8 +818,6 @@ class StartSession(Tree):
 
 
 class StartSessionSchema(unittest.TestCase):
-    """The request and the response of start-session, and the optional effort of provision, in lib/providers/adapter-schema.json."""
-
     def test_the_goldens_and_the_refusals_are_in_the_schema(self):
         for name in ("worker", "reviewer-accepted"):
             self.assertEqual(validate.problems(SCHEMA, "start-session", "request", fixture(name + ".request")), [])
@@ -859,7 +831,7 @@ class StartSessionSchema(unittest.TestCase):
         self.assertNotEqual(validate.problems(SCHEMA, "start-session", "request", dict(fixture("worker.request"), extra=1)), [])
         self.assertNotEqual(validate.problems(SCHEMA, "start-session", "request", {"surface": "cloud"}), [])
         body = fixture("worker.body")
-        body["agent"]["model"] = "claude-sonnet-5-5"                  # a plain string would reset the effort
+        body["agent"]["model"] = "claude-sonnet-5-5"
         self.assertNotEqual(validate.problems(SCHEMA, "start-session", "response", body), [])
 
     def test_provision_takes_an_optional_effort(self):

@@ -1,14 +1,4 @@
-"""Authority fixture for injected runner failures (not a production launch path).
-
-These unit cases assume unchanged refs; public Git comparison is exercised by
-test_attempt_integration. They still take the real lock and bind pending plans
-to the owning process, rather than bypassing lifecycle checks for tests.
-
-The outcome receipt fixtures below describe a run with every recorded fact,
-and plant the material a receipt must never copy: a token-like environment
-variable, a credential path, task text, report text and the names of the
-people a registry row may hold (PERSON).
-"""
+"""Fixture for injected runner failures: assumes unchanged refs, still takes the real lock; plants material a receipt must never copy."""
 import contextlib
 import ctypes
 import fcntl
@@ -33,20 +23,17 @@ REPORT_TEXT = "REPORT TEXT: what the member found"
 
 
 def dispatch(outcome, started, ended):
-    """An ended dispatch with fixed process identities; nothing probes them once it has ended."""
     return dict(started=started, runner=dict(pid=1, token="1"), member=dict(pid=2, token="2"),
                 ended=ended, outcome=outcome)
 
 
 def request(bindings):
-    """A prepared command request whose model alias differs from its model id."""
     return dict(schema=1, project="demo", runtime="fake", mode="command", role="build", **{"class": "write"},
                 selector=None, profile="build", base="worker", model="fake-alias", model_id="fake-model-1",
                 effort="high", binding={key: "a" * 64 for key in bindings})
 
 
 def manifest(secret=""):
-    """A member's manifest: DONE with exit status 0, one gate not run, two deviations, and text around them."""
     return dict(status="DONE", blocked_reason="", task=TASK_TEXT + " " + secret,
                 done=dict(command="check --token " + secret, exit_code=0, output_tail=REPORT_TEXT + " " + secret),
                 gates=[dict(name="lint", command="lint", result="pass", exit_code=0, verdict_line="0 problems " + secret),
@@ -55,13 +42,11 @@ def manifest(secret=""):
 
 
 def applied(run, secret=""):
-    """The lead's private record of a finished apply."""
     return dict(schema=1, run=run, src=run, branch="agent/example-change", base="a" * 40, status="done", steps=[],
                 tip="b" * 40, auth_line="applied by " + secret, npatch=1)
 
 
 def strings(value):
-    """("key"|"value", text) for every key and every string value of a decoded document."""
     if isinstance(value, dict):
         for key, item in value.items():
             yield "key", key
@@ -74,17 +59,12 @@ def strings(value):
 
 
 def looks_secret(text, planted=()):
-    """A value that names a secret, is a path or an address, or holds planted material."""
     return bool(SECRET_NAME.search(text) or text.startswith("/") or "://" in text
                 or any(item in text for item in planted))
 
 
 class ForkAfterEnumeration:
-    """Fork only after the caller captures /proc, then reap the listed leader.
-
-    All handshakes and child waits are bounded. The fixture temporarily becomes
-    a subreaper so cleanup does not depend on the host's orphan reaper.
-    """
+    """Fork only after the caller captured /proc, then reap the listed leader; subreaper for the duration, all waits bounded."""
     CODE = """import os, select, sys
 print('ready', flush=True)
 if not select.select([0], [], [], 10)[0] or not os.read(0, 1):
@@ -113,8 +93,7 @@ os._exit(0)
                                            stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                            bufsize=0, start_new_session=True, pass_fds=(gate,))
             self.pgid = self.leader.pid
-            # Lifecycle fixtures reserve descriptors 7 and 8; keep handshakes
-            # above them even while the caller acquires or releases its lock.
+            # Lifecycle fixtures reserve descriptors 7 and 8: keep handshakes above them.
             for name, mode in (('stdin', 'wb'), ('stdout', 'rb')):
                 stream = getattr(self.leader, name)
                 fd = fcntl.fcntl(stream.fileno(), fcntl.F_DUPFD_CLOEXEC, 20)
@@ -220,8 +199,6 @@ def wire(runtime):
 
 
 class _LookupAsRun:
-    """subprocess for lib/prepared_request.py, whose agent for lookups answer as they do in a run (as_run)."""
-
     def __getattr__(self, name):
         return getattr(subprocess, name)
 
@@ -235,9 +212,6 @@ class _LookupAsRun:
 
 
 def as_run(prepared_request):
-    """In a run, lib/prepared_request.py asks agent for from lib/local_run.py or lib/prepared_request.py, and agent for leaves the member box to
-    the verb that asks (request_lookup of lib/agent.sh): its answer has no `sandbox` key. A test that calls the module in its own process (python3
-    -I -c, a test file) is not one of those programs, so agent for probes the box and answers with the key, and the selection digest of the
-    request it makes or checks is not the one a run makes or checks. as_run(module) makes the module's lookups answer as they do in a run: the
-    box is still probed (a box that cannot hold the member still refuses), and the key is dropped from the answer."""
+    """In a test's own process the `agent for` answer has a `sandbox` key that a real run's does not, which changes the selection digest.
+as_run(module) probes the box as before and drops the key."""
     prepared_request.subprocess = _LookupAsRun()
