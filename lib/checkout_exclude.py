@@ -219,7 +219,7 @@ def preflight(where):
 
 
 def tracked(checkout, rels):
-    """A path is itself or a file below it, as given in rels; control characters are allowed."""
+    """The paths of rels that the repository tracks, themselves or a file below them; control characters are allowed."""
     if not rels:
         return []
     for r in rels:

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Claude Code hooks: hook.sh session-start [--project P] [--role lead] prints the SessionStart JSON; hook.sh subagent-start|... records one run event (supervise.py).
-# It always exits 0: a failure here must never block a session or an agent, so each part has a time limit and a part that fails is left out or named in one line.
+# Claude Code hooks: hook.sh session-start [--project P] [--role lead] [--runtime NAME] prints the SessionStart JSON; hook.sh subagent-start|... records one run event (supervise.py).
+# It exits 0 (2 only for a wrong call): a failure here must never block a session or an agent, so each part has a time limit and a part that fails is left out or named in one line.
 case ${1:-} in
   subagent-start|subagent-stop|tool-use|tool-failure|notification|stop-failure|pre-compact)
     python3 -I "$(dirname "$(readlink -f "$0")")/supervise.py" hook-event "$1" 2>/dev/null || true

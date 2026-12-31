@@ -1,5 +1,5 @@
 """The `qargi provider` verbs that make, change, check and remove the packs of the provider library; lib/provider.py hands them over.
-Every verb that writes is a plan first, applied only with its token while the content is what the plan showed; a pack with executables also needs --approve-exec
+Every verb that writes, but for check and its verification records, is a plan first, applied only with its token while the content is what the plan showed; a pack with executables also needs --approve-exec
 naming every one of them, since an approved executable runs with the user's rights. Import never enables a pack."""
 import contextlib
 import getpass

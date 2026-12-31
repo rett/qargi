@@ -2267,7 +2267,7 @@ def _merge(out, x, doc, prov, name):
 
 def compose(name, surface, project=None, extensions=None, root=None, library=None, conf=None, render=False, operation=None):
     """{definition (a copy), provenance {path: pack}, extensions, ignored [{extension, why}]}. An extension for another runtime or surface, or with unmet requires, is ignored;
-a key that two packs add is Conflict; a missing extension is Refused, an unsealed or changed one Drift. extensions=[...] composes exactly these, without a project."""
+a key that another extension or the runtime already has is Conflict; a missing extension is Refused, an unsealed or changed one Drift. extensions=[...] composes exactly these, without a project."""
     # only local rendering composes the project's extensions onto a runtime that is not the project's own
     if render and project and extensions is None:
         extensions = project_extensions(project, conf)
@@ -2902,7 +2902,7 @@ def _file_facts(path, what, program):
 
 
 def exec_info(project, name, executable=None, script=None, flags=(), clear=False, conf=None, root=None, library=None):
-    """{runtime, nothing, lines, labels, new}: the token is made of lines; new is null for --clear; nothing is a message when the stored record already says it."""
+    """{runtime, path, nothing, lines, labels, new}: the token is made of lines; new is null for --clear; nothing is a message when the stored record already says it."""
     import gated_answers
     import pwd
     runtime = _enabled_runtime(project, resolve_runtime(name, "local", root, library), None, conf, root, library)

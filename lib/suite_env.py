@@ -3,7 +3,7 @@
 A part that cannot be applied refuses the run with a code; nothing is silently skipped.
 suite_env.py run --decl DECL --waive PARTS --report FILE [--cpu-route no-scope --cpu-code CODE] [--skips FILE] -- COMMAND...: the command's exit status, 125 for a refusal;
 the verdict is read from the report (its `complete` key), never from the status alone. stage2 is not called by hand.
-probe --decl DECL: exit 0 when everything applies, 1 when a part refuses, 3 when the launcher itself failed.
+probe --decl DECL: exit 0 when everything applies, 1 when a part refuses, 3 when the launcher itself failed on the no-scope route.
 problems | normalise | hash | id DECL; loosens OLD NEW: exit 0 loosens, 1 plain, 2 invalid.
 approved get|set|check|forget NAME ... [--state DIR]: STATE/verify-env.json; exit 1 for no entry (check: not equal), 3 for a file that cannot be read, never taken for no entry."""
 import argparse

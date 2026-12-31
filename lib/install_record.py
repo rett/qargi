@@ -515,7 +515,7 @@ def apply(conf, text, force, say=None):
     for part in parts:
         part.state = {p: slot_state(p, t, part.old, force) for p, t in part.links}
         part.state.update({p: slot_state(p, None, part.old, force) for p, _, _ in part.copies})
-    # --force or not
+    # what the repository tracks is never written over or removed, --force or not
     for part in parts:
         if part.header.get("kind") == "project":
             old = [p for k, p, _ in (part.old.lines if part.old else []) if k in "LCfd"]
