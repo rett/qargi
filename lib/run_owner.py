@@ -33,7 +33,7 @@ def base():
 
 
 def half(kind, name):
-    import hashlib  # not at the top: the guard imports this module before every call
+    import hashlib  # here, as tempfile in write(), not at the top: the guard imports this module before every call
     return os.path.join(base(), kind, hashlib.sha256(name.encode("utf-8", "surrogateescape")).hexdigest() + ".json")
 
 

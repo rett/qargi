@@ -38,8 +38,8 @@ root=$(python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import paths;
 live_state=$(python3 -I -c 'import os, sys; sys.path.insert(0, sys.argv[1]); import paths; print(os.path.join(paths.live_root(), "state"))' "$lib")
 [ -d "$live_state" ] || ( umask 077; mkdir -p "$live_state" ) || fail "could not make $live_state; the installed checkout is not changed"
 audit() { DA_STATE=$live_state audit_log upgrade "$1"; }
-# Held to the end of install.sh, so that all the token is made from is read after the wait. The git that writes gets the descriptor closed (8>&-):
-# its maintenance may go on in the background.
+# Taken before the runtimes, the checkout, the target and its signature are read, so that the token is made of what is there after the wait, and held to
+# the end of install.sh. The git that writes gets the descriptor closed (8>&-): its maintenance may go on in the background.
 if [ -n "$PLAN_ARG" ]; then
   lock=$live_state/upgrade.lock
   lock_open 8 "$lock" || fail "could not take the lock $lock: the flock command (util-linux) is not installed; the installed checkout is not changed"
@@ -288,7 +288,7 @@ else
   echo "upgraded $root to $label $(g rev-parse --short "$new_sha") from $(g rev-parse --short "$cur_sha") (without the owner's words: every condition held)"
   echo "the way back: $back   (store the rule upgrade=ask with it, or the next upgrade goes forward again)"
 fi
-exec 8>&-
+exec 8>&-   # what follows only reads and reports: nothing in it makes a finished upgrade fail
 # doctor --stored answers 0, or 1 on a failure; any other status, or no output, is a check that did not run (a version without --stored, for one).
 # The limit is more than twice what doctor gives one of its verbs, so that one slow verb does not end the check. timeout puts the check in a process
 # group of its own, which the interrupt key does not reach, so the interrupt is passed on.

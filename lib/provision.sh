@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Provision the cloud resources of a qargi instance and register it: provision.sh plan|apply|add-reference NAME [options].
-# plan changes nothing in the cloud; apply needs --plan and --approved. The rendered files and claude-lock.json stay in the state directory.
+# plan changes nothing in the cloud; apply needs --asked, --plan and --approved. The rendered files and claude-lock.json stay in the state directory.
 . "$(dirname "$0")/lib.sh"
 
 here=$(dirname "$(readlink -f "$0")")

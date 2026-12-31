@@ -79,7 +79,7 @@ start_with_repo() {   # name [credential-file] -> session id, or with QARGI_DRY_
   printf '%s' "$body" | ant beta:sessions create 2>/dev/null | jq -r '.id // empty'
 }
 
-# A session of a base takes the model, the effort and the system prompt of a role of its class instead of the agent's own; the prompt comes
+# A session of a base started with --role takes the model, the effort and the system prompt of a role of its class instead of the agent's own; the prompt comes
 # from qargi's own files, never from the task text.
 is_base_inst() { local r=${1#*-}; [ "$r" != "$1" ] && is_base "$r"; }
 

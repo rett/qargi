@@ -293,7 +293,7 @@ if [ "$mode" = user ]; then
     # shellcheck disable=SC2086  # the names are words
     refuse "qargi: install.sh: the installed runtimes ($(commas $recorded)) come from $REC_ROOT ($REC_SOURCE); this run would install $runtime from $newroot ($how) and leave $(commas $others) behind. Run install.sh --user${copy:+ --copy} without --runtime to move them all; nothing was changed"
   fi
-  # a copy rewrites the tool copy every runtime's skills come from
+  # a copy rewrites the tool copy, so the skills of every recorded runtime are copied again with it
   if [ -n "$copy" ]; then for r in $recorded; do case " $runs " in *" $r "*) ;; *) runs="$runs $r";; esac; done; fi
 fi
 keep=''
