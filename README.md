@@ -37,7 +37,7 @@ tasks need a coding agent of your own: Claude Code and Codex are included, and a
 
 - The agent's copy stops an ordinary push. That is an obstacle, not a proof: the agent runs as your user.
   [Safety and its limits](docs/members-and-providers/README.md#what-the-guard-is).
-- The task check runs without network, and sees none of your files but the committed ones
+- The task check runs without network, and sees nothing of your home directory but the committed files
   ([how to make a check run there](docs/flow/task-check.md#the-sandbox)).
 - A passing record says that your declared checks passed on exactly the recorded files, and nothing about other checks.
 - qargi is before version 1.0: commands can still change between releases ([changelog](CHANGELOG.md)).
