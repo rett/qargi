@@ -3,7 +3,7 @@
 # described once, in lib/commands.py; that description drives `qargi help`, the manual page (man/qargi.1) and the
 # bash completion (completions/qargi.bash). Add a flag to a script and describe it there; tests/test_help.py checks.
 set -eu
-root=$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)
+root=$(readlink -f "$0"); root=${root%/*/*}; root=${root:-/}
 lib=$root/lib
 
 # help and provider are imported, not run as scripts, for the same reason as the guard below; lib/lib.sh holds this text too (pymod MODULE ARGS...)
