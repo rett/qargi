@@ -1,6 +1,7 @@
 # shellcheck shell=bash source=../lib.sh
 # Group W of check-record/1: the clean check and ignored files (spec 6.5). W03 to W06 run under profile none,
 # since a sandboxed clone's .git is read-only. w_run SANDBOX LINE...: run S1 with these checks; sets D, K, KR.
+# w_jeq FILE PTR WANT: one field of a record; w_records: the record files; w_fail STEP WHY, w_pass: how the call ended.
 
 w_run() {
   local sb=$1; shift
