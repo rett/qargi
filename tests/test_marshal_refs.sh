@@ -1,24 +1,5 @@
 #!/usr/bin/env bash
-# qargi marshal, slice 2: the shared refs backend (refs/qargi/r2/features/NAME on the project's origin). Written from the SPEC of the
-# feature, not from its code. Everything is local: a scratch bare origin in a temp dir, several "machines" (each with its own
-# HOME, QARGI_CONF, QARGI_STATE and clone of that origin), and a git shim first on PATH that logs every push and fetch qargi runs
-# (and can delay them, or run a command right after a fetch, to make a race deterministic). Time is injected: the taker's own
-# monotonic clock with QARGI_MARSHAL_MONO (seconds), the wall clock with QARGI_MARSHAL_NOW. Nothing leaves the temp dir.
-# Run: tests/test_marshal_refs.sh
-#
-# Interfaces beyond the spec's wording that this test ASSUMES (the commit message of this file lists them as well):
-#   - `qargi marshal enable` with neither --plan nor --approved prints a line `plan token: TOK` (like `project new`); applying
-#     is `enable --plan TOK --approved WORDS`; either of the two missing, or a wrong token, is refused (exit nonzero).
-#   - `qargi marshal disable` takes no option, exits 0 and audits `marshal:disable`.
-#   - a refused enable/disable or mutating verb inside a member run exits 2 and says "member" on stderr; a member run is the
-#     current directory at or below a directory holding the files `ability` and `refs.before`.
-#   - the local record of a claim not yet pushed has `.state == "provisional"`; it is not provisional afterwards.
-#   - the cache of the remote refs is the repository's own refs/refs/qargi/* (the fetch refspec +refs/qargi/*:refs/qargi/*).
-#   - a remote record or ref that is ignored is named in a stderr warning (the word "warning" and the ref's last name).
-#   - `qargi marshal status ... --no-fetch` exists (the session hook uses it).
-#   - `python3 -I lib/marshal_refs.py push-check REF` exits 0 for a ref marshal_push may push and 2 for any other, running no git.
-#   - the "remote not checked" notice is printed on stdout or stderr; offline, a claim exits whatever it likes but stays
-#     provisional, and the next mutating verb (renew) completes it or drops it.
+# qargi marshal's shared refs backend, against a scratch bare origin and a git shim; time is injected with QARGI_MARSHAL_MONO and QARGI_MARSHAL_NOW.
 set -u
 cd "$(dirname "$0")/.." || exit 1
 # shellcheck source=hermetic.sh
@@ -27,61 +8,57 @@ T=$(mktemp -d); fail=0; DA=$PWD/bin/qargi; TOOL=$PWD
 trap 'jobs -p | xargs -r kill 2>/dev/null; rm -rf "$T" "$HERMETIC"' EXIT
 # shellcheck source=fixtures.sh
 . tests/fixtures.sh
-cd "$T" || exit 1   # not below the checkout: when that is a member's run directory, the verbs that are the lead's refuse
+cd "$T" || exit 1   # not below the checkout: when that is a member's run directory, the lead's verbs refuse
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.net GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.net
 export QARGI_PROJECT=app
 unset GIT_TERMINAL_PROMPT
 REALGIT=$(command -v git)
-git() { "$REALGIT" "$@"; }                 # the test's own git is never logged or delayed by the shim
+git() { "$REALGIT" "$@"; }
 ORIGIN=$T/origin.git; LOG=$T/shim.log; : > "$LOG"
 mkdir -p "$T/m" "$T/shimbin" "$T/slow" "$T/hooks"
 WORDS="the shared refs are fine for this project"
 
-# --- the git shim: logs push, fetch, pull, ls-remote and clone as `SUB<TAB>prompt=<GIT_TERMINAL_PROMPT><TAB>cwd<TAB>args after SUB`; it hangs the verbs
-# listed in $T/slow/KEY and runs $T/hooks/KEY once right after that machine's next fetch (KEY: the machine's HOME with / as _)
+# the shim logs `SUB<TAB>prompt<TAB>cwd<TAB>args`; hangs the verbs in $T/slow/KEY, runs $T/hooks/KEY after the next fetch
 git_shim "$T/shimbin" "$LOG" "$REALGIT" "$T"
 export PATH=$T/shimbin:$PATH
-nsub() { local n; n=$(grep -c "^$1	" "$LOG" 2>/dev/null); echo "${n:-0}"; }   # count of logged pushes / fetches
+nsub() { local n; n=$(grep -c "^$1	" "$LOG" 2>/dev/null); echo "${n:-0}"; }
 nall() { wc -l < "$LOG"; }
 
-# --- the origin, seeded from a scratch repository, and the machines
 make_origin "$ORIGIN"
-# XE MACHINE [VAR=val...] ARGS...: qargi as that machine, output in $T/o and $T/e, the exit status returned
+# XE MACHINE [VAR=val...] ARGS...: output in $T/o and $T/e
 XE() {
   local m=$1; shift; local -a ev=()
   while [[ ${1:-} =~ ^[A-Z_]+= ]]; do ev+=("$1"); shift; done
   env HOME="$T/m/$m/home" QARGI_CONF="$T/m/$m/c" QARGI_STATE="$T/m/$m/s" "${ev[@]}" "$DA" "$@" >"$T/o" 2>"$T/e"
 }
-S() { echo "$T/m/$1/s"; }                  # the state directory of a machine
-fb() { local n d; for n in "$@"; do for d in "$T"/m/*; do git -C "$d/app" branch "feature/$n" develop; done; done; }   # the branch on every machine
-en() { # MACHINE: switch the machine to the refs backend the way an owner does (plan, then apply with the token and words)
+S() { echo "$T/m/$1/s"; }
+fb() { local n d; for n in "$@"; do for d in "$T"/m/*; do git -C "$d/app" branch "feature/$n" develop; done; done; }
+en() {
   local tk; XE "$1" marshal enable; tk=$(sed -n 's/^plan token: \([0-9a-f]*\).*/\1/p' "$T/o")
   XE "$1" marshal enable --plan "$tk" --approved "$WORDS"
 }
 OG() { git --git-dir="$ORIGIN" "$@"; }
-oref() { OG rev-parse -q --verify "$1" 2>/dev/null || echo none; }          # an origin ref's oid, or none
+oref() { OG rev-parse -q --verify "$1" 2>/dev/null || echo none; }
 ocount() { OG rev-list --count "$1" 2>/dev/null || echo 0; }
-orec() { OG cat-file -p "$1:record.json" 2>/dev/null; }                    # the record at a ref of the origin
-lref() { git -C "$T/m/$1/app" for-each-ref "$2"; }                          # a machine's local refs
-hook_after_fetch() { # TARGET SRC ARGS...: right after TARGET's next fetch, run qargi as SRC with ARGS
+orec() { OG cat-file -p "$1:record.json" 2>/dev/null; }
+lref() { git -C "$T/m/$1/app" for-each-ref "$2"; }
+hook_after_fetch() {
   local t=$1 s=$2; shift 2
   { printf 'env HOME=%q QARGI_CONF=%q QARGI_STATE=%q QARGI_PROJECT=app %q' "$T/m/$s/home" "$T/m/$s/c" "$T/m/$s/s" "$DA"; printf ' %q' "$@"; echo; } > "$T/hooks/$(printf '%s' "$T/m/$t/home" | tr / _)"
 }
-slow() { printf '%s\n' "$2" > "$T/slow/$(printf '%s' "$T/m/$1/home" | tr / _)"; }       # SLOW MACHINE "fetch push": those git verbs hang
+slow() { printf '%s\n' "$2" > "$T/slow/$(printf '%s' "$T/m/$1/home" | tr / _)"; }
 unslow() { rm -f "$T/slow/$(printf '%s' "$T/m/$1/home" | tr / _)"; }
 
 make_machine a; make_machine b
 fb off0 f1 f2 f3 f4 f5 r6 r8 r8u tk tw1 tw2 tb fin fintag fa off1 off2 off3 gh1 loc1 mr1 pc1
 TTL=900
 
-# ============================================================ (1) off by default
 XE a marshal claim off0 --as alice --goal local; rc=$?
 [ $rc = 0 ] && ok "default: a claim works in the local mode" || no "SPEC default claim must work locally (rc=$rc): $(out)"
 [ -z "$(OG for-each-ref refs/qargi)" ] && [ -z "$(lref a refs/qargi)" ] && [ "$(nsub push)" = 0 ] \
   && ok "default: no refs/qargi on the origin or locally and the git shim logged no push" \
   || no "SPEC default: marshal is local until enabled; origin: $(OG for-each-ref refs/qargi); local: $(lref a refs/qargi); pushes: $(nsub push)"
 
-# ============================================================ (2) enable
 XE a marshal enable; tk=$(sed -n 's/^plan token: \([0-9a-f]*\).*/\1/p' "$T/o")
 [ -n "$tk" ] && ok "enable: without options it prints the plan and a plan token" || no "SPEC enable: a plan token line 'plan token: TOK' is expected without --plan/--approved: $(out)"
 EN=$(S a)/marshal/app.enabled
@@ -110,7 +87,6 @@ XE a project set app marshal.lease_minutes 15; rc=$?
 [ $rc = 0 ] && ok "project set: marshal.lease_minutes is still allowed" || no "SPEC project set marshal.lease_minutes must stay allowed (rc=$rc): $(out)"
 en b
 
-# ============================================================ (3) the claim is one commit with record.json only
 XE a marshal claim f1 --as alice --goal "ship the thing"; rc=$?
 [ $rc = 0 ] && ok "claim: exit 0 with the refs backend" || no "claim f1 (rc=$rc): $(out)"
 F1=refs/qargi/r2/features/f1
@@ -120,14 +96,12 @@ orec $F1 | jq -e '.feature == "f1" and .lead.id == "alice" and .goal == "ship th
   && ok "claim: the pushed record is led by alice and is not provisional" || no "SPEC claim record: $(orec $F1)"
 F1_A=$(oref $F1)
 
-# ============================================================ (4) a plain fetch does not bring refs/qargi, marshal status does
 git -C "$T/m/b/app" fetch -q origin
 [ -z "$(lref b refs/qargi)" ] && ok "fetch: a plain git fetch on machine B does not bring refs/qargi" || no "plain fetch brought refs/qargi: $(lref b refs/qargi)"
 XE b marshal status f1 --as bob; rc=$?
 [ $rc = 0 ] && grep -q alice <(out) && ok "status on B shows the record of f1 (lead alice)" || no "SPEC status on B must fetch refs/qargi and show f1 led by alice (rc=$rc): $(out)"
 [ "$(git -C "$T/m/b/app" rev-parse -q --verify "$F1" 2>/dev/null)" = "$F1_A" ] && ok "status: B's cache is the repository's own refs/qargi/r2/features/f1" || no "SPEC status: refs/qargi/r2/features/f1 in B's repository should equal the origin's"
 
-# ============================================================ (5) one commit per update, linear
 prev=$(oref $F1); okc=1
 for step in "set f1 --as alice --goal g2" "set f1 --as alice --note n1" "renew f1 --as alice" "set f1 --as alice --status blocked" "set f1 --as alice --plan p1"; do
   cnt=$(ocount $F1)
@@ -141,7 +115,6 @@ for step in "set f1 --as alice --goal g2" "set f1 --as alice --note n1" "renew f
 done
 [ $okc = 1 ] && [ -z "$(OG rev-list --merges $F1)" ] && ok "updates: five updates are five commits, each the child of the last (linear)" || no "SPEC updates linear (merges: $(OG rev-list --merges $F1 2>&1))"
 
-# ============================================================ (6) deterministic race: stale cache
 XE b marshal status --all --brief >/dev/null
 XE a marshal claim r6 --as alice; rc=$?; [ $rc = 0 ] || no "setup r6 claim by alice (rc=$rc): $(out)"
 R6=$(oref refs/qargi/r2/features/r6)
@@ -149,7 +122,6 @@ XE b marshal claim r6 --as bob; rc=$?
 [ $rc = 1 ] && grep -q "led by" <(out) && grep -q alice <(out) && [ "$(oref refs/qargi/r2/features/r6)" = "$R6" ] && [ "$R6" != none ] \
   && ok "race: B (stale cache) claims after A: exit 1, 'led by alice', the origin keeps A's oid" || no "SPEC race: rc=$rc, origin $(oref refs/qargi/r2/features/r6) vs $R6: $(out)"
 
-# ============================================================ (7) parallel race: 8 claims released together
 RACERS="z1 z2 z3 z4 z5 z6 z7 z8"
 make_machine z1; en z1 || true; for m in ${RACERS#z1 }; do clone_machine z1 "$m"; done   # z2..z8 are copies of the enabled z1
 fb race
@@ -177,7 +149,6 @@ done
 winner=$(orec refs/qargi/r2/features/race | jq -r '.lead.id // "none"')
 case $winner in u[1-8]) ok "parallel race: the record's lead is one of the claimants ($winner)";; *) no "SPEC parallel race: the record's lead is $winner";; esac
 
-# ============================================================ (8) CAS: someone pushes between the fetch and the push
 XE b marshal status --all --brief >/dev/null
 hook_after_fetch b a marshal claim r8 --as alice
 XE b marshal claim r8 --as bob; rc=$?
@@ -186,7 +157,7 @@ R8=$(oref refs/qargi/r2/features/r8)
   && [ $rc = 1 ] && grep -q "led by" <(out) \
   && ok "CAS (create): A creates the ref between B's fetch and B's push; B refuses (exit 1, 'led by'), origin unchanged by B" || no "SPEC CAS create: rc=$rc, origin $(orec refs/qargi/r2/features/r8), count $(ocount refs/qargi/r2/features/r8): $(out)"
 XE b marshal check r8 --as bob; [ $? = 1 ] && ok "CAS (create): B holds no provisional lead afterwards" || no "SPEC CAS: B's check of r8 must refuse (led by alice): $(out)"
-# the update: B takes over a stale lead, A renews between B's fetch and push
+
 XE a marshal claim r8u --as alice >/dev/null 2>&1
 XE b QARGI_MARSHAL_MONO=0 marshal status r8u --as bob >/dev/null
 hook_after_fetch b a marshal renew r8u --as alice
@@ -195,7 +166,6 @@ if [ $rc = 1 ] && [ "$(ocount refs/qargi/r2/features/r8u)" = 2 ] && [ "$(orec re
   ok "CAS (update): A renews between B's fetch and B's push; the takeover is refused and the origin keeps A's two commits"
 else no "SPEC CAS update: rc=$rc, count $(ocount refs/qargi/r2/features/r8u), lead $(orec refs/qargi/r2/features/r8u | jq -r .lead.id): $(out)"; fi
 
-# ============================================================ (9) takeover on the taker's monotonic clock
 XE a marshal claim tk --as alice --goal t >/dev/null 2>&1
 TK0=$(oref refs/qargi/r2/features/tk)
 XE b QARGI_MARSHAL_MONO=0 marshal status tk --as bob >/dev/null
@@ -217,7 +187,7 @@ XE b QARGI_MARSHAL_MONO=$((TTL + TTL + 1)) marshal takeover tk --as bob --approv
 [ "$rc_to" = 0 ] && jq -e --arg w "$WORDS" 'select(.verb == "marshal:takeover" and .approved == $w)' "$(S b)/audit.log" >/dev/null 2>&1 \
   && ok "takeover: an audit line marshal:takeover with the words" || no "SPEC takeover audit line: $(cat "$(S b)/audit.log" 2>&1)"
 TK2=$(oref refs/qargi/r2/features/tk)
-# a lead's wall clock is never compared with another machine's
+
 XE a QARGI_MARSHAL_NOW=$(( $(date +%s) - 86400 )) marshal claim tw1 --as alice >/dev/null 2>&1
 TW1=$(oref refs/qargi/r2/features/tw1)
 XE b QARGI_MARSHAL_MONO=0 marshal status tw1 --as bob >/dev/null
@@ -227,7 +197,7 @@ XE a QARGI_MARSHAL_NOW=$(( $(date +%s) + 86400 )) marshal claim tw2 --as alice >
 XE b QARGI_MARSHAL_MONO=0 marshal status tw2 --as bob >/dev/null
 XE b QARGI_MARSHAL_MONO=$((TTL + 1)) marshal takeover tw2 --as bob --approved "$WORDS"; rc=$?
 [ $rc = 0 ] && [ "$(orec refs/qargi/r2/features/tw2 | jq -r .lead.id)" = bob ] && ok "wall clock: A's clock a day in the FUTURE does not keep the lease alive for B" || no "SPEC wall clock must not matter (rc=$rc): $(out)"
-# a changed boot id resets the timer
+
 XE a marshal claim tb --as alice >/dev/null 2>&1
 TB=$(oref refs/qargi/r2/features/tb)
 XE b QARGI_MARSHAL_MONO=0 marshal status tb --as bob >/dev/null
@@ -240,7 +210,6 @@ XE b QARGI_MARSHAL_MONO=$((TTL + 1 + TTL - 1)) marshal takeover tb --as bob --ap
 XE b QARGI_MARSHAL_MONO=$((TTL + 1 + TTL + 1)) marshal takeover tb --as bob --approved "$WORDS"; rc=$?
 [ $rc = 0 ] && ok "boot id: and succeeds after the ttl from the reset" || no "SPEC takeover after the reset ttl (rc=$rc): $(out)"
 
-# ============================================================ (10) lost lease: A, after B's takeover of tk
 for v in "set tk --as alice --note mine" "renew tk --as alice" "finish tk --as alice"; do
   # shellcheck disable=SC2086  # the words of a verb
   XE a marshal $v; rc=$?
@@ -248,7 +217,6 @@ for v in "set tk --as alice --note mine" "renew tk --as alice" "finish tk --as a
     && ok "lost lease: A's '$v' exits 1 and leaves the origin untouched" || no "SPEC lost lease '$v': rc=$rc, origin $(oref refs/qargi/r2/features/tk) vs $TK2, done: $(oref refs/qargi/r2/done/tk): $(out)"
 done
 
-# ============================================================ (11) finish
 XE a marshal claim fin --as alice >/dev/null 2>&1; XE a marshal set fin --as alice --note two >/dev/null 2>&1
 XE b marshal status --all --brief >/dev/null
 LASTFIN=$(oref refs/qargi/r2/features/fin)
@@ -257,14 +225,14 @@ XE a marshal finish fin --as alice; rc=$?
   && ok "finish: features/fin is gone and done/fin is a child of the last feature commit" || no "SPEC finish (rc=$rc): features $(oref refs/qargi/r2/features/fin), done parent $(OG rev-parse -q --verify refs/qargi/r2/done/fin^ 2>&1) vs $LASTFIN: $(out)"
 XE b marshal status --all --brief >/dev/null
 [ -z "$(lref b refs/qargi/r2/features/fin)" ] && [ -n "$(lref b refs/qargi/r2/done/fin)" ] && ok "finish: B's next fetch prunes features/fin and brings done/fin" || no "SPEC fetch +refs/qargi/*:refs/qargi/* --prune; B has: $(lref b refs/qargi/ | grep fin)"
-# a record goes alone: push.followTags of the owner's git does not send an annotated tag along with it
+
 XE a marshal claim fintag --as alice >/dev/null 2>&1
 git -C "$T/m/a/app" config push.followTags true; git -C "$T/m/a/app" tag -a -m x follows refs/qargi/r2/features/fintag 2>"$T/e"
 XE a marshal set fintag --as alice --note two; rc=$?
 [ $rc = 0 ] && git -C "$T/m/a/app" rev-parse -q --verify refs/tags/follows >/dev/null && [ "$(oref refs/tags/follows)" = none ] \
   && ok "a record goes alone: no tag follows it to the origin" || no "a tag must not follow a record (rc=$rc, tag $(oref refs/tags/follows)): $(out)"
 git -C "$T/m/a/app" config --unset push.followTags; git -C "$T/m/a/app" tag -d follows >/dev/null 2>&1
-# atomic: a pre-receive hook that rejects done/* leaves both refs as they were
+
 XE a marshal claim fa --as alice >/dev/null 2>&1
 FA=$(oref refs/qargi/r2/features/fa)
 cat > "$ORIGIN/hooks/pre-receive" <<'HOOK'
@@ -278,8 +246,7 @@ XE a marshal finish fa --as alice; rc=$?
   && ok "finish: atomic: when done/fa is rejected, features/fa stays (exit $rc)" || no "SPEC finish is ONE push --atomic (rc=$rc): features $(oref refs/qargi/r2/features/fa), done $(oref refs/qargi/r2/done/fa): $(out)"
 rm -f "$ORIGIN/hooks/pre-receive"
 
-# ============================================================ (12) offline
-XE b marshal status --all --brief >/dev/null            # B's cache is warm
+XE b marshal status --all --brief >/dev/null
 slow a fetch; slow b fetch
 cat > "$ORIGIN/hooks/pre-receive" <<'HOOK'
 #!/bin/sh
@@ -307,7 +274,7 @@ grep -q "app off1 verb=claim remote=origin" "$(S a)/audit.log" && ok "offline: t
 [ "$(jq -r '.state // ""' "$(S a)/features/app-off1.json" 2>/dev/null)" = provisional ] && [ "$(oref refs/qargi/r2/features/off1)" = none ] \
   && ok "offline: the claim stays provisional locally and nothing reached the origin" || no "SPEC offline claim is provisional: $(cat "$(S a)/features/app-off1.json" 2>&1), origin $(oref refs/qargi/r2/features/off1)"
 unslow a; unslow b; rm -f "$ORIGIN/hooks/pre-receive"
-# the hook of the killed push ends (and rejects) before the origin is used again
+# the hook of the killed push must end before the origin is used again
 touch "$ORIGIN/hook.release"; if [ -e "$ORIGIN/hook.started" ]; then wait_until '[ -e "$ORIGIN/hook.done" ]' 10; fi
 XE a marshal renew off1 --as alice; rc=$?
 [ $rc = 0 ] && [ "$(orec refs/qargi/r2/features/off1 | jq -r .lead.id)" = alice ] && [ "$(jq -r '.state // ""' "$(S a)/features/app-off1.json" 2>/dev/null)" != provisional ] \
@@ -321,7 +288,6 @@ XE a marshal renew off2 --as alice; rc=$?
 [ $rc = 1 ] && grep -q bob <(out) && [ "$(orec refs/qargi/r2/features/off2 | jq -r .lead.id)" = bob ] && [ "$(jq -r '.lead.id // "none"' "$(S a)/features/app-off2.json" 2>/dev/null || echo none)" != alice ] \
   && ok "offline: a provisional claim that B won meanwhile is dropped on A's next verb" || no "SPEC provisional claim dropped when B claimed (rc=$rc): $(out); local: $(cat "$(S a)/features/app-off2.json" 2>&1)"
 
-# ============================================================ (14) member refusal
 mkdir -p "$T/run/work"; echo build > "$T/run/ability"; : > "$T/run/refs.before"
 n_all=$(nall); good=1
 for v in "claim mr1 --as alice" "set mr1 --as alice --note x" "renew f1 --as alice" "release f1 --as alice --note n" "take f1 --as alice" "takeover f1 --as alice --approved w" "finish f1 --as alice" "enable --approved w" "disable"; do
@@ -332,8 +298,7 @@ done
 [ $good = 1 ] && [ "$(nall)" = "$n_all" ] && ok "member: mutating verbs, enable and disable exit 2 and run no git push or fetch" || { [ $good = 1 ] && no "SPEC member run: the shim logged $(( $(nall) - n_all )) git calls"; }
 [ -f "$EN" ] && [ "$(oref refs/qargi/r2/features/mr1)" = none ] && ok "member: still enabled, nothing created" || no "member run changed something"
 n_all=$(nall); good=1
-# check f1 is asked as its lead: for anyone else it refuses (exit 1) while alice's lease is live, and whether it is live then depended on how long the host
-# had been up (the lease runs on the real monotonic clock here), which made this fail on a freshly started CI machine
+# f1 is checked as its lead: for others the answer depends on host uptime, as the lease runs on the real monotonic clock
 for v in "status f1" "status --all" "status --all --brief" "status f1 --json" "check" "check f1 --as alice"; do
   # shellcheck disable=SC2086  # the words of a verb
   ( cd "$T/run/work" && XE a marshal $v ); rc=$?
@@ -341,7 +306,6 @@ for v in "status f1" "status --all" "status --all --brief" "status f1 --json" "c
 done
 [ $good = 1 ] && [ "$(nall)" = "$n_all" ] && ok "member: read verbs exit 0 on the cache, without fetch or push" || { [ $good = 1 ] && no "SPEC member run read verbs ran git ($(( $(nall) - n_all )) calls)"; }
 
-# ============================================================ (15) the push ref check
 PC=(python3 -I "$TOOL/lib/marshal_refs.py" push-check)
 n_all=$(nall)
 "${PC[@]}" refs/qargi/r2/features/f1 >"$T/o" 2>"$T/e"; rcv=$?
@@ -358,15 +322,13 @@ else
   no "SPEC push-check cannot judge the hostile names until the valid ones pass (module lib/marshal_refs.py: $(ls "$TOOL/lib/marshal_refs.py" 2>&1))"
 fi
 
-# ============================================================ (16) hostile remote records
-# hookrun MACHINE SID: the session hook as that machine, in $hk, its wall time in $HK_SECS. The hook reads the marshal with a 5 s budget and drops
-# the block when the read is cut off, which a loaded machine (the suite's parallel shards) makes happen; the test gives it 60 s so it checks the output, not the clock.
+# the hook cuts its marshal read after 5 s and drops the block; 60 s so a loaded machine does not fail this
 hookrun() {
   local t0=$EPOCHREALTIME
   hk=$(printf '{"session_id":"%s"}' "$2" | env HOME="$T/m/$1/home" QARGI_CONF="$T/m/$1/c" QARGI_STATE="$T/m/$1/s" QARGI_HOOK_MARSHAL_SECS=60 bash "$TOOL/lib/hook.sh" session-start --project app 2>/dev/null)
   HK_SECS=$(awk -v a="$t0" -v b="$EPOCHREALTIME" 'BEGIN { printf "%.1f", b - a }')
 }
-# hookwhy MACHINE: what to print when a hook assertion fails: how long the hook took and how long the status call it makes takes now
+# how long the hook and its status call take, for a failed assertion
 hookwhy() {
   local t0=$EPOCHREALTIME
   XE "$1" marshal status --all --brief --no-fetch >/dev/null
@@ -375,11 +337,11 @@ hookwhy() {
 VALID() { jq -nc --arg f "$1" '{record:2, feature:$f, project:"app", status:"active", goal:"hostile", rev:1, lead:{id:"mallory", instance:"0123456789abcdef0123456789abcdef", since:"2026-01-01T00:00:00Z"}, renewed_at:"2026-01-01T00:00:00Z", updated_at:"2026-01-01T00:00:00Z"}'; }
 blob() { printf '%s' "$1" | OG hash-object -w --stdin; }
 tree() { while [ $# -gt 0 ]; do printf '%s %s %s\t%s\n' "$1" "$2" "$3" "$4"; shift 4; done | OG mktree; }
-plant() { local c; c=$(OG commit-tree -m hostile "$2") && OG update-ref "$1" "$c"; }   # plant REF TREE
+plant() { local c; c=$(OG commit-tree -m hostile "$2") && OG update-ref "$1" "$c"; }
 good_blob() { blob "$(VALID "$1")"; }
 HOSTILE=''
-plant refs/qargi/r2/features/hgood "$(tree 100644 blob "$(blob "$(VALID hgood | jq -c '.lead.id = "carol"')")" record.json)"   # the one valid record among them
-for bad in Bad_Name a--b -dash x/y; do   # bad names, valid records
+plant refs/qargi/r2/features/hgood "$(tree 100644 blob "$(blob "$(VALID hgood | jq -c '.lead.id = "carol"')")" record.json)"
+for bad in Bad_Name a--b -dash x/y; do
   plant "refs/qargi/r2/features/$bad" "$(tree 100644 blob "$(good_blob "$bad")" record.json)"; HOSTILE="$HOSTILE refs/qargi/r2/features/$bad"
 done
 plant refs/qargi/r2/features/hnorec "$(tree 100644 blob "$(blob x)" other.txt)"
@@ -409,11 +371,10 @@ printf '%s' "$hk" | jq -e '.hookSpecificOutput.additionalContext | strings' >/de
   && ok "hostile: the session hook still prints valid JSON, without the hostile records" || no "SPEC hostile: hook JSON: ${hk:0:300} ($(hookwhy b))"
 for r in $HOSTILE refs/qargi/r2/features/hgood; do OG update-ref -d "$r"; done
 
-# ============================================================ (17) read verbs never push
 XE a marshal claim gh1 --as alice >/dev/null 2>&1
 GH=$(oref refs/qargi/r2/features/gh1)
-git -C "$T/m/a/app" branch -q -D feature/gh1                        # the branch is gone: a ghost, which the local mode fixes on a read
-slow a "fetch push"; XE a QARGI_REMOTE_TIMEOUT=1 marshal claim off3 --as alice --assume-unreachable-ok >/dev/null 2>&1; unslow a   # a provisional claim waits
+git -C "$T/m/a/app" branch -q -D feature/gh1
+slow a "fetch push"; XE a QARGI_REMOTE_TIMEOUT=1 marshal claim off3 --as alice --assume-unreachable-ok >/dev/null 2>&1; unslow a
 np=$(nsub push); good=1
 for who in a b; do
   for v in "status gh1" "status --all" "status --all --brief" "status --all --json" "status off3" "check" "check gh1" "status --all --history --no-fetch" "status --all --brief --no-fetch"; do
@@ -431,8 +392,6 @@ hookrun a s2
 printf '%s' "$hk" | jq -e . >/dev/null 2>&1 && [ "$(nsub fetch)" = "$nf" ] && [ "$(nsub push)" = "$np" ] \
   && ok "read verbs: the session hook runs no fetch or push and prints valid JSON" || no "SPEC hook uses status --no-fetch: fetches +$(( $(nsub fetch) - nf )), pushes +$(( $(nsub push) - np )), json: ${hk:0:120} ($(hookwhy a))"
 
-# ============================================================ (19) a finished feature is not resurrected by a provisional claim
-# alice claims rz1 offline (provisional); bob claims it and finishes it meanwhile; alice's next verb must drop her claim, not push it
 fb rz1 dn1
 slow a "fetch push"; XE a QARGI_REMOTE_TIMEOUT=1 marshal claim rz1 --as alice --assume-unreachable-ok >/dev/null 2>&1; unslow a
 XE b marshal claim rz1 --as bob >/dev/null 2>&1; XE b marshal finish rz1 --as bob >/dev/null 2>&1
@@ -441,7 +400,7 @@ XE a marshal renew rz1 --as alice; rc=$?
 [ "$RZ" != none ] && [ "$(oref refs/qargi/r2/features/rz1)" = none ] && [ "$(oref refs/qargi/r2/done/rz1)" = "$RZ" ] && [ ! -e "$(S a)/features/app-rz1.json" ] && grep -qi "finished" <(out) \
   && ok "provisional claim: one that another machine claimed and finished meanwhile is dropped (and the verb says so), not pushed" \
   || no "provisional claim resurrected a finished feature (rc=$rc): features/rz1 $(oref refs/qargi/r2/features/rz1), done/rz1 $(oref refs/qargi/r2/done/rz1) vs $RZ, local file: $(ls "$(S a)/features/app-rz1.json" 2>&1): $(out)"
-# a done/NAME ref that holds no valid record: finish says so, instead of a push refusal that never goes away
+
 XE a marshal claim dn1 --as alice >/dev/null 2>&1
 DN=$(oref refs/qargi/r2/features/dn1)
 plant refs/qargi/r2/done/dn1 "$(tree 100644 blob "$(blob 'not json {')" record.json)"
@@ -451,7 +410,6 @@ XE a marshal finish dn1 --as alice; rc=$?
   || no "finish with an invalid done/dn1 must refuse clearly (rc=$rc): $(out)"
 OG update-ref -d refs/qargi/r2/done/dn1
 
-# ============================================================ (20) wrong types in a remote record never crash a reader
 for spec in 'tnull|.status = null' 'tnum|.status = 5' 'tlist|.status = ["a"]' 'pnum|.purpose = 5' 'rnum|.renewed_at = 5' 'fnum|.finished_at = [1]' 'rbig|.rev = 9007199254740992'; do
   plant "refs/qargi/r2/features/${spec%%|*}" "$(tree 100644 blob "$(blob "$(VALID "${spec%%|*}" | jq -c "${spec#*|}")")" record.json)"
 done
@@ -472,7 +430,6 @@ done
 [ -z "$miss" ] && ok "wrong types: a status that is not a known one, a purpose, renewed_at or finished_at that is not text and a rev beyond 2^53 - 1 are ignored with a warning naming the ref" || no "SPEC wrong-typed records must be ignored with a warning; not ignored/named:$miss (stderr: $(head -c 800 "$T/e.all"))"
 for n in tnull tnum tlist pnum rnum fnum rbig wgood; do OG update-ref -d "refs/qargi/r2/features/$n"; done
 
-# ============================================================ (21) a provisional claim cannot be taken over
 fb pv1
 slow a "fetch push"
 XE a QARGI_REMOTE_TIMEOUT=1 marshal claim pv1 --as alice --assume-unreachable-ok >/dev/null 2>&1
@@ -482,7 +439,6 @@ unslow a
   && ok "takeover: a provisional record has no age; it is refused with a clear message (exit 1, no traceback), the claim is left as it was" \
   || no "SPEC takeover of a provisional claim must be a refusal, not exit 70 (rc=$rc): $(out)"
 
-# ============================================================ (22) the renewer survives an unreachable remote and stops on a lost lease
 fb hv1 hv2
 cat > "$T/rn.sh" <<EOS
 . '$TOOL/lib/lib.sh'; . '$TOOL/lib/marshal.sh'
@@ -514,13 +470,11 @@ kill -0 "$rp" 2>/dev/null && ! kill -0 "$(cat "$T/rn.pid")" 2>/dev/null \
 touch "$T/rn.stop"; kill "$rp" 2>/dev/null; wait "$rp" 2>/dev/null
 [ "$(orec refs/qargi/r2/features/hv2 | jq -r .lead.id)" = bob ] && ok "renewer: the refused renewal left bob's lead alone" || no "renewer overwrote bob's lead on hv2: $(orec refs/qargi/r2/features/hv2)"
 
-# ============================================================ (23) a fetch leaves the lead's FETCH_HEAD alone
 echo sentinel > "$T/m/b/app/.git/FETCH_HEAD"
 XE b marshal status --all --brief >/dev/null 2>&1
 [ "$(cat "$T/m/b/app/.git/FETCH_HEAD" 2>/dev/null)" = sentinel ] && grep -q "^fetch.*--no-write-fetch-head" "$LOG" \
   && ok "fetch: the refresh does not write FETCH_HEAD of the lead's repository" || no "SPEC the refresh must fetch with --no-write-fetch-head; FETCH_HEAD is now: $(head -c 100 "$T/m/b/app/.git/FETCH_HEAD" 2>&1)"
 
-# ============================================================ (24) inherited APPROVED and PLAN_ARG never apply a marshal verb
 make_machine e6
 XE e6 APPROVED=leaked PLAN_ARG=leaked marshal enable; rc=$?
 [ $rc = 0 ] && grep -q "^plan token: " "$T/o" && [ ! -e "$(S e6)/marshal/app.enabled" ] && ! grep -q "marshal:enable" "$(S e6)/audit.log" 2>/dev/null \
@@ -529,7 +483,6 @@ XE e6 APPROVED=leaked marshal disable >/dev/null 2>&1
 [ "$(jq -r 'select(.verb == "marshal:disable") | .approved' "$(S e6)/audit.log" 2>/dev/null)" = "" ] && grep -q marshal:disable "$(S e6)/audit.log" \
   && ok "disable: an inherited APPROVED is not written into the audit line" || no "SPEC inherited APPROVED leaked into the audit line: $(cat "$(S e6)/audit.log" 2>&1)"
 
-# ============================================================ (18) disable
 F1_NOW=$(oref $F1)
 XE a marshal disable; rc=$?; drc=$rc
 FOC=$(OG for-each-ref refs/qargi/r2/features | wc -l)
@@ -541,7 +494,6 @@ XE a marshal claim loc1 --as alice; rc=$?
   && ok "disable: back to the local mode: a claim pushes nothing; the refs on the origin stay" || no "SPEC disable returns to local (rc=$rc): $(out)"
 [ -f "$(S a)/features/app-loc1.json" ] && ok "disable: the new claim is a local record" || no "SPEC disable: no local record for loc1"
 
-# ============================================================ (13) every push and fetch qargi made
 npu=$(nsub push); nfe=$(nsub fetch)
 { [ "$npu" -gt 0 ] && [ "$nfe" -gt 0 ]; } && ok "audit of the shim log: qargi pushed $npu times and fetched $nfe times" || no "SPEC the refs backend pushes and fetches through git (pushes $npu, fetches $nfe)"
 bad=''; set -f
