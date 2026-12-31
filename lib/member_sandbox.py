@@ -22,12 +22,10 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import gate_sandbox as gate
-import local_run
 import member_policy
 import paths
 import paths_doc
 import provider
-from conformance.review import SECRET_NAME
 
 POLICY = json.loads((HERE / "member-sandbox.json").read_text())
 SHIPPED = member_policy.shipped()
@@ -424,6 +422,8 @@ def _environment(roots, member, passed, home):
     names = member["env_pass"]
     if not isinstance(names, list) or len(names) > gate.MAX_PASS or not isinstance(passed, (list, tuple)):
         raise Refused("invalid sandbox.member.env_pass or dispatch.env_pass")
+    from conformance.review import SECRET_NAME
+    import local_run
     extra = []
     if home is not None:
         if (not isinstance(home, dict) or not paths_doc.is_abs_normal(home.get("path"))
@@ -675,6 +675,7 @@ os.execv(args[0], args)
 
 def check_prepared_run(row):
     """Per-call launches have private RUN and TMP evidence but no command lifecycle lock."""
+    import local_run
     store = local_run.A.Store(row["run"])
     if local_run.launch_tmp(store, row["run"], expected_row=row) != row["tmpdir"]:
         raise ValueError("TMP does not match the registry")
@@ -701,6 +702,7 @@ def _launch(box, command, stdout, stderr, timeout=None):
             return [gate.find_python(), "-I", "-S", "-c", _BIND_DATA] + argv(box, w, m, range(len(box.data)), expect=exp)
 
         if box.per_call_row is not None:
+            import local_run
             try:
                 check_prepared_run(box.per_call_row)
             except (local_run.Stop, local_run.A.Refuse, OSError, ValueError):
