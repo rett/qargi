@@ -1,28 +1,9 @@
 #!/usr/bin/env python3
-"""The tools a role declares: roles.<role>.tools in a project's answers, a list of entries of three kinds.
-
-  {"kind": "go", "name": "github.com/acme/lint/cmd/acme-lint", "version": "v1.2.0"}            go install NAME@VERSION
-  {"kind": "binary", "name": "acme-fmt", "version": "2.0.1", "url": "https://...", "sha256": "..."}   one file, downloaded, checked, put in ~/.local/bin
-  {"kind": "submodule", "name": "acme-test", "path": "vendor/acme-test"}                       a submodule of the repository the member's clone needs
-
-apt (and pip) packages stay the plain lists roles.<role>.apt and roles.<role>.pip: the cloud environment installs them and the project's own
-bootstrap owns them on a host; nothing in them is pinned, hashed or checked out. The tools list is what qargi itself installs, checks or checks out:
-  - qargi env plan lists the tools of every role with their state here and env apply installs the go tools (go named in --approve-exec) and the
-    binaries (the file's sha256 must be the declared one) after the bootstrap (lib/env_apply.py);
-  - qargi env check reports a tool that is missing, at another version, or a binary whose sha256 differs (lib/env_check.py);
-  - qargi local prepare checks the declared submodules out in the member's clone from the lead's copy of their objects, offline (checkout below);
-  - the cloud provision adds the go tools to the environment's go packages (lib/provision.sh).
-A member may not set roles.<role>.tools (lib/guard.py): the lead installs and runs what it names.
+"""The tools a role declares: roles.<role>.tools in a project's answers (go, binary, submodule). The lead installs and runs what it names, so a member may not set it.
 
   tools.py checkout --answers FILE --role ROLE --clone DIR --copies DIR [--source REPO]
-      for each submodule entry of the role: find the commit the clone's HEAD records for its path, take the objects from the lead's checkout
-      (REPO/PATH, else its modules directory), copy them to DIR/NAME.git (a mirror with no remote; the commit pinned under refs/heads/qargi-pin)
-      and run git submodule update --init in the clone from that copy, with the push URL disabled. Nothing is fetched from a remote: a commit
-      that is not in REPO, or no --source (the run was cloned from a URL), is a note on stderr and the submodule is left alone. Prints
-      SUBMODULES=path,... for the ones checked out. Exit 0 (2: usage).
-
-As a module: problems(prefix, tools), conflicts(roles), declared(answers), status(entry, repo), install helpers for env apply.
-"""
+      check the role's submodules out in the clone from the lead's copies, never from a remote; prints SUBMODULES=path,...; a missing one is a note.
+      Exit 0 (2: usage)"""
 import hashlib
 import json
 import os
@@ -34,8 +15,8 @@ import sys
 HERE = os.path.dirname(os.path.realpath(__file__))
 if HERE not in sys.path:
     sys.path.insert(0, HERE)
-import procenv as PE  # noqa: E402
-from procenv import clean_path  # noqa: E402,F401  (T.clean_path: the PATH a tool is looked up on)
+import procenv as PE
+from procenv import clean_path  # T.clean_path: the PATH a tool is looked up on
 
 KINDS = ("go", "binary", "submodule")
 KEYS = {"go": ("kind", "name", "version"), "binary": ("kind", "name", "version", "url", "sha256"), "submodule": ("kind", "name", "path")}
@@ -53,10 +34,7 @@ DOWNLOAD_TIMEOUT = 120
 GIT_TIMEOUT = 300
 
 
-# ---- the answers -------------------------------------------------------------------------------------------------------
-
 def problems(prefix, tools):
-    """Messages for a roles.<role>.tools value that is not valid (project validation prints them); prefix is roles.<role>."""
     if tools is None:
         return []
     if not isinstance(tools, list):
@@ -108,7 +86,7 @@ def key_of(t):
 
 
 def conflicts(roles):
-    """Messages for two roles that pin the same tool differently (the lead installs one copy of each on a host)."""
+    """The lead installs one copy of each tool on a host."""
     first, bad = {}, []
     for rn, cfg in sorted((roles or {}).items()):
         tl = cfg.get("tools") if isinstance(cfg, dict) else None
@@ -124,8 +102,7 @@ def conflicts(roles):
 
 
 def declared(answers, role=None):
-    """The tools of the project's roles (of one role with role), each entry with a roles list, the same tool once; a role whose list is not
-    valid contributes nothing."""
+    """The same tool once, with a roles list; a role whose list is not valid contributes nothing."""
     out, order = {}, []
     roles = (answers or {}).get("roles") if isinstance(answers, dict) else None
     for rn, cfg in sorted((roles or {}).items()):
@@ -145,7 +122,6 @@ def declared(answers, role=None):
 
 
 def binary_name(t):
-    """The file a tool is run as: a binary's name; for a go tool the last element of its path (a major-version suffix skipped)."""
     if t["kind"] == "binary":
         return t["name"]
     parts = [p for p in t["name"].split("/") if p]
@@ -162,10 +138,7 @@ def label(t):
     return "submodule %s" % t["path"]
 
 
-# ---- where a tool is and what it is -------------------------------------------------------------------------------------------
-
 def go_bin_dir():
-    """Where go install puts binaries: GOBIN, else GOPATH/bin, else ~/go/bin."""
     if os.environ.get("GOBIN"):
         return os.environ["GOBIN"]
     gp = (os.environ.get("GOPATH") or "").split(os.pathsep)[0]
@@ -173,7 +146,7 @@ def go_bin_dir():
 
 
 def find(t):
-    """(file, on_path) of the tool's binary: on PATH, else in the directory it is installed to (go: GOBIN or GOPATH/bin; binary: ~/.local/bin)."""
+    """(file, on_path)."""
     name = binary_name(t)
     hit = shutil.which(name, path=clean_path())
     if hit:
@@ -192,7 +165,7 @@ def sha256_of(path):
 
 
 def go_version_of(file, go=None):
-    """The module version a go binary was built from (go version -m), None when go is absent, or (False, text) when it is not a go build."""
+    """None when go is absent, (False, text) when it is not a go build."""
     go = go or shutil.which("go", path=clean_path())
     if not go:
         return None
@@ -228,8 +201,7 @@ def submodule_state(repo, path):
 
 
 def status(t, repo=None):
-    """(state, text) of one declared tool on this host: ok, missing, wrong (there, but not what is declared), path (the declared one, in a
-    directory PATH lacks) or note (cannot be checked here). env check reports everything but ok and note; env apply installs missing and wrong."""
+    """(state, text): ok, missing, wrong (there, but not what is declared), path (in a directory PATH lacks) or note (cannot be checked here)."""
     where = "roles %s" % ", ".join(t.get("roles") or []) if t.get("roles") else "roles.<role>.tools"
     if t["kind"] == "submodule":
         if not repo:
@@ -264,10 +236,8 @@ def status(t, repo=None):
     return "ok", "%s %s at %s" % (name, t["version"], file)
 
 
-# ---- installing (qargi env apply) ----------------------------------------------------------------------------------------------
-
 def install_go(t, go, cwd):
-    """go install NAME@VERSION with go's own variables kept; (exit status, last lines of output)."""
+    """(exit status, last lines of output)."""
     env = child_env()
     try:
         r = subprocess.run([go, "install", "%s@%s" % (t["name"], t["version"])], cwd=cwd, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=1800)
@@ -279,8 +249,7 @@ def install_go(t, go, cwd):
 
 
 def install_binary(t):
-    """Download the file to a temporary name next to its place, check its sha256, make it executable and move it to ~/.local/bin/NAME.
-    (exit status, text): 0 and the path, else 1 and why; a file whose sha256 differs is removed and never installed."""
+    """(exit status, text). A file whose sha256 differs is removed and never installed."""
     import tempfile
     import urllib.request
     d = os.path.expanduser(BIN_DIR)
@@ -291,7 +260,7 @@ def install_binary(t):
     try:
         with os.fdopen(fd, "wb") as out:
             req = urllib.request.Request(t["url"], headers={"User-Agent": "qargi"})
-            with urllib.request.urlopen(req, timeout=DOWNLOAD_TIMEOUT) as resp:  # noqa: S310 (an http(s) URL the answers declare; the sha256 is checked)
+            with urllib.request.urlopen(req, timeout=DOWNLOAD_TIMEOUT) as resp:
                 for block in iter(lambda: resp.read(1 << 20), b""):
                     size += len(block)
                     if size > DOWNLOAD_CAP:
@@ -311,17 +280,15 @@ def install_binary(t):
     return 0, dest
 
 
-# ---- qargi local prepare: the submodules in a member's clone -------------------------------------------------------------------------
-
 def git(*args, cwd=None, git_dir=None):
-    """(exit, stdout, stderr) of a git command: no prompt, no fsmonitor."""
+    """(exit, stdout, stderr)."""
     rc, out, err = PE.git(*args, cwd=cwd, git_dir=git_dir, config=("protocol.file.allow=always",), timeout=GIT_TIMEOUT,
                           env=dict(child_env(), GIT_OPTIONAL_LOCKS="0"))
     return (1 if rc is None else rc), out.strip(), (err if rc is None else err.strip())
 
 
 def gitmodules_names(clone):
-    """{path: name} of the clone's .gitmodules."""
+    """{path: name}."""
     rc, out, _ = git("config", "-f", ".gitmodules", "--get-regexp", r"^submodule\..*\.path$", cwd=clone)
     names = {}
     for ln in out.splitlines() if rc == 0 else []:
@@ -333,7 +300,7 @@ def gitmodules_names(clone):
 
 
 def source_git_dir(source, path, name):
-    """The git directory of the lead's copy of a submodule: the checkout at REPO/PATH, else the modules directory of its name; None when neither is one."""
+    """The checkout at REPO/PATH, else the modules directory of its name; None when neither is one."""
     sub = os.path.join(source, path)
     if os.path.isdir(sub):
         rc, top, _ = git("rev-parse", "--show-toplevel", cwd=sub)
@@ -350,7 +317,7 @@ def source_git_dir(source, path, name):
 
 
 def checkout(entries, clone, copies, source=None):
-    """Check the submodule entries out in clone from the lead's copies; (paths checked out, notes)."""
+    """(paths checked out, notes)."""
     done, notes = [], []
     names = gitmodules_names(clone)
     for t in entries:

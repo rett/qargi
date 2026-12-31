@@ -1,12 +1,6 @@
 #!/usr/bin/env bash
-# Write a memory tier (memory.sh dispatches here):
-#   tierwrite.sh init TIER [--project P] [--worktree DIR] [--plan TOKEN --approved "..."]
-#   tierwrite.sh move PATH --from TIER --to TIER [--project P] [--worktree DIR] [--plan TOKEN --approved "..."]
-# --worktree DIR writes the repo tier into DIR, another work tree of the project's repository, instead of its checkout (the plan says where to commit).
-# TIER is repo, project, shared or system for init (the cloud tier is created by qargi provision); move also takes cloud.
-# Without --approved this prints the plan and its token and changes nothing. The write happens only for the plan the
-# token names, and every tier is checked against the notes the plan read before the first change (lib/tierplan.py).
-# Nothing is deleted and nothing is committed: a move archives the source note, init into the repo tier only writes files.
+# tierwrite.sh init TIER | move PATH --from TIER --to TIER [--project P] [--worktree DIR] [--plan TOKEN --approved "..."]: write a memory tier (memory.sh calls it).
+# Without --approved only the plan and its token are printed. Nothing is deleted or committed: a move archives the source note.
 . "$(dirname "$0")/lib.sh"
 
 here=$(dirname "$(readlink -f "$0")")
@@ -36,7 +30,7 @@ else
   [ -n "$FROM" ] && [ -n "$TO" ] || usage
 fi
 
-# a cloud tier at either end is reached with ant (a test's fixture replaces it)
+# a test's fixture replaces ant
 if [ -z "${QARGI_CANON_FIXTURE_DIR:-}" ] && { [ "$FROM" = cloud ] || [ "$TO" = cloud ]; }; then ant_ok; fi
 
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
@@ -49,19 +43,19 @@ else
   python3 -I "$here/tierplan.py" plan-move "$ARG1" --from "$FROM" --to "$TO" "${args[@]}"; rc=$?
 fi
 [ "$rc" -eq 0 ] || exit "$rc"
-[ -s "$tmp/plan.json" ] || exit 0   # nothing to plan (already initialised: the planner said so)
+[ -s "$tmp/plan.json" ] || exit 0   # already initialised: the planner said so
 
 tok=$(jq -S -c . "$tmp/plan.json" | plan_token)
 python3 -I "$here/tierplan.py" show "$tmp/plan.json" || exit 1
 if [ -z "$APPROVED" ]; then
-  echo "plan only, nothing was changed"          # on a line of its own: the token line in full is the last line, so --json reads it
+  echo "plan only, nothing was changed"          # the token line must be the last line, in full: --json reads it there
   echo "plan token: $tok   (apply with: --plan $tok --approved \"...\")"; exit 0
 fi
 [ -n "$tok" ] || die "no plan token could be computed; nothing was changed"
 [ -n "$PLAN_ARG" ] || die "$v needs --plan $tok (the token of the plan shown above) with --approved; nothing was changed"
 need_plan "$tok"
 if [ -z "${QARGI_CANON_FIXTURE_DIR:-}" ] && [ "$(jq -r .needs_ant "$tmp/plan.json")" = true ]; then ant_ok; fi
-# what was approved goes to the audit log: token, tiers and every step; a second line says it was applied
+# logged before the apply: an interrupted write still has what was approved on record
 detail=$(jq -nc --arg v "$v" --arg arg "$ARG1" --arg from "$FROM" --arg to "$TO" --arg tok "$tok" --slurpfile plan "$tmp/plan.json" \
   '{verb:$v, arg:$arg, from:$from, to:$to, token:$tok,
     steps:[$plan[0] | ("target","source") as $k | (.[$k].ops // [])[] | {store:$k, op:.op, path:(.path // .from), to:(.to // null)}]}')
