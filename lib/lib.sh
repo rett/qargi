@@ -9,17 +9,7 @@ set -u
 # CLI keeps its login in the former).
 # A dev run (a checkout other than the one install.sh recorded in the live <config>/install.json, with nothing named)
 # keeps its data in <tool root>/.qargi instead, so a branch checkout never touches live data.
-_lib=$(readlink -f "${BASH_SOURCE[0]}"); _lib=${_lib%/*}
-QARGI_TOOL=${_lib%/*}; QARGI_TOOL=${QARGI_TOOL:-/}
-# dirname and basename without a process for one plain path; every other call goes to the program.
-_plain_path() { [ $# = 1 ] || return 1; case $1 in ''|-*|*/|*//*) return 1;; esac; }
-dirname() {
-  _plain_path "$@" || { command dirname "$@"; return; }
-  local d=.
-  case $1 in */*) d=${1%/*};; esac
-  printf '%s\n' "${d:-/}"
-}
-basename() { if _plain_path "$@"; then printf '%s\n' "${1##*/}"; else command basename "$@"; fi; }
+QARGI_TOOL=$(dirname "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")")
 DA_ROOT=${QARGI_HOME:-$HOME/.qargi}
 if [ -z "${QARGI_CONF:-}${QARGI_STATE:-}${QARGI_HOME:-}" ] && [ -f "$HOME/.qargi/config/install.json" ]; then
   _rec=$(jq -r '.tool_root // empty' "$HOME/.qargi/config/install.json" 2>/dev/null) || _rec=''
@@ -39,11 +29,6 @@ export BETA=managed-agents-2026-04-01
 # takes the whole argv, the others take it without the name.
 PYMOD_SRC='import sys; sys.path.insert(0, sys.argv.pop(1)); m = __import__(sys.argv.pop(1)); sys.argv[0] = m.__file__; sys.exit(m.main(sys.argv if m.__name__ == "gates" else sys.argv[1:]))'
 pymod() { python3 -I -c "$PYMOD_SRC" "$QARGI_TOOL/lib" "$@"; }
-# The project in effect here (lib/help.py infer), or an empty line. The answer bin/qargi has is taken only by the same process ($$) in the same directory.
-_INFERRED=${QARGI_INFERRED:-}; unset QARGI_INFERRED
-infer_project() {
-  case $_INFERRED in "$$:$PWD:"*) printf '%s\n' "${_INFERRED#"$$:$PWD:"}";; *) pymod help infer;; esac
-}
 
 # The first load makes the directories (mode 700) and the three files (mode 600). It writes only what is missing or wrong, so a load that finds
 # everything in place changes nothing and runs on a read-only file system without a diagnostic (a chmod is a write there even when it would
@@ -55,11 +40,9 @@ infer_project() {
 if [ -z "${DA_NOSETUP:-}" ]; then
   _da_dirs=("$DA_CONF" "$DA_STATE")
   [ -n "${QARGI_CONF:-}${QARGI_STATE:-}" ] || _da_dirs+=("$DA_ROOT")
-  _have=(); for _d in "${_da_dirs[@]}"; do if [ -d "$_d" ] || mkdir -p "$_d"; then _have+=("$_d"); fi; done
-  _m=''; [ "${#_have[@]}" = 0 ] || _m=$(stat -L -c %a -- "${_have[@]}") || _m=''  # -L: the mode of what a link points to; an unknown mode gets the chmod (and a failing chmod says so)
-  mapfile -t _modes <<<"$_m"
-  for _i in "${!_have[@]}"; do
-    _d=${_have[_i]} _m=${_modes[_i]:-777}
+  for _d in "${_da_dirs[@]}"; do
+    [ -d "$_d" ] || mkdir -p "$_d" || continue
+    _m=$(stat -L -c %a -- "$_d") || _m=777  # -L: the mode of what a link points to; an unknown mode gets the chmod (and a failing chmod says so)
     if (( 8#$_m & 8#077 )) && ! _why=$(chmod 700 "$_d" 2>&1) && [[ " ${DA_MODE_SAID:-} " != *" $_d "* ]]; then
       echo "qargi: note: $_d has the mode $_m, open to other users of this host, and it could not be changed to 700 (${_why##*: })" >&2
       export DA_MODE_SAID="${DA_MODE_SAID:-} $_d"   # once for a command, whatever scripts it runs
@@ -72,7 +55,7 @@ if [ -z "${DA_NOSETUP:-}" ]; then
     [ ! -e "$1.new.$$" ] || rm -f -- "$1.new.$$"
   }
   _da_make "$REG" '{}'; _da_make "$TRK" '{}'; _da_make "$MEMBERS_FILE" '{"schema":2,"projects":{}}'
-  unset -f _da_make; unset _da_dirs _have _modes _i _d _m _why
+  unset -f _da_make; unset _da_dirs _d _m _why
 fi
 members_shape_say() { # what to do about an agents.json that members_shape_ok refuses
   if [ -e "$MEMBERS_FILE" ]; then echo "qargi: agents.json is not in the current shape: move it aside and add the members again (qargi agent add NAME --project P)" >&2
@@ -105,7 +88,7 @@ role_names() { # the built-in roles, then yours in name order
   local r d
   for r in $ROLE_BUILTIN; do echo "$r"; done
   for d in "$DA_CONF"/roles/*/; do
-    r=${d%/}; r=${r##*/}
+    r=$(basename "$d")
     case " $ROLE_BUILTIN " in *" $r "*) continue;; esac
     if [ -f "$d/role.json" ] && [ -f "$d/ROLE.md" ] && printf '%s' "$r" | grep -Eq '^[a-z][a-z0-9]{0,23}$' && [ "$r" != lead ] && ! is_base "$r"; then echo "$r"; fi
   done
@@ -116,16 +99,10 @@ role_class() { # name -> write | read-only (lead: coordinator)
   jq -r '.class // "write"' "$d/role.json"
 }
 # The two cloud bases are instance names too: worker (write) and reviewer (read-only), from the bases of model-defaults.json.
-_QARGI_DEFAULTS=$_lib/model-defaults.json
+_QARGI_DEFAULTS=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/model-defaults.json
 base_class() { # name -> the class of a base (worker, reviewer), or fails when the name is not a base
   [ -f "$_QARGI_DEFAULTS" ] || return 1
-  local l
-  if [ "${_BASES_OF:-}" != "$_QARGI_DEFAULTS" ]; then
-    _BASES=$(jq -r '.bases | to_entries[] | select(.value.class // empty) | "\(.key)=\(.value.class)"' "$_QARGI_DEFAULTS" 2>/dev/null) || return 1
-    _BASES_OF=$_QARGI_DEFAULTS
-  fi
-  while IFS= read -r l; do if [ "${l%%=*}" = "$1" ] && [ -n "$1" ]; then printf '%s\n' "${l#*=}"; return 0; fi; done <<<"$_BASES"
-  return 1
+  jq -er --arg n "$1" '.bases[$n].class // empty' "$_QARGI_DEFAULTS" 2>/dev/null
 }
 is_base() { base_class "$1" >/dev/null; }
 instance_class() { # name -> write | read-only | coordinator; never fails, and a name or a class it does not know is read-only
@@ -575,9 +552,7 @@ _reg_del_line() { # RR KEY: the line whose run resolves to RR loses KEY
 # Order: lifecycle -> apply pid lock -> leaf locks. Nested execs retain fd 7;
 # members and arbitrary/background children MUST close it (7>&-/close_fds=True).
 # This helper does not unlock; process exit releases the open description.
-lc_lock() { lc_take "$1" && pymod attempts lock-check "$1"; }
-# lc_take RUN: lc_lock without the final lock-check, for a caller whose next lifecycle command makes the same check (require_lock).
-lc_take() {
+lc_lock() {
   local lc_path lc_read lc_write lc_pid lc_rc=0
   local -a QARGI_LC_OPEN
   local QARGI_LC_OPEN_PID
@@ -599,12 +574,13 @@ lc_take() {
     [ "$lc_rc" = 0 ] || { echo 'qargi: could not open lifecycle lock; nothing was done' >&2; return 1; }
   fi
   flock -n 7 || { echo 'qargi: lifecycle lock busy or unsupported; nothing was done' >&2; return 1; }
+  pymod attempts lock-check "$1"
 }
 # Shared production entry points. Only an inherited, actually held fd grants
 # nesting; environment values never suppress a lifecycle check.
 lc() { pymod attempts "$@"; }
 lc_ready() {
-  lc_take "$1" || return 1   # ready and ready-clean check the lock
+  lc_lock "$1" || return 1
   # shellcheck disable=SC2034 # consumed by local.sh/review.sh
   LC_SCHEMA=$(lc "${2:-ready}" "$1") || return 1
 }
@@ -692,15 +668,11 @@ run_record() {
 }
 # project_of REPO URL -> the stored project whose repo.path (or repo.url) is the one given; nothing when there is none
 project_of() {
-  local f rp ru want=''
-  local -a v
-  [ -z "$1" ] || want=$(readlink -f "$1")
+  local f rp ru
   for f in "$DA_CONF"/projects/*.json; do
     [ -f "$f" ] || continue
-    mapfile -d '' -t v < <(jq -j '(.repo.path // ""), "\u0000", (.repo.url // "" | rtrimstr("\n")), "\u0000"' "$f" 2>/dev/null)
-    [ ${#v[@]} = 2 ] || v=('' '')   # an unreadable file, or a value with a NUL, names no repository
-    rp=${v[0]/#\~/$HOME}; ru=${v[1]}
-    if [ -n "$1" ]; then [ -n "$rp" ] && [ "$(readlink -f "$rp")" = "$want" ] || continue
+    rp=$(jq -r '.repo.path // ""' "$f" 2>/dev/null); rp=${rp/#\~/$HOME}; ru=$(jq -r '.repo.url // ""' "$f" 2>/dev/null)
+    if [ -n "$1" ]; then [ -n "$rp" ] && [ "$(readlink -f "$rp")" = "$(readlink -f "$1")" ] || continue
     else [ -n "$ru" ] && [ "${ru%.git}" = "${2%.git}" ] || continue; fi
     basename "$f" .json; return 0
   done
@@ -717,7 +689,7 @@ run_answers() {
 run_project() {
   reg_get "$1" project
 }
-DA_ROLES=${QARGI_ROLES:-$(role_names)}; DA_ROLES=${DA_ROLES//$'\n'/ }
+DA_ROLES=${QARGI_ROLES:-$(role_names | tr '\n' ' ' | sed 's/ $//')}
 valid_project() { printf '%s' "$1" | grep -Eq '^[a-z][a-z0-9]{0,23}$'; }
 # "lead" is the team coordinator: an instance role of its own, defined by the project's teams, not a work role.
 valid_role() { local r; for r in $DA_ROLES lead; do [ "$r" = "$1" ] && return 0; done; return 1; }
@@ -1087,17 +1059,13 @@ need_asked() {
 
 # The locks of the shell code. lock_open FD PATH opens a lock without following a link and without blocking, checks the open file, and leaves it on
 # descriptor FD; the caller takes flock FD on it as before, then calls lock_ok FD PATH, which checks it again and that PATH still names the file it holds
-# locked, before the critical section. stat answers the plain good case, in numbers (GNU stat's %F is translated in a non-English locale); python3
-# answers anything else.
+# locked, before the critical section. The checks read the open descriptor with python3's fstat (the type, the owner and the link count as numbers) and
+# the name with lstat, never what a stat command prints: GNU stat's %F is translated in a non-English locale (a valid lock read as another kind of file
+# there), and another platform's stat has other options and output.
 # lock_check FD PATH -> one word: ok (descriptor FD is open on a regular file of this user with one name, and PATH, not followed, names that file), type
 # (not such a file: a FIFO, a directory, a second name of another file), gone (the file has no name left, or PATH names another file or nothing: renamed
 # over, removed and made again) or unread (the descriptor cannot be read, or python3 did not run)
 lock_check() {
-  local s
-  # "-" is the open descriptor for GNU stat; for another stat it is a file of that name, so -ef must agree
-  if [[ $1 =~ ^[0-9]$ && $2 == /* ]] && s=$(stat -c '%f %u %h %d %i' -- - "$2" 2>/dev/null <&"$1") \
-     && [[ $s =~ ^8[0-9a-f]{3}\ $UID\ 1\ ([0-9]+\ [0-9]+)$'\n'8[0-9a-f]{3}\ $UID\ 1\ ([0-9]+\ [0-9]+)$ && ${BASH_REMATCH[1]} = "${BASH_REMATCH[2]}" ]] \
-     && [ "$2" -ef "/proc/self/fd/$1" ]; then echo ok; return; fi
   python3 -I -c 'import os, stat, sys
 fd, p = int(sys.argv[1]), sys.argv[2]
 try:

@@ -46,7 +46,6 @@ squeue_acquire() {
 # squeue_quiet VERB, with the slot held: waits for a quiet host, else gives the slot back and refuses as suite-host-busy; a signal ends the verb with 128+N
 squeue_quiet() {
   local verb=$1 res=$SQ_DIR/quiet.$$ rc=0 status='' waited=0 found='' k v
-  [ -e "$SQ_DIR/quiet.json" ] || [ -L "$SQ_DIR/quiet.json" ] || return 0   # suite_queue.py QUIET
   rm -f "$res"
   python3 -I "$SQ_PY" quiet --state "$DA_STATE" --owner "$$" --result "$res" </dev/null &
   SQ_PID=$!

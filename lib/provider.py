@@ -3998,23 +3998,17 @@ def cmd_addenda(args):
 
 
 def cmd_hidden_paths(args):
-    """hidden-paths NAME SURFACE CLASS RUN TMP [TMP2] [--project P]: exit 2 with the refusal when the sandbox would hide a path the member works with, or a sign-in cannot be used;
-else 0, silent; but where `hides` answers for TMP with a prefix, that is printed and TMP2 is asked for. local prepare asks before it makes anything, so the paths need not exist yet."""
-    project = other = None
-    if len(args) in (7, 8) and args[-2] == "--project":
-        project, args = args[-1], args[:-2]
-    if len(args) == 6:
-        other, args = args[5], args[:5]
+    """hidden-paths NAME SURFACE CLASS RUN TMP [--project P]: exit 2 with the refusal when the sandbox would hide a path the member works with, or a sign-in cannot be used;
+else 0, silent. local prepare asks before it makes anything, so the paths need not exist yet."""
+    project = None
+    if len(args) == 7 and args[5] == "--project":
+        project, args = args[6], args[:5]
     if len(args) != 5 or args[1] not in SURFACES or args[2] not in MEMBER_NEEDS:
-        print("usage: qargi provider hidden-paths NAME local|cloud read-only|write RUN TMP [TMP2] [--project P]", file=sys.stderr)
+        print("usage: qargi provider hidden-paths NAME local|cloud read-only|write RUN TMP [--project P]", file=sys.stderr)
         return 2
     name, surface, cls, run, tmp = args
     doc = compose(name, surface, project)["definition"]
     disp = doc.get("dispatch")
-    hit = hidden_prefix_of(disp, tmp) if other else None
-    if hit is not None:
-        print(hit)
-        tmp = other
     hits = hidden_run_paths(disp, cls, {"clone": os.path.join(run, "clone"), "contract": os.path.join(run, "contract"), "git": os.path.join(run, "git"),
                                         "out": os.path.join(run, "out"), "tmp": tmp})
     if hits:

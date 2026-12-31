@@ -1607,10 +1607,8 @@ check_run() {
   if [ "$LC_SCHEMA" = true ]; then
     gate=$(lc compare-input "$run") || return 3
     local phase
-    local -a gv
-    mapfile -d '' -t gv < <(jq -j 'select(.baseline and .epoch and .phase) | .baseline, .epoch, .phase | ., "\u0000"' <<<"$gate")
-    [ ${#gv[@]} = 3 ] || return 3
-    ref=${gv[0]} JSTART=${gv[1]} phase=${gv[2]}
+    ref=$(jq -er .baseline <<<"$gate") && JSTART=$(jq -er .epoch <<<"$gate") &&
+      phase=$(jq -er .phase <<<"$gate") || return 3
     [ "$phase" != after-verify ] || strict=''
     if [ -n "$LIVE_PJ" ]; then
       if [ "$phase" != after-verify ]; then LIVE_NO='the run has not passed local verify since its last start'
@@ -2335,10 +2333,7 @@ case $verb in
       SANDBOX=$(pymod rolecard sandbox "$CPJ" "$R" "$CLASS") || refuse member-sandbox-off verb="local prepare"
     fi
     if [ "$CLASS" = read-only ]; then
-      # without extras R is the project's own runtime; only a stored name that is not R (a family's) is resolved again, with its note
-      if [ -n "$HASX" ] || jq -e --arg r "$R" '[.models.provider | if type == "object" then .local else . end] == [$r]' "$DA_CONF/projects/$BPJ.json" >/dev/null 2>&1; then
-        barrier_guard local "$BPJ" "$R"
-      else barrier_guard local "$BPJ"; fi
+      if [ -n "$HASX" ]; then barrier_guard local "$BPJ" "$R"; else barrier_guard local "$BPJ"; fi
     fi
     if [ -n "$R" ]; then
       ADDENDA=$(pymod provider addenda "$R" local </dev/null) || die "could not read the contract addenda of the local runtime $R (qargi provider check $R)"
@@ -2359,9 +2354,10 @@ case $verb in
         [ -z "$SELECTOR" ] || reqargs+=("$SELECTOR")
         REQANS=$(python3 -I "$(dirname "$0")/prepared_request.py" "${reqargs[@]}" </dev/null) || exit $?   # 2 for a request that cannot be made, 1 for a refusal (runtime-option-class)
         # the request and the words of its RUN_OPTIONS= line come from the one prepare: the line says what the request binds
-        mapfile -d '' -t RQ < <(jq -cj '(.request | ., .profile, .base, .model, .effort), .options, .phrases // "", ((.outside // []) | join(" ")) | ., "\u0000"' <<<"$REQANS")
-        [ ${#RQ[@]} = 8 ] || die "the request of the run could not be read; nothing was made"
-        REQUEST=${RQ[0]} PROFILE=${RQ[1]} MEMBER=${RQ[2]} MODEL=${RQ[3]} EFFORT=${RQ[4]} ROPTS=${RQ[5]} ROPHR=${RQ[6]} ROOUT=${RQ[7]}
+        REQUEST=$(jq -c .request <<<"$REQANS"); ROPTS=$(jq -r .options <<<"$REQANS")
+        ROPHR=$(jq -r '.phrases // ""' <<<"$REQANS"); ROOUT=$(jq -r '(.outside // []) | join(" ")' <<<"$REQANS")
+        PROFILE=$(jq -r .profile <<<"$REQUEST"); MEMBER=$(jq -r .base <<<"$REQUEST")
+        MODEL=$(jq -r .model <<<"$REQUEST"); EFFORT=$(jq -r .effort <<<"$REQUEST")
         OVMODEL=$MODEL OVEFFORT=$EFFORT
         # ROPTS: the run options of the profile (profiles.NAME.options, enabled by qargi provider enable PROJECT --runtime NAME --option OPT), the words of the RUN_OPTIONS= line, empty when there are none;
         # ROPHR: each with the phrase of its declaration (RUN_OPTIONS_PHRASE= and the task block); ROOUT: the ones whose tool runs outside the sandbox
@@ -2394,12 +2390,13 @@ case $verb in
     # run, whatever the class: its member could not use a directory there (a hermetic test: "TMPDIR=... is not a writable directory"). One line says so.
     TMPDISK=''
     if [ -n "$R" ] && [ -d "$SHM" ] && [ -w "$SHM" ]; then
-      # prints the prefix that hides the place, and refuses for the run's paths with the TMP that follows from it
-      TMPHID=$(pymod provider hidden-paths "$R" local "$CLASS" "$SCR/qargi.XXXXXX" "$SHM/qargi-run.XXXXXX" "$SCR/qargi.XXXXXX/tmp" --project "$CPJ" </dev/null) || exit $?
+      TMPHID=$(pymod provider hides "$R" local "$SHM/qargi-run.XXXXXX" --project "$CPJ" </dev/null) || exit $?
       [ -z "$TMPHID" ] || { TMPDISK=$TMPHID; SHM=''; }
+    fi
+    if [ -d "$SHM" ] && [ -w "$SHM" ]; then TMPW=$SHM/qargi-run.XXXXXX; else TMPW=$SCR/qargi.XXXXXX/tmp; fi
     # a runtime whose sandbox hides part of the filesystem from its member (dispatch.hidden_paths: a sandbox with a /dev of its own hides /dev/shm)
     # refuses a run whose member would not see a path it works with, before anything is made; local run asks again (lib/provider.py hidden_run_paths)
-    elif [ -n "$R" ]; then pymod provider hidden-paths "$R" local "$CLASS" "$SCR/qargi.XXXXXX" "$SCR/qargi.XXXXXX/tmp" --project "$CPJ" </dev/null || exit $?; fi
+    if [ -n "$R" ]; then pymod provider hidden-paths "$R" local "$CLASS" "$SCR/qargi.XXXXXX" "$TMPW" --project "$CPJ" </dev/null || exit $?; fi
     # Resolve the parent before creating RUN or TMP. Every persisted and displayed
     # TMP path then has the same canonical spelling; cleanup does not reuse an alias.
     TMPAT=null
@@ -2525,8 +2522,10 @@ WRAP
     MEMPKT='' PPROJ=$(project_of "$REPO" "$URL")
     if [ -n "$PPROJ" ]; then
       tc=$(dirname "$(readlink -f "$0")")/tiercontext.py
-      pargs=(--project "$PPROJ" --role "$ROLE" --clone "$RUN/clone")
-      [ -z "$REPO" ] || pargs+=(--checkout "$REPO")
+      prel=$(timeout 3 python3 -I "$tc" repo-rel --project "$PPROJ" 2>/dev/null </dev/null) || prel=''
+      pargs=(--project "$PPROJ" --role "$ROLE")
+      [ -z "$prel" ] || pargs+=(--repo-tier "$RUN/clone/$prel")
+      [ -z "$REPO" ] || [ -z "$prel" ] || pargs+=(--checkout "$REPO")
       MEMPKT=$(timeout 8 python3 -I "$tc" packet "${pargs[@]}" </dev/null) || MEMPKT=''
     fi
     # the managed member skills of the run, selected once (lib/member_skills.py prepare): the task block's SKILLS: line is written from this selection, and
@@ -2534,9 +2533,10 @@ WRAP
     # the prepare. The skill names the clone commits under .agents/skills at the base are listed too (CHECKOUT_SKILLS=, recorded for dispatch.json): a
     # client loads those on its own, so one with the name of a selected managed skill refuses the run (which of the two the model followed is unknown)
     SKSEL=$(python3 -I "$(dirname "$0")/member_skills.py" prepare "$RUN/clone" "$BSHA" <<<"$REQUEST") \
-      && mapfile -d '' -t SKV < <(jq -cj '(if .selected == null then "" elif (.selected.names | length) == 0 then "none" else .selected.names | join(", ") end),
-          (.selected.digest // null | tojson), .checkout, (.member_skills // ""), (.checkout | join(",")), (.collisions | join(",")) | ., "\u0000"' <<<"$SKSEL") \
-      && [ ${#SKV[@]} = 6 ] && SKLINE=${SKV[0]} SKDIG=${SKV[1]} CKS=${SKV[2]} SKNOTICE=${SKV[3]} CKLINE=${SKV[4]} SKCOLL=${SKV[5]} \
+      && SKLINE=$(jq -r 'if .selected == null then "" elif (.selected.names | length) == 0 then "none" else .selected.names | join(", ") end' <<<"$SKSEL") \
+      && SKDIG=$(jq -c '.selected.digest // null' <<<"$SKSEL") && CKS=$(jq -c '.checkout' <<<"$SKSEL") \
+      && SKNOTICE=$(jq -r '.member_skills // empty' <<<"$SKSEL") \
+      && CKLINE=$(jq -r '.checkout | join(",")' <<<"$SKSEL") && SKCOLL=$(jq -r '.collisions | join(",")' <<<"$SKSEL") \
       || { prep_undo; fail "the managed member skills of the run could not be selected (the line above says why); the run directory was removed and nothing was registered"; }
     if [ -n "$SKCOLL" ]; then
       prep_undo

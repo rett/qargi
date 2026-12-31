@@ -3,7 +3,7 @@
 # described once, in lib/commands.py; that description drives `qargi help`, the manual page (man/qargi.1) and the
 # bash completion (completions/qargi.bash). Add a flag to a script and describe it there; tests/test_help.py checks.
 set -eu
-root=$(readlink -f "$0"); root=${root%/*/*}; root=${root:-/}
+root=$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)
 lib=$root/lib
 
 # help and provider are imported, not run as scripts, for the same reason as the guard below; lib/lib.sh holds this text too (pymod MODULE ARGS...)
@@ -167,10 +167,8 @@ esac
 # and the project's cloud binding is read (qargi cloud; not for qargi review apply, which is local and takes its project from the run). It prints project, profile, workspace id and the resolved
 # arguments, NUL-separated; nothing when resolve refused (its message is on stderr). help.py is imported, not run as a
 # script, so its compiled form is reused (python compiles a script on every run, a cache only an imported module gets).
-mapfile -d '' -t _pre < <(python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import help; sys.exit(help.main(["preamble", "--infer"] + sys.argv[2:]))' "$lib" "$area" "$@")
-[ "${#_pre[@]}" -ge 5 ] || exit 2
-export QARGI_INFERRED="$$:$PWD:${_pre[0]}"   # for infer_project of lib/lib.sh; $$ is kept over exec
-_pre=("${_pre[@]:1}")
+mapfile -d '' -t _pre < <(python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import help; sys.exit(help.main(["preamble"] + sys.argv[2:]))' "$lib" "$area" "$@")
+[ "${#_pre[@]}" -ge 4 ] || exit 2
 area=${_pre[3]}; set -- "${_pre[@]:4}"
 # With a binding, ant runs under the project's profile for this command, and lib.sh checks the workspace before a cloud
 # call. A command that is about no project, or a project without a binding, is left as it is.

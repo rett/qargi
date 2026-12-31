@@ -23,7 +23,7 @@ case $verb in
         *) usage_die "usage: qargi lead usage [--project P] [--session ID | --transcript FILE] [--json]; qargi lead compact-check [--project P] [--advise] [--json]";;
       esac
     done
-    [ -n "$ctx_proj" ] || ctx_proj=$(infer_project)
+    [ -n "$ctx_proj" ] || ctx_proj=$(pymod help infer)
     pymod lead_usage "$verb" --state "$DA_STATE" --conf "$DA_CONF" --project "$ctx_proj" ${ctx_args[@]+"${ctx_args[@]}"}; exit $?;;
   state|move-check)
     shift
@@ -49,7 +49,7 @@ case $verb in
       [ -n "$st_dir" ] || usage_die "$st_usage"
       pymod lead_state import "$st_dir" --state "$DA_STATE" --conf "$DA_CONF" ${st_args[@]+"${st_args[@]}"}; exit $?
     fi
-    [ -n "$st_proj" ] || st_proj=$(infer_project)
+    [ -n "$st_proj" ] || st_proj=$(pymod help infer)
     [ -n "$st_proj" ] || usage_die "which project? Give --project NAME or run this inside its repository"
     valid_project "$st_proj" || usage_die "not a project name: $st_proj"
     pymod lead_state "$st_verb" --state "$DA_STATE" --conf "$DA_CONF" --project "$st_proj" ${st_args[@]+"${st_args[@]}"}; exit $?;;

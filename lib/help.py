@@ -1332,12 +1332,9 @@ def main(argv):
     if not argv:
         return show([])
     if argv[0] == "preamble":
-        infer = argv[1:2] == ["--infer"]  # the project in effect goes first
-        r = preamble(argv[2:] if infer else argv[1:])
+        r = preamble(argv[1:])
         if r is None:
             return 2
-        if infer:
-            r = [infer_project() or ""] + r
         sys.stdout.write("".join(a + "\0" for a in r))
         return 0
     if argv[0] == "actor-gate":      # the narrowing of a coordinator label; bin/qargi asks it before any verb when QARGI_ACTOR is not empty

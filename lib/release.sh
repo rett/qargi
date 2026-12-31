@@ -702,15 +702,9 @@ sign_gate() {
 RSITE=$(dirname "$0")/release_site.py
 SITE_SUBJECT="Site: built from release"   # the subject of the commit `site` makes, followed by the version: `status` finds it by it
 # site_answers -> SITE_ON (true|false), SITE_BR, SITE_CONF, SITE_PAGES; fails when the site answers are not valid
-SITE_AF='' SITE_AF_LINE=''   # the text site_answers last read, and its answers
 site_answers() {
-  local line text
-  text=$(< "$af")
-  if [ -n "$text" ] && [ "$text" = "$SITE_AF" ]; then line=$SITE_AF_LINE
-  else
-    line=$(python3 -I "$RSITE" config "$af") || return 1
-    if [ "$text" = "$(< "$af")" ]; then SITE_AF=$text SITE_AF_LINE=$line; fi
-  fi
+  local line
+  line=$(python3 -I "$RSITE" config "$af") || return 1
   IFS=$'\t' read -r SITE_ON SITE_BR SITE_CONF SITE_PAGES <<<"$line"
 }
 # dest_spell URL -> URL as the approval of a push shows it and stores it for the eye: the push address as git gives it, with its credentials left out (what binds the
@@ -756,17 +750,14 @@ site_dest_read() {
   mapfile -t SD_RAW < <(g remote get-url --push --all origin 2>/dev/null)
   # jq reads bytes that are not UTF-8 as U+FFFD, so two such addresses would read alike in SD_DEST: one that does not come back as it went in is refused, before a plan or an apply
   for u in ${SD_RAW[@]+"${SD_RAW[@]}"}; do
-    [[ $u == *[!\ -~]* ]] || continue
     if [ "$(printf '%s' "$u" | jq -Rrj .)" != "$u" ]; then
       SD_ERR="a push address of origin is not valid UTF-8, so it cannot be bound to the approval of a push to origin (the plan and its token would read it as they read an address that differs from it only in those bytes): nothing was pushed. Give origin push addresses that are valid UTF-8 (git -C $REPO remote get-url --push --all origin lists them)"
       return 1
     fi
   done
-  u=$(for u in ${SD_RAW[@]+"${SD_RAW[@]}"}; do dest_spell "$u"; done | jq -nRr '[inputs] | unique | tojson, (map(@sh) | join(" "))')
-  SD_DEST=${u%%$'\n'*}; SD_SHOW=${u#"$SD_DEST"}; SD_SHOW=${SD_SHOW#$'\n'}
-  if [ "${#SD_RAW[@]}" = 1 ]; then u=$(printf '%s\n' "${SD_RAW[0]}" | sha256sum)
-  else u=$(for u in ${SD_RAW[@]+"${SD_RAW[@]}"}; do printf '%s\n' "$u"; done | LC_ALL=C sort -u | sha256sum); fi
-  SD_FP=sha256:${u:0:64}
+  SD_DEST=$(for u in ${SD_RAW[@]+"${SD_RAW[@]}"}; do dest_spell "$u"; done | LC_ALL=C sort -u | jq -R . | jq -sc .)
+  SD_SHOW=$(jq -r 'map(@sh) | join(" ")' <<<"$SD_DEST")
+  SD_FP=sha256:$(for u in ${SD_RAW[@]+"${SD_RAW[@]}"}; do printf '%s\n' "$u"; done | LC_ALL=C sort -u | sha256sum | cut -c1-64)
   SD_LINE="$SD_DEST $SD_FP"
 }
 # dest_show JSON -> a destination kept as SD_DEST is (a JSON array of addresses), for the eye as SD_SHOW is; the text itself when it is not such an array
@@ -1674,14 +1665,10 @@ pr_checks_refuse() {
   fi
   refuse release-pr-checks verb="release $verb" phase="$1" checks="$PRC_STATE"
 }
-PR_URL=''
 pr_target() {
   local url
   url=$(jq -er '.repo.url | select(type == "string" and length > 0)' "$af") || fail "${1:-}cannot read the pull request repository"
-  if [ "$url" != "$PR_URL" ]; then
-    PR_REPO=$(python3 -I "$PR_TOOL" repository "$url") || fail "${1:-}cannot identify the pull request repository"
-    PR_URL=$url
-  fi
+  PR_REPO=$(python3 -I "$PR_TOOL" repository "$url") || fail "${1:-}cannot identify the pull request repository"
   PR_TARGET="$PR_REPO $PR_BASE $BR"
 }
 # pr_find HEAD: bind a unique open PR to the expected commit. Query by branch

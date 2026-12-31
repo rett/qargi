@@ -8,7 +8,6 @@ DEFAULTS=$root/lib/model-defaults.json
 AGENT_PY=$(cat <<'PYEOF'
 # The member renderer, run by lib/agent.sh as: python3 -I -c "$AGENT_PY" LIBDIR VERB ARGS...  (stdlib only, isolated)
 #   pdesc PROV SURFACE                                the runtime on a surface, as provider.summary() gives it: tiers, aliases, effort, model_pattern, reserved_names, adapter
-#   own PROJECT SURFACE CONF CACHE                    the runtime of the project on the surface; its summary and dispatch mode are kept in the directory CACHE
 #   names                                             the providers that have a definition, one per line
 #   dmode PROV [PROJECT]                              the local dispatch mode; with PROJECT, also validate its extension composition
 #   runtimes PROJECT                                  {primary, extra}: the project's own runtime on the local surface and the extra ones (provider.local_runtimes_of)
@@ -25,9 +24,7 @@ AGENT_PY=$(cat <<'PYEOF'
 #   states MEMBERS_FILE ROLE_CLASSES_JSON COPIES_DIR  {"PROJECT/NAME": [MISSING | STALE | DRIFT ...]}: the runtime's file against the render on
 #                                                     record, the copy under COPIES_DIR/PROJECT against it, and the record against what the
 #                                                     runtime would render today
-import contextlib
 import hashlib
-import io
 import json
 import os
 import re
@@ -245,36 +242,11 @@ def put(base, path, data):
         os.close(pfd)
 
 
-def own_runtime(project, surface, conf, cache):
-    """provider of PROJECT; its summary (RUNTIME.SURFACE) and dispatch mode (RUNTIME.mode) go to the directory cache. What cannot be read is not kept:
-    the caller's own question then says why."""
-    out = io.StringIO()
-    with contextlib.redirect_stdout(out):
-        rc = P.main(["of", project, "--conf", conf, "--surface", surface])
-    name = out.getvalue()
-    sys.stdout.write(name)
-    if rc == 0 and P.NAME_RE.match(name.rstrip("\n")):
-        try:
-            keep = {surface: json.dumps(P.summary(name.rstrip("\n"), surface)) + "\n"}
-            if surface == "local":
-                keep["mode"] = ((P.composed(name.rstrip("\n"), "local").get("dispatch") or {}).get("mode") or "") + "\n"
-            for what, text in keep.items():
-                at = os.path.join(cache, name.rstrip("\n") + "." + what)
-                with open(at + ".tmp", "w") as f:
-                    f.write(text)
-                os.replace(at + ".tmp", at)
-        except Exception:  # pdesc and dmode report it
-            pass
-    return rc
-
-
 def main(argv):
     verb, a = argv[2], argv[3:]
     try:
         if verb == "pdesc" and len(a) == 2:
             print(json.dumps(P.summary(a[0], a[1])))
-        elif verb == "own" and len(a) == 4:
-            return own_runtime(*a)
         elif verb == "names" and not a:
             print("\n".join(P.names()))
         elif verb == "runtimes" and len(a) == 1:
@@ -312,9 +284,6 @@ pdesc() {
   [ -s "$PCACHE/$1.$2" ] || apy pdesc "$1" "$2" > "$PCACHE/$1.$2.tmp" || return 1
   [ -s "$PCACHE/$1.$2" ] || mv "$PCACHE/$1.$2.tmp" "$PCACHE/$1.$2"
   cat "$PCACHE/$1.$2"
-}
-dmode() { # runtime -> its local dispatch mode, without a project's extensions (kept with the summary, see own_runtime)
-  if [ -s "$PCACHE/$1.mode" ]; then cat "$PCACHE/$1.mode"; else apy dmode "$1"; fi
 }
 
 verb=${1:-}; shift || true
@@ -377,7 +346,7 @@ member_project() { # --project, else the project in effect, else the one that ha
   fi
   held=$(jq -r --arg n "$n" '(.projects // {}) | to_entries[] | select(.value[$n] != null) | .key' "$MEMBERS_FILE")
   [ -n "$held" ] || die "no member named $n (qargi agent list)"
-  cur=$(infer_project)
+  cur=$(pymod help infer)
   if [ -n "$cur" ]; then
     grep -qx -- "$cur" <<<"$held" && { echo "$cur"; return 0; }
     echo "qargi: no member named $n in project $cur, the project in effect; it is a member of $(tr '\n' ' ' <<<"$held" | sed 's/ $//; s/ /, /g'): give --project NAME" >&2
@@ -489,8 +458,7 @@ project_answer() {
 }
 
 provider_for() { # exit 2 when there is no project or provider for the surface
-  local p; p=$(apy own "$1" "$2" "$DA_CONF" "$PCACHE" </dev/null) || return $?
-  [[ $p =~ ^[a-z][a-z0-9-]*$ ]] || { echo "qargi: models.provider '$p' is not a provider name (lower-case letters, digits and '-')" >&2; return 1; }
+  local p; p=$(project_provider "$1" "$2") || return $?
   local err
   err=$(pdesc "$p" "$2" 2>&1 >/dev/null) || die "models.provider '$p' cannot be loaded (${err#qargi: }); available: $(apy names | paste -sd, - | sed 's/,/, /g')"
   echo "$p"
@@ -679,21 +647,19 @@ states_note() {
 }
 
 role_classes() {
-  local r c
-  local -a o=()
-  is_base "" || true   # reads the table of the bases once for the subshells below
+  local r c o='{}'
   for r in $DA_ROLES; do
     [ "$r" != lead ] || continue
     c=$(role_class "$r" 2>/dev/null) || continue
-    o+=("$r" "$c")
+    o=$(jq -c --arg r "$r" --arg c "$c" '.[$r] = $c' <<<"$o")
   done
-  jq -nc '$ARGS.positional | [range(0; length; 2) as $i | {key: .[$i], value: .[$i + 1]}] | from_entries' --args ${o[@]+"${o[@]}"}
+  echo "$o"
 }
 
 models() {
   local proj=$PROJ pf prov pd tiers aliases rc out noeff=false st mode xr
   if [ -n "$proj" ]; then [ -f "$DA_CONF/projects/$proj.json" ] || die "no stored answers for $proj"
-  else proj=$(infer_project); fi
+  else proj=$(pymod help infer); fi
   pf=$(pf_json "$proj")
   prov=$(provider_for "$proj" local) || exit $?
   if [ -z "${MODELS_OWN:-}" ]; then
@@ -703,7 +669,7 @@ models() {
     fi
   fi
   pd=$(pdesc "$prov" local) || exit 1
-  mode=$(dmode "$prov") || exit 1
+  mode=$(apy dmode "$prov") || exit 1
   if [ "$mode" = command ]; then models_command "$prov" "$proj"; return; fi
   tiers=$(jq -c .tiers <<<"$pd"); aliases=$(jq -c '.aliases // {}' <<<"$pd")
   rc=$(role_classes)
@@ -818,14 +784,15 @@ CMDJQ="$REQUESTED"'
     end'
 
 command_query() {
-  local proj=$1 prov=$2 query=$3 role=${4:-} prof=${5:-} cls=${6:-} pf pd
+  local proj=$1 prov=$2 query=$3 role=${4:-} prof=${5:-} cls=${6:-} pf pd pat
   # Extensions are validated only after command mode is chosen: they cannot change dispatch.mode.
   apy dmode "$prov" "$proj" >/dev/null || exit 1
-  pf=$(pf_json "$proj")
+  pf=$(pf_json "$proj" | jq -c 'del(.roles, .lead)')
   pd=$(pdesc "$prov" local) || exit 1
-  jq -n --slurpfile d "$DEFAULTS" --argjson pfall "$pf" --argjson pd "$pd" --argjson rc "$(role_classes)" --argjson noeffort false --arg prov "$prov" \
-    --arg role "$role" --arg rclass "$cls" --arg prof "$prof" '($pfall | del(.roles, .lead)) as $pf | $pd.tiers as $tiers | ($pd.aliases // {}) as $aliases
-      | ($pd.effort // {}) as $efforts | ($pd.model_pattern // "^.+$") as $pat | ($pd.use // "") as $use | '"$PJQ$query" || die "could not resolve the profile"
+  pat=$(jq -r '.model_pattern // "^.+$"' <<<"$pd")
+  jq -n --slurpfile d "$DEFAULTS" --argjson pf "$pf" --argjson tiers "$(jq -c .tiers <<<"$pd")" --argjson aliases "$(jq -c '.aliases // {}' <<<"$pd")" \
+    --argjson efforts "$(jq -c '.effort // {}' <<<"$pd")" --argjson rc "$(role_classes)" --argjson noeffort false --arg prov "$prov" --arg pat "$pat" \
+    --arg role "$role" --arg rclass "$cls" --arg prof "$prof" --arg use "$(jq -r '.use // ""' <<<"$pd")" "$PJQ$query" || die "could not resolve the profile"
 }
 
 models_command_out() {
@@ -983,7 +950,7 @@ resolve_for() { # exit 1, or 2 for a refusal
   pf=$(pf_json "$proj"); own=$(provider_for "$proj" local) || exit $?
   pick_runtime "$role" "$prof" "$proj" "$own" "$pf"
   prov=$RT
-  mode=$(dmode "$prov") || exit 1
+  mode=$(apy dmode "$prov") || exit 1
   sandbox=''
   if ! request_lookup "$mode"; then
     sandbox=$(pymod rolecard sandbox "$proj" "$prov" "$(role_class "$role")" attached) || refuse member-sandbox-off verb="agent for"
@@ -1098,7 +1065,7 @@ print("yes" if re.fullmatch(json.load(sys.stdin)["model_pattern"], sys.argv[1]) 
 # agents.json of another shape, or a record without roles or file, is refused and never converted: it would be refreshed as read-only or
 # written to a file called "null". Only the verb's project is checked (list without --project checks all).
 scope=$PROJ
-[ "$verb" = list ] || [ -n "$scope" ] || scope=$(infer_project 2>/dev/null) || scope=''
+[ "$verb" = list ] || [ -n "$scope" ] || scope=$(pymod help infer 2>/dev/null) || scope=''
 members_shape_ok || { members_shape_say; exit 2; }
 bad=$(jq -r --arg scope "$scope" '(.projects // {}) | to_entries[] | select($scope == "" or .key == $scope) | .key as $p | .value | to_entries[] | .key as $n | .value
     | (if (.roles | type) != "array" or (.roles | length) == 0 or (.roles | any(type != "string")) then "roles (a non-empty list of role names)"
@@ -1195,12 +1162,12 @@ case $verb in
     [ -n "$a" ] && [ "$a" != lead ] && valid_role "$a" || usage_die "usage: qargi agent for ROLE [--profile P] [--runtime NAME] [--project P] [--json]   (a role of: $DA_ROLES)"
     [ -z "$PROFILE" ] || printf '%s' "$PROFILE" | grep -Eq '^[a-z][a-z0-9-]{0,30}$' || usage_die "--profile: a profile name (lower-case letters, digits and '-', at most 31)"
     [ -z "$RUNTIME" ] || printf '%s' "$RUNTIME" | grep -Eq '^[a-z][a-z0-9-]{0,40}$' || usage_die "--runtime: a runtime name (lower-case letters, digits and '-', at most 41)"
-    [ -n "$PROJ" ] || PROJ=$(infer_project)
+    [ -n "$PROJ" ] || PROJ=$(pymod help infer)
     case $SURFACE in
       ''|local) resolve_for "$a" "$PROFILE" "$PROJ" || exit $?
         [ -n "$JSON" ] || echo "SANDBOX=$sandbox";;
       cloud) [ -z "$RUNTIME" ] || usage_die "--runtime is for the local surface: a cloud instance runs on its own platform"
-        [ -n "$PROJ" ] || PROJ=$(infer_project); resolve_cloud "$a" "$PROFILE" "$PROJ";;
+        [ -n "$PROJ" ] || PROJ=$(pymod help infer); resolve_cloud "$a" "$PROFILE" "$PROJ";;
       *) usage_die "--surface: local or cloud";;
     esac;;
   *) usage_die "usage: qargi agent add|list|models|rename|refresh|remove|for ...";;

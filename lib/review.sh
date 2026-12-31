@@ -591,7 +591,7 @@ if [ "$verb" = apply ]; then
         || fail "$PRUN was prepared for project $RPJ, which has no stored answers (qargi project list shows what is stored; qargi project attach DIR stores a repository again); nothing was applied"
       PROJ=$RPJ
     fi
-  elif [ -n "$PRUN" ] && [ -z "$PROJ" ] && [ -z "$(infer_project)" ]; then
+  elif [ -n "$PRUN" ] && [ -z "$PROJ" ] && [ -z "$(pymod help infer)" ]; then
     fail "$PRUN is not in the lead's registry ($DA_STATE/local-runs.jsonl): only a run made by qargi local prepare on this machine is trusted, and no project is known (give --project); nothing was applied"
   fi
 fi

@@ -24,8 +24,6 @@ from unittest import mock
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "lib"))
 import member_sandbox as M
-import local_run
-M.local_run = local_run
 from test_gate_sandbox import ENDED_ORPHAN, MANY_ORPHANS, Held, lock_free, one_second_for_the_dead
 
 PROCESS = {"net": "host", "userns": "nested", "dev": "full"}

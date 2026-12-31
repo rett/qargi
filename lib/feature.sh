@@ -1070,7 +1070,7 @@ slabel=''   # skips_digest of the lines that a yes would make the list of develo
 AUTO_LANDED='' WR=''   # WR: true when the finish goes without a review on the owner's words for that
 AC=() AC_WORDS='' AC_REVIEW='' AC_SIGNED='' AC_RUN='' AC_ENTRY='' AC_UNMET=''
 auto_conditions() {
-  local out row ids='' dests='' re=$'^run\t[^\n]*\nentry\t[^\n]*(\n[a-z]+\t(ok|no)\t[^\n]*)+\nend$'
+  local out row dests='' re=$'^run\t[^\n]*\nentry\t[^\n]*(\n[a-z]+\t(ok|no)\t[^\n]*)+\nend$'
   local -a sent=()
   if [ -n "$pushd" ]; then
     push_tip develop
@@ -1078,13 +1078,12 @@ auto_conditions() {
     [ -z "$AUTO_LANDED" ] || sent+=(--landed "$AUTO_LANDED")
   fi
   [ -z "$FR" ] || sent+=(--request "$FR_KNOWN")
-  if [ -n "$rdel" ] || { [ "${JMEMB:-[]}" != '[]' ] && jq -e 'any(.[]?; .rdel != "")' <<<"$JMEMB" >/dev/null; }; then sent+=(--delete); fi
+  if [ -n "$rdel" ] || jq -e 'any(.[]?; .rdel != "")' <<<"${JMEMB:-[]}" >/dev/null; then sent+=(--delete); fi
   [ "${#sent[@]}" = 0 ] || dests=$(g remote get-url --push --all origin 2>/dev/null) || dests=''
   out=$(signoff_args "$1" && python3 -I "$(dirname "$SIGNOFF")/finish_auto.py" "${SOA[@]}" --develop "$2" --record "$(rec "$BR")" --skips "$(skips_reference "$TESTCMD" "${SUITE_ENV_ID:-}")" ${sent[@]+"${sent[@]}"} <<<"$dests") || out=''
   AC=() AC_WORDS='' AC_REVIEW='' AC_SIGNED='' AC_RUN='' AC_ENTRY=''
-  if [[ $out =~ $re ]]; then mapfile -t AC <<<"$out"; for row in "${AC[@]:2}"; do ids+="${row%%$'\t'*} "; done; fi
-  if [ "$ids" = "review suite skips paths rule seat checks deploy origin data tool end " ]; then
-    AC_RUN=${AC[0]#*$'\t'} AC_ENTRY=${AC[1]#*$'\t'}; AC=("${AC[@]:2:11}")
+  if [[ $out =~ $re ]] && [ "$(sed -n '3,$p' <<<"$out" | cut -f1 | tr '\n' ' ')" = "review suite skips paths rule seat checks deploy origin data tool end " ]; then
+    mapfile -t AC <<<"$out"; AC_RUN=${AC[0]#*$'\t'} AC_ENTRY=${AC[1]#*$'\t'}; AC=("${AC[@]:2:11}")
   else AC=($'unchecked\tno\tthe conditions could not be checked'); fi
   for row in "${AC[@]}"; do
     case $row in review$'\tok\t'*) AC_SIGNED=1;; *$'\tok\t'*) ;; review$'\t'*) AC_REVIEW=1 AC_ENTRY=none;; *) AC_WORDS+=${AC_WORDS:+,}${row%%$'\t'*};; esac
@@ -1094,7 +1093,7 @@ auto_conditions() {
 # A finish without a review (--without-review) is asked for on its own: NRKEY is what the plan said of the missing sign-off, under the token, so that words given while there was
 # no review are none for a head that a later review sent back
 NRKEY=''
-noreview_key() { local h; h=$(printf '%s' "${AC[0]}" | sha256sum); printf '%s\n' "${h:0:40}"; }
+noreview_key() { printf '%s' "${AC[0]}" | sha256sum | cut -c1-40; }
 # noreview_plan HEAD DEVELOP -> NRKEY; the option is dropped when the head has a sign-off
 noreview_plan() {
   [ -n "$NOREVIEW" ] || return 0

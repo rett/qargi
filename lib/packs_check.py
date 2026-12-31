@@ -2,8 +2,6 @@
 """The per-pack work of `skill check`, `tool check`, `packs check` and `skill|tool list` in one process: hash, approval, review.
 
   packs_check.py check|list|filter|rows|audit|hash|review|exec|toolmsgs|skillmsgs|stale|toollist ARGUMENTS (called by lib/packs.sh)
-  packs_check.py shipped SHIP PACKS   stdin "KIND<TAB>NAME<TAB>COMPAT" lines of the packs of the baseline SHIP; a line for each: "ok HASH OLD" (OLD: the hash of
-                                      the copy in the library PACKS, or -), else "no": the caller then asks one by one, for the message
 A pack's content hash is its stored approval, so it may not change by a bit. Order follows strcoll, as sort does; an unexpected JSON value goes to jq."""
 import hashlib
 import json
@@ -1093,22 +1091,6 @@ def rows(packs, outfile):
     return 0
 
 
-def shipped(ship, packs):
-    """The facts `packs seed` needs of each pack of the baseline, in one process."""
-    dirs = {"skill": "skills", "medium": "media", "generator": "generators"}
-    for line in sys.stdin:
-        answer = "no"
-        try:
-            kind, name, compat = line.rstrip("\n").split("\t")
-            d, lib = (os.path.join(top, dirs[kind], name) for top in (ship, packs))
-            if re.fullmatch(r"[a-z0-9][a-z0-9-]*", name) and review(kind, d, compat)[1] == 0:
-                answer = "ok %s %s" % (content_hash(d, quiet=False, compat=compat, bind_exec=True), content_hash(lib) if os.path.exists(lib) else "-")
-        except Exception:  # the caller's own question about this pack reports it
-            answer = "no"
-        out(answer + "\n")
-    return 0
-
-
 def audit(packs, cc, scan, outfile):
     with open(scan, encoding="utf-8", errors="surrogateescape") as f:
         found = json.load(f)
@@ -1148,8 +1130,6 @@ def main(argv):
             return filt(*argv[1:])
         if verb == "rows" and len(argv) == 3:
             return rows(*argv[1:])
-        if verb == "shipped" and len(argv) == 3:
-            return shipped(*argv[1:])
         if verb == "audit" and len(argv) == 5:
             return audit(*argv[1:])
         if verb == "hash" and (len(argv) == 2 or (len(argv) == 3 and argv[2] == "--bind-exec")):
@@ -1198,7 +1178,7 @@ def main(argv):
     except IndexError:
         pass
     print("usage: packs_check.py check KIND PACKS NAME... | list KIND PACKS [--attached TEXT --label P/R] | filter PROJECT SURFACES PACKS CONF | "
-          "rows PACKS OUTFILE | audit PACKS CCINPUTS SCAN OUTFILE | hash PATH [--bind-exec] | exec PATH | review KIND PATH [OPTIONS] | toolmsgs PATH [TOOL_LIST] | skillmsgs PATH | stale SHIPPED PACKS | shipped SHIP PACKS | toollist LISTING PATH", file=sys.stderr)
+          "rows PACKS OUTFILE | audit PACKS CCINPUTS SCAN OUTFILE | hash PATH [--bind-exec] | exec PATH | review KIND PATH [OPTIONS] | toolmsgs PATH [TOOL_LIST] | skillmsgs PATH | stale SHIPPED PACKS | toollist LISTING PATH", file=sys.stderr)
     return 2
 
 
