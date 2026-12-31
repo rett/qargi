@@ -656,19 +656,23 @@ if [ "$KIND" = packs ]; then
       ST=() PL=() NOTE='' CMP=()   # ST: "kind|name|status|hs|old" in manifest order; PL: add/update plan lines; CMP: the declaration of each, in the same order
       cmp_of() { local x; for x in "${CMP[@]}"; do [ "${x%% *}" != "$1" ] || { jq -r 'join(",")' <<<"${x#* }"; return; }; done; }
       sub_of() { case $1 in medium) echo media;; generator) echo generators;; *) echo skills;; esac; }   # the directory of a shipped kind, in packs/ and in the library
+      rows=$(jq -r '.packs[] | [.kind, .name, (.compatible_providers | if type == "array" then unique else . end | tojson)] | @tsv' "$SHIP/baseline.json") || true
+      facts=$(python3 -I "$CHECKPY" shipped "$SHIP" "$PACKS" <<<"$rows" 2>/dev/null) || facts=''   # one line a pack; without it each pack is asked about on its own
       while IFS=$'\t' read -r k n c; do
+        IFS=' ' read -r sound hs had <&3 || sound=no
         case $k in skill) top=SKILL.md;; medium) top=medium.json;; generator) top=generator.json;; *) die "the baseline manifest names a $k pack ($n); only skills, media and generators are shipped";; esac
         valid_slug "$n" || die "the baseline manifest names '$n', not a pack name"
-        { c=$(jq -cS 'if type == "array" then unique else . end' <<<"$c" 2>/dev/null) && python3 -I "$COMPATPY" valid "$c" >/dev/null; } || die "the baseline manifest gives the pack $n no valid compatible_providers (a list of runtime or family names, or [\"any\"])"
+        [ "$sound" = ok ] || { c=$(jq -cS 'if type == "array" then unique else . end' <<<"$c" 2>/dev/null) && python3 -I "$COMPATPY" valid "$c" >/dev/null; } || die "the baseline manifest gives the pack $n no valid compatible_providers (a list of runtime or family names, or [\"any\"])"
         D=$SHIP/$(sub_of "$k")/$n; [ -f "$D/$top" ] || die "the shipped pack $n is missing at $D"
-        review "$k" "$D" "$c" >/dev/null 2>&1 || die "the shipped pack $n fails its review (qargi skill show cannot reach it; run it through review by hand)"
-        hs=$(python3 -I "$TXNPY" hash "$D" --compat "$c") || exit 1; P=$PACKS/$(sub_of "$k")/$n; old=''; CMP+=("$n $c")
+        [ "$sound" = ok ] || review "$k" "$D" "$c" >/dev/null 2>&1 || die "the shipped pack $n fails its review (qargi skill show cannot reach it; run it through review by hand)"
+        [ "$sound" = ok ] || { had=-; hs=$(python3 -I "$TXNPY" hash "$D" --compat "$c") || exit 1; }
+        P=$PACKS/$(sub_of "$k")/$n; old=''; CMP+=("$n $c")
         other=''; for x in skills media generators; do [ "$x" = "$(sub_of "$k")" ] || [ ! -e "$PACKS/$x/$n" ] || other=1; done   # a pack of another kind with the name
         if [ -e "$PACKS/tools/$n.json" ] || [ -n "$other" ]; then
           st=belongs
         elif [ ! -e "$P" ]; then st=add
         else
-          rec=$P/.pack.json; src=$(jq -r '.source // ""' "$rec" 2>/dev/null); old=$(phash "$P")
+          rec=$P/.pack.json; src=$(jq -r '.source // ""' "$rec" 2>/dev/null); old=$had; [ "$old" != - ] || old=$(phash "$P")
           case $src in
             qargi-baseline*)
               if [ "$(jq -r '.shipped // ""' "$rec")" != "$old" ] || [ "$(jq -r '.sha256 // ""' "$rec")" != "$old" ]; then st=edited
@@ -678,7 +682,7 @@ if [ "$KIND" = packs ]; then
           esac
         fi
         ST+=("$k|$n|$st|$hs|$old")
-      done < <(jq -r '.packs[] | [.kind, .name, (.compatible_providers | tojson)] | @tsv' "$SHIP/baseline.json")
+      done 3<<<"$facts" < <([ -z "$rows" ] || printf '%s\n' "$rows")
       for e in "${ST[@]}"; do
         IFS='|' read -r k n st hs old <<<"$e"
         case $st in

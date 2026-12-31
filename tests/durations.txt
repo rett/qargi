@@ -110,7 +110,7 @@
 123 bash tests/test_release_publish.sh
 8 python3 tests/test_attempts.py Receipts CleanupOutputs
 63 python3 tests/test_env_apply.py
-631 bash tests/test_conformance_selftest.sh codex
+418 bash tests/test_conformance_selftest.sh codex
 42 python3 tests/test_membackend.py
 49 python3 tests/test_render_cmd.py
 84 python3 tests/test_lead_usage.py
@@ -127,7 +127,7 @@
 54 bash tests/test_marshal_remote.sh
 361 bash tests/test_local_run.sh request
 65 bash tests/test_cloud_bases.sh
-620 bash tests/test_conformance_selftest.sh hidden
+389 bash tests/test_conformance_selftest.sh hidden
 489 bash tests/test_local_run.sh report
 146 bash tests/test_runtime_enable.sh
 106 bash tests/test_plain.sh
@@ -153,14 +153,14 @@
 120 python3 tests/test_transfer.py
 40 bash tests/test_check_record_conformance.sh V
 130 python3 tests/test_attempts.py Recovery Cleanup
-396 bash tests/test_conformance_selftest.sh layouts
+262 bash tests/test_conformance_selftest.sh layouts
 75 bash tests/test_marshal_sign.sh review-a
 83 bash tests/test_gitflow_detached.sh
 85 bash tests/test_local_report.sh
 117 bash tests/test_resume.sh
 52 bash tests/test_check_record_conformance.sh T
 24 bash tests/test_tier_hook.sh
-315 bash tests/test_conformance_selftest.sh adapters
+225 bash tests/test_conformance_selftest.sh adapters
 12 python3 tests/test_attempts.py StateRecovery RegistryAndLocks
 37 python3 tests/test_suite_env.py
 47 bash tests/test_plan_record.sh

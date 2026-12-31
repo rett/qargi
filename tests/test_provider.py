@@ -10,6 +10,7 @@ ROOT = os.path.join(HERE, "..")
 LIB = os.path.join(ROOT, "lib")
 BIN = os.path.join(ROOT, "bin", "qargi")
 sys.path.insert(0, LIB)
+import handseal
 import provider as P
 
 
@@ -3493,6 +3494,15 @@ class Drift(LibraryBase):
         self.assertEqual(P.seal_state(P.entry_any("fakecli"))[0], "sealed")
         self.assertEqual(self.record("fakecli")["executables"]["adapter"], hashlib.sha256(b"#!/usr/bin/env python3\nprint('changed')\n").hexdigest())
         self.assertEqual(P.definition("fakecli")["provider"], "fakecli")
+
+    def test_the_seal_of_the_test_helper_is_the_seal_of_the_product(self):
+        self.edit("adapter", "#!/usr/bin/env python3\nprint('changed')\n")
+        same = ("kind", "name", "sealed", "sha256", "executables")
+        self.apply("seal", "fakecli", exec_names="adapter")
+        product = self.record("fakecli")
+        handseal.seal(os.path.join(self.lib, "fakecli"))
+        self.assertEqual({k: self.record("fakecli")[k] for k in same}, {k: product[k] for k in same})
+        self.assertEqual(list(product["executables"]), ["adapter"])
 
     def test_the_seal_plan_token_changes_with_the_content(self):
         t1 = self.token(self.q("seal", "fakecli")[1])

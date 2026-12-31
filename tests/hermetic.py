@@ -122,32 +122,14 @@ atexit.register(shutil.rmtree, ROOT, True)
 for _d in ("home", "bin", "tmp"):
     os.makedirs(os.path.join(ROOT, _d))
 native_stop(os.path.join(ROOT, "stop"))
-PYC = _pyc if _pyc and os.path.isfile(os.path.join(_pyc, "roots")) and os.stat(_pyc).st_uid == os.geteuid() and not any(os.access(d, os.W_OK) for d in (_pyc, os.path.join(_pyc, "lib"))) else ""
+PYC = _pyc if _pyc and os.path.exists(os.path.join(_pyc, "py", "bin", "python3")) and os.stat(_pyc).st_uid == os.geteuid() and not any(os.access(d, os.W_OK) for d in (_pyc, os.path.join(_pyc, "lib"))) else ""
 
-
-def link_bytecode(tool):
-    if not PYC:
-        return
-    at = ROOT + "/pyc" + os.path.realpath(tool)
-    for d in ("bin", "tests"):  # for a path spelled bin/../lib
-        os.makedirs(os.path.join(at, d), exist_ok=True)
-    if not os.path.lexists(os.path.join(at, "lib")):
-        os.symlink(os.path.join(PYC, "lib"), os.path.join(at, "lib"))
-
-
-if PYC:
-    with open(os.path.join(PYC, "roots")) as _f:
-        for _d in _f.read().splitlines():
-            os.makedirs(os.path.dirname(ROOT + "/pyc" + _d), exist_ok=True)
-            os.symlink(PYC + "/std" + _d, ROOT + "/pyc" + _d)
-    os.symlink(PYC + "/py", ROOT + "/py")
-    link_bytecode(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 # -B because `python3 -I` ignores PYTHONDONTWRITEBYTECODE
 _py = shutil.which("python3")
 if _py:
     with open(os.path.join(ROOT, "bin", "python3"), "w") as _f:
         if PYC:
-            _f.write("#!/bin/sh\ncase \"$*\" in *compileall*) exec '%s' -B \"$@\";; */lib/prepared_request.py*|*/lib/local_run.py*) exec '%s/py/bin/python3' -B \"$@\";; esac\nexec '%s' -B -X pycache_prefix='%s/pyc' \"$@\"\n" % (_py, ROOT, _py, ROOT))
+            _f.write("#!/bin/sh\ncase \"$*\" in *compileall*) exec '%s' -B \"$@\";; esac\n[ ! -x '%s/py/bin/python3' ] || exec '%s/py/bin/python3' -B \"$@\"\nexec '%s' -B \"$@\"\n" % (_py, PYC, PYC, _py))
         else:
             _f.write("#!/bin/sh\nexec '%s' -B \"$@\"\n" % _py)
     os.chmod(os.path.join(ROOT, "bin", "python3"), 0o755)
@@ -174,7 +156,6 @@ with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "hermetic.sh"
 def copy_tool(dest):
     src = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     os.makedirs(dest, exist_ok=True)
-    link_bytecode(dest)
     for name in TOOL_DIRS:
         at = os.path.join(src, name)
         if os.path.isdir(at):

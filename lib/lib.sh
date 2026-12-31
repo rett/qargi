@@ -669,11 +669,15 @@ run_record() {
 }
 # project_of REPO URL -> the stored project whose repo.path (or repo.url) is the one given; nothing when there is none
 project_of() {
-  local f rp ru
+  local f rp ru want=''
+  local -a v
+  [ -z "$1" ] || want=$(readlink -f "$1")
   for f in "$DA_CONF"/projects/*.json; do
     [ -f "$f" ] || continue
-    rp=$(jq -r '.repo.path // ""' "$f" 2>/dev/null); rp=${rp/#\~/$HOME}; ru=$(jq -r '.repo.url // ""' "$f" 2>/dev/null)
-    if [ -n "$1" ]; then [ -n "$rp" ] && [ "$(readlink -f "$rp")" = "$(readlink -f "$1")" ] || continue
+    mapfile -d '' -t v < <(jq -j '(.repo.path // ""), "\u0000", (.repo.url // "" | rtrimstr("\n")), "\u0000"' "$f" 2>/dev/null)
+    [ ${#v[@]} = 2 ] || v=('' '')   # a file that cannot be read, or a value with a NUL, names no repository
+    rp=${v[0]/#\~/$HOME}; ru=${v[1]}
+    if [ -n "$1" ]; then [ -n "$rp" ] && [ "$(readlink -f "$rp")" = "$want" ] || continue
     else [ -n "$ru" ] && [ "${ru%.git}" = "${2%.git}" ] || continue; fi
     basename "$f" .json; return 0
   done
@@ -1061,12 +1065,17 @@ need_asked() {
 # The locks of the shell code. lock_open FD PATH opens a lock without following a link and without blocking, checks the open file, and leaves it on
 # descriptor FD; the caller takes flock FD on it as before, then calls lock_ok FD PATH, which checks it again and that PATH still names the file it holds
 # locked, before the critical section. The checks read the open descriptor with python3's fstat (the type, the owner and the link count as numbers) and
-# the name with lstat, never what a stat command prints: GNU stat's %F is translated in a non-English locale (a valid lock read as another kind of file
-# there), and another platform's stat has other options and output.
+# the name with lstat. A stat command answers only the plain good case, in numbers (GNU stat's %F is translated in a non-English locale), and anything it
+# does not print in exactly that form (another platform's stat, any lock that is not good) is asked of python3.
 # lock_check FD PATH -> one word: ok (descriptor FD is open on a regular file of this user with one name, and PATH, not followed, names that file), type
 # (not such a file: a FIFO, a directory, a second name of another file), gone (the file has no name left, or PATH names another file or nothing: renamed
 # over, removed and made again) or unread (the descriptor cannot be read, or python3 did not run)
 lock_check() {
+  local s
+  # "-" is the open descriptor for GNU stat; for another stat it is a file of that name, so the shell's own -ef must agree
+  if [[ $1 =~ ^[0-9]$ && $2 == /* ]] && s=$(stat -c '%f %u %h %d %i' -- - "$2" 2>/dev/null <&"$1") \
+     && [[ $s =~ ^8[0-9a-f]{3}\ $UID\ 1\ ([0-9]+\ [0-9]+)$'\n'8[0-9a-f]{3}\ $UID\ 1\ ([0-9]+\ [0-9]+)$ && ${BASH_REMATCH[1]} = "${BASH_REMATCH[2]}" ]] \
+     && [ "$2" -ef "/proc/self/fd/$1" ]; then echo ok; return; fi
   python3 -I -c 'import os, stat, sys
 fd, p = int(sys.argv[1]), sys.argv[2]
 try:

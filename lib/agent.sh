@@ -45,6 +45,7 @@ DEFAULTS=$root/lib/model-defaults.json   # the one table: the bases (one per gua
 AGENT_PY=$(cat <<'PYEOF'
 # The member renderer, run by lib/agent.sh as: python3 -I -c "$AGENT_PY" LIBDIR VERB ARGS...  (stdlib only, isolated)
 #   pdesc PROV SURFACE                                the runtime on a surface, as provider.summary() gives it: tiers, aliases, effort, model_pattern, reserved_names, adapter
+#   own PROJECT SURFACE CONF CACHE                    the runtime of the project on the surface; its summary and dispatch mode are kept in the directory CACHE
 #   names                                             the providers that have a definition, one per line
 #   dmode PROV [PROJECT]                              the local dispatch mode; with PROJECT, also validate its extension composition
 #   runtimes PROJECT                                  {primary, extra}: the project's own runtime on the local surface and the extra ones (provider.local_runtimes_of)
@@ -61,7 +62,9 @@ AGENT_PY=$(cat <<'PYEOF'
 #   states MEMBERS_FILE ROLE_CLASSES_JSON COPIES_DIR  {"PROJECT/NAME": [MISSING | STALE | DRIFT ...]}: the runtime's file against the render on
 #                                                     record, the copy under COPIES_DIR/PROJECT against it, and the record against what the
 #                                                     runtime would render today
+import contextlib
 import hashlib
+import io
 import json
 import os
 import re
@@ -279,11 +282,36 @@ def put(base, path, data):
         os.close(pfd)
 
 
+def own_runtime(project, surface, conf, cache):
+    """provider of PROJECT, and in the directory cache what the caller asks of that runtime next: its summary (RUNTIME.SURFACE) and its
+    dispatch mode (RUNTIME.mode). What cannot be read is not kept: the caller's own question then says why."""
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        rc = P.main(["of", project, "--conf", conf, "--surface", surface])
+    name = out.getvalue()
+    sys.stdout.write(name)
+    if rc == 0 and P.NAME_RE.match(name.rstrip("\n")):
+        try:
+            keep = {surface: json.dumps(P.summary(name.rstrip("\n"), surface)) + "\n"}
+            if surface == "local":
+                keep["mode"] = ((P.composed(name.rstrip("\n"), "local").get("dispatch") or {}).get("mode") or "") + "\n"
+            for what, text in keep.items():
+                at = os.path.join(cache, name.rstrip("\n") + "." + what)
+                with open(at + ".tmp", "w") as f:
+                    f.write(text)
+                os.replace(at + ".tmp", at)
+        except Exception:                 # the question of its own (pdesc, dmode) reports it
+            pass
+    return rc
+
+
 def main(argv):
     verb, a = argv[2], argv[3:]
     try:
         if verb == "pdesc" and len(a) == 2:
             print(json.dumps(P.summary(a[0], a[1])))
+        elif verb == "own" and len(a) == 4:
+            return own_runtime(*a)
         elif verb == "names" and not a:
             print("\n".join(P.names()))
         elif verb == "runtimes" and len(a) == 1:
@@ -321,6 +349,9 @@ pdesc() { # runtime surface -> its summary on that surface: tiers (ids), aliases
   [ -s "$PCACHE/$1.$2" ] || apy pdesc "$1" "$2" > "$PCACHE/$1.$2.tmp" || return 1
   [ -s "$PCACHE/$1.$2" ] || mv "$PCACHE/$1.$2.tmp" "$PCACHE/$1.$2"
   cat "$PCACHE/$1.$2"
+}
+dmode() { # runtime -> its local dispatch mode, without a project's extensions (kept with the summary, see own_runtime)
+  if [ -s "$PCACHE/$1.mode" ]; then cat "$PCACHE/$1.mode"; else apy dmode "$1"; fi
 }
 
 verb=${1:-}; shift || true
@@ -504,7 +535,8 @@ project_answer() { # project ability field(model|effort) -> the project's valid 
 }
 
 provider_for() { # project-or-empty surface -> the project's runtime on that surface (models.provider; no default, see project_provider); dies when it has no descriptor
-  local p; p=$(project_provider "$1" "$2") || return $?   # exit 2 with the shared message: no project, no such project, no provider for the surface
+  local p; p=$(apy own "$1" "$2" "$DA_CONF" "$PCACHE" </dev/null) || return $?   # exit 2 with the shared message: no project, no such project, no provider for the surface
+  [[ $p =~ ^[a-z][a-z0-9-]*$ ]] || { echo "qargi: models.provider '$p' is not a provider name (lower-case letters, digits and '-')" >&2; return 1; }
   local err
   err=$(pdesc "$p" "$2" 2>&1 >/dev/null) || die "models.provider '$p' cannot be loaded (${err#qargi: }); available: $(apy names | paste -sd, - | sed 's/,/, /g')"
   echo "$p"
@@ -722,7 +754,7 @@ models() { # the bases, the profiles with the project's own merged in, the escal
     fi
   fi
   pd=$(pdesc "$prov" local) || exit 1
-  mode=$(apy dmode "$prov") || exit 1
+  mode=$(dmode "$prov") || exit 1
   if [ "$mode" = command ]; then models_command "$prov" "$proj"; return; fi
   tiers=$(jq -c .tiers <<<"$pd"); aliases=$(jq -c '.aliases // {}' <<<"$pd")
   rc=$(role_classes)
@@ -844,16 +876,15 @@ CMDJQ="$REQUESTED"'
     end'
 
 command_query() { # project runtime jq-program [role profile class] -> shared command resolver inputs, without member state
-  local proj=$1 prov=$2 query=$3 role=${4:-} prof=${5:-} cls=${6:-} pf pd pat
+  local proj=$1 prov=$2 query=$3 role=${4:-} prof=${5:-} cls=${6:-} pf pd
   # Validate enabled extensions only after choosing command mode; extensions cannot change dispatch.mode.
   apy dmode "$prov" "$proj" >/dev/null || exit 1
   # Per-role member answers do not apply; effort stays a level, even when its native value is null.
-  pf=$(pf_json "$proj" | jq -c 'del(.roles, .lead)')
+  pf=$(pf_json "$proj")
   pd=$(pdesc "$prov" local) || exit 1
-  pat=$(jq -r '.model_pattern // "^.+$"' <<<"$pd")
-  jq -n --slurpfile d "$DEFAULTS" --argjson pf "$pf" --argjson tiers "$(jq -c .tiers <<<"$pd")" --argjson aliases "$(jq -c '.aliases // {}' <<<"$pd")" \
-    --argjson efforts "$(jq -c '.effort // {}' <<<"$pd")" --argjson rc "$(role_classes)" --argjson noeffort false --arg prov "$prov" --arg pat "$pat" \
-    --arg role "$role" --arg rclass "$cls" --arg prof "$prof" --arg use "$(jq -r '.use // ""' <<<"$pd")" "$PJQ$query" || die "could not resolve the profile"
+  jq -n --slurpfile d "$DEFAULTS" --argjson pfall "$pf" --argjson pd "$pd" --argjson rc "$(role_classes)" --argjson noeffort false --arg prov "$prov" \
+    --arg role "$role" --arg rclass "$cls" --arg prof "$prof" '($pfall | del(.roles, .lead)) as $pf | $pd.tiers as $tiers | ($pd.aliases // {}) as $aliases
+      | ($pd.effort // {}) as $efforts | ($pd.model_pattern // "^.+$") as $pat | ($pd.use // "") as $use | '"$PJQ$query" || die "could not resolve the profile"
 }
 
 models_command_out() { # runtime project -> the JSON of each profile resolved under its logical base class, using the same CMDJQ as agent for
@@ -1015,7 +1046,7 @@ resolve_for() { # role profile-or-empty project-or-empty -> prints the answer, o
   pf=$(pf_json "$proj"); own=$(provider_for "$proj" local) || exit $?
   pick_runtime "$role" "$prof" "$proj" "$own" "$pf"
   prov=$RT
-  mode=$(apy dmode "$prov") || exit 1
+  mode=$(dmode "$prov") || exit 1
   sandbox=''
   if ! request_lookup "$mode"; then
     sandbox=$(pymod rolecard sandbox "$proj" "$prov" "$(role_class "$role")" attached) || refuse member-sandbox-off verb="agent for"

@@ -2,8 +2,7 @@
 """What a session or a task is told about the memory tiers. Read-only, and a failure is a row of the result, never an exception to the caller.
 
   python3 -I tiercontext.py hook   --project P [--role R] [--cap N]        JSON {context, files, tiers, cloud_why, why}
-  python3 -I tiercontext.py packet --project P --role R [--repo-tier DIR] [--checkout REPO]
-  python3 -I tiercontext.py repo-rel --project P                           the repo tier's path inside the checkout"""
+  python3 -I tiercontext.py packet --project P --role R [--clone DIR] [--checkout REPO]   the repo tier is read in the clone DIR"""
 import json, os, re, shutil, subprocess, sys, threading, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -490,11 +489,11 @@ def _args(argv, flags):
 
 
 def main(argv):
-    usage = "usage: tiercontext.py hook|packet|repo-rel --project P [--role R] [--repo-tier DIR] [--checkout REPO]"
-    if not argv or argv[0] not in ("hook", "packet", "repo-rel"):
+    usage = "usage: tiercontext.py hook|packet --project P [--role R] [--clone DIR] [--checkout REPO]"
+    if not argv or argv[0] not in ("hook", "packet"):
         print(usage, file=sys.stderr)
         return 2
-    a = _args(argv[1:], ("--cap", "--project", "--role", "--repo-tier", "--checkout", "--ant"))
+    a = _args(argv[1:], ("--cap", "--project", "--role", "--clone", "--checkout", "--ant"))
     if a is None or "--project" not in a:
         print(usage, file=sys.stderr)
         return 2
@@ -507,11 +506,6 @@ def main(argv):
     if err:
         print("qargi: " + err, file=sys.stderr)
         return 1
-    if argv[0] == "repo-rel":
-        rel = repo_rel(answers)
-        if rel:
-            print(rel)
-        return 0
     if argv[0] == "hook":
         c = collect(answers, prj, role, ant, time.time() + 10)
         c["grant"] = _grant(prj, role)
@@ -523,8 +517,14 @@ def main(argv):
         used = {f[0] for f in c["files"][:n]} - {"reference"}      # the reference store is not a tier
         print(json.dumps({"context": text, "files": n, "tiers": len(used), "cloud_why": c["cloud_why"], "why": why}))
         return 0
-    c = collect(answers, prj, role, ant, time.time() + 6, repo_tier=a.get("--repo-tier"), checkout=a.get("--checkout"), light=True)
-    if not a.get("--checkout"):
+    try:
+        rel = repo_rel(answers)
+    except Exception:                                              # no repo tier then: the packet is made without it
+        rel = None
+    tier = a["--clone"] + "/" + rel if rel and a.get("--clone") else None
+    checkout = a.get("--checkout") if rel else None
+    c = collect(answers, prj, role, ant, time.time() + 6, repo_tier=tier, checkout=checkout, light=True)
+    if not checkout:
         c["repo_dirty"] = 0
     text = packet(c, role)
     if text:
