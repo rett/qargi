@@ -27,7 +27,7 @@ base=$(git -C "$U" rev-parse main)
 
 R=$T/app; git init -q -b master "$R"; git -C "$R" remote add upstream "$T/up.git"; git -C "$R" fetch -q upstream
 git -C "$R" reset -q --hard upstream/main; git -C "$R" branch develop; git -C "$R" branch upstream; git -C "$R" checkout -q -b parked
-dev() {
+dev() { # COMMAND MESSAGE: a commit on develop, COMMAND run in its worktree
   local w; w=$(mktemp -d "$T/w.XXXXXX") && [ -n "$w" ] || exit 1
   git -C "$R" worktree add -q "$w" develop || exit 1
   (cd "$w" && eval "$1"); git -C "$w" add -A; git -C "$w" commit -q -m "$2"; git -C "$R" worktree remove --force "$w"

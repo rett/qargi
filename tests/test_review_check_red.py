@@ -205,6 +205,7 @@ class RedCheck(unittest.TestCase):
         self.assertEqual(rc, 1, out)
         self.assertIn("reports status (none), but its done.exit_code is 1", out)
 
+    # a BLOCKED manifest passes as the record of a failed task; review apply refuses its patches
     def test_blocked_manifest_may_report_a_red_check(self):
         man = self.manifest()
         man["status"] = "BLOCKED"
@@ -460,7 +461,7 @@ class DoneProof(unittest.TestCase):
                (CODE, {"command": "true"}), (CODE, {"command": "true", "exit_code": None}), (BOTH, {}), (BOTH, None), (BOTH, "absent"))
 
     def check(self, done, status="DONE", kind="prepared", commits=True, report=False, cls=None, registered=None, empty=None):
-        """(status, output). kind: `prepared`, `no-block` or `collected`; cls is the run directory's class, registered the lead's registry's."""
+        """(status, output). kind: `prepared`, `no-block` or `collected`; cls is the run directory's class, registered the lead's registry's; empty gives --allow-empty."""
         type(self).n += 1
         run = os.path.join(self.tmp, "proof%d" % self.n)
         out = os.path.join(run, "out")
@@ -587,6 +588,7 @@ class DoneProof(unittest.TestCase):
 
 
 class SeriesRescan(unittest.TestCase):
+    """The member's gate is a claim: the check applies the series on BASE_SHA and scans it itself; a BLOCKED series is not scanned."""
 
     @classmethod
     def setUpClass(cls):

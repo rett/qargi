@@ -12,7 +12,7 @@ export HOME=$T/home QARGI_CONF=$T/c QARGI_STATE=$T/s GIT_AUTHOR_NAME=t GIT_AUTHO
 export QARGI_PROJECT=app
 mkdir -p "$HOME" "$T/c/projects" "$T/bin"
 cp "${DA%/bin/qargi}/tests/fixtures/release/gh" "$T/bin/gh"
-# a git that kills the verb right after the real git ran, once; with TORN a worktree removal deletes VERSION in it and kills the parent
+# a git that kills the verb right after a call holding $DIE_AFTER, once (it makes $DIE_FLAG); with TORN a worktree removal deletes VERSION in it and kills the verb
 REALGIT=$(command -v git); export REALGIT
 cat > "$T/bin/git" <<'S'
 #!/usr/bin/env bash

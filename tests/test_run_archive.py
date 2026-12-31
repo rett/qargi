@@ -216,6 +216,7 @@ class Failing(Case):
         self.assertEqual(out.getvalue().splitlines()[-1], "stamp " + first)
         self.assertNotEqual(look(), first)
         now = look()
+        # the refs a verify writes are no change
         (self.run_dir / "refs.after").write_text("x")
         self.assertEqual(look(), now)
         (self.clone / "late").write_text("")

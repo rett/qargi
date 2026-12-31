@@ -14,6 +14,7 @@ trap 'stop_runs; kill_bg; rm -rf "$T" "$HERMETIC"' EXIT
 . tests/fixtures.sh
 export HOME=$T/home GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.net GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.net
 export QARGI_CONF=$CB QARGI_STATE=$SB
+# what a command that ssh starts has, and what it may lack
 # hermetic: allow lock (the variable is taken out of the environment, and nothing is made in the directory it names)
 export SSH_CONNECTION='192.0.2.1 1 192.0.2.2 22' SSH_CLIENT='192.0.2.1 1 22'; unset XDG_RUNTIME_DIR
 mkdir -p "$HOME" "$CB/projects" "$SB" "$CTL"
@@ -56,6 +57,7 @@ cd "$T" || exit 1   # outside any run directory, as a session that ssh starts is
 DOCTOR='{"command": "sh doctor.sh", "exit": 0, "lines": ["ok: tool 1.0"]}'
 CODE=$(python3 -I "$SR" code)
 
+# request COMMIT [JQ [ARGS]]: writes $T/req, a run of COMMIT with the refs of the asking side, changed by JQ
 request() {
   local c=$1 f=${2:-.}; shift; [ $# = 0 ] || shift
   git -C "$A" for-each-ref --format='%(refname) %(objectname)' refs/tags refs/remotes/origin/develop | jq -Rn '[inputs | split(" ") | {(.[0]): .[1]}] | add + {"refs/remotes/origin/master": null}' > "$T/refs"

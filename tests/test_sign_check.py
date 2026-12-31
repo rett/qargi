@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""bin/qargi-sign-check, run as the owner runs it, against scratch bare remotes; needs git 2.38 and ssh-keygen. Run: python3 tests/test_sign_check.py"""
+"""bin/qargi-sign-check, run as the owner runs it, against scratch bare remotes; needs git 2.38 or newer and ssh-keygen. Run: python3 tests/test_sign_check.py"""
 import hermetic  # first: scrubs the caller's environment
 import ast, base64, datetime, hashlib, json, os, shutil, subprocess, sys, tempfile, unittest
 
@@ -41,7 +41,7 @@ def stamp(t):
 
 
 class Project:
-    """A repository and bare remote with a release made but not pushed. MASTER_MOVES: master has its own commit; CONFLICT: resolved by hand."""
+    """A repository and bare remote with a release branch pushed and its merges into master (nm) and develop (ns) not. MASTER_MOVES: master has its own commit; CONFLICT: resolved by hand."""
 
     def __init__(self, root, fmt="sha1", master_moves=False, conflict=False):
         self.root, self.fmt = root, fmt

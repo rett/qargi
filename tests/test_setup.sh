@@ -77,7 +77,7 @@ A=(project attach "$M" --name mk --methodology plain --provider-local claude-cod
 h=$(hand "${A[@]}" | sed -n 's/^plan token: \([0-9a-f]*\) .*/\1/p'); { hand "${A[@]}" --plan "$h" --approved go && hand agent add worker --project mk && hand agent add reviewer --project mk; } >/dev/null || no "by hand"
 cp -r "$M/.claude" "$T/handfiles"; rm -r "$M/.claude"; : > "$M/.git/info/exclude"
 su a claude "$M" --plan "$t"; { [ $RC = 1 ] && [ -z "$(stored a)" ]; } && ok "a token without words stores nothing" || no "token alone (rc=$RC): $OUT"
-# blank words, through bin/qargi and as the verb gets them, with the token in t
+# blank HOME DIR CHECK...: blank words, through bin/qargi and as the verb gets them, with the token in t; CHECK must hold after each
 blank() {
   local h=$1 d=$2 p; shift 2
   su "$h" claude "$d" --plan "$t" --approved '  '; { [ $RC = 1 ] && grep -qF "[approval-missing]" <<<"$OUT" && "$@"; } || return 1

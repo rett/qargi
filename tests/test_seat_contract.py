@@ -37,10 +37,14 @@ CONTRACT = os.path.join(ROOT, "docs", "reference", "lead-seat.md")
 NOT_BUILT = "seat not built: R%d"
 WITHDRAWN = "withdrawn: R%d"
 
+# $AUTH is a third root, outside the other two (O1)
 ROOTS = ("$STATE", "$CONF", "$AUTH")
+# the one absolute path the contract may name (R104)
 OWNER_SIGNERS = "/etc/qargi/owner_signers"
+# locations are named by their field: those the seat marker records, and those the assignment declares (R89)
 RECORDED = ("<assignment_dir>", "<projection_dir>")
 DECLARED = ("<clone>", "<state_root>", "<mirror>")
+# where the supervising layer records its placeholders (R99)
 BELOW_DECLARED = ("<clone>/.git/info/exclude",)
 # a file that gets produced leaves this list and the contract's table
 RECONCILIATION = "## Reconciliation with the design's wave 0 (task F)"
@@ -52,7 +56,7 @@ NOT_PRODUCED_PARTS = ("the render manifest (3.9)", "the module interfaces (3.11)
 
 RULE = re.compile(r"^\*\*R(\d+)\*\*", re.M)
 SCHEMA_ID = re.compile(r"^qargi[.-][a-z-]+/\d+$")
-# names with a slash that are no location on a host, so no root applies
+# names with a slash that are no location on a host, so no root applies (R104 to R108 use them)
 NOT_A_PATH = re.compile(r"^(refs/[\w./*-]+|check-record/\d+|\.check-record/allowed_signers)$")
 REPO_FILE = re.compile(r"^(lib|bin|tests|docs)/[\w./-]+$")
 FENCE = re.compile(r"^```.*?^```[ \t]*$", re.M | re.S)
@@ -179,6 +183,7 @@ class Contract(unittest.TestCase):
     def test_the_rules_are_numbered_from_one_without_a_gap_and_each_once(self):
         self.assertGreater(len(self.numbers), 0, "the contract defines no rule")
         self.assertEqual(sorted(self.numbers), list(range(1, len(self.numbers) + 1)))
+        # not in page order: a later rule stands in the section of its subject, with the next number
         said = re.search(r"\*\*R1\*\* to \*\*R(\d+)\*\*", self.text)
         self.assertEqual(int(said.group(1)), max(self.numbers), "the first section names the last rule")
 
@@ -290,11 +295,13 @@ class Contract(unittest.TestCase):
         projection = fenced_json(blocks[21])
         self.assertIsNotNone(projection, "R21 writes the projection out")
         holder = projection["holder"]
+        # R24 and R56 compare these with the assignment file
         for field in ("project", "role_name", "unit", "runtime", "clone"):
             with self.subTest(field=field):
                 self.assertTrue(field in holder or field in projection, "the projection of R21 has no %s to compare" % field)
                 self.assertIn("`%s`" % field, blocks[24])
                 self.assertIn("`%s`" % field, blocks[56])
+        # the epoch is compared on its own (R57, R58), and no rule compares display ids
         self.assertIn("epoch", projection)
         self.assertIn("`epoch`", blocks[24])
         self.assertNotIn("epoch", holder)
@@ -309,6 +316,7 @@ class Contract(unittest.TestCase):
         self.assertIsNotNone(envelope, "R32 writes the envelope out")
         self.assertEqual(re.findall(r'"(\w+)"', envelope.group(0)), ["schema", "project", "epoch", "tx", "kind", "sha256", "bytes"])
         self.assertIn("Every field is mandatory", blocks[32])
+        # S2 and S6 take only the envelope of the open transfer
         for n in (35, 39, 96):
             with self.subTest(rule=n):
                 self.assertRegex(blocks[n], r"`project`, `epoch` and `tx` are (those of|the seat record's)")
@@ -328,6 +336,7 @@ class Contract(unittest.TestCase):
         for words in ("`clone`", "`state_root`", "temporary directory", "`TMPDIR`"):
             with self.subTest(words=words):
                 self.assertIn(words, r102)
+        # that a sandbox can write nowhere else is the layer's condition (R102), not a fact
         for n in (19, 89):
             with self.subTest(rule=n):
                 self.assertIn("R102", blocks[n])
@@ -360,6 +369,7 @@ class Contract(unittest.TestCase):
             self.assertIn(case, r33)
         self.assertIn("private key file", r33)
         self.assertIn("SSH_AUTH_SOCK", r33)
+        # no nonce: the signature is made and checked in one call
         payload = re.search(r'\{"v":1,"ns":"qargi-host"[^}]*\}', r33)
         self.assertIsNotNone(payload, "the payload of the proof is written out")
         self.assertEqual(re.findall(r'"([\w-]+)"', payload.group(0)), ["v", "ns", "qargi-host", "project", "epoch", "tx", "rev"])
@@ -460,6 +470,7 @@ class Contract(unittest.TestCase):
         self.assertIn("reads the registry of the role's open runs (R31)", blocks[91])
         self.assertIn("`registry`: `read` or `unreadable`", blocks[91])
         self.assertIn("leaves no trace", blocks[91])
+        # a lead's garbage cannot hold the step open
         self.assertIn("has a line that does not name a run and its folder", blocks[91])
         self.assertIn("it reads no registry", blocks[91])
         self.assertIn("the registry of open runs was unreadable", blocks[9])
@@ -536,6 +547,7 @@ class Contract(unittest.TestCase):
         m = re.search(r"^\*\*R89\*\* \(([^()]*)\)\.", self.text, re.M)
         self.assertIsNotNone(m, "R89 has a title")
         title = m.group(1)
+        # too wide: qargi knows only the places the assignment declares (R102 has the rest) and reads two things there (R31)
         for old in ("trusted by path", "nothing a sandbox can write"):
             self.assertNotIn(old, title)
         body = squash(rule_blocks(self.text)[89]).split(title, 1)[1]

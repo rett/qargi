@@ -77,6 +77,7 @@ grep -q '^OK (skipped=2)$' <<<"$out" && ! grep -qF 'skipped=2' "$rep" && ok "the
 : > "$rep"; out=$(SUITE_SKIPS=$rep R -j 1 --only 'test_[bz]\.'); rc=$?
 [ "$rc" = 1 ] && [ "$(cat "$rep")" = "sh tests/test_z.sh${TAB}skip: before it failed"$'\n'end ] && ok "a failed run, and a serial step, are reported the same way" || no "failed run (rc=$rc): $(cat "$rep") / $out"
 
+# the counts of the conformance runners name no case and differ by host, so they are no lines
 cat > "$S/tests/test_b.sh" <<'EOF'
 #!/bin/sh
 echo "skip T24: caller is not root"
@@ -120,7 +121,7 @@ out=$(SUITE_SKIPS=$T/none/report R -j 1 --only 'test_a\.'); rc=$?
 
 # PATH holds only what these start: no groff, zsh, fish, shellcheck or ssh-keygen
 mkdir "$T/bin"; for t in python3 sh bash git locale; do ln -s "$(command -v "$t")" "$T/bin/$t"; done
-hook() {
+hook() { # FILE ARGS...: the report in $rep, the log in $T/log
   : > "$rep"; env PATH="$T/bin" SUITE_SKIPS="$rep" python3 "tests/$1" "${@:2}" >"$T/log" 2>&1; rc=$?
   n=$(sed -n 's/^OK (skipped=\([0-9]*\))$/\1/p' "$T/log")
   [ "$rc" = 0 ] && [ "${n:-0}" -gt 0 ] && [ "$(wc -l < "$rep")" = "$n" ] && ok "$1: the report has as many lines as unittest says it skipped ($n)" || no "$1 (rc=$rc, count ${n:-none}): $(cat "$rep" "$T/log")"

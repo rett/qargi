@@ -13,7 +13,7 @@ import suite_env as SE
 PY = [sys.executable, "-B", "-I"]
 WAIT = 30                       # a deadline, never a fixed pause
 
-# stub of systemd-run: logs calls, answers --version, runs what follows `--` or fails silently
+# stub of systemd-run: logs calls, answers --version, runs what follows `--` or exits 1 with no output
 FAKE = """#!/bin/sh
 { echo CALL; printf '%s\\n' "$@"; } >> "$FAKE_LOG"
 case $1 in --version) echo "systemd ${FAKE_VER:-255} (fake)"; exit 0;; esac
@@ -302,6 +302,7 @@ class Declaration(Scratch):
             self.assertEqual((e["class"], e["exit"], e["status"]), ("verify-environment", 1, "live"), code)
             self.assertTrue(e["rule"] and e["why"] and e["sites"], code)
             part = SE.CODES[code]
+            # no-log has a part that no site prints: a verb dies with it, never the launcher
             if part and code != SE.CODE_NO_LOG:
                 self.assertTrue(any(s["text"].startswith("qargi: %s: %s: " % (code, part)) for s in e["sites"]), code)
             for s in e["sites"]:
@@ -773,6 +774,7 @@ class Stage2(Scratch):
 
     def test_a_forced_name_passed_and_not_set_by_the_caller_is_not_listed_unset(self):
         env = {k: v for k, v in os.environ.items() if k != "GIT_NO_REPLACE_OBJECTS"}
+        # the launcher sets the name all the same, so it is not among the unset ones
         r, rep = self.run_cmd({"cpu_quota": None, "env_pass": ["GIT_NO_REPLACE_OBJECTS", "NOT_SET_HERE"]}, [sys.executable, "-I", "-c", INSPECT], env=env)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(json.loads(r.stdout)["replace"], "1")
