@@ -127,7 +127,7 @@
 54 bash tests/test_marshal_remote.sh
 361 bash tests/test_local_run.sh request
 65 bash tests/test_cloud_bases.sh
-620 bash tests/test_conformance_selftest.sh hidden
+389 bash tests/test_conformance_selftest.sh hidden
 489 bash tests/test_local_run.sh report
 146 bash tests/test_runtime_enable.sh
 106 bash tests/test_plain.sh
