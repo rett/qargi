@@ -30,7 +30,7 @@ else
   [ -n "$FROM" ] && [ -n "$TO" ] || usage
 fi
 
-# a test's fixture replaces ant
+# a test's fixture stands in for the cloud client
 if [ -z "${QARGI_CANON_FIXTURE_DIR:-}" ] && { [ "$FROM" = cloud ] || [ "$TO" = cloud ]; }; then ant_ok; fi
 
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
