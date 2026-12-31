@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Which agent of the lead's session works in which run (docs/members-and-providers/README.md, One agent, one run).
+"""Which agent of the lead's session works in which run (docs/members-and-providers/README.md): run_owner.py reassign|forget RUN.
 
-usage: run_owner.py reassign|forget RUN
+Two files tie them, one named after each. link(2) makes a file whole and only once, so of two hooks one wins without a lock. The agent's comes first:
+a hook that dies between them leaves a free run and an agent that can finish its claim.
 
-Two files tie them, one named after each. link(2) makes a file whole and only once, so of two hooks one wins without a lock. The agent's comes first: a hook that
-dies before the second leaves an agent that can finish its claim and a run that is still free."""
+Exit 1: a record cannot be used; 3: reassign let an agent go whose file it could not mark."""
 import json
 import os
 import re
@@ -13,7 +13,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import paths  # noqa: E402
+import paths
 
 AGENT = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.:@+-]{0,199}\Z")
 MAX = 32768
@@ -33,7 +33,7 @@ def base():
 
 
 def half(kind, name):
-    import hashlib                                             # here and in write(), not at the top: the guard imports this module before every call
+    import hashlib  # here, as tempfile in write(), not at the top: the guard imports this module before every call
     return os.path.join(base(), kind, hashlib.sha256(name.encode("utf-8", "surrogateescape")).hexdigest() + ".json")
 
 
@@ -167,7 +167,7 @@ def agents_of(run):
         if name.endswith(".json"):
             try:
                 doc = read(os.path.join(d, name))
-            except Unusable:                                   # it refuses its own agent and says nothing about this run
+            except Unusable:                                   # it says nothing about this run
                 continue
             if doc and doc["run"] == run:
                 out[os.path.join(d, name)] = doc
@@ -188,14 +188,14 @@ def unusable():
             try:
                 read(os.path.join(d, name))
             except Unusable as e:
-                out.append(str(e))
+                out.append((os.path.join(d, name), str(e)))
     return out
 
 
 def reassign(run):
-    """The agents that let go now. Their files stay, marked, so that none comes back to this run or takes another."""
+    """-> (the agents that let go now, whether one could not be marked). Their files stay: none comes back or takes another run."""
     if not directories(make=False):
-        return []
+        return [], False
     tied, doc, damaged = agents_of(run), holder(run), None
     if doc:
         path = half("agents", doc["agent"])
@@ -204,7 +204,7 @@ def reassign(run):
                 tied[path] = doc
         except Unusable:
             tied[path], damaged = doc, path                    # it named this run too: claim() writes it first
-    gone = []
+    gone, stays = [], False
     for path, doc in tied.items():
         if "released" not in doc:
             try:
@@ -212,9 +212,10 @@ def reassign(run):
             except Unusable:
                 if path != damaged:
                     raise
+                stays = True
             gone.append(doc["agent"])
     remove(half("runs", run))                                  # last: nobody takes the run before
-    return sorted(gone)
+    return sorted(gone), stays
 
 
 def forget(run):
@@ -230,7 +231,7 @@ def forget(run):
         except Unusable:
             try:
                 remove(path)
-            except Unusable:                                   # a directory in its place keeps no run from being cleaned
+            except Unusable:                                   # a directory there keeps no run from being cleaned
                 pass
     remove(half("runs", run))
     for d in ("agents", "runs"):
@@ -250,18 +251,19 @@ def main(argv):
         return 2
     verb, run = argv
     try:
-        if verb == "forget":                                   # RUN as it is written: the directory may be gone, or a link to another run by now
+        if verb == "forget":                                   # RUN as written: the directory may be gone, or a link to another run
             forget(run)
             return 0
-        gone = reassign(os.path.realpath(run))
-        for what in unusable():
-            print("note: %s: its agent is refused in every run. qargi local reassign or clean of that agent's run settles it; else remove the file once the agent has ended" % what,
-                  file=sys.stderr)
+        gone, stays = reassign(os.path.realpath(run))
+        for path, what in unusable():
+            way = ("No reassign or clean settles that: remove the directory by hand once the agent has ended" if os.path.isdir(path) and not os.path.islink(path)
+                   else "While the file of that agent's run still names it, qargi local reassign or clean of that run settles it; else remove the file by hand once the agent has ended")
+            print("note: %s: its agent is refused in every run. %s" % (what, way), file=sys.stderr)
     except Unusable as e:
         print("the record of the agents and their runs: %s" % e, file=sys.stderr)
         return 1
     print("\n".join(gone), end="\n" if gone else "")
-    return 0
+    return 3 if stays else 0
 
 
 if __name__ == "__main__":

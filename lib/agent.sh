@@ -408,11 +408,61 @@ link_note() { # project rendered-json file: a member in the project's member ren
   echo "qargi: note: the checkout $co does not see this file yet: qargi project link $1 --resource agents (run it inside each worktree that should have it)" >&2
 }
 
+# UNDO holds what a verb changed before the registry, its last step, three words each; the exit trap takes it back, the last change first. A file set aside
+# is a second name of it, so putting it back needs no space on a full disk.
+#   new FILE -   |   dir DIR -   |   held FILE ASIDE   |   line PROJECT FILE (in the exclude file)
+UNDO=()
+put_back() {
+  local i k a b
+  for ((i = ${#UNDO[@]} - 3; i >= 0; i -= 3)); do
+    k=${UNDO[i]} a=${UNDO[i+1]} b=${UNDO[i+2]}
+    case $k in
+      new) rm -f -- "$a" || echo "qargi: $a is left over: delete it" >&2;;
+      dir) rmdir -- "$a" 2>/dev/null || true;;
+      held) if [ "$b" -ef "$a" ]; then rm -f -- "$b"; else mv -f -- "$b" "$a"; fi || echo "qargi: $a could not be put back: it is kept as $b" >&2;;
+      line) unhide_in_git "$a" "$b";;
+    esac
+  done
+  UNDO=()
+}
+settled() { # the registry has it: what was set aside goes
+  local i
+  for ((i = 0; i < ${#UNDO[@]}; i += 3)); do
+    [ "${UNDO[i]}" != held ] || rm -f -- "${UNDO[i+2]}" || echo "qargi: note: ${UNDO[i+2]} is left over: delete it" >&2
+  done
+  UNDO=()
+}
+set_aside() { # file: it stays as it is, and put_back can restore it
+  local t; t=$(dirname "$1")/.$(basename "$1").qargi-undo.$$
+  ln -P -- "$1" "$t" 2>/dev/null || cp -pP -- "$1" "$t" || { rm -f -- "$t"; fail "$1 could not be set aside; nothing was changed"; }
+  UNDO+=(held "$1" "$t")
+}
+take_away() { # file-or-nothing: gone, until put_back
+  [ -n "$1" ] && { [ -e "$1" ] || [ -L "$1" ]; } || return 0
+  set_aside "$1"
+  rm -f -- "$1" || fail "$1 could not be removed; nothing was changed"
+}
+trap 'put_back; rm -rf "$PCACHE"' EXIT
+will_write() { # file
+  local d made=()
+  if [ -e "$1" ] || [ -L "$1" ]; then set_aside "$1"; return; fi
+  d=$(dirname "$1")
+  while [ ! -e "$d" ]; do made=(dir "$d" - ${made[@]+"${made[@]}"}); d=$(dirname "$d"); done
+  UNDO+=(${made[@]+"${made[@]}"} new "$1" -)
+}
+
 hide_in_git() { # verb project rendered-json: a definition the runtime reads in the checkout (link none) gets its own exact line in the
   # repository's exclude file (lib/checkout_exclude.py), before the file is written: a path the repository tracks is refused there
   # (checkout-tracked-conflict, exit 1) and nothing is written, neither the line nor the file
+  local repo rel ex line had=1
   [ "$(link_mode "$3")" = none ] || return 0
-  python3 -I "$root/lib/checkout_exclude.py" add --verb "$1" --project "$2" "$(repo_path "$2")" "$(jq -r '.agents.project_dir + "/" + .path' <<<"$3")" || exit $?
+  repo=$(repo_path "$2") || exit 1
+  rel=$(jq -r '.agents.project_dir + "/" + .path' <<<"$3")
+  if ex=$(python3 -I "$root/lib/checkout_exclude.py" file "$repo" 2>/dev/null) && line=$(python3 -I "$root/lib/checkout_exclude.py" line "$rel" 2>/dev/null); then
+    grep -qxF -e "$line" -- "$ex" 2>/dev/null || had=''
+  fi
+  python3 -I "$root/lib/checkout_exclude.py" add --verb "$1" --project "$2" "$repo" "$rel" || exit $?
+  [ -n "$had" ] || UNDO+=(line "$2" "$repo/$rel")
 }
 
 refuse_if_tracked() { # verb project file: a file in the checkout that the repository tracks is neither removed nor written over
@@ -513,14 +563,16 @@ put_file() { # rendered-json file project: the render's bytes, replacing whateve
        if [ -n "$repo" ]; then case $f in "$repo"/*) base=$repo;; esac; fi;;
   esac
   [ -n "$base" ] || fail "$f is neither in the checkout of $3 nor in qargi's own directories; nothing was written"
-  mkdir -p "$base"
+  will_write "$f"
+  mkdir -p "$base" || fail "$base could not be made; nothing was changed"
   jq -j .content <<<"$r" | apy put "$base" "$f" || exit 1
 }
 
-drop_copy() { # project path-or-empty: remove the copy of a render (and the project's directory once it is empty)
-  [ -n "$2" ] || return 0
-  rm -f "$(copy_of "$1" "$2")"
-  rmdir "$COPIES/$1" 2>/dev/null || true
+drop_copy() { # project path-or-empty: the copy of a render goes
+  [ -z "$2" ] || take_away "$(copy_of "$1" "$2")"
+}
+not_stored() { # what was not done: the registry could not be written (json_update said why)
+  fail "$1: $MEMBERS_FILE could not be written, so the member's files stay as they were"
 }
 
 write_member() { # project rendered-json file: say what the runtime could not express, then write the copy in config and the runtime's file
@@ -528,6 +580,10 @@ write_member() { # project rendered-json file: say what the runtime could not ex
   jq -r '.notes[] | "qargi: note: " + .' <<<"$r" >&2
   put_file "$r" "$f" "$p"                              # the runtime's file first: a refusal there leaves no copy behind
   put_file "$r" "$(copy_of "$p" "$(jq -r .path <<<"$r")")" "$p"
+}
+
+store_render() { # the refreshed render of member $n of $mproj in the registry
+  json_update "$MEMBERS_FILE" '.projects[$p][$n] += {provider: $v, surface: "local", render: $r}' --arg p "$mproj" --arg n "$n" --arg v "$prov" --argjson r "$(member_record "$r")"
 }
 
 same_bytes() { # file sha256 -> 0 when the file exists and is those bytes
@@ -571,7 +627,8 @@ add() {
   json_update "$MEMBERS_FILE" '.schema = 2 | .projects[$p][$n] = {roles: ($a | split(",")), file: $f, model: $m, effort: (if $e == "" then null else $e end),
       created: $t, seq: $s, provider: $v, surface: "local", render: $r}' \
     --arg n "$n" --arg a "$list" --arg f "$file" --arg m "$MODEL" --arg e "$EFFORT" --arg p "$PROJ" --arg t "$(now)" --argjson s "$seq" \
-    --arg v "$prov" --argjson r "$(member_record "$r")"
+    --arg v "$prov" --argjson r "$(member_record "$r")" || not_stored "member $n was not added to project $PROJ"
+  settled
   echo "member $n ($list) at $file"
   link_note "$PROJ" "$r" "$file"
 }
@@ -1082,7 +1139,7 @@ print("yes" if re.fullmatch(json.load(sys.stdin)["model_pattern"], sys.argv[1]) 
 # checks every one): one hand-broken record of another project does not stop the work of this one.
 scope=$PROJ
 [ "$verb" = list ] || [ -n "$scope" ] || scope=$(pymod help infer 2>/dev/null) || scope=''
-members_shape_ok || { echo "qargi: agents.json is not in the current shape: move it aside and add the members again (qargi agent add NAME --project P)" >&2; exit 2; }
+members_shape_ok || { members_shape_say; exit 2; }
 bad=$(jq -r --arg scope "$scope" '(.projects // {}) | to_entries[] | select($scope == "" or .key == $scope) | .key as $p | .value | to_entries[] | .key as $n | .value
     | (if (.roles | type) != "array" or (.roles | length) == 0 or (.roles | any(type != "string")) then "roles (a non-empty list of role names)"
        elif (.file | type) != "string" or .file == "" then "file (the path of its definition)" else empty end) as $f
@@ -1125,10 +1182,11 @@ case $verb in
     # the old file goes unless it was edited by hand (what is on record is the render's hash, as refresh compares it): an edit is kept and named
     kept=''; want=$(jq -r '.render.hash // ""' <<<"$rec")
     if [ -f "$f" ]; then
-      if [ -n "$want" ] && [ "$(sha256sum < "$f" | cut -d' ' -f1)" != "$want" ]; then kept=1; else rm -f "$f"; fi
+      if [ -n "$want" ] && [ "$(sha256sum < "$f" | cut -d' ' -f1)" != "$want" ]; then kept=1; else take_away "$f"; fi
     fi
     json_update "$MEMBERS_FILE" '.projects[$p][$new] = (.projects[$p][$old] | .file = $f | .provider = $v | .surface = "local" | .render = $r) | del(.projects[$p][$old])' \
-      --arg p "$mproj" --arg old "$old" --arg new "$new" --arg f "$nf" --arg v "$prov" --argjson r "$(member_record "$r")"
+      --arg p "$mproj" --arg old "$old" --arg new "$new" --arg f "$nf" --arg v "$prov" --argjson r "$(member_record "$r")" || not_stored "member $old was not renamed"
+    settled
     unhide_in_git "$mproj" "$f"
     echo "renamed member $old -> $new in project $mproj ($nf)"
     [ -z "$kept" ] || echo "qargi: note: $f was edited by hand, so it was kept (the new member is rendered from the definition); move your edits over and delete it" >&2
@@ -1147,9 +1205,12 @@ case $verb in
     [ -z "$want" ] || [ ! -f "$f" ] || same_bytes "$f" "$want" || drift=1
     oldp=$(jq -r '.render.path // ""' <<<"$rec")
     if same_bytes "$f" "$sha"; then
-      [ "$oldp" = "$(jq -r .path <<<"$r")" ] || drop_copy "$mproj" "$oldp"   # a copy under another path goes
-      same_bytes "$c" "$sha" || put_file "$r" "$c" "$mproj"
-      json_update "$MEMBERS_FILE" '.projects[$p][$n] += {provider: $v, surface: "local", render: $r}' --arg p "$mproj" --arg n "$n" --arg v "$prov" --argjson r "$(member_record "$r")"
+      if ! same_bytes "$c" "$sha" || ! jq -e --arg v "$prov" --argjson r "$(member_record "$r")" '.provider == $v and .surface == "local" and .render == $r' <<<"$rec" >/dev/null; then
+        [ "$oldp" = "$(jq -r .path <<<"$r")" ] || drop_copy "$mproj" "$oldp"   # a copy under another path goes
+        same_bytes "$c" "$sha" || put_file "$r" "$c" "$mproj"
+        store_render || not_stored "the record of member $n was not brought up to date"
+        settled
+      fi
       echo "member $n is current ($f)"; exit 0
     fi
     # the file refresh writes is the stored one, whatever the runtime's layout says today: that file is checked, and so is the render's
@@ -1158,7 +1219,8 @@ case $verb in
     hide_in_git "agent refresh" "$mproj" "$r"
     [ "$oldp" = "$(jq -r .path <<<"$r")" ] || drop_copy "$mproj" "$oldp"   # a copy under another path goes
     write_member "$mproj" "$r" "$f"
-    json_update "$MEMBERS_FILE" '.projects[$p][$n] += {provider: $v, surface: "local", render: $r}' --arg p "$mproj" --arg n "$n" --arg v "$prov" --argjson r "$(member_record "$r")"
+    store_render || not_stored "member $n was not refreshed"
+    settled
     echo "refreshed member $n ($f); sessions started afterwards use it${drift:+; the edits made to the file by hand are gone}"
     link_note "$mproj" "$r" "$f";;
   models) models;;
@@ -1166,9 +1228,12 @@ case $verb in
     n=${POS[0]:-}; [ -n "$n" ] || usage_die "usage: qargi agent remove NAME [--project P]"
     mproj=$(member_project "$n") || exit $?
     rec=$(jq -ce --arg p "$mproj" --arg n "$n" '.projects[$p][$n]' "$MEMBERS_FILE")
-    f=$(jq -r .file <<<"$rec"); refuse_if_tracked "agent remove" "$mproj" "$f"; [ ! -f "$f" ] || rm -f "$f"
+    f=$(jq -r .file <<<"$rec"); refuse_if_tracked "agent remove" "$mproj" "$f"; [ ! -f "$f" ] || take_away "$f"
     drop_copy "$mproj" "$(jq -r '.render.path // ""' <<<"$rec")"
-    json_update "$MEMBERS_FILE" 'del(.projects[$p][$n]) | if (.projects[$p] | length) == 0 then del(.projects[$p]) else . end' --arg p "$mproj" --arg n "$n"
+    json_update "$MEMBERS_FILE" 'del(.projects[$p][$n]) | if (.projects[$p] | length) == 0 then del(.projects[$p]) else . end' --arg p "$mproj" --arg n "$n" \
+      || not_stored "member $n was not removed"
+    settled
+    rmdir "$COPIES/$mproj" 2>/dev/null || true   # its last copy is gone
     unhide_in_git "$mproj" "$f"
     echo "removed member $n of project $mproj${f:+ ($f)}"
     case $f in *.agents/*) echo "qargi: note: a worktree that linked it still has a dangling link; qargi project link $mproj --resource agents drops it" >&2;; esac;;

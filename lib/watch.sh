@@ -1,12 +1,6 @@
 #!/usr/bin/env bash
-# Bounded poller for one cloud session. Run with the Bash tool's
-# run_in_background; it prints exactly one line when it ends:
-#   QARGI WATCH <sid> idle|terminated|budget_reached|budget_tight|timeout|auth|error [stop_reason]
-# Usage: watch.sh SID [MAX_SECONDS] [--warn PCT]   (default 7200, poll every 30 s;
-# QARGI_WATCH_INTERVAL sets the poll interval in seconds, so a test can poll quickly)
-# budget_tight: the session's cost reached PCT percent of its spend ceiling (default 85, 0 = never). It ends
-# the watch early, with the cost and the ceiling in cents, so the coordinator can offer to raise the ceiling
-# (qargi instances budget NAME CENTS --session SID) and watch again.
+# Bounded poller for one cloud session: watch.sh SID [MAX_SECONDS] [--warn PCT]. It prints one line, QARGI WATCH SID STATE ..., and exits 0 when
+# the session no longer runs, 2 on the timeout (and a usage error), 3 when the login is gone, 4 on budget_tight.
 . "$(dirname "$0")/lib.sh"
 
 sid=${1:-}; max=7200; warn=85; shift || true
@@ -31,11 +25,11 @@ while :; do
   st=$(jq -r .status <<<"$s"); why=$(jq -r '.stop_reason.type // "-"' <<<"$s")
   [ "$st" = running ] && seen_running=1
   elapsed=$(( $(date +%s) - start ))
-  # Just after a send the session can still read idle; give it 90 s to start.
+  # just after a send the session can still read idle
   if [ "$st" != running ] && { [ -n "$seen_running" ] || [ "$elapsed" -ge 90 ]; }; then
-    trk_refresh "$sid" >/dev/null 2>&1
-    # the session object carries no stop reason; trk_refresh read it from the last session.status_idle event
-    [ "$why" != "-" ] || why=$(jq -r --arg s "$sid" '.[$s].stop_reason // "-"' "$TRK" 2>/dev/null || echo -)
+    trk_refresh "$sid" >/dev/null 2>&1; kept=$?
+    # the session object carries no stop reason: trk_refresh read it from the events
+    [ "$why" != "-" ] || [ "$kept" = 2 ] || why=$(jq -r --arg s "$sid" '.[$s].stop_reason // "-"' "$TRK" 2>/dev/null || echo -)
     [ "$why" = budget_reached ] && st=budget_reached
     echo "QARGI WATCH $sid $st $why"; exit 0
   fi

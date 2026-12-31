@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
-"""One agent, one run (lib/run_owner.py and owner_refusal of lib/guard.py): the members of a session all start in the project's directory, so what keeps one out
-of another's run is the id of the agent in the hook's input. Each case runs with the member's own hook command and with --managed.
-Run: python3 tests/test_run_owner.py"""
-import hermetic  # noqa: F401  (first: scrubs the caller's environment)
+"""One agent, one run (lib/run_owner.py and owner_refusal of lib/guard.py). The members of a session all start in the project's directory, so what keeps one out
+of another's run is the id of the agent in the hook's input. Run: python3 tests/test_run_owner.py"""
+import hermetic  # first: scrubs the caller's environment
 # hermetic: allow-file tmp,lock (the commands and paths the guard judges are text; the fixtures make their own directories)
 import hashlib, json, os, shutil, subprocess, sys, unittest
 
@@ -16,7 +15,7 @@ PASS = Verdict(0, "", "")
 
 
 class Owner(M.EmptiedEnvironment):
-    """The world of the managed hook in its emptied environment, with a second open run of the same role. Nothing is cleared between two calls."""
+    """A second open run of the same role. Nothing is cleared between two calls."""
     FRESH = False
 
     def setUp(self):
@@ -388,7 +387,7 @@ class Lead(Owner):
                     os.mkdir(path) if how == "directory" else TG.put_text(path, how)
                     r = self.tool(verb, self.run_a)
                     self.assertEqual((r.returncode, r.stdout, "note: %s cannot be read" % path in r.stderr),
-                                     (0, "a1\n" if verb == "reassign" else "", (verb, how) == ("reassign", "directory")), r)
+                                     (3 if (verb, how) == ("reassign", "directory") else 0, "a1\n" if verb == "reassign" else "", (verb, how) == ("reassign", "directory")), r)
                     if how == "directory":
                         self.refused(self.at(MANAGED, *self.READ_B), "cannot be read", "member-run-owner-record")
                     elif verb == "reassign":
@@ -397,6 +396,40 @@ class Lead(Owner):
                     if how != "directory":
                         self.assertEqual(self.at(MANAGED, *self.READ_B), PASS, "the run is cleaned, so its agent is free")
                     self.assertEqual(self.at(MANAGED, *self.READ_A, "a2"), PASS)
+
+    def test_a_directory_in_place_of_the_agents_record_is_said_to_need_a_hand(self):
+        path = self.file("agents", "a1")
+        by_hand = "its agent is refused in every run. No reassign or clean settles that: remove the directory by hand once the agent has ended"
+        self.assertEqual(self.at(MANAGED, *self.READ_A), PASS)
+        os.remove(path)
+        os.mkdir(path)
+        r = self.reassign(self.run_a)
+        self.assertEqual(r.returncode, 0, r)
+        self.assertIn("the agent a1 reaches it no more, and no other run until the record that a note names is removed; a command", r.stdout)
+        self.assertIn(by_hand, r.stderr)
+        self.assertNotIn("cleaned", r.stdout + r.stderr)
+        r = self.reassign(self.run_a)
+        self.assertEqual((r.returncode, "the record names no agent for it" in r.stdout, by_hand in r.stderr), (0, True, True), r)
+        self.assertEqual(self.tool("forget", self.run_a).returncode, 0)
+        self.refused(self.at(MANAGED, *self.READ_B), "cannot be read", "member-run-owner-record")
+        os.rmdir(path)
+        self.assertEqual(self.at(MANAGED, *self.READ_B), PASS, "what the note says settles it")
+
+    def test_a_directory_in_place_of_one_of_two_agents_records(self):
+        self.assertEqual(self.at(MANAGED, *self.READ_A), PASS)
+        os.remove(self.file("runs", self.run_a))
+        self.assertEqual(self.at(MANAGED, *self.READ_A, "a2"), PASS)
+        os.remove(self.file("agents", "a2"))
+        os.mkdir(self.file("agents", "a2"))
+        self.assertIn("the agents a1, a2 reach it no more, and no other run until this one is cleaned, or for the one whose record a note names, until that is removed; ",
+                      self.reassign(self.run_a).stdout)
+
+    def test_a_damaged_file_that_no_run_names_is_said_to_need_a_hand(self):
+        self.assertEqual(self.at(MANAGED, *self.READ_A), PASS)
+        TG.put_text(self.file("agents", "a9"), "{")
+        r = self.reassign(self.run_a)
+        self.assertIn("no other run until this one is cleaned;", r.stdout)
+        self.assertIn("While the file of that agent's run still names it, qargi local reassign or clean of that run settles it; else remove the file by hand once the agent has ended", r.stderr)
 
     def test_a_damaged_file_that_nothing_ties_to_the_run_is_named_and_stays(self):
         self.assertEqual(self.at(MANAGED, *self.READ_B), PASS)

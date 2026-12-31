@@ -393,6 +393,22 @@ PATH=$T/shim:$PATH DIE_AFTER="log --reverse" DIE_FLAG=$T/die-3 $DA review apply 
 git -C "$A" update-ref refs/heads/agent/moved "$dev"
 out=$($DA review apply "$R9" 2>&1); rc=$?
 [ $rc != 0 ] && grep -q "built agent/moved at" <<<"$out" && grep -q "is at" <<<"$out" && [ ! -e "$R9/applied" ] && ok "a branch that is not where the record says it was built is refused, precisely" || no "moved: rc=$rc $out"
+# (3a) the record of the apply cannot be written (jq fails on that write): what the apply made is taken back, or a re-run finishes it; never exit 0
+mkdir -p "$T/recshim"; printf '#!/usr/bin/env bash\n[[ " $* " == *"$FAIL_REC"* ]] && { echo "jq: error: No space left on device" >&2; exit 2; }\nexec %q "$@"\n' "$(command -v jq)" > "$T/recshim/jq"; chmod +x "$T/recshim/jq"
+RB=$(newrun recbuilt); mb=$T/s/apply/${RB##*/}.json
+out=$(PATH="$T/recshim:$PATH" FAIL_REC='.status = "built"' $DA review apply "$RB" 2>&1); rc=$?
+{ [ $rc != 0 ] && grep -qF "$mb" <<<"$out" && ! git -C "$A" rev-parse -q --verify agent/recbuilt >/dev/null && [ ! -e "$mb" ] && [ ! -e "$RB/applied" ]; } \
+  && ok "an apply that cannot record what it built ends non-zero, names the record and leaves no branch" || no "record built: rc=$rc $out"
+out=$($DA review apply "$RB" 2>&1); rc=$?
+[ $rc = 0 ] && [ "$(jq -r .status "$mb")" = "done" ] && ok "and it applies once the record can be written" || no "record built, again: rc=$rc $out"
+RD=$(newrun recdone); md=$T/s/apply/${RD##*/}.json
+for f in '.steps = ' '.status = "done"'; do
+  out=$(PATH="$T/recshim:$PATH" FAIL_REC=$f $DA review apply "$RD" 2>&1); rc=$?
+  { [ $rc != 0 ] && grep -qF "$md" <<<"$out" && grep -q "run qargi review apply again to finish it" <<<"$out" && [ "$(jq -r .status "$md")" = built ]; } \
+    && ok "an apply that cannot record $f ends non-zero and says that a re-run finishes it" || no "record $f: rc=$rc $out"
+done
+out=$($DA review apply "$RD" 2>&1); rc=$?
+[ $rc = 0 ] && [ "$(jq -r .status "$md")" = "done" ] && ok "and the re-run finishes it" || no "record done, again: rc=$rc $out"
 # (3b) the new snapshot of an apply that fails while it is made (a sort shim fails on the line of the new branch, as a write that fails would) is never
 # renamed over the one the run is compared against: the snapshot stays as it was, no temporary file is left, the record says built, and a re-run finishes it
 mkdir -p "$T/sortshim"; REALSORT=$(command -v sort)
