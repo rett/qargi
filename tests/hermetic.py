@@ -1,4 +1,4 @@
-"""Imported first by every Python test: makes it independent of the caller's environment, as tests/hermetic.sh does."""
+"""Imported by every Python test before any code of qargi: makes it independent of the caller's environment, as tests/hermetic.sh does."""
 import atexit
 import glob
 import json
@@ -12,7 +12,7 @@ import sys
 import tempfile
 import time
 
-# A local run passes over a script first on PATH and goes on down PATH, so the stop of a client must be a native program.
+# A local run passes over a script on PATH (a plain launcher it follows) and goes on down PATH, so the stop of a client must be a native program.
 STOP_CLIENTS = ("ant", "claude", "codex", "gemini", "grok")
 STOP_MESSAGE = "hermetic test: the real %s is not available; put a fake first on PATH (a native stop of tests/hermetic.py)\n"
 STOP_EXIT = 127
@@ -70,7 +70,7 @@ def native_stop(directory, names=None):
 
 
 def hide_tool(directory, path, names=("qargi",)):
-    """PATH without the programs NAMES: a directory holding one is replaced by one below DIRECTORY that lacks them.
+    """PATH without the programs NAMES: an absolute directory holding one is replaced by one below DIRECTORY that lacks them.
     No failing decoy instead: a lookup would still find it."""
     out = []
     for i, d in enumerate(path.split(os.pathsep)):
@@ -228,7 +228,7 @@ def lock_waiters(path):
 
 
 def wait_lock_waiters(path, n, procs=(), timeout=60):
-    """True when n processes are blocked on the lock; False at once when one of procs ends, or after timeout."""
+    """True when at least n processes are blocked on the lock; False at once when one of procs ends, or after timeout."""
     end = time.monotonic() + timeout
     while True:
         if lock_waiters(path) >= n:

@@ -290,7 +290,7 @@ class Pure(unittest.TestCase):
         f = b'# example\n!ignored build/\nbuild make build\ntest "$GATE_PINS/run-tests.sh"\n'
         pin = b'#!/bin/sh\nexec make test\n'
         self.assertEqual(sha(f), '1c79dfe7a1e8e76f93c656fde8968a1800f711514e18567ce11d66d92cf46667')
-        self.assertEqual(self.v.checks_digest(sha(f), [('run-tests.sh', sha(pin))]),
+        self.assertEqual(self.v.checks_digest(sha(f), [('run-tests.sh', sha(pin))]),  # spec 5, the worked example
                          '06615fd79b78743f733b9cacb358ddf0b4740562cfba7776a8408cfd85ad9dfb')
         self.assertEqual(digest(f, [('run-tests.sh', pin)]), '06615fd79b78743f733b9cacb358ddf0b4740562cfba7776a8408cfd85ad9dfb')
 
@@ -298,7 +298,7 @@ class Pure(unittest.TestCase):
         none = b'{"binds":[],"env":{"pass":[],"set":[]},"id":"none","network":"host","schema":"check-record-sandbox/1","unshare":[]}'
         dflt = (b'{"binds":[],"env":{"pass":[],"set":[]},"id":"default","network":"loopback","schema":"check-record-sandbox/1",'
                 b'"unshare":["ipc","net","pid"]}')
-        self.assertEqual(sha(none), NONE_SHA)
+        self.assertEqual(sha(none), NONE_SHA)  # spec 6.4
         self.assertEqual(self.v.NONE_SHA, NONE_SHA)
         self.assertEqual(sha(dflt), DEFAULT_SHA)
         self.assertEqual(self.v.canonical(json.loads(none)), none)
@@ -354,7 +354,7 @@ class Pure(unittest.TestCase):
 
 
 
-class Verdicts(unittest.TestCase):
+class Verdicts(unittest.TestCase):  # spec 11.2
 
     def setUp(self):
         self.w = World(self)
@@ -370,7 +370,7 @@ class Verdicts(unittest.TestCase):
         self.w.run('pass')
         rc, out, err = self.w.verify('key', self.w.ledger.keydir(self.w.key()), '--trust', self.w.trust,
                                      '--checks', self.w.checks_file, '--expect', 'pass')
-        self.assertEqual(rc, 0, out + err)
+        self.assertEqual(rc, 0, out + err)  # item 10
 
     def test_fail(self):
         self.w.run('fail')
@@ -425,12 +425,12 @@ class Verdicts(unittest.TestCase):
         fail.update(failed_step='a', reason='exit')
         self.w.ledger.add(key, fail, '0001.fail.json')
         word, rc, out = self.w.verdict()
-        self.assertEqual((word, rc), ('fail', 1), out)
+        self.assertEqual((word, rc), ('fail', 1), out)  # V12
         self.assertIn('repeated seq 0001', out)
         with open(os.path.join(self.w.ledger.keydir(key), 'notes.txt'), 'w') as f:
             f.write('x')
         word, rc, out = self.w.verdict()
-        self.assertEqual(word, 'fail', out)
+        self.assertEqual(word, 'fail', out)  # V12b
         self.assertIn('unexpected notes.txt', out)
 
     def test_ignored_names(self):
@@ -440,13 +440,13 @@ class Verdicts(unittest.TestCase):
         for n in ('.tmp.x', 'lock'):
             with open(os.path.join(d, n), 'w') as f:
                 f.write('x')
-        self.assertEqual(self.w.verdict()[:2], ('pass', 0))
+        self.assertEqual(self.w.verdict()[:2], ('pass', 0))  # V15
 
     def test_orphan_sig_is_ignored(self):
         self.w.run('pending')
         d = self.w.ledger.keydir(self.w.key())
         shutil.copy(os.path.join(d, '0000.pending.json.sig'), os.path.join(d, '0001.pass.json.sig'))
-        self.assertEqual(self.w.verdict()[:2], ('fail', 0))
+        self.assertEqual(self.w.verdict()[:2], ('fail', 0))  # spec 9.1: the .sig goes in place before its .json
 
     def test_expect(self):
         self.w.run('pass')
@@ -462,7 +462,7 @@ class Verdicts(unittest.TestCase):
 
 
 
-class Invalid(unittest.TestCase):
+class Invalid(unittest.TestCase):  # spec 11.1
 
     def setUp(self):
         self.w = World(self)
@@ -506,7 +506,7 @@ class Invalid(unittest.TestCase):
     def test_wrong_signer(self):
         with open(self.pass_path, 'rb') as f:
             self.put('0001.pass.json', f.read(), signer=B)
-        self.assertInvalid('find-principals')
+        self.assertInvalid('find-principals')  # V06
 
     def test_signer_field_not_the_key(self):
         o = self.obj()
@@ -517,7 +517,7 @@ class Invalid(unittest.TestCase):
     def test_marshal_namespace(self):
         with open(self.pass_path, 'rb') as f:
             self.put('0001.pass.json', f.read(), ns='qargi-marshal')
-        self.assertInvalid('namespace check-record/1')
+        self.assertInvalid('namespace check-record/1')  # V13
 
     def test_noncanonical(self):
         o = self.obj()
@@ -548,13 +548,13 @@ class Invalid(unittest.TestCase):
         os.makedirs(os.path.dirname(d))
         shutil.move(self.dir, d)
         rc, out, err = self.w.verify('key', d, '--trust', self.w.trust)
-        self.assertIn('verdict invalid', out)
+        self.assertIn('verdict invalid', out)  # V11
         self.assertIn('is not the key of the directory', out)
 
     def test_subject_mismatch(self):
         other = self.w.repo.commit(dict(self.w.repo.b0_files, **{'b.txt': b'b\n'}), [self.w.repo.b0], 'S1b')
         self.resign(lambda o: o['subject'].update(commit=other))
-        self.assertInvalid("the subject commit's tree is not key.tree")
+        self.assertInvalid("the subject commit's tree is not key.tree")  # V16
 
     def test_base_not_first_parent(self):
         self.resign(lambda o: o['subject'].update(parents=[self.w.repo.r0]))
@@ -568,17 +568,17 @@ class Invalid(unittest.TestCase):
         def edit(o):
             o['steps'][0].update(result='fail', exit=1, reason='exit')
         self.resign(edit)
-        self.assertInvalid('a pass record has a step')
+        self.assertInvalid('a pass record has a step')  # V17
 
     def test_oversize(self):
         self.resign(lambda o: o['runner'].update(host='x' * 1048576))
-        self.assertInvalid('larger than')
+        self.assertInvalid('larger than')  # V18
 
     def test_record_after_pass(self):
         o = self.w.base_obj(self.key, self.w.repo.s1, 2, 'pending', '%032x' % 9)
         o['prev'] = self.recs[1][1]
         self.w.ledger.add(self.key, o, '0002.pending.json')
-        self.assertInvalid('follows a pass record')
+        self.assertInvalid('follows a pass record')  # V25
 
     def test_aborted_without_pending(self):
         w = World(self)
@@ -586,46 +586,46 @@ class Invalid(unittest.TestCase):
         o.update(reason='infrastructure', ended='2026-01-01T00:00:05Z', tree_prev='2' * 64)
         w.ledger.add(w.key(), o, '0000.aborted.json')
         word, rc, out = w.verdict()
-        self.assertEqual(word, 'invalid', out)
+        self.assertEqual(word, 'invalid', out)  # V24
         self.assertIn('seq 0 is not pending', out)
 
     def test_fork_without_fail(self):
         o = self.w.base_obj(self.key, self.w.repo.s1, 1, 'aborted', self.obj('0000.pending.json')['run_id'])
         o.update(prev=self.recs[0][1], reason='infrastructure', ended='2026-01-01T00:00:05Z')
         self.w.ledger.add(self.key, o, '0001.aborted.json')
-        self.assertInvalid('repeated seq 0001')
+        self.assertInvalid('repeated seq 0001')  # V21
 
     def test_sandbox_differs_from_pending(self):
         self.resign(lambda o: o['runner'].update(sandbox=dict(NONE)))
-        self.assertInvalid('runner.sandbox differs from the pending record')
+        self.assertInvalid('runner.sandbox differs from the pending record')  # V26
 
     def test_sandbox_not_listed(self):
         w = World(self)
         w.run('pass', sandbox={'id': 'other', 'sha256': '3' * 64})
         word, rc, out = w.verdict()
-        self.assertEqual(word, 'invalid', out)
+        self.assertEqual(word, 'invalid', out)  # V27
         self.assertIn('is not in the trusted sandbox_profiles', out)
 
     def test_env_not_listed(self):
         w = World(self)
         w.run('pass', key=w.key(env='0123456789ab'))
         word, rc, out = w.verdict(w.key(env='0123456789ab'))
-        self.assertEqual(word, 'invalid', out)
+        self.assertEqual(word, 'invalid', out)  # V29, item 8
         self.assertIn('is not in the trusted envs', out)
 
     def test_ledger_fields(self):
         self.resign(lambda o: o.update(ledger_seq=0))
-        self.assertInvalid('ledger_seq is 0 but ledger_prev is set')
+        self.assertInvalid('ledger_seq is 0 but ledger_prev is set')  # V28
 
     def test_changed_log(self):
         with open(os.path.join(self.dir, '0000.log'), 'ab') as f:
             f.write(b'x')
-        self.assertInvalid('0000.log does not match')
+        self.assertInvalid('0000.log does not match')  # V15b
 
     def test_unknown_file(self):
         with open(os.path.join(self.dir, 'notes.txt'), 'w') as f:
             f.write('x')
-        self.assertInvalid('unexpected notes.txt')
+        self.assertInvalid('unexpected notes.txt')  # V14
 
     def test_tree_prev_of_final(self):
         self.resign(lambda o: o.update(tree_prev=None))
@@ -640,7 +640,7 @@ class Invalid(unittest.TestCase):
         with open(other, 'wb') as f:
             f.write(b'a true\n# b\n')
         rc, out, err = self.w.verify('key', self.dir, '--repo', self.w.repo.path, '--checks', other)
-        self.assertIn('verdict invalid', out)
+        self.assertIn('verdict invalid', out)  # item 10
         self.assertIn('checks differ from the checks file', out)
 
     def test_trust_from_base_not_subject(self):
@@ -651,7 +651,7 @@ class Invalid(unittest.TestCase):
         lb = Ledger(w.ledger_dir, w.keys, B)
         w.run('pass', commit=s3, ledger=lb)
         word, rc, out = w.verdict(w.key(s3))
-        self.assertEqual(word, 'invalid', out)
+        self.assertEqual(word, 'invalid', out)  # S11
         rc, out, err = w.verify('key', w.ledger.keydir(w.key(s3)), '--trust', w.trust, '--expect', 'pass')
         self.assertEqual(rc, 0, out + err)
 
@@ -709,7 +709,7 @@ class Audit(unittest.TestCase):
         for n in (recs[1][0], recs[1][0] + '.sig'):
             os.unlink(os.path.join(d, n))
         rc, out = self.audit()
-        self.assertEqual(rc, 1, out)
+        self.assertEqual(rc, 1, out)  # N06
         self.assertIn('no record has ledger_seq 1', out)
         self.assertIn('ledger_prev names no record of ledger_seq 1', out)
 
@@ -748,7 +748,7 @@ class Audit(unittest.TestCase):
 
 
 
-class CI(unittest.TestCase):
+class CI(unittest.TestCase):  # spec 11.4
 
     def setUp(self):
         self.w = World(self, signers=(A, B))
@@ -844,7 +844,7 @@ class CI(unittest.TestCase):
         self.w.run('pass')
         self.push(self.la)
         rc, res, word, out = self.ci()
-        self.assertEqual((rc, res, word), (0, 'accepted', 'pass'), out)
+        self.assertEqual((rc, res, word), (0, 'accepted', 'pass'), out)  # O08
         rc, out, err = self.w.verify('ci', '--repo', self.repo.path, '--commit', self.repo.s1, '--checks', self.w.checks_file,
                                      '--target', self.repo.b0, '--require-objects')
         self.assertEqual(rc, 0, out + err)
@@ -874,7 +874,7 @@ class CI(unittest.TestCase):
                             (['--target', w.repo.b0], '--require-objects is missing')):
             with self.subTest(extra=extra):
                 rc, out, err = w.verify(*args, *extra)
-                self.assertEqual((rc, out), (2, ''), err)
+                self.assertEqual((rc, out), (2, ''), err)  # ERRATA.md E4
                 self.assertIn(says, err)
         rc, out, err = w.verify(*args, '--target', w.repo.b0, '--require-objects')
         self.assertEqual(rc, 1, out + err)
@@ -885,7 +885,7 @@ class CI(unittest.TestCase):
         c = self.repo.commit({'tracked.txt': b'tracked\n', 'a.txt': b'a\n'}, [self.repo.r0], 'C on R0')
         rc, out, err = self.w.verify('ci', '--repo', self.repo.path, '--commit', c, '--digest', digest(World.CHECKS),
                                      '--target', self.repo.r0, '--require-objects')
-        self.assertEqual(rc, 1, out + err)
+        self.assertEqual(rc, 1, out + err)  # Y01
         self.assertIn('item 1', out)
 
     def test_item2_target(self):
@@ -919,7 +919,7 @@ class CI(unittest.TestCase):
         self.fetch(self.lb)
         self.w.run('fail', ledger=self.lb)
         self.push(self.lb)
-        self.assertEqual(self.ci()[:3], (1, 'rejected', 'fail'))
+        self.assertEqual(self.ci()[:3], (1, 'rejected', 'fail'))  # O09
 
     def test_item4_principal_directory(self):
         self.w.run('pass')
@@ -927,7 +927,7 @@ class CI(unittest.TestCase):
         self.files = {p.replace('/%s/' % A, '/%s/' % B): d for p, d in self.files.items()}
         self.push()
         rc, res, word, out = self.ci()
-        self.assertEqual((rc, res, word), (1, 'rejected', 'invalid'), out)
+        self.assertEqual((rc, res, word), (1, 'rejected', 'invalid'), out)  # O11
         self.assertIn('is not the principal directory', out)
 
     def test_item4_unlisted_signer(self):
@@ -943,7 +943,7 @@ class CI(unittest.TestCase):
         self.w.run('pass', sandbox=NONE)
         self.push(self.la)
         rc, res, word, out = self.ci()
-        self.assertEqual((rc, res, word), (1, 'rejected', 'pass'), out)
+        self.assertEqual((rc, res, word), (1, 'rejected', 'pass'), out)  # O10
         self.assertIn('item 5', out)
 
     def test_item5_one_sandboxed_pass_decides(self):
@@ -959,7 +959,7 @@ class CI(unittest.TestCase):
         self.w.run('pass')
         self.push(self.la)
         rc, res, word, out = self.ci()
-        self.assertEqual((rc, res, word), (1, 'rejected', 'pass'), out)
+        self.assertEqual((rc, res, word), (1, 'rejected', 'pass'), out)  # O12
         self.assertIn('item 6', out)
 
     def test_item6_pending_under_other_digest(self):
@@ -967,14 +967,14 @@ class CI(unittest.TestCase):
         self.w.run('pass')
         self.push(self.la)
         rc, res, word, out = self.ci()
-        self.assertEqual((rc, res), (1, 'rejected'), out)
+        self.assertEqual((rc, res), (1, 'rejected'), out)  # O13
         self.assertIn('item 6', out)
 
     def test_item6_other_env(self):
         self.w.run('fail', key=self.key(b'a false\n'), checks_bytes=b'a false\n')
         self.w.run('pass', key=self.key(env='abc123def456'))
         self.push(self.la)
-        self.assertEqual(self.ci(env='abc123def456')[:3], (0, 'accepted', 'pass'))
+        self.assertEqual(self.ci(env='abc123def456')[:3], (0, 'accepted', 'pass'))  # O14
 
     def test_item7_deleted_record(self):
         fail = self.w.run('fail', key=self.key(b'a false\n'), checks_bytes=b'a false\n')
@@ -983,7 +983,7 @@ class CI(unittest.TestCase):
         self.w.run('pass', ledger=self.lb)
         self.push(self.lb, drop=(fail[1][0], fail[1][0] + '.sig'))
         rc, res, word, out = self.ci()
-        self.assertEqual((rc, res), (1, 'rejected'), out)
+        self.assertEqual((rc, res), (1, 'rejected'), out)  # O17
         self.assertIn('item 7', out)
 
     def test_item8_late_root(self):
@@ -992,7 +992,7 @@ class CI(unittest.TestCase):
         self.w.run('pass', ledger=self.lb)
         self.push(self.lb)
         rc, res, word, out = self.ci()
-        self.assertEqual((rc, res, word), (1, 'rejected', 'invalid'), out)
+        self.assertEqual((rc, res, word), (1, 'rejected', 'invalid'), out)  # O19
         self.assertIn('late root', out)
 
     def test_item8_honest_race(self):
@@ -1000,7 +1000,7 @@ class CI(unittest.TestCase):
         self.w.run('pass', ledger=self.lb)
         self.push(self.la)
         self.push(self.lb)
-        self.assertEqual(self.ci()[:3], (1, 'rejected', 'invalid'))
+        self.assertEqual(self.ci()[:3], (1, 'rejected', 'invalid'))  # O20
 
     def test_item8_two_roots_in_first_commit(self):
         self.w.run('pass')
@@ -1025,7 +1025,7 @@ class CI(unittest.TestCase):
         self.push(self.la)
         with open(os.path.join(self.la.keydir(self.key()), recs[0][0])) as f:
             self.assertIsNotNone(json.load(f)['tree_prev'])
-        self.assertEqual(self.ci()[:3], (0, 'accepted', 'pass'))
+        self.assertEqual(self.ci()[:3], (0, 'accepted', 'pass'))  # O15
 
     def test_fork_of_two_passes(self):
         self.w.run('pass', key=self.key(b'a false\nb true\n'), checks_bytes=b'a false\nb true\n')
@@ -1036,7 +1036,7 @@ class CI(unittest.TestCase):
         self.push(self.la)
         self.push(self.lb)
         rc, res, word, out = self.ci()
-        self.assertEqual((rc, res, word), (0, 'accepted', 'pass'), out)
+        self.assertEqual((rc, res, word), (0, 'accepted', 'pass'), out)  # O21
 
     def test_fork_with_fail_branch(self):
         self.w.run('pass', key=self.key(b'a false\nb true\n'), checks_bytes=b'a false\nb true\n')
@@ -1045,7 +1045,7 @@ class CI(unittest.TestCase):
         self.w.run('pass')
         self.w.run('fail', ledger=self.lb)
         self.push(self.la, self.lb)
-        self.assertEqual(self.ci()[:3], (1, 'rejected', 'fail'))
+        self.assertEqual(self.ci()[:3], (1, 'rejected', 'fail'))  # O22 (a)
 
     def test_fork_with_fail_under_other_digest(self):
         self.w.run('pass', key=self.key(b'a false\nb true\n'), checks_bytes=b'a false\nb true\n')
@@ -1055,7 +1055,7 @@ class CI(unittest.TestCase):
         self.w.run('fail', ledger=self.lb, key=self.key(b'c true\n'), checks_bytes=b'c true\n')
         self.push(self.la, self.lb)
         rc, res, word, out = self.ci()
-        self.assertEqual((rc, res, word), (1, 'rejected', 'pass'), out)
+        self.assertEqual((rc, res, word), (1, 'rejected', 'pass'), out)  # O22 (b)
         self.assertIn('item 6', out)
 
     def test_stray_path(self):
@@ -1075,7 +1075,7 @@ class CI(unittest.TestCase):
         git(self.repo.path, 'replace', x, self.repo.s1)
         args = ['ci', '--repo', self.repo.path, '--digest', digest(World.CHECKS), '--target', self.repo.b0, '--require-objects', '--commit']
         rc, out, err = self.w.verify(*args, x)
-        self.assertEqual(rc, 1, out + err)
+        self.assertEqual(rc, 1, out + err)  # ERRATA.md E4
         self.assertIn('there is no record ref', out)
         self.assertEqual(self.w.verify(*args, self.repo.s1)[0], 0)
         grafts = os.path.join(self.repo.path, '.git', 'info', 'grafts')
@@ -1103,7 +1103,7 @@ class CI(unittest.TestCase):
 
 
 
-class Bootstrap(unittest.TestCase):
+class Bootstrap(unittest.TestCase):  # spec 10.4
 
     def setUp(self):
         self.w = World(self)
@@ -1140,7 +1140,7 @@ class Bootstrap(unittest.TestCase):
 
     def test_accepted(self):
         rc, out = self.boot(self.signed(self.trust_added(), [self.repo.r0]))
-        self.assertEqual(rc, 0, out)
+        self.assertEqual(rc, 0, out)  # Y02
         self.assertIn('bootstrap accepted signer=%s' % OWNER, out)
 
     def test_accepted_sha256(self):
@@ -1150,12 +1150,12 @@ class Bootstrap(unittest.TestCase):
 
     def test_unsigned(self):
         rc, out = self.boot(self.signed(self.trust_added(), [self.repo.r0], signer=None))
-        self.assertEqual(rc, 1, out)
+        self.assertEqual(rc, 1, out)  # Y03
         self.assertIn('item 3', out)
 
     def test_wrong_signer(self):
         rc, out = self.boot(self.signed(self.trust_added(), [self.repo.r0], signer=A))
-        self.assertEqual(rc, 1, out)
+        self.assertEqual(rc, 1, out)  # Y04
         self.assertIn('item 3', out)
 
     def test_tampered(self):
@@ -1173,18 +1173,18 @@ class Bootstrap(unittest.TestCase):
         c = self.signed(dict(self.trust_added(), **{'evil.txt': b'evil\n'}), [r1])
         for target in (r.r0, r2, c):
             rc, out = self.boot(c, target=target)
-            self.assertEqual(rc, 1, out)
+            self.assertEqual(rc, 1, out)  # Y32
             self.assertIn('item 1: the commit\'s one parent %s is not the target %s' % (r1, target), out)
         self.assertEqual(self.boot(c, target=r1)[0], 0)
         for extra, says in (([], '--target is missing'), (['--target', ''], '--target is missing'), (['--target', 'nowhere'], 'is not a commit')):
             rc, out, err = self.w.verify('bootstrap', '--repo', r.path, '--commit', c, '--owner-signers', self.owner_signers, *extra)
-            self.assertEqual((rc, out), (2, ''), err)
+            self.assertEqual((rc, out), (2, ''), err)  # Y33
             self.assertIn(says, err)
 
     def test_other_changes(self):
         files = dict(self.trust_added(), **{'tracked.txt': b'changed\n'})
         rc, out = self.boot(self.signed(files, [self.repo.r0]))
-        self.assertEqual(rc, 1, out)
+        self.assertEqual(rc, 1, out)  # Y05
         self.assertIn('item 2', out)
 
     def test_a_hidden_submodule(self):
@@ -1206,19 +1206,19 @@ class Bootstrap(unittest.TestCase):
             with self.subTest(name):
                 self.assertEqual(self.boot(plain)[0], 0)
                 rc, out = self.boot(linked)
-                self.assertEqual(rc, 1, out)
+                self.assertEqual(rc, 1, out)  # Y31
                 self.assertIn("item 2: the commit does not differ", out)
                 self.assertIn("A 'sub'", out)
 
     def test_trust_set_present(self):
         files = dict(self.repo.b0_files, **{'.check-record/envs': b'none\nabc123def456\nx\n'})
         rc, out = self.boot(self.signed(files, [self.repo.b0]))
-        self.assertEqual(rc, 1, out)
+        self.assertEqual(rc, 1, out)  # Y06
         self.assertIn('item 1', out)
 
     def test_invalid_trust_file(self):
         rc, out = self.boot(self.signed(self.trust_added(envs=b'none\nnone\n'), [self.repo.r0]))
-        self.assertEqual(rc, 1, out)
+        self.assertEqual(rc, 1, out)  # Y07
         self.assertIn('item 2', out)
 
     def test_two_parents(self):
@@ -1355,7 +1355,7 @@ def oblob(armored):
     return base64.b64decode(''.join(armored.strip().split('\n')[1:-1]))
 
 
-class OwnerPolicy(unittest.TestCase):
+class OwnerPolicy(unittest.TestCase):  # ERRATA.md E2
 
     def setUp(self):
         self.v = load_verifier()
@@ -1579,7 +1579,7 @@ class OwnerPolicy(unittest.TestCase):
 
 
 
-class OwnerBootstrap(unittest.TestCase):
+class OwnerBootstrap(unittest.TestCase):  # ERRATA.md E2
 
     def setUp(self):
         self.w = World(self)

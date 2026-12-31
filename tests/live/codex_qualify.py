@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """The live qualification of Codex member skills; start it only through tests/live/codex_qualify.sh (needs QARGI_LIVE=1).
-Exit 0 passed, 1 not passed, 2 refused before anything started, 3 step zero stopped: no offline catalog, or a sandbox probe that cannot be trusted."""
+Exit 0 passed, 1 not passed, interrupted or not cleaned up, 2 refused (a changed client also between attempts), 3 step zero stopped: no offline catalog, or a sandbox probe that cannot be trusted."""
 import hashlib
 import json
 import os
@@ -1058,7 +1058,7 @@ class Harness:
         return left
 
     def void_result(self, verdict):
-        """an unscanned result is never kept: OUT holds only verdict.json"""
+        """for a result that was not scanned: OUT then holds only verdict.json"""
         if not self.out or not os.path.isdir(self.out):
             return
         for entry in os.listdir(self.out):
@@ -1149,7 +1149,7 @@ def made_here(path, parent, prefix):
 
 
 def roots_problem(root, entries, defn):
-    """every directory --recover would remove must be one the harness made"""
+    """every directory --recover would remove must have the place, name and owner of one the harness makes"""
     heads = [e for e in entries if e.get("kind") == "roots"]
     if len(heads) != 1:
         return "the journal names its roots %d times, not once" % len(heads)
@@ -1208,7 +1208,7 @@ def recover(target, disk):
             elif e.get("kind") == "cleaned" and e.get("run") in h.runs:
                 h.runs[e["run"]]["cleaned"] = True
         say("%s: %d run(s) in the journal, %d to clean" % (root, len(h.runs), sum(1 for i in h.runs.values() if not i["cleaned"])))
-        # a result with one of these was scanned and is kept; anything else never was
+        # finish() writes one of these only after the scan; a result without them may be unscanned
         h.finished = any(os.path.exists(os.path.join(h.out, f)) for f in ("record.json", "verdict.json"))
         if not h.cleanup():
             code = 1

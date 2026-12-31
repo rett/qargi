@@ -10,8 +10,9 @@ Usage:
   verify-record.py bootstrap --repo R --commit C --target T --owner-signers FILE
                          [--policy qargi-owner --principal P --application A [--pins PINS]]
 
-Exit 0 accepted or intact, 1 invalid, broken or rejected, 2 usage or a missing or invalid trust set. ERRATA.md E2 and E4 add to the spec.
-key exits 0 when nothing in the directory is invalid, whatever the verdict; with --expect only when the verdict is WORD."""
+Exit 0 accepted or intact, 1 invalid, broken or rejected, 2 usage; a missing or invalid trust set is 2 for key and 1 for ci and
+bootstrap. ERRATA.md E2 and E4 add to the spec.
+key exits 0 when every record is valid and no name is unexpected or seq repeated, whatever the verdict; with --expect only when the verdict is WORD."""
 import argparse
 import base64
 import datetime
@@ -1296,7 +1297,7 @@ def split_signature(raw, fmt):
     return b'\n'.join(payload) + sep + body, b'\n'.join(sigs[native]) + b'\n'
 
 
-# The owner rules of policy qargi-owner (ERRATA.md E2), written again without importing qargi: the same rules, refusal codes and limits as owner_sig.py.
+# The owner rules of policy qargi-owner (ERRATA.md E2), written again without importing qargi: for a signers file's bytes and a signature the same rules, refusal codes and size limits as owner_sig.py.
 
 OWNER_POLICY = 'qargi-owner'
 OW_ED = 'ssh-ed25519'
