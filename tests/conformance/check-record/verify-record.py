@@ -1,66 +1,44 @@
 #!/usr/bin/env python3
-"""The reference verifier of check-record/1: an independent reading of the frozen spec, used by the conformance suite to check
-every record an implementation writes. It imports nothing of qargi (it must not cross-check qargi with qargi's own code): the
-standard library, plus ssh-keygen and git, each run with an argument list and a timeout.
+"""The reference verifier of check-record/2. It is written from the two texts alone, the statement document and the ledger document,
+and imports nothing of qargi: the standard library, plus git and ssh-keygen.
 
 Usage:
   verify-record.py key   [KEYDIR] [--ledger L --tree T --base B|root --digest D --env E] (--trust DIR | --repo R [--trust-rev REV])
                          [--repo R] [--require-objects] [--checks FILE [--pin FILE]...] [--no-lock] [--expect WORD]
   verify-record.py audit LEDGER
-  verify-record.py ci    --repo R --commit C --target T --require-objects [--ref REF] (--digest D | --checks FILE [--pin FILE]...)
-                         [--env E]
+  verify-record.py ci    --repo R --commit C --target T --require-objects --record-ref ID|none --old-record-ref ID|none --env E
+                         (--digest D | --checks FILE [--pin FILE]...)
   verify-record.py bootstrap --repo R --commit C --target T --owner-signers FILE
                          [--policy qargi-owner --principal P --application A [--pins PINS]]
 
-key (spec 11.1, 11.2): verifies every record file of one key directory and prints its verdict. KEYDIR is
-LEDGER/check-record-1/<tree>/<base or root>/<digest>/<env>; with --ledger and the four key values it is built from them. The trust
-set is read from --trust DIR, or else from the key's base commit in --repo (--trust-rev REV names another revision). --repo also
-gives the objects (item 9): a subject commit that is not in the repository is not checked unless --require-objects is given.
---checks and --pin give the checks file and the pins (item 10). The key lock is tested without waiting and without creating it;
---no-lock treats the lock as free, as CI does. Output: one line per record (`ok NAME` or `invalid NAME: why`), one line per
-unexpected name, then `verdict WORD`. Exit 0 when the directory holds no invalid record, unexpected name or repeated seq
-(whatever the verdict), 1 otherwise; with --expect WORD, exit 0 only when the verdict is WORD. Exit 2: usage, or a trust set
-that is missing or invalid.
+key (ledger document, 11.1 and 11.2): verifies every record of one key directory and prints its verdict. KEYDIR is
+LEDGER/check-record-2/<tree>/<base or root>/<digest>/<env>; --ledger and the four values name the same. The trust set comes from
+--trust DIR, or else from the base commit in --repo (or --trust-rev REV). With --repo the subject commits are compared too; one that
+is not there is passed over, unless --require-objects is given. --no-lock takes the key lock as free. Output: `ok NAME` or
+`invalid NAME: why` for each record, `unexpected NAME`, `repeated seq NNNN`, then `verdict WORD`. Exit 0 when nothing is invalid,
+unexpected or repeated, whatever the verdict, else 1. With --expect WORD: exit 0 only for that verdict.
 
-Every mode reads --repo without replacement objects; a graft file that is not empty is exit 2.
+audit (11.5): checks the ledger chain of LEDGER, the directory that holds check-record-2/. Prints `audit intact N`, or a
+`broken: why` line for each problem and `audit broken N`. Exit 0 intact, 1 broken.
 
-audit (spec 11.5): checks the ledger chain of LEDGER (the directory that holds check-record-1/). Prints `audit intact N` or one
-`broken: why` line per problem and `audit broken N`. Exit 0 intact, 1 broken, 2 usage.
+ci (11.4): decides whether commit C may land on T. T is the head of the target branch by the server's own record, never computed from
+C. --record-ref is the object id that refs/check-record/2/<tree of C> has on the server, --old-record-ref that of
+refs/check-record/1/<tree of C>, each as one `git ls-remote` for both full names gives it, or `none` when the server answered and does
+not have the ref. Both refs have to be in --repo at these ids, with their whole history. The env and the checks are those that the
+project requires. Prints `reject: why` lines and `ci accepted|rejected verdict=WORD tree=... base=... digest=... env=...`. Exit 0
+accepted, 1 rejected. The decision holds for C on T with these two ids, and for nothing else. With --digest, a listed signer is taken
+at its word for the steps that ran.
 
-ci (spec 11.4, items 1 to 8): decides whether CI accepts commit C. The trust set is read from --target, the head of the target
-branch before the push or, for a pull request, the present head of its target branch (never an override). The decision holds for C on that
-target alone: the branch moves from T to exactly C, or it is void. The record ref (--ref, default
-refs/check-record/1/<tree of C>) is read from --repo with its first-parent history, which item 8 (late roots) needs. --env (default none) comes from
-the project, not from trying the listed ones. Prints `reject: why` lines, then `ci accepted|rejected
-verdict=WORD tree=... base=... digest=... env=...` where WORD is the key's mirror verdict. Exit 0 accepted, 1 rejected, 2 usage.
---target and --require-objects are required, and what is refused beyond items 1 to 8 is in ERRATA.md E4. With --digest a trusted signer's
-record is taken at its word for the steps that ran.
+bootstrap (10.4): decides whether C, which adds the first trust set on T, lands on the owner's signature. FILE is an OpenSSH allowed
+signers file from outside the repository. Prints `bootstrap accepted signer=P` or `bootstrap rejected: why`. Exit 0 accepted, 1
+rejected.
 
-bootstrap (spec 10.4): decides whether commit C lands under the owner-signed bootstrap rule. FILE is the owner signers file
-(an ssh allowed signers file, held outside the repository); C's signature must be an SSH signature (namespace git) of one of
-its keys, and C's one parent must be --target (ERRATA.md E4). Prints `bootstrap accepted` or `bootstrap rejected: why`. Exit 0 accepted, 1 rejected, 2 usage.
+bootstrap --policy qargi-owner (10.5): the stricter rule of qargi's own repository. C is named by its full id, and P alone may sign.
+A refusal of the signature is `bootstrap rejected: item 3: policy qargi-owner: CODE: why`; an acceptance names the signer, the key,
+its flags and the sha256 of FILE. PINS lists full commit ids, one on a line: a listed commit needs no signature.
 
-bootstrap --policy qargi-owner (ERRATA.md E2; not part of the spec, which the mode without --policy reads unchanged): items 1 and 2
-as above, and item 3 under qargi's owner rules. The commit is named by its full object id; its bytes are hashed again (bytes that
-are not the object C are exit 2). The signature must be by one fixed
-principal P (no loop over the principals the file lists), in namespace git, from a key of one of three types: sk-ssh-ed25519@openssh.com
-or sk-ecdsa-sha2-nistp256@openssh.com with the application A and the flags touch and PIN (flags & 0x05 == 0x05), or a software
-ssh-ed25519 key (no flags; the accepted line says `software key: no touch or PIN`). FILE must hold only lines of the grammar of
-E2, and none of its keys may be a key of the commit's allowed_signers. The
-signature is parsed whole (every length bounded, every level consumed) before ssh-keygen verifies the same bytes at the current
-time. A refusal is `bootstrap rejected: item 3: policy qargi-owner: CODE: why` (CODE as in qargi's owner_sig.py); acceptance is
-`bootstrap accepted signer=P policy=qargi-owner type=T key=SHA256:... flags=0xNN|none signers=sha256:... (what the flags say)`.
-
-bootstrap --policy qargi-owner --pins PINS: PINS lists commits the owner has pinned, one full commit id per line in the
-repository's object format (40 hex digits for sha1, 64 for sha256, lower case); blank lines are ignored. An abbreviated id, an id of the
-other object format, a pattern or any other text in PINS is exit 2, and so is --pins without --policy. Items 1 and 2 apply as above.
-Item 3 is met when C (its id computed again from its bytes) is listed in PINS: the
-signature is then not checked, and acceptance is `bootstrap accepted pinned=C policy=qargi-owner pins=sha256:...` (the sha256 of
-PINS). A commit that is not listed is decided by its signature, as without --pins; a pin of another commit changes nothing for it.
-
-Where the spec leaves a choice to the verifier, this one is strict: a record must also be consistent with its own definitions
-(the digest of its checks, its base and the subject's first parent, the shell string, the ignored entries of a pass under the
-declared paths), and a mirror that holds anything outside the layout of spec 9.3 is rejected."""
+In every mode, exit 2 means that nothing was decided: the call, the trust set of a key, a tool or the repository is not usable. Then
+nothing is printed on standard output."""
 import argparse
 import base64
 import datetime
@@ -71,323 +49,618 @@ import json
 import os
 import re
 import shutil
+import signal
 import stat
 import subprocess
 import sys
 import tempfile
 
-SCHEMA = 'check-record/1'
-NAMESPACE = 'check-record/1'
-MAX_RECORD = 1048576
-MAX_SIG = 2048
-TIMEOUT = 60
+VERSION = 'check-record/2'                    # the namespace of the signatures and the schema of the checks digest
+TYPE = 'https://qargi.rettware.com/check-record/v2'
+STATEMENT_TYPE = 'https://in-toto.io/Statement/v1'
+PAYLOAD_TYPE = 'application/vnd.in-toto+json'
+LEDGER_DIR = 'check-record-2'
+MAX_STATEMENT, MAX_FILE = 1048576, 1398616
+MAX_INT = 9007199254740991
+MAX_CHECKS = 65536
 NONE_SHA = 'e0f4ffffdc359d08112fb67a09518d70567589025308356e9b83ab89fbc5c9fe'
 TRUST_FILES = ('allowed_signers', 'sandbox_profiles', 'envs')
-
-HEX64 = re.compile(r'[0-9a-f]{64}\Z')
-OID = re.compile(r'(?:[0-9a-f]{40}|[0-9a-f]{64})\Z')
-RUN_ID = re.compile(r'[0-9a-f]{32}\Z')
-ENV = re.compile(r'(?!\.\.?\Z)[A-Za-z0-9._-]{1,64}\Z')   # not `.` or `..`: an env id is a directory name
-PROFILE_ID = re.compile(r'[A-Za-z0-9._-]{1,64}\Z')
-PIN_NAME = re.compile(r'[A-Za-z0-9._-]{1,128}\Z')
-STEP_NAME = re.compile(r'[A-Za-z0-9._-]{1,64}\Z')
-COMMAND = re.compile(r'[\x21-\x7e][\x20-\x7e]*\Z')
-PRINCIPAL = re.compile(r'[A-Za-z0-9][A-Za-z0-9._+@-]{0,127}\Z')
-TOOL = re.compile(r'[\x21-\x2e\x30-\x7e]+/[\x21-\x7e]+\Z')
-HOST = re.compile(r'[\x21-\x7e]+\Z')
-STAMP = re.compile(r'[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z\Z')
-REC_NAME = re.compile(r'([0-9]{4})\.(pending|pass|fail|aborted)\.json\Z')
-SIG_NAME = re.compile(r'[0-9]{4}\.(?:pending|pass|fail|aborted)\.json\.sig\Z')
-SIG_ARMOR = re.compile(rb'-----BEGIN SSH SIGNATURE-----\n(?:[A-Za-z0-9+/=]+\n)+-----END SSH SIGNATURE-----\n?\Z')
-HEAD_LINE = re.compile(r'(0|[1-9][0-9]*) ([0-9a-f]{64}) (\S+)\n\Z')
-SIGNER_LINE = re.compile(r'(\S+) namespaces="check-record/1" ssh-ed25519 ([A-Za-z0-9+/=]+)\Z')
-PROFILE_LINE = re.compile(r'(\S+) (\S+)\Z')
-
-FIELDS = {'schema', 'seq', 'prev', 'ledger_seq', 'ledger_prev', 'tree_prev', 'run_id', 'result', 'key', 'subject', 'checks',
-          'steps', 'failed_step', 'reason', 'ignored', 'runner', 'started', 'ended', 'log'}
 RESULTS = ('pending', 'pass', 'fail', 'aborted')
 STEP_REASONS = ('no-containment', 'exit', 'left-processes', 'worktree-changed', 'ignored-outside', 'ignored-special',
                 'repo-changed', 'error')
 SHELLS = ('bash -e -o pipefail -c', 'sh -e -c')
 
+# What the texts do not bound. A repository or a ref beyond these is not accepted.
+TIMEOUT, MAX_TIME = 60, 900                  # seconds for one call of a tool, and for the whole program
+MAX_SMALL = 1048576                           # a trust file, a signers file
+MAX_COMMIT, MAX_TREE = 4194304, 67108864
+MAX_OBJECTS, MAX_BYTES = 200000, 268435456    # read from the repository in one call
+MAX_PATHS = 50000                             # files of a mirror, names of a key directory, records of a ledger
+
+HEX64 = re.compile(r'[0-9a-f]{64}\Z')
+OID = re.compile(r'(?:[0-9a-f]{40}|[0-9a-f]{64})\Z')
+RUN_ID = re.compile(r'[0-9a-f]{32}\Z')
+ENV = re.compile(r'(?!\.\.?\Z)[A-Za-z0-9._-]{1,64}\Z')
+NAME64 = re.compile(r'[A-Za-z0-9._-]{1,64}\Z')
+PIN_NAME = re.compile(r'[A-Za-z0-9._-]{1,128}\Z')
+COMMAND = re.compile(r'[\x21-\x7e][\x20-\x7e]*\Z')
+PRINTABLE = re.compile(r'[\x20-\x7e]+\Z')
+IGNORED = re.compile(r'(?!/|\./|\.\Z)(?!.*(?:\.\.|//))[\x21-\x29\x2b-\x3e\x40-\x5a\x5d-\x7e]+\Z')   # neither * ? [ nor a backslash
+PRINCIPAL = re.compile(r'[A-Za-z0-9][A-Za-z0-9._+@-]{0,127}\Z')
+TOOL = re.compile(r'[\x21-\x2e\x30-\x7e]+/[\x21-\x7e]+\Z')
+HOST = re.compile(r'[\x21-\x7e]+\Z')
+STAMP = re.compile(r'([0-9]{4})-([0-9]{2})-([0-9]{2})T([0-9]{2}):([0-9]{2}):([0-9]{2})Z\Z')
+REC_NAME = re.compile(r'([0-9]{4})\.(pending|pass|fail|aborted)\.json\Z')
+HEAD_LINE = re.compile(r'(0|[1-9][0-9]{0,15}) ([0-9a-f]{64}) (\S+)\n\Z')
+B64 = r'[A-Za-z0-9+/]+={0,2}'
+ENVELOPE = re.compile(r'\{"payload":"(%s)","payloadType":"%s","signatures":\[\{"keyid":"","sig":"(%s)"\}\]\}'
+                      % (B64, re.escape(PAYLOAD_TYPE), B64))
+SIGNER_LINE = re.compile(r'(\S+) namespaces="%s" ssh-ed25519 (%s)\Z' % (VERSION, B64))
+PROFILE_LINE = re.compile(r'(\S+) (\S+)\Z')
+ORDINARY = ('100644', '100755')
+
 
 class Usage(Exception):
-    """A call or a configuration this verifier cannot work with: exit 2."""
+    """Nothing can be decided: exit 2."""
 
 
-class TrustError(Usage):
-    """A trust set that is missing or invalid at the trusted revision."""
+class TrustError(Exception):
+    """A trust set that is missing or not valid."""
 
 
-# ---------------------------------------------------------------------------------------------------------------- canonical JSON
-
-def canonical(obj):
-    """Spec 7: keys sorted, `,` and `:` with no whitespace, ASCII only, integers only, no trailing newline."""
-    return json.dumps(obj, sort_keys=True, separators=(',', ':'), ensure_ascii=True, allow_nan=False).encode('ascii')
+class NotReadable(Exception):
+    """A file that is no record (ledger document, section 7)."""
 
 
-def _no_dups(pairs):
-    out = {}
-    for k, v in pairs:
-        if k in out:
-            raise ValueError('repeated key %r' % k)
-        out[k] = v
-    return out
+class BadObject(Exception):
+    """An object of the repository that is not what it has to be, or is over a limit."""
 
 
-def _no_float(s):
-    raise ValueError('a number that is not an integer: %s' % s)
-
-
-def strict_load(data):
-    """The parse of a canonical JSON file: ASCII, no repeated key, integers only. Raises ValueError."""
-    try:
-        text = data.decode('ascii')
-    except UnicodeDecodeError:
-        raise ValueError('a byte outside ASCII')
-    try:
-        return json.loads(text, object_pairs_hook=_no_dups, parse_float=_no_float, parse_constant=_no_float)
-    except RecursionError:
-        raise ValueError('nested too deep')
+class Missing(BadObject):
+    """An object that the repository does not have."""
 
 
 def sha256(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def is_int(v):
-    return type(v) is int
+def canonical(obj):
+    return json.dumps(obj, sort_keys=True, separators=(',', ':'), ensure_ascii=True, allow_nan=False).encode('ascii')
 
 
-def is_str(v):
-    return type(v) is str
+def b64_exact(text):
+    """The bytes of standard base64 TEXT in its one spelling, or None."""
+    try:
+        data = base64.b64decode(text, validate=True)
+    except ValueError:
+        return None
+    return data if base64.b64encode(data).decode('ascii') == text else None
 
 
-def is_hex64(v):
-    return is_str(v) and HEX64.match(v) is not None
-
-
-def is_oid(v, width=None):
-    return is_str(v) and OID.match(v) is not None and (width is None or len(v) == width)
-
-
-def checks_digest(file_sha, pins):
-    """Spec 5: the sha256 of the canonical bytes of {file_sha256, pins (sorted by name), schema}."""
-    pins = sorted(({'name': n, 'sha256': s} for n, s in pins), key=lambda p: p['name'].encode())
-    return sha256(canonical({'file_sha256': file_sha, 'pins': pins, 'schema': SCHEMA}))
-
-
-def ignored_path_ok(p):
-    """Spec 4.2: the path of an `!ignored` line."""
-    return (is_str(p) and re.match(r'[\x21-\x7e]+\Z', p) is not None and not p.startswith('/') and '..' not in p
-            and '//' not in p and not any(c in p for c in '*?[\\') and p != '.' and not p.startswith('./'))
-
-
-def covered(entry, declared):
-    """Spec 6.5 item 4."""
-    for d in declared:
-        d = d.rstrip('/')
-        if entry == d or entry.startswith(d + '/'):
-            return True
-    return False
+def read_file(path, limit, what):
+    """At most LIMIT + 1 bytes of the regular file PATH, links followed; Usage when it cannot be read."""
+    try:
+        with os.fdopen(os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC), 'rb') as f:
+            if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+                raise Usage('%s %s is not a regular file' % (what, path))
+            return f.read(limit + 1)
+    except OSError as e:
+        raise Usage('cannot read %s %s: %s' % (what, path, e.strerror))
 
 
 # ---------------------------------------------------------------------------------------------------------------- tools
 
-def _env():
-    """The environment of every tool call: no GIT_* variable, no agent socket, no user or system git configuration."""
-    env = {k: v for k, v in os.environ.items() if not k.startswith('GIT_') and k not in ('SSH_AUTH_SOCK', 'SSH_AGENT_PID')}
-    env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM='1', LC_ALL='C')
-    return env
+def tool_path():
+    """The absolute entries of PATH: any other would find a program in the directory the call was made from."""
+    return os.pathsep.join(p for p in os.environ.get('PATH', os.defpath).split(os.pathsep) if os.path.isabs(p))
 
 
-def run(argv, data=None):
+def tool(name):
+    path = shutil.which(name, path=tool_path())
+    if not path:
+        raise Usage('%s is not installed: install it, or put its directory on PATH as an absolute path' % name)
+    return path
+
+
+def tool_env(workdir):
+    """All of the environment that a tool gets. Nothing of the caller's is passed but PATH."""
+    return {'PATH': tool_path(), 'HOME': workdir, 'TMPDIR': workdir, 'LC_ALL': 'C', 'TZ': 'UTC', 'GIT_CONFIG_GLOBAL': os.devnull,
+            'GIT_CONFIG_NOSYSTEM': '1', 'GIT_ATTR_NOSYSTEM': '1', 'GIT_NO_REPLACE_OBJECTS': '1', 'GIT_NO_LAZY_FETCH': '1',
+            'GIT_TERMINAL_PROMPT': '0', 'GIT_OPTIONAL_LOCKS': '0'}
+
+
+def run(argv, workdir, data=b''):
+    """(status, stdout, stderr) of a tool; Usage when it could not do its work, so that no verdict comes from that."""
     try:
-        p = subprocess.run(argv, input=data, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=_env(), timeout=TIMEOUT)
+        p = subprocess.run([tool(argv[0])] + argv[1:], input=data, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                           env=tool_env(workdir), cwd=workdir, timeout=TIMEOUT)
     except (OSError, subprocess.TimeoutExpired) as e:
-        return 127, b'', str(e).encode()
+        raise Usage('%s could not be run: %s' % (argv[0], e))
+    if p.returncode < 0:
+        raise Usage('%s was ended by signal %d' % (argv[0], -p.returncode))
     return p.returncode, p.stdout, p.stderr
 
 
-class Git:
-    """Read-only access to a repository's objects as they are stored (ERRATA.md E4): replacement objects are off in every call, and
-    a repository whose graft file is not empty is a Usage error, since a graft changes the parents git reads whatever that option says."""
+def said(err):
+    return ascii(err.decode('ascii', 'replace').strip()[:300])
 
-    def __init__(self, repo):
-        if not shutil.which('git'):
-            raise Usage('git is not installed')
-        self.repo = repo
-        self.blobs = {}
-        rc, out, err = self.run('rev-parse', '--git-dir')
+
+GIT = ['git', '--no-replace-objects', '-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false', '-c', 'protocol.allow=never']
+
+
+PROCESSES = []     # what main has to end
+
+
+class Commit:
+    def __init__(self, tree, parents, raw):
+        self.tree, self.parents, self.raw = tree, parents, raw
+
+
+class Repo:
+    """A repository, as its objects are stored. Its own configuration, grafts, replacement refs, shallow file and commit-graph have no
+    say: git is asked there for places and names only, and the objects are read by a git in an empty repository made here, which has the
+    object directory of the other one. Trees and commits are parsed here, and every object is hashed again."""
+
+    def __init__(self, path, workdir):
+        self.path, self.workdir = os.path.abspath(path), workdir
+        self.objects = self.bytes = 0
+        self.trees, self.commits, self.procs = {}, {}, {}
+        rc, _, err = self.ask('rev-parse', '--git-dir')
         if rc != 0:
-            raise Usage('%s is not a git repository: %s' % (repo, err.decode(errors='replace').strip()))
-        rc, out, _ = self.run('rev-parse', '--show-object-format')
-        self.format = out.decode().strip() if rc == 0 and out.strip() else 'sha1'
-        rc, out, err = self.run('rev-parse', '--path-format=absolute', '--git-path', 'info/grafts')
-        grafts = os.fsdecode(out).rstrip('\n')
-        if rc != 0 or not grafts:
-            raise Usage('cannot find the graft file of %s: %s' % (repo, err.decode(errors='replace').strip()))
+            raise Usage('--repo %s is not a git repository that can be read: %s' % (path, said(err)))
+        rc, out, _ = self.ask('rev-parse', '--show-object-format')
+        self.format = out.decode('ascii', 'replace').strip()
+        if rc != 0 or self.format not in ('sha1', 'sha256'):
+            raise Usage('the object format of %s is not known: git 2.36 or newer is needed' % path)
+        self.width = 40 if self.format == 'sha1' else 64
+        self.refuse_grafts(self.place('info/grafts'))
+        self.store = os.path.join(workdir, 'store.git')
+        rc, _, err = run(['git', 'init', '-q', '--bare', '--template=', '--object-format=' + self.format, self.store], workdir)
+        if rc != 0:
+            raise Usage('cannot make a repository to read with: %s' % said(err))
+        self.object_dir = self.place('objects')
+
+    def ask(self, *args):
+        return run(GIT + ['-C', self.path] + list(args), self.workdir)
+
+    def place(self, name):
+        rc, out, err = self.ask('rev-parse', '--path-format=absolute', '--git-path', name)
+        if rc != 0 or not out.startswith(b'/'):
+            raise Usage('cannot find %s of %s: %s' % (name, self.path, said(err)))
+        return os.fsdecode(out[:-1])
+
+    @staticmethod
+    def refuse_grafts(path):
         try:
-            st = os.lstat(grafts)
+            st = os.lstat(path)
         except FileNotFoundError:
             return
         except OSError as e:
-            raise Usage('cannot read the graft file %s: %s' % (grafts, e.strerror))
+            raise Usage('cannot look at the graft file %s: %s' % (path, e.strerror))
         if not stat.S_ISREG(st.st_mode) or st.st_size:
-            raise Usage("%s has a graft file that is not empty (%s): the history it shows is not the objects' own" % (repo, grafts))
+            raise Usage('the repository has a graft file that is not an empty file, which changes the parents that git shows: remove %s' % path)
 
-    def run(self, *args, data=None):
-        return run(['git', '--no-replace-objects', '-C', self.repo, '-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false'] + list(args), data)
+    def resolve(self, rev, option):
+        """The id of the commit that REV names."""
+        rc, out, _ = self.ask('rev-parse', '--verify', '--quiet', '--end-of-options', rev + '^{commit}')
+        oid = out.decode('ascii', 'replace').strip()
+        if rc != 0 or not self.is_oid(oid):
+            raise Usage('%s %s is not a commit of %s: fetch it, or give the right id' % (option, ascii(rev), self.path))
+        return oid
 
-    def commit(self, rev):
-        """The commit oid REV names, or None."""
-        rc, out, _ = self.run('rev-parse', '--verify', '--quiet', '--end-of-options', rev + '^{commit}')
-        return out.decode().strip() if rc == 0 else None
-
-    def has_commit(self, oid):
-        rc, out, _ = self.run('cat-file', '-t', oid)
-        return rc == 0 and out.strip() == b'commit'
-
-    def raw_commit(self, oid):
-        rc, out, _ = self.run('cat-file', 'commit', oid)
-        if rc != 0:
-            raise Usage('cannot read commit %s' % oid)
-        return out
-
-    def tree_of(self, oid):
-        rc, out, _ = self.run('rev-parse', '--verify', '--quiet', oid + '^{tree}')
-        return out.decode().strip() if rc == 0 else None
-
-    def parents(self, oid):
-        """The parents of a commit, in order, from its object."""
-        head = self.raw_commit(oid).split(b'\n\n', 1)[0]
-        return [line[7:].decode() for line in head.split(b'\n') if line.startswith(b'parent ')]
-
-    def ls_tree(self, rev, *paths, recursive=True):
-        """[(mode, type, oid, path)] of REV's tree (under PATHS)."""
-        args = ['ls-tree', '-z', '--full-tree'] + (['-r'] if recursive else []) + [rev]
-        if paths:
-            args += ['--'] + list(paths)
-        rc, out, err = self.run(*args)
-        if rc != 0:
-            raise Usage('cannot list the tree of %s: %s' % (rev, err.decode(errors='replace').strip()))
-        items = []
-        for rec in out.split(b'\0'):
-            if not rec:
-                continue
-            meta, path = rec.split(b'\t', 1)
-            mode, typ, oid = meta.decode().split(' ')
-            items.append((mode, typ, oid, path.decode('utf-8', errors='surrogateescape')))
-        return items
-
-    def record_tree(self, rev):
-        """ls_tree of a commit of a record ref; a directory with the all-zero id, at which git lists nothing, is an entry of type tree."""
-        try:
-            return self.ls_tree(rev)
-        except Usage:
-            items, todo = [], [(rev, '')]
-            while todo:
-                oid, at = todo.pop()
-                for mode, typ, o, path in self.ls_tree(oid, recursive=False):
-                    if typ == 'tree' and o.strip('0'):
-                        todo.append((o, at + path + '/'))
-                    else:
-                        items.append((mode, typ, o, at + path))
-            return items
-
-    def blob(self, oid):
-        if oid not in self.blobs:
-            rc, out, err = self.run('cat-file', 'blob', oid)
-            if rc != 0:
-                raise Usage('cannot read blob %s: %s' % (oid, err.decode(errors='replace').strip()))
-            self.blobs[oid] = out
-        return self.blobs[oid]
-
-    def first_parent_history(self, rev):
-        """The first-parent history of REV, oldest first; Usage when it cannot be read whole."""
-        rc, out, err = self.run('rev-list', '--first-parent', '--reverse', rev)
-        if rc != 0:
-            raise Usage('cannot read the history of %s: %s' % (rev, err.decode(errors='replace').strip()))
-        commits = out.decode().split()
-        if commits and self.parents(commits[0]):
-            raise Usage('the history of %s is incomplete (a shallow fetch): its oldest commit names a parent' % rev)
-        return commits
-
-    def broken_trust(self, rev, workdir):
-        """Why REV has a .check-record entry and no valid trust set, or None."""
-        if not self.ls_tree(rev, '.check-record', recursive=False):
-            return None
-        try:
-            Trust.from_rev(self, rev, workdir)
-        except TrustError as e:
-            return str(e)
+    def ref(self, name):
+        """The object id of the ref with exactly this full NAME, or None. (rev-parse would also take refs/heads/NAME for it.)"""
+        rc, out, err = self.ask('for-each-ref', '--format=%(objectname) %(refname)', name)
+        if rc != 0 or err.strip():
+            raise Usage('cannot read the ref %s: %s' % (name, said(err)))
+        if self.ask('symbolic-ref', '-q', name)[0] == 0:   # for-each-ref says nothing of one that leads nowhere
+            raise Usage('the ref %s is a symbolic ref, which no fetch makes: delete it and fetch the ref' % name)
+        for line in out.decode('ascii', 'replace').splitlines():
+            oid, _, ref = line.partition(' ')
+            if ref == name:
+                return oid
         return None
 
+    def is_oid(self, oid):
+        return OID.match(oid) is not None and len(oid) == self.width
 
-class Signers:
-    """The trusted allowed signers, as a file ssh-keygen reads, and the signature checks of spec 10.2."""
-
-    def __init__(self, data, workdir):
-        self.path = os.path.join(workdir, 'allowed_signers.%d' % id(self))
-        with open(self.path, 'wb') as f:
-            f.write(data)
-        self.workdir = workdir
-        self.count = 0
-
-    def check(self, principal, sig, message, namespace=NAMESPACE, exact=True):
-        """None when SIG is a valid signature of MESSAGE by PRINCIPAL in NAMESPACE, else why not. EXACT: find-principals must
-        print exactly PRINCIPAL (spec 10.2); otherwise PRINCIPAL must be among the principals it prints."""
-        if len(sig) > MAX_SIG:
-            return 'the signature is larger than %d bytes' % MAX_SIG
-        if not SIG_ARMOR.match(sig):
-            return 'the signature is not one armored SSH SIGNATURE block'
-        if not shutil.which('ssh-keygen'):
-            return 'ssh-keygen is not installed'
-        self.count += 1
-        sp = os.path.join(self.workdir, 'sig.%d' % self.count)
-        with open(sp, 'wb') as f:
-            f.write(sig)
+    def _reply(self, mode, oid):
+        """The first line that `git cat-file MODE` answers for OID, and its output to read on from."""
+        p = self.procs.get(mode)
+        if p is None:
+            env = dict(tool_env(self.workdir), GIT_DIR=self.store, GIT_OBJECT_DIRECTORY=self.object_dir)
+            p = self.procs[mode] = subprocess.Popen([tool('git')] + GIT[1:] + ['cat-file', mode], stdin=subprocess.PIPE, env=env,
+                                                    stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, cwd=self.workdir)
+            PROCESSES.append(p)
         try:
-            rc, out, _ = run(['ssh-keygen', '-Y', 'find-principals', '-f', self.path, '-s', sp])
-            found = out.decode(errors='replace').splitlines()
-            if rc != 0 or (found != [principal] if exact else principal not in found):
-                return 'find-principals gives %s, not the signer %s' % (found or 'nothing', principal)
-            rc, out, err = run(['ssh-keygen', '-Y', 'verify', '-n', namespace, '-I', principal, '-f', self.path, '-s', sp], message)
-            if rc != 0:
-                return 'the signature does not verify for %s in namespace %s' % (principal, namespace)
-        finally:
-            os.unlink(sp)
-        return None
+            p.stdin.write(oid.encode('ascii') + b'\n')
+            p.stdin.flush()
+            line = p.stdout.readline(4096)
+        except OSError:
+            line = b''
+        if not line.endswith(b'\n'):
+            raise Usage('git cat-file ended at the object %s: check the repository with git fsck' % oid)
+        return line.decode('ascii', 'replace').split(), p.stdout
+
+    def read(self, oid, kind, limit):
+        """The bytes of the object OID, which has to be a KIND of at most LIMIT bytes."""
+        head, _ = self._reply('--batch-check', oid)
+        if head[1:] == ['missing']:
+            raise Missing('the %s %s is not in the repository' % (kind, oid))
+        if len(head) != 3 or head[1] != kind:
+            raise BadObject('the object %s is not a %s' % (oid, kind))
+        size = int(head[2])
+        if size > limit:
+            raise BadObject('the %s %s is larger than %d bytes' % (kind, oid, limit))
+        self.objects += 1
+        self.bytes += size
+        if self.objects > MAX_OBJECTS or self.bytes > MAX_BYTES:
+            raise BadObject('there is more to read than the %d objects or %d bytes that this verifier takes' % (MAX_OBJECTS, MAX_BYTES))
+        head, pipe = self._reply('--batch', oid)
+        data = pipe.read(size + 1)[:-1] if len(head) == 3 else b''
+        if hashlib.new(self.format, b'%s %d\0' % (kind.encode('ascii'), len(data)) + data).hexdigest() != oid:
+            raise Usage('the bytes stored for the object %s are not its own: check the repository with git fsck' % oid)
+        return data
+
+    def commit(self, oid):
+        if oid not in self.commits:
+            raw = self.read(oid, 'commit', MAX_COMMIT)
+            lines = [line.partition(b' ') for line in raw.split(b'\n\n', 1)[0].split(b'\n')]
+            n = 1
+            while n < len(lines) and lines[n][0] == b'parent':
+                n += 1
+            ids = [value.decode('ascii', 'replace') for _, _, value in lines[:n]]
+            if lines[0][0] != b'tree' or not all(map(self.is_oid, ids)) or any(k in (b'tree', b'parent') for k, _, _ in lines[n:]):
+                raise BadObject('the commit %s is malformed' % oid)
+            self.commits[oid] = Commit(ids[0], ids[1:], raw)
+        return self.commits[oid]
+
+    def tree(self, oid):
+        """{name: (mode, oid)} of a tree object. The mode is written as it is stored; a directory is 40000 or 040000."""
+        if oid not in self.trees:
+            data, out, at, raw = self.read(oid, 'tree', MAX_TREE), {}, 0, self.width // 2
+            while at < len(data):
+                nul = data.find(b'\0', at)
+                mode, space, name = data[at:nul].partition(b' ')
+                at = nul + 1 + raw
+                if nul < 0 or at > len(data) or not space or not re.match(rb'[0-7]{5,6}\Z', mode) or name in (b'', b'.', b'..') or b'/' in name:
+                    raise BadObject('the tree %s is malformed' % oid)
+                name = name.decode('utf-8', 'surrogateescape')
+                if name in out:
+                    raise BadObject('the tree %s has the name %s twice' % (oid, ascii(name)))
+                out[name] = (mode.decode('ascii'), data[at - raw:at].hex())
+            self.trees[oid] = out
+        return self.trees[oid]
+
+    def history(self, tip):
+        """Every commit that can be reached from TIP; Usage when the history is cut."""
+        seen, todo = {tip}, [tip]
+        while todo:
+            oid = todo.pop()
+            try:
+                parents = self.commit(oid).parents
+            except Missing:
+                raise Usage('the history of %s is cut at %s, which the repository does not have: fetch the whole history (no --depth)' % (tip, oid))
+            new = [p for p in parents if p not in seen]
+            seen.update(new)
+            todo += new
+        return seen
+
+
+def is_dir(mode):
+    return mode.lstrip('0') == '40000'
+
+
+def is_zero(oid):
+    return not oid.strip('0')
+
+
+def files_below(repo, tree, depth):
+    """[(mode, oid, path)] of what lies in a tree, directories opened to DEPTH levels. A directory that is not opened, because it is
+    deeper or has the all-zero id, is an entry itself."""
+    out, todo = [], [(tree, '', 1)]
+    while todo:
+        oid, at, level = todo.pop()
+        for name, (mode, o) in repo.tree(oid).items():
+            if is_dir(mode) and level < depth and not is_zero(o):
+                todo.append((o, at + name + '/', level + 1))
+            else:
+                out.append((mode, o, at + name))
+        if len(out) + len(todo) > MAX_PATHS:
+            raise BadObject('the tree %s has more than %d paths' % (tree, MAX_PATHS))
+    return out
+
+
+def zero_directory(repo, trees):
+    """Whether a directory with the all-zero id is anywhere in TREES; BadObject when one of their directories cannot be read."""
+    seen, todo, zero = set(), list(trees), False
+    while todo:
+        oid = todo.pop()
+        if oid not in seen:
+            seen.add(oid)
+            below = [o for mode, o in repo.tree(oid).values() if is_dir(mode)]
+            zero = zero or any(map(is_zero, below))
+            todo += [o for o in below if not is_zero(o)]
+    return zero
+
+
+# ---------------------------------------------------------------------------------------------------------------- the signature
+
+ED25519_L = 2 ** 252 + 27742317777372353535851937790883648493
+
+
+def ssh_string(data):
+    return len(data).to_bytes(4, 'big') + data
+
+
+ED25519 = ssh_string(b'ssh-ed25519')
+
+
+def armor(blob):
+    text = base64.b64encode(blob).decode('ascii')
+    return ('-----BEGIN SSH SIGNATURE-----\n' + ''.join(text[i:i + 70] + '\n' for i in range(0, len(text), 70))
+            + '-----END SSH SIGNATURE-----\n').encode('ascii')
+
+
+def signature_key(sig):
+    """The 51 bytes of the public key in the armored signature SIG, which has to have the form of the statement document, section 4."""
+    lines = sig.split(b'\n')
+    blob = b64_exact(b''.join(lines[1:-2]).decode('ascii', 'replace')) if len(sig) == 310 else None
+    if not blob or len(blob) != 184:
+        raise NotReadable('the signature is not the 310 bytes that ssh-keygen writes for an ssh-ed25519 key (hardware keys and '
+                          'certificates are refused)')
+    key, number = blob[14:65], blob[120:]
+    form = (b'SSHSIG\0\0\0\1' + ssh_string(ED25519 + ssh_string(key[19:])) + ssh_string(VERSION.encode('ascii')) + ssh_string(b'')
+            + ssh_string(b'sha512') + ssh_string(ED25519 + ssh_string(number)))
+    if blob != form or armor(blob) != sig:
+        raise NotReadable('the signature has not the form of an ssh-ed25519 signature in the namespace %s' % VERSION)
+    if int.from_bytes(number[32:], 'little') >= ED25519_L:
+        raise NotReadable('the number S of the signature is not below the group order')
+    return key
+
+
+def pae(statement):
+    return b'DSSEv1 %d %s %d %s' % (len(PAYLOAD_TYPE), PAYLOAD_TYPE.encode('ascii'), len(statement), statement)
+
+
+# ---------------------------------------------------------------------------------------------------------------- the statement
+
+def _no_dups(pairs):
+    out = dict(pairs)
+    if len(out) != len(pairs):
+        raise ValueError('a key stands twice in an object')
+    return out
+
+
+def _integer(text):
+    if text.startswith('-') or len(text) > 16 or int(text) > MAX_INT:
+        raise ValueError('the number %s is not an integer from 0 to %d' % (text[:40], MAX_INT))
+    return int(text)
+
+
+def _no_number(text):
+    raise ValueError('%s is not an integer' % text[:40])
+
+
+def parse_statement(data):
+    """The parse of canonical JSON (statement document, section 2.1)."""
+    if len(data) > MAX_STATEMENT:
+        raise NotReadable('the statement is larger than %d bytes' % MAX_STATEMENT)
+    if re.search(rb'[^\x20-\x7e]', data) or b'\\' in re.sub(rb'\\["\\]', b'', data):
+        raise NotReadable('the statement holds a byte or an escape that is not printable ASCII')
+    try:
+        obj = json.loads(data.decode('ascii'), object_pairs_hook=_no_dups, parse_int=_integer, parse_float=_no_number,
+                         parse_constant=_no_number)
+        same = canonical(obj) == data
+    except (ValueError, RecursionError) as e:
+        raise NotReadable('the statement is not JSON of this form: %s' % ascii(str(e)[:200]))
+    if not same:
+        raise NotReadable('the statement is not the canonical JSON of its own parse')
+    return obj
+
+
+def checks_digest(file_sha, pins):
+    """Statement document, section 3.2. PINS: [(name, sha256)] in the order of their names."""
+    return sha256(canonical({'file_sha256': file_sha, 'pins': [{'name': n, 'sha256': s} for n, s in pins], 'schema': VERSION}))
+
+
+def covered(path, declared):
+    for d in declared:
+        d = d[:-1] if d.endswith('/') else d
+        if path == d or path.startswith(d + '/'):
+            return True
+    return False
+
+
+def need(good, why):
+    if not good:
+        raise NotReadable(why)
+
+
+def is_int(v):
+    return type(v) is int
+
+
+def matches(v, pattern):
+    return type(v) is str and pattern.match(v) is not None
+
+
+def fields(v, *names):
+    return type(v) is dict and set(v) == set(names)
+
+
+def null_or(v, pattern):
+    return v is None or matches(v, pattern)
+
+
+def is_time(v):
+    m = STAMP.match(v) if type(v) is str else None
+    try:
+        return m is not None and datetime.datetime(*map(int, m.groups())) is not None
+    except ValueError:
+        return False
+
+
+PREDICATE = ('result', 'key', 'parents', 'checks', 'steps', 'failedStep', 'reason', 'ignored', 'runner', 'runId', 'seq', 'prev', 'ledgerSeq',
+             'ledgerPrev', 'treePrev', 'startedAt', 'endedAt', 'log')
+
+
+def check_statement(st, sha):
+    """Statement document, section 3; raises NotReadable for the first rule that ST breaks."""
+    need(fields(st, '_type', 'subject', 'predicateType', 'predicate'), 'the statement has not exactly the four fields of a statement')
+    need(st['_type'] == STATEMENT_TYPE, '_type is not %s' % STATEMENT_TYPE)
+    need(st['predicateType'] == TYPE, 'predicateType is not %s' % TYPE)
+    subject = st['subject']
+    need(type(subject) is list and len(subject) == 1 and fields(subject[0], 'digest') and fields(subject[0]['digest'], 'gitCommit')
+         and matches(subject[0]['digest']['gitCommit'], OID), 'subject is not one entry with a digest gitCommit and nothing else')
+    width = len(subject[0]['digest']['gitCommit'])
+    p = st['predicate']
+    need(type(p) is dict, 'predicate is not an object')
+    need(set(p) == set(PREDICATE), 'the predicate has a field too many or too few: %s' % ascii(', '.join(sorted(set(p) ^ set(PREDICATE)))[:200]))
+
+    def oid(v):
+        return matches(v, OID) and len(v) == width
+    key, parents, result = p['key'], p['parents'], p['result']
+    need(type(result) is str and result in RESULTS, 'result is not one of %s' % ', '.join(RESULTS))
+    need(fields(key, 'tree', 'base', 'checksDigest', 'env') and oid(key['tree']) and (key['base'] is None or oid(key['base']))
+         and matches(key['checksDigest'], HEX64) and matches(key['env'], ENV), 'key is not {tree, base, checksDigest, env}')
+    need(type(parents) is list and all(map(oid, parents)), 'parents is not a list of object ids of the length of the subject')
+    need(key['base'] == (parents[0] if parents else None), 'key.base is not the first of parents')
+
+    checks = p['checks']
+    need(fields(checks, 'fileSha256', 'pins', 'ignoredPaths') and matches(checks['fileSha256'], HEX64) and type(checks['pins']) is list
+         and type(checks['ignoredPaths']) is list, 'checks is not {fileSha256, pins, ignoredPaths}')
+    need(all(fields(x, 'name', 'sha256') and matches(x['name'], PIN_NAME) and matches(x['sha256'], HEX64) for x in checks['pins']),
+         'checks.pins is not a list of {name, sha256}')
+    names = [x['name'] for x in checks['pins']]
+    need(names == sorted(set(names)), 'checks.pins is not sorted by name, or has a name twice')
+    need(key['checksDigest'] == checks_digest(checks['fileSha256'], [(x['name'], x['sha256']) for x in checks['pins']]),
+         'key.checksDigest is not the digest of checks')
+    need(all(matches(x, IGNORED) for x in checks['ignoredPaths']), 'checks.ignoredPaths holds a path that no checks file can declare')
+
+    steps = p['steps']
+    need(type(steps) is list and steps and all(fields(s, 'name', 'command', 'result', 'exit', 'seconds', 'reason') for s in steps),
+         'steps is not a list of one or more steps with their six fields')
+    for s in steps:
+        need(matches(s['name'], NAME64) and matches(s['command'], COMMAND), 'the name or the command of a step has not its form')
+        need((s['exit'] is None or is_int(s['exit']) and s['exit'] <= 255) and (s['seconds'] is None or is_int(s['seconds'])),
+             'exit or seconds of the step %s has not its form' % s['name'])
+        if s['result'] == 'not-run':
+            need(s['exit'] is None and s['seconds'] is None and s['reason'] is None, 'the step %s did not run and has an exit, seconds or a reason' % s['name'])
+        elif s['result'] == 'pass':
+            need(s['exit'] == 0 and s['seconds'] is not None and s['reason'] is None,
+                 'the step %s passed, and exit is not 0, seconds is missing or a reason is there' % s['name'])
+        elif s['result'] == 'fail':
+            need(type(s['reason']) is str and s['reason'] in STEP_REASONS, 'the step %s failed without a reason that exists' % s['name'])
+            need(s['reason'] != 'exit' or s['exit'], 'the step %s failed by its exit status, and exit is null or 0' % s['name'])
+        else:
+            raise NotReadable('the result of the step %s is not pass, fail or not-run' % s['name'])
+    need(len({s['name'] for s in steps}) == len(steps), 'two steps have the same name')
+
+    ignored = p['ignored']
+    need(type(ignored) is list and all(fields(e, 'path', 'type', 'sha256') and matches(e['path'], PRINTABLE) and type(e['type']) is str
+                                       and e['type'] in ('file', 'symlink') and matches(e['sha256'], HEX64) for e in ignored),
+         'ignored is not a list of {path, type, sha256}')
+    paths = [e['path'] for e in ignored]
+    need(paths == sorted(set(paths)), 'ignored is not sorted by path, or has a path twice')
+
+    runner = p['runner']
+    need(fields(runner, 'host', 'sandbox', 'shell', 'signer', 'tool'), 'runner is not {host, sandbox, shell, signer, tool}')
+    need(matches(runner['host'], HOST), 'runner.host is empty, or not printable ASCII without a space')
+    need(fields(runner['sandbox'], 'id', 'sha256') and matches(runner['sandbox']['id'], NAME64) and matches(runner['sandbox']['sha256'], HEX64),
+         'runner.sandbox is not {id, sha256}')
+    need(type(runner['shell']) is str and runner['shell'] in SHELLS, 'runner.shell is neither `%s` nor `%s`' % SHELLS)
+    need(matches(runner['signer'], PRINCIPAL), 'runner.signer is not a principal')
+    need(matches(runner['tool'], TOOL), 'runner.tool is not NAME/VERSION')
+
+    need(matches(p['runId'], RUN_ID), 'runId is not 32 lowercase hex characters')
+    need(is_int(p['seq']) and p['seq'] <= 9999, 'seq is not an integer from 0 to 9999')
+    need(is_int(p['ledgerSeq']), 'ledgerSeq is not an integer')
+    need(null_or(p['prev'], HEX64) and null_or(p['ledgerPrev'], HEX64) and null_or(p['treePrev'], HEX64),
+         'prev, ledgerPrev or treePrev is neither null nor a sha256')
+    need((p['prev'] is None) == (p['seq'] == 0), 'prev has to be null in the record of seq 0, and only there')
+    need(p['seq'] != 0 or result == 'pending', 'the record of seq 0 is not pending')
+    need((p['ledgerPrev'] is None) == (p['ledgerSeq'] == 0), 'ledgerPrev has to be null in the record of ledgerSeq 0, and only there')
+    need(p['treePrev'] is not None or p['seq'] == 0, 'treePrev is null in a record of a seq above 0')
+    need(p['treePrev'] != sha, 'treePrev names the record itself')
+    need(is_time(p['startedAt']) and (p['endedAt'] is None or is_time(p['endedAt'])), 'startedAt or endedAt is not a real time YYYY-MM-DDTHH:MM:SSZ')
+    log = p['log']
+    need(log is None or fields(log, 'sha256', 'bytes') and matches(log['sha256'], HEX64) and is_int(log['bytes']), 'log is neither null nor {sha256, bytes}')
+
+    ran = [s['result'] for s in steps]
+    interrupted = result == 'fail' and p['reason'] == 'interrupted'
+    failed = ran.index('fail') if result == 'fail' and 'fail' in ran else None
+    if result == 'pass':
+        need(set(ran) == {'pass'}, 'a step of a pass did not pass')
+        need(all(covered(x, checks['ignoredPaths']) for x in paths), 'a pass lists an ignored file outside every declared path')
+    elif result == 'fail' and not interrupted:
+        need(failed is not None and ran == ['pass'] * failed + ['fail'] + ['not-run'] * (len(ran) - failed - 1),
+             'the steps of a fail are not some that passed, one that failed and the rest not run')
+    else:
+        need(set(ran) == {'not-run'}, 'a step has a result in a record that is pending, aborted or interrupted')
+        need(not ignored, 'ignored files are listed in a record that is pending, aborted or interrupted')
+    step, reason = (None, None) if failed is None else (steps[failed]['name'], steps[failed]['reason'])
+    if interrupted or result == 'aborted':
+        reason = 'interrupted' if interrupted else 'infrastructure'
+    need(p['failedStep'] == step, 'failedStep is not %s' % (step or 'null'))
+    need(p['reason'] == reason, 'reason is not %s' % (reason or 'null'))
+    need((p['endedAt'] is None) == (result == 'pending'), 'endedAt has to be null in a pending record, and only there')
+    if result != 'aborted':
+        need((log is None) == (result == 'pending' or interrupted), 'log has to be null in a pending or interrupted record, and set in a pass and in any other fail')
+
+
+class Rec:
+    """A readable record: the statement's hash and predicate, and what the signature is about."""
+
+    def __init__(self, data):
+        need(len(data) <= MAX_FILE, 'the file is larger than %d bytes' % MAX_FILE)
+        m = ENVELOPE.fullmatch(data.decode('latin-1'))
+        need(m, 'the file is not one envelope of %s: another field, order, spacing, payload type or number of signatures' % VERSION)
+        statement, self.sig = b64_exact(m.group(1)), b64_exact(m.group(2))
+        need(statement is not None and self.sig is not None, 'the payload or the signature is not base64 in its one spelling')
+        self.sig_key = signature_key(self.sig)
+        self.sha = sha256(statement)
+        obj = parse_statement(statement)
+        check_statement(obj, self.sha)
+        self.statement = statement
+        self.p = obj['predicate']
+        self.commit = obj['subject'][0]['digest']['gitCommit']
+        self.seq, self.result, self.signer = self.p['seq'], self.p['result'], self.p['runner']['signer']
+        k = self.p['key']
+        self.key = (k['tree'], k['base'], k['checksDigest'], k['env'])
+        self.sandbox = (self.p['runner']['sandbox']['id'], self.p['runner']['sandbox']['sha256'])
 
 
 # ---------------------------------------------------------------------------------------------------------------- trust set
 
 def _trust_lines(name, data):
-    if any(b != 0x0a and not 0x20 <= b <= 0x7e for b in data):
+    if len(data) > MAX_SMALL:
+        raise TrustError('.check-record/%s is larger than %d bytes' % (name, MAX_SMALL))
+    if re.search(rb'[^\n\x20-\x7e]', data):
         raise TrustError('.check-record/%s holds a byte outside printable ASCII and LF' % name)
     seen = set()
     for line in data.decode('ascii').split('\n'):
         if line == '' or line.startswith('#'):
             continue
         if line in seen:
-            raise TrustError('.check-record/%s repeats the line %r' % (name, line))
+            raise TrustError('.check-record/%s repeats the line %r' % (name, line[:200]))
         seen.add(line)
         yield line
 
 
 def parse_signers(data):
-    out = []
+    """{the 51 bytes of a key: its principal}."""
+    out = {}
     for line in _trust_lines('allowed_signers', data):
         m = SIGNER_LINE.match(line)
         if not m or not PRINCIPAL.match(m.group(1)):
-            raise TrustError('.check-record/allowed_signers: %r is not `PRINCIPAL namespaces="check-record/1" ssh-ed25519 KEY`' % line)
-        try:
-            blob = base64.b64decode(m.group(2), validate=True)
-        except ValueError:
-            blob = b''
-        if blob[:15] != b'\0\0\0\x0bssh-ed25519' or blob[15:19] != b'\0\0\0\x20' or len(blob) != 51:
-            raise TrustError('.check-record/allowed_signers: the key of %r is not an ssh-ed25519 public key' % m.group(1))
-        out.append(line)
+            raise TrustError('.check-record/allowed_signers: %r is not `PRINCIPAL namespaces="%s" ssh-ed25519 KEY`' % (line[:200], VERSION))
+        key = b64_exact(m.group(2))
+        if key is None or len(key) != 51 or not key.startswith(ED25519 + b'\0\0\0\x20'):
+            raise TrustError('.check-record/allowed_signers: the key of %s is not an ssh-ed25519 public key' % m.group(1))
+        if key in out:
+            raise TrustError('.check-record/allowed_signers: one key stands on two lines, for %s and %s' % (out[key], m.group(1)))
+        out[key] = m.group(1)
     return out
 
 
@@ -395,550 +668,273 @@ def parse_profiles(data):
     out = set()
     for line in _trust_lines('sandbox_profiles', data):
         m = PROFILE_LINE.match(line)
-        if not m or not PROFILE_ID.match(m.group(1)) or not HEX64.match(m.group(2)):
-            raise TrustError('.check-record/sandbox_profiles: %r is not `ID SHA256`' % line)
+        if not m or not NAME64.match(m.group(1)) or not HEX64.match(m.group(2)):
+            raise TrustError('.check-record/sandbox_profiles: %r is not `ID SHA256`' % line[:200])
         if m.group(1) == 'none' and m.group(2) != NONE_SHA:
-            raise TrustError('.check-record/sandbox_profiles: `none` is listed with a sha256 that is not the built-in one')
-        out.add((m.group(1), m.group(2)))
+            raise TrustError('.check-record/sandbox_profiles: the sha256 of `none` is not that of the built-in profile')
+        out.add(m.groups())
     return out
 
 
 def parse_envs(data):
-    out = set()
-    for line in _trust_lines('envs', data):
+    out = set(_trust_lines('envs', data))
+    for line in out:
         if not ENV.match(line):
-            raise TrustError('.check-record/envs: %r is not an env id' % line)
-        out.add(line)
+            raise TrustError('.check-record/envs: %r is not an env id' % line[:200])
     return out
 
 
 class Trust:
     def __init__(self, files, workdir):
-        """FILES: {name: bytes or None} for the three files of spec 10.3. ERRATA.md E4 condition 13 says what each has to list."""
+        """FILES: {name: bytes} (ledger document, section 10.3)."""
         for name in TRUST_FILES:
-            if files.get(name) is None:
+            if name not in files:
                 raise TrustError('the trust set has no .check-record/%s' % name)
-        signer_lines = parse_signers(files['allowed_signers'])
+        self.signers = parse_signers(files['allowed_signers'])
         self.profiles = parse_profiles(files['sandbox_profiles'])
         self.envs = parse_envs(files['envs'])
-        if not signer_lines:
+        if not self.signers:
             raise TrustError('.check-record/allowed_signers lists no signer')
         if all(name == 'none' for name, _ in self.profiles):
             raise TrustError('.check-record/sandbox_profiles lists no profile other than none')
         if not self.envs:
             raise TrustError('.check-record/envs lists no env')
-        self.signers = Signers(('\n'.join(signer_lines) + '\n').encode(), workdir)
+        self.workdir, self.checked = workdir, {}
 
     @classmethod
     def from_dir(cls, d, workdir):
         files = {}
         for name in TRUST_FILES:
-            p = os.path.join(d, name)
-            try:
-                st = os.stat(p)
-                if not stat.S_ISREG(st.st_mode):
-                    raise TrustError('%s is not a regular file' % p)
-                with open(p, 'rb') as f:
-                    files[name] = f.read()
-            except FileNotFoundError:
-                files[name] = None
-            except OSError as e:
-                raise TrustError('cannot read %s: %s' % (p, e.strerror))
+            path = os.path.join(d, name)
+            if os.path.islink(path):
+                raise TrustError('%s is a link, not an ordinary file' % path)
+            if os.path.lexists(path):
+                files[name] = read_file(path, MAX_SMALL, 'the trust file')
         return cls(files, workdir)
 
-    @classmethod
-    def from_rev(cls, git, rev, workdir):
-        files = read_trust_files(git, rev)
-        return cls(files, workdir)
+    def signature_problem(self, rec):
+        """None when the signature of REC is a good one of its signer (statement document, section 4), else why not."""
+        if self.signers.get(rec.sig_key) != rec.signer:
+            return 'the key that signed it is not listed for %s' % rec.signer
+        at = (rec.sha, rec.sig)
+        if at not in self.checked:
+            signers, sig = os.path.join(self.workdir, 'record.signers'), os.path.join(self.workdir, 'record.sig')
+            line = '%s namespaces="%s" ssh-ed25519 %s\n' % (rec.signer, VERSION, base64.b64encode(rec.sig_key).decode('ascii'))
+            for path, data in ((signers, line.encode('ascii')), (sig, rec.sig)):
+                with open(path, 'wb') as f:
+                    f.write(data)
+            rc, _, _ = run(['ssh-keygen', '-Y', 'verify', '-n', VERSION, '-f', signers, '-I', rec.signer, '-s', sig], self.workdir,
+                           pae(rec.statement))
+            self.checked[at] = rc == 0
+        return None if self.checked[at] else 'the signature does not verify'
 
 
-def read_trust_files(git, rev):
-    """{name: bytes or None} of REV's .check-record/ (a link or a non-blob entry is refused)."""
-    if git.commit(rev) is None:
-        raise TrustError('the trusted revision %s is not a commit' % rev)
-    files = {name: None for name in TRUST_FILES}
-    for mode, typ, oid, path in git.ls_tree(rev, *['.check-record/' + n for n in TRUST_FILES]):
-        name = path.split('/', 1)[1]
-        if typ != 'blob' or mode not in ('100644', '100755'):
-            raise TrustError('%s:%s is not a regular file' % (rev, path))
-        files[name] = git.blob(oid)
+def trust_files(repo, commit):
+    """{name: bytes} of the trust files in the tree of COMMIT."""
+    mode, oid = repo.tree(repo.commit(commit).tree).get('.check-record', ('', ''))
+    if not mode:
+        raise TrustError('the commit %s has no .check-record entry' % commit)
+    if not is_dir(mode):
+        raise TrustError('.check-record of the commit %s is not a directory' % commit)
+    files, entries = {}, repo.tree(oid)
+    for name in TRUST_FILES:
+        if name in entries:
+            mode, oid = entries[name]
+            if mode not in ORDINARY:
+                raise TrustError('.check-record/%s of the commit %s is not an ordinary file' % (name, commit))
+            files[name] = repo.read(oid, 'blob', MAX_SMALL)
     return files
 
 
-# ---------------------------------------------------------------------------------------------------------------- one record
-
-def _exact(obj, keys):
-    return isinstance(obj, dict) and set(obj) == set(keys)
-
-
-def _stamp_ok(v):
-    if not is_str(v) or not STAMP.match(v):
-        return False
+def trust_at(repo, commit, workdir):
+    """The trust set of COMMIT; TrustError when it has none that is valid, Usage when the repository lacks a part of it."""
     try:
-        datetime.datetime.strptime(v, '%Y-%m-%dT%H:%M:%SZ')
-    except ValueError:
-        return False
-    return True
-
-
-def record_problems(rec, sha):
-    """Spec 8: the fields, their types and the rules that hold within one record (the chain is checked with the directory)."""
-    p = []
-    if not _exact(rec, FIELDS):
-        extra = sorted(set(rec) - FIELDS) if isinstance(rec, dict) else []
-        missing = sorted(FIELDS - set(rec)) if isinstance(rec, dict) else sorted(FIELDS)
-        return ['the fields are not those of spec 8 (extra %s, missing %s)' % (extra, missing)]
-    if rec['schema'] != SCHEMA:
-        p.append('schema is not %s' % SCHEMA)
-    if not is_int(rec['seq']) or not 0 <= rec['seq'] <= 9999:
-        p.append('seq is not an integer from 0 to 9999')
-    for f in ('prev', 'ledger_prev', 'tree_prev'):
-        if rec[f] is not None and not is_hex64(rec[f]):
-            p.append('%s is neither null nor a hex64' % f)
-    if not is_int(rec['ledger_seq']) or rec['ledger_seq'] < 0:
-        p.append('ledger_seq is not an integer of 0 or more')
-    elif (rec['ledger_seq'] == 0) != (rec['ledger_prev'] is None):
-        p.append('ledger_seq is 0 but ledger_prev is set, or the reverse')
-    if not is_str(rec['run_id']) or not RUN_ID.match(rec['run_id']):
-        p.append('run_id is not 32 lowercase hex')
-    result = rec['result']
-    if result not in RESULTS:
-        return p + ['result is not one of %s' % ', '.join(RESULTS)]
-
-    subject = rec['subject']
-    width = None
-    if not _exact(subject, ('commit', 'parents', 'object_format')) or subject['object_format'] not in ('sha1', 'sha256'):
-        p.append('subject is not {commit, parents, object_format}')
-        subject = None
-    else:
-        width = 40 if subject['object_format'] == 'sha1' else 64
-        if not is_oid(subject['commit'], width):
-            p.append('subject.commit is not an oid of the object format')
-        if not isinstance(subject['parents'], list) or not all(is_oid(x, width) for x in subject['parents']):
-            p.append('subject.parents is not a list of oids of the object format')
-            subject = None
-
-    key = rec['key']
-    if not _exact(key, ('tree', 'base', 'checks_digest', 'env')):
-        p.append('key is not {tree, base, checks_digest, env}')
-        key = None
-    else:
-        if not is_oid(key['tree'], width):
-            p.append('key.tree is not an oid of the object format')
-        if key['base'] is not None and not is_oid(key['base'], width):
-            p.append('key.base is neither null nor an oid of the object format')
-        if not is_hex64(key['checks_digest']):
-            p.append('key.checks_digest is not a hex64')
-        if not is_str(key['env']) or not ENV.match(key['env']):
-            p.append('key.env is not an env id')
-        if subject is not None:
-            first = subject['parents'][0] if subject['parents'] else None
-            if key['base'] != first:
-                p.append('key.base is not the first parent of the subject (spec 3)')
-
-    checks = rec['checks']
-    declared = []
-    if not _exact(checks, ('file_sha256', 'pins', 'ignored_paths')):
-        p.append('checks is not {file_sha256, pins, ignored_paths}')
-    else:
-        if not is_hex64(checks['file_sha256']):
-            p.append('checks.file_sha256 is not a hex64')
-        pins = checks['pins']
-        if (not isinstance(pins, list) or not all(_exact(x, ('name', 'sha256')) and is_str(x['name'])
-                                                  and PIN_NAME.match(x['name']) and is_hex64(x['sha256']) for x in pins)):
-            p.append('checks.pins is not a list of {name, sha256}')
-        else:
-            names = [x['name'].encode() for x in pins]
-            if names != sorted(set(names)):
-                p.append('checks.pins is not sorted by name, or repeats a name')
-            elif key is not None and is_hex64(checks['file_sha256']) and is_hex64(key['checks_digest']):
-                if checks_digest(checks['file_sha256'], [(x['name'], x['sha256']) for x in pins]) != key['checks_digest']:
-                    p.append('key.checks_digest is not the digest of checks.file_sha256 and checks.pins (spec 5)')
-        if not isinstance(checks['ignored_paths'], list) or not all(ignored_path_ok(x) for x in checks['ignored_paths']):
-            p.append('checks.ignored_paths is not a list of declared paths (spec 4.2)')
-        else:
-            declared = checks['ignored_paths']
-
-    steps = rec['steps']
-    step_keys = ('name', 'command', 'result', 'exit', 'seconds', 'reason')
-    if (not isinstance(steps, list) or not steps
-            or not all(_exact(s, step_keys) and is_str(s['name']) and STEP_NAME.match(s['name']) and is_str(s['command'])
-                       and COMMAND.match(s['command']) and s['result'] in ('pass', 'fail', 'not-run')
-                       and (s['exit'] is None or is_int(s['exit'])) and (s['seconds'] is None or (is_int(s['seconds']) and s['seconds'] >= 0))
-                       and (s['reason'] is None or s['reason'] in STEP_REASONS) for s in steps)):
-        p.append('steps is not a non-empty list of {name, command, result, exit, seconds, reason}')
-        steps = None
-    elif len({s['name'] for s in steps}) != len(steps):
-        p.append('two steps have the same name')
-    if steps is not None:
-        for s in steps:
-            if s['result'] == 'not-run' and (s['exit'], s['seconds'], s['reason']) != (None, None, None):
-                p.append('step %s is not-run but has an exit, seconds or reason' % s['name'])
-            if s['result'] == 'pass' and (s['exit'] != 0 or s['reason'] is not None or s['seconds'] is None):
-                p.append('step %s is pass but its exit is not 0, it has a reason, or it has no seconds' % s['name'])
-            if s['result'] == 'fail':
-                if s['reason'] is None:
-                    p.append('step %s is fail with no reason' % s['name'])
-                elif s['reason'] == 'exit' and (s['exit'] is None or s['exit'] == 0):
-                    p.append('step %s failed by exit with exit status %s' % (s['name'], s['exit']))
-
-    if rec['failed_step'] is not None and not is_str(rec['failed_step']):
-        p.append('failed_step is neither null nor a string')
-    if rec['reason'] is not None and rec['reason'] not in STEP_REASONS + ('interrupted', 'infrastructure'):
-        p.append('reason is not a reason of spec 6.3, interrupted or infrastructure')
-
-    ignored = rec['ignored']
-    if (not isinstance(ignored, list)
-            or not all(_exact(e, ('path', 'type', 'sha256')) and is_str(e['path']) and re.match(r'[\x20-\x7e]+\Z', e['path'])
-                       and e['type'] in ('file', 'symlink') and is_hex64(e['sha256']) for e in ignored)):
-        p.append('ignored is not a list of {path, type, sha256}')
-        ignored = None
-    elif [e['path'].encode() for e in ignored] != sorted({e['path'].encode() for e in ignored}):
-        p.append('ignored is not sorted by path, or repeats a path')
-
-    runner = rec['runner']
-    if not _exact(runner, ('host', 'sandbox', 'shell', 'signer', 'tool')):
-        p.append('runner is not {host, sandbox, shell, signer, tool}')
-    else:
-        if not is_str(runner['host']) or not HOST.match(runner['host']):
-            p.append('runner.host is not an opaque id')
-        sb = runner['sandbox']
-        if not _exact(sb, ('id', 'sha256')) or not is_str(sb['id']) or not PROFILE_ID.match(sb['id']) or not is_hex64(sb['sha256']):
-            p.append('runner.sandbox is not {id, sha256}')
-        if runner['shell'] not in SHELLS:
-            p.append('runner.shell is neither %s' % ' nor '.join(repr(s) for s in SHELLS))
-        if not is_str(runner['signer']) or not PRINCIPAL.match(runner['signer']):
-            p.append('runner.signer is not a principal')
-        if not is_str(runner['tool']) or not TOOL.match(runner['tool']):
-            p.append('runner.tool is not NAME/VERSION')
-    if not _stamp_ok(rec['started']):
-        p.append('started is not YYYY-MM-DDTHH:MM:SSZ')
-    if rec['ended'] is not None and not _stamp_ok(rec['ended']):
-        p.append('ended is neither null nor YYYY-MM-DDTHH:MM:SSZ')
-    log = rec['log']
-    if log is not None and (not _exact(log, ('sha256', 'bytes')) or not is_hex64(log['sha256'])
-                            or not is_int(log['bytes']) or log['bytes'] < 0):
-        p.append('log is neither null nor {sha256, bytes}')
-    if rec['tree_prev'] is not None and rec['tree_prev'] == sha:
-        p.append('tree_prev names the record itself')
-
-    # the rules of each result
-    def all_not_run():
-        return steps is not None and all(s['result'] == 'not-run' for s in steps)
-    if result == 'pending':
-        if rec['seq'] == 0 and rec['prev'] is not None:
-            p.append('a record of seq 0 has a prev')
-        if not all_not_run():
-            p.append('a pending record has a step that is not not-run')
-        if rec['failed_step'] is not None or rec['reason'] is not None:
-            p.append('a pending record has a failed_step or a reason')
-        if ignored != []:
-            p.append('a pending record has ignored entries')
-        if rec['ended'] is not None or log is not None:
-            p.append('a pending record has ended or log set')
-    else:
-        if rec['seq'] == 0:
-            p.append('a record of seq 0 is not pending')
-        if rec['tree_prev'] is None:
-            p.append('a %s record has no tree_prev' % result)
-        if rec['ended'] is None:
-            p.append('a %s record has no ended' % result)
-    if result == 'pass':
-        if steps is None or not all(s['result'] == 'pass' and s['exit'] == 0 for s in steps):
-            p.append('a pass record has a step that is not pass with exit 0')
-        if rec['failed_step'] is not None or rec['reason'] is not None:
-            p.append('a pass record has a failed_step or a reason')
-        if log is None:
-            p.append('a pass record has no log')
-        if ignored and declared is not None and not all(covered(e['path'], declared) for e in ignored):
-            p.append('a pass record lists an ignored entry outside every declared path')
-    elif result == 'fail':
-        if rec['reason'] == 'interrupted':
-            if rec['failed_step'] is not None or not all_not_run():
-                p.append('an interrupted fail has a failed_step or a step that is not not-run')
-            if log is not None:
-                p.append('an interrupted fail has a log')
-        else:
-            if rec['reason'] not in STEP_REASONS:
-                p.append('a fail record has no step reason')
-            if log is None:
-                p.append('a fail record that is not interrupted has no log')
-            if steps is not None:
-                results = [s['result'] for s in steps]
-                if 'fail' not in results:
-                    p.append('a fail record has no failed step')
-                else:
-                    i = results.index('fail')
-                    if steps[i]['name'] != rec['failed_step']:
-                        p.append('failed_step does not name the first failed step')
-                    if results[:i] != ['pass'] * i or results[i + 1:] != ['not-run'] * (len(results) - i - 1):
-                        p.append('the steps before the failed one are not all pass, or those after it not all not-run')
-                    if steps[i]['reason'] != rec['reason']:
-                        p.append("the failed step's reason is not the record's reason")
-    elif result == 'aborted':
-        if rec['reason'] != 'infrastructure' or rec['failed_step'] is not None:
-            p.append('an aborted record has a reason other than infrastructure, or a failed_step')
-        if not all_not_run():
-            p.append('an aborted record has a step that is not not-run')
-        if ignored != []:
-            p.append('an aborted record has ignored entries')
-    return p
+        return Trust(trust_files(repo, commit), workdir)
+    except Missing as e:
+        raise Usage('the trust set of %s cannot be read: %s: fetch the commit with its files' % (commit, e))
+    except BadObject as e:
+        raise TrustError(str(e))
 
 
 # ---------------------------------------------------------------------------------------------------------------- key directory
 
+class Ctx:
+    """How one key directory is judged. key: (tree, base or None, digest, env); repo: a Repo for the subject commits, or None;
+    checks: what read_checks gives, or None; lock: `held` or `free`; keydir: the directory whose logs are compared, or None; late: a
+    function that says why the pass of a Rec does not count in a mirror, or None."""
+
+    def __init__(self, trust, key, repo=None, require_objects=False, checks=None, lock='free', principal=None, keydir=None, late=None):
+        self.trust, self.key, self.repo, self.require_objects, self.checks = trust, key, repo, require_objects, checks
+        self.lock, self.principal, self.keydir, self.late = lock, principal, keydir, late
+
+
 class Entry:
-    """One name of a key directory: regular says whether it is a regular file; read() gives its bytes."""
+    """A file with the name of a record: rec, or why it is not readable."""
 
-    def __init__(self, name, regular, reader, size):
-        self.name, self.regular, self._reader, self.size = name, regular, reader, size
+    def __init__(self, data=None, why=None):
+        self.rec, self.why = None, why
+        if data is not None:
+            try:
+                self.rec = Rec(data)
+            except NotReadable as e:
+                self.why = str(e)
 
-    def read(self):
-        return self._reader()
 
-
-def disk_entries(keydir):
-    """{name: Entry} of a key directory on disk; {} when it does not exist."""
-    out = {}
+def disk_entry(path):
     try:
-        names = os.listdir(keydir)
-    except FileNotFoundError:
-        return out
+        with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC), 'rb') as f:
+            if stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+                return Entry(f.read(MAX_FILE + 1))
     except OSError as e:
-        raise Usage('cannot list %s: %s' % (keydir, e.strerror))
-    for name in names:
-        path = os.path.join(keydir, name)
-        st = os.lstat(path)
-
-        def reader(path=path):
-            fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
-            with os.fdopen(fd, 'rb') as f:
-                return f.read(MAX_RECORD + 1)
-        out[name] = Entry(name, stat.S_ISREG(st.st_mode), reader, st.st_size)
-    return out
+        return Entry(why='it cannot be read: %s' % e.strerror)
+    return Entry(why='it is not a regular file')
 
 
-def log_matches(keydir, name, log):
-    """None when the log file NAME is absent or equals LOG, else why not (spec 11.1)."""
-    path = os.path.join(keydir, name)
+def disk_names(d):
+    """The sorted names of a directory; [] when there is none."""
     try:
-        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+        with os.scandir(d) as it:
+            names = [e.name for _, e in zip(range(MAX_PATHS + 1), it)]
+    except FileNotFoundError:
+        return []
+    except OSError as e:
+        raise Usage('cannot list %s: %s' % (d, e.strerror))
+    if len(names) > MAX_PATHS:
+        raise Usage('%s has more than %d names' % (d, MAX_PATHS))
+    return sorted(names)
+
+
+def log_problem(path, log):
+    """Why the log file PATH is not the LOG of its record; None when it is, or is not there."""
+    h, n = hashlib.sha256(), 0
+    try:
+        with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC), 'rb') as f:
+            st = os.fstat(f.fileno())
+            if stat.S_ISREG(st.st_mode) and st.st_size == log['bytes']:
+                while n < log['bytes']:
+                    chunk = f.read(min(1 << 20, log['bytes'] - n))
+                    if not chunk:
+                        break
+                    h.update(chunk)
+                    n += len(chunk)
+                if n == log['bytes'] and h.hexdigest() == log['sha256']:
+                    return None
     except FileNotFoundError:
         return None
     except OSError as e:
-        return 'cannot read %s: %s' % (name, e.strerror)
-    h, n = hashlib.sha256(), 0
-    with os.fdopen(fd, 'rb') as f:
-        for chunk in iter(lambda: f.read(1 << 20), b''):
-            h.update(chunk)
-            n += len(chunk)
-    if h.hexdigest() != log['sha256'] or n != log['bytes']:
-        return '%s does not match the log field' % name
-    return None
+        return 'its log cannot be read: %s' % e.strerror
+    return 'the log beside it is not the one that it names'
 
 
-class Ctx:
-    """How one key directory is verified.
-    trust: the Trust; key: (tree, base or None, digest, env), the key asked about; git: a Git for the objects (item 9) or None;
-    require_objects: a missing subject commit is invalid; checks: (file_sha256, [(name, sha256)], steps, ignored_paths) or None
-    (item 10); lock: 'held' or 'free'; principal: the mirror principal directory, or None for a ledger; keydir: the directory on
-    disk whose logs are checked, or None; late: a function sha256 -> reason when a pass descends from a late root, or None."""
-
-    def __init__(self, trust, key, git=None, require_objects=False, checks=None, lock='free', principal=None, keydir=None,
-                 late=None):
-        self.trust, self.key, self.git, self.require_objects, self.checks = trust, key, git, require_objects, checks
-        self.lock, self.principal, self.keydir, self.late = lock, principal, keydir, late
-        self.subjects = {}
-
-
-class Rec:
-    def __init__(self, name, seq, result):
-        self.name, self.seq, self.result = name, seq, result
-        self.data = self.obj = self.sha = None
-        self.problems = []
-        self.valid = None
-
-
-def _key_of(rec):
-    k = rec['key']
-    return (k['tree'], k['base'], k['checks_digest'], k['env'])
-
-
-def _subject_problems(ctx, subject, key):
-    """Item 9, cached per commit."""
-    commit = subject['commit']
-    if commit not in ctx.subjects:
-        g, p = ctx.git, []
-        if not g.has_commit(commit):
-            if ctx.require_objects:
-                p.append('the subject commit %s is not in the repository' % commit)
-        else:
-            if g.format != subject['object_format']:
-                p.append('subject.object_format is not the repository object format')
-            if g.tree_of(commit) != key[0]:
-                p.append("the subject commit's tree is not key.tree")
-            parents = g.parents(commit)
-            if parents != subject['parents']:
-                p.append("the subject commit's parents are not subject.parents")
-            if (parents[0] if parents else None) != key[1]:
-                p.append("the subject commit's first parent is not key.base")
-        ctx.subjects[commit] = p
-    return ctx.subjects[commit]
-
-
-def standalone(entries, rec, ctx):
-    """Items 1 to 6, 8 to 10 for one record file."""
-    e = entries[rec.name]
-    if not e.regular:
-        return ['not a regular file']
-    data = e.read()
-    if len(data) > MAX_RECORD:
-        return ['larger than %d bytes' % MAX_RECORD]
-    rec.data, rec.sha = data, sha256(data)
+def subject_problems(ctx, rec):
+    """Ledger document, 11.1, item 7."""
+    if len(rec.commit) != ctx.repo.width:
+        return ['its object ids are not of the format %s of the repository' % ctx.repo.format]
     try:
-        obj = strict_load(data)
-        if canonical(obj) != data:
-            return ['not the canonical JSON of its own parse']
-    except (ValueError, RecursionError) as ex:
-        return ['not JSON of check-record/1 (%s)' % ex]
-    rec.obj = obj
-    p = record_problems(obj, rec.sha)
-    if p:
-        return p
-    if obj['seq'] != rec.seq or obj['result'] != rec.result:
-        p.append('seq or result differs from the file name')
-    key = _key_of(obj)
-    if key != ctx.key:
-        p.append('key %s is not the key of the directory %s' % ('/'.join(str(x) for x in key), '/'.join(str(x) for x in ctx.key)))
-    if ctx.principal is not None and obj['runner']['signer'] != ctx.principal:
-        p.append('runner.signer %s is not the principal directory %s' % (obj['runner']['signer'], ctx.principal))
-    sb = obj['runner']['sandbox']
-    if (sb['id'], sb['sha256']) not in ctx.trust.profiles:
-        p.append('runner.sandbox %s %s is not in the trusted sandbox_profiles' % (sb['id'], sb['sha256']))
-    if obj['key']['env'] not in ctx.trust.envs:
-        p.append('key.env %s is not in the trusted envs' % obj['key']['env'])
-    if ctx.git is not None:
-        p += _subject_problems(ctx, obj['subject'], key)
+        commit = ctx.repo.commit(rec.commit)
+    except Missing:
+        return ['its commit %s is not in the repository' % rec.commit] if ctx.require_objects else []
+    except BadObject as e:
+        return [str(e)]
+    out = []
+    if commit.tree != rec.key[0]:
+        out.append('the tree of its commit is not key.tree')
+    if commit.parents != rec.p['parents']:
+        out.append('the parents of its commit are not parents')
+    return out
+
+
+def record_problems(rec, seq, result, ctx):
+    """Ledger document, 11.1, without the chain."""
+    out = []
+    if (rec.seq, rec.result) != (seq, result):
+        out.append('its seq or result is not that of its name')
+    if rec.key != ctx.key:
+        out.append('its key is not that of its directory')
+    if ctx.principal is not None and rec.signer != ctx.principal:
+        out.append('its signer %s is not that of its directory' % rec.signer)
+    if rec.sandbox not in ctx.trust.profiles:
+        out.append('its sandbox profile %s with this sha256 is not listed' % rec.sandbox[0])
+    if rec.key[3] not in ctx.trust.envs:
+        out.append('its env %s is not listed' % rec.key[3])
+    if ctx.repo is not None:
+        out += subject_problems(ctx, rec)
     if ctx.checks is not None:
-        file_sha, pins, steps, ignored_paths = ctx.checks
-        if obj['checks']['file_sha256'] != file_sha or [(x['name'], x['sha256']) for x in obj['checks']['pins']] != pins:
-            p.append('checks differ from the checks file and pins given')
-        if obj['key']['checks_digest'] != checks_digest(file_sha, pins):
-            p.append('key.checks_digest is not the digest of the checks file and pins given')
-        if [(s['name'], s['command']) for s in obj['steps']] != steps or obj['checks']['ignored_paths'] != ignored_paths:
-            p.append('steps or ignored_paths differ from the checks file given')
-    sig = entries.get(rec.name + '.sig')
-    if sig is None:
-        p.append('no .sig')
-    elif not sig.regular:
-        p.append('the .sig is not a regular file')
-    else:
-        why = ctx.trust.signers.check(obj['runner']['signer'], sig.read()[:MAX_SIG + 1], data)
-        if why:
-            p.append(why)
-    return p
+        checks = rec.p['checks']
+        if rec.key[2] != ctx.checks.digest:
+            out.append('its checks digest is not that of the checks file and the pins given')
+        if [(s['name'], s['command']) for s in rec.p['steps']] != ctx.checks.steps or checks['ignoredPaths'] != ctx.checks.ignored:
+            out.append('its steps, commands or ignored paths are not those of the checks file given')
+    why = ctx.trust.signature_problem(rec)
+    return out + [why] if why else out
+
+
+def chain_problems(rec, before):
+    """Section 8 of the ledger document. BEFORE: the valid records of the seq before."""
+    prev = next((b for b in before if b.sha == rec.p['prev']), None)
+    if prev is None:
+        return ['prev names no valid record of the seq before']
+    if rec.result == 'pending':
+        return [] if prev.result == 'aborted' else ['a pending record follows a %s one' % prev.result]
+    if prev.result != 'pending':
+        return ['a %s record follows a %s one' % (rec.result, prev.result)]
+    same = [('subject', rec.commit, prev.commit), ('runner.sandbox', rec.sandbox, prev.sandbox), ('runner.signer', rec.signer, prev.signer)]
+    same += [(f, rec.p[f], prev.p[f]) for f in ('key', 'parents', 'checks', 'runId')]
+    return ['%s is not that of the pending record before it' % f for f, a, b in same if a != b]
 
 
 class KeyResult:
     def __init__(self):
-        self.records = []          # [Rec], sorted by seq and name
-        self.unexpected = []       # names that are neither ignored nor a record or its signature
-        self.repeated = []         # seq values held by more than one record
-        self.verdict = None
-        self.last = None           # the Rec that decided a pass, busy or dead-pending verdict
+        self.files = []            # (name, Rec or None, [why it is not valid])
+        self.unexpected = []
+        self.repeated = []
+        self.valid = {}            # seq -> [Rec]
+        self.verdict = self.last = None
 
     def well_formed(self):
-        return not self.unexpected and not self.repeated and all(r.valid for r in self.records)
+        return not self.unexpected and not self.repeated and not any(why for _, _, why in self.files)
 
-    def pending_of(self, rec):
-        for r in self.records:
-            if r.seq == rec.seq - 1 and r.valid and r.sha == rec.obj['prev']:
-                return r
-        return None
+    def before(self, rec):
+        return next((b for b in self.valid.get(rec.seq - 1, []) if b.sha == rec.p['prev']), None)
 
 
-def verify_keydir(entries, ctx):
-    """Spec 11.1 for every record of a key directory, then the verdict of spec 11.2."""
-    res = KeyResult()
+def judge(entries, ctx):
+    """The KeyResult of {name: Entry} (Entry None for a name that is not a record's)."""
+    res, count = KeyResult(), {}
     for name in sorted(entries):
-        if name == 'lock' or name.endswith('.log') or name.startswith('.'):
-            continue
         m = REC_NAME.match(name)
-        if m:
-            res.records.append(Rec(name, int(m.group(1)), m.group(2)))
-        elif not SIG_NAME.match(name):
+        if not m:
             res.unexpected.append(name)
-    for rec in res.records:
-        rec.problems = standalone(entries, rec, ctx)
-    by_seq = {}
-    for rec in res.records:
-        by_seq.setdefault(rec.seq, []).append(rec)
-    res.repeated = sorted(s for s, rs in by_seq.items() if len(rs) > 1)
-    # item 7 and the chain shape, in seq order: a record is valid only when the record it follows is
-    for seq in sorted(by_seq):
-        for rec in by_seq[seq]:
-            if rec.problems:
-                rec.valid = False
-                continue
-            obj = rec.obj
-            if seq == 0:
-                rec.valid = obj['prev'] is None
-                if not rec.valid:
-                    rec.problems.append('seq 0 has a prev')
-                continue
-            if obj['prev'] is None:
-                rec.problems.append('seq %d has no prev' % seq)
-            else:
-                before = [r for r in by_seq.get(seq - 1, []) if r.valid and r.sha == obj['prev']]
-                if not before:
-                    rec.problems.append('prev names no valid record of seq %d' % (seq - 1))
-                else:
-                    b = before[0].obj
-                    if rec.result == 'pending' and before[0].result != 'aborted':
-                        rec.problems.append('a pending record of seq %d follows a %s record, not an aborted one' % (seq, before[0].result))
-                    if rec.result != 'pending':
-                        if before[0].result != 'pending':
-                            rec.problems.append('a %s record follows a %s record, not a pending one' % (rec.result, before[0].result))
-                        for f in ('key', 'subject', 'checks', 'run_id'):
-                            if obj[f] != b[f]:
-                                rec.problems.append('%s differs from the pending record it follows' % f)
-                        for f in ('sandbox', 'signer'):
-                            if obj['runner'][f] != b['runner'][f]:
-                                rec.problems.append('runner.%s differs from the pending record it follows' % f)
-            if ctx.keydir is not None and obj['log'] is not None:
-                why = log_matches(ctx.keydir, '%04d.log' % (seq - 1), obj['log'])
-                if why:
-                    rec.problems.append(why)
-            if not rec.problems and rec.result == 'pass' and ctx.late is not None:
-                why = ctx.late(rec.sha)
-                if why:
-                    rec.problems.append(why)
-            rec.valid = not rec.problems
-    res.verdict = verdict(res, ctx)
+            continue
+        seq, result, e = int(m.group(1)), m.group(2), entries[name]
+        count[seq] = count.get(seq, 0) + 1
+        why = [e.why] if e.rec is None else record_problems(e.rec, seq, result, ctx)
+        if not why and seq > 0:
+            why = chain_problems(e.rec, res.valid.get(seq - 1, []))
+        if not why and ctx.keydir is not None and e.rec.p['log'] is not None:
+            why = [w for w in [log_problem(os.path.join(ctx.keydir, '%04d.log' % (seq - 1)), e.rec.p['log'])] if w]
+        if not why and ctx.late is not None and result == 'pass':
+            why = [w for w in [ctx.late(e.rec)] if w]
+        if not why:
+            res.valid.setdefault(seq, []).append(e.rec)
+        res.files.append((name, e.rec, why))
+    res.repeated = sorted(s for s, n in count.items() if n > 1)
+    if any(r.result == 'fail' for rs in res.valid.values() for r in rs):
+        res.verdict = 'fail'
+    elif not res.well_formed():
+        res.verdict = 'invalid'
+    elif not res.files:
+        res.verdict = 'none'
+    else:
+        res.last = res.valid[max(res.valid)][0]
+        res.verdict = {'pending': 'busy' if ctx.lock == 'held' else 'fail', 'pass': 'pass', 'aborted': 'none'}[res.last.result]
     return res
 
 
-def verdict(res, ctx):
-    """Spec 11.2, the first row that holds."""
-    if any(r.valid and r.result == 'fail' for r in res.records):
-        return 'fail'
-    if not res.well_formed():
-        return 'invalid'
-    if not res.records:
-        return 'none'
-    last = max(res.records, key=lambda r: r.seq)
-    res.last = last
-    if last.result == 'pending':
-        return 'busy' if ctx.lock == 'held' else 'fail'
-    if last.result == 'pass':
-        return 'pass'
-    return 'none'   # an aborted record (a fail is the first row)
-
-
 def lock_state(keydir):
-    """'held' when another process holds KEYDIR/lock; tested without waiting and without creating the file."""
+    """`held` when a process has KEYDIR/lock. The file is never created."""
     try:
-        fd = os.open(os.path.join(keydir, 'lock'), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        fd = os.open(os.path.join(keydir, 'lock'), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
     except OSError:
         return 'free'
     try:
@@ -950,72 +946,97 @@ def lock_state(keydir):
     return 'free'
 
 
-def read_checks(checks, pin_paths):
-    """(file_sha256, [(name, sha256)] sorted by name, [(step, command)], [ignored path]) of a checks file and its pins."""
-    try:
-        with open(checks, 'rb') as f:
-            data = f.read()
-        pins = []
-        for path in pin_paths:
-            with open(path, 'rb') as f:
-                pins.append((os.path.basename(path), sha256(f.read())))
-    except OSError as e:
-        raise Usage('cannot read %s: %s' % (e.filename, e.strerror))
-    pins.sort(key=lambda x: x[0].encode())
+class Checks:
+    def __init__(self, digest, steps, ignored):
+        self.digest, self.steps, self.ignored = digest, steps, ignored
+
+
+def read_checks(path, pin_paths):
+    """The Checks of a checks file and its pins; Usage when section 4 or 5 of the ledger document refuses them."""
+    def refuse(why):
+        raise Usage('the checks file %s is refused: %s' % (path, why))
+    data = read_file(path, MAX_CHECKS, 'the checks file')
+    if len(data) > MAX_CHECKS:
+        refuse('it is larger than %d bytes' % MAX_CHECKS)
+    if re.search(rb'[^\n\x20-\x7e]', data):
+        refuse('it holds a byte outside LF and printable ASCII')
     steps, ignored = [], []
-    for line in data.decode('ascii', errors='replace').split('\n'):
+    for n, line in enumerate(data.decode('ascii').split('\n'), 1):
         if line == '' or line.startswith('#'):
             continue
-        if line.startswith('!ignored '):
-            ignored.append(line[len('!ignored '):])
-            continue
-        name, _, command = line.partition(' ')
-        steps.append((name, command))
-    return sha256(data), pins, steps, ignored
+        name, _, rest = line.partition(' ')
+        if name == '!ignored' and IGNORED.match(rest):
+            ignored.append(rest)
+        elif NAME64.match(name) and COMMAND.match(rest):
+            steps.append((name, rest))
+        else:
+            refuse('line %d is no comment, no `!ignored PATH` and no `NAME COMMAND`' % n)
+    if not steps:
+        refuse('it has no step')
+    if len({name for name, _ in steps}) != len(steps):
+        refuse('two steps have the same name')
+    pins = {}
+    for p in pin_paths:
+        name, h = os.path.basename(p), hashlib.sha256()
+        if not PIN_NAME.match(name) or name in pins:
+            raise Usage('the pin %s has a name that is not [A-Za-z0-9._-]{1,128}, or that another pin has' % ascii(p))
+        try:
+            with os.fdopen(os.open(p, os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC), 'rb') as f:
+                if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+                    raise Usage('the pin %s is not a regular file' % p)
+                for chunk in iter(lambda: f.read(1 << 20), b''):
+                    h.update(chunk)
+        except OSError as e:
+            raise Usage('cannot read the pin %s: %s' % (p, e.strerror))
+        pins[name] = h.hexdigest()
+    return Checks(checks_digest(sha256(data), sorted(pins.items())), steps, ignored)
 
 
-def print_key(res):
-    for r in res.records:
-        print('ok %s' % r.name if r.valid else 'invalid %s: %s' % (r.name, '; '.join(r.problems)))
-    for n in res.unexpected:
-        print('unexpected %s' % n)
-    for s in res.repeated:
-        print('repeated seq %04d' % s)
-    print('verdict %s' % res.verdict)
-
-
-def cmd_key(a, workdir):
+def cmd_key(a, workdir, say):
+    values = {'tree': a.tree, 'base': a.base, 'digest': a.digest, 'env': a.env}
     if a.keydir:
         keydir = a.keydir
+    elif a.ledger and all(values.values()):
+        keydir = os.path.join(a.ledger, LEDGER_DIR, a.tree, a.base, a.digest, a.env)
     else:
-        if not (a.ledger and a.tree and a.base and a.digest and a.env):
-            raise Usage('key: give KEYDIR, or --ledger with --tree, --base, --digest and --env')
-        keydir = os.path.join(a.ledger, 'check-record-1', a.tree, a.base, a.digest, a.env)
-    parts = os.path.normpath(os.path.abspath(keydir)).split(os.sep)
-    tree, base, digest, env = (['-'] * 4 + parts)[-4:]
+        raise Usage('key: give KEYDIR, or --ledger with --tree, --base, --digest and --env')
+    parts = (['-'] * 4 + os.path.abspath(keydir).split(os.sep))[-4:]
+    tree, base, digest, env = parts
     if not (OID.match(tree) and (base == 'root' or OID.match(base)) and HEX64.match(digest) and ENV.match(env)):
         raise Usage('%s is not a key directory <tree>/<base or root>/<digest>/<env>' % keydir)
+    for (option, given), part in zip(values.items(), parts):
+        if given not in (None, part):
+            raise Usage('--%s %s is not that part of the key directory, %s' % (option, given, part))
     key = (tree, None if base == 'root' else base, digest, env)
-    for opt, val in (('tree', tree), ('base', base), ('digest', digest), ('env', env)):
-        if getattr(a, opt) not in (None, val):
-            raise Usage('--%s %s is not the key directory component %s' % (opt, getattr(a, opt), val))
-    git = Git(a.repo) if a.repo else None
-    if a.trust:
-        trust = Trust.from_dir(a.trust, workdir)
-    elif git is not None:
-        rev = a.trust_rev or key[1]
-        if rev is None:
-            raise Usage('a root key needs --trust DIR (spec 10.3)')
-        trust = Trust.from_rev(git, rev, workdir)
-    else:
-        raise Usage('key: give --trust DIR, or --repo REPO to read the trust set from the base')
     if a.pin and not a.checks:
         raise Usage('--pin needs --checks')
+    if a.require_objects and not a.repo:
+        raise Usage('--require-objects needs --repo')
+    repo = Repo(a.repo, workdir) if a.repo else None
+    try:
+        if a.trust:
+            trust = Trust.from_dir(a.trust, workdir)
+        elif repo is None:
+            raise Usage('key: give --trust DIR, or --repo REPO to read the trust set from the base')
+        elif not a.trust_rev and key[1] is None:
+            raise Usage('a key without a base needs --trust DIR')
+        else:
+            trust = trust_at(repo, repo.resolve(a.trust_rev or key[1], '--trust-rev' if a.trust_rev else 'the base'), workdir)
+    except TrustError as e:
+        raise Usage('there is no valid trust set to judge with: %s' % e)
     checks = read_checks(a.checks, a.pin) if a.checks else None
-    ctx = Ctx(trust, key, git=git, require_objects=a.require_objects, checks=checks,
-              lock='free' if a.no_lock else lock_state(keydir), keydir=keydir)
-    res = verify_keydir(disk_entries(keydir), ctx)
-    print_key(res)
+    # The lock comes before the names: a run that ends in between has written its last record by then.
+    lock = 'free' if a.no_lock else lock_state(keydir)
+    names = [n for n in disk_names(keydir) if n != 'lock' and not n.endswith('.log') and not n.startswith('.')]
+    entries = {n: disk_entry(os.path.join(keydir, n)) if REC_NAME.match(n) else None for n in names}
+    res = judge(entries, Ctx(trust, key, repo=repo, require_objects=a.require_objects, checks=checks, lock=lock, keydir=keydir))
+    for name, _, why in res.files:
+        say('invalid %s: %s' % (name, '; '.join(why)) if why else 'ok %s' % name)
+    for n in res.unexpected:
+        say('unexpected %s' % ascii(n)[1:-1])
+    for s in res.repeated:
+        say('repeated seq %04d' % s)
+    say('verdict %s' % res.verdict)
     if a.expect:
         return 0 if res.verdict == a.expect else 1
     return 0 if res.well_formed() else 1
@@ -1023,375 +1044,349 @@ def cmd_key(a, workdir):
 
 # ---------------------------------------------------------------------------------------------------------------- audit
 
-def cmd_audit(a, workdir):
-    root = os.path.join(a.ledger, 'check-record-1')
-    if not os.path.isdir(root):
-        if os.path.exists(root):
-            raise Usage('%s is not a directory' % root)
-        print('audit intact 0')
-        return 0
-    broken, recs = [], []
-    for dirpath, dirnames, filenames in os.walk(root):
-        rel = os.path.relpath(dirpath, root)
-        depth = 0 if rel == '.' else rel.count(os.sep) + 1
-        dirnames.sort()
-        if depth != 4:
-            continue
-        for name in sorted(filenames):
-            if not REC_NAME.match(name):
-                continue
-            path = os.path.join(dirpath, name)
-            relpath = os.path.join(rel, name)
-            try:
-                with open(path, 'rb') as f:
-                    data = f.read(MAX_RECORD + 1)
-                obj = strict_load(data)
-                ls, lp = obj['ledger_seq'], obj['ledger_prev']
-                if not is_int(ls) or ls < 0 or (lp is not None and not is_hex64(lp)):
-                    raise ValueError('bad ledger fields')
-            except (OSError, ValueError, KeyError, TypeError) as e:
-                broken.append('%s: cannot read its ledger_seq and ledger_prev (%s)' % (relpath, e))
-                continue
-            recs.append((ls, lp, sha256(data), relpath))
-    by_seq = {}
-    for r in recs:
-        by_seq.setdefault(r[0], []).append(r)
-    for ls in sorted(by_seq):
-        if len(by_seq[ls]) > 1:
-            broken.append('ledger_seq %d is held by %s' % (ls, ', '.join(r[3] for r in by_seq[ls])))
-    top = max(by_seq) if by_seq else None
-    if top is not None:
-        gaps = [n for n in range(top + 1) if n not in by_seq]
-        if gaps:
-            broken.append('no record has ledger_seq %s' % ', '.join(str(n) for n in gaps[:10]))
-    for ls, lp, sha, relpath in recs:
-        if ls == 0:
-            if lp is not None:
-                broken.append('%s: ledger_seq 0 with a ledger_prev' % relpath)
-        elif lp is None or not any(r[2] == lp for r in by_seq.get(ls - 1, [])):
-            broken.append('%s: ledger_prev names no record of ledger_seq %d' % (relpath, ls - 1))
-    head_path = os.path.join(root, 'HEAD')
-    try:
-        with open(head_path, 'rb') as f:
-            head = f.read(4096).decode('ascii')
-    except FileNotFoundError:
-        head = None
-    except (OSError, UnicodeDecodeError) as e:
-        head = ''
-        broken.append('HEAD cannot be read (%s)' % e)
-    if head is None:
-        if recs:
-            broken.append('HEAD is absent while the ledger holds records')
-    elif head != '' or recs:
-        m = HEAD_LINE.match(head or '')
+def cmd_audit(a, workdir, say):
+    root = os.path.join(a.ledger, LEDGER_DIR)
+    for d in (a.ledger, root):
+        if os.path.lexists(d) and not os.path.isdir(d):
+            raise Usage('%s is not a directory' % d)
+    broken, recs, at_seq = [], [], {}
+    dirs = ['']
+    for level in range(4):
+        below = []
+        for d in dirs:
+            below += [os.path.join(d, n) for n in disk_names(os.path.join(root, d)) if os.path.isdir(os.path.join(root, d, n))]
+        dirs = below
+    for d in dirs:
+        for name in disk_names(os.path.join(root, d)):
+            if REC_NAME.match(name):
+                path = os.path.join(d, name)
+                e = disk_entry(os.path.join(root, path))
+                if e.rec is None:
+                    broken.append('%s is not a record: %s' % (ascii(path)[1:-1], e.why))
+                else:
+                    recs.append((e.rec.p['ledgerSeq'], e.rec.p['ledgerPrev'], e.rec.sha, path))
+                if len(recs) + len(broken) > MAX_PATHS:
+                    raise Usage('the ledger has more than %d records' % MAX_PATHS)
+    for r in sorted(recs):
+        at_seq.setdefault(r[0], []).append(r)
+    expected = 0
+    for seq in sorted(at_seq):
+        if seq != expected:
+            broken.append('no record has a ledgerSeq from %d to %d' % (expected, seq - 1))
+        expected = seq + 1
+        if len(at_seq[seq]) > 1:
+            broken.append('the ledgerSeq %d stands in %s' % (seq, ', '.join(ascii(r[3])[1:-1] for r in at_seq[seq][:10])))
+        before = {r[2] for r in at_seq.get(seq - 1, [])}
+        for _, prev, _, path in at_seq[seq]:
+            if seq and prev not in before:
+                broken.append('%s: ledgerPrev names no record of the ledgerSeq %d' % (ascii(path)[1:-1], seq - 1))
+    head = os.path.join(root, 'HEAD')
+    if os.path.lexists(head):
+        try:
+            m = HEAD_LINE.match(read_file(head, 65536, 'the file').decode('latin-1'))
+        except Usage:
+            m = None
+        last = at_seq[max(at_seq)] if at_seq else []
         if not m:
-            broken.append('HEAD is not `LEDGER_SEQ SHA256 PATH`')
-        else:
-            hs, hsha, hpath = int(m.group(1)), m.group(2), m.group(3)
-            last = by_seq.get(top, [])
-            if not recs:
-                broken.append('HEAD names %s, but the ledger holds no record' % hpath)
-            elif hs != top or not any(r[2] == hsha and r[3] == os.path.normpath(hpath) for r in last):
-                broken.append('HEAD (%d %s) is not the record with the highest ledger_seq (%d)' % (hs, hpath, top))
+            broken.append('HEAD is not one line `LEDGERSEQ HASH PATH`')
+        elif (int(m.group(1)), m.group(2), m.group(3)) not in [(r[0], r[2], r[3]) for r in last]:
+            broken.append('HEAD does not name the last record, its hash and its path')
+    elif recs:
+        broken.append('HEAD is missing, and the ledger holds records')
     for b in broken:
-        print('broken: %s' % b)
-    print('audit %s %d' % ('broken' if broken else 'intact', len(recs)))
+        say('broken: %s' % b)
+    say('audit %s %d' % ('broken' if broken else 'intact', len(recs)))
     return 1 if broken else 0
 
 
 # ---------------------------------------------------------------------------------------------------------------- mirror and CI
 
-class Mirror:
-    """The tree of a record ref commit (spec 9.3): {(base, digest, env): {principal: {name: Entry}}}, the record bytes by sha256,
-    and the paths that are outside the layout."""
-
-    def __init__(self, git, commit):
-        self.keys, self.records, self.stray = {}, {}, []
-        for mode, typ, oid, path in git.record_tree(commit):
-            parts = path.split('/')
-            if (len(parts) != 5 or typ != 'blob' or mode not in ('100644', '100755') or not oid.strip('0')
-                    or not (parts[0] == 'root' or OID.match(parts[0])) or not HEX64.match(parts[1])
-                    or not ENV.match(parts[2]) or not PRINCIPAL.match(parts[3])):
-                self.stray.append(path)
-                continue
-            base, digest, env, principal, name = parts
-
-            def reader(oid=oid):
-                return git.blob(oid)
-            self.keys.setdefault((base, digest, env), {}).setdefault(principal, {})[name] = Entry(name, True, reader, None)
-            if REC_NAME.match(name):
-                data = git.blob(oid)
-                self.records[sha256(data)] = data
-
-
 PLACE = ('the tree', 'the base', 'the checks digest', 'the env', 'the signer', 'the seq', 'the result')
 
 
-def _misplaced_record(data, place):
-    """Why the bytes DATA are no record of PLACE (the values of PLACE's names, the base as `root` or an oid), or None."""
-    if len(data) > MAX_RECORD:
-        return 'it is larger than %d bytes' % MAX_RECORD
-    try:
-        obj = strict_load(data)
-        if canonical(obj) != data:
-            return 'it is not the canonical JSON of its own parse'
-    except (ValueError, RecursionError) as e:
-        return 'it is not canonical JSON (%s)' % e
-    problems = record_problems(obj, sha256(data))
-    if problems:
-        return '; '.join(problems)
-    key = obj['key']
-    says = (key['tree'], key['base'] or 'root', key['checks_digest'], key['env'], obj['runner']['signer'], obj['seq'], obj['result'])
-    wrong = ['%s %s, not %s' % (what, a, b) for what, a, b in zip(PLACE, says, place) if a != b]
-    return 'it says ' + ', '.join(wrong) if wrong else None
+def place_of(path):
+    """(base, digest, env, principal, seq, result) of a path of section 9.3, or None."""
+    parts = path.split('/')
+    m = REC_NAME.match(parts[-1])
+    if (len(parts) != 5 or not m or not (parts[0] == 'root' or OID.match(parts[0])) or not HEX64.match(parts[1])
+            or not ENV.match(parts[2]) or not PRINCIPAL.match(parts[3])):
+        return None
+    return tuple(parts[:4]) + (int(m.group(1)), m.group(2))
 
 
-def misplaced(mirror, tree):
-    """[(path, why)] of the files of the mirror of TREE that do not belong where they lie (ERRATA.md E4). No signature is looked at:
-    tree_prev fixes the bytes of a record, so one that was moved out of sight still says where it belongs."""
-    out = []
-    for (base, digest, env), principals in sorted(mirror.keys.items()):
-        for principal, entries in sorted(principals.items()):
-            for name in sorted(entries):
-                m = REC_NAME.match(name)
-                if m:
-                    why = _misplaced_record(entries[name].read(), (tree, base, digest, env, principal, int(m.group(1)), m.group(2)))
-                elif not SIG_NAME.match(name):
-                    why = 'its name is not that of a record or of a signature'
-                else:
-                    why = None if name[:-len('.sig')] in entries else 'the record it signs is not beside it'
-                if why:
-                    out.append(('/'.join((base, digest, env, principal, name)), why))
+class Mirror:
+    """What a record ref shows: keys {(base, digest, env): {principal: {name: Entry}}}, records {hash: Rec} of all readable files, stray
+    [(path, why)] of the files that do not belong where they are, and first, the hash of the first root or None."""
+
+    def __init__(self, repo, tree, chain):
+        self.repo, self.entries, self.ends = repo, {}, {}
+        self.keys, self.records, self.stray = {}, {}, []
+        for mode, oid, path in files_below(repo, repo.commit(chain[-1]).tree, 5):
+            place = place_of(path)
+            if place is None or is_dir(mode):
+                self.stray.append((path, 'it is not at a path <base or root>/<checks digest>/<env>/<principal>/NNNN.RESULT.json'))
+                continue
+            e = self.entry(oid)
+            if mode not in ORDINARY:
+                self.stray.append((path, 'it is not an ordinary file'))
+            elif e.rec is None:
+                self.stray.append((path, e.why))
+            else:
+                r = e.rec
+                says = (r.key[0], r.key[1] or 'root', r.key[2], r.key[3], r.signer, r.seq, r.result)
+                wrong = ['%s %s, not %s' % (what, x, y) for what, x, y in zip(PLACE, says, (tree,) + place) if x != y]
+                if wrong:
+                    self.stray.append((path, 'it says ' + ', '.join(wrong)))
+            if e.rec is not None:
+                self.records[e.rec.sha] = e.rec
+            self.keys.setdefault(place[:3], {}).setdefault(place[3], {})[path.rsplit('/', 1)[1]] = e
+        self.first = self.first_root(chain)
+
+    def entry(self, oid):
+        if oid not in self.entries:
+            try:
+                self.entries[oid] = Entry(self.repo.read(oid, 'blob', MAX_FILE))
+            except BadObject as e:
+                self.entries[oid] = Entry(why=str(e))
+        return self.entries[oid]
+
+    def first_root(self, chain):
+        """Section 11.4, item 8. CHAIN: the first-parent history, oldest first."""
+        trees = [self.repo.commit(commit).tree for commit in chain]
+        if zero_directory(self.repo, trees):
+            return None
+        for tree in trees:
+            added = [oid for mode, oid, path in files_below(self.repo, tree, 5) if not is_dir(mode) and place_of(path)]
+            if added:
+                roots = [e.rec.sha for e in map(self.entry, added) if e.rec is not None and e.rec.p['treePrev'] is None]
+                return roots[0] if len(roots) == 1 and not any(map(is_zero, added)) else None
+        return None
+
+    def late(self, rec):
+        """Why the pass REC does not count, or None: its treePrev chain has to end at the first root."""
+        walk = []
+        while rec is not None and rec.sha not in self.ends:
+            self.ends[rec.sha] = None
+            walk.append(rec.sha)
+            prev = rec.p['treePrev']
+            if prev is None:
+                self.ends[rec.sha] = rec.sha
+                break
+            rec = self.records.get(prev)
+        end = self.ends[rec.sha] if rec is not None else None
+        self.ends.update(dict.fromkeys(walk, end))
+        if end is None:
+            return 'its treePrev chain leads to a record that is missing'
+        return None if end == self.first else 'its treePrev chain ends at a late root (item 8)'
+
+    def verdict(self, tree, place, trust, checks=None):
+        """The mirror verdict of a key (section 11.4), and {principal: KeyResult}."""
+        base, digest, env = place
+        results = {}
+        for principal, entries in sorted(self.keys.get(place, {}).items()):
+            results[principal] = judge(entries, Ctx(trust, (tree, None if base == 'root' else base, digest, env), repo=self.repo,
+                                                    require_objects=True, checks=checks, principal=principal, late=self.late))
+        words = [r.verdict for r in results.values()]
+        return next((w for w in ('fail', 'invalid', 'pass') if w in words), 'none'), results
+
+
+def audit_warnings(mirror):
+    """The audit of section 11.5 as far as a mirror allows it: the links between neighbours of one principal."""
+    out, by = [], {}
+    for rec in mirror.records.values():
+        by.setdefault(rec.signer, {}).setdefault(rec.p['ledgerSeq'], []).append(rec)
+    for signer, seqs in sorted(by.items()):
+        for seq, recs in sorted(seqs.items()):
+            if len(recs) > 1:
+                out.append('%s has %d records with the ledgerSeq %d' % (signer, len(recs), seq))
+            below = {b.sha for b in seqs.get(seq - 1, [])}
+            if below and any(r.p['ledgerPrev'] not in below for r in recs):
+                out.append('%s: the record of the ledgerSeq %d does not name the one before it' % (signer, seq))
     return out
 
 
-def record_set(items):
-    """{(path, blob oid)} of the record files among the entries of a record ref commit."""
-    return {(path, oid) for mode, typ, oid, path in items
-            if typ == 'blob' and len(path.split('/')) == 5 and REC_NAME.match(path.rsplit('/', 1)[1])}
-
-
-def _tree_prev(data):
-    try:
-        obj = strict_load(data)
-        tp = obj['tree_prev']
-        return tp if tp is None or is_hex64(tp) else 'bad'
-    except (ValueError, KeyError, TypeError):
-        return 'bad'
-
-
-def first_root(git, ref):
-    """Spec 11.4 item 8: the sha256 of the first root of the record ref's first-parent history, or None when there is none."""
-    history = [git.record_tree(commit) for commit in git.first_parent_history(ref)]
-    if any(typ == 'tree' for items in history for _, typ, _, _ in items):   # what such a commit added cannot be known
-        return None
-    prev = set()
-    for cur in map(record_set, history):
-        added = cur - prev
-        if added:
-            if any(not oid.strip('0') for _, oid in added):   # the all-zero id names no object
-                return None
-            roots = [sha256(git.blob(oid)) for path, oid in added if _tree_prev(git.blob(oid)) is None]
-            return roots[0] if len(roots) == 1 else None
-        prev = cur
+def old_record(repo, commits, base, env):
+    """The path of an old record of BASE and ENV in one of COMMITS (section 9.5), or None. Every tree of the history has to be readable."""
+    trees = {repo.commit(commit).tree: commit for commit in sorted(commits)}
+    if zero_directory(repo, trees):
+        raise BadObject('a directory in its history has the all-zero id')
+    for top, commit in sorted(trees.items(), key=lambda x: x[1]):
+        mode, oid = repo.tree(top).get(base, ('', ''))
+        for digest, (m, d) in sorted(repo.tree(oid).items() if is_dir(mode) else ()):
+            m, e = repo.tree(d).get(env, ('', '')) if is_dir(m) else ('', '')
+            name = first_file(repo, e) if is_dir(m) else None
+            if name is not None:
+                return '%s/%s/%s/%s of the commit %s' % (base, digest, env, name, commit)
     return None
 
 
-def late_check(mirror, first):
-    """A function sha256 -> why, for a pass record whose tree_prev chain does not end at the first root."""
-    def late(sha):
-        seen, cur = set(), sha
-        while True:
-            if cur in seen:
-                return 'its tree_prev chain loops'
-            seen.add(cur)
-            data = mirror.records.get(cur)
-            if data is None:
-                return 'its tree_prev chain names a record that is not in the mirror'
-            tp = _tree_prev(data)
-            if tp == 'bad':
-                return 'its tree_prev chain passes an unreadable record'
-            if tp is None:
-                if cur != first:
-                    return 'it descends from a late root (spec 11.4 item 8)'
-                return None
-            cur = tp
-    return late
+def first_file(repo, tree):
+    """The path of some file in TREE, or None when it holds none."""
+    seen, todo = {tree}, [(tree, '')]
+    while todo:
+        oid, at = todo.pop()
+        for name, (mode, o) in repo.tree(oid).items():
+            if not is_dir(mode):
+                return at + name
+            if o not in seen:
+                seen.add(o)
+                todo.append((o, at + name + '/'))
+    return None
 
 
-def mirror_key_verdict(mirror, tree, mkey, trust, git, late, checks=None):
-    """Spec 11.4: the mirror verdict of one key path, and {principal: KeyResult}."""
-    base, digest, env = mkey
-    key = (tree, None if base == 'root' else base, digest, env)
-    results = {}
-    for principal, entries in sorted(mirror.keys.get(mkey, {}).items()):
-        ctx = Ctx(trust, key, git=git, require_objects=True, checks=checks, lock='free', principal=principal, late=late)
-        results[principal] = verify_keydir(entries, ctx)
-    words = [r.verdict for r in results.values()]
-    for w in ('fail', 'invalid', 'pass'):
-        if w in words:
-            return w, results
-    return 'none', results
+def given_ref(repo, name, given, option):
+    """The id of the ref NAME, or None, when --repo shows what the caller was told by the server; Usage otherwise."""
+    if given != 'none' and (not repo.is_oid(given) or is_zero(given)):
+        raise Usage('%s takes the full object id that %s has on the server, or none, not %s' % (option, name, ascii(given)[:100]))
+    here = repo.ref(name)
+    if given == 'none':
+        if here is not None:
+            raise Usage('%s says none, and %s is in the repository, at %s: ask the server again (git ls-remote), and delete the local ref '
+                        'if the server does not have it' % (option, name, here))
+        return None
+    if here != given:
+        raise Usage('%s says %s, and %s in the repository is %s: ask the server for the id and fetch the ref, in this order'
+                    % (option, given, name, 'at %s' % here if here else 'not there'))
+    return given
 
 
-def principal_audit(mirror):
-    """The audit CI SHOULD run over the records it fetched, per principal: two records of one principal with one ledger_seq,
-    or a record whose ledger_prev differs from the record one lower of the same principal. Warnings only."""
-    warn, by = [], {}
-    for data in mirror.records.values():
-        try:
-            obj = strict_load(data)
-            ls, signer = obj['ledger_seq'], obj['runner']['signer']
-            if is_int(ls) and isinstance(signer, str) and PRINCIPAL.match(signer):   # misplaced() rejects the others
-                by.setdefault(signer, {}).setdefault(ls, []).append((obj['ledger_prev'], sha256(data)))
-        except (ValueError, KeyError, TypeError):
-            continue
-    for principal, seqs in sorted(by.items()):
-        for ls, rs in sorted(seqs.items()):
-            if len(rs) > 1:
-                warn.append('%s: %d records with ledger_seq %d' % (principal, len(rs), ls))
-            for lp, _ in rs:
-                below = seqs.get(ls - 1)
-                if below and len(below) == 1 and lp != below[0][1]:
-                    warn.append('%s: the record of ledger_seq %d does not name the one of %d' % (principal, ls, ls - 1))
-    return warn
-
-
-def cmd_ci(a, workdir):
-    if not a.target:
-        raise Usage("ci: --target is missing: give the head of the target branch before the push or, for a pull request, the present head of its target branch. The trust "
-                    "set is read there; read from the commit's own parent, a push of two commits could bring its own signer, and so could one for which the caller computes COMMIT^")
-    if not a.require_objects:
-        raise Usage('ci: --require-objects is missing: a CI must find the subject commit of every record in --repo (spec 11.4), or a '
-                    'record could speak of a commit that nobody can look at')
-    git = Git(a.repo)
-    c = git.commit(a.commit)
-    if c is None:
-        raise Usage('%s is not a commit' % a.commit)
-    if a.digest and a.checks:
-        raise Usage('give --digest or --checks, not both')
-    if a.digest:
-        if not HEX64.match(a.digest):
-            raise Usage('--digest is not a hex64')
-        digest, checks = a.digest, None
-    elif a.checks:
-        checks = read_checks(a.checks, a.pin)
-        digest = checks_digest(checks[0], checks[1])
-    else:
-        raise Usage('ci: give --digest or --checks')
+def cmd_ci(a, workdir, say):
+    for given, option, what in (
+            (a.target, '--target', 'the head of the target branch before the push or, for a pull request, the present head of its target '
+                                   'branch, from the server and not computed from the commit'),
+            (a.require_objects, '--require-objects', 'the flag itself: the commit of every record has to be in --repo'),
+            (a.env, '--env', 'the env id that the project requires, or none'),
+            (a.record_ref, '--record-ref', 'the object id that refs/check-record/2/<tree> has on the server, or none'),
+            (a.old_record_ref, '--old-record-ref', 'the object id that refs/check-record/1/<tree> has on the server, or none'),
+            (a.digest or a.checks, '--checks or --digest', 'the checks file that the project requires, with its pins, or their digest')):
+        if not given:
+            raise Usage('ci: %s is missing: give %s' % (option, what))
+    if a.digest and (a.checks or a.pin):
+        raise Usage('ci: give --digest, or --checks with its pins, not both')
+    if a.digest and not HEX64.match(a.digest):
+        raise Usage('--digest is not 64 lowercase hex characters')
     if not ENV.match(a.env):
         raise Usage('--env is not an env id')
-    tree = git.tree_of(c)
-    parents = git.parents(c)
-    first = parents[0] if parents else None
-    base = first or 'root'
-    reasons = []
-
-    def done(word):
-        for r in reasons:
-            print('reject: %s' % r)
-        print('ci %s verdict=%s tree=%s base=%s digest=%s env=%s' % ('rejected' if reasons else 'accepted', word, tree, base,
-                                                                      digest, a.env))
-        return 1 if reasons else 0
-
-    # item 1: the trust set of the trusted revision
-    target = git.commit(a.target)
-    if target is None:
-        raise Usage('--target %s is not a commit' % a.target)
-    broken = git.broken_trust(c, workdir)
-    if broken:
-        reasons.append("the commit's own tree has a .check-record entry and no valid trust set (%s): no commit on it could be gated" % broken)
+    checks = read_checks(a.checks, a.pin) if a.checks else None
+    digest = checks.digest if checks else a.digest
+    repo = Repo(a.repo, workdir)
+    c, target = repo.resolve(a.commit, '--commit'), repo.resolve(a.target, '--target')
     try:
-        trust = Trust.from_rev(git, target, workdir)
+        tree, parents = repo.commit(c).tree, repo.commit(c).parents
+    except BadObject as e:
+        raise Usage('--commit cannot be judged: %s' % e)
+    names = ['refs/check-record/%d/%s' % (n, tree) for n in (2, 1)]
+    tips = [given_ref(repo, name, given, option) for name, given, option in
+            zip(names, (a.record_ref, a.old_record_ref), ('--record-ref', '--old-record-ref'))]
+    return decide(a, workdir, say, repo, c, target, tree, parents, digest, checks, names, tips)
+
+
+def decide(a, workdir, say, repo, c, target, tree, parents, digest, checks, names, tips):
+    """Section 11.4. Everything that can end without a decision comes before the first line that is said."""
+    base = parents[0] if parents else 'root'
+    reasons, notes, commits, word = [], [], [None, None], 'none'
+    for i, (name, tip) in enumerate(zip(names, tips)):
+        try:
+            commits[i] = tip and repo.history(tip)
+        except BadObject as e:
+            reasons.append('item %d: the history of %s cannot be read: %s' % ((4, 12)[i], name, e))
+    try:
+        trust = trust_at(repo, target, workdir)
     except TrustError as e:
-        reasons.append('item 1: the trusted revision %s holds no valid trust set (%s); only the bootstrap rule can accept' % (target, e))
-        return done('none')
-    # item 2
-    if first != target:
-        reasons.append("item 2: the commit's first parent %s is not the target %s" % (first, target))
-    # item 3
-    if a.env not in trust.envs:
-        reasons.append('item 3: the env %s is not in the trusted envs' % a.env)
-    # item 4: the record ref
-    ref = a.ref or 'refs/check-record/1/%s' % tree
-    tip = git.commit(ref)
-    if tip is None:
-        reasons.append('item 4: there is no record ref %s' % ref)
-        return done('none')
-    mirror = Mirror(git, tip)
-    if mirror.stray:   # a path is the pusher's data: ascii() keeps a newline in it from starting a line of the output
-        reasons.append('the mirror holds paths outside the layout of spec 9.3, or that are no ordinary file: %s' % ', '.join(ascii(p) for p in mirror.stray[:5]))
-    astray = misplaced(mirror, tree)
-    reasons += ['the mirror file %s does not belong at its place: %s' % (ascii(p), why) for p, why in astray[:5]]
-    if len(astray) > 5:
-        reasons.append('%d more mirror files do not belong at their place' % (len(astray) - 5))
-    merges = [m for m in git.first_parent_history(tip) if len(git.parents(m)) > 1]
-    if merges:
-        reasons.append('the history of the record ref holds a commit with more than one parent: %s' % ', '.join(merges[:5]))
-    # item 8 is part of every mirror verdict: a pass from a late root is invalid
-    root = first_root(git, tip)
-    if mirror.records and root is None:
-        reasons.append('item 8: the record ref has no first root, so no pass of it counts: the first commit of its history that adds a '
-                       'record adds no root, several, or an entry that cannot be read, or a commit of the history holds a directory '
-                       'with the all-zero id')
-    late = late_check(mirror, root)
-    word, results = mirror_key_verdict(mirror, tree, (base, digest, a.env), trust, git, late, checks)
-    for principal, res in sorted(results.items()):
-        for r in res.records:
-            if not r.valid:
-                print('note: %s/%s: %s' % (principal, r.name, '; '.join(r.problems)))
+        trust = None
+        reasons.append('item 1: the target %s has no valid trust set (%s): only the bootstrap rule can accept a commit there' % (target, e))
+    if not parents or parents[0] != target:
+        reasons.append('item 2: the first parent of the commit, %s, is not the target %s: put the commit on the present head' % (base, target))
+    if trust and a.env not in trust.envs:
+        reasons.append('item 3: the env %s is not listed in .check-record/envs of the target' % a.env)
+    if tips[0] is None:
+        reasons.append('item 4: there is no record ref %s: gate the commit and push its records' % names[0])
+    elif commits[0]:
+        merges = sorted(m for m in commits[0] if len(repo.commit(m).parents) > 1)
+        if merges:
+            reasons.append('item 10: the history of %s holds a commit with more than one parent: %s' % (names[0], ', '.join(merges[:5])))
+        chain = [tips[0]]
+        while repo.commit(chain[-1]).parents:
+            chain.append(repo.commit(chain[-1]).parents[0])
+        try:
+            mirror = Mirror(repo, tree, chain[::-1])
+        except BadObject as e:
+            reasons.append('item 9: %s cannot be read whole: %s' % (names[0], e))
+        else:
+            word = judge_mirror(mirror, trust, tree, (base, digest, a.env), checks, reasons, notes)
+    try:
+        if '.check-record' in repo.tree(repo.commit(c).tree):
+            trust_at(repo, c, workdir)
+    except Missing as e:
+        raise Usage('--commit cannot be judged: %s: fetch the commit with its files' % e)
+    except (BadObject, TrustError) as e:
+        reasons.append('item 11: the commit has a .check-record entry and no valid trust set (%s): no commit on top of it could be gated' % e)
+    if commits[1]:
+        try:
+            found = old_record(repo, commits[1], target, a.env)
+        except BadObject as e:
+            reasons.append('item 12: %s cannot be read whole: %s' % (names[1], e))
+        else:
+            if found:
+                reasons.append('item 12: %s has a record of version 1 for this tree, target and env, %s: change the content of the commit, '
+                               'or put it on another base' % (names[1], ascii(found)[1:-1]))
+    for n in notes:
+        say(n)
+    for r in reasons:
+        say('reject: %s' % r)
+    say('ci %s verdict=%s tree=%s base=%s digest=%s env=%s' % ('rejected' if reasons else 'accepted', word, tree, base, digest, a.env))
+    return 1 if reasons else 0
+
+
+def judge_mirror(mirror, trust, tree, place, checks, reasons, notes):
+    """Items 4 to 9 of section 11.4; the mirror verdict of the key."""
+    for path, why in mirror.stray[:5]:
+        reasons.append('item 9: the file %s of the record ref does not belong there: %s' % (ascii(path), why))
+    if len(mirror.stray) > 5:
+        reasons.append('item 9: %d more files of the record ref do not belong where they are' % (len(mirror.stray) - 5))
+    lost = sorted((r.p['treePrev'], sha) for sha, r in mirror.records.items() if r.p['treePrev'] is not None and r.p['treePrev'] not in mirror.records)
+    for prev, sha in lost[:5]:
+        reasons.append('item 7: the record %s names in treePrev the record %s, which the record ref does not have' % (sha, prev))
+    if mirror.first is None:
+        reasons.append('item 8: the record ref has no first root, so no pass of it counts')
+    notes += ['audit: %s' % w for w in audit_warnings(mirror)[:20]]
+    if trust is None:
+        return 'none'
+    word, results = mirror.verdict(tree, place, trust, checks)
+    for principal, res in results.items():
+        notes += ['note: %s/%s: %s' % (principal, name, '; '.join(why)) for name, _, why in res.files if why]
     if word != 'pass':
-        reasons.append('item 4: the mirror verdict of the key is %s' % word)
-    else:
-        # item 5: a deciding pass and its pending record under a profile other than none
-        deciding = []
-        for principal, res in sorted(results.items()):
-            if res.verdict == 'pass':
-                pend = res.pending_of(res.last)
-                if res.last.obj['runner']['sandbox']['id'] != 'none' and pend is not None \
-                        and pend.obj['runner']['sandbox']['id'] != 'none':
-                    deciding.append(principal)
-        if not deciding:
-            reasons.append('item 5: every pass of the key was written under the sandbox profile none')
-    # item 6: the any-digest refusal on the mirror
-    for (b, d, e) in sorted(mirror.keys):
-        if b == base and e == a.env and d != digest:
-            w, _ = mirror_key_verdict(mirror, tree, (b, d, e), trust, git, late)
+        reasons.append('item 4: the verdict of the key in the record ref is %s' % word)
+    elif not any(res.verdict == 'pass' and 'none' not in (res.last.sandbox[0], res.before(res.last).sandbox[0]) for res in results.values()):
+        reasons.append('item 5: every pass of the key was made without a sandbox, under the profile none')
+    for other in sorted(mirror.keys):
+        if other != place and (other[0], other[2]) == (place[0], place[2]):
+            w, _ = mirror.verdict(tree, other, trust)
             if w in ('fail', 'invalid'):
-                reasons.append('item 6: the checks digest %s of the same tree, base and env has the mirror verdict %s' % (d, w))
-    # item 7: tree chain presence
-    for sha, data in sorted(mirror.records.items()):
-        tp = _tree_prev(data)
-        if tp not in (None, 'bad') and tp not in mirror.records:
-            reasons.append('item 7: the record %s names in tree_prev the record %s, which is not in the mirror' % (sha, tp))
-    for w in principal_audit(mirror):
-        print('audit: %s' % w)
-    return done(word)
+                reasons.append('item 6: the same tree, base and env has the verdict %s under the checks digest %s' % (w, other[1]))
+    return word
 
 
 # ---------------------------------------------------------------------------------------------------------------- bootstrap
 
 def split_signature(raw, fmt):
-    """(payload, signature) of a commit object: the payload is the object without its signature headers (as git signs it)."""
+    """(payload, signature) of a commit with exactly one signature, the payload as git signs it; (None, None) for any other."""
     head, sep, body = raw.partition(b'\n\n')
-    native = b'gpgsig' if fmt == 'sha1' else b'gpgsig-sha256'
-    payload, sigs, cur = [], {}, None
+    payload, sigs, cur = [], [], None
     for line in head.split(b'\n'):
         if line.startswith(b' ') and cur is not None:
-            sigs[cur].append(line[1:])
+            cur.append(line[1:])
             continue
         cur = None
-        name = line.split(b' ', 1)[0]
+        name, _, value = line.partition(b' ')
         if name in (b'gpgsig', b'gpgsig-sha256'):
-            if name in sigs:
-                return None, None
-            cur = name
-            sigs[name] = [line[len(name) + 1:]]
-            continue
-        payload.append(line)
-    if set(sigs) != {native}:
+            cur = [value]
+            sigs.append((name, cur))
+        else:
+            payload.append(line)
+    if [name for name, _ in sigs] != [b'gpgsig' if fmt == 'sha1' else b'gpgsig-sha256']:
         return None, None
-    return b'\n'.join(payload) + sep + body, b'\n'.join(sigs[native]) + b'\n'
+    return b'\n'.join(payload) + sep + body, b'\n'.join(sigs[0][1]) + b'\n'
 
 
 # ---------------------------------------------------------------------------------------------------------------- policy qargi-owner
@@ -1756,34 +1751,18 @@ def ow_distinct(entries, allowed_signers):
                                'an owner key is never an automated signer\'s key' % (e['lineno'], ow_fingerprint(e['blob'])))
 
 
-def ow_rearmor(blob):
-    t = base64.b64encode(blob).decode('ascii')
-    return ('-----BEGIN SSH SIGNATURE-----\n' + '\n'.join(t[i:i + 70] for i in range(0, len(t), 70))
-            + '\n-----END SSH SIGNATURE-----\n').encode('ascii')
-
-
 def ow_keygen_verify(signers_data, sig_blob, message, principal, namespace, when, workdir):
     """(status, first line) of `ssh-keygen -Y verify` on the snapshot of the signers file and the parsed signature bytes, at WHEN
     (-O verify-time, TZ=UTC so that valid-before is read in UTC), with no agent and no git variables."""
-    if not shutil.which('ssh-keygen'):
-        raise Usage('ssh-keygen is not installed')
     d = tempfile.mkdtemp(prefix='owner.', dir=workdir)
     sf, sg = os.path.join(d, 'owner_signers'), os.path.join(d, 'sig')
-    for path, content in ((sf, signers_data), (sg, ow_rearmor(sig_blob))):
+    for path, content in ((sf, signers_data), (sg, armor(sig_blob))):
         with open(path, 'wb') as f:
             f.write(content)
-    env = _env()
-    env.update(TZ='UTC', HOME=d)
-    for k in [k for k in env if k.startswith(('SSH_', 'LD_'))]:
-        del env[k]
-    try:
-        p = subprocess.run(['ssh-keygen', '-Y', 'verify', '-f', sf, '-I', principal, '-n', namespace, '-s', sg,
-                            '-O', 'verify-time=' + when.strftime('%Y%m%d%H%M%S')], input=message, stdout=subprocess.PIPE,
-                           stderr=subprocess.STDOUT, env=env, timeout=TIMEOUT, cwd=d)
-    except (OSError, subprocess.TimeoutExpired) as e:
-        return 127, str(e)
-    out = p.stdout.decode('utf-8', 'replace').strip()
-    return p.returncode, out.splitlines()[0] if out else ''
+    rc, out, err = run(['ssh-keygen', '-Y', 'verify', '-f', sf, '-I', principal, '-n', namespace, '-s', sg,
+                        '-O', 'verify-time=' + when.strftime('%Y%m%d%H%M%S')], workdir, message)
+    text = (out + err).decode('utf-8', 'replace').strip()
+    return rc, text.splitlines()[0] if text else ''
 
 
 def owner_check(signers_data, principal, application, namespace, message, armored, workdir, now=None, allowed_signers=None):
@@ -1839,25 +1818,12 @@ def owner_check(signers_data, principal, application, namespace, message, armore
             'line': live[0]['lineno'], 'signers_sha256': sha256(signers_data)}
 
 
-def ow_exact_commit(git, oid):
-    """The raw bytes of commit OID, after the object id is computed again from them; Usage when they are not the object OID names."""
-    raw = git.raw_commit(oid)
-    h = hashlib.new('sha256' if git.format == 'sha256' else 'sha1', b'commit %d\0' % len(raw) + raw).hexdigest()
-    if h != oid:
-        raise Usage('the bytes read for commit %s hash to %s' % (oid, h))
-    return raw
-
-
 def ow_pins(path, fmt):
     """(set of commit ids, sha256 of the file) of the pins file PATH: one full commit id per line in the object format
     FMT, blank lines (empty, or spaces and tabs only) ignored. Usage for anything else: an abbreviated id, an id of the other format, a
     pattern, a comment, upper case, white space around an id, bytes that are not ASCII, a file larger than OW_MAX_FILE."""
     width = 64 if fmt == 'sha256' else 40
-    try:
-        with open(path, 'rb') as f:
-            data = f.read(OW_MAX_FILE + 1)
-    except OSError as e:
-        raise Usage('cannot read the pins file %s: %s' % (path, e.strerror))
+    data = read_file(path, OW_MAX_FILE, 'the pins file')
     if len(data) > OW_MAX_FILE:
         raise Usage('the pins file %s is larger than %d bytes' % (path, OW_MAX_FILE))
     pins = set()
@@ -1872,99 +1838,121 @@ def ow_pins(path, fmt):
     return pins, sha256(data)
 
 
-def cmd_bootstrap(a, workdir):
+def changes(repo, old, new):
+    """[(word, path)] of every entry that differs between two trees, as they are stored; it ends once there are more than 20."""
+    out, todo = [], [(old, new, '')]
+    while todo and len(out) <= 20:
+        a, b, at = todo.pop()
+        left, right = repo.tree(a) if a else {}, repo.tree(b) if b else {}
+        for name in sorted(set(left) | set(right)):
+            x, y = left.get(name), right.get(name)
+            if x == y:
+                continue
+            dirs = [e is not None and is_dir(e[0]) and not is_zero(e[1]) for e in (x, y)]
+            if (x is None or dirs[0]) and (y is None or dirs[1]) and (x is None or y is None or x[0] == y[0]) \
+                    and all(e is None or repo.tree(e[1]) for e in (x, y)):
+                todo.append((x and x[1], y and y[1], at + name + '/'))
+            elif x is None and y[0] in ORDINARY:
+                out.append(('adds', at + name))
+            else:
+                out.append(('adds, not as an ordinary file,' if x is None else 'removes' if y is None else 'changes', at + name))
+    return out
+
+
+def owner_signature(owner, payload, sig, workdir):
+    """(principal, None) for a commit signature that section 10.4, item 3 accepts, else (None, why)."""
+    try:
+        blob = ow_dearmor(sig)
+        wire = OwWire(blob[10:], 'the SSHSIG blob')
+        key = wire.string(65536)
+        for _ in range(3):
+            wire.string(65536)
+        names = [OwWire(key, "the signature's key").name(), OwWire(wire.string(65536), 'the signature').name()]
+        wire.end()
+        if blob[:10] != b'SSHSIG\0\0\0\1':
+            return None, 'the commit signature is not SSHSIG version 1'
+        if any(n.startswith(('sk-', 'webauthn-')) for n in names) and not ow_signature(sig)['flags'] & 0x01:
+            return None, 'the signature of the hardware key does not show touch (flag 0x01): sign again and touch the key'
+    except OwnerRefusal as e:
+        return None, str(e)
+    signers, path = os.path.join(workdir, 'owner.signers'), os.path.join(workdir, 'commit.sig')
+    for p, data in ((signers, owner), (path, armor(blob))):
+        with open(p, 'wb') as f:
+            f.write(data)
+    rc, out, _ = run(['ssh-keygen', '-Y', 'find-principals', '-f', signers, '-s', path], workdir)
+    for principal in out.decode('utf-8', 'replace').splitlines()[:100] if rc == 0 else []:
+        if run(['ssh-keygen', '-Y', 'verify', '-n', 'git', '-I', principal, '-f', signers, '-s', path], workdir, payload)[0] == 0:
+            return principal, None
+    return None, 'the commit signature does not verify for a principal of the owner signers file in the namespace git'
+
+
+def cmd_bootstrap(a, workdir, say):
     policy = a.policy is not None
     if policy:
         if a.policy != OWNER_POLICY:
             raise Usage('--policy takes %s, not %r' % (OWNER_POLICY, a.policy))
         if not a.principal or not a.application:
             raise Usage('--policy %s needs --principal and --application' % OWNER_POLICY)
-        if set(a.principal) & OW_PATTERN or not OW_PRINCIPAL.match(a.principal):
+        if not OW_PRINCIPAL.match(a.principal):
             raise Usage('--principal %r is not a literal principal' % a.principal)
         if not a.application.isascii() or not a.application.isprintable() or len(a.application) > OW_MAX_APP:
             raise Usage('--application %r is not printable ASCII' % a.application)
     elif a.principal is not None or a.application is not None or a.pins is not None:
         raise Usage('--principal, --application and --pins belong to --policy %s' % OWNER_POLICY)
     if not a.target:
-        raise Usage('bootstrap: --target is missing: give the head of the target branch before the push or, for a pull request, the present head of its target branch. '
-                    'Without it nothing says that the signed commit is the only one that lands')
-    git = Git(a.repo)
-    c = git.commit(a.commit)
-    if c is None:
-        raise Usage('%s is not a commit' % a.commit)
-    target = git.commit(a.target)
-    if target is None:
-        raise Usage('--target %s is not a commit' % a.target)
+        raise Usage('bootstrap: --target is missing: give the head of the target branch before the push or, for a pull request, the present '
+                    'head of its target branch. Without it nothing says that the signed commit is the only one that lands')
+    repo = Repo(a.repo, workdir)
+    c, target = repo.resolve(a.commit, '--commit'), repo.resolve(a.target, '--target')
     if policy and c != a.commit:
         raise Usage('--policy %s takes the full object id of the commit, not %r' % (OWNER_POLICY, a.commit))
-    try:
-        with open(a.owner_signers, 'rb') as f:
-            owner = f.read(OW_MAX_FILE + 1) if policy else f.read()
-    except OSError as e:
-        raise Usage('cannot read the owner signers file %s: %s' % (a.owner_signers, e.strerror))
-    raw = ow_exact_commit(git, c) if policy else None
-    pins, pins_sha = ow_pins(a.pins, git.format) if a.pins is not None else (set(), None)
+    limit = OW_MAX_FILE if policy else MAX_SMALL
+    owner = read_file(a.owner_signers, limit, 'the owner signers file')
+    if len(owner) > limit and not policy:
+        raise Usage('the owner signers file %s is larger than %d bytes' % (a.owner_signers, limit))
+    pins, pins_sha = ow_pins(a.pins, repo.format) if a.pins is not None else (set(), None)
 
     def reject(why):
-        print('bootstrap rejected: %s' % why)
+        say('bootstrap rejected: %s' % why)
         return 1
-    parents = git.parents(c)
-    if len(parents) != 1:
-        return reject('item 1: the commit has %d parents, not one' % len(parents))
-    if parents[0] != target:
-        return reject("item 1: the commit's one parent %s is not the target %s" % (parents[0], target))
-    if git.ls_tree(parents[0], '.check-record', recursive=False):
-        return reject('item 1: the parent already has a .check-record entry; a change to the trust set goes through the gate')
-    # --ignore-submodules=none: the .gitmodules of the checkout of --repo can have `ignore = all`, which leaves a gitlink out of the comparison
-    rc, out, err = git.run('diff-tree', '-r', '-z', '--no-renames', '--no-commit-id', '--ignore-submodules=none', parents[0], c)
-    if rc != 0:
-        raise Usage('cannot compare the commit with its parent: %s' % err.decode(errors='replace').strip())
-    fields = out.split(b'\0')
-    changes = []
-    for i in range(0, len(fields) - 1, 2):
-        meta = fields[i].decode().split(' ')
-        changes.append((meta[0].lstrip(':'), meta[1], meta[4], fields[i + 1].decode('utf-8', errors='surrogateescape')))
-    wanted = {'.check-record/' + n for n in TRUST_FILES}
-    if sorted(p for _, _, _, p in changes) != sorted(wanted) \
-            or not all(st == 'A' and old == '000000' and new in ('100644', '100755') for old, new, st, _ in changes):
-        # the path names are the subject's data, printed with ascii(): a newline in one would start a line of its own in the log (a runner's command)
-        return reject('item 2: the commit does not differ from its parent only by adding the three trust files (%s%s)'
-                      % (', '.join('%s %s' % (st, ascii(p)) for _, _, st, p in changes[:10]),
-                         ', and %d more' % (len(changes) - 10) if len(changes) > 10 else ''))
     try:
-        Trust.from_rev(git, c, workdir)
-    except TrustError as e:
+        commit, parent = repo.commit(c), repo.commit(target)
+        if len(commit.parents) != 1:
+            return reject('item 1: the commit has %d parents, not one' % len(commit.parents))
+        if commit.parents[0] != target:
+            return reject("item 1: the commit's one parent %s is not the target %s" % (commit.parents[0], target))
+        if '.check-record' in repo.tree(parent.tree):
+            return reject('item 1: the parent already has a .check-record entry; a change to the trust set goes through the gate')
+        found = changes(repo, parent.tree, commit.tree)
+        if sorted(found) != sorted(('adds', '.check-record/' + n) for n in TRUST_FILES):
+            return reject('item 2: the commit does not differ from its parent only by adding the three trust files: it %s%s'
+                          % (', '.join('%s %s' % (w, ascii(p)) for w, p in found[:10]) or 'changes nothing', ', and more' if len(found) > 10 else ''))
+        files = trust_files(repo, c)
+        Trust(files, workdir)
+    except Missing as e:
+        raise Usage('the commit cannot be judged: %s: fetch the commit and its parent with their files' % e)
+    except (BadObject, TrustError) as e:
         return reject('item 2: %s' % e)
     if c in pins:
-        # item 3 by the pin: c is the object whose bytes ow_exact_commit hashed again, read as stored
-        print('bootstrap accepted pinned=%s policy=%s pins=sha256:%s' % (c, OWNER_POLICY, pins_sha))
+        say('bootstrap accepted pinned=%s policy=%s pins=sha256:%s' % (c, OWNER_POLICY, pins_sha))
         return 0
-    payload, sig = split_signature(raw if policy else git.raw_commit(c), git.format)
+    payload, sig = split_signature(commit.raw, repo.format)
     if payload is None:
-        return reject('item 3: the commit carries no single commit signature')
+        return reject('item 3: the commit does not carry exactly one commit signature')
     if policy:
         try:
-            got = owner_check(owner, a.principal, a.application, 'git', payload, sig, workdir,
-                              allowed_signers=read_trust_files(git, c)['allowed_signers'])
+            got = owner_check(owner, a.principal, a.application, 'git', payload, sig, workdir, allowed_signers=files['allowed_signers'])
         except OwnerRefusal as e:
             return reject('item 3: policy %s: %s' % (OWNER_POLICY, e))
-        print('bootstrap accepted signer=%s policy=%s type=%s key=%s flags=%s signers=sha256:%s (%s)'
-              % (got['principal'], OWNER_POLICY, got['key_type'], got['key_fingerprint'],
-                 'none' if got['flags'] is None else '0x%02x' % got['flags'], got['signers_sha256'], got['note']))
+        say('bootstrap accepted signer=%s policy=%s type=%s key=%s flags=%s signers=sha256:%s (%s)'
+            % (got['principal'], OWNER_POLICY, got['key_type'], got['key_fingerprint'],
+               'none' if got['flags'] is None else '0x%02x' % got['flags'], got['signers_sha256'], got['note']))
         return 0
-    signers = Signers(owner, workdir)
-    if len(sig) > MAX_SIG or not SIG_ARMOR.match(sig):
-        return reject('item 3: the commit signature is not one armored SSH SIGNATURE block')
-    sp = os.path.join(workdir, 'commit.sig')
-    with open(sp, 'wb') as f:
-        f.write(sig)
-    rc, out, _ = run(['ssh-keygen', '-Y', 'find-principals', '-f', signers.path, '-s', sp])
-    principals = out.decode(errors='replace').splitlines() if rc == 0 else []
-    for p in principals:
-        if signers.check(p, sig, payload, namespace='git', exact=False) is None:
-            print('bootstrap accepted signer=%s' % p)
-            return 0
-    return reject('item 3: the commit signature does not verify against the owner signers file')
+    principal, why = owner_signature(owner, payload, sig, workdir)
+    if why:
+        return reject('item 3: %s' % why)
+    say('bootstrap accepted signer=%s' % principal)
+    return 0
 
 
 # ---------------------------------------------------------------------------------------------------------------- main
@@ -1974,48 +1962,71 @@ class Parser(argparse.ArgumentParser):
         raise Usage(message)
 
 
+class Once(argparse.Action):
+    """An option that may stand once: with two values, the caller and the reader of the log could each mean another one."""
+
+    def __call__(self, parser, namespace, values, option_string=None):
+        if getattr(namespace, self.dest) is not None:
+            raise Usage('%s is given twice' % option_string)
+        setattr(namespace, self.dest, values)
+
+
 def parser():
-    p = Parser(prog='verify-record.py', allow_abbrev=False, description='The reference verifier of check-record/1.')
+    p = Parser(prog='verify-record.py', allow_abbrev=False, description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest='mode', parser_class=Parser)
-    k = sub.add_parser('key', allow_abbrev=False)
-    k.add_argument('keydir', nargs='?')
-    for opt in ('--ledger', '--tree', '--base', '--digest', '--env', '--trust', '--trust-rev', '--repo', '--checks', '--expect'):
-        k.add_argument(opt)
-    k.add_argument('--pin', action='append', default=[])
-    k.add_argument('--require-objects', action='store_true')
-    k.add_argument('--no-lock', action='store_true')
-    au = sub.add_parser('audit', allow_abbrev=False)
-    au.add_argument('ledger')
-    c = sub.add_parser('ci', allow_abbrev=False)
-    for opt in ('--repo', '--commit'):
-        c.add_argument(opt, required=True)
-    for opt in ('--target', '--ref', '--digest', '--checks'):
-        c.add_argument(opt)
-    c.add_argument('--env', default='none')
-    c.add_argument('--pin', action='append', default=[])
-    c.add_argument('--require-objects', action='store_true')
-    b = sub.add_parser('bootstrap', allow_abbrev=False)
-    for opt in ('--repo', '--commit', '--owner-signers'):
-        b.add_argument(opt, required=True)
-    for opt in ('--target', '--policy', '--principal', '--application', '--pins'):
-        b.add_argument(opt)
+    options = {
+        'key': ('', '--ledger --tree --base --digest --env --trust --trust-rev --repo --checks --expect', '--require-objects --no-lock'),
+        'audit': ('', '', ''),
+        'ci': ('--repo --commit', '--target --digest --checks --env --record-ref --old-record-ref', '--require-objects'),
+        'bootstrap': ('--repo --commit --owner-signers', '--target --policy --principal --application --pins', '')}
+    for mode, (required, optional, flags) in options.items():
+        m = sub.add_parser(mode, allow_abbrev=False)
+        for o in (required + ' ' + optional).split():
+            m.add_argument(o, action=Once, required=o in required.split())
+        for o in flags.split():
+            m.add_argument(o, action='store_true')
+        if mode in ('key', 'ci'):
+            m.add_argument('--pin', action='append', default=[])
+        if mode == 'key':
+            m.add_argument('keydir', nargs='?')
+        if mode == 'audit':
+            m.add_argument('ledger')
     return p
 
 
+def too_long(signum, frame):
+    raise Usage('there was no decision within %d seconds' % MAX_TIME)
+
+
 def main(argv):
-    workdir = tempfile.mkdtemp(prefix='verify-record.')
+    lines, workdir = [], None
     try:
         a = parser().parse_args(argv)
         if a.mode is None:
-            raise Usage('give a mode: key, audit, ci or bootstrap')
+            raise Usage('give a mode: key, audit, ci or bootstrap (--help explains them)')
         if a.mode == 'key' and a.expect and a.expect not in ('pass', 'fail', 'busy', 'none', 'invalid'):
             raise Usage('--expect is not a verdict')
-        return {'key': cmd_key, 'audit': cmd_audit, 'ci': cmd_ci, 'bootstrap': cmd_bootstrap}[a.mode](a, workdir)
+        signal.signal(signal.SIGALRM, too_long)
+        signal.alarm(MAX_TIME)
+        workdir = tempfile.mkdtemp(prefix='verify-record.')
+        rc = {'key': cmd_key, 'audit': cmd_audit, 'ci': cmd_ci, 'bootstrap': cmd_bootstrap}[a.mode](a, workdir, lines.append)
+        signal.alarm(0)
+        sys.stdout.write(''.join(line + '\n' for line in lines))
+        sys.stdout.flush()
+        return rc
     except Usage as e:
         print('verify-record.py: %s' % e, file=sys.stderr)
-        return 2
+    except Exception as e:   # python would end with 1, which is a decision
+        print('verify-record.py: nothing was decided, an error of this program: %s: %s' % (type(e).__name__, ascii(str(e)[:300])), file=sys.stderr)
     finally:
-        shutil.rmtree(workdir, True)
+        signal.alarm(0)
+        while PROCESSES:
+            p = PROCESSES.pop()
+            p.kill()
+            p.communicate()
+        if workdir:
+            shutil.rmtree(workdir, True)
+    return 2
 
 
 if __name__ == '__main__':
