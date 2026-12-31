@@ -559,6 +559,29 @@ class QargiVectors(Tmp):
         broken[3] = {"answer": "error", "code": "BROKER_DOWN"}
         self.assertEqual(run(lambda frm: broken[frm]), ("pending", None, None, []))
 
+    def test_a_history_that_cannot_be_read_never_takes_the_place_of_a_failed_live_receipt(self):
+        q03 = load("qargi/q03-missed-reply-filled.json")["inputs"]
+        hist, last = q03["history"], q03["stream"][-1]
+        stream = q03["stream"] + [C.sign_ed(dict(last, sequence=4), SEED["rogue"])]
+
+        def run(history, stream=stream):
+            v = G.verify_receipts(broker_public=PUBLIC["broker"], envelope=q03["envelope"], journal=q03["journal"], held={},
+                                  stream=stream, history=history)
+            return v["verdict"], v["code"], v["at_sequence"]
+        failed = ("stop", "RECEIPT_BAD_SIGNATURE", 4)
+        page = {"answer": "history", "history": hist, "next_sequence": None}
+        self.assertEqual(run(lambda frm: page), failed)
+        for name, history in (("malformed", lambda frm: "x"),
+                              ("a page that does not go on", lambda frm: dict(page, next_sequence=1)),
+                              ("pages without end", lambda frm: {"answer": "history", "history": [], "next_sequence": frm + 1}),
+                              ("an error answer", lambda frm: {"answer": "error", "code": "STORE_STALE"}),
+                              ("BROKER_DOWN", lambda frm: {"answer": "error", "code": "BROKER_DOWN"}),
+                              ("no broker", None)):
+            with self.subTest(name):
+                self.assertEqual(run(history), failed)
+        # a history read whole proves the gap, which comes before the failed receipt
+        self.assertEqual(run(lambda frm: dict(page, history=hist[:1])), ("stop", "RECEIPT_SEQUENCE_GAP", 3))
+
     def test_the_held_chain_survives_a_restart(self):
         q01 = load("qargi/q01-duplicate-is-idempotent.json")["inputs"]
         q02 = load("qargi/q02-fork.json")["inputs"]
