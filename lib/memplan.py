@@ -1,46 +1,15 @@
 #!/usr/bin/env python3
-"""Memory planning: split, merge, copy and the canon plan, as pure functions from stores to steps.
+"""Memory planning: split, merge, copy and the canon plan, as pure functions from stores to steps ({"target": {"ops", "expect"}, "source": {...}, "notes"}).
 
-A store is a mapping {path: {id, path, content, content_sha256}} (what a backend lists, what canon.py reads).
-Every function returns a plan: {"target": {"ops", "expect"}, "source": {...}, "notes": [...]}, where ops are
-the steps canon.py already uses (create, update, marker, move) plus archive, and expect maps each path the
-plan consulted to the digest it had (None: it did not exist). apply_plan hands each store's steps to
-membackend.apply_ops, which refuses a store whose notes no longer match. A note the target cannot hold (a
-name starting with a dot, too many path segments, too large) makes the plan itself refuse, naming the path.
-
-Nothing is ever deleted. What a split moves out of a store goes to /_archive/<date>/<path>; a collision on a
-merge goes to /_conflicts/<date>/<path>, as the reconciler does. Both record the origin by appending a segment
-to the first `Sources:` line of the note's header block (or adding the line after the title). A segment ends
-`@<12 hex>`, the digest of the note as it was before the segment was added; only a segment whose digest matches
-the text it was taken from is ours (core, full, origin), so a hand-written look-alike is just text. core()
-takes one segment off again, which restores an archived note byte for byte. A note with no `Sources:` line gets
-`Sources: origin not recorded (qargi memory); <segment>`; a note whose own line is exactly that placeholder text gets
-the segment appended like any other. Undoing tells them apart by the digest alone (the placeholder line is dropped
-when the text without it has the digest, kept when the text with it has), so the format has no flag for it and notes
-written by any earlier release restore the same way.
-
-For a later port, typed links or a link-rewriting step, the contract this module keeps:
-- The origin segment encodes paths and labels by percent-encoding every byte except A-Za-z0-9 - . _ ~ and /
-  (a label also encodes /); `; copied from LABEL:PATH@HEX12` or `; archived from PATH@HEX12 on YYYY-MM-DD`.
-- The plan token is the first 12 hex digits of sha256 over `jq -S -c .` of the plan file (sorted keys, compact),
-  so any change in an op, in what was read (expect), in a note or in the date changes it.
-- A collision renames x.md to /_conflicts/<date>/x.md, then x.md.2, x.md.3 for further ones, and an archive
-  rewrites a path to /_archive/<date>/<path>[.N]. These are the only two places where a note's path changes in
-  a split or merge, so a step that rewrites links between notes has to hook there (and in the restore move).
-- DirBackend ids are derived from path and content, so they change with every edit; the cloud's ids are stable.
-  Steps therefore name notes by path and digest, never by id.
-
-CLI (qargi memory split|merge|copy runs these; the approval gate is in memory.sh):
-  memplan.py plan  VERB --source REF --target REF [--prefix P]... [--role R] [--note-kind K] [--archive] [--policy P] --out FILE
-  memplan.py show  FILE
-  memplan.py apply FILE
-"""
+memplan.py plan VERB --source REF --target REF [selector and policy options] --out FILE | show FILE | apply FILE     (the approval gate is in memory.sh)
+Nothing is deleted: moved notes go to /_archive/DATE/PATH, collisions to /_conflicts/DATE/PATH, with the origin in a segment of the Sources: line. A segment
+ends in @ and 12 hex digits of the note as it was: only a segment whose digest matches is ours, and removing it restores the note byte for byte."""
 import argparse, datetime, json, os, re, sys
 from urllib.parse import quote, unquote
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import canon as C  # noqa: E402
-import membackend as B  # noqa: E402
+import canon as C
+import membackend as B
 
 POLICIES = ("conflicts", "keep")
 NO_SOURCE = "origin not recorded (qargi memory)"      # the Sources: value of a note that had no such line
@@ -60,8 +29,7 @@ def q(s):
 
 
 def _header(L):
-    """(title index or -1, first and one past the last line of the header block): the lines after the title (and the blank
-    line that follows it) up to the next blank line. Only there is a Sources: line the note's own."""
+    """(title index or -1, first, one past the last) of the header block: only there is a Sources: line the note's own."""
     skip = C.fenced(L)
     t = next((j for j, l in enumerate(L) if l.startswith("# ") and j not in skip), -1)
     i = t + 1
@@ -79,7 +47,6 @@ def _sources_line(L):
 
 
 def add_origin(content, segment):
-    """Record where a note came from: append `; segment` to its Sources: line, or add a Sources: line after the title."""
     L = content.split("\n")
     i = _sources_line(L)
     if i is None:
@@ -93,11 +60,8 @@ def add_origin(content, segment):
 
 
 def _strip(content):
-    """(text without the last origin segment, how, reference) when that segment is ours: its digest is that of the
-    text it was taken from. None otherwise (no segment, or one somebody wrote). When what is left of the Sources: line
-    is only the placeholder, the line may be one add_origin inserted (the note had none) or the note's own (it says
-    the same words): the digest tells which, because it is that of the note as it was, so the text with the line
-    dropped and the text with it kept are tried and only the one that matches is returned."""
+    """(text without the last segment, how, reference), or None when no segment is ours. A bare placeholder line may be ours or the note's own: only the digest
+    tells, so the text is tried both without and with it."""
     L = content.split("\n")
     i = _sources_line(L)
     m = SEGMENT.search(L[i]) if i is not None else None
@@ -114,13 +78,11 @@ def _strip(content):
 
 
 def core(content):
-    """The note without the last origin segment add_origin put on it (unchanged when there is none)."""
     r = _strip(content)
     return r[0] if r else content
 
 
 def full(content):
-    """The note without any origin segment of ours."""
     while True:
         r = _strip(content)
         if not r:
@@ -129,7 +91,7 @@ def full(content):
 
 
 def origin(content):
-    """(how, path) of the last origin segment of ours: how is copied or archived, path where the note was."""
+    """(how, path) of the last origin segment of ours: copied or archived, and where the note was."""
     r = _strip(content)
     if not r:
         return None, None
@@ -137,7 +99,6 @@ def origin(content):
 
 
 def same(a, b):
-    """The same note, whatever origin each carries."""
     return a == b or full(a) == full(b)
 
 
@@ -146,8 +107,7 @@ def d(m):
 
 
 def copied(label, p, content):
-    """content with the segment saying it was copied from label:p. A note that already carries our segment for
-    this very label and path gets it replaced, not a second one, so copying the same note again does not grow the line."""
+    """A note that already carries our segment for this label and path gets it replaced: copying again does not grow the line."""
     ref = "%s:%s" % (quote(label, safe=""), q(p))
     r = _strip(content)
     if r and r[1] == "copied" and r[2] == ref:
@@ -156,9 +116,7 @@ def copied(label, p, content):
 
 
 def select(store, sel, require=False):
-    """Paths picked by a selector {prefix: [..], role: R, kind: K}: all given criteria must hold (a path
-    matches any prefix). /CANON.md (a store's own marker) is never picked, and /_archive/ only by a prefix that
-    names it."""
+    """Every given criterion must hold. /CANON.md is never picked, and /_archive/ only by a prefix that names it."""
     sel = {k: v for k, v in (sel or {}).items() if v}
     if require and not sel:
         raise ValueError("a selector is needed: a path prefix, a role or a Kind:")
@@ -184,13 +142,8 @@ def _refuse(refused, fits, path, content):
 
 
 def merge(a, b, policy="conflicts", today=None, label="source", only=None, fits=None):
-    """The union of two stores as steps on a (b is only read). A path in both with the same note is left;
-    with different content the incoming note goes to /_conflicts/<date>/<path> (policy conflicts) or is
-    reported and left out (keep). A note whose original sits in a's archive is moved back from it, so
-    merging a split's target undoes the split. Everything copied in records its origin in Sources:.
-    only: the paths of b to consider (default all but /CANON.md and b's /_archive/, which are reported).
-    fits(path, content) -> why the target cannot hold it, or None; a plan that would write such a note raises
-    PlanRefused naming every path. -> plan with a "target" and the digests read of b"""
+    """The union as steps on a; b is only read. A note whose original is in a's archive is moved back, so merging a split's target undoes the split.
+    fits(path, content) -> why the target cannot hold it, or None; PlanRefused names every such path."""
     if policy not in POLICIES:
         raise ValueError("policy is one of %s" % ", ".join(POLICIES))
     today = today or today_utc()
@@ -258,7 +211,6 @@ def merge(a, b, policy="conflicts", today=None, label="source", only=None, fits=
 
 
 def copy(store, target, selector=None, policy="conflicts", today=None, label="source", fits=None):
-    """Copy the notes a selector picks (all by default) into target; the source is only read."""
     sel = select(store, selector)
     plan = merge(target, store, policy, today, label, sel, fits)
     plan["source"] = {"ops": [], "expect": plan.pop("read")}
@@ -266,10 +218,7 @@ def copy(store, target, selector=None, policy="conflicts", today=None, label="so
 
 
 def archive_ops(store, sel, today, src_fits=None):
-    """The steps that archive the notes at the paths sel in store: each goes to /_archive/<date>/<path> (.N when taken)
-    with the origin recorded in Sources:. src_fits is the store's own limits for the archive paths, which are longer than
-    the originals; a path it refuses makes PlanRefused name them all. -> the archive steps, in the order of sel
-    (the digests they expect are in each step's "sha", and a path not yet taken in each step's "to")"""
+    """The archive steps in the order of sel. src_fits: the store's own limits, since archive paths are longer than the originals (PlanRefused)."""
     ops, taken, refused = [], set(store), []
     for p in sel:
         base, dest, n = "/_archive/%s%s" % (today, p), None, 1
@@ -288,9 +237,6 @@ def archive_ops(store, sel, today, src_fits=None):
 
 
 def split(store, selector, target, move=False, today=None, label="source", fits=None, src_fits=None):
-    """Copy what a selector picks into target and, with move, archive the originals in store
-    (/_archive/<date>/<path>, origin recorded in Sources:). A split is copy with a required selector.
-    src_fits is the source's own limits for the archive paths, which are longer than the originals."""
     today = today or today_utc()
     sel = select(store, selector, require=True)
     plan = copy(store, target, selector, "conflicts", today, label, fits)
@@ -303,8 +249,6 @@ def split(store, selector, target, move=False, today=None, label="source", fits=
 
 
 def canon_plan(store, kind, project, roles, seed, today=None):
-    """The canon's own plan for a store (canon.make_plan), with the digests it was computed from.
-    -> plan with a "target" (the store itself) and notes"""
     today = today or today_utc()
     p = C.make_plan(kind, store, project, roles, seed, today)
     byid = {m["id"]: path for path, m in store.items() if m.get("id")}
@@ -324,9 +268,7 @@ def canon_plan(store, kind, project, roles, seed, today=None):
 
 
 def apply_plan(plan, backends, dry_run=True):
-    """Run a plan against {"source": backend, "target": backend}. Every store is checked before any is changed
-    (a store whose notes differ from what the plan read raises StaleError); the target is written first, so an
-    interrupted split leaves copies and a plan made again finishes it. -> descriptions of the steps"""
+    """Every store is checked before any is changed (StaleError); the target is written first, so an interrupted split leaves copies and a new plan finishes it."""
     steps = [(k, plan[k]) for k in ("target", "source") if plan.get(k) and k in backends]
     for k, s in steps:
         B.apply_ops(backends[k], s["ops"], s["expect"], True)

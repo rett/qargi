@@ -1,19 +1,11 @@
 #!/usr/bin/env bash
-# Manage the structure of a qargi recipes memory store.
-#   memory.sh lint STORE_ID [--kind recipes|reference]   read-only structure and content check
-#   memory.sh get STORE_ID /path.md                       read one note
-#   memory.sh split FROM TO (--prefix PATH | --role R | --note-kind K) [--archive] [--plan TOKEN --approved "..."]
-#   memory.sh copy  FROM TO [selector] [--policy conflicts|keep] [--plan TOKEN --approved "..."]
-#   memory.sh merge FROM TO [--policy conflicts|keep] [--plan TOKEN --approved "..."]
-# Checks stores in the pre-canon layout; canon stores are handed to `qargi canon check`
-# (structure, note format, indexes and hygiene). split, copy and merge work between two stores, each a
-# directory, a .jsonl dump or a memstore_ id; memplan.py plans them and nothing is deleted (see lib/memplan.py).
+# The structure of memory stores: lint, get, split, copy and merge (usage: lib/commands.py). lint checks stores in the pre-canon layout.
+# split, copy and merge work between directories, .jsonl dumps and memstore_ ids; lib/memplan.py plans them and nothing is deleted.
 . "$(dirname "$0")/lib.sh"
 
 here=$(dirname "$(readlink -f "$0")")
 
-# Without --approved this prints the plan and its token and changes nothing. The write happens only for
-# the plan the token names, and every store is checked against the notes the plan read before the first change.
+# Without --approved this prints the plan and its token and changes nothing.
 store_verbs() {
   v=$1; shift
   [ $# -ge 2 ] || usage_die "usage: memory.sh $v FROM TO [options]"
@@ -44,14 +36,13 @@ store_verbs() {
   tok=$(jq -S -c . "$tmp/plan.json" | plan_token)
   python3 -I "$here/memplan.py" show "$tmp/plan.json"
   if [ -z "$APPROVED" ]; then
-    # the token line is the last line, in full (qargi --json reads a token only from there): the words about the plan come before it
+    # the token line is the last line, in full: qargi --json reads a token only from there
     echo "plan only, nothing was changed"
     echo "plan token: $tok   (apply with: --plan $tok --approved \"...\")"; exit 0
   fi
   [ -n "$tok" ] || die "no plan token could be computed; nothing was changed"
   [ -n "$PLAN_ARG" ] || die "$v needs --plan $tok (the token of the plan shown above) with --approved; nothing was changed"
   need_plan "$tok"
-  # what was approved goes to the audit log: token, selector, options and every step; a second line says it was applied
   detail=$(jq -nc --arg from "$FROM" --arg to "$TO" --arg tok "$tok" --arg role "$ROLE" --arg nkind "$NKIND" \
     --arg archive "$ARCHIVE" --arg policy "$POLICY" --slurpfile plan "$tmp/plan.json" \
     '{from:$from, to:$to, token:$tok, prefix:$ARGS.positional, role:$role, note_kind:$nkind, archive:($archive != ""), policy:$policy,
@@ -64,11 +55,11 @@ store_verbs() {
 }
 
 case ${1:-} in split|merge|copy) store_verbs "$@"; exit;; esac
-case ${1:-} in init|move) exec "$here/tierwrite.sh" "$@";; esac   # writing a tier: lib/tierwrite.sh (init, move)
-case ${1:-} in tiers|check) exec python3 -I "$here/tiers.py" "$@";; esac   # the memory tiers: lib/tiers.py (tiers, check; --project, --json)
+case ${1:-} in init|move) exec "$here/tierwrite.sh" "$@";; esac
+case ${1:-} in tiers|check) exec python3 -I "$here/tiers.py" "$@";; esac
 
 verb=${1:-}; store=${2:-}; shift 2 || true
-if [ "$verb" = get ]; then   # memory.sh get STORE_ID /path.md: read one note
+if [ "$verb" = get ]; then
   case $store in memstore_*) ;; *) usage_die "usage: memory.sh get memstore_ID /path.md";; esac
   [ -n "${1:-}" ] || usage_die "usage: memory.sh get memstore_ID /path.md"
   ant_ok
@@ -213,7 +204,6 @@ for p, c in sorted(mems.items()):
         if d > today: F(p, "Verified date is in the future")
         elif (today - d).days > 90: W(p, "verified %d days ago; re-check" % (today - d).days)
 
-# index rows that point at files that do not exist
 for ip_, text in [("/README.md", readme or "")] + [(k, v) for k, v in mems.items() if k.endswith("/INDEX.md")]:
     base = ip_.rsplit("/", 1)[0]
     for ref in set(re.findall(r"`?((?:repos/[a-z0-9._-]+/)?(?:sandbox|setup|gates|pitfalls)/[a-z0-9._-]+\.md|repos/[a-z0-9._-]+/INDEX\.md)`?", text)):

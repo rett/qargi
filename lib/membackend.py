@@ -1,16 +1,7 @@
 #!/usr/bin/env python3
-"""Memory store backends: a store is a set of notes {path: {type, id, path, content, content_sha256}}.
+"""Memory store backends (directory, JSONL dump, cloud store through `ant`): a store is {path: {type, id, path, content, content_sha256}}.
 
-  DirBackend      a local directory tree; every file is a note (the reference backend)
-  FixtureBackend  the JSONL dump the tests use ({"id","path","content"} per line)
-  CloudBackend    a Managed Agents memory store, through the `ant` CLI (tests use a fake `ant`)
-
-A backend lists, reads, creates, updates and moves notes, and archives them. It has no way to delete one:
-what a split, merge or canon plan would remove moves under /_archive/ and the planner records where it came
-from (memplan.py). apply_ops(backend, ops, expect_sha) runs a plan's steps for every backend; it checks each
-note's digest against the one the plan was computed from and changes nothing if any differs.
-Nothing here talks to the network except CloudBackend, and only through `ant`.
-"""
+No backend can delete a note: what a plan would remove moves under /_archive/. apply_ops() runs a plan's steps for every backend."""
 import contextlib, errno, fcntl, hashlib, json, os, re, subprocess, tempfile, threading, unicodedata
 
 ARCHIVE = "/_archive/"
@@ -33,9 +24,7 @@ def note(path, content, id=None, sha=None):
 
 
 def path_problem(p):
-    """Why p cannot be a note path in any store, or None. A path is absolute, has no empty, . or .. part, no part that
-    starts with a dot (.git and temporary files are not notes) or ends in white space, and no control character or
-    backslash. DirBackend.list shows exactly the paths that pass, so what is listed is what can be stored."""
+    """Why p cannot be a note path in any store, or None. DirBackend.list shows exactly the paths that pass: what is listed is what can be stored."""
     if not isinstance(p, str) or not p.startswith("/") or p == "/" or p.endswith("/"):
         return "not an absolute path to a file"
     if "\\" in p or any(ord(c) < 32 or ord(c) == 127 for c in p):
@@ -57,7 +46,7 @@ def check_path(p):
     return p
 
 
-# What the Managed Agents memory store accepts (checked at plan time, not left to fail in the middle of an apply).
+# The limits of the cloud store, checked at plan time so that an apply does not fail in the middle.
 CLOUD = {"segments": 20, "path_bytes": 1024, "content_bytes": 102400}
 
 
@@ -79,7 +68,6 @@ def cloud_problem(p, content=None):
 
 
 class Backend:
-    """list/read/create/update/move/archive; versions is optional. There is no delete."""
     label = "store"
 
     def list(self):
@@ -95,11 +83,10 @@ class Backend:
         raise NotImplementedError
 
     def move(self, path, to, expect=None, content=None):
-        """Rename a note; with content the new text is written in the same step."""
         raise NotImplementedError
 
     def archive(self, path, to, content, expect=None):
-        """Move a note to `to` (under /_archive/) with `content` (its Sources: line records the origin)."""
+        """`to` is under /_archive/; the Sources: line of `content` records the origin."""
         if not to.startswith(ARCHIVE):
             raise StoreError("an archive path is under %s: %s" % (ARCHIVE, to))
         self.move(path, to, expect, content)
@@ -108,8 +95,7 @@ class Backend:
         return []
 
     def refusal(self, path, content=None):
-        """Why this store cannot hold a note at `path` with `content`, or None. The planners ask it for every path they
-        would write, so a note that cannot be stored is refused when the plan is made, never in the middle of an apply."""
+        """Why this store cannot hold the note, or None. The planners ask it for every path, so a plan is refused before anything is written."""
         return path_problem(path)
 
     @contextlib.contextmanager
@@ -124,9 +110,7 @@ class Backend:
 
 
 class FixtureBackend(Backend):
-    """Notes in memory, optionally kept in a JSONL file. A dump is a source: the CLI never opens one for writing
-    (open_store). When a test does write one, every row that is not a memory is kept as it was and the file is
-    replaced through a uniquely named temporary file, so two writers cannot share a temporary name."""
+    """A dump is a source: the CLI never opens one for writing. Rows that are not memories are kept as they were."""
 
     def __init__(self, file=None, notes=None, label=None):
         self.file, self.n, self.other = file, 0, []
@@ -193,9 +177,7 @@ class FixtureBackend(Backend):
 
 
 class DirBackend(Backend):
-    """A directory tree: every regular file is a note, its path the path below the root. Names starting
-    with a dot (.git, temporary files) are not notes. The id is derived from the path and the digest, so
-    it names one version of one note. A missing root is an empty store, made on the first write."""
+    """The id is derived from path and digest: it names one version of one note. A missing root is an empty store, made on the first write."""
 
     def __init__(self, root, label=None):
         self.root = os.path.realpath(root)
@@ -223,7 +205,7 @@ class DirBackend(Backend):
                 if os.path.islink(f) or not os.path.isfile(f):
                     continue
                 p = "/" + os.path.relpath(f, self.root).replace(os.sep, "/")
-                if path_problem(p):          # a dot name or a name ending in white space is not a note: listed == storable
+                if path_problem(p):          # listed == storable
                     continue
                 try:
                     with open(f, encoding="utf-8", newline="") as h:
@@ -242,9 +224,7 @@ class DirBackend(Backend):
 
     @contextlib.contextmanager
     def lock(self):
-        """Exclusive among qargi writers, advisory (an editor that never asks is not stopped), reentrant: apply_ops
-        holds it across a whole plan and each write takes it again, and flock on a second descriptor of one
-        process would block on the first. The RLock keeps other threads of this process out for the same span."""
+        """Advisory, and reentrant because apply_ops holds it across a plan: flock on a second descriptor of one process would block on the first. The RLock keeps other threads out."""
         with self._mutex:
             if self._held:
                 self._held += 1
@@ -273,8 +253,7 @@ class DirBackend(Backend):
             return note(path, h.read())
 
     def _still(self, path, was):
-        """The note at `path` still has digest `was`, read now: the last look before a replace or a release of a name,
-        so a change made outside qargi after the check is caught instead of overwritten or lost."""
+        """The last look before a replace or a release of a name: an outside change since the check is caught instead of lost."""
         now = self._current(path)
         if now is None or digest(now["content"]) != was:
             raise StaleError("%s changed while it was being written" % path)
@@ -282,7 +261,7 @@ class DirBackend(Backend):
     def _write(self, f, content, replace, was=None):
         os.makedirs(os.path.dirname(f), exist_ok=True)
         if not replace:
-            # O_EXCL: the create fails if the path exists and needs no hard links, which some filesystems refuse
+            # O_EXCL needs no hard links, which some filesystems refuse
             try:
                 fd = os.open(f, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
             except FileExistsError:
@@ -323,7 +302,7 @@ class DirBackend(Backend):
             self._check(path, cur, expect)
             self._write(self._file(to), cur["content"] if content is None else content, False)
             self._still(path, digest(cur["content"]))     # an outside edit since the check must not be lost with the name
-            os.unlink(self._file(path))      # the note now lives at `to`; the name is released, not the content
+            os.unlink(self._file(path))      # the note now lives at `to`: the name is released, not the content
             try:
                 d = os.path.dirname(self._file(path))
                 while d != self.root and not os.listdir(d):
@@ -334,7 +313,6 @@ class DirBackend(Backend):
 
 
 def _error_type(text):
-    """error.type of the JSON body `ant` prints after a failed call (`POST "<url>": 409 Conflict`), or None."""
     i = text.find("{")
     while i != -1:
         try:
@@ -349,7 +327,6 @@ def _error_type(text):
 
 
 def _stream(text):
-    """JSON values from text, whether one per line, concatenated or an array."""
     dec, i, out = json.JSONDecoder(), 0, []
     while True:
         while i < len(text) and text[i] in " \t\r\n":
@@ -361,13 +338,8 @@ def _stream(text):
 
 
 class CloudBackend(Backend):
-    """A Managed Agents memory store through `ant beta:memory-stores:memories` (the calls lib.sh makes).
-
-    Inside lock() the store is listed once and the notes kept in a cache that each write updates, so a plan of N
-    steps costs about 2N calls (the write, and a listing of the one folder to see that exactly one memory holds the
-    path). Outside a lock every list() asks the store. Writes go with a content_sha256 precondition on the current
-    content, so a note changed by an agent since the listing is refused (StaleError), not overwritten; the store
-    does not promise that a create refuses an existing path, which is why a create is verified afterwards."""
+    """Inside lock() the store is listed once and cached; outside, every list() asks the store. Writes carry a content_sha256 precondition; the store does not
+    promise that a create refuses an existing path, so a create is verified afterwards."""
 
     def __init__(self, store_id, ant="ant"):
         self.store, self.ant, self.label = store_id, ant, store_id
@@ -381,9 +353,9 @@ class CloudBackend(Backend):
         if r.returncode != 0:
             text = (r.stderr or "") + (r.stdout or "")
             kind = _error_type(text)
-            if kind == "memory_precondition_failed_error":       # the note changed since the plan read it
+            if kind == "memory_precondition_failed_error":
                 raise StaleError("%s changed since the plan was made" % (path or "a note"))
-            if kind == "memory_path_conflict_error":             # 409: the path is taken; never delete to make room
+            if kind == "memory_path_conflict_error":             # the path is taken; never delete to make room
                 raise StaleError("%s already exists" % (path or "the path"))
             err = " ".join((r.stderr or "").split())[-300:]
             raise StoreError("ant %s %s failed%s" % (group.rsplit(":", 1)[-1], args[0], ": " + err if err else ""))
@@ -430,7 +402,6 @@ class CloudBackend(Backend):
         return {p: dict(m) for p, m in out.items()}
 
     def _holders(self, path):
-        """The memories at `path`, asked of the store for that one folder."""
         out = _stream(self._run(["list", "--memory-store-id", self.store, "--path-prefix", path.rsplit("/", 1)[0] + "/",
                                  "--depth", "1", "--view", "basic", "--max-items", "-1"]))
         return [m for m in out if m.get("type", "memory") == "memory" and m.get("path") == path]
@@ -502,8 +473,7 @@ class CloudBackend(Backend):
 
 
 def open_store(ref, ant="ant", write=False):
-    """A store from its name on the command line: a directory, a .jsonl dump or a memstore_ id. A dump is read-only:
-    it can be a source, never something qargi writes (write=True refuses it)."""
+    """A directory, a .jsonl dump (never written: write=True refuses it) or a memstore_ id."""
     if ref.startswith("memstore_"):
         return CloudBackend(ref, ant)
     if ref.endswith(".jsonl"):
@@ -516,7 +486,7 @@ def open_store(ref, ant="ant", write=False):
 
 
 def _check_ops(cur, ops, expect_sha):
-    """Walk the steps over {path: digest} as they would run. -> (errors, [digest each step expects of its source])"""
+    """-> (errors, [digest each step expects of its source])"""
     errs, want = [], []
     for p, e in sorted((expect_sha or {}).items()):
         have = cur.get(p)
@@ -560,12 +530,8 @@ def _check_ops(cur, ops, expect_sha):
 
 
 def apply_ops(backend, ops, expect_sha=None, dry_run=True):
-    """Run a plan's steps (create, update, marker, move, archive) against a backend.
-
-    expect_sha maps a path to the digest of the note the plan was computed from, or None for a path that
-    must not exist; a step may also carry the "sha" it expects. Every check runs before the first write and
-    again at each write: a mismatch raises StaleError and, when it is found first, nothing has changed.
-    A dry run (the default) only checks and returns what would be done. -> [step descriptions]"""
+    """expect_sha: {path: digest the plan read, or None for a path that must not exist}. Every check runs before the first write and again at each write;
+    a mismatch raises StaleError. -> [step descriptions]"""
     with contextlib.nullcontext() if dry_run or not ops else backend.lock():
         cur = {p: digest(m["content"]) for p, m in backend.list().items()}
         errs, want = _check_ops(cur, ops, expect_sha)
