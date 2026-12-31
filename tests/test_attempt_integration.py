@@ -92,6 +92,7 @@ class Integration(unittest.TestCase):
     def setUp(self):
         if SCRATCH is None:
             self.skipTest(SCRATCH_NOTE)
+        self.used = False
         root, pins = self.setups.directories("", "pin.")   # the pinned files lie outside the run's temporary parent
         self.addCleanup(self.setups.remove)
         self.root = Path(root)
@@ -150,6 +151,14 @@ if sys.argv[1:2] == ['exec'] and (run / 'print-usage').exists():   # the usage e
 ''')
         self.fake.chmod(0o755)
         self.pin_fake()
+
+    def renew(self):
+        """Give the next case of a loop the state a test starts with, as if it were a test of its own; the setup steps it shares with the former
+        case are then not made again."""
+        if self.used:
+            self.doCleanups()
+            self.setUp()
+        self.used = True
 
     def make_repo(self):
         self.git("init", "-q", "-b", "develop")
@@ -1117,6 +1126,7 @@ class ApplyAndSignals(Integration):
         for command in (("review", "save"), ("local", "report")):
             for status, other in (("BLOCKED", "DONE"), ("DONE", "BLOCKED")):
                 with self.subTest(command=command, status=status):
+                    self.renew()
                     self.prepare("review")
                     text = "\n**Status:** " + status + "\n# Findings\nNone\n# Checked\nRead\nverdict: revise\n"
                     self.cmd(*command, self.run, input=text)
@@ -1368,6 +1378,7 @@ if '-o' in sys.argv:
     def test_runtime_failure_timeout_and_unknown_probe_cannot_complete_ok(self):
         for mode in ('failure', 'timeout', 'unknown-probe'):
             with self.subTest(mode=mode):
+                self.renew()
                 self.prepare()
                 code = {'failure': 'raise SystemExit(7)',
                         'timeout': 'import time; time.sleep(30)',
@@ -1949,6 +1960,7 @@ A.save_product(s, Path(s.path + '/prepared.refs').read_bytes())
     def test_interrupted_clean_resumes_at_each_private_boundary(self):
         for boundary in ("intent", "saved-rename", "staged", "registry", "marker-removed", "state-removed"):
             with self.subTest(boundary=boundary):
+                self.renew()
                 self.prepare()
                 tmp = Path((self.run / 'tmpdir').read_text().strip())
                 (tmp / 'evidence').write_text('temporary evidence')
@@ -2037,6 +2049,7 @@ class Cleanup(Integration):
     def test_clean_requires_a_nonempty_live_review_even_after_verification(self):
         for legacy in (False, True):
             with self.subTest(legacy=legacy):
+                self.renew()
                 self.prepare('review')
                 if legacy:
                     self.unmark()
@@ -2082,6 +2095,7 @@ class Cleanup(Integration):
     def test_resume_requires_the_report_at_the_owned_path(self):
         for point in ('intent', 'rename', 'staged'):
             with self.subTest(point=point):
+                self.renew()
                 self.prepare('review')
                 self.saved_review('# Findings\nNone.\nverdict: accept\n')
                 self.accepted()
@@ -2201,6 +2215,7 @@ class Cleanup(Integration):
     def test_legacy_archive_keeps_work_only_on_another_branch(self):
         for missing in (False, True):
             with self.subTest(missing=missing):
+                self.renew()
                 self.prepare()
                 self.unmark()
                 (self.run / 'out/manifest.json').write_text('{}')
@@ -2223,6 +2238,7 @@ class Cleanup(Integration):
     def test_legacy_archive_retry_after_commit_refusal(self):
         for missing in (False, True):
             with self.subTest(missing=missing):
+                self.renew()
                 self.prepare()
                 self.unmark()
                 (self.run / 'out/manifest.json').write_text('{}')
@@ -2258,6 +2274,7 @@ class Cleanup(Integration):
     def test_resume_keeps_new_commits_at_head(self):
         for point in ('intent', 'rename', 'staged'):
             with self.subTest(point=point):
+                self.renew()
                 self.prepare()
                 (self.run / 'out/manifest.json').write_text('{}')
                 self.accepted()
@@ -2282,6 +2299,7 @@ class Cleanup(Integration):
     def test_resume_protects_secondary_commits_and_unreadable_history(self):
         for point in ('intent', 'rename', 'staged', 'legacy-intent'):
             with self.subTest(point=point):
+                self.renew()
                 self.prepare()
                 (self.run / 'out/manifest.json').write_text('{}')
                 self.accepted()
@@ -2328,6 +2346,7 @@ class Cleanup(Integration):
     def test_dirty_clean_needs_explicit_logged_discard(self):
         for legacy in (False, True):
             with self.subTest(legacy=legacy):
+                self.renew()
                 self.prepare()
                 if legacy:
                     self.unmark()
@@ -2429,6 +2448,7 @@ class Cleanup(Integration):
     def test_cleanup_refuses_replaced_tmp_before_staging(self):
         for boundary in ('before-intent', 'after-intent'):
             with self.subTest(boundary=boundary):
+                self.renew()
                 self.prepare('review')
                 self.saved_review('# Findings\nNo findings.\nverdict: accept\n')
                 self.accepted()
@@ -2452,6 +2472,7 @@ class Cleanup(Integration):
         """git leaves a submodule out of a patch when .gitmodules says `ignore = all`, unless the command says otherwise."""
         for option, kept in (((), True), (("--ignore-submodules=none",), False)):
             with self.subTest(option=option):
+                self.renew()
                 self.prepare()
                 self.collect()
                 clone, patches = self.run / "clone", self.run / "out/patches"
@@ -2787,6 +2808,7 @@ class Cleanup(Integration):
         for key in ('tmp', 'run'):
             for point in ('rename', 'staged', 'delete', 'removed'):
                 with self.subTest(key=key, point=point):
+                    self.renew()
                     self.prepare('review')
                     self.saved_review('# Findings\nNo findings.\nverdict: accept\n')
                     self.accepted()
@@ -2924,13 +2946,13 @@ touch %(used)s
         self.assertFalse(self.run.exists() or tmp.exists())
 
     def test_internal_tmp_cleanup_never_traverses_replacement_run(self):
-        parent = self.root
         for point in ('rename', 'staged', 'delete', 'removed'):
             for kind in ('directory', 'symlink'):
                 with self.subTest(point=point, kind=kind):
                     # A replacement symlink leaves two registry names for one directory.
                     # Keep that evidence out of the next prepare, including its in-process Store.
-                    self.root = parent / (point + '-' + kind)
+                    self.renew()
+                    self.root = self.root / 'case'
                     self.root.mkdir(mode=0o700)
                     self.state = self.root / 'state'
                     self.env['QARGI_STATE'] = os.environ['QARGI_STATE'] = str(self.state)
@@ -2971,6 +2993,7 @@ touch %(used)s
         for key in ('tmp', 'run'):
             for point in ('staged', 'delete'):
                 with self.subTest(key=key, point=point):
+                    self.renew()
                     self.prepare()
                     source, tomb = self.interrupted_work_cleanup(key, point)
                     decoy = self.root / ('decoy-' + key + '-' + point)
@@ -2988,6 +3011,7 @@ touch %(used)s
         for key in ('tmp', 'run'):
             for when in ('before-staging', 'after-staging'):
                 with self.subTest(key=key, when=when):
+                    self.renew()
                     self.prepare()
                     if when == 'before-staging':
                         item = json.loads((Path(self.store.path) / 'work.json').read_text())[key]
@@ -3011,6 +3035,7 @@ touch %(used)s
     def test_missing_run_cleanup_requires_prepared_tmp_ownership(self):
         for ownership in ('known', 'missing', 'replaced', 'registry-decoy'):
             with self.subTest(ownership=ownership):
+                self.renew()
                 self.prepare()
                 tmp = Path((self.run / 'tmpdir').read_text().strip())
                 (tmp / 'keep').write_text('diagnostic')
