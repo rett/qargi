@@ -22,6 +22,10 @@ case $1 in
       retrieve) echo '{"id":"depl_P","archived_at":null,"agent":{"id":"agent_P","version":1},"budget":{"max_list_cost":{"amount":"500"}}}';;
       *) echo '{}';;
     esac;;
+  beta:environments) case ${2:-} in
+      list) [ ! -e "$FAKE/env-list-fails" ] || exit 1; cat "$FAKE/envs" 2>/dev/null;;
+      retrieve) exit 1;;
+    esac;;
   beta:agents) echo '{"id":"agent_P","version":1,"model":{"id":"a-model"}}';;
   beta:sessions) echo '{"status":"idle","budget":{"max_list_cost":{"amount":"500"}}}';;
   apply) while [ $# -gt 0 ]; do [ "$1" = --lock-file ] && lock=$2; shift; done   # a real apply records what it created
@@ -245,6 +249,16 @@ grep -q 'provision-apply' "$T/s/audit.log" && [ "$(jq -r 'select(.verb=="provisi
 out=$($DA provision apply gamma-worker "${PA[@]}" --asked "provision the worker" --approved go --plan "$tok" 2>&1); rc=$?
 [ $rc = 0 ] && grep -q 'apply --yes ' "$FAKE/ant.log" && ! grep -q -- '--force' "$FAKE/ant.log" && ok "force: without --force apply is as before and ant never sees it" || no "plain apply (rc=$rc): $out $(cat "$FAKE/ant.log")"
 [ "$(jq -r 'select(.verb=="provision-apply") | .detail' "$T/s/audit.log" | tail -1)" = "gamma-worker" ] && ok "force: and the audit line is unchanged" || no "plain audit line"
+
+# a list of the environments that fails is not an empty one
+touch "$FAKE/env-list-fails"; : > "$FAKE/ant.log"
+for v in plan apply; do
+  more=(); [ "$v" = plan ] || more=(--asked x --approved go --plan "$tok")
+  out=$($DA provision "$v" gamma-worker "${PA[@]}" ${more[@]+"${more[@]}"} 2>&1); rc=$?
+  [ $rc = 1 ] && grep -qF "cannot list environments; nothing was changed" <<<"$out" && ! grep -q '^apply' "$FAKE/ant.log" \
+    && ok "provision $v: a failed list of the environments stops it before anything is created" || no "environment list fails, $v (rc=$rc): $out"
+done
+rm "$FAKE/env-list-fails"
 
 # fakecloud is in the pack library only: no file in lib/providers
 mkdir -p "$T/ext/fc"
