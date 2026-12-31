@@ -189,7 +189,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `qargi watch` keeps its time limit while the session cannot be read: it ends with the `timeout` line and exit 2. It ran on without an end when only the reads failed and the sign-in was valid.
 - `qargi watch` goes on while a session is `rescheduling`. It ended with exit 0, as if the session had stopped.
 - `qargi help watch` no longer names a word `error`, which `qargi watch` never prints.
-- `qargi backlog done` takes the entry back out of the archive when the backlog file cannot be written, so a second try does not archive the item twice; when that fails too, the message names the archive that kept it.
+- `qargi backlog done` takes the entry back out of the archive when the backlog file cannot be written, so a second try does not archive the item twice; when that fails too, or another run appended to the archive meanwhile, the message names the archive that kept it. An archive that is a link to a file that is not there is refused before anything is written.
 - The warning about uncommitted notes of the repo tier calls only a detached HEAD one; when git cannot say which branch is checked out, it says "the branch checked out".
 - `qargi skill remove` and `qargi tool remove` write the audit line before the entry leaves the library, so a removal that stops in between is never one without a line. When the line cannot be written the entry stays, and when the entry cannot be moved after it, a second line says that it was not removed.
 - `qargi watch` says why a session stopped (`budget_reached`, for example) also when `sessions.json` cannot be written, and names that file on standard error. It printed the reason of an earlier look, or none.
