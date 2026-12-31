@@ -65,8 +65,7 @@ def decode(raw):
 
 
 def registry_line(out):
-    """The lead's registry line of the run beside OUT (STATE/local-runs.jsonl, the last line that names it), found by the real path of the run directory, or
-    for a saved copy (STATE/runs/ID) by its id; {} when there is none or the registry cannot be read. It is only read, never written, in a member's check too."""
+    """The registry line of the run beside OUT, or of a saved copy by its id; {} when there is none or it cannot be read. Never written: a member's check runs it too."""
     sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
     import paths
     rd = os.path.realpath(os.path.dirname(os.path.abspath(out)))
@@ -94,7 +93,7 @@ def output(path):
     if os.path.islink(path):
         raise ValueError("linked output directory")
     if os.path.basename(path) == "out":
-        return path  # Never descend into OUT/out, even if OUT lost its manifest.
+        return path  # never descend into OUT/out, even if OUT lost its manifest
     child = os.path.join(path, "out")
     prepared = os.path.lexists(os.path.join(path, "refs.before")) or registry_line(child)
     if not prepared and any(os.path.lexists(os.path.join(path, name)) for name in ("patches", "manifest.json")):
@@ -109,7 +108,7 @@ def output(path):
 
 
 def discover(out):
-    """Return (name, text) or None. Never pick a winner from multiple candidates."""
+    """(name, text) or None. Never picks a winner from multiple candidates."""
     fd = os.open(os.path.abspath(out), os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
         name = None
@@ -142,7 +141,7 @@ def present(out):
 
 
 def publish(out, temp, name, branch, sha, role, slug, source):
-    """Check the staged text and any existing manifest before replacing a report."""
+    """Checks the staged text and any existing manifest before it replaces a report."""
     text = decode(read(temp, MAX_REPORT))
     if not text.strip():
         raise ValueError("empty report")

@@ -1,37 +1,9 @@
 #!/usr/bin/env python3
-"""The gate side of the render broker protocol (draft revision 18): qargi's gate key, the owner-signed envelope it works under, the signed
-requests it sends, the intent journal it keeps and the receipts it verifies. A library: no verb reaches it yet, and no transport is chosen,
-so the broker is any object with one call per gate request (Broker below; the tests use a fake).
+"""The gate side of the render broker protocol: the gate key, the owner-signed envelope, the signed requests, the intent journal and the verified receipts.
+Section numbers below are the protocol's.
 
-  GateKey.load_or_create(state)   the gate's Ed25519 key, made on first use at STATE/render-gate/gate_ed25519 (openssh-key-v1, unencrypted,
-                                  mode 0600 in a directory of mode 0700); a key file that is a link, has a second name, is not a regular
-                                  file, not the user's, or open to the group or others is refused and never read. public_line() and key_id
-                                  are printable; the private part is never printed, returned or put in an exception
-  the state tree                  STATE/render-gate is reached from / one component at a time, each opened relative to its parent without
-                                  following a link (a link only root can have made is followed), each ancestor the user's or root's and
-                                  not writable by the group or others (a root-owned sticky directory such as /tmp excepted); a directory
-                                  made on the way is fsynced in its parent
-  verify_envelope(...)            an owner-signed render-envelope/1: strict wire parsing, the closed schema (MALFORMED), the owner SSHSIG
-                                  against the pinned principal and fingerprint (render_codec.owner_check), the envelope naming this gate
-                                  key (GATE_KEY_MISMATCH) and, when pinned, the broker key (BROKER_MISMATCH)
-  build_launch, build_status, build_receipts, build_output, build_stop
-                                  the gate's records of sections 4.4 and 4.5, checked against their closed schema before they are signed;
-                                  a launch body is a JSON object, and its digest is the body digest of its canonical bytes (owner decision Q4)
-  Journal                         the append-only log of one envelope: the launches (each fsynced, and committed in journal.head, before
-                                  it is first sent), the stops the gate raised with their exact signed records, their acknowledgements,
-                                  the heads it verified and the gaps it knows of; chained by digest, its line count and last digest
-                                  committed in a separate fsynced file, every embedded record's gate signature checked on reading; any
-                                  disagreement fails the whole journal closed
-  verify_receipts(...)            qargi's checks of section 12, in their order for each receipt and with their codes, with history paging
-                                  and the stop rule
-  HeldChain                       the receipts verified so far for one envelope, kept at STATE/render-gate/envelopes/HEX/held.json, written
-                                  whole to a temporary file, fsynced and renamed into place; every receipt's signature checked on reading
-  Gate                            the above for one envelope and one broker. Every request and its reply pass under one lock; no receipt
-                                  or byte reaches the caller before the checks of section 12 pass, and a failure records the stop, sends
-                                  it and raises OwnerAlert
-
-Every check fails closed: a record, a page, a journal line or a state file that cannot be read exactly as expected is refused, with a code,
-and nothing is assumed in its place."""
+Every check fails closed: a record, a page, a journal line or a state file that cannot be read exactly as expected is refused, and nothing is assumed in its
+place. A launch is journaled durably before it is first sent, and no receipt or byte reaches the caller before the checks of section 12 pass."""
 import base64
 import calendar
 import contextlib
@@ -46,15 +18,13 @@ import time
 
 import render_codec as C
 
-# =============================================================================================== codes
-
 # section 12, in the order the checks run
 RECEIPT_CODES = ("RECEIPT_BAD_SIGNATURE", "RECEIPT_MALFORMED", "ENVELOPE_DIGEST_MISMATCH", "RECEIPT_FORK", "RECEIPT_SEQUENCE_GAP",
                  "INTENT_MISMATCH", "OUTPUT_MISMATCH")
 
 
 class GateError(Exception):
-    """A refusal of the gate: CODE says which (a code of the protocol, or one of the gate's own below), the text says why."""
+    """A refusal of the gate: CODE is a code of the protocol, or one of the gate's own below."""
 
     def __init__(self, code, text=""):
         super().__init__("%s: %s" % (code, text) if text else code)
@@ -62,15 +32,14 @@ class GateError(Exception):
 
 
 # the gate's own codes (never sent to the broker)
-STATE_UNSAFE = "STATE_UNSAFE"                 # a directory on the state path or a file in it is a link, not ours, open to others, or has
-                                              # a second name
-GATE_KEY_UNSAFE = "GATE_KEY_UNSAFE"           # the key file is a link, has a second name, is not a regular file, or is open to others
-GATE_KEY_INVALID = "GATE_KEY_INVALID"         # the key file does not hold one unencrypted Ed25519 key
-JOURNAL_CORRUPT = "JOURNAL_CORRUPT"           # a journal line does not parse, breaks the chain, is torn, or lines are missing
+STATE_UNSAFE = "STATE_UNSAFE"                 # a link, not ours, open to others, or with a second name
+GATE_KEY_UNSAFE = "GATE_KEY_UNSAFE"
+GATE_KEY_INVALID = "GATE_KEY_INVALID"
+JOURNAL_CORRUPT = "JOURNAL_CORRUPT"
 JOURNAL_CONFLICT = "JOURNAL_CONFLICT"         # an attempt already journaled with another launch
-STATE_CORRUPT = "STATE_CORRUPT"               # the held chain is missing, does not parse, does not link, or disagrees with the journal
+STATE_CORRUPT = "STATE_CORRUPT"
 STATE_UNSYNCED = "STATE_UNSYNCED"             # a journal write could not be made durable: this gate sends nothing more for the envelope
-LAUNCH_REFUSED = "LAUNCH_REFUSED"             # the gate will not send (a stop it raised is not yet acknowledged)
+LAUNCH_REFUSED = "LAUNCH_REFUSED"             # a stop the gate raised is not yet acknowledged
 CATCH_UP_REQUIRED = "CATCH_UP_REQUIRED"       # a gap the gate knows of is not yet filled from the history (section 11, rule 2)
 
 # section 10: the codes a receipt may carry
@@ -93,9 +62,8 @@ SECTION_10_CODES = frozenset("""
 
 
 class OwnerAlert(GateError):
-    """A check of section 12 failed. The gate has journaled the stop (an obligation that refuses every further launch and retransmission
-    until the broker acknowledges it) and tried to send it; this is the alert for the owner. VERDICT is the verifier's result, STOP the
-    signed render-stop/1, SENT whether the broker could be reached with it, ACKNOWLEDGED whether it acknowledged every stop the gate holds."""
+    """A check of section 12 failed: the stop is journaled, and refuses every further launch until the broker acknowledges it. VERDICT is the verifier's result,
+    STOP the signed render-stop/1, SENT is false when the broker could not be reached, ACKNOWLEDGED whether every stop the gate holds is acknowledged."""
 
     def __init__(self, verdict, outcome):
         super().__init__(verdict["code"], "a check of section 12 failed at sequence %s; render-stop/1 %s; the owner must look"
@@ -109,16 +77,12 @@ class OwnerAlert(GateError):
 
 
 class BrokerUnreachable(Exception):
-    """Raised by a Broker when the broker cannot be reached. The render waits; there is no fallback (formats.md section 11, rule 3)."""
+    """Raised by a Broker. The render waits; there is no fallback (section 11, rule 3)."""
 
 
 class Broker:
-    """What the gate needs of a broker: one call per gate request, each given the signed record and returning the broker's answer as a
-    dict ({"answer": ..., "receipts": [...], "history": [...], "next_sequence": ..., "output": {...}, "code": ...}, the shape of the
-    vectors' answers), or raising BrokerUnreachable. The transport is not decided; a later stage implements this, and parses what the broker
-    sends with render_codec.parse_wire (duplicate members and a byte order mark are visible only in the bytes), which refuses a frame
-    beyond its byte and value bounds before decoding it (an output answer needs a larger byte bound: the base64 of the size the receipt
-    signs, at most MAX_OUTPUT_BYTES). The gate checks every answer before the caller sees any of it."""
+    """One call per gate request: the signed record in, the answer as a dict out, or BrokerUnreachable. An implementation must parse what the broker sends with
+    render_codec.parse_wire: duplicate members and a byte order mark are visible only in the bytes."""
 
     def launch(self, record):
         raise NotImplementedError
@@ -137,14 +101,11 @@ class Broker:
 
 
 def gate_rule(reachable):
-    """What the gate does with a launch (vector q09): send it, or, when the broker cannot be reached, wait with no fallback key and no
-    local broker, and later retransmit the identical signed launch."""
+    """With no broker: wait, with no fallback key and no local broker, and later retransmit the identical signed launch."""
     if reachable:
         return {"action": "send"}
     return {"action": "pending", "fallback_key": False, "local_broker": False, "retry": "exact-retransmission"}
 
-
-# =============================================================================================== closed schemas (sections 2.5, 4)
 
 class SchemaError(ValueError):
     pass
@@ -255,7 +216,6 @@ SCHEMAS["render-receipt/1"] = ("obj", {
 
 
 def parse_time(s):
-    """Seconds since the epoch of an RFC 3339 UTC time with seconds and Z; SchemaError for any other spelling or an impossible date."""
     if not isinstance(s, str) or not RE_TIME.fullmatch(s):
         raise SchemaError("not a time")
     try:
@@ -265,7 +225,7 @@ def parse_time(s):
 
 
 def validate(value, spec, path="$"):
-    """Closed, whole-string validation of VALUE against SPEC; raises SchemaError naming the path, never another exception."""
+    """Raises SchemaError for any VALUE that does not fit, never another exception."""
     kind = spec[0]
 
     def fail(msg="invalid"):
@@ -333,9 +293,7 @@ OWNER_CODES = {"OWNER_RECONCILED", "OWNER_REOPENED", "OWNER_RELEASED"}
 
 
 def receipt_invariants(r):
-    """The rules by kind and status of section 4.7, on a receipt that passed its schema (whose code is one of section 10), with the
-    reading rules: a reading marked valid holds a decimal string, and the usage source is provider-reported exactly when a ready-phase
-    reading is recorded. Raises SchemaError, never another exception."""
+    """The rules by kind and status of section 4.7, on a receipt that passed its schema. Raises SchemaError, never another exception."""
     def need(cond, msg):
         if not cond:
             raise SchemaError("receipt invariant: %s" % msg)
@@ -386,13 +344,11 @@ def now():
 
 
 def wire_sequence(v):
-    """V when it is a valid positive wire integer (an int, not a bool, 1 to 2^53-1), else None: the stop rule of section 12."""
+    """An int, not a bool, 1 to 2^53-1; else None."""
     return v if isinstance(v, int) and not isinstance(v, bool) and 1 <= v <= C.MAX_INT else None
 
 
 def _as_record(data):
-    """A record given as wire bytes (parsed strictly, within the wire bounds) or as a parsed object (checked against the wire rules and the
-    node bound); WireError otherwise."""
     if isinstance(data, (bytes, bytearray)):
         return C.parse_record(data)
     if not isinstance(data, dict):
@@ -401,15 +357,10 @@ def _as_record(data):
     return data
 
 
-# ========================================================================================== the gate's directory and its files
-
-GATE_DIR_NAME = "render-gate"               # a directory of its own: STATE/render holds the renders a runtime loads (lib/packs_render.py, mode 755)
+GATE_DIR_NAME = "render-gate"               # not STATE/render: the renders there are readable to others, and the gate refuses such a directory
 
 
 def gate_dir(state=None):
-    """STATE/render-gate, the gate's private directory (its key, the envelopes, their journals and held chains), STATE being the state
-    directory qargi uses (lib/paths.py) unless one is given. Not STATE/render: the renders there are made readable to others, and the gate
-    refuses a directory that is (STATE_UNSAFE)."""
     if state is None:
         import paths
         state = paths.state()
@@ -424,8 +375,7 @@ def _check_private(st, what, code=STATE_UNSAFE):
 
 
 def _check_ancestor(st, what):
-    """A directory above the gate's directory: the user's or root's, and writable by nobody else, unless it is root's and sticky (as /tmp
-    is), where others may add names but cannot rename or remove ours."""
+    """The user's or root's and writable by nobody else, unless root's and sticky (/tmp): there others cannot rename or remove ours."""
     if not stat.S_ISDIR(st.st_mode):
         raise GateError(STATE_UNSAFE, "%s is not a directory" % what)
     if st.st_uid not in (0, os.geteuid()):
@@ -439,12 +389,8 @@ _MAX_LINKS = 16
 
 
 def _open_dir_path(path, create):
-    """The descriptor of directory PATH, opened from / one component at a time, each relative to the descriptor of its parent and without
-    following a link: every directory passed through is checked with _check_ancestor before a name is looked up in it, so no component can
-    be swapped for a link or another tree between the check and the use. A component that is a link is refused unless root owns it (a
-    system link such as /home on some distributions; only root could have made it in a directory that passed the check). A missing
-    component is made with mode 0700 when CREATE is set, and its parent fsynced. A path with a `..` component is refused. The last
-    directory is returned unchecked: the caller checks it."""
+    """The descriptor of PATH, opened one component at a time without following a link, each parent checked first, so no component can be swapped between the
+    check and the use. Only a link that root owns is followed. The last directory is returned unchecked: the caller checks it."""
     if not isinstance(path, str) or not path or "\0" in path:
         raise GateError(STATE_UNSAFE, "the state path is not a path")
     if not os.path.isabs(path):
@@ -494,10 +440,7 @@ def _open_dir_path(path, create):
 
 
 class _Dir:
-    """An open private directory of the render tree: made with mode 0700 when missing (and fsynced in its parent), opened without
-    following a link, and refused when it is a link, not a directory, not the user's, or open to the group or others. _Dir(PATH) reaches
-    PATH through _open_dir_path; sub(NAME) opens a child relative to this one. Every file in it is opened relative to it. lock() is an
-    exclusive lock on the directory itself, held by one thread of one process at a time and re-entrant within it."""
+    """An open private directory: made with mode 0700, refused when it is a link, not the user's, or open to others. Every file in it is opened relative to it."""
 
     def __init__(self, path, parent_fd=None, name=None, create=True):
         self.path = path
@@ -542,9 +485,7 @@ class _Dir:
         self.close()
 
     def open_file(self, name, flags, mode=0o600, code=STATE_UNSAFE):
-        """Open NAME in this directory without following a link and without blocking on a pipe; refuse anything but a regular file of the
-        user's with one name that the group and others cannot reach. Returns the descriptor, or None when it does not exist and O_CREAT
-        is not given."""
+        """The descriptor, or None when it does not exist and O_CREAT is not given. No link is followed, and a pipe does not block."""
         try:
             fd = os.open(name, flags | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, mode, dir_fd=self.fd)
         except FileNotFoundError:
@@ -568,7 +509,6 @@ class _Dir:
         return fd
 
     def read(self, name, code=STATE_UNSAFE, limit=None, too_large=STATE_CORRUPT):
-        """The bytes of NAME, or None when it does not exist."""
         fd = self.open_file(name, os.O_RDONLY, code=code)
         if fd is None:
             return None
@@ -578,8 +518,7 @@ class _Dir:
             os.close(fd)
 
     def write_atomic(self, name, data):
-        """Replace NAME with DATA whole: a new file of mode 0600 in this directory, written, fsynced, renamed over NAME, then the directory
-        fsynced. A reader sees the old bytes or the new ones, never a part."""
+        """A reader sees the old bytes or the new ones, never a part."""
         tmp = ".%s.%d.%s" % (name, os.getpid(), os.urandom(6).hex())
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600, dir_fd=self.fd)
         try:
@@ -598,8 +537,7 @@ class _Dir:
 
     @contextlib.contextmanager
     def lock(self):
-        """An exclusive lock on this directory for the time of the block: flock on a description of its own of the directory, so another
-        process (or another _Dir of the same directory) waits; re-entrant for the thread that holds it."""
+        """flock on a description of its own, so another process (or another _Dir of the same directory) waits; re-entrant for the thread that holds it."""
         with self._mutex:
             if self._depth == 0:
                 fd = os.open(".", os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC, dir_fd=self.fd)
@@ -642,8 +580,6 @@ _SIG_OK = set()                 # (public key, sha256 of a record's canonical by
 
 
 def _signed_by(record, public):
-    """C.verify_ed, remembered: a record whose canonical bytes (signature included) were verified once by this process under PUBLIC is not
-    verified again. Never raises."""
     try:
         k = (bytes(public), hashlib.sha256(C.canonical(record)).digest())
     except (C.WireError, TypeError):
@@ -658,14 +594,12 @@ def _signed_by(record, public):
     return True
 
 
-# =============================================================================================== the gate key
-
 KEY_NAME = "gate_ed25519"
 KEY_COMMENT = "qargi-render-gate"
 
 
 class GateKey:
-    """qargi's gate key (Ed25519). The seed stays inside: it is never printed, returned, pickled or named in an error."""
+    """The seed stays inside: it is never printed, returned, pickled or named in an error."""
     __slots__ = ("_seed", "public", "key_id")
 
     def __init__(self, seed):
@@ -689,11 +623,8 @@ class GateKey:
 
     @classmethod
     def load_or_create(cls, state=None):
-        """The key at STATE/render-gate/gate_ed25519, made on first use. The gate's directory is reached as _open_dir_path says. A file that is
-        a link, has a second name, is not a regular file, not the user's, or open to the group or others is refused (GATE_KEY_UNSAFE)
-        before it is read; one that does not hold one unencrypted Ed25519 key is refused (GATE_KEY_INVALID). Reading and making the key
-        hold the gate directory's lock, so two processes that start at once get the same key and neither sees the second name the key
-        file has for a moment while it is made."""
+        """An unsafe key file is refused (GATE_KEY_UNSAFE) before it is read. The directory's lock is held, so two processes that start at once get the same key and
+        neither sees the second name the file has while it is made."""
         with _Dir(gate_dir(state)) as d, d.lock():
             data = d.read(KEY_NAME, code=GATE_KEY_UNSAFE, limit=4096, too_large=GATE_KEY_INVALID)
             if data is None:
@@ -706,8 +637,7 @@ class GateKey:
 
     @staticmethod
     def _create(d):
-        """Under D's lock: a new key written to a temporary file, fsynced, linked to its name (never over another file), the temporary name
-        removed and the directory fsynced; then read back through the checks."""
+        """Under D's lock. Linked to its name, never over another file, then read back through the checks."""
         data = C.openssh_private_key(os.urandom(32), KEY_COMMENT).encode("ascii")
         tmp = ".%s.%d.%s" % (KEY_NAME, os.getpid(), os.urandom(6).hex())
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600, dir_fd=d.fd)
@@ -730,18 +660,14 @@ class GateKey:
         return data
 
     def public_line(self):
-        """The OpenSSH public key line, safe to print and to give the owner for the envelope."""
         return C.ssh_public_line(self.public, KEY_COMMENT)
 
     def envelope_member(self):
-        """The `gate_key` member an envelope names this key with."""
         return {"alg": "ed25519", "key_id": self.key_id, "public": base64.b64encode(self.public).decode()}
 
     def sign(self, record):
         return C.sign_ed(record, self._seed)
 
-
-# =============================================================================================== the envelope
 
 def check_pin(pin, what="owner pin"):
     if not (isinstance(pin, dict) and isinstance(pin.get("principal"), str) and pin["principal"]
@@ -750,9 +676,7 @@ def check_pin(pin, what="owner pin"):
 
 
 def verify_envelope(data, owner_pin, gate_key, broker_key_id=None):
-    """The owner-signed render-envelope/1 in DATA (wire bytes or a parsed record), or GateError: MALFORMED (wire rules or the closed schema),
-    the owner signature's code (section 3, against OWNER_PIN), GATE_KEY_MISMATCH when it does not name GATE_KEY (key id and public key),
-    BROKER_MISMATCH when BROKER_KEY_ID is given and the envelope names another broker key."""
+    """The verified envelope, or GateError: MALFORMED, the owner signature's code, GATE_KEY_MISMATCH or BROKER_MISMATCH."""
     check_pin(owner_pin)
     try:
         record = _as_record(data)
@@ -778,8 +702,6 @@ def envelope_ref(envelope):
     return {"id": envelope["id"], "sha256": C.record_digest(envelope)}
 
 
-# =============================================================================================== the gate's records (sections 4.4, 4.5)
-
 def _signed(key, record, fmt):
     record = dict(record, signature={"alg": "ed25519", "key_id": key.key_id, "value": ""})
     try:
@@ -792,9 +714,7 @@ def _signed(key, record, fmt):
 
 def build_launch(key, envelope, *, attempt_id, intent_id, operation, endpoint, body, worst_case_units, output_slots, medium,
                  prior_receipt=None, issued_at=None):
-    """A signed render-launch/1 under ENVELOPE (a verified envelope record). BODY is a JSON object (canonical JSON object bodies only,
-    owner decision Q4); request.sha256 is its body digest. The generator and the unit come from the envelope; the endpoint's origin must be
-    https and one of the envelope's submit hosts (HOST_NOT_ALLOWED)."""
+    """A signed render-launch/1. BODY is a JSON object. The endpoint must be https and one of the envelope's submit hosts (HOST_NOT_ALLOWED)."""
     if not isinstance(body, dict):
         raise GateError("MALFORMED", "a launch body is a JSON object")
     origin = endpoint.get("origin") if isinstance(endpoint, dict) else None
@@ -831,13 +751,10 @@ def build_output(key, ref, attempt_id, slot, issued_at=None):
 
 
 def build_stop(key, ref, code, at_sequence=None, evidence_sha256=None, issued_at=None):
-    """A signed render-stop/1. AT_SEQUENCE is kept only when it is a valid positive wire integer, else null, so the stop is always one the
-    broker accepts (section 12, vectors q15 and 65)."""
+    """AT_SEQUENCE is kept only when it is a valid positive wire integer, else null: it may come from a record the broker got wrong."""
     return _signed(key, {"format": "render-stop/1", "envelope": ref, "code": code, "at_sequence": wire_sequence(at_sequence),
                          "evidence_sha256": evidence_sha256, "issued_at": issued_at or now()}, "render-stop/1")
 
-
-# =============================================================================================== the intent journal
 
 JOURNAL_NAME = "journal.jsonl"
 JOURNAL_HEAD_NAME = "journal.head"
@@ -847,11 +764,10 @@ JOURNAL_LIMIT = 64 << 20
 JOURNAL_ENTRY = ("obj", {"attempt_id": ID, "intent_id": ID, "launch_sha256": DIG, "request_sha256": DIG, "generator_sha256": DIG,
                          "envelope": ENV_REF, "launch": ("object",)})
 JOURNAL_KINDS = {
-    "launch": JOURNAL_ENTRY,                                                    # a launch, journaled before it is first sent
-    "stop": ("obj", {"record": ("object",), "head": ("null_or", POS)}),         # a stop the gate raised: the exact signed render-stop/1
-                                                                                # and the held head when it was raised
+    "launch": JOURNAL_ENTRY,                                                    # journaled before it is first sent
+    "stop": ("obj", {"record": ("object",), "head": ("null_or", POS)}),         # a stop the gate raised, and the held head when it was raised
     "ack": ("obj", {"stop": POS, "receipt": HEADV}),                            # the broker's receipt that acknowledged stop line STOP
-    "head": HEADV,                                                              # a held head the gate verified
+    "head": HEADV,
     "gap": ("obj", {"pins": ("list", HEADV, 1, 128)}),                          # signed receipts seen beyond a gap not yet filled
 }
 JOURNAL_LINE = ("obj", {"format": ("const", JOURNAL_FORMAT), "seq": POS, "prev": ("null_or", DIG),
@@ -866,43 +782,23 @@ def _journal_entry(launch):
 
 
 def _journal_mismatch(r, j):
-    """True when receipt R (one naming an attempt, past its schema) disagrees with the journal entry J of its attempt (or there is none):
-    the launch digest, the declared body digest, the intent and the pack hash (section 12, step 5)."""
+    """True when receipt R disagrees with the journal entry J of its attempt, or there is none (section 12, step 5)."""
     return (not isinstance(j, dict) or r["request"]["launch_sha256"] != j.get("launch_sha256")
             or r["request"]["declared_sha256"] != j.get("request_sha256") or r["intent_id"] != j.get("intent_id")
             or r["packs"]["generator"]["sha256"] != j.get("generator_sha256"))
 
 
 class JournalView:
-    """What a journal says, read whole and checked: LINES (the parsed lines), DIGESTS (the record digest of each), COUNT (the lines
-    journal.head commits; the lines after it were written but are not yet known to be durable), ENTRIES (attempt id -> launch entry),
-    STOPS (the stops raised and not acknowledged, in order: {"seq", "record", "head"}) and PINS (sequence -> receipt digest, from the heads
-    verified and the gaps seen)."""
+    """A journal read whole and checked. Lines after COUNT were written but are not known to be durable. STOPS are the unacknowledged ones, in order."""
 
     def __init__(self):
         self.lines, self.digests, self.count, self.entries, self.stops, self.pins = [], [], 0, {}, [], {}
 
 
 class Journal:
-    """The append-only journal of one envelope (ENVDIR/journal.jsonl), with its commitment (ENVDIR/journal.head).
-
-    A line is the canonical JSON of {"format", "seq", "prev", "kind", "entry"}: seq counts from 1, prev is the record digest of the line
-    before (null for the first). A launch line holds the attempt, the intent, the launch digest, the declared body digest, the pack hash
-    and the signed launch itself, so that a retransmission sends the identical bytes; a stop line the exact signed render-stop/1 the gate
-    sends until it is acknowledged; an ack line the receipt that acknowledged a stop; head and gap lines the receipts the held chain must
-    reach. journal.head holds the count of lines known to be durable and the digest of the last of them.
-
-    Writing (append): under the envelope's lock, the line is appended and fsynced, the directory fsynced, and only then journal.head is
-    replaced (atomically) with the new count. If the write or the fsync fails, the line is cut off again and this journal refuses every
-    further use in this process (STATE_UNSYNCED): Linux may report a failed fsync once and then call the pages clean, so a retry cannot
-    trust what it reads back. A line that a crash left after the committed count is never taken as durable: the next write, or commit(),
-    fsyncs the file and the directory again before it is counted; until then nothing it holds is sent.
-
-    Reading checks everything, under the same lock: strict JSON in canonical form, the chain, each entry's schema, each embedded record's
-    gate signature (the launch and the stop), a launch entry's digests against its launch, the envelope, one launch per attempt, acks of
-    stops raised and not yet acknowledged, one digest per pinned sequence, and the commitment: at least COUNT lines, the COUNT-th with the
-    committed digest, and a journal present when COUNT is not 0. A final line without its newline is a torn write. Any failure refuses the
-    whole journal (JOURNAL_CORRUPT): the gate then neither sends nor verifies."""
+    """The append-only journal of one envelope. A line is fsynced before journal.head counts it, and no launch beyond the count is sent. A failed write or fsync of a line refuses
+    every further use of this Gate (STATE_UNSYNCED): Linux may report a failed fsync once and then call the pages clean, so a retry cannot trust what it reads
+    back. Reading checks every line, chain link and signature; any failure refuses the whole journal (JOURNAL_CORRUPT)."""
 
     def __init__(self, envdir, ref, gate_public):
         self.dir, self.ref, self.gate_public = envdir, ref, gate_public
@@ -991,11 +887,9 @@ class Journal:
                                                                "head": head}))
 
     def initialise(self):
-        """The commitment of an empty journal, for a new envelope directory."""
         self._write_head(0, None)
 
     def read(self):
-        """The JournalView of the journal, read whole and checked, under the envelope's lock."""
         self._guard()
         with self.dir.lock():
             self._guard()
@@ -1004,11 +898,10 @@ class Journal:
             return self._check(self._parse(data or b""), count, head, data is not None)
 
     def entries(self):
-        """attempt id -> launch entry, read and checked whole."""
         return self.read().entries
 
     def append(self, kind, entry):
-        """Append one line of KIND, durably, and commit it (see the class). Returns the line."""
+        """Appends one line durably and commits it. Returns the line."""
         self._guard()
         with self.dir.lock():
             self._guard()
@@ -1053,8 +946,7 @@ class Journal:
             raise GateError(STATE_UNSYNCED, "the envelope directory could not be made durable") from e
 
     def commit(self):
-        """Make the lines after the committed count durable (fsync the journal and its directory again) and commit them; nothing when
-        every line is committed."""
+        """fsyncs the file and the directory again before it counts the lines a crash left."""
         self._guard()
         with self.dir.lock():
             view = self.read()
@@ -1074,9 +966,7 @@ class Journal:
             self._write_head(len(view.lines), view.digests[-1])
 
     def record(self, launch):
-        """Journal LAUNCH (a render-launch/1 of this envelope signed by this gate's key) durably; returns its entry. The same launch
-        again is the entry already there, made durable first if it is not yet committed (a retransmission); another launch for a journaled
-        attempt is refused (JOURNAL_CONFLICT)."""
+        """The entry of LAUNCH, durable. The same launch again is the entry already there; another for the same attempt is refused (JOURNAL_CONFLICT)."""
         try:
             validate_record(launch, "render-launch/1")
         except SchemaError as e:
@@ -1097,8 +987,6 @@ class Journal:
         return entry
 
 
-# =============================================================================================== the receipt verifier (section 12)
-
 HISTORY_PAGE = 100
 MAX_PAGES = 64                  # 4,096 receipts per envelope (section 9) in pages of 100 is 41 pages
 MAX_OUTPUT_BYTES = 256 << 20    # the output budget of one envelope (section 9): no slot is larger
@@ -1109,8 +997,7 @@ class _Malformed(Exception):
 
 
 def _check_history_page(answer):
-    """The receipts of a render-receipts/1 answer and its next_sequence, or _Malformed. Every entry must be an object with an integer
-    sequence before anything uses it for ordering or diagnostics (vector q14); next_sequence must be present, null or a positive integer."""
+    """(receipts, next_sequence), or _Malformed: every sequence must be an integer before anything uses it for ordering."""
     if not isinstance(answer, dict) or answer.get("answer") != "history":
         raise _Malformed("not a history page")
     if "history" not in answer or "next_sequence" not in answer:
@@ -1131,9 +1018,7 @@ def _is_int(v):
 
 
 def _needs_history(stream, held):
-    """True when the delivery cannot be taken in order onto HELD: some receipt's sequence lies beyond the next one. The gate then catches
-    up (rule 2 of section 11) by reading the history before it takes any receipt of the delivery. STREAM holds only receipts that passed
-    steps 1 to 3, so every sequence here is one the broker signed."""
+    """True when a receipt lies beyond the next sequence. STREAM holds only receipts that passed steps 1 to 3, so the broker signed every sequence here."""
     top = max(held) if held else 0
     for r in stream:
         s = r["sequence"]
@@ -1146,40 +1031,14 @@ def _needs_history(stream, held):
 
 
 def _b64_length(size):
-    """The length of the canonical padded base64 of SIZE bytes."""
     return 4 * ((size + 2) // 3)
 
 
 def verify_receipts(*, broker_public, envelope, journal, held, stream, history=None, delivered=(), known=None, want=None):
-    """qargi's checks of section 12 over the receipts of one delivery (STREAM, in the order they came), for the envelope ENVELOPE ({"id",
-    "sha256"}), the broker key BROKER_PUBLIC (32 bytes), the journal JOURNAL (attempt id -> {"launch_sha256", "request_sha256",
-    "intent_id", "generator_sha256"}) and HELD (sequence -> receipt already verified; updated in place with each receipt verified).
-    HISTORY is a callable from_sequence -> the broker's answer to render-receipts/1 (or raising BrokerUnreachable), or None when there is
-    no broker to ask. DELIVERED holds {"attempt_id", "slot", "body_b64"} of bytes the broker delivered. KNOWN (sequence -> receipt digest)
-    pins receipts the gate verified or saw before: a receipt at a pinned sequence must have that digest (RECEIPT_FORK). WANT is a sequence
-    the held chain must reach: when it is beyond the held head, the history is read even if the delivery has no gap, and a history that
-    does not reach it is RECEIPT_SEQUENCE_GAP.
-
-    Each receipt is checked in this order, and the first failure decides the code:
-      1 signature by the pinned broker key                    RECEIPT_BAD_SIGNATURE
-      2 schema and the invariants of section 4.7             RECEIPT_MALFORMED (a value off the wire rules is malformed before 1)
-      3 the envelope binding                                  ENVELOPE_DIGEST_MISMATCH
-      4 sequence: a held sequence with the same digest is an idempotent read, with another digest RECEIPT_FORK; the next sequence must
-        link to the previous receipt (RECEIPT_FORK); a later one is caught up from the history, every entry of every page going through
-        these same steps (the overlap with held receipts and any suffix included); a gap the history cannot fill is RECEIPT_SEQUENCE_GAP
-      5 the journal, for every receipt naming an attempt, a held one read again included: launch digest, declared body digest, intent
-        and pack hash                                                                 INTENT_MISMATCH
-    then 6: each delivered body rehashes to the latest receipt's output for its slot  OUTPUT_MISMATCH; its base64 length is compared with
-    the signed size before anything is decoded.
-
-    Steps 1 to 3 of a live receipt come before anything its sequence decides: the delivery is checked up to the first receipt that fails
-    them, and only the receipts before it can cause a history read. Those are taken (with the history they need) and the failing receipt's
-    code is the answer; a history that cannot be read or is malformed never takes the place of that code.
-
-    Returns {"verdict", "code", "at_sequence", "head", "send_stop"}: verdict ok or stopped-by-broker (the state of the latest verified
-    receipt, so an owner's reopening opens it again), stop (a check failed: send render-stop/1 with this code and at_sequence, which is
-    the offending sequence only when it is a valid positive wire integer, else null), or pending (the history could not be read because
-    the broker cannot be reached: nothing past the gap is taken, and no stop is sent). Never raises on what the broker sent."""
+    """The checks of section 12, in their order; the first failure decides the code: 1 signature, 2 schema, 3 envelope, 4 sequence (gaps filled from HISTORY),
+    5 journal, 6 delivered bytes. HELD is updated in place. A receipt that fails steps 1 to 3 is never taken, and a history that cannot be read never
+    replaces the code of a failing live receipt. KNOWN pins sequences to digests; WANT is a sequence that HELD must reach. Verdict: ok, stopped-by-broker,
+    stop (send render-stop/1), or pending (the broker cannot be reached: nothing of STREAM is taken). Never raises on what the broker sent."""
     return _verify(broker_public=broker_public, envelope=envelope, journal=journal, held=held, stream=stream, history=history,
                    delivered=delivered, known=known, want=want)[0]
 
@@ -1213,7 +1072,7 @@ def _verify(*, broker_public, envelope, journal, held, stream, history, delivere
         return None
 
     def take(r):
-        """Steps 1 to 5; None when R is held (taken now, or an idempotent read that agrees with the journal)."""
+        """Steps 1 to 5; None when R is held."""
         why = checked(r)
         if why:
             return why
@@ -1324,8 +1183,6 @@ def _verify(*, broker_public, envelope, journal, held, stream, history, delivere
     return result("ok")
 
 
-# =============================================================================================== the held chain
-
 HELD_NAME = "held.json"
 HELD_FORMAT = "qargi-render-held/2"
 STATE_LIMIT = 64 << 20          # 4,096 receipts of a few kilobytes each
@@ -1333,19 +1190,13 @@ STATE_NODES = 1 << 23
 
 
 class HeldChain:
-    """The receipts verified so far for one envelope, kept at ENVDIR/held.json: {"format", "envelope", "broker_key_id", "receipts"}.
-    Written whole and atomically after each verification that advances it; made, empty, with the envelope directory, so a missing file is a
-    loss, never a new envelope. Read back strictly: the wire rules and canonical form, the schema of every receipt and its invariants, the
-    envelope and the broker key, sequences 1 to n with each previous_sha256 the digest of the receipt before, and every receipt's
-    signature by the broker key. Any failure refuses the state (STATE_CORRUPT). The gate also compares it with the journal (Gate._load):
-    every receipt naming an attempt against its launch, and the heads and gaps the journal pins."""
+    """The receipts verified so far for one envelope. The file is made, empty, with the directory: a missing one is a loss (STATE_CORRUPT), never a new envelope."""
 
     def __init__(self, envdir, ref, broker_public):
         self.dir, self.ref, self.broker_public = envdir, ref, broker_public
         self.broker_key_id = C.key_id(broker_public)
 
     def load(self):
-        """sequence -> receipt."""
         where = os.path.join(self.dir.path, HELD_NAME)
         data = self.dir.read(HELD_NAME, limit=STATE_LIMIT, too_large=STATE_CORRUPT)
         if data is None:
@@ -1379,11 +1230,8 @@ class HeldChain:
         self.dir.write_atomic(HELD_NAME, C.canonical(rec))
 
 
-# =============================================================================================== the gate of one envelope
-
 class _View:
-    """The checked state of one envelope: JOURNAL (a JournalView), HELD (sequence -> receipt) and CATCH_UP (the highest sequence the
-    journal pins that the held chain has not reached, or None)."""
+    """CATCH_UP: the highest sequence the journal pins that the held chain has not reached, or None."""
     __slots__ = ("journal", "held", "catch_up")
 
     def __init__(self, journal, held, catch_up):
@@ -1403,21 +1251,11 @@ def _remove_dir(parent, name):
 
 
 class Gate:
-    """The gate for one owner-signed envelope and one broker. Its state lives in STATE/render-gate/envelopes/HEX (HEX the envelope's record
-    digest): the journal, its commitment and the held chain. The directory is made whole (the empty commitment and the empty held chain
-    written and fsynced in a temporary directory, renamed into place, the parent fsynced), so a directory that exists has both files.
-
-    Every method takes the envelope's lock and holds it through the request, the broker's reply and the checks of that reply, so nothing
-    is sent on a state another process is changing. No receipt and no byte reaches the caller before the checks of section 12 pass: launch,
-    retransmit, status, output and send_stop verify what the broker answers (receipts, history pages and output bytes) and return only
-    what passed. When a check fails, the gate journals the stop with its exact signed render-stop/1, sends it through the broker, and
-    raises OwnerAlert; until a verified stop receipt of the broker acknowledges it (same code, at_sequence and evidence), launch and
-    retransmit are refused. A gap the gate knows of (a pending catch-up, or a head the journal pins that the held chain lacks) is journaled
-    and refuses launch, retransmit and output until the history fills it."""
+    """The gate for one owner-signed envelope and one broker. A method that asks the broker holds the envelope's lock through the request,
+    the reply and its checks. When a check fails, the stop is journaled, then sent, then OwnerAlert raised. The state directory is renamed into place whole, so one that exists has all its files."""
 
     def __init__(self, key, envelope, broker_key, broker, state=None):
-        """KEY: this gate's GateKey. ENVELOPE: a record verify_envelope accepted. BROKER_KEY: the pinned broker key, {"key_id", "public"}
-        (public in base64); the envelope must name it, and a key of small order or not canonically encoded is refused. BROKER: a Broker."""
+        """ENVELOPE: a record verify_envelope accepted. BROKER_KEY: {"key_id", "public"} (base64), which the envelope must name."""
         public = C.b64decode_strict(broker_key["public"])
         if len(public) != 32 or C.key_id(public) != broker_key["key_id"]:
             raise ValueError("the pinned broker key's id is not its fingerprint")
@@ -1456,7 +1294,6 @@ class Gate:
 
     @classmethod
     def open(cls, key, envelope_data, owner_pin, broker_key, broker, state=None):
-        """verify_envelope, then the gate for it."""
         envelope = verify_envelope(envelope_data, owner_pin, key, broker_key_id=broker_key["key_id"])
         return cls(key, envelope, broker_key, broker, state)
 
@@ -1468,8 +1305,6 @@ class Gate:
 
     def __exit__(self, *exc):
         self.close()
-
-    # ------------------------------------------------------------------------------------------- the state
 
     def _load(self):
         with self.dir.lock():
@@ -1490,9 +1325,7 @@ class Gate:
         return {"sequence": max(held), "sha256": C.record_digest(held[max(held)])} if held else None
 
     def state(self):
-        """{"head": {"sequence", "sha256"} or None, "envelope_state": of the latest verified receipt, "qargi_stop": the first stop of the
-        gate's own not yet acknowledged ({"code", "at_sequence", "head"}) or None, "catch_up": the sequence the held chain must still reach
-        from the history, or None}."""
+        """{"head", "envelope_state", "qargi_stop": the first stop not yet acknowledged, "catch_up": the sequence the held chain must still reach}, None where absent."""
         v = self._load()
         stop = v.journal.stops[0] if v.journal.stops else None
         return {"head": self._head(v.held), "envelope_state": v.held[max(v.held)]["envelope_state"] if v.held else "open",
@@ -1509,14 +1342,9 @@ class Gate:
         if v.held and v.held[max(v.held)]["envelope_state"] == "stopped":
             raise GateError("ENVELOPE_STOPPED", "the latest verified receipt has the envelope stopped")
 
-    # ------------------------------------------------------------------------------------------- sending
-
     def launch(self, *, attempt_id, intent_id, operation, endpoint, body, worst_case_units, output_slots, medium, issued_at=None):
-        """Sign a launch, journal it (fsynced and committed) and only then send it, all under the envelope's lock. Refused when the gate
-        has a stop of its own the broker has not acknowledged (LAUNCH_REFUSED), a gap it has not caught up (CATCH_UP_REQUIRED) or the
-        latest verified receipt has the envelope stopped (ENVELOPE_STOPPED). Returns {"decision": gate_rule(...), "launch": the signed
-        record, "answer": the broker's answer once its receipts passed the checks (see _checked), or None}: an unreachable broker leaves the
-        launch journaled, to be retransmitted unchanged (retransmit). A failed check raises OwnerAlert."""
+        """{"decision", "launch", "answer"}. Journaled before it is sent: an unreachable broker (answer None) leaves it to be retransmitted unchanged. Refused with
+        LAUNCH_REFUSED, CATCH_UP_REQUIRED or ENVELOPE_STOPPED; a failed check raises OwnerAlert."""
         with self.dir.lock():
             v = self._load()
             self._may_send(v)
@@ -1527,8 +1355,7 @@ class Gate:
             return self._dispatch(record)
 
     def retransmit(self, attempt_id):
-        """Send the journaled launch of ATTEMPT_ID again, byte for byte the same record, under the same refusals as launch; a journal line
-        not yet committed is made durable first."""
+        """The same record byte for byte, under the same refusals as launch; a line not yet committed is made durable first."""
         with self.dir.lock():
             v = self._load()
             entry = v.journal.entries.get(attempt_id)
@@ -1546,9 +1373,7 @@ class Gate:
         return {"decision": gate_rule(True), "launch": record, "answer": self._checked(answer)}
 
     def _checked(self, answer):
-        """The broker's ANSWER once the receipts it carries passed the checks: {"answer", "code", "next_sequence" (those it has),
-        "receipts": the verified receipts ([] while a catch-up is pending), "verdict"}. Nothing else of the answer is passed on. An answer
-        that is not an object, or whose receipts are not a list, is RECEIPT_MALFORMED."""
+        """The receipts that passed and the verdict; of the rest only answer, code and next_sequence are passed on, which nothing signs."""
         stream = answer.get("receipts", []) if isinstance(answer, dict) else None
         verdict = self._audit(stream)
         self._alert_if_stop(verdict)
@@ -1558,7 +1383,6 @@ class Gate:
         return out
 
     def status(self, attempt_id, issued_at=None):
-        """render-status/1 from the held head; returns the checked answer (see _checked)."""
         with self.dir.lock():
             v = self._load()
             return self._checked(self.broker.status(build_status(self.key, self.ref, attempt_id, self._head(v.held), issued_at)))
@@ -1570,12 +1394,8 @@ class Gate:
         return outs[0] if outs else None
 
     def output(self, attempt_id, slot, issued_at=None):
-        """The bytes of SLOT of ATTEMPT_ID, released only once they match the latest verified receipt of the attempt. Refused before
-        anything is sent when a catch-up is pending (CATCH_UP_REQUIRED) or no verified receipt publishes the slot (OUTPUT_UNKNOWN). Any
-        receipts in the answer are checked first; then the answer must be an output of the slot asked for, its base64 of the length the
-        signed size gives, and its bytes must hash to the signed digest, or the gate stops (OUTPUT_MISMATCH, OwnerAlert). Returns
-        {"answer": "output", "output": {"slot", "body_b64", "sha256", "size", "media_type"} (the receipt's metadata, never the
-        broker's), "body": the bytes, "verdict"}; an unsigned error of the broker is returned as {"answer": "error", "code"}."""
+        """{"answer", "output" (the receipt's metadata, never the broker's), "body", "verdict"}, released only when the bytes match the signed receipt; else OwnerAlert.
+        An unsigned error of the broker is {"answer": "error", "code"}."""
         with self.dir.lock():
             v = self._load()
             if v.catch_up is not None:
@@ -1596,20 +1416,15 @@ class Gate:
                                                    "media_type": o["media_type"]},
                     "body": C.b64decode_strict(text), "verdict": verdict}
 
-    # ------------------------------------------------------------------------------------------- verifying
-
     def verify(self, stream, delivered=()):
-        """verify_receipts over STREAM and DELIVERED, with the journal, the held chain, the pins and the history read from the broker, under
-        the envelope's lock. Returns the verdict when it is ok, stopped-by-broker or pending; a stop raises OwnerAlert (see the class)."""
+        """The verdict when it is ok, stopped-by-broker or pending; a stop raises OwnerAlert."""
         with self.dir.lock():
             verdict = self._audit(stream, delivered)
             self._alert_if_stop(verdict)
             return verdict
 
     def _audit(self, stream, delivered=(), stop_reply=None):
-        """Under the lock: verify, then journal what it found before the state that depends on it: a new held head (the head line, then
-        held.json), a gap a pending catch-up leaves (the signed receipts seen beyond it), the acknowledgement of a stop, and a stop to raise
-        (its signed record). Sends nothing; returns the verdict."""
+        """Under the lock. The journal is written before the state that depends on it. Sends no stop, but may ask for the history."""
         v = self._load()
         held = dict(v.held)
         before = max(held) if held else 0
@@ -1637,9 +1452,8 @@ class Gate:
 
     @staticmethod
     def _acknowledgement(stop, held, stop_reply):
-        """The head of the verified broker receipt that acknowledges STOP, or None: a stop receipt by qargi with the stop's code,
-        at_sequence and evidence, later than the head the stop was raised at, or one the broker returned in its reply to this very stop
-        (an identical notice of a stop still unresolved returns the stored receipt)."""
+        """The head of the receipt that acknowledges STOP, or None: later than the head it was raised at, or returned in the reply to this very stop (the broker
+        returns the stored receipt for an identical notice)."""
         rec, floor = stop["record"], stop["head"] or 0
         reply = stop_reply[1] if stop_reply is not None and stop_reply[0] == stop["seq"] else ()
         for s in sorted(held):
@@ -1666,10 +1480,7 @@ class Gate:
             raise OwnerAlert(verdict, self._send_stops(verdict))
 
     def _send_stops(self, verdict=None):
-        """Under the lock: send every stop not yet acknowledged, in order, each the exact record journaled, and check each reply (which
-        records an acknowledgement, or a new stop that is not sent now). Returns {"stop": the record for VERDICT (else the first), "sent":
-        every stop reached the broker, "acknowledged": none is left, "failed": the verdict of a reply that failed the checks, or None}.
-        The broker's replies themselves are not passed on."""
+        """Under the lock, in order, each the exact record journaled. A new stop that a reply causes is not sent now. "failed": the verdict of a reply that failed."""
         stops = self.journal.read().stops
         mine = [s["record"] for s in stops if verdict is not None
                 and (s["record"]["code"], s["record"]["at_sequence"]) == (verdict["code"], verdict["at_sequence"])]
@@ -1690,13 +1501,11 @@ class Gate:
         return out
 
     def stop_request(self):
-        """The signed render-stop/1 of the gate's first stop not yet acknowledged, exactly as journaled, or None."""
         stops = self.journal.read().stops
         return stops[0]["record"] if stops else None
 
     def send_stop(self):
-        """Send every stop of the gate's own not yet acknowledged (see _send_stops); None when there is none. A reply that fails the checks
-        raises OwnerAlert."""
+        """None when there is none; a reply that fails the checks raises OwnerAlert."""
         with self.dir.lock():
             if not self.journal.read().stops:
                 return None

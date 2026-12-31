@@ -1,18 +1,6 @@
 #!/usr/bin/env python3
-"""`qargi tool lint FILE [--draft]`: the canonical review of one tool pack file, and with --draft the rules of a tool draft. It reads the one
-file and changes nothing, so it is open to a member, which checks the draft it writes in its clone with it (the DONE of a tool draft's task).
-
-  tool_lint.py FILE [--draft]
-
-FILE is opened without following a link and must be a regular file of one name. The review is the one of lib/packs_check.py (tool_review): the
-document's findings, write_ok, the tools and their policies, the endpoint, the vault bindings and the secrets, for a pack whose origin is not
-recorded (a tool that would run unattended needs a recorded listing). With --draft the rules every tool draft starts with, from a member, a
-registry or any other source (draft_problems): no vault binding (draft-binding), no write_ok (draft-write-ok) and every policy always_ask
-(draft-policy); each one broken is printed as its refusal. The owner adds a binding or raises a policy afterwards by an edit and a seal, whose
-review shows the change. Exit 0 when nothing fails, 1 when the review or a draft rule fails, 2 on a usage error.
-
-Library: draft_problems(doc) -> the codes of the draft rules the document breaks, in the order above; lib/packs_run_draft.py refuses an import
-from a run with the first of them."""
+"""`qargi tool lint FILE [--draft]`: the canonical review of one tool pack file, and with --draft the rules of a tool draft. It changes nothing, so it is open
+to a member. Exit 0 when nothing fails, 1 when the review or a draft rule fails, 2 on a usage error."""
 import os
 import stat
 import sys
@@ -25,9 +13,7 @@ VERB = "tool lint"
 
 
 def draft_problems(doc):
-    """The codes of the draft rules the tool document doc (a decoded JSON object) breaks: vault_ids holds anything but an empty list or null
-    (draft-binding), write_ok is there with any value but false or null (draft-write-ok), a tool's policy is anything but always_ask
-    (draft-policy). A document that is not an object, or whose tools are not a map, is left to the review, which fails it."""
+    """The codes the document breaks, in the order lib/packs_run_draft.py refuses by. A document that is no object, or whose tools are no map, is left to the review."""
     if not isinstance(doc, dict):
         return []
     found = []
@@ -42,7 +28,6 @@ def draft_problems(doc):
 
 
 def tool_name(path, doc):
-    """The name the messages give the tool: its document's name when that is a pack name, else the file's name without .tool.json or .json."""
     import packs_check as C
     n = doc.get("name") if isinstance(doc, dict) else None
     if isinstance(n, str) and C.TOOL_NAME.match(n):
@@ -55,7 +40,7 @@ def tool_name(path, doc):
 
 
 def plain_file(path):
-    """None when path is a regular file of one name (not followed if it is a link), else what it is."""
+    """None when path is a regular file of one name (no link), else what it is."""
     try:
         st = os.lstat(path)
     except OSError as e:
@@ -92,7 +77,7 @@ def main(argv=None):
         if not refusal.clean_text(name):
             name = "?"
         for code in draft_problems(doc):
-            # a literal refusal.refuse("CODE", ...) for each code (the lint of lib/refusal.py reads them)
+            # a literal refusal.refuse("CODE", ...) for each code: the lint of lib/refusal.py reads them
             if code == "draft-binding":
                 refusal.refuse("draft-binding", [("verb", VERB), ("tool", name)])
             elif code == "draft-write-ok":
