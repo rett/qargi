@@ -205,7 +205,10 @@ full | par | 950 | 59 | bash tests/test_install_runtimes.sh | install.sh lib/ins
 full | par | 300 | 60 | bash tests/test_install_shows.sh | install.sh lib/install_record.py Makefile tests/hermetic.py lib/providers/*.json lib/gitleaks.py
 fast | par | 300 | 2 | python3 tests/test_install_record.py | lib/install_record.py
 fast | par | 300 | 2 | python3 tests/test_instance_id.py | lib/instance_id.py
-full | par | 1350 | 188 | bash tests/test_project.sh | lib/project.sh lib/owned_refs.py
+full | par | 500 | 39 | bash tests/test_project.sh validate | lib/project.sh lib/owned_refs.py
+full | par | 600 | 52 | bash tests/test_project.sh set | lib/project.sh lib/owned_refs.py
+full | par | 900 | 80 | bash tests/test_project.sh env | lib/project.sh lib/owned_refs.py
+full | par | 300 | 17 | bash tests/test_project.sh link | lib/project.sh lib/owned_refs.py
 full | par | 300 | 63 | bash tests/test_project_remove.sh | lib/project.sh lib/project_remove.py lib/project_link.py lib/suite_env.py lib/refusals.json lib/refusal.py lib/guard.py lib/commands.py lib/help.py tests/fixtures.sh tests/handseal.py
 fast | par | 300 | 4 | bash tests/test_project_profile.sh | lib/project_profile.py
 # tests/test_local.sh runs as four parts beside the pool (PART: clean, refs, list, saved; see the header of the file), the longest step when it was one: 1031 s

@@ -28,7 +28,10 @@
 244 bash tests/test_medium.sh
 201 bash tests/test_no_default_provider.sh
 451 bash tests/test_marshal_handoff.sh
-447 bash tests/test_project.sh
+93 bash tests/test_project.sh validate
+123 bash tests/test_project.sh set
+192 bash tests/test_project.sh env
+42 bash tests/test_project.sh link
 743 python3 tests/test_member_skills.py
 264 bash tests/test_run_options.sh
 194 bash tests/test_fverify.sh
