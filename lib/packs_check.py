@@ -38,6 +38,9 @@ pack (the approval hash of the library is stored with every pack, so it may not 
   packs_check.py stale SHIPPED PACKS          one line per skill of the baseline in SHIPPED (a packs/ directory: baseline.json, skills/NAME) whose copy in
                                               the library PACKS differs from the shipped pack, naming it and the command that takes the shipped text
                                               (`skill check` and `upgrade` print them). Reads only; exit 0
+  packs_check.py shipped SHIP PACKS           stdin: "KIND<TAB>NAME<TAB>COMPAT" lines, the packs of the baseline in SHIP (a packs/ directory). stdout, a line for each: "ok HASH
+                                              OLD" for a pack that passes its review, with the hash packs_txn.py hash gives it and the one hash gives the copy
+                                              in the library PACKS (- for none), else "no": the caller then asks one by one, for the message. Exit 0
   packs_check.py toollist LISTING PATH        the tool_list for the tool pack file PATH from the server's own tool listing in the file LISTING (an MCP
                                               tools/list result), as compact sorted JSON: what the record keeps and the content hash covers. Exit 1
                                               and the reason on stderr when LISTING is no such listing. No server is contacted
@@ -1240,6 +1243,22 @@ def rows(packs, outfile):
     return 0
 
 
+def shipped(ship, packs):
+    """The facts `packs seed` needs of each pack of the baseline, in one process (the docstring of the file: shipped)."""
+    dirs = {"skill": "skills", "medium": "media", "generator": "generators"}
+    for line in sys.stdin:
+        answer = "no"
+        try:
+            kind, name, compat = line.rstrip("\n").split("\t")
+            d, lib = (os.path.join(top, dirs[kind], name) for top in (ship, packs))
+            if re.fullmatch(r"[a-z0-9][a-z0-9-]*", name) and review(kind, d, compat)[1] == 0:
+                answer = "ok %s %s" % (content_hash(d, quiet=False, compat=compat, bind_exec=True), content_hash(lib) if os.path.exists(lib) else "-")
+        except Exception:                    # whatever it was: the caller's own question about this pack says it
+            answer = "no"
+        out(answer + "\n")
+    return 0
+
+
 def audit(packs, cc, scan, outfile):
     with open(scan, encoding="utf-8", errors="surrogateescape") as f:
         found = json.load(f)
@@ -1279,6 +1298,8 @@ def main(argv):
             return filt(*argv[1:])
         if verb == "rows" and len(argv) == 3:
             return rows(*argv[1:])
+        if verb == "shipped" and len(argv) == 3:
+            return shipped(*argv[1:])
         if verb == "audit" and len(argv) == 5:
             return audit(*argv[1:])
         if verb == "hash" and (len(argv) == 2 or (len(argv) == 3 and argv[2] == "--bind-exec")):
@@ -1327,7 +1348,7 @@ def main(argv):
     except IndexError:
         pass
     print("usage: packs_check.py check KIND PACKS NAME... | list KIND PACKS [--attached TEXT --label P/R] | filter PROJECT SURFACES PACKS CONF | "
-          "rows PACKS OUTFILE | audit PACKS CCINPUTS SCAN OUTFILE | hash PATH [--bind-exec] | exec PATH | review KIND PATH [OPTIONS] | toolmsgs PATH [TOOL_LIST] | skillmsgs PATH | stale SHIPPED PACKS | toollist LISTING PATH", file=sys.stderr)
+          "rows PACKS OUTFILE | audit PACKS CCINPUTS SCAN OUTFILE | hash PATH [--bind-exec] | exec PATH | review KIND PATH [OPTIONS] | toolmsgs PATH [TOOL_LIST] | skillmsgs PATH | stale SHIPPED PACKS | shipped SHIP PACKS | toollist LISTING PATH", file=sys.stderr)
     return 2
 
 
