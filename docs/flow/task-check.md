@@ -72,8 +72,8 @@ new one and the reason, and `feature merge` and the plans of `feature finish` an
 other command stands in for it on the same content (`task-check-kept`): commit a fix, which is new content, and check that. Every exit status but 0 is
 such a failure, also one that the sandbox caused: when the check needs a tool or a cache, show it with a profile, as below. The same goes for 127 and 126,
 with which the shell says that a program was not found or could not be run: the message says so, and it counts as a failure, since a program of the task can
-end the same way. A typing error in a check therefore costs a commit with other content, and the owner's words at the finish, also for cloud work: try the
-command first. A reason is recorded with the verdict or not at all: `--why` is refused for a command that passed on the same content without one.
+end the same way. A typing error in a check therefore costs a commit with other content, and the owner's words at the finish, also for cloud work:
+[try the command first](#try-a-command-first). A reason is recorded with the verdict or not at all: `--why` is refused for a command that passed on the same content without one.
 These are the lead's acts; a member is refused.
 
 A replaced check counts as a weaker one, also when the new command passed and the content had changed. So `feature finish` of a feature that holds such a
@@ -92,7 +92,9 @@ of its own gate, and a commit made by hand on a feature, release or hotfix branc
 ## The sandbox
 
 The check runs in the [sandbox of the gate](gate.md#steps-and-the-sandbox), always. In it are the programs of the system, the clone, an empty home
-directory and an empty `TMPDIR`; there is no network, and nothing of your files can be read or changed. A check that needs more has to be made to run there:
+directory and an empty `TMPDIR`; there is no network, and nothing on the machine can be changed. Hidden are your home directory, the temporary and runtime directories (`/tmp`, `/run` and
+their like), qargi's own state and configuration, and the work trees of the repository. A file that lies elsewhere (`/srv`, a second disk) and that your user
+can read can be read by the check too. A check that needs more has to be made to run there:
 
 | The check needs | What to do |
 |---|---|
@@ -100,6 +102,27 @@ directory and an empty `TMPDIR`; there is no network, and nothing of your files 
 | tools or a module cache in the home directory | show them read-only with a sandbox profile, as below |
 | files that a build makes | let the check build them: the clone has the committed files only |
 | a terminal | nothing: the check can make pseudo-terminals of its own |
+
+### Try a command first
+
+A command that passes in your shell can fail in the sandbox, and that verdict is final for the content. Try it on a scratch branch whose one commit has
+other content than the task, in the repository of the project:
+
+```sh
+git worktree add -b lead/try ../try feature/NAME
+cd ../try
+git merge --squash agent/SLUG        # only when the task has work already
+date > try.txt
+git add try.txt
+git commit -m "Try the check"
+cd -
+qargi review done --branch lead/try --done 'COMMAND'
+git worktree remove --force ../try
+git branch -D lead/try
+```
+
+The verdict belongs to that content and says nothing about the task's. The task's work is squashed because a branch that holds the commits of a run takes no
+command but the check of that run. For another try after a failure take another branch name (`lead/try2`): on the same one a new command needs `--why`.
 
 ### A profile for the project
 
@@ -127,7 +150,8 @@ The owner approves the content of the file, not only its name: the answers keep 
 built-in profile.
 
 The profile decides what a check can see, so the answer is one of the project's checks: `project set` prints a plan and asks for the owner's words, as for
-`test_command`. A built-in profile that shows no more than the stored one (`default` for `terminal`, or either in place of a profile of yours, unless
+`test_command`. The plan shows what the profile gives a check: each folder with its mode, the variables with their values, and the terminal. So put no secret
+into `env.set`. A built-in profile that shows no more than the stored one (`default` for `terminal`, or either in place of a profile of yours, unless
 that one is stricter) needs neither. A member cannot set it.
 
 `binds` are sorted by path, `env.set` by name, and the file is one line without spaces, as the command writes it. Every path must exist. Without the answer

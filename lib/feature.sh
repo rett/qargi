@@ -276,9 +276,9 @@ open_run_gate() {
   refuse feature-runs-open verb="feature finish" count="$n" runs="$(IFS=,; echo "${names[*]}")"
   DRY_INDEP=''
 }
-# finishable_gate HEAD -> the checks of `feature finish` that need no suite, made by `feature verify` before anything is made, sent or queued: a pass of a head that
-# finish would refuse today cannot be used. Each check reads what finish reads, in finish's order: the open runs of the feature (feature-runs-open), the graft file
-# (finish-graft-file), for a join the checks of its members (join_ready_lines), a draft the feature adds against develop (draft-not-mergeable; a diff that cannot be
+# finishable_gate HEAD -> the checks of `feature finish` that need no suite, made by `feature verify` before anything is made, sent or queued: a pass of a head
+# that finish refuses cannot be used. Each check reads what finish reads, in finish's order: the open runs of the feature (feature-runs-open), the graft file
+# (finish-graft-file), for a join the checks of its members (join_ready_lines), the task checks (task_check_rows), a draft against develop (draft-not-mergeable; a diff that cannot be
 # listed fails the check, as it stops finish), duplicate changelog item numbers (changelog-numbers), under
 # review.trailer_policy reject a refused attribution line in a commit no long-lived branch holds (finish-trailer-rejected), develop inside the head, read with replace objects off
 # (develop-not-contained), origin's develop inside develop, asked live with ls-remote (finish-develop-behind-origin; an origin that cannot be asked is a note, as

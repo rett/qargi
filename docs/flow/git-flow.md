@@ -130,7 +130,8 @@ refusal changes nothing.
    pass counts only for the tree it ran on: a change that the review asks for after the run makes the run void. A finish
    without the owner's words needs both ([Without your words](#without-your-words)); one with them asks for the passing run only.
    Before it takes the slot of the queue (and, with `--on`, before anything is sent) `feature verify` makes the checks of
-   `feature finish` that need no run, in finish's order: no open run of the feature, no graft file, no draft (a diff that cannot be
+   `feature finish` that need no run, in finish's order: no open run of the feature, no graft file, no work of a run without a
+   passing [task check](task-check.md) and no failed one that nothing cleared, no draft (a diff that cannot be
    listed fails the check, as it stops finish), no duplicate changelog numbers, develop inside the head (read with replace objects
    off), origin's develop inside develop (asked with `ls-remote`; an origin that cannot be asked is a note), no history of a
    detached branch, and no replace ref of the head. While a finish that was cut off waits to be completed, only the graft file and
@@ -752,7 +753,7 @@ qargi feature sync pair && qargi feature verify pair && qargi feature finish pai
 ## Without your words
 
 `qargi feature finish NAME --plan TOKEN`, with no `--approved`, merges the feature, pushes develop and removes the branch when all of these hold. The gates of every finish come first, and
-refuse with words too: the plan token, a pass of the whole suite at the head, no open run, develop and origin where the plan saw them, the tree of the merge, the secret scan.
+refuse with words too: the plan token, a pass of the whole suite at the head, no open run, a passing [task check](task-check.md) for the work of every run and no failed one that nothing cleared, develop and origin where the plan saw them, the tree of the merge, the secret scan.
 
 | Condition | Holds when |
 |---|---|

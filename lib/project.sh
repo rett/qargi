@@ -1245,14 +1245,18 @@ check_member_refuse() {
 }
 # check_answer_gate NAME PATH NEWFILE VERB: returns 1 for a change unless $PLAN_ARG is the token of the four rows and $APPROVED holds the owner's words.
 check_answer_gate() {
-  local tok
+  local tok box=''
   check_rows "$3" "$PROJ_DIR/$1.json" || { echo "qargi: the checks of $1 could not be compared; nothing changed" >&2; return 1; }
   [ -n "$CHECK_CHANGES" ] || return 0
   check_member_refuse "$4" "$2" "$1"
   tok=$({ printf '%s\n%s\n' "$1" "$2"; cut -f1-3 <<<"$CHECK_ROWS"; } | plan_token --basis "project:name path:name checks:name" --verb "project $4" --target "$1:$2")
   if [ -n "$APPROVED" ] && [ -n "$tok" ] && [ "${PLAN_ARG:-}" = "$tok" ]; then return 0; fi
+  if grep -q $'^task_check\t.*\tchanged$' <<<"$CHECK_ROWS"; then
+    box=$(python3 -I "$OWNER_PY" sandbox-shown "$3") || { echo "qargi: what the sandbox profile gives a check could not be shown; nothing changed" >&2; return 1; }
+  fi
   echo "plan: project $4 $1 $2 changes the checks of $1 (what a whole-suite run of a feature or a release runs, and the sandbox of the task check):"
   awk -F'\t' '{ if ($4 == "unchanged") printf "  %s: %s (unchanged)\n", $1, $3; else printf "  %s: %s -> %s\n", $1, $2, $3 }' <<<"$CHECK_ROWS"
+  [ -z "$box" ] || sed 's/^/  /' <<<"$box"
   echo "qargi: check-answer-unapproved: $2 would change the checks of $1 ($(awk -F'\t' '$4 == "changed" { printf "%s%s", (n++ ? ", " : ""), $1 }' <<<"$CHECK_ROWS")); a change takes a plan token and the owner's words; nothing changed" >&2
   if [ -n "$PLAN_ARG$APPROVED" ]; then echo "qargi: the plan token or the approval given does not cover this change (both --plan and --approved are needed, and the token is for these values). A set of a whole object that also changes an answer with a plan of its own is made one answer at a time" >&2; fi
   if [ "$4" = set ]; then echo "plan token: $tok   (apply with: qargi project set $1 $2 VALUE --plan $tok --approved \"<the owner's words>\")"
