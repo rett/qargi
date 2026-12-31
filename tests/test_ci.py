@@ -99,8 +99,13 @@ def shell_parts(source):
     return used
 
 
+def shell_sections(source):
+    """The names a shell test asks its function sec for, in the order of the file."""
+    return re.findall(r"^\s*if sec ([a-z0-9]+);", source, re.M)
+
+
 def split_problems(manifest, read):
-    """Messages for test files run in parts: every class or declared part is named by exactly one step, and a step names nothing else."""
+    """Messages for test files run in parts: every class, declared part or section is named by exactly one step, and a step names nothing else."""
     alone, parts = set(), {}
     for line in manifest.splitlines():
         if not line.strip() or line.lstrip().startswith("#"):
@@ -123,6 +128,23 @@ def split_problems(manifest, read):
             want, what = case_classes(read(path)), "class"
         else:
             m = re.search(r'^PARTS="([^"]*)"', read(path), re.M)
+            sections = shell_sections(read(path))
+            if sections:   # comma lists: the only argument, or the second one, of the one part that has the sections
+                lists = [s[-1].split(",") for s in steps if len(s) == (2 if m else 1)]
+                held = sorted({s[0] for s in steps if m and len(s) == 2})
+                if m and len(held) != 1:
+                    problems.append("%s: sections are named for %d parts, not one" % (path, len(held)))
+                steps = [s for s in steps if m and len(s) != 2] + [[h] for h in held] + [s for s in steps if not m and len(s) != 1]
+                given = [n for l in lists for n in l]
+                for n in sorted(set(sections) | set(given)):
+                    if n not in sections:
+                        problems.append("%s: a step names %s, which is no section of the file" % (path, n))
+                    elif given.count(n) != 1 or sections.count(n) != 1:
+                        problems.append("%s: the section %s is named by %d steps, not exactly one" % (path, n, given.count(n)))
+                if not m:
+                    problems += ["%s: a step names %s, not one list of sections" % (path, " ".join(s)) for s in steps]
+                    continue
+                named = [w for s in steps for w in s]
             if not m:
                 problems.append('%s is run in parts but declares no PARTS="..." line' % path)
                 continue
@@ -1033,6 +1055,8 @@ class Manifest(unittest.TestCase):
             "tests/test_t.sh": 'PARTS="a b"\nif part a; then :; fi\nif part bb; then :; fi\n',
             "tests/test_m.sh": 'PARTS="main x-a x-b"\ncase $PART in all|x-a) f;; esac\nif [ "$PART" != main ]; then :; fi\n'
                                'if [ "$PART" = x-b ]; then :; fi\n',
+            "tests/test_l.sh": 'if sec 1; then :; fi\nif sec 2; then :; fi\nif sec 3; then :; fi\n',
+            "tests/test_pl.sh": 'PARTS="x y"\nif part x; then :; fi\nif part y; then\n  if sec a; then :; fi\n  if sec b; then :; fi\nfi\n',
         }
         row = "full | par | 60 | 1 | %s\n"
         check = lambda *cmds: split_problems("".join(row % c for c in cmds), files.__getitem__)
@@ -1051,6 +1075,15 @@ class Manifest(unittest.TestCase):
                          ["tests/test_t.sh: the file selects the part bb, which PARTS does not declare (it runs in no step)",
                           "tests/test_t.sh: PARTS declares b, which the file never selects (its step would test nothing)"])
         self.assertEqual(check("bash tests/test_m.sh main", "bash tests/test_m.sh x-a", "bash tests/test_m.sh x-b"), [])
+        self.assertEqual(check("bash tests/test_l.sh 1,3", "bash tests/test_l.sh 2"), [])
+        self.assertEqual(check("bash tests/test_l.sh 1,2", "bash tests/test_l.sh 2,4"),
+                         ["tests/test_l.sh: the section 2 is named by 2 steps, not exactly one",
+                          "tests/test_l.sh: the section 3 is named by 0 steps, not exactly one", "tests/test_l.sh: a step names 4, which is no section of the file"])
+        self.assertEqual(check("bash tests/test_l.sh 1,2,3", "bash tests/test_l.sh 1 2"), ["tests/test_l.sh: a step names 1 2, not one list of sections"])
+        self.assertEqual(check("bash tests/test_pl.sh x", "bash tests/test_pl.sh y a", "bash tests/test_pl.sh y b"), [])
+        self.assertEqual(check("bash tests/test_pl.sh y a"), ["tests/test_pl.sh: the section b is named by 0 steps, not exactly one",
+                                                              "tests/test_pl.sh: the part x is named by 0 steps, not exactly one"])
+        self.assertEqual(check("bash tests/test_pl.sh x a", "bash tests/test_pl.sh y b"), ["tests/test_pl.sh: sections are named for 2 parts, not one"])
         # a step with arguments repeats a selection of the file
         self.assertEqual(check("python3 tests/test_u.py", "python3 tests/test_u.py One", "bash tests/test_s.sh", "bash tests/test_s.sh a"), [])
 
