@@ -1,5 +1,5 @@
 # shellcheck shell=bash source=../lib.sh
-# Group M of the check-record/1 conformance suite: merge (spec 11.3 and 12; fixtures-plan section 17). M01 to M52, M05b, M05c and M07b; M14 is
+# Group M of the check-record/1 conformance suite: merge (spec 11.3 and 12; fixtures-plan section 17). M01 to M54, M05b, M05c and M07b; M14 is
 # M14a and M14b. ERRATA.md E6 says which of them differ from the plan or go beyond it.
 #
 # Setup of every fixture (m_setup): the repository of mkfixrepo, branch refs/heads/dev at D = S1 (it holds the trust set of B0), branch
@@ -1227,8 +1227,8 @@ fx_M47() {
 }
 
 # M48 (condition 6) feat is one commit on dev and has its own pass: the merge commit would have its tree and base, and `merge` lands only what it
-# tested, so `refused`. The message names two ways, and both end with a commit that CI accepts, in the ledger of that pass and in another one.
-# When the pass was made without --remote, the run that the message names brings it there.
+# tested, so `refused`. Landing the branch commit, or a merge commit made and gated by hand, ends with a commit that CI accepts, in the ledger of that
+# pass and in another one. When the pass was made without --remote, a run with other checks brings it there.
 fx_M48() {
   local n
   m_setup_k
@@ -1252,7 +1252,7 @@ fx_M48() {
   for n in "$L $KEY" "$L2 $KEY2"; do
     m_merge --ledger "${n% *}" --key "${n#* }" --remote "$REM"
     m_expect_refused
-    grep -qF "git update-ref refs/heads/dev $F $D" "$ERR" && grep -qF 'gate run --remote' "$ERR" || fail "the message does not name the two ways: $(cr_tail "$ERR")"
+    grep -qF "git update-ref refs/heads/dev $F $D" "$ERR" || fail "the message does not name the way to land: $(cr_tail "$ERR")"
     [ "${n% *}" = "$L" ] || expect_eq "$(ledger_files "$L2")" "" "the records of the other ledger"
   done
   for n in "$L $KEY" "$L2 $KEY2"; do
@@ -1264,7 +1264,7 @@ fx_M48() {
 }
 
 # M49 (condition 10) the pass of the branch commit of M48 reaches the ref while the merge runs its step: `refused`, the records are held back, and
-# CI still accepts the branch commit. The message does not name the run on a merge commit, which would find the pass of this merge.
+# CI still accepts the branch commit. Its pass is one of other checks than those of the merge, so the message gives no command to land it.
 # Both know an earlier record of the tree, so that no late root is the reason.
 fx_M49() {
   local dur y; dur=$(cr_dur 6)
@@ -1286,7 +1286,7 @@ fx_M49() {
   gate_wait m
   m_expect_refused
   expect_eq "$(m_tip)" "$TIP" "the record ref"
-  grep -qF "git update-ref refs/heads/dev $F $D" "$ERR" && ! grep -qF -e '--no-ff' "$ERR" || fail "the message: $(cr_tail "$ERR")"
+  m_ways
   expect_eq "$(m_ci "$F")" accepted "CI on the branch commit"
 }
 
@@ -1353,28 +1353,22 @@ SH
   done
 }
 
-# m_ways COMMIT RUN: the merge was refused, and its message names one way to land, COMMIT; RUN is the commit of the `gate run` that it names first, or
-# nothing. Both commands work, and CI accepts COMMIT afterwards.
+# m_ways [COMMIT]: the merge was refused, and its message has one command, which lands COMMIT, or none. The command works.
 m_ways() {
-  local run land
+  local land
   m_expect_refused
-  run=$(grep -o "gate run --commit [0-9a-f]* --remote $REM --checks FILE" "$ERR")
-  expect_eq "$run" "${2:+gate run --commit $2 --remote $REM --checks FILE}" "the run that the message names"
-  land=$(grep -o "git update-ref refs/heads/dev [0-9a-f]* [0-9a-f]*" "$ERR")
-  expect_eq "$land" "git update-ref refs/heads/dev $1 $D" "the way to land"
-  if [ -n "$2" ]; then
-    gate run --commit "$2" --remote "$REM" --checks "$W/checks-c"
-    expect_status 0 pass
-  fi
+  ! grep -q 'gate run' "$ERR" || fail "the message names a run: $(cr_tail "$ERR")"
+  land=$(grep -o 'git update-ref refs/heads/dev [0-9a-f]* [0-9a-f]*' "$ERR")
+  expect_eq "$land" "${1:+git update-ref refs/heads/dev $1 $D}" "the way to land"
   # shellcheck disable=SC2086
-  cr_git -C "$REPO" ${land#git } || fail "the command does not work: $land"
-  expect_eq "$(m_ci "$1")" accepted "CI on the commit that the message names"
+  [ -z "$land" ] || cr_git -C "$REPO" ${land#git } || fail "the command does not work: $land"
+  m_expect_dev "${1:-$D}"
 }
 
-# M52 (condition 6) as M48, with every state of the records: the commit that the message names can be landed. M's records are on the ref after a merge
-# whose merger refused, so CI refuses the branch commit; or in the ledger only; or there are none, and the branch commit's are on the ref or not.
+# M52 (condition 6) as M48, with every state of the records: the message names a commit only when it can be landed. M's records are on the ref after a
+# merge whose merger refused, so CI refuses the branch commit; or only the ledger has a pass, which a run with other checks brings to the ref.
 fx_M52() {
-  local part
+  local part c
   m_setup_k
   mkremote || fail "mkremote failed"
   mkchecks 'a true\n' "$W/checks-a"; mkchecks 'a true\n# b\n' "$W/checks-b"; mkchecks 'a true\n# c\n' "$W/checks-c"
@@ -1383,26 +1377,64 @@ fx_M52() {
     rm -rf "$L" "$W/marker" "$W/merger.log"
     cr_git -C "$REM" update-ref -d "refs/check-record/1/$T"
     m_refs "$D" "$F"
+    c=$F
     case $part in
       ref) m_merger refusing; m_merge --remote "$REM"; expect_status 1 refused ;;
       ledger) m_offline "$CHECKS" ;;
       branch-ref) gate run --commit "$F" --checks "$CHECKS" --remote "$REM"; expect_status 0 pass ;;
       *) gate run --commit "$F" --checks "$CHECKS"; expect_status 0 pass ;;
     esac
-    case $part in ref|ledger) M=$(m_subjects); gate run --commit "$F" --checks "$W/checks-b"; expect_status 0 pass ;; esac
+    case $part in ref|ledger) c=$(m_subjects); gate run --commit "$F" --checks "$W/checks-b"; expect_status 0 pass ;; esac
     rm -f "$W/marker" "$W/merger.log"
     m_merger conforming
-    if [ "$part" = ledger ]; then
-      m_merge --remote "$FX/gone.git"
-      m_expect_refused
-      ! grep -q 'update-ref\|gate run' "$ERR" || fail "a command although the remote cannot be read: $(cr_tail "$ERR")"
+    m_merge --remote "$FX/gone.git"
+    m_ways
+    if [ "$part" = branch-ledger ]; then
+      m_merge
+      m_ways "$F"
+      m_refs "$D" "$F"
+    fi
+    if [ "$part" = ledger ] || [ "$part" = branch-ledger ]; then
+      m_merge --remote "$REM"
+      m_ways
+      gate run --commit "$c" --checks "$W/checks-c" --remote "$REM"
+      expect_status 0 pass
     fi
     m_merge --remote "$REM"
-    case $part in
-      ref) m_ways "$M" "" ;;
-      ledger) m_ways "$M" "$M" ;;
-      branch-ref) m_ways "$F" "" ;;
-      *) m_ways "$F" "$F" ;;
-    esac
+    m_ways "$c"
+    expect_eq "$(m_ci "$c")" accepted "CI on the commit that the message names ($part)"
   done
+}
+
+# M53 (condition 6) the branch commit has a pass of other checks than those of the merge, which it would fail: the message gives no command to land it.
+fx_M53() {
+  local r
+  m_setup_k
+  mkremote || fail "mkremote failed"
+  mkchecks 'a true\n' "$W/checks-weak"; mkchecks 'a false\n'
+  gate run --commit "$F" --checks "$W/checks-weak" --remote "$REM"
+  expect_status 0 pass
+  m_merger conforming
+  for r in "" "$REM"; do
+    m_merge ${r:+--remote "$r"}
+    m_ways
+    grep -qF "$(digest "$W/checks-weak")" "$ERR" || fail "the message does not name the other checks: $(cr_tail "$ERR")"
+  done
+}
+
+# M54 (condition 6) the ledger has the pass of the branch commit, and the ref names somebody else's merge commit: neither commit can be landed, and a run on
+# one of them is `refused`, so the message has no command and names the third commit.
+fx_M54() {
+  m_setup_k
+  mkremote || fail "mkremote failed"
+  mkchecks 'a true\n'
+  m_other
+  gate run --commit "$X" --checks "$CHECKS" --ledger "$L2" --key "$KEY2" --remote "$REM"
+  expect_status 0 pass
+  gate run --commit "$F" --checks "$CHECKS"
+  expect_status 0 pass
+  m_merger conforming
+  m_merge --remote "$REM"
+  m_ways
+  grep -qF "$X" "$ERR" || fail "the message does not name the third commit: $(cr_tail "$ERR")"
 }

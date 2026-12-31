@@ -238,41 +238,38 @@ class Merge:
                'what is merged: a new commit on either branch gives a new key' % (where, S, M, min(subjects[S]), first + (way or 'To go on, '))
 
     def branch_tested(self, g, subjects, S, M, where):
-        """other_commit for the commit S of an up-to-date branch, which is part of M. Every command in it has to work as things are: a `gate run
-        --remote` on S is refused once a record names M, one on a merge commit writes nothing when the ledger has a verdict of M, and CI refuses S
-        while the record ref names M."""
-        out = '%s has a record of the commit %s, which is part of the merge commit %s and has its tree and base (checks digest %s). This verb lands only a ' \
-              'commit that it tested itself. ' % (where, S, M, min(subjects[S]))
-        land = 'move the target to it: git update-ref %s %%s %s' % (self.into, self.base)
-        by_hand = 'Or make the merge commit with git merge --no-ff on a branch of its own at %s, gate it with `qargi gate run%s`, and move the target to ' \
-                  'that. ' % (self.base, '' if g.remote is None else ' --remote %s' % g.remote)
-        end = 'A new commit on either branch gives a new key'
-        mine = self.G.CR.subject_commits(g.ledger, g.tree, g.base, g.env, skip=True)
-        if g.remote is None:
-            return out + 'When %s has its pass, %s. ' % (S, land % S) + ('' if M in mine else by_hand) + end
+        """other_commit for the commit S of an up-to-date branch, which is part of M. The refusal stands whatever goes wrong while this text is made."""
         try:
-            there, S_ok, M_ok = self.on_remote(g, S, M)
-        except (self.G.RemoteError, self.G.CR.UsageError, ValueError, OSError) as e:
-            return out + 'What CI accepts on %s cannot be told now (%s), so call again when it can' % (g.remote, e)
-        if S_ok:
-            return out + 'CI accepts %s with the records on %s (checks digest %s), so %s. ' % (S, g.remote, S_ok, land % S) + ('' if M in mine else by_hand) + end
-        if M in there:
-            return out + 'CI refuses %s while the record ref of %s names %s, and ' % (S, g.remote, M) + \
-                ('accepts that one (checks digest %s), so %s. ' % (M_ok, land % M) if M_ok else 'does not accept that one either as things are. ') + end
-        c = S if set(mine) | set(there) <= {S} else M
-        return out + 'CI does not accept %s with the records on %s. When its pass was made without --remote, a passing `qargi gate run --commit %s --remote ' \
-                     '%s --checks FILE`, FILE being one with no verdict yet, brings it there. Then %s. ' % (S, g.remote, c, g.remote, land % c) + end
+            why, c = self.landable(g, S, M)
+        except Exception as e:
+            why, c = 'What can be landed cannot be told now (%s)' % e, None
+        return '%s has a record of the commit %s, which is part of the merge commit %s and has its tree and base (checks digest %s). This verb lands only a ' \
+               'commit that it tested itself. %s%s. A new commit on either branch gives a new key' \
+               % (where, S, M, min(subjects[S]), why, ', so move the target to it: git update-ref %s %s %s' % (self.into, c, self.base) if c else
+                  '. The ways on are in docs/flow/gate.md, "When the source is up to date and was gated itself"')
 
-    def on_remote(self, g, S, M):
-        """(the commits that the record ref names under (T, O, env) now, a checks digest with which CI accepts S, one with which it accepts M)."""
-        CR = self.G.CR
+    def landable(self, g, S, M):
+        """(what is the case, the commit of S and M that has its pass under the checks and env of this call, or None)."""
+        CR, D = self.G.CR, g.key.digest
+        if g.remote is None:
+            res = CR.verify_key(g.ledger, g.key, g.trust, objects=self.repo.gr.subject)
+            if res.verdict == 'pass' and res.last.obj['subject']['commit'] == S:
+                return '%s has its pass under the checks of this call' % S, S
+            return 'The ledger has no pass of %s under the checks of this call (checks digest %s)' % (S, D), None
         f = self.G.remote_fetch(self.repo, g.remote, g.tree)
-        names = CR.mirror_subject_commits(f.mirror, g.base, g.env, 'the record ref', skip=True)
-
-        def ok(c):
-            digests = sorted({d for ds in names.values() for d in ds}, key=lambda d: (d != g.key.digest, d))
-            return next((d for d in digests if self.repo.gr.ci(c, d, g.env, self.base, ref=f.tip)[0].accepted), None)
-        return names, ok(S) if set(names) == {S} else None, ok(M) if M in names else None
+        names = CR.mirror_subject_commits(f.mirror, g.base, g.env, 'the record ref')
+        third = sorted(set(names) - {S, M})
+        if third:
+            return 'The record ref names the commit %s too, and CI looks for the commit of every record' % third[0], None
+        if not names:
+            return 'The record ref has no record of %s' % S, None
+        c = M if M in names else S
+        first = 'CI refuses %s while the record ref names %s. ' % (S, M) if c == M else ''
+        if self.repo.gr.ci(c, D, g.env, self.base, ref=f.tip)[0].accepted:
+            return first + 'CI accepts %s under the checks of this call' % c, c
+        digests = set().union(*names.values())
+        return first + 'CI does not accept %s under the checks of this call (checks digest %s)%s' \
+            % (c, D, '' if D in digests else '; the record ref has only records under other checks (checks digest %s)' % min(digests)), None
 
     def ledger_other(self, g, M):
         """other_commit over the records of the ledger under (T, O, env)."""
