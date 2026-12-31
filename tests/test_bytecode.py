@@ -4,7 +4,7 @@ checkout with the real runner and helpers and steps of its own: a python3 that a
 of the tool; an edited source is run as it is now, also with its old size and modification time; a test cannot write to the cache with the rights it
 has, and a step during which the cache changed fails, also when the change was taken back, while the steps after it run without the cache; a file
 that is unreadable, of another python or cut off means a compilation or an error, never other code; a run whose cache cannot be made says so and goes on;
-the two scripts lib/agent.sh knows by their command line read the cache and keep that line; a module python warns about when it compiles is not cached, so the
+the two scripts lib/agent.sh knows by their command line keep it and read the cache, and so does a child started with sys.executable; a module python warns about when it compiles is not cached, so the
 warning is seen; a cache of another user is not used;
 a test started by hand has the plain python3 wrapper. On this checkout: an import of the large modules of lib/ compiles nothing.
 Run: python3 tests/test_bytecode.py"""
@@ -17,7 +17,7 @@ PATH = os.pathsep.join(d for d in os.environ["PATH"].split(os.pathsep) if d != o
 SAY = 'python3 -I -v -c "import sys; sys.path.insert(0, sys.argv[1]); import probe; print(probe.WORD)" "%s/lib" 2>"$T/v"'
 FROM = """grep -c "^# code object from '.*probe\\." "$T/v" """      # python -v quotes the path of a compiled file and leaves that of a source bare
 HEAD = '#!/usr/bin/env bash\nset -u\nSRC=$(cd "$(dirname "$0")/.." && pwd)\n. "$SRC/tests/hermetic.sh"\nT=$(mktemp -d)\n'
-CACHE = 'C=$(readlink "$HERMETIC/pyc$SRC/lib"); C=${C%/lib}; P=$(echo "$C"/lib/probe.*.pyc)\n'
+CACHE = 'C=$HERMETIC_PYC; P=$(echo "$C"/lib/probe.*.pyc)\n'
 
 
 def writable(path):
@@ -86,10 +86,10 @@ class Runner(Case):
     def test_a_python_test_has_the_cache_too(self):
         self.write("tests/test_p.py", "import hermetic, os, shutil, subprocess\n"
                    "src = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))\n"
-                   "tool = os.path.join(hermetic.ROOT, 'tmp', 'tool')\nshutil.copytree(src + '/lib', tool + '/lib')\nhermetic.link_bytecode(tool)\n"
+                   "tool = os.path.join(hermetic.ROOT, 'tmp', 'tool')\nshutil.copytree(src + '/lib', tool + '/lib')\n"
                    "for d in (src, tool):\n"
                    "    r = subprocess.run(['python3', '-I', '-v', '-c', 'import sys; sys.path.insert(0, sys.argv[1]); import probe; print(probe.WORD)', d + '/lib'], capture_output=True, text=True)\n"
-                   "    print(r.stdout.strip(), r.stderr.count(\"# code object from '\" + hermetic.ROOT + '/pyc' + d))\n")
+                   "    print(r.stdout.strip(), r.stderr.count(\"# code object from '\" + hermetic.PYC + '/lib/'))\n")
         self.write("tests/suite.txt", "full | par | 60 | 1 | python3 tests/test_p.py\n")
         p = subprocess.run(["bash", "tests/run.sh"], cwd=self.src, env=self.env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         self.assertEqual(p.returncode, 0, p.stdout)
@@ -203,7 +203,7 @@ class ByHand(Case):
     def test_a_module_python_warns_about_is_compiled_at_each_start_and_warns(self):
         """Python prints a SyntaxWarning only when it compiles: a cached module would keep it from every test that wants an empty standard error."""
         self.write("lib/probe.py", 'WORD = "first"\nSAME = WORD is "first"\n')
-        body = ('mkdir "$T/tool"; cp -r "$SRC/lib" "$T/tool/lib"; link_bytecode "$T/tool"\nfor d in "$SRC" "$T/tool"; do\n'
+        body = ('mkdir "$T/tool"; cp -r "$SRC/lib" "$T/tool/lib"\nfor d in "$SRC" "$T/tool"; do\n'
                 '  python3 -I -c "import sys; sys.path.insert(0, sys.argv[1]); import probe; print(probe.WORD)" "$d/lib" 2>"$T/e"; grep -c "probe.py:2: SyntaxWarning" "$T/e"\ndone')
         self.assertEqual(self.by_hand(body, ""), (0, "first\n1\nfirst\n1"))
         self.assertEqual(self.by_hand(body, self.cache()), (0, "first\n1\nfirst\n1"))
@@ -231,7 +231,7 @@ class ByHand(Case):
         self.assertEqual(self.by_hand((SAY % "$SRC") + "\n" + FROM, self.cache()), (0, "first\n1"))
 
     def test_compileall_writes_beside_the_source_not_into_the_cache(self):
-        rc, out = self.by_hand('mkdir "$T/lib"; cp "$SRC/lib/probe.py" "$T/lib"; link_bytecode "$T"; python3 -I -m compileall -q "$T/lib" && ls "$T/lib/__pycache__" | wc -l', self.cache())
+        rc, out = self.by_hand('mkdir "$T/lib"; cp "$SRC/lib/probe.py" "$T/lib"; python3 -I -m compileall -q "$T/lib" && ls "$T/lib/__pycache__" | wc -l', self.cache())
         self.assertEqual((rc, out), (0, "1"))
 
     def test_the_two_scripts_agent_for_knows_by_their_command_line_keep_it(self):
@@ -244,12 +244,12 @@ class ByHand(Case):
             self.write("lib/%s.py" % name, text)
         c = self.cache()
         body = 'for s in prepared_request local_run other; do python3 -I "$SRC/lib/$s.py" a; done'
-        self.assertEqual(self.by_hand(body, c), (0, "True True True\nTrue True True\nFalse True True"))
+        self.assertEqual(self.by_hand(body, c), (0, "True True True\nTrue True True\nTrue True True"))
         self.same_python()
         self.write("tests/test_p.py", "import hermetic, subprocess, sys\nfor s in ('prepared_request', 'local_run', 'other'):\n"
                    "    subprocess.run(['python3', '-I', sys.argv[1] + '/lib/%s.py' % s, 'a'])\n")
         p = subprocess.run([sys.executable, "-B", os.path.join(self.src, "tests", "test_p.py"), self.src], env=dict(self.env, QARGI_TEST_PYC=c), capture_output=True, text=True)
-        self.assertEqual(p.stdout, "True True True\nTrue True True\nFalse True True\n", p.stderr)
+        self.assertEqual(p.stdout, "True True True\nTrue True True\nTrue True True\n", p.stderr)
         self.same_python()
 
     def same_python(self):
@@ -260,6 +260,10 @@ class ByHand(Case):
                 seen[name] = f.read()
             os.unlink(path)
         self.assertEqual(len(set(seen.values())), 1, seen)
+
+    def test_a_child_started_with_sys_executable_reads_the_cache(self):
+        code = "import subprocess, sys; sys.exit(subprocess.run([sys.executable, '-I', '-B', '-v', '-c', 'import sys; sys.path.insert(0, sys.argv[1]); import probe; print(probe.WORD)', sys.argv[1]]).returncode)"
+        self.assertEqual(self.by_hand('python3 -I -c "%s" "$SRC/lib" 2>"$T/v"\n' % code + FROM, self.cache()), (0, "first\n1"))
 
 
 class Cache(unittest.TestCase):
@@ -274,8 +278,9 @@ class Cache(unittest.TestCase):
         subprocess.run([sys.executable, "-I", "-B", os.path.join(HERE, "bytecode.py"), ROOT, c, "2"], check=True, env=env)
         compiled = 0
         for base, _, files in os.walk(c):
-            for path in [base] + [os.path.join(base, f) for f in files if (base, f) != (os.path.join(c, "py", "bin"), "python3")]:
-                self.assertEqual(stat.S_IMODE(os.stat(path).st_mode) & 0o222, 0, path)
+            for path in [base] + [os.path.join(base, f) for f in files]:
+                if not os.path.islink(path):             # py/bin/python3, the host's own
+                    self.assertEqual(stat.S_IMODE(os.stat(path).st_mode) & 0o222, 0, path)
             for f in files:
                 if f.endswith(".pyc"):
                     compiled += 1

@@ -143,35 +143,15 @@ atexit.register(shutil.rmtree, ROOT, True)
 for _d in ("home", "bin", "tmp"):
     os.makedirs(os.path.join(ROOT, _d))
 native_stop(os.path.join(ROOT, "stop"))
-# the bytecode cache of a suite run, read through ROOT/pyc as in tests/hermetic.sh (the reasons are there); "" when there is none, one this test could write to, or one of another user
-PYC = _pyc if _pyc and os.path.isfile(os.path.join(_pyc, "roots")) and os.stat(_pyc).st_uid == os.geteuid() and not any(os.access(d, os.W_OK) for d in (_pyc, os.path.join(_pyc, "lib"))) else ""
+# the bytecode cache of a suite run, as in tests/hermetic.sh (the reasons are there); "" when there is none, one this test could write to, or one of another user
+PYC = _pyc if _pyc and os.path.exists(os.path.join(_pyc, "py", "bin", "python3")) and os.stat(_pyc).st_uid == os.geteuid() and not any(os.access(d, os.W_OK) for d in (_pyc, os.path.join(_pyc, "lib"))) else ""
 
-
-def link_bytecode(tool):
-    """python3 (the wrapper below) finds the compiled modules of tool/lib, a checkout or a copy of the tool, in the cache; a module of it that was
-    edited is compiled from its source (the cache is checked by hash). Does nothing without a cache."""
-    if not PYC:
-        return
-    at = ROOT + "/pyc" + os.path.realpath(tool)
-    for d in ("bin", "tests"):          # for a path spelled bin/../lib
-        os.makedirs(os.path.join(at, d), exist_ok=True)
-    if not os.path.lexists(os.path.join(at, "lib")):
-        os.symlink(os.path.join(PYC, "lib"), os.path.join(at, "lib"))
-
-
-if PYC:
-    with open(os.path.join(PYC, "roots")) as _f:
-        for _d in _f.read().splitlines():
-            os.makedirs(os.path.dirname(ROOT + "/pyc" + _d), exist_ok=True)
-            os.symlink(PYC + "/std" + _d, ROOT + "/pyc" + _d)
-    os.symlink(PYC + "/py", ROOT + "/py")
-    link_bytecode(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 # the wrapper: the real python3 with -B (`python3 -I` ignores PYTHONDONTWRITEBYTECODE, and every qargi script starts that way), and with the cache when there is one
 _py = shutil.which("python3")
 if _py:
     with open(os.path.join(ROOT, "bin", "python3"), "w") as _f:
         if PYC:
-            _f.write("#!/bin/sh\ncase \"$*\" in *compileall*) exec '%s' -B \"$@\";; */lib/prepared_request.py*|*/lib/local_run.py*) exec '%s/py/bin/python3' -B \"$@\";; esac\nexec '%s' -B -X pycache_prefix='%s/pyc' \"$@\"\n" % (_py, ROOT, _py, ROOT))
+            _f.write("#!/bin/sh\ncase \"$*\" in *compileall*) exec '%s' -B \"$@\";; esac\n[ ! -x '%s/py/bin/python3' ] || exec '%s/py/bin/python3' -B \"$@\"\nexec '%s' -B \"$@\"\n" % (_py, PYC, PYC, _py))
         else:
             _f.write("#!/bin/sh\nexec '%s' -B \"$@\"\n" % _py)
     os.chmod(os.path.join(ROOT, "bin", "python3"), 0o755)
@@ -200,7 +180,6 @@ def copy_tool(dest):
     """Copies the entries of TOOL_DIRS of this checkout into dest, made if missing, as copy_tool of tests/hermetic.sh does; returns dest."""
     src = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     os.makedirs(dest, exist_ok=True)
-    link_bytecode(dest)
     for name in TOOL_DIRS:
         at = os.path.join(src, name)
         if os.path.isdir(at):
