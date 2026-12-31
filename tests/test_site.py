@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
-"""The documentation site generator: the Markdown converter (lib/site_md.py) and lib/site.py, offline.
-Run: python3 tests/test_site.py"""
-import hermetic  # noqa: F401  (first: scrubs the caller's environment)
+"""lib/site_md.py and lib/site.py, offline. Run: python3 tests/test_site.py"""
+import hermetic  # first: scrubs the caller's environment
 import contextlib
 import hashlib
 import importlib.util
@@ -55,7 +54,6 @@ def run(*args, cwd=None):
 
 
 def pg(pages):
-    """--pages PAGES, and --config for the site.json beside the folder when the folder has none (the generator never looks upward)."""
     beside = os.path.join(os.path.dirname(pages), "site.json")
     if os.path.isfile(os.path.join(pages, "site.json")) or not os.path.isfile(beside):
         return ["--pages", pages]
@@ -264,17 +262,15 @@ class CommandChecks(unittest.TestCase):
 
     def test_spans_and_blocks(self):
         self.assertEqual(list(S.check_code(self.cmds, "span", "--asked REQUEST", 3)), [])
-        self.assertEqual(list(S.check_code(self.cmds, "span", "--nope", 3)), [])          # options are checked on qargi command lines only
+        self.assertEqual(list(S.check_code(self.cmds, "span", "--nope", 3)), [])
         self.assertEqual(list(S.check_code(self.cmds, "span", "install.sh --user", 3)), [])
         self.assertEqual(len(list(S.check_code(self.cmds, "span", "qargi project init --nope", 3))), 1)
-        self.assertEqual(list(S.check_code(self.cmds, "fence:text", "qargi nonesuch", 1)), [])      # output blocks are not checked
+        self.assertEqual(list(S.check_code(self.cmds, "fence:text", "qargi nonesuch", 1)), [])
         got = list(S.check_code(self.cmds, "fence:bash", "# qargi nonesuch\nqargi project \\\n  frob\nFOO=1 qargi nope", 10))
         self.assertEqual([g[0] for g in got], [12, 14])
 
 
 class ShellChecks(unittest.TestCase):
-    """S6: fenced shell blocks, read the way a shell reads them."""
-
     @classmethod
     def setUpClass(cls):
         cls.cmds = S.load_commands(ROOT)
@@ -322,7 +318,7 @@ class ShellChecks(unittest.TestCase):
 
     def test_an_option_value_that_is_missing_is_found(self):
         self.bad("qargi project init acme --answers --force", "--answers needs a value")
-        self.ok("qargi project init acme --answers")                    # a span or a line may name an option without its value
+        self.ok("qargi project init acme --answers")
         self.ok("qargi project init acme --answers a.json --force")
         self.ok("qargi project init acme --answers=a.json")
         self.ok("qargi project init acme --answers FILE")
@@ -342,7 +338,7 @@ class ShellChecks(unittest.TestCase):
 
 class Check(unittest.TestCase):
     def test_clean_pages_pass(self):
-        t = tempfile.mkdtemp()                      # a copy outside git: the result does not depend on how the checkout was made
+        t = tempfile.mkdtemp()  # a copy outside git: the result does not depend on the checkout
         self.addCleanup(shutil.rmtree, t, True)
         shutil.copytree(FIX, os.path.join(t, "f"))
         rc, out, err = run("check", "--release", RELEASE, "--source", ROOT, *pg(os.path.join(t, "f", "pages")))
@@ -363,7 +359,7 @@ class Check(unittest.TestCase):
                 "broken.md:19: link #nowhere: no heading with that id on this page"]
         for w in want:
             self.assertIn("error: " + w, out)
-        self.assertNotIn("broken.md:10", out)      # the valid command on line 10 is not reported
+        self.assertNotIn("broken.md:10", out)
         self.assertIn("8 error(s)", out)
 
     def pages_with(self, body):
@@ -381,7 +377,7 @@ class Check(unittest.TestCase):
         for ln in (8, 11, 14):
             self.assertRegex(out, r"error: a\.md:%d: this line starts with \"<\w+\".*put the placeholder after other text" % ln)
         self.assertEqual(out.count("this line starts with"), 3)
-        self.assertNotIn("a.md:18", out)                       # inside the fence
+        self.assertNotIn("a.md:18", out)
 
     def test_a_line_that_starts_with_a_tag_in_the_changelog_is_refused(self):
         t = tempfile.mkdtemp()
@@ -434,7 +430,6 @@ class Check(unittest.TestCase):
 
 
 def source_copy(dest, changelog=None, commands=None):
-    """A copy of the source tree the generator needs (lib, VERSION, LICENSE, CHANGELOG), with edits applied by the callables."""
     shutil.copytree(LIB, os.path.join(dest, "lib"), ignore=shutil.ignore_patterns("__pycache__"))
     for n in ("VERSION", "LICENSE", "CHANGELOG.md"):
         shutil.copy(os.path.join(ROOT, n), dest)
@@ -446,8 +441,6 @@ def source_copy(dest, changelog=None, commands=None):
 
 
 class SourceChild(unittest.TestCase):
-    """S5: the child that reads lib/commands.py runs the source's code, so it is boxed in."""
-
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.tmp, True)
@@ -476,8 +469,8 @@ class SourceChild(unittest.TestCase):
         self.assertNotEqual(got["cwd"], here)
         self.assertEqual(got["home"], got["cwd"])
         self.assertEqual(got["listing"], [])
-        self.assertEqual(os.listdir(here), [])                          # nothing was written to the caller's folder
-        self.assertFalse(os.path.exists(got["cwd"]))                    # and the empty folder is gone
+        self.assertEqual(os.listdir(here), [])
+        self.assertFalse(os.path.exists(got["cwd"]))
         self.assertEqual(got["cpu"], S.CHILD_CPU_SECONDS)
 
     def test_a_runaway_source_is_stopped_and_reported_as_a_refusal(self):
@@ -508,8 +501,6 @@ class SourceChild(unittest.TestCase):
 
 
 class ChangelogLinks(unittest.TestCase):
-    """S3: links in the changelog are validated like links in the hand pages."""
-
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.tmp, True)
@@ -538,7 +529,6 @@ class Build(unittest.TestCase):
     def setUpClass(cls):
         cls.tmp = tempfile.mkdtemp()
         cls.out = os.path.join(cls.tmp, "s")
-        # a copy outside any git repository, so the pages have no commit dates and take the release date
         shutil.copytree(FIX, os.path.join(cls.tmp, "fix"))
         cls.rc, cls.stdout, cls.stderr = build(cls.out, os.path.join(cls.tmp, "fix", "pages"))
 
@@ -564,8 +554,8 @@ class Build(unittest.TestCase):
         ref = self.page("reference/set-up/index.html")
         self.assertIn('<div class="table-wrap" tabindex="0" role="region" aria-label="Table">', ref)
         self.assertIn('<nav aria-label="On this page"><details class="toc" open>', ref)
-        self.assertRegex(ref, r'<li><a href="\./" aria-current="page">Overview</a></li>')            # the page itself, in its group
-        self.assertNotIn('aria-current="true"', ref)                                               # an ancestor is not marked
+        self.assertRegex(ref, r'<li><a href="\./" aria-current="page">Overview</a></li>')
+        self.assertNotIn('aria-current="true"', ref)
         self.assertRegex(self.page("reference/index.html"), r'<li><a href="\./" aria-current="page">Overview</a></li>')
         self.assertIn('color-scheme: light dark', self.page("assets/site.css"))
         self.assertIn('<meta name="color-scheme" content="light dark">', t)
@@ -592,12 +582,12 @@ class Build(unittest.TestCase):
                 if f.endswith(".html") and f != "verify-acme.html":
                     t = slurp(os.path.join(dirpath, f))
                     for tag in re.findall(r"<script[^>]*>", t):
-                        self.assertRegex(tag, r'^<script (?:type="application/ld\+json"|src="(?:\.\./)*assets/search\.js" defer)>$', f)       # no inline code
+                        self.assertRegex(tag, r'^<script (?:type="application/ld\+json"|src="(?:\.\./)*assets/search\.js" defer)>$', f)
                     self.assertNotRegex(t, r"\son[a-z]+=", f)
                     for m in re.finditer(r'(?:src|href)="(https?://[^"]+)"', t):
                         if m.group(1).startswith(("https://docs.example.org/qargi/", "https://github.com/example/qargi")):
                             continue
-                        self.assertRegex(m.group(1), r"^https?://", f)          # an external link is a link, never a resource
+                        self.assertRegex(m.group(1), r"^https?://", f)
                     self.assertNotRegex(t, r'<(?:link|img|script|iframe)[^>]+(?:src|href)="https?://(?!docs\.example\.org)', f)
 
     def test_head_tags(self):
@@ -630,12 +620,12 @@ class Build(unittest.TestCase):
         self.assertEqual((site["name"], site["url"]), ("qargi", "https://docs.example.org/qargi/"))
         self.assertEqual(app["softwareVersion"], RELEASE)
         self.assertEqual(app["license"], "https://opensource.org/licenses/MIT")
-        for k in ("offers", "operatingSystem", "author", "aggregateRating"):      # nothing the page does not show
+        for k in ("offers", "operatingSystem", "author", "aggregateRating"):
             self.assertNotIn(k, app)
         g = self.ld("reference/set-up/index.html")["@graph"]
         art = [n for n in g if n["@type"] == "TechArticle"][0]
         self.assertEqual(art["headline"], "Reference: Set up")
-        self.assertNotIn("author", art)                   # no author unless site.json names one that the footer shows
+        self.assertNotIn("author", art)
         crumbs = [n for n in g if n["@type"] == "BreadcrumbList"][0]["itemListElement"]
         self.assertEqual([c["position"] for c in crumbs], [1, 2, 3])
         self.assertEqual(crumbs[0]["item"], "https://docs.example.org/qargi/")
@@ -645,7 +635,7 @@ class Build(unittest.TestCase):
     def test_the_description_is_shown_and_no_date_is_marked_up_that_is_not_shown(self):
         t = self.page("first-project/index.html")
         self.assertRegex(t, r'<h1>Your first project</h1>\n<p class="lede">Set up a project called acme')
-        self.assertNotIn("<time", t)                      # these copies have no commit date, so no date is shown or marked up
+        self.assertNotIn("<time", t)
         self.assertNotIn("dateModified", t)
         ref = self.page("reference/set-up/index.html")
         self.assertIn('<p class="dates">Updated <time datetime="%s">%s</time></p>' % (RELEASE_DATE, RELEASE_DATE), ref)
@@ -674,7 +664,6 @@ class Build(unittest.TestCase):
             self.assertEqual(build(os.path.join(t, "o2"), os.path.join(t, "f", "pages"))[0], 2, bad)
 
     def built_with(self, **fields):
-        """Build the fixture with these fields added to its site.json; returns (rc, out dir, output)."""
         t = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, t, True)
         shutil.copytree(FIX, os.path.join(t, "f"))
@@ -690,14 +679,14 @@ class Build(unittest.TestCase):
 
     def test_copyright_unset_leaves_the_pages_as_they_were(self):
         for rel in self.PAGES_WITH_FOOTER:
-            self.assertNotIn('class="copyright"', self.page(rel), rel)   # the element, not the word: the releases page quotes the changelog
+            self.assertNotIn('class="copyright"', self.page(rel), rel)
         rc, o, msg = self.built_with(copyright="(c) 2026 Example Author. MIT licensed.")
         self.assertEqual(rc, 0, msg)
         for rel in self.PAGES_WITH_FOOTER:
             with_it = slurp(os.path.join(o, rel))
             stripped = re.sub(r'<p class="copyright">.*?</p>\n', "", with_it)
             self.assertNotEqual(stripped, with_it, rel)
-            self.assertEqual(stripped, self.page(rel), rel)       # nothing else on the page changes
+            self.assertEqual(stripped, self.page(rel), rel)
 
     def test_a_copyright_is_shown_escaped_in_every_footer_including_the_404_page(self):
         rc, o, msg = self.built_with(copyright='(c) 2026 Example & Co "Author". MIT licensed.')
@@ -717,7 +706,6 @@ class Build(unittest.TestCase):
         for rel in self.PAGES_WITH_FOOTER:
             self.assertIn(want, slurp(os.path.join(o, rel)), rel)
         self.assertEqual(run("check-output", o)[0], 0)
-        # without those words the address is not shown, and check says so
         rc, o, msg = self.built_with(copyright="(c) 2026 Example Author.", license_url="https://example.org/LICENSE")
         self.assertEqual(rc, 0, msg)
         self.assertIn("license_url", msg)
@@ -751,7 +739,6 @@ class Build(unittest.TestCase):
         self.assertIn("https://docs.example.org/qargi/reference/set-up/", urls)
         self.assertNotIn("https://docs.example.org/qargi/404.html", urls)
         self.assertEqual(len(urls), 15)
-        # the generated pages carry the release date; a hand page with no commit date (these are copies outside git) has no lastmod, never a guess
         for loc, u in urls.items():
             hand = loc in ("https://docs.example.org/qargi/", "https://docs.example.org/qargi/first-project/")
             lm = u.find(ns + "lastmod")
@@ -792,7 +779,7 @@ class Build(unittest.TestCase):
         for t, (title, paras) in C.TOPICS.items():
             self.assertIn('id="topic-%s"' % t, topics)
         self.assertTrue(C.SUBTOPICS)
-        for t, subs in C.SUBTOPICS.items():          # a subtopic (qargi help guard barriers) is on the page too, under its topic, with every paragraph
+        for t, subs in C.SUBTOPICS.items():
             for s, (title, paras) in subs.items():
                 at = topics.index('<h3 id="topic-%s-%s">' % (t, s))
                 self.assertGreater(at, topics.index('id="topic-%s"' % t))
@@ -814,7 +801,7 @@ class Build(unittest.TestCase):
         p = os.path.join(pages, "first-project.md")
         spit(p, "\n## Main\n\nSee [it](#main) and [the same](#main-2).\n", "a")
         rc, out, err = build(os.path.join(t, "o"), pages, "--url", "https://docs.example.org/qargi/")
-        self.assertEqual(rc, 1, out)                       # #main is the page's main element, not the heading
+        self.assertEqual(rc, 1, out)
         self.assertIn("link #main: no heading with that id", out)
         text = slurp(p).replace("See [it](#main) and ", "See ")
         spit(p, text)
@@ -854,7 +841,7 @@ class Build(unittest.TestCase):
         t = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, t, True)
         o = os.path.join(t, "o")
-        pages = os.path.join(self.tmp, "fix", "pages")        # not in a git repository: no commit dates
+        pages = os.path.join(self.tmp, "fix", "pages")
         rc, out, err = run("build", "--release", "9.9.9", "--source", ROOT, *pg(pages), "--out", o)
         self.assertEqual(rc, 1)
         rc, out, err = run("build", "--release", "9.9.9", "--source", ROOT, *pg(pages), "--out", o, "--allow-unreleased")
@@ -863,12 +850,11 @@ class Build(unittest.TestCase):
         self.assertIn("Checked against qargi (unreleased).", slurp(os.path.join(o, "index.html")))
         root = ET.parse(os.path.join(o, "sitemap.xml")).getroot()
         ns = "{http://www.sitemaps.org/schemas/sitemap/0.9}"
-        for u in root:                    # no release date to give, so no lastmod at all
+        for u in root:
             self.assertIsNone(u.find(ns + "lastmod"), u.find(ns + "loc").text)
         self.assertEqual(run("check-output", o)[0], 0)
 
     def test_the_generated_home_page_says_what_the_guard_is(self):
-        """Without a hand-written home page the generator writes one; it must not call the agents sandboxed (the guard is a text check)."""
         t = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, t, True)
         shutil.copytree(FIX, os.path.join(t, "fix"))
@@ -890,13 +876,13 @@ class Build(unittest.TestCase):
             '---\ntitle: "</title><script>alert(1)</script>"\ndescription: "A \\"quoted\\" description that is long enough to read well in a search result and says what the page is about, ok."\n---\n'
             '## Heading "x"\n\nText with `</script>` and a [link](https://example.org/?a=1&b="2").\n')
         rc, out, err = build(os.path.join(t, "o"), pages, "--url", "https://docs.example.org/qargi/")
-        self.assertEqual(rc, 1, out)                       # the quote in the link target is refused
+        self.assertEqual(rc, 1, out)
         text = slurp(os.path.join(pages, "index.md")).replace('"2"', "2")
         spit(os.path.join(pages, "index.md"), text)
         rc, out, err = build(os.path.join(t, "o2"), pages, "--url", "https://docs.example.org/qargi/")
         self.assertEqual(rc, 0, out + err)
         html_ = slurp(os.path.join(t, "o2", "index.html"))
-        self.assertEqual(html_.count("<script"), 2)         # the JSON-LD and the search script, which has no inline code
+        self.assertEqual(html_.count("<script"), 2)
         self.assertIn('<script src="assets/search.js" defer></script>', html_)
         self.assertNotIn("<script>alert", html_)
         self.assertIn("&lt;/title&gt;&lt;script&gt;", html_)
@@ -908,16 +894,14 @@ class Build(unittest.TestCase):
 
 
 class SidebarAndSearch(unittest.TestCase):
-    """The left sidebar on every page but the 404 page and the client-side search: its index and its script."""
-
     @classmethod
     def setUpClass(cls):
         cls.tmp = tempfile.mkdtemp()
         shutil.copytree(FIX, os.path.join(cls.tmp, "fix"))
         cls.pages = os.path.join(cls.tmp, "fix", "pages")
-        cls.out = os.path.join(cls.tmp, "sub")                  # served under a path: https://docs.example.org/qargi/
+        cls.out = os.path.join(cls.tmp, "sub")
         cls.rc, cls.stdout, cls.stderr = build(cls.out, cls.pages)
-        cls.root = os.path.join(cls.tmp, "root")                # served at the root of a host
+        cls.root = os.path.join(cls.tmp, "root")
         cls.rc2, cls.stdout2, cls.stderr2 = build(cls.root, cls.pages, "--url", "https://docs.example.org/")
         cls.again = os.path.join(cls.tmp, "again")
         cls.rc3, _, _ = build(cls.again, cls.pages)
@@ -939,7 +923,6 @@ class SidebarAndSearch(unittest.TestCase):
         return m.group(1)
 
     def sections(self, rel):
-        """name -> (open, markup) of the three sections of the sidebar of a page."""
         found = re.findall(r'<details class="side-section"( open)?>\n<summary>([^<]+)</summary>(.*?)\n</details>\n(?=<details class="side-section"|</nav>)', self.sidebar(rel), re.S)
         return {name: (bool(o), body) for o, name, body in found}
 
@@ -960,10 +943,10 @@ class SidebarAndSearch(unittest.TestCase):
             self.assertEqual(len(re.findall(r'aria-current="page"', side)), 1, rel)
             self.assertEqual(list(self.sections(rel)), ["Guides", "Reference", "Releases"], rel)
             self.assertIn('<nav aria-label="Site">', side)
-            self.assertIn('<label for="menu-toggle" class="menu-button">Menu</label>', t)         # the narrow-screen button needs no script
+            self.assertIn('<label for="menu-toggle" class="menu-button">Menu</label>', t)
             self.assertIn('<input type="checkbox" id="menu-toggle" class="menu-toggle" aria-controls="sidebar">', t)
             self.assertIn('class="skip" href="#main"', t)
-            self.assertNotIn('<ul>\n<li><a href="../">Home</a></li>\n<li><a href="../first-project/">First project</a></li>\n<li><a href="../reference/">Reference</a>', t)   # the top navigation list is gone
+            self.assertNotIn('<ul>\n<li><a href="../">Home</a></li>\n<li><a href="../first-project/">First project</a></li>\n<li><a href="../reference/">Reference</a>', t)
         self.assertRegex(self.sidebar("first-project/index.html"), r'<a href="\./" aria-current="page">First project</a>')
         self.assertRegex(self.sidebar("index.html"), r'<a href="\./" aria-current="page">Home</a>')
         self.assertRegex(self.sidebar("releases/index.html"), r'<a href="\./" aria-current="page">Release notes</a>')
@@ -974,7 +957,6 @@ class SidebarAndSearch(unittest.TestCase):
         for rel, current in want.items():
             opened = [name for name, (o, _) in self.sections(rel).items() if o]
             self.assertEqual(opened, [current], rel)
-        # in the reference only the group of the current page is open
         ref = self.sections("reference/set-up/index.html")["Reference"][1]
         groups = re.findall(r'<details class="side-group"( open)?>\n<summary>([^<]+)</summary>', ref)
         self.assertEqual([name for o, name in groups if o], ["Set up"])
@@ -997,7 +979,6 @@ class SidebarAndSearch(unittest.TestCase):
             self.assertEqual(hrefs, ["reference/%s/" % slug] + ["reference/%s/#%s" % (slug, n) for n in names], title)
 
     def resolve(self, rel, href):
-        """(file, fragment) a relative link of the page rel leads to."""
         path, _, frag = href.partition("#")
         self.assertFalse(path.startswith("/") or "://" in path, href)
         if path == "":
@@ -1018,7 +999,6 @@ class SidebarAndSearch(unittest.TestCase):
                 self.assertTrue(os.path.isfile(full), "%s: %s" % (rel, h))
                 if frag:
                     self.assertIn('id="%s"' % frag, slurp(full), "%s: %s" % (rel, h))
-        # the generator's own checker reads them too: breaking one is found
         d = os.path.join(self.tmp, "broken")
         shutil.copytree(self.out, d)
         p = os.path.join(d, "first-project", "index.html")
@@ -1035,7 +1015,7 @@ class SidebarAndSearch(unittest.TestCase):
             self.assertNotIn("sidebar", t)
             self.assertNotIn("menu-toggle", t)
             self.assertNotIn("<script", t)
-            self.assertIn('<a href="%s">The documentation home page</a>' % base, t)          # its absolute links stay
+            self.assertIn('<a href="%s">The documentation home page</a>' % base, t)
             self.assertIn('<a class="brand" href="%s">qargi</a>' % base, t)
             self.assertIn('<nav aria-label="Site">', t)
             self.assertIn('href="%sreference/"' % base, t)
@@ -1050,13 +1030,13 @@ class SidebarAndSearch(unittest.TestCase):
                 self.assertNotRegex(self.sidebar(rel, out), r'href="(?:/|https?:)')
                 self.assertRegex(t, r'<script src="(?:\.\./)*assets/search\.js" defer></script>')
         self.assertEqual(self.page("assets/search.js"), self.page("assets/search.js", self.root))
-        self.assertEqual(self.page("assets/search-index.json"), self.page("assets/search-index.json", self.root))      # no address in it
+        self.assertEqual(self.page("assets/search-index.json"), self.page("assets/search-index.json", self.root))
 
     def test_no_inline_script_handler_or_style(self):
         for rel in self.html_files():
             t = self.page(rel)
             for tag in re.findall(r"<script[^>]*>(.*?)</script>", t, re.S):
-                self.assertTrue(tag == "" or tag.startswith('{"@context"'), rel)       # nothing inline but the JSON-LD
+                self.assertTrue(tag == "" or tag.startswith('{"@context"'), rel)
             self.assertNotRegex(t, r"\son[a-z]+=", rel)
             self.assertNotRegex(t, r"\sstyle=", rel)
             self.assertNotIn("javascript:", t)
@@ -1066,7 +1046,7 @@ class SidebarAndSearch(unittest.TestCase):
         data = json.loads(raw)
         self.assertEqual(data["version"], 1)
         self.assertLessEqual(len(raw.encode()), S.INDEX_MAX_BYTES)
-        self.assertIn("search index: %d entries, %d bytes" % (len(data["entries"]), len(raw.encode())), self.stdout)       # the size is reported
+        self.assertIn("search index: %d entries, %d bytes" % (len(data["entries"]), len(raw.encode())), self.stdout)
         forbidden = json.loads(slurp(os.path.join(FIX, "site.json")))["forbidden"]
         for w in forbidden:
             self.assertNotIn(w.lower(), raw.lower())
@@ -1074,7 +1054,7 @@ class SidebarAndSearch(unittest.TestCase):
         self.assertNotRegex(raw, r"https?://")
         pages = {f[:-len("index.html")] if f.endswith("index.html") else f for f in self.html_files() if f != "404.html"}
         whole = [e["p"] for e in data["entries"] if "#" not in e["p"]]
-        self.assertEqual(sorted(whole), sorted(pages))                       # one entry per page, and none for the 404 page
+        self.assertEqual(sorted(whole), sorted(pages))
         for e in data["entries"]:
             self.assertEqual(set(e) - {"g"}, {"t", "p", "x"})
             self.assertTrue(e["t"] and e["x"] is not None)
@@ -1083,9 +1063,9 @@ class SidebarAndSearch(unittest.TestCase):
             if frag:
                 self.assertIn('id="%s"' % frag, self.page(path + "index.html"))
                 self.assertIn("g", e)
-            self.assertNotRegex(e["x"], r'&(?:lt|gt|amp|quot|#\d+);|<a |<code|class="')       # plain text: no markup, no entities
+            self.assertNotRegex(e["x"], r'&(?:lt|gt|amp|quot|#\d+);|<a |<code|class="')
         titles = {(e["t"], e["p"]) for e in data["entries"]}
-        self.assertIn(("qargi release verify", "reference/run-a-task/#release-verify"), titles)      # a command section is searchable
+        self.assertIn(("qargi release verify", "reference/run-a-task/#release-verify"), titles)
         self.assertIn(("Your first project", "first-project/"), titles)
 
     def test_the_index_is_bounded_and_follows_the_pages_on_forbidden_words(self):
@@ -1110,8 +1090,6 @@ class SidebarAndSearch(unittest.TestCase):
             S.INDEX_MAX_BYTES = old
         self.assertEqual(len(rep.errors), 1)
         self.assertIn("more than the limit of 100", rep.errors[0])
-        # a word the config forbids that only a generated page carries is no error: the reference documents the tool, and the
-        # index holds what the pages hold (a hand page with the word fails on its own line, as before)
         d = os.path.join(self.tmp, "forbid")
         shutil.copytree(os.path.join(self.tmp, "fix"), d)
         cfg = os.path.join(d, "site.json")
@@ -1124,11 +1102,11 @@ class SidebarAndSearch(unittest.TestCase):
 
     def test_the_script_is_one_small_file_with_no_dynamic_code_and_no_network_beyond_the_index(self):
         js = self.page("assets/search.js")
-        self.assertEqual(js, slurp(os.path.join(LIB, "site", "search.js")))                     # the bytes of the source, nothing stamped in
+        self.assertEqual(js, slurp(os.path.join(LIB, "site", "search.js")))
         self.assertLess(len(js.encode()), S.JS_WARN_BYTES)
         for banned in ("eval(", "new Function", "innerHTML", "outerHTML", "document.write", "insertAdjacentHTML", "setTimeout(\"", "XMLHttpRequest", "importScripts", "http:", "https:", "localStorage", "sendBeacon"):
             self.assertNotIn(banned, js)
-        self.assertIn("document.currentScript", js)              # the base is the script's own address, so any base path works
+        self.assertIn("document.currentScript", js)
         self.assertIn('"search-index.json"', js)
         self.assertEqual(len(re.findall(r"\bfetch\(", js)), 1)
         self.assertIn("aria-live", js)
@@ -1181,7 +1159,7 @@ class LastMod(unittest.TestCase):
         spit(p, "\nOne more line.\n", "a")
         self.git(f, "add", "-A")
         self.git(f, "commit", "-q", "-m", "second", date="2026-03-02T10:00:00+00:00")
-        spit(os.path.join(f, "pages", "index.md"), "\nUncommitted.\n", "a")      # modified: no commit date can be trusted
+        spit(os.path.join(f, "pages", "index.md"), "\nUncommitted.\n", "a")
         out = os.path.join(t, "o")
         rc, so, se = build(out, os.path.join(f, "pages"))
         self.assertEqual(rc, 0, so + se)
@@ -1189,7 +1167,7 @@ class LastMod(unittest.TestCase):
         ns = "{http://www.sitemaps.org/schemas/sitemap/0.9}"
         lm = {u.find(ns + "loc").text: getattr(u.find(ns + "lastmod"), "text", None) for u in root}
         self.assertEqual(lm["https://docs.example.org/qargi/first-project/"], "2026-03-02")
-        self.assertIsNone(lm["https://docs.example.org/qargi/"])                      # modified: no date to give, none invented
+        self.assertIsNone(lm["https://docs.example.org/qargi/"])
         self.assertEqual(lm["https://docs.example.org/qargi/releases/"], RELEASE_DATE)
         self.assertIn("note: index.md: no commit date", so)
         ld = re.search(r'<script type="application/ld\+json">(.*?)</script>', slurp(os.path.join(out, "first-project", "index.html")), re.S).group(1)
@@ -1228,7 +1206,7 @@ class LastMod(unittest.TestCase):
         self.assertIn("warning: pages: shallow clone", so)
         root = ET.parse(os.path.join(out, "sitemap.xml")).getroot()
         ns = "{http://www.sitemaps.org/schemas/sitemap/0.9}"
-        for u in root:                                 # not the tip commit's date, which says nothing about the page
+        for u in root:
             self.assertEqual(u.find(ns + "lastmod").text, RELEASE_DATE, u.find(ns + "loc").text)
         ld = re.search(r'<script type="application/ld\+json">(.*?)</script>', slurp(os.path.join(out, "first-project", "index.html")), re.S).group(1)
         self.assertNotIn("datePublished", ld)
@@ -1313,13 +1291,11 @@ class Safety(unittest.TestCase):
         self.assertEqual(rc, 2)
         self.assertIn("https://", se)
         rc, so, se = run("build", "--release", RELEASE, "--source", ROOT, "--out", os.path.join(self.tmp, "o"), "--url", "https://x.example/")
-        self.assertEqual(rc, 0, so + se)           # no hand pages: a generated home page lists the others
+        self.assertEqual(rc, 0, so + se)
         self.assertEqual(run("check-output", os.path.join(self.tmp, "o"))[0], 0)
 
 
 class ConfigTrust(unittest.TestCase):
-    """B1, S10, N2: where site.json and static/ come from, and who may own them."""
-
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.tmp, True)
@@ -1333,11 +1309,11 @@ class ConfigTrust(unittest.TestCase):
 
     def test_no_site_json_is_taken_from_the_parent_folder(self):
         rc, out, err = self.raw()
-        self.assertEqual(rc, 2, out)                      # the parent's site.json (and its url) are not used
+        self.assertEqual(rc, 2, out)
         self.assertIn("site address", err)
         rc, out, err = self.raw("--url", "https://docs.example.org/qargi/")
         self.assertEqual(rc, 0, out + err)
-        self.assertFalse(os.path.exists(os.path.join(self.tmp, "o", "verify-acme.html")))     # nor its static/ folder
+        self.assertFalse(os.path.exists(os.path.join(self.tmp, "o", "verify-acme.html")))
         self.assertNotIn("github.com", slurp(os.path.join(self.tmp, "o", "index.html")))
 
     def test_the_config_comes_from_config_or_pages(self):
@@ -1349,7 +1325,7 @@ class ConfigTrust(unittest.TestCase):
         rc, out, err = self.raw()
         self.assertEqual(rc, 0, out + err)
         self.assertIn("github.com/example/qargi", slurp(os.path.join(self.tmp, "o", "index.html")))
-        self.assertFalse(os.path.exists(os.path.join(self.tmp, "o", "verify-acme.html")))     # static/ is beside the config, here pages/static
+        self.assertFalse(os.path.exists(os.path.join(self.tmp, "o", "verify-acme.html")))
 
     def test_a_symlinked_config_is_refused(self):
         other = os.path.join(self.tmp, "other")
@@ -1396,9 +1372,9 @@ class ConfigTrust(unittest.TestCase):
             os.chmod(self.f, 0o775)
             with self.assertRaises(S.Refusal) as cm:
                 S.find_config(A, self.pages, roots)
-            self.assertIn("written by other users", str(cm.exception))      # group-writable, and the group is not the user's own
+            self.assertIn("written by other users", str(cm.exception))  # group-writable, and the group is not the user's own
         os.chmod(self.f, 0o775)
-        self.assertIsNotNone(S.find_config(A, self.pages, roots))          # the user's own group may write
+        self.assertIsNotNone(S.find_config(A, self.pages, roots))
 
     def test_a_hard_linked_static_file_is_refused(self):
         outside = os.path.join(self.tmp, "outside.txt")
@@ -1411,8 +1387,6 @@ class ConfigTrust(unittest.TestCase):
 
 
 class StaticAndOut(unittest.TestCase):
-    """S2, N1, N2: static files against generated paths, building in a temporary folder, --out placement."""
-
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.tmp, True)
@@ -1449,7 +1423,7 @@ class StaticAndOut(unittest.TestCase):
         with mock.patch.object(S, "render_page", side_effect=S.Refusal("boom")):
             self.assertEqual(S.main(argv), 2)
         self.assertEqual(os.listdir(self.tmp), ["f"])
-        os.makedirs(self.out)                                  # an empty folder that existed stays empty
+        os.makedirs(self.out)
         with mock.patch.object(S, "render_page", side_effect=S.Refusal("boom")):
             self.assertEqual(S.main(argv), 2)
         self.assertEqual(os.listdir(self.out), [])
@@ -1457,7 +1431,7 @@ class StaticAndOut(unittest.TestCase):
         self.assertEqual(S.main(argv), 0)
         self.assertEqual(sorted(os.listdir(self.tmp)), ["f", "o"])
         self.assertTrue(os.path.isfile(os.path.join(self.out, "index.html")))
-        self.assertTrue(os.stat(self.out).st_mode & 0o005)      # readable by a web server: not the private mode of a temporary folder
+        self.assertTrue(os.stat(self.out).st_mode & 0o005)  # readable by a web server: not the private mode of a temporary folder
 
     def test_out_inside_pages_or_static_is_refused(self):
         for sub in [os.path.join(self.f, "pages", "site"), os.path.join(self.static, "out"), self.static]:
@@ -1483,8 +1457,6 @@ class StaticAndOut(unittest.TestCase):
 
 
 class SmallInputs(unittest.TestCase):
-    """N3, N5, N6."""
-
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.tmp, True)
@@ -1633,8 +1605,6 @@ class CheckOutput(unittest.TestCase):
 
 
 class RenderCheck(unittest.TestCase):
-    """What a reader sees: the built pages against their sources, and no Markdown marks left in their text."""
-
     @classmethod
     def setUpClass(cls):
         cls.tmp = tempfile.mkdtemp()
@@ -1664,7 +1634,6 @@ class RenderCheck(unittest.TestCase):
         return edit
 
     def cut_after(self, rel, marker, tail):
-        """What Kramdown makes of a line that starts with a tag: the page up to the line, the rest as escaped Markdown text."""
         def edit(d):
             p = os.path.join(d, rel)
             t = slurp(p)
@@ -1712,7 +1681,7 @@ class RenderCheck(unittest.TestCase):
     def test_code_and_the_heading_anchor_may_hold_the_marks(self):
         rc, out = self.check("incode", self.sub("first-project/index.html", "<article>",
                              "<article><p>use <code>`x` **y** [a](b) # not a heading</code></p><pre><code>```\n| a |\n# c\n</code></pre>"))
-        self.assertEqual(rc, 1, out)                       # the added pre element is one more than the source has
+        self.assertEqual(rc, 1, out)
         self.assertIn("3 pre element(s)", out)
         self.assertNotIn("holds", out)
         self.assertNotIn("starts with", out)
@@ -1742,7 +1711,7 @@ class RenderCheck(unittest.TestCase):
         self.assertIn("'B'", got[0][1])
         self.assertEqual(got[0][0], 3)
         m = S.Main()
-        m.feed('<main id="main"><h2 id="a">A</h2><h2 id="b">B</h2><h2 id="c">C</h2></main>')      # B is an h2 here, not an h3
+        m.feed('<main id="main"><h2 id="a">A</h2><h2 id="b">B</h2><h2 id="c">C</h2></main>')
         self.assertIn("'B'", S.structure_problems(m, doc)[0][1])
 
     def test_text_outside_main_is_not_read(self):
@@ -1764,7 +1733,7 @@ class RenderCheck(unittest.TestCase):
         self.addCleanup(setattr, S, "render_page", orig)
         buf = io.StringIO()
         show = S.Report.show
-        S.Report.show = lambda rep, label, file=None: show(rep, label, buf)        # the report's output stream is fixed when it is defined
+        S.Report.show = lambda rep, label, file=None: show(rep, label, buf)  # the report's output stream is fixed when it is defined
         self.addCleanup(setattr, S.Report, "show", show)
         with contextlib.redirect_stdout(buf):
             rc = S.main(["build", "--release", RELEASE, "--source", ROOT, *pg(self.pages), "--out", t])
@@ -1804,8 +1773,6 @@ GOLDEN = os.path.join(FIX, "golden")
 
 
 def generator_alone(dest):
-    """The generator and the files it ships (templates, stylesheet, script) and nothing else of lib/: what runs from another project's
-    machine must not need the rest of the tree it lives in."""
     os.makedirs(dest)
     for n in ("site.py", "site_md.py"):
         shutil.copy(os.path.join(LIB, n), dest)
@@ -1829,12 +1796,9 @@ def tree_text(root):
 
 
 class NeutralSite(unittest.TestCase):
-    """A project that is not qargi builds its site with the generator: its name from site.json, no command reference, no lib/commands.py."""
-
     @classmethod
     def setUpClass(cls):
         cls.tmp = tempfile.mkdtemp()
-        # a copy outside any git repository, and the generator alone beside it: nothing of lib/ but its own files is there to be found
         cls.n = os.path.join(cls.tmp, "n")
         shutil.copytree(NEUTRAL, cls.n)
         cls.gen = generator_alone(os.path.join(cls.tmp, "gen"))
@@ -1906,7 +1870,6 @@ class NeutralSite(unittest.TestCase):
         self.assertIn("0 error(s)", out)
 
     def test_the_source_needs_no_commands_file_but_the_generator_does_not_read_one_either(self):
-        # a lib/commands.py in the source that would fail if it were run is never imported
         t = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, t, True)
         n = os.path.join(t, "n")
@@ -1941,8 +1904,6 @@ class NeutralSite(unittest.TestCase):
 
 
 class SiteConfigKeys(unittest.TestCase):
-    """The keys name, reference and code_words of site.json."""
-
     def cfg(self, **kw):
         return S.Config(kw, "site.json")
 
@@ -1998,8 +1959,6 @@ class SiteConfigKeys(unittest.TestCase):
 
 
 class ReferenceOfAnotherProgram(unittest.TestCase):
-    """reference true with another name: the commands are the program of code_words, and what is qargi's is not said of it."""
-
     @classmethod
     def setUpClass(cls):
         cls.tmp = tempfile.mkdtemp()
@@ -2059,10 +2018,6 @@ class ReferenceOfAnotherProgram(unittest.TestCase):
 
 
 class QargisOwnSiteIsUnchanged(unittest.TestCase):
-    """The site of a source that describes qargi (the default name) comes out byte for byte as it did before the generator was made
-    project-neutral: tests/fixtures/site/golden/built.json holds the sha256 of every built file (the stylesheet and the script, which are
-    copied as they are, are compared with the files of lib/site/)."""
-
     @classmethod
     def setUpClass(cls):
         cls.tmp = tempfile.mkdtemp()
