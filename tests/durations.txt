@@ -1,4 +1,7 @@
-327 bash tests/test_release_fix_record.sh
+75 bash tests/test_release_fix_record.sh 1,2,9
+82 bash tests/test_release_fix_record.sh 3,7
+92 bash tests/test_release_fix_record.sh 4,6
+78 bash tests/test_release_fix_record.sh 5,8,10
 337 bash tests/test_marshal_sign.sh main
 387 python3 tests/test_pack_targets.py TokensAndApproval
 494 bash tests/test_packs_audit.sh
