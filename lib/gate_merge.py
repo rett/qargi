@@ -1,50 +1,18 @@
 #!/usr/bin/env python3
-"""qargi gate merge: the merge flow of check-record/1 (spec section 12, with the any-digest refusal of 11.3), the verb behind
-`qargi gate merge`. lib/gate.py parses the command line and calls merge(gate_module, opts, merger_argv) -> the exit status; the gate
-phase runs through gate.Gate, as `run` does (spec 6.1), with M as its subject.
-
-  merge --repo DIR --into BRANCH --from BRANCH --checks FILE [--message-file FILE] [the options of run] -- MERGER ARGV...
-
-The commit M that is tested is the commit that lands. The order (spec 12):
-  1. Resolve. --into and --from are branches, resolved only as full refnames (refs/heads/NAME, spec 6.10): a tag or a remote ref of the
-     same short name is never used. O and F are their commits. The message file, the caller's git identity and the configuration are
-     checked, the latter by gate.Gate.configure with no subject commit and O as the trusted revision. Every problem is exit 2 with nothing made.
-  2. Build. T is the tree of `merge --no-ff` of F into O in a temporary detached worktree of O in the real repository. M has T, the parents
-     exactly (O, F), the caller as author and committer and the later committer date of O and F: the same call gives the same commit,
-     whenever it is made. A conflict, or a source that is already merged, is `refused` (exit 1, nothing recorded).
-     refs/check-record/preview/<32 random hex> keeps M until the verb exits, on every path, a signal included.
-  3. The any-digest refusal (11.3) over (T, O, env): a fail under any checks digest, else an invalid one, else a busy one, is that word,
-     and the message names the digest. A record of another commit than M under any of these digests is `refused`, since CI looks for the
-     commit of each. Nothing is run, recorded or landed, and no key directory is made.
-  4. Gate. gate.Gate configured on M and executed as run is. The refusal of another commit is applied again under the per-key lock,
-     and with --remote to the fetched record ref too (Gate.guard). A verdict other than pass is that word (exit 1), and nothing is merged.
-  5. Re-check. With --remote, the push and what CI will say of M (ci_look); records that would only make CI refuse an M that it accepts now
-     stay in the ledger (judge). Then both refnames are resolved again, the key's verdict is verified again,
-     and both refusals of step 3 are applied again: anything but a pass of M is `refused`. The pass of (T, O) stays in the ledger.
-  6. Land. Every argument {expect-commit} of the merger is replaced by M and every {expect-base} by O. The merger builds nothing: it
-     moves the target from O to M with a compare-and-swap. It runs outside the sandbox with the caller's environment minus every GIT_* and
-     CHECK_RECORD_* variable; its standard output goes to standard error, so that the last line of standard output stays the status line.
-  7. Confirm. When the merger exited non-zero and the target is still O, `refused`. When the target is M, `merged`, exit 0. Anything else
-     is `mismatch`, exit 1.
-
-Refs under refs/check-record/ of the real repository never take part in the re-check or the confirm (spec 6.2). Every git command on the
-real repository runs through gate.git: the objects are read as stored, never a replacement.
-A gate stopped by a signal exits 128 + the signal, with no status line but one printed before (it holds); a started merger may have
-moved the target. The gate phase leaves what run leaves (its pending record, which a later run turns into an interrupted fail)."""
-import os, re, secrets, shutil, subprocess, sys, tempfile, time  # noqa: E401
+"""The verb behind `qargi gate merge` (check-record/1, spec section 12): lib/gate.py calls merge(gate_module, opts, merger_argv) -> the exit status.
+The merge commit M that is tested is the commit that lands; the merger only moves the target, with a compare-and-swap."""
+import os, re, secrets, shutil, subprocess, sys, tempfile, time
 
 PREVIEW_PREFIX = 'refs/check-record/preview/'
 MAX_MESSAGE = 1 << 20
-MAX_AHEAD = 86400      # seconds that the source's committer date may lie ahead of the clock: every later merge would take the date over
-MAX_DATE = (1 << 63) - 1     # git writes no commit object with a later one (fsck: badDateOverflow)
-# The settings of the trial merge in its worktree: no hook (gate.git adds core.hooksPath=/dev/null), no rerere, no fsmonitor.
+MAX_AHEAD = 86400  # seconds; every later merge takes over the date of a source that lies ahead of the clock
+MAX_DATE = (1 << 63) - 1  # git writes no commit object with a later date (fsck: badDateOverflow)
 TRIAL_CONFIG = ['-c', 'rerere.enabled=false', '-c', 'rerere.autoUpdate=false', '-c', 'core.fsmonitor=false', '-c', 'merge.autoStash=false']
 NONE_REMOTE = 'CI accepts no pass under the sandbox profile none: merge without --remote, or with a sandboxed profile (a key that has its pass stays as ' \
               'it is: then a new commit is needed)'
 
 
 def read_message(G, path):
-    """The bytes of --message-file, read once. Usage for a file that cannot be the message of a commit as it stands."""
     fd = G.CR._open_regular(path, 'message file')
     try:
         data = G.CR._read_fd(fd, MAX_MESSAGE)
@@ -60,7 +28,7 @@ def read_message(G, path):
 
 
 def identity(G, repo):
-    """`NAME <EMAIL>` of the caller from the git configuration, as bytes. Usage when there is none: git would guess one from the host."""
+    """Usage when git has no identity: it would guess one from the host."""
     rc, out, err = G.git(repo.path, '-c', 'user.useConfigOnly=true', 'var', 'GIT_COMMITTER_IDENT')
     m = re.fullmatch(rb'(.+ <[^<>\n]*>) \d+ [+-]\d{4}\n?', out) if rc == 0 else None
     if not m:
@@ -70,19 +38,16 @@ def identity(G, repo):
 
 
 def committer_date(repo, commit):
-    """The seconds of COMMIT's committer date; 0 when there is none, or a negative one, and MAX_DATE + 1 for any that is far too
-    large. git log gives nothing for some of these."""
+    """git log gives nothing for some dates: 0 for none or a negative one, MAX_DATE + 1 for one that is far too large."""
     rc, out, _ = repo.gr.run('cat-file', 'commit', commit)
     if rc != 0:
         raise ValueError('the commit %s cannot be read' % commit)
     m = re.search(rb'^committer .*> *(\d+)(?: |$)', out.split(b'\n\n', 1)[0], re.M)
     n = m.group(1).lstrip(b'0') if m else b''
-    return int(n or 0) if len(n) < 20 else MAX_DATE + 1      # int refuses a text of thousands of digits
+    return int(n or 0) if len(n) < 20 else MAX_DATE + 1  # int refuses a text of thousands of digits
 
 
 def full_refname(G, repo, opt, name):
-    """Spec 6.10: the full refname of the branch NAME given to OPT -> refs/heads/NAME. Usage for a name under refs/ but not refs/heads/,
-    for one holding `..`, and for one that is not a valid refname."""
     if not name or '..' in name:
         raise G.Usage('%s %r: a branch name must not be empty or hold ".."' % (opt, name))
     if name.startswith('refs/'):
@@ -98,23 +63,19 @@ def full_refname(G, repo, opt, name):
 
 
 def resolve(G, repo, refname):
-    """The commit a full refname names (rev-parse --verify --quiet REFNAME^{commit}), or None."""
     rc, out, _ = G.git(repo.path, 'rev-parse', '--verify', '--quiet', '--end-of-options', refname + '^{commit}')
     oid = out.decode('ascii', 'replace').strip() if rc == 0 else ''
     return oid or None
 
 
 class Merge:
-    """One merge (spec 12): the merge commit, the gate phase, the re-check, the landing and the confirm. cleanup() removes the preview
-    worktree and the preview ref whatever happened."""
-
     def __init__(self, G, repo, o, into, frm, base, source, root, merger, who, message):
         self.G, self.repo, self.o = G, repo, o
         self.into, self.frm, self.base, self.source = into, frm, base, source
         self.root, self.merger, self.who, self.message = root, merger, who, message
         self.wt_parent = self.wt = self.wt_admin = None
         self.preview_ref = self.preview = None
-        self.gate = self.g = None         # the gate while it may have something to clean up, and the same gate for what it wrote
+        self.gate = self.g = None  # self.gate only while it may have something to clean up
         self.passed = False
         self.landing, self.ended = None, False
 
@@ -129,10 +90,8 @@ class Merge:
             self.ended = True
         return 0 if word == 'merged' else 1
 
-    # -- step 2: the merge commit --------------------------------------------------------------------------------------------------------
-
     def build(self):
-        """-> M, or (word, why) when there is none: `refused` for a conflict, a source already merged or one from the future, `error` otherwise."""
+        """-> M, or (word, why) when there is none."""
         G, repo, O, F = self.G, self.repo, self.base, self.source
         rc, _, _ = G.git(repo.path, 'merge-base', '--is-ancestor', F, O)
         if rc == 0:
@@ -172,14 +131,14 @@ class Merge:
         T = out.decode('ascii', 'replace').strip()
         if rc != 0 or not T:
             return 'error', 'the tree of the merge cannot be written: %s' % (err or 'exit status %d' % rc)
-        # written as an object, not with git commit: no hook, setting or variable can change a byte of it
+        # an object, not git commit: no hook, setting or variable can change a byte of it
         who = b'%s %d +0000' % (self.who, date)
         data = b'tree %s\nparent %s\nparent %s\nauthor %s\ncommitter %s\n\n%s' % (T.encode(), O.encode(), F.encode(), who, who, self.message)
         rc, out, err = G.git(repo.path, 'hash-object', '-t', 'commit', '-w', '--stdin', data=data)
         M = out.decode('ascii', 'replace').strip()
         if rc != 0 or not M:
             return 'error', 'the merge commit cannot be written: %s' % (err or 'exit status %d' % rc)
-        ref = PREVIEW_PREFIX + secrets.token_hex(16)      # not M: every call with the same values makes the same M
+        ref = PREVIEW_PREFIX + secrets.token_hex(16)  # random, not made from M: every call with the same values makes the same M
         try:
             with G.SIGNALS.held():
                 repo.create_ref(ref, M)
@@ -190,7 +149,6 @@ class Merge:
         return M
 
     def remove_worktree(self):
-        """The preview worktree and its administrative directory removed (worktree remove, else by hand)."""
         G = self.G
         if self.wt:
             with G.SIGNALS.held():
@@ -207,7 +165,6 @@ class Merge:
             self.wt_parent = None
 
     def cleanup(self):
-        """Before the verb exits: the worktree removed, the preview ref deleted (compare-and-swap against M)."""
         self.remove_worktree()
         if self.preview_ref:
             with self.G.SIGNALS.held():
@@ -216,15 +173,11 @@ class Merge:
                     self.say('the preview ref %s was not deleted: %s' % (self.preview_ref, why))
                 self.preview_ref = None
 
-    # -- steps 2 to 7 ---------------------------------------------------------------------------------------------------------------
-
     def any_digest(self, g):
-        """Spec 11.3 over (T, O, env) -> (word, digest) or (None, None)."""
         return self.G.CR.any_digest(g.ledger, g.tree, g.base, g.env, g.trust, objects=g.repo.gr.subject)
 
     def other_commit(self, g, subjects, M, where, first=''):
-        """Why the merge stops when a record of SUBJECTS ({commit: checks digests}) is one of another commit than M, or None. FIRST is what to
-        look at before the ways out."""
+        """-> why the merge stops for a record of another commit than M, or None. SUBJECTS is {commit: checks digests}."""
         others = sorted(set(subjects) - {M})
         if not others:
             return None
@@ -238,32 +191,29 @@ class Merge:
                'gives a new key' % (where, S, M, min(subjects[S]), first)
 
     def ledger_other(self, g, M):
-        """other_commit over the records of the ledger under (T, O, env)."""
         return self.other_commit(g, self.G.CR.subject_commits(g.ledger, g.tree, g.base, g.env), M, 'the ledger')
 
     def mirror_other(self, g, mirror, M):
-        """other_commit over the records of the record ref under (T, O, env)."""
         where = 'the record ref refs/check-record/1/%s of %s' % (g.tree, g.remote)
         return self.other_commit(g, self.G.CR.mirror_subject_commits(mirror, g.base, g.env, where), M, where,
                                  'The same merge may have landed there already: fetch %s and look. ' % self.into)
 
     def under_lock(self, g, M):
-        """Gate.guard: why this run must not go on, since what it pushes could block a commit that CI accepts now, or None."""
+        """Gate.guard: what this run pushes could block a commit that CI accepts now."""
         try:
             return self.ledger_other(g, M) or (self.mirror_other(g, g.fetched.mirror, M) if g.fetched is not None else None)
         except (OSError, ValueError) as e:
             return 'the commits that the records of (%s, %s, %s) name cannot be read: %s' % (g.tree, g.base, g.env, e)
 
     def judge(self, g, M, checks, tip, joined, new):
-        """Gate.judge: the ref TIP is to become JOINED, with the ledger's records NEW -> why they stay here, or None. They stay when CI accepts M
-        now and would refuse it afterwards. A record that names a missing one is pushed all the same: CI has to see it."""
+        """Gate.judge: why the records NEW stay here, or None. They stay only when CI accepts M now and would refuse it with them; it has to see a gap."""
         def look(ref):
             ci = self.repo.gr.ci(M, g.key.digest, g.env, self.base, ref=ref, checks=checks)[0]
             return ci, ci.reasons + ci.notes if not ci.accepted else [x for x in [self.mirror_other(g, self.repo.gr.mirror(ref), M)] if x]
         try:
             if look(tip)[1]:
                 return None
-        except (self.G.CR.UsageError, ValueError, OSError):      # no decision, so nothing that this push could spoil
+        except (self.G.CR.UsageError, ValueError, OSError):  # no decision, so nothing that this push could spoil
             return None
         ci, why = look(joined)
         if not why or ci.evidence:
@@ -273,8 +223,6 @@ class Merge:
                % (self.G.held(new), M, g.tree, g.remote, '; '.join(why)[:1000], self.G.listed(new))
 
     def ci_look(self, g, M, checks):
-        """With --remote, before the landing: the missing records pushed (or held, see judge), the ref fetched again, and CI's own decision -> why CI
-        would refuse M, or None."""
         G, CR = self.G, self.G.CR
         res = g.push_records()
         if res.status == 'held':
@@ -285,13 +233,13 @@ class Merge:
             return 'the records of %s were not pushed to %s (%s: %s), and CI looks for them there' % (g.tree, g.remote, res.status, res.detail)
         try:
             fetched = G.remote_fetch(self.repo, g.remote, g.tree)
-            if fetched.tip is None:             # GitRepo.ci would look at the local ref then
+            if fetched.tip is None:  # GitRepo.ci would look at the local ref then
                 return '%s has no refs/check-record/1/%s' % (g.remote, g.tree)
             if g.other:
                 return self.mirror_other(g, fetched.mirror, M) or \
                     'the record ref changed while the merge looked at it, and the records of %s are not on it: call again' % M
             ci, _, _ = self.repo.gr.ci(M, g.key.digest, g.env, self.base, ref=fetched.tip, checks=checks)
-            if ci.accepted:                     # GitRepo.ci finds a commit that only this repository holds, and CI does not
+            if ci.accepted:  # GitRepo.ci finds a commit that only this repository holds, and CI does not
                 return self.mirror_other(g, fetched.mirror, M)
         except (G.RemoteError, CR.UsageError, ValueError, OSError) as e:
             return 'CI\'s decision cannot be made: %s' % e
@@ -305,7 +253,6 @@ class Merge:
     def run(self):
         G, CR, GS = self.G, self.G.CR, self.G.GS
         O, F = self.base, self.source
-        # step 2: the merge commit
         got = self.build()
         if isinstance(got, tuple):
             return self.end(got[0], None, got[1])
@@ -313,7 +260,6 @@ class Merge:
         self.say('merge commit %s (parents %s, %s): it is to be tested, and only this commit can land' % (M, O, F))
         if self.G.git(self.repo.path, 'config', '--type=bool', '--get', 'commit.gpgsign')[1].strip() == b'true':
             self.say('commit.gpgsign is set, but the merge commit of this verb is not signed')
-        # the gate of M, configured (its trusted revision is M^1 = O)
         g = G.Gate(self.o, verb='merge')
         self.gate = self.g = g
         try:
@@ -327,13 +273,12 @@ class Merge:
             g.close()
             self.gate = None
             return self.end('error', key, 'the merge commit %s does not have the parents (%s, %s)' % (M, O, F))
-        # step 3: the any-digest refusal, and the one of a record of another commit
         try:
             word, digest = self.any_digest(g)
             other = None if word else self.ledger_other(g, M)
             if not (word or other) and g.remote is not None and g.profile['id'] == 'none' \
                     and CR.verify_key(g.ledger, key, g.trust, objects=g.repo.gr.subject, checks=g.priv).verdict != 'pass':
-                other = NONE_REMOTE           # before the key gets a pass that no profile can replace
+                other = NONE_REMOTE  # before the key gets a pass that no profile can replace
         except (OSError, ValueError) as e:
             g.close()
             self.gate = None
@@ -348,15 +293,14 @@ class Merge:
             g.close()
             self.gate = None
             return self.end('refused', key, other + '. Nothing is run, recorded or landed')
-        # step 4: the gate
         g.guard = lambda: self.under_lock(g, M)
-        checks = g.priv.as_item10()           # execute removes the private copies
+        checks = g.priv.as_item10()  # execute removes the private copies
         g.judge = lambda tip, joined, new: self.judge(g, M, checks, tip, joined, new)
         word = g.execute()
         self.gate, self.passed = None, word == 'pass'
         if word != 'pass':
             return self.end(word, key, 'the gate of %s gave %s: nothing is merged' % (M, word))
-        # step 5: what CI will say (it uses the network, so it comes first), then the re-check
+        # what CI will say uses the network, so it comes before the branches and the verdict are read again
         why = self.ci_look(g, M, checks) if g.remote is not None else None
         if why:
             return self.end('refused', key, '%s. Nothing is merged' % why)
@@ -378,7 +322,6 @@ class Merge:
                                             '(spec 11.3): nothing is merged' % (digest, T, O, g.env, again))
         if other:
             return self.end('refused', key, other + '. Nothing is merged')
-        # step 6: the landing
         argv = [{'{expect-commit}': M, '{expect-base}': O}.get(a, a) for a in self.merger]
         env = {k: v for k, v in os.environ.items() if not k.startswith('GIT_') and not k.startswith('CHECK_RECORD_')}
         sys.stdout.flush()
@@ -389,7 +332,6 @@ class Merge:
             self.say('the merger %s cannot be started: %s' % (argv[0], e.strerror or e))
             rc = 127
             self.landing = None
-        # step 7: the confirm
         N = resolve(G, self.repo, self.into)
         if rc != 0 and N == O:
             return self.end('refused', key, 'the merger exited %d and %s is still %s: nothing is merged' % (rc, self.into, O))
@@ -411,8 +353,7 @@ class Merge:
         return self.end('mismatch', key, 'mismatch: %s (the merger exited %d)' % (what, rc))
 
     def stopped(self):
-        """What a signal left of the target. The merger is killed with the gate, but not when the signal came in the moment of its start, and not
-        a program that it started."""
+        """The merger is killed with the gate, but not when the signal came at the moment of its start, and not a program that it started."""
         if self.ended:
             return 'the status line was printed before, and it holds'
         if self.landing is None:
@@ -423,7 +364,6 @@ class Merge:
                'the merger, or a program that it started, may still move it' % (self.into, where, self.landing)
 
     def unpushed(self):
-        """With --remote, what stopped() says of records whose push did not end."""
         g = self.g
         if g is None or getattr(g, 'remote', None) is None or g.push == 'done' or not (self.passed or g.pending_written or g.last_written):
             return ''
@@ -436,16 +376,13 @@ class Merge:
         return '. Records of this tree may be missing on %s: %s' % (g.remote, way)
 
     def abandon(self):
-        """After a signal: the gate phase stopped as run stops it."""
         if self.gate is not None:
             self.gate.abandon()
             self.gate = None
 
 
 def merge(G, o, merger):
-    """The verb (spec 12). G is lib/gate.py as loaded (its Gate, git, Usage, status and SIGNALS), o the options, merger the argv after
-    `--`. -> the exit status: 0 merged, 1 any other word, 128 + the signal when stopped. Raises gate.Usage (exit 2) for a usage or
-    configuration error, before anything is made."""
+    """-> 0 merged, 1 any other word, 128 + the signal when stopped. gate.Usage (exit 2) comes before anything is made."""
     m, rc = None, None
     try:
         repo = G.Repo(o['--repo'])
@@ -459,8 +396,7 @@ def merge(G, o, merger):
         who = identity(G, repo)
         message = read_message(G, o['--message-file']) if '--message-file' in o else \
             os.fsencode("Merge branch '%s' into %s\n" % (frm[len('refs/heads/'):], into[len('refs/heads/'):]))
-        # spec 12 step 1: the configuration, checked by the one path run takes (gate.Gate.configure), with O as the trusted revision and
-        # no subject yet; the gate checks it again on M, whose first parent is O. A problem is exit 2 with nothing made.
+        # before anything is made, with O as the trusted revision and no subject yet; the gate checks it again on M
         pre = G.Gate(o, verb='merge')
         try:
             pre.configure(base=base, tree=repo.subject(base)[1])
@@ -479,6 +415,6 @@ def merge(G, o, merger):
             try:
                 with G.SIGNALS.held():
                     m.cleanup()
-            except G.Terminated as t:          # a signal during the clean-up, deferred to its end
+            except G.Terminated as t:  # a signal during the clean-up, deferred to its end
                 rc = 128 + t.signum
     return rc
