@@ -6,6 +6,7 @@ git or ssh-keygen. `bootstrap --policy qargi-owner` is compared with lib/owner_s
 Run: python3 tests/test_check_record_verifier.py"""
 import hermetic  # noqa: F401  (first: scrubs the caller's environment)
 import base64, contextlib, copy, datetime, fcntl, glob, hashlib, importlib.util, io, json, os, shutil, subprocess, sys, tempfile, unittest
+from unittest import mock
 import owner_sig_harness as H  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -538,6 +539,14 @@ class Form(unittest.TestCase):
                 'a raw NUL': good.replace(b'"true"', b'"tr\0ue"', 1), 'NaN': good.replace(b'"seconds":1', b'"seconds":NaN', 1),
                 'cut': good[:-1], 'two values': good + good, 'nested deep': b'[' * 100000, 'empty object': b'{}', 'a list': b'[]', 'a number': b'1'}.items():
             with self.subTest(name), self.assertRaises(V.NotReadable):
+                V.Rec(envelope(data, self.sig))
+
+    def test_why_a_text_is_not_canonical(self):
+        """The comparison with the canonical text refuses these too; python's own writer would write some of them the same way again."""
+        good = canonical(self.make())
+        for data, why in ((b'{"_type":"x",' + good[1:], 'a key stands twice'), (good.replace(b'"true"', b'"tr\\u007fue"', 1), 'not printable ASCII'),
+                          (good.replace(b'"true"', b'"tr\\nue"', 1), 'not printable ASCII'), (good.replace(b'"true"', b'"tr\x7fue"', 1), 'not printable ASCII')):
+            with self.subTest(why), self.assertRaisesRegex(V.NotReadable, why):
                 V.Rec(envelope(data, self.sig))
 
     def test_the_two_escapes(self):
@@ -1103,6 +1112,14 @@ class Invalid(unittest.TestCase):
         self.assertEqual((rc, out), (2, ''))
         self.assertIn('could not be run', err)
 
+    def test_a_tool_that_is_killed_gives_no_verdict(self):
+        tool = self.w.file('bin/ssh-keygen', b'#!/bin/sh\nkill -9 $$\n')
+        os.chmod(tool, 0o755)
+        with mock.patch.dict(os.environ, PATH=os.path.dirname(tool) + os.pathsep + os.environ['PATH']):
+            rc, out, err = verify('key', self.dir, '--trust', self.w.trust)
+        self.assertEqual((rc, out), (2, ''))
+        self.assertIn('was ended by signal 9', err)
+
     def test_files_that_are_no_record(self):
         """A record of version 1 with its .sig, a link, a FIFO, a directory: not read, or read as not valid, without waiting."""
         body, sig = self.parts()
@@ -1254,6 +1271,25 @@ class Usage(unittest.TestCase):
                 self.assertEqual((rc, out), (2, ''), err)
                 self.assertTrue(err.startswith('verify-record.py: '))
 
+    def test_what_a_bad_call_is_told(self):
+        w, k = self.w, self.w.ledger.keydir(self.w.key())
+        root = '/'.join((w.key()[0], 'root', w.key()[2], 'none'))
+        boot = ['bootstrap', '--repo', w.repo.path, '--commit', w.repo.s1, '--target', w.repo.b0, '--owner-signers']
+        owner = os.path.join(KEYS, 'owner.signers')
+        for args, why in (([], 'give a mode'), (['key', '/a/b/c/d', '--trust', w.trust], 'is not a key directory'),
+                          (['key', k], 'give --trust DIR, or --repo'), (['key', '/x/' + root, '--repo', w.repo.path], 'a key without a base'),
+                          (['key', k, '--trust', w.trust, '--checks', '/dev/null'], 'is not a regular file'),
+                          (['key', k, '--trust', w.trust, '--checks', w.checks_file, '--pin', '/dev/null'], 'the pin /dev/null is not a regular file'),
+                          (['key', k, '--trust', w.trust, '--repo', w.tmp], 'is not a git repository that can be read'),
+                          (['audit', w.checks_file], 'is not a directory'), (boot + ['/dev/null'], 'is not a regular file'),
+                          (boot + [w.file('large', b'#' * 1048577)], 'is larger than 1048576'),
+                          (boot + [owner, '--policy', 'qargi-owner', '--principal', OWNER], 'needs --principal and --application'),
+                          (boot + [owner, '--policy', 'qargi-owner', '--application', 'ssh:x'], 'needs --principal and --application')):
+            with self.subTest(args=args):
+                rc, out, err = verify(*args)
+                self.assertEqual((rc, out), (2, ''), err)
+                self.assertIn(why, err)
+
     def test_a_checks_file_that_is_refused(self):
         k = self.w.ledger.keydir(self.w.key())
         for text in (b'', b'# only\n', b'a true\n b true\n', b'a\n', b'a \n', b'a  true\n', b'a true\na true\n', b'a true\n!ignored /x\n', b'a true\n!ignored\n', b'a true\n!other x\n',
@@ -1334,6 +1370,14 @@ class Audit(unittest.TestCase):
         with open(os.path.join(self.w.ledger.keydir(self.w.key()), '0002.pending.json'), 'w') as f:
             f.write('{}')
         self.assertIn('is not a record: ', self.audit(self.w.key()[0]))
+
+    def test_a_ledger_over_the_limit(self):
+        for env in ('none', 'abc123def456'):
+            self.w.run('aborted', key=self.w.key(env=env))
+        with mock.patch.object(V, 'MAX_PATHS', 3):
+            rc, out, err = verify('audit', self.w.ledger_dir)
+        self.assertEqual((rc, out), (2, ''))
+        self.assertIn('more than 3 records', err)
 
     def test_a_gap_as_wide_as_the_integers(self):
         """The gap is told as a range; counting it would not end."""
@@ -1453,7 +1497,13 @@ class CI(CIBase):
     def test_item1_no_trust_set(self):
         c = self.repo.commit({'tracked.txt': b'tracked\n', 'a.txt': b'a\n'}, [self.repo.r0], 'C on R0')
         self.tree = self.repo.tree_of(c)
-        self.rejected('item 1', 'only the bootstrap rule', commit=c, target=self.repo.r0)
+        self.rejected('item 1', 'only the bootstrap rule', 'has no .check-record entry', commit=c, target=self.repo.r0)
+
+    def test_item1_a_trust_set_that_is_a_file(self):
+        base = self.repo.commit({'tracked.txt': b'tracked\n', '.check-record': b'x'}, [self.repo.r0], 'a file')
+        c = self.repo.commit({'tracked.txt': b'tracked\n', '.check-record': b'x', 'a.txt': b'a\n'}, [base], 'C')
+        self.tree = self.repo.tree_of(c)
+        self.rejected('item 1', 'is not a directory', commit=c, target=base)
 
     def test_item1_a_trust_set_of_version_1(self):
         """M7: with a set of version 1 at the target neither the records nor a bootstrap are accepted."""
@@ -1628,6 +1678,9 @@ class CI(CIBase):
                 self.files, self.tip = dict(good, **{'/'.join(place): good[path]}), tip
                 self.push()
                 self.rejected('item 9', 'it says the ')
+        self.files, self.tip = {p.replace('/%s/' % A, '/%s/' % B): d for p, d in good.items()}, tip
+        self.push()
+        self.rejected('item 9', 'its signer %s is not that of its directory' % A, word='invalid')
         here = '/'.join((base, dig, env, who))
         blob = self.repo.blob(good[path])
         for what, (where, data) in {
@@ -1644,6 +1697,8 @@ class CI(CIBase):
                 self.push()
                 out = self.rejected('item 9')
                 self.assertEqual(out.count('\nci '), 1, out)
+                if what in ('a link', 'a mode'):
+                    self.assertIn('it is not an ordinary file', out)
         self.files, self.tip = dict(good, **{path: ('100755', blob)}), tip
         self.push()
         self.accepted()
@@ -1733,7 +1788,8 @@ class CI(CIBase):
     def test_what_is_over_a_limit_is_not_accepted(self):
         self.w.run('pass')
         self.push(self.la)
-        for name, value, why in (('MAX_PATHS', 1, 'more than 1 paths'), ('MAX_FILE', 100, 'larger than 100')):
+        for name, value, why in (('MAX_PATHS', 1, 'more than 1 paths'), ('MAX_FILE', 100, 'larger than 100'),
+                                 ('MAX_OBJECTS', 3, 'more to read than the 3 objects'), ('MAX_BYTES', 500, 'or 500 bytes')):
             real = getattr(V, name)
             setattr(V, name, value)
             self.addCleanup(setattr, V, name, real)
@@ -1764,6 +1820,10 @@ class Refs(CIBase):
         self.undecided('not both', checks=self.w.checks_file)
         self.undecided('is not a commit', target='e' * 40)
         self.undecided('is not a commit', commit='e' * 40)
+        for bad in ('0' * 63, 'A' * 64, '0' * 65):
+            self.undecided('--digest is not 64', digest=bad)
+        for bad in ('..', 'a/b', 'a' * 65):
+            self.undecided('--env is not an env id', env=bad)
 
     def test_the_record_ref(self):
         """The id of the server against the ref that is there: not fetched, older, newer, `none` while it is there, no id."""
@@ -2004,6 +2064,43 @@ class Hostile(CIBase):
         shutil.copy(loose(self.repo.blob(b'none\nother\n')), loose(oid))
         self.undecided('are not its own')
 
+    def test_commits_and_trees_that_are_malformed(self):
+        """Objects that git stores when it is told to; their bytes have the right id."""
+        def raw(kind, data):
+            return git(self.repo.path, 'hash-object', '-t', kind, '-w', '--literally', '--stdin', data=data)
+        tree, entry = self.repo.tree_of(self.tip), bytes.fromhex(self.repo.blob(b'x'))
+        good = b'tree %s\n' % tree.encode()
+        rest = b'author T <t@example.invalid> 1 +0000\ncommitter T <t@example.invalid> 1 +0000\n'
+        for data in (b'', b'x' + good + rest, good[:-2] + b'\n' + rest, good.upper() + rest, good + b'parent x\n' + rest,
+                     good + rest + b'parent %s\n' % self.tip.encode(), good + good + rest, good + rest + good):
+            with self.subTest(data[:60]):
+                self.loose_ref(REF1 + self.tree, raw('commit', data + b'\nx\n'))
+                self.rejected('item 12', 'is malformed', word='pass')
+        for data in (b'100644 a', b'100644 a\0' + entry[:-1], b'100644a\0' + entry, b'100648 a\0' + entry, b'0100644 a\0' + entry, b'100644 \0' + entry,
+                     b'100644 .\0' + entry, b'100644 ..\0' + entry, b'100644 a/b\0' + entry):
+            with self.subTest(data[:12]):
+                self.loose_ref(REF1 + self.tree, self.repo.commit_tree(raw('tree', data), [], 'malformed'))
+                self.rejected('item 12', 'is malformed', word='pass')
+
+    def loose_ref(self, name, oid):
+        path = os.path.join(self.repo.path, '.git', name)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, 'w') as f:
+            f.write(oid + '\n')
+
+    def test_a_git_that_fails(self):
+        """Each question to git, answered by a failure: no decision."""
+        real = shutil.which('git')
+        for pattern, why in (('*--show-object-format*', 'the object format of'), ('*init*', 'cannot make a repository to read with'),
+                             ('*--git-path*', 'cannot find'), ('*cat-file*', 'git cat-file ended'), ('*for-each-ref*', 'cannot read the ref')):
+            script = self.w.file('bin/git', ('#!/bin/sh\ncase "$*" in %s) exit 1;; esac\nexec %s "$@"\n' % (pattern, real)).encode())
+            os.chmod(script, 0o755)
+            args = self.args()
+            with self.subTest(pattern), mock.patch.dict(os.environ, PATH=os.path.dirname(script) + os.pathsep + os.environ['PATH']):
+                rc, out, err = verify(*args)
+                self.assertEqual((rc, out), (2, ''), err)
+                self.assertIn(why, err)
+
     def test_a_worktree_and_borrowed_objects(self):
         """A linked worktree, and a clone that borrows the objects of another repository."""
         work, clone = os.path.join(self.w.tmp, 'work'), os.path.join(self.w.tmp, 'clone')
@@ -2084,6 +2181,8 @@ class Bootstrap(unittest.TestCase):
         for old, new in ((b'Add the', b'Add a'), (b'-----BEGIN', b'----BEGIN'), (b'gpgsig -----BEGIN SSH SIGNATURE-----', b'gpgsig nothing')):
             c2 = git(self.repo.path, 'hash-object', '-t', 'commit', '-w', '--stdin', data=raw.replace(old, new))
             self.refused('item 3', c2)
+        c2 = git(self.repo.path, 'hash-object', '-t', 'commit', '-w', '--stdin', data=raw.replace(b'U1NIU0lHAAAAAQ', b'U1NIU0lHAAAAAg'))
+        self.refused('item 3: the commit signature is not SSHSIG version 1', c2)
 
     def test_the_touch_of_a_hardware_key(self):
         """M8. ssh-keygen says Good to each of these signatures."""
