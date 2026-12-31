@@ -1,87 +1,10 @@
 #!/usr/bin/env python3
-"""The queue of the whole-suite runs of one user: two of them never overlap on one host.
+"""The queue of the whole-suite runs of one user: two of them never overlap on one host. Used through lib/suite_queue.sh and lib/suite.sh.
 
-A whole-suite run (qargi feature verify, qargi release verify, qargi suite run -- COMMAND) takes one slot of the queue for as long as its suite runs and not
-a moment longer. The slot is a kernel lock (flock) on a file of the state directory; the waiting is first in, first out. Files of the directory $QARGI_STATE/suite-queue
-(mode 700; every file mode 600, advisory only: the flock stays the authority):
-
-  lock                      the file the flock is taken on. The shell that runs the suite opens it and keeps the descriptor for exactly that long (lib/suite_queue.sh),
-                            and the lock is the kernel's, so no run can leave it held: it is freed when the last process that has the descriptor ends, whatever way
-                            it ends. That is the shell and the subshell that waits for the suite; what the suite starts (an exec) never has the descriptor, so a
-                            daemon a test leaves behind cannot keep the slot. A verb that is killed while its suite runs leaves the slot taken until that suite ends.
-  holder.json               the record of the holder, written atomically (a new file renamed over it) once the lock is held and removed before it is let go:
-                            {schema, pid, start, project, verb, name, head, started} and, when the length of the run is known, {expected_s, expected_approx}.
-                            `start` is the process start token (field 22 of /proc/PID/stat), so a pid that was
-                            reused is not taken for the holder; pid is the shell that holds the descriptor. A record whose process is gone is ignored.
-  wait.PID.START            one for each run that waits: {schema, pid, start, project, verb, name, head, enqueued (ns)} and the same two of the length; removed when the wait ends. The order of
-                            the waiters is the order of `enqueued`; a file of a process that is gone is ignored and removed by the next waiter. Only the first of the live
-                            waiters tries the flock, which is what makes the order first in, first out and not whoever polls first.
-
-The line of the wait never reports a hand-over as a state. When a holder lets go, release() removes its record and only then does its shell close the descriptor, so for a
-moment the lock is held and no record names anybody; the same moment comes when a new holder has the flock and has not yet written its record. Both last a few milliseconds.
-A waiter that finds no record (and no record of a holder that was killed, which is a state that lasts) therefore says nothing of it until it has seen the same answer for
-GRACE seconds by its own clock (the clock acquire() is given, so a test sets it); a record that appears before then ends the doubt, and the line that names the new holder
-is the one that is printed. The order of release() stays (record, then descriptor): closing first would let a successor write its record between the check of the pid and
-the start token and the unlink, and the unlink would remove the successor's record for as long as it runs. `qargi suite status` is a snapshot and says "holder not recorded"
-when that is what it sees.
-
-The expected length of a run (expected_s, whole seconds; expected_approx, true when it is a guess from other runs) is advice for a reader. The verb that enters the queue
-works it out once, before it is in line: from the history of the project (lib/history.py expected(); a history that cannot be read makes it unknown) or from
-`suite run --expect`. forecast() adds the lengths up to the times that `status`, the line of the wait and the note of a member run show. Nothing here decides from
-a length or from such a time who gets the slot, when a wait ends or whether a record is dropped. A record without the fields (an older version wrote it, or
-nothing is known) reads as unknown.
-
-The shape is that of lib/lane.py (a record of the holder, waiter files, a start token to tell a reused pid), which this module uses for those parts. The files sit in a
-directory only their user can write, but every field read from them is cut to plain characters before it is printed or compared.
-
-  suite_queue.py prepare --state DIR                    make the directory and the lock file; print the directory
-  suite_queue.py acquire --state DIR --fd N --owner PID --project P --verb V --name N [--head H] [--bound SECONDS] [--result FILE] [--poll S]
-                         [--expect-minutes M | --command TEXT [--env-id ID]]
-                                                        wait in line and take the flock on the descriptor N (an inherited descriptor of the lock file: the lock belongs to
-                                                        the open file description, so it stays held by the process that owns the descriptor after this one exits), then
-                                                        write the record of the holder. OWNER is the pid of that process: the waiter file and the record carry it, and
-                                                        this command stops when it is gone. While it waits it prints one line on standard error naming the holder and the
-                                                        position, again only when one of them changes (a holder with no record at all, as in a hand-over, only after GRACE
-                                                        seconds). Exit 0 (taken), 4 (the bound ran out;
-                                                        nothing was taken or left behind), 3 (the owner is gone), 5 (the holder is a parent of the owner: the run was
-                                                        started from inside the suite that holds the slot, and would wait for itself for ever; nothing was taken or left behind),
-                                                        1 (an error), 2 (a wrong call). RESULT gets `status=ok|busy|reentry`, `waited=SECONDS` (whole seconds, rounded up, 0 when
-                                                        it did not have to wait; rounded down for busy), `expected=TEXT` (the expected length: `12 min`, `~12 min` or `unknown`) and,
-                                                        for busy and reentry, `holder=TEXT`. The expected length is M minutes, or what the history of P says of the command TEXT
-                                                        under the environment id ID, else unknown
-  suite_queue.py release --state DIR --owner PID        remove the record of the holder and the waiter file of OWNER (the shell then closes its descriptor)
-  suite_queue.py status --state DIR [--json]            the slot, its holder and the waiters in the order of the queue; with --json one document of the draft kind
-                                                        qargi-suite-queue. Read-only: no lock is kept, nothing is removed, no process is signalled. Whether the lock is held is read from
-                                                        /proc/locks; where that cannot decide the lock file is probed for a moment (lib/lane.py held()). A run that really takes
-                                                        the slot uses its own descriptor and, when the probe was there at that moment, tries again at once (RETRIES, PAUSE), also at the
-                                                        end of its bound
-  suite_queue.py pids --state DIR                       the pids of the holder and of the waiters that are alive, one line, space separated (for the warning of other runs)
-  suite_queue.py project                                the project in effect here (QARGI_PROJECT, else the one whose repository holds the current directory), or nothing
-  suite_queue.py quiet --state DIR --owner PID [--result FILE] [--poll S]
-                                                        the quiet start of this host (the file quiet.json of the queue directory, written by `qargi suite quiet`), for a
-                                                        feature verify, release verify or suite serve that holds the slot: with no file, exit 0 at once, reading nothing else
-                                                        and printing nothing. With it, exit 4 at once when the scratch filesystem of the run (TMPDIR when it is a directory,
-                                                        else /tmp) has less free space than the setting names; else, while the 1-minute load per CPU is above the bound, one
-                                                        line on standard error says what it waits for and until when (the time, with its date when that is another day than
-                                                        today), and a second line says, as advice, what loads the host (host_load_line: the other whole-suite runs and member
-                                                        runs this user's qargi knows to be running, else the three commands that use the most CPU, by name only), and the
-                                                        load is read again every POLL seconds, for at
-                                                        most the wait of the setting: exit 0 once it is at or below the bound, 4 when it is still above at the end. RESULT gets
-                                                        `status=ok|load|free`, `waited=SECONDS` and, for load and free, `found=TEXT` (what was found and the bound, in words).
-                                                        Exit 3 when OWNER is gone, 1 for a setting that cannot be read. Tests only: QARGI_TEST_LOAD=PATH (the first word of
-                                                        the file is the 1-minute load per CPU, read in place of /proc/loadavg and the count of CPUs, at every poll) and
-                                                        QARGI_TEST_FREE_MIB=N (the free MiB of the scratch filesystem) stand in for the host; under QARGI_TEST_LOAD the
-                                                        commands of the advice line are the words of the file QARGI_TEST_TOP, and without that file the line names none
-                                                        (it is left out when no run is known either); nothing else reads them
-  suite_queue.py quiet-show --state DIR                 the setting in words (off when there is none)
-  suite_queue.py quiet-set --state DIR --load L --wait S [--free-mib N]
-                                                        write the setting (load per CPU: a number above 0 and at most 64 with at most two decimals; wait: whole seconds,
-                                                        0 to 86400; free: whole MiB, 1 to 16777216); print it in words
-  suite_queue.py quiet-off --state DIR                  remove the setting; print that it is off
-
-Exit status of status: 0 after a document or the text, 1 for a queue that cannot be read, 2 for a wrong call, 70 for a document that fails its registry file
-(nothing is printed). Moving a run forward in the queue is not offered.
-"""
+The flock on $QARGI_STATE/suite-queue/lock is the authority; the records beside it are advisory. The shell that runs the suite holds the descriptor, and what
+the suite starts never has it. Only the first live waiter tries the flock, which makes the order first in, first out.
+Exit of acquire: 0 taken, 1 an error, 2 a wrong call, 3 the owner is gone, 4 the bound ran out, 5 the holder is a parent of the owner. Of quiet: 0, 1, 3 and
+4 (still loaded, or too little space). Of status: 70 for a document that fails its registry file."""
 import argparse
 import calendar
 import errno
@@ -97,7 +20,7 @@ import time
 
 HERE = os.path.dirname(os.path.realpath(__file__))
 sys.path.insert(0, HERE)
-import lane as L  # noqa: E402  (the record of the holder, the waiter files and the start token of a process: the shape of the lane of a sign-in)
+import lane as L
 
 KIND = "qargi-suite-queue"
 SCHEMA = 1
@@ -108,18 +31,18 @@ POLL = 0.2
 EX_BUSY = 4
 EX_GONE = 3
 EX_REENTRY = 5
-RETRIES = 3         # more tries of the flock, PAUSE apart, before a run whose bound has run out is refused: a probe of `suite status` holds the lock for a moment only
+RETRIES = 3         # more tries of the flock, PAUSE apart: a probe of `suite status` holds the lock for a moment only
 PAUSE = 0.02
-GRACE = 1.0         # seconds a waiter sees "held, no record of the holder" (or "free, no record") before it prints a line for it: a hand-over passes in milliseconds
-MAX_EXPECT = 30 * 86400     # an expected length above this is no length of a suite: it reads as unknown
-MAX_MINUTES = 1440  # the longest length `suite run --expect` takes (lib/suite.sh says it too)
-MAX_TIME = 253402214400     # a time from the last day of the year 9999 on is not written: it is unknown
+GRACE = 1.0         # seconds a waiter sees a held slot without a record before it says so: a hand-over passes in milliseconds
+MAX_EXPECT = 30 * 86400     # an expected length above this reads as unknown
+MAX_MINUTES = 1440  # lib/suite.sh says it too
+MAX_TIME = 253402214400     # the last day of the year 9999: a later time is unknown
 UTC = "%Y-%m-%dT%H:%M:%SZ"
 NOTHING = object()   # describe() was given no record to go by: it reads one
 TEXT = re.compile(r"[^A-Za-z0-9._:@+/ -]")
 HEAD = re.compile(r"^[0-9a-f]{7,64}$")
 PROJECT = re.compile(r"^[a-z][a-z0-9]{0,23}$")
-QUIET = "quiet.json"   # the quiet start of this host (qargi suite quiet): {schema, load_per_cpu, wait_s, free_mib}; no file, no setting
+QUIET = "quiet.json"   # {schema, load_per_cpu, wait_s, free_mib}; no file, no setting
 QUIET_POLL = 1.0
 QUIET_LOAD = re.compile(r"^[0-9]{1,2}(\.[0-9]{1,2})?$")
 QUIET_WAIT_MAX = 86400
@@ -127,15 +50,15 @@ QUIET_FREE_MAX = 16 * 1024 * 1024
 
 
 class QueueError(Exception):
-    """The queue cannot be used (a directory that is a link, a file that cannot be made)."""
+    pass
 
 
 class Defect(QueueError):
-    """A document of qargi that fails the registry file of its own kind: a defect of qargi, never of the queue."""
+    """A document that fails the registry file of its own kind: a defect of qargi, never of the queue."""
 
 
 def text(value, limit=80):
-    """A field cut to letters, digits and . _ : @ + - / and the space (at most limit of them): what another process wrote is never printed as it is."""
+    """What another process wrote is never printed as it is."""
     return TEXT.sub("", value).strip()[:limit] if isinstance(value, str) else ""
 
 
@@ -148,7 +71,7 @@ def queue_dir(state):
 
 
 def prepare(state):
-    """The queue directory (mode 700) and its lock file (mode 600), made when missing; a link in their place is refused. Returns the directory."""
+    """Made when missing (700, 600); a link in their place is refused."""
     d = queue_dir(state)
     try:
         if os.path.islink(d):
@@ -174,13 +97,13 @@ def prepare(state):
 
 
 def who(pid):
-    """{pid, start} of the process pid, or None when it is not alive."""
+    """{pid, start}, or None when it is not alive."""
     start = L.token(pid)
     return None if start is None else {"pid": pid, "start": start}
 
 
 def ancestors(pid):
-    """The pids of the parents of pid, nearest first, read from /proc (empty where there is no /proc)."""
+    """Nearest first; empty where there is no /proc."""
     out = []
     while pid > 1:
         try:
@@ -195,8 +118,7 @@ def ancestors(pid):
 
 
 def info(project, verb, name, head, expect=(None, False)):
-    """What a run says of itself: the project (a name, or empty), the verb, the name of the feature, version or command, and the commit (hex, or empty). `expect` is
-    its expected length, (seconds, approximate); an unknown one (None) adds no field."""
+    """`expect` is (seconds, approximate); an unknown length (None) adds no field."""
     head = head if isinstance(head, str) and HEAD.match(head) else ""
     project = project if isinstance(project, str) and PROJECT.match(project) else ""
     out = {"project": project, "verb": text(verb, 40), "name": text(name, 80), "head": head}
@@ -206,8 +128,7 @@ def info(project, verb, name, head, expect=(None, False)):
 
 
 def expected_of(state, project, command, env_id):
-    """(seconds, approximate) of a run of the command under the environment id, from the history of the project; (None, False) when there is no pass or the history
-    cannot be read. It is advice: whatever goes wrong here, the run goes on without it."""
+    """(seconds, approximate), or (None, False). Advice: whatever goes wrong here, the run goes on without it."""
     try:
         import history as H
         if not stat.S_ISREG(os.lstat(H.history_path(project, state)).st_mode):         # a FIFO in its place would block the run that asks
@@ -223,7 +144,7 @@ def _write(path, doc):
 
 
 def _clean(doc, extra):
-    """The fields of a record or a waiter file as plain values; None when it names no process."""
+    """The fields as plain values; None when it names no process."""
     pid, start = whole(doc.get("pid"), 2 ** 31), doc.get("start")
     if not pid or not isinstance(start, str) or not re.fullmatch(r"[0-9]{1,24}", start):
         return None
@@ -236,8 +157,7 @@ def _clean(doc, extra):
 
 
 def read_holder(d):
-    """The record of the holder in d with every field cut to plain characters, or None (no record, or one that names no process). Whether its process lives is
-    for the caller: see live_holder."""
+    """The record, or None. Whether its process lives is for the caller: see live_holder."""
     doc = L._read(os.path.join(d, RECORD))
     if doc is None:
         return None
@@ -245,14 +165,12 @@ def read_holder(d):
 
 
 def live_holder(d):
-    """The record of the holder when its process is alive, else None (a record of a run that was killed stays in the file; it is no holder)."""
     rec = read_holder(d)
     return rec if rec and L.alive(rec["pid"], rec["start"]) else None
 
 
 def waiters(d, remove=False):
-    """The runs waiting in d, in the order they began to wait: [{pid, start, project, verb, name, head, enqueued (ns)}]. A file of a process that is gone (or
-    whose pid was reused) is ignored, and removed when `remove` is true; so is nothing else: a file that is no waiter file is left alone."""
+    """In the order they began to wait. `remove` deletes the files of processes that are gone, and nothing else."""
     out = []
     try:
         names = os.listdir(d)
@@ -289,7 +207,6 @@ def waiter_path(d, me):
 
 
 def holder_text(rec):
-    """`PROJECT VERB NAME` of a record, as a refusal and a waiting line name it."""
     return " ".join(w for w in (rec["project"], rec["verb"], rec["name"]) if w) or "unknown"
 
 
@@ -298,7 +215,6 @@ def age_text(seconds):
 
 
 def minutes(seconds):
-    """Whole minutes, rounded up, at least 1: a length and a delay are said in minutes."""
     return max(int(math.ceil(seconds / 60.0)), 1)
 
 
@@ -307,15 +223,11 @@ def length_text(seconds, near):
 
 
 def clock_text(when, near, now):
-    """The local time HH:MM of `when`, with ~ before it when it is approximate; the date is said too when it is a day or more away from now."""
     return ("~" if near else "") + time.strftime("%H:%M" if abs(when - now) < 86400 else "%Y-%m-%d %H:%M", time.localtime(when))
 
 
 def forecast(held, rec, ws, now):
-    """(end of the holder, [(start, approximate) of each run of ws]) in seconds since the epoch, None for a time that is not known. `held` is the state of the slot
-    (lock_held), `rec` the record of the live holder or None, `ws` the waiters in the order of the queue. Each start is the end of the holder with the lengths of the
-    waiters before it added; a free slot is taken now. A time that builds on an approximate length is approximate, and after an unknown length every time is
-    unknown. A holder past its expected end is expected to end now, at the earliest: what follows from that is approximate. For a reader only."""
+    """(end of the holder, [(start, approximate)] of ws), None for an unknown time. For a reader only: nothing decides from it."""
     now = int(now)
     end, at, near = None, None, False
     if rec:
@@ -335,15 +247,13 @@ def forecast(held, rec, ws, now):
 
 
 def lock_held(d):
-    """True or False (the flock on the lock file is held, or is not: read from /proc/locks, and where that cannot decide probed for a moment with a flock that is let
-    go at once, lib/lane.py held()), or None when that cannot be told (the lock file cannot be opened)."""
+    """True, False, or None when that cannot be told. It may probe the lock for a moment (lib/lane.py held())."""
     h = L.held(os.path.join(d, LOCK))
     return None if h is None or h == L.UNKNOWN else bool(h)
 
 
 def describe(d, ahead, now=None, raw=NOTHING, ws=()):
-    """The one line of the wait: the holder, the position and, when it is known, the expected start of the run at the place `ahead` of `ws` (the waiters). `raw` is the record of the holder as read_holder() gave it (None for none) when the caller read it
-    already: the line then says what the caller decided on, not what a second read finds."""
+    """The line of the wait for the place `ahead` of `ws`. `raw`: the record the caller decided on, so the line does not say what a second read finds."""
     now = now or time.time()
     gone = read_holder(d) if raw is NOTHING else raw
     rec = gone if gone and L.alive(gone["pid"], gone["start"]) else None
@@ -363,9 +273,7 @@ def describe(d, ahead, now=None, raw=NOTHING, ws=()):
 
 
 def try_flock(fd, again=0, pause=PAUSE):
-    """True when the exclusive flock on fd was taken without waiting, False when another open file description holds it. `again` more tries, `pause` seconds
-    apart, are made when it is refused: a probe (lib/lane.py probe(), run by `suite status` or by another waiter's line) holds the lock for a moment only, and a
-    run must not be told the slot is busy because it came at that moment."""
+    """False when another open file description holds it. The retries are for a probe (lib/lane.py), which holds the lock for a moment only."""
     for i in range(again + 1):
         try:
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -379,10 +287,8 @@ def try_flock(fd, again=0, pause=PAUSE):
 
 
 def acquire(d, fd, owner, inf, bound=None, err=None, poll=POLL, clock=time.monotonic, parents=None, wall=time.time):
-    """Waits in line and takes the flock on fd for the process `owner`. Returns (status, waited seconds, holder text): status is ok, busy (the bound ran out),
-    gone (the owner died) or reentry (the holder is a parent of the owner: a whole-suite run started from inside the suite that holds the slot would wait for
-    itself for ever; `parents` are the pids to look for, by default the ancestors of the owner). The waiter file is removed whatever way this ends.
-    `wall` is the clock of the times the line of the wait says, and of nothing else."""
+    """(ok | busy | gone | reentry, waited seconds, holder text). reentry: the holder is a parent of the owner, so the run would wait for itself for ever. The
+    waiter file is removed whatever way this ends. `wall` is only for the times that are printed."""
     err = err if err is not None else sys.stderr
     me = who(owner)
     if me is None:
@@ -398,7 +304,7 @@ def acquire(d, fd, owner, inf, bound=None, err=None, poll=POLL, clock=time.monot
             raise QueueError("cannot write %s: %s" % (path, e.strerror or e))
 
     def take(again=0):
-        """The flock, then the record of the holder; False when the slot is held by another open file description (after `again` more tries)."""
+        """The flock, then the record; False when another open file description holds the slot."""
         if not try_flock(fd, again):
             return False
         try:
@@ -409,7 +315,7 @@ def acquire(d, fd, owner, inf, bound=None, err=None, poll=POLL, clock=time.monot
 
     put()
     t0, shown, had_to_wait = clock(), None, False
-    seen, since = None, t0                              # the answer of the last look and the time it was first seen
+    seen, since = None, t0
     try:
         while True:
             if not L.alive(me["pid"], me["start"]):
@@ -422,14 +328,14 @@ def acquire(d, fd, owner, inf, bound=None, err=None, poll=POLL, clock=time.monot
             if ahead == 0 and take():
                 return "ok", int(math.ceil(clock() - t0)) if had_to_wait else 0, ""
             had_to_wait = True
-            raw = read_holder(d)                        # the record is read once a poll: the key, the grace and the line all go by this one read
+            raw = read_holder(d)                        # read once a poll: the key, the grace and the line all go by this one read
             rec = raw if raw and L.alive(raw["pid"], raw["start"]) else None
             if rec and rec["pid"] in parents:
                 return "reentry", 0, holder_text(rec)
             key = (ahead, rec["pid"] if rec else None, rec["start"] if rec else None)
             if key != seen:
                 seen, since = key, clock()
-            # no record at all (not even one of a holder that was killed) is what a hand-over looks like for a moment: it gets a line only when it lasts
+            # no record at all is what a hand-over looks like for a moment: it gets a line only when it lasts
             unsettled = raw is None
             if key != shown and (not unsettled or clock() - since >= GRACE):
                 print(describe(d, ahead, wall(), raw, ws), file=err)
@@ -437,9 +343,9 @@ def acquire(d, fd, owner, inf, bound=None, err=None, poll=POLL, clock=time.monot
                 shown = key
             elapsed = clock() - t0
             if bound is not None and elapsed >= bound:
-                if ahead == 0 and take(RETRIES):        # the bound is no reason to give up on a slot that was free a few milliseconds ago: a probe of `suite status` holds it for a moment
+                if ahead == 0 and take(RETRIES):        # the bound is no reason to give up on a slot that a probe of `suite status` holds for a moment
                     return "ok", int(math.ceil(clock() - t0)), ""
-                return "busy", int(elapsed), holder_text(rec) if rec else "unknown"      # whole seconds waited, rounded down: never less than the bound
+                return "busy", int(elapsed), holder_text(rec) if rec else "unknown"      # rounded down: never less than the bound
             time.sleep(poll if bound is None else max(min(poll, bound - elapsed), 0.005))
     finally:
         try:
@@ -449,7 +355,7 @@ def acquire(d, fd, owner, inf, bound=None, err=None, poll=POLL, clock=time.monot
 
 
 def release(d, owner):
-    """Removes the record of the holder when it is the owner's, and the owner's waiter file; the caller then closes its descriptor."""
+    """The caller closes its descriptor only after this: the other way round the unlink could remove the record of a successor."""
     me = who(owner)
     if me is None:
         return
@@ -465,10 +371,7 @@ def release(d, owner):
         pass
 
 
-# ---- qargi suite status -------------------------------------------------------------------------------------------------------
-
 def status_data(state, now=None):
-    """The document of the kind qargi-suite-queue: the state of the slot (free, held, unknown), the holder (or None) and the waiters in order."""
     now = now or time.time()
     d = queue_dir(state)
     if not os.path.isdir(d):
@@ -500,20 +403,17 @@ def utc_text(when):
 
 
 def time_text(utc, near, now):
-    """clock_text of a UTC time of the document."""
     return clock_text(calendar.timegm(time.strptime(utc, UTC)), near, now)
 
 
 def ends_text(h, now):
-    """`ends about HH:MM` of the holder of a document, with the minutes it is past that time, or `?`."""
     if h["ends_at"] is None:
         return "?"
     return "ends about " + time_text(h["ends_at"], h["expected_approximate"], now) + (", %d min past" % minutes(h["overdue_seconds"]) if h["overdue_seconds"] else "")
 
 
 def beside_note(state, now=None):
-    """The sentence a member run says when a whole-suite run holds the slot at its start, or nothing (empty). It is a word to a reader: when it cannot be worked out,
-    nothing is said and the member run goes on."""
+    """Advice: empty when it cannot be worked out, and the member run goes on."""
     now = now or time.time()
     try:
         doc = status_data(state, now)
@@ -547,7 +447,7 @@ def status_text(doc, now=None):
 
 
 def document(doc):
-    """The text of the document, checked against its registry file before it is printed (R-J9)."""
+    """Checked against its registry file before it is printed."""
     import jsonkind as K
     try:
         out = json.dumps(doc, sort_keys=True, ensure_ascii=True, indent=1, allow_nan=False) + "\n"
@@ -571,8 +471,6 @@ def emit(out):
         return 1
     return 0
 
-
-# ---- the command line ---------------------------------------------------------------------------------------------------------
 
 def _stop(signum, frame):
     raise SystemExit(128 + signum)
@@ -606,14 +504,11 @@ def acquire_main(a):
     return {"ok": 0, "busy": EX_BUSY, "gone": EX_GONE, "reentry": EX_REENTRY}[status]
 
 
-# ---- the quiet start of this host (qargi suite quiet) ----------------------------------------------------------------------------
-
 def quiet_path(state):
     return os.path.join(queue_dir(state), QUIET)
 
 
 def quiet_load_value(text_):
-    """The load bound as written (a string of digits with at most two decimals, above 0 and at most 64) as a float, else None."""
     if not isinstance(text_, str) or not QUIET_LOAD.fullmatch(text_):
         return None
     v = float(text_)
@@ -621,8 +516,7 @@ def quiet_load_value(text_):
 
 
 def quiet_read(state):
-    """The setting of this host: None when there is none, else {load (float), load_text, wait (s), free (MiB or None)}. A file that is not a setting
-    (a link, not JSON, a value out of its range) is a QueueError: a host that set a bound is not run as one without it."""
+    """None when there is none. A file that is no setting is a QueueError: a host that set a bound is not run as one without it."""
     path = quiet_path(state)
     try:
         fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
@@ -678,7 +572,7 @@ def quiet_off(state):
 
 
 def load_per_cpu():
-    """The 1-minute load of this host divided by its CPUs; under the tests the first word of the file QARGI_TEST_LOAD names."""
+    """Under the tests the first word of the file QARGI_TEST_LOAD names."""
     stand = os.environ.get("QARGI_TEST_LOAD")
     if stand:
         with open(stand, encoding="utf-8") as f:
@@ -687,13 +581,11 @@ def load_per_cpu():
 
 
 def scratch_dir():
-    """The directory a suite makes its temporary files in: TMPDIR when it names a directory, else /tmp."""
     t = os.environ.get("TMPDIR", "")
     return t if t and os.path.isdir(t) else "/tmp"
 
 
 def free_mib(where):
-    """The MiB free to this user on the filesystem of where; under the tests QARGI_TEST_FREE_MIB."""
     stand = os.environ.get("QARGI_TEST_FREE_MIB")
     if stand:
         return int(stand)
@@ -702,13 +594,11 @@ def free_mib(where):
 
 
 BUSY_KINDS = {"verify": "feature verify", "release-verify": "release verify"}   # the pid files of lib/gitflow.sh busy_begin that are a suite of this host (verify-on waits for another)
-TOP_SAMPLE = 0.5   # seconds between the two readings of /proc that tell which commands use the CPU now
+TOP_SAMPLE = 0.5
 
 
 def known_runs(state, owner):
-    """The whole-suite runs and member runs this user's qargi knows to be running, besides the run of OWNER, as words: the live pid files of the verify verbs
-    (STATE/busy/PROJECT.KIND.NAME.pid, lib/gitflow.sh busy_begin; a run that waits for another host is left out) and the runs of the registry of local runs that
-    are not cleaned and whose runner is alive and not waiting (lib/local_list.py state_of). What cannot be read is left out: this is advice."""
+    """In words, besides the run of OWNER. What cannot be read is left out: this is advice."""
     out = []
     d = os.path.join(state, "busy")
     try:
@@ -749,8 +639,7 @@ def known_runs(state, owner):
 
 
 def top_commands(n=3, sample=TOP_SAMPLE, sleep=time.sleep):
-    """The names (never the arguments: /proc/PID/comm) of the N commands that used the most CPU over SAMPLE seconds, the ticks of a name added up; under the stand-in
-    of the load (QARGI_TEST_LOAD) the words of the file QARGI_TEST_TOP, or none."""
+    """Names only, never the arguments. Under QARGI_TEST_LOAD the words of the file QARGI_TEST_TOP, or none."""
     if os.environ.get("QARGI_TEST_LOAD"):
         stand = os.environ.get("QARGI_TEST_TOP")
         if not stand:
@@ -787,8 +676,7 @@ def top_commands(n=3, sample=TOP_SAMPLE, sleep=time.sleep):
 
 
 def host_load_line(state, owner, top=top_commands):
-    """The line after the line of the wait: advice on what loads this host, never a check. The runs this user's qargi knows to be running (known_runs), else the
-    commands that use the most CPU (top), else nothing (an empty text: no line)."""
+    """Advice on what loads this host, never a check; an empty text for no line."""
     runs = known_runs(state, owner)
     if runs:
         return "  loading this host (advice): " + ", ".join(runs[:5]) + ("" if len(runs) <= 5 else ", +%d more" % (len(runs) - 5))
@@ -799,14 +687,12 @@ def host_load_line(state, owner, top=top_commands):
 
 
 def wait_end_text(end, now):
-    """The time a wait ends (epoch END) as the line of the wait says it: HH:MM:SS, with the date before it when it is another day than NOW (local time)."""
     e, n = time.localtime(end), time.localtime(now)
     return time.strftime("%H:%M:%S" if e[:3] == n[:3] else "%Y-%m-%d %H:%M:%S", e)
 
 
 def quiet_check(state, owner, poll=QUIET_POLL, err=None, clock=time.monotonic, wall=time.time, sleep=time.sleep, top=top_commands):
-    """(status, waited, found): ok when this host is quiet enough by its setting (or has none), free when the scratch filesystem has less room than
-    it names, load when the load per CPU stayed above the bound for the whole wait, gone when the owner ended. Prints one line while it waits."""
+    """(ok | free | load | gone, waited, found); free: too little scratch space. ok at once without a setting."""
     err = err or sys.stderr
     q = quiet_read(state)
     if q is None:

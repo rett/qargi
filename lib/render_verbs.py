@@ -1,34 +1,8 @@
 #!/usr/bin/env python3
-"""qargi render: the lead's verbs of the render gate (lib/render_gate.py) over the broker command of the project (lib/render_adapter.py).
-Standard library only. The protocol is the render broker's draft revision 18: qargi decides the work, signs each launch with its gate key, journals
-each intent before its first launch and audits every receipt; the broker holds the provider's key and the meter.
+"""qargi render: the lead's verbs of the render gate (lib/render_gate.py) over the broker command of the project (lib/render_adapter.py); usage: lib/commands.py.
 
-  render_verbs.py key                                   the gate's public key line and key id: what the owner names in an envelope (gate_key)
-  render_verbs.py envelope add FILE [--project P]       verify an owner-signed render-envelope/1 against render.owner, this gate's key and the
-                                                        broker key of render.broker, and keep it (STATE/render-gate/envelopes/HEX/envelope.json)
-  render_verbs.py envelope list [--project P]           the envelopes kept, each verified again, with its state
-  render_verbs.py envelope show ENVELOPE [--project P]  one envelope: its terms, its state and the attempts its journal holds
-  render_verbs.py launch ENVELOPE --medium NAME --spec FILE --item N --generator PACK [--project P]
-                                                        build the request body of item N of the spec through the medium's render section,
-                                                        check it against the generator's typed request fields and the envelope's bounds and
-                                                        caps, derive its worst-case units, then sign, journal and send it, and verify the receipts
-  render_verbs.py status ENVELOPE [ATTEMPT] [--project P]
-                                                        with ATTEMPT: render-status/1 and its verified receipts; without: the gate's own state
-  render_verbs.py fetch ENVELOPE ATTEMPT SLOT --to DIR [--project P]
-                                                        the bytes of a published slot, released by the gate only once they match their signed
-                                                        receipt, imported into the artifact store, and the pointer and the production record
-                                                        written into DIR
-  render_verbs.py retransmit ENVELOPE ATTEMPT [--project P]
-                                                        send the journaled launch again, byte for byte
-  render_verbs.py stop ENVELOPE [--project P]           send the gate's stops the broker has not acknowledged, or raise one (OWNER_REQUESTED)
-
-ENVELOPE is an envelope's id or a prefix of at least 8 hex digits of its digest. The project is --project, else QARGI_PROJECT, else the stored
-project whose repository holds the current directory; its answers render.owner and render.broker are read (render_adapter.config_of).
-
-Every verb is the lead's: a member's run is refused (exit 2) here as a member's guard refuses it (lib/guard.py). A check of section 12 that
-fails is an owner alert: an alert block on standard error, a line in the audit log (render-alert), exit 4. Exit 0 done, 1 refused (nothing
-sent, or the broker refused it), 2 usage or a member's run, 4 an owner alert, 70 a document that breaks its registry file, 75 the broker
-cannot be reached (the work waits: retransmit later)."""
+Every verb is the lead's: a member's run is refused here as its guard refuses it. Exit 0 done, 1 refused, 2 usage or a member's run, 4 an owner alert,
+70 a document that breaks its registry file, 75 the broker cannot be reached (the work waits: retransmit later)."""
 import hashlib
 import json
 import os
@@ -40,17 +14,17 @@ import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-import render_codec as C  # noqa: E402
-import render_gate as G  # noqa: E402
-import render_adapter as A  # noqa: E402
+import render_codec as C
+import render_gate as G
+import render_adapter as A
 
 EXIT_REFUSED, EXIT_USAGE, EXIT_ALERT, EXIT_SOFTWARE, EXIT_PENDING = 1, 2, 4, 70, 75
 ENVELOPE_FILE = "envelope.json"
 MAX_ENVELOPE = 1 << 20
-OPERATION_SECONDS = 300                 # the wall clock a submit-poll-fetch operation may take (render-launch/1 operation.wall_clock_seconds)
+OPERATION_SECONDS = 300                 # the wall clock a submit-poll-fetch operation may take
 PRODUCTION_KIND = "qargi-render-production"
 PRODUCTION_SUFFIX = ".production.json"
-OWNER_STOP = "OWNER_REQUESTED"          # the code of a stop the lead raises with `render stop` (stop_detail.code of the broker's QARGI_STOP receipt)
+OWNER_STOP = "OWNER_REQUESTED"          # the code of a stop the lead raises with `render stop`
 HEX = re.compile(r"[0-9a-f]{64}\Z")
 PREFIX = re.compile(r"[0-9a-f]{8,64}\Z")
 EXT = {"image/png": "png", "image/jpeg": "jpg"}
@@ -62,7 +36,7 @@ class Usage(Exception):
 
 
 class Refused(Exception):
-    """The verb stops before anything is sent, or the broker refused: CODE and the sentence."""
+    """The verb stops before anything is sent, or the broker refused."""
 
     def __init__(self, code, text):
         Exception.__init__(self, "%s: %s" % (code, text))
@@ -88,10 +62,7 @@ def audit(verb, detail):
     PE.audit(verb, detail)
 
 
-# ---------------------------------------------------------------------------------------------------------------------------- the project
-
 def project_of(name):
-    """(project, answers): --project NAME, else QARGI_PROJECT, else the stored project whose repository holds the current directory."""
     import paths
     pdir = os.path.join(paths.conf(), "projects")
 
@@ -126,7 +97,6 @@ def project_of(name):
 
 
 def setup(project, need_broker=True):
-    """(project, Config, GateKey)."""
     name, answers = project_of(project)
     try:
         cfg = A.config_of(answers, name, need_broker)
@@ -135,10 +105,8 @@ def setup(project, need_broker=True):
     return name, cfg, G.GateKey.load_or_create()
 
 
-# ---------------------------------------------------------------------------------------------------------------------------- the envelopes kept
-
 def envelopes_dir(create):
-    """The open directory STATE/render-gate/envelopes, or None when it is not there and CREATE is not set."""
+    """The open directory, or None when it is not there and CREATE is not set."""
     with G._Dir(G.gate_dir()) as root:
         try:
             return root.sub("envelopes", create=create)
@@ -147,8 +115,7 @@ def envelopes_dir(create):
 
 
 def stored_envelopes():
-    """[(hex digest, the envelope's bytes)] of the envelopes kept, in the order of their digests. A kept envelope whose bytes do not hash to the
-    name of its directory is refused (STATE_CORRUPT)."""
+    """[(hex digest, bytes)]. An envelope whose bytes do not hash to the name of its directory is refused (STATE_CORRUPT)."""
     d = envelopes_dir(False)
     if d is None:
         return []
@@ -171,7 +138,7 @@ def stored_envelopes():
 
 
 def find_envelope(ident):
-    """(hex digest, bytes) of the kept envelope IDENT names (its id, or a prefix of 8 or more hex digits of its digest)."""
+    """IDENT is an envelope's id, or a prefix of 8 or more hex digits of its digest."""
     found = []
     for n, data in stored_envelopes():
         rec = C.parse_record(data)
@@ -186,7 +153,7 @@ def find_envelope(ident):
 
 
 def open_gate(cfg, key, data):
-    """The gate of the kept envelope DATA, verified again against the owner pin, this gate's key and the pinned broker key."""
+    """Verified again against the owner pin, this gate's key and the pinned broker key."""
     return G.Gate.open(key, data, cfg.owner_pin, cfg.broker_key, cfg.broker())
 
 
@@ -210,8 +177,6 @@ def describe(rec, hexd):
                                                                 rec["signature"]["key_id"])]
 
 
-# ---------------------------------------------------------------------------------------------------------------------------- printing
-
 def receipt_line(r):
     if r["kind"] == "stop":
         d = r["stop_detail"]
@@ -227,9 +192,7 @@ def receipt_line(r):
 
 
 def report_answer(answer, verb, attempt=None):
-    """Print the checked answer of a launch, retransmission or status, and return the exit status: 0 when a receipt settled or the envelope
-    holds the answer the broker gives, 1 when the broker refused or answered an unsigned error, 75 when a catch-up waits on the broker or, for
-    a launch or retransmission (ATTEMPT is the attempt it sent), when no verified receipt of that attempt came back."""
+    """Prints the answer and returns the exit status: 0, 1 refused or an unsigned error, 75 when a catch-up waits or no verified receipt of ATTEMPT came back."""
     v = answer["verdict"]
     for r in answer["receipts"]:
         print(esc(receipt_line(r)))
@@ -255,7 +218,7 @@ def report_answer(answer, verb, attempt=None):
 
 
 def alert(a, verb, rec, hexd):
-    """The owner alert of a failed check of section 12: the block on standard error and the audit line. Returns EXIT_ALERT."""
+    """Returns EXIT_ALERT."""
     v = a.verdict
     stop = ("sent and acknowledged by the broker" if a.acknowledged else
             "sent, not yet acknowledged: qargi render stop %s sends it again" % rec["id"] if a.sent else
@@ -274,11 +237,8 @@ def alert(a, verb, rec, hexd):
     return EXIT_ALERT
 
 
-# ---------------------------------------------------------------------------------------------------------------------------- the request
-
 def library_copy(kind, name, work):
-    """(copy directory, its skill-manifest/1 digest) of the approved pack NAME of the library's KIND directory (media or generators), copied once by
-    descriptor into WORK: refused when it is missing, cannot be copied, is not approved or moved from its approval."""
+    """(copy directory, its skill-manifest/1 digest), copied once by descriptor; refused when it is not approved or moved from its approval."""
     import medium as M
     import packs_check as PC
     import packs_manifest as PM
@@ -312,8 +272,6 @@ def library_copy(kind, name, work):
 
 
 def load_medium(name, work, spec_raw, item):
-    """(medium.json, its digest, the spec, item N's object) of the medium NAME, with the spec checked (its schema and every built-in check
-    that gates) and N an item of it."""
     import medium as M
     copy, digest = library_copy("media", name, work)
     found, pack = M.lint(copy, name)
@@ -346,7 +304,6 @@ def load_medium(name, work, spec_raw, item):
 
 
 def load_generator(name, work):
-    """(generator.json, its skill-manifest/1 digest) of the approved generator NAME, valid and with the broker rules."""
     import generator as GEN
     copy, digest = library_copy("generators", name, work)
     found, pack = GEN.lint(copy, name)
@@ -377,8 +334,6 @@ def field_problem(name, f, v):
 
 
 def build_body(m, g, spec, entry):
-    """The request body of one item: each field of the medium's render.request from the spec (the item's field for a path through items[]) or
-    the pack's const, then the whole body against the generator's typed request fields (closed: BODY_FIELD_NOT_ALLOWED, BODY_INVALID)."""
     import medium as M
     r, fields = m["render"], g["request"]["fields"]
     body = {}
@@ -413,8 +368,7 @@ def build_body(m, g, spec, entry):
 
 
 def derive(g, body):
-    """(images, the largest tier of one image, worst-case units) of BODY under the pack's derivation per-image-tier/1: each image counts
-    ceil(width x height / tier_pixels), and the request counts its images."""
+    """(images, the largest tier of one image, worst-case units) under the derivation per-image-tier/1."""
     d = g["units"]["derivation"]
     count, w, h = body[d["count_field"]], body[d["width_field"]], body[d["height_field"]]
     tier = -(-(w * h) // d["tier_pixels"])
@@ -422,10 +376,8 @@ def derive(g, body):
 
 
 def plan_launch(env, m, mdigest, g, gdigest, body, spec_raw, item):
-    """The arguments of Gate.launch for BODY, once the launch is one the broker accepts without a contradiction (section 6.2, A5, in its order):
-    the pack, the model, the operation, the endpoint (an https origin in both hosts.submit and hosts.poll and among the pack's hosts, the pack's
-    path), the bounds (images, tier, references, format), the unit, the per-call cap and the declared units (the derived ones). The envelope's
-    window is checked too (A7). Each is refused here, before a launch is signed or journaled, with the code the broker would answer."""
+    """The arguments of Gate.launch. A launch that contradicts the envelope or the pack is refused here, with the broker's code and in its order (section 6.2,
+    A5), before it is signed or journaled."""
     gen = env["generator"]
     if gen["pack"] != g["name"] or gen["pack_sha256"] != gdigest:
         raise Refused("PACK_MISMATCH", "the envelope names the generator %s (%s), and this is %s (%s)" % (gen["pack"], gen["pack_sha256"], g["name"], gdigest))
@@ -476,8 +428,6 @@ def plan_launch(env, m, mdigest, g, gdigest, body, spec_raw, item):
                 endpoint={"origin": "https://" + hosts[0], "path": g["transport"]["submit"]["path"]}, body=body, worst_case_units=units,
                 output_slots=[{"slot": "%s-image-%d" % (intent, i), "media_types": [mtype]} for i in range(1, count + 1)], medium=medium)
 
-
-# ---------------------------------------------------------------------------------------------------------------------------- the verbs
 
 def take(args, flags):
     words, vals = [], {}
@@ -716,7 +666,7 @@ def repo_root(d):
 
 
 def write_new(dfd, name, data):
-    """'new' when NAME is written in the open directory DFD with DATA (mode 644, never over a file), 'present' when it holds DATA already."""
+    """'new', or 'present' when NAME holds DATA already; never over a file."""
     try:
         fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o644, dir_fd=dfd)
     except FileExistsError:

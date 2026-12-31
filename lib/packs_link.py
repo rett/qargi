@@ -1,43 +1,19 @@
 #!/usr/bin/env python3
-"""Link a project's repository to the render of its packs for the project's provider.
+"""Links a project's repository to the render of its packs: CHECKOUT/SKILLS_DIR becomes a symbolic link to the render. packs.sh calls it with the lock held.
 
-`qargi packs apply --target T PROJECT` renders the project's skills under <state>/render/PROJECT/PROVIDER/<skills dir>, where T is the
-render target and <skills dir> the project skills directory of the provider's layout (lib/providers/NAME.json, read through
-lib/provider.py; nothing here names a provider). Loading them needed the provider's launch command. `packs link` instead makes
-CHECKOUT/<skills dir> a symbolic link to that directory, so a session opened in the checkout loads the packs by itself;
-`packs unlink` undoes it.
-
-Called by packs.sh, which holds the project's lock and gathers the facts only the shell knows into an inputs file:
-  {project, provider, state, checkout, kids:[{name, in_library}]}
-where kids are the skill directories of a real CHECKOUT/<skills dir> and in_library says whether the library has a pack of that
-name. The content of a kid and of its library pack is compared here with packs_audit.strict_hash (symbolic links, the executable
-bit, empty directories and nested .pack.json files count; the library pack's own top-level record does not). Loading needs a project skills
-directory and verified skills support. Owned removal needs a safe current layout and sealed runtime identity, without capability-verification prerequisites.
-
-  packs_link.py plan  link|unlink INPUTS TOKENFILE   print the plan and write the plan token (none when there is nothing to do)
-  packs_link.py apply link|unlink INPUTS TOKEN       re-plan, refuse if the plan changed, then change the file system
-
-A member's run (a directory `qargi local prepare` made, at or above the working directory) never applies: only the lead's session
-changes what a checkout loads. The state directory comes from the environment (paths.state(), as the shell's DA_STATE) and the
-checkout and provider must be the ones in the project's stored answers (paths.conf()); the inputs file cannot name others.
-
-This file is the skills wrapper of the link engine, lib/linker.py: it turns the project's answers and the provider's layout into one
-link (resource kind `skills`, mode dir-symlink), says what is specific to skills (a real skills directory's skills are compared with
-the library's packs, and offered for import) and keeps the command's words. The mechanics are the engine's.
-
-The only paths written, how apply stays inside the checkout, the crash safety and the fault hooks of the tests are the engine's
-(lib/linker.py). Nothing is ever deleted except a symbolic link this tool made.
-"""
+packs_link.py plan  link|unlink INPUTS TOKENFILE   print the plan and write the plan token (none when there is nothing to do)
+packs_link.py apply link|unlink INPUTS TOKEN       re-plan, refuse if the plan changed, then change the file system
+Paths, crash safety and fault hooks are the engine's (lib/linker.py). Nothing is ever deleted but a symbolic link this tool made."""
 import json
 import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import linker  # noqa: E402
-import packs_audit  # noqa: E402  (strict_hash)
-import packs_render  # noqa: E402  (render_dir)
-import paths  # noqa: E402
-import provider  # noqa: E402
+import linker
+import packs_audit
+import packs_render
+import paths
+import provider
 
 NAME_RE = linker.NAME_RE
 BACKUP_SUFFIX = linker.BACKUP_SUFFIX
@@ -47,9 +23,7 @@ WORDS = {"plural": "skills", "singular": "skill", "dir": "skills directory", "so
 
 
 def bind(inp, operation="link"):
-    """Make the inputs say what the environment and the stored answers say: the state directory is paths.state(), and the
-    checkout and provider must be the project's own (an inputs file written by hand cannot point the link at another repository
-    or render). Dies when they differ."""
+    """The checkout and provider must be the project's stored ones: an inputs file written by hand cannot point the link elsewhere. Dies when they differ."""
     project = inp.get("project")
     if not isinstance(project, str) or not NAME_RE.fullmatch(project) or ".." in project:
         die("not a project name: %s" % (project,))
@@ -67,7 +41,6 @@ def bind(inp, operation="link"):
 
 
 def skills_dir(inp, operation="link"):
-    """The project skills directory of the project's provider (relative to a checkout or a render), or exit 3."""
     context = provider.render_context(inp["project"], inp["provider"])
     if operation != "unlink":
         provider.require_skills(inp["provider"], "link the checkout's skills directory to the render", project=inp["project"], render=context)
@@ -85,8 +58,6 @@ def render_path(inp, operation="link"):
 
 
 class SkillsLink(linker.Link):
-    """The link of the skills directory: what is specific to skills is the comparison of a real directory's skills with the library."""
-
     def __init__(self, inp, operation="link", mode="dir-symlink"):
         self.inp = inp
         rel = skills_dir(inp, operation)

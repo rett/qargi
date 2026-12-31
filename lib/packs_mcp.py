@@ -1,28 +1,8 @@
 #!/usr/bin/env python3
-"""The MCP tools of a role: which tools of its tool packs a role gets, what a runtime calls each of them, and whether a member may call one.
+"""The MCP tools of a role: which tools of its packs it gets, what a runtime calls each, and whether a member may call one.
 
-One answer for the three places that need it:
-  lib/packs_render.py   a permission rule of the render names a tool as the runtime does (part)
-  lib/agent.sh          the tool list of a member holds the MCP tools its roles may call, and none when no tool pack reaches them (member_tools)
-  lib/guard.py          a member's call of an MCP tool is judged by the policy the role's packs give that tool (refusal)
-
-What a runtime calls a tool is data of its definition (lib/providers/NAME.json, resources.mcp): permission_rule is the form of the name, with
-{server} for the name of the tool pack and {tool} for the tool (mcp__{server}__{tool}, say); name_key is how the runtime writes each of the
-two inside it (nonword-underscore: every character that is not an ASCII letter, a digit, _ or - becomes _, so under that rule the tool
-platform.list_items of the pack kb is mcp__kb__platform_list_items; absent or null: as written). Two tools of a role that get the same name this way cannot be told apart,
-so neither is given to a member and a call of the name is refused.
-
-The packs of a role are the ones `qargi tool effective PROJECT ROLE` lists for the local surface: every tool pack linked at a scope that reaches the
-role, minus the role's packs_off, minus a pack the project's local runtime cannot use. A pack counts only as it was approved: one that is missing,
-changed since its approval or fails its review gives no tool.
-
-A call is allowed when the tool is in such a pack and
-  - its policy is not always_ask (that tool waits for a person's answer, and a member runs unattended), and
-  - under the read-only class, it is a declared read: its policy is always_allow, its name is not write-like (lib/packs_check.py write_like) and
-    the server's tool listing the pack was approved with (tool import|seal --tool-list) marks it readOnlyHint true; a pack approved with no
-    listing has no declared read, whatever its tools are called.
-
-Stdlib only; lib/packs_check.py (the review, the content hash, the one definition of a write-like name) is loaded when a pack is read."""
+The one answer for lib/packs_render.py, lib/agent.sh and lib/guard.py. A pack counts only as it was approved. A member never calls an always_ask tool, and
+a read-only one only a declared read: always_allow, not write-like, and readOnlyHint true in the approved tool listing."""
 import collections
 import json
 import os
@@ -35,7 +15,7 @@ PLACEHOLDER = re.compile(r"\{(server|tool)\}")
 PACK_NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,40}\Z")
 SCOPES = ("user", "user-role", "project", "project-role")
 
-Tool = collections.namedtuple("Tool", "pack tool policy read why_not_read unusable")   # one tool of a role's packs; unusable: why the pack gives no tool, or None
+Tool = collections.namedtuple("Tool", "pack tool policy read why_not_read unusable")   # unusable: why the pack gives no tool, or None
 
 
 class McpError(Exception):
@@ -50,16 +30,12 @@ def _check():
 
 
 def tool_key_ok(key):
-    """True when KEY is a name a tools map may hold (the rule of the review, lib/packs_check.py TOOL_KEY)."""
+    """The rule of the review, lib/packs_check.py TOOL_KEY."""
     return isinstance(key, str) and _check().TOOL_KEY.match(key) is not None
 
 
-# --- what the runtime calls a tool
-
 def form_of(mcp):
-    """The form of a runtime's MCP tool names from the resources.mcp of its definition: {"rule", "name_key"}, or None when the definition gives no
-    rule with both {server} and {tool} (the runtime has no MCP tool names qargi can write). A name_key this code does not know is kept: the shape
-    of a name is still the rule's, and the names themselves cannot be worked out (part raises)."""
+    """None when the definition gives no rule with {server} and {tool}. An unknown name_key is kept, since the shape is still the rule's; part() raises for it."""
     if not isinstance(mcp, dict):
         return None
     rule = mcp.get("permission_rule")
@@ -69,7 +45,6 @@ def form_of(mcp):
 
 
 def part(name_key, text):
-    """A server or tool name as the runtime writes it inside the name of a tool (and inside a permission rule)."""
     if name_key is None:
         return text
     if not isinstance(name_key, str) or name_key not in NAME_KEYS:
@@ -79,13 +54,11 @@ def part(name_key, text):
 
 
 def native(form, server, tool):
-    """The runtime's name of the tool TOOL of the tool pack SERVER."""
     values = {"server": part(form["name_key"], server), "tool": part(form["name_key"], tool)}
     return PLACEHOLDER.sub(lambda m: values[m.group(1)], form["rule"])
 
 
 def is_name(form, name):
-    """True when NAME has the shape of the runtime's MCP tool names (the rule with any server and any tool)."""
     if not form or not isinstance(name, str):
         return False
     rx = "".join("(?:.+)" if i % 2 else re.escape(x) for i, x in enumerate(re.split(r"(\{server\}|\{tool\})", form["rule"])))
@@ -93,10 +66,7 @@ def is_name(form, name):
 
 
 def is_claimed(form, name):
-    """True when NAME is a name the runtime keeps for its MCP tools: it has their shape (is_name), or it starts with the text the rule starts with
-    (mcp__ under mcp__{server}__{tool}) without having it (mcp__kb, mcp____). The guard judges such a call, and no pack gives a tool that name, so it
-    is refused: a name of that prefix is never passed for not being one of the runtime's MCP tool names. A rule that starts with a placeholder claims
-    the names of its shape alone."""
+    """Also a name that only starts as the rule does (mcp__kb under mcp__{server}__{tool}): no pack gives such a name, so the guard refuses it, never passes it."""
     if is_name(form, name):
         return True
     if not form or not isinstance(name, str):
@@ -104,8 +74,6 @@ def is_claimed(form, name):
     prefix = PLACEHOLDER.split(form["rule"], 1)[0]
     return bool(prefix) and name.startswith(prefix)
 
-
-# --- the packs of a role
 
 def _load(path, what):
     try:
@@ -116,7 +84,6 @@ def _load(path, what):
 
 
 def reaches(link, project, role):
-    """The four canonical scopes; shared by effective selection and drift facts."""
     s = link.get('scope')
     return (s == 'user' or s == 'user-role' and link.get('role') == role
             or s == 'project' and link.get('project') == project
@@ -124,8 +91,7 @@ def reaches(link, project, role):
 
 
 def effective(conf, project, role):
-    """The kind:name entries of the packs a role of a project gets, as `effective` of lib/packs.sh lists them: every pack linked at a scope that
-    reaches the role, sorted, minus the role's packs_off."""
+    """As `effective` of lib/packs.sh lists them: keep the two alike."""
     links_file = os.path.join(conf, "packs", "links.json")
     if not os.path.exists(links_file):
         return []
@@ -153,15 +119,14 @@ def effective(conf, project, role):
 
 
 def tools_of(conf, project, role, form, path_of=None):
-    """{the runtime's name: [Tool, ...]} of the tools of the tool packs ROLE of PROJECT gets on the local surface. A name with more than one Tool is
-    ambiguous. A pack that is missing, changed since its approval or fails its review is there with `unusable` set on its tools (none when its file
-    cannot be read as a tool pack at all). PATH_OF(name) is the file a pack's facts are read from (a private copy); default the library's."""
+    """{the runtime's name: [Tool, ...]}; a name with more than one is ambiguous and is refused. A pack that is missing, changed or fails review has `unusable` set.
+    PATH_OF(name) is the file a pack's facts are read from (a private copy); default the library's."""
     C = _check()
     packs = os.path.join(conf, "packs")
     table = {}
     for e, kind, name, skip in C.usable(effective(conf, project, role), project, "local", packs, conf):
         if kind != "tool" or skip is not None or not PACK_NAME.match(name):
-            continue                                   # a pack the project's local runtime cannot use is not attached: its tools are not the role's
+            continue                                   # not attached: the project's local runtime cannot use the pack
         p = path_of(name) if path_of else C.item_path(packs, "tool", name)
         for tool in pack_tools(p, name):
             table.setdefault(native(form, name, tool.tool), []).append(tool)
@@ -169,8 +134,7 @@ def tools_of(conf, project, role, form, path_of=None):
 
 
 def pack_tools(path, name):
-    """Shared approval, review and declared-read facts for an already selected pack. Selection and role membership stay with
-    the caller; both member dispatch and explicit rendering use these facts with refusal(), including collisions."""
+    """Selection and role membership stay with the caller."""
     C = _check()
     unusable = None
     if not os.path.isfile(path) or os.path.islink(path):
@@ -204,20 +168,16 @@ def pack_tools(path, name):
     return out
 
 
-# --- a call
-
 PLAIN_NAME = re.compile(r"[A-Za-z0-9_./:@-]+\Z")
 
 
 def shown(name):
-    """The name of a called tool as a message prints it: as it is when it is made of plain characters, else as a JSON string (the name comes with the
-    call, and a newline or an escape in it stays on the line of the refusal)."""
+    """The name comes with the call: a newline or an escape in it must stay on the line of the refusal."""
     return name if isinstance(name, str) and PLAIN_NAME.match(name) else json.dumps(name, ensure_ascii=True)
 
 
 def refusal(conf, project, role, read_only, name, form, table=None):
-    """Why a member may not call the MCP tool NAME (the runtime's name) for ROLE of PROJECT, or None when it may. read_only: the call is made under
-    the read-only class."""
+    """Why a member may not call the tool NAME (the runtime's name), or None when it may."""
     try:
         found = (tools_of(conf, project, role, form) if table is None else table).get(name, [])
     except McpError as e:
@@ -240,8 +200,7 @@ def refusal(conf, project, role, read_only, name, form, table=None):
 
 
 def member_tools(conf, project, roles, read_only, form):
-    """The runtime's names, sorted, of the MCP tools a member that serves ROLES of PROJECT may call for at least one of them: the tool list of the
-    member. read_only: {role: True when the role is of the read-only class}. No form (a runtime with no MCP names) or no tool pack: none."""
+    """The names a member may call for at least one of ROLES. read_only: {role: True when it is of the read-only class}."""
     names = set()
     if not form:
         return []

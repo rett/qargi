@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2034,SC2154  # QARGI_VERB, REFUSE_MORE and ASSUME_UNREACHABLE are read by lib.sh and gitflow.sh, which set REPO, PROJ and af
-# The push requests of a lead that cannot write to origin (docs/flow/push-requests.md; the form is lib/push-request.json, the work lib/push_request.py).
+# The push requests of a lead that cannot write to origin (docs/flow/push-requests.md; the work is in lib/push_request.py).
 # answer exits 0 done, 1 refused, 3 not settled, 4 a person has to look.
 . "$(dirname "$0")/lib.sh"
 
@@ -98,7 +98,7 @@ suite_gate() {
   refuse push-request-suite branch="feature/$NAME_ARG" head="${head:0:12}"
 }
 
-# review_check: from here on REVIEW is a copy, so that the text that was scanned is the text that is sent
+# from here on REVIEW is a copy, so that the text that was scanned is the text that is sent
 review_check() {
   local out rc=0
   REVIEW_DIR=$(mktemp -d "${TMPDIR:-/tmp}/qargi-review.XXXXXX") || fail "no temporary directory could be made; nothing was sent"
@@ -114,7 +114,7 @@ review_check() {
   REVIEW=$REVIEW_DIR/review.md
 }
 
-# journal_moves: enter every move of the request branch that the ref journal lacks, also one that an earlier call made and died after
+# also the moves an earlier call made and died after
 journal_moves() {
   local ref before commit by
   ask journal
@@ -144,7 +144,7 @@ case $verb in
       head=$(jq -r .head <<<"$plan") new=$(jq -r .new <<<"$plan")
       draft_gate "$head" "$(jq -r .dev <<<"$plan")" "push-request $verb" "feature/$NAME_ARG"
       trailer_load
-      # every commit that origin lacks, also one that a long-lived branch here holds already
+      # also a commit that a long-lived branch here holds already
       mapfile -t TRAILER_NOT < <(jq -r '.base, .dev' <<<"$plan")
       trailer_gate "push-request $verb" "$(jq -r .branch <<<"$plan")" "$new" "Reword them on feature/$NAME_ARG, verify the new head and request it; one that a long-lived branch here holds is for the owner to settle"
       suite_gate "$head"

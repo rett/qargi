@@ -1,28 +1,19 @@
 #!/usr/bin/env python3
-"""qargi noticed: the things members saw and did not act on (noticed_not_acted_on in a manifest), each with a
-disposition. Raw events go to the append-only $QARGI_STATE/events.jsonl; a disposition is a later event that names the
-note, so nothing is rewritten. Notes are agent-written text: they are stored short, with secret-looking strings
-redacted, and are shown only by `list`; `qargi report` shows counts and ages. A note is data: it approves nothing, and
-nothing reads it as an instruction.
+"""qargi noticed: what members saw and did not act on, as events in the append-only $QARGI_STATE/events.jsonl.
 
-Usage: noticed.py ingest SID DIR            (collect.sh calls it; reads DIR/manifest.json and DIR/*/manifest.json)
-       noticed.py ingest-run DIR SLUG
-                                            (local verify calls it after it saved a run's output: DIR is the lead's saved copy
-                                            STATE/runs/RUNID; the notes are recorded under the session local:RUNID and the member SLUG)
-       noticed.py list [--all]              open notes, oldest first (--all: every note with its disposition)
-       noticed.py resolve ID DISPOSITION [--why CODE]
-DISPOSITION is followup, dismissed (needs --why CODE), accepted or superseded."""
+noticed.py ingest SID DIR | ingest-run DIR SLUG | list [--all] | resolve ID DISPOSITION [--why CODE]
+Notes are agent-written text: stored short with secrets redacted, shown only by `list`; a note approves nothing and is no instruction."""
 import errno, hashlib, json, os, re, stat, sys
 from datetime import datetime, timezone
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import paths as P  # noqa: E402
+import paths as P
 
 DISPOSITIONS = ("followup", "dismissed", "accepted", "superseded")
 MAXLEN = 300
-MAX_MANIFEST = 1 << 20      # ingest-run reads a saved manifest of at most 1 MiB
-MAX_RUN_NOTES = 100         # and keeps at most this many notes of one run, over all its verifies
-MAX_MARKER = 96             # the attempt marker of a saved copy (lib/attempts.py _marker: IDENTITY N NONCE)
+MAX_MANIFEST = 1 << 20
+MAX_RUN_NOTES = 100
+MAX_MARKER = 96             # lib/attempts.py _marker
 RUN_ID = re.compile(r"qargi\.[A-Za-z0-9]{6}")
 SLUG = re.compile(r"[a-z0-9][a-z0-9-]{0,40}")   # valid_slug of lib/lib.sh
 IDENTITY = re.compile(rb"[0-9a-f]{32}")
@@ -75,7 +66,6 @@ def append(event):
 
 
 def fold(events):
-    """{id: note} where note has ts, session, member, text, disposition (open until resolved), why, resolved_at."""
     notes = {}
     for e in events:
         if e.get("kind") == "noticed" and e.get("id"):
@@ -88,7 +78,7 @@ def fold(events):
 
 
 def summary(events, now_dt):
-    """Counts for the report: open notes with the age of the oldest, and the dispositions given. No text."""
+    """No text of a note: the report shows counts and ages only."""
     notes = fold(events).values()
     ages = []
     for n in notes:
@@ -145,13 +135,13 @@ def ingest(sid, d):
 
 
 def read_file(dfd, name, limit):
-    """The bytes of NAME in the directory DFD: a regular file, never through a link, at most LIMIT bytes. (None, why) otherwise."""
+    """(bytes, why): a regular file, never through a link, at most LIMIT bytes."""
     try:
         fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, dir_fd=dfd)
     except FileNotFoundError:
         return None, "missing"
     except OSError as e:
-        return None, "a link" if e.errno == errno.ELOOP else "unreadable (%s)" % e.strerror   # ELOOP: O_NOFOLLOW met a link
+        return None, "a link" if e.errno == errno.ELOOP else "unreadable (%s)" % e.strerror   # O_NOFOLLOW met a link
     try:
         if not stat.S_ISREG(os.fstat(fd).st_mode):
             return None, "not a regular file"
@@ -171,7 +161,7 @@ def read_file(dfd, name, limit):
 
 
 def run_notes(d):
-    """(run id, prepared identity, [item]) from the lead's saved copy D of a run, or (None, None, why)."""
+    """(run id, prepared identity, [item]) or (None, None, why)."""
     run_id = os.path.basename(os.path.normpath(d))
     if not RUN_ID.fullmatch(run_id):
         return None, None, "%s is not the saved copy of a run (its name is not qargi.XXXXXX)" % d
@@ -220,10 +210,7 @@ def run_notes(d):
 
 
 def ingest_run(d, label):
-    """Record the notes of the lead's saved copy D of a local run (after local verify saved it). The member's own files in the
-    run directory are never read here: an edit of them after the save does not reach the store. One line on standard output;
-    0 whether or not anything could be recorded (a note is the member's data and its failure is the member's), 1 only when the
-    events file cannot be written."""
+    """D is the lead's saved copy: the member's own files, which it can still edit, are never read. Exit 1 only when the events file cannot be written."""
     run_id, ident, items = run_notes(d)
     if run_id is None:
         print("noticed: not recorded (%s)" % items)

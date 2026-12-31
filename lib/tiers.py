@@ -1,16 +1,9 @@
 #!/usr/bin/env python3
-"""Memory tiers: a project's memory is read from several canon memory-kind stores at fixed ranks. Read-only: nothing here
-writes to a tier or to any store.
+"""Memory tiers: a project's memory is read from several canon stores at fixed ranks. Read-only, and the only module that knows the order.
 
-  python3 -I tiers.py tiers [--project P] [--json] [--ant PATH]   where each tier is, whether it exists, its notes
-  python3 -I tiers.py check [--project P] [--ant PATH]            canon check of every existing tier, and the one-tier rule
-
-Tiers, highest first: repo (a directory inside the project's checkout), cloud (the memory store of the project's
-answers), project, shared and system (user directories under paths.root()/memory/). The answers may place the four
-directory tiers: memory.tiers = {repo: {path}, project: {path}, shared: {path}, system: {path}}; every key is optional.
-The reference store is not a tier. A note (canon.is_note) may exist in exactly one tier; the structural files (markers,
-READMEs, indexes, tools, archives) repeat in every tier and are exempt. This module is the only one that knows the order.
-Importing it creates nothing. QARGI_CANON_FIXTURE_DIR replaces the cloud with <dir>/<store id>.jsonl, as for canon.sh."""
+python3 -I tiers.py tiers [--project P] [--json] [--ant PATH]   where each tier is, whether it exists, its notes
+python3 -I tiers.py check [--project P] [--ant PATH]            canon check of every existing tier, and the rule that a note exists in one tier only
+QARGI_CANON_FIXTURE_DIR replaces the cloud with DIR/STORE_ID.jsonl, as for canon.sh."""
 import json, os, re, shutil, subprocess, sys, tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -26,7 +19,6 @@ NO_ANT = "ant not installed or not logged in"
 
 
 def defaults(project, repo_path=""):
-    """The four directory tiers where the answers do not place them: {tier: {"kind", "location"}}."""
     base = os.path.join(paths.root(), "memory")
     repo = os.path.join(os.path.expanduser(repo_path), REPO_DEFAULT) if repo_path else ""
     return {"repo": {"kind": "dir", "location": repo},
@@ -36,7 +28,7 @@ def defaults(project, repo_path=""):
 
 
 def problems(tiers):
-    """Why memory.tiers is not a valid answer: a list of messages, empty when it is (None and {} are valid)."""
+    """A list of messages, empty when it is valid (None and {} are)."""
     if tiers is None:
         return []
     if not isinstance(tiers, dict):
@@ -59,7 +51,7 @@ def problems(tiers):
 
 
 def resolve(answers, project):
-    """The tiers of a project, in ORDER: [{"tier","kind","location","label","store_id"}]; answers are the stored answers."""
+    """[{"tier", "kind", "location", "label", "store_id"}], highest rank first."""
     answers = answers or {}
     mem = answers.get("memory") or {}
     given = mem.get("tiers") if isinstance(mem.get("tiers"), dict) else {}
@@ -88,7 +80,7 @@ def _fixture(tier):
 
 
 def probe(tier, ant="ant"):
-    """-> (status, listing or None, why). status: missing, empty, present or unreachable. Never raises."""
+    """(missing | empty | present | unreachable, listing or None, why). Never raises."""
     try:
         if tier["kind"] == "cloud":
             if not tier.get("store_id"):
@@ -119,7 +111,6 @@ def status(tier, ant="ant"):
 
 
 def listing(tier, ant="ant"):
-    """{path: note} of a tier that is present, else None."""
     return probe(tier, ant)[1] or None
 
 
@@ -128,7 +119,7 @@ def notes_of(lst):
 
 
 def collisions(listings):
-    """[(path, [tiers])] for a note path held by two or more tiers; listings is {tier: listing or None}."""
+    """[(path, [tiers])]; listings is {tier: listing or None}."""
     held = {}
     for t in ORDER:
         for p in notes_of(listings.get(t)):
@@ -137,8 +128,7 @@ def collisions(listings):
 
 
 def check_args(tier, project, roles, marker=None):
-    """-> (project_arg, roles_csv) for canon.py check. shared and system carry their own name as the project and the roles
-    of the project plus those their marker lists; the others carry the project's name and roles."""
+    """(project_arg, roles_csv) for canon.py check. shared and system carry their own name, and the project's roles plus those their marker lists."""
     name = tier["tier"] if isinstance(tier, dict) else tier
     rs = roles.split(",") if isinstance(roles, str) else list(roles)
     if name in ("shared", "system"):
@@ -163,7 +153,7 @@ def _project(argv_project):
 
 
 def _answers(project):
-    """-> (answers, error)"""
+    """(answers, error)"""
     if not re.fullmatch(r"[a-z][a-z0-9]{0,23}", project or ""):
         return None, "no project: run inside its repository or give --project"
     f = os.path.join(paths.conf(), "projects", project + ".json")
@@ -221,7 +211,7 @@ def cmd_tiers(project, a, as_json, ant):
 
 
 def _canon_check(name, t, lst, project, roles):
-    """Run canon.py check on a dump of the listing -> (output lines, fails, warns)."""
+    """(output lines, fails, warns)"""
     pa, rcsv = check_args(t, project, roles, (lst.get("/CANON.md") or {}).get("content"))
     fd, dump = tempfile.mkstemp(prefix="qargi-tier-", suffix=".jsonl")
     try:
@@ -256,7 +246,7 @@ def cmd_check(project, a, ant):
             print("== tier %s (%s %s)" % (name, t["kind"], t["location"]))
             state, _ = canon.detect("memory", lst)
             if state == "unknown" and canon.detect("memory", lst, check_args(t, project, roles or ["build"])[1].split(","))[0] == "empty":
-                # the first files of a set-up that stopped before it wrote the marker: init finishes it from the seed, so the way out is init, not a path
+                # without its marker the way out is init, which finishes the set-up, not a path
                 infos.append("INFO tier %s: a set-up that was interrupted before it wrote the marker (qargi memory init %s finishes it)" % (name, name))
                 continue
             if state == "unknown":

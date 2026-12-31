@@ -1,25 +1,15 @@
 #!/usr/bin/env python3
-"""User-level copies of members, and worktrees that have no project agents: what `qargi agent list` and `qargi doctor` say of them. Read only.
+"""User-level copies of members, and worktrees that have no project agents, for `qargi agent list` and `qargi doctor`. Read only: what cannot be read is left out.
 
-A runtime that keeps agent files (resources.agents in its definition: project_dir, user_dir) may load the file of its user-level directory
-in a session that has no project-level agent of its own, a git worktree of a project included. The members
-qargi registers live in the project (agents.json records the file of each), and qargi never writes to the user-level directory; a file there
-that bears a member's name was left by qargi's old flat registry (or put there by hand) and can drift from the member file (an older model, an
-older guard matcher) without anyone seeing it.
-
-  agent_copies.py warn MEMBERS_FILE [PROJECT]     the warning lines of `agent list` (on standard output; nothing when there is nothing to say)
-
-copies() gives the files as data for the doctor (lib/doctor.py check_user_agents). Every path comes from the
-definitions of the runtimes (provider.composed: resources.agents.user_dir and project_dir, renderers.agent), never from a constant here. Nothing is
-written, nothing is removed, and a member, a project or a runtime that cannot be read is left out."""
-import json, os, shlex, subprocess, sys  # noqa: E401
+agent_copies.py warn MEMBERS_FILE [PROJECT]     prints the warning lines, or nothing"""
+import json, os, shlex, subprocess, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-import provider as P  # noqa: E402
+import provider as P
 
-GIT_SECS = 20          # git worktree list that does not answer in this time says nothing
-SHOWN = 3              # worktrees named in one line
+GIT_SECS = 20
+SHOWN = 3
 
 
 def clean(v, n=300):
@@ -28,7 +18,6 @@ def clean(v, n=300):
 
 
 def members_of(members_file):
-    """[(project, name, record)] of agents.json, in the order of the file; [] when there is none or it cannot be read."""
     try:
         with open(members_file, encoding="utf-8") as f:
             doc = json.load(f)
@@ -44,9 +33,6 @@ def members_of(members_file):
 
 
 def agents_of(prov, project):
-    """(runtime, resources.agents) of the runtime that renders the members of PROV in PROJECT: PROV itself when its (composed) definition has a member
-    renderer, else the one local runtime of the family PROV names that does (as lib/agent.sh render_runtime picks it); None when there is none or
-    its definition keeps no agent files."""
     def has(n):
         try:
             doc = P.composed(n, "local", project)
@@ -71,7 +57,6 @@ def agents_of(prov, project):
 
 
 def user_directory(user_dir, home):
-    """The user-level directory the definition names (~/... below the home, or an absolute path), or None."""
     if not isinstance(user_dir, str) or not user_dir:
         return None
     if user_dir.startswith("~/") and len(user_dir) > 2:
@@ -99,10 +84,7 @@ def read(path):
 
 
 def copies(members, conf, home, only_project=None):
-    """[{path, name, runtime, entries: [{project, file, state}]}]: the user-level files that bear the name of a registered member (the name the
-    render recorded, else NAME and the runtime's extension). A file is reported when it is a member of ONLY_PROJECT's (every project's when
-    None); each entry compares it with the member file of every project that holds a member of that file's name: state equal, differs or
-    unreadable (the member file is gone)."""
+    """[{path, name, runtime, entries: [{project, file, state}]}]; state is equal, differs or unreadable (the member file is gone)."""
     groups = {}
     for project, name, rec in members:
         prov = provider_of_member(project, rec, conf)
@@ -140,8 +122,7 @@ def phrase(e):
 
 
 def sources(c, project=None):
-    """[(project, file)]: the member files the copy C could be refreshed from, one per distinct file: the requested project's own when PROJECT is
-    given (never another project's), else every project's that holds the member."""
+    """[(project, file)] the copy C could be refreshed from; with PROJECT only that project's own, never another's."""
     out = []
     for e in c["entries"]:
         if e["file"] and (not project or e["project"] == project) and e["file"] not in [f for _p, f in out]:
@@ -150,9 +131,6 @@ def sources(c, project=None):
 
 
 def how_to(c, project=None):
-    """The two ways out as commands the user runs (nothing is run for them): the member file is the project's, the copy is the user's. A listing
-    scoped to PROJECT refreshes from that project's file only; an unscoped one whose projects hold different files names no refresh command (see
-    sources())."""
     path = c["path"]
     found = sources(c, project)
     member = found[0][1] if len(found) == 1 else ""
@@ -163,7 +141,6 @@ def how_to(c, project=None):
 
 
 def choices(c, project=None):
-    """The ambiguity text for a copy whose member files differ by project (and the listing is not scoped to one), else ''."""
     found = sources(c, project)
     if len(found) < 2:
         return ""
@@ -183,8 +160,6 @@ def copy_line(c, project=None):
 
 
 def worktrees_of(repo):
-    """The directories of the linked git worktrees of REPO (git worktree list), other than REPO itself and the ones whose directory is gone; [] when
-    git cannot say."""
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_") or k in ("GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM", "GIT_CONFIG_NOSYSTEM")}
     try:
         r = subprocess.run(["git", "-C", repo, "worktree", "list", "--porcelain", "-z"], capture_output=True, timeout=GIT_SECS, env=env,
@@ -203,8 +178,7 @@ def worktrees_of(repo):
 
 
 def bare_worktrees(members, conf, only_project=None):
-    """[{project, runtime, dir, link, repo, worktrees}]: for each project (ONLY_PROJECT's, or every one) that has members of a runtime that loads agents per
-    project, the linked git worktrees of its repository that have no such directory (resources.agents.project_dir). Reports only."""
+    """[{project, runtime, dir, link, repo, worktrees}] of the linked worktrees that lack the runtime's agent directory."""
     seen, out = set(), []
     for project, _name, rec in members:
         if only_project and project != only_project:
@@ -248,7 +222,6 @@ def worktree_line(w):
 
 
 def lines(members_file, project=None):
-    """The warning lines `agent list` prints (a copy first, then a worktree) for the members of PROJECT, or of every project."""
     conf = os.path.dirname(os.path.abspath(members_file))
     members = members_of(members_file)
     home = os.path.expanduser("~")

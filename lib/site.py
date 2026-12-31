@@ -71,9 +71,9 @@ JS_FILE = os.path.join(HERE, "site", "search.js")
 CSS_WARN_BYTES = 15 * 1024
 JS_WARN_BYTES = 12 * 1024
 INDEX_FILE = "assets/search-index.json"
-INDEX_MAX_BYTES = 256 * 1024         # the search index is fetched whole by the reader's browser: keep it small
-INDEX_PAGE_TEXT = 320                # characters of text kept for a page
-INDEX_SECTION_TEXT = 200             # characters of text kept for a section of a page
+INDEX_MAX_BYTES = 256 * 1024         # the reader's browser fetches the search index whole
+INDEX_PAGE_TEXT = 320
+INDEX_SECTION_TEXT = 200
 MAX_PAGE_BYTES = 512 * 1024
 MAX_STATIC_BYTES = 5 * 1024 * 1024
 SITEMAP_NS = "http://www.sitemaps.org/schemas/sitemap/0.9"
@@ -83,9 +83,9 @@ FRONT_KEYS = ("title", "description", "doctype", "nav")
 DOCTYPES = ("tutorial", "how-to", "reference", "explanation")
 CODE_SHELL = ("bash", "sh", "shell", "console", "shell-session", "zsh")
 SITE_NAME = "qargi"
-NAME_MAX = 100                       # characters of the site name
+NAME_MAX = 100
 CODE_WORD = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
-COPYRIGHT_MAX = 200                  # characters of the copyright line in the footer
+COPYRIGHT_MAX = 200
 LICENSE_WORDS = "MIT licensed"       # the words of the copyright line that link to license_url
 
 
@@ -135,7 +135,6 @@ class Report:
         return 1 if self.errors else 0
 
 
-# ------------------------------------------------------------------ paths
 def _real(p):
     return os.path.realpath(p)
 
@@ -153,7 +152,6 @@ def allowed_roots(source, extra):
 
 
 def safe_dir(path, roots, what):
-    """The real path of an existing directory that lies inside one of the allowed roots and is not a symbolic link."""
     rp = _real(path)
     if not os.path.isdir(rp):
         raise Refusal("%s %s is not a directory" % (what, path))
@@ -166,8 +164,7 @@ def safe_dir(path, roots, what):
 
 
 def check_trusted(path, what):
-    """Refuse a symbolic link, a path owned by someone other than this user (or root), and a folder that others can
-    write: a group-writable folder is accepted only when the group is this user's own. Returns the lstat result."""
+    """The lstat result. A folder its group can write is accepted only when the group is this user's own."""
     st = os.lstat(path)
     if stat.S_ISLNK(st.st_mode):
         raise Refusal("%s %s is a symbolic link: refused" % (what, path))
@@ -188,7 +185,6 @@ def safe_file(path, roots, what):
 
 
 def check_static_file(full):
-    """Refuse a static file that is not a plain file of this user's, or that has another name elsewhere (a hard link)."""
     st = check_trusted(full, "static file")
     if not stat.S_ISREG(st.st_mode):
         raise Refusal("static file %s is not a regular file: refused" % full)
@@ -197,7 +193,6 @@ def check_static_file(full):
 
 
 def read_static(full):
-    """The bytes of a static file, opened without following a link and checked again on the open file."""
     try:
         fd = os.open(full, os.O_RDONLY | os.O_NOFOLLOW)
     except OSError as e:
@@ -221,8 +216,7 @@ def read_text(path, limit=MAX_PAGE_BYTES):
 
 
 def read_tree(root, suffix, keep=(), skipped=None):
-    """Regular files under root with the suffix, as sorted relative paths; a symlink anywhere is a refusal.
-    Hidden folders are left out, except those named in keep; the left-out ones are appended to skipped."""
+    """Sorted relative paths. Hidden folders are left out, except those in KEEP; the left-out ones are appended to SKIPPED."""
     out = []
     for dirpath, dirs, files in os.walk(root, followlinks=False):
         if skipped is not None:
@@ -239,8 +233,7 @@ def read_tree(root, suffix, keep=(), skipped=None):
 
 
 def prepare_out(out, roots_forbidden, inside_forbidden=()):
-    """--out must be absent or an empty directory; it must not contain the source or the pages, and must not lie inside
-    the pages or the static folder (the next build would take the site as input). Returns its final path; nothing is created."""
+    """The final path; nothing is created. Not inside the pages or the static folder: the next build would take the site as input."""
     p = os.path.abspath(out)
     rp = _real(os.path.dirname(p))
     final = os.path.join(rp, os.path.basename(p))
@@ -261,8 +254,7 @@ def prepare_out(out, roots_forbidden, inside_forbidden=()):
 
 
 def build_into(final, writer):
-    """Run writer(directory) in a private folder next to `final`, then move it to `final` in one step; on any failure
-    remove it, so a failed build leaves no half-written site (and an existing empty `final` stays empty)."""
+    """WRITER fills a private folder, which is renamed to FINAL, so a failed build leaves no half-written site."""
     parent = os.path.dirname(final)
     os.makedirs(parent, exist_ok=True)
     tmp = tempfile.mkdtemp(prefix=".site-build-", dir=parent)
@@ -300,8 +292,7 @@ class Writer:
         self.written[rel] = True
 
 
-# ------------------------------------------------------------------ the source
-CHILD_CPU_SECONDS = 30                      # limits for the child that reads lib/commands.py
+CHILD_CPU_SECONDS = 30
 CHILD_MEMORY_BYTES = 1024 * 1024 * 1024
 CHILD_OUTPUT_BYTES = 8 * 1024 * 1024
 CHILD_TIMEOUT = 60
@@ -321,7 +312,6 @@ _LOADER = (
 
 
 class Cmds:
-    """The command line as the source describes it (lib/commands.py), loaded in a child process."""
 
     def __init__(self, data):
         self.tagline = data["TAGLINE"]
@@ -329,7 +319,7 @@ class Cmds:
         self.commands = data["COMMANDS"]
         self.groups = [(t, list(cs)) for t, cs in data["GROUPS"]]
         self.topics = data["TOPICS"]
-        self.subtopics = data.get("SUBTOPICS") or {}      # TOPIC: {SUBTOPIC: [title, [paragraphs]]}, qargi help TOPIC SUBTOPIC; a source may have none
+        self.subtopics = data.get("SUBTOPICS") or {}      # TOPIC: {SUBTOPIC: [title, [paragraphs]]}; a source may have none
         self.environment = data["ENVIRONMENT"]
         self.files = data["FILES"]
         self.workflow = data["WORKFLOW"]
@@ -353,16 +343,13 @@ class Cmds:
 
 
 def _plain(s, limit=200):
-    """One line of text from another program's output that is safe to print: printable ASCII only, cut short."""
     s = re.sub(r"[^\x20-\x7e]", "?", s.strip())
     return s if len(s) <= limit else s[:limit] + "..."
 
 
 def load_commands(source):
-    """Read the command line from lib/commands.py of the source. THIS RUNS THE SOURCE'S CODE (importing commands.py runs
-    its module-level code and that of the modules it imports), so only a source you trust may be given. The child is
-    boxed in: python -I -S -B, an empty working folder that is also its HOME, a minimal environment, limits on cpu
-    time, memory and output size, and a time limit; what it reports back is cleaned before it is shown."""
+    """THIS RUNS THE SOURCE'S CODE (importing lib/commands.py), so only a source you trust may be given. The child is boxed in: no site packages, an empty
+    working folder as its HOME, a minimal environment, and limits on cpu time, memory, output size and time."""
     lib = os.path.join(source, "lib")
     if not os.path.isfile(os.path.join(lib, "commands.py")):
         raise Refusal("%s has no lib/commands.py" % source)
@@ -458,7 +445,6 @@ class Source:
         return "%s %s" % (self.name, self.release if not self.unreleased else "(unreleased)")
 
 
-# ------------------------------------------------------------------ the site configuration
 class Config:
     def __init__(self, data, where):
         if not isinstance(data, dict):
@@ -558,7 +544,6 @@ def find_config(args, pages_dir, roots):
     return None
 
 
-# ------------------------------------------------------------------ pages
 class Page:
     def __init__(self, path, kind, title, description, body, headings=(), crumbs=(), src=None):
         self.path = path                  # the url path below the site root: "" or "install/"
@@ -577,7 +562,7 @@ class Page:
         self.published = None
         self.toc = True
         self.sub = []                     # (label, anchor) entries the sidebar lists under a command group page
-        self.group = False                # a page of one group of commands (the sidebar folds its commands under it)
+        self.group = False                # a page of one group of commands
         self.links = []                   # (line, url) of links to resolve, for pages that are not hand pages
 
     @property
@@ -596,17 +581,15 @@ def slug_ok(s):
 
 
 def hrefs_to(html_text, fn):
-    """Rewrite every site-root link (href="/...") in generated HTML with fn(path_with_fragment, no leading slash)."""
+    """FN gets the path of each site-root link with its fragment, without the leading slash."""
     def sub(m):
         return 'href="%s"' % esc(fn(html.unescape(m.group(1))[1:]))
     return re.sub(r'href="(/[^"]*)"', sub, html_text)
 
 
 def git_dates(path):
-    """(last commit date, first commit date, why not) of a tracked, unchanged file, as YYYY-MM-DD. When no date can be trusted
-    the dates are None and why says so: "shallow" (a shallow clone gives every file the tip commit's date), "not in a git
-    repository", "not tracked" or "changed since its last commit". git runs without the repository's fsmonitor, hooks or
-    filters, with no optional lock and a minimal environment; the file is compared with its committed blob without filters."""
+    """(last commit date, first commit date or None, None), or (None, None, why) when no date can be trusted: in a shallow clone a file can carry the date of a
+    commit that did not change it."""
     d, name = os.path.dirname(path), os.path.basename(path)
     env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "LANG": "C.UTF-8", "HOME": "/nonexistent", "GIT_OPTIONAL_LOCKS": "0",
            "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_TERMINAL_PROMPT": "0"}
@@ -712,7 +695,6 @@ def table(head, rows):
     return MD.table_html(th, tr)
 
 
-# ---- the reference, from the command description
 def argstr(args):
     out = []
     for a in args:
@@ -797,8 +779,7 @@ class RefBuilder:
 
 
 def reference_pages(src, prog):
-    """The /reference/ pages from the command description of the source (lib/commands.py): a list of Page. `prog` is the program name
-    the commands are shown with. The wording that describes qargi's own files and variables is qargi's; another program gets the general one."""
+    """What the pages say of qargi's own files and variables is qargi's; another PROG gets the general wording."""
     c = src.cmds
     own = prog == SITE_NAME
     pages = []
@@ -823,7 +804,6 @@ def reference_pages(src, prog):
         gp = Page("reference/%s/" % slug, "reference", "Reference: " + title, desc, "\n".join(body), heads, ref_crumb + [("Reference: " + title, "reference/%s/" % slug)])
         gp.nav, gp.group, gp.sub = title, True, [(n, n) for n in names]
         pages.append(gp)
-    # topics
     body, heads = [], []
     body.append("<p>Each topic is also printed by <code>%s help TOPIC</code>.</p>" % esc(prog))
     for t, (ttitle, paras) in c.topics.items():
@@ -842,7 +822,6 @@ def reference_pages(src, prog):
                        if own else "The %s help topics: the ideas behind the commands, as %s help prints them." % (prog, prog)),
                       "\n".join(body), heads, ref_crumb + [("Reference: help topics", "reference/topics/")]))
     pages[-1].nav = "Help topics"
-    # files
     rows = [["<code>%s</code>" % esc(p), esc(d)] for p, d in c.files]
     pages.append(Page("reference/files/", "reference", "Reference: files",
                       ("The files qargi reads and writes in its configuration and state directories: the answers, registry, profiles, packs, audit log and collected runs."
@@ -858,7 +837,6 @@ def reference_pages(src, prog):
                       table(["Variable", "What it changes"], rows), [], ref_crumb + [("Reference: environment", "reference/environment/")]))
     pages[-1].toc = False
     pages[-1].nav = "Environment"
-    # the index
     body, heads = [], []
     body.append("<p>%s</p>" % esc(c.intro))
     body.append("<p>%s This reference is generated from the command description of %s, so it matches that release.</p>" % (esc(sentence(c.tagline)), esc(src.stamp)))
@@ -886,7 +864,6 @@ def reference_pages(src, prog):
 
 
 def releases_page(src, rep, repo=None):
-    """The /releases/ page, from the sections of CHANGELOG.md."""
     body, heads, ids, links = [], [], set(PAGE_IDS), []
     released = [s for s in src.sections if s[0].lower() != "unreleased"]
     if not released:
@@ -922,12 +899,11 @@ def releases_page(src, rep, repo=None):
 
 
 def generated_pages(src, rep, repo=None, prog=SITE_NAME):
-    """The reference pages (none when the source has no command description: reference is false) and the releases page from the source."""
     return (reference_pages(src, prog) if src.cmds is not None else []) + [releases_page(src, rep, repo)]
 
 
 def build_model(args, rep):
-    """The whole site as pages, with everything checked that can be checked without writing. Returns a Site."""
+    """Checks everything that can be checked without writing."""
     source = _real(args.source)
     if not os.path.isdir(source):
         raise Refusal("--source %s is not a directory" % args.source)
@@ -955,7 +931,6 @@ def build_model(args, rep):
     if "" not in pages:
         pages[""] = default_home(src, hand, site.name)
     site.pages = pages
-    # order: the home page, hand pages in the configured order, then the generated ones
     order = list(cfg.pages) if cfg else []
     hand_by_slug = {p.slug: p for p in hand if p.path}
     for k, s in enumerate(order):
@@ -976,7 +951,7 @@ def build_model(args, rep):
     shallow = []
     for p in pages.values():
         if not p.src:
-            p.lastmod = src.release_date            # a generated page is as new as the release
+            p.lastmod = src.release_date
             continue
         p.lastmod, p.published, why = git_dates(p.src)
         if why == "shallow":
@@ -996,8 +971,6 @@ def build_model(args, rep):
 
 
 def default_home(src, hand, name=SITE_NAME):
-    """The home page of a site with no hand page index.md. With a command description (reference is true) it says what that describes; qargi's own
-    description is qargi's, any other name gets the general one."""
     c = src.cmds
     items = ["<li><a href=\"/%s\">%s</a></li>" % (esc(p.path), esc(p.title)) for p in sorted(hand, key=lambda p: p.slug) if p.path]
     if c is not None:
@@ -1026,7 +999,7 @@ class Site:
         self.pages = {}
         self.hand_order = []
         self.static = {}     # relative path -> real path
-        self.index = b""     # the search index (JSON)
+        self.index = b""
 
     @property
     def name(self):
@@ -1034,18 +1007,15 @@ class Site:
 
     @property
     def code_words(self):
-        """The program names whose command lines in a hand page are checked against the command description."""
         if self.cfg:
             return self.cfg.code_words
         return [SITE_NAME]
 
     @property
     def prog(self):
-        """The program name the reference shows its commands with: the first code word, else the site name."""
         return self.code_words[0] if self.code_words else self.name
 
 
-# ------------------------------------------------------------------ checking hand pages
 PLACEHOLDER = re.compile(r"^(?:[A-Z][A-Z0-9_]*|.*[<>\[\]{}$|*].*|\.\.\.|\.\.\.)$")
 
 
@@ -1060,8 +1030,8 @@ _SUDO_ARG = {"-u", "-g", "-h", "-p", "-C", "-D", "-R", "-T", "-U"}
 
 
 def tokens_of(line):
-    """Split one shell-like line into commands (lists of words) at ; & | ( ) and command substitutions; raises ValueError.
-    A redirection and its target are dropped, and the words after them stay in the same command."""
+    """The commands of one shell-like line, as lists of words; ValueError when it does not split. A redirection and its target are dropped, and the words after
+    them stay in the same command."""
     lex = shlex.shlex(re.sub(r"`|\$\(", " ; ", line), posix=True, punctuation_chars=True)
     lex.whitespace_split = True
     segs, cur = [], []
@@ -1082,8 +1052,7 @@ def tokens_of(line):
 
 
 def command_words(seg, names=(SITE_NAME,)):
-    """(the program, the words after it) when the command is one of the programs `names` (also as ./bin/NAME, after sudo, env, VAR=x, if, then,
-    ...), else None."""
+    """(the program, the words after it) when the command is one of NAMES (also as ./bin/NAME, or after sudo, env, VAR=x, if, then), else None."""
     i = 0
     while i < len(seg):
         w = seg[i]
@@ -1105,13 +1074,12 @@ def command_words(seg, names=(SITE_NAME,)):
 
 
 def qargi_words(seg, names=(SITE_NAME,)):
-    """The words after `qargi` (or another of the programs `names`) when the command is that program, else None."""
     r = command_words(seg, names)
     return r[1] if r else None
 
 
 def check_words(cmds, words, prog=SITE_NAME):
-    """None, or a message, for the words after the program `prog` (qargi, unless the site names another one)."""
+    """A message, or None when the words after the program are right."""
     if not words:
         return None
     t0 = words[0]
@@ -1180,9 +1148,8 @@ def check_words(cmds, words, prog=SITE_NAME):
 
 
 def check_code(cmds, kind, text, line, names=(SITE_NAME,)):
-    """Yield (line, message) for the commands and options of the programs `names` (qargi, unless the site names others) in one code span or
-    fenced block. Only command lines of those programs are checked: in a shell block, the lines that are commands (not comments, the bodies of heredocs
-    or the rest of a quoted string), in a console block only the lines that start with `$ `."""
+    """Yields (line, message). Of a shell block only the lines that are commands are checked (no comment, heredoc body or rest of a quoted string), of a console
+    block only the lines that start with `$ `."""
     if kind == "span":
         t = text.strip()
         if any(t == n or t.startswith(n + " ") for n in names):
@@ -1255,7 +1222,6 @@ def split_target(url):
 
 
 def check_links(site, page, links, where, files, rep):
-    """Report the (line, url) links of a page that do not resolve: a page, a file or a heading of the site."""
     pages = site.pages
     for line, url in links:
         if site.url and url.startswith(site.url):
@@ -1346,13 +1312,11 @@ def validate(site, hand, rep):
         if p.description in descs:
             rep.warn(where, "the description is the same as %s" % descs[p.description])
         descs[p.description] = where
-        # forbidden words
         for k, ln in enumerate(p.raw.split("\n"), 1):
             low = ln.lower()
             for w in (cfg.forbidden if cfg else []):
                 if w.lower() in low:
                     rep.err("%s:%d" % (where, k), "contains the forbidden word '%s'" % w)
-        # commands and options (only with a command description, and for the programs the site names)
         for line, kind, text in (p.doc.code if cmds is not None and site.code_words else ()):
             for ln, msg in check_code(cmds, kind, text, line, site.code_words):
                 rep.err("%s:%d" % (where, ln), msg)
@@ -1375,20 +1339,17 @@ def validate(site, hand, rep):
         rep.warn("site.json", "og_image needs a url")
 
 
-# ------------------------------------------------------------------ the search index
 ANCHOR_LINK = re.compile(r'<a class="anchor"[^>]*>#</a>')
 BLOCK_TAG = re.compile(r"</?(?:p|li|ul|ol|tr|td|th|table|thead|tbody|h[1-6]|div|pre|br|hr|details|summary|blockquote|nav|article)\b[^>]*>")
 SECTION_HEAD = re.compile(r'<h([2-4]) id="([^"]+)">(.*?)</h\1>', re.S)
 
 
 def plain_text(markup):
-    """The text of generated markup: tags removed, entities decoded, white space collapsed."""
     text = BLOCK_TAG.sub(" ", ANCHOR_LINK.sub("", markup))
     return re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", "", text))).strip()
 
 
 def clip(text, limit):
-    """text cut at a word boundary to at most limit characters."""
     if len(text) <= limit:
         return text
     cut = text[:limit].rsplit(" ", 1)[0]
@@ -1396,9 +1357,7 @@ def clip(text, limit):
 
 
 def search_entries(site):
-    """One (entry, page) per page and one per h2 section of a page (and per h3 section of a reference page); the entry is the
-    title, the path from the site root (with #id for a section), the page title for a section, and a short plain text.
-    Built from the page models only."""
+    """[(entry, page)]: one for each page and each h2 section, also each h3 section of a reference page."""
     out = []
     for key in sorted(k for k in site.pages if k != "404"):
         p = site.pages[key]
@@ -1417,10 +1376,7 @@ def search_entries(site):
 
 
 def search_index(site, rep=None):
-    """The JSON of the search index as bytes. With a report: an error when it is too large, and a note with its size. It
-    holds the text of the pages and nothing else, and the pages are checked for the words the site config forbids
-    (the hand pages line by line; the generated reference documents the tool and may name what the config forbids), so
-    the index follows the pages and is not checked again."""
+    """Not checked for the words the site config forbids: it holds only the text of the pages, whose hand-written ones are checked line by line."""
     pairs = search_entries(site)
     entries = [e for e, _ in pairs]
     data = (json.dumps({"version": 1, "entries": entries}, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8")
@@ -1431,14 +1387,12 @@ def search_index(site, rep=None):
     return data
 
 
-# ------------------------------------------------------------------ rendering
 def tmpl(name):
     with open(os.path.join(TEMPLATES, name), encoding="utf-8") as f:
         return string.Template(f.read())
 
 
 def rel_link(from_path, target):
-    """A relative link from the page at from_path (a directory url path or "") to the site path target ("install/#x")."""
     path, frag = split_target(target)
     start = from_path.rstrip("/") or "."
     if path == "":
@@ -1462,8 +1416,6 @@ def page_title(site, p):
 
 
 def sidebar_html(site, p, L):
-    """The sidebar: the guides, the reference (each command group folds its commands) and the releases. The page's own
-    section and group are open, the rest closed; its link carries aria-current="page"."""
     def link(label, path):
         cur = ' aria-current="page"' if p.path == path else ""
         return '<a href="%s"%s>%s</a>' % (esc(L(path)), cur, esc(label))
@@ -1502,7 +1454,6 @@ def render_page(site, p):
         return url + target if absolute else rel_link(p.path, target)
     cfg = site.cfg
     repo = cfg.repo.rstrip("/") if cfg and cfg.repo else None
-    # navigation: the sidebar on every page but the 404 page, which has a simple header and absolute links
     nav, sidebar, menu_toggle, menu_button, script, layout = "", "", "", "", "", "layout solo"
     if absolute:
         lis = ['<li><a href="%s">%s</a></li>' % (esc(L(path)), esc(label)) for label, path in
@@ -1514,7 +1465,6 @@ def render_page(site, p):
         menu_button = '<label for="menu-toggle" class="menu-button">Menu</label>'
         script = '<script src="%s" defer></script>' % esc(L("assets/search.js"))
         layout = "layout"
-    # breadcrumb
     crumb = ""
     if len(p.crumbs) > 1:
         items = []
@@ -1524,7 +1474,6 @@ def render_page(site, p):
             else:
                 items.append('<li><a href="%s">%s</a></li>' % (esc(L(path)), esc(t)))
         crumb = '<nav class="crumbs" aria-label="Breadcrumb"><ol>%s</ol></nav>' % "".join(items)
-    # table of contents
     toc = ""
     h2 = [(i, t) for lv, i, t in p.headings if lv == 2]
     if p.toc and len(h2) >= 3:
@@ -1542,7 +1491,6 @@ def render_page(site, p):
                 dates.append('Updated <time datetime="%s">%s</time>' % (esc(p.lastmod), esc(p.lastmod)))
             if dates:
                 intro += '\n<p class="dates">%s</p>' % " · ".join(dates)
-    # head
     title = page_title(site, p)
     canon = url + p.path
     head_robots, head_canon, social, ld = "", "", "", ""
@@ -1561,7 +1509,6 @@ def render_page(site, p):
             tw.append(("twitter:image", img))
         social = "\n".join(['<meta property="%s" content="%s">' % (k, esc(v)) for k, v in og] + ['<meta name="%s" content="%s">' % (k, esc(v)) for k, v in tw])
         ld = '<script type="application/ld+json">%s</script>' % json_ld(jsonld_for(site, p, canon, repo))
-    # footer
     foot = ["<p>Checked against %s.</p>" % esc(site.src.stamp)]
     bits = []
     if cfg and cfg.author:
@@ -1591,8 +1538,7 @@ def render_page(site, p):
 
 
 def jsonld_for(site, p, canon, repo):
-    """Structured data for what the page shows: its title, description (the lede), dates (the Updated line), breadcrumb,
-    version and licence (header and footer), and an author only when site.json names one that the footer shows."""
+    """Only what the page shows too."""
     url = site.url
     ctx = "https://schema.org"
     cfg = site.cfg
@@ -1646,7 +1592,7 @@ def write_site(site, out):
         w.write(p.file, render_page(site, p))
     with open(CSS_FILE, "rb") as f:
         css = f.read()
-    # the stylesheet's first comment names the site (the comment of qargi's own site is the file as it is)
+    # the stylesheet's first comment names the site
     css = css.replace(b"/* qargi documentation:", ("/* %s documentation:" % site.name.replace("*/", "* /")).encode("utf-8"), 1)
     w.write("assets/site.css", css)
     with open(JS_FILE, "rb") as f:
@@ -1663,7 +1609,6 @@ def write_site(site, out):
     return w
 
 
-# ------------------------------------------------------------------ check-output
 VOID = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"}
 LOCAL_SCHEMES = ("mailto:", "tel:")
 BANNED_TAGS = ("iframe", "frame", "frameset", "object", "embed", "applet", "form", "base")
@@ -1679,14 +1624,14 @@ class Tree(HTMLParser):
         self.headings = []    # (line, level, text)
         self.imgs_noalt = []
         self.meta = {}        # name or property -> content
-        self.rels = {}        # rel -> href
+        self.rels = {}
         self.title = ""
         self.lang = None
         self.scripts = []
         self.times = []       # datetime attributes of <time> elements
-        self.sidebar = False   # an element with id "sidebar" was seen
-        self.current = 0       # links with aria-current="page" inside it
-        self._side = None      # the depth of the stack when it opened
+        self.sidebar = False
+        self.current = 0
+        self._side = None      # the depth of the stack when the sidebar opened
         self._cap = None
         self._script = None
         self._title = False
@@ -1805,14 +1750,12 @@ def parse_html(path):
     return t
 
 
-# ------------------------------------------------------------------ the render check
 BREAKS = {"p", "li", "ul", "ol", "tr", "td", "th", "table", "thead", "tbody", "h1", "h2", "h3", "h4", "h5", "h6", "div", "br", "hr",
           "blockquote", "details", "summary", "nav", "article", "section", "pre", "main", "dl", "dt", "dd"}
 
 
 class Main(HTMLParser):
-    """What a reader sees of a built page, from its <main> element: the h2 and h3 headings, the number of pre and table
-    elements, and the text that is not code, with each block on its own line (a code span is one NUL mark)."""
+    """What a reader sees of a built page: the text outside code, each block on its own line and a code span as one NUL mark."""
     def __init__(self):
         super().__init__(convert_charrefs=True)
         self.stack = []
@@ -1894,8 +1837,8 @@ MARKUP_LEFT = (("`", "a backtick"), ("**", "**"), ("](", "]("), ("~~~", "a ~~~ f
 
 
 def residue_problems(m, plain_ticks=False):
-    """[(html line, message)]: Markdown marks left in the text outside code, which shows the page was not rendered.
-    `plain_ticks`: a backtick is accepted (the command reference shows the plain help text of the commands, which quotes with them)."""
+    """[(html line, message)]: Markdown marks left outside code show that the page was not rendered. PLAIN_TICKS: the command reference shows the plain help
+    text, which quotes with backticks."""
     text = "".join(t for _, t in m.chunks)
     starts, at = [], 0
     for line, t in m.chunks:
@@ -1926,8 +1869,7 @@ def residue_problems(m, plain_ticks=False):
 
 
 def structure_problems(m, doc):
-    """[(source line or 0, message)] where the built main content lacks what the page source has: its h2 and h3 headings in order,
-    and as many pre elements as fenced blocks and table elements as tables."""
+    """[(source line or 0, message)] where the built page lacks a heading, code block or table of its source."""
     out = []
     built = m.headings
     k = 0
@@ -1952,8 +1894,7 @@ def structure_problems(m, doc):
 
 
 def check_render(out, rels, hand, rep):
-    """Check what the pages show, not only that the markup is valid. Every page in rels (paths below out) is checked for Markdown marks
-    left in its text; a page that is the build of a hand page in `hand` (a file -> Page map) also against its source."""
+    """HAND: {file: Page} of the pages built from a hand page, which are also checked against their source."""
     for rel in rels:
         full = os.path.join(out, *rel.split("/"))
         if not os.path.isfile(full):
@@ -1968,7 +1909,6 @@ def check_render(out, rels, hand, rep):
 
 
 def check_output(out, pages=None, allow_root=()):
-    """Validate a built tree. With `pages` (the directory of hand pages it was built from) the built pages are also compared with their sources."""
     rep = Report()
     out = _real(out)
     if not os.path.isdir(out):
@@ -1987,7 +1927,7 @@ def check_output(out, pages=None, allow_root=()):
             rep.err(need, "missing from the output")
     trees = {}
     for rel, full in sorted(files.items()):
-        # a page is index.html of a directory or 404.html; any other .html file is a verbatim static file
+        # any other .html file is a verbatim static file
         if rel == "404.html" or rel == "index.html" or rel.endswith("/index.html"):
             trees[rel] = parse_html(full)
     if "assets/site.css" in files and os.path.getsize(files["assets/site.css"]) > CSS_WARN_BYTES:
@@ -2071,7 +2011,6 @@ def check_output(out, pages=None, allow_root=()):
 
 
 def _check_index(files, trees, rep):
-    """The search index: valid JSON, within its bound, an entry for every page, every entry pointing at a page or a heading."""
     if INDEX_FILE not in files:
         return
     if os.path.getsize(files[INDEX_FILE]) > INDEX_MAX_BYTES:
@@ -2256,7 +2195,6 @@ def _check_sitemap(out, files, trees, site_url, rep):
             rep.err("robots.txt", "disallows the whole site")
 
 
-# ------------------------------------------------------------------ diff
 def option_set(c):
     out = {}
     for name, spec in c.commands.items():
@@ -2332,7 +2270,6 @@ def run_diff(args):
     return rc
 
 
-# ------------------------------------------------------------------ command line
 def common(p):
     p.add_argument("--release", required=True, help="the release the source is, X.Y.Z")
     p.add_argument("--source", required=True, help="a checkout or extracted archive of that release; its lib/commands.py is imported, which runs its code: only a source you trust")
