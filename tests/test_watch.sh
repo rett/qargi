@@ -38,4 +38,9 @@ out=$(timeout 20 bin/qargi watch sesn_x 2 2>&1); rc=$?
 [ "$rc" = 2 ] && [ "$out" = "QARGI WATCH sesn_x timeout -" ] && [ "$(cat "$FAKE/status")" = rescheduling ] && ok "a session that is rescheduling has not stopped: the watch goes on" || no "rescheduling: rc=$rc $out"
 echo terminated > "$FAKE/then"; out=$(timeout 20 bin/qargi watch sesn_x 60 2>&1); rc=$?
 [ "$rc" = 0 ] && grep -q "^QARGI WATCH sesn_x terminated " <<<"$out" && ok "and ends when it stops after that" || no "rescheduling, then terminated: rc=$rc $out"
+# the words after the SID: those the help names are those the script and the skill know
+want="idle|terminated|budget_reached|budget_tight|timeout|auth"
+for f in "$(bin/qargi help watch)" "$(cat skills/qargi-task/cloud.md)"; do
+  [ "$(tr '\n' ' ' <<<"$f" | tr -s ' ' | grep -oE 'QARGI WATCH <sid> ?[a-z_|]+' | sed 's/.*> *//' | sort -u)" = "$want" ] && ok "the text names the words the watch prints" || no "words: $(grep -o 'QARGI WATCH.*' <<<"$f")"
+done
 rm -rf "$T"; exit $fail
