@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
-"""One agent, one run (lib/run_owner.py and owner_refusal of lib/guard.py): the members of a session all start in the project's directory, so what keeps one out
-of another's run is the id of the agent in the hook's input. Each case runs with the member's own hook command and with --managed.
-Run: python3 tests/test_run_owner.py"""
-import hermetic  # noqa: F401  (first: scrubs the caller's environment)
+"""One agent, one run (lib/run_owner.py and owner_refusal of lib/guard.py). The members of a session all start in the project's directory, so what keeps one out
+of another's run is the id of the agent in the hook's input. Run: python3 tests/test_run_owner.py"""
+import hermetic  # first: scrubs the caller's environment
 # hermetic: allow-file tmp,lock (the commands and paths the guard judges are text; the fixtures make their own directories)
 import hashlib, json, os, shutil, subprocess, sys, unittest
 
@@ -16,7 +15,7 @@ PASS = Verdict(0, "", "")
 
 
 class Owner(M.EmptiedEnvironment):
-    """The world of the managed hook in its emptied environment, with a second open run of the same role. Nothing is cleared between two calls."""
+    """A second open run of the same role. Nothing is cleared between two calls."""
     FRESH = False
 
     def setUp(self):

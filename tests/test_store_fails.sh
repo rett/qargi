@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# A verb that cannot store what it says it stored ends non-zero, names the file and leaves nothing half done: members, packs and cloud verbs with a
-# configuration that cannot be written, in several ways. Offline, a fake ant. Run: tests/test_store_fails.sh
+# A verb that cannot store what it says it stored ends non-zero, names the file and leaves nothing half done. Offline, a fake ant.
+# Run: tests/test_store_fails.sh
 set -u
 cd "$(dirname "$0")/.." || exit 1
 ROOT=$PWD
