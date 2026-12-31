@@ -24,7 +24,7 @@ mkdir -p "$HOME" "$T/c/projects" "$T/s" "$T/bin" "$FAKE" "$T/scr"
 trap 'rm -rf "$T" "$HERMETIC"' EXIT
 
 TOOL=$T/tool; mkdir -p "$TOOL"
-copy_tool "$SRC" "$TOOL"
+copy_tool "$SRC" "$TOOL"; no_managed_settings "$TOOL"
 DA=$TOOL/bin/qargi
 # a fake provider: a family of two runtimes (fakeprov-local, fakeprov-cloud) built from the shipped claude-code and claude-platform
 # (tests/fakeprov.sh), with a catalog of its own (models, aliases, a pattern) and a reserved name of its own
@@ -36,7 +36,7 @@ fake_process_bwrap "$T/bin/bwrap"
 export QARGI_BWRAP=$T/bin/bwrap
 FT='{fast: "fake-s-1", balanced: "fake-m-1", deep: "fake-l-1", frontier: "fake-xl-1"}'
 FA='{fast: "tiny", balanced: "mid", deep: "big", frontier: "huge"}'
-fake_family "$SRC" "$TOOL" fakeprov \
+fake_family "$TOOL" "$TOOL" fakeprov \
   ".pattern = \"^fake-[a-z0-9.-]+\$\" | .description = \"the fake models\" | .tiers |= with_entries(.value.model = (${FT}[.key]) | .value.alias = (${FA}[.key]))" \
   '.description = "the fake local runtime" | .agents.reserved_names = ["fake-builtin"] | .renderers.packs.label = "Fake" | .session.launch = "fakecli --add-dir {render}"' \
   '.description = "the fake cloud runtime"'

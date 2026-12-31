@@ -336,9 +336,9 @@ class Lead(Owner):
             self.assertEqual(self.at(args, *self.READ_A), PASS)
             r = self.reassign(self.run_a)
             self.assertEqual(r.returncode, 0, r.stderr)
-            self.assertIn("is free: the agent a1 reaches it no more, and no other run either; a command it already started goes on", r.stdout)
+            self.assertIn("is free: the agent a1 reaches it no more, and no other run until this one is cleaned; a command it already started goes on", r.stdout)
             self.refused(self.at(args, *self.READ_A), "the lead took the run %s from this agent" % self.run_a, "member-run-owner")
-            self.refused(self.at(args, *self.READ_B), "this agent works in the run", "member-run-owner")
+            self.refused(self.at(args, *self.READ_B), "the lead took the run %s from this agent" % self.run_a, "member-run-owner")
             self.assertEqual(self.at(args, *self.READ_A, "a2"), PASS)
             self.refused(self.at(args, *self.READ_A), "belongs to another agent", "member-run-owner")
             self.refused(self.at(args, *self.READ_A, "a3"), "belongs to another agent", "member-run-owner")
@@ -347,7 +347,7 @@ class Lead(Owner):
 
     def test_reassign_of_a_free_a_damaged_and_an_unknown_run(self):
         r = self.reassign(self.run_a)
-        self.assertEqual((r.returncode, "no agent held it" in r.stdout), (0, True), r)
+        self.assertEqual((r.returncode, "the record names no agent for it" in r.stdout), (0, True), r)
         self.assertEqual(self.at(MANAGED, *self.READ_A), PASS)
         TG.put_text(self.file("runs", self.run_a), "{")
         r = self.reassign(self.run_a)
@@ -367,6 +367,45 @@ class Lead(Owner):
         self.refused(self.at(MANAGED, *self.READ_A), "the lead took the run", "member-run-owner")
         self.assertEqual(self.reassign(self.run_a).returncode, 0)
         self.assertEqual(self.at(MANAGED, *self.READ_A, "a2"), PASS)
+
+    def test_reassign_of_a_run_that_two_agents_name(self):
+        """What a hook leaves that stopped between its two files, once another agent took the run."""
+        self.assertEqual(self.at(MANAGED, *self.READ_A), PASS)
+        os.remove(self.file("runs", self.run_a))
+        self.assertEqual(self.at(MANAGED, *self.READ_A, "a2"), PASS)
+        self.assertIn("is free: the agents a1, a2 reach it no more, and no other run until this one is cleaned; a command they already", self.reassign(self.run_a).stdout)
+        with open(os.path.join(self.w.state, "audit.log")) as f:
+            self.assertIn("%s a1, a2" % self.run_a, f.read())
+
+    def test_a_damaged_file_of_the_agent_that_held_the_run(self):
+        path = self.file("agents", "a1")
+        for verb in ("reassign", "forget"):
+            for how in ("{", "directory"):
+                with self.subTest(verb, how=how):
+                    self.reset()
+                    self.assertEqual(self.at(MANAGED, *self.READ_A), PASS)
+                    os.remove(path)
+                    os.mkdir(path) if how == "directory" else TG.put_text(path, how)
+                    r = self.tool(verb, self.run_a)
+                    self.assertEqual((r.returncode, r.stdout, "note: %s cannot be read" % path in r.stderr),
+                                     (0, "a1\n" if verb == "reassign" else "", (verb, how) == ("reassign", "directory")), r)
+                    if how == "directory":
+                        self.refused(self.at(MANAGED, *self.READ_B), "cannot be read", "member-run-owner-record")
+                    elif verb == "reassign":
+                        self.refused(self.at(MANAGED, *self.READ_B), "the lead took the run", "member-run-owner")
+                        self.assertEqual(self.tool("forget", self.run_a).returncode, 0)
+                    if how != "directory":
+                        self.assertEqual(self.at(MANAGED, *self.READ_B), PASS, "the run is cleaned, so its agent is free")
+                    self.assertEqual(self.at(MANAGED, *self.READ_A, "a2"), PASS)
+
+    def test_a_damaged_file_that_nothing_ties_to_the_run_is_named_and_stays(self):
+        self.assertEqual(self.at(MANAGED, *self.READ_B), PASS)
+        path = self.file("agents", "a1")
+        TG.put_text(path, "{")
+        r = self.reassign(self.run_a)
+        self.assertEqual((r.returncode, "names no agent" in r.stdout, "note: %s cannot be read" % path in r.stderr), (0, True, True), r)
+        self.assertEqual(self.tool("forget", self.run_a).returncode, 0)
+        self.refused(self.at(MANAGED, *self.READ_B), "cannot be read", "member-run-owner-record")
 
     def test_a_member_does_not_reassign(self):
         self.assertEqual(self.at(MANAGED, *self.READ_A), PASS)

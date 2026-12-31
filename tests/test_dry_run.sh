@@ -347,4 +347,38 @@ dry $F finish --without-review fb --dry-run
 for r in "$rm1" "$rm2" "$rm3" "$rm4" "$rm5"; do $DA local clean "$r" --discard >/dev/null 2>&1; done
 dry $F finish --without-review fa --dry-run
 [ "$rc" = 0 ] && ! grep -q "feature-runs-open" "$T/de" && [ "$(lastline)" = "dry-run: 0 would refuse; nothing was changed" ] && [ "$s0" = "$s1" ] && ok "with every run cleaned the dry run has nothing to refuse" || no "no run open, dry run: rc=$rc $(cat "$T/do" "$T/de")"
+# ---------------------------------------------------------------------------------------------------------------------------- a refused call in a subshell
+# the copy of the tool refuses the git call that FAULT matches when a subshell makes it, as it would refuse one that writes
+copy_tool "${DA%/bin/qargi}" "$T/vtool"
+sed -i 's/^  local sub=\${1:-} a n=0$/&; [ "$BASHPID" = "$$" ] || [[ "$*" != ${FAULT:-} ]] || return 1/' "$T/vtool/lib/gitflow.sh"
+grep -q 'FAULT' "$T/vtool/lib/gitflow.sh" || no "(setup) no fault in the copy of the tool"
+mkproj void with-origin
+$REL verify 0.2.0 >/dev/null 2>&1
+$F start va >/dev/null 2>&1; task t1 feature/va; $F merge va agent/t1 >/dev/null 2>&1; $F verify va >/dev/null 2>&1
+blocked() { python3 -c 'import os, signal, sys; signal.pthread_sigmask(signal.SIG_BLOCK, [signal.SIGUSR1]); os.execvp(sys.argv[1], sys.argv[1:])' "$@"; }
+void() { # FAULT ARGS...
+  local fault=$1 how; shift
+  mkdir -p "$T/vm"
+  dry env TMPDIR="$T/vm" "$T/vtool/bin/qargi" "$@" --dry-run
+  [ "$rc" = 0 ] && [ -n "$(tok < "$T/do")" ] && [ "$(lastline)" = "dry-run: 0 would refuse; nothing was changed" ] && [ -z "$(ls -A "$T/vm")" ] || no "(control) $*: rc=$rc left=$(ls -A "$T/vm") $(cat "$T/do" "$T/de")"
+  for how in env blocked; do
+    dry "$how" env TMPDIR="$T/vm" FAULT="$fault" "$T/vtool/bin/qargi" "$@" --dry-run
+    [ "$rc" = 70 ] && ! grep -q '^plan token:\|nothing was changed' "$T/do" && grep -q '^qargi: defect: the dry run is void, it reached git ' "$T/de" && [ "$s0" = "$s1" ] && [ -z "$(ls -A "$T/vm")" ] \
+      && ok "$1 $2 --dry-run with a refused git in a subshell ($how): 70, no token, no last line, nothing changed and no file left" || no "$1 $2, $how: rc=$rc left=$(ls -A "$T/vm") $(cat "$T/do" "$T/de")"
+  done
+}
+void 'remote*' feature finish --without-review va
+void 'worktree*' branch prune
+void 'ls-tree*' release start 0.2.0 --date 2026-03-04
+rstart 0.2.0 --date 2026-03-04 >/dev/null 2>&1 || no "(setup) release start"
+void 'remote*' release push 0.2.0
+# stops before the verb has set its own exit trap
+for v in "release start 0.2.0" "feature finish va" "branch prune"; do
+  # shellcheck disable=SC2086  # the words of the verb
+  TMPDIR=$T/vm $DA $v --project nowhere --dry-run >"$T/do" 2>"$T/de"; rc=$?
+  [ "$rc" = 1 ] && [ -z "$(ls -A "$T/vm")" ] && ok "$v --dry-run of a project that is not stored leaves no file" || no "$v, no project: rc=$rc left=$(ls -A "$T/vm") $(cat "$T/de")"
+  # shellcheck disable=SC2086
+  TMPDIR=$T/novm $DA $v --dry-run >"$T/do" 2>"$T/de"; rc=$?
+  [ "$rc" = 1 ] && [ ! -s "$T/do" ] && grep -q "a dry run does not start without one" "$T/de" && ok "$v --dry-run with no place for its mark ends at once" || no "$v, no mark: rc=$rc $(cat "$T/do" "$T/de")"
+done
 exit $fail

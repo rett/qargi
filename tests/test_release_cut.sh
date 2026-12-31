@@ -766,9 +766,45 @@ done
 [ -z "$ensure" ] && [ ! -s "$T/ghq.log" ] && ok "a dry run ends the verb with 70 on gh release create, pr create, api and the rest, and gh is not run" || no "ghq refused forms: $ensure $(cat "$T/ghq.log")"
 ensure=''; for form in "release create v1" "pr create --base master" "api repos/acme/x"; do rc=$(dryrun ghq $form); [ "$rc" = 0 ] || ensure=bad; done
 [ -z "$ensure" ] && [ "$(wc -l < "$T/ghq.log")" = 3 ] && ok "without QARGI_DRY=1 ghq is plain gh" || no "ghq without a dry run: $ensure $(cat "$T/ghq.log")"
-# a refused git inside a command substitution ends the verb too (the exit of a subshell would end only the subshell): the USR1 trap of dry_on
-out=$(bash -c '. "$1/lib/lib.sh"; . "$1/lib/gitflow.sh"; REPO=$2; PROJ=app; dry_on; x=$(g push origin master); echo continued' x "$ROOTD" "$R" 2>&1); rc=$?
-[ "$rc" = 70 ] && ! grep -q continued <<<"$out" && grep -q "defect: git push .*was reached in a dry run" <<<"$out" && ok "a refused git in a command substitution ends the verb with 70 (dry_on's USR1 trap)" || no "refused git in a substitution: rc=$rc $out"
+# a refused call inside a command substitution ends the verb too (the exit of a subshell would end only the subshell): at once by the USR1 trap of dry_on, and where the caller blocks
+# or ignores that signal, by the mark of the run at the next g, ghq or token and in the exit trap. dryon runs its text after dry_on in a shell of its own, with USR1 as SIG says and an
+# empty temporary directory, which must be empty again: LEFT names what stayed.
+sigcall() { python3 -c 'import os, signal, sys
+if sys.argv[1] == "blocked": signal.pthread_sigmask(signal.SIG_BLOCK, [signal.SIGUSR1])
+if sys.argv[1] == "ignored": signal.signal(signal.SIGUSR1, signal.SIG_IGN)
+os.execvp(sys.argv[2], sys.argv[2:])' "$@"; }
+dryon() {
+  rm -rf "$T/dm"; mkdir "$T/dm"
+  out=$(TMPDIR=$T/dm sigcall "${SIG:-free}" bash -c '. "$1/lib/lib.sh"; . "$1/lib/gitflow.sh"; REPO=$2; GH=$3; PROJ=app TOOLD=$1; dry_on; eval "$4"' x "$ROOTD" "$R" "$T/ghstub" "$1" 2>&1); rc=$?
+  LEFT=$(ls -A "$T/dm")
+}
+for SIG in free blocked ignored; do
+  ensure=''
+  for c in "git push origin|g push origin master" "gh api x|ghq api x" "audit_log|dry_stop audit_log" "git push origin|g push origin master 2>/dev/null"; do
+    for next in 'g rev-parse HEAD >/dev/null' 'ghq pr list' 'echo "plan token: $(echo p | plan_token)"; dry_go' 'exit 0'; do
+      dryon "x=\$(${c#*|}; echo no); echo continued; $next; echo further"
+      [ "$rc" = 70 ] && [ -z "$LEFT" ] && ! grep -q 'further\|plan token: [0-9a-f]' <<<"$out" && { [ "$SIG" != free ] || ! grep -q continued <<<"$out"; } \
+        && [ "$(tail -n 1 <<<"$out")" = "qargi: defect: the dry run is void, it reached ${c%%|*}: do not use what it printed" ] || { no "USR1 $SIG, ${c#*|}, then $next: rc=$rc left=$LEFT $out"; ensure=bad; }
+    done
+  done
+  [ -z "$ensure" ] && ok "USR1 $SIG: a refused git, gh or writing helper in a command substitution ends the dry run with 70 before the next read, gh call or token, names what was reached, and leaves no file"
+done
+SIG=blocked
+dryon 'ls "$TMPDIR" | wc -l; dry_go; [ -z "$(env | grep DRY_MARK)" ] && echo kept; exit 0'; [ "$rc" = 0 ] && [ "$out" = $'1\nkept' ] && [ -z "$LEFT" ] && ok "the mark is one file of the temporary directory, no child gets its name, and it is gone at the end" || no "the mark: rc=$rc left=$LEFT $out"
+dryon 'rm "$DRY_MARK"; g rev-parse HEAD; echo further'; [ "$rc" = 70 ] && ! grep -q further <<<"$out" && grep -q "the dry run is void" <<<"$out" && ok "a mark that is gone voids the dry run" || no "mark removed: rc=$rc $out"
+dryon 'x=$(trap "" XFSZ; ulimit -f 0; g push origin master); g rev-parse HEAD; echo further'; [ "$rc" = 70 ] && [ -z "$LEFT" ] && ! grep -q further <<<"$out" && grep -q "it reached a command whose name could not be kept" <<<"$out" && ok "a mark that cannot be written voids the dry run" || no "mark not written: rc=$rc left=$LEFT $out"
+out=$(TMPDIR=$T/none bash -c '. "$1/lib/lib.sh"; . "$1/lib/gitflow.sh"; dry_on; echo further' x "$ROOTD" 2>&1); rc=$?
+[ "$rc" = 1 ] && ! grep -q further <<<"$out" && grep -q "a dry run does not start without one" <<<"$out" && ok "a dry run whose mark cannot be made ends at once" || no "no mark: rc=$rc $out"
+# a dry run that a dry run starts: each has its own mark
+inner='bash -c '\''. "$1/lib/lib.sh"; . "$1/lib/gitflow.sh"; REPO=$2; dry_on; eval "$3"'\'' x "$TOOLD" "$REPO"'
+dryon "$inner 'x=\$(g push origin master); g rev-parse HEAD; echo inner-on'; echo \"inner \$?\"; g rev-parse HEAD >/dev/null; echo outer-on; exit 0"
+[ "$rc" = 0 ] && [ -z "$LEFT" ] && grep -qx "inner 70" <<<"$out" && grep -qx outer-on <<<"$out" && ! grep -q inner-on <<<"$out" && ok "a void dry run inside a dry run ends with 70 for its caller, whose own goes on" || no "nested, inner void: rc=$rc left=$LEFT $out"
+dryon "x=\$(g push origin master); $inner 'g rev-parse HEAD >/dev/null; echo inner-on; exit 0'; echo \"inner \$?\"; g rev-parse HEAD; echo outer-on"
+[ "$rc" = 70 ] && [ -z "$LEFT" ] && grep -qx "inner 0" <<<"$out" && ! grep -q outer-on <<<"$out" && ok "a dry run that passes inside a void one does not clear it" || no "nested, outer void: rc=$rc left=$LEFT $out"
+# a normal run: no mark is made, and one that the environment names is not read
+rm -rf "$T/dm"; mkdir "$T/dm"
+out=$(TMPDIR=$T/dm DRY_MARK=$T/none DRY_TRAP=1 bash -c '. "$1/lib/lib.sh"; . "$1/lib/gitflow.sh"; REPO=$2; echo "mark=$DRY_MARK$DRY_TRAP"; g rev-parse HEAD >/dev/null && dry_stop x && echo p | plan_token; ls -A "$TMPDIR"' x "$ROOTD" "$R" 2>&1); rc=$?
+[ "$rc" = 0 ] && [ "$(head -n 1 <<<"$out")" = mark= ] && [ "$(wc -l <<<"$out")" = 2 ] && ok "a normal run neither makes nor reads a mark" || no "normal run: rc=$rc $out"
 # the helpers that write stop in a dry run, before they take a lock or make a file
 S2=$T/s2; mkdir -p "$S2"; ensure=''
 dh() { DRY=1 DA_NOSETUP=1 QARGI_STATE=$S2 dryrun "$@"; }

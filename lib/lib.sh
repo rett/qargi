@@ -857,8 +857,17 @@ _refusal() { # refuse|notice CODE key=value...
 # dry_stop HELPER: a dry run (QARGI_DRY=1, as `--dry-run` sets it; unset, empty and 0 are a normal run) changes nothing, so a helper that writes calls this first: reached in a dry run it is a
 # defect of the verb, not a refusal, and exits 70 naming the helper, before it takes a lock or makes a file. Outside a dry run it returns at once.
 dry_stop() {
-  [ "${QARGI_DRY:-}" != 1 ] || { echo "qargi: defect: $1 was reached in a dry run (QARGI_DRY is set): a dry run changes nothing, so this path must not write" >&2; exit 70; }
+  [ "${QARGI_DRY:-}" != 1 ] || { echo "qargi: defect: $1 was reached in a dry run (QARGI_DRY is set): a dry run changes nothing, so this path must not write" >&2; dry_void "$1"; }
 }
+# dry_void WHAT -> ends the dry run of a verb with 70. In a subshell exit ends only that: USR1 ends the verb, and where the caller blocks or ignores it (bash cannot undo that) the
+# mark does, which g, ghq, the printers of a token and the exit trap read (dry_go). A missing mark voids the run too. It is not exported: a dry run inside this one has its own.
+DRY_MARK='' DRY_TRAP=''
+dry_void() {
+  [ -z "$DRY_MARK" ] || { printf '%s\n' "$1" >> "$DRY_MARK" || rm -f -- "$DRY_MARK"; } 2>/dev/null
+  [ -z "$DRY_TRAP" ] || [ "$BASHPID" = "$$" ] || kill -USR1 "$$" 2>/dev/null
+  exit 70
+}
+dry_go() { [ -z "$DRY_MARK" ] || { [ -f "$DRY_MARK" ] && [ ! -s "$DRY_MARK" ]; } || exit 70; }
 usage_die() { echo "qargi: $*" >&2; exit 2; }   # a usage error (unknown option, missing argument, a usage line): exit 2, as the manual page promises
 need_val() { # OPTION "$#" -> exit 2 when a valued option is the last word: call it first in each valued branch of an option loop
   [ "$2" -ge 2 ] || { echo "qargi: $1 needs a value" >&2; exit 2; }
@@ -931,9 +940,10 @@ audit_log() { # verb [detail]
 # acts on (a feature, a version, a branch): the call site says both, nothing is read off the command line. The token is the same with or without --basis, and it is always printed:
 # a failure to keep the record (no temporary file, a copy that cannot be written, a target the record refuses) is a note on standard error, never a missing or a different token. A call missing its labels, --verb or --target is a usage error (exit 2, no token): every site gives them.
 plan_token() {
-  [ "${1:-}" = --basis ] || { sha256sum | cut -c1-12; return; }
+  local tok
+  [ "${1:-}" = --basis ] || { tok=$(sha256sum | cut -c1-12); dry_go; printf '%s\n' "$tok"; return; }
   [ $# -ge 2 ] || usage_die "plan_token --basis needs the labels: one word for each line of the plan"
-  local labels=$2 pverb='' ptarget='' plan tok rc=0
+  local labels=$2 pverb='' ptarget='' plan rc=0
   shift 2
   while [ $# -gt 0 ]; do
     case $1 in
@@ -945,7 +955,7 @@ plan_token() {
   [ -n "$pverb" ] && [ -n "$ptarget" ] || usage_die "plan_token --basis needs --verb VERB and --target PROJECT:OBJECT: the record says what the plan is for"
   if ! plan=$(mktemp 2>/dev/null); then   # the token never depends on the record: with no file to keep it in, the token of the input is still printed
     echo "qargi: note: no temporary file could be made, so the plan is not kept and a stale token will not say what moved" >&2
-    sha256sum | cut -c1-12
+    tok=$(sha256sum | cut -c1-12); dry_go; printf '%s\n' "$tok"
     return 0
   fi
   tok=$(tee "$plan" | sha256sum | cut -c1-12)   # the token is of the input itself: a copy that cannot be written (a full TMPDIR) loses the record, never the token (basis store refuses a file that does not hash to it)
@@ -958,6 +968,7 @@ plan_token() {
     esac
   fi
   rm -f "$plan"
+  dry_go
   printf '%s\n' "$tok"
 }
 need_plan() { # expected-token; the caller's --plan value is $PLAN_ARG; always checked, whatever the environment holds
