@@ -53,7 +53,7 @@ The session-start hook prints the owner's rules first ([The owner's rules](../fl
 that has one, each tier's indexes and the notes marked `always`, with size caps and a list of
 what was not loaded (the whole text stays within the limit of the runtime, so the tiers get what the rest leaves, and the first file that does not fit is cut to that room when 1000 characters of it fit); after the tiers and the marshal block it adds the lead card, the rules that refuse late (`qargi role card lead`,
 at most 1600 characters, left out when it cannot be made in two seconds), with the members that are STALE or DRIFT as of the last
-`qargi agent list`. A runtime with no session-start hook has neither the rules nor the card in its context: run `qargi role card lead` at the start, which prints both. The card
+`qargi agent list`. A slow part is left out and never holds the session up: a call to a cloud store has 4 seconds, all tiers together 12, and the marshal block 5 and 4000 characters. A runtime with no session-start hook has neither the rules nor the card in its context: run `qargi role card lead` at the start, which prints both. The card
 of a member is the `CARD:` block of its task block, before the run's paths (`qargi role card ROLE --run RUN` prints it for a prepared run). When you dispatch a member, `qargi local prepare` prints a
 `TASK-BLOCK MEMORY` block with the tiers that exist and the always-load notes (the task block carries it as `MEMORY:`, before `TASK:`), and warns
 when the repo tier has uncommitted changes, because the member's clone has only the
@@ -74,7 +74,7 @@ A memory store is a directory structure of notes, and `qargi memory` moves notes
 - `qargi memory copy FROM TO [selector]` copies and leaves `FROM` alone; `qargi memory merge FROM TO` adds every note of `FROM` that `TO` lacks.
 - A note that exists on both sides with different content is not overwritten: the incoming one goes to `/_conflicts/<date>/`, as in the reconciler (`--policy keep` leaves it out and reports it instead).
 
-Nothing is ever deleted, and no verb can delete: what leaves a store is archived, and every note written records where it came from by a segment appended to its `Sources:` line (`; copied from NAME:/path@abc123` or `; archived from /path@abc123 on DATE`). So every change can be undone: merging a split's target back into its source moves the archived originals back, byte for byte. A copy from another store is import-only; the source is read, never written.
+Nothing is ever deleted, and no verb can delete: what leaves a store is archived, and every note written records where it came from by a segment appended to its `Sources:` line (`; copied from NAME:/path@abc123` or `; archived from /path@abc123 on DATE`; the text after `@` is the start of the digest the note had before). When the archive or `/_conflicts/` already holds that path, the note gets `.2`, `.3` and so on after its name. So every change can be undone: merging a split's target back into its source moves the archived originals back, byte for byte. A copy from another store is import-only; the source is read, never written.
 
 A note whose name starts with a dot or ends in white space is not a note, and one the target cannot hold (too many path segments, too large for the cloud store) makes the plan refuse, naming the path; narrow the selection with `--prefix`, `--role` or `--note-kind`. `merge` and `copy` without a selector leave the source's `/_archive/` behind.
 

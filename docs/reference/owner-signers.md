@@ -16,6 +16,16 @@ PRINCIPAL namespaces="NS[,NS]"[,valid-before="YYYYMMDD"] TYPE BASE64 [COMMENT]
 - `valid-before` is a calendar date and means 00:00:00 UTC of that day. A key removed from the file is `currently unlisted` whatever its date.
 - Refused, and with it the whole file: `cert-authority`, any other option or an option twice, a key on two lines, non-ASCII or control characters, and a key that is also a key of an automated signer qargi reads on this host: a public key under `credentials/` of the configuration (`*.pub`: the marshal's key, a grantee's key), a key of a marshal allowed signers file (`marshal/*.signers` of the state) or of the signers accepted for whole-suite runs on another host (`marshal/*.suite-signers`) and, where a repository is known (the project's repository for the release verbs, the work tree around the working directory for `owner signers status`), a key of its `.check-record/allowed_signers` (the gate's signers). The render signers (the `render.owner` pin and the render gate's own key) are not compared.
 
+What each namespace takes:
+
+| Namespace | Signs | Key types | A security key must report |
+|---|---|---|---|
+| `git` | the release tag and the bootstrap commit | all three | touch and PIN |
+| `qargi-release-file/1` | the files of a release | all three | touch and PIN |
+| `qargi-grant/1` | grants | the two security key types | touch |
+
+OpenSSH accepts a security key's signature without these flags, so qargi reads them from the signed bytes and refuses a signature that lacks one (`sig-flags`). They say what the key reported; they do not prove that a PIN was typed for that signature. A software key reports none, and its receipt says so.
+
 ## The repository variables
 
 The `release` and `owner-trust` workflows of a repository that uses an owner-signed release read two repository variables, as data and never run; [Owner keys](../flow/owner-keys.md) describes how each is set, checked and changed. Only the repository's admins can edit them, and `qargi owner signers status` reads neither.
@@ -60,6 +70,22 @@ Exit status: 0 the file was read; 1 it is refused (nothing on standard output; t
 The owner signature checks print their code in the message (`qargi owner signers status: refused: CODE: reason`; `the owner signature is refused [CODE]`). Every code, with its rule, why it exists, the verbs that print it and what to do next, is in the catalogue of [Refusals](refusals.md): the class `owner-signature` holds the codes of the signers file (`signers-*`), of a signature (`sig-*`), of signing (`sign-*`, `owner-key`, `owner-key-unprotected`), of the objects that are verified (`object-*`) and of the tools (`keygen-*`, `git-*`); `sign-context` (a member run, a nested call or a coordinator session asked for an owner signature), which the signing verb refuses with exit 2, is alone in the class `owner-context`; it is not a member guard's refusal. The change of an owner answer is refused with `owner-answer-unapproved` (class `project-rule`), and `tag-foreign`, `push-dest-multiple` and `push-uncertain` belong to an owner-signed release finish.
 
 A receipt of a verified signature (schema `qargi.owner-sig-receipt/1`) names the principal, the namespace, the key fingerprint and type, the application, the flags it reported and the flags required, the line of the file, the digest of the file, whether it was unprotected and the time. A release's receipt is `PROJECT-VERSION.owner.json` in the state's `release` directory.
+
+Its fields are `schema`, `principal`, `namespace`, `key_fingerprint`, `key_type`, `application`, `flags`, `flags_required`, `counter`, `software_key`, `note`, `line`, `valid_before`, `message_sha256`, `signers_path`, `signers_sha256`, `unprotected` and `verified_at`; a signature that was made on another machine and taken in also has `origin` `request`.
+
+**The state of a tag.** `qargi release status`, the release plans and `qargi upgrade` show what the signature of a tag is on this host:
+
+| Shown as | When | Codes |
+|---|---|---|
+| `not checked` | the check itself could not run; never read as another state | `usage`, `object-read`, `object-trust`, `git-missing`, `git-unsafe`, `keygen-missing`, `keygen-unsafe`, `error` |
+| `unsigned` | a lightweight tag, or an annotated tag without a signature | `lightweight`, `annotated` |
+| `does not verify` | a signature that fails, or an object that is not the tag asked for | the other `object-*` and the `sig-*` codes |
+| `no key in use` | there is a signature, and this host has no key for it | `signers-*`, `no-git-key` |
+| `signed` | a key that the signers file lists now signed the tag | none |
+
+A tag whose only listed key has expired reads `does not verify`, with `sig-expired`.
+
+**Before the owner is asked to sign.** The verbs that sign check first that this is no member run, nested call or coordinator session, that the code is the installed qargi, that there is a terminal, and that the key is listed for the namespace. A software key must also have a passphrase, mode 600 or stricter and one name, and lie outside every repository, run and qargi directory. Then the verb shows what is signed. `ssh-keygen` runs with an empty environment, without an agent, and asks for the PIN or passphrase itself; the result is verified at once. A signature made elsewhere passes the same verification.
 
 `qargi upgrade` prints what the signature of a tag is by this file, and with the owner's rule `upgrade_signed` at `required` it goes only to a tag that verifies ([Upgrading the installed tool](../install-and-upgrade/README.md#upgrading-the-installed-tool)).
 

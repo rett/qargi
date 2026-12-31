@@ -22,7 +22,11 @@ Report a security problem in private, not in an issue: [SECURITY.md](SECURITY.md
   running all three arms, which can use up to seven member sessions. Check the
   bundle with `python3 lib/run_evidence.py check BUNDLE_DIR`. Record a new
   qualification only when the arms and bundle check pass. Keep `record.json`
-  outside the repository because it contains home paths. This checklist is
+  outside the repository because it contains home paths. Exit status 0 means
+  that it passed, 1 that it did not, 2 that it was refused before anything
+  started and 3 that step zero stopped (the client no longer shows its
+  catalog offline). After a killed run, `--recover` stops what is left of it,
+  cleans its runs and removes the scratch directories. This checklist is
   manual and the release commands do not enforce it.
 
   ```sh
@@ -147,6 +151,23 @@ A test is safe to run next to other tests and next to another whole suite: it so
 `tests/test_tree_clean.py` keeps what is tracked acceptable to a workplace that lets a lead's commits out only through a check of its own. Such a check refuses, in every commit and not only the last, what could carry a credential out or make the side that takes the commits in read or write elsewhere. The list is that check's, not a rule of this repository, and an entry changes when the check does. It has the starts of one vendor's keys and sign-in data that stand in `MARKERS` of the test, a symbolic link or a submodule, a path element named `.credentials.json`, `active_config` or `.git`, and a file over 4 MiB. It is no search for secrets: every other kind of credential is found by the secret scan alone (`qargi secret-scan`). A test that needs such a text or a link makes it at run time: the text from two parts, the link in its own directory. The same holds for commit messages, which no test reads.
 
 Prompt text is one paragraph per line: in `contract/`, `roles/`, `agents/`, `packs/skills/`, `skills/`, `provision/templates/` and `lib/providers/` a paragraph and a list item are each one physical line (a viewer narrower than a line wraps it whole), and `tests/test_prose_lint.py` fails on a line that continues the one before it or has trailing spaces.
+
+`tests/test_skill_budget.sh` holds the size of the texts a member or a lead loads (`skills/`, `contract/`, `roles/`, `agents/`, `provision/templates/`, `packs/skills/`, the addenda and the notes of the runtimes). `tests/skill-budget.txt` has the exact number of words of each: change it with the text, and give a raised number a comment that says why. The test also fails on a sentence of 12 words or more that stands in two texts (`tests/skill-dup-allowlist.txt` has the allowed ones), on a `qargi` example that names no verb, and on a reference file of a skill that does not start with `Load when ` or that its `SKILL.md` does not send a session to. `--report` prints every text with its number.
+
+Some variables exist for the tests. qargi reads them and never sets them:
+
+| Variable | What it does |
+|---|---|
+| `QARGI_TEST_FAULT=NAME[,NAME]` | makes a step of the link engine fail: `after-tmp-link`, `after-backup`, `after-aside`, `after-restore`, `after-entry-N`, `after-copy`, or `rollback` for the undo |
+| `QARGI_TEST_HOLD=PATH`, `QARGI_TEST_REMOVE_HOLD=PATH` | stops a link, or a `project remove`, between its plan and its act: it writes `PATH.reached` and waits up to 30 s for `PATH.go` |
+| `QARGI_MARSHAL_NOW`, `QARGI_MARSHAL_MONO`, `QARGI_LEAD_NOW` | the wall clock and the monotonic clock of the marshal, and the clock of `qargi lead usage` |
+| `QARGI_MARSHAL_RENEW_SEC` | the seconds between two renewals of a lease while a verb runs |
+| `QARGI_MARSHAL_KEYGEN`, `QARGI_MARSHAL_SIGN_TIMEOUT` | the program the marshal signs with instead of `ssh-keygen`, and the seconds one call may take (default 10) |
+| `QARGI_CANON_FIXTURE_DIR` | a directory with `STORE_ID.jsonl` files that stands in for the cloud memory |
+| `CARRY_FIXTURES`, `CARRY_API`, `CARRY_MAX_AGE_DAYS` | `.github/carry.py`: a directory of answers instead of HTTP, another API address, and the age a carried run may have (default 7; it counts in CI too) |
+| `PROOF_NOW`, `PROOF_MAX_AGE_DAYS` | `.github/proof.py`: the time it takes for now, and the age a proof line may have (default 7; it counts in CI too) |
+
+The tests of the owner's signatures use no variable: `tests/owner_sig_harness.py` gives `sign()` and `accept()` a context with a stand-in key tool, a terminal and test keys, as function arguments.
 
 Test a branch from its own worktree with `bin/qargi`: once `install.sh --user` has recorded the installed copy it is a dev run with its own data under `.qargi/` ([Running a branch checkout](docs/install-and-upgrade/README.md#running-a-branch-checkout)). To test the guard or the hooks, put `<worktree>/bin` first on `PATH`: members call `qargi __guard` from `PATH`, which is otherwise the installed copy.
 
@@ -347,7 +368,13 @@ A shipped runtime is reviewed data and code in this repository.
    `adapter_verbs` (`"adapter": null` for a definition that is data only). Implement only those
    verbs; the others exit 3.
 3. Add a stub transport and fixtures under `tests/providers/NAME/` and run
-   `bash tests/conformance.sh NAME` until it is clean.
+   `bash tests/conformance.sh NAME` until it is clean. A fixture is `METHOD_TARGET.json`, with every run of
+   characters of the target that are not letters or digits written as one `_` (`GET /sessions/s1` is
+   `GET_sessions_s1.json`), else `default.json`; without one the stub exits 4, a transport error.
+   `QARGI_STUB_LOG` names the file each call is logged to, `QARGI_STUB_DELAY` holds an answer back for some
+   seconds, and for a command that writes its last message to a file `QARGI_STUB_FINAL_FLAG` is the flag
+   that names the file and `QARGI_STUB_FINAL` the file with the text (default `final-message.md`, set and
+   empty: nothing is written).
 4. Run `qargi provider check NAME` until it is clean, and read what it says degrades.
 5. If the read-only barrier is not supported on a surface, say so in the definition. A person accepts
    it per project with `qargi provider accept`; do not default it on.

@@ -115,6 +115,20 @@ merge. Until the verbs read the branch roles from the file, `gitflow` is the onl
 the `feature`, `release`, `branch prune`, `upstream` and `changelog renumber` verbs refuse (`methodology-no-flow`, exit 2, nothing changed), and
 the `local`, `review` and `backlog` verbs work with `--base` set to its branch.
 
+**The templates of a scaffold.** `{{NAME}}` stands for the parameter of that name; a declared parameter without a value is an error, and any other `{{...}}` is left alone. A parameter may have a `pattern`, a regular expression its whole value must match. The gates of the project have markers of their own, each block marker alone on its line:
+
+| Marker | Gives |
+|---|---|
+| `{{#gates}}` ... `{{/gates}}` | the lines between, when the project declares gates |
+| `{{^gates}}` ... `{{/gates}}` | the lines between, when it declares none |
+| `{{#gate}}` ... `{{/gate}}` | the lines between, once for each gate, the feature tier first |
+| `{{gate_id}}`, `{{gate_name}}`, `{{gate_tier}}`, `{{gate_command}}` | inside the loop: `gate1` and so on, and the gate's own texts |
+| `{{gate_name_quoted}}` | the name as a quoted YAML text |
+| `{{gate_name_code}}`, `{{gate_command_code}}` | the text as inline code of Markdown |
+| `{{gate_names_json}}` | anywhere: the names of all gates as one line of JSON |
+
+An entry of the scaffold may say `"env": "section"` (the file holds the Development environment section) or `"env": "targets"` (it holds the bootstrap and doctor targets). `project attach` and `project adopt` then count the entry as present when another file of the repository has that part.
+
 - `qargi project new NAME [--dir DIR] [--param test_command='make test'] [--url URL]` starts a new
   project on the methodology's branches with its generic files.
 - `qargi project attach [DIR]` reads an existing repository, shows the answers it would store and the

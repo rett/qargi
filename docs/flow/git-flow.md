@@ -952,6 +952,11 @@ stylesheet and script, so a checkout of qargi builds the site of another project
 does the same for a project whose tree has no generator: it runs the installed `lib/site.py` on the tag's tree, so with `site.enabled` true and
 `"reference": false` in `site.json` a project with no `lib/commands.py` builds and commits its site.
 
+A hand page is written in a part of Markdown, and the build refuses the rest with the line and what to write instead. It takes a front matter of
+`key: value` lines, headings from `#` to `####` that skip no level, paragraphs, code fences with a language word, `- ` and `1. ` lists two levels deep, pipe tables,
+block quotes, rules, inline code, bold, italic, and links written `[text](url)` to `https://`, `http://`, `mailto:`, a page of the site (`/path/`) or an `#anchor`. It refuses
+raw HTML, entities, images, bare links, reference links, footnotes, underlined headings, indented code, `~~~` fences, `*` and `+` bullets, and a heading in a list or a quote.
+
 ## Feature branches on origin
 
 Two answers decide what the flow does with a feature branch on origin. `branches.push_features` is `never` (the default),
