@@ -1,14 +1,5 @@
 #!/usr/bin/env python3
-"""The render gate reached through its broker command (lib/render_adapter.py), with the fake broker of tests/fixtures/render-broker-fake.
-
-  the answers             render.owner and render.broker as project validate judges them, and the configuration a verb reads from them
-  the command adapter     the argv run with no shell, in a fixed small environment, with the signed request's canonical bytes on its standard
-                          input; a command that exits non-zero, runs past its timeout (its process group killed) or writes more than the bound
-                          is the broker unreachable: the launch stays journaled and its identical bytes are sent again later; an answer that
-                          is not strict JSON is refused by the gate's checks (a stop and an owner alert)
-  a round trip            a launch through the command, its receipt verified, a gap filled from the history, a fork, a signed refusal
-
-Offline; a scratch home. Run: python3 tests/test_render_cmd.py"""
+"""The render gate through its broker command (lib/render_adapter.py) with a fake broker. Offline. Run: python3 tests/test_render_cmd.py"""
 import hermetic  # first: scrubs the caller's environment
 import base64, hashlib, json, os, shutil, subprocess, sys, tempfile, unittest
 
@@ -402,8 +393,6 @@ class Verbs(unittest.TestCase):
         self.assertEqual(stat_mode(os.path.join(self.state, "render-gate", G.KEY_NAME)), 0o600)
 
     def test_the_gate_works_beside_the_renders_of_the_runtimes(self):
-        """A host that has renders (STATE/render, mode 755, as qargi packs apply makes it) and no gate state yet: the gate makes its own private
-        directory, STATE/render-gate, and leaves the renders as they are."""
         state = os.path.join(self.tmp, "state2")
         live = os.path.join(state, "render", "acme", "claude-code")
         os.makedirs(live)

@@ -1,7 +1,5 @@
 #!/usr/bin/env python3
-"""README.md is the front page for a newcomer: short, without the words of tests/readme-terms.txt, its commands known and its links
-resolving. tests/readme-old.txt holds what it said when it was longer: for each part the page that took it, a key sentence of that
-page (= when the sentence is the part's own, ~ when the page says it in other words) and the part. Run: python3 tests/test_readme.py"""
+"""README.md stays a short front page; tests/readme-old.txt says where each old part went. Run: python3 tests/test_readme.py"""
 import hermetic  # first: scrubs the caller's environment
 import os, re, unittest
 

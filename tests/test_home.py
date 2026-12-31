@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
-"""Where qargi keeps its data: the resolver (lib/paths.py and lib/lib.sh), installed and dev runs, and
-the install record install.sh writes. Every run uses a temporary HOME; nothing here touches the real directories."""
+"""Where qargi keeps its data (lib/paths.py, lib/lib.sh, install.json); temporary HOME only. Run: python3 tests/test_home.py"""
 import hermetic  # first: scrubs the caller's environment
 import json, os, shutil, stat, subprocess, sys, tempfile, unittest
 
@@ -262,8 +261,7 @@ class Install(Base):
 
 
 class RecordedToolRoot(Base):
-    """paths.installed_tool_root reads install.json once while it is unchanged (the guard asks it dozens of times in one call) and returns
-    what it always did: the real path of the recorded tool root, or None."""
+    """paths.installed_tool_root reads an unchanged install.json once: the guard asks dozens of times in one call."""
 
     def setUp(self):
         super().setUp()
@@ -337,7 +335,6 @@ class RecordedToolRoot(Base):
         self.assertEqual(self.reads(2)[0], [self.tool_dir] * 2)
 
     def test_what_follows_from_it_is_unchanged(self):
-        """dev_run compares the record with this checkout; a record for another checkout makes this one a dev run until it changes."""
         self.write({"tool_root": os.path.join(self.t, "elsewhere")})
         os.environ.pop("QARGI_CONF")
         os.environ["HOME"] = self.home

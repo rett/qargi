@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
-"""No tracked file is of a kind that a workplace's check of outgoing commits refuses (CONTRIBUTING.md says why): the texts of MARKERS, a link, a submodule, a path
-element of NAMES, a file over SIZE. Not a secret scan. A finding names the file and the line, never the text. Offline. Run: python3 tests/test_tree_clean.py"""
+"""No tracked file is of a kind a workplace's check of outgoing commits refuses (CONTRIBUTING.md). Run: python3 tests/test_tree_clean.py"""
 import hermetic  # first: scrubs the caller's environment
 import os, subprocess, tempfile, unittest
 

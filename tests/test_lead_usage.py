@@ -1,7 +1,5 @@
 #!/usr/bin/env python3
-"""qargi lead usage | compact-check and the advice line (lib/lead_usage.py), from fixture transcripts, run registries and git repositories.
-Nothing reads the real session files: HOME is a fresh directory and the transcripts are written under it, where the runtime's definition
-(resources.transcripts of lib/providers/claude-code.json) says they live. Offline. Run: python3 tests/test_lead_usage.py"""
+"""qargi lead usage | compact-check (lib/lead_usage.py) from fixtures; HOME is fresh, no real session file is read. Run: python3 tests/test_lead_usage.py"""
 import hermetic  # first: scrubs the caller's environment
 import argparse, io, json, locale, os, re, subprocess, sys, tempfile, time, unittest
 from unittest.mock import patch
@@ -130,7 +128,7 @@ class Usage(Base):
         self.assertIn("unknown (../x is not a session id)", out)
 
     def test_a_lead_id_that_names_no_transcript_reads_no_figure_and_never_the_newest(self):
-        """A lead of another runtime has an id of its own: the newest transcript of the work tree is another session's."""
+        """A lead of another runtime has its own id: the newest transcript is another session's."""
         self.transcript("outgoing", [turn(1, 90000, 0)], mtime=3000)
         for ident in ("codex-lead", "user@host", "a b"):
             rc, out, _ = self.run_cli("lead", "usage", QARGI_LEAD=ident)
@@ -878,8 +876,6 @@ class Check(Base):
             f.write(json.dumps({"at": "x", "epoch": 1, "verb": verb, "project": "app", "repo": common, "ref": "refs/heads/agent/x", "old": old, "new": new, "by": "t"}) + "\n")
 
     def test_a_rewritten_and_merged_run_is_settled_here_as_in_local_list_and_clean(self):
-        """merged is one test (lib/merged.py) for local list, local clean and compact-check: a tip the lead rewrote (qargi ref record --rewrite,
-        journaled as ref:rewrite) counts by the commit it was rewritten to, and the run directory may sit in any (old) scratch directory."""
         self.git("checkout", "-q", "-b", "agent/x")
         self.git("commit", "-q", "--allow-empty", "-m", "work")
         old = self.git("rev-parse", "HEAD")
@@ -985,8 +981,6 @@ class Check(Base):
             self.assertNotIn("feature merge", check["reasons"][0])
 
     def test_every_open_run_names_the_command_that_closes_it(self):
-        """open-runs (what feature finish lists) carries the exact closing command: a read-only run with its report closes with a plain clean, a run of
-        work by the next step it waits for."""
         ro = self.run_dir("ro", ("class", "read-only\n"), slug="advice", cls="read-only")
         os.makedirs(os.path.join(ro, "out"))
         with open(os.path.join(ro, "out", "report.md"), "w") as f:
@@ -1012,7 +1006,6 @@ class Check(Base):
         self.assertTrue(rows["fresh"][4].startswith("qargi local verify %s" % pr))
 
     def test_the_class_is_the_registrys_and_a_report_is_a_regular_file_named_report_md(self):
-        """Only the registry class is trusted. A report must be a regular file directly in OUT."""
         fg = self.run_dir("fg", ("class", "read-only\n"), cls="write", slug="forged")
         old = self.run_dir("old", ("class", "read-only\n"), slug="oldrec", cls=None)
         none = self.run_dir("none", slug="nothing", cls=None)
@@ -1068,8 +1061,7 @@ class Check(Base):
         self.assertEqual(self.check()[0], 1)
 
     def test_a_merge_of_another_project_whose_name_starts_with_this_one_does_not_wait_here(self):
-        """An entry is PROJECT-KIND-...: the project app owns app-feature-*, app-detached-*, app-release-* and app-hotfix-*, not app-web-feature-x (the merges of a project
-        called app-web), whether it is a parked worktree or the .done mark of a resolved merge."""
+        """The project app does not own the merges of a project called app-web."""
         for n in ("app-web-feature-x", "app-web-release-0.2.0-into-develop", "app-webfeature-y"):
             os.makedirs(os.path.join(self.state, "conflicts", n))
             with open(os.path.join(self.state, "conflicts", n + ".done"), "w") as f:
@@ -1084,8 +1076,6 @@ class Check(Base):
         self.assertEqual(lead_usage.conflicts(self.state, "app-web"), ["app-web-feature-x", "app-web-feature-x.done", "app-web-release-0.2.0-into-develop", "app-web-release-0.2.0-into-develop.done"])
 
     def test_bookkeeping_is_not_a_merge_that_waits(self):
-        """The .master file of a release finish (kept beside a parked worktree, and left by a finish that stopped after writing it) and the records of finish-intent/ are
-        bookkeeping, not a merge to resolve: they do not make a compact unsafe. A parked worktree (a directory) and the .done mark of a resolved merge still do."""
         os.makedirs(os.path.join(self.state, "conflicts"))
         os.makedirs(os.path.join(self.state, "finish-intent"))
         with open(os.path.join(self.state, "conflicts", "app-release-0.2.0-into-develop.master"), "w") as f:
@@ -1230,10 +1220,7 @@ class Check(Base):
 
 
 class SharedMergedTest(Base):
-    """lib/run_state.py asks lib/merged.py whether the applied runs of one read are merged with one parse of the ref journal and one journal key
-    for the repository. Every answer is the one a test of its own for each run (merged.merged, as before) gives: on generated registries, run
-    directories, private apply records, ref journals and branches, hostile and malformed ones among them, the open runs, the open-runs command
-    and compact-check print the same, fail the same and warn the same."""
+    """The shared read of lib/run_state.py must answer, fail and warn like merged.merged per run."""
     URL = "https://example.net/acme/app"
     registry, run_dir = Check.registry, Check.run_dir
 

@@ -1,7 +1,5 @@
 #!/usr/bin/env python3
-"""tests/owner-first.json: the paths of this repository that only the owner changes at origin (docs/flow/push-requests.md, Set up). A workflow, the installer, an upgrade or a
-signature check that starts to run another file fails here until a person has judged it. Reads files only.
-Run: python3 tests/test_owner_first.py [--show]"""
+"""tests/owner-first.json against what the workflows, installer, upgrade and signature checks run. Run: python3 tests/test_owner_first.py [--show]"""
 import hermetic  # first: scrubs the caller's environment
 import ast
 import json
@@ -46,7 +44,7 @@ def texts(path, body):
 
 
 def named(path, body, programs):
-    """The files of PROGRAMS that BODY, the text of PATH, names. Where a name fits several, the one beside PATH when there is one."""
+    """The PROGRAMS files BODY names; where a name fits several, the one beside PATH."""
     by, found = {}, set()
     for f in programs:
         by.setdefault(os.path.basename(f), set()).add(f)

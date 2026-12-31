@@ -1,7 +1,5 @@
 #!/usr/bin/env python3
-"""A usage error ends with exit 2, a refusal with exit 1 (the manual page promises both). In the shell scripts a usage error is
-`usage_die` (lib/lib.sh); `die` is exit 1. This lints lib/*.sh: no plain `die` may carry a usage line (a message that begins with
-`usage`), whatever its quotes. Offline. Run: python3 tests/test_usage_exit.py"""
+"""No plain `die` in lib/*.sh carries a usage line: a usage error exits 2 (usage_die), a refusal 1. Run: python3 tests/test_usage_exit.py"""
 import hermetic  # first: scrubs the caller's environment
 import glob, json, os, re, subprocess, tempfile, unittest
 
@@ -149,8 +147,7 @@ class OptionValue(unittest.TestCase):
 
 
 class ActorLabelUsage(unittest.TestCase):
-    """QARGI_ACTOR set and not of the form <lead-id>:coord:<feature>:<n> is a usage error (exit 2, the form shown) for every verb: it never counts as no label.
-    Unset or empty is no label. (The narrowing itself is tested in tests/test_gates.py and tests/test_gates.sh.)"""
+    """A malformed QARGI_ACTOR is a usage error for every verb, never "no label"."""
     FORM = "<lead-id>:coord:<feature>:<n>"
 
     def run_with(self, label, *argv):

@@ -1,8 +1,5 @@
 #!/usr/bin/env python3
-"""The parts of a whole-suite run on another host that decide without running anything (lib/suite_remote.py): the digest of the code, the comparison of two doctor
-results, why a run ended, the document and its bounds, a record against the text that was signed, and the skip reports; and for the host that asks, what is sent and which
-answers it reads. The verbs themselves: tests/test_suite_serve.sh and tests/test_suite_on.sh.
-Run: python3 tests/test_suite_remote.py"""
+"""The deciding parts of a whole-suite run on another host (lib/suite_remote.py). Run: python3 tests/test_suite_remote.py"""
 import copy
 import hashlib
 import json

@@ -1,33 +1,5 @@
 #!/usr/bin/env python3
-"""bin/qargi-sign-check: the owner's checker of a signature request, run as the owner runs it on the signing machine, against scratch bare
-remotes made by the real git. Each case writes a request directory (the payload and PAYLOAD.request in the format qargi-sign-request/1)
-and runs the checker as a separate process.
-
-  tag            pass when the merge commit's tree is the release head's and when it is a clean merge that differs (the paths are
-                 listed); fail for a commit with a hand-made tree, swapped or other parents, a third parent, a merge that conflicts (a
-                 hand-resolved commit), a payload that names another commit than the request, a payload or request that does not
-                 match its sha256, remote master or release head elsewhere, bad base64, extra, missing or reordered request lines, a
-                 request with CR line ends, an expired request or one that lives over 72 hours, a remote of another object format, a
-                 release branch other than RELEASE-KIND/VERSION, or other than the owner's --branch NAME (the report names the branch), a
-                 tagger time over 72 hours old or ahead of the clock, a request created ahead of the clock;
-                 not checkable (exit 3) with no remote release branch or master, or a remote that cannot be cloned; sha256 repositories;
-                 a request directory that holds anything but the payload, its request and a .sig fails; every git runs in the checker's
-                 own temporary directory (a git first on PATH records where), relative paths of the caller still work; a commit
-                 message over 20 lines is shown to line 20 and then `... N more lines`
-  files          the release file list against the remote's release tag: pass, the tag's signature verified with a signers file
-                 (--signers) or refused with another one, NOT VERIFIED and a warning without one, the principal given by --principal or
-                 the one the signers file lists (never the request's; more than one is a usage error), `sign` needing --signers, the list compared with a checksum list made elsewhere (--compare: same, only
-                 here, differs fails), tag elsewhere fails, tag missing is not checkable, a header that is not the request's, an unsorted
-                 list or a count that is not the request's fail, and so does a list whose created time is not the request's
-  inspect        every fixed vector of tests/fixtures/owner-sig/vectors.json shows its key's fingerprint (as lib/owner_sig.py reads it),
-                 namespace, application and its flags (touch, PIN) or none for a software key; CR line ends and blank lines around are
-                 read; two armours or text that is no signature fail
-  sign           the checker signs a private copy of the checked payload with a stand-in software key after `yes` and writes
-                 PAYLOAD.sig, which lib/owner_sig.py accept() takes in on the host and `git mktag` accepts as payload + armour; any other
-                 answer signs nothing; a .pub key file is a usage error; a request that fails is never offered for signing
-  lint           the checker imports only the standard library, never qargi, and stays under its line limit; the project name, a listed
-                 name and the tagger line are read by the same pattern here and in lib/release_sign.py, which writes the request
-Offline; needs the real git (2.38 or newer) and ssh-keygen. No agent, no ~/.ssh and no device. Run: python3 tests/test_sign_check.py"""
+"""bin/qargi-sign-check, run as the owner runs it, against scratch bare remotes; needs git 2.38 and ssh-keygen. Run: python3 tests/test_sign_check.py"""
 import hermetic  # first: scrubs the caller's environment
 import ast, base64, datetime, hashlib, json, os, shutil, subprocess, sys, tempfile, unittest
 
@@ -69,10 +41,7 @@ def stamp(t):
 
 
 class Project:
-    """A work repository and its bare remote: master and develop at the first commit, release/1.0 one commit further, pushed; then the
-    release merge into master (nm) and into develop (ns), made locally and not pushed, as the host has them before the push.
-    MASTER_MOVES: master has a commit of its own after the release branched (a clean merge that differs from the release head);
-    CONFLICT: that commit changes the release's line, and the merge is resolved by hand."""
+    """A repository and bare remote with a release made but not pushed. MASTER_MOVES: master has its own commit; CONFLICT: resolved by hand."""
 
     def __init__(self, root, fmt="sha1", master_moves=False, conflict=False):
         self.root, self.fmt = root, fmt
@@ -133,8 +102,7 @@ class Project:
 
 
 def put(directory, payload, fields, edit=None):
-    """Write the request directory: the payload under its payload-file name and the request beside it; EDIT(lines) may change the
-    request's lines (the first line among them) before they are written."""
+    """EDIT(lines) may change the request's lines before they are written."""
     os.makedirs(directory, exist_ok=True)
     name = dict(fields)["payload-file"]
     write(os.path.join(directory, name), payload, "wb")

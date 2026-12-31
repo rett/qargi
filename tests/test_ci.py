@@ -1,11 +1,5 @@
 #!/usr/bin/env python3
-"""The CI workflow (.github/workflows/test.yml) and the durations file it shards by: the workflow parses, its triggers have no
-schedule, every action is pinned to a full commit SHA with a version comment and checks out without credentials, the concurrency
-keys are as intended, each job's timeout is not below what the manifest's budgets ask for (the arithmetic in the workflow's comment,
-recomputed here), and tests/durations.txt balances six shards (the slowest shard plans at most 1.3 times the fastest). The shellcheck
-steps of tests/suite.txt (rows whose command runs shellcheck, read as the runner reads them) lint exactly the shell files of the project, and the
-runner keeps a step's options and fails an operand that names no file.
-Run: python3 tests/test_ci.py"""
+"""The CI workflow, tests/durations.txt and the shellcheck steps of tests/suite.txt. Run: python3 tests/test_ci.py"""
 import hermetic  # first: scrubs the caller's environment
 import ast, glob, math, os, re, shutil, subprocess, tempfile, unittest
 import unittest.mock
@@ -28,8 +22,7 @@ SANDBOX_TESTS = ["python3 tests/test_member_sandbox.py", "python3 tests/test_mem
 
 
 def need_yaml(have=None, ci=None):
-    """The parsing tests need PyYAML. Where it is absent they skip on a developer's machine, and fail in CI (CI=true, or GITHUB_ACTIONS=true, as the runner sets it):
-    CI installs it in the tools action, so a run that cannot parse the workflow must never pass without saying so."""
+    """Without PyYAML the parsing tests skip on a developer's machine and fail in CI."""
     have = yaml if have is None else have
     ci = (os.environ.get("CI") == "true" or os.environ.get("GITHUB_ACTIONS") == "true") if ci is None else ci
     if have:
@@ -93,8 +86,7 @@ def case_classes(source):
 
 
 def shell_parts(source):
-    """The part names a shell test selects code by, outside comments: `part NAME` after if, elif, !, && or || or at the start of a
-    command (the part() helper), `"$PART" = NAME` and `"$PART" != NAME`, and the patterns of `case $PART in A|B)`; all is left out."""
+    """The part names a shell test selects code by, outside comments; `all` is left out."""
     used = set()
     for line in source.splitlines():
         if line.lstrip().startswith("#"):
@@ -108,13 +100,7 @@ def shell_parts(source):
 
 
 def split_problems(manifest, read):
-    """What is wrong with the test files tests/suite.txt runs in parts. A file is run in parts when the manifest names it only with
-    arguments, never alone: a python unittest file with the names of TestCase classes (or the provider selectors), a shell file with
-    one part name (each step one part). Every class of the file that has tests, or every part its `PARTS="..."` line declares, is named by
-    exactly one step, and a step names nothing else, so a class or a part added to the file cannot be left out of the suite silently. The
-    part names a shell file selects code by (shell_parts) are the parts PARTS declares, so a block under a misspelt or undeclared name,
-    which would run in no step, and a declared part that selects nothing are both reported.
-    manifest: the text of tests/suite.txt; read: a function from a tests/ path to the file's text. Returns a list of messages."""
+    """Messages for test files run in parts: every class or declared part is named by exactly one step, and a step names nothing else."""
     alone, parts = set(), {}
     for line in manifest.splitlines():
         if not line.strip() or line.lstrip().startswith("#"):
@@ -874,7 +860,6 @@ class Manifest(unittest.TestCase):
                     self.assertFalse(expected.difference(c for _, c in steps))
 
     def test_a_change_of_the_member_sandbox_selects_every_attempt_group(self):
-        """lib/attempts.py asks the sandbox for the allocation of a TMP, and the tests take a lock fixture from the sandbox's. Most groups are full tier."""
         rows = [row for row in text(os.path.join(ROOT, "tests/suite.txt")).splitlines()
                 if row.count("|") >= 4 and row.split("|")[4].strip().startswith("python3 tests/test_attempts.py ")]
         commands = {row.split("|")[4].strip() for row in rows}
@@ -976,9 +961,6 @@ class Manifest(unittest.TestCase):
         self.assertIn("python3 tests/test_site.py", [c for _, c in whole])
 
     def test_a_change_of_release_layout_selects_the_steps_whose_tests_run_it(self):
-        """lib/release_layout.py (the changelog and manual-page layout, the fence reading and the whole writer with keep_metadata) is run by the release verbs
-        that read or rewrite the changelog (start, finish and its resume, the whole flow and the journal of a release), changelog renumber, attach, the checked writer of the packs scripts (packs_render,
-        which discover install uses) and test_help.py, which imports it: each of those steps is selected by a change of that file alone, whatever its tier."""
         manifest = text(os.path.join(ROOT, "tests", "suite.txt"))
         commands = ["bash tests/test_changelog_renumber.sh", "bash tests/test_attach.sh", "python3 tests/test_help.py", "python3 tests/test_discover.py",
                     "bash tests/test_packs_render.sh", "bash tests/test_dry_run.sh", "bash tests/test_plan_record.sh", "bash tests/test_plan_record_sites.sh",
@@ -1082,10 +1064,7 @@ def run_sh_functions(*names):
 
 
 def shellcheck_coverage(manifest, root):
-    """What is wrong with the shellcheck steps of a manifest (the text of tests/suite.txt) in the tree at root. A step is a row whose command (the
-    fifth field) runs shellcheck; its files are what sc_parse of tests/run.sh, the runner's own reading, expands its operands to. The problems:
-    an operand that names no file (sc_parse's message), and the files that the union of the steps' files leaves out of, or adds to, the files
-    LINTED names. Returns a list of messages."""
+    """Messages for the shellcheck steps of a manifest whose files differ from LINTED or name no file."""
     problems, linted = [], set()
     fn = run_sh_functions("sc_parse")
     for l in manifest.splitlines():
@@ -1110,8 +1089,6 @@ class Lint(unittest.TestCase):
         self.assertEqual(shellcheck_coverage(text(os.path.join(ROOT, "tests", "suite.txt")), ROOT), [])
 
     def test_the_coverage_check_reads_the_steps_as_the_runner_does(self):
-        """Fixture rows of its own: a covers field after the command, a POSIX class, `--`, options in another order, five steps; a file no
-        step lints, a file outside the set, a word that names nothing."""
         rows = ["full | par | 10 | 1 | shellcheck -x -S warning lib/[[:alpha:]]*.sh lib/conformance/*.sh | lib/*.sh",
                 "full | par | 10 | 1 | shellcheck -x -S warning bin/qargi",
                 "full | par | 10 | 1 | shellcheck -x -S warning -- install.sh",

@@ -1,9 +1,5 @@
 #!/usr/bin/env python3
-"""lib/release_notes.py, the notes of a GitHub release made to fit the page: notes at or under the limit pass byte for byte; a longer
-changelog section is shortened at an entry boundary, the "**Action" entries first and whole, a heading with no entry left dropped, a last line
-with the count of what is not shown; characters, not bytes; the edge cases (an entry longer than the limit, action entries that alone exceed
-it, a limit that cannot hold the notice); a section of a custom released-heading template; random sections never over the limit.
-Offline; a scratch home. Run: python3 tests/test_release_notes.py"""
+"""lib/release_notes.py fits the notes of a GitHub release to the page limit. Offline. Run: python3 tests/test_release_notes.py"""
 import hermetic  # first: scrubs the caller's environment
 import importlib.util, os, random, re, subprocess, sys, tempfile, unittest
 

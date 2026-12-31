@@ -1,32 +1,6 @@
 #!/usr/bin/env python3
-"""Signs as a hardware security key would, without one: the two test-only sk credentials of the check-record/1 conformance suite
-(for the fixtures of group Y that need a security-key signature). Standard library only; it imports nothing of qargi and
-nothing of verify-record.py, so the verifier is checked against signatures it did not make. OpenSSH (`ssh-keygen -Y verify`) decides
-whether a signature made here is good.
-
-  skforge.py pub  TYPE APPLICATION
-      prints the public key as an allowed signers line takes it: `TYPE-NAME BASE64`
-  skforge.py sign TYPE APPLICATION NAMESPACE FLAGS COUNTER [--hash sha256|sha512] [--lens R,S] [--alg NAME] [--key-type NAME]
-                  [--trailing HEX] < MESSAGE
-      prints the armoured SSH signature (SSHSIG) of the bytes on standard input in NAMESPACE, as the authenticator reports FLAGS
-      (0x01 touch, 0x04 PIN; decimal or 0x hex) and COUNTER
-
-TYPE is sk-ed25519 (sk-ssh-ed25519@openssh.com) or sk-ecdsa (sk-ecdsa-sha2-nistp256@openssh.com). The private keys are not stored:
-each is derived from a fixed public label (LABELS), so anyone can sign with them. TEST ONLY: never list one of them in an owner
-signers file that guards a real repository. APPLICATION is part of the public key blob, so one credential under two applications is
-two keys.
-
-The authenticator signs  sha256(application) || flags || uint32 counter || sha256(data)  where data is the SSHSIG signed blob
-("SSHSIG", string namespace, string reserved, string hash algorithm, string H(message)): sk-ed25519 signs those bytes (PureEd25519,
-RFC 8032), sk-ecdsa signs their SHA-256 (ECDSA on P-256, the nonce derived from the key and the digest). The signature blob is
-string(algorithm), string(signature data), byte flags, uint32 counter; the ECDSA signature data is two SSH mpints r and s.
-
-Options for the refusal fixtures (each makes a signature that a strict verifier refuses):
-  --lens R,S       sign again (another nonce) until the mpints r and s are R and S bytes long (sk-ecdsa: 33, 32, or 31 for 31 or fewer)
-  --alg NAME       write NAME as the signature algorithm (the signature data is unchanged)
-  --key-type NAME  write NAME as the type of the key blob in the signature (the rest of the blob is unchanged)
-  --trailing HEX   append these bytes to the signature blob, after the counter
-"""
+"""Test-only sk (security key) signatures without a key: `skforge.py pub|sign TYPE APPLICATION ...`. The keys derive from public labels:
+never list one in a real signers file. Imports nothing of qargi or the verifier."""
 import argparse
 import base64
 import hashlib
@@ -167,9 +141,7 @@ class P256:
         self.point = b'\x04' + x.to_bytes(32, 'big') + y.to_bytes(32, 'big')
 
     def signatures(self, msg):
-        """(r, s) signatures of MSG (ECDSA over its SHA-256), one per nonce: the first nonce is derived from the key and the digest, each
-        next one is the previous plus one, so that a search for mpint lengths costs one point addition per signature. A test key's
-        nonces need not be secret."""
+        """(r, s) signatures of MSG, one per nonce (test keys' nonces need not be secret)."""
         e = int.from_bytes(hashlib.sha256(msg).digest(), 'big')
         k = int.from_bytes(hmac.new(self.d.to_bytes(32, 'big'), e.to_bytes(32, 'big'), hashlib.sha256).digest(), 'big') % (PN // 2) + 1
         R, G = _p_mul(k), (PG[0], PG[1], 1)

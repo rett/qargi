@@ -1,32 +1,5 @@
 #!/usr/bin/env python3
-"""lib/owner_sig.py sign(): the owner signing helper of release sign-tag, release file signing and grant issue (design section 4), and
-accept(): the same checks without the terminal and the key file, for a signature the owner made elsewhere from a request.
-
-  keytool        ssh-keygen only from the fixed system list, root's file in root's directories, never from PATH or a variable; the first
-                 that exists is the one (no fallback past an unsafe one)
-  context        refused in a member run, under QARGI_NESTED or QARGI_ACTOR, outside the installed tool root (a checkout under test never
-                 signs, with the live context too) and without a terminal; nothing is shown or run before these hold
-  environment    the key tool runs with an environment built from nothing (no agent, askpass, provider, helper, LD_* or GIT_* variable),
-                 on private copies of the key file and the payload, after the display was written
-  software       a software key is passphrase-encrypted, mode 0600, one link, outside work trees, run directories and qargi directories,
-                 not an automated key, listed and live, never for a grant
-  display        what is signed, from the exact bytes: tag and commit headers, file name and digest, grant record, the caller's context,
-                 control characters escaped; a payload that is not what the namespace signs is refused
-  outcomes       a failing tool, no signature, another key's signature, a signature over other bytes
-  sk             sk-ed25519 and sk-ecdsa key files (the fixed vectors of tests/sk_forge.py answered by a stand-in: no device), the flags of
-                 the namespace required after signing, the grant application, distinctness
-  accept         a signature made by plain `ssh-keygen -Y sign` on the payload file is taken in and is the very signature and receipt
-                 sign() gives (origin request), and the tag object of payload and armour verifies by its id; CRLF and blank lines are
-                 armoured again; wrong namespace, unlisted key, sk signatures without the PIN or touch flag (the forged vectors), other
-                 bytes, an oversized file and two armours refused; a member run, a nested call, a coordinator and a checkout refused
-                 before the signature is read; no terminal, no key file, no environment of the module's own; describe() with no key
-  sign-on-host   lib/release_sign.py sign-tag and sign-list under the owner answer owner.signing request: sign-on-host-off before the key,
-                 the display or the key tool; absent, they go on; one reader of the answer (gated_answers owner_policy)
- with the real ssh-keygen and an encrypted test key: the display comes before the passphrase prompt,
-                 the passphrase is typed at the terminal, a wrong one signs nothing; a fake ssh-keygen first on PATH and the agent and
-                 askpass variables of the caller are not used
-The seam is tests/owner_sig_harness.py (an owner_sig.SignContext passed as an argument). Offline; needs the real ssh-keygen (a bootstrap
-tool); no agent, ~/.ssh or device is used. Run: python3 tests/test_owner_sign.py"""
+"""sign() and accept() of lib/owner_sig.py. Offline with the real ssh-keygen; no agent, ~/.ssh or device. Run: python3 tests/test_owner_sign.py"""
 import hermetic  # first: scrubs the caller's environment
 import datetime, hashlib, json, os, shutil, subprocess, sys, tempfile, unittest
 
@@ -636,8 +609,7 @@ class SecurityKey(Base):
 
 
 class Accept(Base):
-    """The owner signs on the laptop with plain `ssh-keygen -Y sign` over the payload file (TWIN stands in for the laptop's key: the
-    same key as KEY, unencrypted, in a scratch directory); the lead or the owner takes the .sig in with accept()."""
+    """The owner signs elsewhere (TWIN stands in for that key) and the .sig is taken in with accept()."""
 
     def laptop(self, payload, namespace=O.NS_FILE, key=TWIN):
         return H.plain_sign(self.mkdir("laptop-%d" % len(os.listdir(self.root))), key, namespace, payload)
@@ -822,8 +794,7 @@ class Accept(Base):
 
 
 class SignOnHostOff(Base):
-    """sign-tag and sign-list of lib/release_sign.py refuse a key on this host under owner.signing request (sign-on-host-off), first: before the
-    answers' owner, the key file, the display or the key tool are looked at, whatever lib/release.sh did before calling them."""
+    """Under owner.signing request a key on this host is refused before anything else is looked at."""
 
     def answers(self, **owner):
         self.n += 1

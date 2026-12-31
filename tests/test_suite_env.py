@@ -1,8 +1,5 @@
 #!/usr/bin/env python3
-"""lib/suite_env.py: the declaration (problems, normalise, loosens, the id and the approved entry), the pure readers, and the launcher itself:
-stage 1 against a stub systemd-run, stage 2 for real on the no-scope route under hostile parents, the two pipes of `ci-like`, the parent's
-signal forwarding and cleanup, and (where systemd can make a user scope) the scope route. Offline; a scratch home; no project.
-Run: python3 tests/test_suite_env.py"""
+"""lib/suite_env.py: declaration, readers and launcher (stub and real). Offline. Run: python3 tests/test_suite_env.py"""
 import hermetic  # first: scrubs the caller's environment
 import errno, json, os, pty, re, select, shutil, signal, subprocess, sys, tempfile, time, unittest
 from unittest import mock
@@ -283,12 +280,6 @@ class Declaration(Scratch):
         self.assertEqual(SE.CODES[SE.CODE_WAIVER_DIR], None)
 
     def test_the_catalogue_of_refusals_lists_the_codes_of_the_table_and_no_other(self):
-        """lib/refusals.json (schema 1, a map of codes, each once) holds every code of CODES, with the exit and the class of each, and (apart from the
-        codes of other classes, which tests/test_refusals.py reads) no other of the class verify-environment; no code
-        of a shell file of lib/ is outside CODES (so the project and flow codes, invalid, change-unapproved and the waive codes, are all in CODES and
-        there is none outside it); a code with a part has a site that prints it with that part (no-log is the one code with a part that no site prints:
-        the launcher never reports it, a verb dies with it); and every line of every site is in the code: its literal text between the filled-in words
-        (words in capitals; the slice and the least systemd version are the code's constants) occurs in lib/gitflow.sh, lib/project.sh or lib/suite_env.py."""
         with open(os.path.join(LIB, "refusals.json")) as f:
             cat = json.load(f)
         self.assertEqual(cat["schema"], 1)
@@ -393,7 +384,6 @@ class Approved(Scratch):
         self.assertEqual(SE.approved_get("p", state), e)
 
     def test_forget_removes_one_entry_and_keeps_the_others(self):
-        """qargi project remove forgets the approved declaration of the project it removes: that entry only, atomically, mode 600; no entry is exit 1 and no write."""
         state = self.path("state")
         self.assertFalse(SE.approved_forget("p", state))
         self.assertFalse(os.path.exists(os.path.join(state, "verify-env.json")))
@@ -639,8 +629,7 @@ class Cli(Scratch):
         self.assertEqual(self.cli("approved", "check", "p", "{}", "--state", state).returncode, 1)
 
     def test_any_failure_to_load_the_state_and_an_entry_that_is_no_object_are_exit_3_not_a_traceback(self):
-        """RecursionError (a deeply nested file) is not a ValueError, and an interpreter that dies of it exits 1, which a caller reads as "no entry": every load failure
-        is the damaged-file status instead, and so is an entry that is not an object (null, text, a list) for the project asked about."""
+        """Any load failure is the damaged-file status: an interpreter that dies exits 1, which reads as "no entry"."""
         state = self.path("state")
         os.makedirs(state)
         path = os.path.join(state, "verify-env.json")
@@ -849,7 +838,7 @@ class Stage2(Scratch):
             self.assertEqual(rep["readback"]["ci_fds"][0]["read"], "EAGAIN")
 
     def test_a_caller_with_many_descriptors_open(self):
-        """The parent's own pipe and pidfd sit above 1023 when the caller leaves that many open: select() cannot watch them."""
+        """select() cannot watch descriptors above 1023."""
         import resource
         soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
         if hard < 1400:
@@ -1067,7 +1056,6 @@ class Parent(Scratch):
         self.assertEqual((rep["leftovers"], rep["survivors"]), ([], []))
 
     def test_only_the_process_group_is_cleaned_without_a_scope(self):
-        """A bystander in the caller's own cgroup and process group is never touched: cleanup without a scope is by the child's group."""
         by = subprocess.Popen(["sleep", "120"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         self.pids.append(by.pid)
         self.addCleanup(self.kill_wait, by)

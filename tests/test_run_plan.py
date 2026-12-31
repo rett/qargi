@@ -1,7 +1,5 @@
 #!/usr/bin/env python3
-"""The run plan checker (lib/run_plan.py): the format of a plan, every finding code, the order of the nodes in waves, the overlap of scopes, the
-documents against their registry files, the exit statuses, and the guarantees (no state, no recursion, the same bytes give the same report).
-The fixture plans are in tests/fixtures/run-plan/. Run: python3 tests/test_run_plan.py"""
+"""The run plan checker (lib/run_plan.py); fixtures in tests/fixtures/run-plan/. Run: python3 tests/test_run_plan.py"""
 import hermetic  # first: scrubs the caller's environment
 import ast
 import copy

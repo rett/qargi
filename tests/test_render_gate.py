@@ -1,33 +1,5 @@
 #!/usr/bin/env python3
-"""lib/render_codec.py and lib/render_gate.py: the gate side of the render broker protocol against the shared vectors of draft revision 18
-(tests/fixtures/render-broker: the common vectors and the qargi vectors q01-q15, pinned by their manifest lines), and the gate's own state.
-
-  the vendored set        its files are exactly the manifest's lines, and the README names the revision and the manifest digest
-  common vectors          canonical JSON (accepted bytes, every refusal, the three digest preimages), the keys, every signature case in both
-                          directions (our signatures reproduce the vectors byte for byte, our verifiers give each case's answer), the
-                          eight ordered owner checks, and the pack hash cases against lib/packs_manifest.py; where ssh-keygen is installed,
-                          `ssh-keygen -Y verify` agrees with the SSHSIG verifier on every owner signature case, and `ssh-keygen -Y sign`
-                          makes what the verifier accepts
-  qargi vectors           q01-q15 give their exact verdict, code, stop sequence and head (q13: each of its malformed receipts; q09: the
-                          gate rule with an unreachable broker); the history is read through a fake broker
-  bounds and points       a frame over its byte or value bound is refused before it is decoded; Ed25519 refuses small-order keys and R
-                          points and encodings that are not canonical, and the gate a small-order pinned broker key
-  the verifier            the codes of section 12 in their order for each receipt (a live receipt's steps 1 to 3 before any history
-                          read), the journal compared for held receipts read again, pinned sequences, whole history pages, the receipt
-                          schema of section 4.7
-  the gate's state        the state path walked from / without links (a link only root made excepted) through directories no one else
-                          may write, each new directory fsynced in its parent; the key file (made 0600 on first use; a link, a second
-                          name, a non-regular file, a file open to others refused), the intent journal (fsynced and committed before the
-                          launch is sent; a failed fsync leaves no line and stops the gate; torn, damaged, reordered, truncated, missing or
-                          conflicting lines and damaged launch signatures fail closed), the held chain (atomic, every signature checked
-                          on reading, compared with the journal; a missing or older copy is refused or caught up)
-  round trip              envelope, launch, a fake broker's receipt, verified before it is returned; output bytes released only when they
-                          match; a withheld receipt caught up from the history; a gap that cannot be caught up now kept and refusing
-                          sends; a failure that sends its stop and raises OwnerAlert, kept until a matching receipt acknowledges it;
-                          sending under the envelope's lock; an unreachable broker and the identical retransmission
-
-The skill-manifest vectors' manifest texts and fixture pack directories are not vendored (qargi reads no manifest text; its pack hash is
-computed from a directory by lib/packs_manifest.py), so only the cases of entries are checked here.
+"""lib/render_codec.py and lib/render_gate.py against the vectors of tests/fixtures/render-broker, and the gate's own state.
 Offline. Run: python3 tests/test_render_gate.py"""
 import hermetic  # first: scrubs the caller's environment
 import base64, hashlib, json, os, pickle, shutil, stat, subprocess, sys, tempfile, unittest
@@ -254,7 +226,6 @@ class Signatures(Tmp):
         self.assertEqual(len(SIGS["checks"]), 18)
 
     def test_our_signatures_reproduce_the_vectors(self):
-        """The signing direction: Ed25519 is deterministic, so signing a valid case's bytes again gives its signature byte for byte."""
         n = 0
         for ch in SIGS["checks"]:
             if ch["expect"] != "valid":
@@ -362,7 +333,7 @@ class Points(Tmp):
     IDENTITY = bytes.fromhex(SMALL[0])
 
     def test_small_order_keys_prove_nothing(self):
-        """With the identity as the key, R the identity and S zero, the group equation holds for every message."""
+        """With the identity as key and R and S zero, the group equation holds for every message."""
         for message in (b"", b"any message", C.canonical(ENVELOPE)):
             self.assertFalse(C.ed25519_verify(self.IDENTITY, message, self.IDENTITY + bytes(32)))
         for h in self.SMALL:
@@ -388,7 +359,7 @@ class Points(Tmp):
         self.assertFalse(C.ed25519_public_ok(b"\x01" * 31))
 
     def test_x_zero_with_the_sign_bit_is_refused_by_the_decode_itself(self):
-        """RFC 8032 5.1.3: y = p - 1 gives x = 0, and the sign bit 1 then has no decoding. The decode refuses it, not only the small-order check."""
+        """RFC 8032 5.1.3: y = p - 1 gives x = 0, and sign bit 1 then has no decoding."""
         p = (1 << 255) - 19
         self.assertIsNone(C._decompress(int.to_bytes((p - 1) | (1 << 255), 32, "little")))
         self.assertIsNone(C._recover_x(p - 1, 1))
@@ -615,9 +586,6 @@ class Order(unittest.TestCase):
         self.assertEqual(self.code([stray], {1: self.r1}, wrong), ("INTENT_MISMATCH", 2))
 
     def test_a_transport_refusal_is_a_refused_attempt_receipt(self):
-        """TRANSPORT_REFUSED (section 6.2): a submission the transport refused before any connection is a `refused` attempt receipt with its
-        units released, like the send-time refusal of a deferred admission, and the possibly-sent shape (provider with a null job and status,
-        usage derived); the gate takes it as it takes any refusal, and one that keeps its reservation is malformed."""
         self.assertIn("TRANSPORT_REFUSED", G.SECTION_10_CODES)
         refused = self.resign(self.r1, status="refused", code="TRANSPORT_REFUSED", provider={"job_ref": None, "http_status": None},
                               units={"unit": "image", "declared": 1, "derived": 1, "reserved": 0, "settled": 0, "overrun": 0},
@@ -627,10 +595,6 @@ class Order(unittest.TestCase):
         self.assertEqual(self.code([kept]), ("RECEIPT_MALFORMED", 1))
 
     def test_a_spent_wall_clock_is_a_refused_attempt_receipt(self):
-        """WALL_CLOCK_SPENT (sections 6.1, 6.2, 7.2): a submission never dialled because the operation's wall clock was already spent at the
-        submit's reading is a `refused` attempt receipt with its units released and its call consumed, in the possibly-sent shape (provider
-        with a null job and status, usage derived), like TRANSPORT_REFUSED; the gate takes it as it takes any refusal, and one that keeps its
-        reservation is malformed."""
         self.assertIn("WALL_CLOCK_SPENT", G.SECTION_10_CODES)
         refused = self.resign(self.r1, status="refused", code="WALL_CLOCK_SPENT", provider={"job_ref": None, "http_status": None},
                               units={"unit": "image", "declared": 1, "derived": 1, "reserved": 0, "settled": 0, "overrun": 0},
@@ -652,8 +616,6 @@ class Order(unittest.TestCase):
             self.assertEqual(v["code"], want)
 
     def test_steps_1_to_3_come_before_any_history_read(self):
-        """A live receipt beyond the head that fails its signature, its schema or its envelope gets that code, whatever the history
-        does; it never makes the gate read the history."""
         link = C.record_digest(self.r1)
         later = receipt(self.ref, 3, "sha256:" + "5" * 64, launch=self.l2)
         failing = [(C.sign_ed(later, SEED["rogue"]), "RECEIPT_BAD_SIGNATURE"),
@@ -986,8 +948,6 @@ class KeyFile(Tmp):
             self.assertIn(os.path.realpath(parent), calls)
 
     def test_the_renders_of_the_runtimes_beside_the_gate_are_left_alone(self):
-        """STATE/render holds the renders a runtime loads, made readable to others (mode 755) by qargi packs apply: the gate keeps its state in a
-        directory of its own and works beside them, and changes nothing there."""
         render = os.path.join(self.state, "render")
         os.makedirs(os.path.join(render, "acme", "claude-code"))
         with open(os.path.join(render, "acme", "claude-code", "MANIFEST.json"), "w") as f:
@@ -1040,10 +1000,7 @@ def receipt(ref, seq, prev, *, launch=None, outputs=(), stop=None, time_="2026-1
 
 
 class FakeBroker(G.Broker):
-    """A broker of the test: it checks the gate's signature and schema on every request, and that a launch is in the journal before it
-    arrives; it keeps a ledger of signed receipts. DOWN makes every request unreachable, HISTORY_DOWN and STOP_DOWN only history reads and
-    stops; WITHHOLD drops the receipts of that many launch answers; SERVE (attempt, slot) -> bytes replaces what output serves; ON_SEND is
-    called with each launch as it arrives."""
+    """DOWN, HISTORY_DOWN, STOP_DOWN make requests unreachable; WITHHOLD drops receipts; SERVE replaces output; ON_SEND sees each launch."""
 
     def __init__(self, envelope, journal_path=None):
         self.ref = G.envelope_ref(envelope)
@@ -1199,8 +1156,6 @@ class RoundTrip(GateCase):
         self.assertEqual(e.exception.code, "ATTEMPT_UNKNOWN")
 
     def test_history_while_the_broker_is_down_waits(self):
-        """A gap the history cannot fill now is journaled: it refuses launch, retransmission and output, in this process and the next,
-        until the history fills it."""
         gate, broker = self.gate()
         broker.withhold = 1
         gate.launch(**launch_args("att-1", "intent-1"))
@@ -1559,8 +1514,7 @@ class JournalFile(Tmp):
         self.refused(G.JOURNAL_CORRUPT)
 
     def test_a_launch_whose_signature_is_damaged(self):
-        """The commitment agrees with the damaged line, and the entry's digests with its launch (the record digest leaves the signature
-        out): only the launch's own signature shows the damage."""
+        """The commitment and digests agree with the damaged line: only the launch's own signature shows it."""
         lines = self.read().split(b"\n")
         rec = C.parse_record(lines[2])
         sig = rec["entry"]["launch"]["signature"]
@@ -1572,8 +1526,7 @@ class JournalFile(Tmp):
         self.refused(G.JOURNAL_CORRUPT)
 
     def test_a_line_written_but_not_committed(self):
-        """A crash between the journal's fsync and its commitment: the line is read (its launch may be retransmitted), and the next write
-        makes it durable and commits it."""
+        """A crash between the journal's fsync and its commitment."""
         lines = self.read().split(b"\n")
         self.commit_to(2, C.record_digest(C.parse_record(lines[1])))
         view = self.g.journal.read()
@@ -1705,7 +1658,7 @@ class HeldFile(Tmp):
         self.damaged(None)
 
     def test_an_earlier_receipt_signature_damaged(self):
-        """The chain of record digests leaves signatures out: every receipt's own signature is checked."""
+        """The chain of record digests leaves signatures out: each is checked on its own."""
         rec = self.rec()
         sig = rec["receipts"][0]["signature"]
         raw = bytearray(base64.b64decode(sig["value"]))
@@ -1726,8 +1679,6 @@ class HeldFile(Tmp):
             self.assertEqual(e.exception.code, G.STATE_CORRUPT)
 
     def test_an_older_copy_is_caught_up_from_the_history(self):
-        """A held chain restored from an older copy reads, but the journal pins the head the gate had verified: launch waits until the
-        history brings the chain back to it."""
         rec = self.rec()
         rec["receipts"] = rec["receipts"][:1]
         with open(self.path, "wb") as f:

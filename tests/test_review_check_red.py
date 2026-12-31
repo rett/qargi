@@ -1,14 +1,5 @@
 #!/usr/bin/env python3
-"""`qargi review check` takes no red check of the member's own for a finished task: a manifest whose status is not BLOCKED and whose done.exit_code is
-present and not exactly the number 0 or the string "0" fails (1, "1", 0.5, true, "00 "; an unknown status too), and so does one with a gates[] entry that
-is not an object whose result is exactly `pass` or `not run` and whose exit_code, when given, is exactly 0 (`failed`, `error`, a pass with exit code 1, no
-result), and one whose done or gates is of the wrong type, each with its own reason line. A green manifest passes, a DONE of a role that commits
-with no done.command or no done.exit_code fails (DoneProof), and a BLOCKED manifest may report a red or malformed check, with a NOTE that review apply refuses its patches (a status that is no known one: a
-WARN). A missing or skipped secret scan is a failed check: a secret-scan gate that is no pass of `qargi secret-scan` fails (`not run`, a skip, an
-error, a pass whose verdict line is no pass), in any non-BLOCKED run, and a write run whose manifest has no secret-scan gate at all fails.
-A read-only run may omit the gate but cannot return patches, even when BLOCKED. The gate is a claim: the check applies the series on BASE_SHA of the task block and runs the
-secret scan itself (SeriesRescan), and a scan that fails or cannot run fails the check whatever the manifest says. Offline (gitleaks runs locally).
-Run: python3 tests/test_review_check_red.py"""
+"""`qargi review check` accepts no red, missing or skipped check as a finished task. Offline. Run: python3 tests/test_review_check_red.py"""
 import hermetic  # first: scrubs the caller's environment
 import json, os, shutil, subprocess, sys, tempfile, unittest
 
@@ -24,8 +15,7 @@ def git(cwd, *args):
 
 
 def place(run, repo, base, task=None):
-    """The files of a run that the checker reads beside OUT: the task block (RUN/task.md, with BASE_SHA and the DONE the manifests report, or task as
-    given) and RUN/repo.path, the repository whose commit base the series is applied on."""
+    """Writes RUN/task.md (or `task`) and RUN/repo.path, which the checker reads beside OUT."""
     os.makedirs(run, exist_ok=True)
     with open(os.path.join(run, "task.md"), "w") as f:
         f.write(task if task is not None else "BASE: main\nBASE_SHA: %s\nSCOPE: none\n\nTASK:\nx\nDONE: true\n" % base)
@@ -242,8 +232,6 @@ class RedCheck(unittest.TestCase):
 
 
 class SecretScanGate(unittest.TestCase):
-    """A missing or skipped secret scan is a failed check, never a pass or a skip: a secret-scan gate that is no pass of `qargi secret-scan` fails whatever the
-    run's class (RUN/class); a BLOCKED manifest may report it."""
     PASS = {"name": "secret-scan", "command": "qargi secret-scan --range BASE..HEAD", "result": "pass", "exit_code": 0,
             "verdict_line": "secret-scan pass 1 commits, 0 allowed"}
 
@@ -463,9 +451,6 @@ class SecretScanGate(unittest.TestCase):
 
 
 class DoneProof(unittest.TestCase):
-    """A manifest of a role that commits that says status DONE needs a done.command and a done.exit_code of 0: a DONE without its proof fails, for a series and
-    for a run with no commits, beside a task block or in a directory of `qargi collect`. A BLOCKED manifest, a report-only run and a prepared run whose lead
-    recorded no DONE (no task block) are left as they were."""
     setUpClass = classmethod(RedCheck.setUpClass.__func__)
     tearDownClass = classmethod(RedCheck.tearDownClass.__func__)
     manifest = RedCheck.manifest
@@ -475,8 +460,7 @@ class DoneProof(unittest.TestCase):
                (CODE, {"command": "true"}), (CODE, {"command": "true", "exit_code": None}), (BOTH, {}), (BOTH, None), (BOTH, "absent"))
 
     def check(self, done, status="DONE", kind="prepared", commits=True, report=False, cls=None, registered=None, empty=None):
-        """(exit status, output) of the checker. kind: `prepared` a run with its task block, `no-block` a prepared run without one, `collected` a directory
-        with neither (qargi collect). cls is the class in the run directory, registered the one in the lead's registry; empty gives --allow-empty."""
+        """(status, output). kind: `prepared`, `no-block` or `collected`; cls is the run directory's class, registered the lead's registry's."""
         type(self).n += 1
         run = os.path.join(self.tmp, "proof%d" % self.n)
         out = os.path.join(run, "out")
@@ -603,10 +587,6 @@ class DoneProof(unittest.TestCase):
 
 
 class SeriesRescan(unittest.TestCase):
-    """The member's secret-scan gate is a claim: review check applies the series (OUT/patches) on BASE_SHA of the task block in a throw-away clone of the run's
-    repository and scans the commits it makes itself. A scan that finds a secret fails the check with its verdict line (rule, file, line; never the value),
-    whatever the manifest's gate says; so does a scan that cannot run (no BASE_SHA, a patch that does not apply, gitleaks missing). A BLOCKED series, which
-    review apply never applies, is not scanned."""
 
     @classmethod
     def setUpClass(cls):
@@ -649,8 +629,7 @@ class SeriesRescan(unittest.TestCase):
         shutil.rmtree(cls.tmp, True)
 
     def check(self, patches, commit, status="DONE", task=None, base=None, env=None, refs=None):
-        """(exit status, output) of the checker on RUN/out holding patches, a manifest of commit whose gates claim a passing scan, and the run's files
-        (RUN/refs.before holding refs when it is given)."""
+        """(status, output) on RUN/out with patches and a manifest claiming a passing scan; refs fills RUN/refs.before."""
         type(self).n += 1
         run = os.path.join(self.tmp, "run%d" % self.n)
         out = os.path.join(run, "out")

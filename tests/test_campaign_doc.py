@@ -74,11 +74,7 @@ def value_count(value):
 
 
 def dense_document(values=32761):
-    """Reconstruct the supplied dense declaration without an external fixture.
-
-    Complete links contribute 17 values. One requirement and distinct work
-    references fill the remainder for exact boundary counts.
-    """
+    """The dense declaration: links give 17 values; one requirement and work references fill the rest."""
     doc = document()
     doc.update(label="l", objective="o", requirements=[], work=[], coordination=[])
     for number in range(59):

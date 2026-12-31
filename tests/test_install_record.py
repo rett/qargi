@@ -1,10 +1,5 @@
 #!/usr/bin/env python3
-"""lib/install_record.py, the install records of install.sh: every manifest line is checked on read (a known kind, an absolute normalized
-path, a place its kind of manifest allows) and a manifest with one bad line is refused whole; a manifest is written whole and private; the
-complete manifest is on disk before an install changes anything, so an interrupted install leaves a record that lists more than is there and
-the next run converges; a link is removed only while it points at its recorded target and one already pointing at its target is left as it
-is; nothing is replaced that no record lists, without --force; one skills directory holds one runtime; an uninstall leaves no record, lock
-or empty configuration directory it made. Offline, temporary directories only. Run: python3 tests/test_install_record.py"""
+"""lib/install_record.py, the install records of install.sh. Offline. Run: python3 tests/test_install_record.py"""
 import hermetic  # first: scrubs the caller's environment
 import io, json, os, shutil, stat, subprocess, sys, tempfile, unittest
 from contextlib import redirect_stderr, redirect_stdout
@@ -175,8 +170,7 @@ class Lines(Base):
 
 
 class Writer(Base):
-    """write_whole, the writer of every record: a temporary file .qargi-*.tmp in the record's directory, and the owner, group, mode and access ACL
-    of the record it replaces kept (release_layout.keep_metadata); one it cannot keep refuses the write before anything is replaced."""
+    """write_whole keeps the replaced record's owner, group, mode and ACL, or refuses the write."""
 
     def setUp(self):
         super().setUp()
@@ -430,8 +424,7 @@ class Remove(Base):
 
 
 class Leftovers(Base):
-    """What an interrupted run or an install of 0.3.1 left in the configuration directory: a temporary manifest is removed unread, and
-    the single install.manifest and a project-N.manifest of 0.3.1 are never read, changed or removed (the migration of them is gone)."""
+    """Leftovers of an interrupted run or of 0.3.1: temporary manifests are removed; 0.3.1 manifests are never touched."""
 
     def legacy_files(self):
         user, proj = os.path.join(self.conf, "install.manifest"), os.path.join(self.conf, "project-123.manifest")

@@ -1,8 +1,5 @@
 #!/usr/bin/env python3
-"""The archive that a discard makes before it removes a run (lib/run_archive.py): it holds what was returned, the commits, and the uncommitted, untracked and ignored files, with
-odd names, and can be restored; it is private, follows no link, leaves the sign-in copies out, is never replaced, is used again by a rerun after an interruption, and is not
-made at all when it would be over the limit, a file cannot be read or changes, or what was written does not read back. Offline.
-Run: python3 tests/test_run_archive.py"""
+"""The archive a discard makes before it removes a run (lib/run_archive.py). Offline. Run: python3 tests/test_run_archive.py"""
 import hermetic  # first: scrubs the caller's environment
 import contextlib, io, os, socket, stat, subprocess, sys, tarfile, tempfile, unittest
 from pathlib import Path
@@ -206,7 +203,6 @@ class Failing(Case):
         self.assertEqual(os.path.dirname(self.archive()[0]), str(disk))
 
     def test_the_stamp_is_of_before_the_archive(self):
-        """Whatever changes from the stamp to the removal gives another one: a new file, another content of the same size, another mode; the refs a verify writes do not."""
         look = lambda: R.stamp(R.sources_of([str(self.run_dir)]))
         real, first = R.passed, look()
 
@@ -246,7 +242,6 @@ class Failing(Case):
         self.assertIn("MiB", err.getvalue())
 
     def test_the_count_says_what_could_not_be_archived(self):
-        """What the plan of a removal counts is refused there already, not only when the archive is made."""
         nested = self.clone / "build" / "nested" / ".git" / "objects" / "info"
         nested.mkdir(parents=True)
         count = lambda: subprocess.run([sys.executable, "-I", str(ROOT / "lib" / "run_archive.py"), "count", str(self.clone)], input=b"build/\0", capture_output=True)

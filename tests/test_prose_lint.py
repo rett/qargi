@@ -1,11 +1,5 @@
 #!/usr/bin/env python3
-"""Prompt text is one paragraph per line. The texts a member or the lead loads (contract/*.md, roles/*/*.md, agents/*.md,
-packs/skills/*/*.md, skills/*/*.md, provision/templates/*.md, lib/providers/*/*.md, and the rubrics and judge prompts of
-packs/media/*/rubrics/) are hard-wrapped nowhere: a paragraph, a
-list item, is ONE physical line, so a viewer narrower than the text wraps it whole instead of showing ragged fragments. Outside front matter and fenced code, a line fails when the line before
-it is non-blank prose or a list item and the line itself is not blank, a heading, a list item, a table row, a quote or a fence;
-a line with trailing spaces fails too. The lint is unit-tested on fixtures, then run over the directories.
-Offline. Run: python3 tests/test_prose_lint.py"""
+"""Prompt text is one paragraph per line, with no trailing spaces. Run: python3 tests/test_prose_lint.py"""
 import hermetic  # first: scrubs the caller's environment
 import glob, os, re, sys, unittest
 

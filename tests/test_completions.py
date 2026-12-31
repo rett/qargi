@@ -1,8 +1,5 @@
 #!/usr/bin/env python3
-"""The completion of the command surface of 0.3.21 (capability, discover research, skill|tool update, lint and import, packs outdated and check): the three
-completion files (completions/) hold no list of their own, they ask `qargi __complete`, which reads lib/commands.py, so what is tested is that description:
-every verb and every option it describes completes, the values of the new options complete, and the three files are still the thin callers they are.
-Offline, a scratch home. Run: python3 tests/test_completions.py"""
+"""The three completion files ask `qargi __complete`, so lib/commands.py is what is tested. Run: python3 tests/test_completions.py"""
 import hermetic  # first: scrubs the caller's environment
 import os, subprocess, sys, tempfile, unittest
 

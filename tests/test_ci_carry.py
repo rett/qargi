@@ -1,11 +1,5 @@
 #!/usr/bin/env python3
-"""The carry script of the CI (.github/carry.py): a push whose tree equals the tree that an earlier run of the workflow tested, and
-named in its `tested tree <hash>` job, with the whole suite green, carries that verdict; anything else answers carried=false. No
-network: the answers of the GitHub API are fixture files (CARRY_FIXTURES), and a small git repository in a temporary directory has
-the shape of a release finish (the release head h that the pull request into master ran on, the master merge nm that no run has,
-and the merge of nm into develop). The runs are as GitHub has them after the merge: `pull_requests` is empty. One class runs the
-script against a local HTTP server to cover the real request path.
-Run: python3 tests/test_ci_carry.py"""
+""".github/carry.py: a push carries the verdict of an earlier green run of the same tree. No network. Run: python3 tests/test_ci_carry.py"""
 import hermetic  # first: scrubs the caller's environment
 import contextlib, http.server, io, json, os, shutil, subprocess, tempfile, threading, unittest
 from datetime import datetime, timedelta, timezone
@@ -33,8 +27,7 @@ def key(path, head_sha=None):
 
 
 def suite_jobs(tree, how="pull_request into master", **conclusions):
-    """The jobs of a run of the whole suite: the tree it tested and what started it (`push`, `pull_request into master`, ...), six
-    shards and `result`, success unless a conclusion says otherwise (name with _ for a space; `tested` for the job that names the tree)."""
+    """The jobs of a whole-suite run; success unless a keyword gives another conclusion (_ for a space)."""
     names = ["shard %d of 6" % i for i in range(1, 7)] + ["result"]
     jobs = [{"name": n, "conclusion": conclusions.get(n.replace(" ", "_"), "success")} for n in names]
     return jobs + [{"name": "tested tree %s %s" % (tree, how), "conclusion": conclusions.get("tested", "success")}]
@@ -119,7 +112,7 @@ class World:
         self.put(self.jobs_key(run_id), {"total_count": len(jobs), "jobs": jobs})
 
     def chain(self, n, tag):
-        """n empty commits on a new branch from base (they have base's tree); a fixture of no runs for each. The commits, oldest first."""
+        """n empty commits from base, each with a fixture of no runs; oldest first."""
         git(self.repo, "checkout", "-q", "-b", "chain-" + tag, self.base)
         commits = []
         for i in range(n):
@@ -150,7 +143,7 @@ SHARED = {}
 
 
 def shared_world():
-    """One repository for the cases that only change fixtures (making it takes more time than a case)."""
+    """For cases that change only fixtures: making a repository takes longer than a case."""
     if "w" not in SHARED:
         SHARED["w"] = World()
     SHARED["w"].reset()

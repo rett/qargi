@@ -1,20 +1,5 @@
 #!/usr/bin/env python3
-"""qargi paths [--project P] [--json] (lib/paths_doc.py): the document of the kind qargi-paths, which says what qargi reads, writes and executes for
-one project and which network destinations it contacts, so that a sandbox profile is built from data.
-
-  1. the three forms, run through bin/qargi in a scratch QARGI_HOME: without --project (no repository, work tree or network entry), a project
-     without a seat (at most the one https remote of the origin's fetch URL, read only, with no credential) and a seated project (the entries of
-     the assignment and projection directories, the mirror the assignment names and the spool, no network entry); each validates against the kind
-     with qargi's own validator (lib/jsonkind.py) and keeps the rules a validator cannot say (the checks of tests/test_kinds.py, the kind's own test);
-  2. an invalid seat marker and an assignment that names no mirror are refused, never read as unseated;
-  3. the table matches the real paths: the paths that qargi's own verbs make in a scratch QARGI_HOME each lie at or below an entry of the document,
-     every entry of the configuration and the state is where lib/paths.py, lib/lib.sh and the guard put it, and the verb itself writes nothing;
-  4. the writers of each entry come from the one table of the verbs of the owner's class, which is held against lib/commands.py: every verb of
-     it is a verb, every gated verb (one that takes --approved) is in it or named as one that writes no entry, and a verb a coordinator may run
-     because it only reads is in none;
-  5. the text form lists the same data.
-
-Offline; temporary state only. Run: python3 tests/test_paths_json.py"""
+"""qargi paths [--project P] [--json] (lib/paths_doc.py): valid, matching the real paths and the verb table. Run: python3 tests/test_paths_json.py"""
 import hermetic  # first: scrubs the caller's environment
 import contextlib, io, json, os, shutil, subprocess, sys, tempfile, unittest
 from unittest import mock

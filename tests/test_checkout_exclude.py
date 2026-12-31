@@ -1,11 +1,5 @@
 #!/usr/bin/env python3
-"""lib/checkout_exclude.py, the exclude line of each file qargi writes in a checkout: the exact anchored, escaped line, which hides that
-one path and no other; the owner's lines kept byte for byte; a second add or remove changes nothing; the line removed again; a linked
-worktree writes the file git resolves for it (its repository's); a tracked path refused with checkout-tracked-conflict and nothing
-written; the file locked against writers at the same time; no write through a symbolic link. And the writer the link engine
-(lib/linker.py, behind packs link and project link) is, in each of its modes: the plan shows the lines, link adds them first and a failed
-link that put everything back takes them out again, the lines of removed entries and of an unlink go, a tracked path is refused in the
-plan, and scope user writes none. Offline, temporary directories only. Run: python3 tests/test_checkout_exclude.py"""
+"""lib/checkout_exclude.py and the link engine that writes through it. Offline. Run: python3 tests/test_checkout_exclude.py"""
 import hermetic  # first: scrubs the caller's environment
 import fcntl
 import os

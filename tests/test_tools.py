@@ -1,7 +1,5 @@
 #!/usr/bin/env python3
-"""lib/tools.py: the tools a role declares (roles.<role>.tools). What an entry needs, the one list across roles, where a tool is and
-whether it is the declared one (a fake go, a file and its sha256), and the offline submodule checkout qargi local prepare runs.
-Offline. Run: python3 tests/test_tools.py"""
+"""lib/tools.py, the tools a role declares, and the offline submodule checkout. Run: python3 tests/test_tools.py"""
 import hermetic  # first: scrubs the caller's environment
 import hashlib, json, os, shutil, subprocess, sys, tempfile, unittest
 
@@ -107,8 +105,7 @@ class Status(unittest.TestCase):
         self.assertIn("is not a go build of github.com/acme/lint/cmd/acme-lint", text)
 
     def reduced_path(self, with_go):
-        """A PATH of the tool's own directory and one fresh directory that holds only what the fake go runs (links to the system's tools)
-        and, with_go, the fake go. Nothing of the host is on it, so whether the host has a go (a CI runner does) cannot change a result."""
+        """A PATH with only what the fake go runs, so a host go cannot change a result."""
         d = os.path.join(self.t, "reduced-go" if with_go else "reduced-nogo")
         os.makedirs(d)
         for name in ("sh", "dirname", "basename", "mkdir", "chmod"):

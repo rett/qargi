@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
-"""SECURITY.md: its five parts and its times, its links, and that each line of "What counts" names a promise a test checks. A new line
-needs an entry in PROOF, so the list cannot grow past what is tested. Offline. Run: python3 tests/test_security_policy.py"""
+"""SECURITY.md: each line of "What counts" names a promise in PROOF that a test checks. Run: python3 tests/test_security_policy.py"""
 import hermetic  # first: scrubs the caller's environment
 import os, re, subprocess, unittest
 

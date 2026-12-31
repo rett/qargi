@@ -1,7 +1,5 @@
 #!/usr/bin/env python3
-"""The lead_session of a runtime definition (lib/providers/schema-2.json $defs/lead_session; lib/provider.py lead_session_of and the rules of
-_lead_session_problems): the values the shipped definitions carry, and each rule broken once, on a copy of the shipped definition.
-Run: python3 tests/test_lead_hooks.py"""
+"""The lead_session of a runtime definition (lib/provider.py). Run: python3 tests/test_lead_hooks.py"""
 import hermetic  # first: scrubs the caller's environment
 import copy, json, os, shlex, shutil, subprocess, sys, tempfile, unittest
 
@@ -25,8 +23,7 @@ def fails(d, name):
 
 
 def code(**over):
-    """A copy of the shipped claude-code definition without its contract addenda (their files stay in the shipped directory), with the
-    start hook keys in `over` set (a value of None deletes the key)."""
+    """A copy of the shipped claude-code definition without its contract addenda, with `over` set in the start hook (None deletes a key)."""
     d = copy.deepcopy(CODE)
     d["resources"].pop("contract_addenda", None)
     for k, v in over.items():
@@ -135,7 +132,6 @@ class Shipped(unittest.TestCase):
 
 
 class Rules(unittest.TestCase):
-    """Each rule broken once, and nothing else is reported."""
 
     def one(self, d, needle, name="claude-code"):
         f = fails(d, name)
