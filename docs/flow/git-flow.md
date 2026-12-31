@@ -759,7 +759,7 @@ refuse with words too: the plan token, a pass of the whole suite at the head, no
 | `review` | the head has a [sign-off](#the-sign-off-of-a-feature): `accept`, or `covered` for a clean join. Disputed, damaged, none and anything unknown do not count |
 | `suite` | the history holds a pass of exactly this head made on this host (one of [another host](../reference/suite-serve.md) takes your words), and at most one run of it that did not pass. A run that was cut off counts as one, and so does a damaged line that may be one |
 | `skips` | the suite left out no line that develop's last pass on this host ran, by the [skip reference](../reference/skip-report.md#the-reference). With no such list yet, it left out none, or it is a suite that reports nothing |
-| `tasks` | the lead replaced the check of no task in the feature ([the task check](task-check.md#a-replaced-check)); the plan shows the old command, the new one and the reason |
+| `tasks` | the lead replaced the check of no task in the feature ([the task check](task-check.md#a-replaced-check)); the plan shows the old command, the new one and the reason. A failed check of an earlier run of the same task is listed and asks for nothing |
 | `paths` | the feature changes no submodule, no path that `ask_paths` names and, in qargi's own repository, no file that decides what is asked (`ASKS` in `lib/signoff.py`) |
 | `rule` | `finish` is `auto` and `autonomy` is `act`, as both are built in, for the person and for every stored project of the repository ([the owner's rules](owner-rules.md)) |
 | `seat` | no managed seat leads the project |

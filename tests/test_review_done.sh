@@ -136,9 +136,38 @@ RE1=$(newrun reone feature/re bad); x $DA review apply "$RE1"; [ "$rc" = 1 ] || 
 RE2=$(newrun retwo agent/reone good "test -e retwo.txt"); x $DA review apply "$RE2"; is "the second run passes its own check" 0 "task check: pass"
 x $DA feature merge re agent/retwo; is "the first still has its failure, and the refusal names the way" 1 "refused [task-check-failed]" "qargi review done $RE1 --at agent/retwo"
 x $DA review "done" "$RE1" --at develop; is "not at a commit without its work" 1
-x $DA review "done" "$RE1" --at agent/retwo --done true --why easier; is "and with the check it has" 2 "usage: qargi review done"
+x $DA review "done" "$RE1" --at agent/retwo --done "$CHECK"; is "nor with the check it has as a new one" 1 "qargi review done $RE1 --at agent/retwo runs it"
 x $DA review "done" "$RE1" --at agent/retwo; is "its own check, run where the rework is" 0 "task check: pass (" "$CHECK"
 x $DA feature merge re agent/retwo; is "clears it" 0 "merged agent/retwo into feature/re"
+
+WR1=$(newrun wrone feature/re good "test -e no-such-name.txt"); x $DA review apply "$WR1"; is "a check with a wrong name, whose failure names the way for it" 1 "with --done 'COMMAND' --why TEXT behind it"
+WR2=$(newrun wrtwo agent/wrone "good too" "test -e wrtwo.txt"); x $DA review apply "$WR2"; [ "$rc" = 0 ] || no "setup: wrtwo"
+x $DA feature merge re agent/wrtwo; is "the rework is held up by it, and the refusal names the way too" 1 "refused [task-check-failed]" "qargi review done $WR1 --at agent/wrtwo; when the command itself is wrong, with --done 'COMMAND' --why TEXT behind it"
+x $DA review "done" "$WR1" --at agent/wrtwo --done "test -e wrone.txt"; is "not without a reason" 2 "needs --why"
+x $DA review "done" "$WR1" --at agent/wrone --done "test -e wrone.txt" --why "a wrong name"; is "nor on the content that failed" 1 "refused [task-check-kept]"
+x $DA review "done" "$WR1" --at agent/wrtwo --done "test -e wrone.txt" --why "a wrong name"; is "the lead replaces it where the rework is" 0 "check replaced by the lead: test -e no-such-name.txt -> test -e wrone.txt (a wrong name)" "task check: pass"
+x $DA feature merge re agent/wrtwo; is "and the merge shows both" 0 "check replaced by the lead: test -e no-such-name.txt -> test -e wrone.txt (a wrong name)" "merged agent/wrtwo"
+
+echo "== a wrong check of work that was merged by hand"
+$DA feature start wh >/dev/null 2>&1 || no "setup: feature wh"
+WH=$(newrun wh feature/wh good "test -e no-such-name.txt"); x $DA review apply "$WH"; [ "$rc" = 1 ] || no "setup: wh"
+W=$T/whw; git -C "$R" worktree add -q "$W" feature/wh; git -C "$W" merge -q --no-ff -m "Merge by hand" agent/wh; echo x > "$W/more.txt"; git -C "$W" add -A; git -C "$W" commit -qm "more"; git -C "$R" worktree remove --force "$W"
+$DA local clean "$WH" >/dev/null 2>&1; [ ! -e "$WH" ] || no "setup: clean wh"; git -C "$R" branch -D agent/wh >/dev/null 2>&1
+$DA feature verify wh --checkpoint >/dev/null 2>&1
+x $DA feature finish wh; is "stops the finish" 1 "refused [task-check-failed]" "qargi review done $WH --at feature/wh"
+x $DA review "done" "$WH" --at feature/wh --done "test -e wh.txt" --why "a wrong name"; is "is replaced on the feature" 0 "task check: pass"
+$DA feature verify wh >/dev/null 2>&1
+x $DA feature finish wh; is "and then the finish asks the owner" 0 "check replaced by the lead: test -e no-such-name.txt -> test -e wh.txt (a wrong name)" "  tasks: needs words: " "plan token:"
+
+echo "== a new run of the same task with another check"
+$DA feature start ag >/dev/null 2>&1 || no "setup: feature ag"
+AG1=$(newrun again feature/ag bad); x $DA review apply "$AG1"; [ "$rc" = 1 ] || no "setup: again: $out"
+$DA local clean "$AG1" --discard >/dev/null 2>&1; git -C "$R" branch -D agent/again >/dev/null 2>&1
+AG2=$(newrun again feature/ag "bad, other content" "test -e again.txt"); x $DA review apply "$AG2"; is "passes" 0 "task check: pass"
+x $DA feature merge ag agent/again; is "is merged with a note that names both" 0 "another check than the run of this task before it: $CHECK failed for $AG1" "this run has test -e again.txt, which passed" "merged agent/again"
+$DA local clean "$AG2" >/dev/null 2>&1; $DA feature verify ag >/dev/null 2>&1
+x $DA feature finish ag; is "and the finish lists it" 0 "  tasks: ${AG2##*/} (agent/again): another check" "$CHECK failed for $AG1" "plan token:"
+grep -q "no task check was replaced\|owner's words: .*tasks" <<<"$out" && no "the finish says too much: $out" || ok "without asking for words"
 
 echo "== a run closed by hand"
 $DA feature start cls >/dev/null 2>&1 || no "setup: feature cls"
@@ -235,6 +264,8 @@ x $DA feature merge fl lead/reb; is "nor the content of a run in a commit of the
 [ "$(head_of feature/fl)" = "$f0" ] && ok "and the feature did not move" || no "feature/fl moved"
 hand lead/own feature/fl good
 x $DA feature merge fl lead/own; is "a branch of the lead's that nothing was checked on is merged, and the output says so" 0 "no task check: nothing was checked at $(head_of lead/own | cut -c1-12)" "merged lead/own"
+hand feature/own2 feature/fl good
+x $DA feature merge fl feature/own2; is "also a feature that nothing was checked on" 0 "no task check: nothing was checked at $(head_of feature/own2 | cut -c1-12)"
 W=$T/fl; git -C "$R" worktree add -q "$W" feature/fl; git -C "$W" merge -q -X theirs --no-ff -m "Merge by hand" agent/cl; git -C "$R" worktree remove --force "$W"
 x $DA feature verify fl; is "after a merge by hand feature verify finds the failure of work without a run" 1 "refused [verify-not-finishable]" "task-check-failed"
 $DA feature verify fl --checkpoint >/dev/null 2>&1
@@ -245,5 +276,14 @@ x $DA feature finish fl --dry-run; is "a mend is not enough" 1 "task-check-faile
 x $DA review "done" --branch feature/fl --done "$CHECK"; is "the check passes on it, by the command of the refusal" 0 "task check: pass" "the merge or finish that asked for this check"
 $DA feature verify fl >/dev/null 2>&1
 x $DA feature finish fl; grep -q "task-check\|tasks: needs words" <<<"$out" && no "finish after the mend: rc=$rc $out" || ok "and clears it, with nothing to ask"
+
+echo "== a reason that comes too late"
+$DA feature start lt >/dev/null 2>&1 || no "setup: feature lt"
+hand agent/lt feature/lt bad; x $DA review "done" --branch agent/lt --done "$CHECK"; [ "$rc" = 1 ] || no "setup: lt: $out"
+fix agent/lt "good now"
+git -C "$R" branch agent/ltwo "$(git -C "$R" commit-tree -p feature/lt -m "the same content" "agent/lt^{tree}")"
+x $DA review "done" --branch agent/ltwo --done "test -e lt.txt"; is "a check recorded where nothing had failed" 0 "task check: pass"
+x $DA review "done" --branch agent/lt --done "test -e lt.txt" --why "the word is allowed"; is "takes no reason afterwards, and says so" 3 "so --why is not taken"
+x $DA feature merge lt agent/lt; is "and the failure stays" 1 "refused [task-check-failed]" "$CHECK"
 
 [ $fail = 0 ] && echo "task check flow tests passed" || { echo "task check flow tests FAILED"; exit 1; }

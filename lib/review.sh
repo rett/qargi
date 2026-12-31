@@ -576,7 +576,7 @@ apply_series() {
   done
 }
 RUN_ARG='' BRANCH='' PROJ='' SAVED='' DCMD='' DWHY='' DSET='' DAT=''
-DUSE="usage: qargi review done RUN [--at BRANCH-OR-COMMIT | --done COMMAND --why TEXT] | qargi review done --branch BRANCH --done COMMAND [--why TEXT] [--project P]"
+DUSE="usage: qargi review done RUN [--at BRANCH-OR-COMMIT] [--done COMMAND --why TEXT] | qargi review done --branch BRANCH --done COMMAND [--why TEXT] [--project P]"
 while [ $# -gt 0 ]; do
   case $verb:$1 in
     done:--done) need_val "$1" $#; DCMD=$2 DSET=1; shift 2; continue;;
@@ -600,7 +600,7 @@ if [ "$verb" = "done" ]; then
   # shellcheck disable=SC2034  # lib.sh uses the full verb in the refusal contract
   QARGI_VERB="review done"
   case ${RUN_ARG:+run}:$BRANCH in
-    run:) [ -z "$PROJ$SAVED" ] && { [ -z "$DSET" ] || [ -n "$DCMD" ]; } && { [ -z "$DAT" ] || [ -z "$DWHY" ]; } || usage_die "$DUSE";;
+    run:) [ -z "$PROJ$SAVED" ] && { [ -z "$DSET" ] || [ -n "$DCMD" ]; } || usage_die "$DUSE";;
     :?*) [ -z "$SAVED$DAT" ] && [ -n "$DCMD" ] || usage_die "$DUSE";;
     *) usage_die "$DUSE";;
   esac
@@ -728,7 +728,7 @@ done_why() {
 done_name() {
   local old='' sb out rc=0 who=${QARGI_LEAD:-$(id -un 2>/dev/null || echo unknown)}
   [ -z "$1" ] || old=$(reg_get "$1" "done")
-  [ "$old" != "$DCMD" ] || fail "'$DCMD' is the check of $1 already: qargi review done $1 runs it"
+  [ "$old" != "$DCMD" ] || fail "'$DCMD' is the check of $1 already: qargi review done $1${DAT:+ --at $DAT} runs it"
   sb=$(task_check_box) || fail "could not read task_check.sandbox of $PROJ"
   [ -z "$1" ] || done_why "$old" "$1"
   if branch_exists "$2"; then done_check "$DCMD" "$REPO" "$2"; else done_check "$DCMD" '' ''; fi

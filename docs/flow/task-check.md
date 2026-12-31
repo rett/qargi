@@ -44,10 +44,14 @@ After a failure the way on is a fix. When it comes as another run, on a branch t
 check where the fix is: `qargi review done RUN --at agent/NEW`, or `--at feature/NAME` once the fix is merged. It takes a branch or commit that contains the
 work of the run, and the command stays the one of the run. The refusal of a merge names this command.
 
+When the command itself is wrong, such as a file name that never existed, no rework can pass it. Replace it at the place where the fix is:
+`qargi review done RUN --at BRANCH --done 'COMMAND' --why TEXT`. It works before the merge, and on `feature/NAME` after a merge by hand.
+
 ### A recorded failure
 
 A failure belongs to the content, not to the run or the branch that it was found on. `feature merge`, `review merge`, `feature verify` and `feature finish`
-look at every commit that comes in. When a check failed on the files of one, and the same check passed neither on it nor on a later commit that comes in
+look at every commit that comes in. So do `release verify` and `release finish`, for the commits that only the release branch (against develop) or the
+hotfix branch (against master) has; what is in develop already is not looked at again. When a check failed on the files of one, and the same check passed neither on it nor on a later commit that comes in
 too, they refuse (`task-check-failed`), also when
 
 - another run brought the same content with another check,
@@ -57,14 +61,19 @@ too, they refuse (`task-check-failed`), also when
 Fix it where it is now and run the check that failed there; the refusal names the command. It takes a feature too:
 `qargi review done --branch feature/NAME --done 'COMMAND'`.
 
+A new run of the same task (the same slug) may have changed content and another check. When the check of the run before it failed and never passed, that
+refuses nothing, but `feature merge` prints a note with both commands, and so does the plan of the finish.
+
 ### A replaced check
 
 You may replace the check of a run, with a reason: `qargi review done RUN --done 'COMMAND' --why TEXT`. The registry and the record keep the old command, the
-new one and the reason, and the plans of `feature merge` and `feature finish` say `check replaced by the lead: OLD -> NEW (REASON)`. After a check failed, no
+new one and the reason, and `feature merge` and the plans of `feature finish` and `release finish` say `check replaced by the lead: OLD -> NEW (REASON)`. After a check failed, no
 other command stands in for it on the same content (`task-check-kept`): commit a fix, which is new content, and check that. Every exit status but 0 is
 such a failure, also one that the sandbox caused: when the check needs a tool or a cache, show it with a profile, as below. The same goes for 127 and 126,
 with which the shell says that a program was not found or could not be run: the message says so, and it counts as a failure, since a program of the task can
-end the same way. These are the lead's acts; a member is refused.
+end the same way. A typing error in a check therefore costs a commit with other content, and the owner's words at the finish, also for cloud work: try the
+command first. A reason is recorded with the verdict or not at all: `--why` is refused for a command that passed on the same content without one.
+These are the lead's acts; a member is refused.
 
 A replaced check counts as a weaker one, also when the new command passed and the content had changed. So `feature finish` of a feature that holds such a
 task is never automatic: it takes the owner's words (the condition [`tasks`](git-flow.md#without-your-words)), and the plan shows the old command, the new
@@ -75,7 +84,7 @@ In a project without features (the [plain](plain.md#work-on-a-document) methodol
 afterwards: `qargi local clean` refuses a run without a verdict, and `qargi report` lists the runs whose work is in the long-lived branch without a pass.
 
 Some merges do not ask for the task check, since the work in them comes from elsewhere or passes another check: `qargi gate merge` asks for the signed record
-of its own gate, and `release finish`, `hotfix finish` and a commit made by hand on a feature branch rest on the whole-suite run.
+of its own gate, and a commit made by hand on a feature, release or hotfix branch rests on the whole-suite run.
 
 ## The sandbox
 
@@ -121,8 +130,9 @@ that one is stricter) needs neither. A member cannot set it.
 `binds` are sorted by path, `env.set` by name, and the file is one line without spaces, as the command writes it. Every path must exist. Without the answer
 `task_check.sandbox` the built-in profile `terminal` is used; `none` is refused.
 
-Another profile, or another content of its file, makes every earlier verdict void, a pass as well as a fail: run `qargi review done RUN` again, in the new
-profile. The refusal of a merge says when there is a verdict for another profile only.
+Another profile, or another content of its file, makes every earlier pass void: run `qargi review done RUN` again, in the new profile. A fail stays: it keeps
+other commands out and stops the merge until the same command passes in the new profile, or you replace it on other content with a reason. The refusal of a
+merge says when there is a verdict for another profile only.
 
 The approval covers the file: which directories are shown, not what is in them. A directory that a member can write, such as a module cache, can then
 decide a check. Show directories that members only read.
@@ -143,7 +153,10 @@ can verify use [the exact-tree gate](gate.md).
   rebased yourself, or merged from a branch with a name outside `agent/`. For the commits of a run it holds as soon as they are rewritten. Only a failure
   recorded for the same files is found.
 - After a failed check, a branch without a run whose commits were amended and which was renamed too is not known to be the same one.
-- `gate merge`, `release finish` and `hotfix finish` do not look for recorded failures.
+- `gate merge` does not look for recorded failures. Nor does a release finish that the owner signs once it is prepared: it looked before that.
+- The merge of a task into a [detached branch](git-flow.md#detached-branches) takes its plan token and no words of the owner, also when the plan shows a
+  replaced check. When the detached branch is changed by a pull request on the server, qargi makes no merge, so no task check is asked for: run
+  `qargi review done` yourself before you open it.
 - The check says that the command passes on this commit, on this machine. A branch that moved on meanwhile is covered by the whole-suite run before
   `feature finish`, not by this check.
 - A machine without a working sandbox gives no verdict, and there no task is merged. The row `task-check` of `qargi doctor PROJECT` says what is missing.

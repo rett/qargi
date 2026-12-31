@@ -766,7 +766,7 @@ compares them with that page.
 - Exit 1, live.
 - Fields: `verb` (verb), `branch` (ref), `count` (count), `runs` (name-list).
 - Message: `{verb}: the task check of the work in {branch} failed ({count} task(s) without a pass): {runs}`
-- Next, for a lead: read the log named above; send the task back, or commit a fix, then run the qargi review done that the line above names, and {verb} again: with --at BRANCH the check of the run is run where the fix is. When the check cannot run in the sandbox, docs/flow/task-check.md says how it is made to; nothing was merged or changed, and no option passes this
+- Next, for a lead: read the log named above; send the task back, or commit a fix, then run the qargi review done that the line above names, and {verb} again: with --at BRANCH the check of the run is run where the fix is, and with --done and --why behind it a command that is itself wrong is replaced there. When the check cannot run in the sandbox, docs/flow/task-check.md says how it is made to; nothing was merged or changed, and no option passes this
 
 ### task-check-kept
 
@@ -775,7 +775,7 @@ compares them with that page.
 - Exit 1, live.
 - Fields: `branch` (ref), `commit` (sha).
 - Message: `review done: a task check of {branch} failed at {commit}, so no other check stands in for it there; nothing was changed or run`
-- Next, for a lead: read the log named above; send the task back, or commit a fix on the task branch and run the same command again: it counts for the new content
+- Next, for a lead: read the log named above; send the task back, or commit a fix on the task branch and run the same command again: it counts for the new content. When the work was reworked on another branch, --at BRANCH replaces the check there
 
 ### review-merge-behind
 

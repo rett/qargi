@@ -630,8 +630,8 @@
       "status": "live",
       "fields": {"verb": "verb", "branch": "ref", "count": "count", "runs": "name-list"},
       "message": "{verb}: the task check of the work in {branch} failed ({count} task(s) without a pass): {runs}",
-      "next": {"lead": "read the log named above; send the task back, or commit a fix, then run the qargi review done that the line above names, and {verb} again: with --at BRANCH the check of the run is run where the fix is. When the check cannot run in the sandbox, docs/flow/task-check.md says how it is made to; nothing was merged or changed, and no option passes this",
-               "host": "read the log named above; send the task back, or commit a fix, then run the qargi review done that the line above names, and {verb} again: with --at BRANCH the check of the run is run where the fix is. When the check cannot run in the sandbox, docs/flow/task-check.md says how it is made to; nothing was merged or changed, and no option passes this"}
+      "next": {"lead": "read the log named above; send the task back, or commit a fix, then run the qargi review done that the line above names, and {verb} again: with --at BRANCH the check of the run is run where the fix is, and with --done and --why behind it a command that is itself wrong is replaced there. When the check cannot run in the sandbox, docs/flow/task-check.md says how it is made to; nothing was merged or changed, and no option passes this",
+               "host": "read the log named above; send the task back, or commit a fix, then run the qargi review done that the line above names, and {verb} again: with --at BRANCH the check of the run is run where the fix is, and with --done and --why behind it a command that is itself wrong is replaced there. When the check cannot run in the sandbox, docs/flow/task-check.md says how it is made to; nothing was merged or changed, and no option passes this"}
     },
     "task-check-path": {
       "rule": "A task check is run with a PATH that names no directory of the task",
@@ -651,7 +651,7 @@
       "status": "live",
       "fields": {"branch": "ref", "commit": "sha"},
       "message": "review done: a task check of {branch} failed at {commit}, so no other check stands in for it there; nothing was changed or run",
-      "next": {"lead": "read the log named above; send the task back, or commit a fix on the task branch and run the same command again: it counts for the new content", "host": "read the log named above; send the task back, or commit a fix on the task branch and run the same command again: it counts for the new content"}
+      "next": {"lead": "read the log named above; send the task back, or commit a fix on the task branch and run the same command again: it counts for the new content. When the work was reworked on another branch, --at BRANCH replaces the check there", "host": "read the log named above; send the task back, or commit a fix on the task branch and run the same command again: it counts for the new content. When the work was reworked on another branch, --at BRANCH replaces the check there"}
     },
     "review-merge-behind": {
       "rule": "A task is merged into the one branch of a plain project only while that branch stands where the checked work begins",
