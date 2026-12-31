@@ -953,9 +953,9 @@ does the same for a project whose tree has no generator: it runs the installed `
 `"reference": false` in `site.json` a project with no `lib/commands.py` builds and commits its site.
 
 A hand page is written in a part of Markdown, and the build refuses the rest with the line and what to write instead. It takes a front matter of
-`key: value` lines, headings from `#` to `####` that skip no level, paragraphs, code fences with a language word, `- ` and `1. ` lists two levels deep, pipe tables,
+`key: value` lines (`title`, which is the page's first heading, and `description` are required), headings from `##` to `####` that skip no level, paragraphs, code fences with a language word, `- ` and `1. ` lists two levels deep, pipe tables,
 block quotes, rules, inline code, bold, italic, and links written `[text](url)` to `https://`, `http://`, `mailto:`, a page of the site (`/path/`) or an `#anchor`. It refuses
-raw HTML, entities, images, bare links, reference links, footnotes, underlined headings, indented code, `~~~` fences, `*` and `+` bullets, and a heading in a list or a quote.
+raw HTML, entities, images, links in angle brackets, reference links, footnotes, underlined headings, indented code, `~~~` fences, `*` and `+` bullets, and a heading in a list or a quote.
 
 ## Feature branches on origin
 

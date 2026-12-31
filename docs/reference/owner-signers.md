@@ -71,7 +71,7 @@ The owner signature checks print their code in the message (`qargi owner signers
 
 A receipt of a verified signature (schema `qargi.owner-sig-receipt/1`) names the principal, the namespace, the key fingerprint and type, the application, the flags it reported and the flags required, the line of the file, the digest of the file, whether it was unprotected and the time. A release's receipt is `PROJECT-VERSION.owner.json` in the state's `release` directory.
 
-Its fields are `schema`, `principal`, `namespace`, `key_fingerprint`, `key_type`, `application`, `flags`, `flags_required`, `counter`, `software_key`, `note`, `line`, `valid_before`, `message_sha256`, `signers_path`, `signers_sha256`, `unprotected` and `verified_at`; a signature that was made on another machine and taken in also has `origin` `request`.
+Its fields are `schema`, `principal`, `namespace`, `key_fingerprint`, `key_type`, `application`, `flags`, `flags_required`, `counter`, `software_key`, `note`, `line`, `valid_before`, `message_sha256`, `signers_path`, `signers_sha256`, `unprotected` and `verified_at`. A receipt of a tag or a commit also has `object_id`, `object_type`, `object_format`, `tag_name`, `target`, `tree` and `parents`; a signature that was made on another machine and taken in also has `origin` `request`. The record of a release keeps only some of these fields.
 
 **The state of a tag.** `qargi release status`, the release plans and `qargi upgrade` show what the signature of a tag is on this host:
 
@@ -85,7 +85,7 @@ Its fields are `schema`, `principal`, `namespace`, `key_fingerprint`, `key_type`
 
 A tag whose only listed key has expired reads `does not verify`, with `sig-expired`.
 
-**Before the owner is asked to sign.** The verbs that sign check first that this is no member run, nested call or coordinator session, that the code is the installed qargi, that there is a terminal, and that the key is listed for the namespace. A software key must also have a passphrase, mode 600 or stricter and one name, and lie outside every repository, run and qargi directory. Then the verb shows what is signed. `ssh-keygen` runs with an empty environment, without an agent, and asks for the PIN or passphrase itself; the result is verified at once. A signature made elsewhere passes the same verification.
+**Before the owner is asked to sign.** The verbs that sign check first that this is no member run, nested call or coordinator session, that the code is the installed qargi, that there is a terminal, that the key file is a regular file of yours, and that the key is listed for the namespace and is not the key of an automated signer. A software key must also have a passphrase, mode 600 or stricter and no second name (a hard link), and lie outside every repository, run and qargi directory. Then the verb shows what is signed. `ssh-keygen` runs with a small environment that qargi sets, without an agent, and asks for the PIN or passphrase itself; the result is verified at once. A signature made elsewhere passes the same verification.
 
 `qargi upgrade` prints what the signature of a tag is by this file, and with the owner's rule `upgrade_signed` at `required` it goes only to a tag that verifies ([Upgrading the installed tool](../install-and-upgrade/README.md#upgrading-the-installed-tool)).
 

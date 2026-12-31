@@ -23,10 +23,12 @@ Report a security problem in private, not in an issue: [SECURITY.md](SECURITY.md
   bundle with `python3 lib/run_evidence.py check BUNDLE_DIR`. Record a new
   qualification only when the arms and bundle check pass. Keep `record.json`
   outside the repository because it contains home paths. Exit status 0 means
-  that it passed, 1 that it did not, 2 that it was refused before anything
-  started and 3 that step zero stopped (the client no longer shows its
-  catalog offline). After a killed run, `--recover` stops what is left of it,
-  cleans its runs and removes the scratch directories. This checklist is
+  that it passed, 1 that it did not, was interrupted or could not confirm its
+  cleanup, 2 that it was refused before anything started and 3 that step zero
+  stopped (the client no longer shows its catalog offline, or its sandbox did
+  not answer as expected). After a killed run, `--recover` stops what is left
+  of it, cleans its runs and removes the scratch directories; it exits 1 when
+  it cannot confirm that. This checklist is
   manual and the release commands do not enforce it.
 
   ```sh
@@ -152,7 +154,7 @@ A test is safe to run next to other tests and next to another whole suite: it so
 
 Prompt text is one paragraph per line: in `contract/`, `roles/`, `agents/`, `packs/skills/`, `skills/`, `provision/templates/` and `lib/providers/` a paragraph and a list item are each one physical line (a viewer narrower than a line wraps it whole), and `tests/test_prose_lint.py` fails on a line that continues the one before it or has trailing spaces.
 
-`tests/test_skill_budget.sh` holds the size of the texts a member or a lead loads (`skills/`, `contract/`, `roles/`, `agents/`, `provision/templates/`, `packs/skills/`, the addenda and the notes of the runtimes). `tests/skill-budget.txt` has the exact number of words of each: change it with the text, and give a raised number a comment that says why. The test also fails on a sentence of 12 words or more that stands in two texts (`tests/skill-dup-allowlist.txt` has the allowed ones), on a `qargi` example that names no verb, and on a reference file of a skill that does not start with `Load when ` or that its `SKILL.md` does not send a session to. `--report` prints every text with its number.
+`tests/test_skill_budget.sh` holds the size of the texts a member or a lead loads (`skills/`, `contract/`, `roles/`, `agents/`, `provision/templates/`, `packs/skills/`, the addenda and the notes of the runtimes). `tests/skill-budget.txt` has the exact number of words of each: change it with the text, and give a raised number a comment `# raised: REASON`. The test also fails on a sentence of 12 words or more that stands in two texts (`tests/skill-dup-allowlist.txt` has the allowed ones), on a `qargi` example whose command or verb does not exist, and on a reference file of a skill that does not start with `Load when ` or that its `SKILL.md` does not send a session to. `--report` prints every text with its number.
 
 Some variables exist for the tests. qargi reads them and never sets them:
 
@@ -369,7 +371,7 @@ A shipped runtime is reviewed data and code in this repository.
    verbs; the others exit 3.
 3. Add a stub transport and fixtures under `tests/providers/NAME/` and run
    `bash tests/conformance.sh NAME` until it is clean. A fixture is `METHOD_TARGET.json`, with every run of
-   characters of the target that are not letters or digits written as one `_` (`GET /sessions/s1` is
+   characters of the target that are not letters or digits written as one `_`, with none at its ends (`GET /sessions/s1` is
    `GET_sessions_s1.json`), else `default.json`; without one the stub exits 4, a transport error.
    `QARGI_STUB_LOG` names the file each call is logged to, `QARGI_STUB_DELAY` holds an answer back for some
    seconds, and for a command that writes its last message to a file `QARGI_STUB_FINAL_FLAG` is the flag
