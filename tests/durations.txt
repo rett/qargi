@@ -30,7 +30,14 @@
 287 python3 tests/test_pack_targets.py SecondaryTargets
 244 bash tests/test_medium.sh
 201 bash tests/test_no_default_provider.sh
-451 bash tests/test_marshal_handoff.sh
+54 bash tests/test_marshal_handoff.sh 2
+60 bash tests/test_marshal_handoff.sh 8
+33 bash tests/test_marshal_handoff.sh 16
+60 bash tests/test_marshal_handoff.sh 17,18,19,20
+66 bash tests/test_marshal_handoff.sh 5,6,7
+61 bash tests/test_marshal_handoff.sh 1,3,4,9
+71 bash tests/test_marshal_handoff.sh 10,11,12,13
+46 bash tests/test_marshal_handoff.sh 14,15,21
 447 bash tests/test_project.sh
 743 python3 tests/test_member_skills.py
 264 bash tests/test_run_options.sh

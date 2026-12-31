@@ -329,7 +329,14 @@ full | par | 552 | 149 | bash tests/test_review.sh project | lib/review.sh lib/r
 full | par | 306 | 61 | bash tests/test_marshal.sh | lib/marshal.sh
 full | par | 300 | 32 | bash tests/test_marshal_flow.sh | lib/marshal*.sh lib/marshal*.py
 full | par | 300 | 20 | bash tests/test_marshal_lease.sh | lib/marshal*.sh lib/marshal*.py lib/review.sh lib/local.sh lib/feature.sh
-full | par | 1000 | 195 | bash tests/test_marshal_handoff.sh | lib/marshal*.sh lib/marshal*.py
+full | par | 1000 | 60 | bash tests/test_marshal_handoff.sh 2 | lib/marshal*.sh lib/marshal*.py
+full | par | 1000 | 66 | bash tests/test_marshal_handoff.sh 8 | lib/marshal*.sh lib/marshal*.py
+full | par | 1000 | 37 | bash tests/test_marshal_handoff.sh 16 | lib/marshal*.sh lib/marshal*.py
+full | par | 1000 | 66 | bash tests/test_marshal_handoff.sh 17,18,19,20 | lib/marshal*.sh lib/marshal*.py
+full | par | 1000 | 73 | bash tests/test_marshal_handoff.sh 5,6,7 | lib/marshal*.sh lib/marshal*.py
+full | par | 1000 | 68 | bash tests/test_marshal_handoff.sh 1,3,4,9 | lib/marshal*.sh lib/marshal*.py
+full | par | 1000 | 79 | bash tests/test_marshal_handoff.sh 10,11,12,13 | lib/marshal*.sh lib/marshal*.py
+full | par | 1000 | 51 | bash tests/test_marshal_handoff.sh 14,15,21 | lib/marshal*.sh lib/marshal*.py
 full | par | 744 | 197 | bash tests/test_marshal_refs.sh | lib/marshal*.sh lib/marshal*.py
 full | par | 1476 | 304 | bash tests/test_marshal_sign.sh main | lib/marshal*.sh lib/marshal*.py
 full | par | 300 | 27 | bash tests/test_marshal_sign.sh review-a | lib/marshal*.sh lib/marshal*.py
