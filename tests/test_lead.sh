@@ -105,7 +105,6 @@ out=$($DA lead grant alpha --from-file "$T/tokfile" 2>&1); rc=$?
 [ $rc = 1 ] && grep -qF "could not read the lead's agent agent_L; nothing was changed" <<<"$out" && ! grep -q "== 1/3" <<<"$out" && cmp -s "$T/alpha.before" "$T/c/projects/alpha.json" \
   && ok "grant stops before its first step when the lead's agent cannot be read" || no "grant, agent read fails: rc=$rc $out"
 mv "$FAKE/agent-fails" "$T/agent-fails"
-# a step reads its plan token from the call's --json output
 echo n > "$T/no0"
 out=$(QARGI_TTY_IN=$T/no0 $DA lead grant alpha --from-file "$T/tokfile" 2>&1); rc=$?
 [ $rc != 0 ] && echo "$out" | grep -q "== 1/3" && echo "$out" | grep -q "skipped: 1/3" && ! echo "$out" | grep -q "plan token:" && ok "a step shows its plan without the token line, and no applies nothing" || no "step no: rc=$rc $out"
