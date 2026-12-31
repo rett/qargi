@@ -2290,9 +2290,29 @@ cut_push_why() {
     CW_CODE=cut-not-covering CW_ARGS=(step="$1") CW_TEXT="the cut approved the push to origin at $(dest_show "$p"), and a push to origin goes to $SD_SHOW$(dest_alike "$p" "$SD_DEST") now: plan the cut again to approve that destination"
   fi
 }
+# rel_task_gate VERB HEAD -> the task checks of the commits of $BR since release start made it. BASE is no measure for them: a merge of $BR into it by hand
+# would hide every one. TC_NOSTART: set, and a line of TC_NOTES, when the ref journal has no start of $BR, and BASE is all there is
+rel_task_gate() {
+  local rp rs from=''
+  TC_NOSTART=''
+  if [ -f "$DA_STATE/ref-journal.jsonl" ] && rp=$(git_common "$REPO"); then
+    rs=$(journal_old_keys "$REPO") || rs='[]'
+    from=$(jq -Rr --arg r "$rp" --argjson rs "$rs" --arg b "refs/heads/$BR" --arg v "$KIND:start" "$JOURNAL_REPO_JQ"' fromjson?
+      | select(type == "object" and .verb == $v and repo_here($r; $rs) and .ref == $b and (has("remote") | not) and (.new | type) == "string") | .new' \
+      "$DA_STATE/ref-journal.jsonl" 2>/dev/null | tail -n 1) || from=''
+  fi
+  if [[ $from =~ ^[0-9a-f]{40}([0-9a-f]{24})?$ ]]; then
+    # the first commit of the branch is start's own, and a check may have failed on it
+    from=$(g rev-parse -q --verify "$from^1^{commit}" 2>/dev/null) || fail "the head that release start recorded for $BR is not in the repository, so its task checks cannot be looked at from there; nothing was changed"
+  else
+    from=$BASE TC_NOSTART="the ref journal has no release start of it, so only the task checks of its commits that $BASE does not have were looked at"
+  fi
+  task_check_gate "$1" "$from" "$2" "$BR"
+  [ -z "$TC_NOSTART" ] || TC_NOTES+="  $BR: $TC_NOSTART"$'\n'
+}
 # cut_why STEP OWN_TOKEN -> sets CW_CODE (empty when the cut may stand in for this step now; else the refusal code: cut-not-covering, cut-branch-moved), CW_ARGS (the
 # fields of that code besides the verb) and CW_TEXT (what is particular: the heads, the sentence step_gate adds to the refusal). It reads what the verb has at that point:
-# h and second (push, finish), TC_REPLACED (finish), tc (site).
+# h and second (push, finish), TC_REPLACED and TC_NOSTART (finish), tc (site).
 cut_why() {
   local s=$1 tok=$2 need='' p anchor scope
   CW_CODE='' CW_ARGS=() CW_TEXT='' CW_FIX=''
@@ -2342,7 +2362,8 @@ cut_why() {
       if [ "$h" != "$anchor" ]; then CW_CODE=cut-branch-moved CW_ARGS=(ref="$BR") CW_TEXT="$BR is at ${h:0:7}, not at ${anchor:0:7} where the cut left it (the head the pull request's checks ran on): something was committed on it"
       elif [ "$(sha_of master)" != "$(cut_get .master_sha)" ]; then CW_CODE=cut-branch-moved CW_ARGS=(ref=master) CW_TEXT="master is at $(sha_of master | cut -c1-7), not at $(cut_get .master_sha | cut -c1-7) where the plan showed it"
       elif [ "$second" != "$(cut_get .second)" ]; then CW_CODE=cut-not-covering CW_ARGS=(step=finish) CW_TEXT="the second merge goes into $second, the plan said $(cut_get .second)"
-      elif [ -n "$TC_REPLACED" ]; then CW_CODE=cut-not-covering CW_ARGS=(step=finish) CW_TEXT="the lead replaced a task check of the work in $BR, which the plan of the cut did not show"; fi
+      elif [ -n "$TC_REPLACED" ]; then CW_CODE=cut-not-covering CW_ARGS=(step=finish) CW_TEXT="the lead replaced a task check of the work in $BR, which the plan of the cut did not show"
+      elif [ -n "$TC_NOSTART" ]; then CW_CODE=cut-not-covering CW_ARGS=(step=finish) CW_TEXT="$TC_NOSTART, which the plan of the cut did not show"; fi
       # the cut's push step and the origin remote must agree: finish pushes master, the second target and the tag whenever origin exists, and the plan of a cut with no push step said
       # nothing is pushed (and one with a push step, that they are pushed to origin)
       if [ -z "$CW_CODE" ]; then
@@ -3538,7 +3559,10 @@ case $verb in
     if [ -n "$GATES" ]; then gates_need "feature or release"; else [ -n "$TESTCMD" ] || die "no test_command (or release.test_command) in the answers for $PROJ: qargi project set $PROJ test_command '...'"; fi
     on=$BR; branch_exists "$BR" || on=$BASE
     h=$(sha_of "$on"); [ -n "$h" ] || die "no branch $on"
-    [ "$on" != "$BR" ] || ! branch_exists "$BASE" || task_check_gate "release verify" "$BASE" "$h" "$BR"
+    if [ "$on" = "$BR" ] && branch_exists "$BASE"; then
+      rel_task_gate "release verify" "$h"
+      [ -z "$TC_NOSTART" ] || echo "warning: $BR: $TC_NOSTART"
+    fi
     [ "$on" != "$BR" ] || rel_trailer_gate "release verify" "$h"   # under review.trailer_policy reject: no run is spent on a head that push and finish would refuse
     suite_env_prepare "qargi release verify $VER${HOTFIX:+ --hotfix}" "$on" "$h"   # the launcher's attempt and the waiver, before anything is made (verify.environment)
     busy_begin release-verify "$VER"   # from here to the end of the verb, the wait for the slot included: a second verify of this version sees it (busy_same_refuse)
@@ -3753,7 +3777,7 @@ case $verb in
       fi
       die "$second and $BR share no history (no merge base): git would refuse to merge them (unrelated histories). Usually the first release is not finished yet, and its push joins the history of master (qargi release push VERSION): finish that release first, or join them by hand. Nothing was changed"
     fi
-    task_check_gate "release finish" "$BASE" "$h" "$BR"
+    rel_task_gate "release finish" "$h"
     draft_gate "$h" master "release finish" "$BR"   # a release or hotfix branch that carries a draft (.qargi-drafts/) is not merged
     rel_trailer_gate "release finish" "$h"   # nor, under review.trailer_policy reject, one with a refused attribution line in a commit no long-lived branch holds
     site_dest; pdest=$SD_DEST pfp=$SD_FP   # the push addresses of origin (none without one): the token covers them (their fingerprint too), and they are read again right before the push

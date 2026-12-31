@@ -110,4 +110,24 @@ on release/1.4.0 back || no "setup: back"
 $REL fix 1.4.0 --record >/dev/null 2>&1; $REL verify 1.4.0 >/dev/null 2>&1
 x $REL finish 1.4.0 --plan "$cut"; is "the cut covers a check whose first command passed on a later commit" 0
 
+echo "== the branch was merged into develop by hand"
+cut 1.5.0; $DA review "done" --branch release/1.5.0 --done "grep -q absent work.txt" >/dev/null 2>&1   # it fails on the commit of start itself
+on release/1.5.0 line || no "setup: line 1.5.0"; $REL fix 1.5.0 --record >/dev/null 2>&1
+on develop git merge -q --no-ff -m "Merge by hand" release/1.5.0 || no "setup: merge into develop"; was=$(refs)
+x $REL verify 1.5.0; is "release verify still looks at its commits" 1 "refused [task-check-failed]"
+x $REL finish 1.5.0 --plan "$cut"; is "and so does the finish under the cut" 1 "refused [task-check-failed]" "grep -q absent work.txt"
+[ "$(refs)" = "$was" ] && ok "and no ref moved" || no "refs: $was / $(refs)"
+x $DA review "done" --branch release/1.5.0 --done true --why easier; [ "$rc" = 0 ] || no "setup: replace 1.5.0: $out"
+$REL verify 1.5.0 >/dev/null 2>&1 || no "setup: verify 1.5.0"
+cp "$T/s/ref-journal.jsonl" "$T/journal"
+x $REL finish 1.5.0; is "with a recorded start the plan does not speak of it" 0 "plan token: "; t=$(tok <<<"$out")
+grep -q "has no release start" <<<"$out" && no "a recorded start is said to be missing: $out" || ok "as it is there"
+jq -c 'if .verb == "release:start" and .ref == "refs/heads/release/1.5.0" then .new = "'"$(printf '0%.0s' {1..39})"'1" else . end' "$T/journal" > "$T/s/ref-journal.jsonl"
+x $REL finish 1.5.0; is "a recorded head that the repository does not have refuses" 1 "is not in the repository"
+jq -c 'select(.verb != "release:start" or .ref != "refs/heads/release/1.5.0")' "$T/journal" > "$T/s/ref-journal.jsonl"
+x $REL verify 1.5.0; is "without a recorded start release verify says from where it looked" 0 "warning: release/1.5.0: the ref journal has no release start of it"
+x $REL finish 1.5.0; is "and so does the plan" 0 "only the task checks of its commits that develop does not have were looked at" "plan token: "
+x $REL finish 1.5.0 --plan "$t" --approved go; [ "$rc" = 1 ] && [ "$(refs)" = "$was" ] && ok "which is another plan than the one with it" || no "the older token: rc=$rc $out"
+x $REL finish 1.5.0 --plan "$cut"; is "and the cut does not cover it" 1 "refused [cut-not-covering]" "has no release start"
+
 [ $fail = 0 ] && echo "task checks of a release: passed" || { echo "task checks of a release: FAILED"; exit 1; }
