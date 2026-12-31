@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Sample for tests/test_hermetic.sh, not run: seven findings of tests/hermetic_lint.py.
+# A sample for tests/test_hermetic.sh: what tests/hermetic_lint.py must find. Not run.
+# Seven lines, each a short token asserted absent from output that can hold a random temporary path.
 . tests/hermetic.sh
 ! grep -q "k1" <<<"$out"
 grep -qi warn "$T/e" && no "warned"
