@@ -247,8 +247,8 @@ H2=$T/h2; mkdir -p "$H2"
 inst2() { HOME=$H2 XDG_CONFIG_HOME=$H2/.config bash "$INSTALL" "$@"; }
 out=$(inst2 --user --copy 2>&1); rc=$?
 M=$QARGI_CONF/install.d/shared.manifest MR=$QARGI_CONF/install.d/runtime-claude-code.manifest
-{ [ "$rc" = 0 ] && [ -s "$M" ] && grep -q "^C	$H2/.local/share/qargi$" "$M" && grep -q "^C	$H2/.claude/skills/qargi-task$" "$MR" && grep -q "^C	$H2/.local/share/man/man1/qargi.1$" "$M" \
-  && grep -q "^f	$H2/.local/share/qargi/lib/install_record.py$" "$M" && grep -q "^f	$H2/.claude/skills/qargi-task/SKILL.md$" "$MR"; } \
+{ [ "$rc" = 0 ] && [ -s "$M" ] && grep -q "^C	$H2/.local/share/qargi$" "$M" && grep -q "^C	$H2/.claude/skills/qargi-task$" "$MR" && grep -q "^C	$H2/.local/share/man/man1/qargi.1	sha256:" "$M" \
+  && grep -q "^f	$H2/.local/share/qargi/lib/install_record.py	sha256:" "$M" && grep -q "^f	$H2/.claude/skills/qargi-task/SKILL.md	sha256:" "$MR"; } \
   && ok "a copy install records what it wrote in the manifests (the tool copy in the shared one, the skills in the runtime's)" || no "copy install manifest (rc=$rc): $out"
 echo mine > "$H2/.local/share/qargi/keep-me.txt"; mkdir -p "$H2/.claude/skills/mine"; echo mine > "$H2/.claude/skills/mine/SKILL.md"
 echo stray > "$H2/.local/share/man/man1/other.1"
@@ -280,6 +280,11 @@ inst2 --user --copy >/dev/null 2>&1; rc=$?
 inst2 --user --copy >/dev/null 2>&1; rc2=$?
 [ "$rc" = 0 ] && [ "$rc2" = 0 ] && ok "a copy install repeated over its own copy needs no --force" || no "repeated copy install: rc=$rc rc2=$rc2"
 
+echo mine >> "$H2/.claude/skills/qargi-task/SKILL.md"
+out=$(inst2 --user --copy 2>&1); rc=$?
+kept=$(sed -n "s#^replaced $H2/.claude/skills/qargi-task/SKILL.md (it was not what the install wrote); your version is saved: ##p" <<<"$out")
+{ [ "$rc" = 0 ] && [[ $kept == "$QARGI_STATE"/install-kept/* ]] && [ "$(tail -n 1 "$kept")" = mine ] && cmp -s "$ROOT/skills/qargi-task/SKILL.md" "$H2/.claude/skills/qargi-task/SKILL.md"; } \
+  && ok "a --copy refresh saves a file you edited in the state directory, replaces it and says where it is" || no "refresh over an edited file (rc=$rc): $out"
 echo stray > "$H2/.local/share/qargi/stray.txt"
 h0=$(find "$H2" "$QARGI_CONF/install.d" -printf '%p %y %i\n' | sort)
 out=$(inst2 --user --copy 2>&1); rc=$?

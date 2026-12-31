@@ -1037,9 +1037,9 @@ def _b64_length(size):
 
 def verify_receipts(*, broker_public, envelope, journal, held, stream, history=None, delivered=(), known=None, want=None):
     """The checks of section 12, in their order; the first failure decides the code: 1 signature, 2 schema, 3 envelope, 4 sequence (gaps filled from HISTORY),
-    5 journal, 6 delivered bytes. HELD is updated in place. A receipt that fails steps 1 to 3 is never taken, and an unreachable broker never
-    replaces the code of a failing live receipt. KNOWN pins sequences to digests; WANT is a sequence that HELD must reach. Verdict: ok, stopped-by-broker,
-    stop (send render-stop/1), or pending (the broker cannot be reached: nothing of STREAM is taken). Never raises on what the broker sent."""
+    5 journal, 6 delivered bytes. HELD is updated in place. A receipt that fails steps 1 to 3 is never taken, and a history that is malformed
+    or cannot be read whole never replaces the code of a failing live receipt. KNOWN pins sequences to digests; WANT is a sequence that HELD
+    must reach. Verdict: ok, stopped-by-broker, stop (send render-stop/1), or pending (the broker cannot be reached: nothing of STREAM is taken). Never raises on what the broker sent."""
     return _verify(broker_public=broker_public, envelope=envelope, journal=journal, held=held, stream=stream, history=history,
                    delivered=delivered, known=known, want=want)[0]
 
@@ -1107,7 +1107,7 @@ def _verify(*, broker_public, envelope, journal, held, stream, history, delivere
     def unless_bad(res):
         return result("stop", bad[1], bad[2]) if bad else res
 
-    pages = None
+    pages, whole = None, False
     if _needs_history(live, held) or (want is not None and want > top()):
         pages = []
         if history is not None:
@@ -1125,15 +1125,16 @@ def _verify(*, broker_public, envelope, journal, held, stream, history, delivere
                 try:
                     entries, nxt = _check_history_page(answer)
                 except _Malformed:
-                    return result("stop", "RECEIPT_MALFORMED")
+                    return unless_bad(result("stop", "RECEIPT_MALFORMED"))
                 pages.extend(entries)
                 if nxt is None:
+                    whole = True
                     break
                 if nxt <= frm:
-                    return result("stop", "RECEIPT_MALFORMED")
+                    return unless_bad(result("stop", "RECEIPT_MALFORMED"))
                 frm = nxt
             else:
-                return result("stop", "RECEIPT_MALFORMED")              # more pages than an envelope can hold
+                return unless_bad(result("stop", "RECEIPT_MALFORMED"))  # more pages than an envelope can hold
         pages.sort(key=lambda h: h["sequence"])
     used = False
 
@@ -1153,7 +1154,8 @@ def _verify(*, broker_public, envelope, journal, held, stream, history, delivere
                 return stopped
             why = take(r)
         if why == "GAP":
-            return result("stop", "RECEIPT_SEQUENCE_GAP", r.get("sequence"))
+            gap = result("stop", "RECEIPT_SEQUENCE_GAP", r.get("sequence"))
+            return gap if whole else unless_bad(gap)
         if why:
             return result("stop", why, r.get("sequence"))
     if pages and not used:
