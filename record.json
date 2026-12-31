@@ -1,0 +1,22 @@
+{
+ "purpose": "qargi runs a task's DONE check itself in a sandbox, and merges the task only when it passed",
+ "started": "2026-12-31T21:57:11Z",
+ "goal": "qargi runs a task's DONE check itself in a sandbox, and merges the task only when it passed",
+ "plan": "",
+ "note": "",
+ "status": "active",
+ "lead": {
+  "id": "a7bf2a62-2df1-5135-b8d3-b051b6556e4d",
+  "instance": "d58d54383df2ace617bc21e9ee9b73f8",
+  "since": "2026-12-31T21:57:11Z",
+  "worktree": "2cdb56d93550c225"
+ },
+ "renewed_at": "2026-12-31T21:57:11Z",
+ "finished_at": null,
+ "updated_by": "a7bf2a62-2df1-5135-b8d3-b051b6556e4d",
+ "record": 2,
+ "rev": 1,
+ "updated_at": "2026-12-31T21:57:11Z",
+ "feature": "task-check",
+ "project": "qargi"
+}
