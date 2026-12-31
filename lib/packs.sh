@@ -818,7 +818,7 @@ if [ "$KIND" = packs ]; then
         || die "agent update failed (custom skills were uploaded)"
       ant beta:deployments update --deployment-id "$did" --agent "$aid" </dev/null >/dev/null 2>&1 || die "agent updated but re-pointing the deployment failed"
       nv=$(ant beta:deployments retrieve --deployment-id "$did" </dev/null 2>/dev/null | jq .agent.version)
-      json_update "$REG" '.[$n].agent.version_pinned = $v' --arg n "$INST" --argjson v "$nv"
+      pinned=1; json_update "$REG" '.[$n].agent.version_pinned = $v' --arg n "$INST" --argjson v "$nv" || pinned=''   # the apply record below is owed either way
       # the apply record: what this apply gave the instance, each pack with the approved hash it was rendered from (STATE/packs/applied/INSTANCE.json,
       # mode 600), and the deployment, the agent and the version the deployment was read back to pin; qargi capability close reads it for the
       # delivery of the cloud surface, and only while the instance registered under that name is that deployment, agent and version. It is written
@@ -834,6 +834,7 @@ if [ "$KIND" = packs ]; then
               packs: (split("\n") | map(select(length > 0) | split("\t") | {kind: .[0], name: .[1], sha256: .[2]}))}' "$W/out/packs.tsv" > "$tmp" \
           && mv -f -- "$tmp" "$AP/$INST.json"; } || { rm -f -- "$tmp" "$AP/$INST.json"; exit 1; } ) \
         || { rm -f -- "$AP/$INST.json"; echo "note: the apply record $AP/$INST.json could not be written (the one there before is removed); capability close reads the cloud delivery as unknown" >&2; }
+      [ -n "$pinned" ] || fail "the packs were applied to the agent of $INST, but the pinned agent version could not be recorded in $REG"
       echo "applied; the deployment now pins agent v$nv";;
     *) usage_die "usage: packs.sh packs render|load|apply|link|unlink|check|seed|outdated|manifest ...";;
   esac
@@ -916,7 +917,7 @@ case "$VERB" in
       [ -n "$want" ] || refuse library-unapproved verb="$KIND link" name="$NAME"
       [ "$want" = "$(phash "$P")" ] || die "$NAME changed since it was approved; review and approve it: qargi $KIND seal $NAME"
       json_update "$LINKS" '.links = ((.links + [$l]) | unique)' --argjson l "$L"
-    else json_update "$LINKS" '.links = (.links | map(select(. != $l)))' --argjson l "$L"; fi
+    else json_update "$LINKS" '.links = (.links | map(select(. != $l)))' --argjson l "$L"; fi || fail "$KIND $VERB: nothing was changed: $LINKS could not be written"
     audit_log "$KIND-$VERB" "$L"; echo "$VERB: $L";;
   enable|disable)
     PRJ=${ARGS[0]:-}; ROL=${ARGS[1]:-}; N=${ARGS[2]:-}
@@ -925,7 +926,8 @@ case "$VERB" in
     cur=$(jq -c --arg r "$ROL" '.roles[$r].packs_off // []' "$DA_CONF/projects/$PRJ.json")
     if [ "$VERB" = disable ]; then new=$(jq -c --arg e "$KIND:$N" '. + [$e] | unique' <<<"$cur")
     else new=$(jq -c --arg e "$KIND:$N" 'map(select(. != $e))' <<<"$cur"); fi
-    set_off "$PRJ" "$ROL" "$new"; audit_log "$KIND-$VERB" "$PRJ $ROL $N"; echo "$PRJ/$ROL packs_off: $new";;
+    set_off "$PRJ" "$ROL" "$new" || { rc=$?; echo "qargi: $KIND $VERB: the answers of $PRJ were not changed: $DA_CONF/projects/$PRJ.json" >&2; exit "$rc"; }
+    audit_log "$KIND-$VERB" "$PRJ $ROL $N"; echo "$PRJ/$ROL packs_off: $new";;
   effective)
     # with --runtime R: what a run of the role on R selects, by the steps of the member skill selection (lib/member_skills.py), the packs
     # matched against R and never against the project's own runtime; a note on standard error says what R is to the project
@@ -970,6 +972,15 @@ case "$VERB" in
       [[ $out != nothing* ]] || continue                          # empty directories only
       out=${out%%$'\n'*}; out=${out#archive }; out=${out% *}; out=${out% *}; echo "archived $f: $out (to restore: tar -xzf $(printf %q "$out") -C AN-EMPTY-DIRECTORY, then move $KIND-$(basename "$f") from there to $f)"; kept="$kept $out"
     done
-    audit_log "$KIND-remove" "$NAME${kept:+ archived to$kept}"; rm -rf "$P" "$rec"; echo "removed $KIND $NAME";;
+    # both names go by a rename first, so an entry is there whole or gone
+    old=$(dirname "$P")/.$NAME.removed.$$
+    mv -T -- "$P" "$old" || fail "$KIND $NAME was not removed: $P could not be moved"
+    if [ -e "$rec" ] && ! mv -T -- "$rec" "$old.record"; then
+      mv -T -- "$old" "$P" || fail "$KIND $NAME is half removed: $rec could not be moved, and $P is kept as $old"
+      fail "$KIND $NAME was not removed: $rec could not be moved"
+    fi
+    audit_log "$KIND-remove" "$NAME${kept:+ archived to$kept}"
+    rm -rf -- "$old" "$old.record" || echo "qargi: note: $old is left over: delete it" >&2
+    echo "removed $KIND $NAME";;
   *) usage_die "usage: packs.sh skill|tool new|import|list|show|seal|update|link|unlink|enable|disable|effective|check|remove ...; skill accept|unaccept PROJECT NAME; skill lint DIR [--name NAME]; tool lint FILE [--draft]";;
 esac

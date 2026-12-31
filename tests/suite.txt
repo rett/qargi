@@ -567,3 +567,5 @@ fast | par | 300 | 2 | python3 tests/test_owner_first.py | tests/owner-first.jso
 full | par | 300 | 18 | bash tests/test_finish_trailers.sh read | lib/gitflow.sh lib/lib.sh lib/feature.sh lib/refusals.json
 full | par | 500 | 158 | bash tests/test_finish_trailers.sh feature | lib/gitflow.sh lib/lib.sh lib/feature.sh lib/refusals.json
 full | par | 500 | 105 | bash tests/test_finish_trailers.sh release | lib/gitflow.sh lib/lib.sh lib/release.sh lib/refusals.json
+# Verbs whose write fails: 53 cases measured 52s and 35s in a member run (not the reference machine); recorded 52s, budget ceil(52 * 1.10) = 58s.
+full | par | 300 | 58 | bash tests/test_store_fails.sh | lib/lib.sh lib/agent.sh lib/packs.sh lib/session.sh lib/provision.sh lib/project.sh
