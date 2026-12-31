@@ -172,4 +172,16 @@ chmod +x "$T/pyshim/python3"
 o=$(PATH=$T/pyshim:$PATH "$ROOT/bin/qargi" local prepare --repo "$T/r" --base main --slug hardlinked --scratch "$scr" 2>&1); rc=$?
 { [ $rc = 1 ] && grep -q "the lock $REG.lock is not a regular file of this user with one name" <<<"$o" && [ "$(cat "$T/other")" = keep ] && cmp -s "$T/reg.before" "$REG"; } \
   && ok "a prepare whose registry lock is a hard link of another file ends with exit 1, and neither file changes" || no "hard-linked registry lock: rc=$rc other=$(cat "$T/other") $o"
+# lock_check (lib/lib.sh) has one word for each state of the lock. A stat command answers the good one; where it cannot, or names the path in place of the
+# open descriptor, the word is python3's
+lock_word() { ( # STATE
+  DA_NOSETUP=1; . "$ROOT/lib/lib.sh"; d=$T/lw; rm -rf "$d"; mkdir -p "$d/bin"; cd "$d" || exit 1; p=$d/l; : > l; exec 9>>l
+  case $1 in second-name) ln l l2;; replaced|named) : > l2; mv l2 l;; removed) rm l;; link) mv l l3; ln -s l3 l;; directory) exec 9>&-; exec 9<bin; p=$d/bin;; closed) exec 9>&-;; esac
+  case $1 in no-stat) echo 'exit 1' > bin/stat;; named) printf 'for i in 1 2; do %s -c "%%f %%u %%h %%d %%i" -- "%s"; done\n' "$(command -v stat)" "$d/l" > bin/stat;; esac
+  [ ! -e bin/stat ] || { sed -i '1i #!/bin/sh' bin/stat; chmod +x bin/stat; PATH=$d/bin:$PATH; }
+  lock_check 9 "$p"
+) 2>&1; }
+o=$(for k in good no-stat second-name directory replaced named removed link closed; do printf '%s=%s ' $k "$(lock_word $k)"; done)
+[ "$o" = "good=ok no-stat=ok second-name=type directory=type replaced=gone named=gone removed=gone link=gone closed=unread " ] \
+  && ok "lock_check tells a good lock from one with a second name, replaced, removed, a link, no file or closed" || no "lock_check: $o"
 exit $fail
