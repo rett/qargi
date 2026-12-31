@@ -1420,14 +1420,18 @@ check_member_refuse() {
 # is empty). A change passes only when --plan names the token of the four rows ($PLAN_ARG) and the owner's words are given ($APPROVED). Otherwise it prints the plan and the
 # token (the last line of standard output) and the refusal on standard error, and returns 1
 check_answer_gate() {
-  local tok
+  local tok box=''
   check_rows "$3" "$PROJ_DIR/$1.json" || { echo "qargi: the checks of $1 could not be compared; nothing changed" >&2; return 1; }
   [ -n "$CHECK_CHANGES" ] || return 0
   check_member_refuse "$4" "$2" "$1"
   tok=$({ printf '%s\n%s\n' "$1" "$2"; cut -f1-3 <<<"$CHECK_ROWS"; } | plan_token --basis "project:name path:name checks:name" --verb "project $4" --target "$1:$2")
   if [ -n "$APPROVED" ] && [ -n "$tok" ] && [ "${PLAN_ARG:-}" = "$tok" ]; then return 0; fi   # an empty token is no plan: it never equals an empty --plan
+  if grep -q $'^task_check\t.*\tchanged$' <<<"$CHECK_ROWS"; then
+    box=$(python3 -I "$OWNER_PY" sandbox-shown "$3") || { echo "qargi: what the sandbox profile gives a check could not be shown; nothing changed" >&2; return 1; }
+  fi
   echo "plan: project $4 $1 $2 changes the checks of $1 (what a whole-suite run of a feature or a release runs, and the sandbox of the task check):"
   awk -F'\t' '{ if ($4 == "unchanged") printf "  %s: %s (unchanged)\n", $1, $3; else printf "  %s: %s -> %s\n", $1, $2, $3 }' <<<"$CHECK_ROWS"
+  [ -z "$box" ] || sed 's/^/  /' <<<"$box"
   echo "qargi: check-answer-unapproved: $2 would change the checks of $1 ($(awk -F'\t' '$4 == "changed" { printf "%s%s", (n++ ? ", " : ""), $1 }' <<<"$CHECK_ROWS")); a change takes a plan token and the owner's words; nothing changed" >&2
   if [ -n "$PLAN_ARG$APPROVED" ]; then echo "qargi: the plan token or the approval given does not cover this change (both --plan and --approved are needed, and the token is for these values). A set of a whole object that also changes an answer with a plan of its own is made one answer at a time" >&2; fi
   # the token is the last line of standard output, a line of its own, as for the push answers; the refusal stays on standard error

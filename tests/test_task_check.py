@@ -192,7 +192,7 @@ class Verdicts(Base):
         view = step.call_args.args[1]
         view.home = os.path.join(self.d, "home")
         with unittest.mock.patch.object(G, "SHARED_TMP", ()), unittest.mock.patch.object(G.pwd, "getpwuid", return_value=unittest.mock.Mock(pw_dir=view.home)):
-            self.assertIn(linked, G.hidden_areas(view))                                # no hidden home or /tmp above it here
+            self.assertIn(linked, G.hidden_areas(view))
 
     def test_the_command_is_run_as_a_plain_bash_line(self):
         self.assertEqual(self.check(self.run_line(done="seq 200000 | head -n 1 | grep -q 1")), 0, self.said)
