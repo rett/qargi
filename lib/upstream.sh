@@ -1,21 +1,7 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2154  # af, REPO, PROJ come from gitflow.sh (project_load)
-# A fork that follows an upstream repository. The project keeps its own changes, the overlay, on top of it; one local branch
-# (the answers' upstream.into, default upstream) carries the upstream line and nothing else. The answers name the remote
-# (upstream.remote) and the branch it follows (upstream.branch); upstream.overlay_check, optional, is a command array that
-# checks the overlay still applies or builds.
-#
-#   upstream.sh status [--project P]             fetch that one branch of that remote (the only verb that reaches the network) and say how far
-#                                                `into` is behind and ahead of it, with the newest upstream commits
-#   upstream.sh review [--limit N] [--project P] the upstream commits not yet in `into` (from the last fetch), the files each touches, and a
-#                                                mark on the ones that touch a file the overlay changed (develop since it parted from `into`)
-#   upstream.sh sync [--project P] [--plan T] [--approved W]
-#                                                fast-forward `into` to the fetched upstream branch, only as a fast-forward: a plan and a token
-#                                                first, the move journaled, nothing pushed, nothing merged into develop. Refused when `into`
-#                                                has commits of its own. With upstream.overlay_check, the command then runs on a trial merge
-#                                                of `into` into develop in a temporary worktree (the fast-forward stands either way).
-# The upstream line never meets develop directly: after a sync, cut a feature and merge the branch into it (qargi feature start
-# upstream-X, qargi feature merge upstream-X BRANCH), fix the overlay there, and let the feature land as any other.
+# upstream.sh status | review [--limit N] | sync [--plan T] [--approved W], each [--project P]: a fork that follows an upstream repository.
+# Only status reaches the network. sync fast-forwards the local branch upstream.into; the upstream line meets develop only through a feature.
 . "$(dirname "$0")/lib.sh"
 
 verb=${1:-}; shift || true
@@ -29,7 +15,7 @@ while [ $# -gt 0 ]; do
     *) usage_die "$USAGE";;
   esac
 done
-export PLAN_ARG   # need_plan reads it
+export PLAN_ARG
 case $verb in status|review|sync) ;; *) usage_die "$USAGE";; esac
 printf '%s' "$LIMIT" | grep -Eq '^[1-9][0-9]*$' || usage_die "--limit needs a positive number"
 . "$(dirname "$0")/gitflow.sh"
@@ -96,8 +82,7 @@ case $verb in
       die "$INTO carries the upstream line only; keep those commits on a branch of their own (git branch NAME $INTO) and put $INTO back on the line (git branch -f $INTO \$(git merge-base $INTO $RT)), or set upstream.into to the branch that follows upstream"
     fi
     [ -z "$H" ] || need_free_wt "$INTO"
-    # the upstream line arrives in INTO by this fast-forward, as by a merge: a path under .qargi-drafts/ it adds or changes is refused (draft-not-mergeable)
-    # before the plan, and again with a token, nothing moved; a branch made anew counts every path of the line
+    # a fast-forward brings paths in as a merge does, so drafts are refused here too; a new branch counts every path of the line
     REFUSE_MORE="the fast-forward of $INTO to $UREM/$UBR (${U:0:7}) would bring them; $INTO was not moved"
     draft_diff_gate "upstream sync" "$UREM/$UBR" "what $UREM/$UBR brings into $INTO" "${H:-$(empty_tree)}" "$U"
     # shellcheck disable=SC2034  # REFUSE_MORE is read by refuse

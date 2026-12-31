@@ -1,68 +1,25 @@
 #!/usr/bin/env python3
-"""qargi marshal handoff: the note a lead hands to a fresh session, built from stored facts only.
+"""qargi marshal handoff: the note a lead hands to a fresh session, built from stored facts only (run through lib/marshal.sh, python3 -I).
 
-  marshal_handoff.py --state S --conf C --project P --repo R --ttl N [NAME] [--as ID] [--write FILE] [--json]
-
-A lead that ends a session (after /compact, after a change a running session cannot reload, when its context is tight) runs
-this verb; the next session, in a new session or worktree and possibly on an older base, starts from the note and
-not from the lead's memory. The note has these sections: where (repository, HEAD, develop, host, whether the qargi data is on
-this host), the feature(s) (tip, whether the whole-suite result applies to the tip, the agent/* branches merged into it since it was
-cut and the unmerged ones prepared against it, with the agent branches of no open feature said once after them, commits ahead of develop), the declared gates when the project has any (tier, name, command; they replace test_command), the accepted deviations from the methodology when the project has any (methodology_accepted, apart from the open gaps), the marshal record, the packs (check summary and the launch line), the environment (the last
-`qargi env check` and `env apply` of the project, read from state/env/PROJECT.json and compared with HEAD), what to read first, and a
-fixed list of things a new session must not assume.
-
-The packs section is the project's local runtime's (models.provider of its answers for the local surface, no default: none is exit 2): the skills directory,
-the render target of the check and the launch line come from its layout (lib/providers/NAME.json through lib/provider.py). A
-provider that lacks one of them is said so in the section ("provider NAME has no FACILITY: ..."); the rest of the note stands.
-
-READ ONLY. It changes no record, no ref and no audit line, and it fetches nothing: the shared records are read from the cache
-this machine already holds (the same backend code as `marshal status`, switched to its member-run and dry-run mode, which neither fetches nor
-makes the lock file nor writes the clock cache nor the acceptance marks), and a record whose branch is gone is shown, never recorded as abandoned. The
-one thing it may write is the file named by --write: it must not exist, it is made with mode 600, and it may not lie inside a
-git work tree or inside the qargi configuration or state directory. With --write the note goes to the file and one line to stdout, and
-$STATE/handoff/PROJECT.json remembers when and where it was written (the age `qargi lead compact-check` compares with the last merge).
-With --json and --write the document is the output: it is written to standard output and flushed first, then the file is made, then the sentence goes to
-standard error, so a stdout that cannot take the document leaves no file. --json prints one object of the kind qargi-handoff (lib/kinds/qargi-handoff.json),
-checked against that file before anything is written; it says `remote` (none on the local backend, not-asked on the shared one: the handoff never fetches)
-and `backend_fallback` (true when the shared records could not be used and the local records are shown).
-A feature that this identity leads gets a "next lead" line: the claim --as-successor-of command a restarted session runs.
-
-The goal, plan, note and purpose of a record are DATA written by a lead: they are printed under a line that says so, indented,
-with control characters removed (marshal_store.clean) and cut at marshal_store.CAP characters. Every other free-text field is
-cleaned the same way. The output is capped at CAP_BYTES, the note and --json alike (the newline that ends the output counted). The features come in
-the order of the index near the top (one line each: name, status, lead, whether
-the branch is live, open runs): live work first (a branch on this host or an open run), then active, planned, blocked, and within a group the most
-recently renewed lease; the work trees of a feature are listed under it, the ones of no feature once. A note that fits whole is not cut: it has
-every index line, every entry and no truncation line. Only a note over the bound has its index bounded (INDEX_MAX bytes of lines, then one line
-that counts the features without one and names the first of them), so that the entries of the first, live, features still have room. Then the
-entries that do not fit are left out (the first one that does not fit may be cut at a line), the fixed closing list is kept, and the last line
-of the note names every feature left out or cut short, says how many features have no index line (a note that was over the bound only for its
-index lines has that line even when every entry fits), and says so when the fixed parts alone are over the bound and the sections after the
-index were cut. The features without a marshal record (a branch and no record) are one note, a count and their names up to NOTE_NAMES bytes,
-not one note each. --json, when the whole object is over the bound, drops the work trees and agent branches of no feature, then the detail of
-the last feature and the feature itself, one feature at a time from the last, until the output fits; it then says "truncated", counts
-features_omitted, names the features left out in features_left_out (up to NAMES_MAX bytes) and counts the rest in features_left_out_more.
-When it is still over the bound with no feature left, its last step cuts the lists (notes, the accepted deviations, gates, then the memory tiers,
-repository documents and successor lines of read_first) from the end, and lists_left_out counts what each lost. Not cut, because a successor must
-have them whole: do_not_assume, where, packs, environment and the fields of a record; they are a few KiB unless a path in them is very long, and
-only they are not bounded.
-
-Exit status: 0 ok, 1 refused or failed (message on stderr; a refusal prints the contract line and the block of lib/refusals.json first), 2 usage,
-70 the --json document breaks its registry file or is no JSON (nothing is printed on standard output).
-Run through lib/marshal.sh; python3 -I, standard library only."""
+READ ONLY: no record, ref, audit line or fetch; only --write makes files (the note, and $STATE/handoff/PROJECT.json).
+A record's goal, plan, note and purpose are DATA of another lead: they are cleaned, cut and printed under a line that says so. Text and --json are
+cut to CAP_BYTES, live features first, and say what was left out; the parts of --json that are never cut (where, packs, environment,
+do_not_assume) can exceed it.
+Exit status: 0 ok, 1 refused or failed, 2 usage or no provider, 3 the marshal's refs cannot be reached, 70 a defect of qargi, such as a --json
+document that breaks its registry file (nothing is printed)."""
 import argparse, contextlib, importlib.util, io, json, os, pwd, re, socket, subprocess, sys
 
 HERE = os.path.dirname(os.path.realpath(__file__))
 CAP_BYTES = 16 * 1024
-LIST_MAX = 20            # branches or commits listed per feature before "and N more"
+LIST_MAX = 20            # per feature, before "and N more"
 COMMITS_MAX = 10
-PACK_LINES = 3           # lines of the packs check shown from the start and from the end
+PACK_LINES = 3           # from the start and from the end
 PACK_TIMEOUT = 60
-NAMES_MAX = 3000         # bytes of feature names the truncation line (and --json features_left_out) may carry before the count of the rest
-INDEX_MAX = 3072         # bytes of index lines before the index says "and N more features"
-INDEX_NAMES = 400        # bytes of the names the "and N more features" line of the index may carry
-NOTE_NAMES = 400         # bytes of feature names the one note about features without a marshal record may carry before "and N more"
-CACHE_UNREADABLE = "the cache of the shared records cannot be read: "     # how a CacheDefect (lib/marshal_store.py) begins; the fallback note says it once, in its own words
+NAMES_MAX = 3000         # bytes of feature names in the truncation line and in features_left_out
+INDEX_MAX = 3072         # bytes of index lines
+INDEX_NAMES = 400        # bytes of names in the index's "and N more features" line
+NOTE_NAMES = 400         # bytes of names in the note about features without a marshal record
+CACHE_UNREADABLE = "the cache of the shared records cannot be read: "     # how a CacheDefect (lib/marshal_store.py) begins; the fallback note says it in its own words
 STATUS_RANK = {"active": 0, "planned": 1, "blocked": 2, "verifying": 3, "released": 4}
 DO_NOT_ASSUME = (
     "An approval you were told about was for one action and is used up. The owner's lasting rules are not in this note: run qargi prefs show, or qargi role card lead.",
@@ -81,7 +38,6 @@ _SE = None
 
 
 def gt():
-    """lib/gates.py (the declared gates and their identity), loaded by path."""
     global _GT
     if _GT is None:
         spec = importlib.util.spec_from_file_location("gates", os.path.join(HERE, "gates.py"))
@@ -91,7 +47,6 @@ def gt():
 
 
 def se():
-    """lib/suite_env.py (the verify.environment declaration and its id), loaded by path."""
     global _SE
     if _SE is None:
         spec = importlib.util.spec_from_file_location("suite_env", os.path.join(HERE, "suite_env.py"))
@@ -102,7 +57,7 @@ def se():
 
 
 def ms():
-    """lib/marshal_store.py, loaded by path (python -I does not put this directory on sys.path)."""
+    """Loaded by path: python -I does not put this directory on sys.path."""
     global _MS
     if _MS is None:
         spec = importlib.util.spec_from_file_location("marshal_store", os.path.join(HERE, "marshal_store.py"))
@@ -113,7 +68,6 @@ def ms():
 
 
 def pv():
-    """lib/provider.py, loaded by path (python -I does not put this directory on sys.path)."""
     global _PV
     if _PV is None:
         spec = importlib.util.spec_from_file_location("provider", os.path.join(HERE, "provider.py"))
@@ -124,7 +78,6 @@ def pv():
 
 
 def rn():
-    """lib/packs_render.py (where the render of a project for a runtime is), loaded by path."""
     global _RN
     if _RN is None:
         spec = importlib.util.spec_from_file_location("packs_render", os.path.join(HERE, "packs_render.py"))
@@ -138,12 +91,10 @@ def clean(s):
 
 
 def line(s, n=200):
-    """One printable line of free text: cleaned, newlines folded, cut."""
     return " ".join(clean(s if isinstance(s, str) else str(s)).split())[:n]
 
 
 def git(repo, *args):
-    """stdout of a git command in repo, or None on failure. No terminal prompt, no pager, no optional lock."""
     if not repo:
         return None
     env = dict(os.environ, GIT_TERMINAL_PROMPT="0", GIT_OPTIONAL_LOCKS="0")
@@ -161,7 +112,7 @@ def sha_of(repo, ref):
 
 
 def head_of(path):
-    """{path, branch, detached, sha} of the work tree at path, or None when it is not one."""
+    """None when path is not a work tree."""
     if not path or not os.path.isdir(path):
         return None
     top = git(path, "rev-parse", "--show-toplevel")
@@ -172,10 +123,7 @@ def head_of(path):
     return {"path": clean(top.strip()), "branch": clean(sym.strip()) if sym else "", "detached": sym is None and bool(sha), "sha": sha}
 
 
-# ---- the facts -----------------------------------------------------------------------------------------------------
-
 def os_host():
-    """This machine's host name, for the note's `where` only (a local note: no shared record carries it)."""
     try:
         return socket.gethostname()
     except OSError:
@@ -183,7 +131,6 @@ def os_host():
 
 
 def os_user():
-    """The OS user of this session, for the note's `where` only."""
     try:
         return pwd.getpwuid(os.getuid()).pw_name
     except (KeyError, OSError):
@@ -191,9 +138,8 @@ def os_user():
 
 
 def read_only_backend(M, a):
-    """The backend of the project read like a member run reads it, and like a dry run: no fetch, no lock file made, no write of the clock cache or of the acceptance marks.
-    RefsBackend.__init__ has worked out `persist` from the environment by now, so the three are set together here: member (no fetch), dry (repo_lock opens an existing
-    lock file shared and makes none) and persist off (settle and observed write nothing)."""
+    """Read as a member run and a dry run do: member (no fetch), dry (no lock file made), persist off (no clock cache or acceptance marks written). Set together
+here, since RefsBackend.__init__ has already worked persist out from the environment."""
     be = M.choose_backend(a)
     if be.refs:
         be.member, be.dry, be.persist = True, True, False
@@ -201,9 +147,7 @@ def read_only_backend(M, a):
 
 
 def env_id_of(answers, state, project):
-    """The id of the project's verify.environment as lib/gitflow.sh suite_env_load gives it to verified() (SUITE_ENV_ID): "" when the setting is off, when the
-    declaration is invalid, or when the file of accepted declarations cannot be read (status goes on as if the setting were off); otherwise the id of the
-    normalised declaration, whether or not it is the accepted one."""
+    """As SUITE_ENV_ID of lib/gitflow.sh: "" also when the declaration is invalid or the accepted ones cannot be read."""
     verify = answers.get("verify")
     decl = verify.get("environment") if isinstance(verify, dict) else None
     try:
@@ -218,8 +162,7 @@ def env_id_of(answers, state, project):
 
 
 def suite_of(state, project, test_cmd, name, tip, env_id=""):
-    """What `feature verify` recorded for feature/NAME (the file lib/gitflow.sh rec() names), judged as `feature status` does: the run counts only when it ran
-    the project's current test command under the current verify.environment id (env_id, "" when off), as verified() selects."""
+    """Judged as `feature status` does: the run counts only for the current test command and verify.environment id."""
     p = os.path.join(state, "releases", "%s-feature_%s.json" % (project, name))
     try:
         with open(p) as f:
@@ -245,10 +188,8 @@ def suite_of(state, project, test_cmd, name, tip, env_id=""):
 
 
 def branches(repo, name, bases):
-    """-> (the agent/* branches merged into feature/NAME since it was cut from develop, [(unmerged agent/* branch prepared against it,
-    commits ahead of the feature)]). bases is {agent branch: the base its run was prepared against} from the lead's registry: an unmerged
-    branch is this feature's only when its base is feature/NAME (the others are listed once, unattributed). A merged branch that develop
-    held before the feature was cut (an ancestor of their merge base) is history, not this feature's."""
+    """(merged agent/* branches, [(unmerged one, commits ahead)]). An unmerged branch is this feature's only when the registry gives it as its base; a merged one that
+develop held before the feature was cut is history."""
     ref = "refs/heads/feature/" + name
     fmt = "--format=%(refname:short)"
     floor = (git(repo, "merge-base", "refs/heads/develop", ref) or "").strip()
@@ -264,7 +205,7 @@ def branches(repo, name, bases):
 
 
 def worktree_list(repo):
-    """[{path, branch}] of every work tree of the repository (branch "" for a detached one), from `git worktree list --porcelain`."""
+    """branch is "" for a detached work tree."""
     out, res, cur = git(repo, "worktree", "list", "--porcelain") or "", [], None
     for ln in out.splitlines() + [""]:
         if ln.startswith("worktree "):
@@ -278,8 +219,7 @@ def worktree_list(repo):
 
 
 def worktree_owner(branch, bases):
-    """The feature a work tree on this branch belongs to: feature/NAME is NAME's; an agent/ branch is the feature its run was prepared
-    against (the registry's base). None for any other branch."""
+    """By the registry's base for an agent/ branch; None for any other branch."""
     if branch.startswith("feature/"):
         return branch[len("feature/"):]
     base = bases.get(branch, "")
@@ -289,13 +229,10 @@ def worktree_owner(branch, bases):
 
 
 def open_runs(f):
-    """The task runs of a feature that are neither cleaned nor closed."""
     return [t for t in f["tasks"] if not t["cleaned"] and not t.get("closed")]
 
 
 def order_key(f):
-    """Live work first (a branch on this host or an open run), then by status (active, planned, blocked, ...), then the most recently
-    renewed lease, then the name."""
     mins = f["record"]["minutes_since_renewal"]
     return (0 if f["branch_exists"] or open_runs(f) else 1, STATUS_RANK.get(f["record"]["status"], 9),
             mins if isinstance(mins, (int, float)) and not isinstance(mins, bool) else float("inf"), f["name"])
@@ -319,7 +256,7 @@ def feature_facts(M, ctx, name, test_cmd, state, project, repo, cache, bases, en
             out = git(repo, "log", "--format=%h %s", "-n", str(COMMITS_MAX), "refs/heads/develop..%s" % ref) or ""
             f["commits"] = [line(ln, 120) for ln in out.splitlines()]
         f["agent_merged"], f["agent_unmerged"] = branches(repo, name, bases)
-    ld = {k: line(v, 128) for k, v in d["lead"].items()} if d["lead"] else None     # one line each: a record is data, a newline could forge a heading
+    ld = {k: line(v, 128) for k, v in d["lead"].items()} if d["lead"] else None     # one line each: a record is data, and a newline could forge a heading
     f["record"] = {k: d[k] for k in ("status", "lease", "minutes_since_renewal", "ttl_minutes", "rev", "ghost", "finished_at")}
     f["record"]["updated_by"] = line(d["updated_by"], 128)
     f["record"]["lead"] = ld
@@ -336,7 +273,7 @@ def feature_facts(M, ctx, name, test_cmd, state, project, repo, cache, bases, en
 
 
 def memory_facts(answers, project, repo):
-    """Where the project's memory tiers are and which index files exist: paths only, never contents."""
+    """Paths only, never contents."""
     sys.path.insert(0, HERE)
     try:
         import tiers
@@ -360,14 +297,13 @@ def memory_facts(answers, project, repo):
 
 
 def packs_facts(state, project, repo, qargi_bin, name):
-    """The packs of the project as its provider (name) lays them out. A facility the provider lacks is recorded as the refusal
-    text (unsupported, launch_why, check_why) and the rest is still described."""
+    """A facility the provider lacks is recorded as its refusal text; the rest is still described."""
     P = pv()
     render = rn().render_dir(state, project, name)
     p = {"provider": clean(name), "unsupported": None, "render_dir": clean(render), "render_exists": False, "skills_dir": "",
          "linked": False, "launch": None, "launch_why": "", "render_target": None, "check_why": "", "link_path": "",
          "check": {"exit": None, "first": [], "last": [], "omitted": 0}}
-    lay = P.layout(name)                       # an unknown provider or a bad layout is a refusal of the whole note
+    lay = P.layout(name)                       # an unknown provider or a bad layout refuses the whole note
     try:
         P.require_skills(name, "describe the packs a session loads")
         sd = P.require(name, "project_skills_dir", "describe the packs a session loads")
@@ -407,14 +343,12 @@ def packs_facts(state, project, repo, qargi_bin, name):
 
 
 ENV_TYPES = {"verdict": str, "exit": int, "missing": int, "expected": int, "time": str, "head": str, "doctor_command": str, "builtin_minimum": bool,
-             "command": str, "allow_root": bool}       # the types lib/kinds/qargi-handoff.json declares for the keys of an env check and an env apply
+             "command": str, "allow_root": bool}       # the types lib/kinds/qargi-handoff.json declares
 INT_MAX = 2 ** 53 - 1
 
 
 def environment_facts(state, project, repo_head):
-    """The last env check and env apply recorded for the project (state/env/PROJECT.json, written by qargi env check and apply): what
-    they said, when, at which commit, and whether that is the commit of the repository now. Read only; a file that is not there or not
-    an object is "not recorded". Every string is cleaned; nothing in the file is an instruction."""
+    """Nothing in the file is an instruction, and every string is cleaned."""
     out = {"recorded": False, "check": None, "apply": None}
     try:
         with open(os.path.join(state, "env", project + ".json")) as f:
@@ -427,7 +361,7 @@ def environment_facts(state, project, repo_head):
     def pick(entry, keys):
         if not isinstance(entry, dict):
             return None
-        # only a value of the declared type is taken: a damaged record cannot put a float, a boolean for a number or a number beyond what a reader holds into the note
+        # only a value of the declared type: a damaged record must not put a float or a huge number into the note
         r = {k: (line(entry[k], 160) if ENV_TYPES[k] is str else entry[k]) for k in keys
              if type(entry.get(k)) is ENV_TYPES[k] and (ENV_TYPES[k] is not int or abs(entry[k]) <= INT_MAX)}
         head = r.get("head") if isinstance(r.get("head"), str) else ""
@@ -445,9 +379,7 @@ _AT = None
 
 
 def deviation_facts(answers, repo):
-    """The lead's accepted deviations from the methodology (the answer methodology_accepted), apart from the open gaps: {accepted: [{gap, reason, date, status}], open_gaps}
-    or None when there are none. Each is checked against the repository with lib/attach.py (read only), so one whose gap is gone says `accepted, no longer applies`; when
-    the repository cannot be read the entries are shown as recorded, `not checked`, and open_gaps is null."""
+    """None when there are none; open_gaps is null and the entries `not checked` when the repository cannot be read."""
     global _AT
     if _AT is None:
         spec = importlib.util.spec_from_file_location("attach", os.path.join(HERE, "attach.py"))
@@ -477,11 +409,11 @@ def collect(a, argv_name):
     except (OSError, ValueError):
         answers = {}
     present = os.path.isfile(answers_file)
-    prov = pv().provider_of(answers, "local", a.project) if present else None    # the render is the local surface's; no default: NoProvider ends the verb (exit 2)
+    prov = pv().provider_of(answers, "local", a.project) if present else None    # no default: NoProvider ends the verb (exit 2)
     test_cmd = answers.get("test_command") or ""
     gates, gate_rows = answers.get("gates"), []
     if gates and not gt().problems(gates):
-        test_cmd = gt().identity(gates, ["feature"])    # with declared gates the record's command is their identity, as `feature verify` writes it (lib/gates.py)
+        test_cmd = gt().identity(gates, ["feature"])    # with declared gates a record's command is their identity
         gate_rows = [{"tier": g["tier"], "name": line(g["name"], 80), "command": line(g["command"], 200)} for g in gt().select(gates, ["feature", "release"])]
     env_id = env_id_of(answers, a.state, a.project)
     repo = a.repo if a.repo and os.path.isdir(a.repo) else ""
@@ -498,7 +430,7 @@ def collect(a, argv_name):
         fallback = True
         notes.append("the marshal switch cannot be used (%s): the local records of this host are shown" % line(str(e), 200))
     ctx = M.Ctx(ns, be)
-    backend_note = None             # what the backend chosen says of itself; dropped when the records are read from the local ones after all (a note says only what was read)
+    backend_note = None             # dropped when the local records are read after all: a note says only what was read
     if be.refs:
         backend_note = ("the shared marshal is on (remote %s): the records are read from the cache this host already holds and nothing is fetched; "
                         "`qargi marshal status NAME` asks the remote" % line(be.remote, 60))
@@ -535,9 +467,9 @@ def collect(a, argv_name):
             raise
         why = str(e)
         if isinstance(e, M.CacheDefect):
-            why = why.removeprefix(CACHE_UNREADABLE)       # the note already says the shared records cannot be read
+            why = why.removeprefix(CACHE_UNREADABLE)
         if backend_note in notes:
-            notes.remove(backend_note)                     # it described the shared cache, which is not what is shown now
+            notes.remove(backend_note)
         notes.append("the shared records cannot be read (%s): the local records of this host are shown" % line(why, 200))
         fallback = True
         ns.backend = "local"
@@ -545,7 +477,6 @@ def collect(a, argv_name):
         names = get_features(ctx)
     cache, bases = {}, M.agent_bases(ctx)
     feats = sorted((feature_facts(M, ctx, n, test_cmd, a.state, a.project, repo, cache, bases, env_id) for n in names), key=order_key)
-    # a work tree is listed under the feature it belongs to; the ones of no feature once, at the project level
     wts_other = []
     for w in (worktree_list(repo) if repo else []):
         owner = worktree_owner(w["branch"], bases)
@@ -559,7 +490,7 @@ def collect(a, argv_name):
         notes.append("no open feature in the local cache of the shared records; the remote was not asked")
     notes += sorted({line(x, 300) for n in names for x in M.finish_waits(ctx, n)})
     norec = [f["name"] for f in feats if not f["record"]["has_record"]]
-    if norec:           # one note for all of them, in the order of the entries: the names up to NOTE_NAMES bytes, then the count of the rest
+    if norec:
         shown, used = [], 0
         for n in norec:
             used += len(n.encode()) + 1
@@ -582,8 +513,6 @@ def collect(a, argv_name):
             "do_not_assume": list(DO_NOT_ASSUME), "notes": notes, "truncated": False}
 
 
-# ---- the text ------------------------------------------------------------------------------------------------------
-
 def head_text(h):
     if not h:
         return "not a work tree"
@@ -603,14 +532,12 @@ def more(items, n=LIST_MAX):
 
 
 def index_rows(F):
-    """The index line of every feature, in the order of the entries: name, status, lead, live branch, open runs."""
     return ["  %s  status %s  lead %s  branch %s  open runs %d" % (f["name"], f["record"]["status"] + (" (branch gone)" if f["record"]["ghost"] else ""),
                                                                  f["record"]["lead"]["id"] if f["record"]["lead"] else "none", "yes" if f["branch_exists"] else "no", len(open_runs(f)))
             for f in F["features"]]
 
 
 def index_shown(rows):
-    """How many of the index lines fit the budget (INDEX_MAX bytes): the first ones, which are the live work."""
     used = 0
     for i, r in enumerate(rows):
         used += len(r.encode()) + 1
@@ -620,14 +547,11 @@ def index_shown(rows):
 
 
 def index_cut(F):
-    """How many features have no line in the index (the last ones in the order)."""
     return len(F["features"]) - index_shown(index_rows(F))
 
 
 def index_lines(F, bounded=True):
-    """One line per feature, in the order of the entries. Bounded: only while they fit INDEX_MAX bytes, then one line that counts the features
-    without one and names the first of them (INDEX_NAMES bytes). Written before the entries; the last line of a note whose index was cut says
-    how many features have no line. Not bounded: every line (the note that fits whole is not cut)."""
+    """bounded=False: every line, for a note that fits whole."""
     L = ["== index (one line per feature, live work first; the entries below follow this order)"]
     rows = index_rows(F)
     n = index_shown(rows) if bounded else len(rows)
@@ -675,7 +599,6 @@ def head_lines(F, bounded=True):
 
 
 def entry_lines(f):
-    """The entry of one feature: branch facts, its own work trees, its task runs, the overlap."""
     L = []
     A = L.append
     A("feature %s" % f["name"])
@@ -700,7 +623,6 @@ def entry_lines(f):
                 A("    and %d more" % (f["ahead"] - len(f["commits"])))
     for wt in f["worktrees"][:LIST_MAX]:
         A("  worktree: %s on %s" % (wt["path"], wt["branch"]))
-    # the open task runs one each, as the registry and the run directory say they stand; the cleaned ones (no open task) on one line
     opened, cleaned = [t for t in f["tasks"] if not t["cleaned"] and not t.get("closed")], [t for t in f["tasks"] if t["cleaned"]]
     closed = [t for t in f["tasks"] if t.get("closed")]
     for t in opened[:COMMITS_MAX]:
@@ -717,7 +639,6 @@ def entry_lines(f):
 
 
 def middle_lines(F):
-    """What follows the entries: the work trees of no feature, the unattributed agent branches, the gates, the deviations, the opening of the record section."""
     L = []
     A = L.append
     wo, wm = more(F["worktrees_unattributed"])
@@ -751,8 +672,7 @@ def middle_lines(F):
 
 
 def record_lines(f, instance=None):
-    """The marshal record of one feature; its goal, plan and note are data, printed under the DATA line. `instance` is this machine's instance id: a lead that holds it is
-    `this instance`, any other is shown by the first 12 characters of its own (no label is pushed)."""
+    """Goal, plan and note are printed under the DATA line. instance: this machine's id, shown as `this instance`."""
     L = []
     A = L.append
     r = f["record"]
@@ -779,7 +699,6 @@ def record_lines(f, instance=None):
 
 
 def rest_lines(F):
-    """The sections after the record: packs, environment, read first."""
     L = []
     A = L.append
     A("")
@@ -869,9 +788,7 @@ def more_names(n):
 
 
 def truncation_line(left, cut, sections=False, noindex=0):
-    """The last line of a cut note: the features left out and the ones cut short, by name (bounded: past NAMES_MAX bytes of names it counts
-    the rest), how many features the index has no line for, and, when the fixed parts alone are over the bound, that the sections after the
-    index were cut too."""
+    """sections: the fixed parts alone were over the bound, so the sections after the index were cut too."""
     def names(ns):
         out, used = [], 0
         for i, n in enumerate(ns):
@@ -895,7 +812,6 @@ def size(lines):
 
 
 def take(lines, room):
-    """The first lines that fit in room bytes."""
     out = []
     for x in lines:
         room -= len(x.encode()) + 1
@@ -906,16 +822,8 @@ def take(lines, room):
 
 
 def render_text(F):
-    """The note within CAP_BYTES. The fixed parts (where, the index, the sections after the entries, the notes, the closing list) are always
-    written; the entries and records of the features come in the order of the index while they fit. The whole note is made first, with every
-    index line: a note that fits is returned as it is, not cut and with no truncation line. Only a note over the bound has its index bounded
-    (INDEX_MAX bytes of lines, then one line that counts the rest), so that the entries of the first, live, features still have room. The first entry
-    that does not fit is cut at a line, the ones after it are left out, and the last line of the note names both (names only: the reader
-    asks for each with a per-feature handoff) and says how many features have no index line; a note that was over the bound only for its
-    index lines has that line even when every entry fits. The number of whole entries is the largest one for which the entries and the line that names the rest, made
-    for exactly that rest, fit: the length of the line depends on which names are left (past NAMES_MAX bytes a shorter list of names can print
-    more of them than a longer one), so it is measured and never estimated, and a feature that fits is never dropped for the sake of the line.
-    Only when the fixed parts alone are over the bound are the sections after the index cut, and the line says so."""
+    """The note within CAP_BYTES. One that fits whole is not cut; over the bound the index is bounded, then the last entries go. The closing list is always kept.
+The truncation line's length depends on the names left (a shorter list can print more of them), so each step is measured, never estimated."""
     mid, rest, tail, closing = middle_lines(F), rest_lines(F), notes_lines(F), closing_lines(F)
     feats = F["features"]
     names = [f["name"] for f in feats]
@@ -931,30 +839,26 @@ def render_text(F):
     def done(lines, line_):
         return "\n".join(lines + ["", line_]) + "\n"
 
-    # the whole note, with every index line, is made first: a note that fits is not cut and has no truncation line
     head = head_lines(F, bounded=False)
     if size(build([], [])) + cum[-1] <= CAP_BYTES:
         return "\n".join(build(ents, recs)) + "\n"
-    # over the bound: the index is bounded too, so that the entries of the first, live, features still have room
     head, ni = head_lines(F), index_cut(F)
     tl = lambda left, cut, sections=False: truncation_line(left, cut, sections, ni)
     fixed = size(build([], []))
     if ni and fixed + cum[-1] + size(["", tl([], [])]) <= CAP_BYTES:
-        return done(build(ents, recs), tl([], []))      # every entry fits; only the index was cut
-    # not everything fits: the most whole entries that fit with the line that names the rest
+        return done(build(ents, recs), tl([], []))
     top = max(i for i in range(len(feats)) if fixed + cum[i] <= CAP_BYTES) if fixed <= CAP_BYTES else -1
     for n in range(top, -1, -1):
         if fixed + cum[n] + size(["", tl(names[n:], [])]) <= CAP_BYTES:
             break
     else:
-        # the fixed parts alone are over the bound: cut them in front of the closing list, and say every feature was left out
+        # the fixed parts alone are over the bound: cut in front of the closing list
         line_ = tl(names, [], sections=True)
         keep = head + mid + rest + [""] + tail
         lines = take(keep, CAP_BYTES - size(closing) - size(["", line_]))
-        if len(lines) == len(keep):         # nothing was cut but the entries: the line need not say more
+        if len(lines) == len(keep):         # only the entries were cut
             line_ = tl(names, [])
         return done(lines + closing, line_)
-    # the next entry is cut at a line when a part of it fits with the line that says it was cut
     E, R, left, cut = ents[:n], recs[:n], names[n:], []
     line_ = tl(left, cut)
     room = CAP_BYTES - fixed - cum[n] - size(["", tl(names[n + 1:], [names[n]])])
@@ -966,16 +870,12 @@ def render_text(F):
     return done(build(E, R), line_)
 
 
-# The lists of --json that are cut as the last step, most expendable first. A path is (key, subkey or None). The do_not_assume list, where,
-# packs, environment and the integrity fields are never cut: a successor must have them whole.
+# most expendable first; do_not_assume, where, packs, environment and the integrity fields are never cut: a successor must have them whole
 CUT_LISTS = (("notes", None), ("deviations", "accepted"), ("gates", None), ("read_first", "memory"), ("read_first", "repo_docs"), ("read_first", "successor"))
 
 
 def cut_lists(G, dump):
-    """G (the object with its features already dropped) with its CUT_LISTS cut from the end until the output, with its newline, is within
-    CAP_BYTES: the most expendable list loses its items first, the ones that are kept are the longest prefixes that fit. lists_left_out says
-    how many items of each list were left out. Returns the text; when even the emptied lists leave it over the bound it is returned as it is
-    (what stays is the whole fixed part: where, packs, environment, do_not_assume, the paths and text in them)."""
+    """May still be over CAP_BYTES when the parts that are never cut are."""
     G = dict(G)
     if isinstance(G.get("deviations"), dict):
         G["deviations"] = dict(G["deviations"])
@@ -1005,7 +905,7 @@ def cut_lists(G, dump):
         return render()
     for path in reversed(list(holders)):            # the most important list gets its room first
         full = holders[path]
-        lo, hi = 0, len(full)                        # lo always fits (it was rendered): the answer is the last length found that fits
+        lo, hi = 0, len(full)                        # lo always fits: the answer is the last length found that fits
         while lo < hi:
             mid = (lo + hi + 1) // 2
             put(path, full[:mid])
@@ -1018,8 +918,7 @@ def cut_lists(G, dump):
 
 
 def json_text(M, F):
-    """The text of --json: the object cut to its size by render_json, and checked against the registry file of qargi-handoff before anything is printed or written
-    (a value that is no JSON, or one the document does not allow, is a defect: exit 70, no document)."""
+    """A document that breaks its registry file is a defect: exit 70, nothing printed."""
     try:
         text = render_json(F)
     except (ValueError, TypeError) as e:
@@ -1028,38 +927,28 @@ def json_text(M, F):
 
 
 def render_json(F):
-    """The JSON within CAP_BYTES, the newline that ends it counted. What no feature owns goes first (the work trees and the agent branches of
-    no feature), then the features from the last: the detail of the last feature (commits, tasks, work trees, overlap), then the feature
-    itself, before any earlier feature is touched, so the first, live, features keep their own tasks and work trees as long as anything else
-    can go. The features dropped are named in features_left_out up to NAMES_MAX bytes; features_left_out_more counts the rest and
-    features_omitted all of them. The size of each step is computed from the sizes of the features, which are added up (a whole feature is
-    serialized once; the stripped last feature again at its own step), not by printing the whole object for each step; the text is made once,
-    for the first step that fits. Only when even no feature is left and the object is still over the bound are the remaining lists cut
-    (cut_lists: the notes, the accepted deviations, the gates, then the memory tiers, repository documents and successor lines of read_first),
-    and lists_left_out counts what each lost. Not cut: do_not_assume, where, packs, environment and the fields of the record, which a successor
-    needs whole."""
+    """The JSON within CAP_BYTES: what no feature owns goes first, then the features from the last, each one's detail before the feature itself, then cut_lists.
+The size of each step is added up from the features' sizes, not found by printing the whole object each time."""
     dump = lambda d: json.dumps(d, indent=1, allow_nan=False)
     if len(dump(F)) + 1 <= CAP_BYTES:
         return dump(F) + "\n"
-    F = dict(F, truncated=True)         # a copy: the caller's object (the handoff record is made from it) keeps every feature
+    F = dict(F, truncated=True)         # a copy: the handoff record is made from the caller's object, which keeps every feature
     for k in ("worktrees_unattributed", "agent_unattributed"):
         if len(dump(F)) + 1 > CAP_BYTES:
             F[k] = []
     feats = F["features"]
     names = [f["name"] for f in feats]
     base = len(dump(dict(F, features=[]))) + 1
-    # as an item of the list at depth 2 each line of a feature has two more spaces; the list itself adds "[", a newline, ",\n" between the
-    # items and a newline and " ]" at the end, where the empty list had "[]"
+    # at depth 2 each line has two more spaces, and a filled list adds its brackets, newlines and separators where the empty one had "[]"
     def item(f):
         t = dump(f)
         return len(t) + 2 * (t.count("\n") + 1)
     bare = lambda f: dict(f, commits=[], tasks=[], worktrees=[], overlap={})
-    pre = [0]                       # pre[m]: the bytes of the first m features whole
+    pre = [0]                       # the bytes of the first m features whole
     for f in feats:
         pre.append(pre[-1] + item(f))
 
     def left_out(m):
-        """features_omitted, features_left_out and features_left_out_more as the features from m on are dropped (bounded by NAMES_MAX)."""
         out, used = [], 0
         for n in names[m:]:
             used += len(json.dumps(n)) + 4
@@ -1072,7 +961,6 @@ def render_json(F):
         return d
 
     def cost(m, stripped):
-        """The size of the output with the first m features (the last one without its detail when stripped) and the ones after them left out."""
         body = pre[m] - (item(feats[m - 1]) - item(bare(feats[m - 1])) if stripped else 0)
         extra = len(dump(left_out(m))) - 2 if m < len(names) else 0       # the keys added at the end of the object
         return base + extra + (body + 2 * m + 1 if m else 0)
@@ -1089,26 +977,22 @@ def render_json(F):
         for stripped in (False, True):
             if cost(m, stripped) <= CAP_BYTES:
                 out = make(m, stripped)
-                if len(out.encode()) <= CAP_BYTES:       # the computed size is exact; this is the check of what is printed
+                if len(out.encode()) <= CAP_BYTES:       # checked on what is printed, though the computed size is exact
                     return out
-    G = dict(F, features=[])                            # no feature fits: the last step cuts the lists
+    G = dict(F, features=[])
     if names:
         G.update(left_out(0))
     return cut_lists(G, dump)
 
 
-# ---- --write -------------------------------------------------------------------------------------------------------
-
 def in_member_run(*where):
-    """True when the current directory, the shell's $PWD (a link may lead elsewhere), or any of the paths given (the file to write, the
-    repository) is at or below a directory `qargi local prepare` made: a member's run. The working directory alone is not enough: a
-    member can `cd` out of its run, or name a file elsewhere."""
+    """Also by $PWD and by the paths given: a member can `cd` out of its run or name a file elsewhere."""
     R = ms().refs_mod()
     return any(R.in_member_run(w) for w in (None, os.environ.get("PWD") or None) + tuple(w for w in where if w))
 
 
 def write_refusal(path, conf, state, repo=""):
-    """Why the note may not be written to path, or None."""
+    """None when it may."""
     if in_member_run(os.path.dirname(os.path.abspath(path)) or ".", repo):
         return "marshal handoff --write is not available in a member run: a member returns its findings in its task output"
     if os.path.lexists(path):
@@ -1144,9 +1028,7 @@ def write_note(path, text):
 
 
 def record_written(a, M, F, text):
-    """Remember when and where the last note was written ($STATE/handoff/PROJECT.json: epoch, file, features), so that `qargi lead compact-check`
-    can say the note is older than the last merge. The one thing besides the note itself that a --write leaves behind; failing to write it is not
-    a failure of the note."""
+    """For `qargi lead compact-check`, which compares it with the last merge; failing to write it does not fail the note."""
     d = os.path.join(a.state, "handoff")
     try:
         os.makedirs(d, mode=0o700, exist_ok=True)
@@ -1161,8 +1043,7 @@ def record_written(a, M, F, text):
 
 
 def main(argv):
-    # flags are single-quoted: tests/test_help.py treats a double-quoted option string as a user-facing option that commands.py must
-    # describe; --state, --conf, --repo and --ttl are only passed by lib/marshal.sh
+    # single-quoted flags: tests/test_help.py takes a double-quoted option string for a user-facing option that commands.py must describe
     p = argparse.ArgumentParser(prog="marshal_handoff.py", allow_abbrev=False)   # no --wri for --write: the guard reads the option by its full name
     p.add_argument("name", nargs="?")
     p.add_argument('--state', required=True)
@@ -1189,19 +1070,18 @@ def main(argv):
                 write_note(a.write, text)
             except OSError as e:
                 if a.json:
-                    # the document is on standard output already: a refusal promises an empty standard output, so this is a plain sentence and exit 1 (write_refusal
-                    # catches what can be known before the document is printed)
+                    # the document is printed already, and a refusal promises an empty standard output: so a plain sentence and exit 1
                     print("qargi: cannot write %s: %s (the document was printed on standard output; no file was made)" % (a.write, e.strerror or e), file=sys.stderr)
                     return 1
                 raise M.Refuse("cannot write %s: %s" % (a.write, e.strerror or e), "marshal-handoff-file")
             record_written(a, M, F, text)
-            # with --json the document is the output, so the sentence goes to standard error, after the file is made
+            # with --json standard output holds the document alone
             print("wrote %s (%d bytes, mode 600); read it, add your own lines marked as the lead's addition, and give it to the new session" % (a.write, len(text.encode())),
                   file=sys.stderr if a.json else sys.stdout)
         elif not a.json:
             sys.stdout.write(text)
     except M.Refuse as e:
-        M.report_refusal(e, a, "marshal handoff")        # the contract line and the block, then the sentence; the status is the exception's
+        M.report_refusal(e, a, "marshal handoff")
         return 3 if isinstance(e, M.Unreachable) else 1
     except M.Defect as e:
         print("qargi: defect: %s" % e, file=sys.stderr)

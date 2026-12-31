@@ -1,31 +1,8 @@
 #!/usr/bin/env python3
 """The one strict reader of a skill's front matter, and the check of a skill directory built on it.
 
-  skill_meta.py check DIR [--name NAME] [--json]
-
-checks the skill in DIR under the intended pack name NAME (default: the base name of DIR; an import stages a pack under another directory name, so
-it names the pack). It prints one line per finding, `FAIL FILE:LINE [RULE] text` or `NOTE ...`, and a last line with the counts; with --json it
-prints the document of the kind qargi-skill-check instead. Exit 0 when no finding fails (a NOTE is no failure), 1 when one does, 2 on a usage error.
-
-The front matter is the block between the first line of SKILL.md, which is `---`, and the next line that is `---`; no closing line fails. The
-reader takes a portable subset of YAML and fails anything else with its file and line, so that every reader, strict or lenient, reads the same
-values from an accepted file:
-
-- top-level `key: value` lines, a key being a plain name;
-- a value on its key's line: a single-quoted or double-quoted scalar closed on that line, a block scalar (`|` or `>`, with an optional chomping
-  indicator and indentation digit) on the lines below it, or a plain scalar that holds no `: ` and no ` #`, does not end with `:`, does not start
-  with an indicator character, and is no value a full reader would type (true, no, null, ~, a number, a date): such a value must be quoted;
-- one map of strings under `metadata` and one list of strings under `allowed-tools`, on the lines below the key;
-- blank lines and comment lines.
-
-Tabs, anchors, aliases, tags, flow collections, document markers, directives, a value continued on a further line, a key with no value, a control
-character and duplicate keys fail. Then the values: `name` equals NAME and fits the portable form (lower-case letters and digits in words joined by
-single hyphens, at most 64 characters), `description` is a string that is not blank, of at most 1024 characters, and both pass the rules of
-packs/skill-rules.json. A key outside the portable set (name, description, license, compatibility, metadata, allowed-tools) is a NOTE, not a
-failure. In the body of SKILL.md every relative link resolves to a file or directory inside the skill directory, and the directory holds at most
-100 files and 2000000 bytes (its top-level .pack.json, qargi's own record, not counted).
-
-Standard library only; run as python3 -I."""
+  skill_meta.py check DIR [--name NAME] [--json]     exit 0 when no finding fails (a NOTE is no failure), 1 when one does, 2 on a usage error
+It takes a portable subset of YAML and fails the rest, so that every reader, strict or lenient, reads the same values from an accepted file."""
 import json
 import os
 import re
@@ -47,8 +24,7 @@ KEY_LINE = re.compile(r"([^\s:][^:]*?):(?: (.*))?\Z")
 KEY_FORM = re.compile(r"[A-Za-z][A-Za-z0-9_-]*\Z")
 META_KEY_FORM = re.compile(r"[A-Za-z_][A-Za-z0-9_.-]*\Z")
 BLOCK_HEADER = re.compile(r"([|>])(?:([1-9])([+-]?)|([+-])([1-9]?))?\Z")
-# Values a full reader types (a boolean, null, a number, a date, the merge and value keys): a plain scalar that looks like one must be quoted.
-# The patterns take more than any one reader types, so that no reader types an accepted value.
+# more than any one reader types (a boolean, null, a number, a date), so that no reader types an accepted plain scalar
 TYPED = (
     re.compile(r"(?:~|null|true|false|yes|no|on|off|y|n)\Z", re.I),
     re.compile(r"[-+]?(?:[0-9][0-9_:,.]*(?:e[-+]?[0-9]+)?|\.[0-9][0-9_]*(?:e[-+]?[0-9]+)?|\.(?:inf|nan)|0[xob][0-9a-f_]+)\Z", re.I),
@@ -59,7 +35,7 @@ INDICATORS = "-?:,[]{}#&*!|>'\"%@`"
 DQ_ESCAPES = {"0": "\0", "a": "\x07", "b": "\x08", "t": "\t", "n": "\n", "v": "\x0b", "f": "\x0c", "r": "\r", "e": "\x1b", " ": " ",
               '"': '"', "/": "/", "\\": "\\", "N": "\x85", "_": "\xa0", "L": "\u2028", "P": "\u2029"}
 DQ_HEX = {"x": 2, "u": 4, "U": 8}
-# Characters no front matter holds: what YAML calls non-printable, the line breaks other than LF, and a byte order mark past the start.
+# what YAML calls non-printable, the line breaks other than LF, and a byte order mark past the start
 BAD_CHAR = re.compile("[^\n\x20-\x7e\xa0-\u2027\u202a-\ud7ff\ue000-\ufefe\uff00-\ufffd\U00010000-\U0010ffff]")
 BAD_VALUE_CHAR = re.compile("[^\n\t\x20-\x7e\xa0-\u2027\u202a-\ud7ff\ue000-\ufefe\uff00-\ufffd\U00010000-\U0010ffff]")
 MISSING = object()
@@ -70,7 +46,6 @@ def finding(severity, file, line, rule, text):
 
 
 def show(s, width=48):
-    """A value quoted for a finding: control characters escaped, cut at WIDTH characters."""
     t = "".join(c if c.isprintable() else "\\x%02x" % ord(c) if ord(c) < 0x100 else "\\u%04x" % ord(c) for c in s)
     return "'%s'" % (t if len(t) <= width else t[:width] + "...")
 
@@ -92,7 +67,7 @@ def comment(line):
 
 
 def double_quoted(s):
-    """(value, rest of the line) of the double-quoted scalar that S starts with; (None, problem) when it is not closed or holds a bad escape."""
+    """(value, rest of the line), or (None, problem)."""
     out, i = [], 1
     while i < len(s):
         c = s[i]
@@ -134,7 +109,7 @@ def single_quoted(s):
 
 
 class Reader:
-    """Reads the lines of one front matter (between the two --- lines; FIRST is the file line of the first of them)."""
+    """first: the file line of the first of lines."""
 
     def __init__(self, lines, file="SKILL.md", first=2):
         self.lines, self.file, self.first = lines, file, first
@@ -149,13 +124,11 @@ class Reader:
         self.findings.append(finding("note", self.file, None if i is None else i + self.first, rule, text))
 
     def next_content(self, i):
-        """The index of the first line from I on that is neither blank nor a comment (len(lines) when there is none)."""
         while i < len(self.lines) and (blank(self.lines[i]) or comment(self.lines[i])):
             i += 1
         return i
 
     def skip_deeper(self, i, indent):
-        """The index past the lines from I on that are blank, comments or indented deeper than INDENT."""
         while i < len(self.lines) and (blank(self.lines[i]) or comment(self.lines[i]) or lead(self.lines[i]) > indent):
             i += 1
         return i
@@ -175,7 +148,7 @@ class Reader:
         return ok
 
     def read(self):
-        """The values of the front matter, or {} with the findings when a character makes the lines unsafe to read."""
+        """{} when a character makes the lines unsafe to read."""
         if not self.check_chars():
             return {}
         i, n = 0, len(self.lines)
@@ -218,8 +191,7 @@ class Reader:
         return self.values
 
     def value(self, key, rest, i, indent, where):
-        """(value, next index) of the value REST on line I of KEY, whose key sits at column INDENT; WHERE is top, metadata or item. The value is
-        MISSING when it fails."""
+        """(value, next index); MISSING when it fails. where: top, metadata or item."""
         what = "the value of %s" % key if key else "the list item"
         if rest == "" or rest.startswith("#"):
             j = self.next_content(i + 1)
@@ -283,13 +255,11 @@ class Reader:
         return v, i + 1
 
     def skip_items(self, j):
-        """Past the list items at column 0 from J on (a list that is refused), with their blank and deeper lines."""
         while j < len(self.lines) and (blank(self.lines[j]) or comment(self.lines[j]) or lead(self.lines[j]) > 0 or re.match(r"-(?: |\Z)", self.lines[j])):
             j += 1
         return j
 
     def mapping(self, i, indent):
-        """The map of strings under metadata, whose keys sit at column INDENT from line I on."""
         out, first = {}, {}
         while i < len(self.lines):
             line = self.lines[i]
@@ -325,7 +295,6 @@ class Reader:
         return out, i
 
     def sequence(self, i, indent):
-        """The list of strings under allowed-tools, whose items start with '- ' at column INDENT from line I on."""
         out = []
         while i < len(self.lines):
             line = self.lines[i]
@@ -352,7 +321,6 @@ class Reader:
         return out, i
 
     def breaks(self, i, indent):
-        """The empty lines of a block scalar from line I on: those of spaces only, no longer than INDENT."""
         n = 0
         while i < len(self.lines) and blank(self.lines[i]) and len(self.lines[i]) <= indent:
             n += 1
@@ -360,9 +328,7 @@ class Reader:
         return ["\n"] * n, i
 
     def block(self, i, folded, chomp, incr, parent):
-        """(value, next index) of a block scalar whose content starts at line I, under a key at column PARENT: the indentation (given by
-        the header's digit, or that of the first line with text and of the empty lines before it), then the lines indented that far, folded
-        or kept, and the final line breaks clipped, stripped (-) or kept (+), as YAML 1.1 reads them."""
+        """(value, next index), read as YAML 1.1 does. parent: the key's column."""
         lines, n = self.lines, len(self.lines)
         if incr:
             indent = parent + incr
@@ -400,8 +366,7 @@ class Reader:
 
 
 def split(text):
-    """(front matter lines, the index of the closing line) of the text of a SKILL.md; (None, None) without a first --- line, (lines, None) when it
-    does not close."""
+    """(None, None) without a first --- line, (lines, None) when it does not close."""
     lines = text.split("\n")
     if lines[0] != "---":
         return None, None
@@ -412,7 +377,7 @@ def split(text):
 
 
 def field_rules():
-    """The rules of packs/skill-rules.json as (field, compiled pattern, what) rows; ValueError when the file is not what this reads."""
+    """(field, compiled pattern, what) rows; ValueError when the file is malformed."""
     try:
         with open(RULES_FILE, encoding="utf-8") as f:
             doc = json.load(f)
@@ -425,9 +390,7 @@ def field_rules():
 
 
 def front_matter(text, file="SKILL.md"):
-    """(values, findings, keys, index of the first body line or None) of the text of a SKILL.md. The values are those of the portable subset
-    that were read (a key whose value failed is left out); KEYS maps each top-level key given to the line of its first occurrence, a key whose
-    value failed included. The findings are about the form of the front matter only (check() adds those about the values)."""
+    """(values, findings, keys, index of the first body line or None). keys: the line of each top-level key, one whose value failed included."""
     fm, close = split(text)
     if fm is None:
         return {}, [finding("fail", file, 1, "no-front-matter", "%s does not start with a line that is --- alone" % file)], {}, None
@@ -439,8 +402,6 @@ def front_matter(text, file="SKILL.md"):
 
 
 def check_values(values, keys, name, file="SKILL.md"):
-    """The findings about the values read: name, description, the rules of packs/skill-rules.json, the form of metadata and the keys outside
-    the portable set. KEYS maps each key given to its line (a key that failed to read included)."""
     out = []
 
     def fail(key, rule, text):
@@ -485,7 +446,7 @@ SCHEME = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*:")
 
 
 def prose(lines):
-    """The body lines with fenced code blocks and code spans blanked (lengths and line breaks kept), joined into one text."""
+    """Code is blanked with lengths and line breaks kept, so positions still hold."""
     kept, fence = [], None
     for line in lines:
         m = FENCE.match(line)
@@ -503,8 +464,7 @@ def prose(lines):
 
 
 def check_links(root, body, first, file="SKILL.md"):
-    """The findings about the relative links of BODY (the lines of SKILL.md after its front matter, the first being line FIRST): each one
-    resolves to a file or directory inside ROOT."""
+    """first: the file line of body's first line."""
     out = []
     text = prose(body)
     real_root = os.path.realpath(root)
@@ -532,7 +492,6 @@ def check_links(root, body, first, file="SKILL.md"):
 
 
 def check_size(root):
-    """The finding when the regular files of ROOT (its top-level .pack.json not counted) are more than MAX_FILES or MAX_BYTES."""
     n = size = 0
     for d, dirs, files in os.walk(root):
         for f in files:
@@ -552,8 +511,7 @@ def check_size(root):
 
 
 def check(root, name=None):
-    """The findings of the check of the skill directory ROOT under the pack name NAME (default: the base name of ROOT), in the order of the
-    files and lines."""
+    """name: the pack's name, when root is a staged copy."""
     root = root.rstrip("/") or "/"
     if name is None:
         name = os.path.basename(os.path.abspath(root))
