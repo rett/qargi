@@ -315,6 +315,11 @@ same=1; for f in 0000.pending.json 0000.pending.json.sig 0001.pass.json 0001.pas
 # a passed key is not run again and pushes nothing
 run rgate "$T/LR1" --checks "$T/pass" --remote "$BR"
 { [ "$RC" = 0 ] && word pass && [ "$(rtip "$BR")" = "$tip1" ]; } && ok "a second run of the passed key pushes nothing" || { no "rerun --remote (rc=$RC)"; shown; }
+# the same content made again as another commit: nothing runs, and the message names the commit that was there first and the guide
+again2=$(g commit-tree "$TREE_S1" -p "$B0" -m 'made again')
+run gate run --repo "$R" --ledger "$T/LR8" --private-root "$PR" --key "$KEY" --profiles "$P" --sandbox none --commit "$again2" --checks "$T/pass" --remote "$BR"
+{ [ "$RC" = 1 ] && word refused && [ -z "$(recs_of "$T/LR8")" ] && [ "$(rtip "$BR")" = "$tip1" ] && grep -qF "has a record of the commit $S1, not of $again2" "$T/e" \
+  && grep -qF 'docs/flow/gate.md, "When the source is up to date and was gated itself"' "$T/e"; } && ok "run --remote on another commit with the same content is refused, and the message names the guide" || { no "run --remote on a commit made again (rc=$RC)"; shown; }
 # another ledger, the remote given by name: the fetch before the pending record puts the pushed pass in its tree_prev, and its push is a
 # fast-forward on top of the first tip that keeps the first ledger's files
 g remote add records "$BR"
