@@ -121,7 +121,6 @@ case $verb in start|sync|merge|review|verify|finish) ;; *) [ -z "$ASSUME_UNREACH
 # shellcheck disable=SC2034  # MERGE_EXPECT_TREE is read by merge_step (gitflow.sh)
 MERGE_EXPECT_TREE=$EXPECT_TREE   # it refuses a merge whose tree is not this one before it returns, so no ref moves
 PLAIN=()   # for the pushes of a finish without the owner's words: a server can act on a push option, and git push --no-push-option leaves those of the configuration in force
-TC_NOTES=''
 RESUMING=''   # set by feature_finish_resume: the finish being completed was cut off after its push
 PDEST=''   # the push addresses of origin that the plan of finish covered (OD_DEST; empty: no origin; -: the record of an interrupted finish does not name them)
 PFP=''     # and their fingerprint (OD_FP), which the check before the deletion of origin's branch compares
@@ -240,38 +239,6 @@ run_verified_gate() {
   REFUSE_MORE="the refs of the repository were never checked for ${n} run(s) of $1; verify each, then merge:"$'\n'"${lines%$'\n'}"
   refuse feature-merge-unverified verb="$2" branch="$1" count="$n" runs="$(IFS=,; echo "${names[*]}")"
 }
-# task_check_rows TARGET HEAD BRANCH -> TC_CODE and TC_LINES, a line for each run whose work the merge of HEAD (BRANCH) into TARGET brings in without a passing
-# task check (docs/flow/task-check.md), TC_RUNS their names, TC_N how many. TC_CODE is task-check-failed when one of them failed. TC_NOTES: the checks the lead named
-task_check_rows() {
-  local out rc=0 kind run br why sb
-  sb=$(task_check_box) || fail "could not read task_check.sandbox of $PROJ"
-  TC_CODE='' TC_LINES='' TC_RUNS='' TC_N=0 TC_NOTES=''
-  out=$(python3 -I "$QARGI_TOOL/lib/task_check.py" gate --repo "$REPO" --target "$1" --head "$2" --branch "$3" --project "$PROJ" --sandbox "$sb" </dev/null 2>&1) || rc=$?
-  case $rc:$out in 0:) return 0;; [01]:*) ;; *) fail "the task checks could not be read (${out#qargi: }); nothing was changed";; esac
-  while IFS=$'\t' read -r kind run br why; do
-    case $kind in
-      note|replaced) TC_NOTES+="  $run ($br): $why"$'\n'; continue;;
-      failed) TC_CODE=task-check-failed; TC_LINES+=$'\n'"  $run ($br): failed, $why";;
-      missing) TC_CODE=${TC_CODE:-task-check-missing}; TC_LINES+=$'\n'"  $run ($br): $why";;
-      *) fail "the task checks could not be read ($out); nothing was changed";;
-    esac
-    TC_N=$((TC_N + 1)); TC_RUNS+=${TC_RUNS:+,}$(printf '%s' "${run##*/}" | tr ',' '_' | cut -c1-200)
-  done <<<"$out"
-}
-# task_check_gate VERB TARGET HEAD BRANCH -> refuses when task_check_rows has a line. No option passes it
-# shellcheck disable=SC2034  # REFUSE_MORE and DRY_INDEP are read by refuse (lib/gitflow.sh)
-task_check_gate() {
-  task_check_rows "$2" "$3" "$4"
-  [ -n "$TC_CODE" ] || return 0
-  REFUSE_MORE="runs without a passing task check:$TC_LINES"
-  DRY_INDEP=1
-  if [ "$TC_CODE" = task-check-failed ]; then refuse task-check-failed verb="$1" branch="$4" count="$TC_N" runs="$TC_RUNS"
-  else refuse task-check-missing verb="$1" branch="$4" count="$TC_N" runs="$TC_RUNS"; fi
-  DRY_INDEP=''
-}
-# task_check_notes -> the checks that the lead named or replaced, for the plan; and their digest, for its token
-task_check_notes() { [ -z "$TC_NOTES" ] || printf 'task checks of the lead:\n%s' "$TC_NOTES"; }
-task_check_digest() { printf '%s' "$TC_NOTES" | sha256sum | cut -c1-40; }
 # open_run_gate NAME [WHAT] -> refuses with the count, names and advice for each open run of feature/NAME; WHAT (default "feature NAME") is what the more lines call it.
 # lead_usage.py open-runs lists the same runs as compact-check. A failed inspection or a nested run keeps a run open
 # and rules out general cleanup advice. A failure of the reader itself stops the gate before rendering.

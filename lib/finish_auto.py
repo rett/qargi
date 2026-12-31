@@ -160,8 +160,9 @@ class Finish:
         import task_check as T
         box = T.Box(gated_answers.sandbox_spec(self.answers(self.a.project).get("task_check")))
         got = T.problems(gate.Repo(self.a.repo), self.a.develop, self.a.head, self.a.branch.removeprefix("refs/heads/"), self.a.project, box)
-        why = ["%s (%s): %s" % (os.path.basename(run), branch, text) for kind, run, branch, text in got if kind != T.NOTE]
-        return (False, some(why)) if why else (True, "no task check was replaced by the lead")
+        said = {earlier: ["%s (%s): %s" % (os.path.basename(run), branch, text) for kind, run, branch, text in got if kind != T.NOTE and (kind == T.EARLIER) == earlier]
+                for earlier in (False, True)}
+        return (False, some(said[False] + said[True])) if said[False] else (True, some(said[True]) if said[True] else "no task check was replaced by the lead")
 
     def elsewhere(self, line):
         """Does a line that cannot be read say that it is of another head, or no whole-suite run?"""

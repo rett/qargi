@@ -224,7 +224,7 @@ class Verdicts(Base):
         self.assertEqual(self.check(run, tip), 0)
         mine = "mine@" + self.profile("mine", env={"pass": [], "set": [{"name": "WANTED", "value": "yes"}]})
         self.assertEqual(self.check(self.run_line(done=fail_), None, "--sandbox", mine), 0, self.said)
-        self.assertIn("a fail in another sandbox profile (terminal %s) is recorded and does not count" % BOX[:12], self.said)
+        self.assertIn("a fail in another sandbox profile (terminal %s) is recorded and counts until this check passes in the present one" % BOX[:12], self.said)
         self.assertEqual(self.check(run, tip, "--sandbox", mine), 1, self.said)
         new = "mine@" + self.profile("mine", env={"pass": [], "set": [{"name": "WANTED", "value": "no"}]})  # the same name with other content
         self.assertEqual(self.check(self.run_line(done=fail_), None, "--sandbox", mine, QARGI_BWRAP="/bin/false"), 3, self.said)
@@ -575,6 +575,39 @@ class Merge(Base):
         self.assertEqual((self.gate(), self.notes), ([("failed", run, "agent/x")], []))
         self.verdict(self.commit("a fix", {"tracked.txt": "fixed\n"}), "make b")
         self.assertEqual(self.gate(), [])
+
+    def test_the_failed_check_of_an_earlier_run_is_named(self):
+        self.git("branch", "gone", self.tip)
+        first = self.run_line("qargi.first1", done="make a", **self.applied("agent/x", self.git("rev-parse", "gone")))
+        self.verdict(self.tip, "make a", "fail", run=first, ended="2026-01-01T00:00:00Z")
+        self.git("checkout", "-q", "-B", "agent/x", "develop")
+        tip = self.commit("again", {"tracked.txt": "again\n"})
+        self.verdict(tip, "make b", run=self.run_line("qargi.second", done="make b", **self.applied(tip=tip)), ended="2026-01-02T00:00:00Z")
+        for branch in ("agent/x", "feature/f"):
+            self.assertEqual(self.gate(branch), [])
+            self.assertEqual(self.notes, ["another check than the run of this task before it: make a failed for %s, log /log; this run has make b, which passed" % first])
+        for change in ({"slug": "other"}, {"class": "read-only"}, {"repo": self.d}):
+            self.run_line("qargi.first1", done="make a", **{**self.applied("agent/x", self.git("rev-parse", "gone")), **change})
+            self.assertEqual((self.gate(), self.notes), ([], []), change)
+        self.run_line("qargi.first1", done="make a", **self.applied("agent/x", self.git("rev-parse", "gone")))
+        self.git("checkout", "-q", "gone")
+        self.verdict(self.commit("mended", {"tracked.txt": "mended\n"}), "make a", run=first)     # it passed later
+        self.assertEqual((self.gate(), self.notes), ([], []))
+
+    def test_a_release_branch_is_asked_what_a_feature_is(self):
+        run = self.run_line(done="make a", **self.applied())
+        self.verdict(self.tip, "make a")
+        self.git("branch", "rel-1", self.commit("mine", {"mine.txt": "x\n"}))
+        self.assertEqual(self.gate("rel-1", "rel-1"), [("missing", os.path.basename(run), "rel-1")])
+        self.assertEqual((self.gate("rel-1", "rel-1", "develop", "--kind", "release"), self.notes), ([], []))
+        self.verdict("rel-1", "make b", "fail", branch="rel-1")
+        self.assertEqual([k for k, _, _ in self.gate("rel-1", "rel-1", "develop", "--kind", "release")], ["failed"])
+
+    def test_a_feature_that_nothing_was_checked_on_is_named_when_it_is_merged(self):
+        for kind, want in (("merge", ["no task check:"]), ("", []), ("release", [])):
+            self.assertEqual((self.gate("feature/x", "agent/x", "develop", "--kind", kind), [n[:14] for n in self.notes]), ([], want))
+        self.verdict(self.tip, "make a")
+        self.assertEqual((self.gate("feature/x", "agent/x", "develop", "--kind", "merge"), self.notes), ([], []))
 
     def test_a_failure_of_the_content_stops_every_way_in(self):
         self.run_line(done="true", **self.applied())

@@ -3537,6 +3537,7 @@ case $verb in
     if [ -n "$GATES" ]; then gates_need "feature or release"; else [ -n "$TESTCMD" ] || die "no test_command (or release.test_command) in the answers for $PROJ: qargi project set $PROJ test_command '...'"; fi
     on=$BR; branch_exists "$BR" || on=$BASE
     h=$(sha_of "$on"); [ -n "$h" ] || die "no branch $on"
+    [ "$on" != "$BR" ] || ! branch_exists "$BASE" || task_check_gate "release verify" "$BASE" "$h" "$BR"
     [ "$on" != "$BR" ] || rel_trailer_gate "release verify" "$h"   # under review.trailer_policy reject: no run is spent on a head that push and finish would refuse
     suite_env_prepare "qargi release verify $VER${HOTFIX:+ --hotfix}" "$on" "$h"   # the launcher's attempt and the waiver, before anything is made (verify.environment)
     busy_begin release-verify "$VER"   # from here to the end of the verb, the wait for the slot included: a second verify of this version sees it (busy_same_refuse)
@@ -3751,12 +3752,14 @@ case $verb in
       fi
       die "$second and $BR share no history (no merge base): git would refuse to merge them (unrelated histories). Usually the first release is not finished yet, and its push joins the history of master (qargi release push VERSION): finish that release first, or join them by hand. Nothing was changed"
     fi
+    task_check_gate "release finish" "$BASE" "$h" "$BR"
     draft_gate "$h" master "release finish" "$BR"   # a release or hotfix branch that carries a draft (.qargi-drafts/) is not merged
     rel_trailer_gate "release finish" "$h"   # nor, under review.trailer_policy reject, one with a refused attribution line in a commit no long-lived branch holds
     site_dest; pdest=$SD_DEST pfp=$SD_FP   # the push addresses of origin (none without one): the token covers them (their fingerprint too), and they are read again right before the push
     [ -z "$TS_ON" ] || ts_addr   # the push of an owner-signed release is atomic at one receiving repository: one push address (push-dest-multiple)
     rel_second_trailers "$(sha_of "$second")"   # nor does the push publish such a line of the open release branch that a hotfix goes into
     echo "merge into: master (tag $VER on the merge commit), then the tag into $second"
+    task_check_notes
     rel_trailer_plan "$h"   # with the attribution rule on, that no commit has a refused line; nothing with it off
     if g remote get-url origin >/dev/null 2>&1; then echo "push: yes, to origin/master, origin/$second and the tag $VER (all or none)"; else echo "push: no, master and $second stay local (the repository has no origin)"; fi
     echo "finish $KIND $VER of $PROJ: merge $BR into master with --no-ff, tag $VER on it, merge tag $VER (the master merge commit) into $second with --no-ff${KEEP:+, keep $BR}$([ -n "$KEEP" ] || echo ", delete $BR")$(! g remote get-url origin >/dev/null 2>&1 || echo ", push master, $second and the tag together (all or none)")"
@@ -3785,7 +3788,7 @@ case $verb in
       esac
     fi
     # with the attribution rule on, the rule and its keys are one more line of the token, as in the plan of push
-    tok=$(printf '%s\n' "$PROJ" "$BR" "$h" "$second" "$(sha_of master)" "$(sha_of "$second")" "$KEEP" "$IGNORE_CHECKS" "$SD_LINE" "tag_sign=$([ -n "$TS_ON" ] && echo true || echo false)" "$PR_SCOPE" ${TRAILER_ON:+"$TRAILER_LINE"} "${CHECKS_SEEN:-local}" | plan_token --basis "project:name branch:ref head:sha second:ref master:sha second-head:sha keep:label ignore-checks:label push-dest:name tag-sign:label pull-request:name${TRAILER_ON:+ trailer-policy:name} checks:name" --verb "release finish" --target "$PROJ:$VER")
+    tok=$(printf '%s\n' "$PROJ" "$BR" "$h" "$second" "$(sha_of master)" "$(sha_of "$second")" "$KEEP" "$IGNORE_CHECKS" "$SD_LINE" "tag_sign=$([ -n "$TS_ON" ] && echo true || echo false)" "$PR_SCOPE" ${TRAILER_ON:+"$TRAILER_LINE"} ${TC_NOTES:+"$(task_check_digest)"} "${CHECKS_SEEN:-local}" | plan_token --basis "project:name branch:ref head:sha second:ref master:sha second-head:sha keep:label ignore-checks:label push-dest:name tag-sign:label pull-request:name${TRAILER_ON:+ trailer-policy:name}${TC_NOTES:+ task-checks:sha} checks:name" --verb "release finish" --target "$PROJ:$VER")
     if [ -z "$APPROVED" ]; then echo "plan token: $tok   (apply with: qargi release finish $VER${HOTFIX:+ --hotfix}${KEEP:+ --keep}${IGNORE_SET:+ --ignore-checks \"$IGNORE_CHECKS\"} --plan $tok --approved \"...\")"; exit 0; fi
     [ -n "$gated" ] || step_gate finish "$tok"
     # the destination the approval covered, and with it whether finish pushes: under the cut the one its record keeps for a cut that pushes (none for a cut without

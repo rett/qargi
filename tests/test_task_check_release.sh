@@ -1,0 +1,75 @@
+#!/usr/bin/env bash
+# release verify and release finish look at the task checks of the commits that only the release or hotfix branch has (docs/flow/task-check.md): a failure
+# that stands refuses, a replaced check is named in the plan. Needs the step sandbox. Run: tests/test_task_check_release.sh
+set -u
+cd "$(dirname "$0")/.." || exit 1
+# shellcheck source=hermetic.sh
+. tests/hermetic.sh
+umask 077
+T=$(mktemp -d); trap 'rm -rf "$T" "$HERMETIC"' EXIT; fail=0; DA=$PWD/bin/qargi
+# shellcheck source=fixtures.sh
+. tests/fixtures.sh
+export HOME=$T/home QARGI_CONF=$T/c QARGI_STATE=$T/s QARGI_LEAD=lead-one QARGI_PROJECT=app
+export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.net GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.net
+mkdir -p "$HOME" "$T/c/projects" "$T/s"
+REL="$DA release"; R=$T/app; git init -q -b master "$R"; echo 1.0.0 > "$R/VERSION"; echo base > "$R/work.txt"
+printf '# Changelog\n\n## [Unreleased]\n\n### Added\n- a thing\n' > "$R/CHANGELOG.md"
+git -C "$R" add -A; git -C "$R" commit -q -m base; git -C "$R" branch develop; git -C "$R" checkout -q -b parked
+jq -n --arg p "$R" '{schema:1, project:"app", methodology:"gitflow", repo:{url:"https://github.com/acme/app", path:$p, long_lived:["master","develop"]}, test_command:"true"}' > "$T/c/projects/app.json"
+CHECK='! grep -q bad work.txt'
+x() { out=$("$@" 2>&1); rc=$?; }
+is() { # LABEL STATUS TEXT...: the last x ended with STATUS and printed each TEXT
+  local label=$1 want=$2 t; shift 2
+  [ "$rc" = "$want" ] || { no "$label: rc=$rc, not $want: $out"; return; }
+  for t in "$@"; do grep -qF -- "$t" <<<"$out" || { no "$label: no '$t' in: $out"; return; }; done
+  ok "$label"
+}
+refs() { git -C "$R" for-each-ref --format='%(refname) %(objectname)'; }
+apply() { local p t; p=$($REL "$@" 2>&1); t=$(tok <<<"$p"); [ -n "$t" ] || { printf '%s\n' "$p"; return 1; }; $REL "$@" --plan "$t" --approved go 2>&1; }
+on() { # BRANCH COMMAND...: run in a worktree of BRANCH
+  local w b=$1 r; shift; w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R" worktree add -q "$w" "$b"; (cd "$w" && "$@") >/dev/null 2>&1; r=$?; git -C "$R" worktree remove --force "$w"; return $r
+}
+work() { echo "$1" > work.txt; echo "$1" > "$2.txt"; git add -A; git commit -q -m "$2"; }
+notes() { awk 'index($0, "## [1.0.1]") == 1 { print; print ""; print "- the fix"; next } { print }' CHANGELOG.md > CL && mv CL CHANGELOG.md; git commit -qam "notes of the hotfix"; }
+
+echo "== a hotfix"
+x apply start 1.0.1 --hotfix --allow-empty-notes; [ "$rc" = 0 ] || no "setup: start: $out"
+on hotfix/1.0.1 notes || no "setup: notes"
+git -C "$R" branch agent/hf hotfix/1.0.1; on agent/hf work bad hf || no "setup: agent/hf"
+x $DA review "done" --branch agent/hf --done "$CHECK"; is "the check of the fix fails" 1 "task check: FAIL"
+on hotfix/1.0.1 git merge -q --no-ff -m "Merge by hand" agent/hf || no "setup: merge by hand"; git -C "$R" branch -D agent/hf >/dev/null
+was=$(refs)
+x $REL verify 1.0.1 --hotfix; is "release verify refuses before the suite is run" 1 "refused [task-check-failed]" "qargi review done --branch hotfix/1.0.1 --done '$CHECK'"
+x $REL finish 1.0.1 --hotfix; is "and so does the plan of the finish" 1 "refused [task-check-failed]" "$T/s/task-checks/"
+grep -q "^plan token" <<<"$out" && no "a plan token was printed: $out" || ok "which prints no token"
+on hotfix/1.0.1 work good mend || no "setup: mend"
+x $DA review "done" --branch hotfix/1.0.1 --done "$CHECK"; is "the check passes on the mend" 0 "task check: pass"
+x $REL verify 1.0.1 --hotfix; is "which clears release verify" 0
+x $REL finish 1.0.1 --hotfix; is "and the finish" 0 "plan token: "; t=$(tok <<<"$out")
+grep -q "task check" <<<"$out" && no "nothing was replaced, and the plan says: $out" || ok "whose plan has nothing to say about it"
+mv "$T/s/task-checks" "$T/kept"; git -C "$R" branch agent/late hotfix/1.0.1
+x $DA review "done" --branch agent/late --done "grep -q absent work.txt"; [ "$rc" = 1 ] || no "setup: late: $out"
+x $REL finish 1.0.1 --hotfix --plan "$t" --approved go; is "a failure recorded after the plan stops the apply" 1 "refused [task-check-failed]" "grep -q absent work.txt"
+rm -rf "$T/s/task-checks"; mv "$T/kept" "$T/s/task-checks"; git -C "$R" branch -D agent/late >/dev/null
+[ "$(git -C "$R" rev-parse master)" = "$(sed -n 's|^refs/heads/master ||p' <<<"$was")" ] && ok "and master did not move" || no "master moved"
+x $REL finish 1.0.1 --hotfix --plan "$t" --approved go; is "without it the same plan is applied" 0
+git -C "$R" rev-parse -q --verify refs/tags/1.0.1 >/dev/null && ok "and the hotfix is tagged" || no "no tag 1.0.1"
+
+echo "== a release"
+git -C "$R" branch agent/old develop; on agent/old work bad old || no "setup: agent/old"
+x $DA review "done" --branch agent/old --done "$CHECK"; [ "$rc" = 1 ] || no "setup: old: $out"
+on develop git merge -q --no-ff -m "Merge by hand" agent/old || no "setup: develop"
+$REL verify 1.1.0 >/dev/null 2>&1; x apply start 1.1.0 --allow-empty-notes; [ "$rc" = 0 ] || no "setup: start 1.1.0: $out"
+x $REL verify 1.1.0; is "what develop has already is not looked at again" 0
+git -C "$R" branch agent/rf release/1.1.0; on agent/rf work worse rf || no "setup: agent/rf"
+x $DA review "done" --branch agent/rf --done "grep -q absent work.txt"; [ "$rc" = 1 ] || no "setup: rf: $out"
+on release/1.1.0 git merge -q --no-ff -m "Merge by hand" agent/rf || no "setup: merge rf"
+x $REL finish 1.1.0; is "a failure in a commit of the release branch refuses" 1 "refused [task-check-failed]" "qargi review done --branch release/1.1.0 --done 'grep -q absent work.txt'"
+on release/1.1.0 work better mend2 || no "setup: mend2"
+x $DA review "done" --branch release/1.1.0 --done "test -e rf.txt" --why "the word was never asked for"; is "another check in its place, with a reason" 0 "task check: pass"
+x $REL verify 1.1.0; is "clears release verify" 0
+x $REL finish 1.1.0; is "and the plan names both" 0 "task checks of the lead:" "check replaced by the lead: grep -q absent work.txt -> test -e rf.txt (the word was never asked for)" "plan token: "
+x $REL finish 1.1.0 --plan "$(tok <<<"$out")" --approved go; is "the plan is applied with the owner's words" 0
+git -C "$R" rev-parse -q --verify refs/tags/1.1.0 >/dev/null && ok "and the release is tagged" || no "no tag 1.1.0"
+
+[ $fail = 0 ] && echo "task checks of a release: passed" || { echo "task checks of a release: FAILED"; exit 1; }

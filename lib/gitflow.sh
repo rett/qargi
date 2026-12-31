@@ -321,6 +321,41 @@ remote_was() { g rev-parse -q --verify "refs/remotes/origin/$1" 2>/dev/null || t
 branch_exists() { [ -n "$(sha_of "$1")" ]; }
 # task_check_box -> the sandbox profile of the project's task checks (empty: the built-in one), with the sha256 the owner approved: NAME@SHA256
 task_check_box() { jq -r '(.task_check? // {}) | objects | (.sandbox // "") + (if .sandbox_sha256 then "@" + .sandbox_sha256 else "" end)' "$af"; }
+TC_NOTES=''
+# task_check_rows TARGET HEAD BRANCH [KIND] -> TC_CODE and TC_LINES, a line for each run whose work the merge of HEAD (BRANCH) into TARGET brings in without a passing
+# task check (docs/flow/task-check.md), TC_RUNS their names, TC_N how many. TC_CODE is task-check-failed when one of them failed. TC_NOTES: the checks the lead named
+task_check_rows() {
+  local out rc=0 kind run br why sb
+  sb=$(task_check_box) || fail "could not read task_check.sandbox of $PROJ"
+  TC_CODE='' TC_LINES='' TC_RUNS='' TC_N=0 TC_NOTES=''
+  out=$(python3 -I "$QARGI_TOOL/lib/task_check.py" gate --repo "$REPO" --target "$1" --head "$2" --branch "$3" --project "$PROJ" --sandbox "$sb" --kind "${4:-}" </dev/null 2>&1) || rc=$?
+  case $rc:$out in 0:) return 0;; [01]:*) ;; *) fail "the task checks could not be read (${out#qargi: }); nothing was changed";; esac
+  while IFS=$'\t' read -r kind run br why; do
+    case $kind in
+      note|earlier|replaced) TC_NOTES+="  $run ($br): $why"$'\n'; continue;;
+      failed) TC_CODE=task-check-failed; TC_LINES+=$'\n'"  $run ($br): failed, $why";;
+      missing) TC_CODE=${TC_CODE:-task-check-missing}; TC_LINES+=$'\n'"  $run ($br): $why";;
+      *) fail "the task checks could not be read ($out); nothing was changed";;
+    esac
+    TC_N=$((TC_N + 1)); TC_RUNS+=${TC_RUNS:+,}$(printf '%s' "${run##*/}" | tr ',' '_' | cut -c1-200)
+  done <<<"$out"
+}
+# task_check_gate VERB TARGET HEAD BRANCH -> refuses when task_check_rows has a line. No option passes it
+# shellcheck disable=SC2034  # REFUSE_MORE and DRY_INDEP are read by refuse (lib/gitflow.sh)
+task_check_gate() {
+  local kind=''
+  case $1 in *" merge") kind=merge;; release*) kind=release;; esac
+  task_check_rows "$2" "$3" "$4" "$kind"
+  [ -n "$TC_CODE" ] || return 0
+  REFUSE_MORE="runs without a passing task check:$TC_LINES"
+  DRY_INDEP=1
+  if [ "$TC_CODE" = task-check-failed ]; then refuse task-check-failed verb="$1" branch="$4" count="$TC_N" runs="$TC_RUNS"
+  else refuse task-check-missing verb="$1" branch="$4" count="$TC_N" runs="$TC_RUNS"; fi
+  DRY_INDEP=''
+}
+# task_check_notes -> the checks that the lead named or replaced, for the plan; and their digest, for its token
+task_check_notes() { [ -z "$TC_NOTES" ] || printf 'task checks of the lead:\n%s' "$TC_NOTES"; }
+task_check_digest() { printf '%s' "$TC_NOTES" | sha256sum | cut -c1-40; }
 
 # remote_tip BRANCH -> RSTATE and RTIP, RWHY: asks the live remote (git ls-remote, bounded by QARGI_REMOTE_TIMEOUT, 10s) what
 # refs/heads/BRANCH is there, because the remote-tracking refs are as old as the last fetch. RSTATE is none (no origin),
