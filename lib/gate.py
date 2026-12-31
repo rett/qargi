@@ -594,6 +594,9 @@ class Gate:
         """With --remote and a trust set of the caller's: Usage when the base has a valid set of its own that lacks the signer, the env or the
         profile. CI judges by that one, and a record that it cannot verify blocks the tree on the remote. A base with no valid set is no
         reason to stop: CI accepts nothing on it, and this is the way a set is repaired."""
+        if self.repo.gr.commit(self.base) is None:       # as in a shallow clone; gr.trust raises the same error for it as for a set that is not valid
+            raise Usage('with --remote and a trust set of your own, the base %s has to be in the repository, since CI reads its trust set: fetch the '
+                        'base (git fetch --unshallow, or --deepen=1)' % self.base)
         try:
             at_base = self.repo.gr.trust(self.base)
         except CR.TrustError:
@@ -1005,7 +1008,7 @@ def unpushed(g):
         return ''
     return '. The records of this tree %s to %s: the next run --remote that writes a record of this tree pushes them, for example %s' \
            % ('may not have been pushed' if g.push else 'were not pushed', g.remote,
-              'the same call again' if g.last_written == 'aborted' else 'one with another checks file')
+              'the same call again' if g.last_written == 'aborted' else 'a passing one with another checks file')
 
 
 def verb_run(o):

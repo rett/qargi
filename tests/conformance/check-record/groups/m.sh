@@ -930,7 +930,7 @@ fx_M36() {
 }
 
 # M37 a file of the record ref that has the name of a record under (T, D, env) and names no subject commit: `refused` before a check runs, with
-# no record.
+# no record, and the message names the file.
 fx_M37() {
   local text t c
   m_setup
@@ -948,6 +948,7 @@ fx_M37() {
     m_expect_refused
     expect_eq "$(ledger_files)" "" "the records of the ledger (${text:0:30})"
     expect_eq "$(m_tip)" "$c" "the record ref (${text:0:30})"
+    grep -qF "none/qargi-00000000000000a2/0000.pending.json" "$ERR" || fail "the message does not name the file (${text:0:30}): $(cr_tail "$ERR")"
   done
   return 0
 }

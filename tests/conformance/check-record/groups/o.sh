@@ -908,9 +908,8 @@ fx_O34() {
   done
 }
 
-# O35 (E4 condition 14) --remote with a trust set by --trust: when the base has a valid set, that one has to list the signer, the env and the
-# profile too. Else exit 2 before anything is made: CI judges by the set of the base, and the records would block the tree. A base with no
-# valid set refuses nothing here, since CI accepts nothing on it and --trust is how a set is repaired.
+# O35 (E4 condition 14) --remote with --trust: a valid set of the base has to list the signer, the env and the profile too, else exit 2 with
+# nothing made. The same for a base that is missing (a shallow clone; `merge` always has its base). A base with no valid set does not stop it.
 fx_O35() {
   local tr=$FX/trust f sha s
   local -a b set_=()
@@ -929,6 +928,11 @@ fx_O35() {
     expect_ledger_unchanged
     expect_eq "$(o_tip "$TREE_S1")" "" "the record ref after run $f"
   done
+  cr_git clone -q --depth 1 "file://$REPO" "$FX/shallow" && ! cr_git -C "$FX/shallow" cat-file -e "$B0" 2>/dev/null || fail "cannot make a shallow clone"
+  gate run --repo "$FX/shallow" --commit "$S1" --checks "$CHECKS" --trust "$tr" --key "$KEY2" --remote "$REM"
+  expect_status 2 -
+  expect_ledger_unchanged
+  expect_eq "$(o_tip "$TREE_S1")" "" "the record ref after a run in a shallow clone"
   gate run --commit "$S1" --checks "$CHECKS" --trust "$tr" --remote "$REM"
   expect_status 0 pass
   [ -n "$(o_tip "$TREE_S1")" ] || fail "a listed signer with --trust pushed nothing"

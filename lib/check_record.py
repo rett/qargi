@@ -1353,15 +1353,16 @@ def _digests(ledger, tree, base, env):
         return []
 
 
-def _subject_of(name, entry):
+def _subject_of(entry, where, todo):
+    """The subject commit that a record names. ValueError says WHERE the record is and what is TO DO."""
     try:
         commit = strict_load(entry.read())['subject']['commit']
     except (KeyError, TypeError):
         commit = None
     except (ValueError, RecursionError) as e:
-        raise ValueError('the record %s cannot be read: %s' % (name, ascii(str(e))[1:-1])) from e      # it can quote the file
+        raise ValueError('%s cannot be read (%s): %s' % (where, ascii(str(e))[1:-1], todo)) from e      # it can quote the file
     if not is_oid(commit):
-        raise ValueError('the record %s names no subject commit' % name)
+        raise ValueError('%s names no subject commit: %s' % (where, todo))
     return commit
 
 
@@ -1370,19 +1371,24 @@ def subject_commits(ledger, tree, base, env):
     signature. ValueError or OSError for a record that cannot be read."""
     out = {}
     for d in _digests(ledger, tree, base, env):
-        for name, entry in sorted(disk_entries(ledger.keydir(Key(tree, base, d, env))).items()):
+        keydir = ledger.keydir(Key(tree, base, d, env))
+        for name, entry in sorted(disk_entries(keydir).items()):
             if REC_NAME_RE.fullmatch(name):
-                out.setdefault(_subject_of(name, entry), set()).add(d)
+                commit = _subject_of(entry, 'the record %s of the ledger' % os.path.join(keydir, name),
+                                     'a person has to look at the file, the gate never changes or removes a record')
+                out.setdefault(commit, set()).add(d)
     return out
 
 
-def mirror_subject_commits(mirror, base, env):
-    """subject_commits of a Mirror."""
+def mirror_subject_commits(mirror, base, env, where):
+    """subject_commits of a Mirror; WHERE names its record ref in the ValueError."""
     out = {}
     for (b, d, e), principals in sorted(mirror.keys.items()):
-        for entries in principals.values() if (b, e) == (base or 'root', env) else ():
+        for principal, entries in sorted(principals.items()) if (b, e) == (base or 'root', env) else ():
             for name in sorted(filter(REC_NAME_RE.fullmatch, entries)):
-                out.setdefault(_subject_of(name, entries[name]), set()).add(d)
+                commit = _subject_of(entries[name], 'the file %s of %s' % ('/'.join((b, d, e, principal, name)), where),
+                                     'CI refuses the tree while it is there, so a person has to take it out (Stated limits in docs/flow/gate.md)')
+                out.setdefault(commit, set()).add(d)
     return out
 
 

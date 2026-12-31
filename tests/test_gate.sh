@@ -467,7 +467,7 @@ for v in '{"subject":{"commit":["x"]}}' '{"subject":{"commit":"\u001b[31m\nx"}}'
   for w in "run --key $KEY --profiles $P --sandbox none" check; do
     # shellcheck disable=SC2086
     run gate $w --repo "$R" --ledger "$T/LW9" --private-root "$PR" --checks "$T/pass" --commit "$S1"
-    { [ "$RC" = 0 ] && word pass && [ "$(grep -c 'record of this tree\|records of this tree' "$T/e")" = 1 ] && [ "$(wc -l < "$T/e")" = 1 ] && ! grep -q "$(printf '\033')\|Traceback" "$T/e"; } \
+    { [ "$RC" = 0 ] && word pass && [ "$(grep -c 'record of this tree\|records of this tree' "$T/e")" = 1 ] && [ "$(wc -l < "$T/e")" = 1 ] && grep -qF "$bad/0000.pending.json of the ledger" "$T/e" && ! grep -q "$(printf '\033')\|Traceback" "$T/e"; } \
       && ok "gate ${w%% *} beside a record that cannot be read (${v:0:26}): pass, and one plain line" || { no "gate ${w%% *} beside ${v:0:26} (rc=$RC)"; shown; }
   done
 done

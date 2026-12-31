@@ -239,7 +239,8 @@ class Merge:
 
     def mirror_other(self, g, mirror, M):
         """other_commit over the records of the record ref under (T, O, env)."""
-        return self.other_commit(self.G.CR.mirror_subject_commits(mirror, g.base, g.env), M, 'the record ref of %s' % g.remote,
+        where = 'the record ref refs/check-record/1/%s of %s' % (g.tree, g.remote)
+        return self.other_commit(self.G.CR.mirror_subject_commits(mirror, g.base, g.env, where), M, where,
                                  'The same merge may have landed there already: fetch %s and look. ' % self.into)
 
     def under_lock(self, g, M):
