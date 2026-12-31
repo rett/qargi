@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
-# The example of the check-record/1 record (examples/check-record): make-repo.sh, the two signed records, the readers that share no
-# code with qargi (ssh-keygen, the reference verifier), the maker and the secret scan, which finds no key to allow.
+# The example of the check-record/1 record (examples/check-record) and its readers. Run: bash tests/test_example_record.sh
 set -u
 cd "$(dirname "$0")/.." || exit 1
 . tests/hermetic.sh
@@ -8,7 +7,6 @@ cd "$(dirname "$0")/.." || exit 1
 ROOT=$PWD; EX=$ROOT/examples/check-record; V=$ROOT/tests/conformance/check-record/verify-record.py
 T=$(mktemp -d "$HERMETIC/ex.XXXXXX"); fail=0
 
-# a PATH with what the two programs use and no qargi
 mkdir "$T/path"
 for tool in sh git ssh-keygen env sed ls cat mkdir dirname; do ln -s "$(command -v "$tool")" "$T/path/$tool"; done
 ln -s "$(python3 -c 'import sys; print(sys.executable)')" "$T/path/python3"
@@ -47,7 +45,7 @@ for word in pass fail; do
 done
 out=$(verify audit records); [ "$out" = "audit intact 4" ] && ok "records/ is an intact ledger" || no "audit: $out"
 
-changed() { # OLD NEW: one byte of the pass record, the first OLD made NEW
+changed() {  # OLD NEW: one byte of the pass record changed
   rm -rf "$T/c"; cp -r "$EX/records" "$T/c"
   python3 -I -c '
 import sys
@@ -110,7 +108,6 @@ else
   no "the maker: $out"
 fi
 
-# without OUT it replaces the published files, or, when a run fails halfway, nothing: here on a copy with a qargi in front of it
 mkdir -p "$T/root/tests" "$T/root/bin" "$T/root/examples"
 cp tests/make_example_records.sh "$T/root/tests/"; cp -r "$EX" "$T/root/examples/"
 printf '#!/bin/sh\ncase " $* " in *" --commit ${STOP_AT:-none} "*) exit 2 ;; esac\nexec "%s" "$@"\n' "$ROOT/bin/qargi" > "$T/root/bin/qargi"

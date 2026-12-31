@@ -1,11 +1,5 @@
 #!/usr/bin/env bash
-# The sign-off of a feature: `qargi feature review NAME` (lib/feature_review.sh, lib/signoff.py). One command writes the brief, prepares a report-only run at the
-# head on the advisor profile, runs it, checks the report, leaves a history entry with the mark `signoff` and closes the run. A plain report-only run, a check by
-# hand, a member and a report that leaves a changed CI definition out leave no mark, and a clean join of signed features needs none of its own while any other join
-# does. What goes wrong on the way is test_feature_review_fail.sh, a second review test_feature_review_again.sh, a runtime of the lead's own session
-# and what drops an open run test_feature_review_session.sh, what the history says of a
-# head test_signoff.py.
-# Offline, scratch homes only (tests/feature_review_setup.sh). Run: tests/test_feature_review.sh
+# The sign-off of a feature, qargi feature review NAME, offline (tests/feature_review_setup.sh). Run: tests/test_feature_review.sh
 set -u
 cd "$(dirname "$0")/.." || exit 1
 fail=0 rc=0
@@ -14,9 +8,8 @@ fail=0 rc=0
 # shellcheck source=feature_review_setup.sh
 . tests/feature_review_setup.sh
 
-[ -z "$(type -P qargi)" ] || no "(setup) a qargi is on PATH: $(type -P qargi)"   # tests/hermetic.sh hides the host's; the tool of this test is called by its path
+[ -z "$(type -P qargi)" ] || no "(setup) a qargi is on PATH: $(type -P qargi)"  # tests/hermetic.sh hides the host's qargi; this test calls its tool by path
 
-# --- 1. one command: a sign-off at the head and a closed run
 feature one "$CHANGE"
 says accept "$CIPART"
 review one; H1=$(tip one)
@@ -39,7 +32,6 @@ run "$DA" feature finish one --project app; { saw '^sign-off: accept at this hea
 "$DA" history --project app --kind review 2>&1 | grep -q 'accept (sign-off)' && ok "qargi history tells it from another accept" || no "history list"
 n=$(wc -l < "$T/starts"); review one; { [ "$rc" = 0 ] && [ "$(entries)" = 1 ] && [ "$(wc -l < "$T/starts")" = "$n" ]; } && ok "asked again at a signed head: nothing is started" || no "again: rc=$rc $(out)"
 
-# --- 2. what is no sign-off
 feature two 'echo two > two.txt'
 prep=$("$DA" local prepare --repo "$R" --base feature/two --slug plain --scratch "$T/scr" --role review --profile advisor 2>&1); PR=$(sed -n 's/^RUN=//p' <<<"$prep")
 says accept; "$DA" local report "$PR" < "$T/report" >/dev/null 2>&1; run "$DA" review check "$PR/out" --lead
@@ -55,15 +47,14 @@ QARGI_MEMBER_RUN=$T/scr/qargi.aaaaaa run python3 -I "$TOOL/lib/signoff.py" take 
 commit_on "$R" feature/one 'echo later > later.txt'
 grep -q '^sign-off: none at this head' <<<"$(note_of one)" && ok "a commit after the sign-off: the new head has none" || no "moved on: $(note_of one)"
 
-# --- 3. the CI definitions in the report
 feature ci "$CHANGE"
 m=$(marks)
-nosign() { # TEXT PATTERN: the last review left an ordinary entry, no mark and a closed run
+nosign() {
   { [ "$rc" = 1 ] && [ "$(code)" = signoff-not-taken ] && saw "$2" && [ "$(marks)" = "$m" ] && [ "$(open_runs)" = 0 ]; } && ok "$1" || no "$1: rc=$rc marks=$(marks) open=$(open_runs) $(out)"
 }
 says accept; review ci; nosign "an accept that names no CI definition is no sign-off" 'new.yml is not named'
-# the other ways, asked of the check itself (a review each would only take longer): what judge() says of the report of the last reviewer
-judged() { # TEXT PATTERN SECTION
+
+judged() {  # TEXT PATTERN SECTION: judge() alone, without a review run
   says accept "$3"
   python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import signoff as s; r, h = sys.argv[2:4]; print("\n".join(s.judge(r, s.base_of(r, h), h, open(sys.argv[4]).read())[1]))' \
     "$TOOL/lib" "$R" "$(tip ci)" "$T/report" > "$T/o" 2> "$T/e"
@@ -78,9 +69,8 @@ judged "nor one with no words" 'new.yml has no words on what its change does' "$
 judged "nor an accept above a file it does not accept" 'old.yml is not accepted' "$(sed 's/^## accept \(.*old.yml.\)/## revise \1/' <<<"$CIPART")"
 judged "nor one that names a file twice" 'new.yml is there twice' "$CIPART$(sed -n '3,5p' <<<"$CIPART")"
 
-# --- 4. joins: a clean one of signed features needs none, any other does
 feature ja 'echo a > ja.txt'; feature jb 'echo b > jb.txt'
-sign() { # NAME: the entry a review of the feature leaves (written here, since section 1 shows how it comes about)
+sign() {  # NAME: the entry a review of the feature leaves
   jq -sc --arg n "feature/$1" --arg s "signoff-$1" --arg h "$(tip "$1")" --arg b "$(git -C "$R" merge-base develop "feature/$1")" --arg t "$(git -C "$R" rev-parse "feature/$1^{tree}")" 'map(select(.signoff)) | last | .id = $h[0:16] | .slug = $s | .base = $n | .base_sha = $h | .signoff = {head: $h, tree: $t, base: $b, ci_files: []}' "$HF" > "$T/signed" && cat "$T/signed" >> "$HF"
 }
 sign ja; sign jb
@@ -95,11 +85,10 @@ feature ca 'echo ca > shared.txt'; feature cb 'echo cb > shared.txt'
 "$DA" feature start cj --project app >/dev/null 2>&1; "$DA" feature merge cj feature/ca --project app >/dev/null 2>&1; run "$DA" feature merge cj feature/cb --project app
 W=$(find "$T/s/conflicts" -mindepth 1 -maxdepth 1 -type d | head -1); echo both > "$W/shared.txt"; git -C "$W" add -A; git -C "$W" commit -q --no-edit; "$DA" feature merge cj feature/cb --resolved --project app >/dev/null 2>&1
 grep -qE '^sign-off: none at this head \(the merge [0-9a-f]{12} was resolved by hand\)' <<<"$(note_of cj)" && ok "nor with a conflict resolved by hand" || no "resolved: $(note_of cj)"
-echo 'exit 7' > "$T/reviewer"; review cj   # the brief is what counts here
+echo 'exit 7' > "$T/reviewer"; review cj
 { [ "$rc" = 1 ] && grep -qF -- "- feature/ca, merged at $(tip ca)" "$T/prompt" && grep -qF -- "- feature/cb, merged at $(tip cb)" "$T/prompt"; } && ok "the brief of its review says what it joins" || no "join brief: rc=$rc $(grep -n merged "$T/prompt")"
 sign cj; review cj; { [ "$rc" = 0 ] && saw '^sign-off: accept at this head'; } && ok "such a join is signed off at its own head" || no "join review: rc=$rc $(out)"
 
-# --- 5. what does not start: a feature behind develop, and a runtime that cannot be started
 feature behind 'echo b > b.txt'; commit_on "$R" develop 'echo d > d.txt'; n=$(wc -l < "$T/starts"); review behind
 { [ "$rc" = 1 ] && [ "$(code)" = signoff-behind-develop ] && [ "$(wc -l < "$T/starts")" = "$n" ]; } && ok "a feature behind develop is not reviewed" || no "behind: rc=$rc $(out)"
 jq '.models.provider.local = "claude-code"' "$T/c/projects/app.json" > "$T/p" && jq --slurpfile a "$T/c/projects/app.json" '.models.provider = $a[0].models.provider | del(.models.runtime_exec)' "$T/p" > "$T/c/projects/app.new"
