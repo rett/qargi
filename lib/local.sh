@@ -2357,10 +2357,9 @@ case $verb in
         [ -z "$SELECTOR" ] || reqargs+=("$SELECTOR")
         REQANS=$(python3 -I "$(dirname "$0")/prepared_request.py" "${reqargs[@]}" </dev/null) || exit $?   # 2 for a request that cannot be made, 1 for a refusal (runtime-option-class)
         # the request and the words of its RUN_OPTIONS= line come from the one prepare: the line says what the request binds
-        REQUEST=$(jq -c .request <<<"$REQANS"); ROPTS=$(jq -r .options <<<"$REQANS")
-        ROPHR=$(jq -r '.phrases // ""' <<<"$REQANS"); ROOUT=$(jq -r '(.outside // []) | join(" ")' <<<"$REQANS")
-        PROFILE=$(jq -r .profile <<<"$REQUEST"); MEMBER=$(jq -r .base <<<"$REQUEST")
-        MODEL=$(jq -r .model <<<"$REQUEST"); EFFORT=$(jq -r .effort <<<"$REQUEST")
+        mapfile -d '' -t RQ < <(jq -cj '(.request | ., .profile, .base, .model, .effort), .options, .phrases // "", ((.outside // []) | join(" ")) | ., "\u0000"' <<<"$REQANS")
+        [ ${#RQ[@]} = 8 ] || die "the request of the run could not be read; nothing was made"
+        REQUEST=${RQ[0]} PROFILE=${RQ[1]} MEMBER=${RQ[2]} MODEL=${RQ[3]} EFFORT=${RQ[4]} ROPTS=${RQ[5]} ROPHR=${RQ[6]} ROOUT=${RQ[7]}
         OVMODEL=$MODEL OVEFFORT=$EFFORT
         # ROPTS: the run options of the profile (profiles.NAME.options, enabled by qargi provider enable PROJECT --runtime NAME --option OPT), the words of the RUN_OPTIONS= line, empty when there are none;
         # ROPHR: each with the phrase of its declaration (RUN_OPTIONS_PHRASE= and the task block); ROOUT: the ones whose tool runs outside the sandbox
@@ -2533,10 +2532,9 @@ WRAP
     # the prepare. The skill names the clone commits under .agents/skills at the base are listed too (CHECKOUT_SKILLS=, recorded for dispatch.json): a
     # client loads those on its own, so one with the name of a selected managed skill refuses the run (which of the two the model followed is unknown)
     SKSEL=$(python3 -I "$(dirname "$0")/member_skills.py" prepare "$RUN/clone" "$BSHA" <<<"$REQUEST") \
-      && SKLINE=$(jq -r 'if .selected == null then "" elif (.selected.names | length) == 0 then "none" else .selected.names | join(", ") end' <<<"$SKSEL") \
-      && SKDIG=$(jq -c '.selected.digest // null' <<<"$SKSEL") && CKS=$(jq -c '.checkout' <<<"$SKSEL") \
-      && SKNOTICE=$(jq -r '.member_skills // empty' <<<"$SKSEL") \
-      && CKLINE=$(jq -r '.checkout | join(",")' <<<"$SKSEL") && SKCOLL=$(jq -r '.collisions | join(",")' <<<"$SKSEL") \
+      && mapfile -d '' -t SKV < <(jq -cj '(if .selected == null then "" elif (.selected.names | length) == 0 then "none" else .selected.names | join(", ") end),
+          (.selected.digest // null | tojson), .checkout, (.member_skills // ""), (.checkout | join(",")), (.collisions | join(",")) | ., "\u0000"' <<<"$SKSEL") \
+      && [ ${#SKV[@]} = 6 ] && SKLINE=${SKV[0]} SKDIG=${SKV[1]} CKS=${SKV[2]} SKNOTICE=${SKV[3]} CKLINE=${SKV[4]} SKCOLL=${SKV[5]} \
       || { prep_undo; fail "the managed member skills of the run could not be selected (the line above says why); the run directory was removed and nothing was registered"; }
     if [ -n "$SKCOLL" ]; then
       prep_undo

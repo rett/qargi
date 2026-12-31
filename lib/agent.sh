@@ -818,16 +818,15 @@ CMDJQ="$REQUESTED"'
     end'
 
 command_query() { # project runtime jq-program [role profile class] -> shared command resolver inputs, without member state
-  local proj=$1 prov=$2 query=$3 role=${4:-} prof=${5:-} cls=${6:-} pf pd pat
+  local proj=$1 prov=$2 query=$3 role=${4:-} prof=${5:-} cls=${6:-} pf pd
   # Validate enabled extensions only after choosing command mode; extensions cannot change dispatch.mode.
   apy dmode "$prov" "$proj" >/dev/null || exit 1
   # Per-role member answers do not apply; effort stays a level, even when its native value is null.
-  pf=$(pf_json "$proj" | jq -c 'del(.roles, .lead)')
+  pf=$(pf_json "$proj")
   pd=$(pdesc "$prov" local) || exit 1
-  pat=$(jq -r '.model_pattern // "^.+$"' <<<"$pd")
-  jq -n --slurpfile d "$DEFAULTS" --argjson pf "$pf" --argjson tiers "$(jq -c .tiers <<<"$pd")" --argjson aliases "$(jq -c '.aliases // {}' <<<"$pd")" \
-    --argjson efforts "$(jq -c '.effort // {}' <<<"$pd")" --argjson rc "$(role_classes)" --argjson noeffort false --arg prov "$prov" --arg pat "$pat" \
-    --arg role "$role" --arg rclass "$cls" --arg prof "$prof" --arg use "$(jq -r '.use // ""' <<<"$pd")" "$PJQ$query" || die "could not resolve the profile"
+  jq -n --slurpfile d "$DEFAULTS" --argjson pfall "$pf" --argjson pd "$pd" --argjson rc "$(role_classes)" --argjson noeffort false --arg prov "$prov" \
+    --arg role "$role" --arg rclass "$cls" --arg prof "$prof" '($pfall | del(.roles, .lead)) as $pf | $pd.tiers as $tiers | ($pd.aliases // {}) as $aliases
+      | ($pd.effort // {}) as $efforts | ($pd.model_pattern // "^.+$") as $pat | ($pd.use // "") as $use | '"$PJQ$query" || die "could not resolve the profile"
 }
 
 models_command_out() { # runtime project -> the JSON of each profile resolved under its logical base class, using the same CMDJQ as agent for

@@ -658,11 +658,15 @@ run_record() {
 }
 # project_of REPO URL -> the stored project whose repo.path (or repo.url) is the one given; nothing when there is none
 project_of() {
-  local f rp ru
+  local f rp ru want=''
+  local -a v
+  [ -z "$1" ] || want=$(readlink -f "$1")
   for f in "$DA_CONF"/projects/*.json; do
     [ -f "$f" ] || continue
-    rp=$(jq -r '.repo.path // ""' "$f" 2>/dev/null); rp=${rp/#\~/$HOME}; ru=$(jq -r '.repo.url // ""' "$f" 2>/dev/null)
-    if [ -n "$1" ]; then [ -n "$rp" ] && [ "$(readlink -f "$rp")" = "$(readlink -f "$1")" ] || continue
+    mapfile -d '' -t v < <(jq -j '(.repo.path // ""), "\u0000", (.repo.url // "" | rtrimstr("\n")), "\u0000"' "$f" 2>/dev/null)
+    [ ${#v[@]} = 2 ] || v=('' '')   # a file that cannot be read, or a value with a NUL, names no repository
+    rp=${v[0]/#\~/$HOME}; ru=${v[1]}
+    if [ -n "$1" ]; then [ -n "$rp" ] && [ "$(readlink -f "$rp")" = "$want" ] || continue
     else [ -n "$ru" ] && [ "${ru%.git}" = "${2%.git}" ] || continue; fi
     basename "$f" .json; return 0
   done
