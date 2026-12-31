@@ -120,12 +120,11 @@ CAPABILITIES_MAX = 32
 
 
 def _point(name):
-    """A named point of the transaction (staged, between, published). Nothing happens here; the tests replace this function in their own
-    process to stop the transaction at that point."""
+    """Nothing happens here: the tests replace it to stop the transaction at that point."""
 
 
 class Stop(Exception):
-    """The verb ends with this exit status; what it says is already printed."""
+    """What it says is already printed."""
 
     def __init__(self, code):
         super().__init__(code)
@@ -166,7 +165,7 @@ def sha_file(path):
 
 
 def member_run():
-    """True in a member's run (QARGI_MEMBER_RUN, else a working directory in a run directory); a test that cannot be made counts as one."""
+    """A test that cannot be made counts as one."""
     try:
         import marshal_refs
         return marshal_refs.in_member_run()
@@ -203,7 +202,7 @@ class Library:
         return d
 
     def lock(self):
-        """The exclusive library lock, then the unfinished transaction of an earlier verb completed or rolled back."""
+        """Also completes or rolls back the unfinished transaction of an earlier verb."""
         path = os.path.join(self.packs, ".lock")
         try:
             fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
@@ -233,7 +232,7 @@ def record(p):
 
 
 def txn_in(record_file):
-    """The transaction named in a record file (None when it names none or cannot be read)."""
+    """None when it names none or cannot be read."""
     try:
         with open(record_file, "rb") as f:
             d = json.loads(f.read().decode("utf-8"))
@@ -247,7 +246,7 @@ def txn_of(p):
 
 
 def files_of(p):
-    """{path: sha256} of the pack's files: every regular file of a skill directory but its top-level record; the one file of a tool."""
+    """{path: sha256}, without the top-level record."""
     if not os.path.isdir(p):
         return {os.path.basename(p): sha_file(p)}
     out = {}
@@ -262,7 +261,7 @@ def baseline_of(files, execs):
 
 
 def fork_files(kind, cur, cur_exec, base):
-    """The files of the library copy that differ from the baseline (added, removed, changed, or of another mode); [] when there is none."""
+    """A changed mode counts as a difference."""
     if not isinstance(base, dict) or not isinstance(base.get("files"), dict):
         return []
     bf, bx = base["files"], set(base.get("exec") or [])
@@ -295,9 +294,8 @@ def bindings_shown(d):
 
 
 def plain_copy(src, dst, drop_record=True, file_mode=None):
-    """Copy the pack at src (a directory, or one file) to dst, which this makes: only directories and regular files of one name, nothing
-    followed, each file read through a descriptor that is still the entry judged. Returns None, or what is not plain (the review says more).
-    A copy of one file gets FILE_MODE when it is given (a tool's file: 0644, so no executable bit comes in beside the approval)."""
+    """None, or what is not plain. Follows nothing: each file is read through a descriptor that is still the entry judged.
+    file_mode: a tool's file gets 0644, so no executable bit comes in beside the approval."""
     st = os.lstat(src)
     if stat.S_ISREG(st.st_mode):
         if st.st_nlink != 1:
@@ -383,7 +381,7 @@ def _copy_dir(dfd, dst, drop_record, top):
 
 
 def write_json(path, obj):
-    """The record: written whole to a temporary file beside it, synced, renamed over the name."""
+    """Whole, synced, renamed over the name."""
     tmp = "%s.tmp.%d" % (path, os.getpid())
     try:
         os.unlink(tmp)
@@ -411,7 +409,7 @@ def private_dir(prefix):
 
 
 class Gen:
-    """A new generation of a pack (its content and its record) built in a directory: path is the pack (a skill's directory, a tool's file)."""
+    """path is the pack: a skill's directory, a tool's file."""
 
     def __init__(self, where, kind, name, content, rec, txn=None, bind_exec=True):
         self.kind, self.name = kind, name
@@ -441,7 +439,7 @@ class NotPlain(Exception):
 
 
 def new_record(old, **fields):
-    """The record a rewrite writes: every field of the old one, those given set, those given as None removed."""
+    """None removes a field."""
     rec = dict(old)
     for k, v in fields.items():
         if v is None:
@@ -487,8 +485,7 @@ class Plan:
             sys.stderr.write("qargi: note: the plan was not kept, so a stale token will not say what moved\n")
 
     def gate(self, hint="apply it with"):
-        """True when the verb applies: --approved with the token of this plan. Without --approved the token is printed (and written to
-        --plan-out) and the verb ends; a missing or another token is refused, with the labels that moved."""
+        """True when the verb applies; without --approved the token is printed and the verb ends."""
         o = self.opts
         if o.approved is not None and o.approved and not o.approved.strip():
             fail("--approved needs the owner's words; blanks are none (nothing was changed)", 2)
@@ -510,7 +507,7 @@ class Plan:
 
 
 def plan_out(o, obj):
-    """The structured result of a plan: one JSON object in --plan-out FILE, a file in a private directory of this user (the caller made it)."""
+    """FILE lies in a private directory of this user, which the caller made."""
     if not o.plan_out:
         return
     path = os.path.abspath(o.plan_out)
@@ -535,7 +532,7 @@ def nothing_out(o, verb):
 
 
 def exchange(a, b):
-    """renameat2(RENAME_EXCHANGE): a and b swap names in one step. OSError (EINVAL, ENOSYS) where the system or the file system cannot."""
+    """In one step. OSError (EINVAL, ENOSYS) where the system or the file system cannot."""
     try:
         libc = ctypes.CDLL(None, use_errno=True)
         fn = libc.renameat2
@@ -561,7 +558,7 @@ def gen_paths(lib, it):
 
 
 def publish(lib, it):
-    """Put the staged generation of the intent in place (the steps that are left: this is also the forward half of recovery)."""
+    """Also the forward half of recovery: it does only the steps that are left."""
     live = lib.item(it["kind"], it["name"])
     g = gen_paths(lib, it)
     parent = os.path.dirname(live)
@@ -593,7 +590,6 @@ def publish(lib, it):
 
 
 def audited(lib, tid):
-    """True when the audit log already holds the line of the transaction."""
     mark = ("txn %s" % tid).encode()
     try:
         with open(os.path.join(lib.state, "audit.log"), "rb") as f:
@@ -628,7 +624,7 @@ def finish(lib, it):
 
 
 def transact(lib, gen_where, it):
-    """Publish the generation built in gen_where (the directory .txn/ID) for the intent it, under the lock the caller holds."""
+    """The caller holds the lock."""
     write_json(intent_path(lib, it["id"]), it)
     sync_dir(lib.txn_root())
     _point("staged")
@@ -649,7 +645,7 @@ def start(lib, kind, name, old_exists, old, verb, detail, opts):
 
 
 def recover(lib):
-    """Complete or roll back every transaction an earlier verb left (its intent in .txn/), and remove staging nobody owns."""
+    """Completes or rolls back what an earlier verb left, and removes staging nobody owns."""
     root = lib.txn_root()
     names = sorted(os.listdir(root))
     for n in names:                          # nothing in the journal is followed: a link, a file with a second name or another's entry stops here
@@ -681,8 +677,7 @@ def recover(lib):
 
 
 def staged_is_new(lib, it, live, g, begun):
-    """True when what recovery would publish is the generation the intent names: its content hash and its record's approval are the intent's
-    new hash (for a tool whose file was already renamed in, the live file read with the staged record)."""
+    """A tool's file may already be renamed in: the live file is then read with the staged record."""
     want = it["new"]
     if it["kind"] in DIR_KINDS:
         return C.approved_of(g["gen"]) == want and C.content_hash(g["gen"]) == want
@@ -759,17 +754,8 @@ def norm_url(u):
 
 
 def research_check(o, verb, name, url=None, endpoint=None, kind=None, path=None, registry=None):
-    """The selected report must describe this candidate: its repository is the git origin acquired, its remote URL names the server of the
-    tool's endpoint (scheme, host and port: research.same_origin; the report keeps no path, so the endpoint's path is printed for the owner
-    and not compared), and where it names neither, its entry is the pack's name. For a skill (kind skill, acquired from path) its entry is
-    bound too: every entry of a skills index shares its repository (research.skill_entry_moved). With --registry-entry (registry: the
-    entry read at the gate) the report is of that entry as the gate read it now: its source and entry name, the repository it names (a
-    report that names one must name the entry's, there being no git URL to compare with a local draft) and, where both give one, its
-    version; the endpoint is still compared on its own. A tool without --registry-entry has no entry id, recorded or given, and its server
-    alone cannot tell two entries of that server apart: a report that names an entry is refused for it (entry), and one that names none keeps
-    the server rule. The report is of entries of the pack's kind too: an MCP server and a skill may share a repository and a name, so a report
-    whose entry kind (its own, or its source's) is another than the pack's is refused (kind). A report of another entry is refused before any
-    plan. A match prints the report's signals (flags), never its quote text."""
+    """Refuses, before any plan, a report that does not describe this candidate. Entries of an index share a repository and tools of a server share an
+    address, so the entry and its kind decide too. The endpoint's path is printed for the owner, never compared; the quotes are never printed."""
     doc = getattr(o, "research_doc", None)
     if not doc:
         return
@@ -817,10 +803,7 @@ def check_capability(o):
 
 
 def select_research(o, verb):
-    """--capability CAP without --research selects the research report the capability's record holds (the one its last interpretation
-    recorded, lib/capability.py selected_research), as if --research named it: check_research loads it, research_check holds it to the
-    candidate and prints its flags in the review, and the plan binds it. A capability that no record holds, or that records no report, selects
-    none, and the review says so. An update --set-origin changes no content and takes no report: nothing is selected for it."""
+    """--capability without --research selects the report that the capability's record holds, as if --research named it."""
     if o.research is not None or o.capability is None or o.set_origin or not o.state:
         return
     import capability as CAPS
@@ -835,8 +818,7 @@ def select_research(o, verb):
 
 
 def capabilities_with(rec, cap):
-    """The capability field of a record after an import or update that served cap (None: none given): the ids the record holds, of the form of
-    an id, then cap when it is not among them, the newest CAPABILITIES_MAX; None when there are none (the field is left out)."""
+    """The newest CAPABILITIES_MAX ids, or None."""
     old = rec.get("capability") if isinstance(rec, dict) else None
     caps = [c for c in (old if isinstance(old, list) else []) if isinstance(c, str) and CAPABILITY.match(c)]
     if cap is not None and cap not in caps:
@@ -853,8 +835,7 @@ def compat_given(o):
 
 
 def review(kind, path, name, prefix_old=None):
-    """Print the canonical review of the pack at path (its record's declaration, listing and origin); return its status. With prefix_old (the
-    lines of the review of the approved content) each line is marked `new` when the approved content's review lacked it."""
+    """Returns the review's status. With prefix_old, a line that the approved content's review lacked is marked `new`."""
     text, rc = C.review(kind, path, name=name)
     for ln in text.rstrip("\n").split("\n") if text else []:
         say(ln if prefix_old is None else ("     " if ln in prefix_old else "new  ") + ln)
@@ -862,8 +843,7 @@ def review(kind, path, name, prefix_old=None):
 
 
 def refuse_nested(kind, path, name, verb):
-    """For a skill at PATH holding a SKILL.md below its top folder (lib/packs_check.py nested_skill_md, the rule its review applies too): the
-    refusal skill-md-nested, which ends the verb; nothing otherwise. Called where the review failed, after its lines named each path."""
+    """Call it where the review failed, after its lines named each path."""
     found = C.nested_skill_md_at(path) if kind == "skill" else []
     if found:
         refuse("skill-md-nested", [("verb", verb), ("name", name), ("paths", C.nested_skill_text(found))], verb)
@@ -887,13 +867,11 @@ def origin_fields(origin):
 
 
 def origin_digest(origin):
-    """What the plan binds of the origin a pack had before: the digest of its whole record (none for a new pack)."""
     return None if origin is None else hashlib.sha256(canon(origin).encode()).hexdigest()[:16]
 
 
 def plan_for(opts, op, verb, g, old_exists, old, origin, research, replace_local=False, old_origin=None, draft=None, registry=None):
-    """The plan of op; DRAFT ({run, generation, tip}) for an import from a run, whose plan has the lines of DRAFT_LABELS too; REGISTRY (the
-    entry research.registry_entry read) for an import with --registry-entry, whose plan has the lines of REGISTRY_LABELS too."""
+    """draft adds the lines of DRAFT_LABELS, registry those of REGISTRY_LABELS."""
     rec = g.rec
     fields = origin_fields(origin)
     tl = rec.get("tool_list")
@@ -912,7 +890,7 @@ def plan_for(opts, op, verb, g, old_exists, old, origin, research, replace_local
 
 
 def acquire(o, verb, name, url=None, source=None, ref=None, commit=None, path=""):
-    """(stage, result) of the confined acquisition into a new private directory; the refusals of lib/packs_origin.py end the verb."""
+    """(stage, result); a refusal ends the verb."""
     import packs_origin as PO
     work = private_dir("qargi-packs.")
     stage = os.path.join(work, "stage")
@@ -936,7 +914,6 @@ def acquire(o, verb, name, url=None, source=None, ref=None, commit=None, path=""
 
 
 def content_of(kind, stage, res, verb):
-    """The pack in the stage: a skill is the stage directory with SKILL.md; a tool is the one JSON file of it."""
     if kind == "skill":
         if res.get("entry") == "blob" or not os.path.isfile(os.path.join(stage, "SKILL.md")):
             fail("a skill source is a directory with SKILL.md")
@@ -980,8 +957,7 @@ def git_origin(res, baseline):
 
 
 def registry_usage(o, kind, src, verb):
-    """The rules of --registry-entry ID before anything is read: a tool import of a draft file, ID an entry of a registry of MCP servers that
-    catalog/sources.json lists (exit 2 otherwise), and --online (research-online-needed otherwise: the gate reads the entry again)."""
+    """Before anything is read."""
     if kind != "tool":
         fail("--registry-entry goes with qargi tool import FILE (the draft discover install wrote)", 2)
     if o.url_like(src) or o.ref or o.commit or o.path:
@@ -1002,7 +978,7 @@ def registry_usage(o, kind, src, verb):
 
 
 def draft_refused(verb, code, tool):
-    """The first draft rule a tool draft breaks; a literal refusal.refuse("CODE", ...) for each code (the lint of lib/refusal.py reads them)."""
+    """A literal refusal.refuse("CODE", ...) for each code: the lint of lib/refusal.py reads them."""
     sys.stdout.flush()
     pairs = [("verb", verb), ("tool", tool)]
     if code == "draft-binding":
@@ -1013,8 +989,7 @@ def draft_refused(verb, code, tool):
 
 
 def draft_rules(verb, content):
-    """The rules every tool draft starts with (lib/tool_lint.py draft_problems: no vault binding, no write_ok, every policy always_ask) on the
-    tool file at content, before any plan or request: the first one it breaks ends the verb (draft-binding, draft-write-ok, draft-policy)."""
+    """Before any plan or request: the first rule it breaks ends the verb."""
     import tool_lint
     doc = C.read_tool(content)
     broken = tool_lint.draft_problems(doc)
@@ -1024,9 +999,7 @@ def draft_rules(verb, content):
 
 
 def live_draft(o, verb, src):
-    """A member's draft is refused before anything is read (draft-live-source): an ordinary import reads a working copy as it is now, so a SOURCE
-    or --path with a .qargi-drafts component, or a local SOURCE inside a run directory that the lead's registry of runs names, is taken in with
-    --from-run RUN only, from the tip its verified apply recorded (lib/packs_run_draft.py live_source decides, from that registry)."""
+    """A working copy is read as it is now, so a member's draft is taken in with --from-run RUN only, from the tip its verified apply recorded."""
     import packs_run_draft as D
     problem = D.live_source(None if o.url_like(src) else src, o.path, o.state, verb)
     if problem:
@@ -1034,18 +1007,13 @@ def live_draft(o, verb, src):
 
 
 def registry_origin(entry, draft, base):
-    """The origin record of a tool taken in through the registry gate: the entry as the gate read it, the draft file it was read from, the baseline."""
     return {"type": "registry", "source": entry["source"], "entry": entry["entry"], "id": entry["id"], "version": entry["version"],
             "remote_url": entry["remote_url"], "repository": entry["repository"], "fetched": entry["fetched"],
             "entry_digest": entry["digest"], "draft": draft, "baseline": base}
 
 
 def registry_gate(o, verb, content, ident=None):
-    """The gate of --registry-entry ID (or of ident, the entry of a recorded registry origin that an update reads again), on the tool draft at
-    content: the draft rules (lib/tool_lint.py draft_problems) before any request, then the entry read again (research.registry_entry,
-    through lib/research_fetch.py, under online_grant: the member test and the audit line), and its remote URL compared with the draft's
-    endpoint by scheme, host and port (research.same_origin; the path is printed, not compared). Returns the entry; a draft rule, a refused
-    or failed read, an entry that is not listed or another server ends the verb."""
+    """The draft rules come before any request. The endpoint is compared by scheme, host and port; its path is printed. Returns the entry."""
     import packs_origin as PO
     import research as R
     import research_fetch as RF
@@ -1075,8 +1043,7 @@ def registry_gate(o, verb, content, ident=None):
 
 
 def refuse_rule(e):
-    """Print the refusal of a rule of the network boundary that stopped the read of an entry and return its exit status. A literal
-    refusal.refuse("CODE", ...) for each code (the catalogue's lint reads them)."""
+    """A literal refusal.refuse("CODE", ...) for each code: the catalogue's lint reads them. Returns the exit status."""
     if e.code == "member-lead-verb":
         return refusal.refuse("member-lead-verb", e.pairs)
     if e.code == "research-online-needed":
@@ -1126,9 +1093,7 @@ def cmd_import(o):
 
 
 def import_content(o, kind, verb, content, res, compat, research, srcrec, origin_for, draft=None, registry=None):
-    """Review, plan and (with the token and the owner's words) store the pack at content, acquired as res says (its files and exec). origin_for
-    makes the origin record from the baseline of what was acquired; draft ({run, generation, tip}) names the run an import from a run read it
-    from (lib/packs_run_draft.py), and its plan binds those too; registry, the entry the gate of --registry-entry read, is bound the same way."""
+    """origin_for makes the origin record from the baseline of what was acquired. The plan binds draft and registry."""
     ignored = False
     if kind == "skill" and os.path.lexists(os.path.join(content, ".pack.json")):
         ignored = True                       # qargi's own record of a library pack: not copied
@@ -1268,9 +1233,8 @@ def cmd_seal(o):
 
 
 def listing_for(o, kind, rec, content):
-    """(tool_list, the endpoint it was taken for, a line saying it was dropped or ""): a listing given with --tool-list FILE is taken for the
-    content's endpoint; the record's is kept only while the endpoint is the one it was recorded for (a record that does not say is not
-    trusted), since what a server's listing says of its tools is no evidence about another server."""
+    """(tool_list, its endpoint, a line saying it was dropped or ""). What one server's listing says is no evidence about another, so the record's is kept
+    only while the endpoint is the one it was recorded for."""
     if kind != "tool":
         return None, None, ""
     ep = tool_fields(content)["endpoint"]
@@ -1286,8 +1250,7 @@ def listing_for(o, kind, rec, content):
 
 
 def take_copy(lib, kind, name, where, verb):
-    """A private copy of the live pack and its record in where, read once; its approval must be present and match its content hash. The old
-    side of an update is reviewed and compared from it, never from the live library."""
+    """Read once: an update reviews and compares its old side from this copy, never from the live library."""
     p = lib.item(kind, name)
     copy = os.path.join(where, name) if kind == "skill" else os.path.join(where, name + ".json")
     if not os.path.lexists(C.record_of(p)):
@@ -1307,7 +1270,6 @@ def take_copy(lib, kind, name, where, verb):
 
 
 def tool_changes(old_path, new_path, old_tl=None, new_tl=None):
-    """Every change of the endpoint, a binding, a policy, a hint of the listing or the listing itself, one line each."""
     a, b = tool_fields(old_path), tool_fields(new_path)
     lines = []
     if a["endpoint"] != b["endpoint"]:
@@ -1332,7 +1294,7 @@ def tool_changes(old_path, new_path, old_tl=None, new_tl=None):
 
 
 def update_refusals(lib, kind, name, verb, o, set_origin=False):
-    """The refusals of an update, before anything is fetched: drift, an origin that cannot be fetched or is not confirmed, a local fork."""
+    """Before anything is fetched."""
     p, rec, old, have = live_state(lib, kind, name, verb)
     if not old:
         refuse("library-unapproved", [("verb", verb), ("name", name)], verb)
@@ -1358,7 +1320,7 @@ def update_refusals(lib, kind, name, verb, o, set_origin=False):
 
 
 def text_diff(old_path, new_path, kind):
-    """Unified diff lines of the text files that differ, scripts first; every line escaped."""
+    """Scripts first; every line escaped."""
     def files(p):
         if kind == "tool":
             return {"(the tool)": p}
@@ -1407,8 +1369,7 @@ def staged_root(lib):
 
 
 def drop_staged(lib, base, keep=None):
-    """Remove the kept copies of the plans of one pack (base: the name of its kept tree, NAME for a skill, NAME.json for a tool), but keep's: a new
-    plan replaces the copy of an earlier one, and an apply removes them all."""
+    """base is NAME for a skill, NAME.json for a tool. keep's copy stays."""
     root = staged_root(lib)
     try:
         names = os.listdir(root)
@@ -1424,8 +1385,7 @@ def drop_staged(lib, base, keep=None):
 
 
 def keep_staged(lib, token, path):
-    """The staged tree, kept for reading at a private path until the plan is applied or expires; older ones are removed, and so are the copies of
-    earlier plans of the same pack (a new plan)."""
+    """Kept until the plan is applied or expires; the copies of earlier plans of the pack go."""
     root = staged_root(lib)
     os.makedirs(root, mode=0o700, exist_ok=True)
     st = os.lstat(root)
@@ -1461,8 +1421,7 @@ def keep_staged(lib, token, path):
 
 
 def kept_for_reading(lib, token, path, verb):
-    """keep_staged, then the kept copy verified again against the staged tree the review read (every file's bytes and the executable files): the
-    path returned is the one the review names. A copy that is not those bytes ends the verb, and no token is printed."""
+    """The kept copy is compared with the tree the review read: one that differs ends the verb, and no token is printed."""
     dest = keep_staged(lib, token, path)
     kept = os.path.join(dest, os.path.basename(path))
     if os.path.islink(kept) or files_of(kept) != files_of(path) or C.exec_files(kept) != C.exec_files(path):
@@ -1471,7 +1430,6 @@ def kept_for_reading(lib, token, path, verb):
 
 
 def scripts_in(path):
-    """The files of a skill the review calls scripts (executable, or of a script suffix: lib/packs_check.py skill_review)."""
     out = []
     for rel, st, _ in C.walk(C.to_b(path)):
         if stat.S_ISREG(st.st_mode) and rel != b".pack.json" and (st.st_mode & 0o111 or os.path.basename(rel).endswith(C.SCRIPT_SUFFIX)):
@@ -1480,8 +1438,7 @@ def scripts_in(path):
 
 
 def research_flags(o):
-    """The flags of the selected report a script review decides by: those of the research module's vocabulary, and `unrecognised flags`
-    for any other value (research.review_flags), so a report holding only text it should not still counts as flagged."""
+    """A value outside the vocabulary counts as a flag too."""
     doc = getattr(o, "research_doc", None)
     if not doc:
         return []
@@ -1541,10 +1498,7 @@ def cmd_update(o):
 
 
 def update_registry(o, lib, kind, name, verb, old, origin, oldp, oldrec, research):
-    """The update of a tool whose origin is a registry entry (imported with --registry-entry ID --online): the draft file it was imported
-    from is read again, confined, and goes through the gate of the import again (the draft rules, the entry read again with --online, its
-    server compared with the draft's endpoint); the plan binds the entry as the import's does, and the review and the diff are the git
-    origin's."""
+    """The draft file is read again and goes through the import's gate again."""
     if o.ref or o.commit:
         fail("%s: %s %s comes from the registry entry %s: --ref and --commit go with a git origin" % (verb, kind, name, esc(origin["id"])), 2)
     if not o.online:
@@ -1574,8 +1528,7 @@ def update_registry(o, lib, kind, name, verb, old, origin, oldp, oldrec, researc
 
 def update_apply(o, lib, kind, name, verb, old, origin, oldp, oldrec, content, research, neworigin, at_origin, nothing, source, origin_line,
                  detail, done, registry=None, research_args=None):
-    """Under the lock: the library is judged again (it must be the generation the update was planned against), then the new content is
-    reviewed, diffed, planned and, with the token and the owner's words, published. at_origin: the origin gave what the record holds."""
+    """Call it under the lock. The library must still be the generation the update was planned against."""
     lib.lock()
     try:
         p, rec, now_old, fork = update_refusals(lib, kind, name, verb, o)
@@ -1700,7 +1653,6 @@ def set_origin(o, kind, name, verb):
 
 
 def follow_ups(lib, kind, name):
-    """The projects whose roles the pack reaches by a link, and what renders them again (as packs seed prints it)."""
     try:
         with open(os.path.join(lib.packs, "links.json"), encoding="utf-8") as f:
             links = json.load(f).get("links", [])
@@ -1812,7 +1764,6 @@ def cmd_recover(o):
 
 
 def verified_root(lib):
-    """STATE/packs/verified: the private directory the verified generations of the delivery paths live in."""
     root = os.path.join(lib.state, "packs", "verified")
     os.makedirs(root, mode=0o700, exist_ok=True)
     st = os.lstat(root)
@@ -1822,7 +1773,7 @@ def verified_root(lib):
 
 
 def generation_ok(final, kind, name, want):
-    """True when the directory final holds exactly the pack (and its record) whose approval is want, matching it, with a passing review."""
+    """The approval matches the content, and the review passes."""
     try:
         st = os.lstat(final)
         if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.getuid() or stat.S_IMODE(st.st_mode) & 0o077:
@@ -1837,12 +1788,8 @@ def generation_ok(final, kind, name, want):
 
 
 def cmd_snapshot(o):
-    """The verified generation of a pack: a copy read once into scratch storage of this verb, whose approval is present and matches it and
-    whose review passes, then (and only then) published as STATE/packs/verified/KIND-NAME-APPROVAL, which the cloud render copies from and
-    `packs load` points at; its path is printed. A change of the library after the check reaches nothing, and a copy that fails is
-    discarded. A generation that is there already is used only when it verifies again, also one another snapshot of the pack published
-    meanwhile (a rename that meets one that does not verify is refused cleanly); others of the pack (KIND-NAME-APPROVAL, the approval alone
-    after the name, so never a generation of a pack whose name begins like this one) older than a week are removed."""
+    """Published only after its private copy passed the review, so a later change of the library reaches nothing. Only generations of exactly this name
+    are removed, after a week."""
     kind, name = o.args
     verb = o.verb or "packs render"
     lib = o.lib()
@@ -1922,7 +1869,7 @@ def project_packs(lib, project):
 
 
 def local_state(lib, kind, name):
-    """(state, detail) known without the network: drift, origin unknown, restored or none, a local fork; else None and the origin."""
+    """(state, detail) known without the network, else (None, origin)."""
     p = lib.item(kind, name)
     rec = record(p)
     want, have = C.approved_of(p), C.content_hash(p)
@@ -1945,14 +1892,11 @@ def local_state(lib, kind, name):
 
 
 def observed_keys(origin):
-    """What an observation of the origin is made of: of a git origin its URL, ref and local commit; of a registry origin its entry, the version
-    and the digest of the entry's identity the record holds."""
     return ("id", "version", "entry_digest") if origin.get("type") == "registry" else ("url", "ref", "commit")
 
 
 def observed_for(r, origin):
-    """True when the stored observation r was made of this origin: the same values of observed_keys (an origin set or updated since makes it
-    say nothing of the pack)."""
+    """An origin set or updated since makes the observation say nothing of the pack."""
     return isinstance(r, dict) and all(r.get(k) == origin.get(k) for k in observed_keys(origin))
 
 
@@ -1961,11 +1905,7 @@ BUDGET_DETAIL = ("research-budget: the one research budget of this check reached
 
 
 def registry_observation(o, verb, kind, name, origin, budget=None, spent=None):
-    """The observation of a registry origin, online: the entry read again through lib/research.py (its source's entry page, by the one
-    fetcher, under online_grant), its digest compared with the one the record holds. current, behind (with the version now), ref-gone (the
-    registry lists no such entry), origin-unreachable or origin-refused (the rule that stopped the read). budget is the one research budget
-    (research_fetch.Budget) of the invocation, shared by every entry it reads; spent, a list, gets the limit that ran out, and once it holds
-    one an entry is not read at all: it and every one the budget did not reach are not-checked, with the reason research-budget."""
+    """budget is shared by every entry of the invocation. spent gets the limit that ran out: from then on an entry is not-checked, not read."""
     import packs_origin as PO
     import research as R
     import research_fetch as RF
@@ -2001,12 +1941,7 @@ def age_of(when):
 
 
 def cmd_outdated(o):
-    """Each pack's state against its origin. Online (--online, audited) each confirmed git origin of the packs (of PROJECT, when it is given)
-    is asked for its ref, and the registry entry of each tool imported with --registry-entry is read again (registry_observation), all of
-    them under one research budget (research_fetch.Budget: 25 requests, 8 MB, 90 seconds), the entries it does not reach not-checked; each
-    observation is kept in STATE/packs/origin-check.json with what it was made of (observed_keys) and its own time; the others are kept as
-    they were. Offline the last observation is shown with its age, and only while the pack's origin
-    is still the one it was made of; otherwise the pack is `not-checked`."""
+    """One research budget for all; what it does not reach is not-checked. Offline an old observation is shown only while the origin is the one it was made of."""
     verb = "packs outdated"
     if o.online:
         require_lead(verb)
@@ -2134,7 +2069,6 @@ class Opts:
 
 
 def _verb_of(argv):
-    """The verb a refusal names, before the arguments are judged."""
     kind = argv[1] if len(argv) > 1 and argv[1] in ("skill", "tool") else None
     if argv[0] in ("import", "seal", "update", "new") and kind:
         return "%s %s" % (kind, argv[0])
@@ -2149,7 +2083,7 @@ VERBS = {"import": (cmd_import, 2), "seal": (cmd_seal, 2), "update": (cmd_update
 
 
 def main(argv=None, transport=None):
-    """The command line. transport is for code that runs it in process (the tests: a fake that logs every request); the command line takes none."""
+    """transport is for the tests; the command line takes none."""
     argv = sys.argv[1:] if argv is None else argv
     if not argv or argv[0] not in VERBS:
         sys.stderr.write(__doc__.split("\n\n")[-2] + "\n")

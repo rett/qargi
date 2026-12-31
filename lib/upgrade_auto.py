@@ -52,7 +52,7 @@ class Call:
         return None if rc == 0 else "the target does not contain the installed commit" if rc == 1 else "whether the target contains the installed commit cannot be told"
 
     def followed(self):
-        """The install record names no branch, so what the install follows is the branch that is checked out, when it tracks the branch of its name on origin."""
+        """The install record names no branch: it is the branch checked out, when it tracks the branch of its name on origin."""
         if self.kind == "tag":
             version = self.git("cat-file", "blob", self.new + ":VERSION")[1].decode("utf-8", "replace").strip()
             if not re.match(r"\d+\.\d+\.\d+", version) or self.target not in (version, "v" + version):
@@ -105,7 +105,7 @@ class Call:
         return "a member runs on this machine (%s)" % some(found) if found else None
 
     def attempt(self, run, row):
-        """Why the last attempt of RUN counts as running, or None: none was started (prepared only), it ended, or its runner and its member are proven gone."""
+        """None when none was started, it ended, or its runner and its member are proven gone."""
         import attempts as A
         if "lifecycle" not in row:                                   # prepared before the lead kept a record of its own: the run's
             import local_list
@@ -151,7 +151,7 @@ class Call:
 
 
 def signed():
-    """The rule upgrade_signed, and why it reads so with the way out when the rules are not understood."""
+    """(the rule, why it reads so, the way out)"""
     try:
         import prefs
         if prefs.effective()["values"]["upgrade_signed"][0] == "any":
