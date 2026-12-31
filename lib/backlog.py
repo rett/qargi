@@ -63,13 +63,11 @@ def read_lines(path):
 
 
 def heading_text(section):
-    """The text of a section name given with or without its leading #s."""
     return re.sub(r"^#{1,6}(?:[ \t]+|$)", "", section.strip()).strip()
 
 
 def section_range(lines, section):
-    """The slice (lo, hi) of line indexes under the first heading whose text is SECTION, up to the next heading of the same or a higher
-    level; BacklogError when there is none. Headings inside a code fence are none."""
+    """(lo, hi) of the lines under the first heading SECTION, up to the next heading of the same or a higher level."""
     want, fenced, found = heading_text(section), False, None
     for i, ln in enumerate(lines):
         if FENCE.match(ln):
@@ -88,8 +86,7 @@ def section_range(lines, section):
 
 
 def parse(lines, section=None):
-    """The items of a file's lines: dicts with id (or None), line (1-based), start and end (slice of lines), text (the first line, without
-    the id form) and full (all the item's lines, as written). With a section only the list under that heading holds items."""
+    """Dicts with id (or None), line (1-based), start and end (a slice of LINES), text (the first line without the id form) and full (the lines as written)."""
     lo, hi = section_range(lines, section) if section else (0, len(lines))
     items, fenced, i, n = [], False, 0, len(lines)
     while i < n:
@@ -159,7 +156,7 @@ def today():
 
 
 def pick(path, ident):
-    """The one item with this id; BacklogError for an id that is no slug, is not there, or is used twice."""
+    """(the file's lines, the item IDENT); BacklogError for an id that is no slug, is not there, or is used twice."""
     if not re.fullmatch(r"[a-z0-9][a-z0-9-]*[a-z0-9]", ident):
         raise BacklogError("ID: a lowercase slug of letters, digits and hyphens, two characters or more (got %r)" % ident)
     lines = read_lines(path)
@@ -173,7 +170,7 @@ def pick(path, ident):
 
 
 def pick_all(path, idents):
-    """The items named by IDENTS (ids joined by commas, in that order) and the file's lines; BacklogError for an id that pick refuses, and for an id named twice."""
+    """(the file's lines, the items in the order of IDENTS, which commas join)."""
     names = idents.split(",")
     if len(set(names)) != len(names):
         raise BacklogError("the id [%s] is named more than once" % next(n for n in names if names.count(n) > 1))
@@ -309,7 +306,6 @@ def clean_line(text, what):
 
 
 def cmd_add(path, ident, text, detail=None):
-    """Append the item `- [IDENT] TEXT` (and DETAIL as indented lines) at the end of the list: of the section when backlog.section is set, else of the file."""
     if not re.fullmatch(r"[a-z0-9][a-z0-9-]*[a-z0-9]", ident):
         raise BacklogError("ID: a lowercase slug of letters, digits and hyphens, two characters or more (got %r)" % ident)
     text = clean_line(text, "the text")
@@ -355,7 +351,7 @@ def cmd_named(path):
 
 
 def options(argv):
-    """argv without --section and --archive (set in OPTS); a missing value or an empty one is a BacklogError."""
+    """ARGV without --section and --archive, which go into OPTS."""
     out, i = [], 0
     while i < len(argv):
         if argv[i] in ("--section", "--archive"):
