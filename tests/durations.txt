@@ -23,7 +23,9 @@
 192 bash tests/test_packs_link.sh
 139 bash tests/test_marshal_refs.sh
 1058 bash tests/test_release_site.sh
-282 bash tests/test_packs_render.sh
+176 bash tests/test_packs_render.sh claude
+50 bash tests/test_packs_render.sh fake
+56 bash tests/test_packs_render.sh codex
 287 python3 tests/test_pack_targets.py SecondaryTargets
 244 bash tests/test_medium.sh
 201 bash tests/test_no_default_provider.sh
