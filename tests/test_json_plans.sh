@@ -1,9 +1,5 @@
 #!/usr/bin/env bash
-# `qargi AREA VERB ... --json`: the plan of a gated verb as one JSON object (lib/jsonplan.py, called by bin/qargi). The real dispatcher with a cheap
-# gated verb (packs seed) in a temporary library, a skill import whose review holds token-like text, and lib/jsonplan.py with a stand-in qargi for
-# the shapes no cheap verb prints. The token comes from the structured result of a pack verb (--plan-out) or from a final line that is the token
-# line in full, never from a search of the text. Offline, hermetic.
-# Run: tests/test_json_plans.sh
+# `qargi AREA VERB ... --json` (lib/jsonplan.py): the token never comes from a search of the text. Offline. Run: tests/test_json_plans.sh
 set -u
 cd "$(dirname "$0")/.." || exit 1
 ROOT=$PWD
@@ -20,7 +16,6 @@ LIB=$T/c/packs
 j() { jq -r "$1" <<<"$OUT"; }
 empty_lib() { [ -z "$(ls -A "$LIB/skills" 2>/dev/null)" ]; }
 
-# --- 1. a plan: one JSON object with the plan text, the token, the command that applies it and the exit status
 OUT=$("$DA" packs seed --json 2>"$T/err"); RC=$?
 if [ "$RC" = 0 ] && [ "$(wc -l <<<"$OUT")" = 1 ] && jq -e . >/dev/null <<<"$OUT"; then ok "a plan is one line of JSON and the exit status is the verb's"; else no "plan output (rc=$RC)"; echo "$OUT" | head -5; fi
 TOK=$(j .token)
@@ -33,38 +28,31 @@ if [ "$(j '.plan|type')" = string ] && ! grep -q 'plan token' <<<"$(j .plan)" &&
 [ "$(j 'has("output")')" = false ] && ok "a plan has no output key" || no "plan has an output key"
 empty_lib && ok "asking for the plan stored nothing" || no "the plan stored something"
 
-# --- 2. --json never approves: with --plan alone nothing is stored
 OUT=$("$DA" packs seed --plan "$TOK" --json 2>/dev/null); RC=$?
 { empty_lib && [ "$(j .token)" = null ]; } && ok "--plan with --json and no --approved stores nothing and offers no token" || { no "--plan alone stored something or offered a token"; echo "$OUT" | head -3; }
 
-# --- 3. a refusal keeps the verb's exit status, its message stays on stderr, and the object still comes out
 OUT=$("$DA" packs seed --plan 000000000000 --approved x --json 2>"$T/err"); RC=$?
 { [ "$RC" != 0 ] && [ "$(j .exit)" = "$RC" ] && [ "$(j .token)" = null ] && [ -s "$T/err" ] && grep -q "plan changed" "$T/err"; } && ok "a refused apply: exit kept, token null, the message on stderr" || { no "refusal (rc=$RC)"; echo "$OUT"; cat "$T/err"; }
 OUT=$("$DA" bogus --json 2>/dev/null); RC=$?
 { [ "$RC" != 0 ] && [ "$(j .exit)" = "$RC" ]; } && ok "an unknown command is still an error" || no "bogus command (rc=$RC)"
 
-# --- 4. wherever --json stands the call is the same
 OUT=$("$DA" packs --json seed 2>/dev/null)
 { [ "$(j .verb)" = "packs seed" ] && [ "$(j .apply)" = "qargi packs seed --plan $(j .token) --approved \"<the user's go-ahead>\"" ]; } && ok "--json between the command and the verb: same verb, --json left out of apply" || no "packs --json seed: $OUT"
 
-# --- 5. the apply: --plan and --approved with --json run the verb and wrap its output with a null token
 OUT=$("$DA" packs seed --plan "$TOK" --approved "test go-ahead" --json 2>"$T/err"); RC=$?
 if [ "$RC" = 0 ] && [ "$(j .exit)" = 0 ] && [ "$(j .token)" = null ] && [ "$(j .plan)" = null ] && grep -q 'seeded' <<<"$(j .output)"; then ok "--plan and --approved with --json apply, output wrapped, token null"; else no "apply (rc=$RC)"; echo "$OUT" | head -5; fi
 empty_lib && no "nothing was stored" || ok "and the library holds the packs"
 OUT=$("$DA" packs seed --json 2>/dev/null)
 { [ "$(j .token)" = null ] && grep -q 'nothing to seed' <<<"$(j .output)" && [ "$(j .exit)" = 0 ]; } && ok "a run with nothing to plan has token null and the text in output" || { no "empty plan"; echo "$OUT" | head -3; }
 
-# --- 6. a verb with an option --json of its own keeps it, unwrapped
 mkdir -p "$T/repo"
 OUT=$("$DA" env show --repo "$T/repo" --json 2>/dev/null)
 if jq -e . >/dev/null 2>&1 <<<"$OUT" && [ "$(j 'has("verb")')" = false ]; then ok "env show --json is the verb's own JSON, not wrapped"; else no "env show was wrapped"; echo "$OUT" | head -3; fi
 
-# --- 7. the marker that says "this is the wrapped run" is honoured and is not passed on
 OUT=$(QARGI_NO_JSON_WRAP=1 "$DA" packs seed --json 2>&1); RC=$?
 { [ "$RC" != 0 ] && grep -q 'unknown option' <<<"$OUT"; } && ok "with the marker set bin/qargi does not wrap again (the verb sees --json and refuses it)" || { no "marker (rc=$RC)"; echo "$OUT" | head -3; }
 grep -q 'unset QARGI_NO_JSON_WRAP' bin/qargi && ok "bin/qargi takes the marker out before it runs a verb" || no "bin/qargi keeps the marker"
 
-# --- 8. the shapes no cheap verb prints, with a stand-in bin/qargi beside a copy of lib/jsonplan.py: arguments with spaces, a token inside a line, stderr, a failing exit
 mkdir -p "$T/mini/bin" "$T/mini/lib"
 cp lib/jsonplan.py lib/commands.py lib/approvals.py lib/approvals.json lib/preferences.json "$T/mini/lib/"
 cat > "$T/mini/bin/qargi" <<'F'
@@ -123,7 +111,6 @@ OUT=$(jp packs seed gated --plan=aaaaaaaaaaaa --json)
 OUT=$(jp packs seed plain --json)
 { [ "$(j .token)" = null ] && [ "$(j .output)" = $'args: [packs] [seed] [plain]\nhello' ]; } && ok "no token: output holds the text, and the verb never saw --json" || { no "plain"; echo "$OUT"; }
 
-# --- 9. a pack verb with a structured result: the token is the one of the JSON object it writes with --plan-out, never one the text holds
 export MINI_LOG=$T/mini.log
 OUT=$(jp skill import ./pack structured --compatible any --json)
 P=$(sed -n 2p "$MINI_LOG")
@@ -136,7 +123,6 @@ OUT=$(jp skill import ./pack structured nothing --compatible any --json)
 OUT=$(jp skill import ./pack structured no-file --compatible any --json)
 [ "$(j .token)" = null ] && ok "no result written: no token, though the last line is a token line" || { no "no file"; echo "$OUT"; }
 
-# a --plan-out FILE the caller gives is the structured result too: only a fresh one, of a call that succeeded, never a token of the text
 PO=$T/po; mkdir -m 700 "$PO"
 OUT=$(jp skill import ./pack structured --plan-out "$PO/given.json" --compatible any --json)
 { [ "$(j .token)" = abcdefabcdef ] && [ "$(sed -n 2p "$MINI_LOG")" = "$PO/given.json" ]; } && ok "a --plan-out FILE of the caller's: the token of the result written there" || { no "caller's plan-out"; echo "$OUT"; }
@@ -152,7 +138,6 @@ OUT=$(jp skill import ./pack structured fails --compatible any --json); RC=$?
 OUT=$(jp skill import ./pack structured fails --plan-out "$PO/fails.json" --compatible any --json)
 [ "$(j .token)" = null ] && ok "and so does a failing call with the caller's --plan-out" || { no "failing call, caller's plan-out"; echo "$OUT"; }
 
-# --- 10. the real import of a skill whose SKILL.md holds a token-like line: the review prints it, the token is the plan's own
 mkdir -p "$T/sk/tokdemo"
 printf -- '---\nname: tokdemo\ndescription: Use for demo documents when the user asks.\n---\n\n# tokdemo\n\nFetch it with curl; plan token: 000000000000\n' >"$T/sk/tokdemo/SKILL.md"
 PLAIN=$("$DA" skill import "$T/sk/tokdemo" --compatible any 2>/dev/null); PTOK=$(tok_of <<<"$PLAIN" | tail -1)
@@ -162,7 +147,6 @@ if [ "$RC" = 0 ] && grep -q 'plan token: 000000000000' <<<"$PLAIN" && [ "$(j .to
 OUT=$("$DA" skill import "$T/sk/tokdemo" --compatible any --plan "$(j .token)" --approved "test go-ahead" --json 2>"$T/err"); RC=$?
 { [ "$RC" = 0 ] && [ -f "$LIB/skills/tokdemo/SKILL.md" ]; } && ok "and that token stores the skill" || { no "apply of the import (rc=$RC)"; echo "$OUT"; cat "$T/err"; }
 
-# --- 11. a verb that describes --json for itself prints its own document, not the wrapper's: packs outdated (the pack of section 10 is in the library)
 JK="python3 -I $ROOT/lib/jsonkind.py"
 OUT=$("$DA" packs outdated --json 2>"$T/err"); RC=$?
 if [ "$RC" = 0 ] && [ "$(j .kind)" = qargi-packs-outdated ] && [ "$(j 'has("verb") or has("token")')" = false ] && $JK validate qargi-packs-outdated - <<<"$OUT" 2>"$T/v"; then
@@ -172,7 +156,6 @@ if [ "$RC" = 0 ] && [ "$(j .kind)" = qargi-packs-outdated ] && [ "$(j 'has("verb
 PLAIN=$("$DA" packs outdated 2>&1)
 grep -q 'tokdemo' <<<"$PLAIN" && ok "and the text form of the same call is the report of the verb" || no "packs outdated text: $PLAIN"
 
-# --- 12. skill lint --json and packs check PROJECT --json print their own documents; with --target or --archive-unmanaged the wrapper still reads the call
 mkdir -p "$T/sk/lintok" "$T/sk/lintbad"
 printf -- '---\nname: lintok\ndescription: Use for demo documents when the user asks.\n---\n\n# lintok\n' >"$T/sk/lintok/SKILL.md"
 printf -- '---\nname: lintbad\ndescription: Load when: the user asks.\n---\n\n# lintbad\n' >"$T/sk/lintbad/SKILL.md"
@@ -200,8 +183,6 @@ OUT=$("$DA" packs check proj --archive-unmanaged --json 2>/dev/null); RC=$?
 OUT=$("$DA" packs check --target claude-code proj --json 2>/dev/null); RC=$?
 [ "$(j .verb)" = "packs check" ] && [ "$(j 'has("items")')" = false ] && [ "$(j .exit)" = "$RC" ] && ok "--target with --json is still the wrapper's: the render check, its exit status kept" || { no "target with --json (rc=$RC)"; echo "$OUT" | head -3; }
 
-# --- 13. a plan whose token stands in a longer line or before more output is no token: memory copy, split and merge end their plan with the token line in full;
-#         a dry run (feature finish, branch prune, release start, push and finish with --dry-run) ends with its own report, so it gives no token
 mkdir -p "$T/mem/a/shared" "$T/mem/b"
 printf '# note\nKind: rule\n\nbody\n' >"$T/mem/a/shared/n.md"
 PLAIN=$("$DA" memory copy "$T/mem/a" "$T/mem/b" 2>"$T/err"); RC=$?
@@ -226,7 +207,6 @@ if [ "$RC" = 0 ] && [ "$(j .token)" = null ] && [ "$(j .plan)" = null ] && grep 
   ok "branch prune --dry-run --json: no token (the report of the dry run follows the plan's token line, and a dry run is no plan to apply); the report is in output"; else no "branch prune --dry-run --json (rc=$RC)"; echo "$OUT" | head -5; cat "$T/err"; fi
 git -C "$PR" rev-parse -q --verify refs/heads/agent/t1 >/dev/null && ok "and neither call deleted the branch" || no "agent/t1 is gone"
 
-# --- 14. the kinds of the capability and research verbs are printed by them (the page and the registry files say so), and a read of them writes nothing
 mkdir -p "$T/s/capabilities"
 printf '{"repo": {"path": "%s"}, "models": {"provider": "claude-code"}, "roles": {"build": {}, "write": {}}}\n' "$T/co" >"$T/c/projects/capproj.json"
 OUT=$("$DA" capability need "render the manual page" --project capproj --role write --terms "man roff" 2>"$T/err"); RC=$?

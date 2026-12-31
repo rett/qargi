@@ -1,7 +1,5 @@
 #!/usr/bin/env bash
-# `qargi feature finish` of a lead that cannot write to origin (lib/finish_request.sh, lib/finish_request.py): what the first half checks and leaves, and what the second does with each
-# kind of answer, with a program outside that tests/finish_request_setup.sh plays. tests/test_finish_request.py reads the words one by one; tests/test_finish_request_death.sh cuts it off.
-# Offline, scratch homes only. Run: tests/test_finish_request.sh
+# `qargi feature finish` of a lead that cannot write to origin, both halves; offline, scratch homes. Run: tests/test_finish_request.sh
 # shellcheck disable=SC2154  # rc and fail are set by the files sourced below
 set -u
 cd "$(dirname "$0")/.." || exit 1
@@ -11,20 +9,19 @@ cd "$(dirname "$0")/.." || exit 1
 . tests/finish_request_setup.sh
 
 still() { printf '%s %s %s %s %s' "$(tip develop)" "$(tip "$NX")" "$(tip "feature/$1")" "$(rtip)" "$(find "$I" -name '*.json' 2>/dev/null)"; }
-# halts NAME CODE CAUSE WHAT [ARGS]: the finish is refused with CODE, and nothing moved and no record is left
+
 halts() {
   local n=$1 want=$2 cause=$3 what=$4 was; shift 4; was=$(still "$n")
   finish "$n" "$@"
   if [ "$rc" = 1 ] && [ "$(code)" = "$want" ] && { [ -z "$cause" ] || grep -q "cause=$cause" "$T/e"; } && [ "$(still "$n")" = "$was" ]; then ok "$what: $want${cause:+ ($cause)}"
   else no "$what: rc=$rc code=$(code) $(out)"; fi
 }
-# waits NAME RC PATTERN WHAT: the second half ends with RC and moves nothing
+
 waits() {
   local was; was="$(still "$1") $(rec_of "$1" .phase)"; finish "$1"
   [ "$rc" = "$2" ] && saw "$3" && [ "$(still "$1") $(rec_of "$1" .phase)" = "$was" ] && ok "$4: it stays open (exit $2)" || no "$4: rc=$rc $(out)"
 }
 
-# --- before the first half
 feature fa 'echo a > a.txt'; suite fa; review fa; d0=$(tip develop) fa=$(tip feature/fa)
 halts fa push-request-shape feature-not-passed "a feature that was never requested"
 pr feature fa; halts fa push-request-open "" "a request without an answer"
@@ -43,7 +40,7 @@ git -C "$R" update-ref refs/heads/develop "$d0"; git -C "$R" update-ref refs/hea
 was=$(still fa); run "$DA" feature finish fa --dry-run; [ "$rc" = 0 ] && [ "$(still fa)" = "$was" ] && saw '^push: none from here' && saw 'invalidated by: .*request' && ok "a dry run shows the plan and changes nothing" || no "dry: rc=$rc $(out)"
 
 ready fb 'echo b > b.txt'
-# --- the first half. A hook changes the message; no push and no question goes to origin
+
 printf '#!/bin/sh\nprintf "\\nmade on push/develop-next\\n" >> "$1"\n' > "$R/.git/hooks/commit-msg"; chmod +x "$R/.git/hooks/commit-msg"
 printf '#!/bin/sh\ncase " $* " in *" --get-url "*) ;; *" push "*|*" ls-remote "*|*" fetch "*) echo "$*" >> %q;; esac\nexec %q "$@"\n' "$T/outward" "$T/bin/git" > "$T/watch"; chmod +x "$T/watch"; mkdir "$T/seat"; mv "$T/watch" "$T/seat/git"
 path=$PATH PATH=$T/seat:$PATH; half fa; PATH=$path; rm "$R/.git/hooks/commit-msg"
@@ -59,7 +56,6 @@ halts fb develop-next-busy "" "a second finish while one waits"; saw 'feature/fa
 outside owner-first; waits fa 3 'push-request develop fa --commit' "a word that may change"
 pr develop fa --commit "$ME"; [ "$rc" = 0 ] && saw 'the same bytes' && ok "  the same request is sent again with push-request" || no "again: rc=$rc $(out)"
 
-# --- origin has it: the tests of the project changed meanwhile, which says nothing about a merge that is there
 answers '.test_command = "echo other"'; outside
 run "$DA" feature finish fa --dry-run; [ "$rc" = 0 ] && [ "$(tip develop)" = "$d0" ] && saw 'develop goes forward' && ok "a dry run says what the answer does" || no "dry, second half: rc=$rc $(out)"
 finish fa; [ "$rc" = 0 ] && landed fa "$ME" && ! saw 'finish of feature/fa waits' && ok "pushed: develop here goes to the merge, and the branches, the record and the feature are gone" || no "land: rc=$rc $(still fa) $(out)"
@@ -67,7 +63,6 @@ answers '.test_command = "true"'
 [ "$(grep -c '"verb":"feature:finish"' "$S/audit.log")" = 1 ] && grep '"verb":"feature:finish"' "$S/audit.log" | grep -q "merge $ME .*by qargi's rule" && ok "  with one audit line" || no "audit: $(tail -3 "$S/audit.log")"
 finish fa; [ "$rc" = 1 ] && ok "  and there is nothing left to finish" || no "again: rc=$rc $(out)"
 
-# --- refused for good: dropped, and the feature is as it was
 sync() { "$DA" feature sync "$1" >"$T/sync" 2>&1 || no "(setup) sync $1: $(tail -3 "$T/sync")"; suite "$1"; review "$1"; asked "$1"; }
 sync fb; d1=$(tip develop) fb=$(tip feature/fb); half fb; outside shape; finish fb
 [ "$rc" = 1 ] && [ "$(tip develop) $(tip feature/fb) $(tip "$NX")" = "$d1 $fb none" ] && [ "$(rec_of fb .phase)" = none ] && saw 'dropped the merge' && ok "a final refusal drops the merge and leaves the rest" || no "drop: rc=$rc $(still fb) $(out)"
@@ -75,11 +70,9 @@ place "$ME"; refuses push-request-no-finish "" "a dropped merge that somebody pu
 plan fb; saw 'its finish was closed' && ok "  is explained, and the next finish removes it" || no "closed: $(out)"
 was=$ME; finish fb --plan "$TOK"; [ "$rc" = 0 ] && ME=$(tip "$NX") && [ "$ME" != "$was" ] || no "(setup) fb once more: rc=$rc $(out)"
 
-# --- a request that is not read well: a new one for the same merge
 nonce=$(req nonce); outside tip-moved; finish fb; [ "$rc" = 0 ] && [ "$(req new)" = "$ME" ] && [ "$(req nonce)" != "$nonce" ] && [ "$(tip "$NX")" = "$ME" ] && ok "tip-moved with the merge in its place: a new request" || no "tip-moved: rc=$rc $(out)"
 outside tip-moved; place "$fb"; finish fb; [ "$rc" = 1 ] && [ "$(code)" = develop-next-unknown ] && [ "$(tip "$NX")" = "$fb" ] && ok "  with another commit there it stops" || no "elsewhere: rc=$rc $(out)"; place "$ME"
 
-# --- given up
 finish fb >/dev/null; outside owner-first; finish fb --give-up; de=$(tip "$NX")
 [ "$rc" = 3 ] && [ "$de" != "$ME" ] && [ "$(req new)" = "$ME" ] && [ "$(rec_of fb .decoy)" = "$de" ] && ok "a finish given up puts another commit there and sends the old request" || no "give up: rc=$rc $(out)"
 waits fb 3 'may change|allow first' "  until that request is closed"
@@ -88,7 +81,6 @@ outside tip-moved; finish fb; [ "$rc" = 1 ] && [ "$(tip develop) $(tip feature/f
 half fb; outside no-run; finish fb --give-up; answer pushed develop "$ME" "{\"origin\":\"$ME\"}"; git -C "$O" fetch -q "$R" "$ME"; git -C "$O" update-ref refs/heads/develop "$ME"
 finish fb; [ "$rc" = 0 ] && landed fb "$ME" && ok "  and when origin took it before, it lands" || no "given up, pushed: rc=$rc $(still fb) $(out)"
 
-# --- nobody knows: a person looks
 ready fc 'echo c > c.txt'; half fc; d2=$(tip develop); outside unclear; waits fc 4 'a person looks at origin' "unclear"
 finish fc --give-up; [ "$rc" = 4 ] && [ "$(tip "$NX")" = "$ME" ] && ok "  it cannot be given up" || no "give up, unclear: rc=$rc $(out)"
 finish fc --origin-has; TOK=$(token); [ "$rc" = 0 ] && [ -n "$TOK" ] && [ "$(tip develop)" = "$d2" ] && ok "  --origin-has shows a plan" || no "origin-has: rc=$rc $(out)"
@@ -99,19 +91,16 @@ finish fc --origin-has --plan "$TOK" --approved "I looked, it is there"; [ "$rc"
 ready fd 'echo d > d.txt'; half fd; outside unclear; plan fd --origin-lacks; finish fd --origin-lacks --plan "$TOK" --approved "I looked, it is not there"
 [ "$rc" = 0 ] && [ "$(tip develop) $(tip "$NX") $(rec_of fd .phase)" = "$(otip develop) none none" ] && ok "  --origin-lacks drops it" || no "lacks: rc=$rc $(out)"
 
-# --- origin went on without us
 half fd; fd=$ME; other=$(git -C "$O" commit-tree "$(otip develop)^{tree}" -p "$(otip develop)" -m "from elsewhere"); git -C "$O" update-ref refs/heads/develop "$other"; outside
 waits fd 3 "bring in $other" "origin moved to a commit that is not here"
 finish fd --give-up; [ "$rc" = 1 ] && [ "$(tip "$NX")" = "$fd" ] && ok "  it cannot be given up before that is known" || no "give up, far: rc=$rc $(out)"
 git -C "$R" fetch -q origin; finish fd; [ "$rc" = 1 ] && [ "$(tip "$NX") $(rec_of fd .phase)" = "none none" ] && ok "  once it is here and lacks the merge, the merge is dropped" || no "moved: rc=$rc $(out)"
 git -C "$R" update-ref refs/heads/develop "$other"; sync fd; half fd; outside
 
-# --- develop here moved while the finish waited
 hand=$(git -C "$R" commit-tree "$other^{tree}" -p "$other" -m "by hand"); git -C "$R" update-ref refs/heads/develop "$hand"
 finish fd; [ "$rc" = 1 ] && [ "$(code)" = develop-next-moved ] && saw 'by hand' && [ "$(tip develop) $(rec_of fd .phase)" = "$hand sent" ] && ok "develop with a commit that origin lacks is not reset, and the commit is named" || no "moved here: rc=$rc $(out)"
 git -C "$R" update-ref refs/heads/develop "$ME"; finish fd; [ "$rc" = 0 ] && landed fd "$ME" && ok "  develop that holds the merge already has landed" || no "holds: rc=$rc $(out)"
 
-# --- the run of develop failed after the push
 answer run-failed develop "$ME"; broken=$ME
 ready fe 'echo e > e.txt'; halts fe develop-run-failed "" "another feature while the run of develop has failed"
 plan fe --fixes-develop; saw 'is said to mend develop' && finish fe --fixes-develop --plan "$TOK"; ME=$(tip "$NX"); [ "$rc" = 0 ] || no "(setup) fe: rc=$rc $(out)"
@@ -119,7 +108,6 @@ outside; finish fe; [ "$rc" = 0 ] && landed fe "$ME" && saw "tell the owner: fea
 ready ff 'echo f > f.txt'; halts ff develop-run-failed "" "  before its run has passed"
 answer run-passed develop "$ME"; half ff; ok "  after that every feature goes again"
 
-# --- a workspace that was made anew: the branch and the commit of the merge are gone
 git -C "$R" update-ref -d refs/heads/push/develop-next; git -C "$R" reflog expire --expire=now --all; git -C "$R" gc -q --prune=now
 git -C "$R" cat-file -e "$ME" 2>/dev/null && no "(setup) the merge is still there"
 finish ff; [ "$rc" = 3 ] && [ "$(tip "$NX")" = "$ME" ] && ok "the same merge is made again from the record" || no "rebuilt: rc=$rc $(out)"
