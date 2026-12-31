@@ -1,29 +1,20 @@
 #!/usr/bin/env python3
-"""qargi plan show TOKEN [--json]: the stored record of a plan (STATE/plans/TOKEN.json, written by `plan_token --basis`), read only.
+"""qargi plan show TOKEN [--json]: the stored record of a plan (STATE/plans/TOKEN.json), read only; the checks are lib/refusal.py plan_read.
 
-It changes nothing: no file is made or removed (an expired record stays, the store prunes), no audit line, no lock; it works under QARGI_DRY=1. The directory and the
-file are opened without following a link, and the file must be a regular file of one link and mode 600. Before anything is printed the record is checked: its schema, its
-form, the hash of its lines against input_sha256, the token against that hash and against the name of the file. The hash binds the lines and input_newline only; the verb, the
-target, the context, the labels, the kinds and the times are checked for their form (expires must be created plus seven days), not signed. A record that fails is not shown:
-
-  plan-unknown          not 12 hex digits, no such file, or a file of before the schema (no `schema` key)
-  plan-record-invalid   a link, a file of the wrong kind or mode, one that cannot be read, damaged JSON, an unknown schema, a malformed record, or lines that do not hash to the token
-  plan-expired          `expires` is past (QARGI_PLAN_NOW, a time like 2026-11-22T10:00:00Z, stands for the clock in tests)
-
-Text: the verb, the target, the labelled lines, created and expires; a control character in a value is printed as \\xNN. --json: the record as it was stored, and "state": "valid". Exit 0, 1 for a refusal, 2 for a
-usage error. Standard library only; the checks are lib/refusal.py's (plan_read)."""
+The token binds only the lines and input_newline; verb, target, context, labels and times are checked for their form, not signed.
+Exit 0, 1 for a refusal (plan-unknown, plan-record-invalid, plan-expired), 2 usage."""
 import json
 import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import refusal  # noqa: E402
+import refusal
 
 USAGE = "usage: qargi plan show TOKEN [--json]"
 
 
 def esc(value):
-    """The value with each control character (C0, DEL, C1) written as \\xNN: a value is text the lead chose, and a terminal must not act on it."""
+    """A terminal must not act on a value."""
     return "".join("\\x%02x" % ord(c) if ord(c) < 0x20 or 0x7f <= ord(c) <= 0x9f else c for c in value)
 
 
@@ -44,7 +35,7 @@ def show(argv):
         return 2
     try:
         rec = refusal.plan_read(rest[0])
-    except refusal.PlanRefusal as e:        # one call for each code, so that the lint of the catalogue finds the raise
+    except refusal.PlanRefusal as e:        # one call for each code: the catalogue's lint finds the raise that way
         if e.code == "plan-unknown":
             return refusal.refuse("plan-unknown", e.pairs, verb="plan show")
         if e.code == "plan-expired":

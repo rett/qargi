@@ -11,24 +11,24 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from release_evidence import Job, Scope, require_run, require_success
 
 
-# A literal declaration in the reviewed workflow. Never evaluate project code.
+# a literal declaration in the reviewed workflow; never evaluate project code
 TITLE = "qargi release PR {0} into {1} at {2}"
 RUN_NAME = ("${{ github.event_name == 'pull_request' && format('" + TITLE + "', "
             "github.event.number, github.base_ref, github.event.pull_request.head.sha) || github.ref_name }}")
 
 PR_ROWS = 100    # pr_find asks for one more, so a longer list shows as such
-RUN_PAGE = 100   # the longest page of runs GitHub gives
+RUN_PAGE = 100   # GitHub's longest page of runs; it serves at most 1000 runs of a filtered list
 RUN_PAGES = 10
-JOB_PAGE = 100   # the jobs of a run are read in one page of this length, so a run of more jobs cannot be proven   # GitHub serves at most 1000 runs of a filtered list
+JOB_PAGE = 100   # read in one page, so a run of more jobs cannot be proven
 
 
 def repository(url):
-    """Pin the host too. Never turn a local path or another forge into github.com."""
+    """Pins the host too: a local path or another forge never becomes github.com."""
     match = re.fullmatch(
         r"(?:(?:https://|ssh://git@)github\.com/|git@github\.com:)"
         r"([a-z0-9_-]+)/([a-z0-9_.-]+)/?", url, re.ASCII | re.IGNORECASE)
     if not match:
-        # Scope even an offline override to the configured URL without exposing it.
+        # scope even an offline override to the configured URL, without exposing it
         return "unsupported-" + hashlib.sha256(url.encode()).hexdigest()
     owner, name = match.groups()
     name = name.lower().removesuffix(".git")
@@ -49,12 +49,11 @@ def invalid_constant(value):
 
 
 def evidence(text):
-    """Reject conflicting fields and non-JSON constants even in nested objects."""
+    """Rejects conflicting fields and non-JSON constants, also in nested objects."""
     return json.loads(text, object_pairs_hook=unique_fields, parse_constant=invalid_constant)
 
 
 def pages(text):
-    """The responses of one paged read, each as strict as evidence()."""
     decoder = json.JSONDecoder(object_pairs_hook=unique_fields, parse_constant=invalid_constant)
     docs, text = [], text.strip()
     while text:
@@ -65,7 +64,7 @@ def pages(text):
 
 
 def github_ref(stream, repo, branch, head):
-    """Check both resource URLs in case the API followed a repository redirect."""
+    """Both resource URLs are checked: the API may have followed a repository redirect."""
     doc = evidence(stream.read())
     ref = f"refs/heads/{branch}"
     obj = doc["object"]
@@ -80,12 +79,7 @@ def github_ref(stream, repo, branch, head):
 
 
 def from_fork(row, owner, name):
-    """The list matches a branch name alone, so any fork can add a row to it.
-
-    Leave a row out only when it is marked as another repository's and its head
-    repository is another one (or null, a deleted fork). A row that contradicts
-    itself stays and refuses.
-    """
+    """The list matches a branch name alone, so any fork can add a row to it. A row that contradicts itself stays and refuses."""
     def lower(key, part):
         value = row.get(key)
         value = value.get(part) if isinstance(value, dict) else None
@@ -96,11 +90,7 @@ def from_fork(row, owner, name):
 
 
 def identify(rows, repo, base, branch, head, previous=""):
-    """List by head only. Never choose among different targets of this repository.
-
-    With PREVIOUS, the head before a push, a pull request that still shows it and
-    is right in everything else is `behind NUMBER`. That is not a match.
-    """
+    """Never chooses among different targets of this repository. previous: the head before a push; a pull request that still shows it is `behind NUMBER`, no match."""
     if not isinstance(rows, list):
         raise ValueError("invalid pull request list")
     if len(rows) > PR_ROWS:
@@ -143,13 +133,8 @@ def identify(rows, repo, base, branch, head, previous=""):
 
 
 def read_checks(text, rc):
-    """The verdict of what `gh pr checks` printed.
-
-    `unreadable` (or exit 1) is only for output that tells nothing. Output that
-    shows a failed or pending check is never that, even when it is cut off or
-    mixed with other text, and neither are rows with a result we do not know.
-    Exit status 8 of gh says that checks are pending, whatever the text is.
-    """
+    """`unreadable` (or exit 1) only for output that tells nothing: a failed, pending or unknown result in it is never that, even when the text is cut off.
+gh's exit status 8 means pending checks, whatever the text is."""
     try:
         rows = evidence(text)
     except (ValueError, RecursionError):
@@ -168,17 +153,12 @@ PENDING = "gh says that checks are pending (exit 8), but "
 
 
 def rejected(why, passed=0, failed=0, pending=0):
-    """The first line of a rejection. The reason follows the counts."""
     return f"rejected {passed} {failed} {pending} {why}"
 
 
 def checks(rows, rc):
-    """Require explicit check results. A successful command alone proves nothing.
-
-    Two verdicts tell apart what is not passed: `rejected` was read and is no
-    evidence of a pass, `unreadable` gave nothing to read.
-    """
-    # gh can exit 1 for failed checks and 8 for pending checks.
+    """A successful command alone proves nothing. `rejected` was read and is no pass, `unreadable` gave nothing to read."""
+    # gh can exit 1 for failed checks and 8 for pending ones
     if not isinstance(rows, list) or not rows:
         return {"0": "nochecks", "8": rejected(PENDING + "lists none")}.get(rc, "unreadable")
     counts = {"pass": 0, "fail": 0, "pending": 0, "skipped": 0}
@@ -195,8 +175,7 @@ def checks(rows, rc):
             raise ValueError(f'the check "{name}" has a result that qargi does not know')
         counts[state] += 1
         lines.append(f"{name}: {state}")
-    # Other failures of gh can leave complete rows on stdout. They cannot prove
-    # a pass, but a failed or pending row among them was read.
+    # other failures of gh can leave complete rows on stdout: they cannot prove a pass, but a failed or pending row among them was read
     tally = counts["pass"], counts["fail"], counts["pending"]
     if rc not in ("0", "1", "8"):
         return rejected("the check list shows a failed or pending check", *tally) if counts["fail"] or counts["pending"] else "unreadable"
@@ -210,33 +189,24 @@ def checks(rows, rc):
     elif rc != "0" or not counts["pass"]:
         return "\n".join([rejected(misfit if rc != "0" else "no check of the pull request passed", *tally), *lines])
     else:
-        verdict = "candidate"  # The check list cannot establish run provenance.
+        verdict = "candidate"  # the check list cannot establish where a run came from
     return "\n".join(["%s %d %d %d" % (verdict, *tally), *lines])
 
 
 def outside(rows):
-    """Rows that checks() found to be a candidate, on a head without a workflow.
-
-    Nothing declares which checks are required there, so a skipped or neutral
-    one is no pass.
-    """
+    """Without a workflow nothing declares which checks are required, so a skipped or neutral one is no pass."""
     for row in rows:
         if row["bucket"] != "pass":
             raise ValueError(f'the check "{" ".join(row["name"].split())}" did not pass, and without a workflow every reported check must')
 
 
-# The results of GitHub (CheckRunState and StatusState) that are no pass, as gh sorts them.
+# CheckRunState and StatusState that are no pass, as gh sorts them
 FAILED = {"ACTION_REQUIRED", "CANCELLED", "ERROR", "FAILURE", "STARTUP_FAILURE", "TIMED_OUT"}
 PENDING_STATES = {"EXPECTED", "IN_PROGRESS", "PENDING", "QUEUED", "STALE", "WAITING"}
 
 
 def combined(text, rc, head, listed):
-    """The verdict of GitHub's combined state of one commit, for a head without a workflow.
-
-    `gh pr checks` keeps one row for each name, the check that started last, so
-    a failed or running check of another app can be missing in its list. The
-    combined state counts those of every app. LISTED is the number of rows gh gave.
-    """
+    """For a head without a workflow: `gh pr checks` keeps one row for each name, so another app's failed check can be missing there. listed: the number of rows gh gave."""
     if rc != "0":
         if re.search(r'"statusCheckRollup"\s*:\s*\{\s*"state"\s*:\s*"(?!SUCCESS")', text):
             return rejected("the combined state of the commit is no pass, and its answer is incomplete")
@@ -285,9 +255,7 @@ def positive(value):
 
 
 def run_rows(docs):
-    """Every run of the head from its pages. A run that starts between two reads
-    shifts the rows, which shows as another total or as a run listed twice.
-    """
+    """A run that starts between two reads shifts the rows: another total, or a run listed twice."""
     total = docs[0]["total_count"] if docs else -1
     if type(total) is not int or not 0 <= total <= RUN_PAGE * RUN_PAGES:
         raise ValueError("incomplete response")
@@ -304,21 +272,14 @@ def run_rows(docs):
 
 
 def fork_run(run):
-    """A run for a fork's pull request at the same commit. It is no evidence for
-    the release, nor does it supersede the release's run. The head repository is
-    null once the fork is deleted. A run whose id and name disagree stays.
-    """
+    """No evidence for the release, nor does it supersede the release's run. The head repository is null once the fork is deleted."""
     here, source = run["repository"], run["head_repository"]
     return source is None or (positive(source["id"]) != positive(here["id"])
                               and source["full_name"].lower() != here["full_name"].lower())
 
 
 def github_run(docs, repo, base, branch, head, number):
-    """The association can reflect a later edit. Also require the event-time title.
-
-    Never search past a newer run of the workflow for this head, including a
-    rerun in progress. Runs of forks do not count either way.
-    """
+    """The association can reflect a later edit, so the event-time title is required too. Never search past a newer run for this head, a rerun in progress included."""
     runs = [r for r in run_rows(docs) if not fork_run(r)]
     title = TITLE.format(number, base, head)
     candidates = [r for r in runs if r.get("display_title") == title]
@@ -332,8 +293,7 @@ def github_run(docs, repo, base, branch, head, number):
             or any(r is not run and (r["workflow_id"] == workflow or r["path"] == path)
                    and positive(r["run_number"]) >= run["run_number"] for r in runs)):
         raise ValueError("ambiguous or superseded run")
-    # The event title and the API association are independent requirements.
-    # An empty association (for example after closure) proves nothing.
+    # independent of the title: an empty association (for example after closure) proves nothing
     if (run["event"] != "pull_request" or not isinstance(run.get("pull_requests"), list)
             or len(run["pull_requests"]) != 1):
         raise ValueError("the run does not name exactly one pull request")
@@ -345,7 +305,7 @@ def github_run(docs, repo, base, branch, head, number):
     for source in (run["head_repository"], pr["head"]["repo"], pr["base"]["repo"]):
         if positive(source["id"]) != repo_id:
             raise ValueError("wrong repository id")
-    # Selection by the exact title above establishes the event number and base.
+    # the exact title above established the event number and base
     require_run(Scope(repo, base, branch, head, int(number)),
                 Scope(repo, base, run["head_branch"], run["head_sha"], int(number)),
                 Scope(repo, pr["base"]["ref"], pr["head"]["ref"], pr["head"]["sha"], positive(pr["number"])),
@@ -354,7 +314,7 @@ def github_run(docs, repo, base, branch, head, number):
 
 
 def job_link(link, repo, run):
-    """Only repository spelling can vary in a canonical Actions job URL."""
+    """Only the repository's spelling may vary."""
     prefix = f"https://{repo}"
     if (isinstance(link, str) and link.isascii() and link[:len(prefix)].lower() == prefix
             and re.fullmatch(rf"/actions/runs/{run}/job/[1-9][0-9]*", link[len(prefix):])):
@@ -367,8 +327,7 @@ def github_jobs(doc, source, checks_doc, path, repo, head, run, attempt):
     if source["path"] != path or source["type"] != "file" or source["encoding"] != "base64":
         raise ValueError("missing workflow")
     contents = base64.b64decode(source["content"].replace("\n", ""), validate=True).decode()
-    # Require the event expression even when a hard-coded title would match.
-    # This deliberately supports one plain, top-level line, not arbitrary YAML.
+    # the event expression itself, even when a hard-coded title would match; one plain top-level line, not arbitrary YAML
     lines = contents.splitlines()
     if [line for line in lines if re.match(r"""^['"]?run-name['"]?\s*:""", line)] != ["run-name: " + RUN_NAME]:
         raise ValueError("the workflow does not have the documented run-name line exactly once")

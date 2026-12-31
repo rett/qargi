@@ -1,56 +1,8 @@
 #!/usr/bin/env python3
-"""The per-pack work of `skill check`, `tool check`, `packs check` and `skill|tool list`, in one process.
+"""The per-pack work of `skill check`, `tool check`, `packs check` and `skill|tool list` in one process: hash, approval, review.
 
-lib/packs.sh loops over the packs a role gets. Each pack needs the same few facts: the content hash that approval stores, the
-compatible_providers of its record, the approved hash, and the review. Done from the shell that is a dozen processes (find, sort, xargs,
-sha256sum, jq, python3) per pack and several times over, once per step of the loop. This script does them for all the packs of a verb in
-one process, and says exactly what the shell said: the same lines in the same order, the same exit status, and the same hash for the same
-pack (the approval hash of the library is stored with every pack, so it may not change by a bit).
-
-  packs_check.py check KIND PACKS NAME...     the lines of `qargi KIND check`: no approval, drift, review failures or "ok   KIND:NAME" per pack; exit 1
-                                              on a failure
-  packs_check.py list KIND PACKS [--attached TEXT --label PROJECT/ROLE]
-                                              the lines of `qargi KIND list`; TEXT is `effective` of that project and role
-  packs_check.py filter PROJECT SURFACES PACKS CONF
-                                              stdin: KIND:NAME lines (effective). stdout: "ok<TAB>KIND:NAME" for a pack the project's
-                                              provider can use (or whose use is not decided here), "skip<TAB>KIND<TAB>NAME<TAB>why" for one
-                                              it cannot (what packs_compat.py check says, without a process per pack)
-  packs_check.py rows PACKS OUTFILE           stdin: "ROLE KIND:NAME" lines. Appends to OUTFILE one JSON line per pack with its path, hash,
-                                              approved hash, whether its review passes, its compatible_providers and the role (the render inputs)
-  packs_check.py audit PACKS CCINPUTS SCAN OUTFILE
-                                              the render inputs plus every skill the scan found (packs_audit.py scan) with the library's
-                                              hash and approval of the same name: the inputs of the audit of the skills a session would load
-  packs_check.py hash PATH [--bind-exec]      the content hash of one pack (what the shell function content_hash printed); the executable files count
-                                              when its record has exec, or with --bind-exec (the hash a new approval, which records exec, stores)
-  packs_check.py review KIND PATH [--compat JSON] [--tool-list JSON] [--name NAME] [--origin TYPE|none]
-                                              the canonical review of one pack (review below; KIND skill, tool, medium or generator, whose review is the
-                                              validator of lib/medium.py or lib/generator.py): its lines, exit 1 when one fails. Without an option the
-                                              record's declaration, tool_list and origin; --name is the pack's name when PATH is a staged copy
-  packs_check.py exec PATH                    the exec list a new approval records: the executable files of the pack, sorted, as one JSON array
-  packs_check.py toolmsgs PATH [TOOL_LIST]    the findings of the review about a tool pack file: its name, its URL, its tools map, the name and the
-                                              policy of each tool, a write-like tool that would run unattended (a line starts with FAIL), and what the
-                                              server's tool listing says of its tools (FAIL and NOTE lines). The review of lib/packs.sh prints them: the
-                                              rule that says which tool names write is in this file alone. TOOL_LIST is the tool_list to judge by, as
-                                              JSON (empty: none); without it the one of the pack's record
-  packs_check.py skillmsgs PATH               the findings of the review about the front matter of a SKILL.md: a name or description the cloud skills API
-                                              would refuse (an XML-like tag; the reserved words in the name), one FAIL line each. The review of
-                                              lib/packs.sh prints them: the rules are the data of packs/skill-rules.json
-  packs_check.py stale SHIPPED PACKS          one line per skill of the baseline in SHIPPED (a packs/ directory: baseline.json, skills/NAME) whose copy in
-                                              the library PACKS differs from the shipped pack, naming it and the command that takes the shipped text
-                                              (`skill check` and `upgrade` print them). Reads only; exit 0
-  packs_check.py toollist LISTING PATH        the tool_list for the tool pack file PATH from the server's own tool listing in the file LISTING (an MCP
-                                              tools/list result), as compact sorted JSON: what the record keeps and the content hash covers. Exit 1
-                                              and the reason on stderr when LISTING is no such listing. No server is contacted
-
-The things the shell computed with the locale (sort, a glob) are computed with the same C library calls (strcoll), so the answer is the
-same in every locale. Where the shell used jq on a record or a pack file in a way that has more cases than this script handles in plain
-Python (a value of an unexpected type, text that is not strict JSON) the script runs the same jq program, so the answer cannot differ.
-The review here is the canonical one (review): every line the review of lib/packs.sh printed, the lists of URLs and network commands
-included, and more (the strict reader of a skill's front matter, lib/skill_meta.py; script hashes; the executable files; a tool's endpoint,
-vault bindings and listing). check keeps only its lines that start with FAIL, the render and the member snapshot only whether it passed.
-tests/fixtures/review-parity holds the shell review's output of its fixtures at the base this replaced; each line of it is a line of this one.
-The findings about a tool pack's document (tool_msgs) are this file's own and the shell asks for them (toolmsgs): a file that is not one JSON
-object, or whose tools map is not an object, fails."""
+  packs_check.py check|list|filter|rows|audit|hash|review|exec|toolmsgs|skillmsgs|stale|toollist ARGUMENTS (called by lib/packs.sh)
+A pack's content hash is its stored approval, so it may not change by a bit. Order follows strcoll, as sort does; an unexpected JSON value goes to jq."""
 import hashlib
 import json
 import locale
@@ -64,7 +16,7 @@ sys.path.insert(0, HERE)
 
 
 class _Lazy:
-    """A module imported when it is first used: the verbs that need only part of them start faster."""
+    """Imported at first use: most verbs need only part of the modules."""
 
     def __init__(self, name):
         self._name, self._mod = name, None
@@ -88,67 +40,53 @@ except locale.Error:
 SECRET_SKILL = (rb"sk-ant-|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}|BEGIN [A-Z ]*PRIVATE KEY")
 SECRET_TOOL = (rb"sk-ant-|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|Bearer [A-Za-z0-9._-]{20,}")
 SCRIPT_SUFFIX = (b".sh", b".py", b".js", b".rb")
-SKILL_ENTRY = "SKILL.md"            # the file of a skill, as the runtimes name it (resources.skills.entry of lib/providers/*.json)
+SKILL_ENTRY = "SKILL.md"            # resources.skills.entry of lib/providers/*.json
 SIMPLE = r"[A-Za-z0-9._-]*"
 POLICY_WORDS = ("always_allow", "always_ask", "auto")
-UNATTENDED = ("always_allow", "auto")                             # the policies under which a tool runs with nobody asked
-TOOL_NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,40}\Z")              # the name of a tool pack (the MCP server as qargi calls it)
+UNATTENDED = ("always_allow", "auto")                             # a tool under one of these runs with nobody asked
+TOOL_NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,40}\Z")
 VAULT_ID = r"vlt_[A-Za-z0-9]+$"
 MISSING = object()
 BAD = object()
 
-# --- the names of the tools in a pack's `tools` map
-# A key of the map is the name the MCP server gives the tool, so it is taken as servers write them: letters, digits and _ . - / (platform.list_items,
-# repo/push, issue-close, deleteItem), 1 to 128 characters, the first a letter, a digit or _. No blank, control character, quote, wildcard or any other
-# character: the name goes into a permission rule and into the lines a person approves.
+# the server's own tool names; no blank, quote or wildcard, since the name goes into a permission rule and into the lines a person approves
 TOOL_KEY = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_./-]{0,127}\Z")
-# The one definition of "this tool writes, by its name" (the shell review asks it through the `toolmsgs` verb).
-# A name is cut into words at every character that is not a letter (_ . - / and digits) and at a camelCase boundary (deleteItem: delete, Item;
-# HTTPPost: HTTP, Post), and the case is dropped. A word that STARTS with a write word makes the tool write-like, wherever the word stands in the
-# name: delete_item, platform.delete_knowledge, repo/push, issue-close, deleteItem, and also deleteall and sendmail, which have no separator.
-# A write word in the middle or at the end of a word does not count (offset, dataset, preset, asset). The words of READ_ALIKE start with a write
-# word and are ordinary names of things that are read (settings_view, address_list, postal_code_lookup), so they do not count either; any other
-# word that starts with one counts (created, comments, setup, sender), since a tool taken for a write is asked about and one taken for a read is not.
+# a word that STARTS with a write word makes a tool write-like, wherever it stands (deleteall, sendmail); READ_ALIKE lists the ordinary exceptions. When in doubt
+# it counts: a tool taken for a write is asked about, one taken for a read is not
 WRITE_WORDS = ("create", "update", "delete", "remove", "post", "push", "write", "merge", "send", "set", "add", "edit", "close", "comment")
 READ_ALIKE = frozenset(("settings", "setting", "address", "addresses", "postal", "postcode", "postcodes", "additional", "closest"))
-NAME_WORD = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+")           # a run of capitals that no lower-case letter follows, or a word with at most its first letter a capital
-CAPITALS = re.compile(r"[A-Z]{2,}(?=[a-z])")                      # a run of capitals with lower-case letters after it: HTTPPost is HTTP and Post, DELETEitem is DELETE and item
+NAME_WORD = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+")
+CAPITALS = re.compile(r"[A-Z]{2,}(?=[a-z])")                      # HTTPPost is HTTP and Post, DELETEitem is DELETE and item: both readings are tried
 
 
 def name_words(name):
-    """The words of a tool name, lower-cased: cut at every character that is not an ASCII letter and at a camelCase boundary. A run of capitals that
-    lower-case letters follow is read both ways (its last capital starts the next word, or the run is a word of its own), so both readings are words."""
     if not isinstance(name, str):
         return []
     return [w.lower() for w in NAME_WORD.findall(name) + CAPITALS.findall(name)]
 
 
 def write_like(name):
-    """True when the name of a tool says it writes: one of its words starts with a write word and is not a READ_ALIKE word."""
     return any(w.startswith(WRITE_WORDS) and w not in READ_ALIKE for w in name_words(name))
 
 
 def shown_key(k):
-    """A key of the tools map as a message prints it: as it is when it is a tool name, else as a JSON string (a newline or a quote in it stays on its line)."""
+    """A newline or a quote in a bad key stays on its line."""
     return k if isinstance(k, str) and TOOL_KEY.match(k) else json.dumps(k, ensure_ascii=True)
 
 
-# --- the server's own tool listing (an MCP tools/list result in a file), given to `tool import` and `tool seal` with --tool-list FILE
-# The record of a tool pack keeps what the listing says of the pack's tools: tool_list = {"sha256": the sha256 of the listing file, "tools": {name:
-# hint}}. The hint is read-only (annotations.readOnlyHint is true), destructive (annotations.destructiveHint is true, whatever else is said) or write
-# (the listing names the tool and does not mark it read-only). A tool of the pack that the listing does not name has no entry. tool_list is part of
-# the content hash, as compatible_providers is, so it is approved with the pack and a change of it is drift.
+# tool_list, {"sha256", "tools": {name: hint}}, is part of the content hash. A tool the listing names without readOnlyHint is a write; one it does not name
+# has no entry
 HINTS = ("read-only", "write", "destructive")
 MAX_LISTING = 4 * 1024 * 1024
 SHA256 = re.compile(r"[0-9a-f]{64}\Z")
 
 
 class ListingError(Exception):
-    """The file given as the server's tool listing is not one."""
+    pass
 
 
 def listing_problem(tl):
-    """What is wrong with a tool_list (it is not what this file writes), or None."""
+    """None when nothing is."""
     if not isinstance(tl, dict) or set(tl) != {"sha256", "tools"}:
         return "it is not an object with sha256 and tools"
     if not isinstance(tl["sha256"], str) or not SHA256.match(tl["sha256"]):
@@ -159,7 +97,7 @@ def listing_problem(tl):
 
 
 def parse_tool_list(text):
-    """The tool_list a JSON text stands for: None for no text, the object when it is what this file writes, else BAD."""
+    """None for no text, BAD when it is not what this file writes."""
     if not text.strip():
         return None
     try:
@@ -170,8 +108,7 @@ def parse_tool_list(text):
 
 
 def read_listing(path, pack):
-    """(tool_list, notes) for the tool pack file PACK from the server's tool listing in the file PATH: an MCP tools/list result (an object with a tools
-    list) or the JSON-RPC response that holds it as result. ListingError says why PATH is no listing."""
+    """(tool_list, notes). Takes a tools/list result or the JSON-RPC response that holds it."""
     try:
         with open(path, "rb") as f:
             raw = f.read(MAX_LISTING + 1)
@@ -205,12 +142,11 @@ def read_listing(path, pack):
     return {"sha256": hashlib.sha256(raw).hexdigest(), "tools": {k: hints[k] for k in keys if k in hints}}, notes
 
 
-# the jq programs the review used, kept word for word for the values this file does not read itself
 JQ_TOOLS_LINE = r'"tools: " + ((.tools // {}) | to_entries | map(.key + "=" + (.value|tostring)) | join(", "))'
 JQ_VAULT = r'(.vault_ids // []) | all(test("^vlt_[A-Za-z0-9]+$"))'
 
 
-# --- output: stdout is flushed before anything goes to stderr, so the two come out in the order the shell wrote them
+# flushed before anything goes to stderr, so that the two come out in order
 def out(text):
     sys.stdout.write(text)
 
@@ -221,7 +157,6 @@ def warn(text):
     sys.stderr.flush()
 
 
-# --- locale order: what `sort` and a glob do (strcoll, then the bytes)
 def coll(b):
     try:
         return (locale.strxfrm(b.decode("utf-8")), b)
@@ -237,9 +172,8 @@ def to_s(b):
     return b.decode("utf-8", "surrogateescape")
 
 
-# --- jq, for the values the plain code does not read
 def jq(args, path=None, text=None):
-    """(status, stdout as text with the trailing newlines of a command substitution removed)."""
+    """(status, stdout without trailing newlines)."""
     cmd = ["jq"] + list(args) + ([path] if path is not None else [])
     try:
         p = subprocess.run(cmd, input=None if text is None else text.encode("utf-8", "surrogateescape"), stdout=subprocess.PIPE,
@@ -249,11 +183,10 @@ def jq(args, path=None, text=None):
     return p.returncode, to_s(p.stdout).rstrip("\n")
 
 
-# --- the pack and its record
 def item_path(packs, kind, name):
-    if kind == "medium":                              # a medium pack is a directory like a skill (lib/medium.py)
+    if kind == "medium":
         return os.path.join(packs, "media", name)
-    if kind == "generator":                           # so is a generator pack (lib/generator.py)
+    if kind == "generator":
         return os.path.join(packs, "generators", name)
     return os.path.join(packs, "skills", name) if kind == "skill" else os.path.join(packs, "tools", name + ".json")
 
@@ -265,7 +198,7 @@ def record_of(p):
 
 
 def _record(p):
-    """The record's parsed JSON, MISSING when it cannot be read, BAD when it is not one clean JSON document."""
+    """MISSING when it cannot be read, BAD when it is not one clean JSON document."""
     try:
         with open(record_of(p), "rb") as f:
             raw = f.read()
@@ -278,13 +211,12 @@ def _record(p):
 
 
 def compat_of(p):
-    """compat_of of the shell: the record's compatible_providers as compact, sorted JSON; empty when there is none."""
+    """Compact sorted JSON, empty when there is none."""
     return compat_from(_record(p), lambda args: jq(args, record_of(p)))
 
 
 def compat_from(d, ask):
-    """compat_of for the record D (as _record returns it); ASK(jq arguments) runs jq on the record's text, for a value the plain code does not
-    read. lib/packs_manifest.py gives the record it read through a descriptor, so the record is read once."""
+    """d as _record returns it; ask(jq arguments) runs jq on the record's text. For lib/packs_manifest.py, which reads the record once."""
     if d is MISSING:
         return ""
     if isinstance(d, dict):
@@ -297,12 +229,11 @@ def compat_from(d, ask):
 
 
 def approved_of(p):
-    """The sha256 the record holds (empty when none)."""
+    """Empty when there is none."""
     return approved_from(_record(p), lambda args: jq(args, record_of(p)))
 
 
 def approved_from(d, ask):
-    """approved_of for the record D, as compat_from."""
     if d is MISSING:
         return ""
     if isinstance(d, dict):
@@ -315,35 +246,31 @@ def approved_from(d, ask):
 
 
 def tool_list_text(p):
-    """tl_of of the shell: the tool_list of a tool pack's record as compact, sorted JSON (the text the content hash covers); empty when the record has
-    none, and for a directory (a skill has none)."""
+    """The exact text the content hash covers; empty when there is none."""
     if os.path.isdir(p):
         return ""
     return tool_list_from(_record(p), lambda args: jq(args, record_of(p)))
 
 
 def tool_list_from(d, ask):
-    """tool_list_text for the record D of a tool pack, as compat_from."""
     if d is MISSING:
         return ""
     if isinstance(d, dict):
         v = d.get("tool_list")
         if v is None:
             return ""
-        if listing_problem(v) is None:               # names and words in ASCII: this is the text `jq -cS` prints
+        if listing_problem(v) is None:               # names and words are ASCII, so this is the text `jq -cS` prints
             return json.dumps(v, sort_keys=True, separators=(",", ":"))
     return ask(["-cS", ".tool_list | select(. != null)"])[1]
 
 
 def tool_list_of(p):
-    """The tool_list of the record of the tool pack P: None when it has none, BAD when it is not what this file writes (the review fails then)."""
+    """None when there is none, BAD when it is malformed."""
     return parse_tool_list(tool_list_text(p))
 
 
-# --- the content hash: the files, the entries that are not plain files, and the declaration
 def walk(root):
-    """Every entry under ROOT in the order `find` lists them (the directory's own order, a directory before its content, nothing followed):
-    [relative path (bytes), lstat result, number of entries when it is a directory that could be read]."""
+    """In the order `find` lists them, nothing followed: [relative path (bytes), lstat, number of entries of a readable directory]."""
     res = []
 
     def opened(path):
@@ -378,11 +305,8 @@ def walk(root):
 
 
 def nested_skill_md(rels):
-    """The one rule of a skill pack's SKILL.md files: of the paths RELS (relative to the pack's top folder, `/` between parts, text or bytes;
-    the directories left out), those whose last part is SKILL.md in any letter case, other than the top folder's own SKILL.md, sorted by
-    their bytes. A client lists a SKILL.md below a skill's top folder as a skill of its own, and a case-insensitive file system or client
-    opens skill.md for SKILL.md, so each of these would show a member a skill that no qargi list names. Import, seal, the review (and with
-    it check), the render and the member snapshot all ask this function, so they cannot differ."""
+    """The one rule for import, seal, review, render and snapshot: a client lists a SKILL.md below the top folder as a skill of its own, and a case-insensitive
+one opens skill.md for it, so either would show a skill that no qargi list names."""
     want = SKILL_ENTRY.casefold()
     found = []
     for r in rels:
@@ -393,14 +317,11 @@ def nested_skill_md(rels):
 
 
 def nested_skill_md_at(root):
-    """nested_skill_md of every entry under the directory ROOT that is not a directory (walk: nothing followed)."""
     return nested_skill_md(r for r, st, _ in walk(to_b(root)) if not stat.S_ISDIR(st.st_mode))
 
 
 def nested_skill_text(found):
-    """The paths nested_skill_md found as one comma-separated line: each escaped (esc), a comma in it written %2C, without a control
-    character, at most 200 characters, as the path-list field of the refusal skill-md-nested takes it and as the render and the member
-    snapshot print it."""
+    """The path-list field of the refusal skill-md-nested: comma-separated, a comma in a path as %2C."""
     return ",".join(re.sub(r"[\x00-\x1f\x7f]", "?", esc(s).replace(",", "%2C"))[:200] for s in found)
 
 
@@ -413,16 +334,14 @@ def kind_char(mode):
 
 
 def sha256sum_name(name):
-    """The name as sha256sum prints it: a backslash, a newline or a carriage return in it is escaped and the line starts with a backslash."""
+    """(escaped, name): sha256sum escapes a backslash and a line break, and starts the line with a backslash."""
     if b"\\" in name or b"\n" in name or b"\r" in name:
         return True, name.replace(b"\\", b"\\\\").replace(b"\n", b"\\n").replace(b"\r", b"\\r")
     return False, name
 
 
 def content_hash(p, quiet=True, compat=None, bind_exec=None):
-    """content_hash of the shell for the pack at P with its record's declaration, or with COMPAT (the text of compat_of) when it is given: the hash a
-    shipped pack, which has no record, would be stored with. The executable files count when the record has `exec` (below), or when BIND_EXEC is
-    True: the hash a new approval, which records `exec`, stores."""
+    """compat, bind_exec: hash as a new approval would, instead of by the pack's record."""
     pb = to_b(p)
     if os.path.isdir(p):
         recs = walk(pb)
@@ -438,7 +357,7 @@ def content_hash(p, quiet=True, compat=None, bind_exec=None):
                 continue
             esc, shown = sha256sum_name(name)
             lines.append((b"\\" if esc else b"") + digest.encode() + b"  " + shown + b"\n")
-        if not names:                      # xargs ran sha256sum once with no file: it read its standard input, which is empty
+        if not names:                      # the stored hashes come from xargs, which ran sha256sum once on empty input when there was no file
             lines.append(hashlib.sha256(b"").hexdigest().encode() + b"  -\n")
         h = hashlib.sha256(b"".join(lines)).hexdigest()[:16]
         odd = []
@@ -461,7 +380,7 @@ def content_hash(p, quiet=True, compat=None, bind_exec=None):
     c = compat_of(p) if compat is None else compat
     if c:
         h = hashlib.sha256(("%s\ncompatible_providers=%s\n" % (h, c)).encode("utf-8", "surrogateescape")).hexdigest()[:16]
-    t = tool_list_text(p)                            # a pack with no tool_list hashes as it always did
+    t = tool_list_text(p)                            # a pack with no tool_list keeps the hash without it
     if t:
         h = hashlib.sha256(("%s\ntool_list=%s\n" % (h, t)).encode("utf-8", "surrogateescape")).hexdigest()[:16]
     if exec_bound(p) if bind_exec is None else bind_exec:  # the empty list too: an approval that binds the bit never hashes as one that does not
@@ -469,39 +388,27 @@ def content_hash(p, quiet=True, compat=None, bind_exec=None):
     return h
 
 
-# --- the executable bit
-# Whether a file is executable decides what the review calls a script and the mode a render or a member snapshot writes, so a new approval binds it:
-# the record keeps `exec`, the sorted list of the executable files, and the content hash of a pack whose record has that field covers the list of
-# the files that are executable now, an empty list included. A chmod after the approval is then drift, as an edit is. A record without the field
-# was approved before the bit was bound: its hash is the files alone, as it was, and `check` says so (exec-unbound) until the pack is sealed again.
-# The approval itself tells the two apart: a digest made with the bit bound covers an `exec=` line whatever the list holds, so a record that
-# loses its `exec` field (or a pack that gains an executable file with it) no longer matches its approval, which is drift and never the note.
+# the executable bit decides what counts as a script and the delivered mode, so an approval binds it (`exec`). A record without the field was approved without it
+# and is only noted (exec-unbound); a record that lost the field no longer matches its approval, which is drift
 def exec_files(p):
-    """The relative paths of the regular files of the directory pack P (its top-level .pack.json left out) that have an executable bit, sorted by
-    their bytes (no locale): the `exec` list a new approval records. [] for a tool pack."""
+    """Sorted by their bytes, no locale; [] for a tool pack."""
     if not os.path.isdir(p):
         return []
     return [to_s(r) for r in sorted(r for r, st, _ in walk(to_b(p)) if stat.S_ISREG(st.st_mode) and r != b".pack.json" and st.st_mode & 0o111)]
 
 
 def exec_bound(p):
-    """True when the record of the pack P has an `exec` field: its approval covers which files are executable."""
     d = _record(p)
     return isinstance(d, dict) and "exec" in d
 
 
-# --- the name and the description of a skill, as the cloud skills API takes them
-# The API refuses a skill with a 400 when its name or its description holds an XML-like tag, or when its name holds a word it reserves (a pack that
-# fails there fails at the upload, after the plan was approved). The rules are data, not code: packs/skill-rules.json lists, per rule, the field of the
-# front matter, the pattern of what the API refuses in it (case is ignored) and what the finding calls it, so the vendor's words are written there and
-# in no program. A tag is a `<` followed by a letter or a `/`: a lone `<` or `a < b` is text. The shell review (lib/packs.sh) asks the same rules
-# through the `skillmsgs` verb, so there is one definition of them.
+# the cloud skills API answers 400 to such a skill, and only at the upload, after the plan was approved
 RULES_FILE = os.path.join(os.path.dirname(HERE), "packs", "skill-rules.json")
 _rules = []
 
 
 def field_rules():
-    """The rules of packs/skill-rules.json as (field, compiled pattern, what) rows; ValueError when the file is not what this reads."""
+    """(field, compiled pattern, what) rows; ValueError when the file is malformed."""
     if not _rules:
         try:
             with open(RULES_FILE, encoding="utf-8") as f:
@@ -519,9 +426,7 @@ FRONT_FIELDS = ("name", "description")
 
 
 def front_fields(text):
-    """The values of the top-level `name` and `description` keys of the front matter of a SKILL.md, as the file writes them (the first key of each name
-    wins; a value goes on over the indented lines after it; a quote around it, and the > or | of a block value, are dropped). {} when the file does not
-    start with a front matter. The front matter ends at the second ---, or at the end of the file when it never closes (the review says so)."""
+    """As the file writes them: the first key of a name wins. An unclosed front matter ends with the file."""
     lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
     if not lines or lines[0].strip() != "---":
         return {}
@@ -546,7 +451,6 @@ def front_fields(text):
 
 
 def skill_field_msgs(text):
-    """The FAIL lines for the name and the description in the front matter of a SKILL.md (its text): one per rule a field breaks."""
     try:
         rules = field_rules()
     except ValueError as e:                  # a review that cannot read its rules fails: a skill the API refuses must not pass for want of them
@@ -556,14 +460,8 @@ def skill_field_msgs(text):
             for f, pat, what in rules if f in fields and pat.search(fields[f])]
 
 
-# --- the copies in the library of the packs qargi ships
-# `packs seed` stores the shipped packs (packs/baseline.json, packs/skills/NAME) in the library, and replaces only a copy nobody edited, so a library
-# can hold an older shipped text for good (`seed --install` adds and never updates) or a copy the person edited. `skill check` and `upgrade` report
-# every skill of the baseline whose library copy has another content hash than the shipped pack stored with its declaration would have. They only read:
-# the library is changed by `packs seed` and `skill remove`, with a plan and the person's approval.
 def stale(shipped, packs):
-    """One line per skill of SHIPPED/baseline.json whose copy under PACKS/skills differs from the shipped one, in the order of the manifest, naming
-    the pack and the command that takes the shipped text. Nothing when there is no baseline, no copy, or the copy is the shipped one."""
+    """Reads only; the library is changed by `packs seed` and `skill remove`."""
     try:
         with open(os.path.join(shipped, "baseline.json"), encoding="utf-8") as f:
             entries = json.load(f)["packs"]
@@ -579,7 +477,7 @@ def stale(shipped, packs):
             continue
         if not os.path.isdir(mine) or os.path.islink(mine) or not os.path.isfile(os.path.join(theirs, "SKILL.md")) or os.path.exists(item_path(packs, "tool", n)):
             continue
-        # the shipped pack hashed as the copy's record hashes it: with its executable files when that record binds them (exec)
+        # hashed as the copy's record hashes it, with the executable files when that record binds them
         want = content_hash(theirs, compat=json.dumps(sorted(set(c)), separators=(",", ":")), bind_exec=exec_bound(mine))
         have = content_hash(mine)
         if have == want:
@@ -595,27 +493,23 @@ def stale(shipped, packs):
     return lines
 
 
-# --- the review
 def cmdsub(text):
     return text.rstrip("\n")
 
 
 def esc(text):
-    """An untrusted field (a file name, a value of a pack's document, a line it holds) as a review line prints it: control, escape and bidi
-    characters written out (R.vis) and a newline too, so that the field stays on the one line a label gives it and can make no line of its own."""
+    """An untrusted field stays on its line: control, escape and bidi characters and newlines are written out."""
     return R.vis(text).replace("\n", "\\n")
 
 
 def find_lines(rels):
-    """The lines `find` prints for these relative paths, then `sed 's#^\\./#  #'`, one per path: a newline in a name is written out (esc)."""
     return ["  " + esc(to_s(r)) for r in rels]
 
 
 def policy_text(p):
-    """pol=$(python3 review.py policy P 2>&1): (status, text)."""
     try:
         found = R.policy(p) if os.path.isdir(p) else R._policy_file(p, "the tool file")
-    except Exception as e:           # the script printed a traceback and failed
+    except Exception as e:           # as the script would: a traceback is a failure
         return 1, "Traceback: %s: %s" % (type(e).__name__, e)
     text = "".join("FAIL: %s\n" % esc(m) for m in found)
     return (1 if found else 0), text
@@ -637,8 +531,7 @@ def readable(path):
 
 
 def regular_files(root, root_link=False):
-    """(count, bytes) of `find ROOT -type f ! -path ROOT/.pack.json`, and what `cat` of them printed. Without -H find does not enter a
-    symbolic link given as ROOT."""
+    """As `find` counts, which does not enter a symbolic link given as root."""
     if root_link:
         return 0, 0
     n = size = 0
@@ -654,7 +547,7 @@ def regular_files(root, root_link=False):
 
 
 def secret_in(root, pattern):
-    """grep -rqE: a regular file under ROOT (the record included) has a line that matches."""
+    """The record is searched too."""
     pb = to_b(root)
     if os.path.isfile(pb):
         files = [pb]
@@ -671,8 +564,7 @@ def secret_in(root, pattern):
 
 
 def skill_review(p, c, name=None):
-    """The review of a skill: the lines review() of the shell printed, the findings of the strict reader of its front matter under the pack name
-    NAME (default: the base name of P), the scripts with their hashes and line counts, the executable files; and its status."""
+    """(lines, status). name: the pack's name when p is a staged copy."""
     o = []
     rc = 0
     pb = to_b(p)
@@ -753,18 +645,14 @@ def skill_review(p, c, name=None):
     return "".join(o), rc
 
 
-# --- what a pack mentions: the lists the shell review printed with grep (URLs, network commands), and the scripts in full
-# grep -r reads every regular file under the pack (its record too) in the order of the directory and prints nothing of a file with a NUL byte. Of
-# a file with bytes that are not UTF-8 it still prints what it matched, except an output line that holds such bytes: every URL (the match alone is
-# printed, and a URL is ASCII), and the lines naming a network command that are UTF-8. The URLs are sorted (sort -u) and cut at 15; the lines
-# naming a network command are the first 8 as `PATH:LINE:text`, cut at 150 characters (cut -c, which counts characters in a UTF-8 locale).
+# as grep -r prints: nothing of a file with a NUL byte, no output line that is not UTF-8
 URL_RE = re.compile(rb"https?://[A-Za-z0-9._~:/?#@!$&*+,;=%-]+")
 NET_RE = re.compile(r"\b(curl|wget|ssh|scp|nc|ncat)\b")
 MAX_URLS, MAX_NET, NET_CUT = 15, 8, 150
 
 
 def grep_texts(p):
-    """[(the path grep -r prints, the bytes)] of every file under P that grep prints matches of (no NUL byte), in the order it reads them."""
+    """[(path, bytes)] in the directory's order."""
     pb = to_b(p)
     if os.path.isdir(p):
         items = [(pb + b"/" + r, os.path.join(pb, r)) for r, st, _ in walk(pb) if stat.S_ISREG(st.st_mode)]
@@ -783,14 +671,11 @@ def grep_texts(p):
 
 
 def urls_mentioned(p):
-    """The URLs the files of P mention, each once, in the order of sort, the first MAX_URLS."""
     found = {u for _, data in grep_texts(p) for u in URL_RE.findall(data)}
     return [to_s(u) for u in sorted(found, key=coll)[:MAX_URLS]]
 
 
 def network_mentioned(p):
-    """The first MAX_NET lines of the files of P that name a network command, as `PATH:LINE:text` cut at NET_CUT characters; a line that is not
-    UTF-8 is left out, as grep leaves it out."""
     res = []
     for shown, data in grep_texts(p):
         lines = data.split(b"\n")
@@ -809,7 +694,6 @@ def network_mentioned(p):
 
 
 def script_details(pb, recs):
-    """`  PATH  sha256 HEX  N lines` for every script of the pack (an executable file, or a name ending in a script suffix), sorted by name."""
     res = []
     for r in sorted(r for r, st, _ in recs if stat.S_ISREG(st.st_mode) and r != b".pack.json"
                     and (st.st_mode & 0o111 or os.path.basename(r).endswith(SCRIPT_SUFFIX))):
@@ -823,15 +707,11 @@ def script_details(pb, recs):
     return res
 
 
-# --- the front matter, read by the one strict reader (lib/skill_meta.py). The review keeps its own lines too, so that nothing it said is lost;
-# the findings of the reader that say exactly what one of those lines says (no front matter, the size) are left out. A rule of
-# packs/skill-rules.json is kept: the reader applies it to the value a YAML reader decodes (an escape in a quoted scalar), which the review's own
-# reading of the raw text does not see.
+# the review says these two itself. The rules of packs/skill-rules.json are applied here again, to the value a YAML reader decodes
 META_SAID = ("no-front-matter", "size")
 
 
 def meta_lines(p, name):
-    """The FAIL and NOTE lines of the strict reader for the skill directory P under the pack name NAME."""
     try:
         found = skill_meta.check(p, name)
     except Exception as e:                   # a review that cannot read the front matter fails
@@ -849,10 +729,7 @@ def meta_lines(p, name):
 
 
 def tool_msgs(d, tl=None):
-    """The findings about the document D of a tool pack (what json.loads made of the file, or BAD), one line each: its name, its URL, the tools map, the name
-    and the policy of every tool, a write-like tool that would run unattended and, with a tool_list TL (what the server's own listing says of the pack's
-    tools; BAD: one that is not what this file writes), a tool the listing does not mark read-only that would run unattended. A finding starts with
-    FAIL; the lines that start with NOTE are for the person who approves (a tool the listing marks destructive or does not name, the listing's hash)."""
+    """One line each: FAIL fails the review, NOTE is for the person who approves. tl: the tool_list, or BAD."""
     if not isinstance(d, dict):
         return ["FAIL: not a JSON object: a tool pack is one object with name, url and tools"]
     msgs = []
@@ -880,7 +757,7 @@ def tool_msgs(d, tl=None):
         msgs.append("FAIL: tool_list: what the pack's record keeps of the server's tool listing is not what qargi wrote; seal the pack again with --tool-list FILE")
     elif tl is not None:
         hints = tl["tools"]
-        for k in named:                              # the name check above stands: a tool it failed is not failed twice
+        for k in named:                              # a tool the name check failed is not failed twice
             if tools[k] in UNATTENDED and hints.get(k) != "read-only" and d.get("write_ok") is not True and not write_like(k):
                 msgs.append("FAIL: tools." + k + ": the server's tool listing does not mark it read-only (readOnlyHint), so it may not run unattended "
                             "(use always_ask) unless write_ok is true on the pack, on purpose")
@@ -895,7 +772,7 @@ def tool_msgs(d, tl=None):
 
 
 def read_tool(p):
-    """The document of the tool pack file P, or BAD when it cannot be read as one JSON value."""
+    """BAD when it cannot be read as one JSON value."""
     try:
         with open(p, "rb") as f:
             return json.loads(f.read().decode("utf-8"))
@@ -904,18 +781,15 @@ def read_tool(p):
 
 
 def shown_value(v):
-    """A value of a tool pack's document as a review line prints it: a string as it is, anything else as JSON."""
     return esc(v) if isinstance(v, str) else json.dumps(v, ensure_ascii=True)
 
 
 def vault_id(x):
-    """True when X is a vault id (vlt_ and letters and digits), the one form of a binding a review prints."""
     return isinstance(x, str) and re.fullmatch(r"vlt_[A-Za-z0-9]+", x) is not None
 
 
 def tool_facts(d, tl):
-    """What a person approves a tool pack for, one line each: the endpoint, every vault binding, and whether a tool listing is recorded. A binding
-    that is not a vault id may be a credential put in the wrong field: it is named by its index, and its value is never printed."""
+    """A binding that is not a vault id may be a credential in the wrong field: only its index is printed."""
     v = d.get("vault_ids")
     if v is None or v is False or v == []:
         bindings = "none"
@@ -933,8 +807,7 @@ def tool_facts(d, tl):
 
 
 def origin_of(p):
-    """The origin type the record of the pack P names: None when the record has no origin field, `unknown` when it is not a type, `restored`
-    when qargi import marked it restored (as lib/packs_txn.py origin_type reads it: an origin nobody here confirmed is no created origin)."""
+    """None without the field, `unknown` when malformed, `restored` when an import marked it so: nobody here confirmed that origin."""
     d = _record(p)
     if not isinstance(d, dict) or "origin" not in d:
         return None
@@ -945,15 +818,12 @@ def origin_of(p):
 
 
 def tool_pack_name(p, d):
-    """The name of a tool pack for a message: its document's name, else the file's."""
     n = d.get("name")
     return n if isinstance(n, str) and TOOL_NAME.match(n) else os.path.basename(p)[:-5] if p.endswith(".json") else os.path.basename(p)
 
 
 def unlisted_msgs(d, tl, origin, name):
-    """[tool-unlisted-unattended]: a tool that would run unattended (always_allow or auto) needs a recorded tool listing unless the owner made the
-    pack (origin created): somebody has seen what the server offers. A record that names no origin (ORIGIN None) is no exception: its origin is
-    not known, and only created is exempt."""
+    """Somebody must have seen what the server offers, unless the owner made the pack; a record without an origin is no exception."""
     tools = d.get("tools")
     if tl is not None or not isinstance(tools, dict) or origin == "created":
         return []
@@ -964,8 +834,7 @@ def unlisted_msgs(d, tl, origin, name):
 
 
 def tool_review(p, c, tl=MISSING, origin=MISSING, name=None):
-    """The review of a tool pack. TL is the tool_list to judge by (None: none; BAD: not a tool_list); left out, it is the one of the pack's record.
-    ORIGIN is the origin type the pack has (None: none recorded); left out, the one of its record. NAME is the pack's name for the messages."""
+    """tl None: none, BAD: malformed; origin None: none recorded. Left out, both come from the record."""
     o = []
     rc = 0
     if tl is MISSING:
@@ -1019,14 +888,8 @@ def tool_review(p, c, tl=MISSING, origin=MISSING, name=None):
 
 
 def review(kind, p, c=None, tl=MISSING, name=None, origin=MISSING):
-    """(text, status): the canonical review of the pack at P, one for every path that takes a pack in or delivers it. It holds every line the
-    review of lib/packs.sh printed (the declaration, the front matter, the text policy, nested records, the file count and size, the file list,
-    scripts, URLs and network commands mentioned, secrets; for a tool the document's findings, write_ok, the tools and their policies, the vault id
-    form, secrets) and adds the strict reader's findings, [skill-md-nested] for each SKILL.md below a skill's top folder (nested_skill_md),
-    script hashes and line counts, the executable files, and for a tool the endpoint, the
-    vault bindings, whether a listing is recorded and [tool-unlisted-unattended]. C is the declaration (default: the record's), TL the tool_list
-    (default: the record's), NAME the pack's name (default: the base name of P; an import stages a pack under another name), ORIGIN the origin type
-    (default: the record's)."""
+    """(text, status): the canonical review, for every path that takes a pack in or delivers it. Arguments left out come from the pack's record; name is needed when
+p is a staged copy."""
     if c is None:
         c = compat_of(p)
     declared = declared_of(c)
@@ -1045,8 +908,6 @@ def review(kind, p, c=None, tl=MISSING, name=None, origin=MISSING):
 
 
 def medium_review(p, name=None):
-    """The review of a medium pack: the findings of its one validator (lib/medium.py lint), each a FAIL line, then its files and the executable
-    ones (the checks the pack runs, approved by name with the content), and its status."""
     import medium
     found, _ = medium.lint(p, os.path.basename(os.path.abspath(p)) if name is None else name)
     o = ["FAIL: [medium-invalid] %s [%s] %s\n" % (esc(f["file"]), f["rule"], esc(f["text"])) for f in found]
@@ -1060,8 +921,6 @@ def medium_review(p, name=None):
 
 
 def generator_review(p, name=None):
-    """The review of a generator pack: the findings of its one validator (lib/generator.py lint), each a FAIL line, then its files. A generator pack holds
-    data only, so it has no executable file to list."""
     import generator
     found, _ = generator.lint(p, os.path.basename(os.path.abspath(p)) if name is None else name)
     o = ["FAIL: [generator-invalid] %s [%s] %s\n" % (esc(f["file"]), f["rule"], esc(f["text"])) for f in found]
@@ -1070,7 +929,6 @@ def generator_review(p, name=None):
     return "".join(o), 1 if found else 0
 
 
-# --- check
 def check(kind, packs, names):
     rc = 0
     for n in names:
@@ -1083,7 +941,7 @@ def check(kind, packs, names):
         want = approved_of(p)
         have = content_hash(p, quiet=False)
         approved = False
-        if not want:                                 # no approval: nothing proves that what the pack holds is what was reviewed
+        if not want:                                 # nothing proves that what the pack holds is what was reviewed
             out("FAIL %s: [library-unapproved] no approval is recorded; review it and approve it: qargi %s seal %s\n" % (e, kind, esc(n)))
         elif want != have:
             out("FAIL %s: content changed since it was approved (drift: %s -> %s); review it and re-import\n" % (e, esc(want), have))
@@ -1093,7 +951,7 @@ def check(kind, packs, names):
             rc = 1
         text, brc = review(kind, p)
         if brc == 0:
-            if approved:                             # ok only for a pack whose approval and review both pass
+            if approved:                             # only when approval and review both pass
                 out("ok   %s\n" % e)
         else:
             for ln in cmdsub(text).split("\n"):
@@ -1101,16 +959,14 @@ def check(kind, packs, names):
                     out("%s: %s\n" % (e, ln))
             rc = 1
         x = [] if exec_bound(p) or not approved else exec_files(p)
-        if x:                                        # approved before the bit was bound: its modes are delivered as the library has them
+        if x:                                        # its modes are delivered as the library has them
             shown = ", ".join(esc(f) for f in x[:3]) + (", +%d" % (len(x) - 3) if len(x) > 3 else "")
             out("NOTE %s: exec-unbound: the approval does not cover which files are executable (%s); seal it to bind them: qargi %s seal %s\n"
                 % (e, shown, kind, esc(n)))
     return rc
 
 
-# --- list
 def cl_of(c):
-    """The compatible: column for the compat_of text C."""
     text = c if c else "null"
     try:
         v = json.loads(text)
@@ -1127,7 +983,6 @@ def cl_of(c):
 
 
 def links_of(links_file, key):
-    """The `links:` text of one pack: each link that names it, as scope[:project][/role], joined with a comma."""
     def unset(v):
         return v is None or v is False
     try:
@@ -1169,11 +1024,8 @@ def listing(kind, packs, attached, label):
     return 0
 
 
-# --- filter
 def usable(entries, project, surfaces, packs, conf):
-    """(entry, kind, name, why) for each KIND:NAME entry: why is None for a pack the project's provider can use on one of SURFACES (or whose use is
-    not decided here: a pack that is missing, declares nothing or "any", or changed since it was approved fails loudly where it is used), else the
-    reason the pack is skipped. The rule of `filter`, for the callers in this process too (lib/packs_mcp.py)."""
+    """(entry, kind, name, why); why is None for a usable pack and also for a missing or changed one, which fails loudly where it is used."""
     answers = MISSING
     surf = [s for s in surfaces.split(",") if s]
     valid_surfaces = bool(surf) and all(s in packs_compat.SURFACES for s in surf)
@@ -1191,7 +1043,7 @@ def usable(entries, project, surfaces, packs, conf):
                         answers = packs_compat._provider().project_answers(project, conf)
                     try:
                         ok, said = packs_compat.evaluate(declared, answers, project, surf)
-                    except Exception as ex:             # the script would have failed with a traceback and status 1
+                    except Exception as ex:             # as the script would: a traceback is a failure
                         ok, said = False, "%s: %s" % (type(ex).__name__, ex)
                     if not ok:
                         why = said.rstrip("\n")
@@ -1205,7 +1057,6 @@ def filt(project, surfaces, packs, conf):
     return 0
 
 
-# --- rows, audit
 def unreadable(p):
     if not os.access(p, os.R_OK):
         return True
@@ -1311,7 +1162,7 @@ def main(argv):
                 with open(to_b(argv[1]), "rb") as f:
                     text = f.read().decode("utf-8", "surrogateescape")
             except OSError:
-                return 0                     # no SKILL.md to read: the review says so itself
+                return 0                     # the review says itself that there is no SKILL.md
             out("".join(m + "\n" for m in skill_field_msgs(text)))
             return 0
         if verb == "toollist" and len(argv) == 3:
