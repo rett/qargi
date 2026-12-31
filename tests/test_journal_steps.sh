@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# journal_steps (lib/local.sh) decides whether a change is accepted: compared on generated journals with `one`, the function it replaced. Run: bash tests/test_journal_steps.sh [SEED]
+# journal_steps (lib/local.sh) decides whether a change is accepted: compared on generated journals with `one`, which reads the journal once per change. Run: bash tests/test_journal_steps.sh [SEED]
 set -u
 SRC=$(cd "$(dirname "$0")/.." && pwd)
 # shellcheck source=hermetic.sh
@@ -18,7 +18,7 @@ for f in jq_exact journal_steps; do
   . "$T/fn"
 done
 
-# the replaced function: 0 and the explaining verbs, 1 no line, 3 journal or jq unreadable. Do not change it.
+# one: 0 and the explaining verbs, 1 no line, 3 journal or jq unreadable. Do not change it.
 # shellcheck disable=SC2153  # CREPO_KEY, CURLK, JSTART and DA_STATE are what compare sets
 one() {
   local f=$DA_STATE/ref-journal.jsonl rp out

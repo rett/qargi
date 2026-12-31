@@ -495,7 +495,7 @@ out=$(QARGI_LEAD_RUNTIME=lead-one "$DA" provider notes identity --project on-two
 [ "$before" = "$(tree)" ] && ok "naming a lead runtime stores and rewrites nothing (answers, definitions, state, home), answered or refused" || no "a lead runtime changed a file"
 
 
-# fixtures recorded before extra runtimes existed; NOTES_RECORD=1 writes them again when a shipped note changes
+# recorded outputs; NOTES_RECORD=1 writes them again when a shipped note changes
 FIX=$SRC/tests/fixtures/runtime-no-extras
 notes_dump() {
   local p=$1 v t vs topics
