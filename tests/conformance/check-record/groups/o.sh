@@ -1,6 +1,6 @@
 # Group O: record refs (spec 9.3), the tree chain (9.4) and CI acceptance (11.4), decided by the reference verifier in a scratch CI repository.
-# An implementation may push pending records at any other time (9.3), so the fixtures count no commits: every new one has one parent and descends from
-# the previous tip, and planted bytes are never replaced. A failed fetch can leave a key directory that holds only its lock (6.1).
+# An implementation may push pending records at any other time (9.3), so the fixtures count no commits: they ask that every new commit has one parent and
+# descends from the previous tip, and that planted bytes are never replaced. A failed fetch can leave a key directory that holds only its lock (6.1).
 # shellcheck shell=bash source=../lib.sh
 
 o_setup() {

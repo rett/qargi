@@ -161,7 +161,7 @@ m_first_fail() {
   m_expect_dev "$D" "refs/heads/dev after the first, failed merge"
   m_expect_merger_not_run
 }
-# REF NEW: moves REF when the final pass record appears, by writing the loose ref file: the move must land before the re-check, microseconds later.
+# REF NEW: moves REF when the final pass record appears, by writing the loose ref file: the move must land before the re-check, microseconds later. REF must be loose.
 m_late_move() {
   cat > "$W/mover.py" <<'PY'
 import os, sys, time
@@ -431,7 +431,7 @@ fx_M13() {
   return 0
 }
 
-# a pass of another commit does not count for M
+# a pass of another commit with the key of M refuses the merge: CI looks for the commit that the records name
 fx_M14a() {
   m_setup
   mkchecks 'a true\n'; DG=$(digest "$CHECKS")

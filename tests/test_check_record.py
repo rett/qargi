@@ -1735,13 +1735,14 @@ class CiAcceptance(unittest.TestCase):
             git(self.w.repo, 'update-ref', ref, tip)
             with self.subTest(name):
                 self.w.ci_both(self.w.s1, key.digest, accepted=False, says=['the record ref has no first root'])
-        # blobs of this commit that are not in the repository are never read
+        # the zero id decides whatever order the entries are read in; blobs of this commit that are not in the repository are never read
         first = dict(good, **{p.replace('/none/', '/%s/' % env): oid for p in good for env, oid in (('aaa', gone), ('mmm', zero), ('zzz', gone))})
         tip = git(self.w.repo, 'commit-tree', self.raw_tree(first), '-m', 'raw')
         git(self.w.repo, 'update-ref', ref, git(self.w.repo, 'commit-tree', self.raw_tree(good), '-m', 'raw', '-p', tip))
         self.w.ci_both(self.w.s1, key.digest, accepted=False, verdict='invalid')
 
     def test_a_ref_without_a_first_root_says_so(self):
+        """The planted file is gone from the tip, so nothing but this line tells why no pass counts."""
         key, _ = self.w.run('pass')
         good = self.files(A, key)
         ref, says = 'refs/check-record/1/%s' % self.tree, 'the record ref has no first root'
