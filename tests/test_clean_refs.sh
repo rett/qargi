@@ -25,12 +25,10 @@ A=$T/app; F=$T/c/projects/app.json
 make_repo "$A" || no "(setup) the repository"
 hand() { git -C "$A" commit-tree -p "$1" -m "$2" "$1^{tree}"; }
 jq -n --arg p "$A" '{schema:1, project:"app", methodology:"gitflow", repo:{url:"https://github.com/example/app", path:$p, long_lived:["master","develop"]}, test_command:"true"}' > "$F"
-# prepared QARGI local prepare ARGS...: the prepare of a run a case only starts from, made once for one input (tests/prepared_run.py)
-prepared() { python3 "$ROOT/tests/prepared_run.py" "$T/.prepared" "$@"; }
 mkrun() { # SLUG [SCRATCH] -> a run of the lead's own session, verified, with nothing left to merge
-  local r; r=$(prepared --also "echo '{}' > \"\$RUN/out/manifest.json\"; echo r > \"\$RUN/out/report.md\"; $DA local verify \"\$RUN\" >/dev/null 2>&1" \
-    "$DA" local prepare --repo "$A" --base develop --slug "$1" --scratch "${2:-$T/scr}" 2>/dev/null) || no "(setup) the run $1 does not verify" >&2
-  r=$(sed -n 's/^RUN=//p' <<<"$r")
+  local r; r=$($DA local prepare --repo "$A" --base develop --slug "$1" --scratch "${2:-$T/scr}" 2>/dev/null | sed -n 's/^RUN=//p')
+  echo '{}' > "$r/out/manifest.json"; echo r > "$r/out/report.md"
+  $DA local verify "$r" >/dev/null 2>&1 || no "(setup) the run $1 does not verify" >&2
   echo "$r"
 }
 there() { if [ -d "$1" ]; then echo kept; else echo gone; fi; }
