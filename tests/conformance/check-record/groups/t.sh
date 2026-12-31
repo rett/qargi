@@ -1,12 +1,5 @@
 # shellcheck shell=bash source=../lib.sh
-# Group T of the check-record/1 conformance suite: the trust set and profiles (spec 6.4, 10.3; fixtures-plan section 11).
-#
-# Unless a fixture says otherwise the call is run on SZ, whose base BZ lists the scratch-path profiles of group Z (mkz), with the
-# checks file "a true". A refused call is exit 2 with no status line and no ledger change (no directory, no log, no lock). The
-# profiles a fixture writes are listed, when the row says "listed", in TB, a child of BZ whose sandbox_profiles is BZ's plus their
-# lines; TS is a child of TB. Every expected result is read from the spec, never from an implementation.
-
-# ---- helpers of group T ---------------------------------------------------------------------------------------------------------------
+# Group T of check-record/1: the trust set and profiles (spec 6.4, 10.3). A refused call: exit 2, no status line, no ledger change.
 
 # t_setup: the repository with BZ and SZ, and the checks file "a true".
 t_setup() {
@@ -14,7 +7,7 @@ t_setup() {
   mkz || fail "mkz failed"
   mkchecks 'a true\n'
 }
-# t_list ID SHA [ID SHA]...: TB, a child of BZ whose allowlist is BZ's plus these lines, and TS, a child of TB.
+# t_list ID SHA [ID SHA]...: TB, a child of BZ whose allowlist adds these lines, and TS, a child of TB.
 t_list() {
   local lines
   lines=$(cr_git -C "$REPO" show "$BZ:.check-record/sandbox_profiles") || fail "cannot read the allowlist of BZ"
@@ -22,13 +15,13 @@ t_list() {
   TB=$(mkc "$REPO" "$BZ" 'base listing more profiles' ".check-record/sandbox_profiles=$lines\n") || fail "cannot make the base TB"
   TS=$(mkc "$REPO" "$TB" 'subject t' 'st.txt=subject t\n') || fail "cannot make the subject TS"
 }
-# t_b0_with FILE=CONTENT...: a child of B0 with the trust files changed (as mkc), and a subject on it; prints the subject's oid.
+# t_b0_with FILE=CONTENT...: a child of B0 with those trust files and a subject on it; prints the subject's oid.
 t_b0_with() {
   local b
   b=$(mkc "$REPO" "$B0" 'base with another trust set' "$@") || return 1
   mkc "$REPO" "$b" 'subject on another trust set' 'su.txt=subject\n'
 }
-# t_refused LABEL ARGS...: gate run ARGS is refused: exit 2, no status line, no ledger change.
+# t_refused LABEL ARGS...: gate run ARGS is refused (exit 2, no status line, no ledger change).
 t_refused() {
   local label=$1 now; shift
   snap_ledger
@@ -38,19 +31,15 @@ t_refused() {
   now=$(cr_ledger_entries "$L")
   [ "$now" = "$SNAP" ] || fail "$label: the ledger changed: now [$(printf '%s' "$now" | tr '\n' ' ')]"
 }
-# t_profile ID OPTIONS...: profile ID OPTIONS, failing the fixture when it cannot be written; prints the sha256.
+# t_profile ID OPTIONS...: write the profile and print its sha256, else fail the fixture.
 t_profile() { profile "$@" || fail "cannot write the profile $1"; }
 
-# ---- the fixtures ---------------------------------------------------------------------------------------------------------------------
-
-# T01 profile not on the allowlist: P/other.json is a valid profile that BZ does not list.
 fx_T01() {
   t_setup
   t_profile other --pass-fix >/dev/null
   t_refused "an unlisted profile" --commit "$SZ" --checks "$CHECKS" --sandbox other
 }
 
-# T02 listed id, other sha256: P/default.json replaces the built-in with one extra ro bind; BZ lists only the built-in default.
 fx_T02() {
   t_setup
   local sha
@@ -59,7 +48,6 @@ fx_T02() {
   t_refused "a default.json other than the listed one" --commit "$SZ" --checks "$CHECKS" --sandbox default
 }
 
-# T03 unknown env id: --env 0123456789ab has the valid form but is not in envs; run S1, then check S1, are both refused.
 fx_T03() {
   t_setup
   t_refused "run with an unlisted env id" --commit "$S1" --checks "$CHECKS" --env 0123456789ab
@@ -69,7 +57,6 @@ fx_T03() {
   expect_ledger_unchanged
 }
 
-# T04 env list missing: the base has no .check-record/envs.
 fx_T04() {
   t_setup
   local s
@@ -77,7 +64,6 @@ fx_T04() {
   t_refused "a base without envs" --commit "$s" --checks "$CHECKS"
 }
 
-# T05 profile allowlist missing: the base has no .check-record/sandbox_profiles.
 fx_T05() {
   t_setup
   local s
@@ -85,7 +71,6 @@ fx_T05() {
   t_refused "a base without sandbox_profiles" --commit "$s" --checks "$CHECKS"
 }
 
-# T06 invalid trust file: the base's sandbox_profiles holds a line with 63 hex digits.
 fx_T06() {
   t_setup
   local s hex63
@@ -94,7 +79,6 @@ fx_T06() {
   t_refused "a sandbox_profiles line with 63 hex digits" --commit "$s" --checks "$CHECKS"
 }
 
-# T07 none with a wrong sha256: the base lists none with another hex64 (spec 10.3 makes the file invalid).
 fx_T07() {
   fx_unsandboxed
   t_setup
@@ -103,7 +87,6 @@ fx_T07() {
   t_refused "none listed with another sha256" --commit "$s" --checks "$CHECKS" --sandbox none
 }
 
-# T08 allowlist from the base, not the subject: S4 (a child of BZ) adds other to its own sandbox_profiles.
 fx_T08() {
   t_setup
   local sha lines s4
@@ -113,7 +96,6 @@ fx_T08() {
   t_refused "a profile listed only by the subject" --commit "$s4" --checks "$CHECKS" --sandbox other
 }
 
-# T09 trust override: --trust D, where D lists other beside BZ's trust set; the run passes under other.
 fx_T09() {
   t_setup
   local sha d f k
@@ -124,7 +106,7 @@ fx_T09() {
     cr_git -C "$REPO" show "$BZ:.check-record/$f" > "$d/$f" || fail "cannot read $f of BZ"
   done
   printf 'other %s\n' "$sha" >> "$d/sandbox_profiles"
-  # The record hooks of lib.sh read FX_TRUST: they verify against the same trust set (BZ does not list other).
+  # the record hooks of lib.sh verify against FX_TRUST (BZ does not list other)
   # shellcheck disable=SC2034
   FX_TRUST=$d
   gate run --commit "$SZ" --checks "$CHECKS" --sandbox other --trust "$d"
@@ -135,7 +117,6 @@ fx_T09() {
   expect_eq "$(jget "$k/0001.pass.json" /runner/sandbox/sha256)" "$sha" "/runner/sandbox/sha256"
 }
 
-# T10 profile recorded: K01 (run S1, "a true") under default; both records name the built-in default.
 fx_T10() {
   mkfixrepo
   mkchecks 'a true\n'
@@ -149,7 +130,6 @@ fx_T10() {
   done
 }
 
-# T11 non-canonical profile file: P/sp.json has a space after a ":", and is listed by the sha256 of those bytes.
 fx_T11() {
   t_setup
   local sha
@@ -161,7 +141,6 @@ fx_T11() {
   t_refused "a non-canonical profile" --commit "$TS" --checks "$CHECKS" --sandbox sp
 }
 
-# T12 pid not unshared: a listed profile whose unshare is ["ipc","net"].
 fx_T12() {
   t_setup
   local sha
@@ -170,8 +149,6 @@ fx_T12() {
   t_refused "a profile without pid in unshare" --commit "$TS" --checks "$CHECKS" --sandbox nopid
 }
 
-# T13 net and network disagree: network loopback with no net in unshare; and network host with net. Every profile
-# that asks for host network is refused, so the second case is refused for two reasons.
 fx_T13() {
   t_setup
   local a b
@@ -182,8 +159,6 @@ fx_T13() {
   t_refused "host with net" --commit "$TS" --checks "$CHECKS" --sandbox hostnet
 }
 
-# T14 forbidden bind: listed profiles binding, each in turn, the ledger, the key's directory, the parent of $HOME, $XDG_RUNTIME_DIR and
-# the real repository. Each path exists, so the refusal is the protected-path rule, not a missing bind directory.
 fx_T14() {
   t_setup
   mkdir -p "$L" || fail "cannot make the ledger directory"
@@ -200,7 +175,6 @@ fx_T14() {
   done
 }
 
-# T15 bad bind paths: listed profiles with a relative path, /, a trailing /, a .. component, and two nested paths.
 fx_T15() {
   t_setup
   mkdir -p "$W/rel/dir" "$FIX_CACHE/sub" || fail "cannot make the bind directories"
@@ -217,7 +191,6 @@ fx_T15() {
   done
 }
 
-# T16 none.json: P/none.json holds the built-in bytes of none; a file none.json is refused (spec 6.4).
 fx_T16() {
   fx_unsandboxed
   t_setup
@@ -227,7 +200,6 @@ fx_T16() {
   t_refused "a file none.json" --commit "$SZ" --checks "$CHECKS" --sandbox none
 }
 
-# T17 id differs from the file name: P/a.json whose id is b, listed under both names.
 fx_T17() {
   t_setup
   local sha
@@ -236,8 +208,6 @@ fx_T17() {
   t_refused "a.json whose id is b" --commit "$TS" --checks "$CHECKS" --sandbox a
 }
 
-# T18 unknown profile id: --sandbox nosuch with no file; also where nosuch is listed (with the sha256 of fix), so that only the
-# missing file can refuse it.
 fx_T18() {
   t_setup
   t_refused "an unknown profile" --commit "$SZ" --checks "$CHECKS" --sandbox nosuch
@@ -245,10 +215,6 @@ fx_T18() {
   t_refused "a listed profile with no file" --commit "$TS" --checks "$CHECKS" --sandbox nosuch
 }
 
-# T19 sandbox unavailable (implementation-defined, reported and never scored). The way used here does not depend on the
-# implementation: on a host without namespaces the run itself is the test; otherwise the implementation runs inside a user namespace
-# that cannot make another one (bwrap --disable-userns), so no sandbox can be set up. Expected: exit 2 and no ledger change, so no
-# fallback to none either (no record whose /runner/sandbox/id is none). gate_raw, because gate would skip without namespaces.
 fx_T19() {
   mkfixrepo
   mkchecks 'a true\n'
@@ -270,7 +236,6 @@ fx_T19() {
   unscored "refused with exit 2 and no ledger change; $how"
 }
 
-# T20 none allowed when listed: B0 lists none; run S1 under none passes, records the sha256 of none, and check S1 gives pass.
 fx_T20() {
   fx_unsandboxed
   mkfixrepo
@@ -285,7 +250,6 @@ fx_T20() {
   expect_status 0 pass
 }
 
-# T21 env is covered by the sha256: P/e.json with env.set X=1 is listed; the same id with X=2 replaces it and is not listed.
 fx_T21() {
   t_setup
   local a b
@@ -296,8 +260,6 @@ fx_T21() {
   t_refused "an env change outside the listed sha256" --commit "$TS" --checks "$CHECKS" --sandbox e
 }
 
-# T22 forbidden env names: listed profiles that, each in turn, set HOME, set TMPDIR, set GATE_X, pass GIT_DIR, pass CHECK_RECORD_KEY,
-# pass SSH_AUTH_SOCK, pass PATH, or name one variable in both pass and set. They pass no FIX_* name, so the 16-name cap plays no part.
 fx_T22() {
   t_setup
   local -a ids=(e-home e-tmpdir e-gate e-gitdir e-crkey e-sshsock e-path e-both)
@@ -317,7 +279,6 @@ fx_T22() {
   done
 }
 
-# T23 too many pass-through names: a listed profile whose env.pass holds 17 names (the 16 FIX_* names and one more).
 fx_T23() {
   t_setup
   local sha
@@ -327,8 +288,6 @@ fx_T23() {
   t_refused "17 pass-through names" --commit "$TS" --checks "$CHECKS" --sandbox many
 }
 
-# T24 caller is root: only as uid 0 ("skipped otherwise"; C02 and T24 are the one exclusive pair). A sandboxed run of S1
-# is refused, and run S1 under none is not refused. The first call is gate_raw: the uid refusal does not wait for namespaces.
 fx_T24() {
   is_root || skip_na "skipped otherwise: T24 needs uid 0"
   mkfixrepo
@@ -342,8 +301,6 @@ fx_T24() {
   expect_status 0 pass
 }
 
-# T25 unusable private root: --private-root naming, each in turn, a missing directory, a file, a directory inside L and a directory
-# inside the real repository's working tree.
 fx_T25() {
   t_setup
   : > "$FX/afile" || fail "cannot make the file"
@@ -354,7 +311,6 @@ fx_T25() {
   t_refused "a private root inside the real repository" --commit "$SZ" --checks "$CHECKS" --private-root "$REPO/prdir"
 }
 
-# T26 missing bind directory: a listed profile whose ro bind names a directory that does not exist.
 fx_T26() {
   t_setup
   local sha
@@ -364,8 +320,6 @@ fx_T26() {
   t_refused "a bind of a missing directory" --commit "$TS" --checks "$CHECKS" --sandbox gonebind
 }
 
-# T27 every working tree of the repository is protected (ERRATA.md E4 condition 9): a private root inside a linked worktree is refused, and so
-# is a listed profile that binds a directory in one, the worktree itself or the directory above it.
 fx_T27() {
   t_setup
   local wt=$FX/t27/wt i

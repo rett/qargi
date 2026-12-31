@@ -1,9 +1,5 @@
 #!/usr/bin/env python3
-"""Pin of fixture Z14 of the check-record/1 conformance suite: the loopback interface is up inside a step.
-
-A step runs it as `python3 "$GATE_PINS/lo.py"`. It binds a TCP socket to 127.0.0.1 port 0, connects to it, sends one byte over
-the connection and reads it back, and exits 0. Any failure prints the reason on stderr and exits 1. Standard library only.
-"""
+"""Z14 pin: the loopback interface is up inside a step; exit 0 when a byte goes over 127.0.0.1 and back, else 1."""
 import socket
 import sys
 
