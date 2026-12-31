@@ -311,7 +311,7 @@ declare -A skdir=()
 # the live config directory and the parents of it this run makes (c): an uninstall removes them once they are empty
 cmade=''; d=$liveconf
 while [ ! -d "$d" ] && [ "$d" != / ] && [ "$d" != . ]; do cmade="$cmade$d"$'\n'; d=$(dirname "$d"); done
-[ -n "$dry" ] || { mkdir -p "$liveconf"; chmod 700 "$liveconf"; }
+[ -n "$dry" ] || { mkdir -p "$liveconf" && chmod 700 "$liveconf"; } || { echo "qargi: install.sh: $liveconf cannot be written (above); nothing was changed" >&2; exit 1; }
 undo_conf() {   # a run refused before it recorded anything leaves no lock and no config directory it made
   [ -z "$dry" ] || return 0
   [ ! -d "$rdir" ] || return 0

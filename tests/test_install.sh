@@ -417,4 +417,12 @@ out=$(HOME=$H3 bash "$INSTALL" --user --runtime nosuch 2>&1); rc=$?
 { [ "$rc" != 0 ] && echo "$out" | grep -q "unknown provider 'nosuch'"; } && ok "an unknown runtime is refused" || no "unknown runtime: rc=$rc $out"
 [ ! -e "$H3/.claude" ] && ok "a refused install writes nothing" || no "a refused install wrote $H3/.claude"
 
+if [ "$(id -u)" != 0 ]; then
+  H8=$T/h8; mkdir -p "$H8/ro"; chmod 500 "$H8/ro"
+  out=$(HOME=$H8 QARGI_CONF=$H8/ro/config bash "$INSTALL" --user 2>&1); rc=$?
+  { [ "$rc" = 1 ] && grep -qF "qargi: install.sh: $H8/ro/config cannot be written (above); nothing was changed" <<<"$out" && [ "$(ls -A "$H8")" = ro ]; } \
+    && ok "a configuration directory that cannot be made is refused, and nothing is installed" || no "unwritable configuration: rc=$rc $out; $(ls -A "$H8")"
+  chmod 700 "$H8/ro"
+fi
+
 [ "$fail" = 0 ] && echo "test_install: all passed" || { echo "test_install: FAILED"; exit 1; }
