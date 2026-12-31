@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Bounded poller for one cloud session. Run with the Bash tool's
-# run_in_background; it prints exactly one line when it ends:
+# run_in_background; it prints exactly one line on standard output when it ends:
 #   QARGI WATCH <sid> idle|terminated|budget_reached|budget_tight|timeout|auth|error [stop_reason]
 # Usage: watch.sh SID [MAX_SECONDS] [--warn PCT]   (default 7200, poll every 30 s;
 # QARGI_WATCH_INTERVAL sets the poll interval in seconds, so a test can poll quickly)
@@ -34,8 +34,9 @@ while :; do
   # Just after a send the session can still read idle; give it 90 s to start.
   if [ "$st" != running ] && { [ -n "$seen_running" ] || [ "$elapsed" -ge 90 ]; }; then
     trk_refresh "$sid" >/dev/null 2>&1; kept=$?
+    [ "$kept" != 2 ] || echo "qargi: note: the state of session $sid could not be stored in $TRK" >&2
     # the session object carries no stop reason; trk_refresh read it from the last session.status_idle event
-    [ "$why" != "-" ] || [ "$kept" = 2 ] || why=$(jq -r --arg s "$sid" '.[$s].stop_reason // "-"' "$TRK" 2>/dev/null || echo -)
+    [ "$why" != "-" ] || why=${TRK_STOP:--}
     [ "$why" = budget_reached ] && st=budget_reached
     echo "QARGI WATCH $sid $st $why"; exit 0
   fi

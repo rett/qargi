@@ -1208,12 +1208,16 @@ idle_stop() { # sid
 
 # Refresh one tracker row from the API. stop_reason is the type of the last session.status_idle event while the
 # session is idle (end_turn, requires_action, retries_exhausted, budget_reached) and empty otherwise; stop_event_ids
-# are the events a requires_action waits on. An interrupt (qargi stop) also ends with end_turn: see interrupt_sent_at.
+# are the events a requires_action waits on. qargi stop also ends with end_turn: see interrupt_sent_at.
+# TRK_STOP: that type, written or not.
 # Status 1: the session could not be read; 2: the row could not be written, and json_update said why.
+# shellcheck disable=SC2034  # read by watch.sh
 trk_refresh() {
   local sid=$1 s stop=''
+  TRK_STOP=''
   s=$(ant beta:sessions retrieve --session-id "$sid" 2>/dev/null) || return 1
   [ "$(jq -r .status <<<"$s")" != idle ] || stop=$(idle_stop "$sid")
+  TRK_STOP=$(jq -r --argjson stop "${stop:-null}" '$stop.type // .stop_reason.type // empty' <<<"$s")
   json_update "$TRK" '.[$s] += {status: $st.status, stop_reason: ($stop.type // $st.stop_reason.type // null), stop_event_ids: ($stop.event_ids // null),
       last_seen: $t, last_processed_at: ($st.updated_at // null), list_cost: ($st.usage.list_cost.amount // null)}' \
     --arg s "$sid" --arg t "$(now)" --argjson st "$s" --argjson stop "${stop:-null}" || return 2
