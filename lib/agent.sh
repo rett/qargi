@@ -1,47 +1,10 @@
 #!/usr/bin/env bash
-# Members: the local agents that do the work, named by you. qargi ships one neutral member definition (agents/member.json and
-# agents/member.body.md, no word of any runtime); `add` renders it through the renderers.agent data of the project's local runtime (lib/render.py)
-# under the name you choose, with the roles it serves (build, write, review, test and yours; a task block carries the role's text).
-# The members are recorded in ~/.qargi/config/agents.json, keyed by project ({"schema": 2, "projects": {P: {NAME: record}}}), with the hash of the
-# file and of what it was rendered from, and the render itself is kept in the configuration directory, config/agents/P/NAME.EXT: the
-# canonical copy, outside every repository, that the runtime's file is written from. `list` and `models` show MISSING when the runtime's
-# file is gone, STALE when the copy is gone or the definition, the catalog or the body changed since the render, and DRIFT when the
-# runtime's file was edited by hand; each names the fix (qargi agent refresh NAME --project P). A name is unique within its project, so
-# two projects can each have a worker.
-#
-#   agent.sh add NAME [--roles build,write,review,test] [--model M] [--effort E] --project P
-#   agent.sh list [--project P]            also stores, per project listed, the time and each member's STALE or DRIFT in STATE/agent-states.json
-#                                          (what the lead card's line "members STALE or DRIFT as of TIME" reads; a failed write is ignored, and a caller with DA_NOSETUP set, qargi doctor, writes nothing)
-#                                          and on standard error, read only (lib/agent_copies.py), a warning line for a user-level agent file that bears a member's name
-#                                          and for a git worktree of a project that has no project agents directory
-#   agent.sh rename OLD NEW [--project P]
-#   agent.sh refresh NAME [--project P]    re-render a member from the current definition, keeping its name, roles, model and effort;
-#                                          writes the copy in config and the runtime's file again (a missing file comes back)
-#
-# NAME in rename, refresh and remove is looked up in --project, else the project in effect (exit 2 when it lacks NAME), else, with none in effect,
-# the one project that has it (two or more: exit 2).
-# Every member belongs to a project (there are no user-level members). Its file goes where the runtime's definition links the project's agents
-# (resources.agents.link.project): entry-symlinks, dir-symlink or copy: into the project's member render under ~/.qargi (state/render/P/RUNTIME.agents),
-# which `qargi project link P --resource agents` links into the checkout; none: straight into the checkout's agents directory, hidden from git
-# by its own line of the repository's exclude file (lib/checkout_exclude.py), written before the file and removed with it by rename and remove;
-# a path the repository tracks is refused (checkout-tracked-conflict) and nothing is written over it.
-# Nothing is ever written to a runtime's user-level directory (for Claude Code ~/.claude/agents); a file there that bears a member's name is only reported (list, doctor).
-#   agent.sh models [--project P] [--json]     the bases, the profiles (shipped and the project's), the members and what is wrong with them
-#   agent.sh remove NAME [--project P]
-#   agent.sh for ROLE [--profile P] [--runtime NAME] [--project P] [--json]     the member of the project, model and effort for ROLE under a profile: dispatch spawns it
-#                                                              The profile is resolved in a runtime, chosen in this order: --runtime, the `runtime` of the profile, the project's
-#                                                              own; it must be the project's own or one of models.extra_runtimes.local (runtime-not-enabled). Only a project that
-#                                                              has extra runtimes sees the runtime named: a fifth word of the line and the key `runtime` of the JSON; agent models
-#                                                              then has a RUNTIME column and resolves each profile in its own.
-#   agent.sh for ROLE [--profile P] --surface cloud --project P [--opt-in] [--json]     the same for the cloud: the registered instance
-#                                                              (<project>-worker or -reviewer), its model id and effort
+# Members, the local agents you name: agent.sh add|list|models|for|rename|refresh|remove (usage: qargi help agent).
 . "$(dirname "$0")/lib.sh"
 
 root=$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)
-DEFAULTS=$root/lib/model-defaults.json   # the one table: the bases (one per guard class) and the profiles (a base, a tier and an effort each)
+DEFAULTS=$root/lib/model-defaults.json
 
-# The provider definitions are read through lib/provider.py (the shipped ones and the library's), never as files. The member
-# renderer is that module's neighbour, lib/render.py. This program runs isolated; AGENT_PY holds it, apy runs it.
 AGENT_PY=$(cat <<'PYEOF'
 # The member renderer, run by lib/agent.sh as: python3 -I -c "$AGENT_PY" LIBDIR VERB ARGS...  (stdlib only, isolated)
 #   pdesc PROV SURFACE                                the runtime on a surface, as provider.summary() gives it: tiers, aliases, effort, model_pattern, reserved_names, adapter
@@ -345,7 +308,7 @@ PYEOF
 )
 apy() { python3 -I -c "$AGENT_PY" "$root/lib" "$@"; }
 PCACHE=$(mktemp -d); trap 'rm -rf "$PCACHE"' EXIT   # a provider is read once per run, however many subshells ask
-pdesc() { # runtime surface -> its summary on that surface: tiers (ids), aliases, effort, model_pattern, reserved_names, adapter (lib/provider.py summary)
+pdesc() {
   [ -s "$PCACHE/$1.$2" ] || apy pdesc "$1" "$2" > "$PCACHE/$1.$2.tmp" || return 1
   [ -s "$PCACHE/$1.$2" ] || mv "$PCACHE/$1.$2.tmp" "$PCACHE/$1.$2"
   cat "$PCACHE/$1.$2"
@@ -373,7 +336,7 @@ while [ $# -gt 0 ]; do
 done
 [ -z "$RUNTIME" ] || [ "$verb" = for ] || usage_die "--runtime: only qargi agent for takes it"
 
-valid_name() { # name provider -> dies with the rule (the reserved names are the provider's)
+valid_name() {
   local n=$1 b lc p=$2
   printf '%s' "$n" | grep -Eq '^[a-z0-9]+(-[a-z0-9]+)*$' && [ "${#n}" -le 40 ] \
     || die "'$n' is not a member name: kebab-case, lower-case letters, digits and single '-' (at most 40)"
@@ -384,7 +347,7 @@ valid_name() { # name provider -> dies with the rule (the reserved names are the
   if [ "$n" = lead ] || valid_role "$n"; then die "'$n' is a role; name the member after itself, for example forge or scribe"; fi
 }
 
-repo_path() { # project -> its local repository (dies when the answers name none)
+repo_path() {
   local f=$DA_CONF/projects/$1.json rp
   [ -f "$f" ] || die "no stored answers for $1"
   rp=$(jq -r '.repo.path // ""' "$f"); rp=${rp/#\~/$HOME}
@@ -392,24 +355,21 @@ repo_path() { # project -> its local repository (dies when the answers name none
   echo "$rp"
 }
 
-link_mode() { # rendered-json -> how the runtime's definition links the project's agents (entry-symlinks, dir-symlink, copy or none)
+link_mode() {
   jq -r '.agents.link.project // "none"' <<<"$1"
 }
 
-agents_dir() { # project rendered-json -> the directory the definition goes to: the project's member render when the definition links the project's
-  # agents (project link puts them in the checkout), else the checkout's agents directory
+agents_dir() {
   local d
   if [ "$(link_mode "$2")" != none ]; then python3 -I "$root/lib/project_link.py" members-dir "$1" "$(jq -r .runtime <<<"$2")"; return; fi
   d=$(jq -r '.agents.project_dir' <<<"$2"); echo "$(repo_path "$1")/$d"
 }
 
-need_project() { # verb project-or-empty: a member belongs to a project, and its definition is written for it (exit 2)
+need_project() {
   [ -n "$2" ] || { echo "qargi: $1 writes the definition of a member: give --project NAME (the project it belongs to; its definition goes where the runtime links the project's agents)" >&2; exit 2; }
 }
 
-member_project() { # name -> the project whose member NAME is: --project, else the project in effect (which must have NAME), else the one project that has it
-  # when none is in effect (a name two or more projects hold, with none named or in effect, is exit 2 and lists them). A project in effect that lacks
-  # NAME is never skipped over: the verb would act on another project's member from inside this checkout
+member_project() { # --project, else the project in effect, else the one that has the name; a project in effect that lacks it is never skipped over (exit 2)
   local n=$1 held cur
   if [ -n "$PROJ" ]; then
     jq -e --arg p "$PROJ" --arg n "$n" '.projects[$p][$n] != null' "$MEMBERS_FILE" >/dev/null || die "no member named $n in project $PROJ (qargi agent list)"
@@ -430,7 +390,7 @@ member_project() { # name -> the project whose member NAME is: --project, else t
   echo "$held"
 }
 
-link_note() { # project rendered-json file: a member in the project's member render is seen by the checkout once project link has linked it
+link_note() {
   local co d
   [ "$(link_mode "$2")" != none ] || return 0
   co=$(repo_path "$1" 2>/dev/null) || return 0
@@ -439,9 +399,8 @@ link_note() { # project rendered-json file: a member in the project's member ren
   echo "qargi: note: the checkout $co does not see this file yet: qargi project link $1 --resource agents (run it inside each worktree that should have it)" >&2
 }
 
-# UNDO holds what a verb changed before the registry, its last step, three words each; the exit trap takes it back, the last change first. A file set aside
-# is a second name of it, so putting it back needs no space on a full disk.
-#   new FILE -   |   dir DIR -   |   held FILE ASIDE   |   line PROJECT FILE (in the exclude file)
+# Changes a verb made before the registry, three words each: new FILE -, dir DIR -, held FILE ASIDE, line PROJECT FILE. The exit trap
+# takes them back, last first. A file set aside is a second name of it, so putting it back needs no space on a full disk.
 UNDO=()
 put_back() {
   local i k a b
@@ -456,25 +415,25 @@ put_back() {
   done
   UNDO=()
 }
-settled() { # the registry has it: what was set aside goes
+settled() {
   local i
   for ((i = 0; i < ${#UNDO[@]}; i += 3)); do
     [ "${UNDO[i]}" != held ] || rm -f -- "${UNDO[i+2]}" || echo "qargi: note: ${UNDO[i+2]} is left over: delete it" >&2
   done
   UNDO=()
 }
-set_aside() { # file: it stays as it is, and put_back can restore it
+set_aside() {
   local t; t=$(dirname "$1")/.$(basename "$1").qargi-undo.$$
   ln -P -- "$1" "$t" 2>/dev/null || cp -pP -- "$1" "$t" || { rm -f -- "$t"; fail "$1 could not be set aside; nothing was changed"; }
   UNDO+=(held "$1" "$t")
 }
-take_away() { # file-or-nothing: gone, until put_back
+take_away() {
   [ -n "$1" ] && { [ -e "$1" ] || [ -L "$1" ]; } || return 0
   set_aside "$1"
   rm -f -- "$1" || fail "$1 could not be removed; nothing was changed"
 }
 trap 'put_back; rm -rf "$PCACHE"' EXIT
-will_write() { # file
+will_write() {
   local d made=()
   if [ -e "$1" ] || [ -L "$1" ]; then set_aside "$1"; return; fi
   d=$(dirname "$1")
@@ -482,9 +441,7 @@ will_write() { # file
   UNDO+=(${made[@]+"${made[@]}"} new "$1" -)
 }
 
-hide_in_git() { # verb project rendered-json: a definition the runtime reads in the checkout (link none) gets its own exact line in the
-  # repository's exclude file (lib/checkout_exclude.py), before the file is written: a path the repository tracks is refused there
-  # (checkout-tracked-conflict, exit 1) and nothing is written, neither the line nor the file
+hide_in_git() { # the exclude line goes in before the file is written: a tracked path is refused there and nothing is written
   local repo rel ex line had=1
   [ "$(link_mode "$3")" = none ] || return 0
   repo=$(repo_path "$2") || exit 1
@@ -496,8 +453,7 @@ hide_in_git() { # verb project rendered-json: a definition the runtime reads in 
   [ -n "$had" ] || UNDO+=(line "$2" "$repo/$rel")
 }
 
-refuse_if_tracked() { # verb project file: a file in the checkout that the repository tracks is neither removed nor written over
-  # (checkout-tracked-conflict, exit 1, before anything changes); a file outside the checkout has nothing to ask
+refuse_if_tracked() {
   local repo rel
   [ -n "$3" ] || return 0
   repo=$(repo_path "$2" 2>/dev/null) || return 0
@@ -506,9 +462,7 @@ refuse_if_tracked() { # verb project file: a file in the checkout that the repos
   python3 -I "$root/lib/checkout_exclude.py" check --verb "$1" --project "$2" "$repo" "$rel" || exit $?
 }
 
-unhide_in_git() { # project file [taken-back]: once a definition file in the checkout is gone, its line of the exclude file goes too (a file kept,
-  # or one outside the checkout, keeps everything as it is); with taken-back also the line of a file that is there, which the verb added. The
-  # callers cannot stop any more: a line that cannot be removed is a note
+unhide_in_git() { # with a third argument, the line goes although the file is there; callers cannot stop here, so a failure is a note
   local repo rel
   [ -n "$2" ] && { [ -n "${3:-}" ] || { [ ! -e "$2" ] && [ ! -L "$2" ]; }; } || return 0
   repo=$(repo_path "$1" 2>/dev/null) || return 0
@@ -518,12 +472,12 @@ unhide_in_git() { # project file [taken-back]: once a definition file in the che
     || echo "qargi: note: the line of $rel in the exclude file of $repo stays (see above)" >&2
 }
 
-default_row() { # ability -> the table's profile row for it (a role of yours falls back to its class: write -> build, read-only -> review)
+default_row() {
   case " $ROLE_BUILTIN " in *" $1 "*) jq -e --arg a "$1" '.profiles | has($a)' "$DEFAULTS" >/dev/null && { echo "$1"; return; };; esac
   case $(role_class "$1" 2>/dev/null) in read-only) echo review;; *) echo build;; esac
 }
 
-project_answer() { # project ability field(model|effort) -> the project's valid answer, or nothing
+project_answer() {
   local f=$DA_CONF/projects/$1.json v
   [ -n "$1" ] && [ -f "$f" ] || return 0
   v=$(jq -r --arg a "$2" --arg k "$3" 'if $a == "lead" then .lead[$k] else .roles[$a][$k] end // empty' "$f" 2>/dev/null) || return 0
@@ -534,7 +488,7 @@ project_answer() { # project ability field(model|effort) -> the project's valid 
   return 0
 }
 
-provider_for() { # project-or-empty surface -> the project's runtime on that surface (models.provider; no default, see project_provider); dies when it has no descriptor
+provider_for() { # exit 2 when there is no project or provider for the surface
   local p; p=$(apy own "$1" "$2" "$DA_CONF" "$PCACHE" </dev/null) || return $?
   [[ $p =~ ^[a-z][a-z0-9-]*$ ]] || { echo "qargi: models.provider '$p' is not a provider name (lower-case letters, digits and '-')" >&2; return 1; }
   local err
@@ -542,19 +496,19 @@ provider_for() { # project-or-empty surface -> the project's runtime on that sur
   echo "$p"
 }
 
-no_effort() { # provider surface -> 0 when the runtime has no effort control on that surface (every effort level is null in its definition)
+no_effort() {
   pdesc "$1" "$2" | jq -e '[.effort[]] | all(. == null)' >/dev/null
 }
 
-tier_model() { # provider tier -> the provider's model id on the local surface (members are local)
+tier_model() {
   pdesc "$1" local | jq -r --arg t "$2" '.tiers[$t]'
 }
 
-adapter_run() { # provider surface verb < request -> the adapter's answer on stdout, its exit status; lib/provider.py finds it (a library pack's only as a sealed private copy)
+adapter_run() {
   pymod provider adapter-run "$@"
 }
 
-default_for() { # project ability field provider -> the project's answer for it, else the table's value (a tier is resolved through the project's provider)
+default_for() {
   local v; v=$(project_answer "$1" "$2" "$3")
   if [ -z "$v" ]; then
     if [ "$3" = model ]; then v=$(tier_model "$4" "$(jq -r --arg r "$(default_row "$2")" '.profiles[$r].tier' "$DEFAULTS")")
@@ -563,31 +517,29 @@ default_for() { # project ability field provider -> the project's answer for it,
   echo "$v"
 }
 
-member_class() { # roles-csv -> the guard class of a member: read-only when every role is, else write
+member_class() {
   local a cls=read-only
   for a in $(printf '%s' "$1" | tr ',' ' '); do [ "$(role_class "$a")" = read-only ] || cls='write'; done
   echo "$cls"
 }
 
-render_member() { # name abilities-csv model effort-or-empty provider [project] -> prints {runtime, path, content, sha256, inputs_hash, notes, agents} (the runtime's renderers.agent,
-  local e=$4                                       # as composed with the extensions of the member's project, when it has one)
+render_member() {
+  local e=$4
   ! no_effort "$5" local || e=''
   apy render "$5" "$1" "$2" "$(member_class "$2")" "$3" "$e" "${6:-}"
 }
 
-member_record() { # rendered-json -> what the member's record keeps of it: the path, the hash of the bytes and the hash of the inputs
+member_record() {
   jq -c '{path: .path, hash: .sha256, inputs_hash: .inputs_hash}' <<<"$1"
 }
 
-COPIES=$DA_CONF/agents   # the canonical copy of every member's render: agents/PROJECT/PATH, beside agents.json and outside every repository
+COPIES=$DA_CONF/agents
 
-copy_of() { # project path -> the copy of that member's render in the configuration directory
+copy_of() {
   echo "$COPIES/$1/$2"
 }
 
-put_file() { # rendered-json file project: the render's bytes, replacing whatever was there whole, written below the root it belongs to (the
-  # copies in config, the state directory, or the project's checkout) without following a link on the way (apy put); a file below none of
-  # them is refused
+put_file() { # never follows a link; a file outside the checkout, the state and the copies is refused
   local r=$1 f=$2 base='' repo
   case $f in
     "$COPIES"/*) base=$COPIES;;
@@ -601,25 +553,25 @@ put_file() { # rendered-json file project: the render's bytes, replacing whateve
   jq -j .content <<<"$r" | apy put "$base" "$f" || exit 1
 }
 
-drop_copy() { # project path-or-empty: the copy of a render goes
+drop_copy() {
   [ -z "$2" ] || take_away "$(copy_of "$1" "$2")"
 }
-not_stored() { # what was not done: the registry could not be written (json_update said why)
+not_stored() {
   fail "$1: $MEMBERS_FILE could not be written, so the member's files stay as they were"
 }
 
-write_member() { # project rendered-json file: say what the runtime could not express, then write the copy in config and the runtime's file
+write_member() {
   local p=$1 r=$2 f=$3
   jq -r '.notes[] | "qargi: note: " + .' <<<"$r" >&2
   put_file "$r" "$f" "$p"                              # the runtime's file first: a refusal there leaves no copy behind
   put_file "$r" "$(copy_of "$p" "$(jq -r .path <<<"$r")")" "$p"
 }
 
-store_render() { # the refreshed render of member $n of $mproj in the registry
+store_render() {
   json_update "$MEMBERS_FILE" '.projects[$p][$n] += {provider: $v, surface: "local", render: $r}' --arg p "$mproj" --arg n "$n" --arg v "$prov" --argjson r "$(member_record "$r")"
 }
 
-same_bytes() { # file sha256 -> 0 when the file exists and is those bytes
+same_bytes() {
   [ -f "$1" ] && [ "$(sha256sum < "$1" | cut -d' ' -f1)" = "$2" ]
 }
 
@@ -627,11 +579,10 @@ add() {
   local n=${POS[0]:-} a list='' dir file seq first bc prov r ro ORIG_EFFORT=$EFFORT
   [ -n "$n" ] || usage_die "usage: qargi agent add NAME [--roles build,write,review,test] [--model M] [--effort E] --project P"
   need_project "agent add" "$PROJ"
-  # the provider is the project's (models.provider; no default); the member's file goes where the runtime links the project's agents
   prov=$(provider_for "$PROJ" local) || exit $?
   valid_name "$n" "$prov"
   jq -e --arg p "$PROJ" --arg n "$n" '.projects[$p][$n] != null' "$MEMBERS_FILE" >/dev/null && die "a member named $n exists already in project $PROJ (qargi agent list)"
-  bc=$(jq -r --arg n "$n" '.bases[$n].class // empty' "$DEFAULTS")   # a base name takes the abilities of its class only
+  bc=$(jq -r --arg n "$n" '.bases[$n].class // empty' "$DEFAULTS")
   [ -z "$bc" ] || [ -n "$ROLES" ] || ROLES=$(jq -r --arg n "$n" '.bases[$n].abilities | join(",")' "$DEFAULTS")
   for a in $(printf '%s' "${ROLES:-build,write,review,test}" | tr ',' ' '); do
     [ "$a" != lead ] && valid_role "$a" || usage_die "--roles: a comma-separated list of roles ($DA_ROLES; qargi role list)"
@@ -640,12 +591,11 @@ add() {
   done
   [ -n "$list" ] || usage_die "--roles: give at least one"
   first=${list%%,*}
-  # a member that only reviews is read-only by class: the provider must have a read-only barrier on the local surface, or the project must have accepted that
   ro=1; for a in $(printf '%s' "$list" | tr ',' ' '); do [ "$(role_class "$a")" = read-only ] || ro=''; done
   [ -z "$ro" ] || barrier_guard local "$PROJ"
   [ -n "$MODEL" ] || MODEL=$(default_for "$PROJ" "$first" model "$prov")
   [ -n "$EFFORT" ] || EFFORT=$(default_for "$PROJ" "$first" effort "$prov")
-  if no_effort "$prov" local; then   # the provider cannot be told how hard to think: the member records none
+  if no_effort "$prov" local; then
     [ -z "$ORIG_EFFORT" ] || echo "qargi: note: effort ignored ($prov has no effort control)" >&2
     EFFORT=''
   fi
@@ -666,9 +616,6 @@ add() {
   link_note "$PROJ" "$r" "$file"
 }
 
-# The profile resolver, in jq. Inputs ($d the table, $tiers and $aliases the provider's, $pf the project's answers or {}, $rc each role's class):
-# `profiles` is the list of every profile, the shipped ones with the project's entries merged over them key by key. It is defensive:
-# a malformed entry, key or value is ignored, never an error; what cannot be honoured is marked in `refused`.
 PJQ=$(cat <<'EOF'
 def okeff: . == "low" or . == "medium" or . == "high" or . == "xhigh" or . == "max";
 def okmod: type == "string" and test("^[a-z0-9][a-z0-9.-]*$");
@@ -709,29 +656,29 @@ def profiles:
 EOF
 )
 
-pf_json() { # project-or-empty -> the project's stored answers as one object ({} when there are none or they are unreadable)
+pf_json() {
   local f=$DA_CONF/projects/$1.json
   if [ -n "$1" ] && [ -f "$f" ]; then jq -c 'if type == "object" then . else {} end' "$f" 2>/dev/null || echo '{}'; else echo '{}'; fi
 }
 
-member_states() { # role-classes-json -> {"PROJECT/NAME": [MISSING | STALE | DRIFT]}: the file, the copy in config and the render on record against what the runtime renders today
+member_states() {
   apy states "$MEMBERS_FILE" "$1" "$COPIES"
 }
 
-states_note() { # STATES-JSON PROJECT-OR-EMPTY: keep what `list` read, for the lead card (STATE/agent-states.json: per project the time and each member's STALE or DRIFT)
+states_note() {
   local f=$DA_STATE/agent-states.json upd
-  [ -z "${DA_NOSETUP:-}" ] || return 0   # a read-only caller (qargi doctor reads the members through list) creates and changes nothing
+  [ -z "${DA_NOSETUP:-}" ] || return 0   # a read-only caller (qargi doctor, through list) creates and changes nothing
   upd=$(jq -c --arg proj "$2" --arg at "$(now)" --argjson st "$1" '
     (if $proj != "" then {($proj): {at: $at, members: {}}} else {} end)   # a project with no member is stored with none
     + ([(.projects // {}) | to_entries[] | select($proj == "" or .key == $proj) | .key as $p
       | {key: $p, value: {at: $at, members: ([.value | keys[] | . as $n | {key: $n, value: [($st[$p + "/" + $n] // [])[] | select(. == "STALE" or . == "DRIFT")]}] | from_entries)}}] | from_entries)' \
     "$MEMBERS_FILE" 2>/dev/null) || return 0
   [ -d "$DA_STATE" ] || return 0
-  [ -f "$f" ] || ( umask 077; printf '{}\n' > "$f" ) 2>/dev/null || return 0   # made private (600); json_update keeps the mode of a file that is there
+  [ -f "$f" ] || ( umask 077; printf '{}\n' > "$f" ) 2>/dev/null || return 0   # made private (600); json_update keeps the mode of an existing file
   json_update "$f" '.schema = 1 | .projects = (if $proj == "" then $upd else (.projects // {}) + $upd end)' --arg proj "$2" --argjson upd "$upd" 2>/dev/null || true
 }
 
-role_classes() { # -> {role: class} for every role (a role without a readable class is left out)
+role_classes() {
   local r c
   local -a o=()
   is_base "" || true   # reads the table of the bases once for the subshells below
@@ -743,13 +690,13 @@ role_classes() { # -> {role: class} for every role (a role without a readable cl
   jq -nc '$ARGS.positional | [range(0; length; 2) as $i | {key: .[$i], value: .[$i + 1]}] | from_entries' --args ${o[@]+"${o[@]}"}
 }
 
-models() { # the bases, the profiles with the project's own merged in, the escalation and the registered members
+models() {
   local proj=$PROJ pf prov pd tiers aliases rc out noeff=false st mode xr
   if [ -n "$proj" ]; then [ -f "$DA_CONF/projects/$proj.json" ] || die "no stored answers for $proj"
-  else proj=$(infer_project); fi   # no project at all is refused just below, by provider_for: the provider is the project's
+  else proj=$(infer_project); fi
   pf=$(pf_json "$proj")
-  prov=$(provider_for "$proj" local) || exit $?   # the members are local
-  if [ -z "${MODELS_OWN:-}" ]; then   # a project with extra runtimes: each profile is resolved in its own runtime (models_extras asks this function for the project's own)
+  prov=$(provider_for "$proj" local) || exit $?
+  if [ -z "${MODELS_OWN:-}" ]; then
     if has_extras "$pf"; then
       xr=$(apy runtimes "$proj") || exit 1
       if [ "$(jq '.extra | length' <<<"$xr")" != 0 ]; then models_extras "$proj" "$prov" "$pf" "$xr"; return; fi
@@ -804,9 +751,7 @@ models() { # the bases, the profiles with the project's own merged in, the escal
   fi
 }
 
-# the dispatch resolver, in jq (with $PJQ): one role, one profile -> the base member, model and effort, or an error with its exit code.
-# RESOLVE_HEAD picks the profile and defines `refusal` (null, or the error of a profile that cannot run for this role); the local
-# resolver (RESOLVEJQ) and the cloud one (CLOUDJQ) both start from it, so they refuse the same profiles in the same words.
+# RESOLVE_HEAD is shared by the local and the cloud resolver, so both refuse the same profiles in the same words.
 RESOLVE_HEAD='
   [profiles | {key: .name, value: .}] | from_entries as $P
   | $d[0].bases as $bases
@@ -833,17 +778,12 @@ RESOLVEJQ="$RESOLVE_HEAD"'
           tier: $p.tier, model: $p.model, model_id: $p.model_id, effort: $p.effort, opt_in: $p.opt_in, purpose: $p.purpose}} end
     )'
 
-# The profile name a role asks for (--profile, else the profile named like the role, else build or review by class), shared by the resolver and by the
-# choice of the runtime, which reads the `runtime` the entry of that profile names before the profile is resolved.
 REQUESTED='
   def requested:
     if $prof != "" then $prof
     elif ($d[0].profiles | has($role)) or (($pf.profiles | type) == "object" and ($pf.profiles | has($role))) then $role
     elif $rclass == "read-only" then "review" else "build" end;'
-# A command runtime starts a process, so the base is logical and no registered member is needed.
-# Validate the selected raw entry before RESOLVE_HEAD calls profiles/pclean. In particular, a malformed
-# custom-role entry must not disappear and select the class fallback. Other entries remain independent.
-# Per-role member answers do not select command profiles; shared role/base/class refusals still apply.
+# The raw entry is validated before profiles/pclean: a malformed one must not vanish and select the class fallback.
 CMDJQ="$REQUESTED"'
   def rawerr($pn):
     if ($pf | has("profiles") | not) or $pf.profiles == null then null
@@ -877,11 +817,10 @@ CMDJQ="$REQUESTED"'
       base: $p.base, member: $p.base, tier: $p.tier, model: (if $use == "alias" and $p.model != "" then $p.model else null end), model_id: $p.model_id, effort: $p.effort, opt_in: $p.opt_in, purpose: $p.purpose}}
     end'
 
-command_query() { # project runtime jq-program [role profile class] -> shared command resolver inputs, without member state
+command_query() {
   local proj=$1 prov=$2 query=$3 role=${4:-} prof=${5:-} cls=${6:-} pf pd
-  # Validate enabled extensions only after choosing command mode; extensions cannot change dispatch.mode.
+  # Extensions are validated only after command mode is chosen: they cannot change dispatch.mode.
   apy dmode "$prov" "$proj" >/dev/null || exit 1
-  # Per-role member answers do not apply; effort stays a level, even when its native value is null.
   pf=$(pf_json "$proj")
   pd=$(pdesc "$prov" local) || exit 1
   jq -n --slurpfile d "$DEFAULTS" --argjson pfall "$pf" --argjson pd "$pd" --argjson rc "$(role_classes)" --argjson noeffort false --arg prov "$prov" \
@@ -889,7 +828,7 @@ command_query() { # project runtime jq-program [role profile class] -> shared co
       | ($pd.effort // {}) as $efforts | ($pd.model_pattern // "^.+$") as $pat | ($pd.use // "") as $use | '"$PJQ$query" || die "could not resolve the profile"
 }
 
-models_command_out() { # runtime project -> the JSON of each profile resolved under its logical base class, using the same CMDJQ as agent for
+models_command_out() {
   command_query "$2" "$1" '
     def answer($role; $rclass; $prof): '"$CMDJQ"';
     [profiles | {key: .name, value: .}] | from_entries as $P
@@ -914,7 +853,7 @@ models_command_out() { # runtime project -> the JSON of each profile resolved un
     | .warnings = [.profiles[] | .name as $n | .flags[] | {kind: "profile", name: $n, message: .}]'
 }
 
-models_command() { # runtime project -> each profile resolved under its logical base class, using the same CMDJQ as agent for
+models_command() {
   local prov=$1 proj=$2 out
   out=$(models_command_out "$prov" "$proj") || exit $?
   if [ -n "$JSON" ]; then printf '%s\n' "$out"; return 0; fi
@@ -928,11 +867,11 @@ models_command() { # runtime project -> each profile resolved under its logical 
   jq -r '"  offer \(.escalate.build.tier) (\(.escalate.build.model)) for a hard task: only when asked"' <<<"$out"
 }
 
-models_extras() { # project own-runtime answers runtimes-json -> the table of a project with extra runtimes: each profile resolved in its own runtime, and a RUNTIME column
+models_extras() {
   local proj=$1 own=$2 pf=$3 xr=$4 base rts e v eo exj='{}' out
-  base=$( MODELS_OWN=1; JSON=1; models ) || exit $?   # the project's own runtime, as it is without extras
+  base=$( MODELS_OWN=1; JSON=1; models ) || exit $?
   rts=$(jq -c '(.profiles // {}) | if type == "object" then with_entries(select(.value | type == "object" and (.runtime | type) == "string") | .value |= .runtime) else {} end' <<<"$pf")
-  for e in $(jq -r --argjson x "$xr" '[.[] | select(. as $r | $x.extra | index($r))] | unique | .[]' <<<"$rts"); do   # the extra runtimes some profile names
+  for e in $(jq -r --argjson x "$xr" '[.[] | select(. as $r | $x.extra | index($r))] | unique | .[]' <<<"$rts"); do
     v=$(apy rtverdict "$proj" "$e" 2>/dev/null) || v=unknown
     if [ "$v" = ok ] && eo=$(models_command_out "$e" "$proj" 2>/dev/null); then exj=$(jq -c --arg e "$e" --argjson o "$eo" '.[$e] = $o' <<<"$exj"); fi
   done
@@ -963,7 +902,7 @@ models_extras() { # project own-runtime answers runtimes-json -> the table of a 
       ([if .opt_in then "opt-in" elif .name == "lead" and .refused == null then "never dispatched" else empty end] + (.flags | map("! " + .)) | join("; "))] | @tsv' <<<"$out" \
     | while IFS=$'\t' read -r n b r d s fl; do printf '  %-13s %-9s %-12s %-52s %-10s %s\n' "$n" "$b" "$r" "$d" "$s" "$fl"; done
   jq -r '"  offer \(.escalate.build.tier) (\(.escalate.build.model)) for a hard task: only when asked"' <<<"$out"
-  if [ "$(jq -r '.mode // ""' <<<"$out")" != command ]; then   # the project's own runtime works in the session: its members
+  if [ "$(jq -r '.mode // ""' <<<"$out")" != command ]; then
     echo "members"
     if [ "$(jq '.members | length' <<<"$out")" = 0 ]; then echo "  none yet (qargi agent add NAME --project P)"; else
       jq -r '.members[] | "  \(.name)\t\(.roles | join(","))\t\(.model // "-")/\(.effort // "default")\t\(.flags | map("! " + .) | join("; "))"' <<<"$out" \
@@ -972,21 +911,18 @@ models_extras() { # project own-runtime answers runtimes-json -> the table of a 
   fi
 }
 
-# The runtime a request is resolved in (qargi agent for): --runtime, else the `runtime` the entry of the profile names, else the project's own. It must be the
-# project's own or one of its extra runtimes (models.extra_runtimes.local), and an extra one must still be usable as it stands. Sets RT, and HASX: the extra
-# runtimes of the project on one line, empty for a project that has none; a word of the runtime is printed on that condition and on no other.
-profile_runtime() { # role profile-or-empty project -> the runtime the entry of the requested profile names, as written ("?" when it is not a name); nothing when it names none
+profile_runtime() { # "?" when the entry is not a name; nothing when it names none
   local pf; pf=$(pf_json "$3" | jq -c 'del(.roles, .lead)')
   jq -nr --slurpfile d "$DEFAULTS" --argjson pf "$pf" --arg role "$1" --arg rclass "$(role_class "$1")" --arg prof "$2" "$REQUESTED"'
     requested as $pn | ($pf.profiles | objects | .[$pn]? | objects | .runtime?) // empty
     | if type == "string" and test("^[a-z][a-z0-9-]{0,40}$") then . else "?" end'
 }
 
-has_extras() { # answers-json -> 0 when the answers list extra runtimes (the cheap reading: a list that names none needs no look at the runtimes)
+has_extras() {
   jq -e '(.models.extra_runtimes.local? // []) | type == "array" and any(.[]; type == "string")' <<<"$1" >/dev/null 2>&1
 }
 
-pick_runtime() { # role profile-or-empty project own-runtime answers-json
+pick_runtime() { # sets RT and HASX (the extra runtimes on one line, empty when the project has none)
   local role=$1 prof=$2 proj=$3 own=$4 want verdict rts
   HASX=''
   if has_extras "$5"; then
@@ -1003,12 +939,11 @@ pick_runtime() { # role profile-or-empty project own-runtime answers-json
   RT=$want
 }
 
-resolve_command() { # role profile-or-empty project runtime -> the logical base, selected model and requested effort
+resolve_command() {
   local role=$1 prof=$2 proj=$3 prov=$4 res code
   res=$(command_query "$proj" "$prov" "$CMDJQ" "$role" "$prof" "$(role_class "$role")") || exit $?
   code=$(jq -r .code <<<"$res")
   if [ "$code" != 0 ]; then
-    # a project with extra runtimes names the rule when a profile's own model is not one of the runtime it is resolved in
     if [ -n "${HASX:-}" ] && [ "$(jq -r '.model_refused // false' <<<"$res")" = true ]; then
       refuse runtime-profile-model name="$prov" profile="$(jq -r '.err | capture("^the (?<p>[a-z][a-z0-9-]*) profile").p' <<<"$res")"
     fi
@@ -1018,15 +953,15 @@ resolve_command() { # role profile-or-empty project runtime -> the logical base,
   jq -r --arg rt "${HASX:+ $RT}" '.out | "\(.member) \(.model // .model_id) \(.effort // "default") \(.profile)\($rt)"' <<<"$res"
 }
 
-local_answer() { # The same JSON for either mode. Prepare reuses this probe when it asks for a profile.
+local_answer() {
   jq --arg x "$HASX" --arg rt "$RT" --arg sandbox "$sandbox" \
     '.out | if $sandbox != "" then . + {sandbox: $sandbox} else . end
           | if $x != "" then . + {runtime: $rt} else . end' <<<"$1"
 }
 
 request_lookup() {
-  # prepared_request hashes a read-only profile lookup during prepare and run.
-  # The outer verb checks the box. DA_NOSETUP alone must never exempt a public call.
+  # prepared_request runs this lookup during prepare and run; it is told apart by the callers' command lines.
+  # The outer verb checks the box: DA_NOSETUP alone must never exempt a public call.
   [ "${DA_NOSETUP:-}" = 1 ] && [ -n "$JSON" ] && [ "$1" = command ] || return 1
   local -a caller
   mapfile -d '' -t caller < "/proc/$PPID/cmdline" || return 1
@@ -1041,7 +976,7 @@ request_lookup() {
   return 1
 }
 
-resolve_for() { # role profile-or-empty project-or-empty -> prints the answer, or the reason on stderr (exit 1, or 2 for a refusal)
+resolve_for() { # exit 1, or 2 for a refusal
   local role=$1 prof=$2 proj=$3 pf prov pd res code noeff=false mem mm want ov mode own bad repo attached=''
   # shellcheck disable=SC2034  # refuse (lib/lib.sh) names the verb and the project of its contract line from these
   PROJECT=$proj QARGI_VERB="agent for"
@@ -1063,12 +998,11 @@ resolve_for() { # role profile-or-empty project-or-empty -> prints the answer, o
     --arg role "$role" --arg rclass "$(role_class "$role")" --arg prof "$prof" --arg proj "$proj" "$PJQ$RESOLVEJQ") || die "could not resolve the profile"
   code=$(jq -r .code <<<"$res")
   if [ "$code" != 0 ]; then echo "qargi: $(jq -r .err <<<"$res")" >&2; exit "$code"; fi
-  if [ -n "$HASX" ]; then   # with extra runtimes a profile's own model belongs to the runtime it is resolved in: one that is neither in its catalog nor of its pattern is refused
+  if [ -n "$HASX" ]; then
     bad=$(jq -rn --argjson pf "$pf" --argjson pd "$pd" --arg pn "$(jq -r .out.profile <<<"$res")" '($pf.profiles | objects | .[$pn]? | objects | .model? | strings) as $m
       | select(([$pd.tiers[], ($pd.aliases // {})[]] | index($m)) == null and ($m | test($pd.model_pattern // "^.+$") | not)) | $pn')
     [ -z "$bad" ] || refuse runtime-profile-model name="$prov" profile="$bad"
   fi
-  # a provider that cannot set the model per dispatch runs the member's own model and no other
   ov=$(pymod provider effective "$prov" local per_dispatch_model_override ${proj:+--project "$proj"} 2>/dev/null) || ov=no
   if [ "$ov" = no ]; then
     mem=$(jq -r .out.member <<<"$res"); mm=$(jq -r '.record.model // ""' <<<"$res")
@@ -1091,17 +1025,16 @@ resolve_for() { # role profile-or-empty project-or-empty -> prints the answer, o
   fi
 }
 
-# Keep the declared tier separate from a pinned ID's catalog tier. Only a foreign ID needs the fallback.
 CLOUDJQ="$RESOLVE_HEAD"'
   refusal // {code: 0, out: {class: $rclass, profile: $pn, base: $p.base, tier: $p.tier, model_id: $p.model_id,
     fallback_tier: (pprofiles[$pn].tier // $d[0].profiles[$pn].tier), effort: $p.effort, opt_in: $p.opt_in}}'
 
-cloud_inst() { # name -> the registry record when the name is a registered cloud instance, else nothing (inst_get dies on a miss: in a subshell)
+cloud_inst() { # inst_get dies on a miss, hence the subshell
   [ -f "$REG" ] || return 0
   (inst_get "$1" 2>/dev/null | jq -ec 'select(.location == "cloud")') 2>/dev/null || true
 }
 
-resolve_cloud() { # role profile-or-empty project -> prints INSTANCE MODEL EFFORT PROFILE (or --json), or the reason on stderr (exit 1, or 2 for a refusal)
+resolve_cloud() { # exit 1, or 2 for a refusal
   local role=$1 prof=$2 proj=$3 pf prov pd res code noeff=false base cls model effort req out rc ovm=no ove=yes
   local inst='' why='' ov tier matches
   [ -n "$proj" ] || usage_die "--surface cloud needs --project (the bases are named <project>-worker and <project>-reviewer)"
@@ -1116,7 +1049,6 @@ resolve_cloud() { # role profile-or-empty project -> prints INSTANCE MODEL EFFOR
   prof=$(jq -r .out.profile <<<"$res"); base=$(jq -r .out.base <<<"$res"); cls=$(jq -r .out.class <<<"$res")
   tier=$(jq -r '.out.tier // empty' <<<"$res"); model=$(jq -r '.out.model_id // empty' <<<"$res")
   if [ -z "$tier" ]; then
-    # Use the same regex engine and whole-ID match as project.sh, on the cloud provider alone.
     matches=$(python3 -I -c 'import json, re, sys
 print("yes" if re.fullmatch(json.load(sys.stdin)["model_pattern"], sys.argv[1]) else "no")' "$model" <<<"$pd" 2>/dev/null) \
       || fail "could not check the model $model: the definition of $prov has no usable model pattern (qargi provider check $prov)"
@@ -1129,7 +1061,6 @@ print("yes" if re.fullmatch(json.load(sys.stdin)["model_pattern"], sys.argv[1]) 
   if [ "$(jq -r .out.opt_in <<<"$res")" = true ] && [ -z "$OPTIN" ]; then
     echo "qargi: the $prof profile is opt-in (it runs the frontier model on a cloud session): pass --opt-in when you or the person who dispatches the task names it" >&2; exit 2
   fi
-  # the model id and the effort come from the provider's adapter (the profile's tier, on the cloud surface); a model with no tier is used as it is
   effort=$(jq -r '.out.effort // empty' <<<"$res")
   if [ -n "$tier" ] && [ -n "$model" ]; then
     adapter_run "$prov" cloud resolve --check || exit $?
@@ -1139,8 +1070,6 @@ print("yes" if re.fullmatch(json.load(sys.stdin)["model_pattern"], sys.argv[1]) 
     model=$(jq -r .model <<<"$out"); effort=$(jq -r '.effort_native // empty' <<<"$out")
   fi
   [ -n "$model" ] || die "the $prof profile resolves to no model on the $prov provider"
-  # the base instance takes the model and the effort of the session as overrides: only when the provider is verified to honour them.
-  # There is no fallback to an instance of the role (<project>-build ...): such an instance is addressed by its name (qargi send NAME).
   ov=$(pymod provider effective "$prov" cloud per_dispatch_model_override --project "$proj" 2>/dev/null) || ov=no
   [ "$ov" = yes ] && ovm=yes
   if [ -n "$effort" ]; then
@@ -1166,11 +1095,8 @@ print("yes" if re.fullmatch(json.load(sys.stdin)["model_pattern"], sys.argv[1]) 
   echo "$inst $model ${effort:-default} $prof"
 }
 
-# agents.json is {"schema": 2, "projects": {P: {NAME: record}}} (an empty object reads as no members). Any other shape is refused: it is never
-# converted and never rewritten (qargi keeps no reader for another format), the verbs stop (exit 2) and say what to do. So does a record without what the verbs need (a non-empty list of roles
-# and the path of its file): it would otherwise be refreshed as a read-only member, hide the others in `list`, or be written to a file called "null".
-# The records checked are those of the project the verb is about (--project, else the project in effect; `list` without --project shows every project, so it
-# checks every one): one hand-broken record of another project does not stop the work of this one.
+# agents.json of another shape, or a record without roles or file, is refused and never converted: it would be refreshed as read-only or
+# written to a file called "null". Only the verb's project is checked (list without --project checks all).
 scope=$PROJ
 [ "$verb" = list ] || [ -n "$scope" ] || scope=$(infer_project 2>/dev/null) || scope=''
 members_shape_ok || { members_shape_say; exit 2; }
@@ -1190,7 +1116,6 @@ case $verb in
         (.file + (if ($st[.project + "/" + .name] // []) | length > 0 then " (" + (($st[.project + "/" + .name]) | join(", ")) + ": qargi agent refresh " + .name + " --project " + .project + ")" else "" end))] | @tsv' "$MEMBERS_FILE")
     if [ -n "$rows" ]; then column -t -s "$(printf '\t')" <<<"$rows"
     else echo "no members${PROJ:+ in project $PROJ} yet: qargi agent add NAME [--roles build,write,review,test] --project ${PROJ:-P}"; fi
-    # what the table cannot show, on standard error and read only: a user-level agent file that bears a member's name, and a git worktree with no project agents
     python3 -I "$root/lib/agent_copies.py" warn "$MEMBERS_FILE" ${PROJ:+"$PROJ"} >&2 || true;;
   rename)
     old=${POS[0]:-}; new=${POS[1]:-}
@@ -1201,19 +1126,16 @@ case $verb in
     valid_name "$new" "$prov"
     jq -e --arg p "$mproj" --arg n "$new" '.projects[$p][$n] != null' "$MEMBERS_FILE" >/dev/null && die "a member named $new exists already in project $mproj"
     f=$(jq -r .file <<<"$rec"); ab=$(jq -r '.roles | join(",")' <<<"$rec")
-    # the file carries the name, so the member is rendered again under the new one, into the directory of the old file
     r=$(render_member "$new" "$ab" "$(jq -r --arg d "$(pdesc "$prov" local | jq -r '.aliases.balanced // .tiers.balanced')" '.model // $d' <<<"$rec")" "$(jq -r '.effort // ""' <<<"$rec")" "$prov" "$mproj") || exit 1
     oldrel=$(jq -r '.render.path // ""' <<<"$rec"); base=$(dirname "$f")
     [ -z "$oldrel" ] || [ "${f%/"$oldrel"}" = "$f" ] || base=${f%/"$oldrel"}
-    # a member whose runtime links the project's agents belongs in the member render, wherever the old file was
     [ "$(link_mode "$r")" = none ] || base=$(agents_dir "$mproj" "$r") || exit 1
     nf=$base/$(jq -r .path <<<"$r")
     [ ! -e "$nf" ] || die "$nf exists already"
     refuse_if_tracked "agent rename" "$mproj" "$f"     # the old file goes below: never the repository's own
     hide_in_git "agent rename" "$mproj" "$r"
     write_member "$mproj" "$r" "$nf"
-    drop_copy "$mproj" "$oldrel"                   # the old copy is qargi's render, never a hand edit: it goes with the name
-    # the old file goes unless it was edited by hand (what is on record is the render's hash, as refresh compares it): an edit is kept and named
+    drop_copy "$mproj" "$oldrel"
     kept=''; want=$(jq -r '.render.hash // ""' <<<"$rec")
     if [ -f "$f" ]; then
       if [ -n "$want" ] && [ "$(sha256sum < "$f" | cut -d' ' -f1)" != "$want" ]; then kept=1; else take_away "$f"; fi
@@ -1233,25 +1155,22 @@ case $verb in
     prov=$(provider_for "$mproj" local) || exit $?
     r=$(render_member "$n" "$(jq -r '.roles | join(",")' <<<"$rec")" "$(jq -r --arg d "$(pdesc "$prov" local | jq -r '.aliases.balanced // .tiers.balanced')" '.model // $d' <<<"$rec")" \
       "$(jq -r '.effort // ""' <<<"$rec")" "$prov" "$mproj") || exit 1
-    # the file and the copy in config are the render's bytes: written again unless they are already those (a hand-edited file is replaced,
-    # and the output says so; a missing file comes back)
     drift=''; want=$(jq -r '.render.hash // ""' <<<"$rec"); c=$(copy_of "$mproj" "$(jq -r .path <<<"$r")"); sha=$(jq -r .sha256 <<<"$r")
     [ -z "$want" ] || [ ! -f "$f" ] || same_bytes "$f" "$want" || drift=1
     oldp=$(jq -r '.render.path // ""' <<<"$rec")
     if same_bytes "$f" "$sha"; then
       if ! same_bytes "$c" "$sha" || ! jq -e --arg v "$prov" --argjson r "$(member_record "$r")" '.provider == $v and .surface == "local" and .render == $r' <<<"$rec" >/dev/null; then
-        [ "$oldp" = "$(jq -r .path <<<"$r")" ] || drop_copy "$mproj" "$oldp"   # a copy under another path goes
+        [ "$oldp" = "$(jq -r .path <<<"$r")" ] || drop_copy "$mproj" "$oldp"
         same_bytes "$c" "$sha" || put_file "$r" "$c" "$mproj"
         store_render || not_stored "the record of member $n was not brought up to date"
         settled
       fi
       echo "member $n is current ($f)"; exit 0
     fi
-    # the file refresh writes is the stored one, whatever the runtime's layout says today: that file is checked, and so is the render's
-    # path (hide_in_git), before anything is written or dropped
+    # the stored file is checked, not where today's layout would put it
     refuse_if_tracked "agent refresh" "$mproj" "$f"
     hide_in_git "agent refresh" "$mproj" "$r"
-    [ "$oldp" = "$(jq -r .path <<<"$r")" ] || drop_copy "$mproj" "$oldp"   # a copy under another path goes
+    [ "$oldp" = "$(jq -r .path <<<"$r")" ] || drop_copy "$mproj" "$oldp"
     write_member "$mproj" "$r" "$f"
     store_render || not_stored "member $n was not refreshed"
     settled
@@ -1267,7 +1186,7 @@ case $verb in
     json_update "$MEMBERS_FILE" 'del(.projects[$p][$n]) | if (.projects[$p] | length) == 0 then del(.projects[$p]) else . end' --arg p "$mproj" --arg n "$n" \
       || not_stored "member $n was not removed"
     settled
-    rmdir "$COPIES/$mproj" 2>/dev/null || true   # its last copy is gone
+    rmdir "$COPIES/$mproj" 2>/dev/null || true
     unhide_in_git "$mproj" "$f"
     echo "removed member $n of project $mproj${f:+ ($f)}"
     case $f in *.agents/*) echo "qargi: note: a worktree that linked it still has a dangling link; qargi project link $mproj --resource agents drops it" >&2;; esac;;

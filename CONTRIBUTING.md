@@ -164,6 +164,7 @@ Some variables exist for the tests. qargi reads them and never sets them:
 | `QARGI_TEST_FAULT=NAME[,NAME]` | makes a step of the link engine fail: `after-tmp-link`, `after-backup`, `after-aside`, `after-restore`, `after-entry-N`, `after-copy`, or `rollback` for the undo |
 | `QARGI_TEST_HOLD=PATH`, `QARGI_TEST_REMOVE_HOLD=PATH` | stops a link, or a `project remove`, between its plan and its act: it writes `PATH.reached` and waits up to 30 s for `PATH.go` |
 | `QARGI_MARSHAL_NOW`, `QARGI_MARSHAL_MONO`, `QARGI_LEAD_NOW` | the wall clock and the monotonic clock of the marshal, and the clock of `qargi lead usage` |
+| `QARGI_WATCH_INTERVAL` | the seconds between two polls of `qargi watch` (default 30); anything but a number is refused |
 | `QARGI_MARSHAL_RENEW_SEC` | the seconds between two renewals of a lease while a verb runs |
 | `QARGI_MARSHAL_KEYGEN`, `QARGI_MARSHAL_SIGN_TIMEOUT` | the program the marshal signs with instead of `ssh-keygen`, and the seconds one call may take (default 10) |
 | `QARGI_CANON_FIXTURE_DIR` | a directory with `STORE_ID.jsonl` files that stands in for the cloud memory |
