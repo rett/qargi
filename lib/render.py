@@ -1,33 +1,9 @@
 #!/usr/bin/env python3
-"""qargi render: turns a neutral agent definition into the files a runtime reads. Stdlib only (Python 3.11 or later: tomllib).
+"""qargi render: turns a neutral agent definition into the files a runtime reads. Standard library only.
 
-Emitters (qargi's own, deterministic: UTF-8, LF, exactly one trailing newline, the key order of the map you give):
-  emit(fmt, data, body=None)        fmt is one of FORMATS; data is a map; body is the text of a markdown file or of a text file
-  emit_json / emit_yaml / emit_toml(data)   emit_markdown(meta, body)   emit_text(text)
-Readers, used to verify every render by parsing it back:
-  parse(fmt, content)               the data (markdown: (meta, body))
-  parse_yaml(text)                  reads exactly what emit_yaml writes and refuses everything else (no comments, anchors, tags,
-                                    flow collections but {} and [], single quotes, folded blocks, tabs, CRLF, duplicate keys)
-  split_markdown(text)              (meta, body) of a front matter file; parse_toml is tomllib, parse_json is json
-  check_roundtrip(fmt, content, data, body=None)   RenderError unless the content parses back to data (same types: a string
-                                    "1" is not 1, True is not 1) and, for yaml and markdown, is what the emitter would write
-The `map` renderer, from data (see render_map):
-  render_map(definition, spec, resolver=None, extra=None)
-                                    {path, content, sha256, inputs_hash, notes}; the content has been read back and equals the
-                                    mapped values, or RenderError. definition is the neutral agent definition (name, description,
-                                    abilities, class write|read-only, tier, effort, tools, body, ...), spec the renderer's data.
-The `command` renderer, the escape hatch (render_command): an executable text file, run with the definition and the spec as
-JSON on stdin, no shell, a timeout, a fixed small environment, a temporary directory as cwd; its stdout is the file. qargi does
-not decide whether to trust the executable (the caller approves it and checks its hash); this module refuses a path outside the
-root it is given, anything that is not a regular, executable UTF-8 text file, and output that is not UTF-8 text.
-  render(definition, spec, root=None, resolver=None, extra=None, timeout=None)     either engine, by spec["engine"]
-Usage: python3 lib/render.py render SPEC.json DEF.json     prints the result as JSON (a command is relative to the spec's directory)
-Values: text, True/False, ints within 64 bits, lists, maps with text keys; None in json and yaml; finite floats in json only.
-Anything else is a RenderError naming the value, never a silent change. Text may not hold NUL or other control characters in a
-text file or a markdown body (a table, a map value or a key can: it is escaped).
-
-Everything raises RenderError.
-"""
+Emitters are deterministic (UTF-8, LF, one trailing newline, the key order given), and every render is parsed back and compared. parse_yaml reads exactly what
+emit_yaml writes. A value a format cannot hold is a RenderError naming it, never a silent change. The caller decides whether to trust a command renderer.
+Usage: python3 lib/render.py render SPEC.json DEF.json     prints the result as JSON"""
 import hashlib
 import json
 import os
@@ -43,8 +19,8 @@ import time
 import tomllib
 
 FORMATS = ("markdown-frontmatter", "yaml", "toml", "json", "text")
-MAX_BYTES = 256 * 1024                       # the largest file a render may be
-MAX_DEPTH = 32                               # the deepest nesting an emitter or the YAML reader follows
+MAX_BYTES = 256 * 1024
+MAX_DEPTH = 32
 INT_MIN, INT_MAX = -(2 ** 63), 2 ** 63 - 1
 
 
@@ -60,10 +36,7 @@ def sha256_text(text):
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
-# ---------------------------------------------------------------- values
-
 def _printable(ch):
-    """The characters written as they are inside a quoted string; every other one is escaped."""
     cp = ord(ch)
     return (0x20 <= cp <= 0x7e or 0xa0 <= cp <= 0xd7ff and cp not in (0x2028, 0x2029)
             or 0xe000 <= cp <= 0xfffd and cp != 0xfeff or cp >= 0x10000)
@@ -124,13 +97,10 @@ def _same(a, b):
     return a == b
 
 
-# ---------------------------------------------------------------- text and quoting
-
 _ESC = {"\\": "\\\\", '"': '\\"', "\n": "\\n", "\t": "\\t", "\r": "\\r"}
 
 
 def _dq(s):
-    """A double-quoted string for yaml and toml (and a toml key): backslash escapes for \\ " newline tab CR, \\uXXXX for the rest."""
     out = []
     for ch in s:
         if ch in _ESC:
@@ -150,21 +120,16 @@ def _check_plain_text(s, what):
 
 
 def normalize_body(body):
-    """The body a markdown file holds: its trailing newlines replaced by exactly one; None when nothing is left."""
     if body is None:
         return None
     b = body.rstrip("\n")
     return b + "\n" if b else None
 
 
-# ---------------------------------------------------------------- json
-
 def emit_json(data):
     _check_value(data, "json", "")
     return _finish(json.dumps(data, indent=2, ensure_ascii=False, allow_nan=False) + "\n", "json")
 
-
-# ---------------------------------------------------------------- yaml
 
 _YAML_WORDS = frozenset(("true", "false", "yes", "no", "on", "off", "y", "n", "null", "nil", "none", "~"))
 _PLAIN_RE = re.compile(r"[A-Za-z_/][A-Za-z0-9_./ ,()+=@%-]*\Z")      # a letter, _ or / first: never a number, date, flag or indicator
@@ -181,8 +146,6 @@ def _yaml_key(k):
 
 
 def _yaml_block_ok(s):
-    """A string written as a literal block: several lines of plain printable text, no line with a trailing space, one
-    trailing newline at most. Anything else is double-quoted."""
     if "\n" not in s or s[0] in " \n" or s.endswith("\n\n"):
         return False
     for ch in s:
@@ -430,8 +393,6 @@ def parse_yaml(text):
     return _YamlReader(text).parse()
 
 
-# ---------------------------------------------------------------- toml
-
 _TOML_BARE = re.compile(r"[A-Za-z0-9_-]+\Z")
 
 
@@ -514,8 +475,6 @@ def parse_json(text):
         _fail("json: %s" % e)
 
 
-# ---------------------------------------------------------------- markdown with front matter, text
-
 def emit_markdown(meta, body):
     if not isinstance(meta, dict):
         _fail("markdown: the front matter must be a map")
@@ -530,7 +489,7 @@ def emit_markdown(meta, body):
 
 
 def split_markdown(text):
-    """(meta, body) of a file emit_markdown could have written; body is None when the file has none."""
+    """(meta, body); body is None when the file has none."""
     if not isinstance(text, str) or not text.startswith("---\n") or not text.endswith("\n"):
         _fail("markdown: a front matter file starts with a --- line and ends with a newline")
     lines = text.split("\n")
@@ -562,8 +521,6 @@ def emit_text(text):
     return _finish(b, "text")
 
 
-# ---------------------------------------------------------------- the pair
-
 def emit(fmt, data, body=None):
     if fmt == "json":
         return emit_json(data)
@@ -593,8 +550,7 @@ def parse(fmt, content):
 
 
 def check_roundtrip(fmt, content, data, body=None):
-    """RenderError unless content parses back to data (and body). For yaml and markdown the content must also be what the
-    emitter writes for what it parsed to: the reader accepts a little more than the emitter writes, the check does not."""
+    """For yaml and markdown the content must also be what the emitter writes: the reader accepts a little more than that."""
     if fmt == "markdown-frontmatter":
         meta, got_body = parse(fmt, content)
         if not _same(meta, data) or got_body != normalize_body(body):
@@ -613,33 +569,9 @@ def check_roundtrip(fmt, content, data, body=None):
         _fail("yaml: the content is not in canonical form")
 
 
-# ---------------------------------------------------------------- the map renderer
-#
-# spec = {
-#   "engine": "map",                       optional
-#   "format": one of FORMATS,
-#   "path": "agents/{name}.md",            the file, relative to the runtime's agents directory; {var} from the definition
-#   "fields": [ field, ... ],              the file's keys, in this order
-#   "body": "body",                        markdown-frontmatter and text: where the body is in the definition (null: none)
-#   "body_required": false,
-#   "template": "...{key}...{body}",       text only: placeholders are the `to` keys of the fields, and body
-#   "resolve": {"model": {tier: native}, "effort": {...}}      tables for fields with "resolve" when no resolver is passed
-# }
-# field = {
-#   "to": "model",                         the key in the file
-#   "from": "tier" | ["a", "b"],           a path in the definition (dots go into maps); a list: the first that is set
-#   "value": any,                          or a constant; strings in it may hold {path}, {a|b}, {{ and }}
-#   "default": any,                        when the definition does not set it
-#   "resolve": "model",                    the value goes through resolver(kind, value, definition); None means "cannot say"
-#   "tool_map": {neutral: native | [native]},   from "tools" only: required tools without a native name refuse the render,
-#                                          optional ones are dropped with a note
-#   "transform": t | [t, ...],             t is a name or {name: arg}: join(sep) lower upper strip prefix(s) suffix(s) map({..})
-#   "refuse_if_missing": false,            the field must end up in the file
-#   "degrade": "omit" | "refuse",          what to do with a value the runtime cannot express: leave it out with a note, or refuse
-#   "guarantee_for": ["read-only"],        for these classes the field is a guarantee: missing or inexpressible always refuses
-#   "when": {"class": "read-only"}         the field applies to this class only
-# }
-# A value that is not there (missing, null, "", [] or {}) is left out of the file silently unless the field is required.
+# The map renderer. In a field: `resolve` sends the value through resolver(kind, value, definition), where None means "cannot say"; `degrade` omits (with a
+# note) or refuses what the runtime cannot express; `guarantee_for` names the classes for which a missing or inexpressible value always refuses.
+# A value that is not there is left out silently unless the field is required.
 
 ENGINE_VERSION = 1                           # part of inputs_hash: a change of the emitters or of this engine makes renders STALE
 CLASSES = ("write", "read-only")
@@ -684,8 +616,7 @@ def _as_text(v, where):
 
 
 def _interp(t, lookup, where, typed=True, conv=_as_text):
-    """The string t with its {ref} / {a|b} placeholders replaced; {{ and }} are braces. A string that is exactly one
-    placeholder gives the value itself (a list stays a list) when typed."""
+    """A string that is exactly one placeholder gives the value itself (a list stays a list) when typed; {{ and }} are braces."""
     def ref_value(ref):
         names = [r.strip() for r in ref.split("|")]
         for n in names:
@@ -722,8 +653,6 @@ def _interp_value(v, lookup, where):
         return {k: _interp_value(x, lookup, where) for k, x in v.items()}
     return v
 
-
-# ---- transforms: a closed set
 
 def _each(v, fn, name, where):
     def one(x):
@@ -781,8 +710,6 @@ def _transform_list(tf, where):
         out.append((name, arg))
     return out
 
-
-# ---- the definition and the spec
 
 def _check_definition(d):
     if not isinstance(d, dict):
@@ -882,7 +809,6 @@ def _check_field(f, where):
 
 
 def table_resolver(tables):
-    """A resolver from {kind: {value: native}}; a value with no entry is None (cannot say)."""
     def resolve(kind, value, definition):
         if kind not in tables:
             _fail("no table to resolve %r" % kind)
@@ -1016,10 +942,7 @@ def _resolve_fn(resolver, spec, definition, log):
 
 
 def render_map(definition, spec, resolver=None, extra=None):
-    """Render the neutral definition through the map spec. resolver(kind, value, definition) turns a tier into a native model
-    and an effort into the runtime's own, or returns None when it cannot; without one the spec's `resolve` tables are used.
-    extra (JSON) is anything else the render depends on, such as the hash of the effective runtime definition; it goes into
-    inputs_hash. Returns {path, content, sha256, inputs_hash, notes}."""
+    """{path, content, sha256, inputs_hash, notes}. extra (JSON) is anything else the render depends on; it goes into inputs_hash."""
     ns = _check_definition(definition)
     _check_spec(spec)
     fmt = spec["format"]
@@ -1050,13 +973,7 @@ def render_map(definition, spec, resolver=None, extra=None):
     return {"path": path, "content": content, "sha256": sha256_text(content), "inputs_hash": sha256_text(inputs), "notes": notes}
 
 
-# ---------------------------------------------------------------- the command renderer
-#
-# spec = {"engine": "command", "command": ["renderers/agent", "arg", ...], "path": "{name}.md",
-#         "format": one of FORMATS (optional: json and toml are parsed, markdown must have front matter),
-#         "timeout": seconds (optional), "resolve": {...} (optional tables, as for the map engine)}
-# stdin:  {"definition": ..., "spec": ..., "resolved": {"model": .., "effort": ..}}   resolved is {} without a resolver
-# stdout: the file, UTF-8 text.
+# The command renderer. stdin: {"definition", "spec", "resolved": {"model", "effort"}}, resolved being {} without a resolver; stdout: the file, UTF-8 text.
 
 DEFAULT_TIMEOUT = 30
 MAX_TIMEOUT = 120
@@ -1069,7 +986,7 @@ _CMD_KEYS = {"engine", "command", "path", "format", "timeout", "resolve"}
 
 
 def _check_executable(arg0, root):
-    """(real path, sha256 of its bytes) of the file arg0 names: inside root, regular, executable, UTF-8 text."""
+    """(real path, sha256) of the file: inside root, regular, executable, UTF-8 text."""
     if not isinstance(arg0, str) or not arg0 or "\x00" in arg0:
         _fail("command: the executable must be a path")
     if os.path.isabs(arg0):
@@ -1145,8 +1062,7 @@ def _kill(proc):
 
 
 def _run(args, data, cwd, env, timeout):
-    """Run args without a shell, feed data to its stdin and return (status, stdout bytes, stderr bytes). Stdout is capped at
-    MAX_BYTES, the run at timeout seconds; the whole process group is killed on either."""
+    """(status, stdout, stderr). The whole process group is killed when stdout passes MAX_BYTES or the time is up."""
     try:
         proc = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=cwd, env=env, shell=False,
                                 close_fds=True, start_new_session=True)
@@ -1231,9 +1147,7 @@ def _check_format(fmt, content):
 
 
 def render_command(definition, spec, root=None, resolver=None, extra=None, timeout=None):
-    """Run the command renderer. root: the directory the executable must be in (a relative command is relative to it);
-    timeout: the caller's upper bound in seconds. Returns {path, content, sha256, inputs_hash, notes}; inputs_hash covers the
-    definition, the spec, what the resolver said, extra and the sha256 of the executable."""
+    """As render_map; inputs_hash also covers the sha256 of the executable. root: the directory the executable must be in."""
     ns = _check_definition(definition)
     _check_command_spec(spec)
     path = render_path(spec["path"], ns)
@@ -1274,7 +1188,6 @@ def render_command(definition, spec, root=None, resolver=None, extra=None, timeo
 
 
 def render(definition, spec, root=None, resolver=None, extra=None, timeout=None):
-    """Either engine, by spec["engine"] (map by default)."""
     if not isinstance(spec, dict):
         _fail("spec: must be a map")
     engine = spec.get("engine", "map")
@@ -1284,8 +1197,6 @@ def render(definition, spec, root=None, resolver=None, extra=None, timeout=None)
         return render_command(definition, spec, root=root, resolver=resolver, extra=extra, timeout=timeout)
     _fail("spec: unknown engine %r (map or command)" % (engine,))
 
-
-# ---------------------------------------------------------------- command line (internal: the tests and `provider check` use it)
 
 USAGE = "usage: python3 lib/render.py render SPEC.json DEF.json"
 
