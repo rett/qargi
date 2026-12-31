@@ -664,6 +664,7 @@ detached_mix() {
 gates_load() {
   local out rc=0
   GATES=''
+  ! jq -se 'length == 1 and (.[0] | type == "object" and (has("gates") | not))' "$af" >/dev/null 2>&1 || return 0   # none declared: no python to say so
   out=$(pymod gates select "$af" "$@" 2>&1) || rc=$?
   [ "$rc" = 0 ] || die "$out"
   [ -n "$out" ] || return 0
@@ -737,6 +738,9 @@ SE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/suite_env.py
 suite_env_load() {
   local decl out rc=0 chk
   SUITE_ENV='' SUITE_ENV_ID='' SUITE_ENV_FINDING=''
+  # off in the answers and no project of this host ever had it accepted (suite_env.py STATE_NAME): python would find no problem and no difference
+  if [ -x "$DA_STATE" ] && [ ! -e "$DA_STATE/verify-env.json" ] && [ ! -L "$DA_STATE/verify-env.json" ] \
+     && jq -se 'length == 1 and (.[0] | type == "object" and ((.verify | type) != "object" or .verify.environment == null))' "$af" >/dev/null 2>&1; then return 0; fi
   # a finding the verbs that refuse die on; status keeps it (the first one) and goes on as if the setting were off, so a damaged file never stops a status
   decl=$(jq -c 'if (.verify | type) == "object" and (.verify | has("environment")) then .verify.environment else null end' "$af" 2>/dev/null) \
     || { suite_env_finding "$1" "the answers of $PROJ cannot be read (verify.environment)"; return 0; }

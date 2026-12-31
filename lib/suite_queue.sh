@@ -66,6 +66,7 @@ squeue_acquire() {
 # (trap 'exit 130' INT): the slot is given back and nothing is run, recorded or spent.
 squeue_quiet() {
   local verb=$1 res=$SQ_DIR/quiet.$$ rc=0 status='' waited=0 found='' k v
+  [ -e "$SQ_DIR/quiet.json" ] || [ -L "$SQ_DIR/quiet.json" ] || return 0   # no setting (suite_queue.py QUIET)
   rm -f "$res"
   python3 -I "$SQ_PY" quiet --state "$DA_STATE" --owner "$$" --result "$res" </dev/null &
   SQ_PID=$!
