@@ -517,6 +517,7 @@ full | par | 300 | 35 | python3 tests/test_check_record.py | lib/check_record.py
 full | par | 300 | 90 | python3 tests/test_check_record_verifier.py | tests/conformance/check-record/verify-record.py tests/conformance/check-record/keys/* tests/conformance/check-record/skforge.py lib/owner_sig.py tests/fixtures/owner-sig/*
 full | par | 300 | 16 | bash tests/test_gate.sh | lib/gate*.py lib/check_record.py lib/commands.py bin/qargi lib/guard.py
 # The example of the check-record/1 record that needs no qargi to read (examples/check-record). Measured 5s.
+fast | par | 300 | 1 | bash tests/test_golden_statement.sh | tests/conformance/check-record/golden/check-record-2/* tests/conformance/check-record/keys/*
 fast | par | 300 | 6 | bash tests/test_example_record.sh | examples/check-record/* tests/make_example_records.sh tests/conformance/check-record/verify-record.py lib/gate*.py lib/check_record.py lib/secret_scan.py lib/secret-scan/gitleaks.toml lib/gitleaks.py
 # The conformance suite, one full-tier step for each group (its fixtures need bwrap and user namespaces; a sandbox fixture that is skipped where bwrap passes its probe fails the step), then the run against another implementation, which skips and passes while GATE_OTHER_IMPL is unset.
 full | par | 300 | 17 | bash tests/test_check_record_conformance.sh C | lib/gate*.py lib/check_record.py lib/marshal_sign.py tests/conformance/check-record/*
