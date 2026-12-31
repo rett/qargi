@@ -136,7 +136,7 @@ case $verb in
     for c in $old; do ant beta:vaults:credentials archive --vault-id "$vid" --credential-id "$c" </dev/null >/dev/null 2>&1 || true; done
     cur=$(jq -c '.lead.push // {}' "$PCFG")
     merged=$(jq -c --arg f "$dest" --arg v "$vid" '. + {cloud: "branches", credential_file: $f, vault_id: $v} + {branch_pattern: (.branch_pattern // "agent/*"), merge: (.merge // "ask"), release: (.release // "ask")}' <<<"$cur")
-    # only here does a refusal follow what was made, so it names what was made and kept
+    # the token file and the vault are made by now, so a refusal names what was made and kept
     if ! "$(dirname "$0")/project.sh" set "$PROJECT" lead.push "$merged" --plan "$GATE" --approved "$APPROVED" >/dev/null; then
       now=$(grant_rows) && [ "$now" = "$rows" ] \
         || fail "the grant was not recorded: the push answers of $PROJECT changed while the token was being stored, and the plan no longer covers them. Made and kept: the token file $dest and the vault $vid with the new credential. No push answer changed. Run qargi credential setup lead-push $PROJECT again for a plan of the answers as they are now (it replaces the credential)"

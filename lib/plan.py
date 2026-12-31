@@ -2,7 +2,7 @@
 """qargi plan show TOKEN [--json]: the stored record of a plan (STATE/plans/TOKEN.json), read only; the checks are lib/refusal.py plan_read.
 
 The token binds only the lines and input_newline; verb, target, context, labels and times are checked for their form, not signed.
-Exit 0, 1 for a refusal (plan-unknown, plan-record-invalid, plan-expired), 2 usage."""
+Exit 0, 1 for a refusal (plan-unknown, plan-record-invalid, plan-expired), 2 usage, 70 a defect of qargi."""
 import json
 import os
 import sys

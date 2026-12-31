@@ -4,7 +4,8 @@
   owned_approval.py record NAME | forget NAME | has NAME | live NAME REPO | nameable | match PATTERNS [--base BRANCH]...
 A member without the sandbox can write the answers file, so today's answer counts only while it equals the copy, project id, repository and configuration
 directory included. Such a member can write the copy too: it guards against an import and a stray edit, not against a
-member that means harm. Exit: has and forget 1 for no copy; record 2 in a member's run; 3 when the store cannot be read."""
+member that means harm. Exit: has and forget 1 for no copy; record 1 without stored answers or a valid
+list of patterns, 2 in a member's run; 3 when the store cannot be read; 64 usage."""
 import json, os, re, sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))

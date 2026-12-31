@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The history of one project's suite runs, checks, hand runs and review reports: $QARGI_STATE/history/PROJECT.jsonl (docs/reference/history.md).
 
-Evidence and no gate, but for the `signoff` mark of a review entry (lib/signoff.py). An entry is one write(2) on an O_APPEND descriptor under a flock on the
+Evidence and no gate, but for the `signoff` mark of a review entry (lib/signoff.py). An entry is appended to an O_APPEND descriptor under a flock on the
 file, fsynced, and never rewritten; only repair() blanks lines. Readers skip a line they cannot read. Exit status: 0, 1 no such entry or unreadable, 2 usage,
 70 a document that fails its registry file."""
 import argparse
@@ -264,7 +264,8 @@ def repaired_dir(state=None):
 
 
 def repair(project, state=None):
-    """Move the unreadable lines to repaired/; None when there are none. They are written there first and only then overwritten with blanks of the same length:
+    """Move the unreadable lines, and the unreadable files beside the history, to repaired/; None when there are none. The lines are
+    written there first and only then overwritten with blanks of the same length:
 the file is never replaced or cut, so a concurrent append is not lost and a repair that is cut off can run again. When a line may have been a review,
 `void` lists the sign-offs it may have contradicted: they count no more (lib/signoff.py known)."""
     import signoff

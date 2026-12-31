@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """qargi discover: find, recommend and install tools for the roles of a project.
 
-The network is reached only with --online and only through lib/research_fetch.py; nothing found online is installed on trust: a skill goes through
-`qargi skill import` with its review and approval. Text a source wrote is never printed. transport is for code that runs main() in process."""
+The network is reached only with --online and only through lib/research_fetch.py, but for the import of a skill; nothing found online is
+installed on trust: a skill goes through `qargi skill import` with its review and approval. The description a source gives is never printed. transport
+is for code that runs main() in process."""
 import errno, getpass, glob, json, os, re, shlex, shutil, stat, subprocess, sys, tempfile, time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -154,7 +155,7 @@ TTY_OUT = os.environ.get("QARGI_TTY_OUT", "/dev/tty")
 KINDS = ("skill", "mcp", "package", "agent-tool")
 LEVELS = {"necessary": 3, "recommended": 2, "optional": 1}
 SCOPES = ("user", "user-role", "project", "project-role")
-SEARCH_TERMS_MAX = 5           # one request each
+SEARCH_TERMS_MAX = 5           # one request each at every source
 SEARCH_ROWS = 40
 ONLINE_SUMMARY = "found online, not reviewed by qargi (its own description is not shown)"
 
@@ -380,7 +381,7 @@ class Online:
 
 
 def search_plan(srcs, words):
-    """([(source, values)], the words that are no term). Only words of the form a URL may carry are sent, nothing else of the query."""
+    """([(source, values)], the words not sent). Only words of the form a URL may carry are sent, nothing else of the query."""
     terms, skipped = [], []
     for w in words:
         t = w.lower()
@@ -434,7 +435,8 @@ def online_entries(words, transport=None):
 
 
 def cached_entry(srcs, sid, name):
-    """The newest cached entry, or None. Read through the directory's descriptor without following a link; a missing cache directory is not made."""
+    """The cached entry, one of the latest version first and then the newest, or None. Read through the directory's
+    descriptor without following a link; a missing cache directory is not made."""
     if not os.path.isdir(R.research_path("cache")):
         return None
     best = None

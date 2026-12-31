@@ -28,9 +28,9 @@ ROOT = os.path.dirname(HERE)
 SOURCES = os.path.join(ROOT, "catalog", "sources.json")
 
 REQUESTS_MAX = 25                   # of one operation, a redirect hop included
-BYTES_MAX = 8 * 1024 * 1024         # the bodies of one operation together
+BYTES_MAX = 8 * 1024 * 1024         # all that one operation receives, headers included
 BODY_MAX = 2 * 1024 * 1024
-SECONDS = 90                        # one operation, from its first request
+SECONDS = 90                        # one operation, from its first lookup
 REQUEST_SECONDS = 20                # one lookup, or one request with its body
 REDIRECTS_MAX = 3
 REDIRECTS = (301, 302, 303, 307, 308)
@@ -59,7 +59,7 @@ class SourcesError(Exception):
 
 
 class Failed(Exception):
-    """reason: lookup, connect, tls, protocol, timeout, redirect or status."""
+    """reason: lookup, connect, tls, protocol, timeout or redirect."""
 
     def __init__(self, reason):
         super().__init__(reason)

@@ -370,7 +370,7 @@ marshal_main() {
     exit "$crc"
   fi
   if [ "$verb" = handoff ]; then
-    # read only: --write's file and its line in $DA_STATE/handoff are all it may make
+    # read only: --write's file and its record in $DA_STATE/handoff are all it may make
     local hrc=0
     python3 -I "$MARSHAL_LIB/marshal_handoff.py" --state "$DA_STATE" --conf "$DA_CONF" --project "$PROJ" --repo "$(marshal_repo "$PROJ")" --ttl "$(marshal_ttl "$PROJ")" "${opt[@]}" || hrc=$?
     # never inside --json, and on stderr when stdout is the note itself

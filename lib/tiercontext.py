@@ -231,7 +231,7 @@ def repo_rel(answers):
 
 
 def branch_of(checkout):
-    """'' when git cannot say."""
+    """'' when git cannot be run; a branch it does not name reads as a detached HEAD."""
     if not checkout or not shutil.which("git") or not os.path.isdir(checkout):
         return ""
     try:

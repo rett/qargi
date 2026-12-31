@@ -133,7 +133,8 @@ def identify(rows, repo, base, branch, head, previous=""):
 
 
 def read_checks(text, rc):
-    """`unreadable` (or exit 1) only for output that tells nothing: a failed, pending or unknown result in it is never that, even when the text is cut off.
+    """`unreadable` (or exit 1) only for output that tells nothing: a failed or pending result in it is never that, even when the text is cut off,
+    nor an unknown one in a whole list.
 gh's exit status 8 means pending checks, whatever the text is."""
     try:
         rows = evidence(text)
@@ -157,7 +158,7 @@ def rejected(why, passed=0, failed=0, pending=0):
 
 
 def checks(rows, rc):
-    """A successful command alone proves nothing. `rejected` was read and is no pass, `unreadable` gave nothing to read."""
+    """A successful command alone proves nothing. `rejected` was read and is no pass, `unreadable` proves nothing either way."""
     # gh can exit 1 for failed checks and 8 for pending ones
     if not isinstance(rows, list) or not rows:
         return {"0": "nochecks", "8": rejected(PENDING + "lists none")}.get(rc, "unreadable")

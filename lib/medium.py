@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Medium packs: one kind of output beside code, described as data; the read-only verbs of `qargi medium` and the one validator of the format
+"""Medium packs: one kind of output beside code, described as data; the verbs of `qargi medium` and the one validator of the format
 (docs/skills-tools-and-memory/media.md).
 
   medium.py list | show NAME | check NAME SPEC_FILE [--json] | lint DIR [--name NAME] | judge | judge-record | judged
@@ -96,7 +96,7 @@ def load_json(raw, what):
 
 
 def resolve(node, root):
-    """None when the reference does not resolve, or not within 32 steps."""
+    """None when the reference does not resolve, or not within 33 steps."""
     seen = 0
     while isinstance(node, dict) and "$ref" in node:
         ref = node["$ref"]
@@ -557,7 +557,7 @@ def render_findings(medium, spec_root):
 
 
 def lint(root, name=None):
-    """(findings, pack or None when medium.json or spec.schema.json could not be read)."""
+    """(findings, pack): None when the directory or medium.json cannot be used; its spec_root is None when spec.schema.json cannot."""
     out = []
     files, tree = read_tree(root)
     out += tree
@@ -1022,7 +1022,7 @@ def refuse_invalid(verb, name, f):
 
 
 def pack_of(verb, name):
-    """A path, or an exit status after the message."""
+    """The path, or None after the message."""
     if not SLUG.match(name):
         raise Usage("%s: %s is not a pack name" % (verb, esc(name)))
     p = os.path.join(media_dir(), name)

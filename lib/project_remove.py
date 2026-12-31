@@ -239,7 +239,7 @@ def cuts(state, name, bad):
 
 
 def linked(name, repo, bad):
-    """A work tree that project_link.py cannot plan for has nothing it links; one where it did not run is unreadable."""
+    """A work tree with nothing linked, or without a runtime, holds nothing; one where project_link.py did not run or failed is unreadable."""
     if not repo or not is_repo(repo):
         return []
     trees = [repo]

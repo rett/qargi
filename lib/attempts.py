@@ -3,7 +3,7 @@
 
 Every transition needs fd 7 exclusively locked for this run (shell lc_lock; Python open_lock, dup2 to 7, flock EX|NB). Lock order: lifecycle, apply
 pid lock, short leaf locks. Children that need no authority must not inherit fd 7 (close_fds=True, 7>&-). Never trust RUN: members write it.
-CLI: COMMAND RUN, one bounded JSON object on stdin; exit 1 refused, 3 TMP replaced (init), 4 report patches (clean)."""
+CLI: COMMAND RUN, for a command with input one bounded JSON object on stdin; exit 1 refused, 2 a member's run, 3 TMP replaced (init), 4 report patches (clean)."""
 import calendar
 import contextlib
 import ctypes
@@ -263,7 +263,7 @@ PRESERVE = "preserve RUN and TMP and inspect the registry"
 
 
 def path_spellings(path, links):
-    """Every name on the way to path, link names included: removing one breaks the registration. Python 3.11 lacks realpath(ALLOW_MISSING)."""
+    """Every name on the way to path, link names included: removing one breaks the registration. An early Python 3.11 lacks realpath(ALLOW_MISSING)."""
     if not isinstance(path, str) or not path.startswith("/") or re.search(r"[\x00-\x1f\x7f]", path):
         raise ValueError("invalid registered path")
     names = {os.path.normpath("/" + path.lstrip("/"))}
@@ -1065,7 +1065,7 @@ fs is not in the evidence: jq may round an integer above 2^53, and a creation ti
                     opens_new=v is not None or a["dispatch"] is not None)
 
     def begin(self, pending, refs, *, report_scan_required=None, launched=None):
-        """Commit before any accepted output is changed, report rotation included. launched: from the in-process runner only."""
+        """Commits the dispatch: call it before any accepted output is changed, report rotation included. launched: from the in-process runner only."""
         self.require_lock()
         self.authority(True)
         record = self.show()
@@ -1950,7 +1950,8 @@ recorded directories are resolved, never a new RUN or save."""
         return "%s.%s.json" % (self.id, record["prepared"]["identity"])
 
     def _receipt_put(self, name, data):
-        """True when written, False when equal bytes exist. Only clean_begin calls it: with the lock held and no intent pending, a receipt here is provisional."""
+        """True when written, False when equal bytes exist. Only clean_begin comes here, through _receipt: with
+        the lock held and no intent pending, a receipt here is provisional."""
         need(len(data) <= MAX_RECEIPT, "it exceeds the limit of %d bytes" % MAX_RECEIPT)
         made = not os.path.lexists(self.receipts)
         fd = directory(self.receipts, True)
@@ -2712,7 +2713,7 @@ def main(argv=None, script=False):
               % "".join(c if c.isprintable() else "?" for c in argv[0][:40]), file=sys.stderr)
         return 2
     try:
-        # stdin is read only with --kept-stdin: a call without it never waits on a terminal
+        # clean-begin and clean-discard read stdin only with --kept-stdin: without it they never wait on a terminal
         need(len(argv) == 2 or (len(argv) == 3 and argv[0] in ("clean-begin", "clean-discard") and argv[2] == "--kept-stdin"),
              "attempts requires COMMAND RUN")
         cmd, run = argv[:2]
