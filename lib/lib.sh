@@ -9,7 +9,17 @@ set -u
 # CLI keeps its login in the former).
 # A dev run (a checkout other than the one install.sh recorded in the live <config>/install.json, with nothing named)
 # keeps its data in <tool root>/.qargi instead, so a branch checkout never touches live data.
-QARGI_TOOL=$(dirname "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")")
+_lib=$(readlink -f "${BASH_SOURCE[0]}"); _lib=${_lib%/*}
+QARGI_TOOL=${_lib%/*}; QARGI_TOOL=${QARGI_TOOL:-/}
+# dirname and basename answer without a process for one plain path (no leading dash, no trailing or doubled slash); every other call goes to the program.
+_plain_path() { [ $# = 1 ] || return 1; case $1 in ''|-*|*/|*//*) return 1;; esac; }
+dirname() {
+  _plain_path "$@" || { command dirname "$@"; return; }
+  local d=.
+  case $1 in */*) d=${1%/*};; esac
+  printf '%s\n' "${d:-/}"
+}
+basename() { if _plain_path "$@"; then printf '%s\n' "${1##*/}"; else command basename "$@"; fi; }
 DA_ROOT=${QARGI_HOME:-$HOME/.qargi}
 if [ -z "${QARGI_CONF:-}${QARGI_STATE:-}${QARGI_HOME:-}" ] && [ -f "$HOME/.qargi/config/install.json" ]; then
   _rec=$(jq -r '.tool_root // empty' "$HOME/.qargi/config/install.json" 2>/dev/null) || _rec=''
@@ -40,16 +50,15 @@ pymod() { python3 -I -c "$PYMOD_SRC" "$QARGI_TOOL/lib" "$@"; }
 if [ -z "${DA_NOSETUP:-}" ]; then
   _da_dirs=("$DA_CONF" "$DA_STATE")
   [ -n "${QARGI_CONF:-}${QARGI_STATE:-}" ] || _da_dirs+=("$DA_ROOT")
-  for _d in "${_da_dirs[@]}"; do
-    [ -d "$_d" ] || mkdir -p "$_d" || continue
-    _m=$(stat -L -c %a -- "$_d") || _m=777  # -L: the mode of what a link points to; an unknown mode gets the chmod (and a failing chmod says so)
-    if (( 8#$_m & 8#077 )); then chmod 700 "$_d"; fi
-  done
+  _have=(); for _d in "${_da_dirs[@]}"; do if [ -d "$_d" ] || mkdir -p "$_d"; then _have+=("$_d"); fi; done
+  _m=''; [ "${#_have[@]}" = 0 ] || _m=$(stat -L -c %a -- "${_have[@]}") || _m=''  # -L: the mode of what a link points to; an unknown mode gets the chmod (and a failing chmod says so)
+  mapfile -t _modes <<<"$_m"
+  for _d in "${!_have[@]}"; do if (( 8#${_modes[_d]:-777} & 8#077 )); then chmod 700 "${_have[_d]}"; fi; done
   for f in "$REG" "$TRK"; do
     [ -f "$f" ] || { echo '{}' > "$f" && chmod 600 "$f"; }
   done
   [ -f "$MEMBERS_FILE" ] || { echo '{"schema":2,"projects":{}}' > "$MEMBERS_FILE" && chmod 600 "$MEMBERS_FILE"; }
-  unset _da_dirs _d _m
+  unset _da_dirs _have _modes _d _m
 fi
 members_shape_ok() { # -> 0 when agents.json is in the current shape: {} or {"schema": 2, "projects": {P: {NAME: record}}} (qargi agent and qargi upgrade ask)
   jq -e 'type == "object" and (length == 0 or (.schema == 2 and ((keys - ["schema", "projects"]) | length) == 0 and (.projects | type) == "object"
@@ -78,7 +87,7 @@ role_names() { # the built-in roles, then yours in name order
   local r d
   for r in $ROLE_BUILTIN; do echo "$r"; done
   for d in "$DA_CONF"/roles/*/; do
-    r=$(basename "$d")
+    r=${d%/}; r=${r##*/}
     case " $ROLE_BUILTIN " in *" $r "*) continue;; esac
     if [ -f "$d/role.json" ] && [ -f "$d/ROLE.md" ] && printf '%s' "$r" | grep -Eq '^[a-z][a-z0-9]{0,23}$' && [ "$r" != lead ] && ! is_base "$r"; then echo "$r"; fi
   done
@@ -89,7 +98,7 @@ role_class() { # name -> write | read-only (lead: coordinator)
   jq -r '.class // "write"' "$d/role.json"
 }
 # The two cloud bases are instance names too: worker (write) and reviewer (read-only), from the bases of model-defaults.json.
-_QARGI_DEFAULTS=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/model-defaults.json
+_QARGI_DEFAULTS=$_lib/model-defaults.json
 base_class() { # name -> the class of a base (worker, reviewer), or fails when the name is not a base
   [ -f "$_QARGI_DEFAULTS" ] || return 1
   jq -er --arg n "$1" '.bases[$n].class // empty' "$_QARGI_DEFAULTS" 2>/dev/null
@@ -679,7 +688,7 @@ run_answers() {
 run_project() {
   reg_get "$1" project
 }
-DA_ROLES=${QARGI_ROLES:-$(role_names | tr '\n' ' ' | sed 's/ $//')}
+DA_ROLES=${QARGI_ROLES:-$(role_names)}; DA_ROLES=${DA_ROLES//$'\n'/ }
 valid_project() { printf '%s' "$1" | grep -Eq '^[a-z][a-z0-9]{0,23}$'; }
 # "lead" is the team coordinator: an instance role of its own, defined by the project's teams, not a work role.
 valid_role() { local r; for r in $DA_ROLES lead; do [ "$r" = "$1" ] && return 0; done; return 1; }
