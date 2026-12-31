@@ -13,7 +13,8 @@ PATH=${PATH#"$HERMETIC/bin:"}  # the real python3: these runs write, or must not
 
 TL=$T/tool; copy_tool "$ROOT" "$TL"; cp "$ROOT/install.sh" "$ROOT/Makefile" "$TL/"; mkdir -p "$TL/completions" "$TL/man"; cp "$ROOT"/completions/* "$TL/completions/"; cp "$ROOT/man/qargi.1" "$TL/man/"
 cp -r "$ROOT/examples" "$TL/"
-for f in verify-record.py golden/check-record-2/predicate-type; do f=tests/conformance/check-record/$f; mkdir -p "$TL/${f%/*}"; cp "$ROOT/$f" "$TL/$f"; done
+VR=tests/conformance/check-record/verify-record.py; TY=tests/conformance/check-record/golden/check-record-2/predicate-type
+for f in "$VR" "$TY"; do mkdir -p "$TL/${f%/*}"; cp "$ROOT/$f" "$TL/$f"; done
 find "$TL" -name __pycache__ -prune -exec rm -rf {} +
 mkdir -p "$T/sudo"; printf '#!/bin/sh\ntouch "%s/sudo-ran"\n' "$T" > "$T/sudo/sudo"; chmod 755 "$T/sudo/sudo"; PATH=$T/sudo:$PATH
 
@@ -53,7 +54,8 @@ grep -qF "The command, its manual page, the completions and the skills would be 
 shows "--copy over links" --copy
 grep -qF "would be copies of the files in $TL" <<<"$short" && ok "and with --copy what is copied" || no "copies: $(head -3 <<<"$short")"
 { lists && [ -z "$(comm -23 "$T/gone" <(sort -u "$T/remove" "$T/write"))" ]; } && ok "over an install: it lists the paths made and those removed" || no "copy: $(comm -23 "$T/made" "$T/write" | head -5) / $(comm -23 "$T/gone" "$T/remove" | head -5)"
-{ grep -qx "$H/.local/share/qargi/$VR" "$T/write" && cmp -s "$ROOT/$VR" "$H/.local/share/qargi/$VR" && [ "$(find "$H/.local/share/qargi/tests" -type f)" = "$H/.local/share/qargi/$VR" ]; } \
+{ grep -qx "$H/.local/share/qargi/$VR" "$T/write" && cmp -s "$ROOT/$VR" "$H/.local/share/qargi/$VR" && cmp -s "$ROOT/$TY" "$H/.local/share/qargi/$TY" \
+  && [ "$(find "$H/.local/share/qargi/tests" -type f | sort)" = "$(printf '%s\n' "$H/.local/share/qargi/$TY" "$H/.local/share/qargi/$VR" | sort)" ]; } \
   && ok "the copy holds the program that checks a record, and the dry run lists it" || no "verifier: $(grep /tests "$T/write") $(find "$H/.local/share/qargi/tests" 2>&1)"
 shows "--copy again" --copy
 lists && ok "a --copy rerun: the rewritten copies and their bytecode are listed" || no "copy rerun: $(comm -23 "$T/made" "$T/write" | head -5)"

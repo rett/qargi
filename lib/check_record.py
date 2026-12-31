@@ -496,9 +496,9 @@ def record_problems(rec, sha=None):
         return ['the fields are not those of a record (extra %s, missing %s)' % (sorted(set(rec) - FIELDS), sorted(FIELDS - set(rec)))]
     if not _is_int(rec['seq']) or not 0 <= rec['seq'] <= 9999:
         p.append('seq is not an integer from 0 to 9999')
-    for f in ('prev', 'ledger_prev', 'tree_prev'):
+    for f, name in (('prev', 'prev'), ('ledger_prev', 'ledgerPrev'), ('tree_prev', 'treePrev')):
         if rec[f] is not None and not is_hex64(rec[f]):
-            p.append('%s is neither null nor a hex64' % f)
+            p.append('%s is neither null nor a hex64' % name)
     if not _is_int(rec['ledger_seq']) or rec['ledger_seq'] < 0:
         p.append('ledgerSeq is not an integer of 0 or more')
     elif (rec['ledger_seq'] == 0) != (rec['ledger_prev'] is None):

@@ -21,7 +21,10 @@ KEY=$T/keys/k-good
 L=$T/L; R=$T/r; P=$T/P; PR=$T/pr
 run() { "$@" >"$T/o" 2>"$T/e"; RC=$?; LAST=$(tail -n 1 "$T/o"); }
 shown() { sed 's/^/    | /' "$T/o" "$T/e" | tail -n 12; }
-word() { [[ $LAST =~ ^check-record/1\ $1\  ]]; }
+stm() { jq -r .payload "$1" | base64 -d; }          # the statement of a record file
+rj() { stm "$2" | jq -r ".predicate | $1"; }      # rj FILTER FILE
+sub() { stm "$1" | jq -r '.subject[0].digest.gitCommit'; }
+word() { [[ $LAST =~ ^check-record/2\ $1\  ]]; }
 
 g() { env GIT_AUTHOR_NAME=T GIT_AUTHOR_EMAIL=t@example.invalid GIT_COMMITTER_NAME=T GIT_COMMITTER_EMAIL=t@example.invalid git -C "$R" "$@"; }
 read -r typ k comment < "$CRD/keys/k-good.pub"
@@ -30,7 +33,7 @@ SHA_DEFAULT=$(python3 -I "$CRD/profile.py" builtin default --dir "$P")
 SHA_OV=$(python3 -I "$CRD/profile.py" write ov --dir "$P" --bind "overlay:$T/cache")
 git init -q -b main "$R"
 mkdir -p "$R/.check-record"
-printf '%s namespaces="check-record/1" %s %s\n' "$comment" "$typ" "$k" > "$R/.check-record/allowed_signers"
+printf '%s namespaces="check-record/2" %s %s\n' "$comment" "$typ" "$k" > "$R/.check-record/allowed_signers"
 printf 'none %s\ndefault %s\nov %s\n' "$SHA_NONE" "$SHA_DEFAULT" "$SHA_OV" > "$R/.check-record/sandbox_profiles"
 printf 'none\n' > "$R/.check-record/envs"
 printf 'build/\n' > "$R/.gitignore"
@@ -45,7 +48,7 @@ gate() { "$Q" gate "$@"; }
 std() { local v=$1; shift; gate "$v" --repo "$R" --ledger "$L" --private-root "$PR" "$@"; }
 runner() { std run --key "$KEY" --profiles "$P" "$@"; }
 records() { find "$L" -name '[0-9][0-9][0-9][0-9].*.json' 2>/dev/null | sort; }
-results() { local f; for f in $(records); do jq -r .result "$f"; done | paste -sd' ' -; }
+results() { local f; for f in $(records); do rj .result "$f"; done | paste -sd' ' -; }
 subjects() { g for-each-ref --format='%(refname)' refs/check-record/subject/ | wc -l; }
 
 for args in "" "frob" "run --frob x" "run --repo" "run --repo $R --repo $R" "check --sandbox none --repo $R" "gc-subjects" "run --force --repo $R" \
@@ -62,7 +65,7 @@ run "$Q" gate run --help
 { [ "$RC" = 0 ] && grep -q -- '--checks' "$T/o" && grep -q -- '--sandbox' "$T/o"; } && ok "qargi gate run --help shows its options" || { no "gate run --help (rc=$RC)"; shown; }
 
 run gate key --key "$KEY"
-{ [ "$RC" = 0 ] && grep -qx 'principal qargi-00000000000000a1' "$T/o" && grep -q 'namespaces="check-record/1"' "$T/o"; } \
+{ [ "$RC" = 0 ] && grep -qx 'principal qargi-00000000000000a1' "$T/o" && grep -q 'namespaces="check-record/2"' "$T/o"; } \
   && ok "gate key prints the principal and the allowed_signers line" || { no "gate key (rc=$RC)"; shown; }
 chmod 644 "$KEY"; run gate key --key "$KEY"; chmod 600 "$KEY"
 [ "$RC" = 2 ] && ok "gate key refuses a key that others can read" || { no "gate key of a 0644 key (rc=$RC)"; shown; }
@@ -79,21 +82,21 @@ if wait_until pending_there 20; then
   case $comm in python*) ok "bin/qargi execs the gate: pid $BG is $comm";; *) no "pid $BG is $comm, not the gate";; esac
   [ "$(subjects)" = 1 ] && ok "the running gate holds its subject ref" || no "subject refs while running: $(subjects)"
   kill -TERM "$BG"; wait "$BG"; rc=$?
-  { [ "$rc" = 143 ] && [ "$(results)" = pending ] && ! grep -q '^check-record/1' "$T/bg.o"; } \
+  { [ "$rc" = 143 ] && [ "$(results)" = pending ] && ! grep -q '^check-record/2' "$T/bg.o"; } \
     && ok "SIGTERM exits 143 and leaves the pending record only" || { no "SIGTERM: rc=$rc records=[$(results)]"; cat "$T/bg.o" "$T/bg.e"; }
   # hermetic: allow pgrep (as above: sleep 30.$$ is this run's step only)
   wait_until '! pgrep -fx "sleep $SLP" >/dev/null' 5 && ok "the step died with the gate" || no "the sleep of the step outlived the gate"
   [ "$(subjects)" = 1 ] && ok "the subject ref of the dead run stays (its run has no ending record)" || no "subject refs after SIGTERM: $(subjects)"
   run gate gc-subjects --repo "$R" --ledger "$L"
-  { [ "$RC" = 0 ] && [ "$LAST" = "check-record/1 gc-subjects removed=0 kept=1" ]; } && ok "gc-subjects keeps the ref of a run with no ending record" || { no "gc-subjects (rc=$RC)"; shown; }
+  { [ "$RC" = 0 ] && [ "$LAST" = "check-record/2 gc-subjects removed=0 kept=1" ]; } && ok "gc-subjects keeps the ref of a run with no ending record" || { no "gc-subjects (rc=$RC)"; shown; }
   run std check --commit "$S1" --checks "$T/slow"
   { [ "$RC" = 1 ] && word fail; } && ok "check reads a dead pending record as fail" || { no "check after SIGTERM (rc=$RC)"; shown; }
   run runner --commit "$S1" --checks "$T/slow" --sandbox none
   { [ "$RC" = 1 ] && word fail && [ "$(results)" = "pending fail" ]; } \
     && ok "the next run settles the dead pending record with an interrupted fail" || { no "run after SIGTERM (rc=$RC) [$(results)]"; shown; }
-  [ "$(jq -r .reason "$(records | tail -n 1)")" = interrupted ] && ok "its reason is interrupted" || no "reason $(jq -r .reason "$(records | tail -n 1)")"
+  [ "$(rj .reason "$(records | tail -n 1)")" = interrupted ] && ok "its reason is interrupted" || no "reason $(rj .reason "$(records | tail -n 1)")"
   run gate gc-subjects --repo "$R" --ledger "$L"
-  { [ "$RC" = 0 ] && [ "$LAST" = "check-record/1 gc-subjects removed=1 kept=0" ] && [ "$(subjects)" = 0 ]; } \
+  { [ "$RC" = 0 ] && [ "$LAST" = "check-record/2 gc-subjects removed=1 kept=0" ] && [ "$(subjects)" = 0 ]; } \
     && ok "gc-subjects then removes the ref" || { no "gc-subjects after the ending record (rc=$RC)"; shown; }
 else
   no "the slow run did not reach its step: $(cat "$T/bg.o" "$T/bg.e")"; kill -KILL "$BG" 2>/dev/null; wait "$BG" 2>/dev/null
@@ -124,9 +127,9 @@ g reset -q --hard "$S1"
 rm -f "$R/.git/objects/${blob:0:2}/${blob:2}"
 run runner --commit "$S2" --checks "$T/pass" --sandbox none
 { [ "$RC" = 1 ] && word error && grep -q 'not clean' "$T/e"; } && ok "a clone missing a blob is found by the clean check: an aborted run, error, exit 1" || { no "damaged clone (rc=$RC)"; shown; }
-last=$(find "$L/check-record-1/$TREE_S2" -name "[0-9][0-9][0-9][0-9].*.json" | sort | tail -n 1)
-{ [ "$(jq -r .result "$last")" = aborted ] && [ "$(jq -r .reason "$last")" = infrastructure ]; } \
-  && ok "the aborted record has reason infrastructure" || no "aborted record: $(jq -c '{result,reason}' "$last")"
+last=$(find "$L/check-record-2/$TREE_S2" -name "[0-9][0-9][0-9][0-9].*.json" | sort | tail -n 1)
+{ [ "$(rj .result "$last")" = aborted ] && [ "$(rj .reason "$last")" = infrastructure ]; } \
+  && ok "the aborted record has reason infrastructure" || no "aborted record: $(rj '{result,reason}' "$last")"
 
 X=$(g commit-tree "$(g rev-parse "$B0^{tree}")" -m 'a replacement with another tree and no parent')
 g replace "$S1" "$X"
@@ -138,16 +141,16 @@ run env GIT_NO_REPLACE_OBJECTS= "$Q" gate check --repo "$R" --ledger "$L" --priv
 printf 'a test -f one.txt\nb true\n' > "$T/rep"
 run runner --commit "$S1" --checks "$T/rep" --sandbox none
 want=$(sha256sum < "$T/rep" | cut -d' ' -f1); rec=''
-while IFS= read -r f; do [ "$(jq -r .checks.file_sha256 "$f")" = "$want" ] && rec=$f; done < <(find "$L/check-record-1/$TREE_S1/$B0" -name '0000.pending.json')
+while IFS= read -r f; do [ "$(rj .checks.fileSha256 "$f")" = "$want" ] && rec=$f; done < <(find "$L/check-record-2/$TREE_S1/$B0" -name '0000.pending.json')
 { [ "$RC" = 0 ] && word pass && [[ $LAST == *" tree=$TREE_S1 base=$B0 "* ]] && [ -n "$rec" ] \
-    && [ "$(jq -r '.subject.parents | join(" ")' "$rec")" = "$B0" ]; } \
+    && [ "$(rj '.parents | join(" ")' "$rec")" = "$B0" ]; } \
   && ok "run keys and records the stored subject under a replace ref, and its steps see the stored tree" || { no "run under a replace ref (rc=$RC)"; shown; }
 g replace -d "$S1" >/dev/null
 before=$(records)
 printf '%s\n' "$S1" > "$R/.git/info/grafts"
 for v in run check; do
   if [ "$v" = run ]; then run runner --commit "$S1" --checks "$T/other" --sandbox none; else run std check --commit "$S1" --checks "$T/pass"; fi
-  { [ "$RC" = 2 ] && grep -q 'graft file' "$T/e" && [ "$(records)" = "$before" ] && ! grep -q '^check-record/1' "$T/o"; } \
+  { [ "$RC" = 2 ] && grep -q 'graft file' "$T/e" && [ "$(records)" = "$before" ] && ! grep -q '^check-record/2' "$T/o"; } \
     && ok "gate $v refuses a repository with a graft file: exit 2, nothing written" || { no "gate $v with a graft file (rc=$RC)"; shown; }
 done
 : > "$R/.git/info/grafts"
@@ -162,7 +165,7 @@ GIT_INDEX_FILE=$gi g update-index --add --cacheinfo "160000,$B0,sub"
 SG=$(g commit-tree "$(GIT_INDEX_FILE=$gi g write-tree)" -p "$S1" -m 'a subject with a gitlink')
 before=$(records)
 run runner --commit "$SG" --checks "$T/pass" --sandbox none
-{ [ "$RC" = 2 ] && grep -q 'gitlink' "$T/e" && [ "$(records)" = "$before" ] && [ "$(subjects)" = 0 ] && ! grep -q '^check-record/1' "$T/o"; } \
+{ [ "$RC" = 2 ] && grep -q 'gitlink' "$T/e" && [ "$(records)" = "$before" ] && [ "$(subjects)" = 0 ] && ! grep -q '^check-record/2' "$T/o"; } \
   && ok "a subject tree with a gitlink is refused: exit 2, nothing written" || { no "gitlink subject (rc=$RC)"; shown; }
 
 SHA_DOT=$(python3 -I "$CRD/profile.py" write dot --dir "$P" --set "PATH=$PATH:")  # fixture R22, by run and by merge
@@ -203,9 +206,9 @@ sys.exit(gate.main(sys.argv[2:]))' "$ROOT/lib" run --repo "$R" --ledger "$L" --p
 }
 run planted --commit "$S1" --checks "$T/abort" --sandbox none
 want=$(sha256sum < "$T/abort" | cut -d' ' -f1); kd=''
-while IFS= read -r f; do [ "$(jq -r .checks.file_sha256 "$f")" = "$want" ] && kd=$(dirname "$f"); done < <(find "$L/check-record-1/$TREE_S1/$B0" -name '0000.pending.json')
+while IFS= read -r f; do [ "$(rj .checks.fileSha256 "$f")" = "$want" ] && kd=$(dirname "$f"); done < <(find "$L/check-record-2/$TREE_S1/$B0" -name '0000.pending.json')
 { [ "$RC" = 1 ] && word error && grep -q 'planted before the first step' "$T/e" && [ -n "$kd" ] && [ -f "$kd/0001.aborted.json" ] \
-    && [ "$(jq -r .reason "$kd/0001.aborted.json")" = infrastructure ]; } \
+    && [ "$(rj .reason "$kd/0001.aborted.json")" = infrastructure ]; } \
   && ok "a ValueError before the first step writes the aborted record: error, exit 1" || { no "planted ValueError (rc=$RC) [$(ls "$kd" 2>/dev/null | tr '\n' ' ')]"; shown; }
 run std check --commit "$S1" --checks "$T/abort"
 { [ "$RC" = 1 ] && word none; } && ok "after the aborted run the key has no verdict (none), not a fail" || { no "check after the planted error (rc=$RC)"; shown; }
@@ -258,7 +261,7 @@ fi
 # each case has a ledger of its own, so the mirror it pushes is known exactly
 PA=qargi-00000000000000a1
 mkbare() { git init -q --bare "$1" && git -C "$1" fetch -q "$R" refs/heads/main:refs/heads/main && git -C "$1" update-ref refs/tags/t0 "$B0"; }
-rtip() { git -C "$1" rev-parse -q --verify "refs/check-record/1/$TREE_S1^{commit}" 2>/dev/null; }
+rtip() { git -C "$1" rev-parse -q --verify "refs/check-record/2/$TREE_S1^{commit}" 2>/dev/null; }
 rrefs() { git -C "$1" for-each-ref --format='%(refname) %(objectname)'; }
 own_refs() { g for-each-ref --format='%(refname) %(objectname)' | grep -v '^refs/check-record/'; }
 tool_refs() { g for-each-ref --format='%(refname)' "refs/check-record/$1" | wc -l; }
@@ -269,19 +272,19 @@ rem_before=$(rrefs "$BR"); own_before=$(own_refs)
 
 run rgate "$T/LR1" --checks "$T/pass" --remote "$BR"
 { [ "$RC" = 0 ] && word pass && [ -n "$(rtip "$BR")" ]; } && ok "run --remote passes and pushes the record ref" || { no "run --remote (rc=$RC)"; shown; }
-kd=$(dirname "$(recs_of "$T/LR1" | head -n 1)"); rel=${kd#"$T/LR1/check-record-1/$TREE_S1/"}
+kd=$(dirname "$(recs_of "$T/LR1" | head -n 1)"); rel=${kd#"$T/LR1/check-record-2/$TREE_S1/"}
 tip1=$(rtip "$BR")
-want=$(printf '%s\n' "$rel/$PA/0000.pending.json" "$rel/$PA/0000.pending.json.sig" "$rel/$PA/0001.pass.json" "$rel/$PA/0001.pass.json.sig")
-[ "$(git -C "$BR" ls-tree -r --name-only "$tip1")" = "$want" ] && ok "the mirror holds the pending and pass records and their signatures" \
+want=$(printf '%s\n' "$rel/$PA/0000.pending.json" "$rel/$PA/0001.pass.json")
+[ "$(git -C "$BR" ls-tree -r --name-only "$tip1")" = "$want" ] && ok "the mirror holds the pending and the pass record" \
   || no "the mirror holds: $(git -C "$BR" ls-tree -r --name-only "$tip1" | tr '\n' ' ')"
-same=1; for f in 0000.pending.json 0000.pending.json.sig 0001.pass.json 0001.pass.json.sig; do
+same=1; for f in 0000.pending.json 0001.pass.json; do
   git -C "$BR" cat-file blob "$tip1:$rel/$PA/$f" | cmp -s - "$kd/$f" || { same=0; no "the mirror's $f differs from the ledger's"; }; done
 [ "$same" = 1 ] && ok "every mirror file is byte-equal to the ledger's"
-{ [ -z "$(git -C "$BR" rev-list --parents -n 1 "$tip1" | cut -s -d' ' -f2)" ] && [ "$(git -C "$BR" log -1 --format=%s "$tip1")" = "check-record/1 $TREE_S1" ]; } \
-  && ok "a new record ref is one root commit named check-record/1 <tree>" || no "the first record commit: $(git -C "$BR" log -1 --format='%P %s' "$tip1")"
-[ "$(rrefs "$BR")" = "$(printf '%s\nrefs/check-record/1/%s %s' "$rem_before" "$TREE_S1" "$tip1" | LC_ALL=C sort)" ] \
+{ [ -z "$(git -C "$BR" rev-list --parents -n 1 "$tip1" | cut -s -d' ' -f2)" ] && [ "$(git -C "$BR" log -1 --format=%s "$tip1")" = "check-record/2 $TREE_S1" ]; } \
+  && ok "a new record ref is one root commit named check-record/2 <tree>" || no "the first record commit: $(git -C "$BR" log -1 --format='%P %s' "$tip1")"
+[ "$(rrefs "$BR")" = "$(printf '%s\nrefs/check-record/2/%s %s' "$rem_before" "$TREE_S1" "$tip1" | LC_ALL=C sort)" ] \
   && ok "the push adds the record ref and changes no branch or tag of the remote" || no "the remote's refs: $(rrefs "$BR" | tr '\n' ' ')"
-{ [ "$(own_refs)" = "$own_before" ] && [ "$(g rev-parse -q --verify "refs/check-record/1/$TREE_S1")" = "$tip1" ] && [ "$(tool_refs fetch/)" = 0 ]; } \
+{ [ "$(own_refs)" = "$own_before" ] && [ "$(g rev-parse -q --verify "refs/check-record/2/$TREE_S1")" = "$tip1" ] && [ "$(tool_refs fetch/)" = 0 ]; } \
   && ok "the real repository keeps its refs, holds the pushed tip locally and no private fetch ref" \
   || no "the real repository's refs: $(g for-each-ref --format='%(refname)' | tr '\n' ' ')"
 
@@ -297,11 +300,11 @@ run rgate "$T/LR2" --checks "$T/other" --remote records
 tip2=$(rtip "$BR")
 { [ "$RC" = 0 ] && word pass && [ -n "$tip2" ] && [ "$tip2" != "$tip1" ]; } && ok "--remote takes a configured remote name" || { no "run --remote records (rc=$RC)"; shown; }
 pend2=$(recs_of "$T/LR2" | head -n 1)
-[ "$(jq -r .tree_prev "$pend2")" = "$(sha256sum "$kd/0001.pass.json" | cut -d' ' -f1)" ] \
-  && ok "the remote's records are fetched before the pending record: its tree_prev is the pushed pass" || no "tree_prev $(jq -r .tree_prev "$pend2")"
+[ "$(rj .treePrev "$pend2")" = "$(stm "$kd/0001.pass.json" | sha256sum | cut -d' ' -f1)" ] \
+  && ok "the remote's records are fetched before the pending record: its treePrev is the pushed pass" || no "tree_prev $(rj .treePrev "$pend2")"
 [ "$(git -C "$BR" rev-list --parents -n 1 "$tip2")" = "$tip2 $tip1" ] && ok "the second push is a fast-forward commit with the first tip as its one parent" \
   || no "the second record commit: $(git -C "$BR" rev-list --parents -n 1 "$tip2")"
-{ [ "$(git -C "$BR" ls-tree -r --name-only "$tip2" | wc -l)" = 8 ] && git -C "$BR" cat-file -e "$tip2:$rel/$PA/0001.pass.json"; } \
+{ [ "$(git -C "$BR" ls-tree -r --name-only "$tip2" | wc -l)" = 4 ] && git -C "$BR" cat-file -e "$tip2:$rel/$PA/0001.pass.json"; } \
   && ok "the union keeps the first ledger's records beside the second's" || no "the mirror after the second push: $(git -C "$BR" ls-tree -r --name-only "$tip2" | tr '\n' ' ')"
 { [ "$(g for-each-ref --format='%(refname)' refs/remotes/ | wc -l)" = 0 ] && [ "$(tool_refs fetch/)" = 0 ]; } \
   && ok "the fetch of a named remote writes no remote-tracking ref" || no "refs after a named remote: $(g for-each-ref --format='%(refname)' | tr '\n' ' ')"
@@ -324,8 +327,8 @@ blob=$(printf 'planted\n' | git -C "$BR3" hash-object -w --stdin)
 idx=$T/plant.idx; rm -f "$idx"
 GIT_INDEX_FILE=$idx git -C "$BR3" update-index --add --cacheinfo "100644,$blob,$rel/$PA/0001.pass.json"
 planted=$(env GIT_AUTHOR_NAME=T GIT_AUTHOR_EMAIL=t@example.invalid GIT_COMMITTER_NAME=T GIT_COMMITTER_EMAIL=t@example.invalid \
-  git -C "$BR3" commit-tree "$(GIT_INDEX_FILE=$idx git -C "$BR3" write-tree)" -m "check-record/1 $TREE_S1")
-git -C "$BR3" update-ref "refs/check-record/1/$TREE_S1" "$planted"
+  git -C "$BR3" commit-tree "$(GIT_INDEX_FILE=$idx git -C "$BR3" write-tree)" -m "check-record/2 $TREE_S1")
+git -C "$BR3" update-ref "refs/check-record/2/$TREE_S1" "$planted"
 run rgate "$T/LR5" --checks "$T/pass" --remote "$BR3"
 { [ "$RC" = 0 ] && word pass && grep -q 'other bytes' "$T/e" && [ "$(rtip "$BR3")" = "$planted" ] \
   && [ "$(git -C "$BR3" cat-file blob "$planted:$rel/$PA/0001.pass.json")" = planted ]; } \
@@ -339,7 +342,7 @@ for a in "" "--remote $BR"; do
 done
 
 run rgate "$T/LR6" --checks "$T/pass" --remote -x
-{ [ "$RC" = 2 ] && [ ! -e "$T/LR6" ] && ! grep -q '^check-record/1' "$T/o"; } && ok "--remote -x is a usage error, exit 2, nothing written" || { no "--remote -x (rc=$RC)"; shown; }
+{ [ "$RC" = 2 ] && [ ! -e "$T/LR6" ] && ! grep -q '^check-record/2' "$T/o"; } && ok "--remote -x is a usage error, exit 2, nothing written" || { no "--remote -x (rc=$RC)"; shown; }
 [ "$(own_refs)" = "$own_before" ] && ok "no --remote case changed a branch or tag of the real repository" || no "the real repository's refs changed: $(own_refs | tr '\n' ' ')"
 
 mi=$T/merge.idx; rm -f "$mi"
@@ -355,7 +358,7 @@ run merge
 { [ "$RC" = 0 ] && word merged && [[ $LAST == *" tree=$MT base=$S1 "* ]]; } && ok "gate merge gates the merge and lands it: merged, exit 0" || { no "merge (rc=$RC)"; shown; }
 { [ "$(g rev-parse 'tgt^{tree}')" = "$MT" ] && [ "$(g rev-list --parents -n 1 tgt)" = "$(g rev-parse tgt) $S1 $SRC" ] && grep -qF "merge commit $(g rev-parse tgt) (parents $S1, $SRC)" "$T/e"; } \
   && ok "the target is the commit that the gate named, with the parents (target, source)" || no "tgt is $(g rev-list --parents -n 1 tgt) with the tree $(g rev-parse 'tgt^{tree}')"
-[ "$(find "$T/LM/check-record-1/$MT/$S1" -name '[0-9][0-9][0-9][0-9].*.json' | sort | xargs -r -n 1 jq -r .result | paste -sd' ' -)" = "pending pass" ] \
+[ "$(find "$T/LM/check-record-2/$MT/$S1" -name '[0-9][0-9][0-9][0-9].*.json' | sort | while read -r f; do rj .result "$f"; done | paste -sd' ' -)" = "pending pass" ] \
   && ok "the ledger holds the pending and the pass record of the merge tree on the target" || no "merge records: $(recs_of "$T/LM" | tr '\n' ' ')"
 { [ "$(tool_refs preview/)" = 0 ] && [ "$(subjects)" = 0 ] && [ -z "$(ls -A "$PR")" ]; } \
   && ok "merge leaves no preview ref, no subject ref and no private directory" || no "left: $(g for-each-ref --format='%(refname)' refs/check-record/ | tr '\n' ' ') $(ls -A "$PR")"
@@ -510,7 +513,7 @@ sys.path.insert(0, sys.argv[1])
 import gate as G
 g = G.Gate({})
 pend, last, fail = 'b/d/e/p/0000.pending.json', 'b/d/e/p/0001.aborted.json', 'b/d/f/p/0001.fail.json'
-print(g._judge('tip', 'joined', {pend: b''}), g._judge('tip', 'joined', {fail: b''}), G.shows_fail({pend: b'', last: b''}), G.shows_fail({pend: b'', last.replace('/e/', '/f/'): b''}))
+print(g._judge('tip', 'old', 'joined', {pend: b''}), g._judge('tip', 'old', 'joined', {fail: b''}), G.shows_fail({pend: b'', last: b''}), G.shows_fail({pend: b'', last.replace('/e/', '/f/'): b''}))
 EOF
 )
 [ "$out" = 'None None False True' ] && ok "a fail or an unfinished run is pushed before anything else is asked" || no "the judge of a push: $out"
@@ -571,7 +574,7 @@ sig() {  # LEDGER MOMENTS VERB ARGS...
 }
 stopped() {  # LEDGER RESULTS MESSAGE WHAT
   { [ "$RC" = 143 ] && grep -qF "stopped by signal 15: $3" "$T/e" && ! grep -q Traceback "$T/e" && [ -z "$(ls -A "$PR")" ] \
-    && [ "$(for f in $(recs_of "$1"); do jq -r .result "$f"; done | paste -sd' ' -)" = "$2" ]; } && ok "$4" || { no "$4 (rc=$RC)"; shown; }
+    && [ "$(for f in $(recs_of "$1"); do rj .result "$f"; done | paste -sd' ' -)" = "$2" ]; } && ok "$4" || { no "$4 (rc=$RC)"; shown; }
 }
 holds='the status line was printed before, and it holds'; stays='the pending record stays'; subj=$(tool_refs subject/)
 sig "$T/LS1" status run --commit "$S1"; stopped "$T/LS1" 'pending pass' "$holds" "run, a signal while the status line is printed: the line stands"
@@ -601,7 +604,7 @@ g for-each-ref --format='delete %(refname)' refs/check-record/subject/ | g updat
 
 BRG=$T/remg.git; mkbare "$BRG" || no "cannot make the bare remote $BRG"
 rungm() { gate run --repo "$R" --ledger "$T/LG" --private-root "$PR" --key "$KEY" --profiles "$P" --checks "$T/pass" --sandbox none --commit "$S1" --remote "$BRG"; }
-run rungm; ref=refs/check-record/1/$TREE_S1; tip=$(git -C "$BRG" rev-parse "$ref")
+run rungm; ref=refs/check-record/2/$TREE_S1; tip=$(git -C "$BRG" rev-parse "$ref")
 { [ "$RC" = 0 ] && ! grep -q 'more than one parent' "$T/e"; } && ok "(setup) a record ref with no merge gives no warning" || { no "run --remote (rc=$RC)"; shown; }
 two=$(g commit-tree "$tip^{tree}" -m 'another root') && mc=$(g commit-tree "$tip^{tree}" -p "$tip" -p "$two" -m 'a merge') && g push -q "$BRG" "$mc:$ref"
 run rungm
@@ -619,13 +622,13 @@ run gate merge --repo "$R" --ledger "$T/LM2" --private-root "$PR" --key "$KEY" -
   --into tgt2 --from src2 -- "$T/merger" "$R" tgt2 '{expect-commit}' '{expect-base}'
 { [ "$RC" = 0 ] && word merged && [[ $LAST == *" tree=$MT2 base=$S1 "* ]] && [ "$(g rev-parse 'tgt2^{tree}')" = "$MT2" ]; } \
   && ok "gate merge --remote lands the merge: merged, exit 0, the target holds the gated tree" || { no "merge --remote (rc=$RC)"; shown; }
-mtip=$(git -C "$BRM" rev-parse -q --verify "refs/check-record/1/$MT2^{commit}" 2>/dev/null)
+mtip=$(git -C "$BRM" rev-parse -q --verify "refs/check-record/2/$MT2^{commit}" 2>/dev/null)
 { [ -n "$mtip" ] && [ -z "$(git -C "$BRM" rev-list --parents -n 1 "$mtip" | cut -s -d' ' -f2)" ] \
-    && [ "$(git -C "$BRM" log -1 --format=%s "$mtip")" = "check-record/1 $MT2" ]; } \
+    && [ "$(git -C "$BRM" log -1 --format=%s "$mtip")" = "check-record/2 $MT2" ]; } \
   && ok "the remote gets the record ref of the merge tree as one root commit, a fast-forward from nothing" || no "the merge's record commit: ${mtip:-none}"
-[ "$(git -C "$BRM" ls-tree -r --name-only "$mtip" | grep -c '\.json$')" = 2 ] && [ "$(g rev-parse "refs/check-record/1/$MT2")" = "$mtip" ] \
+[ "$(git -C "$BRM" ls-tree -r --name-only "$mtip" | grep -c '\.json$')" = 2 ] && [ "$(g rev-parse "refs/check-record/2/$MT2")" = "$mtip" ] \
   && ok "the mirror holds the pending and the pass record, and the repository keeps the same tip" || no "the mirror: $(git -C "$BRM" ls-tree -r --name-only "$mtip" 2>/dev/null | tr '\n' ' ')"
-[ "$(rrefs "$BRM")" = "$(printf '%s\nrefs/check-record/1/%s %s' "$remm_before" "$MT2" "$mtip" | LC_ALL=C sort)" ] \
+[ "$(rrefs "$BRM")" = "$(printf '%s\nrefs/check-record/2/%s %s' "$remm_before" "$MT2" "$mtip" | LC_ALL=C sort)" ] \
   && ok "the merge's push adds the record ref only: no branch or tag of the remote is changed, added or removed" || no "the remote's refs: $(rrefs "$BRM" | tr '\n' ' ')"
 
 g update-ref refs/heads/tgts "$S1"
@@ -644,7 +647,7 @@ done <<EOF
 EOF
 g for-each-ref --format='delete %(refname)' refs/check-record/subject/ | g update-ref --stdin
 sigm "$T/LS10" none
-{ [ "$RC" = 0 ] && word merged && [ "$(git -C "$SRM" for-each-ref --format='%(objectname)' refs/check-record/1/ | wc -l)" = 1 ] && ! grep -q 'may be missing' "$T/e"; } && ok "and the same call pushes them and lands" || { no "the same call after the signal (rc=$RC)"; shown; }
+{ [ "$RC" = 0 ] && word merged && [ "$(git -C "$SRM" for-each-ref --format='%(objectname)' refs/check-record/2/ | wc -l)" = 1 ] && ! grep -q 'may be missing' "$T/e"; } && ok "and the same call pushes them and lands" || { no "the same call after the signal (rc=$RC)"; shown; }
 g update-ref refs/heads/tgts "$S1"
 else
   echo "skip gate merge --remote: unprivileged namespaces (bwrap) are not available here, and it lands no pass under the profile none"
@@ -716,7 +719,7 @@ def full(path, *a, **k):   # the log is made, and takes nothing
 os.open = full
 sys.exit(gate.main(sys.argv[1:]))' "$ROOT/lib" run --repo "$R" --ledger "$T/LN" --private-root "$PR" --key "$KEY" --profiles "$P" \
     --commit "$S1" --checks "$T/lost" --sandbox none >"$T/o" 2>/dev/full
-  got=$(find "$T/LN" -name '*.fail.json' -exec jq -r '.result + " " + .reason' {} +)
+  got=$(rj '.result + " " + .reason' "$(find "$T/LN" -name '*.fail.json')")
   [ "$got" = "fail error" ] && ok "a step whose output is lost gets its fail record when standard error takes nothing either" || { no "records: $(find "$T/LN" -name '*.json') [$got]"; shown; }
 fi
 

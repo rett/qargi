@@ -146,7 +146,8 @@ class _Tips:
         check_remote(remote)
         refs = [ref_name(tree), old_ref_name(tree)]
         for again in (True, False):
-            there = [r for r in refs if r in _on_server(repo, remote, refs, timeout)]
+            found = _on_server(repo, remote, refs, timeout)
+            there = [r for r in refs if r in found]
             if not there:
                 break
             priv = {r: '%s%s/%s' % (FETCH_PREFIX, tree, C.new_run_id()) for r in there}
