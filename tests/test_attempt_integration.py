@@ -33,7 +33,7 @@ sys.path.insert(0, str(ROOT / "lib"))
 import attempts as A
 import local_run as R
 import run_state
-from attempt_fixture import as_run, wire, ForkAfterEnumeration
+from attempt_fixture import as_run, wire, ForkAfterEnumeration, Setups
 from dummy_signin import signin
 
 as_run(R.PR)   # the tests call the runner in their own process, which is not the program a run checks its request from
@@ -81,6 +81,9 @@ SCRATCH, SCRATCH_NOTE = scratch_parent()
 def setUpModule():
     if SCRATCH is not None and SCRATCH_NOTE:
         print("test_attempt_integration: note: " + SCRATCH_NOTE, file=sys.stderr)
+    if SCRATCH is not None:
+        Integration.setups = Setups(SCRATCH)
+        Integration.signin = signin()        # one sign-in for the tests of this process: its expiry is part of the input of a setup step
 
 
 class Integration(unittest.TestCase):
@@ -89,12 +92,10 @@ class Integration(unittest.TestCase):
     def setUp(self):
         if SCRATCH is None:
             self.skipTest(SCRATCH_NOTE)
-        self.tmp = tempfile.TemporaryDirectory(dir=SCRATCH)
-        self.addCleanup(self.tmp.cleanup)
-        self.root = Path(self.tmp.name)
-        pins = tempfile.TemporaryDirectory(dir=SCRATCH, prefix="pin.")   # the pinned files lie outside the run's temporary parent
-        self.addCleanup(pins.cleanup)
-        self.pins = Path(os.path.realpath(pins.name))
+        root, pins = self.setups.directories("", "pin.")   # the pinned files lie outside the run's temporary parent
+        self.addCleanup(self.setups.remove)
+        self.root = Path(root)
+        self.pins = Path(os.path.realpath(pins))
         self.python = self.pins / "python3"
         shutil.copyfile(os.path.realpath(sys.executable), self.python)
         self.python.chmod(0o755)
@@ -111,7 +112,7 @@ class Integration(unittest.TestCase):
         # the tests' home is their own, with a sign-in of nothing in it.
         self.home = self.root / "home"
         (self.home / ".codex-members").mkdir(parents=True)
-        (self.home / ".codex-members/auth.json").write_text(signin())   # dummy tokens: a private copy of it is made for each run
+        (self.home / ".codex-members/auth.json").write_text(self.signin)   # dummy tokens: a private copy of it is made for each run
         self.env["HOME"] = str(self.home)
         # Attribution assertions must use the fixture's configured identity.
         for key in list(self.env):
@@ -120,10 +121,7 @@ class Integration(unittest.TestCase):
         self.patch = mock.patch.dict(os.environ, self.env, clear=True)
         self.patch.start()
         self.addCleanup(self.patch.stop)
-        self.git("init", "-q", "-b", "develop")
-        self.git("config", "user.name", "Fixture Lead")
-        self.git("config", "user.email", "lead@example.invalid")
-        self.git("commit", "-q", "--allow-empty", "-m", "initial")
+        self.setups.step("repo", self.env, self.make_repo)
         self.sha = self.git("rev-parse", "HEAD")
         self.answers = {"schema": 1, "project": "demo", "repo": {"path": str(self.repo), "long_lived": ["develop"]},
                         "models": {"provider": {"local": "codex"}}, "roles": {"build": {"base": "develop", "push": {"mode": "none"}}},
@@ -152,6 +150,12 @@ if sys.argv[1:2] == ['exec'] and (run / 'print-usage').exists():   # the usage e
 ''')
         self.fake.chmod(0o755)
         self.pin_fake()
+
+    def make_repo(self):
+        self.git("init", "-q", "-b", "develop")
+        self.git("config", "user.name", "Fixture Lead")
+        self.git("config", "user.email", "lead@example.invalid")
+        self.git("commit", "-q", "--allow-empty", "-m", "initial")
 
     def pin(self, program, script=None):
         """The owner's pin of the codex runtime (models.runtime_exec.local.codex) to the native program and the script, written with the answers."""
@@ -198,8 +202,8 @@ if sys.argv[1:2] == ['exec'] and (run / 'print-usage').exists():   # the usage e
         return p.stdout.strip()
 
     def prepare(self, role="build"):
-        out = self.cmd("local", "prepare", "--repo", self.repo, "--base", "develop", "--slug", "example",
-                       "--scratch", self.root, "--role", role)
+        out = self.setups.step("prepare %s in %s" % (role, self.root), self.env, lambda: self.cmd(
+            "local", "prepare", "--repo", self.repo, "--base", "develop", "--slug", "example", "--scratch", self.root, "--role", role))
         self.run = Path(next(l[4:] for l in out.splitlines() if l.startswith("RUN=")))
         (self.run / "task.md").write_text("TASK: offline fixture\nDONE: true\n")
         self.store = A.Store(self.run)
@@ -214,6 +218,9 @@ if sys.argv[1:2] == ['exec'] and (run / 'print-usage').exists():   # the usage e
         self.git("branch", "feature/archive-" + self.run.name, branch)
 
     def collect(self):
+        self.setups.step("collect %s" % self.run, self.env, self.make_collection)
+
+    def make_collection(self):
         clone = self.run / "clone"
         (clone / "result.txt").write_text("result\n")
         self.git("-c", "user.name=Fixture Member", "-c", "user.email=member@example.invalid", "add", "result.txt", repo=clone)
