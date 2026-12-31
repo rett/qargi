@@ -229,6 +229,8 @@ Code 2.1.295 or later) so that a hook that cannot start, for example because `qa
 blocks the call; on a runtime that does not enforce it such a call goes through. Frontmatter
 hooks of a project-level agent run only once you trust the workspace.
 
+It reads the text of a command, so it does not see a script written earlier and then run, code that opens a file itself, or a path or verb whose name the command builds in a way it does not refuse. In a clone of qargi the clone's own `install.sh` is the member's file and is not refused: run with the account's home it would move the installed copy to the clone. The member sandbox bounds what they reach, and your review of the patches has to find them.
+
 The guard is a second barrier beside the credential-free git
 wrapper. Its command and path checks are best effort. The [member sandbox](member-sandbox.md) isolates each in-session shell script or the command runtime process. File tools in the lead session rely on guard path checks. `qargi local verify` and `qargi review check` inspect the result.
 
