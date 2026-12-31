@@ -1,26 +1,5 @@
-"""A strict converter for the Markdown subset the documentation site accepts (stdlib only).
-
-It refuses what it does not support, with the line number, instead of rendering it wrongly. All text goes
-through html.escape; no raw HTML is passed through, and there is no allowlist for it.
-
-Supported
-  front matter       a --- block of `key: value` lines at the top (parse_front_matter)
-  headings           # to #### (ATX only); levels may not skip; the page's own h1 is the generator's
-  paragraphs         lines joined; a blank line ends one
-  fenced code        ``` with a language word (text for output); closed by ``` on its own line
-  lists              `- ` bullets and `1. ` numbers, two levels deep at most, items indented under their text
-  tables             pipe tables with a header, a separator row and rows of the same width
-  block quotes       > lines (paragraphs and lists inside)
-  rules              --- or *** or ___ alone on a line, after a blank line
-  inline             `code`, **bold**, *italic*, _italic_, [text](url), backslash escapes of punctuation
-  links              https:// http:// mailto:, /site/path/ (resolved by the generator) and #anchor
-
-Refused (with a message that says what to write instead)
-  raw HTML and < before a letter or / outside code, &entity; references, images, autolinks, reference
-  links and footnotes, setext headings, indented code, ~~~ fences, a fence without a language, * and +
-  bullets, lazy list continuation, a block that touches a paragraph without a blank line, lists nested
-  deeper than two, headings in lists or quotes, tabs in indentation, unmatched * _ ` [ markers.
-"""
+"""A strict converter for the Markdown subset of the documentation site. It refuses what it does not support, with the line number, instead of rendering it
+wrongly. All text goes through html.escape; no raw HTML is passed through, and there is no allowlist for it."""
 import html
 import re
 import unicodedata
@@ -34,8 +13,7 @@ class MdError(Exception):
 
 
 class Doc:
-    """The result: html, headings [(level, id, text, line)], links [(line, url)],
-    code [(line, kind, text)] with kind 'fence:LANG' or 'span', and the number of tables."""
+    """headings [(level, id, text, line)], links [(line, url)], code [(line, kind, text)] with kind 'fence:LANG' or 'span', and the number of tables."""
 
     def __init__(self):
         self.html = ""
@@ -50,17 +28,15 @@ def esc(s):
 
 
 def anchor_html(sid, text):
-    """The link at the end of a heading; its name says which section it leads to."""
     return '<a class="anchor" href="#%s" aria-label="%s">#</a>' % (esc(sid), esc("Link to: " + text))
 
 
 def pre_html(lang, text, label=None):
-    """A code block that can be scrolled with the keyboard and has a name (role region, since a pre may not be named)."""
+    """Can be scrolled with the keyboard and has a name: role region, since a pre may not be named."""
     return '<pre class="code" tabindex="0" role="region" aria-label="%s"><code class="language-%s">%s</code></pre>' % (esc(label or lang + " code"), esc(lang), esc(text))
 
 
 def table_html(head_cells, body_rows):
-    """A table inside a wrapper that can be scrolled with the keyboard."""
     return ('<div class="table-wrap" tabindex="0" role="region" aria-label="Table"><table><thead><tr>%s</tr></thead><tbody>%s</tbody></table></div>'
             % (head_cells, body_rows))
 
@@ -72,9 +48,7 @@ def slugify(text):
 
 
 def parse_front_matter(text, allowed=None):
-    """(dict, number of lines used). Front matter is `---`, `key: value` lines, `---`; a value may be
-    wrapped in double quotes. Raises MdError for a block that never closes, a bad line, a repeated key or a
-    key outside `allowed`. No front matter: ({}, 0)."""
+    """(dict, number of lines used), ({}, 0) without front matter. MdError for an unclosed block, a bad line, a repeated key or one outside `allowed`."""
     if text.startswith("\ufeff"):
         raise MdError(1, "the file starts with a byte order mark: save it as UTF-8 without one")
     lines = text.split("\n")
@@ -102,8 +76,7 @@ def parse_front_matter(text, allowed=None):
 
 
 _FENCE = re.compile(r"^```(.*)$")
-# a body line that starts (after block quote and list markers) with an HTML-like tag: a Kramdown (Jekyll) page reads it as a raw
-# HTML block and shows the rest of the page as plain text
+# a Kramdown (Jekyll) page reads a body line that starts with an HTML-like tag as a raw HTML block and shows the rest of the page as plain text
 _LINE_PREFIX = re.compile(r"^(?:[> \t]*(?:(?:[-*+]|\d+[.)])[ \t]+)?)+")
 _HTML_START = re.compile(r"^<(?:/?([A-Za-z][A-Za-z0-9-]*)|(!--)|[/!])")
 INLINE_TAGS = ("a", "br", "code", "kbd", "sup", "sub")   # not details or summary: Kramdown reads them as block HTML
@@ -120,8 +93,7 @@ _PUNCT = "\\`*_{}[]()#+-.!|<>~&\"'/:,;=?@$%^"
 
 
 def html_starts(text, first_line=1, allow=INLINE_TAGS):
-    """[(line, message)] for each line outside a fence that starts with an HTML-like tag (`<` and a letter, / or !), also behind
-    block quote and list markers, except the inline tags in `allow` and comments."""
+    """[(line, message)] for each line outside a fence that starts so, also behind block quote and list markers."""
     found = []
     fence = False
     for k, ln in enumerate(text.split("\n")):
@@ -149,9 +121,8 @@ class _Converter:
         self.ids = ids if ids is not None else set()
         self.last_level = start_level - 1
 
-    # ------------------------------------------------------------------ inline
     def inline(self, text, line):
-        """(html, plain text) of a run of inline Markdown beginning on `line`."""
+        """(html, plain text)"""
         out, plain, pos = self._inline(text, 0, None, line, False)
         return out, plain
 
@@ -285,7 +256,6 @@ class _Converter:
             return
         raise MdError(line, "link target %r: use https://, http://, mailto:, a site path starting with / (such as /install/) or #anchor" % url)
 
-    # ------------------------------------------------------------------ blocks
     def blocks(self, lines, depth, in_quote):
         """lines: list of (lineno, text). Returns a list of (kind, html)."""
         out = []
@@ -516,7 +486,7 @@ class _Converter:
             while j < len(lines):
                 l2, t2 = lines[j]
                 if not t2.strip():
-                    # blank: the item goes on only when the next non-blank line is indented under it
+                    # the item goes on only when the next non-blank line is indented under it
                     k = j
                     while k < len(lines) and not lines[k][1].strip():
                         k += 1
@@ -565,10 +535,8 @@ class _Converter:
 
 
 def convert(text, start_level=2, id_prefix="", ids=None, first_line=1, max_heading=4, literal=False):
-    """Convert Markdown to a Doc. `start_level` is the first heading level allowed (the page's h1 belongs to the
-    generator); `ids` is a set of heading ids already used on the page; `first_line` numbers the first line.
-    `literal` is for a trusted file written for another renderer (the changelog): `<` and `&` are then plain
-    text, still escaped. Raw HTML is never passed through."""
+    """`start_level`: the first heading level allowed (the page's h1 is the generator's); `ids`: the heading ids already used on the page. `literal` is for a trusted
+    file written for another renderer: `<` and `&` are then plain text, still escaped."""
     if "\r" in text:
         raise MdError(first_line, "use LF line endings")
     if "\x00" in text:

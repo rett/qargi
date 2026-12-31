@@ -71,9 +71,9 @@ JS_FILE = os.path.join(HERE, "site", "search.js")
 CSS_WARN_BYTES = 15 * 1024
 JS_WARN_BYTES = 12 * 1024
 INDEX_FILE = "assets/search-index.json"
-INDEX_MAX_BYTES = 256 * 1024         # the search index is fetched whole by the reader's browser: keep it small
-INDEX_PAGE_TEXT = 320                # characters of text kept for a page
-INDEX_SECTION_TEXT = 200             # characters of text kept for a section of a page
+INDEX_MAX_BYTES = 256 * 1024         # the reader's browser fetches the search index whole
+INDEX_PAGE_TEXT = 320
+INDEX_SECTION_TEXT = 200
 MAX_PAGE_BYTES = 512 * 1024
 MAX_STATIC_BYTES = 5 * 1024 * 1024
 SITEMAP_NS = "http://www.sitemaps.org/schemas/sitemap/0.9"
@@ -83,9 +83,9 @@ FRONT_KEYS = ("title", "description", "doctype", "nav")
 DOCTYPES = ("tutorial", "how-to", "reference", "explanation")
 CODE_SHELL = ("bash", "sh", "shell", "console", "shell-session", "zsh")
 SITE_NAME = "qargi"
-NAME_MAX = 100                       # characters of the site name
+NAME_MAX = 100
 CODE_WORD = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
-COPYRIGHT_MAX = 200                  # characters of the copyright line in the footer
+COPYRIGHT_MAX = 200
 LICENSE_WORDS = "MIT licensed"       # the words of the copyright line that link to license_url
 
 
@@ -135,7 +135,6 @@ class Report:
         return 1 if self.errors else 0
 
 
-# ------------------------------------------------------------------ paths
 def _real(p):
     return os.path.realpath(p)
 
@@ -300,8 +299,7 @@ class Writer:
         self.written[rel] = True
 
 
-# ------------------------------------------------------------------ the source
-CHILD_CPU_SECONDS = 30                      # limits for the child that reads lib/commands.py
+CHILD_CPU_SECONDS = 30
 CHILD_MEMORY_BYTES = 1024 * 1024 * 1024
 CHILD_OUTPUT_BYTES = 8 * 1024 * 1024
 CHILD_TIMEOUT = 60
@@ -329,7 +327,7 @@ class Cmds:
         self.commands = data["COMMANDS"]
         self.groups = [(t, list(cs)) for t, cs in data["GROUPS"]]
         self.topics = data["TOPICS"]
-        self.subtopics = data.get("SUBTOPICS") or {}      # TOPIC: {SUBTOPIC: [title, [paragraphs]]}, qargi help TOPIC SUBTOPIC; a source may have none
+        self.subtopics = data.get("SUBTOPICS") or {}      # TOPIC: {SUBTOPIC: [title, [paragraphs]]}; a source may have none
         self.environment = data["ENVIRONMENT"]
         self.files = data["FILES"]
         self.workflow = data["WORKFLOW"]
@@ -458,7 +456,6 @@ class Source:
         return "%s %s" % (self.name, self.release if not self.unreleased else "(unreleased)")
 
 
-# ------------------------------------------------------------------ the site configuration
 class Config:
     def __init__(self, data, where):
         if not isinstance(data, dict):
@@ -558,7 +555,6 @@ def find_config(args, pages_dir, roots):
     return None
 
 
-# ------------------------------------------------------------------ pages
 class Page:
     def __init__(self, path, kind, title, description, body, headings=(), crumbs=(), src=None):
         self.path = path                  # the url path below the site root: "" or "install/"
@@ -577,7 +573,7 @@ class Page:
         self.published = None
         self.toc = True
         self.sub = []                     # (label, anchor) entries the sidebar lists under a command group page
-        self.group = False                # a page of one group of commands (the sidebar folds its commands under it)
+        self.group = False                # a page of one group of commands
         self.links = []                   # (line, url) of links to resolve, for pages that are not hand pages
 
     @property
@@ -712,7 +708,6 @@ def table(head, rows):
     return MD.table_html(th, tr)
 
 
-# ---- the reference, from the command description
 def argstr(args):
     out = []
     for a in args:
@@ -823,7 +818,6 @@ def reference_pages(src, prog):
         gp = Page("reference/%s/" % slug, "reference", "Reference: " + title, desc, "\n".join(body), heads, ref_crumb + [("Reference: " + title, "reference/%s/" % slug)])
         gp.nav, gp.group, gp.sub = title, True, [(n, n) for n in names]
         pages.append(gp)
-    # topics
     body, heads = [], []
     body.append("<p>Each topic is also printed by <code>%s help TOPIC</code>.</p>" % esc(prog))
     for t, (ttitle, paras) in c.topics.items():
@@ -842,7 +836,6 @@ def reference_pages(src, prog):
                        if own else "The %s help topics: the ideas behind the commands, as %s help prints them." % (prog, prog)),
                       "\n".join(body), heads, ref_crumb + [("Reference: help topics", "reference/topics/")]))
     pages[-1].nav = "Help topics"
-    # files
     rows = [["<code>%s</code>" % esc(p), esc(d)] for p, d in c.files]
     pages.append(Page("reference/files/", "reference", "Reference: files",
                       ("The files qargi reads and writes in its configuration and state directories: the answers, registry, profiles, packs, audit log and collected runs."
@@ -858,7 +851,6 @@ def reference_pages(src, prog):
                       table(["Variable", "What it changes"], rows), [], ref_crumb + [("Reference: environment", "reference/environment/")]))
     pages[-1].toc = False
     pages[-1].nav = "Environment"
-    # the index
     body, heads = [], []
     body.append("<p>%s</p>" % esc(c.intro))
     body.append("<p>%s This reference is generated from the command description of %s, so it matches that release.</p>" % (esc(sentence(c.tagline)), esc(src.stamp)))
@@ -955,7 +947,6 @@ def build_model(args, rep):
     if "" not in pages:
         pages[""] = default_home(src, hand, site.name)
     site.pages = pages
-    # order: the home page, hand pages in the configured order, then the generated ones
     order = list(cfg.pages) if cfg else []
     hand_by_slug = {p.slug: p for p in hand if p.path}
     for k, s in enumerate(order):
@@ -976,7 +967,7 @@ def build_model(args, rep):
     shallow = []
     for p in pages.values():
         if not p.src:
-            p.lastmod = src.release_date            # a generated page is as new as the release
+            p.lastmod = src.release_date
             continue
         p.lastmod, p.published, why = git_dates(p.src)
         if why == "shallow":
@@ -1026,7 +1017,7 @@ class Site:
         self.pages = {}
         self.hand_order = []
         self.static = {}     # relative path -> real path
-        self.index = b""     # the search index (JSON)
+        self.index = b""
 
     @property
     def name(self):
@@ -1045,7 +1036,6 @@ class Site:
         return self.code_words[0] if self.code_words else self.name
 
 
-# ------------------------------------------------------------------ checking hand pages
 PLACEHOLDER = re.compile(r"^(?:[A-Z][A-Z0-9_]*|.*[<>\[\]{}$|*].*|\.\.\.|\.\.\.)$")
 
 
@@ -1346,13 +1336,11 @@ def validate(site, hand, rep):
         if p.description in descs:
             rep.warn(where, "the description is the same as %s" % descs[p.description])
         descs[p.description] = where
-        # forbidden words
         for k, ln in enumerate(p.raw.split("\n"), 1):
             low = ln.lower()
             for w in (cfg.forbidden if cfg else []):
                 if w.lower() in low:
                     rep.err("%s:%d" % (where, k), "contains the forbidden word '%s'" % w)
-        # commands and options (only with a command description, and for the programs the site names)
         for line, kind, text in (p.doc.code if cmds is not None and site.code_words else ()):
             for ln, msg in check_code(cmds, kind, text, line, site.code_words):
                 rep.err("%s:%d" % (where, ln), msg)
@@ -1375,7 +1363,6 @@ def validate(site, hand, rep):
         rep.warn("site.json", "og_image needs a url")
 
 
-# ------------------------------------------------------------------ the search index
 ANCHOR_LINK = re.compile(r'<a class="anchor"[^>]*>#</a>')
 BLOCK_TAG = re.compile(r"</?(?:p|li|ul|ol|tr|td|th|table|thead|tbody|h[1-6]|div|pre|br|hr|details|summary|blockquote|nav|article)\b[^>]*>")
 SECTION_HEAD = re.compile(r'<h([2-4]) id="([^"]+)">(.*?)</h\1>', re.S)
@@ -1431,7 +1418,6 @@ def search_index(site, rep=None):
     return data
 
 
-# ------------------------------------------------------------------ rendering
 def tmpl(name):
     with open(os.path.join(TEMPLATES, name), encoding="utf-8") as f:
         return string.Template(f.read())
@@ -1502,7 +1488,6 @@ def render_page(site, p):
         return url + target if absolute else rel_link(p.path, target)
     cfg = site.cfg
     repo = cfg.repo.rstrip("/") if cfg and cfg.repo else None
-    # navigation: the sidebar on every page but the 404 page, which has a simple header and absolute links
     nav, sidebar, menu_toggle, menu_button, script, layout = "", "", "", "", "", "layout solo"
     if absolute:
         lis = ['<li><a href="%s">%s</a></li>' % (esc(L(path)), esc(label)) for label, path in
@@ -1514,7 +1499,6 @@ def render_page(site, p):
         menu_button = '<label for="menu-toggle" class="menu-button">Menu</label>'
         script = '<script src="%s" defer></script>' % esc(L("assets/search.js"))
         layout = "layout"
-    # breadcrumb
     crumb = ""
     if len(p.crumbs) > 1:
         items = []
@@ -1524,7 +1508,6 @@ def render_page(site, p):
             else:
                 items.append('<li><a href="%s">%s</a></li>' % (esc(L(path)), esc(t)))
         crumb = '<nav class="crumbs" aria-label="Breadcrumb"><ol>%s</ol></nav>' % "".join(items)
-    # table of contents
     toc = ""
     h2 = [(i, t) for lv, i, t in p.headings if lv == 2]
     if p.toc and len(h2) >= 3:
@@ -1542,7 +1525,6 @@ def render_page(site, p):
                 dates.append('Updated <time datetime="%s">%s</time>' % (esc(p.lastmod), esc(p.lastmod)))
             if dates:
                 intro += '\n<p class="dates">%s</p>' % " · ".join(dates)
-    # head
     title = page_title(site, p)
     canon = url + p.path
     head_robots, head_canon, social, ld = "", "", "", ""
@@ -1561,7 +1543,6 @@ def render_page(site, p):
             tw.append(("twitter:image", img))
         social = "\n".join(['<meta property="%s" content="%s">' % (k, esc(v)) for k, v in og] + ['<meta name="%s" content="%s">' % (k, esc(v)) for k, v in tw])
         ld = '<script type="application/ld+json">%s</script>' % json_ld(jsonld_for(site, p, canon, repo))
-    # footer
     foot = ["<p>Checked against %s.</p>" % esc(site.src.stamp)]
     bits = []
     if cfg and cfg.author:
@@ -1646,7 +1627,7 @@ def write_site(site, out):
         w.write(p.file, render_page(site, p))
     with open(CSS_FILE, "rb") as f:
         css = f.read()
-    # the stylesheet's first comment names the site (the comment of qargi's own site is the file as it is)
+    # the stylesheet's first comment names the site
     css = css.replace(b"/* qargi documentation:", ("/* %s documentation:" % site.name.replace("*/", "* /")).encode("utf-8"), 1)
     w.write("assets/site.css", css)
     with open(JS_FILE, "rb") as f:
@@ -1663,7 +1644,6 @@ def write_site(site, out):
     return w
 
 
-# ------------------------------------------------------------------ check-output
 VOID = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"}
 LOCAL_SCHEMES = ("mailto:", "tel:")
 BANNED_TAGS = ("iframe", "frame", "frameset", "object", "embed", "applet", "form", "base")
@@ -1679,14 +1659,14 @@ class Tree(HTMLParser):
         self.headings = []    # (line, level, text)
         self.imgs_noalt = []
         self.meta = {}        # name or property -> content
-        self.rels = {}        # rel -> href
+        self.rels = {}
         self.title = ""
         self.lang = None
         self.scripts = []
         self.times = []       # datetime attributes of <time> elements
-        self.sidebar = False   # an element with id "sidebar" was seen
-        self.current = 0       # links with aria-current="page" inside it
-        self._side = None      # the depth of the stack when it opened
+        self.sidebar = False
+        self.current = 0
+        self._side = None      # the depth of the stack when the sidebar opened
         self._cap = None
         self._script = None
         self._title = False
@@ -1805,7 +1785,6 @@ def parse_html(path):
     return t
 
 
-# ------------------------------------------------------------------ the render check
 BREAKS = {"p", "li", "ul", "ol", "tr", "td", "th", "table", "thead", "tbody", "h1", "h2", "h3", "h4", "h5", "h6", "div", "br", "hr",
           "blockquote", "details", "summary", "nav", "article", "section", "pre", "main", "dl", "dt", "dd"}
 
@@ -1987,7 +1966,7 @@ def check_output(out, pages=None, allow_root=()):
             rep.err(need, "missing from the output")
     trees = {}
     for rel, full in sorted(files.items()):
-        # a page is index.html of a directory or 404.html; any other .html file is a verbatim static file
+        # any other .html file is a verbatim static file
         if rel == "404.html" or rel == "index.html" or rel.endswith("/index.html"):
             trees[rel] = parse_html(full)
     if "assets/site.css" in files and os.path.getsize(files["assets/site.css"]) > CSS_WARN_BYTES:
@@ -2256,7 +2235,6 @@ def _check_sitemap(out, files, trees, site_url, rep):
             rep.err("robots.txt", "disallows the whole site")
 
 
-# ------------------------------------------------------------------ diff
 def option_set(c):
     out = {}
     for name, spec in c.commands.items():
@@ -2332,7 +2310,6 @@ def run_diff(args):
     return rc
 
 
-# ------------------------------------------------------------------ command line
 def common(p):
     p.add_argument("--release", required=True, help="the release the source is, X.Y.Z")
     p.add_argument("--source", required=True, help="a checkout or extracted archive of that release; its lib/commands.py is imported, which runs its code: only a source you trust")
