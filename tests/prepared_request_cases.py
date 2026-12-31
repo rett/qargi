@@ -377,6 +377,19 @@ class PreparedRequests(unittest.TestCase):
                                                       "--scratch", self.root, "--role", "review", code=2))
         self.assertEqual(set(self.root.glob("qargi.*")), before)
 
+    def test_a_wrong_seal_of_the_fixture_is_refused(self):
+        """install() seals in this process (handseal.seal): the product refuses a record of other bytes, before and after prepare, and takes the right one."""
+        prepare = ("local", "prepare", "--repo", self.repo, "--base", "main", "--slug", "sealed", "--scratch", self.root)
+        self.prepare()
+        with mock.patch.object(handseal.P, "tree_hash", return_value="0" * 64):
+            handseal.seal(str(self.lib / "cmdone"))
+        self.assertIn("changed since it was sealed", self.cmd("local", "run", self.run, code=2))
+        before = set(self.root.glob("qargi.*"))
+        self.assertIn("changed since it was sealed", self.cmd(*prepare, code=1))
+        self.assertEqual(set(self.root.glob("qargi.*")), before)
+        handseal.seal(str(self.lib / "cmdone"))
+        self.cmd(*prepare)
+
     def test_malformed_profiles_and_private_requests_refuse_without_adoption(self):
         for entry in (None, [], {"effort": None}, {"tier": "unknown"}, {"base": "reviewer"}):
             self.answers["profiles"] = {"build": entry}
