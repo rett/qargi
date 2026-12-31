@@ -5,7 +5,7 @@ Run: python3 tests/test_task_check.py"""
 import os
 REQUIRE = os.environ.get("QARGI_TEST_REQUIRE_SANDBOX") == "1"
 import hermetic  # noqa: E402,F401  (before anything else: scrubs the caller's environment)
-import json, shutil, signal, socket, subprocess, sys, tempfile, time, unittest, unittest.mock  # noqa: E401
+import argparse, json, shutil, signal, socket, subprocess, sys, tempfile, time, unittest, unittest.mock  # noqa: E401
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "lib"))
@@ -182,6 +182,18 @@ class Verdicts(Base):
         done = 'test ! -e "%s/from-the-member" && test ! -e "%s/tracked.txt" && test ! -e "%s/local-runs.jsonl"' % (run, self.repo, self.state)
         self.assertEqual(self.check(self.run_line(done=done)), 0, self.said)
 
+    def test_a_linked_worktree_is_hidden_wherever_it_lies(self):
+        linked, tree = os.path.join(self.d, "linked"), self.git("rev-parse", self.tip + "^{tree}")
+        self.git("worktree", "add", "-q", "--detach", linked, self.base)
+        a = argparse.Namespace(run="", commit=self.tip, base=self.base)
+        with unittest.mock.patch.dict(os.environ, self.env), unittest.mock.patch.object(T.GS, "run_step", side_effect=T.NoVerdict("seen")) as step:
+            with self.assertRaises(T.NoVerdict):
+                T.execute(a, T.GA.Repo(self.repo), tree, "true", G.parse_profile(G.TERMINAL_BYTES), os.path.join(self.d, "log"))
+        view = step.call_args.args[1]
+        view.home = os.path.join(self.d, "home")
+        with unittest.mock.patch.object(G, "SHARED_TMP", ()), unittest.mock.patch.object(G.pwd, "getpwuid", return_value=unittest.mock.Mock(pw_dir=view.home)):
+            self.assertIn(linked, G.hidden_areas(view))                                # no hidden home or /tmp above it here
+
     def test_the_command_is_run_as_a_plain_bash_line(self):
         self.assertEqual(self.check(self.run_line(done="seq 200000 | head -n 1 | grep -q 1")), 0, self.said)
         self.assertEqual(self.check(self.run_line(done="false; true")), 0, self.said)
@@ -356,9 +368,9 @@ class NoVerdict(Base):
         os.makedirs(os.path.join(self.d, "apart"))
         cwd = os.path.join(self.d, "apart", "cwd")
         os.symlink("/proc/self/cwd/bin", cwd)
-        for entry, why in (("", "an empty entry"), (".", "., a relative path"), ("bin", "bin, a relative path"), (self.repo + "/bin", self.repo + "/bin, inside " + self.repo),
-                           (link, link + ", inside " + self.repo), (run + "/clone/bin", run + "/clone/bin, inside "),
-                           ("/proc/self/cwd/bin", "/proc/self/cwd/bin, which leads through /proc"), (cwd, cwd + ", which leads through /proc")):
+        for entry, why in (("", "'' (empty: "), (".", "'.' (relative: "), ("bin", "'bin' (relative: "), (self.repo + "/bin", "'%s/bin' (inside '%s', " % (self.repo, self.repo)),
+                           (link, "'%s' (inside '%s', " % (link, self.repo)), (run + "/clone/bin", "'%s/clone/bin' (inside " % run),
+                           ("/proc/self/cwd/bin", "'/proc/self/cwd/bin' (it leads through /proc, "), (cwd, "'%s' (it leads through /proc, " % cwd)):
             for path in (entry + ":/usr/bin:/bin", "/usr/bin:/bin:" + entry):
                 self.assertEqual(self.check(run, tip, PATH=path), 2, (path, self.said))
                 self.assertIn("PATH has " + why, self.said)

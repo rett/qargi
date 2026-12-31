@@ -319,47 +319,9 @@ def history(a, tree, done, result, exit_status, started, seconds, load):
     subprocess.run(cmd, stdin=subprocess.DEVNULL, check=False)
 
 
-def places(path):
-    """Links and end of PATH. It stops at /proc, whose links lead elsewhere for the process of the check."""
-    cur, todo, links = "/", path.split("/")[::-1], 0
-    while todo and links <= 40 and not (cur + "/").startswith("/proc/"):
-        name = todo.pop()
-        if name in ("", "."):
-            continue
-        p = os.path.dirname(cur) if name == ".." else os.path.join(cur, name)
-        try:
-            to = "/proc/self/fd" if p == "/dev/fd" else os.readlink(p)
-        except OSError:
-            cur = p
-            continue
-        yield p
-        links += 1
-        todo += to.split("/")[::-1]
-        cur = "/" if to.startswith("/") else cur
-    yield cur
-
-
-def path_fault(path, trees, private):
-    """Why a file of the task could be found in the PATH value, or None: a `bash` there would be the shell that gives the verdict. private: a prefix."""
-    trees = {q for p in trees if p for q in (os.path.normpath(p), os.path.realpath(p))} - {"/"}
-    for entry in path.split(":") if path is not None else ():
-        if not entry:
-            return "an empty entry, which means the directory that the check runs in"
-        if not entry.startswith("/"):
-            return "%s, a relative path" % entry
-        for p in (os.path.normpath("/" + entry.lstrip("/")), *places(entry)):
-            if (p + "/").startswith("/proc/"):
-                return "%s, which leads through /proc, where links lead to the directory that the check runs in" % entry
-            root = next((r for r in trees if p == r or p.startswith(r + "/")), None) or (private + "*" if p.startswith(private) else None)
-            if root:
-                return "%s, inside %s" % (entry, root)
-    return None
-
-
 def step_path_fault(profile, repo, run):
     path = next((e["value"] for e in profile["env"]["set"] if e["name"] == "PATH"), os.environ.get("PATH"))
-    worktrees = [t[len("worktree "):] for t in git(repo.path, "worktree", "list", "--porcelain", "-z").split("\0") if t.startswith("worktree ")]
-    return path_fault(path, [repo.top, repo.main_top, repo.common, run, *worktrees, *rows()], os.path.join(os.path.realpath(GA.CR.private_root()), PRIVATE))
+    return GS.path_fault(path, [repo.top, repo.common, run, *repo.worktrees, *rows()], [os.path.join(os.path.realpath(GA.CR.private_root()), PRIVATE)])
 
 
 def missing(repo, commit):
@@ -374,7 +336,7 @@ def execute(a, repo, tree, done, profile, log_path):
     d = tempfile.mkdtemp(prefix=PRIVATE, dir=root)
     try:
         d = os.path.realpath(d)
-        protected = GS.protected_paths(profiles_dir=profiles, private_dir=d, repo_worktree=repo.top, main_worktree=repo.main_top,
+        protected = GS.protected_paths(profiles_dir=profiles, private_dir=d, repo_worktree=repo.top, main_worktree=repo.main_top, worktrees=repo.worktrees,
                                        common_git_dir=repo.common, xdg_runtime_dir=xdg, state_dirs=GS.qargi_state_dirs() + ([a.run] if a.run else []))
         GS.check_bind_paths(profile, os.environ.get("HOME"), protected, xdg or "")
         GS.check_binds_exist(profile)

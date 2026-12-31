@@ -55,9 +55,9 @@ NONE=$(newrun none feature/one good)
 x env QARGI_BWRAP=/bin/false $DA review apply "$NONE"; is "without a working sandbox review apply applies and exits 3" 3 "no verdict" "nothing was recorded"
 x $DA review "done" "$NONE"; is "and review done gives the verdict later" 0 "task check: pass"
 PTH=$(newrun pth feature/one bad); cp "$T/s/local-runs.jsonl" "$T/reg"
-x env PATH="$PATH:." $DA review apply "$PTH"; is "a PATH with . is refused before the apply" 2 "refused [task-check-path]" "PATH has ., a relative path"
+x env PATH="$PATH:." $DA review apply "$PTH"; is "a PATH with . is refused before the apply" 2 "refused [task-check-path]" "PATH has '.' (relative: "
 { ! head_of agent/pth >/dev/null && [ ! -e "$PTH/verified" ] && cmp -s "$T/reg" "$T/s/local-runs.jsonl"; } && ok "and nothing was written" || no "apply with a bad PATH left something"
-x env PATH="$PATH:$R/bin" $DA review "done" "$GOOD" --done true --why easier; is "an entry in the repository is refused before a check is replaced" 2 "refused [task-check-path]" "inside $R"
+x env PATH="$PATH:$R/bin" $DA review "done" "$GOOD" --done true --why easier; is "an entry in the repository is refused before a check is replaced" 2 "refused [task-check-path]" "(inside '$R', "
 cmp -s "$T/reg" "$T/s/local-runs.jsonl" && ok "and the registry is as it was" || no "review done with a bad PATH wrote the registry"
 $DA local clean "$PTH" --discard >/dev/null 2>&1
 x env QARGI_MEMBER_RUN="$GOOD" $DA review "done" "$GOOD"; is "a member is refused" 2 "[member-lead-verb]"
