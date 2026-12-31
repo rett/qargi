@@ -62,7 +62,7 @@ printf '%s\n' '{"run":"/nowhere/qargi.unmerg","slug":"unmerged","base":"feature/
   '{"run":"/nowhere/qargi.merged","slug":"merged","base":"feature/f1","ability":"build","started":"2026-01-01T00:00:00Z","verified":"2026-01-01T01:00:00Z","cleaned":"2026-01-01T02:00:00Z"}' \
   '{"run":"/nowhere/qargi.ver","slug":"ver","base":"feature/f1","ability":"review","started":"2026-01-01T00:00:00Z","verified":"2026-01-01T01:00:00Z"}' > "$S/local-runs.jsonl"
 
-SECTIONS=${1:-all}   # a comma list of section numbers (1-21, the parts after the plain note, in order), so that the suite runs them in steps beside each other
+SECTIONS=${1:-all}   # a comma list of 1-21, the parts after the plain note
 RAN=0; sec() { case ",$SECTIONS," in *,all,*|*,"$1",*) RAN=$((RAN + 1)); return 0;; esac; return 1; }
 
 # --- the plain note

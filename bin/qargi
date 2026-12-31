@@ -169,7 +169,7 @@ esac
 # script, so its compiled form is reused (python compiles a script on every run, a cache only an imported module gets).
 mapfile -d '' -t _pre < <(python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import help; sys.exit(help.main(["preamble", "--infer"] + sys.argv[2:]))' "$lib" "$area" "$@")
 [ "${#_pre[@]}" -ge 5 ] || exit 2
-export QARGI_INFERRED="$$:$PWD:${_pre[0]}"   # for infer_project of lib/lib.sh, in the script this process becomes; no other process takes it
+export QARGI_INFERRED="$$:$PWD:${_pre[0]}"   # for infer_project of lib/lib.sh; $$ is kept over exec
 _pre=("${_pre[@]:1}")
 area=${_pre[3]}; set -- "${_pre[@]:4}"
 # With a binding, ant runs under the project's profile for this command, and lib.sh checks the workspace before a cloud

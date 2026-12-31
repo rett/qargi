@@ -44,10 +44,8 @@ mkdir -p "$HERMETIC/home" "$HERMETIC/bin" "$HERMETIC/tmp"
 _path=$(python3 -I "$(dirname "${BASH_SOURCE[0]}")/hermetic.py" stop "$HERMETIC/stop" "$HERMETIC/path") \
   || { echo "hermetic test: cannot make the native stops in $HERMETIC/stop" >&2; rm -rf "$HERMETIC"; exit 1; }
 # the wrapper: the real python3 with -B. `python3 -I` ignores PYTHONDONTWRITEBYTECODE, and every qargi script and test starts that way.
-# In a suite run it is the python3 of the run's bytecode cache (tests/bytecode.py), which reads the compiled modules of lib/, for the checkout, for every copy of the
-# tool and for a child started with sys.executable; nothing is written to the cache, which every test shares, and a module that was edited is compiled from its source
-# (the cache is checked by hash). A cache this test could write to is not used (it is not finished, or the user is root, whom no mode stops), nor one of another
-# user, who could change it. compileall is started without it: what it compiles belongs beside the source (install.sh), not in a cache.
+# The python3 of the run's bytecode cache (tests/bytecode.py) is used only when this user owns the cache and cannot write to it. compileall runs without it:
+# what it compiles belongs beside the source.
 HERMETIC_PYC=
 if [ -n "$_pyc" ] && [ -x "$_pyc/py/bin/python3" ] && [ -O "$_pyc" ] && [ ! -w "$_pyc" ] && [ ! -w "$_pyc/lib" ]; then HERMETIC_PYC=$_pyc; fi
 if _py=$(command -v python3); then

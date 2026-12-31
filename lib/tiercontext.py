@@ -519,7 +519,7 @@ def main(argv):
         return 0
     try:
         rel = repo_rel(answers)
-    except Exception:                                              # no repo tier then: the packet is made without it
+    except Exception:  # the packet is made without a repo tier
         rel = None
     tier = a["--clone"] + "/" + rel if rel and a.get("--clone") else None
     checkout = a.get("--checkout") if rel else None

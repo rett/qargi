@@ -69,7 +69,7 @@ grep -q '^shard plan (planned seconds): 1/2=[0-9]*s([0-9]* steps) 2/2=[0-9]*s([0
 p=$(sed -n 's/^shard plan.* 1\/2=\([0-9]*\)s.* 2\/2=\([0-9]*\)s.*/\1 \2/p' <<<"$out"); set -- $p
 d=$(( $1 > $2 ? $1 - $2 : $2 - $1 )); [ "$d" -le 9 ] && ok "and the two parts are balanced (planned $1 s and $2 s)" || no "balance: $p"
 printf '4 sh tests/test_a2.sh\n1 sh tests/test_a1.sh\n' > "$T/durs"
-# the order within a phase: by the durations beside the manifest, whatever the budgets say (a5 has the smallest budget and the longest record)
+# a5 has the smallest budget and the longest recorded duration
 for n in a1 a2 a3 a4 a5; do printf '#!/bin/sh\necho %s >> "%s/order"\nsleep 0.3\n' "$n" "$S" > "$S/tests/test_$n.sh"; done
 rm -f "$S/order"; R -j 2 --only 'a[1-5]' >/dev/null; [ "$(head -2 "$S/order" | sort | tr '\n' ' ')" = "a1 a2 " ] && ok "without recorded durations the largest budgets start first" || no "order by budget: $(cat "$S/order")"
 printf '900 sh tests/test_a5.sh\n800 sh tests/test_a4.sh\n' > "$S/tests/durations.txt"

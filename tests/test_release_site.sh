@@ -220,9 +220,8 @@ out=$($REL site 0.6.0 2>&1) && no "a missing site.config was used" || { grep -q 
 cp "${DA%/bin/qargi}/tests/fixtures/release/gh" "$T/gh"; chmod +x "$T/gh"; export QARGI_GH=$T/gh
 mkdir -p "$T/shim"; RG=$(command -v git)
 printf '#!/usr/bin/env bash\ncase " $* " in *" push --porcelain --no-progress --atomic "*) [ -z "${PUSH_LIE:-}" ] || { "%s" "$@"; exit 1; };; esac\nexec "%s" "$@"\n' "$RG" "$RG" > "$T/shim/git"; chmod +x "$T/shim/git"
-world_save hand "$T/c" "$T/s"   # the state of the cases above, put back for those after the cuts
-# Every case works in the project sitecut at the same paths, with a state of its own: the setup is built once for each kind of site branch and put back before the case
-# (world_save, tests/fixtures.sh), so no case sees what another one left.
+world_save hand "$T/c" "$T/s"
+# Every case works in the project sitecut at the same paths; its setup is built once for each kind of site branch and put back before the case.
 buildcut() { # [broken]: a repository with the site branch and a bare origin that has master, develop and the site branch; the project's answers; develop verified
   R=$T/sitecut; O=$T/sitecut-origin.git; rm -rf "$R" "$O" "$T/s"; mkdir -m 700 "$T/s"; git init -q -b master "$R"
   cp -r "$ROOT/lib" "$R/lib"; cp "$ROOT/LICENSE" "$ROOT/README.md" "$R/"; echo 0.5.0 > "$R/VERSION"

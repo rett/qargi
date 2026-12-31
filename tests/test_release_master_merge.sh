@@ -63,7 +63,7 @@ rstart() { # ARGS: release start through its plan and the approval
 rpush() { local t; t=$($REL push "$@" | tok); $REL push "$@" --plan "$t" --approved go >/dev/null 2>&1; }
 cnt() { git -C "$R" rev-list --count "$1"; }
 
-SECTIONS=${1:-all}   # a comma list of section numbers (1-8, the parts after the fixture), so that the suite runs them in steps beside each other
+SECTIONS=${1:-all}   # a comma list of 1-8, the parts after the fixture
 RAN=0; sec() { case ",$SECTIONS," in *,all,*|*,"$1",*) RAN=$((RAN + 1)); return 0;; esac; return 1; }
 
 # --- the fixture: three releases finished the old way (the branch merged into master with a tag, then merged into develop a second time)

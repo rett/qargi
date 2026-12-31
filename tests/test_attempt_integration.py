@@ -83,7 +83,7 @@ def setUpModule():
         print("test_attempt_integration: note: " + SCRATCH_NOTE, file=sys.stderr)
     if SCRATCH is not None:
         Integration.setups = Setups(SCRATCH)
-        Integration.signin = signin()        # one sign-in for the tests of this process: its expiry is part of the input of a setup step
+        Integration.signin = signin()  # its expiry is part of the input of a setup step
 
 
 class Integration(unittest.TestCase):
@@ -93,7 +93,7 @@ class Integration(unittest.TestCase):
         if SCRATCH is None:
             self.skipTest(SCRATCH_NOTE)
         self.used = False
-        root, pins = self.setups.directories("", "pin.")   # the pinned files lie outside the run's temporary parent
+        root, pins = self.setups.directories("", "pin.")  # outside the run's temporary parent
         self.addCleanup(self.setups.remove)
         self.root = Path(root)
         self.pins = Path(os.path.realpath(pins))
@@ -113,7 +113,7 @@ class Integration(unittest.TestCase):
         # the tests' home is their own, with a sign-in of nothing in it.
         self.home = self.root / "home"
         (self.home / ".codex-members").mkdir(parents=True)
-        (self.home / ".codex-members/auth.json").write_text(self.signin)   # dummy tokens: a private copy of it is made for each run
+        (self.home / ".codex-members/auth.json").write_text(self.signin)  # dummy tokens
         self.env["HOME"] = str(self.home)
         # Attribution assertions must use the fixture's configured identity.
         for key in list(self.env):
@@ -153,8 +153,7 @@ if sys.argv[1:2] == ['exec'] and (run / 'print-usage').exists():   # the usage e
         self.pin_fake()
 
     def renew(self):
-        """Give the next case of a loop the state a test starts with, as if it were a test of its own; the setup steps it shares with the former
-        case are then not made again."""
+        """The state a test starts with, for the next case of a loop, so that kept setup steps apply."""
         if self.used:
             self.doCleanups()
             self.setUp()
@@ -290,7 +289,6 @@ if sys.argv[1:2] == ['exec'] and (run / 'print-usage').exists():   # the usage e
         return self.cmd("local", "verify", self.run)
 
     def accepted(self):
-        """Verify as the setup of a test about what comes after it."""
         return self.setups.step("verify %s" % self.run, self.env, self.verify)
 
     def saved_review(self, text):

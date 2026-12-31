@@ -95,9 +95,8 @@ clone_machine() {
     && { grep -rIlF --exclude-dir=objects -e "$T/m/$1" "$T/m/$2" || true; } | while IFS= read -r f; do sed -i "s|$T/m/$1|$T/m/$2|g" "$f"; done
 }
 
-# world_save NAME DIR... / world_restore NAME: a setup built once and put back before each case, at the same paths, so nothing in it is rewritten.
-# world_save copies the DIRs (absolute) to $T/.world/NAME; world_restore removes each and copies it back (cp -a: modes, times, links), so a case never
-# sees what the one before it left. Both end the test when a copy fails, and a DIR that is not absolute or is / is refused.
+# world_save NAME DIR... keeps a copy of the absolute DIRs; world_restore NAME puts them back at the same paths, so a case never sees what another left.
+# Both end the test when a copy fails.
 world_save() {
   local w=$T/.world/$1 d n=0; shift
   rm -rf "$w" && mkdir -p "$w" || { echo "world_save: cannot make $w" >&2; exit 1; }

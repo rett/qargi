@@ -48,7 +48,7 @@ mkrun() { $DA local prepare --repo "$R" --base develop --slug "$1" --scratch "$T
 leftover() { find "$T/s" -maxdepth 1 -name '.release-*'; }   # what a verb left in the state directory: its scratch files are removed on every exit
 snap() { { git -C "$R" for-each-ref; git -C "$R" worktree list --porcelain; [ ! -f "$J" ] || cat "$J"; cat "$T/s/release/"*.cut.json "$T/s/audit.log" 2>/dev/null; } | md5sum; }
 
-SECTIONS=${1:-all}   # a comma list of section numbers (1-10), so that the suite runs them in steps beside each other: each section makes its own repositories
+SECTIONS=${1:-all}   # a comma list of 1-10; each section makes its own repositories
 RAN=0; sec() { case ",$SECTIONS," in *,all,*|*,"$1",*) RAN=$((RAN + 1)); return 0;; esac; return 1; }
 FRAG='.release = {changelog: {fragments: "changelog.d"}}'
 EMPTYCL="printf '# Changelog\n\n## [Unreleased]\n\n' > CHANGELOG.md; mkdir changelog.d; echo '- a fragment' > changelog.d/a.md; echo readme > changelog.d/README.md; : > changelog.d/.gitkeep"

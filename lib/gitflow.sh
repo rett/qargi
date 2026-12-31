@@ -165,7 +165,7 @@ journal_push() {
 # The batch is a mode of this function and not a function of its own on purpose, and the helper is a script in it and not a file beside this one:
 # tests/test_release_cut.sh cuts journal_line out of this file with sed (from its name to the first line that is a lone closing brace) and runs it
 # from another directory for the lock cases, with git_common and the lock helpers extracted from lib/lib.sh the same way.
-JOURNAL_BY=''   # who writes the lines of this process, as the first one found it
+JOURNAL_BY=''
 journal_line() {
   dry_stop journal_line
   local repo ref=$2 verb=$5 zero=0000000000000000000000000000000000000000 f=${DA_STATE:-}/ref-journal.jsonl jrc=0
@@ -280,7 +280,7 @@ journal_reach_scan() {
   if [ "$side" = remote ]; then o=$(g remote get-url origin 2>/dev/null) || return 0; REACH_URL=$(url_key "$o"); [ -n "$REACH_URL" ] || return 0; fi
   # the lines of this branch on this side since it was last created (that line included) or deleted: OLD and NEW of each
   if [ -f "$f" ]; then
-    # the lines that are not JSON, and whether a line of this name has another repo than the common directory: only then can a key of the older form matter
+    # "BAD OTHER": lines that are not JSON, and lines of this name with another repo (only those can hold a key of the older form)
     o=$(jq -nRr --arg r "$rp" --arg ref "$ref" 'reduce (inputs | select(length > 0) | try [fromjson] catch null) as $x ([0, 0];
       if $x == null then .[0] += 1 elif ($x[0] | type) == "object" and $x[0].ref == $ref and $x[0].repo != $r then .[1] += 1 else . end) | "\(.[0]) \(.[1])"' "$f" 2>/dev/null) || o=''
     [ "${o%% *}" = 0 ] || journal_warn_bad "$f"
@@ -292,7 +292,7 @@ journal_reach_scan() {
       REACH_NONE="the ref journal has a line that is not JSON, which may be the creation or the deletion of a branch of this name, so the lines that can be read are not enough to say where it was; remove or repair that line"
       return 0
     fi
-    rs='[]'; [ "${o#* }" = 0 ] || rs=$(journal_old_keys "$REPO") || rs='[]'   # the lines of the older form of this repository count as its own: steps they hold are not written again
+    rs='[]'; [ "${o#* }" = 0 ] || rs=$(journal_old_keys "$REPO") || rs='[]'
     while read -r o n; do
       [ "$o" = "$zero" ] || known[$o]=1
       [ "$n" = "$zero" ] || known[$n]=1
@@ -670,7 +670,7 @@ detached_mix() {
 gates_load() {
   local out rc=0
   GATES=''
-  ! jq -se 'length == 1 and (.[0] | type == "object" and (has("gates") | not))' "$af" >/dev/null 2>&1 || return 0   # none declared: no python to say so
+  ! jq -se 'length == 1 and (.[0] | type == "object" and (has("gates") | not))' "$af" >/dev/null 2>&1 || return 0
   out=$(pymod gates select "$af" "$@" 2>&1) || rc=$?
   [ "$rc" = 0 ] || die "$out"
   [ -n "$out" ] || return 0
@@ -744,13 +744,13 @@ SE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/suite_env.py
 suite_env_load() {
   local decl out='' rc=0 chk
   SUITE_ENV='' SUITE_ENV_ID='' SUITE_ENV_FINDING=''
-  # off in the answers and no project of this host ever had it accepted (suite_env.py STATE_NAME): python would find no problem and no difference
+  # off in the answers and never accepted on this host (suite_env.py STATE_NAME): python would find no difference
   if [ -x "$DA_STATE" ] && [ ! -e "$DA_STATE/verify-env.json" ] && [ ! -L "$DA_STATE/verify-env.json" ] \
      && jq -se 'length == 1 and (.[0] | type == "object" and ((.verify | type) != "object" or .verify.environment == null))' "$af" >/dev/null 2>&1; then return 0; fi
   # a finding the verbs that refuse die on; status keeps it (the first one) and goes on as if the setting were off, so a damaged file never stops a status
   decl=$(jq -c 'if (.verify | type) == "object" and (.verify | has("environment")) then .verify.environment else null end' "$af" 2>/dev/null) \
     || { suite_env_finding "$1" "the answers of $PROJ cannot be read (verify.environment)"; return 0; }
-  [ "$decl" = null ] || out=$(python3 -I "$SE" problems "$decl" 2>&1) || rc=$?   # no declaration has no problem; the approved check below runs for it too
+  [ "$decl" = null ] || out=$(python3 -I "$SE" problems "$decl" 2>&1) || rc=$?
   if [ "$rc" != 0 ]; then
     suite_env_finding "$1" "verify-env-invalid: verify.environment of $PROJ is not valid:"$'\n'"$(printf '%s\n' "$out" | sed 's/^/  /')"$'\n'"fix it with qargi project set $PROJ verify.environment JSON"
     return 0
@@ -1192,7 +1192,7 @@ other_runs_warning() {
   common=$(git_common "$REPO") || return 0
   anc=" "; q=$$
   while [ -n "$q" ] && [ "$q" -gt 1 ]; do anc="$anc$q "; q=$(awk '/^PPid:/ {print $2}' "/proc/$q/status" 2>/dev/null); done
-  # one grep over the host's command lines instead of a process for each: every line suite_cmdline accepts holds this text
+  # every command line that suite_cmdline accepts holds this text
   for p in $(LC_ALL=C grep -alF tests/run.sh /proc/[0-9]*/cmdline 2>/dev/null); do
     p=${p%/cmdline}; pid=${p#/proc/}
     case $anc in *" $pid "*) continue;; esac
@@ -2047,7 +2047,7 @@ project_load() {
   af=$DA_CONF/projects/$PROJ.json
   [ -f "$af" ] || die "no stored answers for '$PROJ': qargi project attach DIR, or --project"
   local -a _a=()
-  # every answer in one jq, each ended by a NUL; one of the wrong type is said by jq and read as empty, and the others are read all the same
+  # an answer of the wrong type is reported and read as empty; the others are still read
   mapfile -d '' -t _a < <(jq -j '. as $d
     | def a(f): (try ($d | f) catch ("jq: error: \(.)\n" | stderr | "")) | (if type == "string" then . else tojson end) + "\u0000";
     a(.repo.path // ""), a(.methodology // "gitflow"), a(.test_command // ""), a([(.repo.detached // [])[] | if type == "string" then . else tojson end] | join("\n")),
@@ -2063,11 +2063,11 @@ project_load() {
     refuse methodology-no-flow verb="$fv" methodology="$METH"
   fi
   TESTCMD=${_a[2]:-}
-  DETACHED=${_a[3]:-}   # newline-separated: the detached long-lived branches
-  DELETE_MERGED=${_a[4]:-}   # local | local+remote: where feature finish deletes the merged feature branch
-  PUSH_FEATURES=${_a[5]:-}   # never | when-shared | always: whether the flow pushes feature branches
-  PUSH_DEVELOP=${_a[6]:-}   # true (default) | false: whether feature finish pushes develop
-  WT_ROOT=${_a[7]:-}; WT_ROOT=${WT_ROOT/#\~/$HOME}   # where qargi makes worktrees: ROOT/<branch>
+  DETACHED=${_a[3]:-}   # newline-separated
+  DELETE_MERGED=${_a[4]:-}   # local | local+remote
+  PUSH_FEATURES=${_a[5]:-}   # never | when-shared | always
+  PUSH_DEVELOP=${_a[6]:-}
+  WT_ROOT=${_a[7]:-}; WT_ROOT=${WT_ROOT/#\~/$HOME}
   [ -n "$WT_ROOT" ] || WT_ROOT=$DA_STATE/worktrees/$PROJ
   PARK=${_a[8]:-}   # the branch the main checkout rests on while qargi moves develop
   RDIR=$DA_STATE/releases; [ "${QARGI_DRY:-}" = 1 ] || [ -d "$RDIR" ] || mkdir -p "$RDIR"   # a dry run makes no directory

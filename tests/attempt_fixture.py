@@ -221,13 +221,8 @@ as_run(module) probes the box as before and drops the key."""
 
 
 class Setups:
-    """The directories of a test, and the setup steps that are made once for one input.
-
-    directories() gives every test of the process fresh empty directories under the same names. step(name, env, make) runs make() and keeps what it
-    changed below them and what it returned. When a later test asks for a step of the same name with the same environment and the same files below its
-    directories (type, mode, link and content of every one; anything else is another input), the change is written again instead of made again: new
-    files with the kept content, mode and modification time. The record that names directories by device, inode and creation time (work.json of a run) is
-    given the numbers of the new ones. A name that a process of a former test still uses is not given to another test."""
+    """Directories with the same names for every test, and setup steps kept per input. step(name, env, make) runs make() once for one environment and one state
+    of the directories, and writes its changes again later, with the new inodes in work.json. A name a former test's process still uses is not reused."""
 
     INODES = re.compile(rb"\[(\d+),(\d+)\]")
     PATHS = re.compile(rb'"path":"([^"]+)"')
@@ -265,7 +260,7 @@ class Setups:
                     return
 
     def tree(self):
-        """{path: (type and mode, content or link target)} below the directories, with a path in place of each inode number and creation time in a work.json."""
+        """{path: (type and mode, content or link target)}; in a work.json a path stands for each inode number and creation time."""
         found, inodes, works = {}, {}, []
         todo = list(self.dirs)
         for path in todo:
@@ -282,7 +277,7 @@ class Setups:
                 if path.endswith("/work.json"):
                     works.append(path)
             else:
-                data = (st.st_ino, st.st_ctime_ns)       # a FIFO or a socket: never the same input
+                data = (st.st_ino, st.st_ctime_ns)  # a FIFO or a socket is never the same input
             found[path] = (st.st_mode, data)
         for path in works:
             mode, data = found[path]
@@ -308,7 +303,7 @@ class Setups:
         if key not in self.kept:
             result = make()
             after = self.tree()
-            new = [(p, *after[p]) for p in after if after[p] != before.get(p)]     # a directory before what it holds
+            new = [(p, *after[p]) for p in after if after[p] != before.get(p)]
             gone = [p for p in before if p not in after]
             if all(stat.S_IFMT(mode) in (stat.S_IFREG, stat.S_IFDIR, stat.S_IFLNK) for _, mode, _ in new):
                 times = {p: os.lstat(p).st_mtime_ns for p in after if not stat.S_ISLNK(after[p][0])}

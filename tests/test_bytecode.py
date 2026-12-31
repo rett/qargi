@@ -268,7 +268,7 @@ class Cache(unittest.TestCase):
         compiled = 0
         for base, _, files in os.walk(c):
             for path in [base] + [os.path.join(base, f) for f in files]:
-                if not os.path.islink(path):             # py/bin/python3, the host's own
+                if not os.path.islink(path):  # py/bin/python3 is the host's
                     self.assertEqual(stat.S_IMODE(os.stat(path).st_mode) & 0o222, 0, path)
             for f in files:
                 if f.endswith(".pyc"):

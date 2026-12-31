@@ -36,7 +36,7 @@ mkrun() { $DA local prepare --repo "$A" --base "${2:-develop}" --slug "$1" --scr
 verify() { $DA local verify "$1" 2>&1; }
 # a hand-made commit on top of a branch (nothing moves)
 hand() { git -C "$A" commit-tree -p "$1" -m "by hand" "$1^{tree}"; }
-# hands BRANCH N: N commits by hand on top of a branch, each with the tree of its parent (one git, not one for each commit)
+# hands BRANCH N: N commits by hand on top of a branch, each with the tree of its parent
 hands() {
   local i t; t="$GIT_COMMITTER_NAME <$GIT_COMMITTER_EMAIL> $(date +%s) +0000"
   for ((i = 0; i < $2; i++)); do

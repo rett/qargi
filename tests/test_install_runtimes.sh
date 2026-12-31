@@ -10,13 +10,11 @@
 # nothing changed, every time); one skills directory holds one runtime; a project takes both runtimes;
 # entries of yours in a skills directory stay byte- and inode-identical throughout. Scratch homes only. Run: tests/test_install_runtimes.sh
 set -u
-# PART picks what runs (tests/suite.txt runs each as a step beside the others; tests/test_ci.py checks that each is named once). chain: the installs on one
-# home, from the first to the bare uninstall; legacy: the 0.3.1 manifests; rest: links nobody recorded, a replaced link, a project with two runtimes. Every part runs the
-# setup above its blocks and makes its own homes; without PART, all of them.
+# PART (tests/suite.txt names each) is chain, legacy or rest; without it, all.
 PARTS="chain legacy rest"
 PART=${1:-all}
 [[ $PART =~ ^[a-z0-9-]+$ && " all $PARTS " == *" $PART "* ]] || { echo "usage: tests/test_install_runtimes.sh [all|${PARTS// /|}]" >&2; exit 2; }
-part() { [[ " $PARTS " == *" $1 "* ]] || { echo "unknown part $1 (PARTS: $PARTS)" >&2; exit 2; }; [ "$PART" = all ] || [ "$PART" = "$1" ]; }   # a name not in PARTS stops the test
+part() { [[ " $PARTS " == *" $1 "* ]] || { echo "unknown part $1 (PARTS: $PARTS)" >&2; exit 2; }; [ "$PART" = all ] || [ "$PART" = "$1" ]; }
 cd "$(dirname "$0")/.." || exit 1
 # shellcheck source=hermetic.sh
 . tests/hermetic.sh
@@ -46,7 +44,7 @@ mine() {
 }
 yours() { inventory "$XS/.system" "$XS/synced" "$XS/other-skill"; }
 
-# a second tool, for the parts that install from another source
+# a second tool: another source
 TL=$T/tool; copy_tool "$ROOT" "$TL"; cp "$ROOT/install.sh" "$TL/"; mkdir -p "$TL/completions" "$TL/man"; cp "$ROOT"/completions/* "$TL/completions/"; cp "$ROOT/man/qargi.1" "$TL/man/"
 if part chain; then
 # --- the first install: the lead skills of Claude Code, recorded in install.d

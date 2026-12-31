@@ -47,8 +47,7 @@ from lead_usage import pointer
 
 
 def _lazy(name):
-    """The module NAME, loaded at the first use of one of its attributes: most verbs import this file and start no member, and member_sandbox
-    with what it imports is a third of the time the import takes."""
+    """NAME, loaded at the first use of an attribute: member_sandbox is a third of the import time, and most verbs start no member."""
     if name in sys.modules:
         return sys.modules[name]
     spec = import_util.find_spec(name)

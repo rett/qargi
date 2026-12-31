@@ -702,7 +702,7 @@ sign_gate() {
 RSITE=$(dirname "$0")/release_site.py
 SITE_SUBJECT="Site: built from release"   # the subject of the commit `site` makes, followed by the version: `status` finds it by it
 # site_answers -> SITE_ON (true|false), SITE_BR, SITE_CONF, SITE_PAGES; fails when the site answers are not valid
-SITE_AF='' SITE_AF_LINE=''   # the answers file as site_answers last read it, and what it gave: the same text gives the same answers
+SITE_AF='' SITE_AF_LINE=''   # the text site_answers last read, and its answers
 site_answers() {
   local line text
   text=$(< "$af")
@@ -756,7 +756,7 @@ site_dest_read() {
   mapfile -t SD_RAW < <(g remote get-url --push --all origin 2>/dev/null)
   # jq reads bytes that are not UTF-8 as U+FFFD, so two such addresses would read alike in SD_DEST: one that does not come back as it went in is refused, before a plan or an apply
   for u in ${SD_RAW[@]+"${SD_RAW[@]}"}; do
-    [[ $u == *[!\ -~]* ]] || continue   # ASCII comes back as it went in
+    [[ $u == *[!\ -~]* ]] || continue
     if [ "$(printf '%s' "$u" | jq -Rrj .)" != "$u" ]; then
       SD_ERR="a push address of origin is not valid UTF-8, so it cannot be bound to the approval of a push to origin (the plan and its token would read it as they read an address that differs from it only in those bytes): nothing was pushed. Give origin push addresses that are valid UTF-8 (git -C $REPO remote get-url --push --all origin lists them)"
       return 1
@@ -1674,11 +1674,11 @@ pr_checks_refuse() {
   fi
   refuse release-pr-checks verb="release $verb" phase="$1" checks="$PRC_STATE"
 }
-PR_URL=''   # the URL that PR_REPO was read from
+PR_URL=''
 pr_target() {
   local url
   url=$(jq -er '.repo.url | select(type == "string" and length > 0)' "$af") || fail "${1:-}cannot read the pull request repository"
-  if [ "$url" != "$PR_URL" ]; then   # the name follows from the URL alone
+  if [ "$url" != "$PR_URL" ]; then
     PR_REPO=$(python3 -I "$PR_TOOL" repository "$url") || fail "${1:-}cannot identify the pull request repository"
     PR_URL=$url
   fi

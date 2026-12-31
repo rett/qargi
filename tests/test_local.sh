@@ -20,7 +20,7 @@ ROOT=$PWD
 umask 077
 unset GIT_AUTHOR_NAME GIT_AUTHOR_EMAIL GIT_COMMITTER_NAME GIT_COMMITTER_EMAIL GIT_AUTHOR_DATE GIT_COMMITTER_DATE
 T=$(mktemp -d); trap 'rm -rf "$T" "$HERMETIC"' EXIT; fail=0
-# prepared QARGI local prepare ARGS...: the prepare of a run a case only starts from, made once for one input (tests/prepared_run.py)
+# only for a run a case starts from, never for a case about prepare (tests/prepared_run.py)
 prepared() { python3 "$ROOT/tests/prepared_run.py" "$T/.prepared" "$@"; }
 export QARGI_CONF=$T/c QARGI_STATE=$T/s QARGI_RUN_TMP=$T
 git init -q -b main "$T/r" && git -C "$T/r" -c user.name=t -c user.email=t@example.net commit -q --allow-empty -m one

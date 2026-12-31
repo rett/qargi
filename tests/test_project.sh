@@ -1,13 +1,12 @@
 #!/usr/bin/env bash
 # Table tests for `qargi project validate|set` (no API). Run: tests/test_project.sh
 set -u
-# PART picks what runs (tests/suite.txt runs each as a step beside the others; tests/test_ci.py checks that each is named once). validate: the table of
-# validate cases; set: the checks of the answers, gated keys, set, unset and init; env: verify.environment, the project id and the checked writer of
-# the answers with its locks; link: link, unlink, remove and a repository without a remote. Every part runs the setup above its blocks; without PART, all of them.
+# PART (tests/suite.txt names each): validate; set, with gated keys, unset and init; env, with the project id and the writer's locks; link, with remove and a
+# repository without a remote; without it, all.
 PARTS="validate set env link"
 PART=${1:-all}
 [[ $PART =~ ^[a-z0-9-]+$ && " all $PARTS " == *" $PART "* ]] || { echo "usage: tests/test_project.sh [all|${PARTS// /|}]" >&2; exit 2; }
-part() { [[ " $PARTS " == *" $1 "* ]] || { echo "unknown part $1 (PARTS: $PARTS)" >&2; exit 2; }; [ "$PART" = all ] || [ "$PART" = "$1" ]; }   # a name not in PARTS stops the test
+part() { [[ " $PARTS " == *" $1 "* ]] || { echo "unknown part $1 (PARTS: $PARTS)" >&2; exit 2; }; [ "$PART" = all ] || [ "$PART" = "$1" ]; }
 cd "$(dirname "$0")/.." || exit 1
 export ROOT=$PWD   # exported: a few cases source lib/lib.sh in a child shell
 # shellcheck source=hermetic.sh
@@ -21,7 +20,6 @@ chk() { # name expected(0|1) jq-filter
   $DA project validate "$f" >/dev/null 2>&1; local rc=$?
   if [ "$rc" = "$2" ]; then echo "ok   $1"; else echo "FAIL $1 (exit $rc, wanted $2)"; fail=1; fi
 }
-# the helpers of the parts below: the tool the callers of set run, and the report and set helpers of the verify.environment and project id cases; VR: their repository
 PROJECT_TOOL=$ROOT/bin/qargi
 project_unset() { (cd "$T" && "$PROJECT_TOOL" project unset "$@"); }
 vok() { echo "ok   $1"; }
@@ -31,10 +29,9 @@ vsnap() { sha256sum "$T/c/projects/$1.json" "$VST" 2>/dev/null | cut -d' ' -f1 |
 vans() { jq -cS 'if (.verify | type) == "object" then .verify.environment else "no verify" end' "$T/c/projects/$1.json"; }       # the answers' declaration
 vent() { jq -c --arg n "$1" '.projects[$n] | if . == null then "no entry" else .declared end' "$VST" 2>/dev/null || echo "no state"; }                                  # the approved declaration
 vtok() { sed -n 's/^plan token: \([0-9a-f]*\).*/\1/p'; }
-# the callers of set belong to the scratch fixture even when this test runs from an active member clone (set of verify.environment is refused in a member run,
-# as unset is); the member cases below keep their run directory and mark
+# from $T: a member run refuses set of verify.environment and unset, and this test may run in a member's clone
 vset() { (cd "$T" && "$PROJECT_TOOL" project set "$@"); }
-# a member's run directory, and a copy of lib/ whose marshal_refs.py cannot be imported: for the cases of the set and env parts that a member must not run
+# a member's run directory, and a lib/ whose marshal_refs.py cannot be imported
 mkdir -p "$T/mrun/clone"; : > "$T/mrun/ability"; : > "$T/mrun/refs.before"
 cp -r "$ROOT/lib" "$T/lib2"; printf 'raise RuntimeError("broken")\n' > "$T/lib2/marshal_refs.py"
 VR=$T/vattrepo; git init -q -b main "$VR"; echo x > "$VR/README"; git -C "$VR" add -A; git -C "$VR" -c user.name=t -c user.email=t@example.net commit -q -m one

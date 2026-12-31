@@ -11,7 +11,7 @@ set -u
 # keeps its data in <tool root>/.qargi instead, so a branch checkout never touches live data.
 _lib=$(readlink -f "${BASH_SOURCE[0]}"); _lib=${_lib%/*}
 QARGI_TOOL=${_lib%/*}; QARGI_TOOL=${QARGI_TOOL:-/}
-# dirname and basename answer without a process for one plain path (no leading dash, no trailing or doubled slash); every other call goes to the program.
+# dirname and basename without a process for one plain path; every other call goes to the program.
 _plain_path() { [ $# = 1 ] || return 1; case $1 in ''|-*|*/|*//*) return 1;; esac; }
 dirname() {
   _plain_path "$@" || { command dirname "$@"; return; }
@@ -39,8 +39,7 @@ export BETA=managed-agents-2026-04-01
 # takes the whole argv, the others take it without the name.
 PYMOD_SRC='import sys; sys.path.insert(0, sys.argv.pop(1)); m = __import__(sys.argv.pop(1)); sys.argv[0] = m.__file__; sys.exit(m.main(sys.argv if m.__name__ == "gates" else sys.argv[1:]))'
 pymod() { python3 -I -c "$PYMOD_SRC" "$QARGI_TOOL/lib" "$@"; }
-# infer_project: the project in effect in the current directory (lib/help.py infer), or an empty line. bin/qargi has asked already for the directory it was
-# called in: that answer is taken only by the process it started this script as ($$, kept over exec) and while the directory is the same.
+# The project in effect here (lib/help.py infer), or an empty line. The answer bin/qargi has is taken only by the same process ($$) in the same directory.
 _INFERRED=${QARGI_INFERRED:-}; unset QARGI_INFERRED
 infer_project() {
   case $_INFERRED in "$$:$PWD:"*) printf '%s\n' "${_INFERRED#"$$:$PWD:"}";; *) pymod help infer;; esac
@@ -121,7 +120,7 @@ _QARGI_DEFAULTS=$_lib/model-defaults.json
 base_class() { # name -> the class of a base (worker, reviewer), or fails when the name is not a base
   [ -f "$_QARGI_DEFAULTS" ] || return 1
   local l
-  if [ "${_BASES_OF:-}" != "$_QARGI_DEFAULTS" ]; then   # the table is read once in a process (a subshell has what its parent read); one that cannot be read is asked again
+  if [ "${_BASES_OF:-}" != "$_QARGI_DEFAULTS" ]; then
     _BASES=$(jq -r '.bases | to_entries[] | select(.value.class // empty) | "\(.key)=\(.value.class)"' "$_QARGI_DEFAULTS" 2>/dev/null) || return 1
     _BASES_OF=$_QARGI_DEFAULTS
   fi
@@ -577,7 +576,7 @@ _reg_del_line() { # RR KEY: the line whose run resolves to RR loses KEY
 # members and arbitrary/background children MUST close it (7>&-/close_fds=True).
 # This helper does not unlock; process exit releases the open description.
 lc_lock() { lc_take "$1" && pymod attempts lock-check "$1"; }
-# lc_take RUN: the lock of lc_lock without the final lock-check, for a caller whose next lifecycle command starts with the same check (require_lock).
+# lc_take RUN: lc_lock without the final lock-check, for a caller whose next lifecycle command makes the same check (require_lock).
 lc_take() {
   local lc_path lc_read lc_write lc_pid lc_rc=0
   local -a QARGI_LC_OPEN
@@ -605,7 +604,7 @@ lc_take() {
 # nesting; environment values never suppress a lifecycle check.
 lc() { pymod attempts "$@"; }
 lc_ready() {
-  lc_take "$1" || return 1   # ready and ready-clean check the lock first
+  lc_take "$1" || return 1   # ready and ready-clean check the lock
   # shellcheck disable=SC2034 # consumed by local.sh/review.sh
   LC_SCHEMA=$(lc "${2:-ready}" "$1") || return 1
 }
@@ -699,7 +698,7 @@ project_of() {
   for f in "$DA_CONF"/projects/*.json; do
     [ -f "$f" ] || continue
     mapfile -d '' -t v < <(jq -j '(.repo.path // ""), "\u0000", (.repo.url // "" | rtrimstr("\n")), "\u0000"' "$f" 2>/dev/null)
-    [ ${#v[@]} = 2 ] || v=('' '')   # a file that cannot be read, or a value with a NUL, names no repository
+    [ ${#v[@]} = 2 ] || v=('' '')   # an unreadable file, or a value with a NUL, names no repository
     rp=${v[0]/#\~/$HOME}; ru=${v[1]}
     if [ -n "$1" ]; then [ -n "$rp" ] && [ "$(readlink -f "$rp")" = "$want" ] || continue
     else [ -n "$ru" ] && [ "${ru%.git}" = "${2%.git}" ] || continue; fi
@@ -1088,15 +1087,14 @@ need_asked() {
 
 # The locks of the shell code. lock_open FD PATH opens a lock without following a link and without blocking, checks the open file, and leaves it on
 # descriptor FD; the caller takes flock FD on it as before, then calls lock_ok FD PATH, which checks it again and that PATH still names the file it holds
-# locked, before the critical section. The checks read the open descriptor with python3's fstat (the type, the owner and the link count as numbers) and
-# the name with lstat. A stat command answers only the plain good case, in numbers (GNU stat's %F is translated in a non-English locale), and anything it
-# does not print in exactly that form (another platform's stat, any lock that is not good) is asked of python3.
+# locked, before the critical section. stat answers the plain good case, in numbers (GNU stat's %F is translated in a non-English locale); python3
+# answers anything else.
 # lock_check FD PATH -> one word: ok (descriptor FD is open on a regular file of this user with one name, and PATH, not followed, names that file), type
 # (not such a file: a FIFO, a directory, a second name of another file), gone (the file has no name left, or PATH names another file or nothing: renamed
 # over, removed and made again) or unread (the descriptor cannot be read, or python3 did not run)
 lock_check() {
   local s
-  # "-" is the open descriptor for GNU stat; for another stat it is a file of that name, so the shell's own -ef must agree
+  # "-" is the open descriptor for GNU stat; for another stat it is a file of that name, so -ef must agree
   if [[ $1 =~ ^[0-9]$ && $2 == /* ]] && s=$(stat -c '%f %u %h %d %i' -- - "$2" 2>/dev/null <&"$1") \
      && [[ $s =~ ^8[0-9a-f]{3}\ $UID\ 1\ ([0-9]+\ [0-9]+)$'\n'8[0-9a-f]{3}\ $UID\ 1\ ([0-9]+\ [0-9]+)$ && ${BASH_REMATCH[1]} = "${BASH_REMATCH[2]}" ]] \
      && [ "$2" -ef "/proc/self/fd/$1" ]; then echo ok; return; fi

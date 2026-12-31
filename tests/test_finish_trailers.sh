@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The attribution lines a finish refuses under review.trailer_policy reject (lib/gitflow.sh: trailer_load, trailer_scan, trailer_gate, trailer_merge_gate,
 # trailer_plan_line and the check of a merge taken with --resolved in merge_build; refusal finish-trailer-rejected). The matcher is the one qargi review check
-# uses (scrub_trailer_hit, lib/lib.sh), and the per-commit read of review check (git log -1 --format=%B of each commit, the matcher on it) is the oracle here:
+# uses (scrub_trailer_hit, lib/lib.sh), and the per-commit read of review check is the oracle:
 # the one read of the whole range and the read of each commit agree on the built-in lines, a key with *, a listed key, a body line, invalid UTF-8 bytes and
 # 0x1e bytes, in the locales C.UTF-8 and C. The clean path runs three git processes however long the range is, the rule off none; a range or a message that cannot be read, or
 # answers that cannot be read, fail closed; the commits of the long-lived branches and of a fork's upstream line are not read; a merge resolved by hand and
@@ -17,12 +17,11 @@
 # branch its push would be the first to publish, and not for one origin has; an owner-signed finish is checked before it is prepared.
 # Hermetic: a scratch HOME, configuration and state, a repository with no origin (a bare one for the cut-off finish). Run: tests/test_finish_trailers.sh [PART [LETTERS]]
 # PART picks what runs, one step of tests/suite.txt each: read (the check itself, lib/gitflow.sh, and --resolved), feature (feature verify and finish)
-# and release (release verify, push and finish, a hotfix included); without it, all. LETTERS (a,b,c) picks sections of feature (12a-12i) so that they run in steps of their own, beside each other;
-# a letter that no section has fails. The sections of release (13a-13g) take over variables and files from one another: it runs whole.
+# and release (release verify, push and finish, a hotfix included); without it, all. LETTERS (a,b,c) picks sections of feature.
 PARTS="read feature release"
 set -u
 PART=${1:-all} SECS=${2:-all}
-RAN=0; sec() { case ",$SECS," in *,all,*|*,"$1",*) RAN=$((RAN + 1)); return 0;; esac; return 1; }   # SECS: a comma list of the letters of the sections (12a, 12b, ...) of feature, to run only those
+RAN=0; sec() { case ",$SECS," in *,all,*|*,"$1",*) RAN=$((RAN + 1)); return 0;; esac; return 1; }
 [[ $PART =~ ^[a-z0-9-]+$ && " all $PARTS " == *" $PART "* ]] || { echo "usage: tests/test_finish_trailers.sh [all|${PARTS// /|} [LETTERS]]" >&2; exit 2; }
 part() { [[ " $PARTS " == *" $1 "* ]] || { echo "unknown part $1 (PARTS: $PARTS)" >&2; exit 2; }; [ "$PART" = all ] || [ "$PART" = "$1" ]; }   # a name not in PARTS stops the test
 cd "$(dirname "$0")/.." || exit 1

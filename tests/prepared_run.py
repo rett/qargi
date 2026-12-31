@@ -1,14 +1,6 @@
-"""`qargi local prepare` as a setup step of a shell test: made once for one input, and written again for each later run that asks for the same.
-
-  python3 tests/prepared_run.py KEEP QARGI local prepare ARGS...
-
-Prints what the prepare printed and ends as it did. KEEP is a directory of the test. The input is everything but the slug: the arguments, the environment, the
-files of HOME and QARGI_CONF, the lead's state without what it holds of other runs, the refs, worktrees, changes and configuration of the repository, and
-the tool and the stand-ins on PATH when they are the test's own. The first prepare of an input runs, and what it made is kept as it was then. A later one gets a run with a name, TMP, identity,
-generation and times of its own, made from the kept files: every path, slug and number a record holds names the new run, its directories by their own inode and
-creation time, as attempts.py checks them. A prepare that fails, one of a URL or of a command runtime, and one that changed anything else in the state is not kept.
-A case ABOUT prepare calls the verb.
-"""
+"""`python3 tests/prepared_run.py KEEP QARGI local prepare ARGS...`: the prepare of a run a case only starts from, made once for one input and kept in KEEP.
+The input is everything but the slug: arguments, environment, HOME, QARGI_CONF, the lead's state, the repository, the tool. A later run gets its own name, TMP,
+identity and times. A failed prepare, one of a URL or a command runtime, and one that changed other state are not kept. A case ABOUT prepare calls the verb."""
 import fcntl
 import hashlib
 import json
@@ -26,12 +18,12 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE.parent / "lib")]
 REGISTRY = "local-runs.jsonl"
-# what the state holds of other runs, which prepare only adds to or never opens
+# prepare only adds to these, or never opens them
 OTHER_RUNS = ("attempts", "runs", REGISTRY, REGISTRY + ".lock", "runs-kept", "runs-archive", "apply", "scrub", "audit.log", "audit.log.lock")
 
 
 def listing(top, skip=()):
-    """[(path, mode, content or link)] of the files below top; names in skip are left out at the first level."""
+    """[(path, mode, content or link)]; skip applies at the first level."""
     found = []
     for base, dirs, files in os.walk(top):
         if base == str(top):
@@ -67,7 +59,7 @@ def fingerprint(args, repo, state):
 
 
 def tree(top):
-    """{path: (mode, mtime, content or link)} of top and all below it, a directory before what it holds; None when it is not there."""
+    """{path: (mode, mtime, content or link)}; None when top is not there."""
     found = {}
     todo = [str(top)] if os.path.lexists(top) else []
     for path in todo:
@@ -128,7 +120,7 @@ def make(kept, slug, state):
             "agent/" + kept["slug"]: "agent/" + slug, '"slug":' + json.dumps(kept["slug"]): '"slug":' + json.dumps(slug),
             kept["identity"]: secrets.token_hex(16), kept["generation"]: secrets.token_hex(16)}
     swap = {a.encode(): b.encode() for a, b in swap.items()}
-    for back in range(60):                                # the step's own seconds: the epoch and those that followed it
+    for back in range(60):  # the seconds the step itself took
         swap[b"%d" % (kept["epoch"] + back)] = b"%d" % now
         swap[utc(kept["epoch"] + back)] = utc(now)
     pattern = re.compile(b"|".join(re.escape(a) + (rb"(?![\w-])" if a.startswith(b"agent/") else b"") for a in swap))

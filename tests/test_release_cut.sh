@@ -23,8 +23,7 @@ mk() { # NAME [with-origin]: a repository with master and develop, a version fil
   if [ ! -d "$T/.mk" ]; then mkfirst "$1"; else mkcopy "$1"; fi
   if [ -n "${2:-}" ]; then O=$T/$1-origin.git; cp -a "$T/.mk/origin.git" "$O"; git -C "$R" remote add origin "$O"; git -C "$R" fetch -q origin; fi
 }
-# The first one is made, and its suite recorded by release verify; the repository, its origin, the record of the run (which names the commit and the tree, not the project)
-# and its line in the history (which names the project) are the template of the others: the same commits, so the same record.
+# The first one is made and verified; the others are copies: the same commits, so the same record of the run. Only its line in the history names the project.
 mkfirst() {
   git init -q -b master "$R"; echo 0.1.0 > "$R/VERSION"
   printf '# Changelog\n\n## [Unreleased]\n\n### Added\n- a thing\n' > "$R/CHANGELOG.md"

@@ -64,7 +64,7 @@ refs() { { git -C "$R" for-each-ref --format='%(refname) %(objectname)'; git -C 
 refused() { grep -q "^qargi-refusal/1 {\"code\":\"$1\",\"exit\":1,\"verb\":\"$2\"" <<<"$3"; }   # CODE VERB OUTPUT: the contract line of the refusal
 marked() { jq -r '.done | join(",")' "$INTENT/app-feature-$1.json" 2>/dev/null; }   # NAME: the steps the intent record of the finish marks done
 
-SECTIONS=${1:-all}   # a comma list of section numbers (1 and 3-8, the numbers of the parts below; 1 holds parts 1 and 2), so that the suite runs them in steps beside each other: each uses features of its own
+SECTIONS=${1:-all}   # a comma list: 1 and 3-8 (1 holds parts 1 and 2)
 RAN=0; sec() { case ",$SECTIONS," in *,all,*|*,"$1",*) RAN=$((RAN + 1)); return 0;; esac; return 1; }
 
 # --- 1. the option: a full tree id, and only for merge and finish

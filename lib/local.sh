@@ -2335,7 +2335,7 @@ case $verb in
       SANDBOX=$(pymod rolecard sandbox "$CPJ" "$R" "$CLASS") || refuse member-sandbox-off verb="local prepare"
     fi
     if [ "$CLASS" = read-only ]; then
-      # R is the project's own runtime here when there are no extras. Only a stored name that is not R itself (a family's) is resolved again, with its note
+      # without extras R is the project's own runtime; only a stored name that is not R (a family's) is resolved again, with its note
       if [ -n "$HASX" ] || jq -e --arg r "$R" '[.models.provider | if type == "object" then .local else . end] == [$r]' "$DA_CONF/projects/$BPJ.json" >/dev/null 2>&1; then
         barrier_guard local "$BPJ" "$R"
       else barrier_guard local "$BPJ"; fi
@@ -2394,7 +2394,7 @@ case $verb in
     # run, whatever the class: its member could not use a directory there (a hermetic test: "TMPDIR=... is not a writable directory"). One line says so.
     TMPDISK=''
     if [ -n "$R" ] && [ -d "$SHM" ] && [ -w "$SHM" ]; then
-      # one question for the place and for the refusal below: the prefix that hides the place, then the run's paths with the TMP that follows from it
+      # prints the prefix that hides the place, and refuses for the run's paths with the TMP that follows from it
       TMPHID=$(pymod provider hidden-paths "$R" local "$CLASS" "$SCR/qargi.XXXXXX" "$SHM/qargi-run.XXXXXX" "$SCR/qargi.XXXXXX/tmp" --project "$CPJ" </dev/null) || exit $?
       [ -z "$TMPHID" ] || { TMPDISK=$TMPHID; SHM=''; }
     # a runtime whose sandbox hides part of the filesystem from its member (dispatch.hidden_paths: a sandbox with a /dev of its own hides /dev/shm)

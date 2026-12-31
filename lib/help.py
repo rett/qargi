@@ -1332,7 +1332,7 @@ def main(argv):
     if not argv:
         return show([])
     if argv[0] == "preamble":
-        infer = argv[1:2] == ["--infer"]      # bin/qargi asks for the project in effect too, as the first field
+        infer = argv[1:2] == ["--infer"]  # the project in effect goes first
         r = preamble(argv[2:] if infer else argv[1:])
         if r is None:
             return 2

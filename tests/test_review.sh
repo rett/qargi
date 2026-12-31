@@ -249,7 +249,7 @@ git -C "$A" add -A; git -C "$A" commit -q -m base; git -C "$A" branch develop; g
 jq -n --arg p "$A" '{schema:1, project:"app", methodology:"gitflow", repo:{url:"https://github.com/acme/app", path:$p, long_lived:["master","develop"]}, test_command:"true"}' > "$T/c/projects/app.json"
 NR_ARGS=()   # more arguments for the prepare of newrun
 NR_SRC=(--repo "$A")   # the repository of the prepare of newrun (a run of a URL: --repo-url URL)
-# prepared QARGI local prepare ARGS...: the prepare of a run a case only starts from, made once for one input (tests/prepared_run.py)
+# only for a run a case starts from, never for a case about prepare (tests/prepared_run.py)
 prepared() { python3 "${DA%/bin/qargi}/tests/prepared_run.py" "$T/.prepared" "$@"; }
 newrun() { # slug -> RUN (prepared, with a two-commit series collected into OUT)
   local out r c b
@@ -268,8 +268,7 @@ unlife() {
     jq -c --arg r "$(readlink -f "$1")" 'if .run == $r then del(.lifecycle) else . end' "$T/s/local-runs.jsonl" > "$T/reg.new" &&
     chmod 600 "$T/reg.new" && mv "$T/reg.new" "$T/s/local-runs.jsonl"
 }
-# drop RUN: a run no later case uses, once the case that made it is done. Its directory goes and its records stay. The cases about local clean and the
-# teardowns that must pass call the verb.
+# the records stay: a case about local clean, or a teardown that must pass, calls the verb
 drop() { rm -rf "$1"; }
 heads() { git -C "$A" for-each-ref --format='%(refname) %(objectname)'; }
 AF=$T/c/projects/app.json; AF0=$T/af0.json; cp "$AF" "$AF0"   # the stored answers of app, and the original to go back to

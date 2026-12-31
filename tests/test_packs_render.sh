@@ -2,13 +2,12 @@
 # The render of packs for the local runtime (Claude Code here): render a project's enabled skills and tools into a state directory, with a
 # manifest and a drift check. Offline, hermetic. Run: tests/test_packs_render.sh
 set -u
-# PART picks what runs (tests/suite.txt runs each as a step beside the others; tests/test_ci.py checks that each is named once). claude: the render for Claude
-# Code, from the plan to the cloud path; fake: a runtime defined by data alone; codex: the TOML writer, Codex and the render directory of an earlier version.
-# Every part runs the setup above its blocks (the project alpha and its library packs); without PART, all of them.
+# PART (tests/suite.txt names each): claude, from the plan to the cloud path; fake, a runtime defined by data alone; codex, with the TOML writer and
+# a leftover render directory; without it, all.
 PARTS="claude fake codex"
 PART=${1:-all}
 [[ $PART =~ ^[a-z0-9-]+$ && " all $PARTS " == *" $PART "* ]] || { echo "usage: tests/test_packs_render.sh [all|${PARTS// /|}]" >&2; exit 2; }
-part() { [[ " $PARTS " == *" $1 "* ]] || { echo "unknown part $1 (PARTS: $PARTS)" >&2; exit 2; }; [ "$PART" = all ] || [ "$PART" = "$1" ]; }   # a name not in PARTS stops the test
+part() { [[ " $PARTS " == *" $1 "* ]] || { echo "unknown part $1 (PARTS: $PARTS)" >&2; exit 2; }; [ "$PART" = all ] || [ "$PART" = "$1" ]; }
 cd "$(dirname "$0")/.." || exit 1
 ROOT=$PWD; export CHECKOUT=$ROOT   # CHECKOUT: for the python of the cases, which run in $T
 # shellcheck source=hermetic.sh
@@ -43,12 +42,11 @@ $DA skill link s-write --scope project-role --project alpha --role write >/dev/n
 listing() { python3 -I -c 'import json, sys; sys.path.insert(0, sys.argv[2]); import packs_check as C
 d = json.load(open(sys.argv[1]))
 print(json.dumps({"tools": [{"name": k, "annotations": {} if C.write_like(k) else {"readOnlyHint": True}} for k in d["tools"]]}))' "$1" "$ROOT/lib" > "${1%.json}.list.json"; }
-import_issues() {   # the tool pack issues, imported into the library of the scratch home
+import_issues() {
   printf '%s' '{"name":"issues","url":"https://mcp.example.net/","vault_ids":["vlt_abc123"],"tools":{"list_issues":"always_allow","create_issue":"always_ask","other":"auto"}}' > "$T/t.json"
   listing "$T/t.json"; itok=$($DA tool import "$T/t.json" --compatible any --tool-list "$T/t.list.json" | tok_of)
   $DA tool import "$T/t.json" --compatible any --tool-list "$T/t.list.json" --plan "$itok" --approved test >/dev/null
 }
-# the copy of the tool that the runtimes defined by data run from
 TOOL=$T/tool; FX=$TOOL/bin/qargi
 if part fake || part codex; then mkdir -p "$TOOL"; copy_tool "$ROOT" "$TOOL"; fi
 if part claude; then

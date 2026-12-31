@@ -1,7 +1,7 @@
 """`python3 -I -B tests/bytecode.py SRC DIR`: DIR gets the bytecode of SRC/lib and of the host modules that lib/, bin/ and tests/ import.
 Checked-hash files (PEP 552), so an edited source is never run from an old one; DIR is read-only.
-Layout: DIR/lib, DIR/std/PATH, DIR/py. DIR/py is a virtual environment of the host's python whose start-up (START) makes python read DIR. An environment and
-not an option, so it holds for scripts known by their command line, for a child started with sys.executable and for every copy of the tool."""
+Layout: DIR/lib, DIR/std/PATH, DIR/py (a virtual environment whose start-up makes python read DIR). No option does it: scripts are known by their command
+line, and a child started with sys.executable and a copy of the tool must read DIR too."""
 import concurrent.futures
 import contextlib
 import importlib
@@ -22,13 +22,13 @@ SKIP = {"antigravity", "this", "idlelib", "turtle", "turtledemo", "tkinter", "__
 ALWAYS = ("runpy", "json.tool", "yaml")
 
 
-# run by site at every start of DIR/py/bin/python3 (also under -I, not under -S)
+# site runs it at every start, also under -I
 START = '''"""tests/bytecode.py wrote this file."""
 import sys
 import _frozen_importlib_external as external
 CACHE = %r
 sys.pycache_prefix = CACHE + "/std"
-sys.path += [p for p in %r if p not in sys.path]   # yaml; without the .pth files there, which cost at each start
+sys.path += [p for p in %r if p not in sys.path]   # yaml, without the .pth files there
 plain = external.cache_from_source
 
 

@@ -1094,7 +1094,7 @@ def rows(packs, outfile):
 
 
 def shipped(ship, packs):
-    """The facts `packs seed` needs of each pack of the baseline, in one process (the docstring of the file: shipped)."""
+    """The facts `packs seed` needs of each pack of the baseline, in one process."""
     dirs = {"skill": "skills", "medium": "media", "generator": "generators"}
     for line in sys.stdin:
         answer = "no"
@@ -1103,7 +1103,7 @@ def shipped(ship, packs):
             d, lib = (os.path.join(top, dirs[kind], name) for top in (ship, packs))
             if re.fullmatch(r"[a-z0-9][a-z0-9-]*", name) and review(kind, d, compat)[1] == 0:
                 answer = "ok %s %s" % (content_hash(d, quiet=False, compat=compat, bind_exec=True), content_hash(lib) if os.path.exists(lib) else "-")
-        except Exception:                    # whatever it was: the caller's own question about this pack says it
+        except Exception:  # the caller's own question about this pack reports it
             answer = "no"
         out(answer + "\n")
     return 0

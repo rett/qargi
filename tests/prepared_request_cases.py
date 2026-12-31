@@ -378,7 +378,7 @@ class PreparedRequests(unittest.TestCase):
         self.assertEqual(set(self.root.glob("qargi.*")), before)
 
     def test_a_wrong_seal_of_the_fixture_is_refused(self):
-        """install() seals in this process (handseal.seal): the product refuses a record of other bytes, before and after prepare, and takes the right one."""
+        """The product still refuses a record of other bytes, before and after prepare, and takes the one handseal.seal wrote."""
         prepare = ("local", "prepare", "--repo", self.repo, "--base", "main", "--slug", "sealed", "--scratch", self.root)
         self.prepare()
         with mock.patch.object(handseal.P, "tree_hash", return_value="0" * 64):

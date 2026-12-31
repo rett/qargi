@@ -283,8 +283,8 @@ def put(base, path, data):
 
 
 def own_runtime(project, surface, conf, cache):
-    """provider of PROJECT, and in the directory cache what the caller asks of that runtime next: its summary (RUNTIME.SURFACE) and its
-    dispatch mode (RUNTIME.mode). What cannot be read is not kept: the caller's own question then says why."""
+    """provider of PROJECT; its summary (RUNTIME.SURFACE) and dispatch mode (RUNTIME.mode) go to the directory cache. What cannot be read is not kept:
+    the caller's own question then says why."""
     out = io.StringIO()
     with contextlib.redirect_stdout(out):
         rc = P.main(["of", project, "--conf", conf, "--surface", surface])
@@ -300,7 +300,7 @@ def own_runtime(project, surface, conf, cache):
                 with open(at + ".tmp", "w") as f:
                     f.write(text)
                 os.replace(at + ".tmp", at)
-        except Exception:                 # the question of its own (pdesc, dmode) reports it
+        except Exception:  # pdesc and dmode report it
             pass
     return rc
 
@@ -535,7 +535,7 @@ project_answer() { # project ability field(model|effort) -> the project's valid 
 }
 
 provider_for() { # project-or-empty surface -> the project's runtime on that surface (models.provider; no default, see project_provider); dies when it has no descriptor
-  local p; p=$(apy own "$1" "$2" "$DA_CONF" "$PCACHE" </dev/null) || return $?   # exit 2 with the shared message: no project, no such project, no provider for the surface
+  local p; p=$(apy own "$1" "$2" "$DA_CONF" "$PCACHE" </dev/null) || return $?
   [[ $p =~ ^[a-z][a-z0-9-]*$ ]] || { echo "qargi: models.provider '$p' is not a provider name (lower-case letters, digits and '-')" >&2; return 1; }
   local err
   err=$(pdesc "$p" "$2" 2>&1 >/dev/null) || die "models.provider '$p' cannot be loaded (${err#qargi: }); available: $(apy names | paste -sd, - | sed 's/,/, /g')"
@@ -734,7 +734,7 @@ states_note() { # STATES-JSON PROJECT-OR-EMPTY: keep what `list` read, for the l
 role_classes() { # -> {role: class} for every role (a role without a readable class is left out)
   local r c
   local -a o=()
-  is_base "" || true   # the table of the bases, read here once for the subshells below
+  is_base "" || true   # reads the table of the bases once for the subshells below
   for r in $DA_ROLES; do
     [ "$r" != lead ] || continue
     c=$(role_class "$r" 2>/dev/null) || continue

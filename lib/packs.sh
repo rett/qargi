@@ -657,7 +657,7 @@ if [ "$KIND" = packs ]; then
       cmp_of() { local x; for x in "${CMP[@]}"; do [ "${x%% *}" != "$1" ] || { jq -r 'join(",")' <<<"${x#* }"; return; }; done; }
       sub_of() { case $1 in medium) echo media;; generator) echo generators;; *) echo skills;; esac; }   # the directory of a shipped kind, in packs/ and in the library
       rows=$(jq -r '.packs[] | [.kind, .name, (.compatible_providers | if type == "array" then unique else . end | tojson)] | @tsv' "$SHIP/baseline.json") || true
-      facts=$(python3 -I "$CHECKPY" shipped "$SHIP" "$PACKS" <<<"$rows" 2>/dev/null) || facts=''   # one line a pack; without it each pack is asked about on its own
+      facts=$(python3 -I "$CHECKPY" shipped "$SHIP" "$PACKS" <<<"$rows" 2>/dev/null) || facts=''   # without it each pack is asked about on its own
       while IFS=$'\t' read -r k n c; do
         IFS=' ' read -r sound hs had <&3 || sound=no
         case $k in skill) top=SKILL.md;; medium) top=medium.json;; generator) top=generator.json;; *) die "the baseline manifest names a $k pack ($n); only skills, media and generators are shipped";; esac
