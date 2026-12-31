@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""The live qualification of Codex member skills; start it only through tests/live/codex_qualify.sh (needs QARGI_LIVE=1)."""
+"""The live qualification of Codex member skills; start it only through tests/live/codex_qualify.sh (needs QARGI_LIVE=1).
+Exit 0 passed, 1 not passed, 2 refused before anything started, 3 step zero stopped: the client no longer shows its catalog offline."""
 import hashlib
 import json
 import os
