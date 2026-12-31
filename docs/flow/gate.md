@@ -184,17 +184,34 @@ qargi gate merge --repo . --into develop --from feature/x --checks c.txt -- git 
 
 When the target is checked out, the working tree is the merger's to look after: refuse when it has changes, before the branch moves, and bring it to the new commit after the move. The merger of `qargi try`, `lib/first-task/merge.sh`, does that. `qargi feature merge` and `qargi feature finish` make a merge of their own, so they are no mergers for this verb: a gitflow finish and the exact-tree gate are not joined yet. Their option `--expect-tree` holds that merge to a tree.
 
-**When the merge did not land**, because the merger refused or a push failed, call it again: it makes the same commit and lands it on the pass that is there. With another message or identity, or when somebody else gated the same merge, the records name another commit and the merge is `refused`, since CI looks for the commit of every record. The message names that commit. It can be landed as it is, with `git update-ref refs/heads/INTO COMMIT TARGET`, when it is the only one that the records of the ledger and the record ref name and has its pass under the checks and env that you would merge with. `gate check --commit COMMIT` tells that for the ledger when you give it these options of the merge: `--checks`, `--pin`, `--env`, `--ledger` and `--trust`. It reads no remote: when CI guards the target, the pass has to be on the remote too, and the CI check has to accept the commit. Otherwise a new commit on either branch gives a new key.
+**When the merge did not land**, because the merger refused or a push failed, call it again: it makes the same commit and lands it on the pass that is there. With another message or identity, or when somebody else gated the same merge, the records name another commit and the merge is `refused`, since CI looks for the commit of every record. The message names that commit. You can land it by hand when it passes the check of the next section. Otherwise a commit that changes the content, or any commit on the target, gives a new key.
 
-**When the source is up to date and was gated itself**, its commit has the tree and the base that the merge commit would have, and the merge is `refused`: this verb lands only a commit that it tested itself. The message names a command only when a commit can be landed as things are. The ways on:
+**When the source is up to date and was gated itself**, its commit has the tree and the base that the merge commit would have, and the merge is `refused`: this verb lands only a commit that it tested itself.
 
-- Move the target to the source commit: `git update-ref refs/heads/INTO SOURCE TARGET`. It has to have passed the same checks that you would merge with. When its pass is one of other checks, gate it with yours first.
-- Or make the merge commit with `git merge --no-ff` on a branch of its own at the target, gate it with `gate run`, and move the target to that. With `--remote` this does not help when the ledger or the record ref has a record of the merge commit that `gate merge` made: CI looks for that one too.
-- For CI the pass has to be on the remote. When it was made without `--remote`, a passing `gate run --remote` on the source commit with a checks file that has no verdict yet pushes it. When the ledger has records of the merge commit that `gate merge` made, do this on that commit (`--commit`), and land that one.
-- CI refuses the source commit while the record ref names the merge commit, for example after a merge whose merger refused. Move the target to the merge commit then, when CI accepts it under your checks.
-- When the record ref names a commit that is neither of them, make a new commit on either branch: it gives a new key. This works in every case.
+Before you move the target by hand, check the commit with the checks file that you would merge with. A pass of other checks does not count, and a record can name your checks file and say that other steps ran; both checks below find that. COMMIT and TARGET are full commit ids, and TARGET is the present head of the target. Without a remote, this has to say `pass`, and print no line that a record names another commit, `not COMMIT` (one that is part of COMMIT is fine):
 
-Give `gate run` the options that you give the merge: `--checks`, `--pin`, `--env`, `--ledger`, `--key`, `--trust` and `--sandbox`.
+```sh
+qargi gate check --repo . --commit COMMIT --checks FILE
+```
+
+Add the `--pin`, `--env`, `--ledger` and `--trust` of the merge. With a remote, ask the CI verifier instead, in a new repository that holds only the commit and the records: in your own one it can find commits that CI does not have. It has to say `ci accepted`. URL is the address of the remote, PATH is where your CI has the verifier; add the `--pin` and `--env` of the merge:
+
+```sh
+git init -q --bare ../ci.git
+git push -q ../ci.git COMMIT:refs/heads/ci
+git -C ../ci.git fetch -q URL '+refs/check-record/1/*:refs/check-record/1/*'
+python3 PATH/verify-record.py ci --repo ../ci.git --commit COMMIT --target TARGET --checks FILE --require-objects
+```
+
+Then `git update-ref refs/heads/INTO COMMIT TARGET` lands it. The commits to look at, and what to do when the check says no:
+
+- The source commit. When its pass is one of other checks, gate it with yours first.
+- A merge commit that you make with `git merge --no-ff` on a branch of its own at the target and gate with `gate run`. With `--remote` this does not help when the ledger or the record ref has a record of the merge commit that `gate merge` made: CI looks for that one too.
+- The merge commit that `gate merge` made, when the record ref names it, for example after a merge whose merger refused. CI refuses the source commit then.
+- When the pass was made without `--remote`, it is not on the remote. A passing `gate run --remote` on the same commit (`--commit`) with another checks file, one that has no verdict yet, pushes it. When the ledger has records of the merge commit that `gate merge` made, do this on that commit, and land that one.
+- When the record ref names a commit that is none of these, make a commit that changes the content, or any commit on the target: it gives a new key. This works in every case.
+
+Give `gate run` the options that you give the merge: `--pin`, `--env`, `--ledger`, `--key`, `--trust`, `--sandbox` and, except where another checks file is named, `--checks`.
 
 **With `--remote`** the gate pushes the records of the tree that the remote lacks, also when this call wrote none, fetches the record ref again and decides as `verify-record.py ci` does, with the target as the target and this call's checks and env. The trust set is the one of the target, whatever `--trust` says. Every record of the ref under this tree, base and env has to name M: a commit that only your repository holds does not count. When CI would refuse, or the push or the fetch fails, the merge is `refused` before the merger starts, and the message says why. CI accepts no pass under the profile `none`, so `gate merge --remote` does not either: leave out `--remote`, or use a sandboxed profile.
 

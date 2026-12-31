@@ -1,5 +1,5 @@
 # shellcheck shell=bash source=../lib.sh
-# Group M of the check-record/1 conformance suite: merge (spec 11.3 and 12; fixtures-plan section 17). M01 to M54, M05b, M05c and M07b; M14 is
+# Group M of the check-record/1 conformance suite: merge (spec 11.3 and 12; fixtures-plan section 17). M01 to M55, M05b, M05c and M07b; M14 is
 # M14a and M14b. ERRATA.md E6 says which of them differ from the plan or go beyond it.
 #
 # Setup of every fixture (m_setup): the repository of mkfixrepo, branch refs/heads/dev at D = S1 (it holds the trust set of B0), branch
@@ -101,6 +101,20 @@ m_ci() {
   python3 -I "$CR_VERIFY" ci --repo "$ci" --commit "$1" --target "$D" --digest "$(digest "$CHECKS")" --env none --require-objects > "$FX/ci.out" 2>&1 < /dev/null
   sed -n 's/^ci \(accepted\|rejected\) .*/\1/p' "$FX/ci.out"
 }
+# m_ci_file COMMIT: as m_ci with the checks file in place of its digest, as docs/flow/gate.md tells a person to ask before a landing by hand.
+m_ci_file() {
+  m_ci "$1" >/dev/null
+  python3 -I "$CR_VERIFY" ci --repo "$FX/ci.git" --commit "$1" --target "$D" --checks "$CHECKS" --require-objects > "$FX/ci.out" 2>&1 < /dev/null
+  sed -n 's/^ci \(accepted\|rejected\) .*/\1/p' "$FX/ci.out"
+}
+# m_check COMMIT WORD: the other question of that guide, without a remote. A record of a commit that is not part of it is said on stderr.
+m_check() {
+  gate check --commit "$1" --checks "$CHECKS"
+  expect_word "$2"
+  [ "$2" != pass ] || ! grep -q 'names the commit [0-9a-f]*, not ' "$ERR" || fail "a record names another commit: $(cr_tail "$ERR")"
+}
+# m_land COMMIT: what the guide says after that.
+m_land() { cr_git -C "$REPO" update-ref refs/heads/dev "$1" "$D" || fail "the commit cannot be landed"; m_refs "$D" "$F"; }
 # m_tip: the commit of rem.git's record ref of T, or nothing.
 m_tip() { cr_git -C "$REM" rev-parse -q --verify "refs/check-record/1/$T^{commit}" 2>/dev/null || :; }
 # m_first CHECKS: another seat (KEY2 and its ledger) merges with --remote, and CI accepts its commit M. Then dev is back at D. Sets TIP.
@@ -140,9 +154,10 @@ SH
   sed -i "s|\$W|$W|g" "$W/upload-pack" && chmod 755 "$W/upload-pack" || fail "cannot make the slow remote"
   cr_git -C "$REPO" config remote.slow.url "$REM" && cr_git -C "$REPO" config remote.slow.uploadpack "$W/upload-pack" || fail "cannot configure the remote"
 }
-# m_expect_refused: the merge was refused before the merger ran, and dev is where it was.
+# m_expect_refused: the merge was refused before the merger ran, dev is where it was, and the message has no command that lands a commit.
 m_expect_refused() {
   expect_status 1 refused
+  ! grep -q 'update-ref' "$ERR" || fail "the message has a command to land a commit: $(cr_tail "$ERR")"
   m_expect_merger_not_run
   m_expect_dev "$D"
   m_expect_no_previews
@@ -1243,28 +1258,28 @@ fx_M48() {
   expect_eq "$(m_tip)" "" "the record ref"
   gate run --commit "$n" --checks "$W/checks-b" --remote "$REM"
   expect_status 0 pass
-  expect_eq "$(m_ci "$n")" accepted "CI on the merge by hand, after the pass of the branch was pushed"
+  expect_eq "$(m_ci_file "$n")" accepted "CI on the merge by hand, after the pass of the branch was pushed"
   rm -rf "$L"
   cr_git -C "$REM" update-ref -d "refs/check-record/1/$T" || fail "cannot delete the record ref"
   gate run --commit "$F" --checks "$CHECKS" --remote "$REM"
   expect_status 0 pass
-  expect_eq "$(m_ci "$F")" accepted "CI on the branch commit"
+  expect_eq "$(m_ci_file "$F")" accepted "CI on the branch commit"
   for n in "$L $KEY" "$L2 $KEY2"; do
     m_merge --ledger "${n% *}" --key "${n#* }" --remote "$REM"
     m_expect_refused
-    grep -qF "git update-ref refs/heads/dev $F $D" "$ERR" || fail "the message does not name the way to land: $(cr_tail "$ERR")"
     [ "${n% *}" = "$L" ] || expect_eq "$(ledger_files "$L2")" "" "the records of the other ledger"
   done
   for n in "$L $KEY" "$L2 $KEY2"; do
     M=$(mkct "$REPO" "$T" "a merge by hand" "$D" "$F")
     gate run --commit "$M" --checks "$CHECKS" --ledger "${n% *}" --key "${n#* }" --remote "$REM"
     expect_status 0 pass
-    expect_eq "$(m_ci "$M")" accepted "CI on the merge by hand (${n##*/})"
+    expect_eq "$(m_ci_file "$M")" accepted "CI on the merge by hand (${n##*/})"
+    m_land "$M"
   done
 }
 
 # M49 (condition 10) the pass of the branch commit of M48 reaches the ref while the merge runs its step: `refused`, the records are held back, and
-# CI still accepts the branch commit. Its pass is one of other checks than those of the merge, so the message gives no command to land it.
+# CI still accepts the branch commit.
 # Both know an earlier record of the tree, so that no late root is the reason.
 fx_M49() {
   local dur y; dur=$(cr_dur 6)
@@ -1286,7 +1301,6 @@ fx_M49() {
   gate_wait m
   m_expect_refused
   expect_eq "$(m_tip)" "$TIP" "the record ref"
-  m_ways
   expect_eq "$(m_ci "$F")" accepted "CI on the branch commit"
 }
 
@@ -1353,20 +1367,8 @@ SH
   done
 }
 
-# m_ways [COMMIT]: the merge was refused, and its message has one command, which lands COMMIT, or none. The command works.
-m_ways() {
-  local land
-  m_expect_refused
-  ! grep -q 'gate run' "$ERR" || fail "the message names a run: $(cr_tail "$ERR")"
-  land=$(grep -o 'git update-ref refs/heads/dev [0-9a-f]* [0-9a-f]*' "$ERR")
-  expect_eq "$land" "${1:+git update-ref refs/heads/dev $1 $D}" "the way to land"
-  # shellcheck disable=SC2086
-  [ -z "$land" ] || cr_git -C "$REPO" ${land#git } || fail "the command does not work: $land"
-  m_expect_dev "${1:-$D}"
-}
-
-# M52 (condition 6) as M48, with every state of the records: the message names a commit only when it can be landed. M's records are on the ref after a
-# merge whose merger refused, so CI refuses the branch commit; or only the ledger has a pass, which a run with other checks brings to the ref.
+# M52 (condition 6) as M48, with every state of the records, and the way by hand of docs/flow/gate.md in each. M's records are on the ref after a merge
+# whose merger refused, so CI refuses the branch commit and accepts M; or only the ledger has a pass, which a run with other checks brings to the ref.
 fx_M52() {
   local part c
   m_setup_k
@@ -1376,7 +1378,6 @@ fx_M52() {
   for part in ref ledger branch-ref branch-ledger; do
     rm -rf "$L" "$W/marker" "$W/merger.log"
     cr_git -C "$REM" update-ref -d "refs/check-record/1/$T"
-    m_refs "$D" "$F"
     c=$F
     case $part in
       ref) m_merger refusing; m_merge --remote "$REM"; expect_status 1 refused ;;
@@ -1387,47 +1388,63 @@ fx_M52() {
     case $part in ref|ledger) c=$(m_subjects); gate run --commit "$F" --checks "$W/checks-b"; expect_status 0 pass ;; esac
     rm -f "$W/marker" "$W/merger.log"
     m_merger conforming
-    m_merge --remote "$FX/gone.git"
-    m_ways
-    if [ "$part" = branch-ledger ]; then
-      m_merge
-      m_ways "$F"
-      m_refs "$D" "$F"
-    fi
-    if [ "$part" = ledger ] || [ "$part" = branch-ledger ]; then
-      m_merge --remote "$REM"
-      m_ways
-      gate run --commit "$c" --checks "$W/checks-c" --remote "$REM"
-      expect_status 0 pass
-    fi
+    m_merge
+    m_expect_refused
+    m_check "$c" pass
     m_merge --remote "$REM"
-    m_ways "$c"
-    expect_eq "$(m_ci "$c")" accepted "CI on the commit that the message names ($part)"
+    m_expect_refused
+    case $part in
+      ref) expect_eq "$(m_ci_file "$F")" rejected "CI on the branch commit while the ref names M" ;;
+      *ledger)
+        expect_eq "$(m_ci_file "$c")" rejected "CI before the pass is on the remote ($part)"
+        gate run --commit "$c" --checks "$W/checks-c" --remote "$REM"
+        expect_status 0 pass ;;
+    esac
+    expect_eq "$(m_ci_file "$c")" accepted "CI on the commit that can be landed ($part)"
+    m_land "$c"
   done
 }
 
-# M53 (condition 6) the branch commit has a pass of other checks than those of the merge, which it would fail: the message gives no command to land it.
+# M53 (condition 6) the branch commit has a pass of weaker checks than those of the merge. The check before a landing by hand says no, with and without
+# a remote, until a run with the merge's own checks passes.
 fx_M53() {
-  local r
+  local part
   m_setup_k
   mkremote || fail "mkremote failed"
-  mkchecks 'a true\n' "$W/checks-weak"; mkchecks 'a false\n'
-  gate run --commit "$F" --checks "$W/checks-weak" --remote "$REM"
-  expect_status 0 pass
-  m_merger conforming
-  for r in "" "$REM"; do
-    m_merge ${r:+--remote "$r"}
-    m_ways
-    grep -qF "$(digest "$W/checks-weak")" "$ERR" || fail "the message does not name the other checks: $(cr_tail "$ERR")"
+  mkchecks 'a true\n' "$W/checks-weak"
+  for part in false true; do
+    rm -rf "$L"
+    cr_git -C "$REM" update-ref -d "refs/check-record/1/$T"
+    mkchecks "a true\nb $part\n"
+    gate run --commit "$F" --checks "$W/checks-weak" --remote "$REM"
+    expect_status 0 pass
+    m_merger conforming
+    m_merge
+    m_expect_refused
+    m_merge --remote "$REM"
+    m_expect_refused
+    m_check "$F" none
+    expect_eq "$(m_ci_file "$F")" rejected "CI on a pass of other checks"
+    gate run --commit "$F" --checks "$CHECKS" --remote "$REM"
+    if [ "$part" = true ]; then
+      expect_status 0 pass
+      m_check "$F" pass
+      expect_eq "$(m_ci_file "$F")" accepted "CI after the run with the checks of the merge"
+    else
+      expect_status 1 fail
+      m_check "$F" fail
+      expect_eq "$(m_ci_file "$F")" rejected "CI after the fail"
+    fi
   done
 }
 
-# M54 (condition 6) the ledger has the pass of the branch commit, and the ref names somebody else's merge commit: neither commit can be landed, and a run on
-# one of them is `refused`, so the message has no command and names the third commit.
+# M54 (condition 6) the ledger has the pass of the branch commit, and the ref names somebody else's merge commit: CI refuses the branch commit and a run on
+# it is `refused`. An empty commit on the source keeps the tree and the base; one that changes the content, or any on the target, gives a new key.
 fx_M54() {
+  local e
   m_setup_k
   mkremote || fail "mkremote failed"
-  mkchecks 'a true\n'
+  mkchecks 'a true\n' "$W/checks-a"; mkchecks 'a true\n# b\n' "$W/checks-b"; CHECKS=$W/checks-a
   m_other
   gate run --commit "$X" --checks "$CHECKS" --ledger "$L2" --key "$KEY2" --remote "$REM"
   expect_status 0 pass
@@ -1435,6 +1452,41 @@ fx_M54() {
   expect_status 0 pass
   m_merger conforming
   m_merge --remote "$REM"
-  m_ways
-  grep -qF "$X" "$ERR" || fail "the message does not name the third commit: $(cr_tail "$ERR")"
+  m_expect_refused
+  expect_eq "$(m_ci_file "$F")" rejected "CI on the branch commit"
+  gate run --commit "$F" --checks "$W/checks-b" --remote "$REM"
+  expect_status 1 refused
+  e=$(mkct "$REPO" "$T" 'an empty commit' "$F") && cr_git -C "$REPO" update-ref refs/heads/feat "$e" || fail "cannot make the commit"
+  m_merge --remote "$REM"
+  m_expect_refused
+  m_refs "$D" "$(mkc "$REPO" "$F" 'more' 'g.txt=more\n')"
+  m_merge --remote "$REM"
+  expect_status 0 merged
+  m_refs "$(mkct "$REPO" "$(treeof "$D")" 'an empty commit on the target' "$D")" "$F"
+  m_merge --remote "$REM"
+  expect_status 0 merged
+}
+
+# M55 (condition 6) as M38 for the branch commit: a listed signer's pass names the checks file of the merge and says that another command ran. By the
+# digest alone CI accepts it. The check before a landing by hand compares the steps, and says no with and without a remote.
+fx_M55() {
+  local dg k pa f
+  m_setup_k
+  mkremote || fail "mkremote failed"
+  mkchecks 'a true\n'; dg=$(digest "$CHECKS"); k=$(keydir "$T" "$D" "$dg" none)
+  gate run --commit "$F" --checks "$CHECKS"
+  expect_status 0 pass
+  m_check "$F" pass
+  pa=$(jget "$k/0001.pass.json" /runner/signer) || fail "the record names no signer"
+  plant_forged "$T" "$k" "$D/$dg/none/$pa" "$KEY" 'r["steps"][0]["command"] = "echo a"'
+  m_merger conforming
+  m_merge --ledger "$L2" --key "$KEY2" --remote "$REM"
+  m_expect_refused
+  expect_eq "$(m_ci "$F")" accepted "CI, given the digest alone"
+  expect_eq "$(m_ci_file "$F")" rejected "CI, given the checks file"
+  for f in "$FX"/forged/*; do cat "$f" > "$k/${f##*/}" || fail "cannot put the forged records into the ledger"; done
+  nohook all
+  m_merge
+  m_expect_refused
+  m_check "$F" invalid
 }

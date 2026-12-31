@@ -454,7 +454,7 @@ printf 'another message\n' > "$T/msg"; MSG=(--message-file "$T/msg"); again "$T/
 { [ "$RC" = 1 ] && word refused && [ "$M" != "$first" ] && [ "$(g rev-parse tgta)" = "$S1" ]; } && ok "and so it is with another message" || { no "another message (rc=$RC)"; shown; }
 # two commits in the ledger
 gate run --repo "$R" --ledger "$T/LA" --private-root "$PR" --key "$KEY" --profiles "$P" --checks "$T/other" --sandbox none --commit "$M" > /dev/null 2>&1; MSG=(); again "$T/merger"
-{ [ "$RC" = 1 ] && word refused && ! grep -q 'git update-ref' "$T/e" && grep -q 'A new commit on either branch' "$T/e"; } && ok "when the records name two commits it is refused, and the message has no command" || { no "two commits (rc=$RC)"; shown; }
+{ [ "$RC" = 1 ] && word refused && ! grep -q 'git update-ref' "$T/e" && grep -q 'any commit on the target' "$T/e"; } && ok "when the records name two commits it is refused, and the message has no command" || { no "two commits (rc=$RC)"; shown; }
 
 # a commit whose message was changed after its gate has the pass of the old one, and run and check say that CI looks for that one
 reworded=$(g commit-tree "$TREE_S1" -p "$B0" -m reworded)

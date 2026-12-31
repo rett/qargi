@@ -230,44 +230,12 @@ class Merge:
             return None
         S = others[0]
         if all(g.contains(c) for c in others):
-            return self.branch_tested(g, subjects, S, M, where)
+            return '%s has a record of the commit %s, which is part of the merge commit %s and has its tree and base (checks digest %s). This verb lands ' \
+                   'only a commit that it tested itself. The ways on are in docs/flow/gate.md, "When the source is up to date and was gated itself"' \
+                   % (where, S, M, min(subjects[S]))
         return '%s has a record of the commit %s, not of the merge commit %s, under the checks digest %s, and CI looks for the commit of every record. ' \
-               '%sThe ways on are in docs/flow/gate.md, "When the merge did not land". A new commit on either branch gives a new key' \
-               % (where, S, M, min(subjects[S]), first)
-
-    def branch_tested(self, g, subjects, S, M, where):
-        """other_commit for the commit S of an up-to-date branch, which is part of M. The refusal stands whatever goes wrong while this text is made."""
-        try:
-            why, c = self.landable(g, S, M)
-        except Exception as e:
-            why, c = 'What can be landed cannot be told now (%s)' % e, None
-        return '%s has a record of the commit %s, which is part of the merge commit %s and has its tree and base (checks digest %s). This verb lands only a ' \
-               'commit that it tested itself. %s%s. A new commit on either branch gives a new key' \
-               % (where, S, M, min(subjects[S]), why, ', so move the target to it: git update-ref %s %s %s' % (self.into, c, self.base) if c else
-                  '. The ways on are in docs/flow/gate.md, "When the source is up to date and was gated itself"')
-
-    def landable(self, g, S, M):
-        """(what is the case, the commit of S and M that has its pass under the checks and env of this call, or None)."""
-        CR, D = self.G.CR, g.key.digest
-        if g.remote is None:
-            res = CR.verify_key(g.ledger, g.key, g.trust, objects=self.repo.gr.subject)
-            if res.verdict == 'pass' and res.last.obj['subject']['commit'] == S:
-                return '%s has its pass under the checks of this call' % S, S
-            return 'The ledger has no pass of %s under the checks of this call (checks digest %s)' % (S, D), None
-        f = self.G.remote_fetch(self.repo, g.remote, g.tree)
-        names = CR.mirror_subject_commits(f.mirror, g.base, g.env, 'the record ref')
-        third = sorted(set(names) - {S, M})
-        if third:
-            return 'The record ref names the commit %s too, and CI looks for the commit of every record' % third[0], None
-        if not names:
-            return 'The record ref has no record of %s' % S, None
-        c = M if M in names else S
-        first = 'CI refuses %s while the record ref names %s. ' % (S, M) if c == M else ''
-        if self.repo.gr.ci(c, D, g.env, self.base, ref=f.tip)[0].accepted:
-            return first + 'CI accepts %s under the checks of this call' % c, c
-        digests = set().union(*names.values())
-        return first + 'CI does not accept %s under the checks of this call (checks digest %s)%s' \
-            % (c, D, '' if D in digests else '; the record ref has only records under other checks (checks digest %s)' % min(digests)), None
+               '%sThe ways on are in docs/flow/gate.md, "When the merge did not land". A commit that changes the content, or any commit on the target, ' \
+               'gives a new key' % (where, S, M, min(subjects[S]), first)
 
     def ledger_other(self, g, M):
         """other_commit over the records of the ledger under (T, O, env)."""
