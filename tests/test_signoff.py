@@ -7,6 +7,7 @@ import hermetic  # noqa: F401  (first: scrubs the caller's environment)
 import argparse
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -683,10 +684,13 @@ class Keep(Base):
 
     def test_in_qargis_own_repository_the_brief_names_what_decides_what_is_asked(self):
         self.feature("f", {"lib/feature.sh": "x\n", "lib/approvals.json": "{}\n", "lib/other.py": "x\n"})
-        for want, there in (("of qargi", False), ("GateState", False), ("A check that cannot run in your box is not run, not failed: name it and the reason. Never leave out a red result", True)):
+        for want, there in (("of qargi", False), ("GateState", False), ("A check that cannot run in your box is not run, not failed: name it and the reason. Never leave out a red result of a check that can run. A secret scan that did not run or did not pass is failed all the same.", True)):
             self.assertEqual(want in self.brief(), there, want)          # another project may have files of these names
         self.commit("the tool", {"bin/qargi": "x\n"})
-        self.assertIn("In this repository those are the tests that prepare a run (a box holds no second one) and the class GateState of tests/test_guard.py", self.brief())
+        self.assertIn("In this repository those are the tests that prepare a run or ask `qargi agent for` (a box holds no second one: member-sandbox-off) and the class ", self.brief())
+        name, path = re.search(r"and the class (\w+) of (tests/\w+\.py) ", self.brief()).groups()
+        with open(os.path.join(os.path.dirname(LIB), path), encoding="utf-8") as f:
+            self.assertRegex(f.read(), r"(?m)^class %s\(" % name)
         self.assertIn("Changed files of qargi that decide what is asked or finished: 3\n- bin/qargi\n- lib/approvals.json\n- lib/feature.sh\nSay for each of these whether", self.brief())
         for path in S.ASKS + S.FINISHES:
             self.assertTrue(os.path.isfile(os.path.join(os.path.dirname(LIB), path)), path)

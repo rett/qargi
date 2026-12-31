@@ -628,7 +628,7 @@ fi
 # directories of an apply carry the run's id in their names (apply-in.RUN-ID.XXXXXX holds the copy of the patches, apply-wt.RUN-ID.XXXXXX the worktree), so the ones
 # an apply that was killed leaves are attributed to their run by clean, and to none by `local clean --orphans`.
 apply_rec_file() { printf '%s/apply/%s.json' "$DA_STATE" "${1##*/}"; }   # RUN
-apply_mark() { json_update "$amark" '.steps = ((.steps + [$s]) | unique)' --arg s "$1"; }   # STEP
+apply_mark() { json_update "$amark" '.steps = ((.steps + [$s]) | unique)' --arg s "$1" || fail "the step $1 could not be recorded in $amark ($BRANCH was made at ${tip:0:12}): run qargi review apply again to finish it"; }   # STEP
 apply_marked() { jq -e --arg s "$1" '.steps | index($s) != null' "$amark" >/dev/null 2>&1; }
 # apply_record -> the steps after the branch is built: the journal line, the audit line, the scrub record, the `applied` file of the run (and of its saved copy), the
 # snapshot the run is compared against; the marker is `done` last. Reads RUN SRC SAVED BRANCH sha tip AUTH_LINE npatch amark (set by the apply, or from the marker).
@@ -671,7 +671,7 @@ apply_record() {
   ! apply_marker_ok "$SRC" || IFS= read -r aline < "$SRC/applied" || aline="$BRANCH $tip $(now)"
   apply_marker "$rec" "$aline" || die "could not record the apply in the saved copy $rec/applied: run qargi review apply again to finish it"
   apply_marker "$RUN" "$aline" || die "could not mirror apply in $RUN/applied: run qargi review apply again to finish it"
-  json_update "$amark" '.status = "done"'
+  json_update "$amark" '.status = "done"' || fail "$amark could not record that the apply is done ($BRANCH was made at ${tip:0:12}): run qargi review apply again to finish it"
   echo "next:"
   echo "  qargi feature merge NAME $BRANCH    (NAME: the feature this task belongs to)"
   echo "  qargi local clean $RUN${SAVED:+   (its directory is gone: once the work is merged, clean drops its record and the saved copy)}"
@@ -937,7 +937,11 @@ case $verb in
     fi
     if [ "$AUTH_MODE" = reset ]; then AUTH_LINE="author reset to $AUTH ($AUTH_SRC); member author recorded in the ref journal: $MEMBERS"
     else AUTH_LINE="author kept as the member's ($AUTH_SRC): $MEMBERS"; fi
-    json_update "$amark" '.status = "built" | .tip = $t | .auth_line = $a | .npatch = ($n | tonumber)' --arg t "$tip" --arg a "$AUTH_LINE" --arg n "${#patches[@]}"
+    json_update "$amark" '.status = "built" | .tip = $t | .auth_line = $a | .npatch = ($n | tonumber)' --arg t "$tip" --arg a "$AUTH_LINE" --arg n "${#patches[@]}" || {
+      g branch -D "$BRANCH" >/dev/null 2>&1 || true
+      rm -f "$amark" "$amark.lock"
+      fail "the apply could not be recorded in $amark; $BRANCH was removed, nothing else changed"
+    }
     npatch=${#patches[@]}
     apply_record;;
   *) usage_die "usage: qargi review check OUT [--allow-empty] [--lead] | qargi review save RUN [--force] < MESSAGE | qargi review apply RUN_DIR|--from-saved ID [--branch BRANCH] [--project P] | qargi review widen RUN_DIR --scope PATH [--scope PATH]... --why TEXT";;

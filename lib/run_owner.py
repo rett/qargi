@@ -188,14 +188,14 @@ def unusable():
             try:
                 read(os.path.join(d, name))
             except Unusable as e:
-                out.append(str(e))
+                out.append((os.path.join(d, name), str(e)))
     return out
 
 
 def reassign(run):
-    """The agents that let go now. Their files stay, marked, so that none comes back to this run or takes another."""
+    """The agents that let go now, whose files stay, marked, so that none comes back or takes another run; and whether one could not be marked."""
     if not directories(make=False):
-        return []
+        return [], False
     tied, doc, damaged = agents_of(run), holder(run), None
     if doc:
         path = half("agents", doc["agent"])
@@ -204,7 +204,7 @@ def reassign(run):
                 tied[path] = doc
         except Unusable:
             tied[path], damaged = doc, path                    # it named this run too: claim() writes it first
-    gone = []
+    gone, stays = [], False
     for path, doc in tied.items():
         if "released" not in doc:
             try:
@@ -212,9 +212,10 @@ def reassign(run):
             except Unusable:
                 if path != damaged:
                     raise
+                stays = True
             gone.append(doc["agent"])
     remove(half("runs", run))                                  # last: nobody takes the run before
-    return sorted(gone)
+    return sorted(gone), stays
 
 
 def forget(run):
@@ -253,15 +254,16 @@ def main(argv):
         if verb == "forget":                                   # RUN as it is written: the directory may be gone, or a link to another run by now
             forget(run)
             return 0
-        gone = reassign(os.path.realpath(run))
-        for what in unusable():
-            print("note: %s: its agent is refused in every run. qargi local reassign or clean of that agent's run settles it; else remove the file once the agent has ended" % what,
-                  file=sys.stderr)
+        gone, stays = reassign(os.path.realpath(run))
+        for path, what in unusable():
+            way = ("No reassign or clean settles that: remove the directory by hand once the agent has ended" if os.path.isdir(path) and not os.path.islink(path)
+                   else "While the file of that agent's run still names it, qargi local reassign or clean of that run settles it; else remove the file by hand once the agent has ended")
+            print("note: %s: its agent is refused in every run. %s" % (what, way), file=sys.stderr)
     except Unusable as e:
         print("the record of the agents and their runs: %s" % e, file=sys.stderr)
         return 1
     print("\n".join(gone), end="\n" if gone else "")
-    return 0
+    return 3 if stays else 0
 
 
 if __name__ == "__main__":
