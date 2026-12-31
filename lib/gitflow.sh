@@ -1182,8 +1182,9 @@ other_runs_warning() {
   common=$(git_common "$REPO") || return 0
   anc=" "; q=$$
   while [ -n "$q" ] && [ "$q" -gt 1 ]; do anc="$anc$q "; q=$(awk '/^PPid:/ {print $2}' "/proc/$q/status" 2>/dev/null); done
-  for p in /proc/[0-9]*; do
-    pid=${p#/proc/}
+  # one grep over the host's command lines instead of a process for each: every line suite_cmdline accepts holds this text
+  for p in $(LC_ALL=C grep -alF tests/run.sh /proc/[0-9]*/cmdline 2>/dev/null); do
+    p=${p%/cmdline}; pid=${p#/proc/}
     case $anc in *" $pid "*) continue;; esac
     suite_cmdline "$pid" || continue
     q=$(awk '/^PPid:/ {print $2}' "$p/status" 2>/dev/null)
