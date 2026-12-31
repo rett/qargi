@@ -177,8 +177,6 @@ def identity(gates, tiers):
     return "gates: " + "; ".join("%s=%s" % (g["name"], g["command"]) for g in sel) if sel else "gates: none"
 
 
-# ---- the CI scan
-
 def _indent(line):
     return len(line) - len(line.lstrip(" "))
 
@@ -208,7 +206,7 @@ def _scalar(v):
                 return None     # an escape: not read
             buf.append(c)
             i += 1
-        return None             # no closing quote on the line
+        return None
     if v[0] in "|>&*!{[%@`,?-" and not (v[0] == "-" and len(v) > 1 and v[1] not in " "):
         return None
     m = re.search(r"\s#", v)
@@ -230,7 +228,7 @@ def parse_jobs(text):
         return None
     i += 1
     jobs, jind, kind = [], None, None
-    cur = None   # the index of the job being read in jobs
+    cur = None
     while i < n:
         raw = lines[i]
         i += 1
@@ -241,7 +239,7 @@ def parse_jobs(text):
             return None
         ind = _indent(raw)
         if ind == 0:
-            break                       # the next top-level key ends `jobs:`
+            break
         if jind is None:
             jind = ind
         if ind == jind:
@@ -259,7 +257,7 @@ def parse_jobs(text):
         if cur is None or jobs[cur][2]:
             continue                    # inside a flow mapping of a job: not read
         if kind is None:
-            kind = ind                  # the indent of the keys of this job
+            kind = ind
         if ind == kind:
             m = re.match(r"name\s*:(?:\s+(.*))?$", s)
             if m:

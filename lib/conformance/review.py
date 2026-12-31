@@ -1,43 +1,6 @@
-"""The review of a pack directory: what the person reads before a provider, catalog or extension pack is stored, sealed or enabled, and
-the rules a pack must meet to be stored at all. Stdlib only; a library for lib/provider.py and lib/conformance/library.py (it does
-nothing when run).
+"""The review of a pack directory: what a person reads before a pack is stored, sealed or enabled, and the rules it must meet to be stored.
 
-  stage(src, dst)                 copy the regular files of src to dst (a new directory); symbolic links, special files and .git are not
-                                  copied and are returned as failures
-  scan(root, definition=None)     the review of a directory as a dict (below); definition is the pack's definition.json as a dict, when
-                                  it has one: the files it names as executables are then executables whatever their mode
-  lines(review, title)            the review as text, one line each
-  executables(review)             {path: sha256} of every executable of the review
-  policy(root)                    the text-only rules alone, as a list of failures: what a pack of any kind must meet (scan applies them too);
-                                  `python3 -I review.py policy DIR` prints them as FAIL lines (exit 1 when there is one), and `review.py vis` is vis() on
-                                  standard input, for a shell caller; for a file (a tool pack's JSON) it applies the same rules to the file and to every key and
-                                  string of its JSON
-  strings_problems(doc)           the failures for a parsed JSON document with a control, escape or bidi character in a key or a string, after the JSON
-                                  escapes are decoded ("\\u001b" in a file is plain ASCII, the string it decodes to is not): [message]
-  vis(text)                       text with control, escape, bidi and unpaired-surrogate characters written out (\\x1b, \\u202e): what is
-                                  printed for a person to read, so that nothing in a pack can move the cursor, hide a line or reorder text
-
-The rules (the owner's policy for what a pack may hold):
-  * Only text. A file with a NUL byte or invalid UTF-8, a file that starts with the magic of an executable (ELF, Mach-O, PE) or of an
-    archive or compressed file, is refused, whatever its name or mode. A pack bundles only examinable scripts; a vendor CLI is installed by
-    the user and named in the definition (the review lists it as "needs on PATH").
-  * No control characters: a file with a C0 or C1 control other than tab, newline and a carriage return before a newline, or with a bidi
-    control (U+202A-202E, U+2066-2069, U+200E, U+200F, U+061C), or a file name with any, is refused. Such a character can erase or hide a
-    line of the review or reorder text, so that what the person approves is not what is stored. The review is also printed through vis().
-  * No symbolic links; at most 200 files, 1 MB a file and 2 MB in all.
-  * Secrets (a token, a key) are refused; the review names the file and line, never the value.
-  * Flagged, not refused, so that the person reads them: network commands and URLs, writes outside the run directory, reads of
-    environment variables that look like secrets, eval/exec, scripts that fetch code and run it, base64 or hex blobs and very long lines
-    (opaque content). In the definition's data (definition.json) eval/exec is flagged only as code (a call, or an eval or exec of an
-    expansion), so the words of a command line or a note (`codex exec`) are not flags.
-An executable is a file with an executable mode, a shebang line, a script suffix, or one the definition names (adapter, renderer command,
-adapter verbs). The review lists each with its sha256, interpreter and first lines; the person approves them by name.
-
-The review dict: files [{path, size, sha256, exec, text}], executables [{path, sha256, why, interpreter, head}], fail [msg], warn [msg],
-urls [url], network ["path:line: text"], flags ["path:line: what"], secrets ["path:line"], needs_on_path [command], argv [text],
-env_pass [name] (the variables of the caller's environment the runtime's command receives; a credential-looking one is also a warning),
-home {env, dir, links: ["FROM as TO"]} or None (dispatch.home: the files of the user's home linked into each run's home, as the
-definition names them; never their content or where they resolve), bytes, count."""
+`review.py policy DIR` prints the failures (exit 1 when there is one); `review.py vis` is vis() on standard input."""
 import hashlib
 import json
 import os
@@ -61,8 +24,7 @@ NETWORK = re.compile(r"\b(curl|wget|nc|ncat|ssh|scp|sftp|telnet|ftp|rsync)\b|url
 FETCH_EXEC = re.compile(r"(curl|wget)[^|;&\n]*\|\s*(sudo\s+)?(sh|bash|zsh|python3?|perl|ruby|node)\b|(sh|bash|source|\.)\s+<\(\s*(curl|wget)|"
                         r"(exec|eval)\s*\(\s*[^)]*(urlopen|requests\.|httpx|\.read\(\))|base64\s+(-d|--decode)[^|\n]*\|\s*(sh|bash|python3?)")
 EVAL_EXEC = re.compile(r"(^|[^A-Za-z0-9_.])(eval|exec)\b\s*[(\s\"']|shell\s*=\s*True|os\.system\(")
-# in the definition's data (definition.json) `exec` and `eval` are words of a command line or of a note (`codex exec --json`): only a call,
-# eval or exec of an expansion ($VAR, $(...), `...`, also behind a JSON-escaped quote) and the shell= and os.system forms are code there
+# in definition.json `exec` and `eval` are words of a command line or a note (`codex exec --json`): only a call or an expansion is code there
 EVAL_EXEC_DATA = re.compile(r"(^|[^A-Za-z0-9_.])(eval|exec)\s*\(|(^|[^A-Za-z0-9_.])(eval|exec)\s+(\\?[\"'])?[$`]|shell\s*=\s*True|os\.system\(")
 DEFINITION = "definition.json"
 WRITES = re.compile(r">>?\s*(?!/dev/(null|stderr|stdout|fd/))(/|~|\$HOME|\$\{HOME\})|"
@@ -74,16 +36,14 @@ SECRET_NAME = re.compile(r"KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL")
 BLOB = re.compile(r"[A-Za-z0-9+/]{200,}={0,2}|\b[0-9a-fA-F]{128,}\b")
 
 
-# characters a reader's terminal or eye is moved by: C0 (but tab and newline) and C1 controls, DEL, bidi controls, line and paragraph
-# separators, and the unpaired surrogates a file name that is not UTF-8 has under os.walk
+# what moves a reader's terminal or eye; the surrogates are what os.walk gives for a file name that is not UTF-8
 _SHOW = re.compile("[\x00-\x08\x0b-\x1f\x7f-\x9f\u061c\u200e\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069\ud800-\udfff]")
 _BAD_TEXT = re.compile("[\x00-\x08\x0b-\x0c\x0e-\x1f\x7f-\x9f\u061c\u200e\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069]|\r(?!\n)")
 _BAD_NAME = re.compile("[\x00-\x1f\x7f-\x9f\u061c\u200e\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069\ud800-\udfff]")
 
 
 def vis(text):
-    """text with every control, escape, bidi or surrogate character written out (\\x1b, \\u202e, \\r), tab and newline kept: for anything printed
-    for a person to read, and to approve."""
+    """For anything a person reads to approve: no pack text can move the cursor, hide a line or reorder text."""
     if not isinstance(text, str):
         text = str(text)
     return _SHOW.sub(lambda m: "\\r" if m.group() == "\r" else "\\x%02x" % ord(m.group()) if ord(m.group()) < 256 else "\\u%04x" % ord(m.group()), text)
@@ -94,8 +54,7 @@ def sha256_bytes(b):
 
 
 def stage(src, dst):
-    """Copy the regular files and directories of src into the new directory dst (the executable bit kept, every other mode dropped).
-    Returns the failures: a symbolic link or a special file is not copied; .git and .pack.json are left out without a word."""
+    """Returns the failures: a symbolic link or a special file is not copied; .git and .pack.json are left out without a word."""
     bad = []
     os.makedirs(dst, mode=0o700)
     for dp, dns, fns in os.walk(src, followlinks=False):
@@ -124,7 +83,7 @@ def stage(src, dst):
 
 
 def _text_problem(raw):
-    """(is_text, why, content): why names what the bytes are when they are not text; content is the decoded text when they are."""
+    """(is_text, why, content)"""
     for magic, what in MAGICS:
         if raw.startswith(magic) and (magic != b"MZ" or b"\x00" in raw[:512]):
             return False, what, None
@@ -139,7 +98,7 @@ def _text_problem(raw):
 
 
 def _control(rel, content):
-    """The failure for the first control or bidi character of a text, or None. It names the line and the code point, never the character."""
+    """Names the line and the code point, never the character."""
     m = _BAD_TEXT.search(content)
     if not m:
         return None
@@ -149,10 +108,7 @@ def _control(rel, content):
 
 
 def policy(root):
-    """The text-only rules alone, for a pack of any kind (a skill's directory, say): [failure message]. A symbolic link or special file, a
-    file with a second name (a hard link), an empty directory, a file larger than MAX_FILE (it is not read, so what it holds is not known), a
-    file that is a binary, an archive or not UTF-8 text, a control or bidi character in a file or in its name. The count of files and the total
-    size are the caller's own rules."""
+    """The count of files and the total size are the caller's own rules."""
     out = []
     for dp, dns, fns in os.walk(root, followlinks=False):
         for d in dns:
@@ -191,10 +147,7 @@ def policy(root):
 
 
 def strings_problems(doc, limit=10):
-    """The failures for a parsed JSON document (a definition, a tool pack) that holds a control, escape, bidi or surrogate character in a key
-    or in a string, whether it was written raw or as a JSON escape (\\u001b): the bytes of a file can be plain ASCII and still decode to a
-    string that moves a reader's cursor, so the rule is applied to the parsed values. Tab and newline are refused too: a definition holds
-    one-line text. Each message names the place and the code point, never the character; at most limit are returned, then a count."""
+    """On the parsed values: a JSON escape is plain ASCII in the file and still decodes to a character that moves the cursor."""
     found = []
 
     def say(path, what, m):
@@ -223,7 +176,6 @@ def strings_problems(doc, limit=10):
 
 
 def _policy_file(path, label):
-    """The text-only rules for one file; when it is JSON, also strings_problems() of what it decodes to."""
     out = []
     try:
         with open(path, "rb") as f:
@@ -261,7 +213,6 @@ def _files(root):
 
 
 def _named(definition):
-    """{path: why} of the files a definition names as executables (paths as written; a path that escapes the pack is reported by scan)."""
     out = {}
 
     def add(v, why):
@@ -293,7 +244,6 @@ def _words(v):
 
 
 def needs_on_path(definition):
-    """The commands the definition runs that the pack does not bundle: the first word of a dispatch argv and of the session launch line."""
     out = []
     if not isinstance(definition, dict):
         return out
@@ -320,14 +270,12 @@ def _argv_text(definition):
 
 
 def _env_pass(definition):
-    """The variable names dispatch.env_pass lists (the caller's environment that the runtime's command receives), as written."""
     disp = definition.get("dispatch") if isinstance(definition, dict) and isinstance(definition.get("dispatch"), dict) else {}
     v = disp.get("env_pass")
     return [x for x in v if isinstance(x, str)] if isinstance(v, list) else []
 
 
 def _home(definition):
-    """dispatch.home as the definition writes it, names only: {env, dir, links: ["FROM as TO"]}, or None."""
     disp = definition.get("dispatch") if isinstance(definition, dict) and isinstance(definition.get("dispatch"), dict) else {}
     h = disp.get("home")
     if not isinstance(h, dict):
@@ -337,8 +285,7 @@ def _home(definition):
 
 
 def _home_link(l):
-    """One link of the run home as the review says it: "FROM as TO", and for a private link what it makes of the file (a copy, the paths it puts a placeholder
-    at, the path its expiry is read at, and the margin), so the owner approves a copy knowingly."""
+    """For a private link also what it makes of the copy, so the owner approves it knowingly."""
     text = "%s as %s" % (l.get("from"), l.get("to"))
     pv = l.get("private")
     if not isinstance(pv, dict):
@@ -436,7 +383,6 @@ def scan(root, definition=None):
 
 
 def _lines(rel, content, r, data=False):
-    """The flags of one file; data: the file is the definition's data, where an eval or exec is flagged only as code (EVAL_EXEC_DATA)."""
     eval_exec = EVAL_EXEC_DATA if data else EVAL_EXEC
     for i, ln in enumerate(content.splitlines(), 1):
         at = "%s:%d" % (rel, i)
@@ -466,8 +412,7 @@ def executables(review):
 
 
 def lines(review, title):
-    """The review as text: files, every executable with what it is, URLs, network commands, flagged constructs, what is needed on the PATH,
-    the argv templates, the files linked into the run home (names only), and the failures last. A failure line starts with FAIL."""
+    """A failure line starts with FAIL."""
     out = ["== review of %s" % title]
     out.append("files: %d, %d bytes" % (review["count"], review["bytes"]))
     for f in review["files"][:60]:

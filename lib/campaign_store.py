@@ -1,60 +1,7 @@
-"""Local campaign declarations on a trusted local filesystem.
+"""Local campaign declarations on a trusted local filesystem: Store(campaign).commit, show, check, log.
 
-Store(campaign) selects paths.state() once, lazily on the first operation.
-commit(document, create=True) creates revision 1. Otherwise commit requires
-expected_head='sha256:...'. show(revision=None), check(), and log(cursor=None,
-limit=50) inspect one selected head without locks or filesystem writes. Inputs
-are decoded Python documents from campaign_doc.decode, never source filenames.
-Results are ordinary campaign-report dictionaries. Error carries code, message
-and details with fixed diagnostics. Schema refusals retain their code and path.
-Every state operation refuses members through marshal_refs.in_member_run.
-Launch readers with python3 -B to suppress Python's import caches. The store
-imports all helpers up front and performs no imports during read operations.
-
-Only head.json publishes an object. Exact-current retries settle that head.
-Other stale expectations conflict without inspecting history. Object reuse
-verifies bytes and grants no committed membership. Successful writes report
-fsync-acknowledged, which describes syscall results without a power-loss claim.
-Failures distinguish candidate publication from pre-existing parent uncertainty.
-Publication describes the candidate's observed selection, including exact retries.
-It is not-assessed until classification under the writer lock, none after proving
-the candidate unselected, and visible after selecting or observing that candidate.
-An attempted head replacement with an unreconciled outcome reports unknown.
-The writer reconciles replacement errors under its held lock without repeating
-the effect or changing the selected head. Unknown and not-assessed failures grant
-no acceptance credit. Durability is a separate field. Visible or unknown failures
-report unknown durability. An unpublished child can have an uncertain parent.
-
-History proves selected-head ancestry on every request, including cursor pages.
-The total budget is 4096 predecessor edges across head to start, start to next
-and page entries. Each edge is charged once. Exhaustion returns no partial page.
-A cursor grants no proof credit. complete means this page reached revision 1.
-At most 4097 chain objects and two candidate lookups can be read, each bounded
-to 256 KiB, plus a 512-byte head. The conservative aggregate byte bound is
-4099 * 262144 + 512 = 1074528768 bytes per historical request. Memory retains
-a constant number of documents and at most 200 small summaries. Current reads
-and commits use at most two distinct objects and have no history-length limit.
-Log revision and findings describe the selected head. Entries, selected_start
-and cursor describe the historical page within that selected head's ancestry.
-Stray temporary files are ignored. Reads never repair, fsync or create state.
-
-Configured root aliases and trusted ancestors are resolved once. The root must
-be effective-user-owned and have no group/other write permissions. Descendants
-are descriptor-relative, no-follow, exact 0700 directories and 0600 single-link
-regular files. Existing permissions never change. Explicit creation durably
-links missing directories before publishing a head. One permanent nonblocking
-flock serializes each campaign. Writers check its named and held identity.
-Qualification assumes cooperating writers, atomic same-directory rename,
-directory fsync and local flock. Malicious same-user/root mutation and network
-filesystem behavior fall outside this boundary.
-Every operation requires readable and searchable ancestors through the configured
-root. Every write requires successful directory fsync through those ancestors to
-slash, including links left uncertain by earlier creation attempts. Ancestor
-failures carry an ancestor-access or ancestor-fsync stage with fixed diagnostics.
-Traverse-only ancestors and ancestor filesystems without directory fsync remain
-unsupported. The traced 16-large-object test measures instrumented fixture cost.
-It does not establish ordinary latency or qualify power loss or kernel EIO.
-"""
+Only head.json publishes an object. Reads take no lock and never write, repair or fsync; the verbs refuse members.
+It assumes cooperating writers, atomic rename in a directory, directory fsync and a local flock: no network filesystem."""
 import contextlib
 import errno
 import fcntl
@@ -72,7 +19,6 @@ MAX_HEAD_BYTES = 512
 MAX_HISTORY_EDGES = 4096
 MAX_PAGE = 200
 DEFAULT_PAGE = 50
-# Envelope root, five keys and four header scalar values surround the document.
 _REVISION_HEADER_VALUES = 10
 _FLAGS = os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK
 _CURSOR = re.compile(r"v1:([0-9a-f]{64}):([0-9a-f]{64})")
@@ -98,8 +44,6 @@ _MESSAGES = {
 
 
 class Error(Exception):
-    """A refusal with safe diagnostics and structured outcome details."""
-
     def __init__(self, code, *, message=None, **details):
         self.code = code
         self.message = message or _MESSAGES[code]
@@ -324,7 +268,7 @@ class _Session:
             os.fsync(parent)
         os.fsync(self.campaigns)
         os.fsync(self.root)
-        # A retry must also settle a previously uncertain configured-root link.
+        # A retry must also settle a configured-root link left uncertain.
         self.settle_ancestors()
 
     def settle_links(self):
@@ -406,8 +350,6 @@ def _candidate(parent, document):
 
 
 class Store:
-    """One campaign, with explicit commit/show/check/log entry points."""
-
     def __init__(self, campaign):
         _need(type(campaign) is str and doc.UUID.fullmatch(campaign) is not None
               and campaign != "00000000-0000-0000-0000-000000000000", "identity")
@@ -445,12 +387,7 @@ class Store:
                     durability="not-assessed")
 
     def commit(self, document, *, create=False, expected_head=None):
-        """Publish a deterministic child or settle an exactly current retry.
-
-        Error.details always includes publication and durability for a commit.
-        A failed parent settle also includes parent_durability='unknown'.
-        No stale candidate receives credit for appearing further down history.
-        """
+        """Publishes a child, or settles a retry that is exactly the current head; Error.details always has publication and durability."""
         publication = "not-assessed"
         parent_settling = False
         try:
@@ -510,9 +447,7 @@ class Store:
                             os.replace(temporary, "head.json", src_dir_fd=session.campaign,
                                        dst_dir_fd=session.campaign)
                         except OSError:
-                            # POSIX excludes EIO from rename's unchanged-destination
-                            # guarantee. Observe once under the held writer authority.
-                            # https://man7.org/linux/man-pages/man3/rename.3p.html
+                            # After EIO rename does not guarantee an unchanged destination: observe once, under the held lock.
                             try:
                                 session.lock_check()
                                 observed = session.head()
@@ -555,7 +490,6 @@ class Store:
             raise
 
     def show(self, revision=None):
-        """Return a current document or prove a historical document's ancestry."""
         _need(revision is None or _is_digest(revision), "schema")
         with self._session() as session:
             head = session.head()
@@ -574,7 +508,6 @@ class Store:
             return result
 
     def check(self):
-        """Validate the current snapshot and its transition from its parent."""
         with self._session() as session:
             head = session.head()
             if head is None:
@@ -618,12 +551,7 @@ class Store:
         return current
 
     def log(self, *, cursor=None, limit=DEFAULT_PAGE):
-        """Buffer a bounded page and prove its start and entries from one head.
-
-        The cursor is v1:<start hex>:<next hex>. Every page independently proves
-        membership. A returned cursor does not certify its next object exists.
-        The next request must verify it. No page consumption is authenticated.
-        """
+        """The cursor is v1:<start hex>:<next hex>; it proves nothing, so each page proves its membership again."""
         try:
             _need(type(limit) is int and 1 <= limit <= MAX_PAGE, "bounds")
             _need(cursor is None or (type(cursor) is str and _CURSOR.fullmatch(cursor)), "cursor")
