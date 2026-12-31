@@ -3,7 +3,7 @@
   python3 tests/prepared_run.py KEEP QARGI local prepare ARGS...
 
 Prints what the prepare printed and ends as it did. KEEP is a directory of the test. The input is everything but the slug: the arguments, the environment, the
-files of HOME and QARGI_CONF, the lead's state without its runs, the refs, worktrees, changes and configuration of the repository, and the tool and the stand-ins on
+files of HOME and QARGI_CONF, the lead's state without what it holds of other runs, the refs, worktrees, changes and configuration of the repository, and the tool and the stand-ins on
 PATH when they are the test's own. The first prepare of an input runs, and what it made is kept as it was then. A later one gets a run with a name, TMP, identity,
 generation and times of its own, made from the kept files: every path, slug and number a record holds names the new run, its directories by their own inode and
 creation time, as attempts.py checks them. A prepare that fails, one of a URL or of a command runtime, and one that changed anything else in the state is not kept.
@@ -26,6 +26,8 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE.parent / "lib")]
 REGISTRY = "local-runs.jsonl"
+# what the state holds of other runs, which prepare only adds to or never opens
+OTHER_RUNS = ("attempts", "runs", REGISTRY, REGISTRY + ".lock", "runs-kept", "runs-archive", "apply", "scrub", "audit.log", "audit.log.lock")
 
 
 def listing(top, skip=()):
@@ -48,7 +50,7 @@ def git(repo, *args):
 
 
 def state_rest(state):
-    return listing(state, ("attempts", "runs", REGISTRY, REGISTRY + ".lock"))
+    return listing(state, OTHER_RUNS)
 
 
 def fingerprint(args, repo, state):
