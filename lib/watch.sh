@@ -16,11 +16,12 @@ case $warn in ''|*[!0-9]*) usage_die "--warn is a whole percent (0 turns it off)
 interval=${QARGI_WATCH_INTERVAL:-30}
 case $interval in ''|*[!0-9.]*|.|*.*.*) die "QARGI_WATCH_INTERVAL is a number of seconds";; esac
 
-start=$(date +%s); seen_running=
+start=$(date +%s); seen_running=; why=-
+limit() { [ $(( $(date +%s) - start )) -lt "$max" ] || { echo "QARGI WATCH $sid timeout $why"; exit 2; }; }
 while :; do
   if ! s=$(ant beta:sessions retrieve --session-id "$sid" 2>/dev/null); then
     ant auth status >/dev/null 2>&1 || { echo "QARGI WATCH $sid auth"; exit 3; }
-    sleep "$interval"; continue
+    limit; sleep "$interval"; continue
   fi
   st=$(jq -r .status <<<"$s"); why=$(jq -r '.stop_reason.type // "-"' <<<"$s")
   [ "$st" = running ] && seen_running=1
@@ -39,8 +40,6 @@ while :; do
       echo "QARGI WATCH $sid budget_tight $cost/$lim"; exit 4
     fi
   fi
-  if [ "$elapsed" -ge "$max" ]; then
-    echo "QARGI WATCH $sid timeout $why"; exit 2
-  fi
+  limit
   sleep "$interval"
 done

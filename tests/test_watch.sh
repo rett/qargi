@@ -12,7 +12,9 @@ cat > "$T/bin/ant" <<'EOS'
 #!/usr/bin/env bash
 case $1 in
   auth) exit 0;;
-  beta:sessions) jq -nc --arg c "$(cat "$FAKE/cost")" --arg st "$(cat "$FAKE/status")" '{status:$st,usage:{list_cost:{amount:$c}},budget:{max_list_cost:{amount:"3000"}}}';;
+  beta:sessions) [ ! -e "$FAKE/unread" ] || exit 1
+    jq -nc --arg c "$(cat "$FAKE/cost")" --arg st "$(cat "$FAKE/status")" '{status:$st,usage:{list_cost:{amount:$c}},budget:{max_list_cost:{amount:"3000"}}}'
+    [ ! -e "$FAKE/then" ] || mv "$FAKE/then" "$FAKE/status";;
 esac
 EOS
 chmod 755 "$T/bin/ant"; export PATH=$T/bin:$PATH
@@ -27,4 +29,7 @@ echo 2900 > "$FAKE/cost"; out=$(timeout 20 bin/qargi watch sesn_x --warn 95 60 2
 [ "$rc" = 4 ] && ok "--warn takes another percent, and the options can come in any order" || no "warn 95: rc=$rc $out"
 out=$(QARGI_WATCH_INTERVAL=soon timeout 20 bin/qargi watch sesn_x 60 2>&1); rc=$?
 [ "$rc" != 0 ] && [ "$rc" != 124 ] && grep -q 'QARGI_WATCH_INTERVAL is a number' <<<"$out" && ok "a poll interval that is not a number is refused" || no "interval: rc=$rc $out"
+touch "$FAKE/unread"; out=$(timeout 20 bin/qargi watch sesn_x 1 2>&1); rc=$?
+[ "$rc" = 2 ] && [ "$out" = "QARGI WATCH sesn_x timeout -" ] && ok "a session that cannot be read while the sign-in is valid ends the watch at its limit" || no "unread: rc=$rc $out"
+rm "$FAKE/unread"
 rm -rf "$T"; exit $fail
