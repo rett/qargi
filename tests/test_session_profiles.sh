@@ -1,12 +1,5 @@
 #!/usr/bin/env bash
-# Sessions of the two cloud bases (<project>-worker, <project>-reviewer) started and driven for a role and a profile:
-#   qargi start|send <project>-worker|-reviewer --role ROLE [--profile P] [--opt-in] --asked "..."
-# The session is created with agent_with_overrides (the full model object and the system prompt rendered from qargi's own
-# files), the deployment's environment, resources, vaults and budget are copied, the repository credential travels on
-# stdin only, a reviewer needs the project's acceptance of the missing read-only barrier, and an idle session is reused only
-# for the same role, profile, model and effort. The legacy role instances (<project>-build ...) start exactly as before.
-# Hermetic, offline: a fake `ant`, and a copy of the tool whose descriptor has the per-dispatch overrides verified (the
-# shipped one has not, so the checkout itself refuses a start of the base). Run: tests/test_session_profiles.sh
+# qargi start|send of the two cloud bases for a role and profile; hermetic (fake ant, a copy of the tool). Run: tests/test_session_profiles.sh
 set -u
 cd "$(dirname "$0")/.." || exit 1
 # shellcheck source=hermetic.sh
@@ -24,14 +17,13 @@ TOOL=$T/tool; mkdir -p "$TOOL"
 copy_tool "$SRC" "$TOOL"
 SHIPT=$T/ship; mkdir -p "$SHIPT"
 copy_tool "$SRC" "$SHIPT"
-# the checkout once had the cloud overrides unverified; the copy keeps that state so the fallback to the role instances stays tested
+# the copy keeps the overrides unverified so the fallback to the role instances stays tested
 jq '.capabilities.per_dispatch_model_override.verified_on = null
   | .capabilities.per_dispatch_effort_override.verified_on = null' "$SRC/lib/providers/claude-platform.json" > "$T/cp.json" && mv "$T/cp.json" "$SHIPT/lib/providers/claude-platform.json"
 SHIP=$SHIPT/bin/qargi; YES=$TOOL/bin/qargi
 jq '.capabilities.per_dispatch_model_override.verified_on = "2026-10-31"
   | .capabilities.per_dispatch_effort_override.verified_on = "2026-10-31"' "$SRC/lib/providers/claude-platform.json" > "$T/cp.json" && mv "$T/cp.json" "$TOOL/lib/providers/claude-platform.json"
 
-# the fake ant: logs its arguments, answers a deployment, keeps the body of every session create and numbers the sessions
 cat > "$T/bin/ant" <<'EOS'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "$FAKE/ant.log"
@@ -57,7 +49,7 @@ chmod 755 "$T/bin/ant"; export PATH=$T/bin:$PATH
 
 TOKEN=ghp_TESTTOKEN0123456789abcdefXYZ
 printf '%s\n' "$TOKEN" > "$T/secrets/tok"; chmod 600 "$T/secrets/tok"
-# alpha: private repository (a credential); beta: public (none)
+
 for p in alpha beta; do
   jq -n --arg p "$p" --arg f "$([ "$p" = alpha ] && echo "$T/secrets/tok")" '{schema:1,project:$p,repo:{url:"https://github.com/example/\($p)",credential_file:$f,long_lived:["main"]},
     roles:{build:{base:"main",push:{mode:"none"},model:"claude-sonnet-5-5",effort:"high",apt:[],skills:[]}},
@@ -72,7 +64,6 @@ n_creates() { ls "$FAKE"/body.*.json 2>/dev/null | wc -l; }
 trk() { jq -r --arg s "$1" ".[\$s] | ($2)" "$T/s/sessions.json"; }
 S=claude-sonnet-5-5; H=claude-haiku-5-5
 
-# --- the body of a worker session, from the dry run (alpha has a credential)
 body=$(QARGI_DRY_RUN=1 "$YES" start alpha-worker --role build --asked "start the build base" 2>"$T/err"); rc=$?
 [ $rc = 0 ] && jq -e . <<<"$body" >/dev/null 2>&1 && ok "dry run: start alpha-worker --role build prints a JSON body" || no "dry run (rc=$rc): $body $(cat "$T/err")"
 jq -e '.agent.type == "agent_with_overrides" and .agent.id == "agent_01" and .agent.version == 3' <<<"$body" >/dev/null && ok "the agent is agent_with_overrides, with the deployment's agent id and version" || no "agent: $(jq -c .agent <<<"$body")"
@@ -95,7 +86,6 @@ jq -e '.agent.model == {id: "claude-sonnet-5-6", effort: "low"}' <<<"$body" >/de
 body=$(QARGI_DRY_RUN=1 "$YES" start beta-worker --role tw --asked "no credential" 2>&1)
 jq -e '.resources | map(.type) == ["memory_store"]' <<<"$body" >/dev/null && ok "a project with no credential mounts no repository" || no "beta resources: $(jq -c .resources <<<"$body" 2>/dev/null || echo "$body")"
 
-# --- the reviewer is refused until the project accepts that cloud has no read-only barrier
 out=$(QARGI_DRY_RUN=1 "$YES" start alpha-reviewer --role review --asked "review" 2>&1); rc=$?
 { [ $rc = 2 ] && grep -q "qargi provider accept claude-platform --surface cloud --no-barrier --project alpha --asked" <<<"$out"; } && ok "start alpha-reviewer: refused (exit 2) with the accept command" || no "reviewer without acceptance (rc=$rc): $out"
 out=$("$YES" send alpha-reviewer "review it" --role review --label rv --new --asked "review" 2>&1); rc=$?
@@ -110,7 +100,6 @@ out=$(QARGI_DRY_RUN=1 "$YES" start alpha-reviewer --role review --profile resear
 { [ $rc = 2 ] && grep -q 'opt-in' <<<"$out"; } && ok "an opt-in profile needs --opt-in" || no "researcher (rc=$rc): $out"
 QARGI_DRY_RUN=1 "$YES" start alpha-reviewer --role review --profile researcher --opt-in --asked "research" 2>&1 | jq -e '.agent.model.id == "claude-fable-5-2"' >/dev/null && ok "--opt-in passes it on" || no "researcher with --opt-in"
 
-# --- the role must belong to the base's class, the base must be usable, and the options are for bases
 out=$(QARGI_DRY_RUN=1 "$YES" start alpha-worker --role review --asked "x" 2>&1); rc=$?
 [ $rc != 0 ] && grep -q "read-only class" <<<"$out" && ! jq -e . <<<"$out" >/dev/null 2>&1 && ok "a read-only role on the worker base is refused" || no "review on worker (rc=$rc): $out"
 out=$(QARGI_DRY_RUN=1 "$YES" start alpha-reviewer --role build --asked "x" 2>&1); rc=$?
@@ -127,7 +116,6 @@ out=$(QARGI_DRY_RUN=1 "$SHIP" start alpha-worker --role build --asked "x" 2>&1);
 { [ $rc = 2 ] && ! jq -e . <<<"$out" >/dev/null 2>&1 && grep -q 'cannot set the model and effort per dispatch' <<<"$out" && ! grep -q 'alpha-build' <<<"$out"; } && ok "the shipped tool (overrides unverified): the base is refused, with the reason, and no role instance takes its place" || no "unverified base (rc=$rc): $out"
 [ "$(n_creates)" = 0 ] && ok "none of these created a session" || no "a refused start created a session"
 
-# --- really creating: the body goes to ant on stdin only, the session is tracked with its role, profile, model and effort
 : > "$FAKE/ant.log"
 out=$("$YES" send alpha-worker "do the build" --role build --label first --new --asked "build it" 2>&1); rc=$?
 [ $rc = 0 ] && [ "$(n_creates)" = 1 ] && ok "send --new creates one session" || no "send --new (rc=$rc, creates=$(n_creates)): $out"
@@ -141,7 +129,6 @@ SH=$(printf '%s' "$(agent_prompt build alpha)" | sha256sum | cut -c1-16)
 [ "$(trk sesn_1 .label)" = first ] && [ "$(trk sesn_1 .budget)" = 500 ] && grep -q 'sessions:events send --session-id sesn_1' "$FAKE/sent.log" && ok "the task was sent to the new session, which has its label and budget" || no "send after create: $(trk sesn_1 '[.label,.budget]|join(" ")')"
 [ "$(trk sesn_1 .asked)" = "build it" ] && ok "tracker keeps the usual fields" || no "asked"
 
-# --- reuse: only for the same role, profile, model and effort (a finished session is idle again once status has read it)
 "$YES" status >/dev/null 2>&1
 : > "$FAKE/sent.log"
 out=$("$YES" send alpha-worker "again" --role build --label second --asked "again" 2>&1); rc=$?
@@ -163,11 +150,9 @@ out=$("$YES" send alpha-worker "x" --role write --label fifth --session sesn_1 -
 jq '.sesn_1 |= del(.role)' "$T/s/sessions.json" > "$T/x.json" && mv "$T/x.json" "$T/s/sessions.json"
 out=$("$YES" send alpha-worker "x" --role build --label sixth --session sesn_1 --asked "x" 2>&1); [ $? != 0 ] && grep -q 'was not started for' <<<"$out" && ok "a session with no recorded role is not reused for a base" || no "untracked role reused"
 
-# --- the reviewer, created for real (accepted above)
 out=$("$YES" send alpha-reviewer "review it" --role review --profile auditor --label rv --new --asked "review" 2>&1); rc=$?
 [ $rc = 0 ] && [ "$(trk sesn_3 .role)" = review ] && [ "$(trk sesn_3 .profile)" = auditor ] && [ "$(trk sesn_3 .model)" = "$H" ] && [ "$(trk sesn_3 .effort)" = low ] && ok "a reviewer session is tracked with role review, profile auditor, haiku, low" || no "reviewer create (rc=$rc): $out"
 
-# --- the legacy instances start exactly as before (golden: the body ant receives, the token being the credential's)
 want=$(jq -nS --arg t "$TOKEN" '{agent: {id: "agent_01", type: "agent", version: 3}, environment_id: "env_01", vault_ids: ["vlt_01"],
   resources: [{type: "memory_store", memory_store_id: "memstore_01", access: "read_write"},
               {type: "github_repository", url: "https://github.com/example/alpha", authorization_token: $t}],
@@ -181,8 +166,6 @@ got=$(jq -S . "$FAKE/body.$last.json" 2>&1)
 [ "$got" = "$want" ] && ok "legacy start: the request body is unchanged" || { no "legacy golden"; diff <(echo "$want") <(echo "$got") | head -10; }
 [ "$(trk "sesn_$last" .instance)" = alpha-build ] && [ "$(trk "sesn_$last" .role)" = null ] && [ "$(trk "sesn_$last" .prompt_sha)" = null ] && ok "and it is tracked with no role fields, as before" || no "legacy tracker row"
 
-# --- a runtime of the pack library on the cloud surface (data and a sealed adapter; there is no file for it in lib/providers): the base
-# session is built by its adapter, which runs as a private copy of the sealed pack that is removed afterwards
 mkdir -p "$T/tmp" "$T/ext/fc"; export TMPDIR=$T/tmp
 cat > "$T/ext/fc/adapter" <<'EOS'
 #!/bin/sh

@@ -3,18 +3,17 @@
 lead_usage. Each answers as the script did (exit status, standard output and standard error), its bytecode is cached where the script's never was,
 and the verbs that use them stay under their startup ceilings (tests/startup-budget.txt). Offline.
 Run: python3 tests/test_startup_modules.py"""
-import hermetic  # noqa: F401  (first: scrubs the caller's environment)
+import hermetic
 import json, os, re, shutil, subprocess, sys, time, unittest
 
 from test_startup import BUDGET, LIB, ROOT, RUNS, VERBS, GuardTool, base_env, median_ms, read_budget
 
 
 class VerbTool(GuardTool):
-    """The tool as an installation leaves it (lib/ compiled) with a project, a repository, a member and an open feature, to time a verb in."""
 
     def __init__(self):
         super().__init__()
-        for d in ("roles", "agents", "catalog", "contract", "provision", "methodologies", "canon"):      # what the verbs read besides bin/ and lib/
+        for d in ("roles", "agents", "catalog", "contract", "provision", "methodologies", "canon"):
             shutil.copytree(os.path.join(ROOT, d), os.path.join(self.t, d), ignore=shutil.ignore_patterns("__pycache__"))
         shutil.copy(os.path.join(ROOT, "VERSION"), os.path.join(self.t, "VERSION"))
         self.conf, self.state, self.repo = (os.path.join(self.t, x) for x in ("conf", "state", "repo"))
@@ -35,8 +34,6 @@ class VerbTool(GuardTool):
 
 
 class PyMod(unittest.TestCase):
-    """provider, marshal_store, help, gates and lead_usage are imported by bin/qargi and by pymod (lib/lib.sh), as the guard is (python compiles a
-    script on every run and caches only what it imports), and everything the script did is what they still do."""
     MODULES = ("provider", "marshal_store", "help", "gates", "lead_usage")
 
     def setUp(self):
@@ -83,8 +80,6 @@ class PyMod(unittest.TestCase):
                 ("marshal_store",), ("marshal_store", "--help"), ("marshal_store", "status", *self.lead, "--repo", self.repo, "--ttl", "15", "--brief", "--no-fetch")]
 
     def test_pymod_answers_as_the_script_did(self):
-        """The same exit status, standard output and standard error as `python3 -I lib/MODULE.py ARGS`, for every module, the verbs that fail and the
-        usage a missing argument gets (gates takes the whole argv, the others take it without the name)."""
         seen = set()
         for case in self.cases():
             a, b = self.pymod(*case), self.script(*case)
@@ -96,7 +91,6 @@ class PyMod(unittest.TestCase):
         self.assertEqual(self.pymod("provider", "show", "nosuch").returncode, 1)
 
     def test_the_dispatcher_answers_as_the_script_did(self):
-        """bin/qargi help, completion and provider: the same as the scripts printed (the dispatcher adds the project it infers to the provider verbs)."""
         env = self.env()
         for argv, script in ((["help", "role"], ("help", "show", "role")), (["help"], ("help", "show")), (["role", "--help"], ("help", "show", "role")),
                              (["role", "list", "--help"], ("help", "show", "role", "list")), (["__complete", "role", ""], ("help", "complete", "role", "")),
@@ -105,7 +99,7 @@ class PyMod(unittest.TestCase):
             a = subprocess.run([self.tool.bin, *argv], capture_output=True, text=True, stdin=subprocess.DEVNULL, cwd=self.tool.t, env=env)
             b = self.script(*script, env=env)
             self.assertEqual((a.returncode, a.stdout, a.stderr), (b.returncode, b.stdout, b.stderr), argv)
-        r = subprocess.run([self.tool.bin], capture_output=True, text=True, stdin=subprocess.DEVNULL, cwd=self.tool.t, env=env)    # the dispatcher's usage: help show on stderr, exit 2
+        r = subprocess.run([self.tool.bin], capture_output=True, text=True, stdin=subprocess.DEVNULL, cwd=self.tool.t, env=env)
         self.assertEqual((r.returncode, r.stdout, r.stderr), (2, "", self.script("help", "show").stdout))
 
     def test_the_two_texts_agree(self):
@@ -120,7 +114,6 @@ class PyMod(unittest.TestCase):
         self.assertIn("import sys", texts[0])
 
     def test_they_are_imported_so_their_bytecode_is_cached(self):
-        """Run with bytecode allowed, pymod leaves the compiled form of each module next to the source (a script never gets one)."""
         self.assertEqual(self.pycs(), [])
         for module in self.MODULES:
             self.assertEqual(self.script(module, "--help").returncode in (0, 2), True)
@@ -131,7 +124,6 @@ class PyMod(unittest.TestCase):
         self.assertEqual(got & set(self.MODULES), set(self.MODULES), "a module was not imported: its bytecode was not cached")
 
     def test_the_lifecycle_calls_import_their_module(self):
-        """lc and lc_lock (lib/lib.sh) start lib/attempts.py the same way: they answer as the script did, and leave its compiled form."""
         def sh(code, *args):
             return subprocess.run(["bash", "-c", '. "$0/lib/lib.sh"; ' + code, self.tool.t, *args], capture_output=True, text=True, stdin=subprocess.DEVNULL,
                                   cwd=self.tool.t, env=self.env())
@@ -145,7 +137,6 @@ class PyMod(unittest.TestCase):
             self.assertEqual(re.findall(r".*python3 .*attempts\.py.*", f.read()), [], "a lifecycle call starts the module as a script")
 
     def test_compiled_by_the_installer_they_run_from_the_bytecode(self):
-        """install.sh --user and qargi upgrade compile lib/ (compileall); the modules then load that bytecode and do not compile again."""
         self.tool.compile()
         before = {n: os.stat(os.path.join(self.tool.lib, "__pycache__", n)).st_mtime_ns for n in self.pycs()}
         for case in (("help", "show"), ("provider", "list"), ("gates",), ("lead_usage", "--help"), ("marshal_store", "--help")):
@@ -165,8 +156,6 @@ class PyMod(unittest.TestCase):
 
 class Ceilings(unittest.TestCase):
     def test_the_verbs_against_their_ceilings(self):
-        """`qargi agent for build` (a member's tier, four of the large modules) and `qargi marshal status --brief --no-fetch` (the lead's polling), from a tool
-        whose lib/ is compiled, with a project, a member and an open feature: the median of RUNS runs; over the ceiling it warns, as for role list."""
         with open(BUDGET) as f:
             budget = read_budget(f.read())
         tool = VerbTool()

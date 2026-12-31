@@ -1,21 +1,18 @@
 #!/usr/bin/env python3
-"""lib/procenv.py: the helpers several modules share to start a child process (clean_path, child_env) and the modules that use them
-(lib/env_check.py, lib/env_apply.py, lib/local_run.py, lib/tools.py). Offline; no project, no network.
-Run: python3 tests/test_procenv.py"""
-import hermetic  # noqa: F401  (first: scrubs the caller's environment)
+"""lib/procenv.py and the modules that start child processes with it."""
+import hermetic
 import hashlib, json, os, shutil, signal, socket, subprocess, sys, tempfile, time, unittest
 from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LIB = os.path.join(ROOT, "lib")
 sys.path.insert(0, LIB)
-import procenv as PE  # noqa: E402
+import procenv as PE
 
 LONG = "/usr/local/bin:/usr/bin:/bin"
 
 
 def with_path(value):
-    """The caller's environment with PATH set to value (None: unset)."""
     env = {k: v for k, v in os.environ.items() if k != "PATH"}
     if value is not None:
         env["PATH"] = value
@@ -80,7 +77,7 @@ class ChildEnv(unittest.TestCase):
         import env_apply
         with mock.patch.dict(os.environ, {"TZ": "UTC", "LANG": "de_DE.UTF-8", "SECRET_X": "hunter2", "GOPATH": "/g"}):
             env = env_apply.child_env()
-        self.assertEqual((env["TZ"], env["LANG"]), ("UTC", "de_DE.UTF-8"))      # passed on as they are, not fixed
+        self.assertEqual((env["TZ"], env["LANG"]), ("UTC", "de_DE.UTF-8"))
         self.assertTrue(set(env) <= set(env_apply.KEEP) | {"PATH"})
 
 
@@ -241,8 +238,7 @@ class Git(unittest.TestCase):
         rc, out, err = PE.git("status", env={"PATH": "/nonexistent"})
         self.assertEqual((rc, out), (None, ""))
         self.assertTrue(err)
-        # git is killed at the timeout, the alias it started (a shell that becomes `sleep 5`) is not: the alias writes its pid, and the
-        # test ends it, whatever the outcome, so no process is left running after the test
+        # the timeout kills git, not the alias it started (`sleep 5`): the alias writes its pid and the test ends it
         pidfile = os.path.join(self.t, "alias.pid")
         self.addCleanup(self.end_alias, pidfile)
         rc, out, err = PE.git("s", repo=self.repo, config=("alias.s=!echo $$ > '%s'; exec sleep 5" % pidfile,), timeout=0.2)
@@ -251,13 +247,12 @@ class Git(unittest.TestCase):
 
     @staticmethod
     def end_alias(pidfile):
-        """Ends the process the alias of the test above left behind: waits (up to 3 s) for the pid it writes, then kills it."""
         for _ in range(60):
             if os.path.exists(pidfile) and os.path.getsize(pidfile):
                 break
             time.sleep(0.05)
         else:
-            return          # the alias never ran (git was stopped first): nothing was left
+            return
         try:
             os.kill(int(open(pidfile).read()), signal.SIGKILL)
         except (ProcessLookupError, ValueError):
@@ -276,11 +271,10 @@ class Git(unittest.TestCase):
         gd = os.path.join(self.repo, ".git")
         self.assertEqual(tools.git("rev-parse", "--git-dir", git_dir=gd)[:2], (0, gd))
         self.assertIsNone(tools.submodule_state(self.repo, "vendor/x"))
-        self.assertIs(tools.submodule_state(self.t, "vendor/x"), False)       # not a git work tree
+        self.assertIs(tools.submodule_state(self.t, "vendor/x"), False)
 
 
 def defined_in(name, *funcs):
-    """The names of funcs that the source file lib/NAME.py defines at the top level."""
     import ast
     with open(os.path.join(LIB, name + ".py")) as f:
         tree = ast.parse(f.read())

@@ -1,9 +1,5 @@
 #!/usr/bin/env bash
-# qargi canon audit: who wrote under which role folder. The role of a session comes from its title
-# <project>-<role>-..., except for a session of a cloud base (<project>-worker, <project>-reviewer): its title carries the
-# base's name, so the role is read from the local session tracker row of that session id. A session with no row, or a row
-# without a role, is not attributed (never guessed) and the audit says so once. Hermetic, offline: a fake `ant`.
-# Run: tests/test_canon_audit.sh
+# qargi canon audit: a session's role comes from its title, or for a cloud base from the tracker row; never guessed. Run: tests/test_canon_audit.sh
 set -u
 cd "$(dirname "$0")/.." || exit 1
 # shellcheck source=hermetic.sh
@@ -16,7 +12,6 @@ unset QARGI_PROJECT
 mkdir -p "$HOME" "$T/c/projects" "$T/s" "$T/bin" "$FAKE"
 trap 'rm -rf "$T" "$HERMETIC"' EXIT
 
-# sessions: id, title, and the writes of each (path, operation)
 cat > "$FAKE/titles" <<'EOS'
 sesn_1 alpha-worker-fix-parser
 sesn_2 alpha-worker-fix-docs
@@ -54,7 +49,7 @@ jq -n '{schema:1,project:"alpha",repo:{url:"https://github.com/example/alpha",lo
   roles:{build:{base:"main",push:{mode:"none"},model:"claude-sonnet-5-5",effort:"high",apt:[],skills:[]},
          write:{base:"main",push:{mode:"none"},model:"claude-sonnet-5-5",effort:"high",apt:[],skills:[]}},
   memory:{memory_store:"memstore_01"},budget_cents:500}' > "$T/c/projects/alpha.json"
-# the local tracker: rows keyed by session id; sesn_3 has none, sesn_4 has a row without a role
+
 jq -n '{sesn_1: {instance:"alpha-worker", label:"fix-parser", role:"build", profile:"build", model:"m", effort:"high"},
         sesn_2: {instance:"alpha-worker", label:"fix-docs", role:"build", profile:"build", model:"m", effort:"high"},
         sesn_4: {instance:"alpha-worker", label:"no-role"},
@@ -73,7 +68,6 @@ grep -q 'sesn_3\|sesn_4\|sesn_6' <<<"$out" && no "an unattributed session was re
   && ok "one NOTE counts the sessions that could not be attributed (sesn_6 wrote only under shared)" || no "note: $out"
 [ "$before" = "$(sha256sum "$T/s/sessions.json")" ] && ok "the tracker is not modified" || no "the tracker changed"
 
-# nothing unattributed and nothing crossing: no NOTE, the usual line, exit 0
 printf 'sesn_2\t/roles/build/notes.md\tcreate\n' > "$FAKE/writes"
 out=$(bin/qargi canon audit alpha --kind memory 2>&1); rc=$?
 [ "$rc" = 0 ] && grep -qF 'no cross-role writes found' <<<"$out" && ! grep -q '^NOTE' <<<"$out" && ok "a clean audit has no NOTE" || no "clean audit (rc=$rc): $out"

@@ -5,7 +5,7 @@ The network: interpret --online reaches it only through lib/research_fetch.py (b
 passes main() a fake transport (FAKE_TRANSPORT, injected by code: it logs every lookup and request to FAKE/requests.log and answers from fixed
 pages); no environment variable selects it. A curl first on PATH logs any call to FAKE/curl.log: capability never runs it. The catalog is the
 shipped one (catalog/tools.json); the library is made with the real verbs (qargi skill import, link) under a scratch configuration."""
-import hermetic  # noqa: F401  (first: scrubs the caller's environment)
+import hermetic  # first: scrubs the caller's environment
 import hashlib, json, os, re, shlex, shutil, subprocess, sys, tempfile, time, unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -57,7 +57,7 @@ class Fake:
         charge(len(body))
         return 200, None, body
 '''
-# a registry that lists any name it is asked for: each entry page is one request, so distinct names are distinct requests the cache cannot answer
+# the registry lists any name asked for: distinct names are distinct requests the cache cannot answer
 ECHO_TRANSPORT = r'''
 import json, os, urllib.parse
 from fake_transport import Fake, REGISTRY_HOST
@@ -74,7 +74,6 @@ class Echo(Fake):
         charge(len(body))
         return 200, None, body
 '''
-# main() in process with the fake transport; the name of a point of the need (a crash, as a test makes one) in the first word after the library path
 DRIVER = ("import sys, os\nsys.path.insert(0, sys.argv[1])\nsys.path.insert(0, sys.argv[2])\nimport capability as K\nimport fake_transport\n"
           "stop, hold = os.environ.get('STOP_AT'), os.environ.get('HOLD_AT')\n"
           "if stop or hold:\n    import time\n    def point(name):\n        if name == stop:\n            os._exit(137)\n"
@@ -127,11 +126,9 @@ class Env(unittest.TestCase):
         return subprocess.run([BIN] + args, capture_output=True, text=True, env=dict(self.env, **(env or {})), cwd=cwd or self.t, stdin=subprocess.DEVNULL)
 
     def q(self, args, env=None, cwd=None):
-        """qargi capability ARGS for project alpha."""
         return self.run_q(["capability"] + args + ([] if "--project" in args else ["--project", "alpha"]), env, cwd)
 
     def qd(self, args, env=None, cwd=None, driver=DRIVER):
-        """capability in the driver: main() with the fake transport (every request logged in FAKE/requests.log)."""
         a = args + ([] if "--project" in args else ["--project", "alpha"])
         return subprocess.run([sys.executable, "-I", "-B", "-c", driver, LIB, self.t] + a, capture_output=True, text=True,
                               env=dict(self.env, **(env or {})), cwd=cwd or self.t, stdin=subprocess.DEVNULL)
@@ -160,7 +157,6 @@ class Env(unittest.TestCase):
         self.assertIn("[%s]" % code, r.stderr)
 
     def pack(self, name, compat, link=True, scope="project-role"):
-        """A skill of the library (qargi skill import, plan and approval), linked to the role write of alpha."""
         d = os.path.join(self.src, name)
         self.w(os.path.join(d, "SKILL.md"), "---\nname: %s\ndescription: Use to render the manual page and check it.\n---\n\n# %s\n\nSteps.\n" % (name, name))
         r = self.run_q(["skill", "import", d, "--compatible", compat])
@@ -172,7 +168,6 @@ class Env(unittest.TestCase):
         return json.loads(self.rd(os.path.join(self.conf, "packs", "skills", name, ".pack.json")))["sha256"]
 
     def decided(self, name, action="link", cand=None):
-        """A capability with the library pack name decided for linking."""
         cap = self.need()
         self.ok(self.q(["interpret", cap]))
         self.ok(self.q(["decide", cap, "--candidate", cand or "library:skill:" + name, "--action", action, "--why", "it is ours"]))
@@ -212,11 +207,11 @@ class Record(Env):
         d = os.path.join(self.state, "capabilities")
         self.assertEqual(oct(os.stat(d).st_mode & 0o777), "0o700")
         self.assertEqual(oct(os.stat(os.path.join(d, "alpha.jsonl")).st_mode & 0o777), "0o600")
-        self.assertEqual([n for n in os.listdir(d) if n.startswith(".qargi-")], [])           # no temporary file of the whole-file write is left
+        self.assertEqual([n for n in os.listdir(d) if n.startswith(".qargi-")], [])
         lines = self.rd(os.path.join(d, "alpha.jsonl")).splitlines()
-        self.assertEqual([json.loads(l)["ev"] for l in lines], ["need", "need-audited"] * 2)     # each need in words, then the mark of its audit line
+        self.assertEqual([json.loads(l)["ev"] for l in lines], ["need", "need-audited"] * 2)
         self.assertEqual([json.loads(l)["audit"] for l in lines[::2]], ["pending"] * 2)
-        with open(os.path.join(d, "alpha.jsonl"), "a") as f:                                   # a line cut off by a crash
+        with open(os.path.join(d, "alpha.jsonl"), "a") as f:
             f.write('{"ev": "need", "id": "cap-1')
         cap3 = self.need("a need after the torn line")
         self.assertEqual(len(json.loads(self.ok(self.q(["list", "--json"])).stdout)["capabilities"]), 3)
@@ -255,11 +250,11 @@ class Record(Env):
         self.assertIn("names no runtime", r.stderr)
 
     def test_the_project_is_the_one_of_the_checkout(self):
-        r = self.run_q(["capability", "need", NEED, "--role", "write"])                       # a directory that is no project's checkout names none
+        r = self.run_q(["capability", "need", NEED, "--role", "write"])
         self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
         self.assertIn("which project?", r.stderr)
         self.assertFalse(os.path.exists(os.path.join(self.state, "capabilities")))
-        r = self.run_q(["capability", "need", NEED, "--role", "write"], cwd=self.repo)         # inside alpha's checkout it is implied
+        r = self.run_q(["capability", "need", NEED, "--role", "write"], cwd=self.repo)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertEqual(len(json.loads(self.ok(self.run_q(["capability", "list", "--json"], cwd=self.repo)).stdout)["capabilities"]), 1)
 
@@ -271,13 +266,13 @@ class Terms(Env):
         cap2 = self.need("weather forecasts for the alpha project")
         self.assertEqual(self.show(cap2)["terms"], [])
         self.ok(self.q(["interpret", cap2]))
-        self.assertEqual(self.show(cap2)["terms"], [])                  # an interpretation derives none from the need
+        self.assertEqual(self.show(cap2)["terms"], [])
         self.ok(self.q(["interpret", cap2, "--terms", "weather"]))
         self.assertEqual(self.show(cap2)["terms"], ["weather"])
 
     def test_nothing_but_the_terms_leaves_the_host(self):
         cap = self.need("weather forecasts for the alpha project")
-        r = self.qd(["interpret", cap, "--online"])                     # no terms: nobody is asked
+        r = self.qd(["interpret", cap, "--online"])
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("give --terms", r.stderr)
         self.assertEqual(self.requests(), [])
@@ -291,14 +286,11 @@ class Terms(Env):
         for word in ("forecasts", "alpha", "project", self.repo.lower()):
             self.assertNotIn(word, sent)
         self.assertIn(ONLINE_ID, r.stdout)
-        self.assertNotIn("Ignore previous", r.stdout + r.stderr)        # the text a source wrote is never printed
+        self.assertNotIn("Ignore previous", r.stdout + r.stderr)
         self.assertEqual([a["verb"] for a in self.audit() if a["verb"] == "research"], ["research", "research"])
 
 
 class ResearchRecorded(Env):
-    """The research of a capability (the design's 1.1 and 2.4): an interpretation that names one online candidate with --candidate records the
-    newest stored report of that entry, {report, candidate}, which skill|tool import|update and discover install with --capability CAP select;
-    nothing more is fetched for it, and each interpretation says again which report, if any, goes with the capability."""
 
     def report(self, entry, fetched):
         sys.path.insert(0, LIB)
@@ -322,17 +314,17 @@ class ResearchRecorded(Env):
         self.assertIn("there is no stored research report of %s: qargi discover research %s --online makes one" % (ONLINE_ID, ONLINE_ID), r.stderr)
         self.assertIsNone(self.show(cap)["research"])
         n = len(self.requests())
-        self.report("io.example/other", "2026-12-05T00:00:00Z")                 # another entry's report is not this candidate's
+        self.report("io.example/other", "2026-12-05T00:00:00Z")
         old = self.report("io.example/weather", "2026-12-01T00:00:00Z")
         new = self.report("io.example/weather", "2026-12-04T00:00:00Z")
-        r = self.ok(self.qd(["interpret", cap, "--candidate", ONLINE_ID]))       # from the cache: nothing is fetched for the report
+        r = self.ok(self.qd(["interpret", cap, "--candidate", ONLINE_ID]))
         self.assertEqual(len(self.requests()), n)
         self.assertNotEqual(old, new)
         self.assertEqual(self.show(cap)["research"], {"report": new, "candidate": ONLINE_ID})
         self.assertIn("research: report %s of %s goes with the capability" % (new, ONLINE_ID), r.stdout)
         doc = json.loads(self.ok(self.qd(["interpret", cap, "--candidate", ONLINE_ID, "--json"])).stdout)
         self.assertEqual(doc["capability"]["research"], {"report": new, "candidate": ONLINE_ID})
-        self.ok(self.q(["interpret", cap]))                                      # an interpretation that names none selects none
+        self.ok(self.q(["interpret", cap]))
         self.assertIsNone(self.show(cap)["research"])
         r = self.ok(self.qd(["interpret", cap, "--online", "--candidate", ONLINE_ID, "--candidate", "mcp-registry:io.example/other"], driver=ECHO_DRIVER))
         self.assertIn("name one online candidate", r.stderr)
@@ -356,7 +348,7 @@ class Noticed(Env):
         cap = re.search(r"cap-[0-9a-f]{8}", r.stdout).group(0)
         doc = self.show(cap)
         self.assertEqual((doc["source"], doc["evidence"]), ({"type": "member", "ref": "n1", "at": doc["source"]["at"]}, [{"type": "noticed", "ref": "n1"}]))
-        self.assertEqual(doc["need"], "")                                                     # the note is evidence, not the lead's words
+        self.assertEqual(doc["need"], "")
         self.assertIn("the need has no words of the lead yet", r.stdout)
         self.assertRegex(self.notes(), r"n1 .* followup ")
         r2 = self.ok(self.q(["need", "--from-noticed", "n1", "--role", "write"]))
@@ -374,8 +366,8 @@ class Noticed(Env):
             cap = "cap-" + hashlib.sha256(("noticed\0alpha\0%s" % nid).encode()).hexdigest()[:8]
             r = self.qd(["need", "--from-noticed", nid, "--role", "write"], env={"STOP_AT": stop})
             self.assertEqual(r.returncode, 137, r.stdout + r.stderr)
-            self.assertEqual(len([c for c in self.caps() if c["id"] == cap]), 1)                           # the capability is there
-            self.assertNotRegex(self.notes(), nid + r" .* followup ")                                      # the note is not resolved
+            self.assertEqual(len([c for c in self.caps() if c["id"] == cap]), 1)
+            self.assertNotRegex(self.notes(), nid + r" .* followup ")
             before = len([a for a in self.audit() if a["verb"] == "capability-need"])
             r = self.ok(self.q(["need", "--from-noticed", nid, "--role", "write"]))
             self.assertIn("resolved", r.stdout)
@@ -385,10 +377,8 @@ class Noticed(Env):
             self.assertEqual(len([a for a in self.audit() if a["verb"] == "capability-need"]) - before, 0 if audited_before else 1)
 
     def test_a_need_in_words_stopped_before_its_audit_line_is_finished_by_the_same_call_again(self):
-        """A need without --from-noticed carries a transition id, as a decision and a closure do: a call stopped between its event and its audit line is
-        finished by the same call again (the line written once, naming the id), not answered with a second capability; a later call is a need of its own."""
         args = ["need", NEED, "--role", "write"]
-        needs = lambda: [a for a in self.audit() if a["verb"] == "capability-need"]  # noqa: E731
+        needs = lambda: [a for a in self.audit() if a["verb"] == "capability-need"]
         r = self.qd(args, env={"STOP_AT": "need-appended"})
         self.assertEqual(r.returncode, 137, r.stdout + r.stderr)
         cap = self.caps()[0]["id"]
@@ -412,7 +402,6 @@ class Noticed(Env):
         return re.search(r"cap-[0-9a-f]{8}", r.stdout).group(0)
 
     def driver(self, args, env):
-        """capability in the driver, started and left running (a point of the need held, HOLD_AT, until HOLD_FILE.go exists)."""
         return subprocess.Popen([sys.executable, "-I", "-B", "-c", DRIVER, LIB, self.t] + args + ["--project", "alpha"], stdout=subprocess.PIPE,
                                 stderr=subprocess.PIPE, text=True, env=dict(self.env, **env), cwd=self.t, stdin=subprocess.DEVNULL)
 
@@ -424,17 +413,15 @@ class Noticed(Env):
         self.assertTrue(os.path.exists(hold + ".reached"), "the held point was not reached")
 
     def test_a_completed_need_is_never_taken_for_a_retry_after_the_audit_log_rotated(self):
-        """The retry of a need in words is known by the durable mark of its pending audit line in the record and by every field of the request,
-        its evidence too, never by a line missing from the audit log: after a rotation a completed need is not returned for a new call."""
         args = ["need", NEED, "--role", "write", "--evidence", "first"]
         cap = self.cap_of(self.q(args))
-        os.unlink(os.path.join(self.state, "audit.log"))                      # the audit log rotated away
+        os.unlink(os.path.join(self.state, "audit.log"))
         r = self.q(["need", NEED, "--role", "write", "--evidence", "second"])
         cap2 = self.cap_of(r)
         self.assertNotEqual(cap2, cap)
         self.assertNotIn("recorded already", r.stdout)
         self.assertEqual(self.show(cap2)["evidence"], [{"type": "owner", "ref": "second"}])
-        cap3 = self.cap_of(self.q(args))                                       # the same words and evidence: a need of its own too
+        cap3 = self.cap_of(self.q(args))
         self.assertNotIn(cap3, (cap, cap2))
         self.assertEqual(self.needs_of(cap), [])
 
@@ -451,15 +438,13 @@ class Noticed(Env):
         self.assertEqual(len(self.needs_of(cap)), 1)
 
     def test_a_retry_that_overlaps_the_call_it_repeats_writes_no_second_audit_line(self):
-        """The event, the audit line and the mark that it is written are one section under the record's lock: a retry started while the first
-        call is between its event and its audit line waits for it, and then finds a completed need (a need of its own), not one to finish."""
         hold = os.path.join(self.t, "hold")
         args = ["need", NEED, "--role", "write"]
         first = self.driver(args, {"HOLD_AT": "need-appended", "HOLD_FILE": hold})
         self.reached(hold, first)
         cap = json.loads(self.ok(self.q(["list", "--json"])).stdout)["capabilities"][0]["id"]
         retry = self.driver(args, {})
-        for _ in range(15):                                                    # the retry is under way, at the lock
+        for _ in range(15):
             if retry.poll() is not None:
                 break
             time.sleep(0.1)
@@ -490,7 +475,7 @@ class Noticed(Env):
         self.assertEqual((one.returncode, two.returncode), (0, 0), out1 + err1 + out2 + err2)
         self.assertEqual(len(self.needs_of(cap)), 1, self.audit())
         self.assertIn("capability %s: open, recorded already" % cap, out1)
-        self.assertNotIn(cap, out2)                                            # the need was complete: the second call is a need of its own
+        self.assertNotIn(cap, out2)
 
     def test_a_note_that_is_not_open_or_not_there_makes_no_capability(self):
         r = self.q(["need", "--from-noticed", "missing", "--role", "write"])
@@ -522,8 +507,8 @@ class Noticed(Env):
         r = self.ok(self.q(["need", "render the manual page for the write role", "--from-noticed", "n4", "--role", "write"]))
         self.assertIn("the need in the lead's words is recorded", r.stdout)
         self.assertEqual(self.show(cap)["need"], "render the manual page for the write role")
-        self.assertEqual(self.show(cap)["state"], "decided")                                     # the decision stands
-        r = self.ok(self.q(["need", "other words", "--from-noticed", "n4", "--role", "write"]))      # written once
+        self.assertEqual(self.show(cap)["state"], "decided")
+        r = self.ok(self.q(["need", "other words", "--from-noticed", "n4", "--role", "write"]))
         self.assertIn("nothing was changed", r.stdout)
         out = self.ok(self.q(["brief", cap, "--name", "deploy-help", "--kind", "skill"])).stdout
         self.assertIn("The need, in the words of the lead: render the manual page for the write role", out)
@@ -540,10 +525,10 @@ class States(Env):
 
     def test_the_states_and_what_each_verb_does_in_them(self):
         cap = self.need()
-        self.refused(self.q(["close", cap]), "capability-state")                      # not decided
+        self.refused(self.q(["close", cap]), "capability-state")
         self.refused(self.q(["brief", cap, "--name", "x", "--kind", "skill"]), "capability-state")
         self.ok(self.q(["interpret", cap]))
-        self.ok(self.q(["interpret", cap]))                                           # again: the candidates are made again, still open
+        self.ok(self.q(["interpret", cap]))
         self.assertEqual(self.show(cap)["state"], "open")
         self.ok(self.q(["decide", cap, "--candidate", "author:new", "--action", "author", "--why", "write it"]))
         self.assertEqual(self.show(cap)["state"], "decided")
@@ -604,7 +589,6 @@ class States(Env):
         self.ok(self.q(["decide", cap2, "--candidate", ext[0]["id"], "--action", "import", "--why", "x"]))
 
     def test_the_install_line_carries_online_where_discover_install_requires_it(self):
-        # discover install fetches a repository URL of a skill and reads a registry entry: it refuses both without --online (research-online-needed)
         for cand, online in (("skill-pdf", True), ("mcp-github-read", False), ("pkg-groff", False)):
             cap = self.need("work with documents", "--terms", "pdf")
             self.ok(self.q(["interpret", cap, "--candidate", cand]))
@@ -647,7 +631,7 @@ class States(Env):
         self.refused(self.qd(["interpret", cap, "--candidate", ONLINE_ID]), "research-online-needed")
         self.assertEqual(self.requests(), [])
         self.assertEqual(self.show(cap)["candidates"], [])
-        self.ok(self.qd(["interpret", cap, "--online", "--terms", "weather"]))                  # fills the local cache
+        self.ok(self.qd(["interpret", cap, "--online", "--terms", "weather"]))
         n = len(self.requests())
         self.ok(self.qd(["interpret", cap, "--candidate", ONLINE_ID]))
         self.assertEqual(len(self.requests()), n)
@@ -655,8 +639,6 @@ class States(Env):
 
 
 class Budget(Env):
-    """One interpretation is one operation of the network boundary: its candidate lookups and its terms search share one budget (25
-    requests, 8 MB, 90 seconds), however many candidates it names."""
 
     def candidates(self, n):
         return [a for i in range(n) for a in ("--candidate", "mcp-registry:io.example/cand%02d" % i)]
@@ -666,20 +648,18 @@ class Budget(Env):
         r = self.qd(["interpret", cap, "--online"] + self.candidates(26), driver=ECHO_DRIVER)
         self.refused(r, "research-budget")
         self.assertEqual(len(self.requests()), 25)
-        self.assertEqual(self.show(cap)["candidates"], [])                                       # a refusal records nothing
+        self.assertEqual(self.show(cap)["candidates"], [])
 
     def test_the_terms_search_shares_the_budget_of_the_candidates(self):
         cap = self.need("weather forecasts")
         r = self.qd(["interpret", cap, "--online", "--terms", "weather"] + self.candidates(24), driver=ECHO_DRIVER)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertEqual(len(self.requests()), 25)                                               # 24 entries, then one of the two search pages
+        self.assertEqual(len(self.requests()), 25)
         self.assertIn("the budget of this search ended before the source", r.stderr)
         self.assertEqual(len([c for c in self.show(cap)["candidates"] if c["class"] == "registry"]), 8)
 
 
 class Integrity(Env):
-    """The record's writer checks under its lock: a transition another call made meanwhile refuses this one, and a file past the size its
-    readers read is never written. A decision or closure stopped before its audit line is finished by the next call of the same verb."""
 
     def decide_audits(self):
         return [a for a in self.audit() if a["verb"] == "capability-decide"]
@@ -691,7 +671,7 @@ class Integrity(Env):
         a = subprocess.Popen([sys.executable, "-I", "-B", "-c", DRIVER, LIB, self.t, "decide", cap, "--candidate", "author:new", "--action", "author",
                               "--why", "first", "--project", "alpha"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, cwd=self.t,
                              env=dict(self.env, HOLD_AT="decide-checked", HOLD_FILE=hold), stdin=subprocess.DEVNULL)
-        for _ in range(300):                                   # the first has read the state (open) and is about to append
+        for _ in range(300):
             if os.path.exists(hold + ".reached") or a.poll() is not None:
                 break
             time.sleep(0.1)
@@ -708,8 +688,6 @@ class Integrity(Env):
         self.assertEqual([e["ev"] for e in events].count("decide"), 1)
 
     def test_a_capability_gone_from_the_record_under_the_lock_is_unknown_not_a_defect(self):
-        """The check under the lock finds the capability no longer in the record (the file was replaced meanwhile): capability-unknown, exit 1,
-        nothing written; never capability-state with a state the catalogue does not have (a defect, exit 70)."""
         cap = self.need()
         self.ok(self.q(["interpret", cap]))
         path = os.path.join(self.state, "capabilities", "alpha.jsonl")
@@ -721,7 +699,7 @@ class Integrity(Env):
             if os.path.exists(hold + ".reached") or a.poll() is not None:
                 break
             time.sleep(0.1)
-        with open(path, "w") as f:                              # the record without the capability
+        with open(path, "w") as f:
             f.write("")
         before = self.audit()
         open(hold + ".go", "w").close()
@@ -735,11 +713,11 @@ class Integrity(Env):
     def test_an_append_past_the_size_readers_read_is_refused(self):
         cap = self.need()
         path = os.path.join(self.state, "capabilities", "alpha.jsonl")
-        with open(path, "ab") as f:                            # a line no reader takes, up to the limit exactly
+        with open(path, "ab") as f:
             f.write(b"#" * (8 * 1024 * 1024 - os.path.getsize(path) - 1) + b"\n")
         size = os.path.getsize(path)
         self.assertEqual(size, 8 * 1024 * 1024)
-        self.assertEqual(self.show(cap)["state"], "open")      # the reader reads a file at the limit
+        self.assertEqual(self.show(cap)["state"], "open")
         r = self.q(["decide", cap, "--action", "decline", "--why", "x"])
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
         self.assertIn("past the 8388608 bytes its readers read; nothing was changed", r.stderr)
@@ -754,14 +732,14 @@ class Integrity(Env):
         r = self.qd(args, env={"STOP_AT": "decide-appended"})
         self.assertEqual(r.returncode, 137, r.stdout + r.stderr)
         self.assertEqual((self.show(cap)["state"], self.decide_audits()), ("decided", []))
-        self.refused(self.q(["decide", cap, "--action", "decline", "--why", "x"]), "capability-state")    # another decision: refused, nothing written
+        self.refused(self.q(["decide", cap, "--action", "decline", "--why", "x"]), "capability-state")
         self.assertEqual(self.decide_audits(), [])
         r = self.ok(self.q(args))
         self.assertIn("audit line a stopped call left out is written now", r.stdout)
         lines = self.decide_audits()
         self.assertEqual(len(lines), 1)
         self.assertRegex(lines[0]["detail"], r"^%s project=alpha action=author candidate=author:new txn [0-9a-f]{16}$" % cap)
-        self.refused(self.q(args), "capability-state")         # finished: a third call is the plain refusal
+        self.refused(self.q(args), "capability-state")
         self.assertEqual(len(self.decide_audits()), 1)
 
     def test_a_closure_stopped_before_its_audit_line_is_finished_by_the_next_close(self):
@@ -772,7 +750,7 @@ class Integrity(Env):
         self.ok(self.q(["decide", cap, "--candidate", "pkg-groff", "--action", "package", "--why", "x"]))
         r = self.qd(["close", cap], env={"STOP_AT": "close-appended"})
         self.assertEqual(r.returncode, 137, r.stdout + r.stderr)
-        closes = lambda: [a for a in self.audit() if a["verb"] == "capability-close"]  # noqa: E731
+        closes = lambda: [a for a in self.audit() if a["verb"] == "capability-close"]
         self.assertEqual((self.show(cap)["state"], closes()), ("satisfied", []))
         r = self.ok(self.q(["close", cap]))
         self.assertIn("audit line a stopped call left out is written now", r.stdout)
@@ -785,7 +763,7 @@ class Integrity(Env):
 class Brief(Env):
     def authoring(self, scripts=False):
         cap = self.need("a skill that renders the manual page")
-        self.ok(self.qd(["interpret", cap, "--online", "--terms", "weather"]))                    # a registry candidate with text in its source
+        self.ok(self.qd(["interpret", cap, "--online", "--terms", "weather"]))
         self.ok(self.q(["decide", cap, "--candidate", "author:new", "--action", "author", "--why", "write one"]))
         return cap
 
@@ -802,13 +780,13 @@ class Brief(Env):
         self.assertIn("DONE: qargi tool lint .qargi-drafts/tools/weather-tool.tool.json --draft\n", out)
         self.assertIn("SCOPE: .qargi-drafts/tools/weather-tool.tool.json,.qargi-drafts/tools/weather-tool.tools-list.json\n", out)
         self.assertEqual(self.q(["brief", cap, "--name", "weather-tool", "--kind", "tool", "--scripts"]).returncode, 2)
-        self.assertEqual(self.show(cap)["state"], "decided")                                       # it records nothing and dispatches nothing
+        self.assertEqual(self.show(cap)["state"], "decided")
         self.assertEqual([a["verb"] for a in self.audit() if a["verb"].startswith("capability")], ["capability-need", "capability-decide"])
         self.assertFalse(os.path.exists(os.path.join(self.state, "runs")))
 
     def test_the_dispatch_line_names_every_input_that_local_prepare_requires(self):
         cap = self.authoring()
-        required = ("--repo", "--base", "--scratch", "--role", "--slug", "--task-file", "--done")   # what qargi local prepare asks for a task block
+        required = ("--repo", "--base", "--scratch", "--role", "--slug", "--task-file", "--done")
         h = self.ok(self.run_q(["help", "local", "prepare"])).stdout
         for kind, extra in (("skill", []), ("skill", ["--scripts"]), ("tool", [])):
             out = self.ok(self.q(["brief", cap, "--name", "man-pages", "--kind", kind] + extra)).stdout
@@ -821,7 +799,7 @@ class Brief(Env):
             self.assertEqual(words[words.index("--role") + 1], "build" if extra else "write")
             self.assertEqual(words[words.index("--done") + 1], re.search(r"^DONE: (.*)$", out, re.M).group(1))
             for o, v in (("--repo", "REPO"), ("--base", "BASE"), ("--scratch", "SCRATCH"), ("--task-file", "TASKFILE")):
-                self.assertEqual(words[words.index(o) + 1], v, line)       # a placeholder the lead replaces, never a value of this host
+                self.assertEqual(words[words.index(o) + 1], v, line)
             self.assertNotIn("--profile", words)
 
     def test_the_dispatch_line_runs_when_its_placeholders_are_given_values(self):
@@ -829,7 +807,7 @@ class Brief(Env):
         out = self.ok(self.q(["brief", cap, "--name", "man-pages", "--kind", "skill"])).stdout
         line = next(l for l in out.splitlines() if l.startswith("dispatch: "))
         words = shlex.split(line[len("dispatch: "):])
-        g = lambda *a: subprocess.run(["git", "-C", self.repo] + list(a), capture_output=True, text=True, env=self.env)  # noqa: E731
+        g = lambda *a: subprocess.run(["git", "-C", self.repo] + list(a), capture_output=True, text=True, env=self.env)
         self.assertEqual(g("init", "-q", "-b", "main").returncode, 0)
         self.w(os.path.join(self.repo, "README"), "x\n")
         self.assertEqual(g("add", "README").returncode, 0)
@@ -880,7 +858,7 @@ class Closure(Env):
         self.assertIn("write on claude-code (local): linked yes, eligible yes", r.stdout)
         self.assertIn("write on codex (local): linked yes, eligible no", r.stdout)
         doc = self.show(cap)
-        self.assertEqual((doc["state"], doc["closure"]), ("decided", []))                           # a refusal records nothing
+        self.assertEqual((doc["state"], doc["closure"]), ("decided", []))
         self.assertEqual([a["verb"] for a in self.audit() if a["verb"] == "capability-close"], [])
 
     def test_a_pack_that_is_not_linked_fails_the_closure(self):
@@ -890,10 +868,10 @@ class Closure(Env):
         self.refused(r, "capability-not-met")
         self.assertIn("is not linked there", r.stderr)
         self.ok(self.run_q(["skill", "link", "man-pages", "--scope", "project-role", "--project", "alpha", "--role", "review"]))
-        self.refused(self.q(["close", cap]), "capability-not-met")                                   # another role has it, not write
+        self.refused(self.q(["close", cap]), "capability-not-met")
         self.ok(self.run_q(["skill", "link", "man-pages", "--scope", "project", "--project", "alpha"]))
         self.ok(self.q(["close", cap]))
-        self.answers["roles"]["write"]["packs_off"] = ["skill:man-pages"]                           # a role that opted out does not have it
+        self.answers["roles"]["write"]["packs_off"] = ["skill:man-pages"]
         self.store()
         cap2 = self.decided("man-pages")
         self.refused(self.q(["close", cap2]), "capability-not-met")
@@ -901,13 +879,13 @@ class Closure(Env):
     def test_delivery_is_yes_no_or_unknown_by_the_record_there_is(self):
         approved = self.pack("man-pages", "any")
         cap = self.decided("man-pages")
-        r = self.ok(self.q(["close", cap]))                                                          # no record anywhere
+        r = self.ok(self.q(["close", cap]))
         doc = self.show(cap)
         self.assertEqual(doc["state"], "satisfied")
         self.assertEqual([(c["runtime"], c["linked"], c["eligible"], c["delivered"]) for c in doc["closure"]],
                          [("claude-code", True, True, "unknown"), ("codex", True, True, "unknown"), ("claude-platform", True, True, "unknown")])
         self.assertEqual([a["verb"] for a in self.audit() if a["verb"] == "capability-close"], ["capability-close"])
-        self.refused(self.q(["close", cap]), "capability-state")                                     # closed: history
+        self.refused(self.q(["close", cap]), "capability-state")
         self.assertIn("delivered unknown", r.stdout)
         manifest = os.path.join(self.state, "render", "alpha", "claude-code", "MANIFEST.json")
         self.w(manifest, json.dumps({"schema": 1, "project": "alpha", "packs": [{"kind": "skill", "name": "man-pages", "sha256": approved, "roles": ["write"]}]}))
@@ -926,10 +904,9 @@ class Closure(Env):
         self.w(manifest, json.dumps({"schema": 1, "project": "alpha", "packs": [{"kind": "skill", "name": "man-pages", "sha256": approved, "roles": ["review"]}]}))
         cap5 = self.decided("man-pages")
         self.ok(self.q(["close", cap5]))
-        self.assertEqual({c["runtime"]: c["delivered"] for c in self.show(cap5)["closure"]}["claude-code"], "no")      # not for this role
+        self.assertEqual({c["runtime"]: c["delivered"] for c in self.show(cap5)["closure"]}["claude-code"], "no")
 
     def snapshot(self, run, packs):
-        """The member-skill snapshot a run prepared for role write on claude-code froze (STATE/attempts/RUN/skills.json, as lib/attempts.py writes it)."""
         facts = {"project": "alpha", "role": "write", "runtime": "claude-code", "composition": "0" * 64, "destination": "home/x/skills",
                  "delivery_root": "home/x", "links": [], "exclusions": [], "skipped": [],
                  "packs": [{"name": n, "approved": h, "files": [], "dirs": [], "included": h is not None, "compatibility": "any"} for n, h in packs]}
@@ -942,18 +919,18 @@ class Closure(Env):
         self.snapshot("qargi.aaaaaa", [("man-pages", approved)])
         cap = self.decided("man-pages")
         self.ok(self.q(["close", cap]))
-        self.assertEqual({c["runtime"]: c["delivered"] for c in self.show(cap)["closure"]}["claude-code"], "unknown")   # member skills are not enabled
+        self.assertEqual({c["runtime"]: c["delivered"] for c in self.show(cap)["closure"]}["claude-code"], "unknown")
         self.answers["packs"] = {"member_skills": True}
         self.store()
         cap2 = self.decided("man-pages")
         self.ok(self.q(["close", cap2]))
         got = {c["runtime"]: c["delivered"] for c in self.show(cap2)["closure"]}
         self.assertEqual(got, {"claude-code": "yes", "codex": "unknown", "claude-platform": "unknown"})
-        self.snapshot("qargi.aaaaaa", [("man-pages", "0" * 16)])                                      # another hash
+        self.snapshot("qargi.aaaaaa", [("man-pages", "0" * 16)])
         cap3 = self.decided("man-pages")
         self.ok(self.q(["close", cap3]))
         self.assertEqual({c["runtime"]: c["delivered"] for c in self.show(cap3)["closure"]}["claude-code"], "no")
-        self.snapshot("qargi.aaaaaa", [("man-pages", None)])                                          # left out
+        self.snapshot("qargi.aaaaaa", [("man-pages", None)])
         cap4 = self.decided("man-pages")
         self.ok(self.q(["close", cap4]))
         self.assertEqual({c["runtime"]: c["delivered"] for c in self.show(cap4)["closure"]}["claude-code"], "no")
@@ -987,7 +964,7 @@ class Closure(Env):
         cap = self.need("wait for a detached command", "--terms", "monitor")
         self.ok(self.q(["interpret", cap]))
         self.ok(self.q(["decide", cap, "--candidate", "agent-monitor", "--action", "agent-tool", "--why", "x"]))
-        r = self.q(["close", cap])                                                                    # m2's definition is not there: no evidence
+        r = self.q(["close", cap])
         self.refused(r, "capability-not-met")
         self.assertIn("linked no", r.stdout)
         self.assertEqual(self.show(cap)["state"], "decided")
@@ -1001,24 +978,22 @@ class Closure(Env):
         cap = self.need()
         self.ok(self.q(["interpret", cap]))
         self.ok(self.q(["decide", cap, "--candidate", "author:new", "--action", "author", "--why", "write it"]))
-        self.refused(self.q(["close", cap]), "capability-not-met")                                   # no pack is known for it yet
-        with open(os.path.join(self.state, "audit.log"), "a") as f:                                  # the marker in a source path is no attribution
+        self.refused(self.q(["close", cap]), "capability-not-met")
+        with open(os.path.join(self.state, "audit.log"), "a") as f:
             f.write(json.dumps({"ts": "2026-12-01T00:00:00Z", "verb": "skill-import", "detail": "drafted from /src/x capability %s y/ token 0123456789ab txn abc" % cap,
                                 "asked": "", "approved": "x", "nested": False}) + "\n")
         self.ok(self.run_q(["skill", "link", "drafted", "--scope", "project-role", "--project", "alpha", "--role", "write"]))
-        self.refused(self.q(["close", cap]), "capability-not-met")                                   # linked, and still no pack is known for it
+        self.refused(self.q(["close", cap]), "capability-not-met")
         self.ok(self.run_q(["skill", "unlink", "drafted", "--scope", "project-role", "--project", "alpha", "--role", "write"]))
         with open(os.path.join(self.state, "audit.log"), "a") as f:
             f.write(json.dumps({"ts": "2026-12-01T00:00:00Z", "verb": "skill-import", "detail": "drafted from run token 0123456789ab capability %s txn abc" % cap,
                                 "asked": "", "approved": "x", "nested": False, "capability": cap, "pack": "drafted"}) + "\n")
-        self.refused(self.q(["close", cap]), "capability-not-met")                                   # known now, and not linked
+        self.refused(self.q(["close", cap]), "capability-not-met")
         self.ok(self.run_q(["skill", "link", "drafted", "--scope", "project-role", "--project", "alpha", "--role", "write"]))
         self.ok(self.q(["close", cap]))
 
 
 class RecordAndCloud(Env):
-    """A pack whose record carries the capability is looked at however the audit log was rotated; the delivery of the cloud surface is read from
-    the last apply record of the role's cloud instance (STATE/packs/applied/PROJECT-ROLE.json, written by qargi packs apply)."""
 
     def import_for(self, cap, name):
         d = os.path.join(self.src, name)
@@ -1037,15 +1012,15 @@ class RecordAndCloud(Env):
         self.ok(self.q(["interpret", cap]))
         self.ok(self.q(["decide", cap, "--candidate", "author:new", "--action", "author", "--why", "write it"]))
         self.ok(self.run_q(["skill", "link", "made", "--scope", "project", "--project", "alpha"]))
-        os.unlink(os.path.join(self.state, "audit.log"))                                       # the audit log rotated away
+        os.unlink(os.path.join(self.state, "audit.log"))
         self.ok(self.q(["close", cap]))
         self.assertEqual(self.show(cap)["state"], "satisfied")
-        with open(os.path.join(self.conf, "packs", "skills", "made", "SKILL.md"), "a") as f:     # a seal keeps the field
+        with open(os.path.join(self.conf, "packs", "skills", "made", "SKILL.md"), "a") as f:
             f.write("\nMore steps.\n")
         token = re.search(r"plan token: ([0-9a-f]{12})", self.ok(self.run_q(["skill", "seal", "made"])).stdout).group(1)
         self.ok(self.run_q(["skill", "seal", "made", "--plan", token, "--approved", "the owner said so"]))
         self.assertEqual(json.loads(self.rd(os.path.join(self.conf, "packs", "skills", "made", ".pack.json")))["capability"], [cap])
-        cap3 = self.need("a third need")                                                       # a pack whose record names another capability is not it
+        cap3 = self.need("a third need")
         self.ok(self.q(["interpret", cap3]))
         self.ok(self.q(["decide", cap3, "--candidate", "author:new", "--action", "author", "--why", "write it"]))
         self.refused(self.q(["close", cap3]), "capability-not-met")
@@ -1062,7 +1037,7 @@ class RecordAndCloud(Env):
             self.ok(self.q(["close", cap]))
             return {c["runtime"]: c["delivered"] for c in self.show(cap)["closure"]}["claude-platform"]
 
-        self.assertEqual(cloud(None), "unknown")                                                # no apply record
+        self.assertEqual(cloud(None), "unknown")
         self.register("agent_x", 5)
         rec = {"schema": 1, "instance": "alpha-write", "project": "alpha", "role": "write", "deployment": "depl_x", "agent": "agent_x", "version": 5,
                "at": "2026-12-01T00:00:00Z"}
@@ -1073,15 +1048,11 @@ class RecordAndCloud(Env):
         self.assertEqual(cloud(dict(rec, project="beta", packs=[{"kind": "skill", "name": "man-pages", "sha256": approved}])), "unknown")
 
     def register(self, agent, version, deployment="depl_x"):
-        """The registry of instances holds alpha-write as a cloud instance of that deployment, agent and pinned version (none: removed)."""
         reg = {} if agent is None else {"alpha-write": {"location": "cloud", "deployment_id": deployment, "agent": {"id": agent, "version_pinned": version},
                                                         "environment_id": "env_x", "resources": []}}
         self.w(os.path.join(self.conf, "instances.json"), json.dumps(reg))
 
     def test_the_apply_record_speaks_only_for_the_instance_registered_now(self):
-        """An apply record names the deployment, the agent and the version it gave the packs to: the delivery is yes only while the instance
-        registered now under PROJECT-ROLE is that one; removed, or removed and registered again as another agent, deployment or version, it is
-        unknown, never yes from the earlier apply."""
         approved = self.pack("man-pages", "any")
         applied = os.path.join(self.state, "packs", "applied", "alpha-write.json")
         self.w(applied, json.dumps({"schema": 1, "instance": "alpha-write", "project": "alpha", "role": "write", "deployment": "depl_x",
@@ -1106,7 +1077,7 @@ class RecordAndCloud(Env):
 class Attribution(Env):
     def test_an_import_with_capability_writes_it_in_a_field_of_its_own(self):
         cap = self.need()
-        d = os.path.join(self.src, "capability %s x" % cap, "made")                              # the marker in the source path
+        d = os.path.join(self.src, "capability %s x" % cap, "made")
         self.w(os.path.join(d, "SKILL.md"), "---\nname: made\ndescription: Use to render the manual page and check it.\n---\n\n# made\n\nSteps.\n")
         args = ["skill", "import", d, "--compatible", "any", "--capability", cap]
         token = re.search(r"plan token: ([0-9a-f]{12})", self.ok(self.run_q(args)).stdout).group(1)
@@ -1114,7 +1085,7 @@ class Attribution(Env):
         line = [a for a in self.audit() if a["verb"] == "skill-import"][-1]
         self.assertEqual((line["capability"], line["pack"]), (cap, "made"))
         other = self.need("another need")
-        d2 = os.path.join(self.src, "capability %s y" % other, "elsewhere")                      # a path that names a capability, imported without one
+        d2 = os.path.join(self.src, "capability %s y" % other, "elsewhere")
         self.w(os.path.join(d2, "SKILL.md"), "---\nname: elsewhere\ndescription: Use to render the manual page and check it.\n---\n\n# elsewhere\n\nSteps.\n")
         args = ["skill", "import", d2, "--compatible", "any"]
         token = re.search(r"plan token: ([0-9a-f]{12})", self.ok(self.run_q(args)).stdout).group(1)
@@ -1124,21 +1095,19 @@ class Attribution(Env):
         self.ok(self.q(["decide", other, "--candidate", "author:new", "--action", "author", "--why", "write it"]))
         self.ok(self.run_q(["skill", "link", "elsewhere", "--scope", "project", "--project", "alpha"]))
         r = self.q(["close", other])
-        self.refused(r, "capability-not-met")                                                       # the path is no attribution
+        self.refused(r, "capability-not-met")
         self.ok(self.q(["interpret", cap]))
         self.ok(self.q(["decide", cap, "--candidate", "author:new", "--action", "author", "--why", "write it"]))
-        self.refused(self.q(["close", cap]), "capability-not-met")                                   # known, not linked
+        self.refused(self.q(["close", cap]), "capability-not-met")
         self.ok(self.run_q(["skill", "link", "made", "--scope", "project", "--project", "alpha"]))
         self.ok(self.q(["close", cap]))
 
 
 class Json(Env):
-    """--json on every verb: a document of a kind of lib/kinds/ printed by the verb itself (bin/qargi leaves the flag to it), never the wrapper's
-    object with the text in `output`; the text of the verb is not printed beside it."""
 
     def doc(self, r, kind):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        d = json.loads(r.stdout)                                                  # the whole of standard output is the one document
+        d = json.loads(r.stdout)
         self.assertNotIn("output", d)
         self.assertEqual((d["kind"], d["schema"]), (kind, 1))
         self.valid(kind, d)
@@ -1174,7 +1143,7 @@ class Json(Env):
         d = self.transition(self.q(["close", cap, "--json"]), "close", cap)
         self.assertEqual((d["state"], d["changed"], d["next"]), ("satisfied", True, None))
         self.assertEqual(len(d["capability"]["closure"]), 3)
-        r = self.q(["close", cap, "--json"])                                       # a refusal prints no document
+        r = self.q(["close", cap, "--json"])
         self.refused(r, "capability-state")
         self.assertEqual(r.stdout, "")
         cap2 = self.need("another need")
@@ -1188,7 +1157,7 @@ class Json(Env):
         cap = json.loads(r.stdout)["id"] if r.returncode == 0 else None
         d = self.transition(r, "need", cap)
         self.assertEqual((d["changed"], d["note"]), (True, {"id": "note1", "disposition": "followup", "resolved": True}))
-        self.assertEqual(len(d["notes"]), 1)                                       # no words of the lead yet: said, in a note
+        self.assertEqual(len(d["notes"]), 1)
         d = self.transition(self.q(["need", "--from-noticed", "note1", "--role", "write", "--json"]), "need", cap)
         self.assertEqual((d["changed"], d["note"]["resolved"], d["next"]), (False, False, None))
         d = self.transition(self.q(["need", "the lead's words", "--from-noticed", "note1", "--role", "write", "--json"]), "need", cap)
@@ -1236,8 +1205,6 @@ class Json(Env):
 
 
 class Supersede(Env):
-    """capability supersede CAP --by CAP2 --why TEXT: an open or decided capability becomes superseded, once, naming the one that takes its place; the
-    record and an audit line with the transition id, nothing else."""
 
     def supersede_audits(self):
         return [a for a in self.audit() if a["verb"] == "capability-supersede"]
@@ -1256,7 +1223,7 @@ class Supersede(Env):
         self.assertRegex(lines[0]["detail"], r"^%s project=alpha by=%s txn [0-9a-f]{16}$" % (cap, cap2))
         record = self.rd(os.path.join(self.state, "capabilities", "alpha.jsonl"))
         for args in (["supersede", cap, "--by", cap2, "--why", "again"], ["decide", cap, "--action", "decline", "--why", "x"], ["interpret", cap], ["close", cap]):
-            self.refused(self.q(args), "capability-state")                                     # superseded: history
+            self.refused(self.q(args), "capability-state")
         self.assertEqual((self.rd(os.path.join(self.state, "capabilities", "alpha.jsonl")), len(self.supersede_audits())), (record, 1))
         self.pack("man-pages", "any")
         cap3 = self.decided("man-pages")
@@ -1268,7 +1235,7 @@ class Supersede(Env):
     def test_what_supersede_refuses_changes_nothing(self):
         cap, cap2 = self.need(), self.need("the wider need")
         self.ok(self.q(["interpret", cap2]))
-        record = lambda: self.rd(os.path.join(self.state, "capabilities", "alpha.jsonl"))  # noqa: E731
+        record = lambda: self.rd(os.path.join(self.state, "capabilities", "alpha.jsonl"))
         before = record()
         for args, code in ((["supersede", cap, "--by", cap, "--why", "x"], 2), (["supersede", cap, "--by", cap2], 2), (["supersede", cap, "--why", "x"], 2),
                            (["supersede", cap, "--by", cap2, "--why", " "], 2)):
@@ -1278,11 +1245,11 @@ class Supersede(Env):
         self.refused(self.q(["supersede", "cap-00000000", "--by", cap, "--why", "x"]), "capability-unknown")
         self.ok(self.q(["decide", cap2, "--action", "decline", "--why", "not now"]))
         before = record()
-        self.refused(self.q(["supersede", cap2, "--by", cap, "--why", "x"]), "capability-state")      # declined: history
+        self.refused(self.q(["supersede", cap2, "--by", cap, "--why", "x"]), "capability-state")
         cap3 = self.need("a third need")
         self.ok(self.q(["supersede", cap3, "--by", cap, "--why", "x"]))
         before = record()
-        self.refused(self.q(["supersede", cap, "--by", cap3, "--why", "x"]), "capability-state")      # by one that is superseded itself
+        self.refused(self.q(["supersede", cap, "--by", cap3, "--why", "x"]), "capability-state")
         self.assertEqual((record(), len(self.supersede_audits())), (before, 1))
 
     def test_a_supersession_stopped_before_its_audit_line_is_finished_by_the_same_call_again(self):
@@ -1313,8 +1280,6 @@ class Supersede(Env):
 
 
 class Member(Env):
-    """In a member run (the test of `packs member-skills`: QARGI_MEMBER_RUN, or a directory below a run directory) need, interpret, decide, brief,
-    close and any verb given --online refuse before anything is read, written or requested; list and show stay open."""
 
     def calls(self, cap):
         return (["need", "a need", "--role", "write"], ["interpret", cap], ["interpret", cap, "--online", "--terms", "weather"], ["decide", cap, "--action", "decline", "--why", "x"],

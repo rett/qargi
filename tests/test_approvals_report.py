@@ -2,14 +2,14 @@
 """qargi report approvals and the lines `rules` and `no words` of qargi lead status (lib/approvals_report.py), over a made-up audit log: every count against one worked out by
 hand, no word of the owner in any output, damaged lines, two projects, an empty log, a finish begun and not completed, a log that is a link, rotated, huge or no file.
 Offline. Run: python3 tests/test_approvals_report.py"""
-import hermetic  # noqa: F401  (first: scrubs the caller's environment)
+import hermetic
 import json, os, subprocess, sys, tempfile, time, unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BIN = os.path.join(ROOT, "bin", "qargi")
 sys.path.insert(0, os.path.join(ROOT, "lib"))
-import approvals_report as R  # noqa: E402
-import jsonkind as K  # noqa: E402
+import approvals_report as R
+import jsonkind as K
 
 NOW = int(time.time())
 DAY = 86400
@@ -40,27 +40,27 @@ def NOT_SAID(n):
 
 GO = MARK + " go ahead"
 LOG = [
-    line(90 * DAY, "release:push", "alpha 1.0", GO),                                          # before the period, but its words count as used before
+    line(90 * DAY, "release:push", "alpha 1.0", GO),
     line(20 * DAY, "project:set", "alpha gates (was: x)", MARK + " set the gates"),
-    line(20 * DAY - 1, "project:checks-changed", "alpha gates (y)", MARK + " set the gates"),  # the same call: no repeat
-    line(9 * DAY, "feature:finish", "alpha one", GO),                                         # repeat 1
-    '{"ts":"2026-01-01T00:00:00Z","verb":"feature:fin',                                       # line 5: torn
-    line(8 * DAY, "feature:finish", "alpha two", MARK + "  go   ahead"),                      # repeat 2: blanks aside
-    line(7 * DAY, "feature:finish", "beta one", GO),                                          # repeat 3
+    line(20 * DAY - 1, "project:checks-changed", "alpha gates (y)", MARK + " set the gates"),
+    line(9 * DAY, "feature:finish", "alpha one", GO),
+    '{"ts":"2026-01-01T00:00:00Z","verb":"feature:fin',
+    line(8 * DAY, "feature:finish", "alpha two", MARK + "  go   ahead"),
+    line(7 * DAY, "feature:finish", "beta one", GO),
     line(6 * DAY + 60, "feature:finish-begin", auto("alpha", "three", "m3", "00000000000000a3")),
     line(6 * DAY, "feature:finish", auto("alpha", "three", "m3", "00000000000000a3")),
-    line(6 * DAY - 5, "feature:finish", auto("alpha", "three", "m3", "00000000000000a3")),    # written again by a finish that was cut off: once
-    line(5 * DAY, "feature:finish-begin", auto("alpha", "four", "m4", "00000000000000a4")),   # never completed
+    line(6 * DAY - 5, "feature:finish", auto("alpha", "three", "m3", "00000000000000a3")),
+    line(5 * DAY, "feature:finish-begin", auto("alpha", "four", "m4", "00000000000000a4")),
     line(4 * DAY, "branch:prune", "alpha 2 local 0 remote"),
-    line(3 * DAY - 90, "backlog:done", "beta x moved to y", GO),                                   # repeat, of a verb that needs no words
-    line(3 * DAY - 90, "budget", "alpha-build 500", asked=MARK + " raise it"),                     # words of --asked, no project named
+    line(3 * DAY - 90, "backlog:done", "beta x moved to y", GO),
+    line(3 * DAY - 90, "budget", "alpha-build 500", asked=MARK + " raise it"),
     line(2 * DAY, "upgrade", "tag 2 aaa -> bbb, without words: its conditions held; back: git x"),
     line(2 * DAY - 9, "upgrade", "tag 2: git did not move the checkout, it is at main aaa"),
     line(1 * DAY, "upgrade", "tag 3 aaa -> ccc, without words: its conditions held; back: git x"),
-    line(1 * DAY, "feature:finish", "x") + line(1 * DAY, "feature:finish", "y"),              # line 18: two in one
-    "[1, 2]",                                                                                 # line 19: no object
-    '{"ts":"yesterday","verb":"feature:finish","detail":"alpha z"}',                          # line 20: no time
-    json.dumps({"ts": R.utc(NOW - 5), "verb": MARK + " words", "detail": "alpha z"}),         # line 21: no verb
+    line(1 * DAY, "feature:finish", "x") + line(1 * DAY, "feature:finish", "y"),
+    "[1, 2]",
+    '{"ts":"yesterday","verb":"feature:finish","detail":"alpha z"}',
+    json.dumps({"ts": R.utc(NOW - 5), "verb": MARK + " words", "detail": "alpha z"}),
 ]
 
 
@@ -107,7 +107,6 @@ class Report(Case):
             ("project:checks-changed", "alpha"): (1, 1, 0, 0), ("project:set", "alpha"): (1, 1, 0, 0), ("upgrade", None): (2, 0, 0, 2)})
         self.assertEqual((d["days"], d["project"], d["no_project"], d["second_lines"], d["candidates"]), (30, None, 3, 1, []))
         self.assertEqual(d["log"], {"link": False, "lines": 21, "damaged": 5, "damaged_at": [5, 18, 19, 20, 21], "starts": R.utc(NOW - 90 * DAY), "not_read": []})
-        # one: 2 h (the later run failed); two: its only pass came after the finish; three: 30 min, from the run its line names and not from the newer one
         self.assertEqual(d["finishes"], [
             {"project": "alpha", "with_words": 2, "without_words": 1, "not_completed": 1, "timed": 2, "median_seconds": 1800, "longest_seconds": 7200, "no_suite_run": 1, "asked": NOT_SAID(2)},
             {"project": "beta", "with_words": 1, "without_words": 0, "not_completed": 0, "timed": 0, "median_seconds": None, "longest_seconds": None, "no_suite_run": 1, "asked": NOT_SAID(1)}])
@@ -115,7 +114,7 @@ class Report(Case):
     def test_why_a_finish_was_asked(self):
         self.write([line(9 * DAY, "feature:finish", "alpha old", GO), line(8 * DAY, "feature:finish", asked("a", "m1", "review,deploy"), GO), line(7 * DAY, "feature:finish", asked("b", "m2", "deploy", "00aa"), GO),
                     line(6 * DAY, "feature:finish", asked("c", "m3", "none", "00aa"), GO), line(6 * DAY - 9, "feature:finish", asked("c", "m3", "none", "00aa"), GO),
-                    line(5 * DAY, "feature:finish", asked("d", "m4", "rule"), "")])                    # the end of a line with words and no words: no fact is taken from it
+                    line(5 * DAY, "feature:finish", asked("d", "m4", "rule"), "")])
         got = self.doc()["finishes"][0]
         self.assertEqual((got["with_words"], got["without_words"], got["asked"]), (4, 1, {
             "unmet": [{"condition": "deploy", "finishes": 2}, {"condition": "review", "finishes": 1}], "all_met": 1, "no_sign_off": 1, "without_review": 0, "sign_off_unknown": 0, "not_said": 1}))
@@ -144,8 +143,8 @@ class Report(Case):
     def test_a_finish_has_two_lines_and_counts_once(self):
         other = MARK + " finish it"
         begun = asked("a", "m1", "deploy", "00aa").replace("with the owner's", "begun with the owner's")
-        self.write([line(9 * DAY, "feature:finish-begin", asked("a", "m1", "deploy", "00aa"), GO), line(8 * DAY, "feature:finish", begun),            # completed by the plan token alone, a day later
-                    line(7 * DAY + 300, "feature:finish-begin", asked("b", "m2", "rule", "00aa"), other), line(7 * DAY, "feature:finish", asked("b", "m2", "rule", "00aa"), other),   # a push of 5 min
+        self.write([line(9 * DAY, "feature:finish-begin", asked("a", "m1", "deploy", "00aa"), GO), line(8 * DAY, "feature:finish", begun),
+                    line(7 * DAY + 300, "feature:finish-begin", asked("b", "m2", "rule", "00aa"), other), line(7 * DAY, "feature:finish", asked("b", "m2", "rule", "00aa"), other),
                     line(6 * DAY, "feature:finish-begin", asked("c", "m3", "rule", "00aa"), GO), line(5 * DAY, "feature:finish-begin", auto("alpha", "d", "m4", "x"))])
         d = self.doc()
         got = d["finishes"][0]
@@ -184,12 +183,12 @@ class Report(Case):
     def test_many_repeated_words_name_a_candidate_and_change_nothing(self):
         same = [line((20 - i) * DAY, "feature:finish", "alpha f%d" % i, GO) for i in range(6)]
         self.write(same[:5])
-        self.assertEqual(self.doc()["candidates"], [])                                       # four repeats
+        self.assertEqual(self.doc()["candidates"], [])
         self.write(same + [line((9 - i) * DAY, "backlog:done", "alpha i%d" % i, GO) for i in range(6)] + [line((2 * DAY) - i * 100, "release:push", "alpha %d" % i, GO) for i in range(6)])
         before = open(self.log, "rb").read()
         self.assertEqual(self.doc()["candidates"], [
             {"verb": "feature:finish", "with_words": 6, "repeated": 5, "class": "ask", "always": False},
-            {"verb": "release:push", "with_words": 6, "repeated": 6, "class": "ask", "always": True}])      # backlog done needs no words already
+            {"verb": "release:push", "with_words": 6, "repeated": 6, "class": "ask", "always": True}])
         self.assertIn("feature:finish: 5 of 6 repeated; class ask\n", self.qargi("report", "approvals"))
         self.assertEqual(open(self.log, "rb").read(), before)
         self.assertEqual(sorted(os.listdir(self.state)), ["audit.log", "history"])

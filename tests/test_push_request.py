@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
-"""lib/push_request.py: the answers. Every word of the form, what is no answer (a link, a pipe, a second name, a size, a doubled key), what a later answer changes, and
-that nothing but the form is read as success. Offline, scratch directories only. Run: python3 tests/test_push_request.py"""
-import hermetic  # noqa: F401  (first: scrubs the caller's environment)
+"""lib/push_request.py: the answers."""
+import hermetic
 import itertools
 import json
 import os
@@ -12,7 +11,7 @@ import unittest
 from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "lib"))
-import push_request as P  # noqa: E402
+import push_request as P
 
 NEW, OLD = "a" * 40, "b" * 40
 EXITS = {"pushed": 0, "run-started": 3, "run-passed": 0, "malformed": 1, "not-supported": 1, "tip-moved": 1, "shape": 1, "not-forward": 1, "scan": 1, "origin-moved": 1, "owner-first": 1,
@@ -20,7 +19,6 @@ EXITS = {"pushed": 0, "run-started": 3, "run-passed": 0, "malformed": 1, "not-su
 
 
 def whole(**keys):
-    """An answer with every key of the form."""
     return dict(dict.fromkeys(P.contract()["answer_keys"]), v=1, project="app", role="lead", detail="d", runs=[], failed=[], at="2026-01-01T00:00:00Z", **keys)
 
 
@@ -307,7 +305,7 @@ class Answers(unittest.TestCase):
                     name = self.put(5, word, origin=origin)
                     if contradicted:
                         self.put(5, "stopped", detail="other", nonce="f" * 32, name="5-result-%s.txt" % ("f" * 32))
-                    for _ in range(2):      # before and after a person looked
+                    for _ in range(2):
                         ctx = self.ctx()
                         recs = P.take_in(ctx)
                         self.assertEqual(P.proofs(ctx, recs[0]).get(name), want)
@@ -443,7 +441,7 @@ class Answers(unittest.TestCase):
                     self.assertTrue(text.endswith(way), text)
                     self.assertNotIn("send the same request again", text)
                 ctx = self.ctx()
-                self.assertTrue(P.judge(ctx, P.take_in(ctx)[-1])["open"])      # what holds the merge stays held back
+                self.assertTrue(P.judge(ctx, P.take_in(ctx)[-1])["open"])
 
     def test_a_contradicted_run_without_a_result_outweighs_an_earlier_pass(self):
         for word in ("run-broken", "run-waits", "run-started"):
@@ -468,7 +466,7 @@ class Answers(unittest.TestCase):
                 self.assertEqual("a person looks there too" in last, looks)
         self.put(1, "unclear", role="Lead")
         self.put(2, "run-waits")
-        self.assertNotIn("compare", self.answer()["text"])      # an answer of ours that is newer shows that the two settings are right
+        self.assertNotIn("compare", self.answer()["text"])
         self.put(3, "unclear", role="Lead")
         self.assertIn("compare", self.answer()["text"])
         self.setUp()
@@ -557,7 +555,7 @@ class Answers(unittest.TestCase):
         P.look(self.ctx(), P.look(self.ctx()))
         os.unlink(os.path.join(self.box, "5-result-%s.txt" % nonce))
         self.put(6, raw=b"x\n", name="6-result-%s.txt" % nonce)
-        self.assertEqual(self.answer()["exit"], 1)      # the look closed the request, and the second file opens nothing
+        self.assertEqual(self.answer()["exit"], 1)
         self.put(6, raw=b"y\n", name="6-result-%s.txt" % nonce)
         self.assertEqual(self.answer()["exit"], 4)
         self.setUp()
@@ -645,11 +643,11 @@ class Config(unittest.TestCase):
             ctx = {"repo": repo, "form": P.contract(), "owner_first": ["locked/"], "name": "x"}
             added, drafted = commit(old, (sub, old)), commit(old, (draft, old))
             moved = commit(added, (sub, added))
-            self.assertEqual(git("diff-tree", "-r", "--name-only", old, added), "")                  # what git says without the option
+            self.assertEqual(git("diff-tree", "-r", "--name-only", old, added), "")
             for new, has in ((added, old), (moved, added)):
                 refused("the commit .* changes .*locked/sub", P.owner_first, has, new, [has])
                 refused("is a submodule", P.screen, new, [has])
-            refused("differ.* from origin's develop", P.owner_first, old, added, [added])            # no commit to send touches it, the tip has it
+            refused("differ.* from origin's develop", P.owner_first, old, added, [added])
             refused("holds the draft", P.drafts, drafted, [old])
 
 

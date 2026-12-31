@@ -1,10 +1,5 @@
 #!/usr/bin/env bash
-# The instruction-file budget of a runtime (dispatch.instruction_budget of its definition): a runtime reads a project's instruction file only up to a byte budget,
-# and the tail of a longer file never reaches the member. The prepare of a run warns when the clone's file is longer (stderr, and the NOTES section of the task
-# block), and never raises the budget; the project answer models.instruction_budget.RUNTIME (bytes, 1 to 262144) writes the definition's key into each run's
-# configuration file, and a project without it gets the file it always had.
-# Hermetic and offline: a copy of the tool holds fake command runtimes derived from the shipped codex definition (tests/fakeprov.sh), whose stub commits a file;
-# no live runtime is started and nothing is spent. Run: tests/test_instruction_budget.sh
+# dispatch.instruction_budget and the answer models.instruction_budget.RUNTIME; hermetic, fake runtimes. Run: tests/test_instruction_budget.sh
 set -u
 cd "$(dirname "$0")/.." || exit 1
 # shellcheck source=hermetic.sh
@@ -28,8 +23,8 @@ HID=$T/hidden-by-the-sandbox
 # shellcheck source=fakeprov.sh
 . tests/fakeprov.sh
 NOHIDE='.dispatch.hidden_paths.prefixes = ["'"$HID"'"]'
-export PATH=$TOOL/stubs:$PATH          # the stubs by name on PATH: scripts, which a run passes over; each project pins them (pin_stubs in mkproj)
-mkfake() { # NAME FILTER: a fake command runtime (the shipped codex definition under another name), its command a stub by name
+export PATH=$TOOL/stubs:$PATH
+mkfake() {
   fake_command_runtime "$SRC" "$TOOL" "$1" ".dispatch.argv[0] = \"$1\" | $NOHIDE | ${2:-.}"
   mkdir -p "$HOME/.$1-members"; python3 tests/dummy_signin.py > "$HOME/.$1-members/auth.json"
 }
@@ -41,7 +36,7 @@ jq -e '.dispatch.instruction_budget == {files: ["AGENTS.override.md", "AGENTS.md
 python3 -I "$TOOL/lib/provider.py" check fakeinst >/dev/null 2>&1 && ok "a definition with the budget passes provider check" || no "provider check fakeinst"
 python3 -I "$TOOL/lib/provider.py" check fakenone >/dev/null 2>&1 && ok "and one without it still does" || no "provider check fakenone"
 
-mkrepo() { # NAME BYTES [FILE]: a repository whose FILE (default AGENTS.md) is BYTES bytes of lines of text; none when BYTES is 0
+mkrepo() {
   local r=$T/repo-$1 f=${3:-AGENTS.md}
   git init -q -b main "$r"
   if [ "$2" -gt 0 ]; then
@@ -49,7 +44,7 @@ mkrepo() { # NAME BYTES [FILE]: a repository whose FILE (default AGENTS.md) is B
   fi
   $LC -C "$r" add -A && $LC -C "$r" commit -q --allow-empty -m one
 }
-mkproj() { # NAME RUNTIME-JSON REPO-NAME: stored answers
+mkproj() {
   jq -n --arg n "$1" --arg p "$T/repo-$3" --argjson prov "$2" \
     '{schema:1,project:$n,repo:{url:("https://github.com/example/" + $n),path:$p,long_lived:["main"]},
       roles:{build:{base:"main",push:{mode:"none"},effort:"medium"},review:{base:"main",push:{mode:"none"},effort:"medium"}},
@@ -57,7 +52,7 @@ mkproj() { # NAME RUNTIME-JSON REPO-NAME: stored answers
   pin_stubs "$TOOL" "$T/c/projects/$1.json"   # a stub is a script, which a run passes over on PATH: the owner's pin starts it with a native bash
 }
 printf 'Write a file.\n' > "$T/task.txt"
-prep() { # NAME ARGS...: prepare in the repository of project NAME with a task block: PREP (standard error too), PREP_RC, RUN
+prep() {
   local r=$1; shift
   PREP=$("$DA" local prepare --repo "$T/repo-$r" --base main --scratch "$T/scr" --task-file "$T/task.txt" --done true "$@" 2>&1); PREP_RC=$?
   PREP=$(grep -v '^qargi: warning: --scratch .* is on a tmpfs' <<<"$PREP")     # the suite may run under a tmpfs
@@ -68,7 +63,6 @@ toml_json() { python3 -I -c 'import json, sys, tomllib; print(json.dumps(tomllib
 BASE=$(jq -cS .dispatch.run_config.baseline "$SRC/lib/providers/codex.json")
 own='{"local":"fakeinst"}'
 
-# --- the warning: an oversize file is named with its size and the budget, on stderr and in the task block's NOTES; a small one says nothing
 mkrepo small 1000; mkproj small "$own" small
 prep small --slug s1
 { [ "$PREP_RC" = 0 ] && [ "$(warns)" = 0 ] && ! grep -q '^NOTES:' "$RUN/task.md"; } && ok "a file under the budget: no warning, and no NOTES section in the task block" || no "small: rc=$PREP_RC $PREP"
@@ -108,7 +102,6 @@ mkrepo nobudget 40000; mkproj nobudget '{"local":"fakenone"}' nobudget
 prep nobudget --slug nb1
 { [ "$PREP_RC" = 0 ] && [ "$(warns)" = 0 ]; } && ok "a runtime that declares no budget: nothing is measured" || no "no budget: rc=$PREP_RC $PREP"
 
-# --- the answer: models.instruction_budget.RUNTIME writes the key; the warning then measures against it
 mkproj big "$own" big
 "$DA" project set big models.instruction_budget.fakeinst 65536 >"$T/o" 2>&1; rc=$?
 { [ "$rc" = 0 ] && [ "$(jq -c '.models.instruction_budget' "$T/c/projects/big.json")" = '{"fakeinst":65536}' ]; } && ok "project set stores models.instruction_budget.RUNTIME as a number" || no "project set: rc=$rc $(cat "$T/o")"
@@ -127,8 +120,7 @@ WANT=$(jq -cS --argjson n 65536 ".$KEY = \$n" <<<"$BASE")
   && ok "run config: the baseline plus $KEY = 65536 at the root, nothing else changed (mode 600)" || no "run config: rc=$rc $(toml_json "$CFG" 2>&1) $out"
 jq -e --argjson b "$BASE" --arg k "$KEY" '.run_config.instruction_budget == {key: $k, bytes: 65536} and .run_config.baseline == $b and (.run_config.baseline | has($k) | not)' "$RUN2/dispatch.json" >/dev/null \
   && ok "dispatch.json: run_config.instruction_budget records the key and the bytes, run_config.baseline stays the definition's" || no "dispatch.json: $(jq -c .run_config "$RUN2/dispatch.json")"
-# the budget written is the one the drift check held equal with the prepared request: the owner changes the answer after that check and before the configuration
-# file is planned (a write between the two reads, made here by wrapping the check), and the plan still has the prepared 65536, never the new answer
+# the answer is changed between the drift check and the planning of the configuration file (by wrapping the check): the prepared budget must still be used
 out=$(python3 -I - "$TOOL/lib" "$RUN2" "$T/c/projects/big.json" "$SRC/tests" <<'PY' 2>&1
 import json, sys
 sys.path.insert(0, sys.argv[1])
@@ -161,7 +153,6 @@ prep big --slug b3
 { [ "$PREP_RC" = 0 ] && [ "$(warns)" = 1 ] && grep -q '^qargi: warning: AGENTS.md is 40000 bytes and the instruction budget of a member of fakeinst is 20000 bytes (set by models.instruction_budget.fakeinst): the last 20000 bytes' <<<"$PREP"; } \
   && ok "an answer under the file's size: the warning measures against the answer and names it" || no "low answer: rc=$PREP_RC $PREP"
 
-# a project with no answer: the file, the dry run and the record are what they were
 prep small --slug s2
 out=$("$DA" local run "$RUN" --dry-run 2>&1); rc=$?
 { [ "$rc" = 0 ] && ! grep -q 'INSTRUCTION_BUDGET' <<<"$out"; } && ok "without the answer: the dry run prints no RUN_CONFIG_INSTRUCTION_BUDGET=" || no "dry run, no answer: rc=$rc $out"
@@ -169,7 +160,6 @@ out=$("$DA" local run "$RUN" 2>&1); rc=$?
 { [ "$rc" = 0 ] && [ "$(toml_json "$RUN/home/.codex/config.toml")" = "$(jq -cS . <<<"$BASE")" ] && ! grep -q "$KEY" "$RUN/home/.codex/config.toml" && ! jq -e '.run_config | has("instruction_budget")' "$RUN/dispatch.json" >/dev/null; } \
   && ok "without the answer: the baseline unchanged, byte for byte (no $KEY), and dispatch.json has no instruction_budget" || no "run, no answer: rc=$rc $out"
 
-# --- the answer's bounds
 for v in 262145 0 -5 1.5 '"65536"' true null '[1]' 1000000; do
   "$DA" project set big models.instruction_budget.fakeinst "$v" >"$T/o" 2>&1; rc=$?
   { [ "$rc" != 0 ] && grep -q 'models.instruction_budget.fakeinst: a whole number of bytes from 1 to 262144' "$T/o" && [ "$(jq -c '.models.instruction_budget' "$T/c/projects/big.json")" = '{"fakeinst":20000}' ]; } \
@@ -183,11 +173,10 @@ done
   && ok "a runtime the project has not enabled is refused" || no "set nosuch: rc=$rc $(cat "$T/o")"
 "$DA" project set big models.instruction_budget '"lots"' >"$T/o" 2>&1; rc=$?
 { [ "$rc" != 0 ] && grep -q 'models.instruction_budget: an object like {RUNTIME: bytes}' "$T/o"; } && ok "a value that is not an object is refused" || no "set whole: rc=$rc $(cat "$T/o")"
-unsetq() { (cd "$T" && "$DA" project unset "$@" >/dev/null 2>&1); }     # not from inside a run directory: unset is the lead's verb, and a member run is refused
+unsetq() { (cd "$T" && "$DA" project unset "$@" >/dev/null 2>&1); }     # not from inside a run directory: a member run is refused
 unsetq big models.instruction_budget.fakeinst; rc=$?
 { [ "$rc" = 0 ] && ! jq -e '.models.instruction_budget.fakeinst' "$T/c/projects/big.json" >/dev/null 2>&1; } && ok "project unset removes it" || no "unset: rc=$rc"
 
-# --- the answer binds the prepared request: a change after prepare is refused with re-prepare guidance, and the file is not written
 "$DA" project set big models.instruction_budget.fakeinst 65536 >/dev/null 2>&1
 prep big --slug b4
 RUN4=$RUN
@@ -198,14 +187,13 @@ out=$("$DA" local run "$RUN4" 2>&1); rc=$?
 unsetq big models.instruction_budget.fakeinst
 out=$("$DA" local run "$RUN4" --dry-run 2>&1); rc=$?
 { [ "$rc" = 2 ] && grep -q 're-prepare' <<<"$out"; } && ok "drift: the answer removed after prepare is refused as well" || no "drift removed: rc=$rc $out"
-# a run prepared with none is refused when the answer appears
+
 prep big --slug b5
 RUN5=$RUN
 "$DA" project set big models.instruction_budget.fakeinst 65536 >/dev/null 2>&1
 out=$("$DA" local run "$RUN5" 2>&1); rc=$?
 { [ "$rc" = 2 ] && grep -q 're-prepare' <<<"$out"; } && ok "drift: an answer set after prepare is refused" || no "drift set: rc=$rc $out"
 
-# --- an answer for a runtime whose definition declares no budget writes nothing and says so
 mkproj nobudget '{"local":"fakenone"}' nobudget
 "$DA" project set nobudget models.instruction_budget.fakenone 65536 >/dev/null 2>&1 || no "set for fakenone"
 prep nobudget --slug nb2

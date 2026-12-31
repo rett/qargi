@@ -1,17 +1,12 @@
 #!/usr/bin/env python3
-"""lib/marshal_refs.py read(): the cache is listed with one for-each-ref and every object of every ref is read by two cat-file processes
-(sizes first, then commits, trees and record.json files), however many refs there are. The batch read gives, for every kind of bad ref and
-record, the same answer as reading one ref at a time (the former way, and the fallback when git cannot answer in a batch): the same
-records, the same ignored refs with the same reasons in the same order, and verify called with the same arguments. verify is called for
-every record on every read (nothing is remembered between reads, so a record that was changed in between is judged again). Offline.
-Run: python3 tests/test_marshal_batch.py"""
-import hermetic  # noqa: F401  (first: scrubs the caller's environment)
+"""lib/marshal_refs.py read(): the batched reads of the records."""
+import hermetic
 import json, os, shutil, subprocess, sys, tempfile, threading, types, unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, '..', 'lib'))
-import marshal_refs as R  # noqa: E402
-import marshal_store as M  # noqa: E402
+import marshal_refs as R
+import marshal_store as M
 
 GIT_ENV = dict(os.environ, GIT_AUTHOR_NAME='t', GIT_AUTHOR_EMAIL='t@example.net', GIT_COMMITTER_NAME='t', GIT_COMMITTER_EMAIL='t@example.net')
 
@@ -21,7 +16,6 @@ def rec(name, **more):
 
 
 class Repo:
-    """A scratch repository whose refs/qargi/ holds one ref of every kind a remote can put there."""
 
     def __init__(self):
         self.dir = tempfile.mkdtemp(prefix='batch.')
@@ -43,7 +37,6 @@ class Repo:
         return self.git('commit-tree', '-m', message, *(['-p', parent] if parent else []), tree)
 
     def record(self, ref, data, mode='100644', message='m', parent=None):
-        """A commit whose tree holds data as record.json, on ref."""
         c = self.commit(self.tree(['%s blob %s\trecord.json' % (mode, self.blob(data))]), parent, message)
         self.git('update-ref', ref, c)
         return c
@@ -53,7 +46,6 @@ class Repo:
 
 
 def populate(repo):
-    """Every kind of ref; returns {ref: commit oid}."""
     f, d = 'refs/qargi/r2/features/', 'refs/qargi/r2/done/'
     out = {}
     for n in ('alpha', 'beta', 'gamma'):
@@ -61,7 +53,7 @@ def populate(repo):
     out[d + 'delta'] = repo.record(d + 'delta', json.dumps(rec('delta', status='finished')))
     out[f + 'exe'] = repo.record(f + 'exe', json.dumps(rec('exe')), mode='100755')
     out[f + 'child'] = repo.record(f + 'child', json.dumps(rec('child')), parent=out[f + 'alpha'])
-    out[f + 'same-commit'] = out[f + 'alpha']                                       # a second ref at a commit that names another feature
+    out[f + 'same-commit'] = out[f + 'alpha']
     repo.git('update-ref', f + 'same-commit', out[f + 'alpha'])
     out[f + 'badjson'] = repo.record(f + 'badjson', '{not json')
     out[f + 'array'] = repo.record(f + 'array', '[1, 2]')
@@ -80,14 +72,13 @@ def populate(repo):
     out[f + 'Bad_Name'] = repo.record(f + 'Bad_Name', json.dumps(rec('Bad_Name')))
     out[f + 'blobref'] = repo.blob('not a commit')
     out[f + 'treeref'] = repo.tree([])
-    for ref in ('blobref', 'treeref', 'extra', 'empty', 'wrongfile', 'dir', 'link', 'noblob'):    # made without a ref
+    for ref in ('blobref', 'treeref', 'extra', 'empty', 'wrongfile', 'dir', 'link', 'noblob'):
         repo.git('update-ref', f + ref, out[f + ref])
     out['refs/qargi/other/x'] = repo.record('refs/qargi/other/x', json.dumps(rec('x')))
     return out
 
 
 class Counting:
-    """run_git of marshal_refs, counting the git processes by subcommand and keeping the input of every cat-file."""
 
     def __init__(self):
         self.calls, self.inputs = [], []
@@ -111,7 +102,6 @@ class Counting:
 
 
 def reading(repo, batch, check=None, verify=None):
-    """read() in the batch way, or one ref at a time (batch_records answers None, as it does when git cannot) -> (result, heads, verify calls)."""
     calls, heads = [], {}
 
     def v(kind, name, oid, record, parents, message):
@@ -144,9 +134,8 @@ class Batch(unittest.TestCase):
             self.assertIn('exe', feats)
             self.assertIn('edge', feats)
             self.assertEqual(list(done), ['delta'])
-            self.assertEqual(len(heads), 23)                                           # every ref of features/ and done/, valid or not
+            self.assertEqual(len(heads), 23)
             self.assertEqual(feats['child'][0], self.oids['refs/qargi/r2/features/child'])
-        # the reasons are the ones read_one gives, whichever way a ref was read
         why = dict(ignored)
         for name, want in (('badjson', 'record.json is not valid JSON'), ('array', 'record.json is not a JSON object'),
                            ('other', 'its feature is not other'), ('ctrl', 'the record has control characters'),
@@ -168,7 +157,7 @@ class Batch(unittest.TestCase):
             (feats2, _, _), _, _ = reading(self.repo, True)
         self.assertEqual((c.count('for-each-ref'), c.count('cat-file'), len(c.calls)), (1, 2, 3), c.calls)
         self.assertEqual(len(feats2), len(feats) + 30)
-        with Counting() as c:                                                              # one at a time: the processes grow with the refs
+        with Counting() as c:
             reading(self.repo, False)
         self.assertGreater(c.count('cat-file') + c.count('ls-tree'), 100)
 
@@ -178,8 +167,8 @@ class Batch(unittest.TestCase):
             reading(self.repo, True)
         sizes, objects = c.inputs
         self.assertEqual((sizes[0], objects[0]), ('--batch-check', '--batch'))
-        self.assertIn(big + ':record.json', sizes[1])                                      # its size is asked
-        self.assertNotIn(big + ':record.json', objects[1])                                 # its content is not
+        self.assertIn(big + ':record.json', sizes[1])
+        self.assertNotIn(big + ':record.json', objects[1])
         self.assertIn(self.oids['refs/qargi/r2/features/edge'] + ':record.json', objects[1])
 
     def test_nothing_to_read_runs_no_cat_file(self):
@@ -200,8 +189,7 @@ class Batch(unittest.TestCase):
             seen.append(sorted((k, n) for k, n, *_ in calls))
         self.assertEqual(seen[0], seen[1])
         self.assertEqual(seen[0], seen[2])
-        self.assertEqual(len(seen[0]), 7)                                                  # alpha beta gamma delta exe child edge: the records that passed
-        # a record that is replaced between two reads is judged again: verify sees the new commit and its refusal drops the record
+        self.assertEqual(len(seen[0]), 7)
         c2 = self.repo.record('refs/qargi/r2/features/alpha', json.dumps(rec('alpha', goal='changed')))
 
         def verify(kind, name, oid, record, parents, message):
@@ -226,17 +214,17 @@ class Batch(unittest.TestCase):
         self.assertEqual([e[0] for e in events].count('prefetch'), 1)
         self.assertEqual(events[0][0], 'prefetch')
         items = events[0][1]
-        self.assertEqual(sorted(n for _, n, *_ in items), ['alpha', 'child', 'delta', 'edge', 'exe', 'gamma'])      # beta did not pass check
+        self.assertEqual(sorted(n for _, n, *_ in items), ['alpha', 'child', 'delta', 'edge', 'exe', 'gamma'])
         calls = [e[1:] for e in events[1:]]
-        self.assertEqual(sorted(calls), sorted((k, n, o, p, m) for k, n, o, _, p, m in items))                  # verify is still called for each, with the same
+        self.assertEqual(sorted(calls), sorted((k, n, o, p, m) for k, n, o, _, p, m in items))
         self.assertEqual(with_pre, R.read(self.repo.dir, check, lambda *a: None))
         events.clear()
-        R.read(self.repo.dir, check, None, None, prefetch)                                                        # nothing to verify: nothing to prefetch
+        R.read(self.repo.dir, check, None, None, prefetch)
         self.assertEqual(events, [])
         real = R.batch_records
         R.batch_records = lambda *a: None
         try:
-            R.read(self.repo.dir, check, verify, None, prefetch)                                                  # read one at a time: no records at hand
+            R.read(self.repo.dir, check, verify, None, prefetch)
         finally:
             R.batch_records = real
         self.assertEqual([e[0] for e in events].count('prefetch'), 0)
@@ -285,7 +273,6 @@ class Batch(unittest.TestCase):
 
 
 class Prefetch(unittest.TestCase):
-    """Integrity.prefetch: the signatures of a read are verified at the same time, and verify still judges every record on every call."""
 
     def guard(self):
         return M.Integrity(types.SimpleNamespace(R=R, integrity='strict'), types.SimpleNamespace(state='/nonexistent', project='p'))
@@ -296,7 +283,7 @@ class Prefetch(unittest.TestCase):
     def test_the_verifications_run_at_the_same_time(self):
         g = self.guard()
         barrier = threading.Barrier(4)
-        g.classify = lambda kind, name, rec, parents, message: (barrier.wait(5), ('signed', ''))[1]     # four wait for each other, or time out
+        g.classify = lambda kind, name, rec, parents, message: (barrier.wait(5), ('signed', ''))[1]
         g.prefetch(self.items(4))
         self.assertEqual(sorted(g.pre), [('features', 'f%d' % i, 'o%d' % i) for i in range(4)])
 
@@ -306,11 +293,11 @@ class Prefetch(unittest.TestCase):
         g.prefetch(self.items(3))
         self.assertEqual(sorted(calls), ['f0', 'f1', 'f2'])
         self.assertIsNone(g.verify('features', 'f1', 'o1', {'signer': 'x'}, [], 'm'))
-        self.assertEqual(len(calls), 3)                                                                 # the answer was used
+        self.assertEqual(len(calls), 3)
         self.assertIsNone(g.verify('features', 'f1', 'o1', {'signer': 'x'}, [], 'm'))
-        self.assertEqual(len(calls), 4)                                                                 # a second call verifies again
+        self.assertEqual(len(calls), 4)
         self.assertEqual(g.tags[('features', 'f1')], ('signed', '', 'x'))
-        self.assertIsNone(g.verify('features', 'f1', 'other-oid', {'signer': 'x'}, [], 'm'))              # an answer is for one commit only
+        self.assertIsNone(g.verify('features', 'f1', 'other-oid', {'signer': 'x'}, [], 'm'))
         self.assertEqual(len(calls), 5)
 
     def test_a_refusal_is_the_one_verify_would_have_given(self):
