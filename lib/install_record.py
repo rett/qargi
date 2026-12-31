@@ -1,54 +1,14 @@
 #!/usr/bin/env python3
-"""The install records of install.sh. Every path an install writes is recorded before it is written, so --uninstall removes exactly what
-an install made and nothing else. The records are in the live configuration directory CONF (~/.qargi/config, or QARGI_CONF / QARGI_HOME):
-
-  CONF/install.d/shared.manifest            the command, its manual page and completions, the --copy tool copy, the parents they needed
-  CONF/install.d/runtime-NAME.manifest      the lead skills of one runtime in its user skills directory
-  CONF/install.d/project-N-NAME.manifest    the skills of one runtime in one project directory (N: the cksum of the directory's real path)
-  CONF/install.lock                         held (flock) by install.sh while a run reads or changes the records
-  CONF/install.json                         the tool the user install came from: tool_root, installed_at, version, source (link or copy)
-
-A manifest is text. Its header line is "#qargi-manifest", "2" and KEY=VALUE fields, separated by tabs: kind (runtime, shared or
-project), name (the runtime), root (its skills directory; two while a refresh moves it), project (the project directory), data (the --copy
-tool directory) and slot (the fixed path of the command, the man page or a completion). Each further line is one path:
-
-  L<TAB>PATH<TAB>TARGET   a link the install made; removed only while it still points at TARGET
-  C<TAB>PATH              the root of a copy (a file or a directory)
-  f<TAB>PATH, d<TAB>PATH  a file, a directory inside a copy
-  P<TAB>PATH              a directory the install had to make; removed only when it is empty
-  c<TAB>PATH              the configuration directory, or a parent of it, that an install made; removed when empty, after the records
-
-Every line is checked when a manifest is read, and a manifest with one bad line is refused whole (nothing is changed): a known kind, an
-absolute normalized path with no '..', and a place the kind of the manifest allows. A runtime or project manifest holds qargi-* entries
-directly in one of its roots, what is inside them and the parents of a root (a project's inside the project directory); a shared manifest
-holds its slots, its data directory and what is inside it, and their parents; a c line names the configuration directory that holds the
-manifest, or a parent of it. A manifest is written whole (a flushed temporary file renamed over the old one). An install writes the complete manifest of a part
-(its old entries and every new one) before it changes anything, then acts, then writes the manifest of what it made; an interrupted run
-leaves a manifest that lists more than is there, which the next run reads as its old entries. A link already pointing at its target is
-left as it is. An uninstall removes the paths, then the manifest.
-
-Verbs (install.sh runs them as python3 -I lib/install_record.py VERB; status 1 is a refusal, its reason on stderr):
-  state --conf CONF [--data DIR] [--project-key N]
-        the records, a line each: runtime NAME FILE, shared FILE, project NAME FILE (of project N), record TOOL_ROOT SOURCE
-  apply --conf CONF [--force] [--dry-run --from DIR --tool DIR [--state DIR] [--verbose]] < PLAN
-        install the parts of PLAN, all checked first; with --dry-run only list the paths
-  programs --definitions DIR
-        RUNTIME PROGRAM yes|no: the shipped local runtimes with a user skills directory, and whether PATH has their program
-  uninstall --conf CONF [--drop-record] FILE...
-        remove what each manifest lists, then the manifest; with --drop-record install.json too; then install.d and the lock once no
-        manifest is left, and the c directories once they are empty
-  excludes FILE   the lines (/PATH) a project install added to the repository's exclude file
-  record --conf CONF --tool-root DIR --version V --source link|copy   write install.json
-apply and uninstall first remove the temporary manifests an interrupted run left in install.d. An older install's record (install.manifest,
-project-N.manifest in CONF) is neither read nor removed.
-PLAN: one item per line, fields separated by tabs; parts are applied in order. "M FILE KEY=VALUE..." starts a part recorded in FILE; "D DIR"
-a directory it needs (parents made are recorded as P); "L PATH TARGET" a link; "C PATH SRC [NAME...]" a copy of SRC, or of the NAMEs in it,
-at PATH; "c DIR" the configuration directory, or a parent, that this run made.
-"""
+"""The install records of install.sh (CONF/install.d/*.manifest, install.json, install.lock): --uninstall removes exactly what an install made.
+A manifest is a header "#qargi-manifest", "2", KEY=VALUE..., then a tab-separated line per path: L PATH TARGET a link, C the root of a copy, f and d what is inside it,
+P a directory the install made, c the configuration directory or a parent. One bad line refuses the whole manifest.
+The complete manifest is written before anything changes, so an interrupted run lists more than is there, never less; an uninstall removes the manifest last.
+Verbs: state, apply, programs, uninstall, excludes, record; status 1 is a refusal, its reason on stderr.
+PLAN on standard input, tab-separated: "M FILE KEY=VALUE..." starts a part; "D DIR"; "L PATH TARGET"; "C PATH SRC [NAME...]"; "c DIR"."""
 import importlib.util, json, os, re, shutil, struct, subprocess, sys, tempfile, time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import release_layout as RL  # noqa: E402  keep_metadata: what a replacement keeps of the file it replaces
+import release_layout as RL
 
 MAGIC, SCHEMA = "#qargi-manifest", "2"
 KINDS = ("L", "C", "f", "d", "P", "c")
@@ -60,22 +20,19 @@ NAME = re.compile(r"^[a-z0-9-]+$")
 
 
 class Refused(Exception):
-    """A refusal: install.sh prints it and stops."""
+    pass
 
 
 def clean(p):
-    """An absolute, normalized path other than /, with no '..' and no control character."""
     return (isinstance(p, str) and p.startswith("/") and not p.startswith("//") and p != "/" and os.path.normpath(p) == p
             and ".." not in p.split("/") and not any(ord(ch) < 32 or ord(ch) == 127 for ch in p))
 
 
 def under(p, d):
-    """p lies inside d (not d itself)."""
     return p.startswith(d.rstrip("/") + "/")
 
 
 def at_or_above(p, d):
-    """p is d or a parent of d."""
     return p == d or under(d, p)
 
 
@@ -86,8 +43,6 @@ def norm(p):
 def depth(p):
     return (p.count("/"), p)
 
-
-# ---- the manifest file
 
 class Manifest:
     def __init__(self, path, header, lines):
@@ -152,7 +107,7 @@ def check_header(h, fname, where):
 
 
 def check_line(h, conf, k, p, t):
-    """Why the line cannot be in a manifest with header h kept in the configuration directory conf, or None."""
+    """The reason, or None."""
     if k not in KINDS:
         return "an unknown kind %r" % k
     if not clean(p):
@@ -183,7 +138,7 @@ def check_line(h, conf, k, p, t):
 
 
 def parse(text, path):
-    """The Manifest in text, checked line by line; a manifest with one bad line is refused whole."""
+    """One bad line refuses the whole manifest."""
     where, fname = path, os.path.basename(path)
     conf = os.path.dirname(os.path.dirname(os.path.abspath(path)))
     if not text.endswith("\n"):
@@ -227,10 +182,7 @@ def fsync_dir(d):
 
 
 def write_whole(path, text):
-    """Write text to path whole: a temporary file .qargi-*.tmp beside it, flushed, synced and renamed over path; then the directory is flushed. The new
-    file keeps the owner, group, mode and extended attributes (the access ACL among them) of the file it replaces (release_layout.keep_metadata), or the
-    write is refused (PermissionError) before anything is replaced; a new path gets mode 600. On any failure the temporary file is removed and path is as
-    it was."""
+    """The new file keeps owner, group, mode and extended attributes of the old one, or the write is refused before anything is replaced; a new path gets mode 600."""
     d = os.path.dirname(path)
     try:
         st, xattrs = os.stat(path), RL.xattrs_of(path)
@@ -264,16 +216,13 @@ def unique(lines):
 
 
 def write(path, h, lines):
-    """Write the manifest whole, after checking that it reads back (nothing is written that a later run would refuse)."""
+    """Read back first: nothing is written that a later run would refuse."""
     text = header_text(h) + "\n" + "".join("\t".join(x for x in line if x is not None) + "\n" for line in unique(lines))
     parse(text, path)
     write_whole(path, text)
 
 
-# ---- removing what a manifest lists
-
 def copy_tops(m):
-    """The roots of the copies in m: its C paths, its data directories and the qargi-* entries in its skills directories."""
     tops = {p for k, p, _ in m.lines if k == "C"} | set(m.header.get("data", []))
     for r in m.header.get("root", []):
         tops |= {r + "/" + p[len(r) + 1:].split("/")[0] for k, p, _ in m.lines if k in "fd" and under(p, r)}
@@ -281,8 +230,7 @@ def copy_tops(m):
 
 
 def linked_ancestor(p, tops):
-    """The first link on the way from the copy root that holds p (that root included) down to the parent of p, or None. The checks of a
-    line are lexical: a directory you replaced with a link inside a copy (a development checkout's lib, say) is not followed."""
+    """The first link from the copy root that holds p down to the parent of p, or None: the checks of a line are lexical, so a directory you replaced with a link must not be followed."""
     base = max((t for t in tops if under(p, t)), key=len, default=None)
     if base is None:
         return None
@@ -297,9 +245,7 @@ def linked_ancestor(p, tops):
 
 
 def refuse_tracked(project, paths):
-    """checkout-tracked-conflict (exit 1) when the repository the project directory is in tracks one of paths (a path itself or a file
-    below it), before anything changes: an install never removes or replaces a file the repository tracks. Nothing to ask when the
-    directory is gone or in no git work tree; a git directory that cannot be confirmed is a refusal."""
+    """Exits before anything changes: an install never removes or replaces a file the repository tracks."""
     if not project or not os.path.isdir(project):
         return
     import checkout_exclude as CE
@@ -317,9 +263,7 @@ def refuse_tracked(project, paths):
 
 
 def remove(m, say, keep=frozenset()):
-    """Remove exactly the paths m lists, except the (kind, path) pairs in keep. A link goes only while it points at a target the manifest
-    records; a directory only once it is empty (the bytecode Python wrote inside a copied directory goes with it); c lines are left to the
-    caller. Anything that is no longer what the install made is kept and said: an f or d line below a link inside its copy is not followed."""
+    """What is no longer what the install made is kept and said; c lines are left to the caller."""
     targets = {}
     for k, p, t in m.lines:
         if k == "L":
@@ -377,7 +321,6 @@ def remove(m, say, keep=frozenset()):
 
 
 def tree(p):
-    """p and everything under it, without following a link."""
     yield p
     if os.path.isdir(p) and not os.path.islink(p):
         def fail(e):
@@ -388,9 +331,7 @@ def tree(p):
 
 
 def ours(p, m):
-    """p and everything under it is in the manifest m as what it is now (the bytecode inside a recorded directory aside), so it is not
-    something of yours: a directory is recorded as C or d, a link inside a copy as f, any other file as C or f. A recorded directory that is
-    a link now (to a development checkout, say) is not ours."""
+    """Whether nothing in p is yours: a recorded directory that is a link now is not ours."""
     rec = {}
     for k, q, _ in m.lines:
         if k != "c":
@@ -416,8 +357,6 @@ def ours(p, m):
         return False
     return True
 
-
-# ---- apply: install the parts of a plan
 
 class Part:
     def __init__(self, path, header):
@@ -458,7 +397,7 @@ def parse_plan(text, records):
 
 
 def contents(src, dest):
-    """The d and f lines of what cp -r makes inside dest from the contents of the directory src (a link is copied as a link: f)."""
+    """As cp -r: a link is copied as a link (f)."""
     out = []
 
     def fail(e):
@@ -474,7 +413,7 @@ def contents(src, dest):
 
 
 def copy_lines(path, src, names):
-    """The lines of a copy of src (or of the names inside src, paths below it) at path, from the source tree: known before anything is copied."""
+    """From the source tree: known before anything is copied."""
     out = [("C", path, None)]
     for n in names:
         s = os.path.join(src, n)
@@ -495,7 +434,7 @@ def copy_lines(path, src, names):
 
 
 def to_make(d):
-    """The directories mkdir -p d would make, the top first."""
+    """What mkdir -p would make, the top first."""
     made = []
     while not os.path.isdir(d) and d not in ("/", "."):
         made.insert(0, d)
@@ -504,10 +443,7 @@ def to_make(d):
 
 
 def slot_state(p, target, old, force):
-    """What becomes of the path p a part writes: new (nothing there), keep (already a link to target), ours (the earlier install wrote it
-    and nothing else is in it), force (something else, replaced under --force). Something else without --force is refused. A path that is
-    not a link is ours only when the earlier install copied it there (a C line): a recorded link that is now a file or a directory is yours.
-    Every part is judged before anything changes, so a refusal here changes nothing."""
+    """new, keep, ours or force; refuses anything else. A recorded link that is now a file or a directory is yours."""
     if not os.path.lexists(p):
         return "new"
     if os.path.islink(p):
@@ -531,7 +467,7 @@ def slot_state(p, target, old, force):
 
 
 def check_overlap(records, parts):
-    """One skills directory holds the skills of one runtime: refuse a part whose root is, by its real path, the root of another record."""
+    """One skills directory holds the skills of one runtime, compared by real path."""
     seen, planned = {}, {p.path for p in parts}
     names = sorted(os.listdir(records)) if os.path.isdir(records) else []
     owners = [read(os.path.join(records, n)) for n in names
@@ -555,8 +491,7 @@ def records_dir(conf):
 
 
 def apply(conf, text, force, say=None):
-    """Install the parts of the plan text. With say, every check is made and nothing is written: say gets "would write PATH" and "would
-    remove PATH" lines."""
+    """With say, every check is made and nothing is written."""
     records = records_dir(conf)
     if not say:
         tidy(conf)
@@ -564,7 +499,7 @@ def apply(conf, text, force, say=None):
     for part in parts:
         part.old = read(part.path) if os.path.lexists(part.path) else None
     check_overlap(records, parts)
-    # every line of every part, before anything changes
+    # every check of every part comes before the first change
     for part in parts:
         made = [("P", d, None) for x in part.dirs for d in to_make(x)]
         if say and part.header.get("project"):     # a run makes the project directory before this: it and its parents are not recorded
@@ -577,11 +512,10 @@ def apply(conf, text, force, say=None):
         cl = [("c", d, None) for d in part.cdirs] + [x for x in old if x[0] == "c"]
         part.final = unique(made + part.carried + entries + cl)
         parse(header_text(part.header) + "\n" + "".join("\t".join(x for x in line if x is not None) + "\n" for line in part.final), part.path)
-    # every path a part writes, before anything changes
     for part in parts:
         part.state = {p: slot_state(p, t, part.old, force) for p, t in part.links}
         part.state.update({p: slot_state(p, None, part.old, force) for p, _, _ in part.copies})
-    # in a project, nothing the repository tracks is written over or removed, --force or not
+    # --force or not
     for part in parts:
         if part.header.get("kind") == "project":
             old = [p for k, p, _ in (part.old.lines if part.old else []) if k in "LCfd"]
@@ -625,7 +559,6 @@ def apply(conf, text, force, say=None):
 
 
 def would(conf, records, parts, say):
-    """What apply() writes and removes for these checked parts."""
     write_paths, gone = [], []
     for part in parts:
         write_paths += [d for k, d, _ in part.final if k == "c" and not os.path.isdir(d)]
@@ -648,7 +581,7 @@ def would(conf, records, parts, say):
 
 
 def compiled(source, pyc):
-    """compileall's own test that pyc is that of source."""
+    """compileall's own test"""
     want = struct.pack("<4sLL", importlib.util.MAGIC_NUMBER, 0, int(os.stat(source).st_mtime) & 0xFFFFFFFF)
     try:
         with open(pyc, "rb") as f:
@@ -658,7 +591,6 @@ def compiled(source, pyc):
 
 
 def would_compile(src, dest):
-    """The bytecode files python -m compileall writes under dest/lib for the sources of src/lib that have none or an older one."""
     out = []
     for dp, dns, fns in os.walk(os.path.join(src, "lib")):
         dns.sort()
@@ -672,7 +604,6 @@ def would_compile(src, dest):
 
 
 def summed(lines):
-    """LINES with the bytecode files in one line for each verb, which gives their number and directories."""
     out, groups = [], {}
     for x in lines:
         verb, path = x.split(" ", 2)[1:]
@@ -691,7 +622,6 @@ def summed(lines):
 
 
 def would_seed(ship, conf, state):
-    """What `qargi packs seed --install` writes: the baseline packs the library lacks, and the files qargi makes on its first run."""
     with open(os.path.join(ship, "baseline.json"), encoding="utf-8") as f:
         packs = json.load(f)["packs"]
     lib, subs = os.path.join(conf, "packs"), {"skill": "skills", "medium": "media", "generator": "generators"}
@@ -711,7 +641,6 @@ def would_seed(ship, conf, state):
 
 
 def programs(definitions):
-    """(runtime, program, found on PATH) of each shipped local runtime that has a user skills directory and names its lead's program."""
     out = []
     for n in sorted(os.listdir(definitions)):
         if not n.endswith(".json"):
@@ -731,10 +660,7 @@ def run(argv, cwd=None):
         raise Refused("%s failed: %s" % (" ".join(argv[:3]), r.stderr.strip()))
 
 
-# ---- the other verbs
-
 def manifests(conf, key=None):
-    """(kind, name, path) of the records: the shared one, the user runtimes, and the runtimes of project key when it is given."""
     records = records_dir(conf)
     out = []
     for n in sorted(os.listdir(records)) if os.path.isdir(records) else []:
@@ -772,7 +698,7 @@ def state(conf, data, key):
 def uninstall(conf, files, drop_record, say):
     tidy(conf)
     ms = [read(norm(os.path.abspath(f))) for f in files]      # every one is checked before anything is removed
-    for m in ms:                                               # and nothing a project's repository tracks is removed
+    for m in ms:
         if m.header.get("kind") == "project":
             refuse_tracked(m.header.get("project"), [p for k, p, _ in m.lines if k in "LCfd"])
     created = set()
@@ -796,7 +722,7 @@ def uninstall(conf, files, drop_record, say):
                 os.unlink(lock)
         except OSError:
             pass
-    # the configuration directory the install made, once nothing is left in it (another record, answers or packs keep it)
+    # once nothing is left in it: another record, answers or packs keep it
     for d in sorted(created, key=depth, reverse=True):
         if os.path.isdir(d) and not os.path.islink(d):
             try:
@@ -815,8 +741,7 @@ def excludes(path):
 
 
 def tidy(conf):
-    """Remove the temporary manifests an interrupted run left in install.d (write_whole makes them). They are never read: a temporary
-    manifest is not a record."""
+    """A temporary manifest is never read as a record."""
     records = records_dir(conf)
     for n in sorted(os.listdir(records)) if os.path.isdir(records) else []:
         if n.startswith(".") and n.endswith(".tmp"):
@@ -867,7 +792,7 @@ def main(argv):
             listed = []
             apply(conf, sys.stdin.read(), o.force, listed.append)
             more = would_compile(o.here, o.tool)
-            if o.state:                                # a user install: a project one records no tool and seeds no packs
+            if o.state:                                # a project install records no tool and seeds no packs
                 more += [os.path.join(conf, "install.json")] + would_seed(os.path.join(o.here, "packs"), conf, norm(os.path.abspath(o.state)))
             lines = unique(listed + ["would write " + p for p in more])
             for x in lines if o.verbose else summed(lines):

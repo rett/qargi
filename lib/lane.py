@@ -1,21 +1,8 @@
 #!/usr/bin/env python3
-"""The lane of a sign-in: who holds the lock beside it, who waits for it, and what `qargi local list --lanes` shows.
-
-  lane.py list            one block for each lock file of the runtimes the stored projects declare (the plain links of dispatch.home, and the private
-                          links that declare a refresh): the lock, its state, the holder and the waiters. Nothing is written and no lock is kept: the state is read
-                          from /proc/locks, and where that cannot decide the lock file is probed for a moment (see held()). The holder is read from the record only when the lock file is held.
-
-The lane is the flock of lib/local_run.py (LOCK_NAME). Beside it two kinds of small files, all mode 600, advisory only (the flock stays the authority):
-
-  .qargi-lane.json                      the record of the holder, written atomically (a new file renamed over it) while the lock is held and removed before it is
-                                        let go: {schema, runtime, kind (run or refresh), lead, run (the slug), runner {pid, start}, member {pid, start} or
-                                        null, started}. `start` is the process start token (field 22 of /proc/PID/stat), so a pid that was reused is not taken
-                                        for the holder. No path and no value of the sign-in is in it.
-  .qargi-lane-wait.PID.START            one for each run that waits for the lock: {pid, start, lead, run, runtime, since}; removed when the wait ends. The
-                                        order of a lane's waiters is the order of `since`; one of a process that is gone is ignored.
-
-The files sit in a directory other processes of the user can write, so every field read from them is cut to plain characters before it is printed or compared.
-"""
+"""The lane of a sign-in: who holds the lock beside it and who waits; lane.py list is `qargi local list --lanes`.
+The flock of lib/local_run.py is the authority. The files beside it are advisory: .qargi-lane.json names the holder (written while the lock is held, removed before it is
+let go), .qargi-lane-wait.PID.START a waiter. `start` is the process start token, so a reused pid is not taken for the holder.
+Other processes of the user can write there: every field is cut to plain characters before it is printed or compared."""
 import errno
 import fcntl
 import json
@@ -31,12 +18,12 @@ sys.path.insert(0, HERE)
 RECORD = ".qargi-lane.json"
 WAIT = ".qargi-lane-wait."
 LOCK_NAME = ".qargi-run.lock"          # as lib/local_run.py names it
-MAX_FILE = 16384                        # bytes read of a record or a waiter file
+MAX_FILE = 16384
 PLAIN = re.compile(r"[^A-Za-z0-9._:@+-]")
 
 
 def plain(value, limit=80):
-    """The text of a field cut to letters, digits and . _ : @ + - (at most limit of them): what another process wrote is never printed as it is."""
+    """What another process wrote is never printed as it is."""
     return PLAIN.sub("", value)[:limit] if isinstance(value, str) else ""
 
 
@@ -45,8 +32,7 @@ def whole(value, high=2 ** 40):
 
 
 def token(pid):
-    """The start token of the process pid (field 22 of /proc/PID/stat, as lib/attempts.py process reads it), or None when there is no such process or it cannot
-    be told."""
+    """Field 22 of /proc/PID/stat, or None when it cannot be told."""
     if not isinstance(pid, int) or isinstance(pid, bool) or pid <= 0:
         return None
     try:
@@ -59,14 +45,12 @@ def token(pid):
 
 
 def alive(pid, start):
-    """Is pid the process that has the start token `start` (a pid that was reused is another process)?"""
     now = token(pid)
     return now is not None and now == start
 
 
 def lead_identity():
-    """The label of this lead in a lane record: the coordinator label (QARGI_ACTOR) when there is one, else QARGI_LEAD, else `anonymous` (neither is set). A local
-    label, never shared or compared: it reads no instance file and never fails."""
+    """A local label, never shared or compared; never fails."""
     ident = os.environ.get("QARGI_ACTOR") or os.environ.get("QARGI_LEAD") or "anonymous"
     return plain(ident) or "unknown"
 
@@ -77,7 +61,6 @@ def me():
 
 
 def _atomic(path, data):
-    """Write data (bytes) as the file at path: a new file of its own (mode 600, made exclusively, never through a link) renamed over the name."""
     tmp = "%s.tmp.%d" % (path, os.getpid())
     try:
         os.unlink(tmp)
@@ -94,7 +77,7 @@ def _atomic(path, data):
 
 
 def _read(path):
-    """The JSON object in the regular file at path (not followed, at most MAX_FILE bytes), or None."""
+    """Not followed, at most MAX_FILE bytes; None otherwise."""
     try:
         fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
     except OSError:
@@ -114,8 +97,7 @@ def _read(path):
 
 
 def write_record(d, runtime, kind, run):
-    """Write the record of the holder (this process) in directory d, while its lock is held. Best effort: a record that cannot be written is no reason to stop a run
-    that holds the lock. Returns what was written."""
+    """The caller holds the lock. Best effort: a record that cannot be written is no reason to stop a run."""
     rec = {"schema": 1, "runtime": plain(runtime), "kind": kind, "lead": lead_identity(), "run": plain(run), "runner": me(), "member": None,
            "started": int(time.time())}
     try:
@@ -126,7 +108,6 @@ def write_record(d, runtime, kind, run):
 
 
 def read_record(d):
-    """The record of the holder in directory d with every field cut to plain characters and the right type, or None."""
     doc = _read(os.path.join(d, RECORD))
     if doc is None:
         return None
@@ -140,7 +121,7 @@ def read_record(d):
 
 
 def set_member(d, pid):
-    """Add the member (its pid and start token) to the record this process wrote in d, or remove it (pid None); nothing when the record is not this process's."""
+    """pid None removes it; nothing when the record is not this process's."""
     rec = _read(os.path.join(d, RECORD))
     mine = me()
     if not rec or not isinstance(rec.get("runner"), dict) or rec["runner"].get("pid") != mine["pid"] or rec["runner"].get("start") != mine["start"]:
@@ -153,7 +134,7 @@ def set_member(d, pid):
 
 
 def clear_record(d):
-    """Remove the record in d when it is this process's (the lock is still held by the caller): another holder's is never touched."""
+    """The caller still holds the lock; another holder's record is never touched."""
     rec = _read(os.path.join(d, RECORD))
     mine = me()
     if rec and isinstance(rec.get("runner"), dict) and rec["runner"].get("pid") == mine["pid"] and rec["runner"].get("start") == mine["start"]:
@@ -164,7 +145,7 @@ def clear_record(d):
 
 
 def add_waiter(d, runtime, run):
-    """Make this process's waiter file in d (a run that waits for the lock): the path to hand to remove_waiter, or None when it cannot be made."""
+    """The path for remove_waiter, or None when it cannot be made."""
     mine = me()
     path = os.path.join(d, "%s%d.%s" % (WAIT, mine["pid"], mine["start"]))
     info = {"pid": mine["pid"], "start": mine["start"], "lead": lead_identity(), "run": plain(run), "runtime": plain(runtime), "since": time.time_ns()}
@@ -184,8 +165,7 @@ def remove_waiter(path):
 
 
 def waiters(d):
-    """The runs waiting for the lock of directory d, in the order they began to wait: [{pid, lead, run, since (ns)}]. A file of a process that is gone (or whose
-    pid was reused) is ignored; so is anything that is not a waiter file."""
+    """In the order they began to wait; a file of a process that is gone is ignored."""
     out = []
     try:
         names = os.listdir(d)
@@ -207,7 +187,7 @@ def waiters(d):
 
 
 def position(d):
-    """(ahead, total): how many waiters began before this process, and how many wait (this one included); (0, 1) when it is not among them."""
+    """(ahead, total), this one included; (0, 1) when it is not among them."""
     mine = os.getpid()
     ws = waiters(d)
     for i, w in enumerate(ws):
@@ -228,15 +208,12 @@ def age_text(seconds):
 
 
 def holder_state(rec):
-    """What the record says of the holder, checked against the processes: 'running' (its runner lives), 'member alive, runner gone' (the runner is dead and the
-    member lives), 'gone' (both dead: the record is stale)."""
     runner_up = bool(rec["runner"]) and alive(rec["runner"]["pid"], rec["runner"]["start"])
     member_up = bool(rec["member"]) and alive(rec["member"]["pid"], rec["member"]["start"])
     return "running" if runner_up else "member alive, runner gone" if member_up else "gone"
 
 
 def holder_line(d, now=None):
-    """One line naming the holder of the lock in d, from its record: the lead, the run and how long it has held it; or why there is none to name."""
     rec = read_record(d)
     if rec is None:
         return "holder not recorded (a run of an earlier qargi, or one that has only just started)"
@@ -248,7 +225,7 @@ def holder_line(d, now=None):
 
 
 def holder_brief(d, now=None):
-    """(label of the holder for a refusal: 'lead L run R' or 'unknown', age in seconds)."""
+    """(label, age in seconds)"""
     rec = read_record(d)
     if rec is None or holder_state(rec) == "gone":
         return "unknown", 0
@@ -259,12 +236,8 @@ UNKNOWN = "unknown"
 
 
 def match_flock(text, st_dev, ino):
-    """Is a flock on the file (the device number st_dev of os.stat, the inode ino) in the text of /proc/locks? True (held), False (no lock of that file), or UNKNOWN
-    when a line has the inode number but its device cannot be compared with the file's. A line reads ID: FLOCK ADVISORY WRITE PID MAJOR:MINOR:INODE START END (major
-    and minor in hex); the line of a lock that waits (->) is passed over. The inode number alone is no identity, for another file system holds the same number, so
-    the device is compared as well: equal is held, and unequal with both known is another file's lock. A device that is not known (st_dev None, or 00:00 in the
-    line), or whose major number is 0 on either side (an anonymous device, which a file system such as btrfs or an overlay can report to stat and not to /proc/locks)
-    cannot be compared: the answer is then UNKNOWN, never held."""
+    """True, False (no lock of that file) or UNKNOWN. The device is compared too, as an inode number alone is no identity; one that is unknown or anonymous (major 0:
+btrfs and overlays report another to stat than to /proc/locks) cannot be compared, which is UNKNOWN, never held."""
     unsure = False
     for line in text.splitlines():
         parts = line.split()
@@ -288,15 +261,14 @@ def match_flock(text, st_dev, ino):
 
 
 def probe(path):
-    """Is the flock on the lock file at path held? Asked with a shared flock that does not wait, on a descriptor of its own: refused is True, granted is False and
-    let go at once. Shared, so that two probes never take each other for a holder. A run that tries its exclusive flock at that very moment is refused, so every
-    taker of a lock probed here tries again before it says busy (suite_queue.try_flock). None when the file cannot be opened or is no regular file."""
+    """A shared flock, so that two probes never take each other for a holder. It can refuse an exclusive flock tried at that moment, so every taker of such a lock tries again
+before it says busy (suite_queue.try_flock). None when the file cannot be opened or is no regular file."""
     try:
         fd = os.open(path, os.O_RDONLY | os.O_CLOEXEC | os.O_NOCTTY | os.O_NOFOLLOW | os.O_NONBLOCK)
     except OSError:
         return None
     try:
-        if not stat.S_ISREG(os.fstat(fd).st_mode):      # a FIFO or a device put in the place of the file by another process of the user is no lock file
+        if not stat.S_ISREG(os.fstat(fd).st_mode):      # another process of the user may have put a FIFO or a device there
             return None
         try:
             fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
@@ -313,12 +285,11 @@ def probe(path):
 
 PROC_LOCKS = "/proc/locks"
 PID_NS = "/proc/self/ns/pid"
-PID_NS_INIT = 0xEFFFFFFC               # PID_NS_INIT_INO of linux/nsfs.h: the inode number of the initial pid namespace
+PID_NS_INIT = 0xEFFFFFFC               # PID_NS_INIT_INO of linux/nsfs.h
 
 
 def lists_every_lock():
-    """Does /proc/locks list every flock? Only in the initial pid namespace: elsewhere the kernel leaves out a lock whose taking process has ended or is outside
-    the namespace. False as well when this cannot be told (no /proc, or the /proc of another namespace, where `self` names nothing)."""
+    """Only in the initial pid namespace: elsewhere the kernel leaves out a lock whose taker has ended or is outside the namespace."""
     try:
         return os.stat(PID_NS).st_ino == PID_NS_INIT
     except OSError:
@@ -326,9 +297,7 @@ def lists_every_lock():
 
 
 def held(path, proc=None):
-    """Is the flock on the lock file at path held by some process? True, False (also when the file is not there), UNKNOWN or None (it cannot be told: the lock file
-    cannot be opened). An entry of the file in /proc/locks is held, and no entry is free where the table lists every lock (lists_every_lock); what the table
-    cannot decide is probed. `proc` names another file than PROC_LOCKS."""
+    """True, False (also when the file is not there), UNKNOWN or None (the lock file cannot be opened)."""
     try:
         st = os.stat(path)
     except OSError:
@@ -348,12 +317,8 @@ def held(path, proc=None):
     return found if p is None else p
 
 
-# ---- qargi local list --lanes -------------------------------------------------------------------------------------------------------
-
 def declared_locks():
-    """[(runtime, declared lock name ~/DIR/.qargi-run.lock, real lock path)] for each lock file of the runtimes the stored projects declare, once each: the
-    plain links of dispatch.home and the private links that declare a refresh (the refresh takes the lock beside the source). The path is the one a run uses
-    (beside the real file of the source), so a source that is a link elsewhere is followed. Nothing is made."""
+    """The lock beside the real file of the source, as a run uses it: a source that is a link is followed."""
     import provider as P
     import paths
     seen, out = set(), []
@@ -368,7 +333,7 @@ def declared_locks():
             continue
         try:
             primary, extra = P.local_runtimes_of(m.group(1))
-        except Exception:                                  # a project with no local runtime, or one whose answers are broken, has no lane to show
+        except Exception:                                  # a project with no local runtime, or with broken answers, has no lane to show
             continue
         for rt in [primary] + list(extra):
             try:
@@ -391,9 +356,6 @@ def declared_locks():
 
 
 def lanes_data(now=None):
-    """The lanes of `qargi local list --lanes`, one dict for each declared lock file: {runtime, lock (as the definition declares it), state (the text of the STATE
-    column: free, held, held, member alive, runner gone; unknown ...), word (free, held or unknown), holder (the text of the HOLDER column, empty for none),
-    waiting: [{lead, run, since (ns)}] in the order they began to wait}."""
     locks = declared_locks()
     out = []
     for rt, shown, real in locks:
@@ -406,7 +368,7 @@ def lanes_data(now=None):
         elif not is_held:
             state, who = "free", ""
         else:
-            unsure = is_held == UNKNOWN                      # /proc/locks has the inode but its device cannot be compared with stat's: held only on the word of a record that is alive
+            unsure = is_held == UNKNOWN                      # held only on the word of a record that is alive
             hs = holder_state(rec) if rec else None
             if rec is None or hs == "gone":
                 state, who = ("unknown (device not comparable)", "") if unsure else ("held", "not recorded" if rec is None else "recorded for a run that is gone")
@@ -421,7 +383,6 @@ def lanes_data(now=None):
 
 
 def lanes_text(now=None):
-    """The lines of `qargi local list --lanes`: for each declared lock file its state (free, held, member alive and runner gone), the holder and the waiters."""
     now = now or time.time()
     lanes = lanes_data(now)
     if not lanes:

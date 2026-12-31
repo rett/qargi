@@ -1,35 +1,7 @@
 #!/usr/bin/env python3
-"""Generator packs: a media service described as data. The read-only verbs of `qargi generator` and the one validator of the format. Standard library only.
-
-  generator.py list                      the generator packs of the library (QARGI_CONF/packs/generators/NAME/): name, version, modality, enforced unit,
-                                         rights decision, approval, description; for a pack that breaks a rule its approval and its count of findings,
-                                         and none of its fields
-  generator.py show NAME                 one generator pack: its service, models, enforced unit and worst case, price table (an estimate as of a date,
-                                         never a cap), usage report, limits, provenance, terms, rights decision with its conditions, what is recorded
-                                         per item and what it receives, with its approval; when it breaks a rule its approval and the findings of the
-                                         validator, and none of its fields (exit 1)
-  generator.py lint DIR [--name NAME]    the validator on one pack directory (a draft, or a pack before it is shipped): exit 0 when it breaks no rule,
-                                         1 when it does (the refusal generator-invalid for the first finding), 2 on a usage error; a pack that passes
-                                         and cannot be rendered through the broker prints a note line first
-
-A generator pack describes one media service (an image, speech, audio or text model behind an API): what it produces, the hosts it is called at, the
-unit of its use that the lead's meter counts, how the worst case of a request is computed from its parameters, its list prices (an estimate, never what
-a call cost and never a cap), which fields of its answer report usage or cost, its limits, the credential it needs (a reference by name, never a value),
-what provenance its output carries, its terms and the rights decision made from them, and which parts of a request it receives. It is not a runtime: it
-hosts no agent, so it has no tier and no effort. A generator is a directory in the pack library (packs/generators/NAME), approved by content hash like
-a skill; it comes in through `qargi packs seed` (import, seal and link of a generator are a later stage), and it holds generator.json and nothing else.
-The format is docs/skills-tools-and-memory/generators.md and the schema lib/generator-schema.json (the subset of JSON Schema lib/medium.py reads).
-
-Schema 2 adds the broker pack rules (rules: generator-rules/1): the typed request fields with their closed parameters, the units derivation, the usage roles, the
-operation, the zero-charge rule, the transport and the bounds. A version, a kind, a type or a parameter they do not read, and a rule that cannot run, is refused with
-PACK_UNSUPPORTED in the finding; a pack at schema 1 is refused (schema 1 is retired); a pack without rules passes with a note that it cannot be rendered through the broker.
-
-A pack never holds a credential (credential.credential_ref names one, and a value that looks like a secret is refused anywhere), never sets a cap and
-never accepts an output: the validator refuses a key that looks like any of them. The paid call, the cap and the acceptance are the lead's and the
-owner's, in later stages; this stage describes services and makes no call, holds no credential and renders nothing.
-
-The verbs read and write nothing of the library, the state or a project, so a member and a coordinator may run them; a member's guard refuses any other
-generator verb."""
+"""Generator packs: a media service described as data; the read-only verbs and the one validator of the format.
+generator.py list | show NAME | lint DIR [--name NAME]; exit 1 when a pack breaks a rule, 2 on a usage error.
+The format is docs/skills-tools-and-memory/generators.md. A pack never holds a credential, sets a cap or accepts an output, and no field of one that breaks a rule is printed."""
 import json
 import os
 import re
@@ -38,7 +10,7 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-import medium as M  # noqa: E402  (the reader of a pack directory, the schema subset, the findings and the approval, which a generator shares)
+import medium as M
 
 SCHEMA_FILE = os.path.join(HERE, "generator-schema.json")
 SLUG = M.SLUG
@@ -46,22 +18,15 @@ MAX_JSON = M.MAX_JSON
 Usage = M.Usage
 esc = M.esc
 
-# A key anywhere in generator.json that names a credential, a cap or an acceptance. The schema refuses unknown keys anyway; these rules come first, so
-# the finding says what the key is and why no generator may hold it. A generator is allowed prices and costs (the price table and the usage report
-# are what it is for) and tokens as a unit (max_output_tokens), but not a token as a secret: a key of the secret kind is the one a prefix names
-# (access_token, api_token) or a bare token. The only credential words a pack may hold are credential and credential.credential_ref, the name by
-# which the trusted side finds a credential.
+# These rules run before the schema refuses the unknown key, so that the finding says why. Tokens as a unit are allowed, a token as a secret is not.
 CREDENTIAL_KEY = re.compile(r"(^|[_-])(api[_-]?keys?|apikeys?|secrets?|passwords?|passwd|credentials?|vault[_-]?ids?|auth|authorization|bearer|cookies?|"
                             r"private[_-]?keys?|access[_-]?keys?)([_-]|$)|^tokens?$|(^|[_-])(access|auth|api|bearer|refresh|id|session|secret|bot)[_-]?tokens?$", re.I)
 CAP_KEY = re.compile(r"(^|[_-])(caps?|budgets?|spend|spending|cents|allowance|ceiling)([_-]|$)|^max[_-]?(units|cents|spend)$", re.I)
 ACCEPT_KEY = re.compile(r"(^|[_-])(accept\w*|approv\w*)([_-]|$)", re.I)
-# the paths of the one reference by name, and of the name of the header that carries a credential (the header's name, never a value)
 CREDENTIAL_OK = {"credential", "credential.credential_ref", "transport.submit.auth_header", "transport.poll.auth_header", "transport.fetch.auth_header"}
-# What looks like a secret: the patterns a medium and a skill are scanned for, and the shapes of a service's own keys (a generator names services, so a key
-# of a service is the likeliest thing to be pasted into one)
+# the shapes of a service's own keys too: the likeliest thing to be pasted into a pack that names services
 SECRET_TEXT = re.compile(M.SECRET_TEXT.pattern + r"|\bsk-[A-Za-z0-9_-]{20,}|AIza[0-9A-Za-z_-]{30,}|xox[abprs]-[A-Za-z0-9-]{10,}")
 
-# The unit a modality may enforce, and what the formula of each unit is, with the fields it needs and the price lines that bound it.
 UNITS = {"image": {"image", "token"}, "speech": {"character", "second", "token"}, "audio": {"second", "token"}, "text": {"token", "character"}}
 FORMULA_OF = {"image": "per_image", "character": "per_character", "second": "per_second", "token": "per_million_tokens"}
 FORMULA_FIELDS = {"per_image": {"images_per_request"}, "per_character": {"characters_per_request"}, "per_second": {"seconds_per_request"},
@@ -88,7 +53,6 @@ def library_names():
 
 
 def key_findings(doc, file):
-    """The keys of generator.json that name a credential, a cap or an acceptance, and the values that look like a secret."""
     out = []
 
     def walk(x, path):
@@ -116,7 +80,7 @@ def key_findings(doc, file):
 
 
 def text_findings(doc, file):
-    """A control, bidi or invisible formatting character in a key or a text of the parsed document (an escape in the file hides one from a line scan)."""
+    """On the parsed document: an escape in the file hides such a character from a line scan."""
     out = []
 
     def walk(x, path):
@@ -136,7 +100,6 @@ def text_findings(doc, file):
 
 
 def rule_findings(g):
-    """What the schema cannot say, for a document that matches it: the unit, the worst case and the prices agree; the rights decision agrees with the terms."""
     out = []
     unit, wc = g["units"]["enforced"], g["units"]["worst_case"]
     if unit not in UNITS[g["modality"]]:
@@ -175,15 +138,13 @@ def rule_findings(g):
     return out
 
 
-# ---------------------------------------------------------------------------------------------------------------------------- the broker rules
-
 RULES_VERSION = "generator-rules/1"
-UNSUPPORTED = "PACK_UNSUPPORTED"          # the code the broker answers a pack it cannot run with; the validator says it in the same words
+UNSUPPORTED = "PACK_UNSUPPORTED"          # the code of the broker
 MAX_WIRE = 2 ** 53 - 1                    # every integer the wire carries is within +-(2^53-1)
-# The fields that belong to the rules: a pack with `rules` carries all of them, a pack without carries none.
+# a pack with `rules` carries all of them, a pack without carries none
 BROKER_FIELDS = ("request", "usage", "operation", "zero_charge", "transport", "units.derivation", "units.max_per_request", "service.download_hosts",
                  "limits.media_types", "limits.max_mp_tier", "limits.max_output_bytes")
-RULE_OBJECTS = ("request", "usage", "operation", "zero_charge", "transport", "units.derivation")     # the objects whose unknown field is a parameter the rules do not read
+RULE_OBJECTS = ("request", "usage", "operation", "zero_charge", "transport", "units.derivation")     # an unknown field in one of these is a parameter the rules do not read
 RULE_KINDS = (("request", "json-object/1"), ("units.derivation", "per-image-tier/1"), ("usage", "fields-at-phase/1"), ("operation", "submit-poll-fetch/1"),
               ("zero_charge", "status-and-field/1"))
 FIELD_PARAMS = {"string": ({"min_length", "max_length"}, set()), "integer": ({"minimum", "maximum"}, {"multiple_of"}), "enum": ({"values"}, set()),
@@ -196,7 +157,7 @@ TRANSPORT_STEPS = (("submit", "POST"), ("poll", "GET"), ("fetch", "GET"))
 
 
 def dig(g, path):
-    """(present, value) of a dotted path through nested objects."""
+    """(present, value)"""
     cur = g
     for k in path.split("."):
         if not isinstance(cur, dict) or k not in cur:
@@ -214,8 +175,7 @@ def unsup(text):
 
 
 def kind_findings(g):
-    """The version and the kinds the rules do not read, found before the shape of the pack is (a kind this validator does not know can carry parameters it
-    does not know either, so its shape is no business of the schema): PACK_UNSUPPORTED."""
+    """Before the schema: a kind this validator does not know can carry parameters it does not know either."""
     if not isinstance(g, dict) or "rules" not in g:
         return []
     if g["rules"] != RULES_VERSION:
@@ -229,13 +189,12 @@ def kind_findings(g):
 
 
 def integer_first(params):
-    """The smallest value of an integer field's domain: minimum rounded up to a multiple of multiple_of (1 when absent)."""
     m = params.get("multiple_of", 1)
     return -(-params["minimum"] // m) * m
 
 
 def field_findings(name, f):
-    """One request field: its type is one the rules read, its parameters are exactly that type's set, and each holds a value that can run."""
+    """The parameters are exactly the set of the type, each with a value that can run."""
     here = "request.fields.%s" % esc(name)
     out = []
     if not FIELD_NAME.fullmatch(name):
@@ -283,7 +242,7 @@ def field_findings(name, f):
 
 
 def integer_max(fields, name):
-    """The maximum of a request field that is an integer field with sound parameters, else None."""
+    """None for another type or unsound parameters."""
     f = fields.get(name)
     if isinstance(f, dict) and f.get("type") == "integer" and isinstance(f.get("params"), dict) and is_int(f["params"].get("maximum")):
         return f["params"]["maximum"]
@@ -291,9 +250,7 @@ def integer_max(fields, name):
 
 
 def rules_findings(g):
-    """The broker pack rules generator-rules/1 of a document that matches the schema (or is shaped as the fixtures of the rules are): what the
-    schema cannot say. A version, a kind, a type or a parameter the rules do not read, a rule that cannot run and a rule the others contradict are
-    each PACK_UNSUPPORTED, as the broker refuses the pack at qualification. A pack without rules carries none of the rule fields, and is no failure."""
+    """What the schema cannot say; a pack without rules is no failure."""
     out = kind_findings(g)
     if out or not isinstance(g, dict):
         return out
@@ -314,7 +271,6 @@ def rules_findings(g):
         out += field_findings(name, fields[name])
     if out:
         return out
-    # the fields the rules refer to must fit
     for role in ("count", "width", "height"):
         name = d["%s_field" % role]
         f = fields.get(name)
@@ -338,7 +294,6 @@ def rules_findings(g):
         if req["reference_fields"].count(n) != 1:
             out.append(unsup("the references field %s appears %d times in request.reference_fields, and it must appear exactly once so that it counts toward the bound"
                              % (esc(n), req["reference_fields"].count(n))))
-    # usage: roles and paths unique, each role read as the rules read it
     for key in ("role", "path"):
         seen = [f[key] for f in us["fields"]]
         for v in sorted({v for v in seen if seen.count(v) > 1}):
@@ -350,13 +305,11 @@ def rules_findings(g):
             out.append(unsup("usage role %s is reported in %s, not %s" % (f["role"], USAGE_ROLES[f["role"]], esc(f["unit"]))))
         if f["authoritative_phase"] != "ready":
             out.append(unsup("usage field %s is authoritative in phase %s, and the rules read the phase ready only" % (esc(f["path"]), esc(f["authoritative_phase"]))))
-    # the operation
     for key, want in (("job_id_encoding", "rfc3986-query-value/1"), ("failed_billing", "unknown")):
         if op[key] != want:
             out.append(unsup("operation.%s %s is not one %s reads (%s)" % (key, M.shown(op[key]), RULES_VERSION, want)))
     if op["ready"] in op["pending"]:
         out.append(unsup("operation.ready %s is also among the pending values, so the ready state is not reachable" % M.shown(op["ready"])))
-    # the transport
     for step, method in TRANSPORT_STEPS:
         s = tr[step]
         if s["method"] != method:
@@ -374,7 +327,6 @@ def rules_findings(g):
             out.append(unsup("transport.%s.query_name is %s" % (step, "missing" if step == "poll" else "read for a poll only")))
     if out:
         return out
-    # the figures: every integer domain is non-empty (checked above), and the largest derivable figure and pixel product are representable
     wmax, hmax = integer_max(fields, d["width_field"]), integer_max(fields, d["height_field"])
     if None not in (cmax, wmax, hmax) and wmax >= 1 and hmax >= 1 and cmax >= 1:
         figure = cmax * -(-(wmax * hmax) // d["tier_pixels"])
@@ -386,7 +338,7 @@ def rules_findings(g):
 
 
 def notes_of(g):
-    """What a pack that passes the validator still cannot do: not a failure, said plainly."""
+    """Notes, not failures."""
     if "rules" not in g:
         return ["no broker rules: cannot be rendered through the broker"]
     if not g["service"]["download_hosts"]:
@@ -395,8 +347,7 @@ def notes_of(g):
 
 
 def lint(root, name=None):
-    """(findings, pack): the validator. pack is {generator, files} when generator.json could be read and matched the schema, else None. No finding quotes
-    text that looks like a secret."""
+    """(findings, pack); pack is None unless generator.json matched the schema. No finding quotes text that looks like a secret."""
     found, pack = check_pack(root, name)
     return [no_secret(f) for f in found], pack
 
@@ -455,7 +406,6 @@ def check_pack(root, name):
     found = []
     M.validate(g, schema, schema, "", found)
     for path, msg in found:
-        # an unknown field inside a rule object is a parameter the rules do not read
         unread = msg.startswith("an unknown field") and any(path == r or path.startswith(r + ".") for r in RULE_OBJECTS)
         out.append(M.finding("rules" if unread else "schema", "generator.json", "%s%s: %s" % (UNSUPPORTED + ": " if unread else "", path or "the document", msg)))
     if found or not isinstance(g, dict):
@@ -468,16 +418,13 @@ def check_pack(root, name):
 
 
 def no_secret(f):
-    """A finding that quotes no text that looks like a secret: the schema check quotes a short value, and a value of a service's key must never be echoed."""
+    """The schema check quotes a short value, and a service's key must never be echoed."""
     if SECRET_TEXT.search("%s %s" % (f["file"], f["text"])):
         return M.finding(f["rule"], "generator.json", "(a finding that quotes text that looks like a credential)")
     return f
 
 
-# ---------------------------------------------------------------------------------------------------------------------------- the verbs
-
 def pack_of(verb, name):
-    """The library path of the generator NAME, or None after the message."""
     if not SLUG.match(name):
         raise Usage("%s: %s is not a pack name" % (verb, esc(name)))
     p = os.path.join(generators_dir(), name)
@@ -511,7 +458,7 @@ def cmd_list(args):
         p = os.path.join(generators_dir(), n)
         state = M.approval(p)[0]
         found, pack = lint(p, n)
-        if found:                                 # no field of a pack that breaks a rule is printed: it may be one the secret scan flags
+        if found:                                 # no field of a pack that breaks a rule is printed: it may be a secret
             print("%-24s %-8s %-7s %-6s %-12s %-10s invalid: %d finding%s (qargi generator show %s)" % (n, "?", "?", "?", "?", state, len(found), "" if len(found) == 1 else "s", n))
             continue
         g = pack["generator"]
@@ -520,7 +467,6 @@ def cmd_list(args):
 
 
 def broker_lines(g):
-    """The lines of show about the broker rules: what the pack states for them, or that it states none."""
     if "rules" not in g:
         return ["broker rules: none; %s" % notes_of(g)[0]]
     rq, un, op, us, tr, lm = g["request"], g["units"], g["operation"], g["usage"], g["transport"], g["limits"]
@@ -567,8 +513,8 @@ def cmd_show(args):
         print("generator %s" % args[0])
     print("approval: %s (content %s%s%s)" % (state, have, ", approved %s" % want if want and want != have else "",
                                                "; origin %s" % esc(origin.get("type")) + (" %s" % esc(origin.get("version")) if origin.get("version") else "") if origin.get("type") else ""))
-    if found:                                     # the findings, and no field of the pack: its declaration is not the format, and may hold what the
-        for f in found:                           # secret scan flags
+    if found:                                     # no field of the pack is printed: it may be a secret
+        for f in found:
             print(M.finding_line("invalid:", f))
         return 1
     if not g:
@@ -645,7 +591,7 @@ def cmd_lint(args):
     found, pack = lint(rest[0], name)
     for f in found:
         print(M.finding_line("FAIL", f))
-    if pack and not found:                        # what a pack that passes still cannot do: a note, never a failure
+    if pack and not found:
         for n in notes_of(pack["generator"]):
             print(esc("note generator.json: %s" % n))
     print("generator lint: %s" % ("fail (%d)" % len(found) if found else "ok"))

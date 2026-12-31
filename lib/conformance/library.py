@@ -1,27 +1,6 @@
-"""The lifecycle of the packs in the provider library (~/.qargi/config/packs/providers/NAME/): a provider (a runtime definition), a
-catalog (the models of a family) or an extension (what a project adds to a runtime). The verbs of `qargi provider` that make, change,
-check and remove them; lib/provider.py hands the verbs to this module. A library for lib/provider.py: it does nothing when run.
-
-Every verb that writes is a plan first: it prints the review of what would be stored (files, every executable with its sha256, URLs,
-network commands, flagged constructs, secret findings), and a token over the content. The same command with `--plan TOKEN --approved
-"<the user's go-ahead>"` applies it, but only when the content is still what the plan showed, and, when the pack holds executables,
-only with `--approve-exec a,b` naming EVERY one of them (a missing or an extra name refuses). Each applied verb leaves a line in the
-audit log. The hashes of the executables are recorded with the pack and checked again before one is run (provider.exec_copy).
-
-  new NAME [--kind K] [--from F]    scaffold an unsealed pack (it cannot be used until it is sealed)
-  import SOURCE [--name N] ...      store a pack from a directory, a JSON file or an https git URL; it is sealed on approval
-  seal NAME                         approve the pack as it is now, after you edited it; earlier verification records no longer match
-  remove NAME                       refused while a project, an extension or a runtime refers to it
-  enable | disable PROJECT EXT      switch an extension on or off for one project (models.extensions of its answers)
-  check NAME | DIR [--project P]    the review, the schema and the hermetic cases (lib/conformance/cases.py); for a sealed library pack
-                                    it writes the verification records of the capabilities whose cases all passed. An extension is
-                                    checked composed onto its runtime (the project's, or the one it names), alone, and what it
-                                    provides is recorded bound to the extension and that runtime
-  attest NAME CAP [--project P] ... the plan and the record of a live check YOU ran; it runs nothing and spends nothing
-
-Trust: a pack with executables is code that runs with the user's rights. Import never enables or links it; enabling is its own plan. The
-guard refuses every verb here to a member (the lifecycle verbs write the library and the state), but it cannot contain an approved
-executable: it can read what it is given, reach the network and write where the user can."""
+"""The `qargi provider` verbs that make, change, check and remove the packs of the provider library; lib/provider.py hands them over.
+Every verb that writes is a plan first, applied only with its token while the content is what the plan showed; a pack with executables also needs --approve-exec
+naming every one of them, since an approved executable runs with the user's rights. Import never enables a pack."""
 import contextlib
 import getpass
 import hashlib
@@ -39,17 +18,15 @@ HERE = os.path.dirname(os.path.realpath(__file__))
 LIB = os.path.dirname(HERE)
 if LIB not in sys.path:
     sys.path.insert(0, LIB)
-import provider as P  # noqa: E402                         (lib/provider.py puts itself in sys.modules under this name when it is the script)
-import gated_answers as GA  # noqa: E402
-import procenv as PE  # noqa: E402  the locked append to the audit log
-from conformance import review as R  # noqa: E402
+import provider as P  # lib/provider.py puts itself in sys.modules under this name when it is the script
+import gated_answers as GA
+import procenv as PE
+from conformance import review as R
 
 _print = print
 
 
-def print(*args, **kw):  # noqa: A001  (this module's print: every word is written through R.vis)
-    """The print of this module. What a pack holds (file names, lines of its files, strings of its definition) is printed for a person to read
-    and approve, so a control, escape or bidi character in it is written out (\\x1b, \\u202e) and cannot erase, hide or reorder a line of the review."""
+def print(*args, **kw):  # What a pack holds is printed for a person to approve: a control or bidi character is written out, so that it cannot hide a line of the review.
     _print(*[R.vis(a) if isinstance(a, str) else a for a in args], **kw)
 
 
@@ -60,15 +37,15 @@ RESULTS = ("pass", "fail")
 
 
 class Usage(Exception):
-    """Wrong arguments: the usage line and exit status 2."""
+    """Exit status 2."""
 
 
 class Failure(Exception):
-    """The verb cannot go on (nothing was changed, unless it says): exit status 1."""
+    """Nothing was changed, unless it says; exit status 1."""
 
 
 class Refusal(Failure):
-    """A refusal by policy (a name that is taken, a pack that is not allowed): exit status 2."""
+    """By policy; exit status 2."""
 
 
 def now():
@@ -87,7 +64,6 @@ def token_of(*parts):
 
 
 def audit(verb, detail, opts):
-    """One line in STATE/audit.log, like lib.sh's audit_log: ts, verb, detail, asked, approved, nested."""
     d = P._state_dir()
     os.makedirs(d, exist_ok=True)
     f = os.path.join(d, "audit.log")
@@ -124,8 +100,7 @@ def exec_names(opts):
 
 
 def gate(opts, tok, execs, what):
-    """True when the verb may apply. Without --approved the plan is over: the token is printed. With it, the token must be the plan's
-    and --approve-exec must name exactly the executables (Failure otherwise, nothing changed)."""
+    """False: a plan only, its token printed. Failure when the token or the names of the executables are not the plan's."""
     if not opts.get("--approved"):
         cmd = "--plan %s --approved \"<the user's go-ahead after reading the review>\"" % tok
         if execs:
@@ -177,8 +152,7 @@ def name_of(doc):
 
 
 def doc_findings(doc, name, directory=None):
-    """(fail, warn) message lists for a definition document, whatever its kind. With the pack's directory, a provider's contract addenda must
-    be there too."""
+    """(fail, warn) messages; with the pack's directory, its contract addenda must be there too."""
     if not isinstance(doc, dict) or doc.get("kind") not in KINDS:
         return ["kind: %r is not one of %s" % (doc.get("kind") if isinstance(doc, dict) else None, ", ".join(KINDS))], []
     f = P.validate2(doc, name)
@@ -192,14 +166,13 @@ def doc_findings(doc, name, directory=None):
         try:
             known = P._pick(doc["models"]["catalog"], "catalog", None, None) is not None
         except P.Refused:
-            known = True                                           # defined twice or not sealed: the catalog is there, and says what is wrong when it is used
+            known = True                                           # the catalog is there, and says what is wrong when it is used
         if not known:
             warns.append("models.catalog: no catalog '%s' yet (a runtime that references it cannot resolve its models until it exists)" % doc["models"]["catalog"])
     return fails, warns
 
 
 def capability_lines(doc):
-    """The capabilities a provider claims, and what each counts as until it is verified."""
     out = []
     caps = doc.get("capabilities") if isinstance(doc.get("capabilities"), dict) else {}
     claimed = [(c, cl) for c, cl in caps.items() if isinstance(cl, dict) and cl.get("value") in ("yes", "partial")]
@@ -232,8 +205,6 @@ def tree_token(verb, name, kind, directory, execs, extra=""):
     return token_of(verb, name, kind, P.tree_hash(directory), json.dumps(execs, sort_keys=True), extra)
 
 
-# ---- the sources ------------------------------------------------------------------------------------------------------------------
-
 def git_clone(url, ref, tmp):
     home = os.path.join(tmp, "home")
     os.makedirs(home, exist_ok=True)
@@ -263,8 +234,7 @@ def subpath(base, sub):
 
 
 def acquire(source, opts, tmp, into):
-    """Stage the pack of SOURCE in the new directory `into` (the files copied, nothing run). Returns (source text for the record, failures
-    of the copy). A directory (with definition.json), one JSON file, or an https git URL; a plain https file is not fetched."""
+    """(source text for the record, failures of the copy). Files are copied, nothing is run."""
     bad = []
     if source.startswith("https://"):
         repo, rev = git_clone(source, opts.get("--ref"), tempfile.mkdtemp(dir=tmp))
@@ -293,7 +263,6 @@ def acquire(source, opts, tmp, into):
 
 
 def rename_key(directory, doc, new):
-    """The definition of a pack made to carry another name (import --name)."""
     d = dict(doc)
     d[KEYS[doc["kind"]]] = new
     with open(os.path.join(directory, "definition.json"), "w", encoding="utf-8") as f:
@@ -303,7 +272,7 @@ def rename_key(directory, doc, new):
 
 
 def prepare(source, opts, tmp, where):
-    """Stage a source and judge it: (stage directory, document, name, source text, review, fail list, warn list)."""
+    """(stage directory, document, name, source text, review, fail list, warn list)"""
     into = os.path.join(where, "pack")
     rec, bad = acquire(source, opts, tmp, into)
     doc = read_definition(into)
@@ -322,7 +291,7 @@ def prepare(source, opts, tmp, where):
 
 
 def taken(name):
-    """Why a name cannot be used for a new pack, or None. The shipped names and the library's share one namespace."""
+    """The reason, or None. The shipped names and the library's share one namespace."""
     e = P.entry_any(name)
     if e is None:
         return None
@@ -330,8 +299,6 @@ def taken(name):
         return "'%s' is a name qargi ships (a %s); import it under another name (--name)" % (name, e["kind"] or "provider")
     return "'%s' is already in the library; remove it first (qargi provider remove %s) or import it under another name (--name)" % (name, name)
 
-
-# ---- new -------------------------------------------------------------------------------------------------------------------------
 
 def scaffold(kind, name, base):
     today = datetime.now().strftime("%Y-%m-%d")
@@ -457,8 +424,6 @@ def sealed_record(directory, kind, name, source, rv, opts, keep=None):
     return rec
 
 
-# ---- import ----------------------------------------------------------------------------------------------------------------------
-
 def show_review(rv, doc, title, warns):
     for ln in R.lines(rv, title):
         print(ln)
@@ -516,8 +481,6 @@ def cmd_import(args):
     return 0
 
 
-# ---- seal ------------------------------------------------------------------------------------------------------------------------
-
 def library_entry(name):
     e = P.entry_any(name)
     if e is None:
@@ -562,8 +525,6 @@ def cmd_seal(args):
     return 0
 
 
-# ---- references, remove ---------------------------------------------------------------------------------------------------------
-
 def projects():
     d = os.path.join(P._conf(), "projects")
     try:
@@ -580,7 +541,6 @@ def project_models(project):
 
 
 def references(name, kind):
-    """Why a pack cannot go: what refers to it (project answers, extensions, runtimes)."""
     out = []
     for p in projects():
         m = project_models(p)
@@ -628,10 +588,7 @@ def cmd_remove(args):
     return 0
 
 
-# ---- enable, disable -------------------------------------------------------------------------------------------------------------
-
 def project_names(project):
-    """The runtime names and families the project runs (local and cloud), for deciding what an extension may extend."""
     out = set()
     answers = P.project_answers(project) or {}
     for s in P.SURFACES:
@@ -650,7 +607,6 @@ def project_names(project):
 
 
 def project_runtimes(project):
-    """{surface: runtime} the project runs (a surface it names no provider for is left out)."""
     out = {}
     answers = P.project_answers(project) or {}
     for sf in P.SURFACES:
@@ -662,8 +618,7 @@ def project_runtimes(project):
 
 
 def set_answer(project, path, value):
-    # project set and project init refuse models.extensions and models.accept_no_barrier for every caller: the gated verbs (enable, disable)
-    # store them after their own gate, through lib/gated_answers.py, which is no verb and has no switch a caller can set
+    # project set and project init refuse these two for every caller: only the gated verbs store them
     try:
         GA.store(project, path, value)
     except GA.Refused as err:
@@ -740,10 +695,8 @@ def cmd_enable(verb, args):
     return 0
 
 
-# ---- check -----------------------------------------------------------------------------------------------------------------------
-
 def check_target(target):
-    """(directory, name or None, entry or None) of what `check` was asked about: a path to a pack directory, or a pack name."""
+    """(directory, name or None, entry or None)"""
     if "/" in target or (os.path.isdir(target) and P.entry_any(target) is None):
         if not os.path.isdir(target):
             raise Failure("no such directory: %s" % target)
@@ -762,12 +715,12 @@ def cmd_check(args):
         raise Usage("usage: qargi provider check NAME|DIR [--project P]")
     d, name, e = check_target(pos[0])
     if e is None and d is None or e is not None and e["origin"] == "shipped":
-        return None                                                # a shipped definition, or none: the report provider.py has always made
+        return None                                                # a shipped definition, or none: provider.py reports it
     doc = read_definition(d)
     label = name or os.path.basename(d)
     kind = doc.get("kind")
     state = P.seal_state(e)[0] if e is not None else "directory"
-    if state == "unrecorded":                                      # nobody read it or approved it: nothing of it is judged, recorded or run
+    if state == "unrecorded":                                      # nobody approved it: nothing of it is judged, recorded or run
         raise Refusal("pack '%s' has no record (put there by hand) and was never reviewed, so it is not checked; read it and seal it (qargi provider seal %s), "
                       "or qargi provider import it from its source" % (name, name))
     rv = R.scan(d, doc)
@@ -801,8 +754,6 @@ def cmd_check(args):
 
 
 def check_extension(doc, d, name, e, state, opts):
-    """check of an extension pack in the library: compose it alone onto its runtime (the project's, or the one it names), run the cases of
-    the capabilities it provides, and record those that passed bound to the extension and that runtime (provider.extension_hash)."""
     from conformance import cases
     if name is None or e is None:
         print("an extension is checked composed onto its runtime, from the library: qargi provider import it first; nothing is recorded")
@@ -816,7 +767,7 @@ def check_extension(doc, d, name, e, state, opts):
         if state == "sealed":
             P.record_verification(name, {})
         return 1
-    except P.ProviderError as err:                                 # no runtime to compose it onto (a fresh scaffold, say): the pack is fine, nothing is verified
+    except P.ProviderError as err:                                 # no runtime to compose it onto: the pack is fine, nothing is verified
         print("warn: %s" % err)
         print("nothing is verified: there is no runtime to compose it onto")
         return 0
@@ -826,7 +777,7 @@ def check_extension(doc, d, name, e, state, opts):
         return 0
     print("composed onto %s on %s%s" % (base, surface, " (project %s)" % opts["--project"] if opts.get("--project") else ""))
     why = P.barrier_claim_problem(comp["definition"], by="%s (composed onto %s)" % (name, base)) if comp["provenance"].get("capabilities.read_only_barrier") == name else None
-    if why:                                                        # the claim is the extension's and the composition has nothing behind it
+    if why:
         print("fail: %s" % why)
         print("nothing is verified while the pack fails")
         if state == "sealed":
@@ -838,8 +789,7 @@ def check_extension(doc, d, name, e, state, opts):
 
 
 def record_results(doc, results, name, state, hash_now):
-    """Print the cases and the verdict per claimed capability; for a sealed library pack record the verified ones (keeping the attested
-    records of the same content) under the hash hash_now() gives. Exit status: 1 when a case failed."""
+    """Exit status: 1 when a case failed. Attested records of the same content are kept."""
     from conformance import cases
     bad = 0
     for cid in sorted(results):
@@ -868,8 +818,6 @@ def record_results(doc, results, name, state, hash_now):
     print("recorded %d verification%s in %s" % (len(records), "" if len(records) == 1 else "s", os.path.join(P._state_dir(), "providers", name, "verified.json")))
     return 1 if bad else 0
 
-
-# ---- attest ----------------------------------------------------------------------------------------------------------------------
 
 ASK = """attest is asked EACH TIME: a live check is never pre-approved for a runtime, and this verb never runs or spends anything. It records a
 check YOU ran, with the owner's words, for this exact content. Before any run, tell the owner:
@@ -948,10 +896,7 @@ def cmd_attest(args):
     return 0
 
 
-# ---- list, show for the packs that are not providers ---------------------------------------------------------------------------
-
 def list_other_kinds():
-    """Lines for the library's catalogs and extensions (providers are listed by provider.py)."""
     for n, es in sorted(P._scan(None, None).items()):
         for e in es:
             if e["origin"] != "library":
@@ -989,7 +934,7 @@ def show_pack(name, as_json, project=None):
 
 
 def run(verb, rest):
-    """The exit status of a library verb; the caller prints Usage/Failure."""
+    """The exit status; the caller prints Usage and Failure."""
     try:
         if verb == "new":
             return cmd_new(rest)
@@ -1018,7 +963,7 @@ def run(verb, rest):
 
 
 def quiet(fn, *a, **k):
-    """fn(*a, **k) with standard output and error captured: (result or the SystemExit code, output)."""
+    """(result or the SystemExit code, output)"""
     out = io.StringIO()
     with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
         try:

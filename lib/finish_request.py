@@ -15,7 +15,7 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 if HERE not in sys.path:
     sys.path.insert(0, HERE)
-import push_request as P  # noqa: E402
+import push_request as P
 
 SCHEMA = 3      # of the finish record; 1 is the finish that pushes, 2 the owner-signed one of a release
 PHASES = ("made", "placed", "sent", "landed")
