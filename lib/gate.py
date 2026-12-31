@@ -28,8 +28,8 @@ CHECK_RECORD_PROFILES, else $QARGI_CONF/check-record/profiles; the trust set is 
 The pieces: lib/check_record.py (the checks file, the digest, records, the ledger and its locks, the trust set, verification and the
 verdict), lib/gate_sandbox.py (profiles, the bwrap view, the runner of a step and the checks of a run before its first step) and, for
 --remote, lib/gate_refs.py (the record refs of spec 9.3 and the known records of the tree chain, 9.4), reached through remote_fetch and
-remote_push only: the fetch is step 5 (before the look for records of version 1 and the verdict, so the pending record and every later record of the run name the latest
-known record of the tree in treePrev), the push is step 15 (after the run's last record, a fast-forward of refs/check-record/2/<tree>
+remote_push only: the fetch is step 5 (before the verdict, so every record of the run names the latest known record of the tree in
+treePrev), the push is step 15 (after the run's last record, a fast-forward of refs/check-record/2/<tree>
 only, never a branch, a tag or a force; its outcome is reported on stderr and never changes the status line or the exit code). The
 merge verb is lib/gate_merge.py (spec 12), which runs its gate phase through Gate below.
 
