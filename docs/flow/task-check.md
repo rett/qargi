@@ -78,7 +78,7 @@ These are the lead's acts; a member is refused.
 A replaced check counts as a weaker one, also when the new command passed and the content had changed. So `feature finish` of a feature that holds such a
 task is never automatic: it takes the owner's words (the condition [`tasks`](git-flow.md#without-your-words)), and the plan shows the old command, the new
 one and the reason. It takes none for it once the run has its first command again (`--done` with that command, `--why`) and passed it. For a branch without
-a run, another command after a failed one needs `--why` too, and counts the same. The approval of a [release cut](git-flow.md) does not cover it either:
+a run, another command after a failed one needs `--why` too, and counts the same until the first command passes on a later commit that comes in too. The approval of a [release cut](git-flow.md) does not cover it either:
 `release finish` then refuses the cut's token (`cut-not-covering`) and takes its own plan and the owner's words.
 `qargi review merge` on a plain project always takes the owner's words.
 

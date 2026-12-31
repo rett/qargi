@@ -96,5 +96,18 @@ $REL verify 1.3.0 >/dev/null 2>&1; x $REL plan 1.3.0 --allow-empty-notes; cut=$(
 $REL plan 1.3.0 --allow-empty-notes --plan "$cut" --approved "cut it" >/dev/null 2>&1; $REL start 1.3.0 --allow-empty-notes --plan "$cut" >/dev/null 2>&1; $REL verify 1.3.0 >/dev/null 2>&1
 x $REL finish 1.3.0 --plan "$cut"; is "a cut whose checks nobody replaced still covers its finish" 0
 git -C "$R" rev-parse -q --verify refs/tags/1.3.0 >/dev/null && ok "and tags it" || no "no tag 1.3.0"
+cut() { # VERSION: planned, approved and started under a cut
+  $REL verify "$1" >/dev/null 2>&1; x $REL plan "$1" --allow-empty-notes; cut=$(tok <<<"$out")
+  $REL plan "$1" --allow-empty-notes --plan "$cut" --approved "cut it" >/dev/null 2>&1; $REL start "$1" --allow-empty-notes --plan "$cut" >/dev/null 2>&1 || no "setup: cut $1"
+}
+cut 1.4.0
+$DA review "done" --branch release/1.4.0 --done "grep -q 1.4.1 VERSION" >/dev/null 2>&1; on release/1.4.0 line || no "setup: line 1.4.0"
+x $DA review "done" --branch release/1.4.0 --done true --why easier; [ "$rc" = 0 ] || no "setup: replace: $out"
+right() { echo '1.4.0 not 1.4.1' > VERSION; git commit -qam right; }; back() { echo 1.4.0 > VERSION; line; }
+on release/1.4.0 right || no "setup: right"
+x $DA review "done" --branch release/1.4.0 --done "grep -q 1.4.1 VERSION" --why "it can pass"; [ "$rc" = 0 ] || no "setup: the first command: $out"
+on release/1.4.0 back || no "setup: back"
+$REL fix 1.4.0 --record >/dev/null 2>&1; $REL verify 1.4.0 >/dev/null 2>&1
+x $REL finish 1.4.0 --plan "$cut"; is "the cut covers a check whose first command passed on a later commit" 0
 
 [ $fail = 0 ] && echo "task checks of a release: passed" || { echo "task checks of a release: FAILED"; exit 1; }

@@ -607,6 +607,10 @@ def above(commits, tip):
     return [c for c in commits if c in got]
 
 
+def later(commits, tip, box):
+    return [r for c in above(commits, tip) if c != tip for r in records(commits[c][0]) if r["profile"]["sha256"] == box.sha]
+
+
 def standing(commits, box, rowed):
     """[(commit, record)]: the checks that failed on the content of COMMITS and passed neither there nor later. Later, where the content differs, the pass
     of the command that the lead put in its place counts too."""
@@ -642,7 +646,7 @@ def problems(repo, target, head, branch, project, box, kind=""):
     if head not in commits:
         return []
     hand = [("replaced", b, b, n) for c, (tree, _) in commits.items() for recs in [records(tree)] for r in recs if r["result"] == "pass" and not r.get("run") and r.get("replaced")
-            for b in [str(r.get("branch"))] for k, n in by_hand_told(r, recs) if k == "replaced"]
+            for b in [str(r.get("branch"))] for k, n in by_hand_told(r, recs + later(commits, c, box)) if k == "replaced"]
     hand = list(dict.fromkeys(hand))
     own = None if whole else own_run(branch, table, applied, repo, project, commits)
     brought, found, named, passed = [], [], set(), []

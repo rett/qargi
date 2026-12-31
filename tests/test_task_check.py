@@ -635,6 +635,17 @@ class Merge(Base):
         self.git("checkout", "-q", "-B", "agent/x", back)
         self.assertEqual([k for k, _, _ in self.gate()], ["failed"])                      # the content that failed, again
 
+    def test_a_replaced_check_that_passes_later_is_replaced_no_more(self):
+        self.verdict(self.tip, "make b", branch="agent/x", replaced=[{"old": "make a", "new": "make b", "why": "gone"}])
+        self.verdict(self.commit("more", {"tracked.txt": "more\n"}), "make a", "fail")
+        self.assertEqual([k for k, _, _ in self.gate("feature/f")], ["failed"])
+        after = self.commit("a fix", {"tracked.txt": "fixed\n"})
+        self.verdict(after, "make a", box=("mine", "0" * 64))
+        self.gate("feature/f")
+        self.assertEqual(self.notes, ["check replaced by the lead: make a -> make b (gone)"])     # a pass in another profile is none
+        self.verdict(after, "make a")
+        self.assertEqual((self.gate("feature/f"), self.notes), ([], []))
+
     def test_an_apply_record_stands_in_for_the_registry_line(self):
         run = self.run_line(done="make a", slug="other")
         os.mkdir(os.path.join(self.state, "apply"))
