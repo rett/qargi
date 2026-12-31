@@ -2036,24 +2036,31 @@ project_load() {
   [ -n "$PROJ" ] || PROJ=$(pymod help infer)
   af=$DA_CONF/projects/$PROJ.json
   [ -f "$af" ] || die "no stored answers for '$PROJ': qargi project attach DIR, or --project"
-  REPO=$(jq -r '.repo.path // ""' "$af"); REPO=${REPO/#\~/$HOME}
+  local -a _a=()
+  # every answer in one jq, each ended by a NUL; one of the wrong type is said by jq and read as empty, and the others are read all the same
+  mapfile -d '' -t _a < <(jq -j '. as $d
+    | def a(f): (try ($d | f) catch ("jq: error: \(.)\n" | stderr | "")) | (if type == "string" then . else tojson end) + "\u0000";
+    a(.repo.path // ""), a(.methodology // "gitflow"), a(.test_command // ""), a([(.repo.detached // [])[] | if type == "string" then . else tojson end] | join("\n")),
+    a(.branches.delete_merged // "local"), a(.branches.push_features // "never"), a(if .branches.push_develop == false then "false" else "true" end),
+    a(.worktrees.root // ""), a(.repo.parking_branch // "scratch")' "$af")
+  REPO=${_a[0]:-}; REPO=${REPO/#\~/$HOME}
   [ -d "$REPO/.git" ] || [ -f "$REPO/.git" ] || die "the answers for $PROJ name no local repository (repo.path)"
-  METH=$(jq -r '.methodology // "gitflow"' "$af")
+  METH=${_a[1]:-}
   if [ -n "${1:-}" ] && [ "$METH" != gitflow ] \
      && [ "$(python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import methodology as M; print(M.flow(sys.argv[2]))' "$QARGI_TOOL/lib" "$METH" 2>/dev/null)" != gitflow ]; then
     local fv=$1 PROJECT=$PROJ   # PROJECT: the project of the contract line of the refusal
     case $fv in *[!a-z0-9\ :-]*|[!a-z]*) fv=${fv%% *};; esac   # a verb the user mistyped is named by its area only: the refusal takes a verb of lower-case words
     refuse methodology-no-flow verb="$fv" methodology="$METH"
   fi
-  TESTCMD=$(jq -r '.test_command // ""' "$af")
-  DETACHED=$(jq -r '(.repo.detached // [])[]' "$af")   # newline-separated: the detached long-lived branches
-  DELETE_MERGED=$(jq -r '.branches.delete_merged // "local"' "$af")   # local | local+remote: where feature finish deletes the merged feature branch
-  PUSH_FEATURES=$(jq -r '.branches.push_features // "never"' "$af")   # never | when-shared | always: whether the flow pushes feature branches
-  PUSH_DEVELOP=$(jq -r 'if .branches.push_develop == false then "false" else "true" end' "$af")   # true (default) | false: whether feature finish pushes develop
-  WT_ROOT=$(jq -r '.worktrees.root // ""' "$af"); WT_ROOT=${WT_ROOT/#\~/$HOME}   # where qargi makes worktrees: ROOT/<branch>
+  TESTCMD=${_a[2]:-}
+  DETACHED=${_a[3]:-}   # newline-separated: the detached long-lived branches
+  DELETE_MERGED=${_a[4]:-}   # local | local+remote: where feature finish deletes the merged feature branch
+  PUSH_FEATURES=${_a[5]:-}   # never | when-shared | always: whether the flow pushes feature branches
+  PUSH_DEVELOP=${_a[6]:-}   # true (default) | false: whether feature finish pushes develop
+  WT_ROOT=${_a[7]:-}; WT_ROOT=${WT_ROOT/#\~/$HOME}   # where qargi makes worktrees: ROOT/<branch>
   [ -n "$WT_ROOT" ] || WT_ROOT=$DA_STATE/worktrees/$PROJ
-  PARK=$(jq -r '.repo.parking_branch // "scratch"' "$af")   # the branch the main checkout rests on while qargi moves develop
-  RDIR=$DA_STATE/releases; [ "${QARGI_DRY:-}" = 1 ] || mkdir -p "$RDIR"   # a dry run makes no directory
+  PARK=${_a[8]:-}   # the branch the main checkout rests on while qargi moves develop
+  RDIR=$DA_STATE/releases; [ "${QARGI_DRY:-}" = 1 ] || [ -d "$RDIR" ] || mkdir -p "$RDIR"   # a dry run makes no directory
 }
 
 # marshal_flow FUNC ARGS...: runs the shell API function FUNC (marshal_check or marshal_start) for a flow verb. Unless the lead gave --assume-unreachable-ok
