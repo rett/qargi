@@ -51,8 +51,8 @@ When the command itself is wrong, such as a file name that never existed, no rew
 
 A failure belongs to the content, not to the run or the branch that it was found on. `feature merge`, `review merge`, `feature verify` and `feature finish`
 look at every commit that comes in. So do `release verify` and `release finish`, for the commits that only the release branch (against develop) or the
-hotfix branch (against master) has; what is in develop already is not looked at again. When a check failed on the files of one, and the same check passed neither on it nor on a later commit that comes in
-too, they refuse (`task-check-failed`), also when
+hotfix branch (against master) has; what is in develop already is not looked at again. When a check failed on the files of one, and the same check
+passed neither on it nor on a later commit that comes in too, they refuse (`task-check-failed`), also when
 
 - another run brought the same content with another check,
 - the branch was renamed, or its commits were reworded,
