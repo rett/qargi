@@ -1,89 +1,17 @@
 #!/usr/bin/env python3
-"""The step sandbox of check-record/1 (spec sections 6.3 and 6.4): sandbox profiles, the view a step runs in under bubblewrap, the runner of a
-step under a sandboxed profile and under `none`, and the checks a run makes before its first step. Standard library, bwrap and python3.
-
-Profiles (spec 6.4). A profile is the canonical JSON (spec 7, marshal_sign.canonical_json) of an object with exactly the
-fields schema ("check-record-sandbox/1"), id, network, unshare, binds and env, and the optional fields expose (at most 16 paths that the
-step sees read-only through the tmpfs over their roots) and terminal ("private": the step can make pseudo-terminals, on a
-devpts of its own). Both are left out of the canonical form when unused (profile_bytes), so a profile without them keeps its bytes, its sha256
-and its meaning. The sha256 is the sha256 of the canonical bytes, so it covers both. The network of every profile but `none` is loopback.
-  parse_profile(data, file_id)   bytes -> profile (a dict), or Refused for every refusal rule of spec 6.4 that the bytes alone decide: not the
-                                 canonical form of its own parse, other fields or types, pid not unshared, net and network that disagree, the
-                                 host network under a sandbox, a bad bind or expose path, nested or equal binds and expose paths, an expose path
-                                 that is a whole root, more than 16 expose paths, a bad env name or value, more than 16 pass names, a forbidden
-                                 name.
-  profile_bytes(obj)             the canonical bytes of a profile object (expose left out when empty).
-  expose_paths(profile)          the profile's expose list, empty when it has none.
-  load_profile(id, profiles_dir) the selected profile: `none` is the built-in (a file none.json is refused), ID.json in the profiles directory
-                                 when there is one, else the built-in `default` or `terminal`; anything else is refused. Returns (profile, bytes, sha256).
-  check_bind_paths(...)          the refusals that need the run: a bind or expose path that is $HOME or an ancestor of it, or that is, contains
-                                 or lies inside a protected path, and an expose path not under /run, /var/run, /tmp or $XDG_RUNTIME_DIR (each
-                                 compared as written and with symlinks resolved; an expose path may lie inside $XDG_RUNTIME_DIR).
-  check_binds_exist(profile)     every bind's host path exists and is a directory, every expose path exists (spec 6.1 step 3).
-  NONE_BYTES, DEFAULT_BYTES      the built-in profiles of the spec; their sha256 values are the spec's.
-  TERMINAL_BYTES                 the built-in profile `terminal`: default with pseudo-terminals.
-
-Checks of a run (spec 6.1 step 3), each raising Refused (the verb exits 2 and writes nothing):
-  check_available(profile, ...)  under a profile other than `none`: bwrap is there and a sandbox of the profile's shape can be set up (a real
-                                 probe: the in-namespace helper checks its own containment and reports it), and, when the profile has an overlay
-                                 bind, that bwrap can overlay here (a real overlay bind, never a version string). A host without overlays refuses
-                                 such a profile: no read-only, read-write or missing bind is used in its place.
-  refuse_root(profile)           a caller of uid 0 under a profile other than `none`.
-
-A step (spec 6.3):
-  shell(path)                    the shell argv and its runner.shell string: bash -e -o pipefail -c when bash is on the step's PATH, else sh -e -c.
-  step_env(...)                  the step's environment: PATH, HOME, TMPDIR, the profile's env.set and env.pass, the GATE_* variables, nothing else.
-  View(...), prepare_overlays()  what the step sees: the clone, the private HOME and TMPDIR, the pins, the object directories, the protected paths.
-  bwrap_argv(...)                the bwrap command line of the filesystem view, items 1 to 8 of spec 6.4, in that order.
-  run_step(profile, view, ...)   runs one step and returns {"reason", "exit", "left", "detail"}: reason is None (the step passed), no-containment,
-                                 exit, left-processes or error, the first that holds in the order of spec 6.3.
-
-Under a sandboxed profile bwrap starts the helper (HELPER, run as `python3 -I -S -c`) as the first process after bwrap's own init in the new pid
-namespace. The helper makes itself not dumpable (so a step cannot read its descriptors or memory through /proc or ptrace) and the child subreaper of
-the namespace (so an orphan, after setsid or a double fork, is its child and not init's). It checks its own containment before anything runs: every
-capability set empty, no_new_privs set, exactly the caller's uid and gid mapped and setgroups denied, the user, mount and pid namespaces (and those
-the profile unshares) not the gate's, the network namespace never the gate's and holding only `lo`, up, no nested user namespace possible, `/`
-read-only, a tmpfs at each hidden area (/run and /var/run included), each expose path a read-only mount, and no read-write mount outside the
-view's writable parts that a path or a held file leads to. bubblewrap below 0.13, or a kernel below 5.12, leaves a host mount that lies under
-another mount read-write. The helper passes such a mount over only when a mount that the view made (its new /proc, or the new tmpfs of a hidden
-area) lies on its root or on the root of a mount above it, and no process of the view holds anything under there; every other one is refused by
-name. A mount that came from the host does not count as a cover: the host can unmount it while the step runs. It then runs the step's shell with
-the allowlisted environment, waits for it and collects each orphan that ends meanwhile, finds whether any process of the namespace remains
-(its own children, and a scan of /proc), kills every process of the namespace, waits until each is gone, and reports on a private descriptor: one
-line when contained, one when done. A killed process keeps its locks, ports and open files until it has ended, so the done line means that nothing
-of the step holds any of them. The wait takes at most GONE_SECS: a process that is still there then (in an uninterruptible sleep, for example) is
-named in the step's log and the helper ends without a done line. No contained line is no-containment; a contained line with no done line (that
-deadline, or the helper was killed) is error. bwrap returns when the helper ends and waits for no other process. Its init dies with it and the
-kernel kills whatever is left in the namespace, so after an error a process of the step can be there for a moment longer, or for as long as it
-cannot be killed. bwrap runs with --die-with-parent, so the sandbox dies with the gate (the signal follows the death of the
-thread that started bwrap: start it from the gate's main thread), and with --new-session, so a step has no controlling terminal to push input
-into. The minimal /dev has no tty and no pts. A profile with a private terminal gets bwrap's own /dev with a new devpts, for
-which bwrap maps the caller through id 0 in an outer user namespace. Nested user namespaces are disabled (--disable-userns, bwrap 0.8 or newer), so a step cannot gain
-capabilities in a namespace of its own and mount there. No bwrap version is ever compared: the probes decide.
-
-The profile `none` runs the step with setsid (a new session whose id is the leader's pid, held by the kernel while any process of the session
-lives), finds what is left by session id (field 6 of /proc/PID/stat) and by process group, kills it with SIGKILL and looks again until
-nothing is found, for about two seconds. A process that leaves the session escapes (spec 14).
-
-Where the tools come from: bwrap is QARGI_BWRAP when set, else the first bwrap in /usr/bin:/bin (the caller's PATH never counts); the helper's python3
-is the first in /usr/bin:/bin, else the running interpreter. A python3 that the view hides (under $HOME) fails the availability probe.
-
-Switches:
-  QARGI_GATE_TEST_NO_OVERLAY=1   test only, never in a real run: the overlay probe fails without running, as on a host where bwrap cannot
-                                 overlay, so a profile with an overlay bind is refused (exit 2).
-  QARGI_BWRAP=PATH               the bwrap to run (a host that keeps it elsewhere, or a test); a path that does not exist, or a program that
-                                 fails, makes the sandbox unavailable (exit 2; the T19 way for qargi).
-
-Command line: `gate_sandbox.py doctor` prints the `expected:` lines of `make doctor` for this host (namespaces that cannot be made, overlays that
-cannot be made), found by probe, and one for a bwrap on PATH that the gate does not use; nothing when both work or bwrap is missing (the tool
-loop says so). Exit 0."""
-import fcntl, hashlib, json, os, pwd, re, select, shutil, signal, stat, subprocess, sys, tempfile, termios, threading, time  # noqa: E401
+"""The step sandbox of check-record/1 (spec 6.3 and 6.4; docs/flow/gate.md): profiles, the view under bubblewrap, the runner of a step, and the
+probes before the first one. The helper is the first process after bwrap's init: not dumpable, so a step cannot read its descriptors or memory,
+and the subreaper, so an orphan stays its child. It checks its containment before anything runs and reports on a private descriptor: a contained
+line, then a done line once every process of the step is gone, with its locks, ports and files. No contained line is no-containment; no done
+line is error. Start it from the gate's main thread: --die-with-parent follows the death of the thread that started bwrap. No bwrap version is
+compared, the probes decide. `gate_sandbox.py doctor` prints the `expected:` lines of make doctor."""
+import fcntl, hashlib, json, os, pwd, re, select, shutil, signal, stat, subprocess, sys, tempfile, termios, threading, time
 from string import Template
 from textwrap import indent
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-import marshal_sign as MS  # noqa: E402
+import marshal_sign as MS
 
 SCHEMA = "check-record-sandbox/1"
 FIELDS = ("binds", "env", "id", "network", "schema", "unshare")
@@ -97,9 +25,9 @@ FORBIDDEN_NAMES = ("HOME", "TMPDIR", "GATE_LEDGER", "SSH_AUTH_SOCK", "XDG_RUNTIM
 FORBIDDEN_PREFIXES = ("GATE_", "GIT_", "CHECK_RECORD_")
 MAX_PASS = 16
 MAX_EXPOSE = 16
-EXPOSE_ROOTS = ("/run", "/tmp", "/var/run")   # with $XDG_RUNTIME_DIR, the roots an expose path lies under
+EXPOSE_ROOTS = ("/run", "/tmp", "/var/run")  # with $XDG_RUNTIME_DIR, the roots an expose path lies under
 MAX_VALUE = 4096
-MAX_PROFILE_BYTES = 1 << 20          # an implementation limit: a valid profile is far smaller
+MAX_PROFILE_BYTES = 1 << 20
 GATE_VARS = ("GATE_BASE", "GATE_COMMIT", "GATE_ENV", "GATE_FROM", "GATE_PINS", "GATE_STEP", "GATE_TREE")
 
 NONE_BYTES = b'{"binds":[],"env":{"pass":[],"set":[]},"id":"none","network":"host","schema":"check-record-sandbox/1","unshare":[]}'
@@ -108,25 +36,23 @@ DEFAULT_BYTES = (b'{"binds":[],"env":{"pass":[],"set":[]},"id":"default","networ
 TERMINAL_BYTES = (b'{"binds":[],"env":{"pass":[],"set":[]},"id":"terminal","network":"loopback","schema":"check-record-sandbox/1",'
                   b'"terminal":"private","unshare":["ipc","net","pid"]}')
 
-SYSTEM_PATH = "/usr/bin:/bin"        # where bwrap and the helper's python3 are looked for; the caller's PATH never counts
-PROBE_SECS = 30                      # a probe that does not answer in this time failed
-GONE_SECS = 30                       # how long the helper waits for what it killed to be gone; past it the step is an error
-REPORT_MAX = 65536                   # the helper's report is a few hundred bytes; more is an error
-WHY_MAX = 1024                       # what is kept of the reason in a refusal, which can name several mounts
+SYSTEM_PATH = "/usr/bin:/bin"  # bwrap and the helper's python3 are looked for here: the caller's PATH never counts
+PROBE_SECS = 30
+GONE_SECS = 30  # how long the helper waits for what it killed to be gone; past it the step is an error
+REPORT_MAX = 65536
+WHY_MAX = 1024  # a refusal can name several mounts
 DEV_NODES = ("full", "null", "random", "urandom", "zero")
 SHARED_TMP = ("/tmp", "/var/tmp", "/dev/shm", "/run", "/var/run", "/run/user")
 NO_OVERLAY_SWITCH = "QARGI_GATE_TEST_NO_OVERLAY"
 
 
 class Refused(Exception):
-    """A refusal at configuration: the verb exits 2 and writes nothing."""
+    """The verb exits 2 and writes nothing."""
 
 
 def sha256(data):
     return hashlib.sha256(data).hexdigest()
 
-
-# ------------------------------------------------------------------------------------------------------------------------------- profiles
 
 def _ascii_ok(s, lo, hi):
     return isinstance(s, str) and all(lo <= ord(c) <= hi for c in s)
@@ -156,14 +82,13 @@ def _check_path(p, kind="a bind path"):
 
 
 def inside(child, parent):
-    """True when child lies strictly inside parent (both absolute, normalised)."""
+    """Strictly inside; both absolute and normalised."""
     parent = parent.rstrip("/") or "/"
     return child != parent and child.startswith(parent if parent == "/" else parent + "/")
 
 
 def parse_profile(data, file_id=None):
-    """The profile in data (bytes), checked against every rule of spec 6.4 that the bytes decide; file_id is the id its file name gives (None for a
-    built-in). Raises Refused."""
+    """The rules of spec 6.4 that the bytes alone decide. file_id is None for a built-in. Raises Refused."""
     if not isinstance(data, bytes):
         raise Refused("a profile is bytes")
     if len(data) > MAX_PROFILE_BYTES:
@@ -287,21 +212,18 @@ def parse_profile(data, file_id=None):
 
 
 def profile_bytes(obj):
-    """The canonical bytes of a profile object: canonical JSON (spec 7), with expose left out when it is absent or empty, so a profile that
-    exposes nothing has the bytes and sha256 it had before expose existed."""
+    """expose is left out when absent or empty, so a profile without it keeps the sha256 it had before expose existed."""
     if isinstance(obj, dict) and "expose" in obj and obj["expose"] == []:
         obj = {k: v for k, v in obj.items() if k != "expose"}
     return MS.canonical_json(obj)
 
 
 def expose_paths(profile):
-    """The profile's expose list (empty when it has none)."""
     return list(profile.get("expose", []))
 
 
 def load_profile(profile_id, profiles_dir):
-    """The selected profile: -> (profile, bytes, sha256). `none` is always the built-in; ID.json in profiles_dir otherwise; the built-in `default`
-    or `terminal` when there is no file of that name. Never another profile in place of the one selected. Raises Refused."""
+    """`none` is always the built-in; never another profile in place of the one selected. Raises Refused."""
     if not isinstance(profile_id, str) or not ID_RE.match(profile_id):
         raise Refused("the sandbox id does not match [A-Za-z0-9._-]{1,64}")
     path = os.path.join(profiles_dir, profile_id + ".json") if profiles_dir else None
@@ -333,10 +255,8 @@ def overlay_binds(profile):
 
 def protected_paths(key_file=None, ledger=None, profiles_dir=None, private_dir=None, repo_worktree=None, common_git_dir=None,
                     xdg_runtime_dir=None, state_dirs=(), main_worktree=None, worktrees=()):
-    """The protected paths of spec 6.4: the directory holding the signing key, the ledger, the profiles directory, the implementation's state and
-    configuration directories, the private directory, the real repository's working tree and common git directory, $XDG_RUNTIME_DIR, and the
-    main working tree (main_worktree) and every linked one (worktrees), wherever it lies (each protected path gets a tmpfs of its own in the view
-    unless a hidden area holds it). Absolute, normalised; empty values are left out."""
+    """Those of spec 6.4: key directory, ledger, profiles, qargi's state and configuration, private directory, $XDG_RUNTIME_DIR, and the repository
+    with every work tree of it. Each gets a tmpfs of its own unless a hidden area holds it."""
     out = []
     for p in [os.path.dirname(os.path.abspath(key_file)) if key_file else None, ledger, profiles_dir, private_dir, repo_worktree, main_worktree,
               *worktrees, common_git_dir, xdg_runtime_dir, *state_dirs]:
@@ -348,22 +268,18 @@ def protected_paths(key_file=None, ledger=None, profiles_dir=None, private_dir=N
 
 
 def qargi_state_dirs():
-    """qargi's own configuration and state directories (lib/paths.py)."""
     import paths as PA
     return [PA.conf(), PA.state()]
 
 
 def _forms(p):
-    """A path as written and with its symlinks resolved."""
     p = os.path.normpath(p)
     return {p, os.path.realpath(p)}
 
 
 def check_bind_paths(profile, home, protected, xdg_runtime_dir=None):
-    """The refusals of spec 6.4 that need the run: a bind path that is $HOME or an ancestor of it, or that is, contains or lies inside a protected
-    path. Each is compared as written and with symlinks resolved, on both sides. The same for every expose path, which must also lie strictly
-    under /run, /var/run, /tmp or $XDG_RUNTIME_DIR in both forms; lying inside $XDG_RUNTIME_DIR (a protected path, and a root) is allowed to an
-    expose path, being it or containing it is not. xdg_runtime_dir is the caller's $XDG_RUNTIME_DIR when None, none when "". Raises Refused."""
+    """Compared as written and with symlinks resolved, on both sides. An expose path may lie inside $XDG_RUNTIME_DIR, but not be it or contain it.
+    xdg_runtime_dir None: the caller's; "": none. Raises Refused."""
     if xdg_runtime_dir is None:
         xdg_runtime_dir = os.environ.get("XDG_RUNTIME_DIR", "")
     homes = _forms(home) if home else set()
@@ -395,8 +311,7 @@ def check_bind_paths(profile, home, protected, xdg_runtime_dir=None):
 
 
 def check_binds_exist(profile):
-    """Every bind's host path exists and is a directory; every expose path exists (a directory, a file or a socket; a symlink to nothing is
-    refused)."""
+    """A symlink to nothing is refused."""
     for b in profile["binds"]:
         if not os.path.isdir(b["path"]):
             raise Refused("the bind %s does not exist or is not a directory" % b["path"])
@@ -410,11 +325,8 @@ def refuse_root(profile):
         raise Refused("a sandboxed profile is refused to a caller of uid 0: the step would run as root in the user namespace")
 
 
-# ------------------------------------------------------------------------------------------------------------------------------- environment
-
 def _places(path):
-    """Each link on the way to PATH, and the place PATH ends in, as a step's view has them (/dev/fd is a link there on every host). It stops at a
-    place below /proc: what its links lead to depends on the process that looks."""
+    """As a step's view has them. It stops at a place below /proc: what its links lead to depends on the process that looks."""
     cur, todo, links = "/", path.split("/")[::-1], 0
     while todo and links <= 40 and not inside(cur, "/proc"):
         name = todo.pop()
@@ -430,14 +342,13 @@ def _places(path):
         links += 1
         todo += to.split("/")[::-1]
         cur = "/" if to.startswith("/") else cur
-    if links <= 40:                        # else the kernel gives up too, and finds nothing
+    if links <= 40:  # else the kernel gives up too, and finds nothing
         yield cur
 
 
 def path_fault(path_value, trees=(), private=(), overlays=()):
-    """The first entry of PATH that lets the tree under test, or an earlier step, name the shell or a tool of a step, with the reason, or None.
-    trees are directories that hold files of the repository, private is what the names of private clones start with, overlays the paths of
-    the overlay binds, which keep for every later step what one step writes. An unset PATH (None) has no entry; an empty one is one empty entry."""
+    """The first entry of PATH through which the tree under test, or an earlier step, could supply the shell or a tool, with the reason. overlays
+    keep for every later step what one step writes. An unset PATH has no entry; an empty one is one empty entry."""
     trees = {q for p in trees if p for q in _forms(p)} - {"/"}
     overlays = {q for p in overlays for q in _forms(p)}
     for e in (path_value.split(":") if path_value is not None else ()):
@@ -457,15 +368,14 @@ def path_fault(path_value, trees=(), private=(), overlays=()):
 
 
 def shell(path_value):
-    """(argv prefix, the runner.shell string) of spec 4.3, decided on the step's PATH."""
+    """(argv prefix, runner.shell) of spec 4.3, decided on the step's PATH."""
     if path_value and shutil.which("bash", path=path_value):
         return ["bash", "-e", "-o", "pipefail", "-c"], "bash -e -o pipefail -c"
     return ["sh", "-e", "-c"], "sh -e -c"
 
 
 def step_env(profile, caller_env, home, tmpdir, gate):
-    """The step's environment (spec 6.3), the allowlist and nothing else: PATH (the caller's, unless env.set names it), every env.pass name the
-    caller sets, every env.set entry, HOME and TMPDIR (the run's private ones) and the seven GATE_* variables (gate holds exactly those)."""
+    """The allowlist of spec 6.3 and nothing else."""
     if sorted(gate) != list(GATE_VARS) or any(not isinstance(v, str) for v in gate.values()):
         raise ValueError("gate holds exactly %s" % ", ".join(GATE_VARS))
     env = {}
@@ -481,11 +391,8 @@ def step_env(profile, caller_env, home, tmpdir, gate):
     return env
 
 
-# ------------------------------------------------------------------------------------------------------------------------------- the view
-
 def object_dirs(objdir):
-    """The object directory and every alternate it names, transitively (objects/info/alternates: one path a line, relative to the object
-    directory, `#` comments, C-quoted lines). Absolute, normalised, in the order found."""
+    """With every alternate, transitively (objects/info/alternates: relative to the object directory, `#` comments, C-quoted lines)."""
     out, todo = [], [os.path.normpath(os.path.abspath(objdir))]
     while todo:
         d = todo.pop(0)
@@ -529,10 +436,7 @@ def _c_unquote(s):
 
 
 class View:
-    """What one step sees (spec 6.4, the filesystem view). Every path is absolute. clone is the private clone's working tree (its .git is
-    clone/.git), private_home and private_tmp the run's HOME and TMPDIR, pins the pins directory (GATE_PINS), objects the real repository's
-    object directory and its alternates (object_dirs()), protected the protected paths (protected_paths()), overlays {bind path: (upper, work)}
-    from prepare_overlays(). home and xdg_runtime_dir default to the caller's $HOME and $XDG_RUNTIME_DIR."""
+    """What one step sees (spec 6.4). home and xdg_runtime_dir default to the caller's."""
 
     def __init__(self, clone, private_home, private_tmp, pins, objects=(), protected=(), overlays=None, home=None, xdg_runtime_dir=None):
         self.clone, self.private_home, self.private_tmp, self.pins = clone, private_home, private_tmp, pins
@@ -542,8 +446,7 @@ class View:
 
 
 def prepare_overlays(profile, private_dir):
-    """A new upper and work directory in the private directory for each overlay bind of the profile: {path: (upper, work)}. They serve every step
-    of the run and go with the private directory (remove_tree)."""
+    """They serve every step of the run and go with the private directory."""
     out = {}
     for i, p in enumerate(overlay_binds(profile)):
         d = os.path.join(private_dir, "overlay", str(i))
@@ -554,14 +457,13 @@ def prepare_overlays(profile, private_dir):
 
 
 def remove_tree(path):
-    """Remove a directory the run made, overlay work directories included (overlayfs leaves a directory of mode 000 in them). -> True when it
-    is gone."""
+    """overlayfs leaves a directory of mode 000 in the work directories. True when it is gone."""
     if os.path.isdir(path) and not os.path.islink(path):
         try:
             os.chmod(path, 0o700)
         except OSError:
             pass
-        for d, ds, _ in os.walk(path):          # top-down: a directory is opened for writing before the walk enters it
+        for d, ds, _ in os.walk(path):  # top-down: a directory is opened for writing before the walk enters it
             for n in ds:
                 p = os.path.join(d, n)
                 try:
@@ -574,10 +476,8 @@ def remove_tree(path):
 
 
 def hidden_areas(view):
-    """Item 3 of the view: an empty tmpfs over each of $HOME, /tmp, /var/tmp, /dev/shm, /run, /var/run, /run/user and $XDG_RUNTIME_DIR that
-    exists, and every protected path that is not already under one of them. The caller's home of the password
-    database is hidden as well when it differs from $HOME. Real paths (/var/run, a link to /run on most hosts, is /run once); /dev/shm is
-    handled with /dev (see bwrap_argv)."""
+    """Real paths, so /var/run, a link on most hosts, is /run once. The home of the password database is hidden as well when it differs from $HOME.
+    /dev/shm is handled with /dev (bwrap_argv)."""
     want = []
     homes = [view.home]
     try:
@@ -600,7 +500,7 @@ def hidden_areas(view):
 
 
 def _bind_dests(p):
-    """A path to bind at: as written (normalised) and, when it differs, its real path."""
+    """As written and, when it differs, its real path."""
     p = os.path.normpath(p)
     r = os.path.realpath(p)
     return [p] if r == p else [p, r]
@@ -611,7 +511,7 @@ _MODES = {"userns": ("disabled", "nested-allowed"), "net": ("private", "host"), 
 
 
 def _overrides(exp):
-    """Validate the helper modes and omit defaults so the gate's spec keeps its bytes."""
+    """Defaults are left out so that the gate's spec keeps its bytes."""
     out = {}
     for key, (default, other) in _MODES.items():
         value = exp.get(key, default)
@@ -623,8 +523,7 @@ def _overrides(exp):
 
 
 def bwrap_prefix(bwrap, profile, cwd="/", *, expect=None):
-    """Namespace and privilege options. The gate always gets a private network and disables nested user namespaces.
-    Other callers can pass the same expect dict to bwrap_prefix, helper_command and launch (in spec)."""
+    """The gate always gets a private network and no nested user namespaces; other callers pass one expect dict here and in the spec of the helper."""
     modes = _overrides(expect or {})
     argv = [bwrap, "--unshare-user", "--uid", str(os.getuid()), "--gid", str(os.getgid())]
     if modes.get("userns") != "nested-allowed":
@@ -642,8 +541,7 @@ def bwrap_prefix(bwrap, profile, cwd="/", *, expect=None):
 
 
 def view_base(view, profile):
-    """Items 1 to 3: / read-only, a new /proc and a minimal /dev (bwrap's own when the profile has a private terminal), the hidden areas,
-    and over them the profile's expose paths read-only."""
+    """bwrap's own /dev when the profile has a private terminal, else a minimal one."""
     argv = ["--ro-bind", "/", "/", "--proc", "/proc"]
     if "terminal" in profile:
         argv += ["--dev", "/dev", "--remount-ro", "/dev"]
@@ -663,13 +561,12 @@ def view_base(view, profile):
 
 
 def _tmpfs_targets(view):
-    """The mount points of item 3, /dev/shm first (it lives in the minimal /dev)."""
+    """/dev/shm first: it lives in the minimal /dev."""
     return ["/dev/shm"] + [p for p in hidden_areas(view) if not (p == "/dev/shm" or inside(p, "/dev") or inside(p, "/proc"))]
 
 
 def _writable_mounts(view, profile, step=True):
-    """The only mount points of the view that may be read-write: /proc, the device nodes, the private devpts, the tmpfs of item 3, and for a step
-    the clone's working tree, the private HOME and TMPDIR and the overlay binds."""
+    """The only mount points of the view that may be read-write."""
     w = ["/proc"] + ["/dev/" + n for n in DEV_NODES] + _tmpfs_targets(view)
     if "terminal" in profile:
         w += ["/dev/pts", "/dev/tty"]
@@ -682,12 +579,7 @@ def _writable_mounts(view, profile, step=True):
 
 
 def bwrap_argv(bwrap, profile, view, command, *, expect=None):
-    """The bwrap command line for one step: the options of bwrap_prefix, then the view of spec 6.4, each item over the ones before:
-    1 / read-only; 2 a new /proc and a minimal /dev (null, zero, full, random, urandom, the fd links; no tty, no pts); 3 the hidden areas, and
-    the profile's expose paths read-only over them; 4 the object directories read-only at their own paths; 5 the clone's working
-    tree read-write and its .git read-only; 6 the private HOME and TMPDIR read-write; 7 the pins read-only; 8 the profile's binds (ro read-only
-    at their own path, overlay with this run's upper directory).
-    command is the argv run inside."""
+    """Each item of spec 6.4 goes over the ones before, so their order counts."""
     argv = bwrap_prefix(bwrap, profile, cwd=view.clone, expect=expect)
     argv += view_base(view, profile)
     for d in view.objects:
@@ -716,9 +608,7 @@ def bwrap_argv(bwrap, profile, view, command, *, expect=None):
     return argv + ["--"] + list(command)
 
 
-# ------------------------------------------------------------------------------------------------------------------------------- the helper
-
-# The helper source is itself an argv element. Share the checks, keeping the gate's literal command unchanged.
+# The helper source is itself an argv element: the checks are shared and the gate's literal command stays unchanged.
 _HELPER_START = r'''
 import ctypes, fcntl, json, os, re, signal, socket, struct, sys, time
 REPORT, SPEC = int(sys.argv[1]), int(sys.argv[2])
@@ -803,8 +693,7 @@ if not flags & 1:
     refuse("lo is not up")
 '''
 
-# The mount table. _MOUNT_TABLE is a pure function and _CHECK_MOUNTS needs only exp and refuse, so the tests run both on their own. Neither may
-# hold a $ (they go through the Template below).
+# The tests run _MOUNT_TABLE and _CHECK_MOUNTS on their own. Neither may hold a $: they go through the Template below.
 _MOUNT_TABLE = r'''def mount_table(text, new):
     # -> (mounts, hidden) of a mountinfo text; a mount is (place, options, type, device, id, parent). hidden has the ids of the mounts that no
     # path leads into while the view lives: a mount that the view made lies on the root of the mount or of one of its ancestors. new says which
@@ -1057,7 +946,7 @@ def _with_terminal(source):
 
 
 def find_bwrap():
-    """bwrap: QARGI_BWRAP when set (a test or an unusual host; a path that is not there is no bwrap), else the first in /usr/bin:/bin."""
+    """QARGI_BWRAP when set (a path that is not there is no bwrap), else the first in /usr/bin:/bin."""
     over = os.environ.get("QARGI_BWRAP")
     if over:
         return over if os.path.isfile(over) and os.access(over, os.X_OK) else None
@@ -1069,7 +958,7 @@ def find_python():
 
 
 def helper_command(python, *, expect=None):
-    """The helper as bwrap runs it; the report and spec descriptors follow."""
+    """The report and spec descriptors follow."""
     modes = _overrides(expect or {})
     terminal = modes.pop("terminal", None)
     source = _OPTIONAL_HELPER if modes else HELPER
@@ -1082,8 +971,7 @@ def _ns_of_gate(profile):
 
 
 def launch(argv_for, spec, stdout, stderr, timeout=None):
-    """Start bwrap with the helper, hand it the spec on a memfd, wait, and read the report. argv_for(report_fd, spec_fd) is the full argv.
-    -> (report lines, bwrap's exit status, stderr text when captured, an OSError text or None)."""
+    """The spec goes over a memfd. -> (report lines, bwrap's exit status, stderr when captured, an OSError text or None)."""
     stdin = None if _overrides(spec["expect"]).get("stdin") == "inherit" else subprocess.DEVNULL
     r, w = os.pipe()
     m = os.memfd_create("gate-step", os.MFD_CLOEXEC)
@@ -1132,7 +1020,7 @@ def launch(argv_for, spec, stdout, stderr, timeout=None):
 
 
 def parse(lines):
-    """The helper's report: -> (contained, refused why or None, done object or None, error text or None)."""
+    """(contained, refused why or None, done object or None, error text or None)"""
     objs = []
     for line in lines:
         try:
@@ -1158,11 +1046,8 @@ def parse(lines):
 
 
 def expect(profile, view, step=True, *, userns="disabled", net="private", stdin="null"):
-    """What the helper checks from inside: the caller's ids, the gate's namespaces (private unless net is host), the
-    tmpfs over each hidden area (/run and /var/run among them), each expose path a read-only mount, and the only mounts that may be read-write
-    where a path or a held file leads to them (submounts of / included). A private network must have only lo, up. host_dev holds the device of each hidden
-    area and of /proc on the host: a tmpfs there must be a new one, not the host's own (/run, /tmp and /dev/shm are tmpfs mounts on most hosts, and
-    the recursive bind of / brings them in), and only a new one hides what lies under it."""
+    """host_dev: the device of each hidden area and of /proc on the host. A tmpfs there must be a new one, since the recursive bind of / brings the
+    host's own /run, /tmp and /dev/shm in, and only a new one hides what lies under it."""
     modes = _overrides({"userns": userns, "net": net, "stdin": stdin, "terminal": profile.get("terminal", "none")})
     tmpfs = _tmpfs_targets(view)
     own = ["/proc"] + tmpfs + (["/dev/pts"] if "terminal" in profile else [])
@@ -1172,7 +1057,7 @@ def expect(profile, view, step=True, *, userns="disabled", net="private", stdin=
 
 
 def _host_devs(paths):
-    """{path: "major:minor"} of each path's device on the host, as /proc/self/mountinfo writes it; a path that cannot be read is left out."""
+    """"major:minor" as /proc/self/mountinfo writes it; a path that cannot be read is left out."""
     out = {}
     for p in paths:
         try:
@@ -1184,7 +1069,6 @@ def _host_devs(paths):
 
 
 def run_sandboxed(profile, view, argv, env, log_fd, bwrap=None, python=None):
-    """One step under a sandboxed profile. -> {"reason", "exit", "left", "detail"}."""
     bwrap = bwrap or find_bwrap()
     if not bwrap:
         return {"reason": "no-containment", "exit": None, "left": False, "detail": "bwrap is not there"}
@@ -1210,11 +1094,9 @@ def run_sandboxed(profile, view, argv, env, log_fd, bwrap=None, python=None):
     return {"reason": reason, "exit": code, "left": left, "detail": ""}
 
 
-# ------------------------------------------------------------------------------------------------------------------------------- none
-
 def _session_members(sid):
-    """The pids whose session id (field 6 of /proc/PID/stat) or process group is sid, the caller excluded. A zombie has ended and is left out,
-    unless it has other threads (field 20): then only its first thread has ended, and the others run or still hold its files."""
+    """By session id (field 6 of /proc/PID/stat) or process group. A zombie has ended, unless it has other threads (field 20): those still run or
+    hold its files."""
     out, me = [], os.getpid()
     for n in os.listdir("/proc"):
         if not n.isdigit() or int(n) == me:
@@ -1233,8 +1115,8 @@ def _session_members(sid):
 
 
 def kill_session(sid, rounds=200):
-    """SIGKILL every process of session sid until none is found, for about two seconds. -> True when one was found at the first look, which is
-    a failure of the step, so one that is still there at the end never goes with a pass."""
+    """For about two seconds. True when one was found at the first look, which fails the step, so one that is still there at the end never goes
+    with a pass."""
     first = _session_members(sid)
     found = first
     for _ in range(rounds):
@@ -1251,8 +1133,7 @@ def kill_session(sid, rounds=200):
 
 
 def run_none(argv, env, cwd, log_fd):
-    """One step under `none`: a new session (setsid; its id is the leader's pid), the allowlisted environment, stdin from /dev/null, output to
-    the log. After the leader exits, what is left of the session is found by session id and killed with SIGKILL."""
+    """A process that leaves the session escapes (spec 14)."""
     try:
         p = subprocess.Popen(list(argv), env=dict(env), cwd=cwd, stdin=subprocess.DEVNULL, stdout=log_fd, stderr=log_fd, close_fds=True,
                              start_new_session=True)
@@ -1278,9 +1159,8 @@ def run_none(argv, env, cwd, log_fd):
 
 
 class StepOutput:
-    """What a step gets as its output: the write end of a pipe (.fd), which a thread copies to the log. With the log itself as its output a
-    step could open it again and empty it (`: > /proc/self/fd/1`; `> /dev/stdout` does so unmeant), the output of earlier steps included.
-    Leaving the block takes in what the pipe holds then and waits for no writer: a process that escaped `none` may hold the other end."""
+    """A pipe copied to the log by a thread: with the log itself as its output a step could open it again and empty it (`> /dev/stdout` does so
+    unmeant). Leaving the block waits for no writer: a process that escaped `none` may hold the other end."""
 
     def __init__(self, log_fd):
         self.log_fd, self.error = log_fd, None
@@ -1300,13 +1180,13 @@ class StepOutput:
             os.close(fd)
 
     def _take(self, n):
-        """Up to n bytes from the pipe to the log. -> how many (0 when a step's process read them first)"""
+        """0 when a step's process read them first."""
         try:
             data = os.read(self.r, n)
         except BlockingIOError:
             return 0
         left = data
-        while left and not self.error:   # after an error the pipe is still emptied, or the step would hang on a full one
+        while left and not self.error:  # after an error the pipe is still emptied, or the step would hang on a full one
             try:
                 left = left[os.write(self.log_fd, left):]
             except OSError as e:
@@ -1328,8 +1208,8 @@ class StepOutput:
 
 
 def run_step(profile, view, argv, env, log_fd, bwrap=None, python=None):
-    """One step under the profile (spec 6.3): -> {"reason": None | "no-containment" | "exit" | "left-processes" | "error", "exit": int or None,
-    "left": bool, "detail": text}, and "log_error" when output is lost. Whatever the step's status, what it left behind is killed. The clean and snapshot checks are the caller's."""
+    """{"reason": None | "no-containment" | "exit" | "left-processes" | "error", "exit", "left", "detail"}, and "log_error" when output is lost.
+    What the step left behind is killed whatever its status. The clean and snapshot checks are the caller's."""
     with StepOutput(log_fd) as out:
         if profile["id"] == "none":
             res = run_none(argv, env, view.clone, out.fd)
@@ -1341,11 +1221,8 @@ def run_step(profile, view, argv, env, log_fd, bwrap=None, python=None):
     return res
 
 
-# ------------------------------------------------------------------------------------------------------------------------------- probes
-
 def probe_namespaces(profile=None, home=None, xdg_runtime_dir=None, bwrap=None, python=None):
-    """Can a sandbox of the profile's shape be set up here? bwrap runs the helper with the view's hidden areas and the profile's namespaces, and
-    the helper checks its containment and reports it. -> (ok, why)."""
+    """(ok, why)"""
     profile = profile or parse_profile(DEFAULT_BYTES)
     bwrap = bwrap or find_bwrap()
     if not bwrap:
@@ -1369,10 +1246,8 @@ def probe_namespaces(profile=None, home=None, xdg_runtime_dir=None, bwrap=None, 
 
 
 def probe_overlay(scratch, bwrap=None, python=None):
-    """Can bwrap overlay here? A real overlay bind: a lower directory with one file, an upper and a work directory in a new directory under
-    scratch (the private directory, so on the filesystem the run's upper directories use), the overlay at the lower's own path; the step writes a
-    file through it. Holds when the write lands in the upper directory, the lower is unchanged and the old file reads through. -> (ok, why).
-    QARGI_GATE_TEST_NO_OVERLAY=1 makes it fail without running (test only)."""
+    """(ok, why). scratch is the private directory, so the probe is on the filesystem of the run's upper directories. QARGI_GATE_TEST_NO_OVERLAY=1
+    makes it fail without running (tests)."""
     if os.environ.get(NO_OVERLAY_SWITCH) == "1":
         return False, "forced off by %s=1 (test only)" % NO_OVERLAY_SWITCH
     bwrap = bwrap or find_bwrap()
@@ -1415,8 +1290,7 @@ def _first_line(text):
 
 
 def check_available(profile, scratch, home=None, xdg_runtime_dir=None):
-    """Spec 6.1 step 3, availability: for a profile other than `none`, the sandbox can be set up here, and when it has an overlay bind, bwrap can
-    overlay (probed under scratch, the run's private directory). Raises Refused; never names another profile."""
+    """Raises Refused; never names another profile, and never binds in another way where bwrap cannot overlay."""
     if profile["id"] == "none":
         return
     ok, why = probe_namespaces(profile, home=home, xdg_runtime_dir=xdg_runtime_dir)
@@ -1429,8 +1303,6 @@ def check_available(profile, scratch, home=None, xdg_runtime_dir=None):
                           % (profile["id"], why))
 
 
-# ------------------------------------------------------------------------------------------------------------------------------- the host
-
 RESTRICT_SYSCTLS = (("kernel/apparmor_restrict_unprivileged_userns", "1", "AppArmor restricts unprivileged user namespaces "
                                                                             "(kernel.apparmor_restrict_unprivileged_userns = 1)"),
                     ("kernel/unprivileged_userns_clone", "0", "unprivileged user namespaces are off (kernel.unprivileged_userns_clone = 0)"),
@@ -1438,7 +1310,7 @@ RESTRICT_SYSCTLS = (("kernel/apparmor_restrict_unprivileged_userns", "1", "AppAr
 
 
 def restriction_hints(proc_sys="/proc/sys"):
-    """What the kernel settings say about unprivileged user namespaces: the reasons that apply (an explanation only; the probe decides)."""
+    """An explanation only; the probe decides."""
     out = []
     for rel, bad, said in RESTRICT_SYSCTLS:
         try:
@@ -1460,8 +1332,7 @@ def bwrap_version(bwrap):
 
 
 def host_report(scratch=None, proc_sys="/proc/sys"):
-    """The facts the doctors print: {"bwrap": path or None, "version", "namespaces": (ok, why), "hints": [...], "overlay": (ok, why) or None
-    when not probed}. The overlay probe makes and removes a directory under scratch (a new temporary directory when None)."""
+    """"overlay" is None when not probed. The probe makes and removes a directory under scratch."""
     bwrap = find_bwrap()
     rep = {"bwrap": bwrap, "version": None, "namespaces": (False, "bwrap is not installed"), "hints": [], "overlay": None}
     if not bwrap:
@@ -1482,7 +1353,6 @@ def host_report(scratch=None, proc_sys="/proc/sys"):
 
 
 def doctor_lines(rep):
-    """The `expected:` lines of make doctor: namespaces that cannot be made, overlays that cannot be made."""
     out = []
     if not rep["bwrap"]:
         elsewhere = shutil.which("bwrap")
