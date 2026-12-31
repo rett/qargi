@@ -3,8 +3,8 @@
   python3 tests/prepared_run.py KEEP QARGI local prepare ARGS...
 
 Prints what the prepare printed and ends as it did. KEEP is a directory of the test. The input is everything but the slug: the arguments, the environment, the
-files of HOME and QARGI_CONF, the lead's state without what it holds of other runs, the refs, worktrees, changes and configuration of the repository, and the tool and the stand-ins on
-PATH when they are the test's own. The first prepare of an input runs, and what it made is kept as it was then. A later one gets a run with a name, TMP, identity,
+files of HOME and QARGI_CONF, the lead's state without what it holds of other runs, the refs, worktrees, changes and configuration of the repository, and
+the tool and the stand-ins on PATH when they are the test's own. The first prepare of an input runs, and what it made is kept as it was then. A later one gets a run with a name, TMP, identity,
 generation and times of its own, made from the kept files: every path, slug and number a record holds names the new run, its directories by their own inode and
 creation time, as attempts.py checks them. A prepare that fails, one of a URL or of a command runtime, and one that changed anything else in the state is not kept.
 A case ABOUT prepare calls the verb.
@@ -58,7 +58,8 @@ def fingerprint(args, repo, state):
     test = os.environ.get("TMPDIR", "/nonexistent")
     own = [d for d in dict.fromkeys(os.environ["PATH"].split(":")) if d.startswith(("/tmp/", "/dev/shm/", test)) and os.path.isdir(d)]
     tool = Path(args[0]).resolve().parent.parent
-    parts = [args[1:], [Path(a).read_bytes() for a in args[1:] if os.path.isfile(a)], os.getcwd(), env, listing(os.environ["HOME"]), listing(os.environ["QARGI_CONF"]), state_rest(state), [listing(d) for d in own],
+    parts = [args[1:], [Path(a).read_bytes() for a in args[1:] if os.path.isfile(a)], os.getcwd(), env, listing(os.environ["HOME"]),
+             listing(os.environ["QARGI_CONF"]), state_rest(state), [listing(d) for d in own],
              [(p, os.lstat(p).st_mtime_ns, os.lstat(p).st_size) for p, *_ in listing(tool / "lib")] if tool != HERE.parent else str(tool)]
     parts += [git(repo, "for-each-ref", "--format=%(refname) %(objectname) %(symref)"), git(repo, "rev-parse", "--absolute-git-dir", "HEAD"),
               git(repo, "worktree", "list", "--porcelain"), git(repo, "status", "--porcelain"), git(repo, "config", "--list")]
