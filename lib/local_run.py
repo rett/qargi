@@ -654,7 +654,7 @@ def signin_refusal(home, to, left, plan, cause=None):
                                                    ("bound_from", plan["timeout_from"]), ("margin", str(margin)), ("cause", cause), ("login", login_hint(home, to))],
                        verb="local run", project=plan["project"], out=buf)
     except RF.Defect:
-        return Stop(plain, 2)
+        return Stop(plain, 1)
     return Refused(plain, buf.getvalue())
 
 

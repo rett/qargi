@@ -30,8 +30,9 @@ Two options, given anywhere after the verb (the verb's script reads them from th
   --archive PATH       an absolute path: a name ending in .md is the one archive file (all months, appended); anything else is a directory
                        (created when absent) that receives NAME-archive-YYYY-MM.md. Without it the archive is beside FILE
 
-The date is today's (local), or the day of QARGI_NOW when that is set (tests). Exit 1 with a message on standard error for anything it
-cannot do; nothing is written then.
+The date is today's (local), or the day of QARGI_NOW when that is set (tests). An unknown call prints this text and exits 2.
+Exit 1 with a message on standard error for anything else it cannot do; FILE and the archive are then as they were, or the message says
+that the archive kept the entry. A run that is killed between the two writes leaves the items in both files.
 """
 import hashlib
 import json
@@ -264,14 +265,27 @@ def write_atomic(path, text):
         raise
 
 
+def take_back(arch, size, why):
+    """The archive as it was before the entry: SIZE bytes, or absent for None."""
+    try:
+        if size is None:
+            if os.path.lexists(arch):
+                os.unlink(arch)
+        else:
+            os.truncate(arch, size)
+    except OSError as e:
+        raise BacklogError("%s; %s may keep the entry although the items are still open, remove it there: %s" % (why, arch, e))
+
+
 def cmd_apply(path, ident, evidence):
     ev = clean_evidence(evidence)
     lines, found = pick_all(path, ident)
     arch = archive_path(path)
     day = today()
     entry = "\n".join(entry_text(it, ev, day) for it in found)
-    existing = ""
+    existing, size = "", None
     if os.path.exists(arch):
+        size = os.path.getsize(arch)
         with open(arch, encoding="utf-8") as f:
             existing = f.read()
     base = os.path.basename(arch)
@@ -280,17 +294,21 @@ def cmd_apply(path, ident, evidence):
     head = "" if existing else "# %s\n\n" % title
     os.makedirs(os.path.dirname(arch), exist_ok=True)
     sep = "" if not existing or existing.endswith("\n\n") else ("\n" if existing.endswith("\n") else "\n\n")
-    with open(arch, "a", encoding="utf-8") as f:   # the archive first: an interruption then leaves the items in both files, never in neither
-        f.write(head + sep + entry)
-        f.flush()
-        os.fsync(f.fileno())
     rest = list(lines)
     for item in sorted(found, key=lambda it: -it["start"]):   # from the end, so the line numbers of the items still to remove stay right
         rest = rest[:item["start"]] + rest[item["end"]:]
         k = item["start"]
         if 0 < k < len(rest) and rest[k - 1].strip() == "" and rest[k].strip() == "":
             del rest[k]
-    write_atomic(path, "\n".join(rest))
+    try:
+        with open(arch, "a", encoding="utf-8") as f:   # the archive first: an interruption then leaves the items in both files, never in neither
+            f.write(head + sep + entry)
+            f.flush()
+            os.fsync(f.fileno())
+        write_atomic(path, "\n".join(rest))
+    except Exception as e:
+        take_back(arch, size, e)
+        raise
     for it in found:
         print("done [%s]: moved to %s and removed from %s" % (it["id"], arch, path))
     return 0

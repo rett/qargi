@@ -94,7 +94,8 @@ find_store() {
 if [ -n "$MEMORY_STORE" ]; then MEMID=$MEMORY_STORE; else MEMID=$(find_store "$PROJECT-memory") || die "cannot list memory stores; nothing was changed"; fi
 if [ -n "$REFERENCE_STORE" ]; then REFID=$REFERENCE_STORE; else REFID=$(find_store "$PROJECT-reference") || die "cannot list memory stores; nothing was changed"; fi
 
-ENVID=$(ant beta:environments list --max-items -1 2>/dev/null | jq -r --arg n "$(res_name environment)" 'select(.name==$n and (.archived_at // null)==null) | .id' | head -1)
+envs=$(ant beta:environments list --max-items -1 2>/dev/null) || fail "cannot list environments; nothing was changed"
+ENVID=$(jq -r --arg n "$(res_name environment)" 'select(.name==$n and (.archived_at // null)==null) | .id' <<<"$envs" | head -1)
 ENV_REF=./environment.yaml; [ -z "$ENVID" ] || ENV_REF=$ENVID
 store_note() { # kind name id
   if [ -n "$3" ]; then echo "$1 store: attach existing store $3 (convention name $2)"; else echo "$1 store: create $2"; fi
@@ -233,7 +234,8 @@ case $verb in
     fi
     key() { jq -r --arg k "$1" '.resources | to_entries[] | select(.key|test($k)) | .value.id' "$LOCK" | head -1; }
     if [ -n "$ENVID" ]; then
-      cur=$(ant beta:environments retrieve --environment-id "$ENVID" </dev/null 2>/dev/null | jq -c '.config') || die "cannot read the shared environment $ENVID"
+      cur=$(ant beta:environments retrieve --environment-id "$ENVID" </dev/null 2>/dev/null) || die "cannot read the shared environment $ENVID"
+      cur=$(jq -c '.config' <<<"$cur")
       lst() { printf '%s' "$1" | xargs -r -n1 2>/dev/null | jq -R . | jq -sc 'unique'; }
       new=$(jq -c --argjson a "$(lst "$ENV_APT")" --argjson p "$(lst "$ENV_PIP")" --argjson g "$(lst "$ENV_GO")" \
         '.packages.apt = ((.packages.apt // []) + $a | unique) | .packages.pip = ((.packages.pip // []) + $p | unique) | .packages.go = ((.packages.go // []) + $g | unique)' <<<"$cur")

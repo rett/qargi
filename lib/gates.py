@@ -11,8 +11,8 @@
 
   ci.not_gates (an answer, optional): a list of CI job names or ids that are aggregate or publish jobs and not gates; the scan leaves them out.
 
-  gates.py select ANSWERS TIER...     the gates of those tiers, the tiers in the order named and the gates of a tier in the order declared, as a JSON array of {name, tier, command}
-                                      with the command as one line (a list of words is shell-quoted); exit 1 and the problem
+  gates.py select ANSWERS TIER...     the gates of those tiers, the tiers in the order named and the gates of a tier in the order declared, as a JSON array of {name, tier, command},
+                                      covered_by only for a gate that declares it, with the command as one line (a list of words is shell-quoted); exit 1 and the problem
                                       on standard error when the answers' gates are not valid. Nothing is printed when the
                                       answers declare no gate.
   gates.py identity ANSWERS TIER...   the identity of those gates, the text a run record keeps as its command: "gates: NAME=COMMAND; ..." in the order
@@ -23,8 +23,8 @@
                                       unmatched (a job that matches no gate name and is neither listed in a gate's ci_jobs nor in
                                       ci.not_gates; NAME is its name: text, empty when it has none or it is the id), covered (a job
                                       listed in a gate's ci_jobs; NAME is the gate), missing (a name listed in ci_jobs or ci.not_gates
-                                      that no workflow has; FILE is "-", NAME is "ci.not_gates" or "gate NAME"; not reported when a
-                                      workflow or a job name cannot be read, as the name may be there) or unknown (a job whose name
+                                      that no workflow has; FILE is "-", NAME is "ci.not_gates" or "gate NAME"; not reported when there
+                                      is no workflow file, or when a workflow or a job name cannot be read, as the name may be there) or unknown (a job whose name
                                       cannot be read; JOB ID is empty for a workflow whose jobs cannot be read). Exit 1 when a job is
                                       unmatched, 0 otherwise (also when there is no workflow). Python standard library only.
 

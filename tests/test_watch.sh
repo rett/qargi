@@ -12,7 +12,9 @@ cat > "$T/bin/ant" <<'EOS'
 #!/usr/bin/env bash
 case $1 in
   auth) exit 0;;
-  beta:sessions) jq -nc --arg c "$(cat "$FAKE/cost")" --arg st "$(cat "$FAKE/status")" '{status:$st,usage:{list_cost:{amount:$c}},budget:{max_list_cost:{amount:"3000"}}}';;
+  beta:sessions) [ ! -e "$FAKE/unread" ] || exit 1
+    jq -nc --arg c "$(cat "$FAKE/cost")" --arg st "$(cat "$FAKE/status")" '{status:$st,usage:{list_cost:{amount:$c}},budget:{max_list_cost:{amount:"3000"}}}'
+    [ ! -e "$FAKE/then" ] || mv "$FAKE/then" "$FAKE/status";;
 esac
 EOS
 chmod 755 "$T/bin/ant"; export PATH=$T/bin:$PATH
@@ -27,4 +29,18 @@ echo 2900 > "$FAKE/cost"; out=$(timeout 20 bin/qargi watch sesn_x --warn 95 60 2
 [ "$rc" = 4 ] && ok "--warn takes another percent, and the options can come in any order" || no "warn 95: rc=$rc $out"
 out=$(QARGI_WATCH_INTERVAL=soon timeout 20 bin/qargi watch sesn_x 60 2>&1); rc=$?
 [ "$rc" != 0 ] && [ "$rc" != 124 ] && grep -q 'QARGI_WATCH_INTERVAL is a number' <<<"$out" && ok "a poll interval that is not a number is refused" || no "interval: rc=$rc $out"
+touch "$FAKE/unread"; out=$(timeout 20 bin/qargi watch sesn_x 1 2>&1); rc=$?
+[ "$rc" = 2 ] && [ "$out" = "QARGI WATCH sesn_x timeout -" ] && ok "a session that cannot be read while the sign-in is valid ends the watch at its limit" || no "unread: rc=$rc $out"
+rm "$FAKE/unread"
+# rescheduling after running: the session goes on (lib/registry.sh and lib/report.py count it with the running ones)
+echo running > "$FAKE/status"; echo rescheduling > "$FAKE/then"; echo 100 > "$FAKE/cost"
+out=$(timeout 20 bin/qargi watch sesn_x 2 2>&1); rc=$?
+[ "$rc" = 2 ] && [ "$out" = "QARGI WATCH sesn_x timeout -" ] && [ "$(cat "$FAKE/status")" = rescheduling ] && ok "a session that is rescheduling has not stopped: the watch goes on" || no "rescheduling: rc=$rc $out"
+echo terminated > "$FAKE/then"; out=$(timeout 20 bin/qargi watch sesn_x 60 2>&1); rc=$?
+[ "$rc" = 0 ] && grep -q "^QARGI WATCH sesn_x terminated " <<<"$out" && ok "and ends when it stops after that" || no "rescheduling, then terminated: rc=$rc $out"
+# the words after the SID: those the help names are those the script and the skill know
+want="idle|terminated|budget_reached|budget_tight|timeout|auth"
+for f in "$(bin/qargi help watch)" "$(cat skills/qargi-task/cloud.md)"; do
+  [ "$(tr '\n' ' ' <<<"$f" | tr -s ' ' | grep -oE 'QARGI WATCH <sid> ?[a-z_|]+' | sed 's/.*> *//' | sort -u)" = "$want" ] && ok "the text names the words the watch prints" || no "words: $(grep -o 'QARGI WATCH.*' <<<"$f")"
+done
 rm -rf "$T"; exit $fail

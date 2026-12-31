@@ -231,14 +231,14 @@ def repo_rel(answers):
 
 
 def branch_of(checkout):
-    """'' when git cannot be run; a branch it does not name reads as a detached HEAD."""
+    """'' when git cannot tell. With -q, symbolic-ref exits 1 for a detached HEAD and with another status for a failure."""
     if not checkout or not shutil.which("git") or not os.path.isdir(checkout):
         return ""
     try:
         r = subprocess.run(["git", "-C", checkout, "symbolic-ref", "--short", "-q", "HEAD"], capture_output=True, text=True, timeout=3, stdin=subprocess.DEVNULL)
     except (subprocess.TimeoutExpired, OSError):
         return ""
-    return r.stdout.strip() if r.returncode == 0 and r.stdout.strip() else "a detached HEAD"
+    return "a detached HEAD" if r.returncode == 1 else r.stdout.strip()
 
 
 def dirty_count(checkout, rel):

@@ -221,6 +221,17 @@ class ScanListed(Trees, unittest.TestCase):
         self.assertEqual(gates.scan([dict(G(), ci_jobs=["x"])], d, ["y"]), ([], 0))
 
 
+class Usage(Trees, unittest.TestCase):
+    def test_the_text_says_what_select_and_scan_print(self):
+        text = " ".join(gates.__doc__.split())
+        gs = [dict(G("lint"), covered_by="all"), dict(G("all", tier="release"), ci_jobs=["gone"])]
+        keys = list(gates.select(gs, ["feature"])[0])
+        self.assertIn("{%s}, covered_by only for a gate that declares it" % ", ".join(keys[:-1]), text)
+        self.assertEqual(keys[-1], "covered_by")
+        self.assertEqual(gates.scan(gs, self.tree({}), ["gone-too"]), ([], 0))
+        self.assertIn("not reported when there is no workflow file, or when a workflow or a job name cannot be read", text)
+
+
 class Cli(unittest.TestCase):
     def run_cli(self, answers, *args):
         d = tempfile.mkdtemp(dir=os.environ["TMPDIR"])

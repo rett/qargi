@@ -39,12 +39,13 @@ cat > "$T/bin/ant" <<'EOS'
 printf '%s\n' "$*" >> "$FAKE/ant.log"
 case $1 in
   auth) exit 0;;
-  beta:vaults) case $2 in list) :;; create) echo '{"id":"vlt_NEW"}';; esac;;
+  beta:vaults) case $2 in list) [ ! -e "$FAKE/vaults-fail" ] || exit 1;; create) echo '{"id":"vlt_NEW"}';; esac;;
   beta:vaults:credentials) case $2 in create) cat > "$FAKE/cred-body"
       # FAKE_RACE: the stored answers change while the token is being stored (merges are no longer asked of the owner)
       if [ -n "${FAKE_RACE:-}" ]; then p=$QARGI_CONF/projects/alpha.json; jq '.lead.push.merge = "never"' "$p" > "$p.race" && mv "$p.race" "$p"; fi;;
+    list) [ ! -e "$FAKE/credentials-fail" ] || exit 1;;
     *) :;; esac;;
-  beta:deployments) case $2 in retrieve) echo '{"vault_ids":[]}';; update) echo "$*" >> "$FAKE/dep-update";; *) echo '{}';; esac;;
+  beta:deployments) case $2 in retrieve) [ ! -e "$FAKE/deployment-fail" ] || exit 1; echo '{"vault_ids":[]}';; update) echo "$*" >> "$FAKE/dep-update";; *) echo '{}';; esac;;
   *) echo "{}";;
 esac
 EOS
@@ -110,6 +111,15 @@ out=$(FAKE_RACE=1 $S --from-file "$T/tokfile" --asked "user: yes" --approved "$W
 cp "$T/alpha.saved" "$T/c/projects/alpha.json"; rm -f "$T/c/credentials/alpha-lead-push" "$FAKE/cred-body"
 $S --from-file "$T/tokfile" --asked "user: yes" --approved "user: yes" --plan 000000000000 >/dev/null 2>&1 && no "a wrong plan token was accepted" || ok "a wrong plan token is refused"
 $S --from-file "$T/tokfile" --approved "user: yes" --plan "$tok" >/dev/null 2>&1 && no "applied without --asked" || ok "applying needs --asked"
+# a cloud list or read that fails is not an empty one: no second vault, no credential beside one that was not seen, no vault list that drops the others
+for c in "vaults|cannot list the vaults|beta:vaults create" "credentials|cannot list the credentials of the vault vlt_NEW|beta:vaults:credentials create"; do
+  IFS='|' read -r what msg call <<<"$c"
+  touch "$FAKE/$what-fail"; : > "$FAKE/ant.log"
+  out=$($S --from-file "$T/tokfile" --asked "user: yes" --approved "$WORDS" --plan "$tok" 2>&1); rc=$?
+  [ $rc = 1 ] && grep -qF "$msg" <<<"$out" && ! grep -q "^$call" "$FAKE/ant.log" && [ "$(grants)" = 0 ] && ok "a failed list of the $what stops the grant before one is created" || no "$what list fails: rc=$rc $out"
+  rm "$FAKE/$what-fail"
+done
+rm -f "$FAKE/cred-body"
 out=$(JQ_ARGV_LOG="$FAKE/jq-argv" $S --from-file "$T/tokfile" --asked "user: yes" --approved "$WORDS" --plan "$tok" 2>&1); [ $? = 0 ] && ok "apply succeeds" || no "apply: $out"
 
 [ "$(grants)" = 1 ] && jq -e --arg w "$WORDS" 'select(.verb == "project:push-grant") | .approved == $w and (.detail | startswith("alpha lead.push (policy ")) and (.detail | contains("lead.push.cloud \"none\" -> \"branches\""))' "$T/s/audit.log" >/dev/null \
@@ -129,6 +139,10 @@ out=$($S --from-file "$T/tokfile" 2>&1); tok=$(echo "$out" | sed -n 's/^plan tok
 [ "$(grep -c '^  [a-z_.]*: .* (unchanged)$' <<<"$out")" = 8 ] && ! grep -q '(widened)\|(narrowed)' <<<"$out" && ok "the plan of a rotation shows eight unchanged push answers" || no "rotation plan: $out"
 out=$($S --from-file "$T/tokfile" --asked "user: yes" --approved "rotate the token" --plan "$tok" 2>&1); rc=$?
 [ $rc = 0 ] && [ "$(grants)" = 1 ] && jq -e '.lead.push.cloud == "branches" and .lead.push.vault_id == "vlt_NEW"' "$T/c/projects/alpha.json" >/dev/null && ok "a rotation is recorded with no widening (no second project:push-grant line)" || no "rotation: rc=$rc $out"
+echo '{"alpha-lead":{"location":"cloud","deployment_id":"depl_L"}}' > "$T/c/instances.json"; touch "$FAKE/deployment-fail"; rm -f "$FAKE/dep-update"
+out=$($S --from-file "$T/tokfile" --asked "user: yes" --approved "rotate the token" --plan "$tok" 2>&1); rc=$?
+[ $rc = 1 ] && grep -qF "cannot read the lead's deployment depl_L" <<<"$out" && [ ! -e "$FAKE/dep-update" ] && ok "a deployment that cannot be read is not updated: the vaults it has are unknown" || no "deployment read fails: rc=$rc $out"
+rm -f "$FAKE/deployment-fail" "$T/c/instances.json"
 
 $DA packs render alpha lead "$T/o" >/dev/null 2>&1
 jq -e '.[] | select(.name=="github") | .vault_ids == ["vlt_NEW"] and .tools.merge_pull_request == "always_ask" and .tools.create_pull_request == "always_allow" and (.tools | has("delete_file") | not) and (.tools | has("create_release") | not)' "$T/o/mcp.json" >/dev/null \

@@ -5105,7 +5105,7 @@ print the record as it was stored, with "state": "valid", as one JSON object.
 .B qargi watch
 Wait for a cloud session to stop; prints one line when it does.
 .PP
-Run it in the background. The line is QARGI WATCH <sid> idle|terminated|budget_reached|budget_tight|timeout|auth|error. budget_tight ends it early, with the cost and the ceiling in cents, so you can raise the ceiling (qargi instances budget NAME CENTS \-\-session SID) and watch again.
+Run it in the background. The line is QARGI WATCH <sid> idle|terminated|budget_reached|budget_tight|timeout|auth. budget_tight ends it early, with the cost and the ceiling in cents, so you can raise the ceiling (qargi instances budget NAME CENTS \-\-session SID) and watch again.
 .RS
 .nf
 qargi watch SID [MAX_SECONDS]

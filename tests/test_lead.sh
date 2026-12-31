@@ -48,8 +48,8 @@ case $1 in
       retrieve) jq -nc --slurpfile v <(cat "$FAKE/dep_vaults" 2>/dev/null || echo '[]') '{id:"depl_L",vault_ids:$v[0],agent:{id:"agent_L",version:1}}';;
       update) if has --vault-id "$@"; then arg --vault-id "$@" > "$FAKE/dep_vaults"; fi; echo "$*" >> "$FAKE/dep-update"; echo '{}';;
     esac;;
-  beta:vaults) case $2 in list) [ -f "$FAKE/vault" ] && echo '{"id":"vlt_NEW","display_name":"alpha-vault-lead"}';; create) touch "$FAKE/vault"; echo '{"id":"vlt_NEW"}';; esac;;
-  beta:vaults:credentials) case $2 in list) [ -f "$FAKE/cred" ] && echo '{"id":"vcrd_1"}';; create) cat > /dev/null; touch "$FAKE/cred";; archive) rm -f "$FAKE/cred";; esac;;
+  beta:vaults) case $2 in list) [ ! -f "$FAKE/vault" ] || echo '{"id":"vlt_NEW","display_name":"alpha-vault-lead"}';; create) touch "$FAKE/vault"; echo '{"id":"vlt_NEW"}';; esac;;
+  beta:vaults:credentials) case $2 in list) [ ! -e "$FAKE/cred-list-fails" ] || exit 1; [ ! -f "$FAKE/cred" ] || echo '{"id":"vcrd_1"}';; create) cat > /dev/null; touch "$FAKE/cred";; archive) rm -f "$FAKE/cred";; esac;;
   *) echo "{}";;
 esac
 EOS
@@ -156,6 +156,11 @@ jq -e '.type == "coordinator" and .agents == [{"type":"agent","id":"agent_D","ve
 
 # revoke
 echo n > "$T/no"; QARGI_TTY_IN=$T/no $DA lead revoke alpha >/dev/null 2>&1; jq -e '.lead.push.cloud == "branches"' "$T/c/projects/alpha.json" >/dev/null && ok "answering no to revoke changes nothing" || no "revoke no"
+# the credentials cannot be listed: it is said, not passed over (then everything is put back for the revoke below)
+touch "$FAKE/cred"; cp -r "$T/c" "$T/c.keep"; cp -r "$FAKE" "$T/fake.keep"; cp "$T/s/audit.log" "$T/audit.keep"; touch "$FAKE/cred-list-fails"
+out=$($DA lead revoke alpha 2>&1)
+grep -qF "could not list the credentials of the vault vlt_NEW: archive them by hand" <<<"$out" && [ -f "$FAKE/cred" ] && ok "revoke says so when it could not list the credentials to archive" || no "revoke, failed list: $out"
+rm -rf "$T/c" "$FAKE"; mv "$T/c.keep" "$T/c"; mv "$T/fake.keep" "$FAKE"; mv "$T/audit.keep" "$T/s/audit.log"
 g0=$(jq -c 'select(.verb == "project:push-grant")' "$T/s/audit.log" | grep -c .)
 out=$($DA lead revoke alpha 2>&1)
 jq -e '.lead.push.cloud == "none" and (.lead.push | has("vault_id") | not) and .lead.push.local == true' "$T/c/projects/alpha.json" >/dev/null && ok "revoke sets the cloud grant to none and keeps the local one" || no "revoke answers: $out"

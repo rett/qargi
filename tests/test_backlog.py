@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
-"""lib/backlog.py: reading a markdown file as items and removing one."""
+"""lib/backlog.py: how a markdown file is read as items, which ids it takes, what `named` finds and how an item is removed."""
 import hermetic
+import contextlib
 import io
 import os
+import shutil
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "lib"))
 import backlog as B
@@ -181,6 +184,50 @@ class Batch(unittest.TestCase):
             with open(path) as f:
                 self.assertEqual(f.read(), text)
             self.assertEqual(os.listdir(d), ["backlog.md"])
+
+
+class Failure(unittest.TestCase):
+    """The backlog file cannot be written after the archive was."""
+    TEXT = "- [aa] one\n- [bb] two\n"
+
+    def fail(self, archived, truncate=None):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        path, arch = os.path.join(d, "backlog.md"), os.path.join(d, "backlog-archive-2026-11.md")
+        for p, text in ((path, self.TEXT), (arch, archived)):
+            if text is not None:
+                with open(p, "w") as f:
+                    f.write(text)
+        err = io.StringIO()
+        with mock.patch.dict(os.environ, QARGI_NOW="2026-11-08"), mock.patch.object(B.os, "replace", side_effect=OSError(28, "No space left on device")), \
+                mock.patch.object(B.os, "truncate", side_effect=truncate or os.truncate), contextlib.redirect_stderr(err):
+            self.assertEqual(B.main(["apply", path, "aa", "done"]), 1)
+        got = []
+        for p in (path, arch):
+            if os.path.exists(p):
+                with open(p) as f:
+                    got.append(f.read())
+            else:
+                got.append(None)
+        self.assertEqual(got[0], self.TEXT)
+        return got[1], err.getvalue()
+
+    def test_the_archive_is_as_it_was(self):
+        for archived in (None, "", "# T\n\nan entry"):
+            with self.subTest(archived=archived):
+                got, err = self.fail(archived)
+                self.assertEqual(got, archived)
+                self.assertIn("No space left", err)
+
+    def test_an_archive_that_keeps_the_entry_is_named(self):
+        got, err = self.fail("# T\n", truncate=OSError(5, "Input/output error"))
+        self.assertIn("2026-11-08: aa", got)
+        self.assertRegex(err, r"No space left.*backlog-archive-2026-11\.md.*still open.*Input/output error")
+
+    def test_an_unknown_call_exits_2_and_the_text_says_so(self):
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(B.main(["nosuch"]), 2)
+        self.assertIn("An unknown call prints this text and exits 2", " ".join(B.__doc__.split()))
 
 
 class Named(unittest.TestCase):

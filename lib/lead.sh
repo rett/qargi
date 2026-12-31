@@ -254,12 +254,13 @@ revoke() {
   "$here/project.sh" set "$PROJECT" lead.push "$(jq -c '.cloud = "none" | del(.credential_file, .vault_id)' <<<"$lp")" >/dev/null || die "could not update the project answers"
   step "1/2 Remove the GitHub tool from the lead" packs apply "$LEAD" --asked "$ASKED" || true
   step "2/2 Rebuild the lead's prompt without the Push rules" instances refresh-prompt "$LEAD" --asked "$ASKED" || true
-  local li did c
+  local li did c creds
   li=$(jq -c --arg n "$LEAD" '.[$n] // empty' "$REG")
   if [ -n "$li" ] && [ -n "$vid" ]; then
     did=$(jq -r .deployment_id <<<"$li")
     ant beta:deployments update --deployment-id "$did" --vault-id '[]' </dev/null >/dev/null 2>&1 && echo "vault detached from the deployment" || echo "could not detach the vault from the deployment: do it by hand"
-    for c in $(ant beta:vaults:credentials list --vault-id "$vid" </dev/null 2>/dev/null | jq -r 'select((.archived_at // null) == null) | .id'); do
+    creds=$(ant beta:vaults:credentials list --vault-id "$vid" </dev/null 2>/dev/null) || echo "could not list the credentials of the vault $vid: archive them by hand"
+    for c in $(jq -r 'select((.archived_at // null) == null) | .id' <<<"$creds"); do
       ant beta:vaults:credentials archive --vault-id "$vid" --credential-id "$c" </dev/null >/dev/null 2>&1 && echo "credential $c archived"
     done
   fi
