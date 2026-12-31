@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""lib/backlog.py: how a markdown file is read as items, which ids it takes, what `named` finds and how an item is removed."""
-import hermetic  # noqa: F401  (first: scrubs the caller's environment)
+"""lib/backlog.py: reading a markdown file as items and removing one."""
+import hermetic
 import io
 import os
 import sys
@@ -8,7 +8,7 @@ import tempfile
 import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "lib"))
-import backlog as B  # noqa: E402
+import backlog as B
 
 
 def items(text):
@@ -21,7 +21,7 @@ class Parse(unittest.TestCase):
         self.assertEqual([i["id"] for i in got], ["fix-names", "two-2", None, None, None, None, None])
         self.assertEqual(got[0]["text"], "Rename it")
         self.assertEqual(got[3]["text"], "[x] box")
-        self.assertEqual(got[6]["full"], ["- [ok-id]", "  more"])   # an id with no text is no id: the whole line is the text
+        self.assertEqual(got[6]["full"], ["- [ok-id]", "  more"])
 
     def test_continuation_lines_and_blank_lines(self):
         got = items("- [aa] one\n  second\n\n  third after a blank\n\n- [bb] two\n\nplain paragraph\n- [cc] three\n\t- tabbed\n")
@@ -45,8 +45,8 @@ class Section(unittest.TestCase):
 
     def test_only_the_list_under_the_heading_holds_items(self):
         got = B.parse(self.TEXT.split("\n"), "Now")
-        self.assertEqual([i["id"] for i in got], ["aa", "bb", "cc"])   # a deeper heading and a fenced line belong to it, ## Later ends it
-        self.assertEqual([i["id"] for i in B.parse(self.TEXT.split("\n"), "## Later")], ["dd"])   # the name may carry its #s
+        self.assertEqual([i["id"] for i in got], ["aa", "bb", "cc"])
+        self.assertEqual([i["id"] for i in B.parse(self.TEXT.split("\n"), "## Later")], ["dd"])
         self.assertEqual([i["id"] for i in B.parse(self.TEXT.split("\n"))], ["top", "aa", "bb", "cc", "dd", "ee"])
 
     def test_a_higher_heading_ends_it_and_a_missing_heading_is_an_error(self):
@@ -54,7 +54,7 @@ class Section(unittest.TestCase):
         with self.assertRaises(B.BacklogError):
             B.parse(self.TEXT.split("\n"), "Absent")
         with self.assertRaises(B.BacklogError):
-            B.parse(self.TEXT.split("\n"), "Not a heading")   # inside a code fence
+            B.parse(self.TEXT.split("\n"), "Not a heading")
 
     def test_the_archive_option(self):
         os.environ["QARGI_NOW"] = "2026-11-08"
@@ -132,7 +132,7 @@ class Add(unittest.TestCase):
                                 ("dup-id", "again", {}), ("aa", "x", {"section": "Absent"})):
             with self.assertRaises(B.BacklogError, msg=(ident, line, kw)):
                 self.add("- [dup-id] there\n## Now\n", ident, line, **kw)
-        with self.assertRaises(B.BacklogError):    # the id is taken in another section: still refused
+        with self.assertRaises(B.BacklogError):
             self.add("## Now\n\n- [aa] one\n\n## Later\n\n- [bb] two\n", "bb", "again", section="Now")
 
 

@@ -1,4 +1,4 @@
-"""Disposable descriptor/phase fixtures; no provider or live lifecycle state."""
+"""Disposable descriptor and phase fixtures; no provider or live lifecycle state."""
 import os
 from pathlib import Path
 from types import SimpleNamespace
@@ -45,8 +45,7 @@ class DeliveryFixture:
         (self.delivery / 'sentinel').write_text('foreign')
 
 
-# The mixed project of a run's selection: a command runtime (cmdone, of the family fixturefam) and an in-session one (claude-code), each the
-# project's own runtime and the extra one in turn, with five linked packs. A run selects by the runtime it is on, never the project's own.
+# A run selects by the runtime it is on, never the project's own.
 MIXED_PACKS = {'for-command': ['cmdone'], 'for-session': ['claude-code'], 'for-family': ['fixturefam'], 'for-any': ['any'],
                'switched-off': ['any']}
 MIXED_WANT = {'cmdone': {'for-command', 'for-family', 'for-any'}, 'claude-code': {'for-session', 'for-any'}}
@@ -54,8 +53,6 @@ MIXED_OFF = 'switched-off'
 
 
 def mixed_project(case, own, extra):
-    """Configure CASE (a MemberSkills test) as the mixed project with OWN as its own runtime and EXTRA as its extra one; the packs are made
-    once and their links stay."""
     case.definitions['cmdone']['family'] = 'fixturefam'
     case.configure(own)
     for name, declared in MIXED_PACKS.items():

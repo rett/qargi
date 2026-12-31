@@ -1,44 +1,29 @@
 #!/usr/bin/env python3
-"""tests/live/codex_qualify.py: no random part that the harness writes into its result can be flagged by the secret scan it runs on that result.
-
-The generic-api-key rule of lib/secret-scan/gitleaks.toml flags a value of high entropy that follows a key-like word (one of the rule's
-keywords) and an assignment. The harness draws the probe's name and the suffix of each of its roots from NAME_CHARS, which spells no keyword
-of the rule, and its log writes the line `plan token: HEX` of qargi's output as `plan token HEX` (loggable). Checked, offline and with values
-made up here: every keyword of the pinned rule holds a character outside NAME_CHARS; drawn names have the shape of the name rule of
-lib/run_evidence.py and hold no keyword, and the roots make_root makes have the shape --recover accepts; many lines of every shape the harness
-writes with a random part (the dry run's MEMBER_SKILLS=NAME:HASH and the plan of packs member-skills, both through the harness's own log; a
-prompt input that shows descriptions, plain and as JSON; SKILL.md, ref/part.txt and the task text; the record's and expected.json's fields; the
-probe's digest command; the root and run paths), with every hex value qargi prints drawn with the highest entropy its length allows, pass the
-scan of lib/secret_scan.py (gitleaks with --redact always); and a control of two of those shapes as the harness wrote them before (a name that
-holds a key-like word before a hash, the plan token line as qargi prints it) is flagged on each of its lines, so the scan does read those
-shapes. Needs gitleaks on PATH, as tests/test_live_harness.sh does. No client, no session, no sign-in.
-Run: python3 tests/test_codex_qualify_names.py"""
-import hermetic  # noqa: F401  (first: scrubs the caller's environment)
+"""No random part of a codex_qualify.py result may be flagged by the secret scan it runs on it."""
+import hermetic
 import json, os, random, re, secrets, stat, string, sys, tempfile, tomllib, unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "lib"))
 sys.path.insert(0, os.path.join(ROOT, "tests", "live"))
-import codex_qualify as Q  # noqa: E402
-import run_evidence  # noqa: E402
-import secret_scan  # noqa: E402
+import codex_qualify as Q
+import run_evidence
+import secret_scan
 
 with open(os.path.join(ROOT, "lib", "secret-scan", "gitleaks.toml"), "rb") as _f:
     GENERIC = next(r for r in tomllib.load(_f)["rules"] if r["id"] == "generic-api-key")
-PROBES = 1500        # probes whose lines are scanned (about 25 000 lines); the names alone are drawn NAMES times
+PROBES = 1500
 NAMES = 20000
 ALNUM = string.ascii_letters + string.digits
 
 
 def hexmax(n):
-    """n hex digits, all different (n <= 16): the highest entropy n hex digits have, as a value of qargi's output may have it."""
     digits = list("0123456789abcdef")
     random.shuffle(digits)
     return "".join(digits[:n])
 
 
 def plan_output(project, name, skill_hash, token):
-    """What `qargi packs member-skills PROJECT --enable` prints, in the form the harness logs."""
     return ("member skills for %s: false -> true\n" % project
             + "".join("  role %s: home/.codex/skills\n    %s %s (included: true)\n" % (role, name, skill_hash)
                       for role in ("build", "review", "test", "write"))
@@ -46,7 +31,6 @@ def plan_output(project, name, skill_hash, token):
 
 
 def probe_lines(tag, work, run):
-    """The lines the harness writes with the random parts of one probe of tag (its own functions), but those of its log."""
     p = Q.new_probe(tag)
     md = Q.skill_md(p["l1"], p["d"], p["l2"])
     desc = re.search(r"^description: (.*)$", md, re.M).group(1)
@@ -64,14 +48,12 @@ def probe_lines(tag, work, run):
 
 class Names(unittest.TestCase):
     def test_no_keyword_can_be_spelled(self):
-        """Every keyword of the pinned rule holds a character that NAME_CHARS lacks, so no drawn name or root suffix can hold one."""
         self.assertTrue(GENERIC["keywords"])
         for word in GENERIC["keywords"]:
             self.assertTrue(set(word.lower()) - set(Q.NAME_CHARS), "NAME_CHARS spells the keyword %r" % word)
         self.assertTrue(set(Q.NAME_CHARS) < set("abcdefghijklmnopqrstuvwxyz234567"))
 
     def test_drawn_names(self):
-        """new_name: the shape of the name rule of lib/run_evidence.py, no keyword in any of many names, and no name twice."""
         names = [Q.new_name() for _ in range(NAMES)]
         for name in names:
             self.assertTrue(run_evidence.PROBE_NAME.fullmatch(name), name)
@@ -79,7 +61,6 @@ class Names(unittest.TestCase):
         self.assertEqual(len(set(names)), NAMES)
 
     def test_roots(self):
-        """make_root: PREFIX and 8 characters of NAME_CHARS, a new directory of mode 700, its real path; --recover takes it as one it made."""
         parent = os.path.realpath(tempfile.mkdtemp())
         made = [Q.make_root(parent, prefix) for prefix in ("work.", "result.20261213T000000Z.", "qargi-qualify.") for _ in range(100)]
         self.assertEqual(len(set(made)), len(made))
@@ -90,7 +71,6 @@ class Names(unittest.TestCase):
             self.assertTrue(Q.made_here(path, parent, base.rsplit(".", 1)[0] + "."))
 
     def test_loggable(self):
-        """Only a line that starts `plan token: ` changes, to `plan token `; the token itself stays, as does every other line."""
         text = plan_output("qualifya1", Q.new_name(), hexmax(16), "0123456789ab")
         out = Q.loggable(text)
         self.assertIn("\nplan token 0123456789ab   (apply with: --plan 0123456789ab", out)
@@ -108,7 +88,6 @@ class Scan(unittest.TestCase):
         return res
 
     def test_harness_lines_pass(self):
-        """Many lines of every shape the harness writes with random parts, the log through Harness.log: the scan passes."""
         d = tempfile.mkdtemp()
         parent = os.path.realpath(tempfile.mkdtemp())
         h = Q.Harness({"hidden": []}, parent, parent)
@@ -135,12 +114,10 @@ class Scan(unittest.TestCase):
         self.assertEqual(res.status, "pass", "%s: %s" % (res.line(), ["%s:%d" % (x.file, x.line) for x in res.findings][:10]))
 
     def test_control_is_flagged(self):
-        """The same scan flags each line of two shapes as the harness wrote them before: a name with a key-like word before a hash (the dry
-        run's MEMBER_SKILLS=NAME:HASH), and the plan token line as qargi prints it, which the log no longer writes."""
         d = tempfile.mkdtemp()
         lines = []
         for word in GENERIC["keywords"]:
-            # a fixed filler: random letters before the word could spell a word the rule allows (pubkey, hotkey, rapid)
+            # random letters before the word could spell a word the rule allows (pubkey, hotkey, rapid)
             name = "qprobe-" + "z" * (24 - len(word)) + word
             lines.append("MEMBER_SKILLS=%s:%s" % (name, hexmax(16)))
         for _ in range(len(GENERIC["keywords"])):

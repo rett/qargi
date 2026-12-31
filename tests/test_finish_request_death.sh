@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
-# The finish in two halves (lib/finish_request.sh), killed at each step: the next call goes on from the record, no ref moves twice and no second merge is requested.
-# A copy of the tool kills itself at the step. Offline, scratch homes only. Run: tests/test_finish_request_death.sh
+# The finish in two halves (lib/finish_request.sh), killed at each step by a copy of the tool; offline. Run: tests/test_finish_request_death.sh
 # shellcheck disable=SC2154  # rc and fail are set by the files sourced below
 set -u
 cd "$(dirname "$0")/.." || exit 1
@@ -39,7 +38,6 @@ second() {
   else no "killed $1: rc=$rc gone=$(lines feature:finish-next-gone) audit=$(grep -c '"verb":"feature:finish"' "$S/audit.log") $(tip develop) $(tip "$NX") $(out)"; fi
 }
 
-# --- the first half
 f=finish_request.sh
 dies feature.sh b '      fr_write "$h" "$d0"' --plan "$tok"; [ "$(tip "$NX") $(rec_of fa .phase)" = "none none" ] || no "(setup) before the record: $(rec_of fa .)"
 finish fa --plan "$tok"; [ "$rc" = 0 ] && [ "$(rec_of fa .phase) $(asks)" = "sent 1" ] && ok "killed before the record: the finish begins again" || no "killed before the record: rc=$rc $(out)"; back ready
@@ -50,7 +48,6 @@ dies $f b '  for m in $(jq -r' --plan "$tok"; [ "$(rec_of fa .phase) $(asks)" = 
 dies $f b "  printf '%s\\n' \"\$out\"" --plan "$tok"; [ "$(rec_of fa .phase) $(asks)" = "placed 1" ] || no "(setup) requested: $(rec_of fa .phase) $(asks)"
 finish fa; ME=$(tip "$NX"); [ "$rc" = 3 ] && [ "$(rec_of fa '.phase + " " + .nonce') $(asks)" = "sent $(req nonce) 1" ] && ok "killed after the request, before it is noted: the next call finds it" || no "killed after the request: rc=$rc $(rec_of fa .phase) $(out)"
 
-# --- the landing
 outside; keep asked
 dies $f b '    need_free develop'; [ "$(tip develop)" = "$d0" ] || no "(setup) develop moved"
 [ "$(jq -s 'map(select(.answers | length > 0)) | length' "$K"/*.state.json)" = 2 ] || no "(setup) the answer is not kept"; rm -f "$M"/*; second "before develop moves, with the mailbox emptied since"; back asked
@@ -63,13 +60,11 @@ second "between the end of that branch and its line"; back asked
 cp "$ROOT/lib/$f" "$T/cut/lib/$f"
 dies feature.sh b '  lead_advice'; second "before the record goes"; back asked
 
-# --- the drop
 rm -f "$M"/*; git -C "$O" update-ref refs/heads/develop "$d0"; back ready; finish fa --plan "$tok"; ME=$(tip "$NX"); outside shape; keep refused
 gone() { finish fa; [ "$rc" = 1 ] && [ "$(tip develop) $(tip feature/fa) $(tip "$NX") $(rec_of fa .phase) $(lines feature:finish-next-gone)" = "$d0 $fa none none 1" ] && ok "killed $1: the next call drops the merge" || no "killed $1: rc=$rc $(tip "$NX") $(rec_of fa .phase) $(lines feature:finish-next-gone) $(out)"; }
 dies $f b '  fr_leave'; gone "after the drop was noted"; back refused
 dies $f b '  merge_forget "$k"'; gone "after the branch of the merges was removed"; back refused
 
-# --- given up
 finish fa --plan "$tok"; back ready; finish fa --plan "$tok"; ME=$(tip "$NX"); outside owner-first; keep open
 over() {
   finish fa --give-up; local de; de=$(tip "$NX")

@@ -3,7 +3,7 @@
 "older record", "migrat" and "earlier version" (any case) except where tests/legacy-allowlist.txt names the file and the phrase,
 with a comment that says why. The allowlist only shrinks: a line whose file no longer holds its phrase fails, so it is deleted
 when the code is. Offline. Run: python3 tests/test_legacy_lint.py"""
-import hermetic  # noqa: F401  (first: scrubs the caller's environment)
+import hermetic
 import os, re, sys, tempfile, unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -12,7 +12,6 @@ ALLOWLIST = os.path.join(ROOT, "tests", "legacy-allowlist.txt")
 
 
 def hits(lib_dir, root):
-    """-> {(path relative to root, phrase)} for every phrase found in a text file under lib_dir."""
     found = {}
     for d, dirs, files in os.walk(lib_dir):
         dirs[:] = sorted(x for x in dirs if x != "__pycache__")
@@ -30,7 +29,6 @@ def hits(lib_dir, root):
 
 
 def allowed(path):
-    """-> ({(file, phrase)}, [problems]) from the allowlist: `FILE: PHRASE  # reason`, a comment on every line."""
     out, bad = set(), []
     with open(path, encoding="utf-8") as f:
         for n, line in enumerate(f, 1):

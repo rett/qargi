@@ -1,12 +1,6 @@
 #!/usr/bin/env bash
-# The audit log is appended to by lib.sh (audit_log) and by three python writers (lib/procenv.py audit, lib/transfer.py audit, the pack
-# library's audit). Each takes an exclusive flock on audit.log.lock beside the log and writes one whole line under it. Checked here:
-#   1. 20 processes (shell and the three python writers mixed) x 20 lines of 9000 bytes: 400 whole lines, each parses, in the one field order,
-#      none lost or cut or run into another (the lines are long, because a long line is where an unlocked stdio append splits).
-#   2. a writer waits while the lock is held: nothing is written until it is let go, then every line is there (this fails without the lock).
-#   3. a lock that cannot be had (the lock path is a directory; no flock command; no fcntl) ends the writer with a message naming the cause
-#      and writes nothing.
-# Offline. Run: tests/test_audit_lock.sh
+# The audit log's writers (lib.sh, procenv.py, transfer.py, the pack library) lock audit.log.lock and write whole lines. Run: tests/test_audit_lock.sh
+# long lines: an unlocked stdio append splits there
 set -u
 cd "$(dirname "$0")/.." || exit 1
 # shellcheck source=hermetic.sh
@@ -20,7 +14,6 @@ mkdir -p "$HOME" "$T/c" "$T/s"
 trap 'kill_bg; rm -rf "$T" "$HERMETIC"' EXIT
 LOG=$T/s/audit.log
 
-# one write by the writer KIND (sh, procenv, transfer, library) of the line VERB with DETAIL
 PYW='
 import sys
 sys.path[:0] = [sys.argv[1] + "/lib", sys.argv[1] + "/lib/conformance"]
@@ -35,7 +28,7 @@ elif kind == "transfer":
 else:
     from conformance import library; library.audit(verb, detail, {})
 '
-write_line() { # KIND VERB DETAIL
+write_line() {
   case $1 in
     sh) bash -c '. "$1/lib/lib.sh"; audit_log "$2" "$3"' _ "$SRC" "$2" "$3";;
     *) python3 -I -c "$PYW" "$SRC" "$1" "$2" "$3";;
@@ -44,7 +37,6 @@ write_line() { # KIND VERB DETAIL
 kinds=(sh procenv transfer library)
 pad=$(head -c 9000 /dev/zero | tr '\0' x)
 
-# --- 1. the same log from 20 processes, 20 lines each
 for i in $(seq 0 19); do
   (
     kind=${kinds[$((i % 4))]}
@@ -78,19 +70,17 @@ EOF
 [ "$res" = whole ] && ok "20 mixed writers x 20 long lines: 400 whole, parseable lines in one field order, none lost" || no "concurrent audit writes: $res"
 [ "$(stat -c %a "$LOG")" = 600 ] && [ -e "$LOG.lock" ] && ok "the log is mode 600 and the lock file audit.log.lock is beside it" || no "log mode $(stat -c %a "$LOG"), lock file $([ -e "$LOG.lock" ] && echo present || echo missing)"
 
-# --- 2. the lock is taken: a held lock keeps every writer from writing
 rm -f "$LOG"
 hold_lock "$T/s/audit.log.lock" || no "the lock holder did not take the lock"
 wps=()
 for k in "${kinds[@]}"; do write_line "$k" "held-$k" d & wps+=($!); done
-# every writer is blocked on the held lock (one waiter each in /proc/locks) before the log is read; a writer that ended did not block
+# every writer must be blocked (one waiter each in /proc/locks) before the log is read
 wait_lock_waiters "$T/s/audit.log.lock" ${#kinds[@]} "${wps[@]}" || no "the writers were not all blocked on the held lock"
 before=$([ -e "$LOG" ] && wc -l < "$LOG" || echo 0)
 release_lock; wait
 after=$(wc -l < "$LOG")
 [ "$before" = 0 ] && [ "$after" = 4 ] && ok "all four writers wait for a held lock, then each writes its line" || no "lines while the lock was held: $before, after it was let go: $after (want 0, 4)"
 
-# --- 3. a lock that cannot be had: a message naming the cause, nothing written
 rm -rf "$LOG" "$LOG.lock"; mkdir "$LOG.lock"
 for k in "${kinds[@]}"; do
   out=$(write_line "$k" "x" d 2>&1); rc=$?
