@@ -249,9 +249,11 @@ git -C "$A" add -A; git -C "$A" commit -q -m base; git -C "$A" branch develop; g
 jq -n --arg p "$A" '{schema:1, project:"app", methodology:"gitflow", repo:{url:"https://github.com/acme/app", path:$p, long_lived:["master","develop"]}, test_command:"true"}' > "$T/c/projects/app.json"
 NR_ARGS=()   # more arguments for the prepare of newrun
 NR_SRC=(--repo "$A")   # the repository of the prepare of newrun (a run of a URL: --repo-url URL)
+# prepared QARGI local prepare ARGS...: the prepare of a run a case only starts from, made once for one input (tests/prepared_run.py)
+prepared() { python3 "${DA%/bin/qargi}/tests/prepared_run.py" "$T/.prepared" "$@"; }
 newrun() { # slug -> RUN (prepared, with a two-commit series collected into OUT)
   local out r c b
-  out=$($DA local prepare "${NR_SRC[@]}" --base develop --slug "$1" --scratch "$T/scr" ${NR_ARGS[@]+"${NR_ARGS[@]}"}) || return 1
+  out=$(prepared $DA local prepare "${NR_SRC[@]}" --base develop --slug "$1" --scratch "$T/scr" ${NR_ARGS[@]+"${NR_ARGS[@]}"}) || return 1
   r=$(echo "$out" | sed -n 's/^RUN=//p'); c=$r/clone; b=$(git -C "$c" rev-parse HEAD)
   ( cd "$c" || exit 1; export GIT_AUTHOR_NAME=agent GIT_AUTHOR_EMAIL=agent@example.invalid GIT_COMMITTER_NAME=agent GIT_COMMITTER_EMAIL=agent@example.invalid
     echo b >> internal/a.go; git add -A; mk "names: accept periods" "The pattern now allows single periods between runs." "2026-10-27T10:00:00"
@@ -272,7 +274,7 @@ drop() { rm -rf "$1"; }
 heads() { git -C "$A" for-each-ref --format='%(refname) %(objectname)'; }
 AF=$T/c/projects/app.json; AF0=$T/af0.json; cp "$AF" "$AF0"   # the stored answers of app, and the original to go back to
 setans() { jq "$1" "$AF0" > "$AF.new" && mv "$AF.new" "$AF"; }   # the stored answers: the original with one change
-rorun() { $DA local prepare --repo "$A" --base develop --slug "$1" --scratch "$T/scr" --role review | sed -n 's/^RUN=//p'; }   # a read-only run (review)
+rorun() { prepared $DA local prepare --repo "$A" --base develop --slug "$1" --scratch "$T/scr" --role review | sed -n 's/^RUN=//p'; }   # a read-only run (review)
 MSG=$T/message.md; printf '# Findings\n\nnone: if n > 0 the line is fine\n\ngit push is only text here\n\nverdict: accept\n' > "$MSG"   # the final message of a read-only run
 dev=$(git -C "$A" rev-parse develop); h0=$(heads)
 # A read that fails part way: the stub of TOOL (git, find, jq, readlink), first on PATH, runs the real one and, when its arguments hold FAIL_<TOOL>, passes on only the first
@@ -1910,7 +1912,7 @@ if part author; then
 cp "$AF0" "$AF"
 crrun() { # slug -> RUN whose series adds a file with a CRLF line, then changes such a line; OUT/run.bundle holds the member's commits
   local out r c b
-  out=$($DA local prepare --repo "$A" --base develop --slug "$1" --scratch "$T/scr") || return 1
+  out=$(prepared $DA local prepare --repo "$A" --base develop --slug "$1" --scratch "$T/scr") || return 1
   r=$(echo "$out" | sed -n 's/^RUN=//p'); c=$r/clone; b=$(git -C "$c" rev-parse HEAD)
   ( cd "$c" || exit 1; export GIT_AUTHOR_NAME=agent GIT_AUTHOR_EMAIL=agent@example.invalid GIT_COMMITTER_NAME=agent GIT_COMMITTER_EMAIL=agent@example.invalid
     printf 'one\r\ntwo\n' > internal/crlf.txt; git add -A; mk "crlf: add a file with a CRLF line" "The first line ends in CRLF on purpose." "2026-10-27T10:00:00"
