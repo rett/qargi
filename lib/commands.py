@@ -1180,7 +1180,7 @@ COMMANDS = {
                          opt("--private-root", "where the run's private directory is made (default CHECK_RECORD_TMP, else TMPDIR, else /tmp)", "DIR", "dir")],
                         desc=("The order of a run: the private copies of the checks and pins are made and hashed once; the configuration is checked (exit 2 on any problem, nothing written); "
                               "the key's lock is taken (busy when another run holds it); a verdict already there is printed (pass exit 0; fail or invalid exit 1; a pending record of a run "
-                              "that died gets its interrupted fail, exit 1); with --remote, a record of another commit under the same tree, base and env, in the record ref or in the ledger, "
+                              "that died gets its interrupted fail, exit 1); with --remote, a record of another commit that this one does not contain, under the same tree, base and env, in the record ref or in the ledger, "
                               "is refused (exit 1, nothing run); otherwise a subject ref refs/check-record/subject/RUN is made, the pending record is written and signed, the "
                               "private clone is made and checked clean, and the steps run in file order. After each step the gate checks for left processes, a changed working tree, "
                               "ignored files outside the declared paths and a changed clone repository; the first that holds fails the step and ends the run. Then the final record is written, "

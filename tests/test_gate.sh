@@ -467,6 +467,11 @@ for v in "run --key $KEY --profiles $P --sandbox none" check; do
     && ok "gate ${v%% *} on a reworded commit: pass, and a line names the commit that was tested" || { no "gate ${v%% *} on a reworded commit (rc=$RC)"; shown; }
 done
 
+# the merge commit of a tested branch commit: the line says what CI needs
+gm=$(g commit-tree "$TREE_S1" -p "$B0" -p "$S1" -m 'a merge commit')
+run gate check --repo "$R" --ledger "$T/LW9" --private-root "$PR" --checks "$T/pass" --commit "$gm"
+{ [ "$RC" = 0 ] && word pass && grep -qF "names the commit $S1, which is part of $gm: CI has to have both" "$T/e"; } && ok "gate check on the merge commit of a tested commit: pass, and a line says that CI has to have both" || { no "gate check on a merge commit (rc=$RC)"; shown; }
+
 # a record of the same tree under another checks digest that cannot be read: the word stays the one of the key, and its text is not printed raw
 bad=$(dirname "$(dirname "$(dirname "$(recs_of "$T/LW9" | head -n 1)")")")/$(printf 'a%.0s' {1..64})/none; mkdir -p "$bad"
 for v in '{"subject":{"commit":["x"]}}' '{"subject":{"commit":"\u001b[31m\nx"}}' '{"a\u001b[31m\nb":1,"a\u001b[31m\nb":2}' deep; do

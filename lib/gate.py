@@ -674,17 +674,27 @@ class Gate:
 
     def _judge(self, tip, joined, new):
         """The judge of push_records. A fail or an unfinished run among the records NEW goes out before anything that can raise is asked. Else they
-        stay when the ref names another commit under (tree, base, env) by now: they could only make CI refuse that one."""
+        stay when the ref names another commit under (tree, base, env) by now: they could only make CI refuse that one. A run on a merge commit
+        that contains the other one pushes when CI accepts it afterwards; without an earlier record of the tree its records are a late root."""
         self.other = None
         if tip is None or shows_fail(new):
             return None
         ref = 'the record ref refs/check-record/1/%s of %s' % (self.tree, self.remote)
         others = sorted(set(CR.mirror_subject_commits(self.repo.gr.mirror(tip), self.base, self.env, ref, skip=True)) - {self.commit})
-        if others and self._ci_judges() and not self.repo.gr.ci(self.commit, self.key.digest, self.env, self.base, ref=joined)[0].evidence:
-            self.other = others[0]
-            return '%s: %s names the commit %s by now, and records of %s beside it could only make CI refuse both%s' \
-                   % (held(new), ref, others[0], self.commit, listed(new))
+        if others and self._ci_judges():
+            ci = self.repo.gr.ci(self.commit, self.key.digest, self.env, self.base, ref=joined)[0]
+            part = all(self.contains(c) for c in others)
+            if not ci.evidence and not (part and ci.accepted and self.verb == 'run'):
+                self.other = others[0]
+                return '%s: %s names the commit %s by now, and records of %s beside it %s%s' % (
+                    held(new), ref, others[0], self.commit, 'would make CI refuse it alone until the merge commit is on the server'
+                    if part and self.verb == 'merge' else 'could only make CI refuse both', listed(new))
         return self.judge and self.judge(tip, joined, new)
+
+    def contains(self, commit):
+        """Is COMMIT in this repository and an ancestor of the subject? CI has it with the subject then."""
+        return self.repo.gr.commit(commit) is not None and (
+            commit in self.parents or git(self.repo.path, 'merge-base', '--is-ancestor', commit, self.commit)[0] == 0)
 
     def _ci_judges(self):
         """Does the base hold a valid trust set? Without one CI accepts nothing on it, so no push can spoil anything."""
@@ -698,17 +708,19 @@ class Gate:
 
     def _other_commit(self):
         """Why a run with --remote must write no record: one of another commit under (tree, base, env) is in the record ref or in the
-        ledger, or None. A record that cannot be read is no reason: this run neither makes it worse nor can repair it."""
+        ledger, or None. A commit that the subject contains is no reason, as the one of a branch in its merge commit. A record that cannot be read
+        is none either: this run neither makes it worse nor can repair it."""
         key = self.key
         ref = 'the record ref refs/check-record/1/%s of %s' % (self.tree, self.remote)
         for where, found in ((ref, CR.mirror_subject_commits(self.fetched.mirror, key.base, key.env, ref, skip=True)),
                              ('the ledger', CR.subject_commits(self.ledger, key.tree, key.base, key.env, skip=True))):
-            others = sorted(set(found) - {self.commit})
+            others = sorted(c for c in set(found) - {self.commit} if not self.contains(c))
             if others:
                 return '%s has a record of the commit %s, not of %s, for the same tree, base and env (checks digest %s). CI looks for the commit of ' \
                        'every record, so a record of %s could make it refuse both. Nothing is run, recorded or pushed. Go on with %s, or make a ' \
-                       'commit with another tree or on another base' \
-                       % (where, others[0], self.commit, min(found[others[0]]), self.commit, others[0])
+                       'commit with another tree or on another base%s' \
+                       % (where, others[0], self.commit, min(found[others[0]]), self.commit, others[0], '' if self.repo.gr.commit(others[0]) else
+                          '. This repository does not have %s: when it is part of %s, fetch it and call again' % (others[0], self.commit))
         return None
 
     def _execute(self):
@@ -1070,13 +1082,17 @@ def parse(argv):
     return verb, o, tail
 
 
-def name_others(ledger, key, commit):
+def name_others(repo, ledger, key, commit):
     """After a pass: a line for each other commit that a record of the same tree, base and env names. The word stays."""
     try:
         others = sorted(set(CR.subject_commits(ledger, key.tree, key.base, key.env)) - {commit})
     except (OSError, ValueError) as e:
         return say('the commits that the records of this tree name cannot be read: %s' % e)
     for c in others:
+        if repo.gr.commit(c) is not None and git(repo.path, 'merge-base', '--is-ancestor', c, commit)[0] == 0:
+            say('a record of this tree, base and env names the commit %s, which is part of %s: CI has to have both, so its clone must not be cut above %s'
+                % (c, commit, c))
+            continue
         say('a record of this tree, base and env names the commit %s, not %s: CI accepts neither of them unless it finds %s' % (c, commit, c))
 
 
@@ -1100,7 +1116,7 @@ def verb_run(o):
             raise
         word = g.execute()
         if word == 'pass':
-            name_others(g.ledger, g.key, g.commit)
+            name_others(g.repo, g.ledger, g.key, g.commit)
         with SIGNALS.held():
             status(word, g.key)
             printed = True
@@ -1142,7 +1158,7 @@ def verb_check(o):
             if not line.startswith('ok ') and not line.startswith('verdict '):
                 say(line)
     if res.verdict == 'pass':
-        name_others(CR.Ledger(ledger_root), key, commit)
+        name_others(repo, CR.Ledger(ledger_root), key, commit)
     status(res.verdict, key)
     return 0 if res.verdict == 'pass' else 1
 

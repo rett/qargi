@@ -1,5 +1,5 @@
 # shellcheck shell=bash source=../lib.sh
-# Group M of the check-record/1 conformance suite: merge (spec 11.3 and 12; fixtures-plan section 17). M01 to M47, M05b, M05c and M07b; M14 is
+# Group M of the check-record/1 conformance suite: merge (spec 11.3 and 12; fixtures-plan section 17). M01 to M49, M05b, M05c and M07b; M14 is
 # M14a and M14b. ERRATA.md E6 says which of them differ from the plan or go beyond it.
 #
 # Setup of every fixture (m_setup): the repository of mkfixrepo, branch refs/heads/dev at D = S1 (it holds the trust set of B0), branch
@@ -1224,4 +1224,68 @@ fx_M47() {
   m_merge --remote "$REM"
   m_expect_refused
   cr_git -C "$REM" cat-file -e "$(m_tip):$D/$(digest "$CHECKS")/none/$PA/0001.pass.json" || fail "the older pass was not pushed"
+}
+
+# M48 (condition 6) feat is one commit on dev and has its own pass: the merge commit would have its tree and base, and `merge` lands only what it
+# tested, so `refused`. The message names two ways, and both end with a commit that CI accepts, in the ledger of that pass and in another one.
+# When the pass was made without --remote, the run that the message names brings it there.
+fx_M48() {
+  local n
+  m_setup_k
+  mkremote || fail "mkremote failed"
+  n=$(mkct "$REPO" "$T" 'a merge by hand' "$D" "$F") || fail "cannot make the merge commit"
+  mkchecks 'a true\n' "$W/checks-a"; mkchecks 'a true\n# b\n' "$W/checks-b"; CHECKS=$W/checks-a
+  m_merger conforming
+  gate run --commit "$F" --checks "$CHECKS"
+  expect_status 0 pass
+  m_merge --remote "$REM"
+  m_expect_refused
+  expect_eq "$(m_tip)" "" "the record ref"
+  gate run --commit "$n" --checks "$W/checks-b" --remote "$REM"
+  expect_status 0 pass
+  expect_eq "$(m_ci "$n")" accepted "CI on the merge by hand, after the pass of the branch was pushed"
+  rm -rf "$L"
+  cr_git -C "$REM" update-ref -d "refs/check-record/1/$T" || fail "cannot delete the record ref"
+  gate run --commit "$F" --checks "$CHECKS" --remote "$REM"
+  expect_status 0 pass
+  expect_eq "$(m_ci "$F")" accepted "CI on the branch commit"
+  for n in "$L $KEY" "$L2 $KEY2"; do
+    m_merge --ledger "${n% *}" --key "${n#* }" --remote "$REM"
+    m_expect_refused
+    grep -qF "git update-ref refs/heads/dev $F $D" "$ERR" && grep -qF 'gate run --remote' "$ERR" || fail "the message does not name the two ways: $(cr_tail "$ERR")"
+    [ "${n% *}" = "$L" ] || expect_eq "$(ledger_files "$L2")" "" "the records of the other ledger"
+  done
+  for n in "$L $KEY" "$L2 $KEY2"; do
+    M=$(mkct "$REPO" "$T" "a merge by hand" "$D" "$F")
+    gate run --commit "$M" --checks "$CHECKS" --ledger "${n% *}" --key "${n#* }" --remote "$REM"
+    expect_status 0 pass
+    expect_eq "$(m_ci "$M")" accepted "CI on the merge by hand (${n##*/})"
+  done
+}
+
+# M49 (condition 10) the pass of the branch commit of M48 reaches the ref while the merge runs its step: `refused`, the records are held back, and
+# CI still accepts the branch commit. The message does not name the run on a merge commit, which would find the pass of this merge.
+# Both know an earlier record of the tree, so that no late root is the reason.
+fx_M49() {
+  local dur y; dur=$(cr_dur 6)
+  m_setup_k
+  mkremote || fail "mkremote failed"
+  mkchecks 'a true\n' "$W/checks-a"
+  mkchecks "a sleep $dur\n" "$W/checks-slow"
+  y=$(mkct "$REPO" "$T" 'the same tree on another base' "$BK") || fail "cannot make the commit"
+  gate run --commit "$y" --checks "$W/checks-a" --ledger "$FX/ledger-y" --remote "$REM"
+  expect_status 0 pass
+  m_merger conforming
+  gate_bg m merge --into dev --from feat --checks "$CHECKS" --remote "$REM" -- "${MGR[@]}"
+  wait_until 20 alive "sleep $dur" || fail "the step of the merge did not start within 20 seconds"
+  CHECKS=$W/checks-a
+  gate run --commit "$F" --checks "$CHECKS" --ledger "$L2" --key "$KEY2" --remote "$REM"
+  expect_status 0 pass
+  alive "sleep $dur" || fail "the step of the merge ended first: this host is too slow for the fixture"
+  TIP=$(m_tip)
+  gate_wait m
+  m_expect_refused
+  expect_eq "$(m_tip)" "$TIP" "the record ref"
+  grep -qF "git update-ref refs/heads/dev $F $D" "$ERR" && ! grep -qF -e '--no-ff' "$ERR" || fail "the message: $(cr_tail "$ERR")"
+  expect_eq "$(m_ci "$F")" accepted "CI on the branch commit"
 }

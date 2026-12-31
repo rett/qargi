@@ -222,27 +222,44 @@ class Merge:
         """Spec 11.3 over (T, O, env) -> (word, digest) or (None, None)."""
         return self.G.CR.any_digest(g.ledger, g.tree, g.base, g.env, g.trust, objects=g.repo.gr.subject)
 
-    def other_commit(self, subjects, M, where, first=''):
+    def other_commit(self, g, subjects, M, where, first=''):
         """Why the merge stops when a record of SUBJECTS ({commit: checks digests}) is one of another commit than M, or None. FIRST is what to
         look at before the ways out."""
         others = sorted(set(subjects) - {M})
         if not others:
             return None
         S, way = others[0], ''
+        if all(g.contains(c) for c in others):
+            return self.branch_tested(g, subjects, S, M, where)
         if len(subjects) == 1:
             way = 'When `qargi gate check --commit %s` says pass, that commit is the tested one and can be landed: git update-ref %s %s %s. Else ' \
                   % (S, self.into, S, self.base)
         return '%s has a record of the commit %s, not of the merge commit %s, under the checks digest %s, and CI looks for the commit of every record. %schange ' \
                'what is merged: a new commit on either branch gives a new key' % (where, S, M, min(subjects[S]), first + (way or 'To go on, '))
 
+    def branch_tested(self, g, subjects, S, M, where):
+        """other_commit for the commit S of an up-to-date branch, which is part of M. A `gate run` on a merge commit does not write a record when the
+        ledger has a verdict of M, so that way is named only when it has none."""
+        remote = ' --remote %s' % g.remote if g.remote is not None else ''
+        out = '%s has a record of the commit %s, which is part of the merge commit %s and has its tree and base (checks digest %s). This verb lands only a ' \
+              'commit that it tested itself. When %s has its pass, move the target to it: git update-ref %s %s %s. ' \
+              % (where, S, M, min(subjects[S]), S, self.into, S, self.base)
+        if M not in self.G.CR.subject_commits(g.ledger, g.tree, g.base, g.env, skip=True):
+            out += 'Or make the merge commit with git merge --no-ff on a branch of its own at %s, gate it with `qargi gate run%s`, and move the target to ' \
+                   'that. ' % (self.base, remote)
+        if remote:
+            out += 'CI needs the records of %s on the remote either way: when they were made without --remote, a passing `qargi gate run%s` with another ' \
+                   'checks file pushes them. ' % (S, remote)
+        return out + 'A new commit on either branch gives a new key'
+
     def ledger_other(self, g, M):
         """other_commit over the records of the ledger under (T, O, env)."""
-        return self.other_commit(self.G.CR.subject_commits(g.ledger, g.tree, g.base, g.env), M, 'the ledger')
+        return self.other_commit(g, self.G.CR.subject_commits(g.ledger, g.tree, g.base, g.env), M, 'the ledger')
 
     def mirror_other(self, g, mirror, M):
         """other_commit over the records of the record ref under (T, O, env)."""
         where = 'the record ref refs/check-record/1/%s of %s' % (g.tree, g.remote)
-        return self.other_commit(self.G.CR.mirror_subject_commits(mirror, g.base, g.env, where), M, where,
+        return self.other_commit(g, self.G.CR.mirror_subject_commits(mirror, g.base, g.env, where), M, where,
                                  'The same merge may have landed there already: fetch %s and look. ' % self.into)
 
     def under_lock(self, g, M):
@@ -277,7 +294,7 @@ class Merge:
         res = g.push_records()
         if res.status == 'held':
             self.say(res.detail)
-            if g.other:
+            if g.other and not g.contains(g.other):
                 return 'CI would refuse %s beside %s' % (M, g.other)
         elif not res.ok:
             return 'the records of %s were not pushed to %s (%s: %s), and CI looks for them there' % (g.tree, g.remote, res.status, res.detail)
@@ -285,6 +302,8 @@ class Merge:
             fetched = G.remote_fetch(self.repo, g.remote, g.tree)
             if fetched.tip is None:             # GitRepo.ci would look at the local ref then
                 return '%s has no refs/check-record/1/%s' % (g.remote, g.tree)
+            if g.other:
+                return self.mirror_other(g, fetched.mirror, M)
             ci, _, _ = self.repo.gr.ci(M, g.key.digest, g.env, self.base, ref=fetched.tip, checks=checks)
             if ci.accepted:                     # GitRepo.ci finds a commit that only this repository holds, and CI does not
                 return self.mirror_other(g, fetched.mirror, M)
