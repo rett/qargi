@@ -1,15 +1,5 @@
 #!/usr/bin/env bash
-# qargi cloud session verbs: track, start, send, status, stop, mark, close.
-# Every verb that creates or drives a session needs --asked "<user's request>".
-#   session.sh start NAME [--label L] --asked "..."
-#   session.sh send NAME "<task text>" [--label L] [--session SID] [--new] --asked "..."
-#   session.sh start|send <PROJECT>-worker|<PROJECT>-reviewer --role ROLE [--profile P] [--opt-in] ...   (a base: the role and the profile
-#                                                                                              are chosen per session)
-#   session.sh status [SID|NAME]
-#   session.sh stop SID
-#   session.sh mark SID applied|rejected|pending [--why CODE]   (CODE from lib/reasons.json; only with applied or rejected)
-#   session.sh close SID [--no-outputs]   (--no-outputs: the task produced no files, e.g. memory curation)
-#   session.sh track NAME SID --asked "..."     (used by init)
+# The cloud session verbs: session.sh track|start|send|status|stop|mark|close. start and send need --asked "<the user's request>".
 . "$(dirname "$0")/lib.sh"
 
 verb=${1:-}; shift || true
@@ -36,9 +26,7 @@ cloud_inst() {
   echo "$i"
 }
 
-# A budget can only be attached when a session is created, so it lives on the
-# deployment (init --budget, or the provisioned deployment file) and sessions
-# inherit it. Warn when a session has none.
+# A budget can only be attached when a session is created: it lives on the deployment and sessions inherit it.
 check_budget() {
   local sid=$1 b
   b=$(ant beta:sessions retrieve --session-id "$sid" 2>/dev/null | jq -r '.budget.max_list_cost.amount // empty')
@@ -50,14 +38,13 @@ check_budget() {
   fi
 }
 
-# A session is named <instance>-<task-slug> (its title in the console and API).
 set_title() { # sid instance label
   [ -n "$3" ] || return 0
   ant beta:sessions update --session-id "$1" --title "$2-$3" >/dev/null 2>&1 \
     || echo "qargi: warning: could not set the title of $1" >&2
 }
 
-TRACK_EXTRA='{}'   # fields a caller adds to the tracker row (a base session: role, profile, model, effort, prompt_sha)
+TRACK_EXTRA='{}'   # fields a caller adds to the tracker row
 untracked() { # instance sid
   fail "the session $2 of $1 exists, but $TRK could not record it: once that file can be written, run qargi track $1 $2 --asked \"...\""
 }
@@ -75,9 +62,8 @@ track() {
   echo "tracking session $sid for $name (budget $(jq -r --arg s "$sid" '.[$s].budget' "$TRK"))"
 }
 
-# A session with the project's repository mounted (private repositories). The token is read
-# from the credential file and goes to ant on stdin; it is in no argument and no log.
-start_with_repo() { # name [credential-file] -> session id (the lead always starts this way: its members are threads of one session)
+# The token of the credential file goes to ant on stdin: it is in no argument and no log.
+start_with_repo() {   # name [credential-file] -> session id, or with QARGI_DRY_RUN the request. A lead always starts this way: its members are threads of one session
   local i dep url body
   i=$(inst_get "$1") || exit 1
   dep=$(ant beta:deployments retrieve --deployment-id "$(jq -r .deployment_id <<<"$i")" </dev/null 2>/dev/null) || die "cannot read the deployment"
@@ -93,14 +79,12 @@ start_with_repo() { # name [credential-file] -> session id (the lead always star
   printf '%s' "$body" | ant beta:sessions create 2>/dev/null | jq -r '.id // empty'
 }
 
-# ---- the bases: <project>-worker and <project>-reviewer run any role of their class, chosen per session --------------------
-# A session of a base is created with agent_with_overrides: the model (id and effort) of the profile and the system prompt
-# of the role replace the agent's own, everything else is the deployment's. The body is built by the provider's adapter
-# (start-session, a pure builder); the system comes from qargi's own files, never from the task text.
+# A session of a base takes the model, the effort and the system prompt of a role of its class instead of the agent's own; the prompt comes
+# from qargi's own files, never from the task text.
 is_base_inst() { local r=${1#*-}; [ "$r" != "$1" ] && is_base "$r"; }
 
-# A base started without --role is the role-neutral standby session of the base; --role makes it a session for a role.
-no_base_opts() { # name: an instance of one role has its role in its name
+# a base started without --role gives its role-neutral standby session
+no_base_opts() {
   if is_base_inst "$1"; then
     [ -z "$BPROFILE$OPTIN" ] || die "--profile and --opt-in need --role ROLE: $1 is a base"
   else
@@ -108,7 +92,7 @@ no_base_opts() { # name: an instance of one role has its role in its name
   fi
 }
 
-# base_resolve NAME: the role and profile of this call for the base NAME. Sets BR_PROFILE, BR_MODEL, BR_EFFORT and BR_ACCEPT, or exits.
+# base_resolve NAME: sets BR_PROFILE, BR_MODEL, BR_EFFORT and BR_ACCEPT, or exits
 base_resolve() {
   local name=$1 proj=${1%%-*} base=${1#*-} bclass rclass res rc=0 args
   bclass=$(base_class "$base")
@@ -118,17 +102,16 @@ base_resolve() {
   args=(for "$BROLE" --surface cloud --project "$proj" --json)
   [ -z "$BPROFILE" ] || args+=(--profile "$BPROFILE")
   [ -z "$OPTIN" ] || args+=(--opt-in)
-  res=$("$(dirname "$0")/agent.sh" "${args[@]}") || rc=$?   # its refusal (exit 1 or 2) is on stderr already
+  res=$("$(dirname "$0")/agent.sh" "${args[@]}") || rc=$?   # its refusal is on stderr already
   [ "$rc" = 0 ] || exit "$rc"
   jq -e --arg n "$name" '.instance == $n' <<<"$res" >/dev/null \
     || die "$BROLE resolves to $(jq -r '.instance' <<<"$res"), not to the base $name; nothing was started"
   [ "$(jq -r .class <<<"$res")" = "$bclass" ] || die "the $(jq -r .profile <<<"$res") profile is of the $(jq -r .class <<<"$res") class, and $name is the $bclass base"
   BR_PROFILE=$(jq -r .profile <<<"$res"); BR_MODEL=$(jq -r .model <<<"$res"); BR_EFFORT=$(jq -r '.effort // empty' <<<"$res"); BR_ACCEPT=false
-  # a read-only base needs a read-only barrier on the cloud, or the project's recorded acceptance that there is none
+  # barrier_guard ends here unless there is a barrier or the project accepted that there is none
   if [ "$bclass" = read-only ]; then barrier_guard cloud "$proj"; BR_ACCEPT=true; fi
 }
 
-# base_idle_session NAME: the newest idle tracked session of the base that was started for this role, profile, model and effort.
 base_idle_session() {
   jq -r --arg n "$1" --arg r "$BROLE" --arg p "$BR_PROFILE" --arg m "$BR_MODEL" --arg e "$BR_EFFORT" \
     '[to_entries[] | select(.value.instance==$n and .value.status=="idle" and (.value.closed_at==null)
@@ -136,7 +119,7 @@ base_idle_session() {
       | sort_by(.value.created) | last | .key // empty' "$TRK"
 }
 
-start_base() { # name: creates the session (or prints the request, with QARGI_DRY_RUN) and tracks it
+start_base() {   # name; with QARGI_DRY_RUN it prints the request and exits
   local name=$1 proj=${1%%-*} i dep cf prov system sha req body out rc=0 sid
   i=$(cloud_inst "$name") || exit 1
   base_resolve "$name"
@@ -144,12 +127,10 @@ start_base() { # name: creates the session (or prints the request, with QARGI_DR
   system=$(agent_prompt "$BROLE" "$proj") || die "could not render the system prompt of the $BROLE role"
   [ "${#system}" -lt 100000 ] || die "the system prompt of the $BROLE role is ${#system} characters; a session takes fewer than 100000"
   sha=$(printf '%s' "$system" | sha256sum | cut -c1-16)
-  prov=$(project_provider "$proj" cloud) || exit $?   # no default provider: a project with none for the cloud surface is refused (exit 2)
-  # the adapter is found by lib/provider.py, whatever the runtime is (shipped, or a library pack: that one only as a sealed private copy)
+  prov=$(project_provider "$proj" cloud) || exit $?   # no default provider: exit 2 when none is set
   pymod provider adapter-run "$prov" cloud start-session --check || die "the provider '$prov' has no adapter that can build a session request"
   dep=$(ant beta:deployments retrieve --deployment-id "$(jq -r .deployment_id <<<"$i")" </dev/null 2>/dev/null) || die "cannot read the deployment"
   cf=$(cred_file "$proj")
-  # the request of the adapter: the deployment's agent, environment, resources (and the repository), vaults, initial events and budget
   req=$(jq -n --argjson d "$dep" --arg url "$(jq -r '.repo.url // empty' "$DA_CONF/projects/$proj.json" 2>/dev/null)" --rawfile tok "${cf:-/dev/null}" \
       --rawfile system <(printf '%s' "$system") --arg role "${name#*-}" --arg profile "$BR_PROFILE" --arg model "$BR_MODEL" --arg effort "$BR_EFFORT" \
       --argjson accept "$BR_ACCEPT" '{
@@ -181,7 +162,6 @@ start() {
   split_instance "$name"
   if is_base "$ROLE" && [ -n "$BROLE" ]; then start_base "$name"; return 0; fi
   no_base_opts "$name"
-  # an instance of a read-only role needs a read-only barrier on the cloud surface, or the project's recorded acceptance that there is none
   [ "$(instance_class "$ROLE")" != read-only ] || barrier_guard cloud "$PROJECT"
   ant_ok
   cf=$(cred_file "$PROJECT")
@@ -208,7 +188,6 @@ send() {
     if [ -n "${QARGI_DRY_RUN:-}" ]; then start "$name"; else start "$name" >/dev/null; fi
     sid=$LAST_SID
   elif [ -n "$base" ]; then
-    # a session of a base is reused only for the role, profile, model and effort it was started for
     base_resolve "$name"
     if [ -n "$SESSION" ]; then
       sid=$SESSION
@@ -276,7 +255,6 @@ mark() {
       | .[$s].reviewed_at = (if $r == "pending" then null else $t end)' --arg s "$sid" --arg r "$st" --arg w "$WHY" --arg t "$(now)" || fail "session $sid was not marked $st: $TRK could not be written"
 }
 
-# Close = archive, only after outputs are collected and a review verdict exists.
 close() {
   local sid=${POS[0]:-} row
   [ -n "$sid" ] || usage_die "close needs SID"

@@ -1,25 +1,6 @@
 #!/usr/bin/env bash
-# Provision the cloud resources for a qargi instance with `ant apply`:
-# environment, agent, memory store and deployment, then register the instance.
-#
-#   provision.sh plan  NAME [--model M] [--effort E] [--apt "pkg pkg"] [--networking unrestricted|limited] [--force]
-#   provision.sh apply NAME [--force] --asked "<request naming the cloud instance>" --approved "<the user's go-ahead for this plan>"
-#
-# NAME is <project>-<role> (--project P --role R, role defaults to build; roles come
-# from a fixed list). The agent and the deployment are named <project>-<role>
-# and <project>-deployment-<role>; the environment, shared by every role of the
-# project, is <project>-environment and holds the packages of all enabled roles.
-# The memory stores belong to the project: <project>-memory (recipes) and <project>-reference. Existing ones are
-# attached, not duplicated; --memory-store ID and --reference-store ID name them.
-# Options also include --budget CENTS (default 500, set on the deployment).
-# --force (plan and apply) passes `ant apply --force`, which overwrites the server's copy of a resource that changed
-# outside this config since the last apply; the plan token covers it, so plan and apply must both give it.
-# `plan` renders the files and prints the `ant apply --dry-run` plan; it
-# changes nothing. `apply` creates the resources only with --approved (the
-# user's go-ahead after seeing the plan), brings new memory stores to the canon
-# layout, seeds each enabled role's skeleton and registers the instance. Files and claude-lock.json stay in the
-# state directory, outside any repository. Existing resources created in the
-# Console or with `ant beta:... create` cannot be adopted: this creates new ones.
+# Provision the cloud resources of a qargi instance and register it: provision.sh plan|apply|add-reference NAME [options].
+# plan changes nothing in the cloud; apply needs --plan and --approved. The rendered files and claude-lock.json stay in the state directory.
 . "$(dirname "$0")/lib.sh"
 
 here=$(dirname "$(readlink -f "$0")")
@@ -54,10 +35,10 @@ export PLAN_ARG
 [ -n "$NAME" ] || { [ -n "$PROJECT" ] && NAME=$PROJECT-$ROLE; }
 [ -n "$NAME" ] || usage_die "give NAME (<project>-<role>) or --project P [--role R]"
 split_instance "$NAME"
-# The project's stored answers (qargi project init) give the defaults; flags win.
+
 PCFG=$DA_CONF/projects/$PROJECT.json
 need_repo_url "$PROJECT" "provision $verb"
-MEMBERS=''   # the role agents a lead may spawn, as a YAML list (only for ROLE=lead)
+MEMBERS=''
 if [ -f "$PCFG" ] && [ "$ROLE" = lead ]; then
   jq -e '(.teams // {}) | length > 0' "$PCFG" >/dev/null || die "project $PROJECT defines no teams (qargi project show $PROJECT); a lead needs at least one"
   cfg() { jq -r "$1" "$PCFG"; }
@@ -71,8 +52,7 @@ if [ -f "$PCFG" ] && [ "$ROLE" = lead ]; then
     MEMBERS+="    - {type: agent, id: $(jq -r .agent.id <<<"$mi"), version: $(jq -r '.agent.version_pinned // .agent.version' <<<"$mi")}"$'\n'
   done
 elif [ -f "$PCFG" ] && is_base "$ROLE"; then
-  # a base (worker, reviewer) needs no roles.<base> entry: it takes the project's budget and stores, and the skills of its class;
-  # an entry, when the project has one, sets the model, effort and packages like any role's
+  # a base (worker, reviewer) needs no roles.<base> entry: its skills are those of the abilities of its class
   cfg() { jq -r --arg r "$ROLE" "$1" "$PCFG"; }
   MODEL=${MODEL:-$(cfg '.roles[$r].model // ""')}; EFFORT=${EFFORT:-$(cfg '.roles[$r].effort // ""')}
   [ -n "$APT_SET" ] || APT=$(cfg '(.roles[$r].apt // []) | join(" ")')
@@ -87,7 +67,7 @@ elif [ -f "$PCFG" ]; then
   BUDGET=${BUDGET:-$(cfg '.budget_cents')}; SKILLS=$(cfg '.roles[$r].skills | join(" ")')
   MEMORY_STORE=${MEMORY_STORE:-$(cfg '.memory.memory_store // ""')}; REFERENCE_STORE=${REFERENCE_STORE:-$(cfg '.memory.reference_store // ""')}
 fi
-# The environment is shared by the roles, so it holds the packages of every enabled role.
+# the environment is shared by the roles, so it holds the packages of every enabled role
 ENV_APT=$APT
 [ ! -f "$PCFG" ] || [ -n "$APT_SET" ] || ENV_APT=$(jq -r '[.roles[].apt[]?] | unique | join(" ")' "$PCFG")
 ENV_PIP='' ENV_GO=''
@@ -95,26 +75,25 @@ TOOLS_OFF=$(tools_off "$ROLE" "$PCFG")
 if [ -f "$PCFG" ]; then
   ENV_PIP=$(jq -r '[.roles[].pip[]?] | unique | join(" ")' "$PCFG"); ENV_GO=$(jq -r '[.roles[].tools[]? | select(.kind == "go") | .name + "@" + .version] | unique | join(" ")' "$PCFG")
 fi
-if [ -z "$MODEL" ]; then   # the balanced model of the project's provider on the cloud surface (models.provider; no default, a project with none for it is refused with exit 2)
+if [ -z "$MODEL" ]; then   # no default provider: a project with none is refused with exit 2
   _prov=$(project_provider "$PROJECT" cloud) || exit $?
   MODEL=$(pymod provider model "$_prov" cloud balanced) || die "models.provider '$_prov' has no descriptor (qargi provider list), or none for the cloud surface"
 fi
-if is_base "$ROLE"; then EFFORT=${EFFORT:-medium}; fi   # a base runs the balanced tier at medium effort until a session overrides it
+if is_base "$ROLE"; then EFFORT=${EFFORT:-medium}; fi
 EFFORT=${EFFORT:-high}; BUDGET=${BUDGET:-500}
 case $BUDGET in ''|*[!0-9]*) usage_die "--budget CENTS must be a whole number";; esac
 case $NETWORKING in unrestricted|limited) ;; *) usage_die "--networking unrestricted|limited";; esac
-# a read-only role needs a read-only barrier on the cloud surface, or the project's recorded acceptance that there is none
+
 [ "$(instance_class "$ROLE")" != read-only ] || barrier_guard cloud "$PROJECT"
 ant_ok
 
-# Project-level stores: attach the ones that exist, create the others.
 find_store() {
   local l; l=$(ant beta:memory-stores list --max-items -1 2>/dev/null) || return 1
   jq -r --arg n "$1" 'select(.name==$n and (.archived_at // null)==null) | .id' <<<"$l" | head -1
 }
 if [ -n "$MEMORY_STORE" ]; then MEMID=$MEMORY_STORE; else MEMID=$(find_store "$PROJECT-memory") || die "cannot list memory stores; nothing was changed"; fi
 if [ -n "$REFERENCE_STORE" ]; then REFID=$REFERENCE_STORE; else REFID=$(find_store "$PROJECT-reference") || die "cannot list memory stores; nothing was changed"; fi
-# The environment is shared by the roles of a project: reuse it when it exists.
+
 ENVID=$(ant beta:environments list --max-items -1 2>/dev/null | jq -r --arg n "$(res_name environment)" 'select(.name==$n and (.archived_at // null)==null) | .id' | head -1)
 ENV_REF=./environment.yaml; [ -z "$ENVID" ] || ENV_REF=$ENVID
 store_note() { # kind name id
@@ -125,8 +104,7 @@ W=$DA_STATE/provision/$NAME
 D=$W/agents/$NAME
 LOCK=$W/claude-lock.json
 
-# The packs of a base: the union of what the packs render gives each ability of its class (a pack linked to several of them
-# is attached once; a pack one ability opted out of stays out of that ability's share only).
+# the union over the abilities of the base's class: a pack that one ability opted out of still comes through another
 render_class_packs() { # outdir
   local out=$1 a one n
   mkdir -p "$out/skills"; : > "$out/custom_skills.txt"; echo '[]' > "$out/mcp.json"
@@ -143,7 +121,6 @@ render_class_packs() { # outdir
 
 render() {
   local apt_list pip_list go_list sys
-  # YAML flow list from the space-separated package names
   apt_list="[$(printf '%s' "$ENV_APT" | xargs -n1 2>/dev/null | paste -sd, - | sed 's/,/, /g')]"
   pip_list="[$(printf '%s' "$ENV_PIP" | xargs -n1 2>/dev/null | paste -sd, - | sed 's/,/, /g')]"
   go_list="[$(printf '%s' "$ENV_GO" | xargs -n1 2>/dev/null | paste -sd, - | sed 's/,/, /g')]"
@@ -191,15 +168,13 @@ EOF
 
 FILES=(agents/"$NAME"/deployment-standby.yaml)
 
-# What apply would create: the rendered files, the stores it attaches, the budget.
 plan_hash() {
   { find "$D" -type f -print0 | sort -z | xargs -0 cat; printf '%s|%s|%s|%s|%s|%s\n' "$MEMID" "$REFID" "$BUDGET" "$NAME" "$ENV_REF" "$ENV_APT"
-    # a forced plan has its own token: only when set, so the tokens of plain plans are unchanged
+    # only when set, so that the tokens of plain plans stay as they are
     [ -z "$FORCE" ] || printf 'force\n'; } | plan_token
 }
 
-# The project's bootstrap command (qargi env show), printed as text for the owner to paste into the environment's setup script. It is
-# only printed: the setup script lives with the cloud runtime, runs there before a session, and nothing here runs the command.
+# printed only: the setup script lives with the cloud runtime
 setup_note() {
   local cmd
   [ -f "$PCFG" ] && [ "$ROLE" != lead ] || return 0
@@ -209,13 +184,12 @@ setup_note() {
   echo "    $cmd"
 }
 
-# What exists in the cloud by then stays there, so the verb goes on and ends non-zero with the list of what this host could not store.
+# what exists in the cloud by then stays there, so the verb goes on and ends non-zero with what this host could not store
 LOST=''
 store_id() { "$here/project.sh" set "$PROJECT" "memory.$1" "$2" >/dev/null || LOST+="; memory.$1 $2 in $PCFG"; }
 all_stored() { [ -z "$LOST" ] || fail "$1, but this could not be recorded: ${LOST#; }"; }
 
-# New stores get the canon layout and each enabled role's skeleton. The stores' ids are
-# recorded in the project's stored answers so `qargi canon` finds them.
+# the stores' ids go into the stored answers, where `qargi canon` finds them
 canonise() {
   if [ ! -f "$PCFG" ]; then
     echo "qargi: warning: no stored answers for $PROJECT, so the new stores are empty; run /qargi-project, then: qargi canon apply $PROJECT --approved \"...\"" >&2
@@ -236,7 +210,7 @@ case $verb in
     echo "files rendered in $D"
     store_note memory "$PROJECT-memory" "$MEMID"
     store_note reference "$PROJECT-reference" "$REFID"
-    tok=$(plan_hash)      # of the rendered files, before the dry run, as it always was
+    tok=$(plan_hash)
     setup_note
     if [ -n "$FORCE" ]; then
       echo "--force: the server's copy of any resource changed outside this config will be overwritten with this config"
@@ -244,7 +218,7 @@ case $verb in
     else
       (cd "$W" && ant apply --dry-run -v --lock-file "$LOCK" "${FILES[@]}"); rc=$?
     fi
-    # the token line in full is the last line, so qargi ... --json reads it; the exit status stays the dry run's
+    # --json reads the token from the last line
     echo "plan token: $tok   (apply with: --plan $tok --approved \"...\")"
     exit "$rc";;
   apply)
@@ -258,7 +232,7 @@ case $verb in
       (cd "$W" && ant apply --yes --lock-file "$LOCK" "${FILES[@]}") || die "ant apply failed"
     fi
     key() { jq -r --arg k "$1" '.resources | to_entries[] | select(.key|test($k)) | .value.id' "$LOCK" | head -1; }
-    if [ -n "$ENVID" ]; then   # the shared environment holds the packages of every enabled role
+    if [ -n "$ENVID" ]; then
       cur=$(ant beta:environments retrieve --environment-id "$ENVID" </dev/null 2>/dev/null | jq -c '.config') || die "cannot read the shared environment $ENVID"
       lst() { printf '%s' "$1" | xargs -r -n1 2>/dev/null | jq -R . | jq -sc 'unique'; }
       new=$(jq -c --argjson a "$(lst "$ENV_APT")" --argjson p "$(lst "$ENV_PIP")" --argjson g "$(lst "$ENV_GO")" \
@@ -275,14 +249,14 @@ case $verb in
     if [ -z "$store" ]; then store=$(key 'memory_store-recipes'); newstores=1; fi
     if [ -z "$refstore" ]; then refstore=$(key 'memory_store-reference'); newstores=1; fi
     if [ -n "$refstore" ] && [ -n "$store" ]; then
-      # ant apply attaches a referenced store read-write; the reference store must be read-only.
+      # ant apply attaches a referenced store read-write; the reference store must be read-only
       arr=$(jq -nc --arg r "$store" --arg f "$refstore" '[
         {type:"memory_store", memory_store_id:$r, access:"read_write", instructions:"Recipes: verified how-to facts. Read README.md first, load what the task needs. Write only under roles/<role>/."},
         {type:"memory_store", memory_store_id:$f, access:"read_only", instructions:"Development reference (rules, workflow, conventions, architecture). Read README.md first, then load only what the task needs. Read-only."}]')
       ant beta:deployments update --deployment-id "$dep" --resource "$arr" >/dev/null 2>&1 \
         || die "could not set the stores' access on the deployment; fix it before running a session"
     fi
-    if [ -f "$PCFG" ]; then   # record the ids of attached stores too
+    if [ -f "$PCFG" ]; then
       [ "$(jq -r '.memory.memory_store // ""' "$PCFG")" = "$store" ] || store_id memory_store "$store"
       [ "$(jq -r '.memory.reference_store // ""' "$PCFG")" = "$refstore" ] || store_id reference_store "$refstore"
     fi
