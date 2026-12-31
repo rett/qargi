@@ -93,7 +93,10 @@
 162 bash tests/test_plan_record_sites.sh
 275 bash tests/test_local.sh clean
 203 bash tests/test_provider_degrade.sh
-315 bash tests/test_expect_tree.sh
+106 bash tests/test_expect_tree.sh 4
+83 bash tests/test_expect_tree.sh 5,8
+86 bash tests/test_expect_tree.sh 3,6
+40 bash tests/test_expect_tree.sh 1,7
 882 bash tests/test_local_run.sh fake
 135 bash tests/test_check_record_conformance.sh Z
 136 bash tests/test_session_profiles.sh
