@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# The task check in the flow (docs/flow/task-check.md): review apply ends with it, review done runs it alone, and feature merge and feature finish refuse work
-# without a pass. lib/task_check.py itself: tests/test_task_check.py. Needs the step sandbox. Run: tests/test_review_done.sh
+# The task check in the flow (docs/flow/task-check.md): review apply ends with it, review done runs it alone, and feature merge and feature finish
+# refuse work without a pass. lib/task_check.py itself: tests/test_task_check.py.
 set -u
 cd "$(dirname "$0")/.." || exit 1
 # shellcheck source=hermetic.sh

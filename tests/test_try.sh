@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
-# `qargi try`: the first task ends as it says, and it is checked with the program that shares no code with qargi; the data directory of the person is
-# byte-identical afterwards, whatever variables are set and whatever lies in the way; a machine without what it needs gets a reason and no directory; --clean
-# removes what was made and nothing else. Run: tests/test_try.sh
+# `qargi try`: the first task ends as it says, checked with the program that shares no code with qargi; the data directory of the person stays
+# byte-identical.
 set -u
 cd "$(dirname "$0")/.." || exit 1
 # shellcheck source=hermetic.sh
@@ -21,7 +20,7 @@ TOOL=$T/inst/.local/share/qargi; mkdir "$T/inst"
 out=$(env -u QARGI_HOME -u XDG_DATA_HOME -u XDG_CONFIG_HOME HOME="$T/inst" bash "$SRC/install.sh" --user --copy 2>&1) || { no "install.sh --user --copy: $out"; exit 1; }
 DA=$TOOL/bin/qargi C=$T/u/.cache/qargi-try
 
-# the data of a person: the default place, and one place for each variable that moves it
+# the default place, and one place for each variable that moves it
 for d in u/.qargi home conf state; do
   mkdir -p "$T/$d/config/projects" "$T/$d/projects" "$T/$d/state"
   printf '{"project":"mine"}\n' | tee "$T/$d/config/projects/mine.json" "$T/$d/projects/mine.json" >/dev/null
@@ -69,7 +68,7 @@ for a in "" --clean; do
 done
 same "every refusal"
 
-# --- the first task, with every variable set that names other data and a link at the first name; ssh-keygen, the first command, notes what it was handed
+# --- the first task, with every variable set that names other data; ssh-keygen, the first command, notes what it was handed
 real=$(command -v ssh-keygen); mkdir "$T/spy"; printf '#!/bin/sh\n[ -e %q ] || env > %q\nexec %q "$@"\n' "$T/handed" "$T/handed" "$real" > "$T/spy/ssh-keygen"; chmod 755 "$T/spy/ssh-keygen"
 mkdir -p "$C"; chmod 700 "$C"; ln -s "$HOME/.qargi" "$C/1"
 out=$(env PATH="$T/spy:$PATH" QARGI_HOME="$T/home" QARGI_CONF="$T/conf" QARGI_STATE="$T/state" QARGI_PROJECT=mine QARGI_LEAD=someone QARGI_INSTANCE=mine QARGI_ROLE=build \
@@ -107,7 +106,7 @@ out=$(XDG_CACHE_HOME=$T/x3 "$T2/bin/qargi" try 2>&1); rc=$?
 { [ $rc = 1 ] && grep -q "^qargi try: not as expected" <<<"$out" && grep -q "^  qargi review apply" <<<"$out" && grep -q "^logs: " <<<"$out" && ! grep -q "what you saw" <<<"$out"; } \
   && ok "a first attempt that passes the check ends with the command, its output, the logs and exit 1" || no "other outcome: rc=$rc $out"
 
-# --- an answer of another form: both attempts once more on the answers that the first task above got, as they were and then each broken in one way
+# --- an answer of another form: the answers that the first task got, each broken in one way
 python3 -I - "$TOOL" "$W" >"$T/o" 2>&1 <<'PY'
 import contextlib, glob, io, os, sys
 tool, made = sys.argv[1:]
@@ -241,7 +240,7 @@ slow_clean; touch "$T/step1.go"; until_ [ -e "$T/step2.at" ]; echo mine > "$X/no
 { [ $rc = 0 ] && [ "$(cat "$X/notes")" = mine ]; } && ok "what appears in the directory at the last moment stays, and --clean ends well" || no "clean, late file: rc=$rc $(cat "$T/slow")"
 rm -r "$X"
 
-# --- a whole --clean between the mkdir and the open of a first task: the copy with the broken report, which stops there
+# --- a whole --clean between the mkdir and the open of a first task
 python3 -I - "$T5/lib/first_task.py" "$T/step3" <<'PY' || no "the copy that stops before the open was not made"
 import re, sys
 path, step = sys.argv[1:]

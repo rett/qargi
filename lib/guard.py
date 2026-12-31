@@ -4015,8 +4015,8 @@ CLAUDE_RESOURCE_DIRS = ((".claude", "skills"), (".claude", "agents")), ("~/.clau
 
 
 def resource_dirs():
-    """(project, user, shell): the skills and agents directories the resources of every provider definition name, sealed or not, and those of
-    Claude Code. project: tuples of path components, found anywhere in a path; user and shell: real paths. Unreadable when the library cannot be
+    """(project, user, shell): the skills and agents directories the resources of every provider definition name, sealed or not, and
+    CLAUDE_RESOURCE_DIRS. project: tuples of path components, found anywhere in a path; user and shell: real paths. Unreadable when the library cannot be
     read."""
     if not _RESOURCE_DIRS:
         provider = _provider()
@@ -5161,7 +5161,7 @@ def key_read(toks, i, here, assigned=None):
 
 
 def in_clone(full):
-    """A .claude/skills in the clone is the work product. Call it only with a resolved path: a symbolic link in the clone leads out of it."""
+    """A skills directory in the clone is the work product. Call it only with a resolved path: a symbolic link in the clone leads out of it."""
     run = run_dir(os.path.dirname(full)) or run_dir(full)
     return bool(run) and inside(full, os.path.join(os.path.realpath(run), "clone"))
 

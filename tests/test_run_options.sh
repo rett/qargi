@@ -1,10 +1,6 @@
 #!/usr/bin/env bash
-# A run option of a runtime (dispatch.run_config.options of its definition): an opt-in change to the run's configuration file that the project's owner
-# enables per runtime (`qargi provider enable PROJECT --runtime NAME --option OPT`: a plan, a token and words that carry the phrase of the option) and a profile
-# of the project selects (profiles.NAME.options); a run of that profile then gets the baseline with the option's settings applied, and nothing else changed.
-# Default off: a project and a profile with no option get the run file, the prepare and run output and the plans they always had.
-# Hermetic and offline: a copy of the tool holds fake command runtimes derived from the shipped codex definition (tests/fakeprov.sh), whose stub commits a file;
-# no live runtime is started and nothing is spent. Run: tests/test_run_options.sh
+# A run option of a runtime (dispatch.run_config.options of its definition): an opt-in change to the run's configuration file that the owner enables per
+# runtime with `qargi provider enable PROJECT --runtime NAME --option OPT`.
 set -u
 cd "$(dirname "$0")/.." || exit 1
 # shellcheck source=hermetic.sh
@@ -28,14 +24,12 @@ HID=$T/hidden-by-the-sandbox
 # shellcheck source=fakeprov.sh
 . tests/fakeprov.sh
 NOHIDE='.dispatch.hidden_paths.prefixes = ["'"$HID"'"]'
-export PATH=$TOOL/stubs:$PATH          # a runtime's command is found by name on PATH
+export PATH=$TOOL/stubs:$PATH   # a runtime's command is found by name on PATH
 mkfake() { # NAME FILTER: a fake command runtime (the shipped codex definition under another name, with its option), its command a stub by name
   fake_command_runtime "$SRC" "$TOOL" "$1" ".dispatch.argv[0] = \"$1\" | $NOHIDE | ${2:-.}"
   mkdir -p "$HOME/.$1-members"; python3 tests/dummy_signin.py > "$HOME/.$1-members/auth.json"
 }
-# A run starts a native program only (lib/runtime_exec.py): the stubs are scripts, so a project whose runs start one pins a copy of the host's
-# bash as the program and the stub as its script (models.runtime_exec.local, as qargi provider accept --executable --script stores it).
-# The box binds those two files alone.
+# a run starts a native program only and the stubs are scripts: the project pins a copy of bash with the stub as its script (models.runtime_exec.local)
 NATIVE_SH=$(realpath "$HOME")/native/sh
 native_copy "$NATIVE_SH"
 pin_stub() { # PROJECT RUNTIME: pin the copy of bash and the stub of RUNTIME in the answers of PROJECT
@@ -69,7 +63,7 @@ tokof_() { sed -n 's/^plan token: \([0-9a-f]*\).*/\1/p' <<<"$1"; }
 opts_of() { jq -c '(.models.run_options // null) | if . == null then "none" else {local: .local} end' "$T/c/projects/$1.json"; }
 digs_of() { jq -c '.models.run_options.declared // "none"' "$T/c/projects/$1.json"; }
 ro_store() { python3 -I "$TOOL/lib/gated_answers.py" store "$1" "$2" "$3" --conf "$T/c" >/dev/null 2>&1; }
-ro_dig() { # PROJECT RUNTIME: record the digest of each enabled option's declaration as the definition declares it now, as the approval of an enable does
+ro_dig() {   # PROJECT RUNTIME: record the digest of each enabled option's declaration, as the approval of an enable does
   local d
   d=$(python3 -I - "$TOOL/lib" "$T/c/projects/$1.json" "$2" <<'PY'
 import json, sys
@@ -81,13 +75,13 @@ print(json.dumps({n: P.option_digest(declared[n]) for n in names if n in declare
 PY
   ) && ro_store "$1" "models.run_options.declared.$2" "$d"
 }
-ro_set() { ro_store "$1" "models.run_options.local.$2" "$3" && ro_dig "$1" "$2"; }       # PROJECT RUNTIME LIST: as the enable verb stores them
+ro_set() { ro_store "$1" "models.run_options.local.$2" "$3" && ro_dig "$1" "$2"; }   # PROJECT RUNTIME LIST: as the enable verb stores them
 nlines() { local n; n=$(grep -c "provider:$1" "$T/s/audit.log" 2>/dev/null); echo "${n:-0}"; }
 refusal_code() { sed -n 's/^qargi-refusal\/1 .*"code":"\([a-z-]*\)".*/\1/p' <<<"$1"; }
 own='{"local":"fakeimg"}'
 PROFILES='{"imgs":{"base":"worker","tier":"balanced","effort":"high","options":["image_generation"]},"plain":{"base":"worker","tier":"balanced","effort":"high"}}'
 
-# --- the plan: what the option adds to the run's file, what it opens, what the owner must say; it changes nothing
+# --- the plan: what the option adds to the run's file, what it opens, what the owner must say
 mkproj g1 "$own" '["fakeother"]'
 out=$(EN g1 --runtime fakeimg --option "$OPT" 2>&1); rc=$?
 tok=$(tokof_ "$out")
@@ -103,7 +97,7 @@ tok=$(tokof_ "$out")
   && grep -q "^the owner.s approval words must contain: \"$PHRASE\"$" <<<"$out"; } \
   && ok "plan: the reads warning of the runtime, that the option is unverified, the profiles that could select it and the phrase" || no "plan tail: $out"
 
-# --- the approval: words that carry the phrase; a wrong token is plan-stale; the token stays good after a refused approval
+# --- the approval: words that carry the phrase; the token stays good after a refused approval
 EN g1 --runtime fakeimg --option "$OPT" --plan wrong --approved "go ahead, $PHRASE" >"$T/o" 2>"$T/e"; rc=$?
 { [ "$rc" = 1 ] && grep -q '"code":"plan-stale"' "$T/e" && [ "$(opts_of g1)" = '"none"' ]; } && ok "a wrong token is plan-stale and stores nothing" || no "wrong token: rc=$rc $(cat "$T/e")"
 EN g1 --runtime fakeimg --option "$OPT" --plan "$tok" --approved "go ahead" >"$T/o" 2>"$T/e"; rc=$?
@@ -114,7 +108,7 @@ EN g1 --runtime fakeimg --option "$OPT" --plan "$tok" --approved "hosted image g
 { [ "$rc" = 1 ] && grep -q '"code":"runtime-option-unacknowledged"' "$T/e" && [ "$(opts_of g1)" = '"none"' ]; } && ok "unacknowledged-as-words: a word that only starts like the phrase's last one does not carry it" || no "as words: rc=$rc $(cat "$T/e")"
 EN g1 --runtime fakeimg --option "$OPT" --plan "$tok" --approved "unhosted image generation runs outside the sandbox" >"$T/o" 2>"$T/e"; rc=$?
 { [ "$rc" = 1 ] && grep -q '"code":"runtime-option-unacknowledged"' "$T/e" && [ "$(opts_of g1)" = '"none"' ]; } && ok "unacknowledged-as-words: a word that only ends like the phrase's first one does not carry it either" || no "as words, prefix: rc=$rc $(cat "$T/e")"
-# a hyphen is part of a word: the phrase inside a longer hyphenated word (xphrase, phrase-x, x-phrase) is not carried; the exact phrase in a sentence is
+# a hyphen is part of a word: a phrase inside a longer word is not carried
 for words in "xhosted image generation runs outside the sandbox" "hosted image generation runs outside the sandbox-x" "x-hosted image generation runs outside the sandbox" \
              "hosted image generation runs outside the x-sandbox" "hosted image generation runs outside the sandbox_x" "hosted-image generation runs outside the sandbox"; do
   EN g1 --runtime fakeimg --option "$OPT" --plan "$tok" --approved "$words" >"$T/o" 2>"$T/e"; rc=$?
@@ -142,8 +136,7 @@ mkfake fakeno_opts 'del(.dispatch.run_config.options)'
 out=$(EN g1 --runtime fakeimg --option nosuchopt 2>&1); rc=$?
 { [ "$rc" = 2 ] && grep -q 'declares no option named nosuchopt' <<<"$out" && grep -q 'image_generation' <<<"$out" && ! grep -q '^plan token' <<<"$out"; } \
   && ok "an option the definition does not declare does not exist (exit 2, no token)" || no "undeclared: rc=$rc $out"
-# a definition that provider check refuses has no plan: an empty phrase (grep -w "" matches anything), a missing phrase or set, a set outside the rule (a text the
-# baseline holds as disabled is turned on only with another word), classes without write or with a class that is not one
+# a definition that provider check refuses has no plan: an empty phrase, for one, would match anything (grep -w "")
 for bad in '.phrase = ""' 'del(.phrase)' 'del(.set)' '.set = {"features": {"newkey": true}}' '.set = {"approval_policy": "on-request"}' '.set = {"web_search": true}' '.set = {"web_search": "disabled"}' '.set = {"sandbox_workspace_write": {"exclude_slash_tmp": false}}' \
            '.classes = ["read-only"]' '.classes = ["write", "admin"]'; do
   mkfake fakebad ".dispatch.run_config.options.image_generation |= ($bad)"
@@ -184,7 +177,7 @@ DIS g1 --runtime fakeimg --option "$OPT" --plan "$tok" --approved "stop it" >"$T
 out=$(DIS g1 --runtime fakeimg --option "$OPT" 2>&1)
 grep -q 'nothing to do: the option image_generation of fakeimg is not enabled for g1' <<<"$out" && ok "disabling what is not enabled says so" || no "disable twice: $out"
 
-# --- the answer is gated: no project verb stores it, an archive may drop an entry and never add one, and a member never runs the verb
+# --- the answer is gated: no project verb stores it, an archive may drop an entry and never add one
 mkproj g3 "$own"
 cp "$T/c/projects/g3.json" "$T/before.json"
 "$DA" project set g3 models.run_options.local.fakeimg '["image_generation"]' >"$T/o" 2>&1; rc=$?
@@ -199,7 +192,7 @@ python3 -I "$TOOL/lib/gated_answers.py" store g3 models.run_options.local '{}' -
 python3 -I "$TOOL/lib/gated_answers.py" store g3 models.run_options.declared '{}' --conf "$T/c" >/dev/null 2>&1 && no "gated_answers stored the whole declared object" || ok "(nor the whole declared object)"
 python3 -I "$TOOL/lib/gated_answers.py" store g3 models.run_options.local.fakeimg '["image_generation"]' --conf "$T/c" >/dev/null 2>&1 && [ "$(opts_of g3)" = '{"local":{"fakeimg":["image_generation"]}}' ] \
   && ok "gated_answers stores it for the verb that passed the plan token" || no "gated_answers: $(opts_of g3)"
-out=$(cd "$T" && "$DA" project unset g3 models.run_options 2>&1); rc=$?      # not from inside a run directory: unset is the lead's verb, and a member run is refused before the gate is asked
+out=$(cd "$T" && "$DA" project unset g3 models.run_options 2>&1); rc=$?   # not from inside a run directory: a member run is refused before the gate is asked
 { [ "$rc" = 2 ] && grep -q 'models.run_options is not removed with project unset: it changes what an agent may run on' <<<"$out" && grep -q 'qargi provider enable PROJECT --runtime NAME --option OPT' <<<"$out" \
   && [ "$(opts_of g3)" = '{"local":{"fakeimg":["image_generation"]}}' ]; } && ok "project unset refuses it too, with the gate's message" || no "unset: rc=$rc $out"
 
@@ -271,7 +264,7 @@ prep() { # PROJECT ARGS...: local prepare in the project's repository: PREP (sta
   local p=$1; shift
   done_arg "$@"
   PREP=$("$DA" local prepare ${DONE_ARG[@]+"${DONE_ARG[@]}"} --repo "$T/repo-$p" --base main --scratch "$T/scr" "$@" 2>&1); PREP_RC=$?
-  PREP=$(grep -v '^qargi: warning: --scratch .* is on a tmpfs' <<<"$PREP")     # the suite may run under a tmpfs
+  PREP=$(grep -v '^qargi: warning: --scratch .* is on a tmpfs' <<<"$PREP")   # the suite may run under a tmpfs
   RUN=$(sed -n 's/^RUN=//p' <<<"$PREP")
   [ -z "$RUN" ] || printf 'TASK: write a file\nDONE: true\n' > "$RUN/task.md"
 }
@@ -309,10 +302,10 @@ RUN3=$RUN
 out=$("$DA" local run "$RUN3" 2>&1); rc=$?
 { [ "$rc" = 0 ] && [ "$(toml_json "$RUN3/home/.codex/config.toml")" = "$(jq -cS . <<<"$BASE")" ]; } && ok "run config: a read-only run gets the baseline alone" || no "review run: rc=$rc $out"
 
-# --- a read-only run with an option is refused at prepare, whatever the profile says, before anything is made
+# --- a read-only run with an option is refused at prepare, before anything is made
 made() { { ls "$T/scr"; ls -d "$T"/qargi-run.* 2>/dev/null; } | wc -l; }
 mkproj c1 "$own" null '{"rev":{"base":"reviewer","tier":"balanced","options":["image_generation"]},"imgs":{"base":"worker","tier":"balanced","options":["image_generation"]}}'
-# project validate refuses this profile, so the answers are edited by hand: prepare holds the rule whatever the file says
+# project validate refuses this profile, so the answers are edited by hand
 jq '.models.run_options = {local: {fakeimg: ["image_generation"]}}' "$T/c/projects/c1.json" > "$T/c1.json" && mv "$T/c1.json" "$T/c/projects/c1.json"
 "$DA" project validate c1 2>&1 | grep -q 'the profile is on the base reviewer' && ok "(validate does refuse that profile)" || no "validate c1"
 before=$(made)
@@ -333,7 +326,7 @@ prep c3 --slug c4 --profile imgs
 { [ "$PREP_RC" = 2 ] && grep -q 'the definition of the runtime fakeplain declares no option image_generation' <<<"$PREP"; } \
   && ok "prepare: an option the definition does not declare does not exist" || no "undeclared at prepare: rc=$PREP_RC $PREP"
 
-# --- drift: the definition's option, the project's list and the profile key each bind the request; a change after prepare is refused at run
+# --- drift: the definition's option, the project's list and the profile key each bind the request
 drift() { # LABEL: the run in RUN was prepared; it must be refused with a re-prepare and leave no trace
   local out rc
   out=$("$DA" local run "$RUN" 2>&1); rc=$?
@@ -345,7 +338,7 @@ ro_set d1 fakeimg '["image_generation"]'
 drift "the project enabling an option after prepare (the list changed)"
 prep d1 --slug d1b --profile imgs
 { [ "$PREP_RC" = 0 ] && [ -n "$(line RUN_OPTIONS)" ]; } || no "d1b: rc=$PREP_RC $PREP"
-# the verb that stores the list refuses an answers file in which a profile selects what is not enabled, so the file is edited by hand
+# no verb stores such an answers file, so it is edited by hand
 jq '.models.run_options.local.fakeimg = []' "$T/c/projects/d1.json" > "$T/d1.json" && mv "$T/d1.json" "$T/c/projects/d1.json"
 drift "the project dropping the option while the profile still selects it (the list alone changed)"
 jq '.models.run_options.local.fakeimg = ["image_generation"]' "$T/c/projects/d1.json" > "$T/d1.json" && mv "$T/d1.json" "$T/c/projects/d1.json"
@@ -367,7 +360,7 @@ drift "the definition's option edited after prepare: its phrase, which is part o
 out=$("$DA" local run "$RUN" --dry-run 2>&1); rc=$?
 { [ "$rc" = 2 ] && grep -q 're-prepare' <<<"$out"; } && ok "drift: a dry run refuses as well" || no "drift dry: rc=$rc $out"
 
-# --- the approval binds the declaration of the option: a definition that changes it after the owner approved it is refused when a run is prepared
+# --- the approval binds the declaration of the option: a changed definition is refused when a run is prepared
 mkfake fakebind
 mkproj b1 '{"local":"fakebind"}' null "$PROFILES"
 out=$(EN b1 --runtime fakebind --option "$OPT" 2>&1); tok=$(tokof_ "$out")
@@ -414,7 +407,7 @@ prep b2 --slug b2a --profile imgs
   && ok "binding: an option enabled with no recorded digest is refused at prepare (exit 2), as an approval that cannot be shown" || no "b2a: rc=$PREP_RC $PREP"
 { grep -q 'take the option out of each profile that selects it' <<<"$PREP" && grep -q 'then select it in the profile again' <<<"$PREP"; } \
   && ok "binding: the refusal names the whole way (the profile first: a disable is refused while a profile selects the option)" || no "b2a remedy: $PREP"
-# and the way it names works as written: the profile lets go, disable, enable, the profile selects it again
+# the way the refusal names works as written
 "$DA" project set b2 profiles.imgs.options '[]' >/dev/null 2>&1
 out=$(DIS b2 --runtime fakebind --option "$OPT" 2>&1); tok=$(tokof_ "$out")
 DIS b2 --runtime fakebind --option "$OPT" --plan "$tok" --approved "stop it" >/dev/null 2>&1
@@ -424,7 +417,7 @@ EN b2 --runtime fakebind --option "$OPT" --plan "$tok" --approved "$PHRASE" >/de
 prep b2 --slug b2b --profile imgs
 { [ "$PREP_RC" = 0 ] && [ -n "$(line RUN_OPTIONS)" ]; } && ok "binding: the four steps the refusal names approve it again, and a run is prepared" || no "b2b: rc=$PREP_RC $PREP"
 
-# --- web_search: an option a read-only run may get (its classes name read-only), with its phrase in the plan, the prepare output and the task block
+# --- web_search: an option a read-only run may get (its classes name read-only)
 WOPT=web_search
 WPHRASE='hosted web search sends queries outside the sandbox'
 mkfake fakeweb
@@ -444,7 +437,7 @@ EN w1 --runtime fakeweb --option "$WOPT" --plan "$tok" --approved "yes, go ahead
 EN w1 --runtime fakeweb --option "$WOPT" --plan "$tok" --approved "yes: $WPHRASE, for the research profile" >"$T/o" 2>"$T/e"; rc=$?
 { [ "$rc" = 0 ] && [ "$(opts_of w1)" = '{"local":{"fakeweb":["web_search"]}}' ]; } && ok "web_search: words that carry the phrase enable it" || no "web_search enable: rc=$rc $(cat "$T/e")"
 "$DA" project validate w1 >/dev/null 2>&1 && ok "validate: a reviewer profile that selects web_search is valid" || no "validate w1: $("$DA" project validate w1 2>&1)"
-# a reviewer profile that selects image_generation beside it is not (the answers are edited by hand: the verbs refuse to store them)
+# the answers are edited by hand: the verbs refuse to store them
 jq '.profiles.wimg = {base: "reviewer", tier: "balanced", options: ["web_search", "image_generation"]}' "$T/c/projects/w1.json" > "$T/w1.json" && mv "$T/w1.json" "$T/c/projects/w1.json"
 out=$("$DA" project validate w1 2>&1); rc=$?
 { [ "$rc" = 1 ] && grep -q 'profiles.wimg.options: the profile is on the base reviewer, a read-only run, which never gets a run option whose declaration names no read-only class (image_generation)' <<<"$out" \
@@ -466,7 +459,7 @@ prep w1 --slug w1b --role review --profile rev
 out=$("$DA" local run "$RUN" 2>&1); rc=$?
 { [ "$PREP_RC" = 0 ] && ! grep -q RUN_OPTIONS <<<"$PREP" && [ "$rc" = 0 ] && [ "$(toml_json "$RUN/home/.codex/config.toml")" = "$(jq -cS . <<<"$BASE")" ] \
   && [ "$(jq -r .web_search <<<"$BASE")" = disabled ]; } && ok "run config: a read-only run of a profile that selects none keeps web_search disabled" || no "run rev: rc=$PREP_RC/$rc $PREP $out"
-# the audit line comes before the run exists: when it cannot be written, nothing is registered and nothing is left (fail closed)
+# the audit line comes before the run exists: when it cannot be written, nothing is registered and nothing is left
 regn=$(wc -l < "$T/s/local-runs.jsonl"); before=$(made)
 mv "$T/s/audit.log" "$T/s/audit.log.keep" && mkdir "$T/s/audit.log"
 prep w1 --slug w1x --role review --profile res
@@ -474,7 +467,7 @@ rmdir "$T/s/audit.log" && mv "$T/s/audit.log.keep" "$T/s/audit.log"
 { [ "$PREP_RC" = 1 ] && grep -q 'could not append to the audit log' <<<"$PREP" && grep -q 'nothing was registered' <<<"$PREP" \
   && [ -z "$RUN" ] && [ "$(wc -l < "$T/s/local-runs.jsonl")" = "$regn" ] && [ "$(made)" = "$before" ]; } \
   && ok "audit: a read-only run whose option audit line cannot be written is not made and not registered (fails closed)" || no "audit fail-closed: rc=$PREP_RC regn=$regn/$(wc -l < "$T/s/local-runs.jsonl") made=$before/$(made) $PREP"
-# image_generation stays for write runs only: a read-only profile that selects it beside web_search is refused (the answers are edited by hand: validate refuses them)
+# image_generation is for write runs only (the answers are edited by hand: validate refuses them)
 ro_set w1 fakeweb '["web_search","image_generation"]'
 before=$(made)
 prep w1 --slug w1c --role review --profile wimg

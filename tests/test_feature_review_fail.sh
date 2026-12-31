@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
-# `qargi feature review` when something goes wrong on the way: a reviewer that dies or leaves no report and a head that moves meanwhile leave no mark, say
-# what to do, and the same command goes on.
-# Offline, scratch homes only (tests/feature_review_setup.sh). Run: tests/test_feature_review_fail.sh
+# `qargi feature review` when something goes wrong on the way: a reviewer that dies or leaves no report and a head that moves meanwhile leave no mark,
+# and the same command goes on.
 set -u
 cd "$(dirname "$0")/.." || exit 1
 fail=0 rc=0

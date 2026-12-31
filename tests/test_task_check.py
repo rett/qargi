@@ -1,17 +1,16 @@
 #!/usr/bin/env python3
-"""lib/task_check.py: the DONE of a run on the tip of its task branch, in the step sandbox: the verdicts, the record, what a stop or a missing sandbox
-leaves, and which runs a merge asks for. The classes that start the sandbox are skipped, saying why, where this host cannot set one up.
-Run: python3 tests/test_task_check.py"""
+"""lib/task_check.py: the DONE of a run on the tip of its task branch, in the step sandbox: the verdicts, the record, what a stop or a missing
+sandbox leaves, and which runs a merge asks for."""
 import os
 REQUIRE = os.environ.get("QARGI_TEST_REQUIRE_SANDBOX") == "1"
-import hermetic  # noqa: E402,F401  (before anything else: scrubs the caller's environment)
-import argparse, json, shutil, signal, socket, subprocess, sys, tempfile, time, unittest, unittest.mock  # noqa: E401
+import hermetic  # before anything else: scrubs the caller's environment
+import argparse, json, shutil, signal, socket, subprocess, sys, tempfile, time, unittest, unittest.mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "lib"))
-import done_words  # noqa: E402
-import gate_sandbox as G  # noqa: E402
-import task_check as T  # noqa: E402
+import done_words
+import gate_sandbox as G
+import task_check as T
 
 GIT = ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false"]
 
@@ -115,7 +114,7 @@ class Verdicts(Base):
                      os.path.join(ROOT, "docs/flow/task-check.md")):
             self.assertIn(text, self.said)
         first = self.record("echo a-line-of-the-check; exit 7")
-        self.assertEqual(self.check(run, QARGI_BWRAP="/bin/false"), 1)                 # a run would end in 3
+        self.assertEqual(self.check(run, QARGI_BWRAP="/bin/false"), 1)  # a run would end in 3
         self.assertIn("a fail is final for this tree, so nothing was run", self.said)
         self.assertEqual(self.record("echo a-line-of-the-check; exit 7"), first)
 
@@ -140,7 +139,7 @@ class Verdicts(Base):
             return self.check("", commit, "--done", done, "--branch", branch, *more)
         self.assertEqual(hand("false", self.tip), 1, self.said)
         new = self.commit("a fix", {"tracked.txt": "fixed\n"})
-        for branch in ("agent/x", "agent/other"):                                      # by the name, and by the commit under another name
+        for branch in ("agent/x", "agent/other"):  # by the name, and by the commit under another name
             self.assertEqual(hand("true", new, branch=branch), 3, self.said)
             self.assertIn("false failed on this branch before", self.said)
         self.assertIsNone(self.record("true", new))
@@ -152,7 +151,7 @@ class Verdicts(Base):
         with unittest.mock.patch.dict(os.environ, self.env):
             for branch in ("agent/x", "feature/f"):
                 self.assertEqual(T.problems(repo, self.base, new, branch, "app", box), [("replaced", "agent/x", "agent/x", text)])
-        self.git("checkout", "-q", self.base)                                          # an old branch of the same name, whose work is in the base
+        self.git("checkout", "-q", self.base)  # an old branch of the same name, whose work is in the base
         self.git("checkout", "-q", "-B", "later", new)
         later = self.commit("later", {"tracked.txt": "later\n"})
         self.assertEqual(self.check("", later, "--done", "test -s tracked.txt", "--base", new), 0, self.said)
@@ -192,7 +191,7 @@ class Verdicts(Base):
         view = step.call_args.args[1]
         view.home = os.path.join(self.d, "home")
         with unittest.mock.patch.object(G, "SHARED_TMP", ()), unittest.mock.patch.object(G.pwd, "getpwuid", return_value=unittest.mock.Mock(pw_dir=view.home)):
-            self.assertIn(linked, G.hidden_areas(view))                                # no hidden home or /tmp above it here
+            self.assertIn(linked, G.hidden_areas(view))  # no hidden home or /tmp above it here
 
     def test_the_command_is_run_as_a_plain_bash_line(self):
         self.assertEqual(self.check(self.run_line(done="seq 200000 | head -n 1 | grep -q 1")), 0, self.said)
@@ -231,7 +230,7 @@ class Verdicts(Base):
         self.assertIn("is not the one the owner approved", self.said)
         self.assertEqual(self.check(self.run_line(done=fail_), None, "--sandbox", new, QARGI_BWRAP="/bin/false"), 3, self.said)
         self.assertNotIn("approved", self.said)
-        self.assertEqual(self.check(run, tip, QARGI_BWRAP="/bin/false"), 0, self.said)                     # back to the first: its verdicts count again
+        self.assertEqual(self.check(run, tip, QARGI_BWRAP="/bin/false"), 0, self.said)  # back to the first: its verdicts count again
 
     def test_files_of_the_check_that_the_series_changed_are_named(self):
         self.assertEqual(self.check(self.run_line(done="bash ./tests/check.sh && test -s tracked.txt")), 0, self.said)
@@ -346,7 +345,7 @@ class NoVerdict(Base):
         for spec in ("easy", "easy@" + "0" * 64):
             self.assertEqual(self.check(run, None, "--sandbox", spec), 3, self.said)
             self.assertIn("is not the one the owner approved for this project (its sha256 is %s" % sha[:12], self.said)
-        away = os.path.join(self.d, "elsewhere")                                       # the variable of the gate moves nothing here
+        away = os.path.join(self.d, "elsewhere")  # the variable of the gate moves nothing here
         os.rename(os.path.join(self.conf, "check-record", "profiles"), away)
         self.assertEqual(self.check(run, None, "--sandbox", "easy@" + sha, CHECK_RECORD_PROFILES=away), 3, self.said)
         self.assertIn("no sandbox profile easy", self.said)
@@ -354,7 +353,7 @@ class NoVerdict(Base):
             self.profile(name)
             self.assertEqual(self.check(run, None, "--sandbox", name), 3, self.said)
             self.assertIn("%s.json has the name of a profile that is built into qargi" % name, self.said)
-        self.assertEqual(self.check(run), 3, self.said)                                 # terminal is what a project without the answer has
+        self.assertEqual(self.check(run), 3, self.said)  # terminal is what a project without the answer has
 
     def test_a_path_that_a_file_of_the_task_is_found_in(self):
         tip = self.commit("a shell", {"bash": "#!/bin/sh\nexit 0\n", "bin/bash": "#!/bin/sh\nexit 0\n"})
@@ -391,7 +390,7 @@ class NoVerdict(Base):
         self.assertIsNone(self.record("! test -e tests/check.sh"))
         subprocess.run([*GIT, "-C", part, "fetch", "-q", "--refetch", "--no-filter", "origin"], check=True, capture_output=True)
         self.assertEqual(subprocess.run([*GIT, "-C", part, "rev-list", "--objects", "--missing=print", "--no-walk", self.tip], check=True, capture_output=True,
-                                        text=True).stdout.count("?"), 0)               # the command that the text names brings them
+                                        text=True).stdout.count("?"), 0)  # the command that the text names brings them
 
     def test_the_profile_of_the_page_is_one(self):
         with open(os.path.join(ROOT, "docs/flow/task-check.md")) as f:
@@ -429,7 +428,7 @@ class NoVerdict(Base):
         os.symlink(base + ".real", base)
         self.assertEqual(self.check(run), 3, self.said)
         os.rename(base + ".real", base)
-        self.assertEqual(self.check(run), 0, self.said)                                # the same bytes in a plain file
+        self.assertEqual(self.check(run), 0, self.said)  # the same bytes in a plain file
 
 
 class Merge(Base):
@@ -493,7 +492,7 @@ class Merge(Base):
         self.git("checkout", "-q", "mine")
         fix = self.commit("a fix", {"tracked.txt": "fixed\n"})
         self.verdict(fix, "make a")
-        self.assertEqual(self.gate("feature/f", "feature/f"), [("failed", os.path.basename(run), "agent/x")])      # the fix is not in it
+        self.assertEqual(self.gate("feature/f", "feature/f"), [("failed", os.path.basename(run), "agent/x")])  # the fix is not in it
         self.assertEqual(self.gate("mine", "mine"), [])
 
     def test_the_tip_needs_the_pass_whatever_the_branch_is_called(self):
@@ -509,7 +508,7 @@ class Merge(Base):
             self.assertTrue(self.whys[0].endswith("qargi review done %s --at %s" % (next(iter(self.runs)), name)), self.whys)
         self.git("checkout", "-q", "-b", "feature/f", "develop")
         self.git("merge", "-q", "--no-ff", "-m", "by hand", "lead/x")
-        self.assertEqual(self.gate("feature/f", "feature/f"), [])                       # what follows in a feature is covered by the suite
+        self.assertEqual(self.gate("feature/f", "feature/f"), [])  # what follows in a feature is covered by the suite
         self.verdict(bad, "make a", "fail")
         self.assertEqual(self.gate("renamed", "renamed"), [("failed", run, "renamed")])
 
@@ -560,7 +559,7 @@ class Merge(Base):
         self.assertEqual(self.gate(), [("missing", "x", "agent/x")])
         self.assertIn("qargi review done --branch agent/x --done 'COMMAND'", self.whys[0])
         self.git("branch", "mine")
-        self.assertEqual(self.gate("mine", "mine"), [])                                 # no run and no task branch: nothing says that it is a task
+        self.assertEqual(self.gate("mine", "mine"), [])  # no run and no task branch: nothing says that it is a task
         self.assertEqual([n[:14] for n in self.notes], ["no task check:"])
         self.verdict(self.tip, "make a", done_from="lead")
         self.assertEqual((self.gate(), self.notes), ([], ["check named by the lead: make a"]))
@@ -593,7 +592,7 @@ class Merge(Base):
         self.git("checkout", "-q", "gone")
         self.verdict(self.commit("older", {"tracked.txt": "older\n"}), "make a", run=first, ended="2025-12-31T00:00:00Z")
         self.gate()
-        self.assertEqual([n[:14] for n in self.notes], ["another check "])                  # a pass before the failure takes nothing back
+        self.assertEqual([n[:14] for n in self.notes], ["another check "])  # a pass before the failure takes nothing back
         self.verdict(self.commit("worse", {"tracked.txt": "worse\n"}), "make a", "fail", run=first, ended="2026-01-01T06:00:00Z")
         self.verdict(self.commit("mended", {"tracked.txt": "mended\n"}), "make a", run=first, ended="2026-01-01T03:00:00Z")
         self.gate()
@@ -627,13 +626,13 @@ class Merge(Base):
         self.assertIn("make a", self.whys[0])
         after = self.commit("on top", {"other.txt": "x\n"})
         self.verdict(after, "true")
-        self.assertEqual(self.gate(), [("failed", "first", "agent/first")])               # the pass of another command, which nobody named in its place
+        self.assertEqual(self.gate(), [("failed", "first", "agent/first")])  # the pass of another command, which nobody named in its place
         self.assertIn("qargi review done --branch agent/x --done 'make a'", self.whys[0])
         self.verdict(after, "make b", branch="agent/x", replaced=[{"old": "make a", "new": "make b", "why": "gone"}])
         self.assertEqual((self.gate(), self.notes[-1]), ([], "check replaced by the lead: make a -> make b (gone)"))
         back = self.git("commit-tree", "-p", after, "-m", "back", self.tip + "^{tree}")
         self.git("checkout", "-q", "-B", "agent/x", back)
-        self.assertEqual([k for k, _, _ in self.gate()], ["failed"])                      # the content that failed, again
+        self.assertEqual([k for k, _, _ in self.gate()], ["failed"])  # the content that failed, again
 
     def test_a_replaced_check_that_passes_later_is_replaced_no_more(self):
         self.verdict(self.tip, "make b", branch="agent/x", replaced=[{"old": "make a", "new": "make b", "why": "gone"}])
@@ -642,7 +641,7 @@ class Merge(Base):
         after = self.commit("a fix", {"tracked.txt": "fixed\n"})
         self.verdict(after, "make a", box=("mine", "0" * 64))
         self.gate("feature/f")
-        self.assertEqual(self.notes, ["check replaced by the lead: make a -> make b (gone)"])     # a pass in another profile is none
+        self.assertEqual(self.notes, ["check replaced by the lead: make a -> make b (gone)"])  # a pass in another profile is none
         self.verdict(after, "make a")
         self.assertEqual((self.gate("feature/f"), self.notes), ([], []))
 

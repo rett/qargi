@@ -1,10 +1,5 @@
 #!/usr/bin/env bash
-# The lines of the ref journal ($QARGI_STATE/ref-journal.jsonl) whose repo is of the older form: before the journal was keyed by the common Git directory, its
-# writers wrote the resolved path of the project's checkout (repo.path). Every reader takes such a line as one of this repository while the path is a work tree
-# of it today (lib/journal_keys.py): local verify and local clean of a run prepared before, the deletion steps of feature finish and branch prune, ref note,
-# ref record --deleted and lib/merged.py. A line of another repository is never read: a clone at another path, a repository nested in the work tree, a path
-# that the other merely starts with, a path that is gone, a bare repository's parent, a symlink as it was written; nor when git's own variables (GIT_DIR, as in
-# an alias or a hook) name this repository while another stands at the path. Run: bash tests/test_journal_keys.sh
+# The lines of the ref journal whose repo is of the older form: the resolved path of the project's checkout, not the common Git directory.
 set -u
 cd "$(dirname "$0")/.." || exit 1
 ROOT=$PWD
@@ -26,11 +21,11 @@ git -C "$A" add -A && git -C "$A" commit -q -m base && git -C "$A" branch develo
 git -C "$A" checkout -q -b parked
 jq -n --arg p "$A" '{schema:1, project:"app", methodology:"gitflow", repo:{url:"https://github.com/acme/app", path:$p, long_lived:["master","develop"]}, test_command:"true"}' > "$T/c/projects/app.json"
 F="$DA feature"
-C=$(readlink -f "$A/.git"); RA=$(readlink -f "$A")   # the key of today, and the one the writers wrote before
+C=$(readlink -f "$A/.git"); RA=$(readlink -f "$A")   # the key of today, and the older one
 sha() { git -C "$A" rev-parse -q --verify "$1" 2>/dev/null || echo "$Z"; }
 jn() { if [ -f "$J" ]; then wc -l < "$J"; else echo 0; fi; }
 jhas() { [ -f "$J" ] && jq -Rc --arg r "$1" --arg o "$2" --arg n "$3" 'fromjson? | select((.ref | endswith($r)) and .old == $o and .new == $n)' "$J" | grep -q .; }
-# gitstep REF-SUFFIX OLD NEW: the journal holds a step OLD -> NEW of that local branch that a deleting verb wrote for a commit made with git
+# REF-SUFFIX OLD NEW: the journal holds a step OLD -> NEW of that local branch that a deleting verb wrote for a commit made with git
 gitstep() { jq -Re --arg r "$1" --arg o "$2" --arg n "$3" 'fromjson? | select((.ref | endswith($r)) and .old == $o and .new == $n and ((.why // "") | test("with git")) and (has("remote") | not))' "$J" >/dev/null 2>&1; }
 mkrun() { $DA local prepare --done true --repo "$A" --base "${2:-develop}" --slug "$1" --scratch "$T/scr" | sed -n 's/^RUN=//p'; }
 fresh() {
@@ -48,11 +43,11 @@ byhand() { # branch file: a commit on the branch, made with git
   echo "$2" > "$w/$2"; git -C "$w" add -A; git -C "$w" commit -q -m "by hand: $2"; git -C "$A" worktree remove --force "$w"
 }
 approve() { local p t; p=$("$@" 2>&1); printf '%s\n' "$p" > "$T/plan"; t=$(tok <<<"$p"); [ -n "$t" ] || { printf '%s\n' "$p"; return 1; }; "$@" --plan "$t" --approved go 2>&1; }
-# oldform: every line of the journal so far as the writers wrote it before the journal was keyed by the common directory: repo is the resolved checkout
+# every line of the journal so far in the older form
 oldform() { jq -c --arg c "$C" --arg a "$RA" 'if .repo == $c then .repo = $a else . end' "$J" > "$J.new" && mv "$J.new" "$J"; }
 newlines() { jq -r --arg c "$C" 'select(.repo == $c) | .ref' "$J" | wc -l; }
 
-# --- a run prepared before: a finish journaled in the older form, then one journaled today; the chain of develop runs through both
+# --- a finish journaled in the older form, then one journaled today: the chain of develop runs through both
 $F start ka >/dev/null 2>&1; task agent/ka1 ka1.txt one; $F merge ka agent/ka1 >/dev/null 2>&1 || no "(setup) merge ka"
 git -C "$A" branch -D agent/ka1 >/dev/null; $F verify ka >/dev/null 2>&1 || no "(setup) verify ka"
 R1=$(fresh r-verify); R2=$(fresh r-clean); d0=$(sha develop)
@@ -76,7 +71,7 @@ echo '{}' > "$R2/out/manifest.json"; out=$($DA local clean "$R2" 2>&1); rc=$?
   && grep -q "accepted, the lead's own move: feature/ka deleted by qargi feature finish" <<<"$out"; } \
   && ok "plain local clean of a run prepared before accepts the same moves and names them" || no "clean across the two forms: rc=$rc $out"
 
-# --- the deletion steps: lines of the older form are the branch's own, so the steps they hold are not journaled again as made with git, and those after them are
+# --- the deletion steps: those that lines of the older form hold are not journaled again as made with git
 $F start kc >/dev/null 2>&1; c0=$(sha feature/kc)
 task agent/kc1 kc1.txt one; task agent/kd1 kd1.txt one; $DA ref note agent/kc1 agent/kd1 >/dev/null 2>&1 || no "(setup) note agent/kc1 and agent/kd1"
 k0=$(sha agent/kc1); kd0=$(sha agent/kd1)
@@ -86,7 +81,7 @@ task agent/kf kf.txt one; $DA ref note agent/kf >/dev/null 2>&1 || no "(setup) n
 oldform
 R3=$(fresh r-steps)
 byhand agent/kd1 kd2.txt; kd1=$(sha agent/kd1)
-w=$(mktemp -d "$T/w.XXXXXX"); git -C "$A" worktree add -q "$w" feature/kc   # the lead merges agent/kd1 into the feature with git: no line of today for feature/kc
+w=$(mktemp -d "$T/w.XXXXXX"); git -C "$A" worktree add -q "$w" feature/kc   # merged with git: no line of today for feature/kc
 git -C "$w" merge -q --no-ff -m "merged by hand" agent/kd1 || no "(setup) merge agent/kd1 by hand"; git -C "$A" worktree remove --force "$w"
 c2=$(sha feature/kc); $F verify kc >/dev/null 2>&1 || no "(setup) verify kc"
 n=$(jn); out=$(approve $F finish --without-review kc) || no "(setup) finish kc: $out"; plan=$(cat "$T/plan")
@@ -123,7 +118,7 @@ jq -nc --arg r "$RA" --arg n "$hc" '{verb:"review:apply", repo:$r, ref:"refs/hea
 python3 -I "$ROOT/lib/merged.py" "$A" "$dv" --state "$T/ms" --branch agent/m; rc=$?
 [ $rc = 1 ] && ok "merged.py takes the tip of a review apply journaled in the older form over the run's own" || no "merged.py ignored the older review apply: rc=$rc"
 
-# --- the advice of local clean for a branch rewritten by hand (rewrite_hint, taken from lib/local.sh) reads a review apply of the older form
+# --- the advice of local clean for a branch rewritten by hand reads a review apply of the older form
 { sed -n '/^git_common() {/,/^}/p; /^journal_old_keys() {/,/^}/p; /^JOURNAL_REPO_JQ=/p' "$ROOT/lib/lib.sh"; sed -n '/^jq_exact() {.*}$/p; /^rewrite_hint() {/,/^}/p' "$ROOT/lib/local.sh"; } > "$T/rh.sh"
 rx=$(hand develop); ry=$(git -C "$A" commit-tree -p develop -m "reworded by hand" "develop^{tree}"); git -C "$A" branch agent/rw "$ry"
 hint() { jq -nc --arg r "$1" --arg n "$rx" '{verb:"review:apply", repo:$r, ref:"refs/heads/agent/rw", old:"", new:$n}' > "$T/ms/ref-journal.jsonl"
@@ -137,7 +132,7 @@ keys() { python3 -I "$ROOT/lib/journal_keys.py" old "$1"; }
 git clone -q "$A" "$T/app2"; git init -q "$A/nested"; git -C "$A/nested" commit -q --allow-empty -m n
 ln -s "$A" "$T/link"; git -C "$A" worktree add -q --detach "$T/wt" develop; WT=$(readlink -f "$T/wt")
 git -C "$T/origin.git" worktree add -q --detach "$T/bwt" develop; BWT=$(readlink -f "$T/bwt")
-# has KEYS PATH: the JSON array KEYS holds PATH
+# KEYS PATH: the JSON array KEYS holds PATH
 has() { jq -e --arg p "$2" 'index([$p]) != null' <<<"$1" >/dev/null; }
 ka=$(keys "$A")
 has "$ka" "$RA" && has "$ka" "$WT" && ! has "$ka" "$C" && ! has "$ka" "$RA/nested" && [ "$(keys "$T/link")" = "$ka" ] && [ "$(keys "$T/wt")" = "$ka" ] \
@@ -157,7 +152,7 @@ git init -q --separate-git-dir "$T/sep.gitdir" "$T/sep"; git -C "$T/sep" commit 
   && ok "a main work tree whose Git directory lies elsewhere, which git worktree list names by that directory, is a key" || no "keys of a separate Git directory: $(keys "$T/sep")"
 keys "$T/none" >/dev/null 2>&1; [ $? = 1 ] && [ -z "$(keys "$T/none" 2>/dev/null)" ] && ok "a directory that is no repository has no keys (exit 1)" || no "keys of no repository"
 
-# --- a foreign line never explains a move: the hand move of zz, then lines that would explain it, keyed by other repositories
+# --- a foreign line never explains a move
 git -C "$A" branch zz develop; R4=$(fresh r-foreign); z0=$(sha zz); z1=$(hand zz); git -C "$A" update-ref refs/heads/zz "$z1" "$z0"
 for r in "$(readlink -f "$T/app2")" "$RA/nested" "$T/link" "$T" "$(readlink -f "$T/origin.git")/.." "$RA/" "$WT"; do
   jq -nc --arg r "$r" --arg o "$z0" --arg n "$z1" --argjson e "$(date +%s)" '{epoch:$e, verb:"feature:merge", project:"app", repo:$r, ref:"refs/heads/zz", old:$o, new:$n}' >> "$J"
@@ -170,15 +165,15 @@ out=$($DA local verify "$R4" 2>&1); rc=$?
 [ $rc = 0 ] && grep -q "zz moved by qargi feature merge" <<<"$out" && ok "and accepts it from the line of this repository's work tree" || no "own old line: rc=$rc $out"
 git -C "$A" worktree prune; git -C "$T/origin.git" worktree remove --force "$T/bwt"
 
-# --- the caller's environment names a repository (GIT_DIR and its like), as git's own does for an alias or a hook that runs in a linked work tree: a listed path
-# is still judged by what stands there. $CW is the path of a linked work tree removed by hand, which git still lists, and holds a clone of the repository now
+# --- the caller's environment names a repository (GIT_DIR and its like), as git does for an alias or a hook: a listed path is still judged by what
+# stands there
 git -C "$A" worktree add -q --detach "$T/lw" develop; LW=$(readlink -f "$T/lw")
 git -C "$A" worktree add -q --detach "$T/cw" develop; CW=$(readlink -f "$T/cw"); rm -rf "$T/cw"; git clone -q "$A" "$T/cw"
-# oldline REPO REF OLD NEW: a line of the older form
+# REPO REF OLD NEW: a line of the older form
 oldline() { jq -nc --arg r "$1" --arg f "refs/heads/$2" --arg o "$3" --arg n "$4" --argjson e "$(date +%s)" '{epoch:$e, verb:"feature:merge", project:"app", repo:$r, ref:$f, old:$o, new:$n}' >> "$J"; }
 git -C "$A" config alias.q "!$DA"; git -C "$A" config alias.showdir '!printf "%s\n" "${GIT_DIR:-}"'
 alias_q() { git -C "$LW" q "$@"; }
-hook_q() { # the same from a pre-commit hook of a commit in the linked work tree; the hook fails, so nothing is committed. Its exit status is qargi's
+hook_q() {   # the same from a pre-commit hook of a commit in the linked work tree; the hook fails, so nothing is committed. Its exit status is qargi's
   { printf '#!/usr/bin/env bash\nprintf "%%s\\n" "${GIT_DIR:-}" > %q\n' "$T/hook.dir"; printf '%q ' "$DA" "$@"; printf '\necho "$?" > %q; exit 1\n' "$T/hook.rc"; } > "$A/.git/hooks/pre-commit"
   chmod 755 "$A/.git/hooks/pre-commit"; rm -f "$T/hook.rc"
   git -C "$LW" commit -q --allow-empty -m "from a hook" 2>&1; rm -f "$A/.git/hooks/pre-commit"; return "$(cat "$T/hook.rc" 2>/dev/null || echo 99)"
@@ -200,7 +195,7 @@ for c in "ch hook_q" "cv vars_q"; do
   read -r r how <<<"$c"; out=$($how local clean "${RE[$r]}" 2>&1); rc=$?
   [ $rc = 1 ] && [ -d "${RE[$r]}" ] && ! grep -q "accepted, the lead's own move" <<<"$out" && ok "plain clean ($how) refuses it as well and keeps the run" || no "clean ($how) of a foreign line: rc=$rc $out"
 done
-# envkeys VAR=VALUE...: the keys of the repository, asked with these variables
+# VAR=VALUE...: the keys of the repository, asked with these variables
 envkeys() { env "$@" python3 -I "$ROOT/lib/journal_keys.py" old "$A"; }
 for e in "GIT_DIR=$C" "GIT_DIR=$C/worktrees/lw" "GIT_COMMON_DIR=$C" "GIT_DIR=$C GIT_WORK_TREE=$CW" "GIT_DIR=$C/worktrees/cw GIT_COMMON_DIR=$C"; do
   read -ra ev <<<"$e"; ka=$(envkeys "${ev[@]}")

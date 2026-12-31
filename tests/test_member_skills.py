@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Managed member snapshots through public offline prepare/run/verify paths."""
-import hermetic  # noqa: F401
+import hermetic
 import json
 import fcntl
 import hashlib
@@ -32,9 +32,7 @@ from attempt_fixture import attempt
 
 TOKEN = '.qargi-generation'     # the file prepare leaves in a run's TMP (attempts.TMP_TOKEN)
 
-# Front matter outside the plain subset member_skills reads whole, in which a full YAML reader finds the name fixture: the seven forms of the
-# second review first (an escaped key, a complex key, a merge key, an alias value, an escape in a double-quoted value, a tag or an anchor on the
-# key, an escaped line fold), then forms the reader once took apart itself.
+# front matter outside the plain subset member_skills reads whole, in which a full YAML reader finds the name fixture
 NOT_PLAIN = {
     'an escaped key': '---\n"n\\x61me": fixture\n---\n',
     'a key with a unicode escape': '---\n"n\\u0061me": fixture\n---\n',
@@ -407,8 +405,8 @@ class MemberSkills(unittest.TestCase):
                 {l.split()[2].rstrip(':') for l in lines if l.startswith('skipped skill ')}, p.stderr)
 
     def test_mixed_project_selects_by_the_runs_runtime_in_both_directions(self):
-        # A security property: a selection made by the project's own runtime would hand a run on the other runtime the instructions written
-        # for the own one, and withhold its own.
+        # a security property: a selection made by the project's own runtime would hand a run on the other runtime the instructions written for the own
+        # one
         for own, extra in (('claude-code', 'cmdone'), ('cmdone', 'claude-code')):
             with self.subTest(own=own, extra=extra):
                 mixed_project(self, own, extra)
@@ -436,7 +434,7 @@ class MemberSkills(unittest.TestCase):
                     self.assertEqual({p.split('/')[0] for p in self.transcript()}, MIXED_WANT['cmdone'])
                     self.assertIn('member skills: delivered to its runs', self.effective('--runtime', 'cmdone')[2])
                 else:
-                    # today a run on an extra runtime is given none (freeze); its selection is still by its own runtime
+                    # a run on an extra runtime is given none (freeze); its selection is still by its own runtime
                     self.assertIn('member skills: none delivered on an extra runtime', self.effective('--runtime', 'cmdone')[2])
 
     def test_effective_runtime_refusals(self):
@@ -570,8 +568,7 @@ class MemberSkills(unittest.TestCase):
                 MS.collect(str(tree))
             shutil.rmtree(tree)
             tree.mkdir(mode=0o700)
-        # Each pack passes the canonical 2 MB/100-file review and the 16 MiB
-        # collector individually; the ninth exceeds the shared byte budget.
+        # each pack passes the 2 MB/100-file review and the 16 MiB collector; the ninth exceeds the shared byte budget
         for i in range(9):
             p = self.pack('bytes' + str(i))
             (p / 'reference.txt').write_text('support text\n' * 73_000)
@@ -657,7 +654,7 @@ class MemberSkills(unittest.TestCase):
         self.answers['packs']['member_skills'] = False
         self.save_answers()
         self.cmd('project', 'set', 'demo', 'budget_cents', '200')
-        # Whole-file unchanged/removal can narrow; addition or boolean change cannot.
+        # whole-file unchanged/removal can narrow; addition or boolean change cannot
         file = self.root / 'answers.json'
         file.write_text(json.dumps(self.answers))
         self.cmd('project', 'init', 'demo', '--answers', file, '--force')
@@ -678,7 +675,7 @@ class MemberSkills(unittest.TestCase):
 
     def test_a_mode_change_is_drift_once_the_approval_binds_the_bit(self):
         """A record with exec binds which files are executable: the snapshot's copy keeps the bit, so a chmod after the approval no longer
-        qualifies. A record without exec was approved on the bytes alone, and its modes are delivered as the library has them."""
+        qualifies."""
         self.configure()
         p = self.pack('fixture')
         script = p / 'run.sh'
@@ -713,8 +710,7 @@ class MemberSkills(unittest.TestCase):
         (p / 'SKILL.md').write_text('no front matter')
         self.seal(p)
         self.assertIn('review', self.cmd('packs', 'member-skills', 'demo', '--enable', code=2))
-        # the canonical review reads the front matter strictly (lib/skill_meta.py): another name, an unquoted ': ' and a description only the body
-        # holds fail it before the snapshot's own front matter check is reached
+        # the canonical review (lib/skill_meta.py) fails these before the snapshot's own front matter check is reached
         for md in ('---\nname: different\ndescription: Valid description\n---\nText.\n',
                    '---\nname: fixture\ndescription: Use for: a fixture\n---\nText.\n',
                    '---\nname: fixture\n---\ndescription: Valid description\n'):
@@ -726,14 +722,14 @@ class MemberSkills(unittest.TestCase):
             self.assertIn('unsupported', self.cmd('packs', 'member-skills', 'demo', '--enable', code=2))
 
     def test_a_pack_with_a_nested_skill_md_refuses_the_snapshot_and_delivers_nothing(self):
-        # the pack holds the bytes its approval covers, so only the rule (packs_check.nested_skill_md) stops it, at every read of the selection
+        # the pack holds the bytes its approval covers, so only the rule (packs_check.nested_skill_md) stops it
         self.configure()
         p = self.pack('fixture')
-        self.prepare('--role', 'review')                      # a SKILL.md only at the top: delivered
+        self.prepare('--role', 'review')  # a SKILL.md only at the top: delivered
         self.cmd('local', 'run', self.run)
         self.assertIn('fixture/SKILL.md', self.transcript())
         self.assertIn('fixture', self.cmd('packs', 'member-skills', 'demo', '--enable'))
-        self.prepare('--role', 'build')                       # prepared before the pack changed, run after
+        self.prepare('--role', 'build')  # prepared before the pack changed, run after
         prepared = self.run
         (p / 'inner').mkdir()
         (p / 'inner' / 'SKILL.md').write_text('---\nname: inner\ndescription: A skill no list names\n---\nHidden.\n')
@@ -931,8 +927,7 @@ class MemberSkills(unittest.TestCase):
         self.cmd('local', 'verify', self.run)
 
     def versioned(self, version='exit0'):
-        """The command runtime of the fixture asked for its version: dispatch.version_argv is --version, and the stub prints a version line (exit0), prints
-        nothing and exits 1 (exit1) or prints nothing (empty) when it is given that argument; any other call is the member as before."""
+        """The stub prints a version line (exit0), prints nothing and exits 1 (exit1) or prints nothing (empty) when it is asked for its version."""
         doc = self.definitions['cmdone']
         doc['dispatch']['version_argv'] = ['--version']
         self.install('cmdone', doc)
@@ -960,14 +955,14 @@ class MemberSkills(unittest.TestCase):
         self.assertEqual(record['skills'], dict(destination=os.path.join(os.path.realpath(self.run), 'home/.fake/skills'),
                                                 manifest_sha256=self.ref()['sha256'], skills=[dict(name='fixture', approved=approved)]))
         self.assertEqual(self.digest(Path(self.store.path) / 'skills.json'), record['skills']['manifest_sha256'])
-        pin = self.pins['cmdone']                                # the run starts the owner's pinned program, with the script that hands over to exe
+        pin = self.pins['cmdone']  # the run starts the owner's pinned program, with the script that hands over to exe
         self.assertEqual(record['client'], dict(executable=pin['program'], sha256=self.digest(pin['program']), argv=['--version'], version='qfake 3.1.4 (fixture)',
                                                 source='answer', prefix=[pin['script']['path']], chain=[], passed=[], notes=[]))
         self.assertTrue(exe.is_file())
         self.assertEqual(record['catalog_settings'], dict(omit_skill_descriptions='unset', compress_skill_paths='unset'))
         self.assertEqual(record['transcript_sha256'], self.digest(self.run / 'out/transcript'))
         self.assertEqual(record['report_sha256'], self.digest(self.run / 'out/report.md'))
-        self.assertNotIn('Read the supporting reference', json.dumps(record))      # names and hashes, never a content
+        self.assertNotIn('Read the supporting reference', json.dumps(record))  # names and hashes, never a content
         self.cmd('local', 'verify', self.run)
 
     def test_a_run_without_delivery_has_no_skills_key_and_no_client_version_without_a_version_argv(self):
@@ -976,8 +971,8 @@ class MemberSkills(unittest.TestCase):
         self.prepare('--role', 'review')
         self.cmd('local', 'run', self.run)
         record = self.dispatch_record()
-        self.assertNotIn('skills', record)                       # absent, not an empty list
-        # the client record says which program the ladder resolved (here the owner's pin), and asks no version without a version_argv
+        self.assertNotIn('skills', record)  # absent, not an empty list
+        # which program the ladder resolved (here the owner's pin)
         pin = self.pins['cmdone']
         self.assertEqual(record['client'], dict(executable=pin['program'], sha256=pin['sha256'], source='answer', prefix=[pin['script']['path']],
                                                 chain=[], passed=[], notes=[]))
@@ -996,7 +991,7 @@ class MemberSkills(unittest.TestCase):
                 self.assertEqual(record['outcome'], 'ok')
                 self.assertEqual(record['client']['version'], None)
                 self.assertIn(reason, record['client']['reason'])
-                self.assertEqual(record['client']['executable'], self.pins['cmdone']['program'])     # the pinned program, which hands over to exe
+                self.assertEqual(record['client']['executable'], self.pins['cmdone']['program'])  # the pinned program, which hands over to exe
                 self.assertTrue(exe.is_file())
                 self.assertIn('skills', record)
                 self.cmd('local', 'verify', self.run)
@@ -1005,13 +1000,13 @@ class MemberSkills(unittest.TestCase):
         self.configure()
         self.pack('fixture')
         exe = self.versioned()
-        program = Path(self.pins['cmdone']['program'])           # the run starts the owner's pinned program (a native bash), which hands over to exe
+        program = Path(self.pins['cmdone']['program'])
         before = self.digest(program)
         self.prepare('--role', 'review')
         self.cmd('local', 'run', self.run)
         self.assertEqual(self.dispatch_record()['client']['sha256'], before)
         self.assertRegex(before, '^[0-9a-f]{64}$')
-        # another program has another hash, so the field says which executable the run started: here the owner pins a native python3 with a copy of exe as its script
+        # another program has another hash, so the field says which executable the run started
         exe.write_text(exe.read_text() + '# another file\n')
         self.pin_python('cmdone', exe.name)
         self.save_answers()
@@ -1073,7 +1068,7 @@ class MemberSkills(unittest.TestCase):
         # The approval plan, the frozen snapshot, the SKILLS: line and dispatch.json name the same skills with the same approval hashes.
         self.configure()
         packs = {name: self.pack(name) for name in ('second', 'fixture')}
-        self.pack('other-client', compatible=['cmdtwo'])          # linked, not compatible with the run's runtime: in none of the four
+        self.pack('other-client', compatible=['cmdtwo'])  # linked, not compatible with the run's runtime
         approved = {name: json.loads((p / '.pack.json').read_text())['sha256'] for name, p in packs.items()}
         plan = next(r for r in MS.gate('demo', True)['roles'] if r['role'] == 'review')
         in_plan = MS.chosen(plan)
@@ -1113,7 +1108,7 @@ class MemberSkills(unittest.TestCase):
                 self.assertIn('cannot initialize prepared authority', out)
                 self.assertEqual(self.made(), was)
                 shim.unlink()
-                self.prepare_task('--role', 'review')                 # the same links twice: one selection
+                self.prepare_task('--role', 'review')  # the same links twice: one selection
                 self.assertEqual(self.skills_lines(), ['SKILLS: ' + ', '.join(n for n, _ in MS.chosen(
                     json.loads((Path(self.store.path) / 'skills.json').read_text())['facts']))])
         # the freeze refuses a selection prepare did not make, and one prepare made when it selects none
@@ -1184,11 +1179,7 @@ class MemberSkills(unittest.TestCase):
         return self.git('rev-parse', 'HEAD').strip()
 
     def test_a_same_named_checkout_skill_is_refused_however_it_is_committed(self):
-        # The collision refusal reads what a client could list, not one form of it: a quoted key, a quoted value, a byte-order mark, a comment
-        # after the value, another case, a nested skill directory and the front matter of a nested SKILL.md all name the selected pack. A link or
-        # a submodule under .agents/skills (or .agents/skills or .agents itself a link) brings what the commit does not hold, so beside a selection
-        # it refuses: a linked SKILL.md or a linked entry directory could otherwise give a managed skill's name unseen. So does front matter
-        # outside the plain subset the reader reads whole (NOT_PLAIN): a full YAML reader could find the name in it where the reader does not.
+        # the refusal reads what a client could list, not one form of it: quoting, a byte-order mark, a comment, another case, nested skill directories
         self.configure()
         self.pack('fixture')
         real = {'tools/real/SKILL.md': '---\nname: fixture\ndescription: elsewhere\n---\nBody.\n'}
@@ -1221,8 +1212,7 @@ class MemberSkills(unittest.TestCase):
                                         '.agents/skills is a symbolic link'),
             'a linked .agents': ({'tools/skills/fixture/SKILL.md': real['tools/real/SKILL.md']}, {'.agents': 'tools'}, (), '.agents is a symbolic link'),
         }
-        # front matter outside the plain subset the reader reads whole, in which a full YAML reader may find the name fixture: the list is not
-        # complete and the selection beside it refuses, as for a link (the forms of the second review, then forms the reader once took apart)
+        # a full YAML reader may find the name fixture: the list is not complete, and the selection beside it refuses
         for case, text in NOT_PLAIN.items():
             unlisted['front matter with ' + case] = ({'.agents/skills/odd/SKILL.md': text}, {}, (),
                                                      '.agents/skills/odd/SKILL.md has front matter outside the plain subset')
@@ -1234,8 +1224,7 @@ class MemberSkills(unittest.TestCase):
                 self.assertIn('cannot all be listed (%s at the base)' % why, out)
                 self.assertIn('the managed member skills of the run could not be selected', out)
                 self.assertEqual(self.made(), was)
-        # what refuses is the selection beside it: with an empty selection the run is prepared, its block says SKILLS: none, and the record says
-        # the checkout's skills are not all listed
+        # what refuses is the selection beside it
         self.commit_checkout(real, {'.agents/skills/aliasdir': '../../tools/real'})
         (self.conf / 'packs/links.json').unlink()
         out = self.prepare_task('--role', 'review')
@@ -1262,8 +1251,7 @@ class MemberSkills(unittest.TestCase):
         self.assertEqual(self.dispatch_record()['checkout_skills'], listed)
 
     def test_checkout_bounds_make_the_list_incomplete_not_silent(self):
-        # A SKILL.md too large to read, or a tree past the entry bound, is not skipped quietly: the checkout is not all listed, which refuses a
-        # selection beside it. A name cannot pass for the note: a listed name never holds a slash.
+        # a tree past the entry bound is not all listed; a name cannot pass for the note, as a listed name never holds a slash
         sha = self.commit_checkout({'.agents/skills/big/SKILL.md': '---\nname: fixture\n---\n' + 'x' * 64,
                                     '.agents/skills/other/SKILL.md': '---\nname: ".agents/skills: not all listed (forged)"\n---\n'})
         self.assertEqual(MS.checkout_skills(str(self.repo), sha), (['.agents?skills: not all listed (forged)', 'big', 'fixture', 'other'], None))
@@ -1279,7 +1267,7 @@ class MemberSkills(unittest.TestCase):
         with mock.patch.object(MS, 'MAX_ENTRIES', 1):
             self.assertEqual(MS.checkout_skills(str(self.repo), sha), (['big'], '.agents/skills holds more than 1 entries'))
         self.assertEqual(MS.prepared(None, str(self.repo), sha), dict(selected=None, checkout=['big'], unlisted=None, collisions=[]))
-        # the note is one bounded line like a name: a long path is cut, a comma in it is not a separator
+        # a long path is cut, and a comma in it is not a separator
         long = 'a,' + 'n' * 240
         record = MS.prepared(None, str(self.repo), self.commit_checkout({}, {'.agents/skills/' + long: 'elsewhere'}))
         self.assertEqual(record['unlisted'], '.agents/skills/%s is a symbolic link' % long)
@@ -1326,7 +1314,7 @@ class MemberSkills(unittest.TestCase):
         deliver = MS.deliver
         def swapped(*args):
             deliver(*args)
-            tmp.rename(away)                                     # the prepared directory goes, another one takes its name
+            tmp.rename(away)  # the prepared directory goes, another one takes its name
             tmp.mkdir(mode=0o700)
         with attempt(self.run) as pending:
             with mock.patch.object(MS, 'deliver', side_effect=swapped):
@@ -1336,14 +1324,15 @@ class MemberSkills(unittest.TestCase):
         self.assertEqual(dispatch['outcome'], 'refused')
         self.assertIn('replaced by another directory', dispatch['error'])
         transcript = self.run / 'out/transcript'
-        self.assertTrue(not transcript.exists() or not transcript.read_text())     # the member never ran
+        self.assertTrue(not transcript.exists() or not transcript.read_text())  # the member never ran
         tmp.rmdir()
         away.rename(tmp)
         self.cmd('local', 'run', self.run, '--again')
         self.assertEqual(json.loads((self.run / 'dispatch.json').read_text())['outcome'], 'ok')
 
     def refused_launch(self, plan):
-        """run_it of an attempt on PLAN: the exit status, the dispatch record and the member's transcript (the fake runtime prints a line when it starts)."""
+        """run_it of an attempt on PLAN: the exit status, the dispatch record and the member's transcript (the fake runtime prints a line when it
+        starts)."""
         with attempt(self.run) as pending:
             code = R.run_it(plan, str(self.run), pending)
         dispatch = json.loads((self.run / 'dispatch.json').read_text())
@@ -1357,7 +1346,7 @@ class MemberSkills(unittest.TestCase):
         registry = self.state / 'local-runs.jsonl'
         kept, launch_tmp = registry.read_text(), R.launch_tmp
         def vanished(store, run, *args, **kwargs):
-            registry.write_text('')                          # the private registry row is gone just as the last check reads it
+            registry.write_text('')  # the private registry row is gone just as the last check reads it
             try:
                 return launch_tmp(store, run, *args, **kwargs)
             finally:
@@ -1368,7 +1357,7 @@ class MemberSkills(unittest.TestCase):
         self.assertEqual(dispatch['outcome'], 'refused')
         self.assertIn('no lifecycle record', dispatch['error'])
         self.assertIsNone(self.store.show()['attempts'][-1]['dispatch']['member'])
-        self.assertEqual(transcript, '')                     # the member never ran
+        self.assertEqual(transcript, '')
 
     def test_launch_tmp_of_a_real_run_has_no_legacy_fallback_and_a_dry_run_keeps_it(self):
         self.configure()
@@ -1388,10 +1377,9 @@ class MemberSkills(unittest.TestCase):
         self.assertEqual(R.launch_tmp(A.Store(str(self.run)), str(self.run)), tmp)
 
     def refused_generation(self, token, expect):
-        """Replace TMP by a new directory of the lead's with mode 700 and the TOKEN file in it (None: no file; a string: its content, mode 600; a function
-        of (directory, the right token): makes the entry itself), and make the identity checks see the recorded device and inode, as a filesystem that
-        recycled the inode of the removed directory would. The run is refused for the generation (EXPECT in the error), its member never starts, and with
-        the prepared directory back the same run starts."""
+        """Replace TMP by a new directory of the lead's with mode 700 and the TOKEN file in it (None: no file; a string: its content, mode 600; a
+        function of (directory, the right token): makes the entry itself), and make the identity checks see the recorded device and inode, as a
+        filesystem that recycled the inode of the removed directory would."""
         self.configure()
         self.prepare('--role', 'review')
         plan = R.build(str(self.run), 'demo', 'cmdone', 'read-only', None, None, None, None, [])
@@ -1416,10 +1404,10 @@ class MemberSkills(unittest.TestCase):
         self.assertEqual((code, dispatch['outcome']), (2, 'refused'), dispatch.get('error'))
         self.assertIn(expect, dispatch['error'])
         self.assertIsNone(self.store.show()['attempts'][-1]['dispatch']['member'])
-        self.assertEqual(transcript, '')                     # the member never ran
+        self.assertEqual(transcript, '')
         shutil.rmtree(tmp)
         away.rename(tmp)
-        self.cmd('local', 'run', self.run, '--again')        # the prepared directory back: the same run starts
+        self.cmd('local', 'run', self.run, '--again')  # the prepared directory back: the same run starts
         self.assertEqual(json.loads((self.run / 'dispatch.json').read_text())['outcome'], 'ok')
 
     def test_prepare_leaves_a_generation_token_in_tmp_and_records_its_value(self):
@@ -1457,9 +1445,9 @@ class MemberSkills(unittest.TestCase):
             real = self.root / 'token-elsewhere'
             real.write_text(right + '\n')
             real.chmod(0o600)
-            (tmp / TOKEN).symlink_to(real)                            # the right token, reached through a link
+            (tmp / TOKEN).symlink_to(real)  # the right token, reached through a link
         def pipe(tmp, right):
-            os.mkfifo(tmp / TOKEN, 0o600)                             # a writer would never come
+            os.mkfifo(tmp / TOKEN, 0o600)  # a writer would never come
         def open_mode(tmp, right):
             (tmp / TOKEN).write_text(right + '\n')
             (tmp / TOKEN).chmod(0o644)
@@ -1478,7 +1466,7 @@ class MemberSkills(unittest.TestCase):
         tmp = Path(plan['env']['TMPDIR'])
         away = tmp.with_name(tmp.name + '.away')
         tmp.rename(away)
-        tmp.symlink_to(away, target_is_directory=True)        # a link to a directory: it is one, and writable, but it is not what prepare made
+        tmp.symlink_to(away, target_is_directory=True)  # writable, but not what prepare made
         src = self.root / 'signin' / 'auth.json'
         src.parent.mkdir()
         src.write_text('{}')
@@ -1597,8 +1585,7 @@ class MemberSkills(unittest.TestCase):
                         with patch, self.assertRaises(SystemExit):
                             MS.deliver(self.store, self.store.show()['prepared'])
                     finally:
-                        # This fixture knows no Popen occurred. A killed runner
-                        # with unknown spawn membership must still refuse.
+                        # no Popen occurred here; a killed runner with unknown spawn membership must still refuse
                         self.store.end('not-started')
                 owner = Path(self.store.path) / MS.DELIVERY_RECORD
                 before = owner.read_bytes()
@@ -1615,7 +1602,7 @@ class MemberSkills(unittest.TestCase):
         shim.write_text('#!' + sys.executable + '\nimport os,sys,signal\n'
             'if len(sys.argv)>2 and sys.argv[1]=="-I" and sys.argv[2].endswith("/local_run.py"):\n'
             ' sys.path.insert(0,os.path.dirname(sys.argv[2])); import local_run as R; import member_skills as M\n'
-            ' sys.path.insert(0,' + repr(str(ROOT / 'tests')) + '); from attempt_fixture import as_run; as_run(R.PR)\n'   # the runner is this shim, not lib/local_run.py
+            ' sys.path.insert(0,' + repr(str(ROOT / 'tests')) + '); from attempt_fixture import as_run; as_run(R.PR)\n'  # the runner is this shim, not lib/local_run.py
             ' original=M.remove_staged\n'
             ' def killed(*args):\n'
             '  original(*args); os.kill(os.getpid(),signal.SIGKILL)\n'
@@ -1638,9 +1625,8 @@ class MemberSkills(unittest.TestCase):
         self.assertFalse(owner.exists())
 
     def shown_scratch(self, runtime):
-        """A scratch directory for a run of the shipped runtime that its sandbox does not hide from the member (dispatch.hidden_paths: /dev
-        for codex, which refuses a read-only run there). The test's root lies under TMPDIR, which may be such a place (a tmpfs under /dev); then a
-        directory under the test's HOME, when that is not hidden either; else the test is skipped, saying why."""
+        """A scratch directory that the shipped runtime's sandbox does not hide (dispatch.hidden_paths: /dev for codex): the test's root lies under
+        TMPDIR, which may be such a place."""
         with open(ROOT / 'lib/providers' / (runtime + '.json'), encoding='utf-8') as f:
             disp = json.load(f)['dispatch']
         if P.hidden_prefix_of(disp, str(self.root)) is None:
@@ -1659,9 +1645,9 @@ class MemberSkills(unittest.TestCase):
         self.pack('fixture')
         self.root = self.shown_scratch('codex')                 # prepare() makes the run under self.root (--scratch)
         user_home = self.root / 'user-home'
-        auth = user_home / '.codex-members/auth.json'          # the members' sign-in the shipped definition copies, never ~/.codex
+        auth = user_home / '.codex-members/auth.json'  # never ~/.codex
         auth.parent.mkdir(parents=True)
-        fixture = signin()                                     # dummy tokens: a JWT-shaped access token that lives ten days
+        fixture = signin()  # dummy tokens
         auth.write_text(fixture)
         auth.chmod(0o600)
         (auth.parent / 'config.toml').write_text('unrelated_user_setting = true\n')
@@ -1681,7 +1667,7 @@ class MemberSkills(unittest.TestCase):
             'Path(sys.argv[sys.argv.index("-o")+1]).write_text(report)\n'
             'print(json.dumps({"skills":skills,"auth_copy":True,"config_in_home":True}))\n')
         fake.chmod(0o755)
-        self.pin('codex', 'codex')               # a run of codex starts the owner's pin, never the codex further down PATH
+        self.pin('codex', 'codex')  # the owner's pin, never the codex further down PATH
         self.save_answers()
         self.prepare('--role', 'review')
         self.cmd('local', 'run', self.run)
@@ -1690,7 +1676,7 @@ class MemberSkills(unittest.TestCase):
         self.assertTrue(observed['auth_copy'] and observed['config_in_home'])
         home = self.run / 'home/.codex'
         self.assertFalse((home / 'skills').exists() or (home / 'auth.json').exists())
-        self.assertFalse((home / 'auth.json.from-run').exists())       # a private copy the member rewrote goes with the run: nothing is kept, nothing written back
+        self.assertFalse((home / 'auth.json.from-run').exists())  # a private copy the member rewrote goes with the run
         self.assertEqual(auth.read_text(), fixture)
         self.assertTrue((home / 'config.toml').is_file())
         self.cmd('local', 'verify', self.run)
@@ -1780,9 +1766,7 @@ class MemberSkills(unittest.TestCase):
 
 
 class NestedSkillFile(unittest.TestCase):
-    """One SKILL.md per skill pack, at its top folder: a client lists one below it as a skill no qargi list names. The one rule
-    (packs_check.nested_skill_md) refuses it at import, seal, check and the render, as MemberSkills shows for the member snapshot; a pack with a
-    SKILL.md only at its top passes each of them. Scratch conf and state; offline."""
+    """A client lists a SKILL.md below the top one as a skill no qargi list names."""
 
     NESTED = ('inner/SKILL.md', 'a/b/skill.md', 'c/Skill.MD')
 
@@ -1850,7 +1834,7 @@ class NestedSkillFile(unittest.TestCase):
         self.assertEqual(C.nested_skill_md_at(str(top)), [])
         self.assertEqual(C.nested_skill_md_at(str(self.source('deep', self.NESTED))), sorted(self.NESTED, key=str.encode))
         (top / 'dir.md').mkdir()
-        (top / 'ref/SKILL.md').mkdir()                # a directory of that name is no file a client opens
+        (top / 'ref/SKILL.md').mkdir()  # a directory of that name is no file a client opens
         self.assertEqual(C.nested_skill_md_at(str(top)), [])
 
     def test_import_refuses_it_and_stores_nothing(self):
@@ -1917,8 +1901,7 @@ class FrontMatterNames(unittest.TestCase):
                 (b'no front matter\nname: body\n', []),
                 (b'---\n---\nname: after\n', []),
                 (b'\n\n---\nname: after-blank-lines\n---\n', ['after-blank-lines']),
-                # common, harmless front matter the subset accepts: a list at the margin under a key other than name, a closing line with
-                # spaces after it, a key with a space in it; a name beside each is still read
+                # common, harmless front matter the subset accepts; a name beside each is still read
                 (b'---\nallowed-tools:\n- Read\n-\n- Grep\nname: after-a-list\n---\n', ['after-a-list']),
                 (b'---\nname: before-a-list\nallowed-tools:\n- Read\n---\n', ['before-a-list']),
                 (b'---\nname: closed\n---  \nBody.\n', ['closed']),
@@ -1933,27 +1916,26 @@ class FrontMatterNames(unittest.TestCase):
         for case, text in NOT_PLAIN.items():
             with self.subTest(case):
                 self.assertEqual(MS._front_names(text.encode()), ([], False))
-        for body in (b'---\n"name\\x00": x\n---\n',                         # an escape in a key, even one that is not name
+        for body in (b'---\n"name\\x00": x\n---\n',  # an escape in a key, even one that is not name
                      b"---\n'na''me': x\n---\n",                             # a doubled quote
                      b"---\nname: 'it''s'\n---\n",
                      b'---\nx: &b {name: fixture}\n<<: *b\n---\n',           # an anchor on any value, a merge of it
                      b'---\nx: fixture\nname: *a\n---\n',
                      b'---\nname: |\n  literal\n---\n',
                      b'---\nname:\n  next-line\n---\n',
-                     b'---\nname: a: b\n---\n',                               # a plain value a colon would make a mapping
+                     b'---\nname: a: b\n---\n',  # a plain value a colon would make a mapping
                      b'---\nname: "unclosed\n---\n',
                      b'---\n\tname: tab\n---\n',
                      b'---\n- name: listed\n---\n',
                      b'---\n...\nname: after-the-end\n---\n',
-                     b'---\n  ---\nname: x\n---\n',                            # a client that closes only on --- at the margin reads on
+                     b'---\n  ---\nname: x\n---\n',  # a client that closes only on --- at the margin reads on
                      b'----\nname: x\n----\n',
                      b'--- {name: fixture}\n---\n'):
             with self.subTest(body=body):
                 self.assertFalse(MS._front_names(body)[1])
         # the names read before the front matter left the subset are kept; the closing line is exactly ---
         self.assertEqual(MS._front_names(b'---\nname: first\n--- \nname: second\n---\n'), (['first'], False))
-        # a name that a plain subset form could hide is found or the front matter fails closed: a list at the margin under name (its value),
-        # a name after a closing line with spaces (a client that closes only on an exact --- reads it, in any form), a name after a list or a key with a space
+        # a name that a plain subset form could hide is found, or the front matter fails closed
         self.assertEqual(MS._front_names(b'---\nname:\n- fixture\n---\n'), ([], False))
         self.assertEqual(MS._front_names(b'---\nallowed-tools:\n- Read\nname: fixture\n---\n'), (['fixture'], True))
         self.assertEqual(MS._front_names(b'---\nmy key: x\nname: fixture\n---\n'), (['fixture'], True))
@@ -1968,7 +1950,7 @@ class FrontMatterNames(unittest.TestCase):
     def test_the_reason_names_the_skill_whose_front_matter_is_not_plain(self):
         with tempfile.TemporaryDirectory() as temporary:
             repo = Path(temporary)
-            git = lambda *a: subprocess.run(['git', '-C', str(repo), *a], check=True, capture_output=True, text=True).stdout  # noqa: E731
+            git = lambda *a: subprocess.run(['git', '-C', str(repo), *a], check=True, capture_output=True, text=True).stdout
             git('init', '-q')
             for path, text in (('.agents/skills/ok/SKILL.md', '---\nname: ok\n---\n'),
                                ('.agents/skills/odd/SKILL.md', NOT_PLAIN['a merge key']),

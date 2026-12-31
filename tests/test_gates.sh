@@ -1,9 +1,5 @@
 #!/usr/bin/env bash
-# Declared gates (the project answer gates): the check at `project set`, `feature verify` running the feature tier in order and stopping at the
-# first failure, `release verify` running the feature tier then the release tier, the run record listing each gate, test_command left alone when
-# gates are declared and used exactly as before when they are not, and the CI job scan of `release verify` (a warning per job that matches no gate
-# name, a note for a name that cannot be read, --strict refusing before anything runs).
-# Run: tests/test_gates.sh
+# Declared gates (the project answer gates), covered_by and ci.not_gates, and the coordinator label (QARGI_ACTOR).
 set -u
 cd "$(dirname "$0")/.." || exit 1
 ROOT=$PWD
@@ -39,7 +35,7 @@ devfile() { # path content: a commit on develop that adds a file
   git -C "$R" update-ref refs/heads/develop "$(git -C "$w" rev-parse HEAD)"; git -C "$R" worktree remove --force "$w"
 }
 
-# --- 1. the answer is checked when it is set
+# --- the answer is checked when it is set
 out=$($DA project set app gates '[{"name":"a","command":"true","tier":"feature"},{"name":"a","command":"true","tier":"release"}]' 2>&1); rc=$?
 [ $rc != 0 ] && grep -q 'gates\[1\].name: "a" is used twice' <<<"$out" && ! jq -e 'has("gates")' "$P" >/dev/null && ok "set refuses a repeated name, naming the entry, and changes nothing" || no "repeated name rc=$rc: $out"
 for bad in '[{"name":"","command":"true","tier":"feature"}]@@gates\[0\].name' '[{"name":"a","command":"","tier":"feature"}]@@gates\[0\].command' \
@@ -56,7 +52,7 @@ setwords '[]' >/dev/null && jq -e '.gates == []' "$P" >/dev/null && ok "an empty
 $DA project validate app >/dev/null 2>&1 && ok "project validate accepts the file" || no "validate"
 jq 'del(.gates)' "$P" > "$P.new" && mv "$P.new" "$P"
 
-# --- 2. nothing declared: test_command runs, the record has no gates (as before)
+# --- nothing declared: test_command runs, the record has no gates
 $F start plain >/dev/null 2>&1; task p1; $F merge plain agent/p1 >/dev/null 2>&1
 jq --arg c "$(g tc)" '.test_command = $c' "$P" > "$P.new" && mv "$P.new" "$P"
 : > "$LOG"
@@ -65,7 +61,7 @@ out=$($F verify plain 2>&1); rc=$?
   && ok "without gates test_command runs and no gate is mentioned or recorded" || no "plain verify rc=$rc: $out"
 out=$($F status plain 2>&1); ! grep -q 'gates:' <<<"$out" && ok "status shows no gates line" || no "plain status: $out"
 
-# --- 3. feature verify runs the feature tier in order; test_command is not also run
+# --- feature verify runs the feature tier in order; test_command is not also run
 setgates "[$(gate lint "$(g lint)" feature),$(gate unit "$(g unit)" feature),$(gate package "$(g package)" release)]"
 $F start gt >/dev/null 2>&1; task g1; $F merge gt agent/g1 >/dev/null 2>&1
 : > "$LOG"
@@ -83,8 +79,7 @@ setgates "[$(gate lint "$(g lint2)" feature),$(gate unit "$(g unit)" feature)]"
 out=$($F finish --without-review gt 2>&1); rc=$?
 [ $rc != 0 ] && grep -q 'no passing run' <<<"$out" && ok "a changed gate makes the earlier run stale" || no "stale finish rc=$rc: $out"
 
-# --- 4. the first failure stops the run; the rest is not run
-# the failing unit takes at least 1 s, so it reads 1 s or more; advice would need lint (one echo) to read 3 s, that is to take over 2 s
+# --- the first failure stops the run. The failing unit takes at least 1 s, so advice would need lint (one echo) to take over 2 s
 setgates "[$(gate lint "$(g lint)" feature),$(gate unit "sleep 1; $(g unit 1)" feature),$(gate slow "$(g slow)" feature)]"
 : > "$LOG"
 out=$($F verify gt 2>&1); rc=$?
@@ -93,8 +88,7 @@ grep -qx 'failing gate: unit' <<<"$out" && ok "the failing gate is named" || no 
 ! grep -q '^advice: gate' <<<"$out" && ok "no advice on the order when no gate before the failed one took longer" || no "advice without a slower gate: $out"
 jq -e '.result == "fail" and (.gates | map(.name + ":" + .result) == ["lint:pass","unit:fail","slow:not run"])' "$rec" >/dev/null && ok "the record has pass, fail and not run" || no "record: $(cat "$rec")"
 $F status gt 2>&1 | grep -qx '  gates: lint pass, unit fail, slow not run' && ok "status shows them" || no "status after failure"
-# a failed gate that ran after a slower gate of its tier: one advice line on the order, and nothing else changes. long reads 4 s or more and
-# unit (one echo) 0 s or 1 s, so the margin (2 s more and twice as long) holds whatever the rounding
+# long reads 4 s or more and unit 0 s or 1 s, so the margin (2 s more and twice as long) holds whatever the rounding
 setgates "[$(gate long "sleep 4; $(g long)" feature),$(gate unit "$(g unit 1)" feature)]"
 : > "$LOG"
 out=$($F verify gt 2>&1); rc=$?
@@ -113,7 +107,7 @@ for c in 1:0 2:1 3:2 5:3 9:8 0:0 2:0:release; do IFS=: read -r a b t <<<"$c"; [ 
 for c in 2:0 3:1 4:1 4:2 6:3 612:3; do IFS=: read -r a b t <<<"$c"; grep -qx "advice: gate b (${b}s) failed after gate a (${a}s) of tier feature, .*" <<<"$(adv "$a" "$b" "$t")" || bad="$bad +$c"; done
 [ -z "$bad" ] && ok "the advice needs a margin of 2 s more and twice as long, in the same tier: 1 s before 0 s gives none" || no "advice margin:$bad"
 
-# --- 5. a test command that is itself a gate runs once, as a gate; gates that are all release-tier leave a feature verify nothing to run
+# --- a test command that is itself a gate runs once, as a gate
 jq --arg c "$(g unit)" '.test_command = $c' "$P" > "$P.new" && mv "$P.new" "$P"
 setgates "[$(gate lint "$(g lint)" feature),$(gate unit "$(g unit)" feature)]"
 out=$($F verify gt 2>&1); ! grep -q '^note: the answer gates is declared' <<<"$out" && [ "$(grep -c '^unit$' <<<"$(cat "$LOG")")" -ge 1 ] && ok "no note when test_command is the command of a gate" || no "same command: $out"
@@ -121,7 +115,7 @@ setgates "[$(gate package "$(g package)" release)]"
 out=$($F verify gt 2>&1); rc=$?
 [ $rc != 0 ] && grep -q 'declares no gate of tier feature' <<<"$out" && ok "gates with none of the tier: a verify of nothing is refused" || no "no feature gate rc=$rc: $out"
 
-# --- 6. release verify: the feature tier, then the release tier
+# --- release verify: the feature tier, then the release tier
 setgates "[$(gate lint "$(g lint)" feature),$(gate package "$(g package)" release),$(gate unit "$(g unit)" feature)]"
 : > "$LOG"
 out=$($REL verify 0.9.0 2>&1); rc=$?
@@ -140,7 +134,7 @@ $F verify gt >/dev/null 2>&1
 fc=$(jq -r .command "$rec"); $REL verify 0.9.0 >/dev/null 2>&1; rc_=$(jq -r .command "$rrec")
 [ "$fc" = "$rc_" ] && ok "with no release gate the two runs have one identity" || no "identities differ: $fc / $rc_"
 
-# --- 6b. two verifies at once keep their own gate results (the results are kept per run, as the log is)
+# --- two verifies at once keep their own gate results
 $F start gt2 >/dev/null 2>&1; task g2; $F merge gt2 agent/g2 >/dev/null 2>&1
 setgates "[$(gate lint 'sleep 1' feature),$(gate unit 'sleep 1' feature)]"
 $F verify gt >/dev/null 2>&1 & p1=$!
@@ -152,7 +146,7 @@ jq -e --argjson w "$want" '.result == "pass" and (.gates | map(.name + ":" + .re
 [ -f "$T/s/suite-logs/app.feature-gt.gates.jsonl" ] && [ -f "$T/s/suite-logs/app.feature-gt2.gates.jsonl" ] && [ ! -e "$T/s/suite-logs/app.gates.json" ] && ok "the gate results are kept per run, beside its log" || no "gate result files: $(ls "$T/s/suite-logs")"
 setgates "[$(gate lint "$(g lint)" feature)]"
 
-# --- 7. the CI job scan of release verify
+# --- the CI job scan of release verify
 unset_gates() { jq 'del(.gates)' "$P" > "$P.new" && mv "$P.new" "$P"; }
 out=$($REL verify 0.9.0 2>&1); [ "$(grep -c 'CI ' <<<"$out")" = 0 ] && ok "no workflow: nothing new is printed" || no "no workflow: $out"
 devfile .github/workflows/ci.yml 'name: CI
@@ -221,7 +215,7 @@ devfile .github/workflows/flow.yml 'jobs: {a: {runs-on: x}}'
 out=$($REL verify 0.9.0 --strict 2>&1); rc=$?
 grep -q 'note: CI workflow .github/workflows/flow.yml: its jobs cannot be read' <<<"$out" && ok "a workflow whose jobs cannot be read is a note" || no "flow note: $out"
 
-# --- 8. covered_by: a feature gate that a release gate runs too is listed and skipped by release verify, and run by feature verify
+# --- covered_by: a feature gate that a release gate runs too is skipped by release verify, and run by feature verify
 cgate() { gate "$1" "$2" "$3" | jq -c --arg c "$4" '. + {covered_by: $c}'; }
 out=$($DA project set app gates "[$(cgate lint "$(g lint)" feature nosuch),$(gate ci "$(g ci)" release)]" 2>&1); rc=$?
 [ $rc != 0 ] && grep -q 'gates\[0\].covered_by: the name of a release gate (ci), not "nosuch"' <<<"$out" && ! jq -e 'has("gates")' "$P" >/dev/null && ok "set refuses a covered_by that names no release gate, and changes nothing" || no "bad covered_by rc=$rc: $out"
@@ -250,15 +244,11 @@ setgates "[$(cgate lint "$(g lint)" feature ci),$(gate unit "$(g unit)" feature)
 out=$($F verify gt --checkpoint 2>&1); rc=$?   # develop has moved past gt: a deliberate checkpoint, the gates are what is looked at here
 [ $rc = 0 ] && [ "$(tr '\n' ' ' < "$LOG")" = "lint unit " ] && ! grep -q 'covered by' <<<"$out" && ok "feature verify runs the covered gate: only release verify skips it" || no "feature verify rc=$rc log=$(cat "$LOG"): $out"
 
-# --- 9. the coordinator label (QARGI_ACTOR): coordinator class, a narrowing and nothing else
-# The label is attribution. A session that carries a valid one may run only a coordinator's verbs on its own feature; every other verb is refused (exit 2, one message
-# that names the label and the verb) before it changes anything. Unset or empty changes nothing.
-# Both the checkout and TMP can be inside a member run. Give the fixture lead a neutral cwd
-# for lease creation and review, with the repository, config and state all under T.
+# --- the coordinator label is attribution, and a narrowing: a session that carries one may run only a coordinator's verbs on its own feature
 (cd / && $F start alpha && $F start beta) >/dev/null || no "start the coordinator features"
 setgates '[]'
 LBL=lead-one:coord:alpha:1
-# snap: one digest of everything a refused verb must leave alone: every ref of the repository and its work trees, every file of the state (the registry, the audit log, the records) and of the configuration
+# everything a refused verb must leave alone, as one digest: the refs and work trees, and every file of the state and the configuration
 snap() { { git -C "$R" for-each-ref; git -C "$R" worktree list; find "$T/s" "$T/c" -type f ! -name '*.lock' -print0 | sort -z | xargs -0 sha256sum; } 2>&1 | sha256sum; }
 before=$(snap)
 refused_ok() { # WORDS...: the verb is refused under the label with the stable message, exit 2, and nothing changed
@@ -300,7 +290,7 @@ before=$(snap)
 : > "$LOG"
 out=$(QARGI_ACTOR=$LBL "$DA" feature verify beta 2>&1); rc=$?
 [ $rc = 2 ] && [ ! -s "$LOG" ] && [ "$before" = "$(snap)" ] && ok "and does not verify it: no gate ran, nothing changed" || no "beta verify rc=$rc: $out"
-# an option the verb does not declare may take a value in the script (--purpose, --goal): the gate would read alpha, the verb would run beta; it fails closed
+# an option the verb does not declare may take a value in the script: the gate would read alpha, the verb would run beta
 for w in "feature verify --purpose alpha beta" "feature verify --goal alpha beta" "feature status --purpose alpha beta"; do
   before=$(snap)
   # shellcheck disable=SC2086  # the words are plain
@@ -309,7 +299,7 @@ for w in "feature verify --purpose alpha beta" "feature verify --goal alpha beta
 done
 QARGI_ACTOR=lead-one:coord:beta:7 "$DA" feature status beta >/dev/null 2>&1 && ! QARGI_ACTOR=lead-one:coord:beta:7 "$DA" feature status alpha >/dev/null 2>&1 \
   && ok "the other way: a coordinator of beta works on beta and not on alpha" || no "beta coordinator"
-# --json is the dispatcher's option (it runs the call again without it, so the gate runs twice): a narrowed verb takes it, for its own feature only
+# --json is the dispatcher's option (it runs the call again without it, so the gate runs twice)
 out=$(QARGI_ACTOR=$LBL "$DA" feature status alpha --json 2>&1 </dev/null); rc=$?
 [ $rc = 0 ] && ! grep -q 'refused under the coordinator label' <<<"$out" && ok "feature status alpha --json passes under the label of alpha" || no "status --json rc=$rc: $out"
 out=$(QARGI_ACTOR=$LBL "$DA" feature status beta --json 2>&1 </dev/null); rc=$?
@@ -318,7 +308,7 @@ out=$(QARGI_ACTOR=$LBL "$DA" feature status beta --json 2>&1 </dev/null); rc=$?
 before=$(snap)
 out=$(QARGI_ACTOR=$LBL "$DA" feature status "" alpha 2>&1 </dev/null); rc=$?
 [ $rc = 2 ] && grep -qF "with an empty word" <<<"$out" && [ "$before" = "$(snap)" ] && ok "an empty word is refused on a narrowed verb, nothing changed" || no "empty word rc=$rc: $out"
-# marshal.sh reads an option by its whole name: an abbreviation (marshal_store.py's argparse would take --appr for --approved) is refused before it reaches the store
+# marshal.sh reads an option by its whole name: marshal_store.py's argparse would take --appr for --approved
 for w in "marshal status alpha --appr x" "marshal check alpha --appr x" "marshal status alpha --appr=x" "marshal check alpha --appro x" "marshal status alpha --app x"; do
   before=$(snap)
   # shellcheck disable=SC2086  # the words are plain
@@ -334,19 +324,17 @@ for v in unset empty; do
   if [ $v = unset ]; then out=$(env -u QARGI_ACTOR "$DA" feature finish alpha 2>&1); else out=$(QARGI_ACTOR='' "$DA" feature finish alpha 2>&1); fi; rc=$?
   [ $rc = 0 ] && grep -q '^plan token: ' <<<"$out" && ! grep -qi 'coordinator' <<<"$out" && ok "$v QARGI_ACTOR: feature finish plans as before" || no "$v label rc=$rc: $out"
 done
-# a malformed label is a usage error, never no label: the lead's verb is refused too, and nothing changed
+# a malformed label is a usage error, never no label
 before=$(snap)
 for bad in 'x' 'lead-one:coord:alpha' 'lead-one:coord:alpha:0' 'lead-one/x:coord:alpha:1' 'lead-one:coord:Alpha:1'; do
   out=$(QARGI_ACTOR=$bad "$DA" feature finish alpha 2>&1); rc=$?
   [ $rc = 2 ] && grep -qF '<lead-id>:coord:<feature>:<n>' <<<"$out" && [ "$before" = "$(snap)" ] && ok "malformed label '$bad' is a usage error (exit 2) and nothing changed" || no "malformed label $bad rc=$rc: $out"
 done
-# the label is attribution: the marshal still knows the lead by QARGI_LEAD, and no record, lease, ref or audit line holds the label
+# the label is attribution: the marshal still knows the lead by QARGI_LEAD
 [ "$($DA marshal status alpha --json 2>/dev/null | jq -r '.features[0].lead.id')" = lead-one ] && ok "the lead identity is QARGI_LEAD, as before" || no "lead id: $($DA marshal status alpha --json 2>&1)"
 ! grep -rqF "coord:" "$T/s" "$T/c" && ! git -C "$R" for-each-ref --format='%(refname)' | grep -q coord && ok "no record, ref or audit line of the state holds the label" || no "the label leaked into: $(grep -rlF 'coord:' "$T/s" "$T/c")"
 
-# the narrowing is enforced where the target is resolved: the scripts check the run, the feature or the base they act on, after their own parse, so a command line that the gate
-# reads one way and the script another (a run word that is a link named after an option, a path with a link before a "..", a collected output named after another run)
-# is refused all the same, with nothing changed. The gate stays the first line.
+# the scripts check the run, the feature or the base they act on after their own parse: the gate may read a command line another way
 mkdir -p "$T/scr1" "$T/scr2" "$T/cwd"
 prep() { # LABEL BASE SLUG SCRATCH -> the run directory
   local result run
@@ -366,8 +354,8 @@ vec_refused() { # NAME WANT-TEXT CWD WORDS...: refused under the label of alpha,
     && ok "$name: refused, nothing changed" || no "$name (rc=$rc, changed: $([ "$b" = "$a" ] && echo no || echo YES)): $out"
 }
 LIBD=$ROOT/lib
-gate_alone() { # WORDS...: the early gate of lib/help.py, run alone under the label of alpha, from the directory of the link: 0 when it lets the command line through
-  # A renewal here would already be in vec_refused's starting snapshot.
+gate_alone() {   # WORDS...: the early gate of lib/help.py, run alone from the directory of the link: 0 when it lets the command line through
+  # a renewal here would already be in vec_refused's starting snapshot
   local before rc
   before=$(runsnap)
   (cd "$T/cwd" && QARGI_ACTOR=$LBL python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import help; sys.exit(help.main(["actor-gate"] + sys.argv[2:]))' "$LIBD" "$@" >/dev/null 2>&1)
@@ -375,20 +363,19 @@ gate_alone() { # WORDS...: the early gate of lib/help.py, run alone under the la
   [ "$before" = "$(runsnap)" ] || no "early gate changed state under $LBL: $*"
   return "$rc"
 }
-# 3 (before alpha's run is renamed below, which makes two runs of one name). Prepare makes no run inside another run; one of before that rule is still in the registry.
-# Prepare can renew alpha's lease before the allocation check.
+# prepare can renew alpha's lease before the allocation check. Run before alpha's run is renamed below, which makes two runs of one name
 allocation_snap() { { sha256sum "$T/s/local-runs.jsonl"; find "$RB" -printf '%p %s %T@\n' | sort; } | sha256sum; }
 before=$(allocation_snap)
 out=$(QARGI_ACTOR=$LBL "$DA" local prepare --done true --repo "$R" --base feature/alpha --slug cc --scratch "$RB" 2>&1 </dev/null); rc=$?
 [ "$rc" != 0 ] && grep -qF "unsafe --scratch $RB: inside a member RUN" <<<"$out" && [ "$before" = "$(allocation_snap)" ] \
   && ok "prepare refuses a scratch inside beta's run without changing it or the registry" || no "nested prepare rc=$rc: $out"
-# Recreate a pre-lifecycle nested run from alpha's files, with its own name and internal TMP.
+# a nested run from before prepare refused one, made from alpha's files
 RC=$(mktemp -d "$RB/qargi.XXXXXX") || exit 1
 cp -a "$RA0/." "$RC/" && mkdir -p "$RC/tmp" && printf '%s\n' "$RC/tmp" > "$RC/tmpdir" || exit 1
 jq -ec --arg a "$RA0" --arg c "$RC" --arg tmp "$RC/tmp" 'select(.run == $a) | del(.lifecycle, .in_session_runtime, .command_request, .runtime, .model)
   | .run = $c | .tmpdir = $tmp | .slug = "cc"' "$T/s/local-runs.jsonl" > "$T/nested" &&
   cat "$T/nested" >> "$T/s/local-runs.jsonl" || exit 1
-# 3. A registered run owns its out even inside another run, despite a competing manifest at its root.
+# a registered run owns its out even inside another run
 echo '{}' > "$RC/manifest.json"
 gate_alone review check "$RC" && ok "the early gate admits alpha's nested run" || no "early refusal of alpha's nested run"
 LBL=lead-one:coord:beta:1 gate_alone review check "$RC"; rc=$?
@@ -404,7 +391,7 @@ review_renews_only() { # FEATURE OTHER RUN-OR-OUT NOW
     && [ -n "$before" ] && [ "$before" = "$(sha256sum "$other")" ] \
     && ok "review checks $feature's empty OUT and renews only $feature at $now" || no "$feature review or lease at $now rc=$rc: $out"
 }
-# Advance past both leases' renewal throttle, then past alpha's new renewal too.
+# past both leases' renewal throttle, then past alpha's new renewal too
 review_now=$(jq -s 'map(.renewed_at | fromdate) | max + 3600' "$T/s/features/app-"{alpha,beta}.json)
 review_renews_only alpha beta "$RC" "$review_now"
 refusal_now=$((review_now + 3600))
@@ -413,8 +400,7 @@ QARGI_MARSHAL_NOW=$refusal_now gate_alone review check "$RB/out"; rc=$?
 [ "$rc" = 2 ] && ok "the early gate refuses beta's own OUT to alpha" || no "alpha gate on beta's OUT rc=$rc"
 QARGI_MARSHAL_NOW=$refusal_now vec_refused "review check on beta's own OUT" "on a run based on feature/beta" / review check "$RB/out"
 
-# A collected OUT named like alpha, under a copy named like beta. Only the parent has
-# run markers. The early gate sees alpha's id, but review resolves the parent by beta's id.
+# only the parent has run markers: the early gate sees alpha's id, but review resolves the parent by beta's
 copy=$T/cwd/${RB##*/}
 collected=$copy/${RC##*/}
 mkdir -p "$collected"
@@ -426,15 +412,15 @@ QARGI_MARSHAL_NOW=$refusal_now vec_refused "review check rechecks the resolved p
 sha256sum --check --status <<<"$leases_before" && ok "both leases are unchanged before authorized reviews" || no "a lease changed before authorized reviews"
 review_renews_only alpha beta "$RC" "$refusal_now"
 review_renews_only beta alpha "$RB/out" "$refusal_now"
-# alpha's run gets the name of beta's, in the other scratch directory: the registry names it so, and the gate reads the physical path of a word with a link before a ".."
+# the gate reads the physical path of a word with a link before a ".."
 RA=$T/scr2/${RB##*/}; mv "$RA0" "$RA"
 jq -c --arg o "$RA0" --arg n "$RA" 'if .run == $o then .run = $n else . end' "$T/s/local-runs.jsonl" > "$T/s/local-runs.new" && mv "$T/s/local-runs.new" "$T/s/local-runs.jsonl"
 mkdir -p "$T/scr2/x"; ln -s "$T/scr2/x" "$T/scr1/sym"
-# 1. local run --again: a link named --again in the working directory is the run, and the gate sees no positional
+# a link named --again is the run, and the gate sees no positional
 ln -s "$RB" "$T/cwd/--again"
 gate_alone local run --again && ok "the gate alone lets local run --again through (it names no run): the check in the script is what refuses" || no "the gate refused local run --again by itself"
 vec_refused "local run --again with a link named --again to another feature's run" "run word --again: it starts with a dash" "$T/cwd" local run --again
-# 2. local clean through a link before a "..": physically alpha's run, logically beta's
+# physically alpha's run, logically beta's
 vec_refused "local clean SCR1/sym/../NAME reaches beta's run by the logical path" "on a run based on feature/beta" "$T" local clean "$T/scr1/sym/../${RB##*/}"
 [ -d "$RB" ] && [ -d "$RA" ] && ok "both runs are still there" || no "a run was removed: $RB $RA"
 # the label's own runs still pass the checks, and without the variable nothing asks
