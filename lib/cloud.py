@@ -1,30 +1,15 @@
 #!/usr/bin/env python3
-"""qargi cloud: which `ant` profile and workspace each project uses. The binding is the optional `cloud` answer of a project
-({"profile": "qargi", "workspace_id": "wrkspc_..."}), stored with the other answers. The dispatcher (bin/qargi) reads it and
-exports ANTHROPIC_PROFILE for the command it runs, so every `ant` call, shell or Python, uses the project's profile; before a
-cloud call lib.sh checks that the profile still reaches the workspace named here. A project without a binding is unchanged:
-`ant` uses its active profile.
-
-qargi stores and checks bindings. It never reads, copies or writes a token: the login is yours (`qargi cloud login`
-runs `ant auth login` on your terminal, and only there).
-
-Usage: cloud.py list
-       cloud.py show [PROJECT]
-       cloud.py set PROJECT --profile NAME --workspace-id ID
-       cloud.py unset PROJECT
-       cloud.py check [PROJECT]          the profile exists and reaches the workspace (local; one `ant profile` read)
-       cloud.py login PROJECT            log the project's profile in, bound to its workspace (needs a terminal)
-       cloud.py workspace PROFILE        the workspace the profile's login reaches (the dispatcher's check uses it)
-       cloud.py for-args WORDS...        prints project, profile, workspace id, one per line (what the dispatcher's preamble,
-                                         lib/help.py, exports before a command)"""
+"""qargi cloud: which `ant` profile and workspace each project uses (the answer `cloud`). It never uses, copies or writes a token.
+cloud.py list | show [PROJECT] | set PROJECT --profile NAME --workspace-id ID | unset PROJECT | check [PROJECT] | login PROJECT | workspace PROFILE
+cloud.py for-args WORDS... prints project, profile and workspace id, one per line, for the dispatcher (lib/help.py)"""
 import contextlib, json, os, re, sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import paths as P  # noqa: E402
-import answers_lock  # noqa: E402
+import paths as P
+import answers_lock
 
 PROFILE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,39}$")
-ANT_NO_BROWSER = "-" * 2 + "no" + "-browser"        # ant's flag, not qargi's (the help check reads quoted flags as qargi's)
+ANT_NO_BROWSER = "-" * 2 + "no" + "-browser"        # ant's flag, not qargi's: the help check reads quoted flags as qargi's
 WORKSPACE = re.compile(r"^wrkspc_[A-Za-z0-9]{10,}$")
 
 
@@ -38,7 +23,7 @@ def pfile(project):
 
 
 def projects():
-    import help as H  # noqa: E402
+    import help as H
     return [os.path.basename(f)[:-5] for f in H.project_files()]
 
 
@@ -64,17 +49,13 @@ def binding(project):
 
 
 def role_names():
-    """The names an instance can end in after PROJECT-: the roles (built-in ones, yours under the configuration's roles/, and lead) and the two bases.
-    project_of adds the roles of the project's own answers."""
-    import commands as C  # noqa: E402
+    import commands as C
     mine = os.path.join(P.conf(), "roles")
     own = [n for n in (os.listdir(mine) if os.path.isdir(mine) else []) if os.path.isfile(os.path.join(mine, n, "role.json"))]
     return set(C.ROLES) | set(own) | {"worker", "reviewer"}
 
 
 def project_of(words):
-    """The project a command is about: QARGI_PROJECT, else a stored project or an instance PROJECT-ROLE named in the words,
-    else the one whose repository contains the current directory."""
     env = os.environ.get("QARGI_PROJECT")
     if env:
         return env
@@ -87,7 +68,7 @@ def project_of(words):
         for p in have:
             if w.startswith(p + "-") and w[len(p) + 1:] in roles | set(_json(pfile(p)).get("roles") or {}):
                 return p
-    import help as H  # noqa: E402
+    import help as H
     return H.infer_project()
 
 
@@ -114,9 +95,8 @@ def _json(path):
 
 
 def workspaces_of(profile):
-    """(effective, config, login): the workspace a profile really reaches. The login (the stored OAuth credential) is bound to
-    one workspace when it is made; the profile's config can say another, because `ant profile set` edits the file and does not
-    rebind the token. The login wins. Only the workspace_id field of the credential file is read, never a token."""
+    """(effective, config, login). The login wins: `ant profile set` edits the config and does not rebind the token.
+Only the workspace_id of the credential file is used, never a token."""
     base = os.environ.get("ANTHROPIC_CONFIG_DIR") or os.path.join(os.path.expanduser("~"), ".config", "anthropic")
     cfg = _json(os.path.join(base, "configs", profile + ".json"))
     cpath = (cfg.get("authentication") or {}).get("credentials_path") or os.path.join(base, "credentials", profile + ".json")
@@ -151,8 +131,7 @@ def check(project, quiet=False):
 
 @contextlib.contextmanager
 def locked(project):
-    """The lock of the stored answers of project (lib/answers_lock.py), which a change of them holds from its read to its write: a project id made
-    meanwhile is never written over. A refusal to lock ends the verb with nothing changed."""
+    """Held from the read of the answers to their write: a project id made meanwhile is never written over."""
     try:
         with answers_lock.held(P.conf(), project):
             yield
@@ -214,7 +193,7 @@ def main(argv):
         if verb == "check":
             return check(proj)
         if verb == "unset":
-            with locked(proj):                       # the answers are read again under the lock: the whole file is written back
+            with locked(proj):                       # read again under the lock: the whole file is written back
                 doc = load(proj)
                 if "cloud" in doc:
                     del doc["cloud"]

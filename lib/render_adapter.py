@@ -1,24 +1,6 @@
 #!/usr/bin/env python3
-"""The render answers of a project and the broker of the render gate as a command. Standard library only.
-
-  render.owner   {"principal": NAME, "fingerprint": "SHA256:..."}: the owner's pinned SSH key, the one principal and fingerprint every
-                 render-envelope/1 must be signed by (render_codec.owner_check)
-  render.broker  {"key": "ssh-ed25519 BASE64 [comment]", "command": [ARGV...], "timeout_seconds": N}: the broker's instance key, which signs
-                 every receipt the gate takes, and how the gate reaches the broker (timeout_seconds optional, 1 to 3600, 120 when absent)
-
-problems(value) is what `qargi project set|init|validate` says of a `render` answer (lib/project.sh validate), config_of(answers) the
-configuration a render verb reads from a project's answers (ConfigError when it is missing or malformed). Both answers decide what the lead's
-gate trusts and runs, so a member may not set them (lib/guard.py EXECUTED_ANSWERS).
-
-CommandBroker is the transport to the broker while none is agreed: each gate request runs the command's argv as it is, with no shell (argv[0]
-an absolute path), in a fixed small environment (ENV: no variable of the caller's reaches it), in a session of its own, with the signed
-request as canonical JSON on its standard input and the broker's answer read from its standard output. The answer is bounded in bytes while
-it is read, before anything decodes it: C.MAX_WIRE_BYTES for every request, the base64 of render_gate.MAX_OUTPUT_BYTES and a frame around it for
-an output (OUTPUT_LIMIT); then render_codec.parse_wire parses it under the wire rules. A command that cannot be started, exits non-zero, runs past
-its timeout (its whole process group is killed) or writes more than the bound is the broker unreachable (render_gate.BrokerUnreachable): the
-render waits, and the identical signed launch is retransmitted later (formats.md section 11, rule 3). An answer that is not strict JSON is passed
-on as MALFORMED_ANSWER, which is no object, so the gate's checks refuse it as they refuse any malformed answer. Nothing of the answer is trusted
-here: render_gate checks every receipt and byte before the caller sees it."""
+"""The render answers of a project (render.owner, render.broker) and the broker of the render gate as a command. Both decide what the gate trusts and runs, so a member may not
+set them (lib/guard.py EXECUTED_ANSWERS)."""
 import base64
 import os
 import re
@@ -28,16 +10,16 @@ import subprocess
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-import sys  # noqa: E402
+import sys
 sys.path.insert(0, HERE)
-import render_codec as C  # noqa: E402
-import render_gate as G  # noqa: E402
+import render_codec as C
+import render_gate as G
 
 DEFAULT_SECONDS = 120
 MAX_SECONDS = 3600
 MAX_ARGS = 64
 MAX_ARG = 4096
-MAX_STDERR = 4096                       # the bytes of the command's standard error that are kept, the last ones, for the message
+MAX_STDERR = 4096                       # the last bytes of standard error, kept for the message
 ENV = {"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8", "LC_ALL": "C.UTF-8", "TZ": "UTC"}
 OUTPUT_LIMIT = 4 * ((G.MAX_OUTPUT_BYTES + 2) // 3) + C.MAX_WIRE_BYTES       # an output answer: the base64 of the largest slot and its frame
 MALFORMED_ANSWER = "MALFORMED_ANSWER"   # what an answer that is not strict JSON is passed on as: not an object, so every check refuses it
@@ -47,7 +29,7 @@ PRINCIPAL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._@+-]{0,127}\Z")
 
 
 class ConfigError(ValueError):
-    """The render answers of the project cannot be used: the sentence says which and why."""
+    pass
 
 
 def _owner_problems(v):
@@ -63,8 +45,7 @@ def _owner_problems(v):
 
 
 def broker_public(line):
-    """The 32-byte key of the broker's ssh-ed25519 public line, or ValueError: a key that is not canonically encoded or has small order proves
-    nothing and is refused."""
+    """ValueError for a key that is not canonically encoded or has small order: it proves nothing."""
     if not isinstance(line, str) or "\n" in line or "\0" in line:
         raise ValueError("not one line")
     public = C.public_from_ssh_line(line)
@@ -94,7 +75,6 @@ def _broker_problems(v):
 
 
 def problems(render):
-    """What is wrong with the `render` answer of a project (None or absent: nothing; the verbs then say what to set)."""
     if render is None:
         return []
     if not isinstance(render, dict) or not set(render) <= {"owner", "broker"}:
@@ -108,7 +88,7 @@ def problems(render):
 
 
 class Config:
-    """A project's render answers, checked: OWNER_PIN {principal, key_id}, BROKER_KEY {key_id, public (base64)}, COMMAND, TIMEOUT."""
+    """OWNER_PIN {principal, key_id}, BROKER_KEY {key_id, public (base64)}, COMMAND, TIMEOUT."""
 
     def __init__(self, owner_pin, broker_key, command, timeout):
         self.owner_pin, self.broker_key, self.command, self.timeout = owner_pin, broker_key, command, timeout
@@ -118,8 +98,7 @@ class Config:
 
 
 def config_of(answers, project="the project", need_broker=True):
-    """The Config of the project's answers, or ConfigError naming the answer to set. Without NEED_BROKER the broker's answer may be absent (its
-    key and command are then None): `render key` needs neither."""
+    """ConfigError names the answer to set. Without NEED_BROKER the broker's key and command may be None."""
     r = (answers or {}).get("render")
     bad = problems(r)
     if bad:
@@ -141,7 +120,8 @@ def config_of(answers, project="the project", need_broker=True):
 
 
 class CommandBroker(G.Broker):
-    """The gate's broker reached through a command (the module's description). WHY_LAST is the reason of the last unreachable call, for the message."""
+    """No shell, the fixed environment ENV, a session of its own; the answer is bounded in bytes while it is read, before anything decodes it. Nothing of it is trusted here:
+render_gate checks it. An unreachable broker means the render waits and the identical signed launch is sent again later. WHY_LAST: the last reason, for the message."""
 
     def __init__(self, command, timeout=DEFAULT_SECONDS):
         self.command, self.timeout, self.why_last = list(command), timeout, None
@@ -151,8 +131,7 @@ class CommandBroker(G.Broker):
         raise G.BrokerUnreachable(why)
 
     def _run(self, data, limit):
-        """The bytes the command writes to its standard output for DATA on its standard input; BrokerUnreachable for a command that cannot be
-        started, exits non-zero, runs past the timeout or writes more than LIMIT bytes."""
+        """BrokerUnreachable when the command cannot be started, exits non-zero, runs past the timeout (its process group is killed) or writes more than LIMIT bytes."""
         try:
             p = subprocess.Popen(self.command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=dict(ENV), cwd="/",
                                  close_fds=True, start_new_session=True, shell=False)

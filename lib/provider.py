@@ -1,180 +1,10 @@
 #!/usr/bin/env python3
-"""qargi provider: the model-provider definitions. Shipped ones are lib/providers/NAME.json (a runtime: one definition on one surface, in
-the schema lib/providers/schema-2.json) and lib/providers/catalogs/FAMILY.json (the models of a family); the user's are in the pack
-library, QARGI_CONF/packs/providers/NAME/definition.json. A name defined in both places is refused.
-
-As a library (import provider; stdlib only, found beside the descriptors, so it works from a checkout and from /opt/qargi):
-  definition(name, surface=None)       the definition of a runtime on its surface (a copy); ProviderError when there is none
-  surfaces_of(name) / origin(name)     the surfaces it serves / "shipped" or "library"
-  catalog(family) / models_of(name, surface=None) / model_for(models, tier)
-                                       a family's catalog; the resolved models of a runtime (catalog followed, '*' expanded); the
-                                       model name passed for a tier (alias or id)
-  validate2(document, name=None)       [("fail"|"warn", message), ...]; name is the file name the provider must carry. A key or a string with a
-                                       control, escape or bidi character (also one written as a JSON escape, \\u001b) is the only failure reported
-  vis(text)                            text with control, escape and bidi characters written out; print() of this module (and of local_run.py)
-                                       writes every string through it, so nothing a definition holds reaches the terminal raw
-  cap(name, surface, capability)       "yes", "partial", "no" or "unverified" (the file says yes or partial, but with no
-                                       verified_on date)
-  effective(name, surface, capability, project=None)
-                                       what enforcement may rely on: "yes", "partial" or "no". Unverified counts as no, and so
-                                       does a surface the provider does not list. With a project, the runtime composed with the
-                                       extensions the project enabled (compose); cap() is the same with "unverified" kept.
-  compose(name, surface, project=None) the effective definition: the runtime plus the project's enabled extensions (models.extensions),
-                                       merged in name order, with {key: pack} provenance for every capability, resource, renderer,
-                                       dispatch variant, barrier and adapter verb. Two packs adding the same key, or an extension adding
-                                       what the runtime has, is Conflict (nothing is overridden). Extensions are per surface: one that is for
-                                       another runtime or surface, or whose requires do not hold, is ignored with its reason.
-  extension_hash(ext, base, surface)   what a capability an extension provides is verified against: the extension chained to its runtime.
-                                       A capability an extension provides counts only after `provider check` (or attest) of THAT extension
-                                       on that runtime; a change to the extension or a reseal of the runtime makes the record stale.
-  extension_base(ext, project=None)    (runtime, surface) an extension is composed onto, for check and attest
-  accepted(project, surface)           the project's recorded acceptance of a surface with no read-only barrier, or None
-  sandbox_level(project, runtime, probe_ok)
-                                       strong when attached and probed, weak for accepted write runs only (in-session ones
-                                       even when probed), none otherwise
-  require_barrier(provider, surface, project)
-                                       ("yes"|"partial"|"accepted"|"refused", text): may a read-only role run on this surface?
-  composed(name, surface, project=None) definition() for a project: with a project, compose()'s definition (the one to read resources,
-                                       renderers, barrier and capabilities from when a project is known)
-  layout(name, home=None, project=None) the layout of a runtime: every field of LAYOUT_FIELDS, null when the runtime has none; read
-                                       from the resources of its definition; a leading ~ is expanded with home (default $HOME)
-                                       when it is read, never in the file; with a project (here and in the four below) from the composed
-                                       definition, so what an enabled extension adds is there
-  require(name, field, would, project=None)
-                                       the layout field, or Unsupported (a ProviderError): "provider NAME has no FACILITY: WOULD"
-  require_skills(name, would, project=None)
-                                       the same refusal when the skills capability is not yes or partial (verified) on local
-  memory_dir(name, checkout) / checkout_key(rule, path) / launch_line(name, render)
-                                       the layout's templates filled in
-  transcripts(name, checkout)          where the runtime keeps the transcripts of the sessions started in a checkout and how to read the
-                                       context in use from one: {dir, ext, usage, window} (resources.transcripts), or Unsupported
-  command_events(rule, lines) / unwrap_command(rule, text)
-                                       the command records a transcript's lines hold, read with a definition's evidence rule
-                                       (dispatch.output.commands): line, raw, command (the runtime's shell wrapper removed), output, exit,
-                                       completed; the runtime's own account, judged by the caller
-  adapter_exec(name, surface, verb) / run_adapter(name, surface, verb, data)
-                                       the adapter of a runtime (a library pack's only as a sealed private copy; the verb must be one
-                                       it lists); the second runs it and removes the copy
-  notes_of(project, surface=local, runtime=None)
-                                       (runtime, {topic: text}): the notes of the definition of the project's runtime on a surface, composed (notes: an
-                                       optional object of topic name to one line of text, at most 16 topics of 2000 characters); with a runtime
-                                       the notes of that enabled runtime of the local surface (local_runtimes_of) in its place
-  lead_topics(definition)              the topics of a definition's notes that are about the lead's own session on that runtime (lead_notes: a list
-                                       of topics of its notes), as a set; every other topic is about the members the runtime runs
-  lead_session_of(name)                the lead_session object of the runtime NAME's definition (its start hook, run events and the cap of a start
-                                       text), validated, or {} when the definition has none; ProviderError when it is invalid. Data only: nothing
-                                       reads it yet but the validation
-  lead_notes_of(name)                  (runtime, {topic: text}): the notes about the lead's own session of the lead runtime NAME (a usable runtime
-                                       of the local surface), or Unsupported; member_notes_of(project, surface=local, runtime=None) is (runtime,
-                                       the notes about its members, the topics it lists as about a lead session, whether it starts a member inside
-                                       the lead's session) of the project's runtime, or of the enabled runtime it names
-  contract_addenda(name, surface)      the texts the runtime's definition adds to the member contract (resources.contract_addenda: files in its
-                                       own directory, plain text); ProviderError for one that is missing, is not text or leaves the directory
-  discard_exec_copy(directory)         remove what exec_copy made (its parent directory, qargi-exec.XXXX)
-  project_provider(answers, project)   models.provider of the project's answers; there is no default: NoProvider (exit 2)
-  provider_of(answers, surface)        the runtime for one surface: models.provider is a name (runtime or family) or {local, cloud};
-                                       a surface left unset is NoProvider (exit 2). resolve_runtime(name, surface) is the rule: a
-                                       runtime of that name, else a family with exactly one runtime on the surface, else Refused
-  tree_hash(dir) / pack_record(dir) / seal_state(entry)
-                                       a library pack's content hash (every file but .pack.json), its record, and whether it is sealed,
-                                       unsealed (made by `provider new`, not yet sealed), changed since sealed (drift) or has no record
-                                       (a file put there by hand, never read or approved). Only a sealed pack is used; any other is Drift (exit 2).
-  definitions_unsealed(name)           {surface: definition} without the seal check, for a reader that only needs to see what a definition names
-  exec_copy(name, rel)                 a private copy of a sealed library pack with the executable rel, after its hash and the pack's were
-                                       checked against the record and again on the copy; the only way qargi runs a library pack's code
-  verify_record / record_verification  the verified.json of a library definition: hash-bound to the definition (and the pack it is in)
-Every function that reads a definition takes root= (the shipped directory) and library= (the pack library) for tests; the defaults are
-beside this file and below the configuration directory. A test that names a root sees a library only when it names one too.
-
-Usage: provider.py list
-       provider.py show NAME [--project P] [--json]
-                                         with a project: the runtime composed with the project's enabled extensions, with the pack that
-                                         provided each capability
-       provider.py check NAME            exit 1 on a failure, 0 otherwise (warnings do not fail); the adapter, when the
-                                         descriptor names one, must exist and be executable
-       provider.py accept NAME --surface S --no-barrier|--reads|--no-sandbox [--project P] --asked W [--approved W] [--plan T]
-                                         lib/provider.sh does it: plan first, then the token and the approval; --reads (the local
-                                         surface) records the owner's acknowledgement of read exposure (models.reads_ack.local.NAME)
-                                         --no-sandbox accepts unboxed local write runs only (models.accept_no_sandbox.local.NAME)
-       provider.py accept NAME --surface local --executable PATH [--script PATH [--flag -X]...] [--project P] [--approved W] [--plan T]
-       provider.py accept NAME --surface local --clear [--project P] [--approved W] [--plan T]
-                                         lib/provider.sh does it: pins the program a member of NAME is started with (models.runtime_exec.local.NAME
-                                         = {program, sha256, script?, by, at}; exec_info is the plan: path, sha256, owner uid and mode of each file)
-       provider.py exec-info PROJECT NAME --executable PATH [--script PATH [--flag -X]...] | --clear
-                                         the plan of that verb as one JSON object (what provider.sh reads); runtime_exec_record() reads the pin
-       provider.py require-barrier PROVIDER SURFACE [--project P]
-                                         exit 0 when a read-only role may run there (a partial barrier prints its note to
-                                         stderr), 2 with the qargi provider accept command when it may not, 4 when PROVIDER is
-                                         one of the project's extra runtimes (models.extra_runtimes.local) and has no barrier of
-                                         its own: the project's acceptance does not count for it, so no command is offered
-       provider.py enable|disable PROJECT --runtime NAME [--asked W] [--plan T --approved W]
-                                         an extra runtime for one project (models.extra_runtimes.local of its answers): lib/provider.sh makes the
-                                         plan (runtime_plan: the runtime, its link sources, barrier, reads, tool packs), the token and the
-                                         approval; a runtime that does not confine reads needs approval words that carry "reads are not confined"
-       provider.py reads-ack PROJECT RUNTIME
-                                         not-needed, acknowledged, missing or unknown (reads_ack_state); exit 0 for the first two. reads_acknowledged()
-                                         is the same question in Python
-       provider.py runtime-info PROJECT NAME enable|disable
-                                         the plan of that verb as one JSON object (what provider.sh reads)
-       provider.py enable|disable PROJECT --runtime NAME --option OPT [--asked W] [--plan T --approved W]
-                                         a run option of a runtime the project has enabled (models.run_options.local.NAME of its answers): lib/provider.sh
-                                         makes the plan (option_plan: the settings it adds to the run's file, that the tool outside the sandbox may spend,
-                                         the reads warning, whether it is verified, the profiles that could select it), the token and the approval, whose
-                                         words must contain the phrase of the option's definition
-       provider.py option-info PROJECT NAME OPT enable|disable
-                                         the plan of that verb as one JSON object (what provider.sh reads)
-       provider.py reads-warning NAME    the line that says what members on the local runtime NAME can read, when its definition does not confine
-                                         reads (dispatch.reads); nothing for a runtime that confines them or works in the session
-       provider.py runtimes PROJECT
-                                         the runtimes of the project's local surface: the line "primary NAME", then a line
-                                         "extra NAME" for each runtime of models.extra_runtimes.local
-       provider.py effective PROVIDER SURFACE CAPABILITY [--project P]
-                                         prints yes, partial or no (what enforcement may rely on; with a project, as composed with its
-                                         enabled extensions); exit 1 when the provider does not list the surface, 2 on a conflict
-       provider.py layout NAME [FIELD] [--would TEXT] [--home DIR] [--project P]
-                                         the layout as JSON, or one field (a string as it is, an object as JSON); a null
-                                         field exits 3 with "provider NAME has no FACILITY: TEXT"
-       provider.py require-skills NAME [--would TEXT] [--project P]
-                                         exit 3 with that refusal unless the provider supports skills on the local surface (with a project:
-                                         as composed with its enabled extensions; so for layout and launch)
-       provider.py adapter-run NAME SURFACE VERB [--check]
-                                         the request on stdin to the adapter's VERB, its answer on stdout, its exit status; --check runs
-                                         nothing and exits 3 with the reason unless it could run
-       provider.py model NAME SURFACE TIER
-                                         the model id of a tier of the runtime on a surface
-       provider.py launch NAME RENDER [--project P]   the command that starts a session on the render directory RENDER (exit 3: none)
-       provider.py notes [TOPIC] [--project P] [--surface local|cloud] [--lead-runtime NAME] [--runtime NAME | --run RUN]
-                                         the text of a notes topic of the definition of the project's runtime on a surface (local unless told
-                                         otherwise; composed with its enabled extensions; the project is P, else the one in effect), or the
-                                         topic names when none is given; exit 1 when the runtime has no such topic or no notes, 2 when the
-                                         project has no runtime on that surface or the runtime is refused (a library pack not sealed or changed since, an unreadable definition).
-                                         With a lead runtime (NAME, else QARGI_LEAD_RUNTIME; a usable runtime of the local surface) the topics
-                                         its definition lists in lead_notes are answered by it and the others by the project's runtime; exit 3
-                                         when NAME is no such runtime or has no such note about the lead's session (no other runtime answers),
-                                         and for spawn and member-out when the project's runtime starts a member inside the lead's session
-                                         (dispatch.mode in-session) and the lead runtime is another one: that lead cannot start its members.
-                                         --runtime NAME answers the topics about members from that runtime, which the project must have enabled
-                                         (its own or one of models.extra_runtimes.local; exit 2 otherwise), and --run RUN from the runtime the
-                                         lead's registry records for the run directory RUN (the project's own for a line without one); the
-                                         topics about the lead's own session stay with the lead runtime, or with the project's own runtime when
-                                         none is named; the two options exclude each other and apply to the local surface
-       provider.py skills-dirs [NAME]    the project skills directory of NAME, or of every provider that has one and supports skills (one per line)
-       provider.py of PROJECT [--conf DIR] [--surface local|cloud]
-                                         prints the project's provider (models.provider); with a surface, the runtime for it (a family
-                                         name is resolved, with a notice on stderr); exit 2 when it names none or there is no such project
-       provider.py of-if-set PROJECT [--conf DIR] --surface local|cloud
-                                         the same for a caller that adds something only when a provider is set: no project, no such project
-                                         and no provider for the surface print nothing and exit 0; a provider that is set and does not resolve is exit 2
-The library verbs (lib/conformance/library.py; every one that writes is a plan, a token and --approved, and leaves an audit line; a member
-is refused all of them by the guard):
-       provider.py new NAME [--kind provider|catalog|extension] [--from minimal|command|hook-cli|PROVIDER]    scaffold an unsealed pack
-       provider.py import SOURCE [--name N] [--ref R] [--path SUB] [--plan T --approved W [--approve-exec a,b]]   a directory, one JSON file or an https git URL
-       provider.py seal NAME [--plan T --approved W [--approve-exec a,b]]       approve the pack as it is now (after you edited it)
-       provider.py check NAME|DIR [--project P]    the review, the schema, the hermetic cases; records verified.json for a sealed library pack
-       provider.py attest NAME CAP --asked W ...   the plan and the record of a live check you ran; it never runs or spends anything
-       provider.py enable|disable PROJECT EXT [--plan T --approved W [--approve-exec a,b]]   an extension for one project
-       provider.py remove NAME [--plan T --approved W]
-Exit status 3 is the degrade refusal: the provider does not support what the verb needs; 2 is a project with no provider."""
+"""qargi provider: the model-provider definitions, shipped (lib/providers/) or in the pack library (QARGI_CONF/packs/providers/NAME/); a name in both places is refused.
+A library and a command. Exit status: 0; 1 a failure; 2 no provider, or one that cannot be used as it stands; 3 the provider does not support what the verb needs;
+4 (require-barrier) an extra runtime without a barrier of its own.
+What is claimed and not verified counts as no. A library pack is used only while it is sealed, and its code runs only from exec_copy().
+The plans, tokens and approvals of accept, enable and disable are in lib/provider.sh, the library verbs in lib/conformance/library.py.
+Functions take root= and library= for tests: a test that names a root sees a library only when it names one too."""
 import copy
 import hashlib
 import json
@@ -190,7 +20,7 @@ HERE = os.path.dirname(os.path.realpath(__file__))
 
 
 def _review():
-    """lib/conformance/review.py (the text-only and escape rules, one place for them), or None when this file is run without its neighbours."""
+    """None when this file is run without its neighbours."""
     if HERE not in sys.path:
         sys.path.insert(0, HERE)
     try:
@@ -201,8 +31,7 @@ def _review():
 
 
 def vis(text):
-    """text with every control, escape, bidi or surrogate character written out (\\x1b, \\u202e), tab and newline kept. Without
-    conformance/ beside this file every character that is not printable is written out, which is the same and a little more."""
+    """Tab and newline stay. Without conformance/ every character that is not printable is written out."""
     r = _review()
     if r:
         return r.vis(text)
@@ -212,13 +41,12 @@ def vis(text):
 _print = print
 
 
-def print(*args, **kw):  # noqa: A001  (this module's print: what a definition holds is written through vis)
-    """The print of this module. A definition (a name, a note, a command, a path) is read from files a person may not have written, so its
-    control, escape or bidi characters are written out and cannot move the cursor, erase or hide a line, or reorder text."""
+def print(*args, **kw):
+    """A definition comes from files a person may not have written: a control or bidi character in it must not hide or reorder a line."""
     _print(*[vis(a) if isinstance(a, str) else a for a in args], **kw)
 
 
-TOOL = os.path.dirname(HERE)                      # the tool root: the checkout, or the installed copy
+TOOL = os.path.dirname(HERE)
 PROVIDERS = os.path.join(HERE, "providers")
 NAME_RE = re.compile(r"^[a-z][a-z0-9-]*$")
 SURFACES = ("local", "cloud")
@@ -231,19 +59,19 @@ class ProviderError(Exception):
 
 
 class NoProvider(ProviderError):
-    """The project's answers name no provider (models.provider): exit status 2. There is no default provider."""
+    """Exit status 2. There is no default provider."""
 
 
 class NoMemberRuntime(ProviderError):
-    """No one runtime renders the members of a provider."""
+    pass
 
 
 class Unsupported(ProviderError):
-    """The provider has no such facility (a null layout field, or a capability that is not verified): exit status 3."""
+    """A null layout field, or a capability that is not verified: exit status 3."""
 
 
 class Refused(ProviderError):
-    """A definition that cannot be used as it stands: exit status 2, like a project with no provider."""
+    """A definition that cannot be used as it stands: exit status 2."""
 
 
 class Clash(Refused):
@@ -251,11 +79,11 @@ class Clash(Refused):
 
 
 class Conflict(Refused):
-    """Two packs add the same thing to one runtime (or an extension adds what the runtime has): the composition is refused, never resolved."""
+    """Two packs add the same thing to one runtime, or one adds what it already has: refused, never resolved."""
 
 
 class Drift(Refused):
-    """A library pack that is not sealed, or whose files changed since it was sealed: it is not used until it is sealed again."""
+    """A library pack that is not sealed, or whose files changed since: not used until it is sealed again."""
 
 
 class Ambiguous(Refused):
@@ -263,14 +91,14 @@ class Ambiguous(Refused):
 
 
 class NoRuntime(Refused):
-    """Neither a runtime of this name nor a family member on the requested surface was found."""
+    pass
 
 
 class NotServed(Refused):
-    """A runtime of that name exists but does not serve the surface (provider_of turns it into NoProvider for a single name)."""
+    """provider_of turns it into NoProvider for a single name."""
 
 
-NON_PROVIDERS = ("schema-2", "adapter-schema")   # JSON files in lib/providers/ that describe definitions and adapters; they are not providers
+NON_PROVIDERS = ("schema-2", "adapter-schema")   # JSON files in lib/providers/ that are not providers
 
 
 def _conf():
@@ -292,22 +120,18 @@ def _state_dir():
 
 
 def library_dir():
-    """The pack library of provider definitions: QARGI_CONF/packs/providers/NAME/definition.json."""
     return os.path.join(_conf(), "packs", "providers")
 
 
 def _sources(root, library):
-    """(the shipped directory, the library directory or None). With the default shipped directory the library is the user's; a test
-    that names its own root sees a library only when it names one too."""
+    """A test that names its own root sees a library only when it names one too."""
     if root is None:
         return PROVIDERS, (library_dir() if library is None else library)
     return root, library or None
 
 
 def first_task_dir():
-    """The directory of the stand-in runtime of `qargi try` when the data directory in use is one that verb made (its record names the directory's own
-    real path, so a copy of the record elsewhere counts for nothing), else None. Everywhere else the stand-in is an unknown name: it is no runtime for a
-    person's project."""
+    """The stand-in runtime of `qargi try`, only in a data directory which that verb made: its record names the directory's real path, so a copy elsewhere counts for nothing."""
     home = os.path.realpath(os.path.dirname(_conf()))
     try:
         with open(os.path.join(home, "first-task.json"), encoding="utf-8") as f:
@@ -325,7 +149,6 @@ def _json_names(d):
 
 
 def _read(e):
-    """The document of a scanned file, as it is. ProviderError when it is not readable JSON or not an object."""
     if "raw" not in e and "error" not in e:
         try:
             with open(e["file"]) as f:
@@ -352,7 +175,6 @@ def _kind(e):
 
 
 def _scan(root, library):
-    """name -> [entry]: the shipped providers (DIR/NAME.json) and catalogs (DIR/catalogs/FAMILY.json) and the library's definitions."""
     prepared = first_task_dir() if root is None else None
     root, library = _sources(root, library)
     found = {}
@@ -375,14 +197,11 @@ def _scan(root, library):
     return found
 
 
-# ---- library packs: the content hash, the record, the seal ------------------------------------------------------------------
-
 RECORD = ".pack.json"
 
 
 def tree_hash(root):
-    """sha256 of the content of a pack directory: every file but the record, by relative path, with its executable bit and the sha256 of
-    its bytes (a symbolic link by its target), so that a changed byte, a new file, a removed one or a chmod +x all change it."""
+    """Every file but the record, by path, with its executable bit and content (a link by its target)."""
     rows = []
     for dp, dns, fns in os.walk(root, followlinks=False):
         for n in sorted(dns + fns):
@@ -399,7 +218,6 @@ def tree_hash(root):
 
 
 def pack_record(directory):
-    """The record of a library pack (its .pack.json) as a dict, or None when there is none or it cannot be read."""
     try:
         with open(os.path.join(directory, RECORD)) as f:
             d = json.load(f)
@@ -409,9 +227,7 @@ def pack_record(directory):
 
 
 def seal_state(e):
-    """(state, why) of an entry: shipped; sealed (the record names the content hash and it is the hash now); unsealed (a record that says
-    so: `provider new` made it); drift (the content is not what was sealed); unrecorded (a library directory with no record: a file
-    put there by hand, which nobody read or approved; it is not used, any more than an unsealed or a changed pack)."""
+    """(state, why): shipped, sealed, unsealed, drift, or unrecorded (put there by hand, read or approved by nobody). Only shipped and sealed are used."""
     if e["origin"] != "library":
         return "shipped", ""
     rec = pack_record(os.path.dirname(e["file"]))
@@ -425,8 +241,6 @@ def seal_state(e):
         return "drift", "changed since it was sealed"
     return "sealed", ""
 
-
-# ---- the environment pack and runtime code gets ----------------------------------------------------------------------------------
 
 ENV_DENIED = {
     "HOME": "the run's own home is set by qargi, never the real one", "USER": "the login identity is not handed on", "LOGNAME": "the login identity is not handed on",
@@ -460,10 +274,8 @@ ENV_DENIED_PREFIX = (
 
 
 def env_pass_problem(name):
-    """Why a variable of the caller's environment may not be listed in a runtime's dispatch.env_pass, or None when it may. What is refused is
-    what would hand the member or a pack the user's own home, search path, code loaders, shell startup, ssh agent or forge credentials, or
-    would replace what qargi sets for the run. A name that merely looks like a credential (an API key the vendor's command needs) is
-    allowed: it travels by name, and the review shows it (review.scan lists env_pass and flags such names)."""
+    """Refused is what would hand the member the user's home, search path, code loaders, shell startup, ssh agent or forge credentials, or replace what qargi sets.
+A name that merely looks like a credential is allowed: the review shows it."""
     if name in ENV_DENIED:
         return ENV_DENIED[name]
     for prefix, why in ENV_DENIED_PREFIX:
@@ -472,25 +284,23 @@ def env_pass_problem(name):
     return None
 
 
-# ---- the run home of a command runtime (dispatch.home) ----------------------------------------------------------------------------
-
 HOME_KEYS = ("env", "dir", "link", "skills_dir")
 HOME_ENV_SET = ("LANG", "LC_ALL", "TZ", "TERM")          # set by qargi local run for every member, beside what env_pass_problem refuses
 HOME_LINK_NAME = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$")
 HOME_LINKS_MAX = 8
-PRIVATE_KEYS = ("set", "expiry")                        # a link entry may carry private: {set, expiry}; a private link is a copy, not a link
-PRIVATE_OPTIONAL = ("refresh",)                         # private.refresh: the command that makes the runtime refresh the real sign-in (REFRESH_KEYS)
+PRIVATE_KEYS = ("set", "expiry")                        # a private link is a copy, not a link
+PRIVATE_OPTIONAL = ("refresh",)                         # the command that makes the runtime refresh the real sign-in
 REFRESH_KEYS = ("argv", "prompt", "min_remaining_seconds", "timeout_seconds")
 REFRESH_REQUIRED = ("argv", "prompt", "timeout_seconds")
-REFRESH_PLACEHOLDERS = ("model", "scratch")              # the words an element of private.refresh.argv may name: {model} (the definition's default model), {scratch} (its working directory)
-REFRESH_TEXT = re.compile(r"^[ -~]{1,200}$")            # an element of the refresh argv and its prompt: printable, one line
+REFRESH_PLACEHOLDERS = ("model", "scratch")
+REFRESH_TEXT = re.compile(r"^[ -~]{1,200}$")
 REFRESH_ARGV_MAX = 40
 REFRESH_TIMEOUT_MAX = 600
-PRIVATE_ENCODINGS = ("jwt-exp",)                        # how the value at expiry.path tells when it ends: the exp claim of a JWT, read without a signature check
-PRIVATE_PATH = re.compile(r"^[A-Za-z0-9_-]{1,64}(\.[A-Za-z0-9_-]{1,64}){0,5}$")   # a dotted path of keys in a JSON object
-PRIVATE_TEXT = re.compile(r"^[ -~]{1,64}$")             # the plain text a private copy is given at a path: short, printable, one line
+PRIVATE_ENCODINGS = ("jwt-exp",)                        # the exp claim of a JWT, read without a signature check
+PRIVATE_PATH = re.compile(r"^[A-Za-z0-9_-]{1,64}(\.[A-Za-z0-9_-]{1,64}){0,5}$")
+PRIVATE_TEXT = re.compile(r"^[ -~]{1,64}$")
 PRIVATE_MAX = 8
-PRIVATE_MARGIN = 900                                    # expiry.margin_seconds when a definition names none: the seconds a copy's token must outlast a run's bound by
+PRIVATE_MARGIN = 900                                    # the seconds a copy's token must outlast a run's bound by, when the definition names none
 PRIVATE_MARGIN_MAX = 86400
 HOME_LINK_DENIED = (                                    # under the user's home: never linked into a run, whatever the runtime says
     (".qargi", "qargi's own configuration, state and credentials"), (".ssh", "the user's ssh keys"), (".gnupg", "the user's keys"),
@@ -499,8 +309,7 @@ HOME_LINK_DENIED = (                                    # under the user's home:
     (".config/glab-cli", "a forge credential"), (".aws", "a cloud credential"), (".azure", "a cloud credential"), (".config/gcloud", "a cloud credential"),
     (".kube", "a cluster credential"), (".docker", "a registry credential"), (".password-store", "the user's passwords"),
     (".local/share/keyrings", "the user's keyring"), (".pki", "the user's certificates and keys"),
-    # what runs as the user later: a member's write through the link lands in the source, so a startup file or a program
-    # directory as a source would let a member's write run at the next login or command
+    # a member's write through the link lands in the source: a startup file or a program directory would let it run at the next login or command
     (".bashrc", "a startup file of the user's shell"), (".bash_profile", "a startup file of the user's shell"),
     (".bash_login", "a startup file of the user's shell"), (".bash_logout", "a startup file of the user's shell"),
     (".profile", "a startup file of the user's shell"), (".zshenv", "a startup file of the user's shell"),
@@ -512,9 +321,7 @@ HOME_LINK_DENIED = (                                    # under the user's home:
 
 
 def home_link_problem(src):
-    """Why the file src (written ~/PATH) may not be linked into a run home, or None. It must be a plain path under the user's home (no .., no
-    empty or . part) that is not qargi's own directory, a credential store of the user's other tools, a startup file of the user's shell, desktop or
-    services, or ~/.local/bin (HOME_LINK_DENIED)."""
+    """The reason, or None."""
     if not isinstance(src, str) or not src.startswith("~/") or not _plain_relative(src[2:]):
         return "%s is not a plain path under the home (~/PATH, no .., no empty or . part)" % _show(src)
     rel = src[2:]
@@ -525,11 +332,8 @@ def home_link_problem(src):
 
 
 def refresh_problems(rf, where, command=None):
-    """The findings of private.refresh: {argv, prompt, timeout_seconds, min_remaining_seconds?}, the command qargi local run runs, once and under the source's lock, to make
-    the runtime use (and so refresh) the real sign-in when the copy's token would end inside a run: argv is a list of printable one-line words (element 0 the
-    runtime's own command, the one dispatch.argv starts with when command is given, so the approval of the executable covers it; {model} and {scratch} are the
-    only placeholders), prompt the text it is given on standard input, timeout_seconds how long it may run (1 to REFRESH_TIMEOUT_MAX), min_remaining_seconds
-    (default 0) the seconds a refreshed token must have left at least, for the refresh to count: the larger of it and the run's own need (bound plus margin), not their sum."""
+    """The refresh runs once, under the source's lock. Element 0 of argv is the runtime's own command, so that the approval of the executable covers it.
+min_remaining_seconds: the larger of it and the run's own need counts, not their sum."""
     if not isinstance(rf, dict):
         return ["%s: %s is not an object {argv, prompt, timeout_seconds}" % (where, _show(rf))]
     bad = ["%s.%s: additional property is not allowed" % (where, k) for k in rf if k not in REFRESH_KEYS]
@@ -557,10 +361,7 @@ def refresh_problems(rf, where, command=None):
 
 
 def private_problems(ln, at, command=None):
-    """The findings of the `private` of one link entry (at names it, dispatch.home.link[N]): {set: {PATH: TEXT}, expiry: {path, encoding}}. The link is then
-    a private copy: qargi local run reads the source (a JSON object), puts each TEXT at its dotted PATH, checks that the value at expiry.path (read by
-    expiry.encoding) outlasts the run's bound plus expiry.margin_seconds (default PRIVATE_MARGIN), and writes the result as a file of the run home that it removes when the run ends; the source is never
-    written. Both keys are required: a copy that cannot refresh must say how long it lasts."""
+    """A private link is a copy of the source with `set` applied, never written back. Both keys are required: a copy that cannot refresh must say how long it lasts."""
     pv = ln.get("private")
     where = "%s.private" % at
     if not isinstance(pv, dict):
@@ -592,7 +393,7 @@ def private_problems(ln, at, command=None):
             if "encoding" in ex and ex["encoding"] not in PRIVATE_ENCODINGS:
                 bad.append("%s.expiry.encoding: %s is not one of %s" % (where, _show(ex["encoding"]), ", ".join(PRIVATE_ENCODINGS)))
     if isinstance(st, dict) and isinstance(ex, dict) and isinstance(ex.get("path"), str):
-        for k in st:                                     # a placeholder put at the expiry path, or at a part of it, would replace the token the expiry is read from
+        for k in st:                                     # a placeholder at the expiry path, or at a part of it, would replace the token the expiry is read from
             if isinstance(k, str) and (ex["path"] == k or ex["path"].startswith(k + ".")):
                 bad.append("%s.set[%s]: the placeholder would replace the token at expiry.path %s (a set path is neither the expiry path nor a part of it)" % (where, _show(k), _show(ex["path"])))
     if "refresh" in pv:
@@ -604,13 +405,7 @@ def private_problems(ln, at, command=None):
 
 
 def home_problems(home, env_pass=(), shape=True, command=None):
-    """The findings of a runtime's dispatch.home, as messages: {env, dir, link: [{from, to}]} gives the member a home directory of its own,
-    RUN/home/DIR, named by the variable env. Strong process dispatch requires private copies for the files in link.
-    Plain links work only for accepted unboxed writes. env must be a variable a
-    runtime may set (env_pass_problem, not one qargi local run sets, not one of env_pass); dir a relative path inside the run home; from a file
-    under the user's home (home_link_problem); to a plain file name, each once. shape: also the types and keys (the schema states them too;
-    qargi local run, which reads a definition without the schema, asks for them). command: the runtime's own command (dispatch.argv[0]), which a
-    private.refresh must start with."""
+    """shape: also the types and keys, for qargi local run, which reads a definition without the schema."""
     if home is None:
         return []
     if not isinstance(home, dict):
@@ -672,16 +467,9 @@ def home_problems(home, env_pass=(), shape=True, command=None):
 
 
 def user_dirs(doc, members=()):
-    """{label: real path}: the directories where a member run may never link, write through or lock a sign-in, for it is the place of the user's own:
-    the directory under the user's home where the runtime keeps the user-level files of its own sessions (the directory of
-    resources.instructions.user_file, of resources.skills.exclusion.file and the one that holds resources.skills.user_dir; for codex ~/.codex), ~/.codex
-    whatever the runtime (a library pack of another runtime may link into it too), and the directory the lead's own environment names in the
-    variable of the run home (dispatch.home.env) and in CODEX_HOME, where the lead's own Codex keeps its sign-in when the variable moves it from
-    ~/.codex. members: the directories the run home's own link sources name (the sign-in made for members), as absolute paths in which no link
-    is followed: a value of CODEX_HOME that, made absolute the same way (no link followed), is one of them is not forbidden for being the lead's
-    CODEX_HOME, for a lead that signs in as a member there, with CODEX_HOME set, uses the members' directory itself. A value that only resolves
-    to the same place, or a declared directory that is a link into the lead's CODEX_HOME, is not that: the exemption is for the directory named, not
-    for wherever it leads."""
+    """{label: real path} where a member run may never link, write through or lock a sign-in: the places of the user's own sessions.
+members: the directories the link sources name. A CODEX_HOME that is one of them by name is exempt, for a lead that signs in as a member there;
+one that only resolves to the same place is not."""
     res = (doc or {}).get("resources") if isinstance((doc or {}).get("resources"), dict) else {}
     sk = res.get("skills") if isinstance(res.get("skills"), dict) else {}
     ins = res.get("instructions") if isinstance(res.get("instructions"), dict) else {}
@@ -707,9 +495,7 @@ def _source_real(frm):
 
 
 def home_source_forbidden(doc, runtime):
-    """None, or the refusal of the first link of dispatch.home whose source resolves (a link followed; the file need not exist) inside a directory
-    of the user's own sign-in (user_dirs): ~/.codex, the directory of the user's own sessions the definition names, the lead's own CODEX_HOME. It
-    needs no file: `provider check` and `seal` ask it of any definition, shipped or of the library, and a run asks it again when it holds the lock."""
+    """The refusal, or None, of the first link whose source resolves into the user's own sign-in. The file need not exist: check and seal ask it of any definition."""
     disp = doc.get("dispatch") if isinstance(doc, dict) else None
     h = disp.get("home") if isinstance(disp, dict) else None
     if not isinstance(h, dict) or not isinstance(h.get("link"), list):
@@ -719,10 +505,10 @@ def home_source_forbidden(doc, runtime):
     for ln in h["link"]:
         frm = ln.get("from") if isinstance(ln, dict) else None
         if home_link_problem(frm):
-            continue                                     # a path the rules of home_problems refuse: they say so
+            continue                                     # home_problems says why this path is refused
         real = _source_real(frm)
         decl = os.path.dirname(frm[2:])
-        members = {os.path.abspath(os.path.join(h0, decl)) for h0 in (os.path.expanduser("~"), os.path.realpath(os.path.expanduser("~")))}   # the directory the definition names, no link of it followed (the home itself may be spelled either way)
+        members = {os.path.abspath(os.path.join(h0, decl)) for h0 in (os.path.expanduser("~"), os.path.realpath(os.path.expanduser("~")))}   # the directory the definition names, with no link of it followed
         for d, dreal in sorted(user_dirs(doc, members).items()):
             if real == dreal or real.startswith(dreal + os.sep):
                 where = ("the directory your environment's %s names" % " or ".join(sorted({"CODEX_HOME", str(h.get("env"))}))) if d.startswith("$") else d
@@ -732,7 +518,6 @@ def home_source_forbidden(doc, runtime):
 
 
 def login_command(h, frm, cmd):
-    """The command that signs in again for the members' directory of the declared source frm (~/PATH): VAR=DIR COMMAND login, from the definition's own data."""
     return "%s=%s %s login" % (h.get("env"), os.path.dirname(frm), cmd)
 
 
@@ -742,11 +527,8 @@ def _login_how(h, frm, cmd):
 
 
 def home_source_problem(doc, runtime):
-    """None, or the refusal (a message that names the path and the way to make it) of the first link of dispatch.home whose source a member
-    run may not use: a runtime's member signs in on its own (the directory of the link's source, kept for members, made by one login of
-    its own), never with the user's own sign-in, so a source that resolves inside the directory of the user's own sign-in (home_source_forbidden),
-    that does not exist (a dangling link included) or that is not a regular file is refused. The paths in the message are the declared
-    ones (~/PATH); no real path is printed. A definition without a run home, or without links, has none."""
+    """The refusal, or None: a member signs in on its own, so a source in the user's own sign-in, a missing one and one that is no regular file are refused.
+The message has the declared paths (~/PATH), never a real one."""
     why = home_source_forbidden(doc, runtime)
     if why:
         return why
@@ -772,20 +554,14 @@ def home_source_problem(doc, runtime):
 
 
 def pack_env(home, tmp):
-    """The environment pack code runs in when qargi runs it itself (the conformance harness of `provider check`): nothing of the caller's, only
-    a search path of absolute entries, a home and temporary directory of the run, a locale and a clock zone. Same shape as the environment a
-    renderer command gets (render.py) and a member gets (local_run.py) before its env_pass names."""
+    """Of the caller's only the absolute entries of PATH. The same shape as the environment of a renderer (render.py) and a member (local_run.py)."""
     path = os.pathsep.join(p for p in os.environ.get("PATH", "").split(os.pathsep) if p.startswith("/")) or "/usr/local/bin:/usr/bin:/bin"
     return {"PATH": path, "HOME": home, "TMPDIR": tmp, "LANG": "C.UTF-8", "LC_ALL": "C.UTF-8", "TZ": "UTC", "TERM": "dumb"}
 
 
 def exec_copy(name, rel, root=None, library=None, tmp=None):
-    """(directory, path): a private copy (mode 0700, in tmp or the temporary directory) of the library pack NAME, and the executable rel in
-    it. The pack must be sealed with that executable approved: the content hash and the executable's hash are compared with the record
-    before the copy is made and again on the copy, so what runs is what was approved, whatever happens to the library meanwhile. The
-    copy sits in a directory of its own, tmp/qargi-exec.XXXX/, and `directory` is the pack inside it (tmp/qargi-exec.XXXX/NAME): what
-    the caller removes afterwards is the PARENT of `directory`, so that no empty qargi-exec.XXXX is left behind; discard_exec_copy(directory)
-    does exactly that. Refused (Refused) for a pack that is not sealed, or an executable the record does not list."""
+    """(directory, path): the private copy of a sealed pack and the executable rel in it. The hashes are checked before the copy and again on it, so what runs is what was
+approved. The caller removes it with discard_exec_copy(directory): what must go is the PARENT of directory."""
     import shutil
     import tempfile
     e = entry_any(name, root, library)
@@ -816,9 +592,7 @@ def exec_copy(name, rel, root=None, library=None, tmp=None):
 
 
 def discard_exec_copy(directory):
-    """Remove what exec_copy made: the temporary directory that holds the copy, given the `directory` exec_copy returned (the pack
-    inside it). Refuses to remove anything that is not shaped like that (a directory whose parent is not a qargi-exec.* one), so a wrong
-    argument cannot delete the temporary directory itself or anything above it. No error when it is already gone."""
+    """Refuses a directory whose parent is not a qargi-exec.* one, so that a wrong argument cannot delete anything above it."""
     import shutil
     parent = os.path.dirname(os.path.abspath(directory))
     if not os.path.basename(parent).startswith("qargi-exec."):
@@ -827,13 +601,12 @@ def discard_exec_copy(directory):
 
 
 def names(root=None, library=None):
-    """The providers that have a definition: the shipped files (schema-2.json describes them and is not one) and the library's. A name
-    defined in both is listed once; using it is refused."""
+    """A name defined in both places is listed once; using it is refused."""
     return sorted(n for n, es in _scan(root, library).items() if any(_kind(e) == "provider" for e in es))
 
 
 def _pick(name, kind, root, library):
-    """The one entry of this name and kind, or None. A name defined both shipped and in the library is Clash, whatever its kinds."""
+    """Clash for a name defined both shipped and in the library, whatever its kinds."""
     es = _scan(root, library).get(name, [])
     if len({e["origin"] for e in es}) > 1:
         raise Clash("'%s' is defined twice (shipped and library); qargi provider remove %s, or rename it" % (name, name))
@@ -849,8 +622,7 @@ def _pick(name, kind, root, library):
 
 
 def entry_any(name, root=None, library=None):
-    """The one entry of this name whatever its kind (provider, catalog or extension), or None. A name defined both shipped and in the
-    library is Clash. The seal is not checked: this is for the verbs that manage packs."""
+    """The seal is not checked: this is for the verbs that manage packs. Clash for a name defined twice."""
     if not isinstance(name, str) or not NAME_RE.match(name) or name in NON_PROVIDERS:
         return None
     es = _scan(root, library).get(name, [])
@@ -871,12 +643,11 @@ def _entry(name, root=None, library=None):
 
 
 def origin(name, root=None, library=None):
-    """shipped or library."""
     return _entry(name, root, library)["origin"]
 
 
 def _docs(e):
-    """surface -> definition of an entry: the one surface a runtime serves. ProviderError when the file is not a definition of schema 2."""
+    """surface -> definition"""
     raw = _read(e)
     if not (type(raw.get("schema")) is int and raw["schema"] == 2):
         raise ProviderError("'%s' is not a definition of schema 2 (its schema is %s); see lib/providers/schema-2.json" % (e["name"], _show(raw.get("schema"))))
@@ -890,12 +661,11 @@ def _docs(e):
 
 
 def surfaces_of(name, root=None, library=None):
-    """The surfaces a provider serves, in the order its definition lists them."""
     return list(_docs(_entry(name, root, library)))
 
 
 def definition(name, surface=None, root=None, library=None, *, probe_ok=False):
-    """A copy of the runtime definition. With a successful member probe, report effective reads on the copy only."""
+    """A copy. probe_ok: the member sandbox was probed, so the copy reports the effective reads."""
     docs = _docs(_entry(name, root, library))
     if surface is None:
         if len(docs) != 1:
@@ -910,9 +680,7 @@ def definition(name, surface=None, root=None, library=None, *, probe_ok=False):
 
 
 def composed(name, surface=None, project=None, root=None, library=None, conf=None, render=False, operation=None):
-    """The definition a consumer of a PROJECT acts on: definition(name, surface), and with a project the runtime composed with the
-    extensions the project enabled (compose()), so the resources, renderers, barrier and capabilities an extension adds are there. The
-    same as definition() without a project, or when the project enables none. Without a surface the runtime must serve only one."""
+    """With a project, the runtime composed with the extensions it enabled (compose()): what a consumer of a project must act on."""
     base = definition(name, surface, root, library)
     if not project:
         return base
@@ -920,9 +688,7 @@ def composed(name, surface=None, project=None, root=None, library=None, conf=Non
 
 
 def definitions_unsealed(name, root=None, library=None):
-    """{surface: schema 2 definition} of a provider WITHOUT looking at its seal: for a reader that must see what a definition names
-    (the directories the guard protects) even while the pack is unsealed or changed and so not used. Never use it to run or trust
-    anything. ProviderError when there is no such provider or it does not load."""
+    """WITHOUT a look at the seal, for a reader that must see what a definition names (the guard's protected directories). Never use it to run or trust anything."""
     e = entry_any(name, root, library)
     if e is None or _kind(e) != "provider":
         raise ProviderError("unknown provider '%s'" % name)
@@ -930,15 +696,13 @@ def definitions_unsealed(name, root=None, library=None):
 
 
 def every_definition(root=None, library=None):
-    """[(name, file, twice, reader)] of every provider file there is, also of a name that is defined shipped and in the library, which definitions_unsealed
-    refuses: twice is true for the library's file of such a name. The reader gives {surface: definition} without a look at the seal; the same warning holds."""
+    """[(name, file, twice, reader)], also of a name that is defined twice. The reader does not look at the seal: never run or trust what it gives."""
     return [(name, e["file"], e["origin"] == "library" and any(o["origin"] == "shipped" for o in es), lambda e=e: copy.deepcopy(_docs(e)))
             for name, es in sorted(_scan(root, library).items()) for e in es if _kind(e) == "provider"]
 
 
 def catalog(family, root=None, library=None):
-    """The catalog (schema 2 document) of a family. ProviderError when there is none or the file is not one; Clash when it is defined
-    in both places."""
+    """Clash when it is defined in both places."""
     e = _pick(family, "catalog", root, library) if isinstance(family, str) and NAME_RE.match(family) else None
     if e is None:
         raise ProviderError("no catalog '%s'" % family)
@@ -949,9 +713,7 @@ def catalog(family, root=None, library=None):
 
 
 def models_of(name, surface=None, root=None, library=None, project=None, conf=None):
-    """The models of a runtime, resolved: {pattern, tiers: {TIER: {model, alias, verified_on, source}} for every tier, effort: {LEVEL:
-    native or None} for every level, use: alias, id or None, catalog: the family or None}. A catalog reference is followed; a tier
-    not given takes '*'. With a project, the definition is the runtime composed with the project's enabled extensions (composed())."""
+    """A tier not given takes '*'; a level the runtime does not have is None."""
     return _resolve_models(composed(name, surface, project, root, library, conf), root, library)
 
 
@@ -974,17 +736,13 @@ def _resolve_models(doc, root=None, library=None):
 
 
 def model_for(models, tier):
-    """The model name qargi passes for a tier: the alias when the runtime uses aliases and the tier has one, else the id."""
+    """The alias when the runtime uses aliases and the tier has one, else the id."""
     row = models["tiers"][tier]
     return row["alias"] if models.get("use") == "alias" and row.get("alias") else row["model"]
 
 
 def summary(name, surface=None, root=None, library=None):
-    """What a reader needs of a runtime on one surface, flat: {provider, surface, surfaces, model_pattern, use, tier_detail: {TIER: {model,
-    alias, verified_on, source}}, tiers: {TIER: model id}, aliases: {TIER: alias or None}, effort: {LEVEL: native or None}, reserved_names,
-    adapter}. It is definition() and models_of() read together; the adapter is the path of a shipped runtime's adapter relative to the tool
-    root (None for a library pack's, which runs only as a sealed copy, and for a runtime that names none). Without a surface the runtime
-    must serve only one. ProviderError when there is no such runtime or it does not serve the surface."""
+    """The adapter is relative to the tool root, and None for a library pack's: that one runs only as a sealed copy."""
     doc = definition(name, surface, root, library)
     m = _resolve_models(doc, root, library)
     ad = doc.get("adapter")
@@ -998,8 +756,6 @@ def summary(name, surface=None, root=None, library=None):
 def _dict(v):
     return v if isinstance(v, dict) else {}
 
-
-# ---- the schema subset ------------------------------------------------------------------------------------------------
 
 def _is_date(v):
     if not isinstance(v, str) or not re.match(r"^\d{4}-\d{2}-\d{2}$", v):
@@ -1032,8 +788,7 @@ def _show(v):
 
 
 def _check(v, s, root, path, out):
-    """Validate v against the schema node s, appending (path, message) to out. Supports type, enum, const, pattern, format
-    date, required, properties, minProperties, additionalProperties false, items, minItems, minLength, uniqueItems and a local $ref."""
+    """The subset: type, enum, const, pattern, format date, required, properties, minProperties, additionalProperties false, items, minItems, minLength, uniqueItems, local $ref."""
     if "$ref" in s:
         node = root
         for part in s["$ref"].lstrip("#/").split("/"):
@@ -1090,15 +845,13 @@ def _msg(path, text):
 
 
 def _control_problems(d):
-    """[("fail", message)] for a control, escape or bidi character in any key or string of a parsed definition, whether it was written raw or
-    as a JSON escape (the bytes of the file are then plain ASCII, so a scan of the file cannot see it). It is the only finding returned for
-    such a document: the other messages would carry the key or the value they complain about."""
+    """Judged on the parsed document: a JSON escape hides one from a scan of the file. It is the only finding returned, as other messages would carry the text they complain about."""
     r = _review()
     if r:
         return [("fail", m) for m in r.strings_problems(d)]
     out = []
 
-    def walk(x, path):                           # without conformance/: the same rule, tested with str.isprintable (a little stricter)
+    def walk(x, path):                           # without conformance/: the same rule by str.isprintable (a little stricter)
         if isinstance(x, dict):
             for k, v in x.items():
                 here = "%s.%s" % (path, k) if path else str(k)
@@ -1114,8 +867,6 @@ def _control_problems(d):
     return out[:10]
 
 
-# ---- the schema: kinds, capabilities, the rules a schema cannot state -----------------------------------------------------------
-
 KINDS = ("provider", "catalog")
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
 
@@ -1126,12 +877,10 @@ def schema2():
 
 
 def capabilities2():
-    """The capability names a definition can claim."""
     return tuple(schema2()["$defs"]["provider"]["properties"]["capabilities"]["properties"])
 
 
 def _inside(v):
-    """A path inside the checkout: relative, not empty, no ..  (the paths of a definition are data, never trusted)."""
     return isinstance(v, str) and bool(v) and not v.startswith(("/", "~")) and ".." not in v.split("/")
 
 
@@ -1140,7 +889,6 @@ def _in_home(v):
 
 
 def _tier_problems(pattern, tiers, prefix, pat_path):
-    """The rules of a tier map a schema cannot state: the pattern compiles, every model matches it, every tier resolves."""
     bad, rx = [], None
     if isinstance(pattern, str):
         try:
@@ -1177,7 +925,7 @@ def _models_problems(m):
 
 
 def _path_problem(label, v, user_ok, inside_ok=True):
-    """None, or why the path v of a definition is refused: a checkout path is relative with no .., a user path starts with ~/."""
+    """The reason, or None: a checkout path is relative with no .., a user path starts with ~/."""
     if not isinstance(v, str):
         return None
     if _in_home(v) and user_ok:
@@ -1210,13 +958,11 @@ def _exclusion_problems(label, ex, settings_scopes):
 
 
 def _plain_relative(v):
-    """A relative path as normpath writes it, inside its directory: not empty, not absolute, no ~, no .. , no . or empty part, no trailing /."""
+    """As normpath writes it."""
     return isinstance(v, str) and bool(v) and not v.startswith(("/", "~")) and os.path.normpath(v) == v and v != "." and ".." not in v.split("/")
 
 
 def _checkout_problems(places, surface):
-    """The rules of resources.checkout a schema cannot state: each path is inside the checkout as normpath writes it, the surface is the
-    definition's own, and a path is listed once per type."""
     if not isinstance(places, list):
         return []
     bad, seen = [], set()
@@ -1236,9 +982,6 @@ def _checkout_problems(places, surface):
 
 
 def _resource_problems(res, extension=False, surface=None):
-    """The rules of the resources a schema cannot state (the types are the schema's): project paths stay inside the checkout, user
-    paths start with ~/, {checkout_key} needs a rule, an exclusion has the keys its form reads, the checkout places follow
-    _checkout_problems()."""
     if not isinstance(res, dict):
         return []
     bad = _checkout_problems(res.get("checkout"), surface)
@@ -1310,7 +1053,7 @@ def _resource_problems(res, extension=False, surface=None):
 
 
 def _json_pointer(v):
-    """The keys of a JSON pointer into nested objects (/a/b), or None when v is not one (the form the renderer reads)."""
+    """None when v is not one."""
     if not isinstance(v, str) or not v.startswith("/") or v == "/":
         return None
     parts = [x.replace("~1", "/").replace("~0", "~") for x in v[1:].split("/")]
@@ -1318,7 +1061,7 @@ def _json_pointer(v):
 
 
 def _toml_problem(v, where):
-    """Why the value v of an entry template cannot be written as TOML by the renderer, or None (objects, texts, whole numbers, booleans, lists of texts)."""
+    """The reason, or None."""
     if isinstance(v, dict):
         for k, x in v.items():
             p = _toml_problem(x, "%s.%s" % (where, k))
@@ -1331,9 +1074,7 @@ def _toml_problem(v, where):
 
 
 def _mcp_problems(mcp):
-    """The rules of resources.mcp a schema cannot state: the root pointer is a JSON pointer, a TOML file's entry template holds only what TOML is written
-    with, and the tool lists of an entry (tool_lists) are pointers into the entry that the template does not already use, of a runtime whose tool names
-    qargi can write (the member policy judges a tool by that name)."""
+    """The tool lists of an entry need a runtime whose tool names qargi can write: the member policy judges a tool by that name."""
     bad = []
     rp = mcp.get("root_pointer")
     if rp is not None and _json_pointer(rp) is None:
@@ -1373,8 +1114,7 @@ RUN_CONFIG_PLACES = ("home", "run")
 
 
 def _baseline_problems(base, root):
-    """The rules of a run_config baseline a schema cannot state: an object of non-empty keys whose values the file's writer takes (objects, texts,
-    whole numbers, booleans, lists of texts), with nothing at or below the root pointer of the MCP servers, which only the tool packs fill."""
+    """Nothing at or below the root pointer of the MCP servers: only the tool packs fill that."""
     if base is None:
         return []
     if not isinstance(base, dict) or not base:
@@ -1411,14 +1151,13 @@ OPTION_PHRASE = re.compile(r"[a-z0-9]+( [a-z0-9]+)*\Z")
 OPTION_KEYS = ("set", "classes", "outside_sandbox", "spends", "writes", "phrase", "verified_on", "source", "note")
 OPTION_REQUIRED = ("set", "classes", "outside_sandbox", "spends", "writes", "phrase")
 OPTION_SPENDS = ("no", "yes", "unknown")
-OPTION_CLASSES = ("read-only", "write")   # the run classes an option may name; write is always among them, and read-only only for an option the owner may give a read-only run
+OPTION_CLASSES = ("read-only", "write")   # write is always among an option's classes, read-only only for one the owner may give a read-only run
 OPTION_OFF_TEXT = "disabled"       # a text setting of the baseline that an option may turn on, to another word (a mode such as live)
 OPTION_ON_TEXT = re.compile(r"[a-z][a-z0-9_-]{0,40}\Z")
 
 
 def _option_set_problems(where, node, base, trail, root_parts):
-    """The leaves of an option's `set`: each is a key the baseline already holds as false, set to true, or holds as the text disabled, set to another word
-    (a mode such as live); nothing else."""
+    """An option only turns on what the baseline holds as false or as the text disabled; nothing else."""
     bad = []
     for k, v in node.items():
         here = trail + [k]
@@ -1449,9 +1188,6 @@ def _option_set_problems(where, node, base, trail, root_parts):
 
 
 def _option_problems(opts, base, root):
-    """The rules of dispatch.run_config.options a schema cannot state: named options, each an object of the keys OPTION_KEYS (the first six required), a `set`
-    that only flips settings of the baseline, the classes it may run for (write, and read-only too when it names it), whether the tool it opens runs outside the sandbox and whether it may
-    spend, the words of the owner's approval (a phrase of lower-case words), and when it was verified (null: not yet) and from what."""
     if opts is None:
         return []
     if not isinstance(opts, dict) or not opts:
@@ -1498,10 +1234,7 @@ def _option_problems(opts, base, root):
 
 
 def run_config_problems(disp, resources, shape=True):
-    """The findings of a dispatch's run_config (the configuration file of one member run, which qargi local run renders): a runtime that qargi local run
-    starts, in home only with a run home (and a file name that is not one of its links), resources.mcp with the tool lists that hold a run's tools, and
-    a baseline that the file's writer takes and that leaves the place of the MCP servers to the tool packs. shape: also the types the schema states (for
-    a caller that has not validated the definition)."""
+    """shape: also the types the schema states, for a caller that has not validated the definition."""
     rc = disp.get("run_config") if isinstance(disp, dict) else None
     if rc is None:
         return []
@@ -1534,8 +1267,6 @@ def run_config_problems(disp, resources, shape=True):
 
 
 def _usage_problems(label, us):
-    """The rules of a usage reading rule ($defs/usage) a schema cannot state: select and skip map JSON pointers to a text, number or boolean,
-    tokens and model are JSON pointers."""
     us = us if isinstance(us, dict) else {}
     bad = []
     for k in ("select", "skip"):
@@ -1552,9 +1283,7 @@ USAGE_KEYS = ("select", "skip", "tokens", "fields", "model")
 
 
 def output_usage_problems(out, shape=False):
-    """The findings of a dispatch's output (format text or jsonl, and a usage rule that qargi local run adds up when the run ends): the rule
-    reads JSON lines, so it needs format jsonl, and it needs tokens and fields to have counts to add. shape: also the keys and types the
-    schema states (qargi local run, which reads a definition without the schema, asks for them)."""
+    """shape: also the types the schema states, for qargi local run, which reads a definition without the schema."""
     if not isinstance(out, dict) or not isinstance(out.get("usage"), dict):
         return ["dispatch.output.usage: %s is not an object" % _show(out["usage"])] if shape and isinstance(out, dict) and out.get("usage") is not None else []
     us = out["usage"]
@@ -1574,10 +1303,7 @@ def output_usage_problems(out, shape=False):
     return bad
 
 
-# ---- the evidence rule (dispatch.output.commands), the client's version (dispatch.version_argv), the pin and qualified_with -------------
-# A runtime that writes JSON lines records each command its member ran. The rule says which lines are those records and where the command, its
-# output, its exit status and whether it ran to its end are, and which shell the runtime wraps a command in, so that what a report says was run
-# can be held against what the runtime recorded. It is the runtime's own account, never an independent trace.
+# Which lines of a transcript record the commands a member ran: the runtime's own account, never an independent trace.
 COMMANDS_KEYS = ("select", "command", "output", "exit", "status", "wrapper", "messages", "note")
 COMMANDS_REQUIRED = ("select", "command", "output", "exit", "status")
 WRAPPER_KEYS = ("split", "shells", "flags")
@@ -1585,9 +1311,7 @@ MESSAGES_KEYS = ("select", "text")
 WRAPPER_SHELL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+-]{0,63}\Z")
 WRAPPER_FLAG = re.compile(r"-[A-Za-z]{1,8}\Z")
 VERSION_ARGV_TEXT = re.compile(r"[ -~]{1,200}\Z")
-# the pin (dispatch.qualify.client_version) and what a claim cell was qualified with (qualified_with): the version as the client's version line
-# names it (NAME VERSION), the sha256 of the executable that ran, whether the skill descriptions were shown to the model (the derived value of the
-# evidence checker, lib/run_evidence.py), whether the listed paths were in the root-alias form, and the sha256 of the qualification's digest record
+# what a claim cell was qualified with; descriptions_shown is the derived value of lib/run_evidence.py
 QUALIFY_KEYS = ("client_version",)
 QUALIFIED_KEYS = ("client_version", "executable_sha256", "descriptions_shown", "paths_compressed", "digest_record")
 QUALIFIED_VERSION = re.compile(r"[0-9][0-9A-Za-z.+-]{0,63}\Z")
@@ -1600,7 +1324,7 @@ def _scalar(v):
 
 
 def _pointer_map_problems(where, m, one=False, shape=False):
-    """select and status of an evidence rule: a map from a JSON pointer to a text, number or boolean (status: exactly one)."""
+    """one: exactly one pair (status)."""
     if not isinstance(m, dict):
         return []                                         # the type is the schema's (and shape's) to report
     bad = ["%s: '%s' is not a JSON pointer to a text, number or boolean" % (where, p) for p, v in m.items() if _json_pointer(p) is None or not _scalar(v)]
@@ -1612,9 +1336,7 @@ def _pointer_map_problems(where, m, one=False, shape=False):
 
 
 def output_commands_problems(out, shape=False):
-    """The findings of a dispatch's evidence rule (dispatch.output.commands): select and status map JSON pointers to a text, number or boolean
-    (status exactly one), command, output and exit are JSON pointers, the wrapper splits as a POSIX shell does and names its shells and flags,
-    and the transcript is JSON lines. shape: also the keys and types the schema states (a reader without the schema asks for them)."""
+    """shape: also the keys and types the schema states."""
     if not isinstance(out, dict) or out.get("commands") is None:
         return []
     rule = out["commands"]
@@ -1635,7 +1357,7 @@ def output_commands_problems(out, shape=False):
         if not isinstance(m, dict):
             bad += ["%s.messages: %s is not an object {select, text}" % (where, _show(m))] if shape else []
         else:
-            if shape:                                     # the schema states the keys and types
+            if shape:
                 bad += ["%s.messages.%s: additional property is not allowed" % (where, k) for k in m if k not in MESSAGES_KEYS]
                 bad += ["%s.messages: missing required property '%s'" % (where, k) for k in MESSAGES_KEYS if k not in m]
                 if "select" in m and not isinstance(m["select"], dict):
@@ -1652,7 +1374,7 @@ def output_commands_problems(out, shape=False):
     if w is not None:
         if not isinstance(w, dict):
             bad += ["%s.wrapper: %s is not an object {split, shells, flags}" % (where, _show(w))] if shape else []
-        elif shape:                                       # the schema states all of it
+        elif shape:
             bad += ["%s.wrapper.%s: additional property is not allowed" % (where, k) for k in w if k not in WRAPPER_KEYS]
             bad += ["%s.wrapper: missing required property '%s'" % (where, k) for k in WRAPPER_KEYS if k not in w]
             if "split" in w and w["split"] != "posix":
@@ -1671,7 +1393,7 @@ def output_commands_problems(out, shape=False):
 
 
 def _at(rec, ptr):
-    """(True, value) at the JSON pointer ptr in rec, or (False, None) when nothing is there."""
+    """(True, value) or (False, None)"""
     parts = _json_pointer(ptr)
     if parts is None:
         return False, None
@@ -1687,15 +1409,13 @@ def _at(rec, ptr):
 
 
 def _holds(rec, ptr, want):
-    """Does rec have, at the JSON pointer ptr, the value want, of the same JSON kind (1 is not true, 1.0 is not 1)?"""
+    """Of the same JSON kind: 1 is not true, 1.0 is not 1."""
     has, got = _at(rec, ptr)
     return has and type(got) is type(want) and got == want
 
 
 def unwrap_command(rule, text):
-    """The command a member ran, from the text the runtime recorded: with the rule's wrapper, a text that splits (as a POSIX shell splits words:
-    quotes and backslashes, no expansion) into exactly [SHELL, FLAG, COMMAND], SHELL one of shells by its last path component and FLAG one of
-    flags, gives COMMAND; any other text, and every text without a wrapper, is the command as it stands."""
+    """Only a text that splits into exactly [SHELL, FLAG, COMMAND] of the rule's wrapper is unwrapped; any other is the command as it stands."""
     w = rule.get("wrapper") if isinstance(rule, dict) else None
     if not isinstance(text, str) or not isinstance(w, dict) or w.get("split") != "posix":
         return text
@@ -1710,11 +1430,7 @@ def unwrap_command(rule, text):
 
 
 def command_events(rule, lines):
-    """The command records of a transcript, read with an evidence rule (dispatch.output.commands): for each line (a text) that is a JSON object
-    the select pointers all pick, {"line": its number from 1, "raw": the recorded command text, "command": the command the member ran
-    (unwrap_command), "output": the captured output, "exit": the exit status, "completed": whether the status pointer holds the value that
-    says the command ran to its end}. A value that is not where the rule points, or not of its kind (texts, a whole number), is None; a line
-    that is not a JSON object, or that the rule does not pick, is left out. Nothing is judged here: what counts as evidence is the caller's."""
+    """[{line (from 1), raw, command, output, exit, completed}]. A value that is not where the rule points, or not of its kind, is None. Nothing is judged here."""
     if not isinstance(rule, dict):
         return []
     sel = rule.get("select") if isinstance(rule.get("select"), dict) else {}
@@ -1741,10 +1457,7 @@ def command_events(rule, lines):
 
 
 def message_events(rule, lines):
-    """The member's messages in a transcript, read with the message selector of an evidence rule (dispatch.output.commands.messages): for each
-    line (a text) that is a JSON object every select pointer picks, {"line": its number from 1, "text": the message (None when it is not a text
-    where the rule points)}. A rule without a selector reads none; nothing is judged here, so which message comes before which command is the
-    caller's (command_events gives the line of each command)."""
+    """[{line (from 1), text}]; text is None when it is no text where the rule points. A rule without a selector reads none."""
     m = rule.get("messages") if isinstance(rule, dict) else None
     sel = m.get("select") if isinstance(m, dict) and isinstance(m.get("select"), dict) else {}
     if not sel:
@@ -1763,9 +1476,7 @@ def message_events(rule, lines):
 
 
 def version_argv_problems(disp):
-    """The findings of a dispatch's version_argv: the arguments given to the runtime's own command (dispatch.argv[0], found on PATH as a run finds
-    it) to ask its client for its version, so no other executable is named and the approval of that one covers it: a non-empty list of printable
-    one-line words with no placeholder, not starting with the command itself, of a runtime that qargi local run starts."""
+    """Arguments to the runtime's own command only, so that the approval of that executable covers the version question."""
     va = disp.get("version_argv") if isinstance(disp, dict) else None
     if va is None:
         return []
@@ -1785,10 +1496,7 @@ def version_argv_problems(disp):
 
 
 def qualified_problems(cells, prefix="capabilities", shape=False):
-    """The findings of the qualified_with of each claim cell: on a cell with a verified_on date (a claim no check dated was qualified with
-    nothing). shape: also what the schema states, {client_version, executable_sha256, descriptions_shown, paths_compressed, digest_record}: the
-    client's version as its version line prints it, the sha256 of the executable that ran, whether the skill descriptions were shown (no, yes or
-    unknown), whether the listed paths were compressed (a boolean) and the sha256 of the qualification's digest record."""
+    """Only on a cell with a verified_on date: a claim no check dated was qualified with nothing."""
     bad = []
     for c, cell in cells.items() if isinstance(cells, dict) else ():
         q = cell.get("qualified_with") if isinstance(cell, dict) else None
@@ -1816,9 +1524,7 @@ def qualified_problems(cells, prefix="capabilities", shape=False):
 
 
 def qualify_problems(disp, cells, shape=False):
-    """The findings of the pin, dispatch.qualify.client_version: the one client version every qualification run of the runtime uses (the
-    version its version line names), compared with what dispatch.version_argv prints, so it needs version_argv. A definition with a claim cell
-    that carries qualified_with must have a well-formed pin; the message names the key. shape: also the keys the schema states."""
+    """The pin needs version_argv, whose output it is compared with; a cell with qualified_with needs a pin."""
     disp = disp if isinstance(disp, dict) else {}
     qa = disp.get("qualify")
     where = "dispatch.qualify"
@@ -1847,20 +1553,15 @@ def qualify_problems(disp, cells, shape=False):
     return bad
 
 
-# ---- the instruction-file budget of a runtime (dispatch.instruction_budget) -------------------------------------------------------------
-# A runtime reads a project's instruction file only up to a byte budget of its own: the tail of a longer file never reaches the member, and nothing says so.
-# A definition declares the file names, the default budget and the key of the run's configuration file that moves it; the prepare of a run warns when the
-# clone's file is longer, and the project answer models.instruction_budget.RUNTIME (bytes) writes the key into the run's file. Raising it is the project's
-# decision, so nothing raises it by itself.
+# A runtime reads an instruction file only up to this budget: the tail of a longer one never reaches the member, and the runtime does not say so.
+# Raising it (models.instruction_budget.RUNTIME) is the project's decision, so nothing raises it by itself.
 INSTRUCTION_BUDGET_KEYS = ("files", "max_bytes", "config_key", "note")
-INSTRUCTION_BUDGET_MAX = 262144          # the largest value models.instruction_budget.RUNTIME takes (bytes)
+INSTRUCTION_BUDGET_MAX = 262144          # the largest value of the answer (bytes)
 INSTRUCTION_KEY = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,63}\Z")
 
 
 def instruction_budget_problems(disp, shape=True):
-    """The findings of a dispatch's instruction_budget: file names (plain, distinct), a default budget in bytes (a whole number from 1 to INSTRUCTION_BUDGET_MAX),
-    the key of the run's configuration file that sets it (a key at the root that the baseline does not already set), a runtime that qargi local run starts and
-    that has such a file (dispatch.run_config). shape: also the keys and types the schema states."""
+    """shape: also the keys and types the schema states."""
     ib = disp.get("instruction_budget") if isinstance(disp, dict) else None
     if ib is None:
         return []
@@ -1899,17 +1600,14 @@ def instruction_budget_problems(disp, shape=True):
 
 
 def instruction_budget_of(answers):
-    """{runtime: bytes} of models.instruction_budget of the answers: the budget the project chose for each runtime's instruction file (qargi project set PROJECT
-    models.instruction_budget.RUNTIME BYTES). {} when the answer is absent or not an object; a value that is not a whole number from 1 to INSTRUCTION_BUDGET_MAX is
-    left out (the validation of the answers refuses it)."""
+    """A value out of range is left out: the validation of the answers refuses it."""
     models = answers.get("models") if isinstance(answers, dict) else None
     ib = models.get("instruction_budget") if isinstance(models, dict) else None
     return {k: v for k, v in ib.items() if isinstance(k, str) and type(v) is int and 1 <= v <= INSTRUCTION_BUDGET_MAX} if isinstance(ib, dict) else {}
 
 
 def instruction_file(spec, root):
-    """(name, size): the first of the declared file names that is a regular file in the directory ROOT (a runtime reads the first it finds there in place of the
-    others) and its size in bytes; None when there is none. A link is not followed."""
+    """(name, size) of the first that is a regular file (a runtime reads only that one), or None. A link is not followed."""
     for name in spec["files"]:
         try:
             st = os.lstat(os.path.join(root, name))
@@ -1921,8 +1619,7 @@ def instruction_file(spec, root):
 
 
 def instruction_warning(runtime, spec, root, answer=None):
-    """The one-line warning when the instruction file in ROOT is longer than the budget a member of RUNTIME reads, else None. The budget is the project's answer
-    (answer, bytes) when it has one, else the definition's default; the line names the file, its size and the budget, and says what is lost."""
+    """answer: the project's budget in bytes, which counts before the definition's."""
     found = instruction_file(spec, root)
     budget = answer if answer is not None else spec["max_bytes"]
     if found is None or found[1] <= budget:
@@ -1935,9 +1632,7 @@ def instruction_warning(runtime, spec, root, answer=None):
 
 
 def cmd_instruction_check(args):
-    """instruction-check NAME SURFACE CLONE [--project P]: print the warning line (instruction_warning) when the instruction file in CLONE is longer than the budget
-    of the runtime, as the project composes it and as its answers set it, and nothing when it is not, or the runtime declares no budget; exit 0 either way. The
-    prepare of a run asks it once the clone is made."""
+    """instruction-check NAME SURFACE CLONE [--project P]: the warning line, or nothing; exit 0 either way."""
     project = None
     if len(args) == 5 and args[3] == "--project":
         project, args = args[4], args[:3]
@@ -1955,18 +1650,14 @@ def cmd_instruction_check(args):
     return 0
 
 
-# ---- the places a runtime's sandbox hides from its member (dispatch.hidden_paths) --------------------------------------------------------
-# The run paths of a task block that a member works with, by class: a read-only member reads its clone and its contract and runs git through
-# its wrapper; a write member also writes OUT and makes its temporary directories in TMP. The task file is not among them: the task block
-# reaches a command runtime's member in its prompt.
+# The run paths of a task block that a member works with, by class. The task file is not among them: it reaches the member in its prompt.
 RUN_PATHS = {"clone": "CLONE", "contract": "CONTRACT", "git": "GIT", "out": "OUT", "tmp": "TMP"}
 MEMBER_NEEDS = {"read-only": ("clone", "contract", "git"), "write": ("clone", "contract", "git", "out", "tmp")}
 HIDDEN_KEYS = ("prefixes", "shown", "note")
 
 
 def hidden_paths_problems(disp, shape=True):
-    """The findings of a dispatch's hidden_paths: absolute, normalised prefixes other than /, the run paths each class's sandbox shows anyway
-    (names of RUN_PATHS), a note saying why, and a runtime that qargi local run starts. shape: also the keys and types the schema states."""
+    """shape: also the keys and types the schema states."""
     hp = disp.get("hidden_paths") if isinstance(disp, dict) else None
     if hp is None:
         return []
@@ -1996,9 +1687,7 @@ def hidden_paths_problems(disp, shape=True):
 
 
 def hidden_run_paths(disp, cls, paths):
-    """[(name, path, real path, prefix)]: each run path a member of class cls works with (MEMBER_NEEDS) that the sandbox of the dispatch hides
-    from it: the path as given or its real path (every link resolved; a path need not exist yet) is a prefix of dispatch.hidden_paths or lies
-    under one, and the class's `shown` does not name it. paths: a name of RUN_PATHS -> the path; a name left out is not checked."""
+    """[(name, path, real path, prefix)]: judged by the path as given and by its real path; a path need not exist yet."""
     hp = disp.get("hidden_paths") if isinstance(disp, dict) else None
     if not isinstance(hp, dict) or not isinstance(hp.get("prefixes"), list):
         return []
@@ -2017,8 +1706,7 @@ def hidden_run_paths(disp, cls, paths):
 
 
 def hidden_prefix_of(disp, path):
-    """The prefix of dispatch.hidden_paths that PATH lies under (as given or by its real path: every link resolved, a path need not exist yet),
-    or None: whether the sandbox of the dispatch hides that place from the member, whatever the class shows of the run's own paths."""
+    """As given or by its real path; whatever the class shows of the run's own paths."""
     hp = disp.get("hidden_paths") if isinstance(disp, dict) else None
     if not isinstance(hp, dict) or not isinstance(hp.get("prefixes"), list):
         return None
@@ -2028,7 +1716,6 @@ def hidden_prefix_of(disp, path):
 
 
 def hidden_message(runtime, cls, hits, disp):
-    """The refusal of a run whose member would not see a run path it works with (hidden_run_paths), naming each path, the prefix and the fix."""
     lines = ["the member of this %s run of %s would not see what it works with: its runtime's sandbox hides %s from the member's commands (dispatch.hidden_paths: %s)"
              % (cls, runtime, ", ".join(sorted({h[3] for h in hits})), (disp.get("hidden_paths") or {}).get("note") or "no note")]
     for name, path, real, prefix in hits:
@@ -2046,9 +1733,6 @@ NOTE_MAX, NOTES_MAX = 2000, 16
 
 
 def _notes_problems(notes):
-    """The rules of a definition's notes (topic name -> text) that a schema cannot state: at most NOTES_MAX topics, each topic a lower case
-    name of at most 32 characters, each text a non-empty string of at most NOTE_MAX characters with no format, private-use or unassigned
-    character (the control characters, tab and newline too, are refused for every string of a definition by _control_problems)."""
     if not isinstance(notes, dict):
         return []                                  # the schema reports the type
     bad = []
@@ -2069,8 +1753,6 @@ def _notes_problems(notes):
 
 
 def _lead_notes_problems(marks, notes):
-    """The rule of a definition's lead_notes (the topics of its notes that are about the lead's own session) that a schema cannot state: each
-    one is a topic the definition's notes have. The schema reports a value that is not a list of strings, and a topic listed twice."""
     if not isinstance(marks, list):
         return []
     have = notes if isinstance(notes, dict) else {}
@@ -2079,9 +1761,7 @@ def _lead_notes_problems(marks, notes):
 
 
 def lead_topics(doc):
-    """The topics of a definition's notes that are about the lead's own session on that runtime (lead_notes), as a set; every other topic is
-    about the members the runtime runs. Empty when the definition marks none. ProviderError when lead_notes is not a list of topics of the
-    definition's notes: a mark that cannot be read is never taken for "about the members"."""
+    """ProviderError when lead_notes is not a list of topics: a mark that cannot be read is never taken for "about the members"."""
     marks = doc.get("lead_notes")
     if marks is None:
         return set()
@@ -2099,13 +1779,7 @@ LEAD_HOOK_TIMEOUT = (1, 600)
 
 
 def _lead_session_problems(ls, res):
-    """The rules of a definition's lead_session that a schema cannot state; res is the definition's resources. The schema reports a value of
-    the wrong type, a missing or an unknown key and a date that is not one; this reports what a well-formed value gets wrong: the env_file is
-    not one of resources.shell.file_env, a settings scope is not one of resources.settings.files, a pointer is not a JSON pointer into nested
-    objects, the entry's command lacks {qargi} or `hook session-start`, a run event's verb is listed twice, the byte limit of the input or a timeout is out of range, or the cap is not a whole number from 2000 to 100000 (null: none).
-    An entry's hooks item that is not an object is an entry without a command. A resources, resources.shell or resources.settings that is
-    absent or null has none; one that is present and not an object, and a file_env or a settings files list of the wrong type, is the
-    schema's to report, and the rule that reads it is then not applied."""
+    """A value of the wrong type is the schema's to report: the rule that reads it is then not applied."""
     if not isinstance(ls, dict):
         return []
 
@@ -2173,9 +1847,7 @@ RESOURCES = ("skills", "agents", "instructions", "mcp", "settings", "memory", "t
 
 
 def validate_extension(d, name=None):
-    """The findings for an extension pack (schema 2, kind extension): the node of schema-2.json, then the rules a schema cannot state
-    (the name equals the directory name, provides equals the capabilities that adds names, every path stays inside the pack or the
-    checkout). The name it carries is `extension`. A message worded by a rule below replaces the schema's own for the same field."""
+    """A message worded by a rule below replaces the schema's own for the same field."""
     out = _control_problems(d)
     if out:
         return out
@@ -2232,9 +1904,7 @@ def validate_extension(d, name=None):
 
 
 def validate2(d, name=None):
-    """Findings for a definition or a catalog: the node of schema-2.json for its kind, then the rules a schema cannot state; "fail" for a
-    violation, "warn" for a capability that is claimed and not verified. name, when given, is the file (or directory) name the document
-    must carry. An extension goes to validate_extension()."""
+    """[("fail"|"warn", message)]: warn for a claimed capability that is not verified and for a missing spawn note. name: the file or directory name the document must carry."""
     if not isinstance(d, dict):
         return [("fail", "the document is not a JSON object")]
     ctl = _control_problems(d)
@@ -2302,9 +1972,7 @@ def validate2(d, name=None):
 
 
 def has_class_args(disp):
-    """Does a dispatch carry arguments for a read-only member: a non-empty class_argv (a list, or the list under "read-only"), or a
-    {"class": "read-only"} group with an argument in argv (also inside an {"if": ..., "then": [...]})? Arguments for any other class, an empty
-    list and an empty group hold nothing, so they do not count."""
+    """Arguments for another class, an empty list and an empty group hold nothing: they do not count."""
     def has(items, ro):
         for i in items if isinstance(items, list) else ():
             if isinstance(i, str):
@@ -2323,10 +1991,7 @@ def has_class_args(disp):
 
 
 def barrier_claim_problem(doc, by=None):
-    """Why a definition's claim of read_only_barrier (yes or partial) is a fail-open, or None. The claim is true of nothing when the barrier
-    kind is none (or absent) and the dispatch has no read-only arguments: no hook, no sandbox, no adapter and no class arguments hold a
-    read-only member, yet the capability reads as a barrier, so a read-only run would be treated as held. doc is a runtime definition or
-    a composition of a runtime and extensions (compose()); by names the extension that gives the claim, for the message."""
+    """The reason, or None: a claimed barrier with no hook, sandbox, adapter or class arguments behind it is a fail-open. by: the extension that gives the claim."""
     cell = _dict(_dict(doc.get("capabilities")).get("read_only_barrier")) if isinstance(doc, dict) else {}
     if cell.get("value") not in ("yes", "partial"):
         return None
@@ -2340,17 +2005,11 @@ def barrier_claim_problem(doc, by=None):
             % (by or doc.get("provider") or "the definition", cell["value"], doc.get("surface") or "its surface"))
 
 
-# ---- capabilities -----------------------------------------------------------------------------------------------------
-
 VERIFIERS = ("conformance", "attest")
 
 
 def definition_hash(name, root=None, library=None):
-    """sha256 of the definition as it is now: its document and, when it references one, its catalog; for a sealed library pack also the
-    content hash of the pack (its executables and every other file), and of the catalog's pack. A change to any of them changes the
-    hash, so a verification record made earlier no longer matches. Extensions are not in it: a runtime's own records do not depend on the
-    extensions a project enables (an extension adds, never overrides); an extension's records chain to this hash (extension_hash).
-    ProviderError when the catalog it references is missing."""
+    """Changes with the document, its catalog and, for a sealed library pack, any file, so that a record made earlier no longer matches. Extensions are not in it."""
     e = _entry(name, root, library)
     raw = _read(e)
     body = {"definition": raw}
@@ -2366,7 +2025,7 @@ def definition_hash(name, root=None, library=None):
 
 
 def _sealed_hash(e):
-    """The content hash a sealed library entry's record names, else None (a shipped entry: the document alone is what counts)."""
+    """None for a shipped entry: there the document alone counts."""
     if e["origin"] != "library":
         return None
     rec = pack_record(os.path.dirname(e["file"])) or {}
@@ -2374,8 +2033,7 @@ def _sealed_hash(e):
 
 
 def verification(name, state=None):
-    """The verification records of a library definition: STATE/providers/NAME/verified.json, {capability: {hash, by, at, note}}. {} when
-    there is none or it cannot be read."""
+    """{capability: {hash, by, at, note}}, {} when it cannot be read."""
     try:
         with open(os.path.join(state or _state_dir(), "providers", name, "verified.json")) as f:
             d = json.load(f)
@@ -2385,9 +2043,7 @@ def verification(name, state=None):
 
 
 def record_verification(name, records, state=None):
-    """Write STATE/providers/NAME/verified.json: {capability: {hash, by, at, note}}, atomically, the directory 0700 and the file 0600. Only
-    `provider check` (by conformance) and `provider attest` (by attest) call this; the loader trusts a record only when its hash is the
-    definition's hash now. An empty map removes the file."""
+    """Only `provider check` and `provider attest` call this. Atomic, mode 0600; an empty map removes the file."""
     d = os.path.join(state or _state_dir(), "providers", name)
     f = os.path.join(d, "verified.json")
     if not records:
@@ -2407,9 +2063,7 @@ def record_verification(name, records, state=None):
 
 
 def _backed(e, cell, capability, root, library, state, base=None, surface=None):
-    """Is the claim of a capability cell backed? A shipped definition says so with verified_on. A library definition has a record that
-    names a verifier and carries the hash of the definition as it is now; for an extension (base= the runtime it is composed onto, on
-    surface) the hash is the extension's, which chains to the runtime's."""
+    """Shipped: by verified_on. Library: by a record with the hash of the definition as it is now, which for an extension chains to its runtime (base, surface)."""
     if e["origin"] == "shipped":
         return bool(cell.get("verified_on"))
     rec = verification(e["name"], state).get(capability)
@@ -2422,9 +2076,7 @@ def _backed(e, cell, capability, root, library, state, base=None, surface=None):
 
 
 def cap(name, surface, capability, root=None, library=None, state=None, project=None, conf=None, render=False):
-    """yes, partial, no or unverified for one capability on one surface. A yes or partial that is not verified is unverified. With a
-    project, the runtime is the one the project's enabled extensions are composed onto: a capability an extension provides is backed by
-    the verification of THAT extension (extension_hash), the others by the runtime's. A conflict between the packs is Conflict."""
+    """yes, partial, no or unverified. With a project, a capability an extension provides is backed by the verification of THAT extension."""
     if surface not in SURFACES:
         raise ProviderError("unknown surface '%s'; one of %s" % (surface, ", ".join(SURFACES)))
     if capability not in capabilities2():
@@ -2445,28 +2097,24 @@ def cap(name, surface, capability, root=None, library=None, state=None, project=
         if not _backed(by, cell, capability, root, library, state, None if pack == name else name, surface):
             return "unverified"
         if capability == "read_only_barrier" and barrier_claim_problem(doc):
-            return "no"                  # claimed, even attested, with nothing behind it (barrier kind none, no read-only arguments): fail closed
+            return "no"                  # claimed, even attested, with nothing behind it: fail closed
     return cell["value"]
 
 
 def effective(name, surface, capability, root=None, library=None, state=None, project=None, conf=None, render=False):
-    """What enforcement may rely on: yes, partial or no (unverified counts as no). With project=, the runtime composed with the
-    project's enabled extensions (cap())."""
+    """yes, partial or no: what enforcement may rely on (unverified is no)."""
     v = cap(name, surface, capability, root, library, state, project, conf, render=render)
     return "no" if v == "unverified" else v
 
 
-# ---- extensions: a runtime plus what the project enabled ------------------------------------------------------------------------
-
 def project_extensions(project, conf=None):
-    """models.extensions of the project's answers, sorted: the names of the extensions it enabled ([] for none, or no such project)."""
     models = (project_answers(project, conf) or {}).get("models")
     ex = models.get("extensions") if isinstance(models, dict) else None
     return sorted({x for x in ex if isinstance(x, str) and x}) if isinstance(ex, list) else []
 
 
 def _extension(name, root, library):
-    """(entry, document) of an extension pack. Drift when it is unsealed or changed since it was sealed; Refused when there is none."""
+    """Drift when it is unsealed or changed since; Refused when there is none."""
     e = _pick(name, "extension", root, library) if isinstance(name, str) and NAME_RE.match(name) and name not in NON_PROVIDERS else None
     if e is None:
         raise Refused("extension '%s' is enabled, but there is no such extension pack (qargi provider list); qargi provider disable PROJECT %s" % (name, name))
@@ -2478,9 +2126,7 @@ def _extension(name, root, library):
 
 
 def extension_hash(ext, base, surface, root=None, library=None):
-    """sha256 an extension's verification record is bound to: the extension's document and, when it is a sealed library pack, the content
-    hash of the pack, chained to the hash of the runtime it is composed onto (definition_hash(base)) and the surface. Any change to the
-    extension or the runtime (a reseal, a new catalog) makes its records stale. ProviderError when the runtime does not load."""
+    """Chained to the runtime's hash and the surface: any change to either makes the extension's records stale."""
     e = _pick(ext, "extension", root, library)
     if e is None:
         raise ProviderError("no extension '%s'" % ext)
@@ -2492,7 +2138,6 @@ def extension_hash(ext, base, surface, root=None, library=None):
 
 
 def extension_backing(ext, capability, cell, base, surface, state=None):
-    """What stands behind a capability an extension provides on base, for show: its date (a shipped extension), the record, or the lack of one."""
     x = _pick(ext, "extension", None, None)
     if x is not None and x["origin"] == "shipped":
         return "verified %s" % cell["verified_on"] if cell.get("verified_on") else "not verified, counts as no"
@@ -2511,9 +2156,7 @@ def _contract_verbs():
 
 
 def _base_provenance(doc, name):
-    """{path: pack} of what the runtime itself has, that an extension may not take: a claimed capability (a cell that says no is a
-    runtime saying it does not have it, so an extension may provide it), a resource, a renderer, a dispatch variant, a barrier, an
-    adapter verb (the verbs it names, else every verb of the adapter contract)."""
+    """{path: pack} of what an extension may not take. A cell that says no is not a claim: an extension may provide it."""
     prov = {}
     for c, cl in _dict(doc.get("capabilities")).items():
         if isinstance(cl, dict) and cl.get("value") in ("yes", "partial"):
@@ -2549,8 +2192,7 @@ def _qargi_version():
 
 
 def _applies(doc, name, surface, base, root=None, library=None):
-    """(True, "") when the extension is for this runtime on this surface, else (False, why). It extends a runtime by name or a family; it
-    applies on one surface: its surface, else the only surface of the runtime it names (a family needs surface)."""
+    """(True, "") or (False, why)"""
     ex = doc["extends"]
     if ex != name and ex != base.get("family"):
         return False, "extends %s, not %s" % (ex, name)
@@ -2568,7 +2210,7 @@ def _applies(doc, name, surface, base, root=None, library=None):
 
 
 def _unmet(doc, name, surface, base, root, library, state, operation=None):
-    """Why extension prerequisites fail. Owned unlink retains structural requirements and skips capability verification."""
+    """Owned unlink retains structural requirements and skips capability verification."""
     rq = doc.get("requires") if isinstance(doc.get("requires"), dict) else {}
     for r in rq.get("resources") or []:
         if _dict(base.get("resources")).get(r) is None:
@@ -2597,8 +2239,7 @@ def _claim(prov, path, pack, name):
 
 
 def _merge(out, x, doc, prov, name):
-    """Add what extension x provides to the composition (out), claiming every key in prov first. Conflict leaves out half-built: the
-    caller drops it."""
+    """Conflict leaves out half-built: the caller drops it."""
     d, adds = out["definition"], doc["adds"]
     for c, cl in sorted(_dict(adds.get("capabilities")).items()):
         _claim(prov, "capabilities." + c, x, name)
@@ -2625,16 +2266,9 @@ def _merge(out, x, doc, prov, name):
 
 
 def compose(name, surface, project=None, extensions=None, root=None, library=None, conf=None, render=False, operation=None):
-    """The effective definition of a runtime on one surface: the definition plus the extensions the project enabled (models.extensions),
-    merged in name order. {definition: the merged schema 2 definition (a copy; extension_verbs: {VERB: {pack, path}} is added),
-    provenance: {path: pack} for what the runtime and the extensions provide (capabilities.CAP, resources.NAME, renderers.NAME,
-    dispatch.variants.NAME, barrier, adapter_verbs.VERB), extensions: [the ones merged], ignored: [{extension, why}]}.
-    Without a project (and without extensions=[...], used by check to compose one extension alone) it is the definition. An extension
-    that is for another runtime or surface, or whose requires do not hold, is ignored with its reason; the project must run the runtime
-    on that surface for any to apply. Two packs adding the same key, or an extension adding what the runtime has, is Conflict (a Refused):
-    nothing is overridden. An enabled extension that is missing is Refused, one that is unsealed or changed is Drift."""
-    # Explicit local rendering composes the project's extensions onto the selected runtime. Ordinary member/dispatch
-    # composition keeps its project-member binding, including the existing ignored-extension behavior.
+    """{definition (a copy), provenance {path: pack}, extensions, ignored [{extension, why}]}. An extension for another runtime or surface, or with unmet requires, is ignored (Refused with render);
+a key that another extension or the runtime already has is Conflict; a missing extension is Refused, an unsealed or changed one Drift. extensions=[...] composes exactly these, without a project."""
+    # only local rendering composes the project's extensions onto a runtime that is not the project's own
     if render and project and extensions is None:
         extensions = project_extensions(project, conf)
     base = definition(name, surface, root, library)
@@ -2669,8 +2303,7 @@ def compose(name, surface, project=None, extensions=None, root=None, library=Non
 
 
 def extension_base(ext, project=None, root=None, library=None, conf=None):
-    """(runtime, surface) an extension is composed onto: with a project, the runtime the project runs on the extension's surface; without,
-    the runtime it names (a family or a runtime on several surfaces needs a project). Refused, saying why, when it applies to none."""
+    """(runtime, surface). Refused, saying why, when it applies to none."""
     e, doc = _extension(ext, root, library)
     ex, s = doc["extends"], doc.get("surface")
     if project:
@@ -2698,8 +2331,6 @@ def extension_base(ext, project=None, root=None, library=None, conf=None):
     return ex, sf
 
 
-# ---- the layout -------------------------------------------------------------------------------------------------------
-
 LAYOUT_FIELDS = ("project_skills_dir", "user_skills_dir", "project_agents_dir", "user_agents_dir", "settings_files", "exclusion",
                  "memory_dir", "checkout_key", "render_target", "session_launch", "transcripts")
 FACILITY = {"project_skills_dir": "project skills directory", "user_skills_dir": "user skills directory",
@@ -2717,8 +2348,7 @@ def _home(path, home):
 
 
 def _layout_from(doc):
-    """The layout fields of a definition, from its resources and session. Home is not expanded. An exclusion that is not a settings key
-    with one pointer segment is None here."""
+    """Home is not expanded. An exclusion that is not a settings key with one pointer segment is None here."""
     res = _dict(doc.get("resources"))
     sk, ag, st, mem, tr = (_dict(res.get(k)) for k in ("skills", "agents", "settings", "memory", "transcripts"))
     ses = _dict(doc.get("session"))
@@ -2735,11 +2365,7 @@ def _layout_from(doc):
 
 
 def layout(name, root=None, home=None, library=None, project=None, conf=None, render=False, operation=None):
-    """The layout of a provider: every field of LAYOUT_FIELDS (None where the definition has none, or has no resources at all). It is
-    read from the resources and the session. A leading ~ is expanded here with home (default:
-    $HOME), so the definition stays portable. Project paths stay relative to the checkout. With a project, the resources are those of the
-    runtime composed with the project's enabled extensions (a resource an extension adds is there; the runtime's own are unchanged).
-    Resources that break the schema are a ProviderError."""
+    """Every field of LAYOUT_FIELDS, None where there is none. ~ is expanded with home; project paths stay relative to the checkout."""
     e = _entry(name, root, library)
     docs = _docs(e)
     bad = [m for lvl, m in validate2(_read(e), name) if lvl == "fail" and m.startswith("resources")]
@@ -2762,7 +2388,7 @@ def layout(name, root=None, home=None, library=None, project=None, conf=None, re
 
 
 def require(name, field, would, root=None, home=None, library=None, project=None, conf=None, render=False, operation=None):
-    """The layout field, or Unsupported: provider NAME has no FACILITY: WOULD (what the verb would have done with it)."""
+    """Unsupported when it is null; would: what the verb would have done with it."""
     if field not in LAYOUT_FIELDS:
         raise ProviderError("unknown layout field '%s'" % field)
     v = layout(name, root, home, library, project, conf, render=render, operation=operation)[field]
@@ -2772,15 +2398,12 @@ def require(name, field, would, root=None, home=None, library=None, project=None
 
 
 def require_skills(name, would, root=None, library=None, project=None, conf=None, render=False):
-    """Unsupported unless the provider's skills capability is yes or partial (with a verification date) on the local surface,
-    where a session loads skills from the directories of the layout. With a project, a skills capability an enabled extension provides
-    and has verified counts."""
+    """Unsupported unless skills is yes or partial, verified, on the local surface."""
     if effective(name, "local", "skills", root, library, project=project, conf=conf, render=render) == "no":
         raise Unsupported("provider %s has no skills support on the local surface: %s" % (name, would))
 
 
 def _provider_answer(answers):
-    """models.provider of the answers: a non-empty string (stripped), a dict {local, cloud}, or None for anything else."""
     models = answers.get("models") if isinstance(answers, dict) else None
     p = models.get("provider") if isinstance(models, dict) else None
     if isinstance(p, str) and p.strip():
@@ -2796,10 +2419,7 @@ def _no_provider(project, surface=None):
 
 
 def project_provider(answers, project, surface=None, root=None, library=None):
-    """The provider of a project: models.provider of its stored answers. There is no default: absent or empty is NoProvider (exit
-    2). A name with no descriptor is refused later, by load(), like any unknown provider. A string is returned as it is, unresolved
-    (the earlier behaviour); an object {local, cloud} is returned only when it names one thing for both surfaces, else the verb must
-    say which surface it means (provider_of) and Refused is raised. With a surface this is provider_of()."""
+    """Without a surface an object is Refused unless both surfaces name the same: the verb must say which one it means."""
     if surface is not None:
         return provider_of(answers, surface, project, root, library)
     p = _provider_answer(answers)
@@ -2815,9 +2435,7 @@ def project_provider(answers, project, surface=None, root=None, library=None):
 
 
 def resolve_project(answers, surface, project=None, root=None, library=None):
-    """(runtime, notice) for one surface of a project: models.provider is a name (runtime or family, for every surface) or an object
-    {local, cloud}. A surface the answers leave unset is NoProvider (exit 2); there is no default. The notice is None, or says that a
-    single name was resolved through its family and what to set instead."""
+    """(runtime, notice): the notice, or None, says that a single name was resolved through its family."""
     if surface not in SURFACES:
         raise ProviderError("unknown surface '%s'; one of %s" % (surface, ", ".join(SURFACES)))
     p = _provider_answer(answers)
@@ -2844,8 +2462,6 @@ def resolve_project(answers, surface, project=None, root=None, library=None):
 
 
 def provider_of(answers, surface=None, project=None, root=None, library=None):
-    """The runtime a project uses on one surface (resolve_project() without the notice). The earlier call provider_of(PROJECT, conf) is
-    provider_of_project()."""
     if isinstance(answers, str):
         return provider_of_project(answers, surface)
     if surface is None:
@@ -2854,15 +2470,11 @@ def provider_of(answers, surface=None, project=None, root=None, library=None):
 
 
 def provider_of_project(project, conf=None, surface=None, root=None, library=None):
-    """The provider of a stored project. A project with no stored answers is NoProvider too (exit 2), but says so: "no such project 'X'"
-    is not "project X has no provider", whose fix (qargi project set) would fail for a name that is not a project. No project at all (a
-    verb given none, and none inferred from the checkout) is a refusal that says what to pass. With a surface the name is resolved for
-    it (provider_of); without, project_provider() answers."""
+    """No such project is said as such: `qargi project set`, the fix for a missing provider, would fail for it."""
     return project_provider(_stored_answers(project, conf), project, surface, root, library)
 
 
 def _stored_answers(project, conf=None):
-    """The stored answers of a project, or NoProvider saying why there are none."""
     if not project:
         raise NoProvider("no project given, so no provider: a provider belongs to a project; pass --project NAME (or run from a project checkout)")
     if not NAME_RE.match(project) or not os.path.lexists(os.path.join(conf or _conf(), "projects", project + ".json")):
@@ -2881,20 +2493,15 @@ def _runtime_docs(e):
 
 
 def resolve_runtime(name, surface, root=None, library=None):
-    """The runtime a name stands for on a surface: (1) a runtime of that name that serves the surface; (2) a family name matching exactly
-    ONE runtime (shipped or library) of the surface; (3) otherwise Refused, saying what is available. Naming is explicit; nothing here
-    picks a default."""
+    """A runtime of that name that serves the surface, else a family with exactly one runtime there, else Refused. Nothing here picks a default."""
     return _resolve(name, surface, root, library)[0]
 
 
 def member_runtime(prov, project=None):
-    """The runtime whose definition renders the members of PROV: PROV itself when its definition carries renderers.agent, else the one
-    local runtime of the family PROV names that does. NoMemberRuntime when there is none, or more than one. With a project the definition is
-    the composed one: a renderer an enabled extension adds counts, and a conflict or a changed extension of the project is raised
-    (ProviderError), not hidden."""
+    """Itself when it carries renderers.agent, else the one local runtime of its family that does. A conflict or a changed extension is raised, not hidden."""
     def has(n):
         try:
-            definition(n, "local")                      # a runtime that does not load is no candidate (whatever it is)
+            definition(n, "local")                      # a runtime that does not load is no candidate
         except ProviderError:
             return False
         return bool(((composed(n, "local", project).get("renderers") or {}).get("agent")))
@@ -2909,9 +2516,7 @@ def member_runtime(prov, project=None):
 
 
 def render_runtime(project, target=None, root=None, library=None, conf=None, qualify=True):
-    """Select a qualified local packs runtime by session.render_target. The member runtime wins for its own target,
-    without inspecting unrelated definitions. A secondary target must identify exactly one registry entry, then pass
-    the same seal, schema, layout and verified-skills checks. Project extensions cannot silently disappear."""
+    """The member runtime wins for its own target; a secondary one must match exactly one entry, and only that one is checked here for its skills and its layout."""
     answers = _stored_answers(project, conf)
     default = provider_of(answers, "local", project, root, library)
     runtime = default
@@ -2934,7 +2539,7 @@ def render_runtime(project, target=None, root=None, library=None, conf=None, qua
     render = runtime != default
     compose(runtime, "local", project, root=root, library=library, conf=conf, render=render)
     if runtime == default:
-        return runtime              # consumers retain their existing operation-specific capability/layout refusals
+        return runtime              # consumers refuse by capability and layout themselves
     would = "render or audit the project's packs for a local session"
     require_skills(runtime, would, root, library, project=project, conf=conf, render=render)
     require(runtime, "project_skills_dir", would, root, library=library, project=project, conf=conf, render=render)
@@ -2945,13 +2550,11 @@ def render_runtime(project, target=None, root=None, library=None, conf=None, qua
 
 
 def render_context(project, runtime):
-    """Whether this render uses explicit secondary composition; member/default consumers retain ordinary composition."""
     return runtime != provider_of_project(project, surface="local")
 
 
 def skills_cleanup_runtime(project, target=None, root=None, library=None, conf=None):
-    """Resolve sealed identity and the current safe skills layout for owned removal, without skills verification.
-    Never infer an old path from a render or accept an unsealed definition. Compose the same extensions as loading."""
+    """For owned removal: no skills verification, but never a path inferred from a render, nor an unsealed definition."""
     runtime = render_runtime(project, target, root, library, conf, qualify=False)
     doc = definition(runtime, "local", root, library)
     bad = [m for level, m in validate2(doc, runtime) if level == "fail"]
@@ -2970,7 +2573,7 @@ def skills_cleanup_runtime(project, target=None, root=None, library=None, conf=N
 
 
 def _resolve(name, surface, root, library):
-    """(runtime, True when the name was a family)."""
+    """(runtime, True when the name was a family)"""
     if surface not in SURFACES:
         raise ProviderError("unknown surface '%s'; one of %s" % (surface, ", ".join(SURFACES)))
     if not isinstance(name, str) or not NAME_RE.match(name):
@@ -3005,8 +2608,7 @@ def _resolve(name, surface, root, library):
 
 
 def skills_dirs(name=None, root=None, library=None):
-    """The project skills directories, relative to a checkout: NAME's (none when it has none), or the distinct ones of every provider
-    that has one and supports skills on the local surface. For a hint about a repository whose project names no provider yet."""
+    """For a hint about a repository whose project names no provider yet."""
     out = []
     for n in ([name] if name else names(root, library)):
         try:
@@ -3020,8 +2622,6 @@ def skills_dirs(name=None, root=None, library=None):
 
 
 def checkout_key(rule, path):
-    """The key of a checkout under a rule of the definition: nonalnum-dash replaces every non-alphanumeric character of the absolute
-    path by -; sha256-16 is the first 16 hex digits of the sha256 of that path; none is the empty string."""
     if rule == "nonalnum-dash":
         return re.sub(r"[^A-Za-z0-9]", "-", os.path.abspath(path))
     if rule == "sha256-16":
@@ -3032,23 +2632,19 @@ def checkout_key(rule, path):
 
 
 def memory_dir(name, checkout, root=None, home=None, library=None, project=None, conf=None):
-    """The provider's own memory directory for a checkout, or Unsupported."""
+    """Unsupported when there is none."""
     tpl = require(name, "memory_dir", "locate the provider's own memory notes for a checkout", root, home, library, project, conf)
     if "{checkout_key}" in tpl:
         tpl = tpl.replace("{checkout_key}", checkout_key(require(name, "checkout_key", "name the provider's memory directory of a checkout", root, home, library, project, conf), checkout))
     return tpl
 
 
-TRANSCRIPT_WINDOW = 200000   # the context window assumed when the definition names none
-WINDOWS_MAX = 64             # entries of resources.transcripts.windows
+TRANSCRIPT_WINDOW = 200000   # assumed when the definition names none
+WINDOWS_MAX = 64
 
 
 def transcripts(name, checkout, root=None, home=None, library=None, project=None, conf=None):
-    """Where the runtime keeps the transcripts of the sessions started in a checkout, and how to read the context in use from one, or
-    Unsupported: {dir, ext, usage, window}. dir has {checkout_key} filled in; usage is the definition's reading rule (select, skip,
-    tokens, fields, model: JSON pointers into one record of a transcript, which is a file of JSON lines); window is the context window
-    in tokens that is only assumed (the definition's, else TRANSCRIPT_WINDOW); windows is the definition's list of (model pattern, window)
-    pairs, which transcript_window matches against a model id."""
+    """{dir, ext, usage, window, windows}, or Unsupported. window is only assumed; windows is [(model pattern, window)]."""
     tr = require(name, "transcripts", "find the transcripts of the runtime's sessions", root, home, library, project, conf)
     d = tr["user_dir"]
     if "{checkout_key}" in d:
@@ -3058,8 +2654,7 @@ def transcripts(name, checkout, root=None, home=None, library=None, project=None
 
 
 def _glob(pat, text):
-    """Whether pat matches the whole text, * standing for any run of characters and every other character for itself, case ignored. Two
-    pointers and one place to go back to, so the time is at most the product of the lengths whatever the pattern."""
+    """* is any run of characters, case ignored. Two pointers, so the time is bounded by the product of the lengths whatever the pattern."""
     pat, text = pat.lower(), text.lower()
     p = t = 0
     star = mark = -1
@@ -3077,8 +2672,7 @@ def _glob(pat, text):
 
 
 def transcript_window(tr, model):
-    """(tokens, source) for the model id of a session: source is "model" when an entry of tr["windows"] (the first whose pattern matches the
-    whole id) names it, else "assumed" with tr["window"], which is only a guess."""
+    """(tokens, source): source "assumed" is only a guess."""
     for pat, tokens in tr.get("windows") or ():
         if model and _glob(pat, model):
             return tokens, "model"
@@ -3086,8 +2680,7 @@ def transcript_window(tr, model):
 
 
 def launch_line(name, render, root=None, library=None, project=None, conf=None):
-    """The command that starts a session on the render directory, or Unsupported. A [...] group of the template stays only when
-    the file named by its last word exists once {render} is filled in."""
+    """A [...] group of the template stays only when the file named by its last word exists. Unsupported when there is none."""
     tpl = require(name, "session_launch", "print the command that starts a session on the render", root, library=library, project=project, conf=conf).replace("{render}", render)
 
     def group(m):
@@ -3097,8 +2690,7 @@ def launch_line(name, render, root=None, library=None, project=None, conf=None):
 
 
 def _guarded_matchers(groups):
-    """Recognize synchronous blocking PreToolUse commands and literal matcher alternatives.
-    Do not run a provider's regex or infer coverage from a substring of it."""
+    """Do not run a provider's regex or infer coverage from a substring of it."""
     covered = set()
     if not isinstance(groups, list):
         return covered
@@ -3119,7 +2711,7 @@ def _guarded_matchers(groups):
 
 
 def _per_call_guard(doc):
-    """Check the protocol the guard reads and the map fields agent.sh uses for both member classes."""
+    """The protocol the guard reads and the map fields agent.sh uses, for both member classes."""
     import guard
     import packs_mcp
     import render
@@ -3138,15 +2730,13 @@ def _per_call_guard(doc):
     except (guard.HookError, packs_mcp.McpError, render.RenderError):
         return False
 
-    # Text templates can discard mapped fields. Require a direct, mandatory
-    # attachment, with no class filter, resolver or transform to change it.
+    # a text template can discard mapped fields: require a direct, mandatory attachment
     hooks = [f for f in spec["fields"] if f["to"] == "hooks"]
     tools = [f for f in spec["fields"] if f["to"] == "tools"]
     if spec["format"] == "text" or len(hooks) != 1 or len(tools) != 1:
         return False
     field, tool_field = hooks[0], tools[0]
-    # Mirror render._map_fields: degrade alone cannot require a missing
-    # field. A nonempty literal with PreToolUse never uses its default.
+    # mirrors render._map_fields: degrade alone cannot require a missing field. A nonempty literal with PreToolUse never uses its default
     mandatory = field.get("refuse_if_missing") or set(render.CLASSES).issubset(field.get("guarantee_for", []))
     if not mandatory:
         return False
@@ -3159,22 +2749,17 @@ def _per_call_guard(doc):
            for names in declared.values() for name in names):
         return False
     if mcp is not None:
-        # Match the whole namespace claimed by packs_mcp.is_claimed, including
-        # tools added to the member by its role after the map was defined.
+        # the whole namespace claimed by packs_mcp.is_claimed, with the tools a role adds after the map was defined
         prefix = packs_mcp.PLACEHOLDER.split(mcp["permission_rule"], 1)[0]
         if not prefix or prefix + ".*" not in covered:
             return False
 
-    # The guard must judge each native alias as the operation the neutral
-    # member requests. Optional tools may be absent from the map.
-    # _check_spec validated these transforms. A join without an argument
-    # uses the same comma and space as the explicit separator.
+    # the guard must judge each native alias as the operation the neutral member requests. A join without an argument uses the same ", "
     transforms = render._transform_list(tool_field.get("transform", []), "field tools")
     if "when" in tool_field or "resolve" in tool_field or transforms not in ([], [("join", None)], [("join", ", ")]):
         return False
     mapping = tool_field.get("tool_map", {})
-    # An empty list contributes no native names, just like an omitted
-    # optional tool. Required tools must still contribute at least one.
+    # an empty list contributes no native names, like an omitted optional tool
     if not all(mapping.get(key) for key in ("shell", "read", "edit", "write")):
         return False
     kinds = {"shell": "shell", "monitor": "shell", "read": "read", "edit": "write", "write": "write",
@@ -3191,7 +2776,7 @@ def _per_call_guard(doc):
 
 
 def _strong_sandbox(doc, probe_ok):
-    """A probe alone cannot attach a sandbox. Check even definitions loaded without validate2."""
+    """A probe alone cannot attach a sandbox. Checks definitions loaded without validate2 too."""
     if probe_ok is not True or _dict(doc).get("surface") != "local":
         return False
     disp = _dict(doc.get("dispatch"))
@@ -3209,7 +2794,7 @@ SANDBOX_EXCEPTION_CLASSES = ("write",)
 
 
 def sandbox_acceptance(project, runtime, conf=None):
-    """The owner's local write-class exception for this runtime, or None for missing or invalid answers."""
+    """None for missing or invalid answers."""
     import gated_answers
     try:
         return gated_answers.sandbox_acceptances(project_answers(project, conf)).get(runtime)
@@ -3218,23 +2803,19 @@ def sandbox_acceptance(project, runtime, conf=None):
 
 
 def sandbox_level(project, runtime, probe_ok, conf=None, root=None, library=None, *, cls="write"):
-    """The caller supplies the probe result for this host and shape. Only a write run may use the owner's exception.
-
-    The guard reads the exception at every call of an in-session writer and then lets it run bare commands (guard.sandbox_need), so a
-    passing probe does not make that run strong. A command launch uses the exception only after a failed probe (local_run.prepare_sandbox)."""
+    """strong, weak or none; the caller supplies the probe result for this host and shape. Only a write run may use the owner's exception.
+The guard reads that exception at every call of an in-session writer, so a passing probe does not make such a run strong; a command launch uses it only after a failed probe."""
     try:
         name = resolve_runtime(runtime, "local", root, library)
         doc = definition(name, "local", root, library)
         in_session = _dict(doc.get("dispatch")).get("mode") == "in-session"
         if project and probe_ok is True and in_session:
-            # Extensions only add keys. A complete member map needs no
-            # extension lookup. Otherwise use the same composition as agent.sh,
-            # here rather than in definition(), which compose itself calls.
+            # composed here and not in definition(), which compose itself calls
             resources = _dict(doc.get("resources"))
             if ("agent" not in _dict(doc.get("renderers")) or resources.get("agents") is None
                     or resources.get("mcp") is None):
                 comp = compose(name, "local", project, root=root, library=library, conf=conf)
-                # __guard reads the runtime's own protocol and MCP names.
+                # __guard reads the runtime's own protocol and MCP names
                 if any(comp["provenance"].get(key, name) != name for key in ("barrier", "resources.mcp")):
                     probe_ok = False
                 doc = comp["definition"]
@@ -3249,7 +2830,6 @@ def sandbox_level(project, runtime, probe_ok, conf=None, root=None, library=None
 
 
 def cmd_sandbox_info(args):
-    """The local runtime and scope bound to the plan of provider accept --no-sandbox."""
     if len(args) != 2:
         raise Unsupported("usage: provider.py sandbox-info PROJECT NAME")
     project, name = args
@@ -3259,17 +2839,13 @@ def cmd_sandbox_info(args):
     return 0
 
 
-# ---- the program the owner pinned for a runtime: models.runtime_exec.local.RUNTIME = {program, sha256, script?, by, at} ----------------------
-# The launch of a member of RUNTIME takes this program, when the project holds one, and never falls back to PATH (lib/runtime_exec.py). Only
-# `qargi provider accept NAME --surface local --executable PATH [--script PATH [--flag -X]...]` stores it and --clear removes it, each with a plan
-# token and the owner's words (lib/provider.sh exec_accept); qargi project set, unset and init refuse the key. exec_info() is that verb's plan.
+# The program the owner pinned for a runtime: a launch takes it and never falls back to PATH (lib/runtime_exec.py). Only the gated accept stores or removes it.
 
-NATIVE_DEFAULT = {"linux": ["7f454c46"]}        # the leading bytes of a native program, as hex, per platform (ELF), when lib/member-sandbox.json has no "native"
+NATIVE_DEFAULT = {"linux": ["7f454c46"]}        # the leading bytes of a native program (ELF), as hex, when lib/member-sandbox.json has no "native"
 
 
 def native_magic(path=None):
-    """The hex prefixes a native program of this platform starts with: "native" of lib/member-sandbox.json for the platform when the file has it,
-    else NATIVE_DEFAULT; [] for a platform neither names (nothing is native there, so nothing is accepted)."""
+    """[] for a platform neither names: nothing is native there, so nothing is accepted."""
     plat = "linux" if sys.platform.startswith("linux") else sys.platform
     table = NATIVE_DEFAULT
     try:
@@ -3284,8 +2860,7 @@ def native_magic(path=None):
 
 
 def runtime_exec_record(project, runtime, conf=None):
-    """The project's models.runtime_exec.local.RUNTIME record {program, sha256, script?, by, at}, or None when there is none. An answer that is not
-    valid (a hand edit) is Refused: a pin that cannot be read is never read as no pin, which would send the launch to PATH."""
+    """None when there is no pin. One that is not valid is Refused, never read as no pin: that would send the launch to PATH."""
     import gated_answers
     try:
         return gated_answers.runtime_exec_answers(project_answers(project, conf)).get(runtime)
@@ -3294,8 +2869,7 @@ def runtime_exec_record(project, runtime, conf=None):
 
 
 def _file_facts(path, what, program):
-    """{path, sha256, uid, mode} of the file a pin names, after its checks: an absolute, normal path that is its own real path and a regular file;
-    a program is also executable and native (native_magic). Refused, naming the file and why, otherwise."""
+    """{path, sha256, uid, mode}; Refused unless the path is absolute, its own real path and a regular file, and a program executable and native."""
     import gated_answers
     if not gated_answers.normal_path(path):
         raise Refused("%s %s: an absolute, normal path (no //, . or .. segment, no trailing slash)" % (what, _show(path)))
@@ -3328,17 +2902,14 @@ def _file_facts(path, what, program):
 
 
 def exec_info(project, name, executable=None, script=None, flags=(), clear=False, conf=None, root=None, library=None):
-    """The plan of `qargi provider accept NAME --surface local --executable PATH [--script PATH [--flag -X]...]` (or --clear) as {runtime, path,
-    nothing, lines, labels, new}: lines are the plan the token is made of (labels names each line for plan_token --basis), new the record to store
-    without by and at (null for --clear), nothing a message when the stored record already says it. Refused (exit 2) for a runtime the project has
-    not enabled, a file that fails the checks of _file_facts or flags that are not one to four words each a dash and one letter (-E)."""
+    """{runtime, path, nothing, lines, labels, new}: the token is made of lines; new is null for --clear; nothing is a message when the stored record already says it."""
     import gated_answers
     import pwd
     runtime = _enabled_runtime(project, resolve_runtime(name, "local", root, library), None, conf, root, library)
     path = "models.runtime_exec.local." + runtime
     rec = runtime_exec_record(project, runtime, conf)
     out = {"runtime": runtime, "path": path, "nothing": None, "lines": [], "labels": "", "new": None}
-    shown = lambda r: json.dumps(r, sort_keys=True, separators=(", ", ": "))          # noqa: E731
+    shown = lambda r: json.dumps(r, sort_keys=True, separators=(", ", ": "))
     if clear:
         if executable or script or flags:
             raise Refused("--clear takes no --executable, --script or --flag")
@@ -3394,7 +2965,7 @@ def exec_info(project, name, executable=None, script=None, flags=(), clear=False
 
 
 def cmd_exec_info(args):
-    """exec-info PROJECT NAME [--executable PATH] [--script PATH] [--flag F]... [--clear]: exec_info() as JSON, for provider.sh."""
+    """exec-info PROJECT NAME [--executable PATH] [--script PATH] [--flag F]... [--clear]: JSON, for provider.sh."""
     if len(args) < 2:
         raise Unsupported("usage: provider.py exec-info PROJECT NAME --executable PATH [--script PATH [--flag -X]...] | --clear")
     project, name, rest = args[0], args[1], args[2:]
@@ -3416,16 +2987,12 @@ def cmd_exec_info(args):
     return 0
 
 
-# ---- what a runtime's sandbox does not hold: dispatch.reads ----------------------------------------------------------------------
-
 READS_KEYS = ("confined", "exposes", "note")
-READS_PHRASE = "reads are not confined"      # the words an approval of a runtime that does not confine reads must carry (letter case and runs of blanks ignored)
+READS_PHRASE = "reads are not confined"      # the words an approval of such a runtime must carry (letter case and runs of blanks ignored)
 
 
 def _reads_problems(disp):
-    """The findings of dispatch.reads, as messages. dispatch.reads says what the runtime's sandbox does not hold: {confined: true|false, exposes:
-    [paths a member can read that are the user's own, ~/PATH or absolute], note: what they hold}. Absent: the runtime does not confine reads and
-    names no path."""
+    """Absent: the runtime does not confine reads."""
     reads = disp.get("reads") if isinstance(disp, dict) else None
     if reads is None:
         return []
@@ -3444,7 +3011,7 @@ def _reads_problems(disp):
 
 
 def reads_claim(doc, *, probe_ok=False):
-    """Effective read exposure. Only a strong member sandbox can override an absent or unconfined native claim."""
+    """Only a strong member sandbox can override an absent or unconfined native claim."""
     disp = doc.get("dispatch") if isinstance(doc, dict) else None
     r = disp.get("reads") if isinstance(disp, dict) else None
     if _strong_sandbox(doc, probe_ok):
@@ -3455,8 +3022,7 @@ def reads_claim(doc, *, probe_ok=False):
 
 
 def reads_warning(name, doc, *, probe_ok=False):
-    """The line that says what members on the runtime NAME can read, or None when the runtime confines reads (its definition says so) or is no
-    command runtime (a member of a runtime that works in the session is not one this warning is about)."""
+    """None when the runtime confines reads or is no command runtime."""
     disp = doc.get("dispatch") if isinstance(doc, dict) else None
     if not isinstance(disp, dict) or disp.get("mode") != "command":
         return None
@@ -3471,8 +3037,7 @@ def reads_warning(name, doc, *, probe_ok=False):
 
 
 def reads_warning_of(name, root=None, library=None, *, probe_ok=False):
-    """reads_warning() of the runtime NAME (a runtime or a family name, resolved on the local surface); None for an unknown runtime or one that
-    cannot be used as it stands: the warning says nothing it cannot know."""
+    """None too for a runtime that cannot be used as it stands: the warning says nothing it cannot know."""
     try:
         runtime = resolve_runtime(name.strip(), "local", root, library)
         return reads_warning(runtime, definition(runtime, "local", root, library), probe_ok=probe_ok)
@@ -3482,7 +3047,6 @@ def reads_warning_of(name, root=None, library=None, *, probe_ok=False):
 
 
 def cmd_reads_warning(args):
-    """reads-warning NAME: the line reads_warning_of() gives for the local runtime NAME (a runtime or a family name), nothing when there is none."""
     if len(args) != 1:
         print("usage: provider.py reads-warning NAME", file=sys.stderr)
         return 2
@@ -3492,13 +3056,10 @@ def cmd_reads_warning(args):
     return 0
 
 
-# ---- the owner's acknowledgement of read exposure: models.reads_ack.local.RUNTIME = {by, at} -----------------------------------------
-# The sandbox holds a member's shell writes and shell network, not its reads. A command runtime whose definition does not confine reads (reads_warning) is
-# one the owner states and acknowledges once per project and runtime. Only the gated flows write the record (provider enable --runtime NAME, provider accept
-# NAME --surface local --reads); qargi project set, unset and init refuse the key. The statement is reads_warning(), in both flows, as one line.
+# the owner's acknowledgement, once per project and runtime, that a runtime does not confine reads: only the gated flows write it
 
 def reads_ack_record(project, runtime, conf=None):
-    """The project's models.reads_ack.local.RUNTIME record {by, at}, or None. A record that is not exactly that (a hand edit) is no acknowledgement."""
+    """{by, at}; a record that is not exactly that (a hand edit) is no acknowledgement."""
     models = (project_answers(project, conf) or {}).get("models")
     ra = models.get("reads_ack") if isinstance(models, dict) else None
     loc = ra.get("local") if isinstance(ra, dict) else None
@@ -3509,8 +3070,7 @@ def reads_ack_record(project, runtime, conf=None):
 
 
 def reads_ack_state(project, runtime, conf=None, root=None, library=None, *, probe_ok=False):
-    """not-needed (the runtime confines reads or works in the session: nothing to acknowledge), acknowledged (the project holds the record for it),
-    missing (reads are not confined and the project has no record) or unknown (the runtime cannot be resolved: nothing is assumed in its favour)."""
+    """not-needed, acknowledged, missing or unknown (the runtime cannot be resolved: nothing is assumed in its favour)."""
     try:
         r = resolve_runtime(str(runtime).strip(), "local", root, library)
         warn = reads_warning(r, definition(r, "local", root, library), probe_ok=probe_ok)
@@ -3522,8 +3082,7 @@ def reads_ack_state(project, runtime, conf=None, root=None, library=None, *, pro
 
 
 def reads_acknowledged(project, runtime, conf=None, root=None, library=None, *, probe_ok=False):
-    """Are reads acknowledged for (project, runtime)? True when the runtime needs no acknowledgement or the project holds one; False when it is missing
-    or the runtime is unknown. What the delivery of member skills and the review checks on a runtime ask."""
+    """False when it is missing or the runtime is unknown."""
     return reads_ack_state(project, runtime, conf, root, library, probe_ok=probe_ok) in ("not-needed", "acknowledged")
 
 
@@ -3532,9 +3091,7 @@ def reads_ack_command(runtime, project=None):
 
 
 def reads_ack_info(project, name, conf=None, root=None, library=None, *, probe_ok=False):
-    """The facts of `qargi provider accept NAME --surface local --reads` as {runtime, refusal, nothing, statement, phrase}: runtime is the resolved name,
-    refusal a message (exit 2) when NAME is not a command runtime of the project's own or extra runtimes, nothing says there is none to acknowledge or it
-    is acknowledged already, statement is reads_warning() (the line the extra-runtime plan prints) and phrase the words the approval must carry."""
+    """{runtime, refusal, nothing, statement, phrase}: refusal is a message (exit 2), phrase the words the approval must carry."""
     out = {"runtime": None, "refusal": None, "nothing": None, "statement": None, "phrase": READS_PHRASE}
     try:
         runtime = resolve_runtime(name.strip(), "local", root, library)
@@ -3562,7 +3119,6 @@ def reads_ack_info(project, name, conf=None, root=None, library=None, *, probe_o
 
 
 def cmd_reads_info(args):
-    """reads-info PROJECT NAME: reads_ack_info() as JSON, for provider.sh."""
     if len(args) != 2:
         raise Unsupported("usage: provider.py reads-info PROJECT NAME")
     sys.stdout.write(json.dumps(reads_ack_info(args[0], args[1])) + "\n")
@@ -3570,8 +3126,7 @@ def cmd_reads_info(args):
 
 
 def cmd_reads_ack(args):
-    """reads-ack PROJECT RUNTIME: the word of reads_ack_state() (not-needed, acknowledged, missing or unknown); exit 0 when reads are acknowledged or need
-    no acknowledgement, 1 otherwise. The one question the prepare of a run, the delivery of member skills and the review checks ask."""
+    """reads-ack PROJECT RUNTIME: the word of reads_ack_state(); exit 0 for not-needed and acknowledged, 1 otherwise."""
     if len(args) != 2:
         raise Unsupported("usage: provider.py reads-ack PROJECT RUNTIME")
     state = reads_ack_state(args[0], args[1])
@@ -3579,11 +3134,7 @@ def cmd_reads_ack(args):
     return 0 if state in ("not-needed", "acknowledged") else 1
 
 
-# ---- the runtimes a project runs members on: the enabled set --------------------------------------------------------------
-
 def extra_runtimes_of(answers):
-    """The names models.extra_runtimes.local of the answers lists, in the order stored: the other runtimes of the local surface the project may
-    start members on beside its own (qargi provider enable PROJECT --runtime NAME). [] when the answer is absent, null, empty or not a list of names."""
     models = answers.get("models") if isinstance(answers, dict) else None
     ex = models.get("extra_runtimes") if isinstance(models, dict) else None
     lst = ex.get("local") if isinstance(ex, dict) else None
@@ -3591,9 +3142,7 @@ def extra_runtimes_of(answers):
 
 
 def run_options_of(answers):
-    """{runtime: [option names]} of models.run_options.local of the answers, in the order stored: the options of each runtime's definition (dispatch.run_config.options)
-    the project enabled (qargi provider enable PROJECT --runtime NAME --option OPT). {} when the answer is absent or not an object of lists of names; a runtime with no
-    names left is not in it."""
+    """{runtime: [option names]}; a runtime with no names left is not in it."""
     models = answers.get("models") if isinstance(answers, dict) else None
     ro = models.get("run_options") if isinstance(models, dict) else None
     loc = ro.get("local") if isinstance(ro, dict) else None
@@ -3606,8 +3155,7 @@ def run_options_of(answers):
 
 
 def run_option_digests_of(answers):
-    """{runtime: {option: digest}} of models.run_options.declared of the answers: the digest of each enabled option's declaration (option_digest) as it was when the owner
-    approved it (qargi provider enable PROJECT --runtime NAME --option OPT). {} when the answer is absent or not an object of objects of strings."""
+    """The digest of each option's declaration (option_digest) as the owner approved it."""
     models = answers.get("models") if isinstance(answers, dict) else None
     ro = models.get("run_options") if isinstance(models, dict) else None
     dec = ro.get("declared") if isinstance(ro, dict) else None
@@ -3619,15 +3167,12 @@ def run_option_digests_of(answers):
 
 
 def option_digest(option):
-    """The digest of one option's declaration (dispatch.run_config.options.NAME of a definition: its settings, classes, flags, phrase, note and source), the one the plan of an
-    enable binds: the sha256 of its canonical JSON."""
+    """What the plan of an enable binds: the sha256 of the canonical JSON."""
     return hashlib.sha256(json.dumps(option, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")).hexdigest()
 
 
 def option_binding_problem(answers, runtime, option, declared):
-    """Why the enabled OPTION of RUNTIME is not the one the owner approved, or None when it is: the answers keep the digest of its declaration as it was approved
-    (models.run_options.declared.RUNTIME.OPTION) and the definition declares it now with the same digest. An option with no recorded digest was not approved as declared:
-    it is disabled and enabled again."""
+    """The reason, or None. An option with no recorded digest was not approved as declared: it is disabled and enabled again."""
     now = declared.get(option)
     if now is None:
         return None            # an option the definition no longer declares is its own finding
@@ -3643,7 +3188,6 @@ def option_binding_problem(answers, runtime, option, declared):
 
 
 def declared_options(doc):
-    """{name: option} of dispatch.run_config.options of a definition (a runtime's own, or composed), {} when it declares none."""
     disp = doc.get("dispatch") if isinstance(doc, dict) else None
     rc = disp.get("run_config") if isinstance(disp, dict) else None
     opts = rc.get("options") if isinstance(rc, dict) else None
@@ -3651,7 +3195,6 @@ def declared_options(doc):
 
 
 def profile_options_of(answers, profile):
-    """The option names profiles.PROFILE.options of the answers lists, in the order stored ([] when it lists none, or is not a list of names)."""
     profiles = answers.get("profiles") if isinstance(answers, dict) else None
     entry = profiles.get(profile) if isinstance(profiles, dict) else None
     lst = entry.get("options") if isinstance(entry, dict) else None
@@ -3659,7 +3202,6 @@ def profile_options_of(answers, profile):
 
 
 def option_words(option):
-    """What an option is in a few words, from its data: "hosted, outside the sandbox, may spend" (a tool that runs outside the sandbox and may spend)."""
     parts = []
     if option.get("outside_sandbox"):
         parts.append("hosted, outside the sandbox")
@@ -3669,9 +3211,7 @@ def option_words(option):
 
 
 def runtimes_from(answers, project=None, root=None, library=None):
-    """(primary, [extra]) of a project's answers: the runtime of its local surface (resolve_project: NoProvider when it names none) and the
-    runtimes listed in models.extra_runtimes.local, each once, the primary never among them. The enabled set of a project is {primary} + extra;
-    "the project has extras" is the second not being empty."""
+    """(primary, [extra]), the primary never among the extras."""
     primary = resolve_project(answers, "local", project, root, library)[0]
     extra = []
     for n in extra_runtimes_of(answers):
@@ -3681,14 +3221,11 @@ def runtimes_from(answers, project=None, root=None, library=None):
 
 
 def local_runtimes_of(project, conf=None, root=None, library=None):
-    """(primary, [extra]) of a stored project: runtimes_from() of its answers. NoProvider (exit 2) when there is no such project or it names no
-    local runtime. The one function that answers which runtimes a project's members may run on."""
+    """(primary, [extra]) of a stored project: the one function that answers which runtimes its members may run on. NoProvider when it names none."""
     return runtimes_from(_stored_answers(project, conf), project, root, library)
 
 
 def has_extras(project, conf=None, root=None, library=None):
-    """Does the project have extra runtimes (models.extra_runtimes.local is a non-empty list that names a runtime other than its own)? False for
-    a project that names no local runtime."""
     try:
         return bool(local_runtimes_of(project, conf, root, library)[1])
     except ProviderError:
@@ -3696,8 +3233,6 @@ def has_extras(project, conf=None, root=None, library=None):
 
 
 def is_extra(runtime, project, conf=None, root=None, library=None):
-    """Is the runtime one of the project's enabled extras (listed in models.extra_runtimes.local and not the project's own)? A project that names
-    no local runtime, or has no stored answers, has none."""
     if not project or not isinstance(runtime, str):
         return False
     try:
@@ -3707,11 +3242,8 @@ def is_extra(runtime, project, conf=None, root=None, library=None):
     return runtime in extra and runtime != primary
 
 
-# ---- the read-only barrier ----------------------------------------------------------------------------------------------
-
 def is_primary(provider, surface, project, conf=None, root=None, library=None, unknown=False):
-    """Is the provider (a runtime or the family name that resolves to it) the project's own runtime of that surface (resolve_project of its stored
-    answers)? UNKNOWN when there is no such project or it names no runtime for the surface (so none is its own)."""
+    """UNKNOWN when there is no such project or it names no runtime for the surface."""
     answers = project_answers(project, conf)
     if answers is None:
         return unknown
@@ -3726,7 +3258,7 @@ def is_primary(provider, surface, project, conf=None, root=None, library=None, u
 
 
 def project_answers(project, conf=None):
-    """The project's stored answers as a dict, or None when there are none (or they cannot be read)."""
+    """None when there are none, or they cannot be read."""
     if not project or not NAME_RE.match(project):
         return None
     try:
@@ -3738,8 +3270,7 @@ def project_answers(project, conf=None):
 
 
 def accepted(project, surface, conf=None):
-    """The project's models.accept_no_barrier.<surface> record {by, at, reason}, or None. A record that is not exactly that
-    (a hand edit) is no acceptance."""
+    """A record that is not exactly {by, at, reason} (a hand edit) is no acceptance."""
     models = (project_answers(project, conf) or {}).get("models")
     rec = ((models or {}).get("accept_no_barrier") or {}).get(surface) if isinstance(models, dict) and isinstance(models.get("accept_no_barrier"), dict) else None
     if isinstance(rec, dict) and set(rec) == {"by", "at", "reason"} and all(isinstance(v, str) and v.strip() for v in rec.values()):
@@ -3752,14 +3283,8 @@ def accept_command(provider, surface, project=None):
 
 
 def require_barrier(provider, surface, project=None, root=None, conf=None, library=None):
-    """May a read-only role run on this surface of the provider? (state, text): state is yes, partial (text is the note),
-    accepted (the project recorded that it accepts no barrier here), refused (text says why and names the command) or missing (the runtime is
-    one of the project's extra runtimes, or is not its own and relies on an acceptance: text says why). The barrier is the runtime's composed with the project's enabled extensions (a barrier an
-    extension provides counts once it is verified). The barrier belongs to the runtime the role runs on, never to the project: the acceptance
-    models.accept_no_barrier.local was given for the project's own runtime and does not count for an extra runtime, so a barrier that is neither
-    yes nor partial on an extra is missing, and nothing the project recorded changes that. The same holds for a runtime that is neither the
-    project's own nor one of its extras: the recorded acceptance counts only for the project's own runtime of the surface (a project that names
-    none for the surface has no other to tell it from)."""
+    """(state, text): yes, partial, accepted, refused (text names the command) or missing. The barrier belongs to the runtime the role runs on, never to the project:
+the acceptance was given for the project's own runtime, so it never counts for an extra one (missing) or any other (refused, or missing when an acceptance is recorded)."""
     v = effective(provider, surface, "read_only_barrier", root, library, project=project, conf=conf)
     if v == "yes":
         return "yes", ""
@@ -3788,11 +3313,10 @@ def require_barrier(provider, surface, project=None, root=None, conf=None, libra
                        % (provider, surface, why, accept_command(provider, surface, project)))
 
 
-MISSING_BARRIER = 4        # the exit status of require-barrier for an extra runtime with no read-only barrier (2 is a project's own runtime without one)
+MISSING_BARRIER = 4        # an extra runtime with no read-only barrier; 2 is a project's own runtime without one
 
 
 def cmd_runtimes(args):
-    """runtimes PROJECT: "primary NAME", then "extra NAME" for each runtime of models.extra_runtimes.local."""
     primary, extra = local_runtimes_of(args[0])
     print("primary " + primary)
     for n in extra:
@@ -3807,7 +3331,7 @@ def cmd_require_barrier(provider, surface, project):
     if state == "refused":
         print("qargi: " + text, file=sys.stderr)
         return 2
-    if state == "missing":                         # an extra runtime without its own barrier: lib.sh barrier_guard raises runtime-barrier-missing on this status
+    if state == "missing":                         # lib.sh barrier_guard raises runtime-barrier-missing on this status
         print("qargi: " + text, file=sys.stderr)
         return MISSING_BARRIER
     if state == "partial":
@@ -3824,21 +3348,16 @@ def cmd_effective(provider, surface, capability, project=None):
     return 0
 
 
-# ---- the enable plan of an extra runtime -----------------------------------------------------------------------------------------
-
 EXTRA_WHY = ("not-sealed", "not-local", "not-command", "is-primary")   # why a runtime cannot be an extra one (the field `why` of runtime-unusable)
 
 
 def runtime_verdict(project, name, conf=None, root=None, library=None):
-    """"ok", or why the runtime NAME cannot be an extra runtime of the project: is-primary (it is the project's own), not-sealed (a library pack
-    that is not sealed or changed since), not-local (it does not serve the local surface) or not-command (qargi local run does not start it as a
-    command). ProviderError when there is no such runtime."""
+    """"ok", or is-primary, not-sealed, not-local or not-command. ProviderError when there is no such runtime."""
     return runtime_problem(name, local_runtimes_of(project, conf, root, library)[0], root, library)
 
 
 def runtime_problem(name, primary, root=None, library=None):
-    """runtime_verdict() for a project whose own runtime (primary, or None) is known: "ok" or the reason NAME cannot be an extra runtime. ProviderError
-    when there is no such runtime."""
+    """As runtime_verdict(), for a known primary runtime (or None)."""
     if not isinstance(name, str) or not NAME_RE.match(name) or name in NON_PROVIDERS:
         raise ProviderError("no runtime named %s (qargi provider list)" % _show(name))
     e = entry_any(name, root, library)
@@ -3859,8 +3378,7 @@ def runtime_problem(name, primary, root=None, library=None):
 
 
 def role_tool_packs(project, conf=None):
-    """{role: [(pack, [scopes])] or None} of the tool packs a member of each role of the project would get, from the links as they stand (the packs
-    `qargi tool effective` lists for the role); None for a role whose links cannot be read."""
+    """None for a role whose links cannot be read."""
     import packs_mcp
     conf = conf or _conf()
     roles = (project_answers(project, conf) or {}).get("roles")
@@ -3893,8 +3411,7 @@ def _first_line(text):
 
 
 def _link_lines(doc, runtime):
-    """([lines], refusal or None): the sign-in links of the runtime's run home, FROM -> TO with the real path, present or missing, and the verdict
-    a local prepare would give (the rule of home_source_problem, for a shipped runtime and a library pack alike). No content of a source is read."""
+    """([lines], refusal or None): the verdict a local prepare would give. No content of a source is read."""
     disp = doc.get("dispatch") if isinstance(doc.get("dispatch"), dict) else {}
     home = disp.get("home") if isinstance(disp.get("home"), dict) else None
     links = home.get("link") if home and isinstance(home.get("link"), list) else []
@@ -3927,10 +3444,7 @@ def _link_lines(doc, runtime):
 
 
 def runtime_plan(project, name, verb, conf=None, root=None, library=None):
-    """The plan of `qargi provider enable|disable PROJECT --runtime NAME`: {verdict, lines, refusal, nothing, new, needs_phrase, phrase}. lines are
-    the plan, one per element (the token is made over them); refusal is a message (exit 2, no token is printed); nothing says the project is
-    already as asked; new is what models.extra_runtimes.local would become. For an enable, verdict is runtime_verdict() and the lines are only made
-    when it is ok."""
+    """{verdict, lines, refusal, nothing, new, needs_phrase, phrase}: the token is made over lines; refusal is a message (exit 2, no token); new is the answer as it would become."""
     conf = conf or _conf()
     answers = _stored_answers(project, conf)
     cur = extra_runtimes_of(answers)
@@ -3974,7 +3488,6 @@ def runtime_plan(project, name, verb, conf=None, root=None, library=None):
         lines.append("executable: %s -> %s" % (exe, found) if found else "executable: %s (not found on PATH now)" % exe)
     link_lines, out["refusal"] = _link_lines(doc, name)
     lines += link_lines
-    # the barrier, with its whole note, and what it means for a read-only role
     v = effective(name, "local", "read_only_barrier", root, library, project=project, conf=conf)
     cell = _dict(_dict(doc.get("capabilities")).get("read_only_barrier"))
     lines.append("read-only barrier: %s%s%s" % (v, " (verified %s)" % cell["verified_on"] if cell.get("verified_on") else "", ": %s" % cell["note"] if cell.get("note") else ""))
@@ -4010,17 +3523,12 @@ def runtime_plan(project, name, verb, conf=None, root=None, library=None):
 
 
 def _option_effective_runtime(profile_entry, own):
-    """The runtime a profile of the answers runs on: its own `runtime` key, else the project's own."""
     rt = profile_entry.get("runtime") if isinstance(profile_entry, dict) else None
     return rt if isinstance(rt, str) and rt else own
 
 
 def option_plan(project, name, option, verb, conf=None, root=None, library=None):
-    """The plan of `qargi provider enable|disable PROJECT --runtime NAME --option OPTION`: {not_enabled, lines, refusal, nothing, new, digests, needs_phrase, phrase}. lines are the plan,
-    one per element (the token is made over them); refusal is a message (exit 2); nothing says the project is already as asked; not_enabled is true when NAME is not a runtime
-    the project has enabled (its own or an extra one), which is a refusal of the shell; new is what models.run_options.local.NAME would become and digests what
-    models.run_options.declared.NAME would (the digest of each enabled option's declaration, which the approval binds). An enable of an option the
-    definition does not declare is a refusal with no plan: an option that is not declared does not exist."""
+    """As runtime_plan, with not_enabled (NAME is no runtime of the project: the shell refuses) and digests, that of each enabled option's declaration, which the approval binds."""
     conf = conf or _conf()
     answers = _stored_answers(project, conf)
     out = {"not_enabled": False, "lines": [], "refusal": None, "nothing": None, "new": None, "digests": None, "needs_phrase": False, "phrase": None}
@@ -4067,7 +3575,7 @@ def option_plan(project, name, option, verb, conf=None, root=None, library=None)
     try:
         import packs_render
         added = packs_render.toml_dumps(o["set"]).decode("utf-8").rstrip("\n") if fmt == "toml" else json.dumps(o["set"], indent=2, sort_keys=True)
-    except Exception as e:          # a value the file's writer does not write: provider check says so too
+    except Exception as e:          # a value the file's writer does not write
         added = "(not shown: %s)" % e
     rc = _dict(_dict(doc.get("dispatch")).get("run_config"))
     where = "%s of the run home" % rc.get("file") if rc.get("in") == "home" else "RUN/config/%s" % rc.get("file")
@@ -4113,7 +3621,6 @@ def option_plan(project, name, option, verb, conf=None, root=None, library=None)
 
 
 def cmd_option_info(args):
-    """option-info PROJECT NAME OPTION enable|disable: the plan of provider.sh for a run option as JSON (option_plan)."""
     if len(args) != 4 or args[3] not in ("enable", "disable") or not OPTION_NAME.match(args[2]):
         raise Unsupported("usage: provider.py option-info PROJECT NAME OPTION enable|disable")
     sys.stdout.write(json.dumps(option_plan(args[0], args[1], args[2], args[3])) + "\n")
@@ -4121,14 +3628,11 @@ def cmd_option_info(args):
 
 
 def cmd_runtime_info(args):
-    """runtime-info PROJECT NAME enable|disable: the plan of provider.sh as JSON (runtime_plan)."""
     if len(args) != 3 or args[2] not in ("enable", "disable"):
         raise Unsupported("usage: provider.py runtime-info PROJECT NAME enable|disable")
     sys.stdout.write(json.dumps(runtime_plan(args[0], args[1], args[2])) + "\n")
     return 0
 
-
-# ---- the verbs --------------------------------------------------------------------------------------------------------
 
 def _count(n, word):
     return "%d %s%s" % (n, word, "" if n == 1 else "s")
@@ -4141,8 +3645,7 @@ def _state(findings):
 
 
 def findings_of(name, root=None, library=None):
-    """(entry, document, findings) for one provider: the validation of its file and of what it points at (its catalog), plus why it
-    cannot be read as a definition at all (a file that is not schema 2, a directory that disagrees with the name)."""
+    """(entry, document, findings), with what it points at (its catalog) and why it cannot be read at all."""
     e = _entry(name, root, library)
     raw = _read(e)
     findings = validate2(raw, name)
@@ -4165,7 +3668,7 @@ def findings_of(name, root=None, library=None):
 
 
 def _library_module():
-    """lib/conformance/library.py (the lifecycle of library packs), or None when this file is run without its neighbours."""
+    """None when this file is run without its neighbours."""
     sys.path.insert(0, HERE)
     sys.modules.setdefault("provider", sys.modules[__name__])      # the module the library imports is this one, also when this file is the script
     try:
@@ -4193,7 +3696,6 @@ def cmd_list():
 
 
 def _backing(name, surface, c, cell):
-    """What stands behind a claimed capability, for show: a shipped definition, its date; a library one, the record or the lack of one."""
     if cell.get("value") == "no":
         return "-"
     if origin(name) == "shipped":
@@ -4205,7 +3707,7 @@ def _backing(name, surface, c, cell):
 
 
 def _backing_comp(name, surface, c, cell, comp, project):
-    """_backing() for a composed capability: the runtime's own as before, an extension's by the record of THAT extension."""
+    """An extension's capability by the record of THAT extension."""
     pack = comp["provenance"].get("capabilities." + c, name)
     if pack == name:
         return _backing(name, surface, c, cell)
@@ -4225,19 +3727,12 @@ def _print_extensions(comp, project):
         print("  none enabled")
 
 
-# ---- the client's version against the pin: shown, never enforced -----------------------------------------------------------------------------
-# One reading for any runtime whose definition declares dispatch.version_argv and the pin dispatch.qualify.client_version. The comparison is the
-# schema's: the version line is NAME VERSION, and VERSION, its second word (codex_version.version), is compared exactly with the pin. The line is
-# kept as the attempt facts keep it (attempts.stream_text: printable ASCII, 1 to 80 characters); a line out of that form, or one whose second word
-# is not of the pin's form (QUALIFIED_VERSION), is form-unknown and never a match. Nothing here refuses: doctor, provider show and local run print
-# it, and a run goes on whatever it says. The qualification gate of a proof run (tests/live/codex_qualify.py pin_check, lib/run_evidence.py
-# client_problem) is its own and reads none of this.
-CLIENT_PROBE_SECS = 5       # how long a shipped client may take to print its version for doctor and provider show
+# The client's version against the pin is shown, never enforced: a run goes on whatever it says. The gate of a proof run is its own (lib/run_evidence.py).
+CLIENT_PROBE_SECS = 5       # seconds
 
 
 def client_pin(doc):
-    """The pin of a definition: dispatch.qualify.client_version when the definition declares a dispatch.version_argv that version_argv_problems
-    accepts and the pin is of its form, else None (a definition without a pin, or one whose version command could not ask it)."""
+    """None without a pin, or with a version command that could not ask it."""
     disp = _dict(_dict(doc).get("dispatch"))
     pin = _dict(disp.get("qualify")).get("client_version")
     if disp.get("version_argv") is None or version_argv_problems(disp) or not isinstance(pin, str) or not QUALIFIED_VERSION.match(pin):
@@ -4246,8 +3741,7 @@ def client_pin(doc):
 
 
 def version_matches(pin, line):
-    """The schema's comparison of a version line with a pin: True when its second word is the pin exactly, False when that word is another
-    version, None when the line is not NAME VERSION (no line, fewer than two words, a second word out of the pin's form) or there is no pin."""
+    """True, False (another version), or None when the line is not NAME VERSION or there is no pin."""
     if not isinstance(pin, str) or not isinstance(line, str):
         return None
     words = line.split()
@@ -4257,7 +3751,6 @@ def version_matches(pin, line):
 
 
 def kept_line(line):
-    """The version line as qargi keeps and prints it (attempts.stream_text, the one bound for text from a member's stream), or None."""
     if HERE not in sys.path:
         sys.path.insert(0, HERE)
     import attempts
@@ -4265,11 +3758,8 @@ def kept_line(line):
 
 
 def client_launch(name, exe, project=None):
-    """(record, state, why) of the program a client_qualification asks: record {program, prefix} or None, and then state not-found or
-    unresolved with why. Without a project, the first program PATH names, or the native program it launches (codex_version.launch); no pin is
-    read. With one, the program its runs start, resolved as local run's find_command resolves it: a word by the ladder of
-    lib/runtime_exec.py with the project's answer models.runtime_exec.local.NAME (the pinned program and its script; PATH is not searched),
-    a path inside the definition's directory as that file. A pin that cannot be read (Refused) or whose files are not the approved ones (drift) is unresolved, never a PATH fallback."""
+    """(record, state, why): record {program, prefix}, or None with state not-found or unresolved. With a project, the program its runs start, resolved as local run does.
+A pin that cannot be read, or whose files are not the approved ones, is unresolved, never a PATH fallback."""
     if HERE not in sys.path:
         sys.path.insert(0, HERE)
     import codex_version
@@ -4299,12 +3789,8 @@ def client_launch(name, exe, project=None):
 
 
 def client_qualification(name, surface="local", root=None, library=None, project=None):
-    """{runtime, origin, pin, line, version, path, prefix, matches, state, why} of a runtime's client against its pin, or None when the
-    definition has no pin (client_pin). state: same | differs | form-unknown (the line is not NAME VERSION, or not one qargi keeps) |
-    not-found (no program of the command on PATH) | unresolved (with a project: the program its runs would start cannot be resolved: why) |
-    no-answer (it did not print a version: why) | not-asked. The program asked is client_launch's: with a project the one its runs start,
-    the owner's pin included. Only a shipped runtime is asked, once, with its version_argv and a bound of CLIENT_PROBE_SECS; a library
-    runtime's command runs only at dispatch, so it is never run here (not-asked). ProviderError when the runtime has no definition."""
+    """None without a pin. state: same, differs, form-unknown, not-found, unresolved, no-answer or not-asked. Only a shipped runtime is asked: the command of a library one
+runs only at dispatch."""
     e = _entry(name, root, library)
     doc = definition(name, surface, root, library)
     pin = client_pin(doc)
@@ -4337,8 +3823,7 @@ def client_qualification(name, surface="local", root=None, library=None, project
 
 
 def client_row(q):
-    """(status, detail, fix) of a client_qualification for doctor's client-version row and provider show: ok, warn (differs) or unknown.
-    The program asked is named with the words before the version arguments (a pinned script and its flags)."""
+    """(status, detail, fix): ok, warn (differs) or unknown."""
     pin, where = q["pin"], "dispatch.qualify.client_version"
     who = " ".join(vis(w) for w in [q["path"], *q.get("prefix", [])]) if q["path"] else None
     if q["state"] == "same":
@@ -4390,8 +3875,8 @@ def _show2(name, e, doc, project=None):
             print("  %-34s %-8s %-30s %s" % (c, cl.get("value"), _backing(name, s, c, cl), cl.get("note", "")))
     if comp and (comp["extensions"] or comp["ignored"]):
         _print_extensions(comp, project)
-    if e["origin"] == "shipped" and client_pin(doc) is not None:   # any shipped runtime with a pin; only a differing version is printed
-        q = client_qualification(name, s, project=project)       # with --project, the program that project's runs start
+    if e["origin"] == "shipped" and client_pin(doc) is not None:   # only a differing version is printed
+        q = client_qualification(name, s, project=project)
         if q and q["state"] == "differs":
             status, detail, fix = client_row(q)
             print("%s  client-version: %s" % (status, detail))
@@ -4415,8 +3900,7 @@ def cmd_show(name, as_json, project=None):
 
 
 def adapter_problem(d, directory):
-    """None when the definition has no adapter or the adapter file exists and is executable, else what is wrong. The adapter is a path
-    relative to directory, the definition's directory."""
+    """The reason, or None."""
     ad = d.get("adapter")
     if not isinstance(ad, str) or os.path.isabs(ad) or ".." in ad.split("/"):
         return None                               # no adapter, or a path validate2() already refused
@@ -4429,8 +3913,7 @@ def adapter_problem(d, directory):
 
 
 ADDENDUM_MAX = 16384
-# a character no contract text may hold: a control (but tab and newline), any format character (Cf: tags U+E0000-E007F, zero-width, bidi, the
-# byte order mark, the soft hyphen), a private-use, surrogate or unassigned code point, and the line and paragraph separators
+# no contract text may hold these (tab and newline aside): controls, format characters (tags, zero-width, bidi), private-use, surrogate, unassigned, separators
 _ADDENDUM_BAD_CATEGORIES = frozenset(("Cc", "Cf", "Co", "Cs", "Cn", "Zl", "Zp"))
 
 
@@ -4439,8 +3922,7 @@ def _addendum_has_bad_character(text):
 
 
 def _read_addendum(directory, rel):
-    """The text of the contract addendum rel in directory, or ProviderError saying why not: it must be a file that stays inside the directory
-    (a link that points out of it is refused), UTF-8 text with no control, format (tag, zero-width, bidi, byte order mark), private-use or unassigned character but tab and newline, and at most ADDENDUM_MAX bytes."""
+    """ProviderError unless it is a file that stays inside the directory (a link out of it is refused), UTF-8 text without such characters, at most ADDENDUM_MAX bytes."""
     path = os.path.join(directory, rel)
     if not os.path.lexists(path):
         raise ProviderError("contract_addenda: %s does not exist" % rel)
@@ -4466,7 +3948,6 @@ def _read_addendum(directory, rel):
 
 
 def _addenda_names(doc):
-    """The names doc lists under resources.contract_addenda; ProviderError for a list that is not what the schema says."""
     res = doc.get("resources") if isinstance(doc.get("resources"), dict) else {}
     names = res.get("contract_addenda")
     if names is None:
@@ -4480,8 +3961,7 @@ def _addenda_names(doc):
 
 
 def addenda_problems(doc, directory):
-    """[message] for the contract addenda of a definition document that cannot be used from directory (the definition's own): none for a
-    definition that lists none. The same refusals as contract_addenda(), for `provider check` and the review of a pack."""
+    """The same refusals as contract_addenda(), as messages."""
     try:
         names = _addenda_names(doc)
     except ProviderError:
@@ -4496,10 +3976,7 @@ def addenda_problems(doc, directory):
 
 
 def contract_addenda(name, surface, root=None, library=None):
-    """The texts that the definition of a runtime adds to the member contract, in the order it lists them (resources.contract_addenda), []
-    when it lists none. A cloud agent's prompt carries them after the contract; they are the runtime's own rules about its surface, so the
-    neutral contract never names it. ProviderError when the runtime does not serve the surface, a file is missing, is not plain text or leaves
-    the definition's directory; for a library pack Drift when it is not what was sealed (also when it changed while it was read)."""
+    """In the order the definition lists them. ProviderError for one that cannot be used; Drift for a library pack that is not what was sealed, also when it changed during the read."""
     e = _entry(name, root, library)
     doc = _docs(e).get(surface)
     if doc is None:
@@ -4513,7 +3990,6 @@ def contract_addenda(name, surface, root=None, library=None):
 
 
 def cmd_addenda(args):
-    """addenda NAME SURFACE: the contract addenda of a runtime, as they are added to the contract, to standard output (nothing when it has none)."""
     if len(args) != 2 or args[1] not in SURFACES:
         print("usage: qargi provider addenda NAME local|cloud", file=sys.stderr)
         return 2
@@ -4522,10 +3998,8 @@ def cmd_addenda(args):
 
 
 def cmd_hidden_paths(args):
-    """hidden-paths NAME SURFACE CLASS RUN TMP [--project P]: exit 2 with the refusal on standard error when the sandbox of the runtime (as the
-    project composes it) would hide from a member of CLASS a path it works with in the run RUN (its clone, contract, git wrapper and OUT, which
-    need not exist yet) with the temporary directory TMP, or, on the local surface, when a link of its run home has no sign-in a member run may
-    use (home_source_problem); else exit 0, silent. local prepare asks it before it makes anything."""
+    """hidden-paths NAME SURFACE CLASS RUN TMP [--project P]: exit 2 with the refusal when the sandbox would hide a path the member works with, or a sign-in cannot be used;
+else 0, silent. local prepare asks before it makes anything, so the paths need not exist yet."""
     project = None
     if len(args) == 7 and args[5] == "--project":
         project, args = args[6], args[:5]
@@ -4541,17 +4015,14 @@ def cmd_hidden_paths(args):
         print("qargi: " + hidden_message(name, cls, hits, disp), file=sys.stderr)
         return 2
     why = home_source_problem(doc, name) if surface == "local" and not home_problems((disp or {}).get("home") if isinstance(disp, dict) else None) else None
-    if why:                                              # the sign-in of the run home's links: refused here too, before anything is made
+    if why:                                              # refused here too, before anything is made
         print("qargi: " + why, file=sys.stderr)
         return 2
     return 0
 
 
 def cmd_hides(args):
-    """hides NAME SURFACE PATH [--project P]: print the prefix of dispatch.hidden_paths that PATH lies under when the sandbox of the runtime (as the
-    project composes it) hides PATH from a member's commands, whatever the class, and nothing when it does not (a runtime that declares no hidden_paths
-    hides nothing); exit 0 either way, so an exit other than 0 is an error. local prepare asks it for the place it would make the run's TMP in, and
-    makes TMP on disk when the answer is a prefix."""
+    """hides NAME SURFACE PATH [--project P]: the prefix that hides PATH from a member's commands, or nothing; exit 0 either way, so another exit is an error."""
     project = None
     if len(args) == 5 and args[3] == "--project":
         project, args = args[4], args[:3]
@@ -4566,11 +4037,7 @@ def cmd_hides(args):
 
 
 def adapter_exec(name, surface, verb, root=None, library=None):
-    """(path, cleanup) of the adapter of a runtime on a surface, ready to run for VERB. A shipped adapter is the file in the tool; a library
-    pack's is run only as a private copy of the sealed pack (exec_copy: the content and the executable's hash are checked against the
-    record), and cleanup is the directory discard_exec_copy() removes afterwards (None for a shipped one). Unsupported when the runtime has
-    no adapter on that surface or its adapter_verbs do not list VERB;
-    Drift or Refused when a library pack is not sealed or does not approve its adapter."""
+    """(path, cleanup): a library pack's adapter is a private copy that discard_exec_copy(cleanup) removes; None for a shipped one. Unsupported without the adapter or the VERB."""
     e = _entry(name, root, library)
     doc = _docs(e).get(surface)
     if doc is None:
@@ -4593,8 +4060,7 @@ def adapter_exec(name, surface, verb, root=None, library=None):
 
 
 def adapter_env(name, surface, home, root=None, library=None):
-    """The environment an adapter runs in: pack_env (nothing of the caller's, a search path of absolute entries, the home and temporary
-    directory `home`) plus the names the runtime's dispatch.env_pass lists on that surface, minus any that env_pass_problem refuses."""
+    """pack_env() plus the names of dispatch.env_pass that env_pass_problem allows."""
     env = pack_env(home, home)
     doc = _docs(_entry(name, root, library)).get(surface) or {}
     disp = doc.get("dispatch") if isinstance(doc.get("dispatch"), dict) else {}
@@ -4605,9 +4071,7 @@ def adapter_env(name, surface, home, root=None, library=None):
 
 
 def run_adapter(name, surface, verb, data, root=None, library=None, env=None):
-    """(exit status, stdout, stderr) of the adapter's VERB with the request `data` (text) on its standard input; the private copy of a
-    library adapter is removed afterwards. The adapter gets adapter_env() (a private home and temporary directory, removed afterwards,
-    and the runtime's env_pass names), never the caller's environment; `env` replaces it. The errors of adapter_exec() are raised."""
+    """(exit status, stdout, stderr). Never the caller's environment; `env` replaces adapter_env(). The errors of adapter_exec() are raised."""
     import shutil
     import subprocess
     import tempfile
@@ -4624,9 +4088,7 @@ def run_adapter(name, surface, verb, data, root=None, library=None, env=None):
 
 
 def cmd_adapter(args):
-    """adapter-run NAME SURFACE VERB [--check]: the request on standard input goes to the adapter's VERB, its answer to standard output
-    and its error output to standard error; the exit status is the adapter's. --check only says whether it could run (exit 3 and
-    why when it could not), and runs nothing."""
+    """adapter-run NAME SURFACE VERB [--check]: the exit status is the adapter's; --check runs nothing and exits 3 with the reason when it could not run (2 for a pack that is not sealed)."""
     check = "--check" in args
     pos = [a for a in args if a != "--check"]
     if len(pos) != 3 or pos[1] not in SURFACES:
@@ -4646,7 +4108,6 @@ def cmd_adapter(args):
 
 
 def cmd_model(args):
-    """model NAME SURFACE TIER: the model id of a tier of the runtime on a surface."""
     if len(args) != 3 or args[1] not in SURFACES or args[2] not in TIERS:
         print("usage: qargi provider model NAME local|cloud %s" % "|".join(TIERS), file=sys.stderr)
         return 2
@@ -4655,7 +4116,7 @@ def cmd_model(args):
 
 
 def _project_in_effect():
-    """The project in effect (QARGI_PROJECT, else the one whose repository holds the current directory), or None: lib/help.py's rule."""
+    """The rule of lib/help.py."""
     if HERE not in sys.path:
         sys.path.insert(0, HERE)
     try:
@@ -4666,9 +4127,7 @@ def _project_in_effect():
 
 
 def _enabled_runtime(project, runtime, why=None, conf=None, root=None, library=None):
-    """The runtime, when the project has it enabled: its own runtime of the local surface or one of models.extra_runtimes.local
-    (local_runtimes_of). Refused (exit 2) otherwise, saying which runtimes the project has (and `why` it was asked for, when that is not
-    on the command line); NoProvider when there is no such project or it names no local runtime."""
+    """The project's own runtime or an extra one; Refused otherwise. why: what asked for it, when that is not on the command line."""
     if not isinstance(runtime, str) or not NAME_RE.match(runtime) or runtime in NON_PROVIDERS:
         raise Refused("%s is not a runtime name%s" % (_show(runtime), "; " + why if why else ""))
     primary, extra = local_runtimes_of(project, conf, root, library)
@@ -4679,8 +4138,7 @@ def _enabled_runtime(project, runtime, why=None, conf=None, root=None, library=N
 
 
 def _notes_doc(project, conf=None, root=None, library=None, surface="local", runtime=None):
-    """(runtime, definition) of a project's runtime on a surface, as composed with the extensions the project enabled: what its notes are read
-    from. With a runtime (an enabled one of the local surface, _enabled_runtime) its own, in place of the project's."""
+    """(runtime, definition), composed; with a runtime, that enabled one of the local surface."""
     answers = _stored_answers(project, conf)
     if runtime is not None:
         if surface != "local":
@@ -4692,21 +4150,14 @@ def _notes_doc(project, conf=None, root=None, library=None, surface="local", run
 
 
 def notes_of(project, conf=None, root=None, library=None, surface="local", runtime=None):
-    """(runtime, {topic: text}) of a project: the notes of the definition of its runtime on a surface (local unless told otherwise), as composed
-    with the extensions the project enabled; with a runtime, of that enabled runtime of the local surface. NoProvider (exit 2) when the project
-    does not exist or names no provider for that surface; there is no default; Refused (exit 2) for a runtime the project has not enabled."""
+    """(runtime, {topic: text}). NoProvider when the project names none, Refused for a runtime it has not enabled."""
     runtime, doc = _notes_doc(project, conf, root, library, surface, runtime)
     notes = doc.get("notes")
     return runtime, notes if isinstance(notes, dict) else {}
 
 
 def member_notes_of(project, conf=None, root=None, library=None, surface="local", runtime=None):
-    """(runtime, {topic: text}, [topic], in_session) of a project, for a lead whose own runtime is named: of the notes notes_of() gives, the
-    ones about the members the project's runtime runs (the enabled runtime `runtime` names, when it does; the topics its definition does not
-    list in lead_notes), and the sorted topics it does list. Those are about a lead session on that runtime, so they are no answer for a lead
-    on another one. in_session is whether the runtime, as composed, starts a member inside the lead's own session (dispatch.mode in-session):
-    only a lead on that runtime can start one then.
-    The errors of notes_of(), and ProviderError when the list cannot be read."""
+    """(runtime, {topic: text} about its members, [topics about a lead session on it], in_session): only a lead on that runtime can start its members when in_session."""
     runtime, doc = _notes_doc(project, conf, root, library, surface, runtime)
     notes = doc.get("notes") if isinstance(doc.get("notes"), dict) else {}
     marked = lead_topics(doc)
@@ -4715,8 +4166,7 @@ def member_notes_of(project, conf=None, root=None, library=None, surface="local"
 
 
 def _local_runtimes(root=None, library=None):
-    """The runtimes of the local surface that can be used as they stand (shipped, or a library pack that is sealed), sorted: what a lead
-    runtime can be."""
+    """Those that can be used as they stand: what a lead runtime can be."""
     out = []
     for n in names(root, library):
         try:
@@ -4729,11 +4179,7 @@ def _local_runtimes(root=None, library=None):
 
 
 def lead_notes_of(name, root=None, library=None):
-    """(runtime, {topic: text}): the notes of the lead runtime NAME that are about the lead's own session (the topics its definition lists in
-    lead_notes). NAME is a runtime of the local surface, where a lead session runs, whatever surface the members are asked about: one that
-    has a definition and can be used as it stands (shipped, or a library pack that is sealed), named by its own name and never by a
-    family's. Anything else is Unsupported (exit 3), saying why and which runtimes there are; nothing is taken from another runtime in
-    its place, and nothing is stored or changed: the name selects which definition is read, no more."""
+    """The notes about the lead's own session. NAME is a runtime, never a family; anything else is Unsupported (exit 3), and no other runtime answers in its place."""
     def others():
         return "; the local runtimes: %s" % (", ".join(_local_runtimes(root, library)) or "none")
     if not isinstance(name, str) or not NAME_RE.match(name) or name in NON_PROVIDERS:
@@ -4757,13 +4203,11 @@ def lead_notes_of(name, root=None, library=None):
 
 
 def lead_session_of(name, root=None, library=None):
-    """lead_session_in of the definition of the runtime NAME."""
     return lead_session_in(next(iter(_docs(_entry(name, root, library)).values())))
 
 
 def lead_session_in(doc):
-    """The lead_session object of the definition DOC (copied), {} when it has none. ProviderError when the object is invalid (the schema's node and the rules of
-    _lead_session_problems): a value that cannot be read is never taken for "no start hook"."""
+    """{} when there is none. ProviderError when it is invalid: a value that cannot be read is never taken for "no start hook"."""
     if "lead_session" not in doc:
         return {}
     ls = doc["lead_session"]
@@ -4777,17 +4221,12 @@ def lead_session_in(doc):
 
 
 LEAD_RUNTIME_ENV = "QARGI_LEAD_RUNTIME"
-# The notes about starting a member and about what a started member returns. A runtime that works in the session (dispatch.mode in-session)
-# starts a member with a tool of the lead's own session, so these two are instructions for a lead on that runtime and for no other lead.
-# A runtime's other notes about its members (how a message reaches one of its sessions, say) hold whoever leads.
+# in an in-session runtime these two name a tool of the lead's own session: no answer for a lead on another runtime
 START_NOTES = ("spawn", "member-out")
 
 
 def _run_runtime(run, project=None):
-    """(project, runtime) of the run directory RUN, from the lead's registry alone (the line `local prepare` wrote; never from the run
-    directory, which a member can write): the project the line records (the one asked for, else the one in effect, when it records none) and the
-    runtime it records, None for a line that has none (the project's own is then meant). Refused (exit 2) when the registry names no such run,
-    the line's project is not the one asked for, or its runtime is not a name."""
+    """(project, runtime or None) from the lead's registry alone, never from the run directory, which a member can write. Refused when the registry names no such run."""
     reg = os.path.join(_state_dir(), "local-runs.jsonl")
     want, row = os.path.realpath(run), None
     try:
@@ -4813,18 +4252,11 @@ def _run_runtime(run, project=None):
 
 
 def _notes_for_lead(topic, project, surface, lead, source, runtime=None):
-    """cmd_notes with a lead runtime named: the notes about the lead's own session are the lead runtime's and the notes about members the
-    project's runtime's (the enabled runtime `runtime` names, when it does). A topic the lead runtime lists is answered from it alone, so the
-    lead's own guidance does not depend on the project's runtime (it needs the project, not its runtime). Any other topic, and the list of topics, asks the project's runtime as
-    without a lead runtime, with the same refusals; a topic that runtime lists as about a lead session is Unsupported (exit 3) and never
-    printed: it is for a lead on that runtime. So are spawn and member-out (START_NOTES) when that runtime starts a member inside the lead's
-    session and the lead runtime is another one: the text would send this lead to a tool of a session it is not in, so it is told that it
-    cannot start the project's members, and the list of topics leaves the two out. `source` is what named the lead runtime (the option or
-    the variable): every refusal ends with it, since a name from the environment is not on the command line the person sees refused. Without
-    one (None) the lead runtime is the project's own, which cmd_notes names when a runtime is asked for and no lead runtime was: the lead's
-    own session is then taken to be on the project's runtime, and the refusals say so."""
+    """The lead runtime alone answers the topics about the lead's session, the project's runtime the others. A topic about a lead session on the project's runtime, and START_NOTES
+of an in-session one, are Unsupported (exit 3): they would send this lead to a tool of a session it is not in.
+source: what named the lead runtime; a refusal about that runtime ends with it, since a name from the environment is not on the command line."""
     project = project or _project_in_effect()
-    _stored_answers(project)                       # no project, or no such project: exit 2, as without a lead runtime
+    _stored_answers(project)                       # no project, or no such project: exit 2
     by = "; the lead runtime is named by %s" % source if source else "; the lead runtime is the project's own, %s, as none was named" % lead
     try:
         lname, lnotes = lead_notes_of(lead)
@@ -4837,7 +4269,7 @@ def _notes_for_lead(topic, project, surface, lead, source, runtime=None):
         runtime, mnotes, mlead, in_session = member_notes_of(project, surface=surface, runtime=runtime)
     except (NoProvider, Refused, Unsupported):
         raise
-    except ProviderError as e:                     # as without a lead runtime: a runtime that cannot be read as it stands is a refusal (exit 2)
+    except ProviderError as e:                     # a runtime that cannot be read as it stands is a refusal (exit 2)
         raise Refused(str(e)) from e
     cannot_start = [t for t in START_NOTES if t in mnotes] if in_session and runtime != lname else []
     if topic in cannot_start:
@@ -4867,19 +4299,8 @@ def _notes_for_lead(topic, project, surface, lead, source, runtime=None):
 
 
 def cmd_notes(args):
-    """notes [TOPIC] [--project P] [--surface local|cloud] [--lead-runtime NAME] [--runtime NAME | --run RUN]: the text of a notes topic of the project's runtime on a
-    surface (local unless told otherwise), or the topic names when none is given. Exit 1 when the runtime has no such topic or no notes (the
-    message names both and lists the topics there are); exit 2 when the project has no runtime on that surface or the runtime cannot be used as
-    it stands (a library pack not sealed or changed since it was sealed, an unreadable definition). With a lead runtime named (--lead-runtime
-    NAME, else QARGI_LEAD_RUNTIME when it is set and not empty; the option wins) the notes about the lead's own session come from that runtime
-    and the others from the project's (_notes_for_lead); exit 3 when the name is not a usable local runtime, when it has no such note about the
-    lead's session, or when the topic is how a member is started (spawn, member-out) and the project's runtime starts one inside a session of
-    its own that this lead is not in, saying which of the two named it. With neither, nothing below reads lead_notes and the answer is what
-    it always was. --runtime NAME names the runtime whose notes about its members are asked for, one the project has enabled (its own, or one
-    of models.extra_runtimes.local: Refused, exit 2, otherwise); --run RUN names the run directory whose runtime it is, as the lead's registry
-    records it (the project's own for a line that has none). Neither takes the notes about the lead's own session from that runtime: they
-    stay with the lead runtime, or with the project's own when none is named. The runtime of the project's own, named or not, is answered as
-    without the option, and the options are for the local surface."""
+    """notes [TOPIC] [--project P] [--surface local|cloud] [--lead-runtime NAME] [--runtime NAME | --run RUN]: exit 1 when there is no such topic, 2 when the runtime cannot be
+used, 3 when the lead runtime cannot answer. The notes about the lead's session never come from --runtime or --run."""
     topics, project, surface, lead, i = [], None, "local", None, 0
     rt = run = None
     cloud = False
@@ -4926,7 +4347,7 @@ def cmd_notes(args):
         runtime, notes = notes_of(project or _project_in_effect(), surface=surface)
     except (NoProvider, Refused, Unsupported):
         raise
-    except ProviderError as e:                 # a runtime that cannot be read as it stands is a refusal (exit 2), not "no such topic" (exit 1)
+    except ProviderError as e:                 # a refusal (exit 2), not "no such topic" (exit 1)
         raise Refused(str(e)) from e
     if not topics:
         if not notes:
@@ -4989,11 +4410,7 @@ def cmd_layout(name, field, would, home, project=None, render=False):
 
 
 def cmd_of(args, if_set=False):
-    """of PROJECT [--conf DIR] [--surface local|cloud]: the project's provider. With a surface it is that surface's runtime (a family
-    name is resolved; a notice goes to stderr when it was); without, what models.provider says when it is one name. of-if-set PROJECT --surface S
-    is for a caller that adds something only when a provider is set: no project, a project that is not stored, no models.provider or none for
-    that surface (or a single name that does not serve it) print nothing and succeed; a provider that is set and cannot be resolved, and answers
-    that cannot be read, are still refused (exit 2)."""
+    """of PROJECT [--conf DIR] [--surface S], exit 2 without a provider. of-if-set prints nothing and succeeds when none is set or it does not serve the surface; one that is set and cannot be resolved is still exit 2."""
     opts, pos, i = {}, [], 0
     while i < len(args):
         if args[i] in ('--conf', "--surface") and i + 1 < len(args):
@@ -5042,7 +4459,7 @@ def main(argv):
         sh = os.path.join(HERE, "provider.sh")
         sys.stdout.flush()
         os.execv(sh, [sh, "accept"] + rest)
-    if verb in ("enable", "disable") and ("--runtime" in rest or "--option" in rest):     # an extra runtime or one of its run options of a project: the same shell gate (plan, token, approval, audit line)
+    if verb in ("enable", "disable") and ("--runtime" in rest or "--option" in rest):     # the same shell gate
         sh = os.path.join(HERE, "provider.sh")
         sys.stdout.flush()
         os.execv(sh, [sh, verb] + rest)
@@ -5066,7 +4483,7 @@ def main(argv):
             if rc is not None:
                 return rc
             if verb == "check" and len(rest) == 1 and not rest[0].startswith("--"):
-                return cmd_check(rest[0])                              # a shipped definition (or no such name): the report this file has always made
+                return cmd_check(rest[0])                              # a shipped definition, or no such name
         if verb == "effective" and len(rest) == 3:
             return cmd_effective(rest[0], rest[1], rest[2])
         if verb == "effective" and len(rest) == 5 and rest[3] == "--project":

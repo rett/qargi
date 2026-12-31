@@ -15,7 +15,7 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 if HERE not in sys.path:
     sys.path.insert(0, HERE)
-import push_request as P  # noqa: E402
+import push_request as P
 
 SCHEMA = 3      # of the finish record; 1 is the finish that pushes, 2 the owner-signed one of a release
 PHASES = ("made", "placed", "sent", "landed")
@@ -23,7 +23,7 @@ LOOK = "a person looks at origin's develop, then this finish ends with --origin-
 
 
 def record(path):
-    """The finish record at PATH when it is one of two halves, None when it is another kind; one that this version does not know is refused, never passed over."""
+    """None when it is another kind; one that this version does not know is refused, never passed over."""
     try:
         doc = json.loads(P.slurp(path))
     except (OSError, ValueError, RecursionError) as e:
@@ -37,7 +37,7 @@ def record(path):
 
 
 def open_finishes(state, project, bad=None):
-    """[(feature, record)] that wait for origin. BAD, a list, takes what is wrong with a record that cannot be read; without it that is refused."""
+    """[(feature, record)]. BAD, a list, takes what is wrong with a record that cannot be read; without it that is refused."""
     d, out = os.path.join(state, "finish-intent"), []
     for name in sorted(os.listdir(d)) if os.path.isdir(d) else []:
         m = re.fullmatch(re.escape(project) + r"-feature-([a-z0-9]+(?:-[a-z0-9]+)*)\.json", name)
@@ -54,7 +54,7 @@ def open_finishes(state, project, bad=None):
 
 
 def waits(state, project, name=None):
-    """A line for each finish that waits for origin (NAME: only of that feature, or of a join that holds it)."""
+    """NAME: only of that feature, or of a join that holds it."""
     bad = []
     out = ["the finish of feature/%s waits for origin (%s): qargi feature finish %s reads the answer and goes on" % (n, d["phase"], n) for n, d in open_finishes(state, project, bad)
            if name in (None, n) or any(m.get("name") == name for m in (d.get("ctx") or {}).get("members") or [])]
@@ -62,7 +62,7 @@ def waits(state, project, name=None):
 
 
 def notes(ctx):
-    """What a session is told at its start. Writes nothing."""
+    """Writes nothing."""
     out = waits(ctx["state"], ctx["home"])
     if ctx["pushes"]:
         bad = broken(ctx, P.take_in(ctx))
@@ -92,7 +92,7 @@ def busy(ctx):
 
 
 def stale(ctx, at):
-    """Why the commit AT, where the ref of the merges stands, may be taken away, or a refusal: nobody but a finish puts something there."""
+    """Why the commit AT may be taken away, or a refusal: nobody but a finish puts something there."""
     dev = P.tip(ctx, "refs/heads/develop")
     if dev and P.is_ancestor(ctx, at, dev):
         return "develop here holds it"
@@ -144,7 +144,7 @@ def doubt(ctx, mine):
 
 
 def verdict(ctx):
-    """What becomes of the merge: land, drop, anew (a new request), open, stuck, look, or none (it was never requested)."""
+    """land, drop, anew (a new request), open, stuck, look, or none (no request was sent)"""
     recs, merge, form = P.take_in(ctx), ctx["merge"], ctx["form"]
     mine = [r for r in recs if (r["req"]["branch"], r["req"]["new"]) == ("develop", merge)]
     if not mine and ctx.get("sent"):
@@ -196,7 +196,6 @@ def verdict(ctx):
 
 
 def end(ctx):
-    """Note what a person who looked saw at origin: has or lacks."""
     recs = P.take_in(ctx)
     mine = [r for r in recs if (r["req"]["branch"], r["req"]["new"]) == ("develop", ctx["merge"])]
     for r in mine:
@@ -208,7 +207,7 @@ def end(ctx):
 
 
 def make(ctx, again=False):
-    """Write the merge commit from its kept bytes; AGAIN: the same merge with a later date, so that it is another commit."""
+    """AGAIN: the same merge with a later date, so that it is another commit."""
     raw = base64.b64decode(ctx["raw"], validate=True)
     if again:
         raw, n = re.subn(rb"(?m)^(committer .* )([0-9]+)( [-+][0-9]{4})$", lambda m: m[1] + b"%d" % (int(m[2]) + 1) + m[3], raw, count=1)
@@ -218,7 +217,7 @@ def make(ctx, again=False):
 
 
 def close(ctx):
-    """Keep what became of a refused merge under each commit the ref may stand at, so that a removal that was cut off is explained."""
+    """Kept under each commit the ref may stand at, so that a removal that was cut off is explained."""
     doc = {"schema": 1, "feature": ctx["name"], "merge": ctx["merge"], "word": ctx["word"], "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
     for sha in ctx["commits"]:
         P.put(closed(ctx, sha), (json.dumps(doc, sort_keys=True) + "\n").encode())

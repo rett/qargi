@@ -1,51 +1,9 @@
 #!/usr/bin/env python3
 """The operations behind `qargi local clean`'s keeping of side files (keep_side_files in lib/local.sh).
-
-  keep_files.py inventory LIMIT OUT
-      Walks OUT without following a link and writes, to standard output, one record for each regular file that is not part
-      of the standard set (patches/, manifest.json, series.md, log.txt, run.bundle, report.md, report.md.previous, transcript,
-      transcript.err): its path relative to OUT, a NUL, its size in decimal, a NUL, the sha256 of its bytes in hex, a NUL, in
-      byte order of the path; then the end of the list, an empty path, the number of records and `end`, each followed by a
-      NUL, so that a list cut short is told from a whole one. The bytes are read from the descriptor the size is taken from,
-      opened without following a link and without waiting on a FIFO that took the file's place, and never more than LIMIT + 1
-      of them: a file that holds more than LIMIT bytes (when it is listed, or once it is read) has `-` for its sha256 and the
-      bytes found for its size. Exit 0 when the walk was complete. Exit 1 when something could not be inspected (a directory
-      that cannot be read, a size that cannot be taken, a file that cannot be read to its end or is no longer a regular file):
-      one line for each is written to standard error, and the records found are still written. Exit 3 when the list could not
-      be written to standard output (no room): a line says so. Links, FIFOs and sockets are no files of the member's work and
-      are not listed.
-
-  keep_files.py sha LIMIT STATE ID
-      Reads paths, each followed by a NUL, from standard input and writes, for each, one line to standard output: the sha256
-      in hex of STATE/runs-kept/ID/PATH, or `-` when that is not a regular file that can be read whole within LIMIT bytes. No
-      link is followed below STATE (runs-kept, ID, each directory of PATH and the file itself are opened with O_NOFOLLOW) and
-      no FIFO is waited on. Exit 0 once every line is written.
-
-  keep_files.py copy LIMIT STATE ID OUT REL [NAME]
-      Copies OUT/REL to STATE/runs-kept/ID/REL, or to ID/NAME when another name is given. The source is only read: nothing is
-      linked to it, since that would change its ctime, by which clean tells that a run changed after its archive was made.
-      Every directory below STATE is opened from the descriptor of its parent with O_NOFOLLOW (a directory that is missing is made, mode 700; one that is a link, or no directory, is refused),
-      as is the source. The bytes go to a fresh file in STATE/runs-kept/ID (mode 600, O_EXCL), at most LIMIT of them (a
-      file that grows past it while it is read is refused, and no more than LIMIT + 1 bytes of it are read), and a rename publishes the file only when the copy is
-      complete: a copy that fails leaves no temporary file, and an earlier copy of the same name is neither truncated nor
-      removed. The file is synced before the rename, its directory after it, and the parent of each directory below STATE
-      on its way, whether the copy made it or found it (one that is there may have been made by a copy that was killed
-      before its sync), so a copy that returned 0 survives a crash. A directory sync that the file system does not do
-      (EINVAL, ENOTSUP) is a `warning:` line on standard error and the copy goes on; any other failure of a sync fails
-      it. A destination name that is a link or a directory is refused, never followed or replaced. Exit 0 on success
-      (with the warnings, if any, on standard error), 1 with the reason on standard error.
-
-  keep_files.py sync LIMIT STATE ID REL SHA
-      Makes durable a copy that STATE/runs-kept/ID/REL holds already, which a clean keeps in place of copying it again (a
-      copy killed after its rename and before its directory sync left a name whose durability is unproved). Each directory
-      below STATE is opened from its parent with O_NOFOLLOW (none is made: one that is missing, a link or no directory is
-      refused), and the parent of each is synced on the way, as a copy syncs it; the file is opened without following a
-      link or waiting on a FIFO, read (no more than LIMIT + 1 bytes), refused unless it is a regular file whose sha256 is
-      SHA, and synced, then the directory that holds it. A directory sync is judged as a copy judges it (a `warning:` line
-      for EINVAL or ENOTSUP, a failure for any other error). Exit 0 on success, 1 with the reason on standard error.
-
-Standard library only; start it as `python3 -I`.
-"""
+keep_files.py inventory LIMIT OUT: PATH NUL SIZE NUL SHA256 NUL for each side file, then an empty path, the count and `end`, so that a list cut short is told from a whole one;
+exit 1 when something could not be inspected, 3 when the list could not be written. The sha256 is `-` for a file over LIMIT bytes.
+keep_files.py sha LIMIT STATE ID (NUL-ended paths on standard input) | copy LIMIT STATE ID OUT REL [NAME] | sync LIMIT STATE ID REL SHA
+No link is followed and no FIFO is waited on. The source is never hard-linked: that would change its ctime, by which clean tells that a run changed after its archive."""
 import errno
 import hashlib
 import os
@@ -62,11 +20,11 @@ FILE_FLAGS = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_NOCTTY | os.O_CL
 
 
 class Refused(Exception):
-    """A reason, in words, that goes to standard error as one line."""
+    pass
 
 
 def show(name):
-    """A name as one printable line: a control byte, or a byte that is no character, is written \\xNN."""
+    """A control byte, or a byte that is no character, is written \\xNN."""
     if isinstance(name, bytes):
         name = os.fsdecode(name)
     out = []
@@ -86,7 +44,7 @@ def why(e):
 
 
 def open_dir(parent_fd, name, path):
-    """The directory `name` in the directory parent_fd, never through a link. `path` names it in a message."""
+    """Never through a link; `path` is for a message."""
     try:
         return os.open(name, DIR_FLAGS, dir_fd=parent_fd)
     except OSError as e:
@@ -100,9 +58,7 @@ def open_dir(parent_fd, name, path):
 
 
 def file_digest(fd, name, limit):
-    """(size, sha256 hex) of the regular file `name` in the directory fd, read from one descriptor opened without following a link or
-    waiting on a FIFO, never more than limit + 1 bytes of it; the sha256 is `-` for a file that holds more than limit bytes (it is not read
-    when its size says so). Refused when it is no longer a regular file."""
+    """(size, sha256 hex), or `-` for more than limit bytes. No link is followed and no FIFO waited on; Refused when it is no regular file."""
     f = os.open(name, FILE_FLAGS, dir_fd=fd)
     try:
         return open_digest(f, limit)
@@ -111,7 +67,6 @@ def file_digest(fd, name, limit):
 
 
 def open_digest(f, limit):
-    """(size, sha256 hex) of the file open at f, as file_digest gives them."""
     st = os.fstat(f)
     if not stat.S_ISREG(st.st_mode):
         raise Refused("is no longer a regular file")
@@ -202,7 +157,6 @@ def inventory(limit, out):
 
 
 def kept_digests(limit, state, rid, names):
-    """The sha256 (hex) of each STATE/runs-kept/ID/NAME, or `-` (see the sha command)."""
     shas = []
     try:
         top = os.open(state, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
@@ -230,13 +184,11 @@ def kept_digests(limit, state, rid, names):
     return shas
 
 
-# a directory sync that the file system does not do (it answers that the call is invalid or not supported for a directory) is a warning; any other failure
-# of it (an input/output error) fails the copy, whose result would not survive a crash
+# a file system that does not sync directories answers these: a warning. Any other failure fails the copy, which would not survive a crash
 NO_DIR_SYNC = (errno.EINVAL, errno.ENOTSUP, errno.EOPNOTSUPP)
 
 
 def sync_dir(fd, path):
-    """Sync the directory fd (named path in a message), by the policy of NO_DIR_SYNC."""
     try:
         os.fsync(fd)
     except OSError as e:
@@ -246,8 +198,7 @@ def sync_dir(fd, path):
 
 
 def make_dir(parent_fd, name, path):
-    """The directory `name` in parent_fd, made (mode 700) when it is missing, and durable: the parent is synced whether this made it or found it,
-    since one that is there may have been made by a copy that was killed before its sync."""
+    """The parent is synced also when the directory was there: a copy that was killed before its sync may have made it."""
     try:
         os.mkdir(name, 0o700, dir_fd=parent_fd)
     except FileExistsError:
@@ -269,7 +220,7 @@ def copy(limit, state, rid, out, rel, name=None):
 
     tmp_fd = tmp_name = idd = None
     try:
-        # the source: OUT, then each component of REL, none of them a link, the file opened without blocking on a FIFO that took its place
+        # none of them a link, the file opened without blocking on a FIFO that took its place
         d = keep(os.open(out, DIR_FLAGS))
         walked = os.path.join(out, "")
         for p in parts[:-1]:
@@ -284,7 +235,7 @@ def copy(limit, state, rid, out, rel, name=None):
             raise Refused("%s is no longer a regular file" % show(rel))
         if sst.st_size > limit:
             raise Refused("%s is %d bytes, over the limit of %d bytes that clean keeps" % (show(rel), sst.st_size, limit))
-        # the destination: STATE/runs-kept/ID/NAME, each directory opened from its parent, none of them a link
+        # each directory opened from its parent, none of them a link
         dd = keep(os.open(state, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC))
         base = os.path.join(state, "runs-kept")
         dd = keep(make_dir(dd, "runs-kept", base))
@@ -302,7 +253,7 @@ def copy(limit, state, rid, out, rel, name=None):
             raise Refused("%s is a link, so nothing can be kept in it" % show(os.path.join(base, os.fsdecode(final))))
         if dst is not None and stat.S_ISDIR(dst.st_mode):
             raise Refused("%s is a directory, so nothing can be kept in it" % show(os.path.join(base, os.fsdecode(final))))
-        # the copy: a fresh file beside the others of the directory, published by a rename once every byte is in it
+        # a fresh file, published by a rename once every byte is in it
         for _ in range(100):
             tmp_name = ".keep.%s" % os.urandom(6).hex()
             try:
@@ -330,7 +281,7 @@ def copy(limit, state, rid, out, rel, name=None):
         tmp_fd = None
         os.rename(tmp_name, final, src_dir_fd=idd, dst_dir_fd=dd)
         tmp_name = None
-        # the published name is durable once its directory is synced (and the directory the temporary name left, when it is another)
+        # the published name is durable once its directory is synced
         sync_dir(dd, base)
         if idd != dd:
             sync_dir(idd, os.path.join(state, "runs-kept", rid))
@@ -351,7 +302,7 @@ def copy(limit, state, rid, out, rel, name=None):
 
 
 def sync_kept(limit, state, rid, rel, want):
-    """The sync command: make STATE/runs-kept/ID/REL, which holds the bytes of sha256 WANT already, as durable as a copy that returned 0."""
+    """A copy killed after its rename and before its directory sync left a name whose durability is unproved."""
     parts = rel.split(b"/")
     if rid in ("", ".", "..") or "/" in rid or any(p in (b"", b".", b"..") for p in parts):
         raise Refused("%s is not a name that can be kept" % show(rel))
@@ -360,7 +311,6 @@ def sync_kept(limit, state, rid, rel, want):
         d = os.open(state, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
         opened.append(d)
         base = state
-        # each directory below STATE opened from its parent, none of them a link and none made; the parent of each is synced, as a copy syncs it
         for p in [b"runs-kept", os.fsencode(rid)] + parts[:-1]:
             sync_dir(d, base)
             base = os.path.join(base, os.fsdecode(p))
