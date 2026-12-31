@@ -2333,7 +2333,10 @@ case $verb in
       SANDBOX=$(pymod rolecard sandbox "$CPJ" "$R" "$CLASS") || refuse member-sandbox-off verb="local prepare"
     fi
     if [ "$CLASS" = read-only ]; then
-      if [ -n "$HASX" ]; then barrier_guard local "$BPJ" "$R"; else barrier_guard local "$BPJ"; fi
+      # R is the project's own runtime here when there are no extras. Only a stored name that is not R itself (a family's) is resolved again, with its note
+      if [ -n "$HASX" ] || jq -e --arg r "$R" '[.models.provider | if type == "object" then .local else . end] == [$r]' "$DA_CONF/projects/$BPJ.json" >/dev/null 2>&1; then
+        barrier_guard local "$BPJ" "$R"
+      else barrier_guard local "$BPJ"; fi
     fi
     if [ -n "$R" ]; then
       ADDENDA=$(pymod provider addenda "$R" local </dev/null) || die "could not read the contract addenda of the local runtime $R (qargi provider check $R)"
