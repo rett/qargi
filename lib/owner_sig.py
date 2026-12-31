@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Owner signatures: the one place qargi accepts the owner's keys (hardware sk keys or a software ssh-ed25519 key) and verifies what they sign. The automated
-signers keep parsers of their own, which refuse sk types. No environment variable moves /etc/qargi/owner_signers, ssh-keygen or git; QARGI_HOME moves only
-the home file, which every receipt marks unprotected.
+signers keep parsers of their own, which refuse sk types. No environment variable moves /etc/qargi/owner_signers, ssh-keygen or git. QARGI_HOME and
+HOME move the home file, which every receipt marks unprotected.
 
 OpenSSH does not enforce the flags of an SSHSIG: `ssh-keygen -Y verify` accepts an sk signature with none, so POLICY's masks are checked here, on the
 bytes it authenticated.
@@ -105,7 +105,7 @@ def _root_owned(path, what, uid, code="keygen-unsafe"):
 
 
 def _system_tool(candidates, root_uid, what, name, missing, unsafe):
-    """The real path of the first of CANDIDATES that exists; it and every directory to it must be ROOT_UID's and not writable by others. No fallback to the next."""
+    """The real path of the first of CANDIDATES that exists; it and every directory to it must be ROOT_UID's and not writable by group or others. No fallback to the next."""
     for cand in candidates:
         if not (isinstance(cand, str) and os.path.isabs(cand) and os.path.normpath(cand) == cand):
             raise OwnerSigError("usage", "a %s candidate is an absolute normal path, not %r" % (what, cand))
@@ -1361,7 +1361,7 @@ def _git_dir(p):
 
 
 def _software_rules(path, real, st, cipher, ctx):
-    """Encrypted, one link, mode 0600 or stricter, outside every repository, run and qargi directory; else owner-key-unprotected."""
+    """Encrypted, one link, no access for group or others, outside every repository, run and qargi directory; else owner-key-unprotected."""
     def no(why):
         raise OwnerSigError("owner-key-unprotected", "the software owner key %s %s (R13: passphrase-encrypted, mode 0600, outside every "
                             "work tree, run directory and qargi directory)" % (path, why))
@@ -1388,7 +1388,7 @@ def _software_rules(path, real, st, cipher, ctx):
 
 
 def _show(value):
-    """Printable ASCII: every other byte and the backslash escaped, at most MAX_SHOW characters."""
+    """Printable ASCII: every other byte and the backslash escaped, cut at MAX_SHOW characters."""
     b = value if isinstance(value, (bytes, bytearray)) else str(value).encode("utf-8", "replace")
     out = "".join(chr(c) if 0x20 <= c <= 0x7E and c != 0x5C else "\\x%02x" % c for c in b)
     return out if len(out) <= MAX_SHOW else out[:MAX_SHOW] + "... (%d characters)" % len(out)
@@ -1533,7 +1533,7 @@ def _keygen_sign(keygen, key_data, payload, namespace, environ):
 
 def sign(key, namespace, payload, *, signers, principal, automated, environ, application=None, name=None, lines=(), git_object=False,
          now=None, context=None):
-    """(signature bytes, receipt). Nothing is asked of the device or the person until every check has passed. A signature that lacks the row's flags is never
+    """(signature bytes, receipt). Nothing is asked of the device or the person until every check before signing has passed. A signature that lacks the row's flags is never
     returned. ENVIRON is the caller's process environment; CONTEXT is for tests only."""
     if not isinstance(signers, Signers):
         raise OwnerSigError("usage", "signers is a snapshot from read_signers()")

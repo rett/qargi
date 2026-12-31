@@ -3,7 +3,7 @@
 
 Signing makes a forged or altered record detectable; it cannot stop a deletion or a rewind. The private key is only ever named by its path.
 Environment: QARGI_MARSHAL_KEYGEN, the key tool; QARGI_MARSHAL_SIGN_TIMEOUT, seconds for one call of it.
-Exit status: 0; 1 not verified, or `signers remove` of a principal that is not listed; 2 the call itself is wrong."""
+Exit status: 0; 1 not verified, or `signers remove` of a principal that is not listed; 2 the call is wrong or could not be done."""
 import argparse, base64, binascii, fcntl, getpass, hashlib, json, os, re, shutil, signal, socket, stat, subprocess, sys, tempfile
 
 NS = 'qargi-marshal'

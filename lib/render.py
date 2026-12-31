@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """qargi render: turns a neutral agent definition into the files a runtime reads. Standard library only.
 
-Emitters are deterministic (UTF-8, LF, one trailing newline, the key order given), and every render is parsed back and compared. parse_yaml reads exactly what
+Emitters are deterministic (UTF-8, LF, one trailing newline, the key order given), and every map render is parsed back and compared. parse_yaml reads exactly what
 emit_yaml writes. A value a format cannot hold is a RenderError naming it, never a silent change. The caller decides whether to trust a command renderer.
 Usage: python3 lib/render.py render SPEC.json DEF.json     prints the result as JSON"""
 import hashlib

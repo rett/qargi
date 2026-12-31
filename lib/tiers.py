@@ -2,7 +2,7 @@
 """Memory tiers: a project's memory is read from several canon stores at fixed ranks. Read-only, and the only module that knows the order.
 
 python3 -I tiers.py tiers [--project P] [--json] [--ant PATH]   where each tier is, whether it exists, its notes
-python3 -I tiers.py check [--project P] [--ant PATH]            canon check of every tier, and the rule that a note exists in one tier only
+python3 -I tiers.py check [--project P] [--ant PATH]            canon check of every existing tier, and the rule that a note exists in one tier only
 QARGI_CANON_FIXTURE_DIR replaces the cloud with DIR/STORE_ID.jsonl, as for canon.sh."""
 import json, os, re, shutil, subprocess, sys, tempfile
 

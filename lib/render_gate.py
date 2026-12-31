@@ -82,7 +82,8 @@ class BrokerUnreachable(Exception):
 
 class Broker:
     """One call per gate request: the signed record in, the answer as a dict out, or BrokerUnreachable. An implementation must parse what the broker sends with
-    render_codec.parse_wire: duplicate members and a byte order mark are visible only in the bytes."""
+    render_codec.parse_wire: duplicate members and a byte order mark are visible only in the bytes. An output answer needs a larger byte limit than
+    the default: it carries up to MAX_OUTPUT_BYTES as base64."""
 
     def launch(self, record):
         raise NotImplementedError
@@ -1036,7 +1037,7 @@ def _b64_length(size):
 
 def verify_receipts(*, broker_public, envelope, journal, held, stream, history=None, delivered=(), known=None, want=None):
     """The checks of section 12, in their order; the first failure decides the code: 1 signature, 2 schema, 3 envelope, 4 sequence (gaps filled from HISTORY),
-    5 journal, 6 delivered bytes. HELD is updated in place. A receipt that fails steps 1 to 3 is never taken, and a history that cannot be read never
+    5 journal, 6 delivered bytes. HELD is updated in place. A receipt that fails steps 1 to 3 is never taken, and an unreachable broker never
     replaces the code of a failing live receipt. KNOWN pins sequences to digests; WANT is a sequence that HELD must reach. Verdict: ok, stopped-by-broker,
     stop (send render-stop/1), or pending (the broker cannot be reached: nothing of STREAM is taken). Never raises on what the broker sent."""
     return _verify(broker_public=broker_public, envelope=envelope, journal=journal, held=held, stream=stream, history=history,
@@ -1252,7 +1253,7 @@ def _remove_dir(parent, name):
 
 class Gate:
     """The gate for one owner-signed envelope and one broker. A method that asks the broker holds the envelope's lock through the request,
-    the reply and its checks. When a check fails, the stop is journaled, then sent, then OwnerAlert raised. The state directory is renamed into place whole, so one that exists has all its files."""
+    the reply and its checks. When a check fails, the stop is journaled, then sent, then OwnerAlert raised. The state directory is renamed into place whole, so one that exists has its journal.head and held.json."""
 
     def __init__(self, key, envelope, broker_key, broker, state=None):
         """ENVELOPE: a record verify_envelope accepted. BROKER_KEY: {"key_id", "public"} (base64), which the envelope must name."""
@@ -1325,7 +1326,8 @@ class Gate:
         return {"sequence": max(held), "sha256": C.record_digest(held[max(held)])} if held else None
 
     def state(self):
-        """{"head", "envelope_state", "qargi_stop": the first stop not yet acknowledged, "catch_up": the sequence the held chain must still reach}, None where absent."""
+        """{"head", "envelope_state", "qargi_stop": the first stop not yet acknowledged, "catch_up": the sequence the held chain must still reach}, None where absent;
+        envelope_state is "open" without receipts."""
         v = self._load()
         stop = v.journal.stops[0] if v.journal.stops else None
         return {"head": self._head(v.held), "envelope_state": v.held[max(v.held)]["envelope_state"] if v.held else "open",

@@ -92,7 +92,8 @@ runtime_verb() { # enable|disable PROJECT --runtime NAME [--asked W] [--plan T -
     echo "recorded the acknowledgement of read exposure for $NAME (models.reads_ack.local.$NAME)"
   fi
 }
-# reads_accept: accept NAME --surface local --reads, called with the variables of the accept verb. Enabling an extra runtime records the same acknowledgement.
+# reads_accept: accept NAME --surface local --reads, called with the variables of the accept verb. Enabling an extra runtime that
+# does not confine reads records the same acknowledgement.
 reads_accept() {
   local info rt why statement phrase rec token
   info=$(pymod provider reads-info "$PROJ" "$NAME" </dev/null) || exit $?

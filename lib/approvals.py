@@ -4,14 +4,14 @@ import os
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 CLASSES = ("go", "ask", "terminal", "lead")
-ORDER = ("terminal", "ask", "lead", "go")
+ORDER = ("terminal", "ask", "lead", "go")                            # from the class that asks most
 KEYS = {"schema", "about", "always", "verbs", "reads", "unclassed"}
 SAID = ("say", "go", "lead", "tty_in", "group", "token", "part")
 ROW_KEYS = {"class", "group", "why", "undo", "say", "go", "lead", "tty_in", "token", "checks", "part"}
 
 
 def load(root=None):
-    """The table, or None when it cannot be read or is not of its form; every function below takes that None."""
+    """The table, or None when it cannot be read or is not of its form. Every function below that takes DOC takes that None; looser and added need two tables."""
     try:
         with open(os.path.join(root or HERE, "approvals.json"), "rb") as f:
             return parse(f.read())
