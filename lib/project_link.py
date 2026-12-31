@@ -1,32 +1,8 @@
 #!/usr/bin/env python3
-"""Link a project's resources (skills, agents, memory) from where qargi keeps them into the checkout and the home directory, for the
-project's local runtime, on the generic link engine (lib/linker.py).
-
-Everything a project uses lives under ~/.qargi (the packs' render, the members' render, the project's memory) and is linked from the
-places the runtime reads: skills and agents into the checkout, memory into the runtime's memory directory of that checkout. What is
-linked, where and how comes from the runtime's definition (resources.skills, .agents and .memory, each with link.project or link.user:
-dir-symlink, entry-symlinks, copy or none); nothing here names a runtime.
-
-  project_link.py plan  link|unlink PROJECT RESOURCES TOKENFILE [--empty-status]   print the plan, write one token for all of it (none when nothing is to be done);
-                                                                with --empty-status "nothing to link or unlink" exits 4 (no other failure does), for a caller that must tell it from a plan that could not be made
-  project_link.py apply link|unlink PROJECT RESOURCES TOKEN       re-plan, refuse if the plan changed, then change the file system
-  project_link.py members-dir PROJECT RUNTIME                     print where the members of PROJECT are rendered for RUNTIME
-
-RESOURCES is a comma separated list of skills, agents, memory; empty means every resource the runtime can link and that has something to link
-(a resource the runtime does not link, or whose source does not exist yet, is skipped with a line saying why; one you name is refused with exit
-status 3 or 1). `unlink` with none named undoes the resources that are linked.
-
-The checkout is the top of the work tree the current directory is in when that work tree belongs to the project's repository (a worktree of it,
-or the repository itself), else the project's repo.path: a worktree gets its links by running the verb inside it. The links are the record:
-nothing lists the worktrees of a project, and the status of a link is the status of the current work tree's.
-
-Skills: the render of the project's packs (qargi packs apply). Agents: the render of the project's members, state/render/PROJECT/RUNTIME.agents
-(qargi agent add NAME --project PROJECT; beside the runtime's render, not in it, because a packs render replaces its directory whole). Memory: the
-project's memory tier (qargi memory init project), linked at the runtime's memory directory for the checkout (resources.memory.user_dir).
-
-All the resources of one call are planned first and one token covers them; an apply that fails on one resource says which were done and which not.
-A member's run never applies (the engine refuses). The mechanics, the only paths written and the crash safety are the engine's.
-"""
+"""Link a project's skills, agents and memory from ~/.qargi into the checkout and the home directory, for its local runtime (the engine is lib/linker.py).
+project_link.py plan link|unlink PROJECT RESOURCES TOKENFILE [--empty-status] | apply link|unlink PROJECT RESOURCES TOKEN | members-dir PROJECT RUNTIME
+RESOURCES: a comma separated list, empty for every one that applies. One plan and one token cover them all. Exit 4: nothing to do (--empty-status only);
+3: the runtime does not link a named resource. The checkout is the current work tree when it belongs to the project's repository, else repo.path."""
 import contextlib
 import hashlib
 import io
@@ -35,19 +11,19 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import linker  # noqa: E402
-import packs_link  # noqa: E402  (the skills link)
-import packs_render  # noqa: E402  (render_dir)
-import paths  # noqa: E402
-import provider  # noqa: E402
-import tiers  # noqa: E402  (the project's memory tier)
+import linker
+import packs_link
+import packs_render
+import paths
+import provider
+import tiers
 
 RESOURCES = ("skills", "agents", "memory")
 die = linker.die
 
 
 class Missing(Exception):
-    """The source of a link does not exist yet (nothing was rendered, nothing was initialised): the message says what to run."""
+    """The source does not exist yet: the message says what to run."""
 
 
 class Skip(Exception):
@@ -55,8 +31,7 @@ class Skip(Exception):
 
 
 def members_dir(state, project, runtime):
-    """Where the members of a project are rendered for a runtime: state/render/PROJECT/RUNTIME.agents. Beside the runtime's render
-    (a runtime name has no dot), not in it: a packs render replaces its directory whole. The one place that says so (lib/agent.sh asks)."""
+    """Beside the runtime's render, not in it: a packs render replaces its directory whole."""
     return packs_render.render_dir(state, project, runtime) + ".agents"
 
 
@@ -94,7 +69,7 @@ class Skills(packs_link.SkillsLink):
 
 
 def mode_of(res, key, scope):
-    """The link mode the definition gives resource key at scope project|user, or Skip."""
+    """Skip when it is none."""
     r = res.get(key)
     if not isinstance(r, dict):
         raise Skip("the runtime has no %s resource" % key)
@@ -105,7 +80,7 @@ def mode_of(res, key, scope):
 
 
 def kids_of(checkout, rel, conf):
-    """The skills of a real project skills directory in the checkout, with whether the library has a pack of the same name (packs link's inputs)."""
+    """[name, whether the library has a pack of the same name]: the inputs of packs link."""
     sk = os.path.join(checkout, rel)
     kids = []
     if os.path.isdir(os.path.dirname(sk)) and not os.path.islink(os.path.dirname(sk)) and os.path.isdir(sk) and not os.path.islink(sk):
@@ -117,8 +92,6 @@ def kids_of(checkout, rel, conf):
 
 
 class Context:
-    """What the verb knows: the project's answers, its local runtime, its definition's resources and the checkout of the current directory."""
-
     def __init__(self, project, operation="link"):
         if not isinstance(project, str) or not linker.NAME_RE.fullmatch(project) or ".." in project:
             die("not a project name: %s" % (project,))
@@ -128,7 +101,7 @@ class Context:
         if self.answers is None:
             die("no stored answers for project '%s'" % project)
         self.runtime = provider.provider_of(self.answers, "local", project)
-        # the resources of the runtime as composed with the extensions the project enabled (provider.compose): what an extension adds is linked
+        # composed with the extensions the project enabled, so that what one adds is linked
         self.res = (provider.composed(self.runtime, "local", project, operation=operation).get("resources") or {})
         repo = (self.answers.get("repo") or {}).get("path") or ""
         if not repo:
@@ -137,7 +110,7 @@ class Context:
         self.checkout = linker.resolve_checkout(repo)
 
     def link_of(self, resource, operation="link"):
-        """The Link of one resource, or Skip (the runtime does not link it)."""
+        """Skip when the runtime does not link it."""
         p, st, rt, co = self.project, self.state, self.runtime, self.checkout
         if resource == "skills":
             r, mode = mode_of(self.res, "skills", "project")
@@ -173,7 +146,7 @@ class Context:
 
 
 def quiet(fn, *a):
-    """(result, None) or (None, the refusal) of a call that dies: the engine's die() prints and exits."""
+    """(result, None) or (None, the refusal): the engine's die() prints and exits."""
     buf = io.StringIO()
     try:
         with contextlib.redirect_stderr(buf):
@@ -183,8 +156,7 @@ def quiet(fn, *a):
 
 
 def select(ctx, verb, named):
-    """([(resource, Link, facts)] to act on, [notes]). named: the resources asked for ([] = every one that applies). A named resource that
-    cannot be done is a refusal (exit 3 when the runtime does not link it); an unnamed one is a note."""
+    """([(resource, Link, facts)], [notes]). A named resource that cannot be done is a refusal, an unnamed one a note; named [] is every one that applies."""
     out, notes = [], []
     for resource in (named or RESOURCES):
         try:
@@ -217,7 +189,7 @@ def token_of(verb, items):
     return hashlib.sha256(json.dumps([verb, [(r, linker.token_of(f)) for r, _, f in items if f["state"] != "linked"]], sort_keys=True).encode()).hexdigest()[:12]
 
 
-EMPTY_STATUS = 4                                             # the exit status of a plan with nothing in it, for --empty-status
+EMPTY_STATUS = 4
 
 
 def cmd_plan(verb, ctx, named, tokenfile, empty_status=False):
@@ -262,7 +234,7 @@ def cmd_apply(verb, ctx, named, token):
 
 
 def main():
-    if len(sys.argv) == 4 and sys.argv[1] == "members-dir":      # for lib/agent.sh: where the members of PROJECT for RUNTIME are rendered
+    if len(sys.argv) == 4 and sys.argv[1] == "members-dir":      # for lib/agent.sh
         print(members_dir(paths.state(), sys.argv[2], sys.argv[3]))
         return
     empty_status = len(sys.argv) == 7 and sys.argv[1] == "plan" and sys.argv[6] == "--empty-status"
