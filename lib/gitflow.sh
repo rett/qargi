@@ -165,14 +165,16 @@ journal_push() {
 # The batch is a mode of this function and not a function of its own on purpose, and the helper is a script in it and not a file beside this one:
 # tests/test_release_cut.sh cuts journal_line out of this file with sed (from its name to the first line that is a lone closing brace) and runs it
 # from another directory for the lock cases, with git_common and the lock helpers extracted from lib/lib.sh the same way.
+JOURNAL_BY=''   # who writes the lines of this process, as the first one found it
 journal_line() {
   dry_stop journal_line
   local repo ref=$2 verb=$5 zero=0000000000000000000000000000000000000000 f=${DA_STATE:-}/ref-journal.jsonl jrc=0
   if [ "${3:-}" != - ]; then journal_line "$1" "$2" - '' "$5" "$6" "${7:-}" "${8:-}" <<<"${3:-$zero} ${4:-$zero}"; return; fi
+  [ -n "${JOURNAL_BY:-}" ] || JOURNAL_BY="$(id -un 2>/dev/null || echo unknown)@$(hostname 2>/dev/null || echo unknown)"
   repo=$(git_common "$1") && [ -n "${DA_STATE:-}" ] && case $ref in refs/heads/?*|refs/tags/?*) ;; *) false;; esac \
     && ( umask 077; lock_open9 "$f.lock"; flock 9 || exit 4; lock_ok 9 "$f.lock"
-         lines=$(jq -Rc --arg at "$(now)" --argjson ep "$(date +%s)" --arg v "$verb" --arg p "${PROJ:-}" --arg r "$repo" \
-           --arg ref "$ref" --arg by "$(id -un 2>/dev/null || echo unknown)@$(hostname 2>/dev/null || echo unknown)" \
+         lines=$(jq -Rc --arg at "$(now)" --argjson ep "$EPOCHSECONDS" --arg v "$verb" --arg p "${PROJ:-}" --arg r "$repo" \
+           --arg ref "$ref" --arg by "$JOURNAL_BY" \
            --arg u "$6" --arg w "${7:-}" \
            'select(length > 0) | (. / " ") as [$o, $n]
             | {at:$at, epoch:$ep, verb:$v, project:$p, repo:$r, ref:$ref, old:$o, new:$n, by:$by}
@@ -327,14 +329,14 @@ branch_exists() { [ -n "$(sha_of "$1")" ]; }
 # refs/heads/BRANCH is there, because the remote-tracking refs are as old as the last fetch. RSTATE is none (no origin),
 # found (RTIP), absent, or unchecked (RWHY says why). It never fails and never prompts.
 remote_tip() {
-  local out rc
+  local out rc r
   RSTATE=none RTIP='' RWHY=''
   g remote get-url origin >/dev/null 2>&1 || return 0
   command -v timeout >/dev/null 2>&1 || { RSTATE=unchecked RWHY="no timeout command to bound the check"; return 0; }
   out=$(GIT_TERMINAL_PROMPT=0 timeout "${QARGI_REMOTE_TIMEOUT:-10}" git -C "$REPO" ls-remote origin "refs/heads/$1" 2>&1) && rc=0 || rc=$?
   if [ "$rc" = 124 ]; then RSTATE=unchecked RWHY="no answer from origin within ${QARGI_REMOTE_TIMEOUT:-10}s"; return 0; fi
   if [ "$rc" != 0 ]; then RSTATE=unchecked RWHY=$(printf '%s' "$out" | grep -v '^[[:space:]]*$' | head -1 | cut -c1-120); RWHY=${RWHY:-"git ls-remote failed"}; return 0; fi
-  RTIP=$(printf '%s\n' "$out" | awk -v r="refs/heads/$1" '$2 == r {print $1; exit}')
+  while IFS=$' \t' read -r rc r _; do [ "$r" != "refs/heads/$1" ] || { RTIP=$rc; break; }; done <<<"$out"
   if [ -n "$RTIP" ]; then RSTATE=found; else RSTATE=absent; fi
 }
 # origin_push_differs -> 0 when a push to origin goes elsewhere than its fetch: the push addresses (git remote get-url --push --all origin, every
@@ -343,8 +345,9 @@ remote_tip() {
 # (git remote set-url --add) pushes to both and is asked at the first only, so it differs. 1 when they are the same, or without an origin.
 origin_push_differs() {
   local f p
-  g remote get-url origin >/dev/null 2>&1 || return 1
-  f=$(g remote get-url origin 2>/dev/null); p=$(g remote get-url --push --all origin 2>/dev/null | LC_ALL=C sort -u)
+  f=$(g remote get-url origin 2>/dev/null) || return 1
+  p=$(g remote get-url --push --all origin 2>/dev/null) || p=''
+  case $p in *$'\n'*) p=$(LC_ALL=C sort -u <<<"$p");; esac
   [ "$f" != "$p" ]
 }
 # push_tip BRANCH -> RSTATE, RTIP and RWHY as remote_tip sets them, for the repositories a push to origin goes to. When origin pushes where it fetches
@@ -489,7 +492,7 @@ worktree() { # commit-ish [DIR] -> a detached temporary worktree there (WT): DIR
   # Without git's replace objects: a replacement of a blob or a tree below the root changes the bytes checked out while the commit's own tree id stays the same.
   GIT_NO_REPLACE_OBJECTS=1 g worktree add -q --detach "$WT" "$1" 2>/dev/null || { rm -rf "$WT"; WT=''; die "could not make a temporary worktree of $1"; }
 }
-held() { g worktree list --porcelain | awk -v b="refs/heads/$1" '/^worktree /{w=substr($0,10)} $1=="branch" && $2==b {print w}' | head -1; }
+held() { g worktree list --porcelain | awk -v b="refs/heads/$1" '/^worktree /{w=substr($0,10)} $1=="branch" && $2==b && !n++ {print w}'; }
 need_free() { # BRANCH... -> dies when one is checked out anywhere; for the project's main checkout it names the parking branch
   local b w hint
   for b in "$@"; do
@@ -1252,7 +1255,7 @@ rdir_put() {
 }
 # skips_reference COMMAND ENV_ID -> the file that holds the skip reference of the project for that identity (what `verified` compares: the test command or the gates, and
 # the id of verify.environment, empty when off). The dot after the project keeps it apart from every record (rec: PROJECT-BRANCH.json); no release verb reads it.
-skips_reference() { printf '%s/%s.skips-%s.json' "$RDIR" "$PROJ" "$(printf '%s\n%s' "$1" "$2" | sha256sum | cut -c1-16)"; }
+skips_reference() { local h; h=$(printf '%s\n%s' "$1" "$2" | sha256sum); printf '%s/%s.skips-%s.json' "$RDIR" "$PROJ" "${h:0:16}"; }
 # skips_local -> the record on standard input held to the skip reference of its identity (lib/suite_remote.py local_skips), as JSON; {"ok": false, "text"} when it cannot be
 skips_local() {
   local j out; j=$(cat)
