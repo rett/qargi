@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Dispatch is decided before prepare creates a run. Both shapes use fake helper reports.
 set -eu
 cd "$(dirname "$0")/.."
 # shellcheck source=hermetic.sh
@@ -90,7 +89,7 @@ prepare boxed build --profile build > "$T/o"
 # The guard lets this writer run bare commands, so a passing probe must not report strong.
 grep -Fxq "$weak" "$T/o"
 if grep -Fq SANDBOX=strong "$T/o"; then exit 1; fi
-# One per-call probe exercises the namespace helper and then the member view.
+
 test "$(wc -l < "$T/pass/calls")" = 2
 run=$(sed -n 's/^RUN=//p' "$T/o")
 jq -es 'all(.[]; .in_session_runtime == "claude-code" and .runtime == "claude-code" and (has("model_confirmed") or has("command_request") | not))' "$QARGI_STATE/local-runs.jsonl" >/dev/null

@@ -1,14 +1,13 @@
 #!/usr/bin/env python3
-"""qargi noticed and mark --why: notes from a manifest, dispositions, the report lines. Offline; temporary state.
-Run: python3 tests/test_noticed.py"""
-import hermetic  # noqa: F401  (first: scrubs the caller's environment)
+"""qargi noticed and mark --why, offline. Run: python3 tests/test_noticed.py"""
+import hermetic  # first: scrubs the caller's environment
 import json, os, subprocess, sys, tempfile, unittest
 from datetime import datetime, timezone
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BIN = os.path.join(ROOT, "bin", "qargi")
 sys.path.insert(0, os.path.join(ROOT, "lib"))
-import noticed as N  # noqa: E402
+import noticed as N
 
 
 class Base(unittest.TestCase):
@@ -39,7 +38,7 @@ class Notes(Base):
     def test_ingest_records_once_and_redacts(self):
         d = self.run_dir("r1", ["the lint config ignores tests/", "token sk-ant-" "api03-ABCDEFGHIJKLMNOPQRSTUVWX was in the log", {"file": "a.py"}])
         self.assertIn("3 new", self.ingest("sesn_1", d).stdout)
-        self.assertIn("nothing new", self.ingest("sesn_1", d).stdout)          # idempotent
+        self.assertIn("nothing new", self.ingest("sesn_1", d).stdout)
         text = json.dumps(self.events())
         self.assertNotIn("ABCDEFGHIJKLMNOPQRSTUVWX", text)
         self.assertIn("[redacted]", text)
@@ -59,7 +58,7 @@ class Notes(Base):
         self.ingest("sesn_4", self.run_dir("r4", ["one", "two"]))
         a, b = sorted(e["id"] for e in self.events())
         self.assertIn(a, self.q("noticed", "list").stdout)
-        self.assertEqual(self.q("noticed", "resolve", a, "dismissed").returncode, 2)            # needs --why
+        self.assertEqual(self.q("noticed", "resolve", a, "dismissed").returncode, 2)
         self.assertEqual(self.q("noticed", "resolve", a, "dismissed", "--why", "nonsense").returncode, 2)
         self.assertEqual(self.q("noticed", "resolve", a, "dismissed", "--why", "style").returncode, 0)
         self.assertEqual(self.q("noticed", "resolve", "nope", "accepted").returncode, 1)
@@ -90,8 +89,6 @@ IDENT_A, IDENT_B, NONCE = "a" * 32, "b" * 32, "c" * 32
 
 
 class RunNotes(Base):
-    """ingest-run: the notes of the lead's saved copy of a local run (STATE/runs/RUNID), as local verify records them after its save."""
-
     def saved(self, notes=None, run="qargi.Ab12Cd", ident=IDENT_A, manifest=None):
         d = os.path.join(self.state, "runs", run)
         os.makedirs(os.path.join(d, "out"), exist_ok=True)
@@ -123,14 +120,14 @@ class RunNotes(Base):
         self.assertIn('{"file": "a.py"}', [e["text"] for e in ev])
         listed = self.q("noticed", "list").stdout
         self.assertIn("local:qargi.Ab12Cd/fix-x  the changelog test still names the old flag", listed)
-        self.assertEqual(self.ingest_run(d).stdout, "noticed: nothing new\n")          # a verify again records none
+        self.assertEqual(self.ingest_run(d).stdout, "noticed: nothing new\n")
         self.assertEqual(len(self.events()), 2)
         self.assertEqual(oct(os.stat(os.path.join(self.state, "events.jsonl")).st_mode & 0o777), "0o600")
 
     def test_a_new_identity_records_new_notes(self):
         d = self.saved(["same words"])
         self.ingest_run(d)
-        self.saved(["same words"], ident=IDENT_B)                      # the same directory name, prepared again
+        self.saved(["same words"], ident=IDENT_B)
         self.assertEqual(self.ingest_run(d).stdout, "noticed: 1 new note(s) recorded\n")
         self.assertEqual(len({e["id"] for e in self.events()}), 2)
 
@@ -144,7 +141,6 @@ class RunNotes(Base):
         self.assertNotIn("ABCDEFGHIJKLMNOPQRSTUVWX", text)
         self.assertIn("[redacted]", text)
         self.assertTrue(all(len(e["text"]) <= N.MAXLEN for e in self.events()))
-        # the bound holds over every verify of the run: a second ingest adds none of the rest
         self.assertEqual(self.ingest_run(d).stdout, "noticed: nothing new; 22 more not recorded (at most %d of one run)\n" % N.MAX_RUN_NOTES)
         self.assertEqual(len(self.events()), N.MAX_RUN_NOTES)
 
@@ -164,7 +160,7 @@ class RunNotes(Base):
         self.assertNothing(d, "out/manifest.json of the saved copy is a link")
         os.unlink(m)
         self.assertNothing(d, "the saved copy holds no out/manifest.json")
-        os.mkfifo(m)                                                    # never waits on it
+        os.mkfifo(m)  # never waits on it
         self.assertNothing(d, "out/manifest.json of the saved copy is not a regular file")
         os.unlink(m)
         self.saved(manifest=json.dumps({"noticed_not_acted_on": ["x" * N.MAX_MANIFEST]}))
