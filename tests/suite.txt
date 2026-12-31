@@ -574,5 +574,6 @@ fast | par | 300 | 2 | python3 tests/test_owner_first.py | tests/owner-first.jso
 # ceil(143 * 1.10) = 158s, timeout 500s. Release: release verify, push and finish, a hotfix, a release cut and the merges a finish makes or keeps, 54 runs of the
 # verbs: 95s on that host at load 3; budget ceil(95 * 1.10) = 105s, timeout 500s.
 full | par | 300 | 18 | bash tests/test_finish_trailers.sh read | lib/gitflow.sh lib/lib.sh lib/feature.sh lib/refusals.json
-full | par | 500 | 158 | bash tests/test_finish_trailers.sh feature | lib/gitflow.sh lib/lib.sh lib/feature.sh lib/refusals.json
+full | par | 500 | 213 | bash tests/test_finish_trailers.sh feature a,b,c,d,e,f,h | lib/gitflow.sh lib/lib.sh lib/feature.sh lib/refusals.json
+full | par | 500 | 132 | bash tests/test_finish_trailers.sh feature g,i | lib/gitflow.sh lib/lib.sh lib/feature.sh lib/refusals.json
 full | par | 500 | 105 | bash tests/test_finish_trailers.sh release | lib/gitflow.sh lib/lib.sh lib/release.sh lib/refusals.json
