@@ -48,7 +48,8 @@ API (lib/check_record.py is imported as C; its errors and the Ledger are used as
       directory whose name is outside the layout is skipped. MirrorError when a record cannot be read or names no valid signer.
   MirrorError(Exception)
 
-  push_records(repo, remote, ledger, tree, report=None, attempts=MAX_ATTEMPTS, timeout=TIMEOUT, keep_local=True) -> PushResult
+  push_records(repo, remote, ledger, tree, report=None, attempts=MAX_ATTEMPTS, timeout=TIMEOUT, keep_local=True, judge=None)
+      -> PushResult
       Spec 9.3's push, at most `attempts` (and never more than 5) times in all:
         1. fetch the remote ref, if it exists, into a private ref (as fetch does);
         2. build the union of the fetched commit's tree and ledger_mirror(ledger, tree). A path the fetched tree holds with other
@@ -61,20 +62,21 @@ API (lib/check_record.py is imported as C; its errors and the Ledger are used as
            refusal (non-fast-forward, fetch first), the remote's refusal of an incorrect old value (a concurrent push won the
            remote's compare-and-swap after both passed its hooks), or any other refusal of the remote while the ref no longer names
            the fetched tip. The remote's refusal because another push holds the lock of the ref is tried again too, after a short
-           wait: the ref does not show that push yet. Any other refusal, a pre-receive hook's included, ends the call without a retry.
+           wait: the ref does not show that push yet. Any other refusal, a pre-receive hook's included, ends the call.
       Never raises for a failed fetch, conflict, rejection or remote error: each is reported through report(message) (default:
       one line on stderr) and returned, since a failed push does not change the verb's result, status line or exit code, and the
       records stand in the ledger. A remote that check_remote refuses or a tree that is not an oid is reported and `failed` too.
+      judge(fetched tip or None, COMMIT, {mirror path: bytes} that COMMIT adds) is asked before each push: a text from it stops
+      the call with nothing pushed (`held`, the text in .detail, not reported).
       With keep_local, a pushed commit also moves the local refs/check-record/1/<tree> forward (never backward).
-  PushResult                                           .status: 'pushed', 'up-to-date', 'conflict' or 'failed';
+  PushResult                                           .status: 'pushed', 'up-to-date', 'held', 'conflict' or 'failed';
                                                        .ok (pushed or up-to-date) .commit (the pushed or current remote tip, or
                                                        None) .attempts (fetch-and-push rounds made) .conflicts [mirror path]
                                                        .detail (one line)
 
-How cr-run uses it: with --remote, `f = fetch(repo, remote, key.tree)` under the per-key lock before the verdict is read (RefError:
-`error`, exit 1, nothing written), then every record goes through `ledger.append(key, obj, signer, known=f.records)` (a later fetch
-MAY refresh f); after the last record, `push_records(repo, remote, ledger, key.tree)`, whose outcome never changes the exit code.
-cr-merge's gate phase does the same for (T, O)."""
+Use: `f = fetch(repo, remote, key.tree)` under the per-key lock before the verdict is read (RefError: `error`, exit 1, nothing
+written), every record through `ledger.append(key, obj, signer, known=f.records)`, and `push_records` after the last one, whose outcome
+never changes the exit code of a run."""
 import hashlib, os, re, signal, subprocess, sys, time  # noqa: E401
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -482,7 +484,7 @@ class PushResult:
                                                                                    self.conflicts, self.detail)
 
 
-def push_records(repo, remote, ledger, tree, report=None, attempts=MAX_ATTEMPTS, timeout=TIMEOUT, keep_local=True):
+def push_records(repo, remote, ledger, tree, report=None, attempts=MAX_ATTEMPTS, timeout=TIMEOUT, keep_local=True, judge=None):
     """Spec 9.3: push the ledger's records of `tree` to REMOTE's refs/check-record/1/<tree> as a fast-forward -> PushResult. Never
     raises for a remote, ref or ledger problem: it is reported (report(message), default stderr) and returned."""
     report = report or _stderr
@@ -513,6 +515,15 @@ def push_records(repo, remote, ledger, tree, report=None, attempts=MAX_ATTEMPTS,
             if what == 'same':
                 return PushResult('up-to-date', n, tip, detail='the remote holds every record of this ledger')
             commit = val
+            if judge:
+                try:
+                    there = _read_tree_files(repo, tip) if tip else {}
+                except RefError as e:
+                    report('%s not pushed to %s: %s' % (ref, remote, e))
+                    return PushResult('failed', n, tip, detail=str(e))
+                why = judge(tip, commit, {p: data for p, data in files.items() if p not in there})
+                if why:
+                    return PushResult('held', n, tip, detail=why)
             outcome, detail = _push(repo, remote, commit, tree, timeout)
             if outcome == 'ok':
                 if keep_local and not _keep_local(repo, tree, commit):

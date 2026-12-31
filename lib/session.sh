@@ -43,10 +43,10 @@ check_budget() {
   local sid=$1 b
   b=$(ant beta:sessions retrieve --session-id "$sid" 2>/dev/null | jq -r '.budget.max_list_cost.amount // empty')
   if [ -n "$b" ]; then
-    json_update "$TRK" '.[$s].budget = $b' --arg s "$sid" --arg b "$b"
+    json_update "$TRK" '.[$s].budget = $b' --arg s "$sid" --arg b "$b" || return 1
   else
     echo "qargi: warning: session $sid has NO budget; set one on the deployment (registry.sh init ... --budget CENTS) before the next session" >&2
-    json_update "$TRK" '.[$s].budget = "none"' --arg s "$sid"
+    json_update "$TRK" '.[$s].budget = "none"' --arg s "$sid" || return 1
   fi
 }
 
@@ -58,16 +58,19 @@ set_title() { # sid instance label
 }
 
 TRACK_EXTRA='{}'   # fields a caller adds to the tracker row (a base session: role, profile, model, effort, prompt_sha)
+untracked() { # instance sid
+  fail "the session $2 of $1 exists, but $TRK could not record it: once that file can be written, run qargi track $1 $2 --asked \"...\""
+}
 track() {
   local name=$1 sid=$2 i
   i=$(cloud_inst "$name") || exit 1
   json_update "$TRK" '.[$s] = {instance: $n, label: $l, created: $t, status: "unknown", stop_reason: null,
       last_seen: $t, list_cost: null, budget: $b, outputs_collected: false, review_state: "pending",
       closed_at: null, asked: $a} + $x' \
-    --arg s "$sid" --arg n "$name" --arg l "$LABEL" --arg t "$(now)" --arg b "none" --arg a "$ASKED" --argjson x "$TRACK_EXTRA"
+    --arg s "$sid" --arg n "$name" --arg l "$LABEL" --arg t "$(now)" --arg b "none" --arg a "$ASKED" --argjson x "$TRACK_EXTRA" || untracked "$name" "$sid"
   set_title "$sid" "$name" "${LABEL:-standby}"
-  trk_refresh "$sid"
-  check_budget "$sid"
+  trk_refresh "$sid" || [ $? != 2 ] || untracked "$name" "$sid"
+  check_budget "$sid" || untracked "$name" "$sid"
   LAST_SID=$sid
   echo "tracking session $sid for $name (budget $(jq -r --arg s "$sid" '.[$s].budget' "$TRK"))"
 }
@@ -223,30 +226,31 @@ send() {
     sid=${SESSION:-$(inst_idle_session "$name")}
     [ -n "$sid" ] || die "no idle tracked session for $name; use --new or start"
   fi
-  trk_refresh "$sid" || die "cannot read session $sid"
-  check_budget "$sid" 2>/dev/null
+  trk_need "$sid"
+  check_budget "$sid" 2>/dev/null || fail "$TRK could not be written; nothing was sent"
   [ "$(jq -r --arg s "$sid" '.[$s].budget' "$TRK")" != none ] || die "session $sid has no spend budget; set one on the deployment (qargi instances budget $name CENTS --asked ...) and start a new session"
   [ "$(jq -r --arg s "$sid" '.[$s].status' "$TRK")" = idle ] || die "session $sid is not idle (see: status)"
-  json_update "$TRK" '.[$s].label = $l' --arg s "$sid" --arg l "$LABEL"
+  json_update "$TRK" '.[$s].label = $l' --arg s "$sid" --arg l "$LABEL" || fail "$TRK could not be written; nothing was sent"
   set_title "$sid" "$name" "$LABEL"
   ant beta:sessions:events send --session-id "$sid" \
     --event "$(jq -n --arg t "$task" '{type: "user.message", content: [{type: "text", text: $t}]}')" >/dev/null \
     || die "could not send the task"
   json_update "$TRK" '.[$s] += {status: "running", outputs_collected: false, review_state: "pending", sent_at: $t, interrupt_sent_at: null}' \
-    --arg s "$sid" --arg t "$(now)"
+    --arg s "$sid" --arg t "$(now)" || fail "the task was sent to $sid (do not send it again), but $TRK could not record that: its row still has the outputs and the review of the task before"
   echo "sent to $sid; next: watch.sh $sid (Bash run_in_background)"
 }
 
 status() {
-  local target=${POS[0]:-} sid
+  local target=${POS[0]:-} sid rc old=''
   if [ -z "$target" ]; then
-    for sid in $(jq -r 'to_entries[]|select(.value.closed_at==null)|.key' "$TRK"); do trk_refresh "$sid"; done
+    for sid in $(jq -r 'to_entries[]|select(.value.closed_at==null)|.key' "$TRK"); do rc=0; trk_refresh "$sid" || rc=$?; [ "$rc" != 2 ] || old=1; done
     jq -r 'to_entries[]|select(.value.closed_at==null)|"\(.key) \(.value.instance) \(.value.status) \(.value.stop_reason // "-") cost=\(.value.list_cost // "-")/\(.value.budget) collected=\(.value.outputs_collected) review=\(.value.review_state)"' "$TRK"
+    [ -z "$old" ] || fail "$TRK could not be written, so the rows above are the ones of an earlier look"
     return 0
   fi
   case $target in sesn_*) sid=$target;; *) sid=$(inst_idle_session "$target");; esac
   [ -n "$sid" ] || die "no session found for $target"
-  trk_refresh "$sid" || die "cannot read $sid"
+  trk_need "$sid"
   jq --arg s "$sid" '.[$s]' "$TRK"
 }
 
@@ -254,7 +258,8 @@ stop() {
   local sid=${POS[0]:-}; [ -n "$sid" ] || usage_die "stop needs SID"
   ant beta:sessions:events send --session-id "$sid" --event '{type: user.interrupt}' >/dev/null || die "interrupt failed"
   # an interrupted turn ends with stop_reason end_turn, like a finished one: keep what tells them apart
-  json_update "$TRK" 'if has($s) then .[$s].interrupt_sent_at = $t else . end' --arg s "$sid" --arg t "$(now)"
+  json_update "$TRK" 'if has($s) then .[$s].interrupt_sent_at = $t else . end' --arg s "$sid" --arg t "$(now)" \
+    || fail "the interrupt was sent to $sid, but $TRK could not record it, so its end will read like a finished turn"
   echo "interrupt sent to $sid; the session returns to idle, then collect.sh"
 }
 
@@ -268,7 +273,7 @@ mark() {
       || usage_die "--why is one of: $(jq -r '.codes | join(", ")' "$(dirname "$(readlink -f "$0")")/reasons.json")"
   fi
   json_update "$TRK" '.[$s].review_state = $r | .[$s].review_reason = (if $w == "" then null else $w end)
-      | .[$s].reviewed_at = (if $r == "pending" then null else $t end)' --arg s "$sid" --arg r "$st" --arg w "$WHY" --arg t "$(now)"
+      | .[$s].reviewed_at = (if $r == "pending" then null else $t end)' --arg s "$sid" --arg r "$st" --arg w "$WHY" --arg t "$(now)" || fail "session $sid was not marked $st: $TRK could not be written"
 }
 
 # Close = archive, only after outputs are collected and a review verdict exists.
@@ -276,16 +281,17 @@ close() {
   local sid=${POS[0]:-} row
   [ -n "$sid" ] || usage_die "close needs SID"
   row=$(jq -e --arg s "$sid" '.[$s]' "$TRK") || die "session $sid is not tracked"
-  trk_refresh "$sid" || die "cannot read $sid"
+  trk_need "$sid"
   [ "$(jq -r --arg s "$sid" '.[$s].status' "$TRK")" != running ] || die "session is running; stop it first"
   if [ -z "$NOOUT" ]; then
     [ "$(jq -r .outputs_collected <<<"$row")" = true ] || die "outputs not collected; run collect.sh first (or pass --no-outputs if the task produced no files)"
   else
-    json_update "$TRK" '.[$s].outputs_collected = "not-applicable"' --arg s "$sid"
+    json_update "$TRK" '.[$s].outputs_collected = "not-applicable"' --arg s "$sid" || fail "$TRK could not be written; $sid was not archived"
   fi
   [ "$(jq -r --arg s "$sid" '.[$s].review_state' "$TRK")" != pending ] || die "review verdict pending; mark applied or rejected first"
   ant beta:sessions archive --session-id "$sid" >/dev/null || die "archive failed"
-  json_update "$TRK" '.[$s].closed_at = $t | .[$s].status = "archived"' --arg s "$sid" --arg t "$(now)"
+  json_update "$TRK" '.[$s].closed_at = $t | .[$s].status = "archived"' --arg s "$sid" --arg t "$(now)" \
+    || fail "$sid is archived, but $TRK could not record it, so its row still reads open"
   echo "archived $sid (not deleted)"
 }
 

@@ -706,7 +706,7 @@ fi
 # directories of an apply carry the run's id in their names (apply-in.RUN-ID.XXXXXX holds the copy of the patches, apply-wt.RUN-ID.XXXXXX the worktree), so the ones
 # an apply that was killed leaves are attributed to their run by clean, and to none by `local clean --orphans`.
 apply_rec_file() { printf '%s/apply/%s.json' "$DA_STATE" "${1##*/}"; }   # RUN
-apply_mark() { json_update "$amark" '.steps = ((.steps + [$s]) | unique)' --arg s "$1"; }   # STEP
+apply_mark() { json_update "$amark" '.steps = ((.steps + [$s]) | unique)' --arg s "$1" || fail "the step $1 could not be recorded in $amark ($BRANCH was made at ${tip:0:12}): run qargi review apply again to finish it"; }   # STEP
 apply_marked() { jq -e --arg s "$1" '.steps | index($s) != null' "$amark" >/dev/null 2>&1; }
 # done_line RUN COMMAND WHY WHO TREE (a reg_rewrite FN): the run's line gets the check the lead named, and keeps the one it replaces
 done_line() {
@@ -841,7 +841,7 @@ apply_record() {
   apply_marker "$rec" "$aline" || die "could not record the apply in the saved copy $rec/applied: run qargi review apply again to finish it"
   apply_marker "$RUN" "$aline" || die "could not mirror apply in $RUN/applied: run qargi review apply again to finish it"
   apply_marked registry || { reg_rewrite --hit applied_line "$RUN" "$BRANCH" "$sha" "$tip" || fail "could not record the apply in the lead's registry: run qargi review apply again to finish it"; apply_mark registry; }
-  json_update "$amark" '.status = "done"'
+  json_update "$amark" '.status = "done"' || fail "$amark could not record that the apply is done ($BRANCH was made at ${tip:0:12}): run qargi review apply again to finish it"
 }
 # apply_marker_ok DIR: DIR/applied is a plain file whose first two words name BRANCH at tip, as the record of the apply says (reads BRANCH tip)
 apply_marker_ok() {
@@ -1107,7 +1107,11 @@ case $verb in
     fi
     if [ "$AUTH_MODE" = reset ]; then AUTH_LINE="author reset to $AUTH ($AUTH_SRC); member author recorded in the ref journal: $MEMBERS"
     else AUTH_LINE="author kept as the member's ($AUTH_SRC): $MEMBERS"; fi
-    json_update "$amark" '.status = "built" | .tip = $t | .auth_line = $a | .npatch = ($n | tonumber)' --arg t "$tip" --arg a "$AUTH_LINE" --arg n "${#patches[@]}"
+    json_update "$amark" '.status = "built" | .tip = $t | .auth_line = $a | .npatch = ($n | tonumber)' --arg t "$tip" --arg a "$AUTH_LINE" --arg n "${#patches[@]}" || {
+      g branch -D "$BRANCH" >/dev/null 2>&1 || true
+      rm -f "$amark" "$amark.lock"
+      fail "the apply could not be recorded in $amark; $BRANCH was removed, nothing else changed"
+    }
     npatch=${#patches[@]}
     apply_record || exit 1
     done_check_run "$RUN" "$BRANCH" "$sha"; exit $?;;

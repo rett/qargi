@@ -537,7 +537,7 @@ full | par | 300 | 33 | bash tests/test_check_record_conformance.sh N | lib/gate
 full | par | 300 | 75 | bash tests/test_check_record_conformance.sh O | lib/gate*.py lib/check_record.py lib/marshal_sign.py tests/conformance/check-record/*
 full | par | 300 | 40 | bash tests/test_check_record_conformance.sh Y | lib/gate*.py lib/check_record.py lib/marshal_sign.py tests/conformance/check-record/*
 full | par | 300 | 29 | bash tests/test_check_record_conformance.sh V | lib/gate*.py lib/check_record.py lib/marshal_sign.py tests/conformance/check-record/*
-full | par | 300 | 50 | bash tests/test_check_record_conformance.sh M | lib/gate*.py lib/check_record.py lib/marshal_sign.py tests/conformance/check-record/*
+full | par | 300 | 90 | bash tests/test_check_record_conformance.sh M | lib/gate*.py lib/check_record.py lib/marshal_sign.py tests/conformance/check-record/*
 full | par | 300 | 10 | bash tests/test_check_record_conformance.sh X | lib/gate*.py lib/check_record.py lib/marshal_sign.py tests/conformance/check-record/*
 full | par | 300 | 15 | bash tests/test_check_record_conformance.sh Q | lib/gate*.py lib/check_record.py lib/marshal_sign.py tests/conformance/check-record/*
 full | par | 300 | 1 | bash tests/test_check_record_conformance.sh other | tests/conformance/check-record/*
@@ -570,3 +570,5 @@ fast | par | 300 | 2 | python3 tests/test_owner_first.py | tests/owner-first.jso
 full | par | 300 | 18 | bash tests/test_finish_trailers.sh read | lib/gitflow.sh lib/lib.sh lib/feature.sh lib/refusals.json
 full | par | 500 | 158 | bash tests/test_finish_trailers.sh feature | lib/gitflow.sh lib/lib.sh lib/feature.sh lib/refusals.json
 full | par | 500 | 105 | bash tests/test_finish_trailers.sh release | lib/gitflow.sh lib/lib.sh lib/release.sh lib/refusals.json
+# Verbs whose write fails: 53 cases measured 52s and 35s in a member run (not the reference machine); recorded 52s, budget ceil(52 * 1.10) = 58s.
+full | par | 300 | 58 | bash tests/test_store_fails.sh | lib/lib.sh lib/agent.sh lib/packs.sh lib/session.sh lib/provision.sh lib/project.sh

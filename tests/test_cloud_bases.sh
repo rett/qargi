@@ -16,12 +16,17 @@ export HOME=$T/home QARGI_CONF=$T/c QARGI_STATE=$T/s FAKE=$T/fake
 unset QARGI_PROJECT
 mkdir -p "$HOME" "$T/c/projects" "$T/s" "$T/bin" "$FAKE"
 
-# the ant fake: logs its calls, logged in, answers a deployment run with a session id, everything else with nothing
+# the ant fake: logs its calls, logged in, answers a deployment run with a session id, a deployment and its agent as provision reads them back, everything else with nothing
 cat > "$T/bin/ant" <<'EOS'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "$FAKE/ant.log"
 case $1 in
-  beta:deployments) if [ "${2:-}" = run ]; then echo '{"session_id":"sesn_1"}'; else echo '{}'; fi;;
+  beta:deployments) case ${2:-} in
+      run) echo '{"session_id":"sesn_1"}';;
+      retrieve) echo '{"id":"depl_P","archived_at":null,"agent":{"id":"agent_P","version":1},"budget":{"max_list_cost":{"amount":"500"}}}';;
+      *) echo '{}';;
+    esac;;
+  beta:agents) echo '{"id":"agent_P","version":1,"model":{"id":"a-model"}}';;
   beta:sessions) echo '{"status":"idle","budget":{"max_list_cost":{"amount":"500"}}}';;
   apply) while [ $# -gt 0 ]; do [ "$1" = --lock-file ] && lock=$2; shift; done   # a real apply records what it created
          case " $* " in *' --dry-run '*) ;; *) [ -z "${lock:-}" ] || echo '{"resources":{"deployment-standby":{"id":"depl_P"}}}' > "$lock";; esac;;
@@ -220,7 +225,7 @@ grep -qi 'plan' <<<"$out" && ! grep -q 'not enabled' <<<"$out" && [ $rc != 0 ] &
 grep -q 'apply --yes' "$FAKE/ant.log" && no "ant apply ran on a wrong token" || ok "and nothing was created"
 
 # --- provision --force: ant apply --force overwrites what changed outside the config; the plan token covers it
-PA=(--memory-store mem_1 --reference-store ref_1)
+PA=(--memory-store memstore_1 --reference-store memstore_2)
 : > "$FAKE/ant.log"
 out=$($DA provision plan gamma-worker "${PA[@]}" 2>&1); rc=$?
 tok=$(sed -n 's/^plan token: \([0-9a-f]*\).*/\1/p' <<<"$out")

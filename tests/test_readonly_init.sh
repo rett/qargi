@@ -156,4 +156,25 @@ setup QARGI_HOME="$T/q.nostat" PATH="$T/shim2:$SPATH"
 [ $rc = 0 ] && [ "$(chmods | LC_ALL=C sort)" = "$(printf '700 %s\n' "$T/q.nostat" "$T/q.nostat/config" "$T/q.nostat/state" | LC_ALL=C sort)" ] \
   && ok "stat fails: root, config and state each get the chmod to 700" || no "stat failure rc=$rc: $(cat "$T/setup.out") chmod calls: $(chmods)"
 
+# --- (i) a mode that cannot be changed is said in one line, once for a command that loads lib.sh again below it, and a write below it still works
+mkdir -p "$T/shim3"; printf '#!/bin/sh\necho "chmod: changing permissions of x: Read-only file system" >&2\nexit 1\n' > "$T/shim3/chmod"; "$CHMOD" 755 "$T/shim3/chmod"
+cp -a "$Q" "$T/q.mode"; "$CHMOD" 755 "$T/q.mode/config"
+rc=0; env PATH="$T/shim3:$PATH" QARGI_HOME="$T/q.mode" bash -c '. "$1"; bash -c ". \"\$1\"" _ "$1"' _ "$LIB" > "$T/setup.out" 2>&1 || rc=$?
+[ $rc = 0 ] && [ "$(cat "$T/setup.out")" = "qargi: note: $T/q.mode/config has the mode 755, open to other users of this host, and it could not be changed to 700 (Read-only file system)" ] \
+  && ok "a mode that cannot be changed: one line for the whole command, with the directory, its mode and the reason" || no "mode kept rc=$rc: $(cat "$T/setup.out")"
+
+# --- (j) a file that cannot be made whole is not there at all, and the message names it: every write fails, as on a full disk
+cp -a "$Q" "$T/q.full"; rm "$T/q.full/config/agents.json"
+rc=0; (cd "$R" && trap '' XFSZ && ulimit -f 0 && QARGI_HOME=$T/q.full bash -c '. "$1"' _ "$LIB" 2>&1) | cat > "$T/setup.out" || rc=$?
+grep -q "^qargi: $T/q.full/config/agents.json: .*; the file is missing and could not be made$" "$T/setup.out" && [ -z "$(find "$T/q.full/config" -name 'agents.json*')" ] \
+  && ok "agents.json on a full disk: the message names it, and neither an empty file nor a part of one is left" \
+  || no "full disk rc=$rc: $(cat "$T/setup.out"); $(find "$T/q.full/config" -name 'agents.json*' -printf '%p %s\n')"
+if [ "$(id -u)" != 0 ]; then
+  "$CHMOD" 500 "$T/q.full/config"
+  rc=0; (cd "$R" && QARGI_HOME=$T/q.full "$DA" agent list --project app) > "$T/setup.out" 2>&1 || rc=$?
+  "$CHMOD" 700 "$T/q.full/config"
+  [ $rc != 0 ] && grep -q "$T/q.full/config/agents.json is missing" "$T/setup.out" && ! grep -q 'not in the current shape' "$T/setup.out" \
+    && ok "qargi agent list without agents.json says that it is missing, not that its shape is wrong" || no "agent list rc=$rc: $(cat "$T/setup.out")"
+fi
+
 exit "$fail"

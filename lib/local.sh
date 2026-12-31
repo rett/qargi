@@ -3366,17 +3366,21 @@ print(*result)' "$(dirname "$0")" "$RUN/clone" </dev/null); then
     echo "cleaned $RUN${rt:+ and $rt}";;
   reassign)
     [ $# = 1 ] && case $1 in ''|-*) false;; esac || usage_die "usage: qargi local reassign RUN_DIR"
-    lead_apply "local reassign"
+    lead_apply "local reassign"; stays=''; until='this one is cleaned'
     reg_load; reg_has "$1" || fail "$1 is not in the lead's registry ($DA_STATE/local-runs.jsonl)"
     RUN=$(readlink -m -- "$1")
     reg_val rcl "$RUN" cleaned; [ -z "$rcl" ] || fail "$RUN was cleaned already"
-    gone=$(QARGI_STATE=$DA_STATE python3 -I "$QARGI_TOOL/lib/run_owner.py" reassign "$RUN") || exit 1
+    gone=$(QARGI_STATE=$DA_STATE python3 -I "$QARGI_TOOL/lib/run_owner.py" reassign "$RUN") || { [ $? = 3 ] || exit 1; stays=1; }
     gone=${gone//$'\n'/, }
     audit_log "local:reassign" "$RUN ${gone:-no agent}"
+    case $stays:$gone in
+      1:*,*) until+=', or for the one whose record a note names, until that is removed';;
+      1:*) until='the record that a note names is removed';;
+    esac
     case $gone in
       '') echo "$RUN is free: the record names no agent for it";;
-      *,*) echo "$RUN is free: the agents $gone reach it no more, and no other run until this one is cleaned; a command they already started goes on";;
-      *) echo "$RUN is free: the agent $gone reaches it no more, and no other run until this one is cleaned; a command it already started goes on";;
+      *,*) echo "$RUN is free: the agents $gone reach it no more, and no other run until $until; a command they already started goes on";;
+      *) echo "$RUN is free: the agent $gone reaches it no more, and no other run until $until; a command it already started goes on";;
     esac
     echo "the next agent of the same member role whose call names it takes it";;
   close)

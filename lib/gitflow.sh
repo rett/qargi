@@ -77,7 +77,7 @@ dry_on() {
 dry_end() {
   local said=''
   [ -n "$DRY_MARK" ] || return 0
-  if [ ! -f "$DRY_MARK" ]; then said='a command whose name could not be kept'; elif [ -s "$DRY_MARK" ]; then said=$(head -n 1 "$DRY_MARK"); fi
+  if [ ! -f "$DRY_MARK" ]; then said='a command whose name could not be kept'; elif [ -s "$DRY_MARK" ]; then said=$(head -n 1 "$DRY_MARK"); said=${said:-a command that gave no name}; fi
   rm -f -- "$DRY_MARK"; DRY_MARK=''
   [ -z "$said" ] || { echo "qargi: defect: the dry run is void, it reached $said: do not use what it printed" >&"$DRY_ERR"; exit 70; }
 }

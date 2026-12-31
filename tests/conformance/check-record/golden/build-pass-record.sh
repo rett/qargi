@@ -4,7 +4,7 @@
 #   bash golden/build-pass-record.sh > golden/pass-record.json
 #
 # It is independent of every implementation of check-record/1: it takes the object ids from the harness's own deterministic
-# repository (lib.sh, mkrepo), the checks digest from digest.py, and the field set, types and values from spec section 8 (revision 2)
+# repository (lib.sh, mkrepo), the checks digest from digest.py, and the field set, types and values from spec section 8
 # and the profile of section 6.4. It never reads a record that an implementation wrote.
 #
 # The record is the final pass record (seq 1) of the run D10 makes: the checks file `a true`, the subject S1 of mkrepo (sha1), the

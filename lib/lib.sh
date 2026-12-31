@@ -43,14 +43,24 @@ if [ -z "${DA_NOSETUP:-}" ]; then
   for _d in "${_da_dirs[@]}"; do
     [ -d "$_d" ] || mkdir -p "$_d" || continue
     _m=$(stat -L -c %a -- "$_d") || _m=777  # -L: the mode of what a link points to; an unknown mode gets the chmod (and a failing chmod says so)
-    if (( 8#$_m & 8#077 )); then chmod 700 "$_d"; fi
+    if (( 8#$_m & 8#077 )) && ! _why=$(chmod 700 "$_d" 2>&1) && [[ " ${DA_MODE_SAID:-} " != *" $_d "* ]]; then
+      echo "qargi: note: $_d has the mode $_m, open to other users of this host, and it could not be changed to 700 (${_why##*: })" >&2
+      export DA_MODE_SAID="${DA_MODE_SAID:-} $_d"   # once for a command, whatever scripts it runs
+    fi
   done
-  for f in "$REG" "$TRK"; do
-    [ -f "$f" ] || { echo '{}' > "$f" && chmod 600 "$f"; }
-  done
-  [ -f "$MEMBERS_FILE" ] || { echo '{"schema":2,"projects":{}}' > "$MEMBERS_FILE" && chmod 600 "$MEMBERS_FILE"; }
-  unset _da_dirs _d _m
+  # whole or not at all: a file cut short on a full disk would be taken for one that is there
+  _da_make() { # FILE TEXT
+    [ ! -f "$1" ] || return 0
+    _why=$( { ( umask 077; printf '%s\n' "$2" > "$1.new.$$" ) && mv -n -- "$1.new.$$" "$1"; } 2>&1 ) || [ -f "$1" ] || echo "qargi: $1: ${_why##*: }; the file is missing and could not be made" >&2
+    [ ! -e "$1.new.$$" ] || rm -f -- "$1.new.$$"
+  }
+  _da_make "$REG" '{}'; _da_make "$TRK" '{}'; _da_make "$MEMBERS_FILE" '{"schema":2,"projects":{}}'
+  unset -f _da_make; unset _da_dirs _d _m _why
 fi
+members_shape_say() { # what to do about an agents.json that members_shape_ok refuses
+  if [ -e "$MEMBERS_FILE" ]; then echo "qargi: agents.json is not in the current shape: move it aside and add the members again (qargi agent add NAME --project P)" >&2
+  else echo "qargi: $MEMBERS_FILE is missing, so the members are not known: qargi makes it once it can write to $DA_CONF" >&2; fi
+}
 members_shape_ok() { # -> 0 when agents.json is in the current shape: {} or {"schema": 2, "projects": {P: {NAME: record}}} (qargi agent and qargi upgrade ask)
   jq -e 'type == "object" and (length == 0 or (.schema == 2 and ((keys - ["schema", "projects"]) | length) == 0 and (.projects | type) == "object"
     and (.projects | all(.[]; type == "object" and all(.[]; type == "object")))))' "$MEMBERS_FILE" >/dev/null 2>&1
@@ -1199,13 +1209,23 @@ idle_stop() { # sid
 # Refresh one tracker row from the API. stop_reason is the type of the last session.status_idle event while the
 # session is idle (end_turn, requires_action, retries_exhausted, budget_reached) and empty otherwise; stop_event_ids
 # are the events a requires_action waits on. An interrupt (qargi stop) also ends with end_turn: see interrupt_sent_at.
+# Status 1: the session could not be read; 2: the row could not be written, and json_update said why.
 trk_refresh() {
   local sid=$1 s stop=''
   s=$(ant beta:sessions retrieve --session-id "$sid" 2>/dev/null) || return 1
   [ "$(jq -r .status <<<"$s")" != idle ] || stop=$(idle_stop "$sid")
   json_update "$TRK" '.[$s] += {status: $st.status, stop_reason: ($stop.type // $st.stop_reason.type // null), stop_event_ids: ($stop.event_ids // null),
       last_seen: $t, last_processed_at: ($st.updated_at // null), list_cost: ($st.usage.list_cost.amount // null)}' \
-    --arg s "$sid" --arg t "$(now)" --argjson st "$s" --argjson stop "${stop:-null}"
+    --arg s "$sid" --arg t "$(now)" --argjson st "$s" --argjson stop "${stop:-null}" || return 2
+}
+trk_need() { # SID: trk_refresh, and the verb ends here when the row is not current
+  local rc=0
+  trk_refresh "$1" || rc=$?
+  case $rc in
+    0) ;;
+    2) fail "the state of session $1 could not be stored in $TRK, so nothing more was done";;
+    *) fail "cannot read session $1";;
+  esac
 }
 
 cred_file() { # project -> expanded credential file path, or empty
@@ -1346,6 +1366,7 @@ prompt_state() {
 prompt_record() {
   local n=$1 st
   st=$(prompt_stamp "${n#*-}" "${n%%-*}") || return 0
+  ! jq -e --arg n "$n" --argjson p "$st" 'has($n) and (.[$n].prompt | type == "object" and del(.at) == $p)' "$REG" >/dev/null 2>&1 || return 0
   json_update "$REG" 'if has($n) then .[$n].prompt = ($p + {at: $t}) else . end' --arg n "$n" --argjson p "$st" --arg t "$(now)"
 }
 

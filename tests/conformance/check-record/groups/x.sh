@@ -161,7 +161,7 @@ fx_X12() { # ERRATA.md E4 condition 7: a tree with a gitlink (mode 160000), belo
   gate run --commit "$s" --checks "$CHECKS"
   x_usage "run on a tree with a gitlink"
   x_nochange "run on a tree with a gitlink"
-  MGR=(bash "$CR_DIR/mergers/conforming.sh" --repo "$REPO" --into refs/heads/dev --from refs/heads/feat --marker "$W/marker" --log "$W/merger.log" --expect-tree '{expect-tree}')
+  MGR=(bash "$CR_DIR/mergers/conforming.sh" --repo "$REPO" --into refs/heads/dev --from refs/heads/feat --marker "$W/marker" --log "$W/merger.log" --expect-commit '{expect-commit}' --expect-base '{expect-base}')
   gate merge --into dev --from feat --checks "$CHECKS" -- "${MGR[@]}"
   x_usage "merge of a tree with a gitlink"
   x_nochange "merge of a tree with a gitlink"
@@ -185,7 +185,7 @@ fx_X13() { # ERRATA.md E4 condition 13: a tree with a .check-record entry and no
     gate run --commit "$s" --checks "$CHECKS"
     x_usage "run on a tree with a broken trust set ($bad)"
     x_nochange "run on a tree with a broken trust set ($bad)"
-    MGR=(bash "$CR_DIR/mergers/conforming.sh" --repo "$REPO" --into refs/heads/dev --from refs/heads/feat --marker "$W/marker" --log "$W/merger.log" --expect-tree '{expect-tree}')
+    MGR=(bash "$CR_DIR/mergers/conforming.sh" --repo "$REPO" --into refs/heads/dev --from refs/heads/feat --marker "$W/marker" --log "$W/merger.log" --expect-commit '{expect-commit}' --expect-base '{expect-base}')
     gate merge --into dev --from feat --checks "$CHECKS" -- "${MGR[@]}"
     x_usage "merge of a tree with a broken trust set ($bad)"
     x_nochange "merge of a tree with a broken trust set ($bad)"

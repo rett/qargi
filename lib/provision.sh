@@ -209,6 +209,11 @@ setup_note() {
   echo "    $cmd"
 }
 
+# What exists in the cloud by then stays there, so the verb goes on and ends non-zero with the list of what this host could not store.
+LOST=''
+store_id() { "$here/project.sh" set "$PROJECT" "memory.$1" "$2" >/dev/null || LOST+="; memory.$1 $2 in $PCFG"; }
+all_stored() { [ -z "$LOST" ] || fail "$1, but this could not be recorded: ${LOST#; }"; }
+
 # New stores get the canon layout and each enabled role's skeleton. The stores' ids are
 # recorded in the project's stored answers so `qargi canon` finds them.
 canonise() {
@@ -216,8 +221,8 @@ canonise() {
     echo "qargi: warning: no stored answers for $PROJECT, so the new stores are empty; run /qargi-project, then: qargi canon apply $PROJECT --approved \"...\"" >&2
     return 0
   fi
-  [ -z "${store:-}" ] || "$here/project.sh" set "$PROJECT" memory.memory_store "$store" >/dev/null
-  [ -z "${refstore:-}" ] || "$here/project.sh" set "$PROJECT" memory.reference_store "$refstore" >/dev/null
+  [ -z "${store:-}" ] || store_id memory_store "$store"
+  [ -z "${refstore:-}" ] || store_id reference_store "$refstore"
   QARGI_NESTED=1 "$here/canon.sh" apply "$PROJECT" --approved "provisioning $NAME" >/dev/null || echo "qargi: warning: could not bring the new stores to the canon" >&2
   local r
   for r in shared $(jq -r '.roles | keys[]' "$PCFG"); do
@@ -278,12 +283,14 @@ case $verb in
         || die "could not set the stores' access on the deployment; fix it before running a session"
     fi
     if [ -f "$PCFG" ]; then   # record the ids of attached stores too
-      [ "$(jq -r '.memory.memory_store // ""' "$PCFG")" = "$store" ] || "$here/project.sh" set "$PROJECT" memory.memory_store "$store" >/dev/null
-      [ "$(jq -r '.memory.reference_store // ""' "$PCFG")" = "$refstore" ] || "$here/project.sh" set "$PROJECT" memory.reference_store "$refstore" >/dev/null
+      [ "$(jq -r '.memory.memory_store // ""' "$PCFG")" = "$store" ] || store_id memory_store "$store"
+      [ "$(jq -r '.memory.reference_store // ""' "$PCFG")" = "$refstore" ] || store_id reference_store "$refstore"
     fi
     if [ -n "$newstores" ]; then canonise; fi
-    "$here/registry.sh" init --location cloud --deployment "$dep" --name "$NAME" --no-session --asked "$ASKED"
-    prompt_record "$NAME"   # the agent was created with the prompt rendered above: remember its hash
+    "$here/registry.sh" init --location cloud --deployment "$dep" --name "$NAME" --no-session --asked "$ASKED" \
+      || fail "the deployment $dep exists, but it is not registered as $NAME: run qargi instances init --location cloud --deployment $dep --name $NAME --no-session --asked \"...\"${LOST:+ (also not recorded: ${LOST#; })}"
+    prompt_record "$NAME" || LOST+="; the hash of its prompt in $REG"   # the agent was created with the prompt rendered above
+    all_stored "the deployment $dep exists and is registered as $NAME"
     echo "provisioned $NAME: deployment $dep (approved: $APPROVED)";;
   add-reference)
     need_asked; audit_log provision-add-reference "$NAME"
@@ -297,8 +304,9 @@ case $verb in
     arr=$(jq -c --arg f "$refstore" '.resources + [{type:"memory_store", memory_store_id:$f, access:"read_only", instructions:"Development reference (rules, workflow, conventions, architecture). Read README.md first, then load only what the task needs. Read-only."}]' <<<"$cur")
     ant beta:deployments update --deployment-id "$dep" --resource "$arr" >/dev/null 2>&1 || die "could not attach $refstore to the deployment (store created: $refstore)"
     new=$(ant beta:deployments retrieve --deployment-id "$dep" 2>/dev/null | jq -c '.resources')
-    json_update "$REG" '.[$n].resources = $r' --arg n "$NAME" --argjson r "$new"
+    json_update "$REG" '.[$n].resources = $r' --arg n "$NAME" --argjson r "$new" || LOST+="; the resources of $NAME in $REG"
     store=''; canonise
+    all_stored "the reference store $refstore exists and is attached to $dep"
     echo "reference store $refstore ($PROJECT-reference) created, brought to the canon and attached read-only to $dep (approved: $APPROVED)";;
   *) usage_die "usage: provision.sh plan|apply NAME [options]";;
 esac

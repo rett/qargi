@@ -267,6 +267,18 @@ if unsigned; then
   if [ -n "$TAG" ]; then echo "  here: $label: $SIG_LINE" >&2; else echo "  here: $label is no tag, and only the signature of a tag is checked" >&2; fi
   exit "$rc"
 fi
+# install.sh --user writes its records below the configuration once the checkout has moved: tried here, with more bytes than they take
+conf_writes() {
+  local d t
+  for d in "$liveconf" "$liveconf/install.d"; do
+    [ -d "$d" ] || continue
+    t=$(mktemp "$d/.qargi-upgrade.XXXXXX") || return 1
+    head -c 262144 /dev/zero > "$t" || { rm -f -- "$t"; return 1; }
+    rm -f -- "$t" || return 1
+  done
+  chmod 700 "$liveconf"
+}
+conf_writes || fail "$liveconf cannot be written (above), and install.sh --user of the target writes there; the installed checkout is not changed"
 if [ -n "$cur_branch" ]; then back=$(printf 'checkout -B %q' "$cur_branch"); else back='checkout --detach'; fi
 back=$(printf '%sgit -C %q %s %s && %q --user' "${SUDO:+$SUDO }" "$root" "$back" "$cur_sha" "$root/install.sh")
 if [ -n "$APPROVED" ]; then audit "$label $(g rev-parse --short "$new_sha")"

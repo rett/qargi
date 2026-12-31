@@ -791,6 +791,7 @@ for SIG in free blocked ignored; do
 done
 SIG=blocked
 dryon 'ls "$TMPDIR" | wc -l; dry_go; [ -z "$(env | grep DRY_MARK)" ] && echo kept; exit 0'; [ "$rc" = 0 ] && [ "$out" = $'1\nkept' ] && [ -z "$LEFT" ] && ok "the mark is one file of the temporary directory, no child gets its name, and it is gone at the end" || no "the mark: rc=$rc left=$LEFT $out"
+dryon 'x=$(dry_stop ""); exit 0'; [ "$rc" = 70 ] && [ -z "$LEFT" ] && [ "$(tail -n 1 <<<"$out")" = "qargi: defect: the dry run is void, it reached a command that gave no name: do not use what it printed" ] && ok "a refused helper that gives no name voids the dry run" || no "no name: rc=$rc left=$LEFT $out"
 dryon 'rm "$DRY_MARK"; g rev-parse HEAD; echo further'; [ "$rc" = 70 ] && ! grep -q further <<<"$out" && grep -q "the dry run is void" <<<"$out" && ok "a mark that is gone voids the dry run" || no "mark removed: rc=$rc $out"
 dryon 'x=$(trap "" XFSZ; ulimit -f 0; g push origin master); g rev-parse HEAD; echo further'; [ "$rc" = 70 ] && [ -z "$LEFT" ] && ! grep -q further <<<"$out" && grep -q "it reached a command whose name could not be kept" <<<"$out" && ok "a mark that cannot be written voids the dry run" || no "mark not written: rc=$rc left=$LEFT $out"
 out=$(TMPDIR=$T/none bash -c '. "$1/lib/lib.sh"; . "$1/lib/gitflow.sh"; dry_on; echo further' x "$ROOTD" 2>&1); rc=$?

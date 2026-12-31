@@ -113,8 +113,8 @@ check](../flow/task-check.md) says what is run and what it can see.
 **Merge into main: refused.** In the first attempt `qargi review merge` finds the failure and merges nothing.
 
 **Once more on the exact tree of the merge, signed.** A **tree** is git's id for one exact set of files. `qargi gate merge` is
-a further step that a project can have. It builds the merge of the branch into `main`, runs the test on the tree of that
-merge, and writes a signed record of the result. It merges only when that tree passed.
+a further step that a project can have. It builds the merge commit of the branch and `main`, runs the test on its tree, and
+writes a signed record of the result. It moves `main` to the commit that it tested, and only when that commit passed.
 
 ## 4. Why the first attempt was stopped
 

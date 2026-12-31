@@ -20,7 +20,7 @@
 33 lib/registry.sh
 97 lib/release.sh
 53 lib/review.sh
-35 lib/session.sh
+32 lib/session.sh
 2 lib/supervise.sh
 5 lib/team.sh
 2 lib/tierwrite.sh
