@@ -94,7 +94,7 @@ approved plan of project attach --force; the first set-up of a project stores th
                                                     line each: PROJECT TAB PATH TAB its value TAB the value of NEWFILE. Exit 1 when that cannot be told
   gated_answers.py check-changed NEWFILE [STORED]    the four answers, NEWFILE against STORED (absent or empty: none stored), one line each:
                          PATH<TAB>OLD<TAB>NEW<TAB>KIND, KIND changed, unchanged or free (no weaker)
-  gated_answers.py sandbox-pin FILE   the sha256 of the profile file that FILE names
+  gated_answers.py sandbox-pin|sandbox-shown FILE   the sha256 of the profile file FILE names | what it gives a check
 A file that cannot be read exits 2."""
 import json
 import os
@@ -729,6 +729,39 @@ def pin_main(argv):
     return 0
 
 
+def _cut(text, limit=300):
+    s = "".join(c if " " <= c <= "~" else "?" for c in text)
+    return s if len(s) <= limit else "%s... (cut, %d characters; the file has the whole)" % (s[:limit], len(s))
+
+
+def sandbox_lines(value):
+    """What the sandbox profile of the answer VALUE (task_check) gives a check, for the plan the owner approves. Raises task_check.NoVerdict when the file is not
+    the one whose sha256 VALUE holds, so what is shown is what the token covers."""
+    import task_check
+    box = task_check.Box(sandbox_spec(value))
+    profile, env = box.profile, box.profile["env"]
+    origin = "built into qargi" if box.name in task_check.BUILT_IN else os.path.join(task_check.profiles_dir(), box.name + ".json")
+    modes = {"ro": "read-only", "overlay": "writable, and what is written is thrown away"}
+    return (["the sandbox profile %s (%s) gives a check, beside the programs of the system:" % (_cut(box.name), _cut(origin))]
+            + (["  folder, %s: %s" % (modes[b["mode"]], _cut(b["path"])) for b in profile["binds"]] or ["  folder: none"])
+            + ["  path under a hidden directory, read-only: %s" % _cut(p) for p in profile.get("expose", [])]
+            + (["  variable: %s=%s" % (_cut(e["name"]), _cut(json.dumps(e["value"]))) for e in env["set"]]
+               + ["  variable: %s, as it is in your environment" % _cut(n) for n in env["pass"]] or ["  variable: none"])
+            + ["  terminal: %s" % ("pseudo-terminals of its own" if "terminal" in profile else "none"),
+               "  namespaces of its own: %s" % ", ".join(profile["unshare"])])
+
+
+def shown_main(argv):
+    import task_check
+    try:
+        lines = sandbox_lines(_get(_read_answers(argv[1], False), "task_check")[1])
+    except (IndexError, ValueError, task_check.NoVerdict) as e:
+        print("qargi: %s" % e, file=sys.stderr)
+        return 2
+    print("\n".join(lines))
+    return 0
+
+
 def check_peers(name, new, old):
     """[(project, path, its value, the value of NEW)]: see check-peers in the module's header. A path that is no repository yet is compared as a path."""
     import prefs
@@ -776,6 +809,8 @@ def main(argv):
         return check_main(argv)
     if argv and argv[0] == "sandbox-pin":
         return pin_main(argv)
+    if argv and argv[0] == "sandbox-shown":
+        return shown_main(argv)
     if argv and argv[0] == "trailer-changed":
         return trailer_main(argv)
     if argv and argv[0] in ("owner-policy", "owner-changed"):

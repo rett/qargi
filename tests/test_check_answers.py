@@ -10,12 +10,13 @@
              the change in its plan, and its token covers it; none of these in a member run
 The two imports are in tests/test_transfer.py and tests/test_lead_state.sh. Offline. Run: python3 tests/test_check_answers.py"""
 import hermetic  # noqa: F401  (first: scrubs the caller's environment)
-import hashlib, json, os, subprocess, sys, unittest
+import hashlib, json, os, subprocess, sys, unittest, unittest.mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 sys.path[:0] = [os.path.join(ROOT, "lib"), HERE]
 import gated_answers as G  # noqa: E402
+import task_check  # noqa: E402
 import test_push_answers as P  # noqa: E402
 
 PATHS = ["test_command", "gates", "release.test_command", "task_check"]
@@ -62,7 +63,11 @@ class Verbs(unittest.TestCase):
         self.assertTrue(r.stderr.startswith("qargi: check-answer-unapproved: %s would change the checks of demo (" % path), r.stderr)
         out = r.stdout.splitlines()
         self.assertEqual(out[0], "plan: project %s demo %s changes the checks of demo (what a whole-suite run of a feature or a release runs, and the sandbox of the task check):" % (verb, path))
-        self.assertEqual([line.split(":")[0] for line in out[1:-1]], ["  " + p for p in PATHS])
+        self.assertEqual([line.split(":")[0] for line in out[1:5]], ["  " + p for p in PATHS])
+        if path.startswith("task_check"):
+            self.assertTrue(out[5].startswith("  the sandbox profile "), r.stdout)
+        else:
+            self.assertEqual(out[5:-1], [])
         self.assertTrue(P.TOKEN_RE.match(out[-1]), r.stdout)
         self.assertEqual((self.raw(), len(self.audit())), (before, lines))
         return r
@@ -127,6 +132,45 @@ class Verbs(unittest.TestCase):
     def approve(self, verb, path, *args):
         r = self.q("project", verb, "demo", path, *args, "--plan", self.token(self.refused(verb, path, *args)), "--approved", WORDS)
         self.assertEqual((r.returncode, self.audit()[-1]["verb"], self.audit()[-1]["approved"]), (0, "project:checks-changed", WORDS), r.stderr)
+
+    def test_the_plan_shows_what_the_sandbox_profile_gives(self):
+        shown = lambda *a: self.refused(*a).stdout.splitlines()[5:-1]
+        path = os.path.join(self.t, "c", "check-record", "profiles", "own.json")
+        self.profile("own", binds=[{"mode": "overlay", "path": "/srv/cache"}, {"mode": "ro", "path": "/srv/" + "d" * 400}], expose=["/run/tool"], terminal="private",
+                     env={"pass": ["LANG"], "set": [{"name": "A", "value": 'x"  terminal: none'}, {"name": "LONG", "value": "v" * 4096}]})
+        self.assertEqual(shown("set", "task_check.sandbox", "own"), [
+            "  the sandbox profile own (%s) gives a check, beside the programs of the system:" % path,
+            "    folder, writable, and what is written is thrown away: /srv/cache",
+            "    folder, read-only: /srv/%s... (cut, 405 characters; the file has the whole)" % ("d" * 295),
+            "    path under a hidden directory, read-only: /run/tool",
+            '    variable: A="x\\"  terminal: none"',
+            '    variable: LONG="%s... (cut, 4098 characters; the file has the whole)' % ("v" * 299),
+            "    variable: LANG, as it is in your environment",
+            "    terminal: pseudo-terminals of its own",
+            "    namespaces of its own: ipc, net, pid"])
+        plain = ["    folder: none", "    variable: none", "    terminal: none", "    namespaces of its own: ipc, net, pid"]
+        self.profile("own")
+        self.assertEqual(shown("set", "task_check", '{"sandbox": "own"}')[1:], plain)
+        self.put(task_check={"sandbox": "default"})
+        self.assertEqual(shown("unset", "task_check"), ["  the sandbox profile terminal (built into qargi) gives a check, beside the programs of the system:", *plain[:2],
+                                                        "    terminal: pseudo-terminals of its own", plain[3]])
+
+    def test_what_is_shown_is_the_content_of_the_token(self):
+        value = {"sandbox": "own", "sandbox_sha256": self.profile("own")}
+        with unittest.mock.patch.dict(os.environ, {"QARGI_CONF": os.path.join(self.t, "c")}):
+            self.assertIn("  folder: none", G.sandbox_lines(value))
+            self.profile("own", binds=[{"mode": "ro", "path": "/srv"}])
+            with self.assertRaisesRegex(task_check.NoVerdict, "is not the one the owner approved"):
+                G.sandbox_lines(value)
+        self.assertEqual(G._cut("a\x1b[2Jb\n\u202e"), "a?[2Jb??")
+
+    def test_the_token_is_bound_to_the_content_of_the_profile(self):
+        self.profile("own")
+        t = self.token(self.refused("set", "task_check.sandbox", "own"))
+        self.profile("own", binds=[{"mode": "ro", "path": "/srv"}])
+        r = self.refused("set", "task_check.sandbox", "own", "--plan", t, "--approved", WORDS)
+        self.assertIn("    folder, read-only: /srv", r.stdout)
+        self.assertIn("does not cover this change", r.stderr)
 
     def test_the_sandbox_of_the_task_check(self):
         said = lambda: self.stored().get("task_check")
