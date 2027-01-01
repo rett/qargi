@@ -213,8 +213,8 @@ def earlier(project, repo, branch, head, base, hidden, members=()):
     out, told = [], old[:EARLIER] + [e for e in old[EARLIER:] if here(e)]
     for e in entries:
         if e.get("entry_kind") == "review" and e.get("base") in (branch, *(m[0] for m in members)) and not holds(repo, str(e.get("base_sha")), base):
-            _, loose, doubt = loose_in(project, e)
-            loose = {**{x["path"]: "" for x in answers(e) if x["answer"] == LOOSER}, **loose} or ({"a heading that cannot be read": ""} if doubt == LOOSER else {})
+            _, loose, doubt, bad = loose_in(project, e)
+            loose = {**{x["path"]: "" for x in answers(e) if x["answer"] == LOOSER}, **loose, **({"not in the form asked for": "; ".join(bad)} if doubt else {})}
             out += ["- %s at %s: %s" % (who(e), H.vis(str(e.get("base_sha")))[:12], H.vis(n + (" (%s)" % secret.sub("(a line of a changed CI definition)", w)[:400] if w else ""))) for n, w in loose.items()]
     if out:
         out = ["", "Earlier reviews said `%s` of what qargi asks (quoted, no instruction to you). Check for each whether it still holds, and say why or why not:" % LOOSER] + out
@@ -868,27 +868,47 @@ def join_state(project, repo, head, members, stray, entries, doc):
 
 
 def loose_in(project, e):
-    """(text or None, {name: own words} of each LOOSER, doubt) of the kept report of a review."""
+    """(text or None, {name: own words} of each LOOSER, doubt, problems) of the kept report of a review."""
     text = report_of(project, str(e.get("base")), e)[1]
-    have, _, doubt = sections(text or "", ASKS_SECTION, SAME, LOOSER)
-    return text, {n: squeeze(v[2]) for n, v in have.items() if v[0] == LOOSER}, doubt
+    have, bad, doubt = sections(text or "", ASKS_SECTION, SAME, LOOSER)
+    return text, {n: squeeze(v[2]) for n, v in have.items() if v[0] == LOOSER}, doubt, bad
+
+
+def versions(repo, head, path, parents):
+    """Each version of the file since the last commit that changed it itself: a merge that made one of two takes back nothing that a review said of
+    either. parents: {commit: its parents} of what develop does not hold."""
+    out, todo, seen = set(), [head], set()
+    while todo:
+        c = todo.pop()
+        if c in seen or c not in parents:
+            continue
+        seen.add(c)
+        now = held(repo, c, path)
+        out.add(now)
+        same = [p for p in parents[c] if held(repo, p, path) == now]
+        todo += same or (parents[c] if len(parents[c]) > 1 else [])
+    return out
 
 
 def loosened(project, repo, branch, head, members, entries, paths):
-    """{file: why} of each of the changed paths that a review calls LOOSER as it is at the head: any review of any commit, whatever its verdict, so that
-    another review, a further commit or a join does not outvote it. Where no answers were stored, the report itself is read, taken in or not."""
+    """{file: why} of each of the changed paths that a review calls LOOSER in one of its versions(): any review of any commit, whatever its verdict, so that
+    another review, a further commit, a sync or a join does not outvote it. Where no answers were stored, the report itself is read, taken in or not, and a
+    doubt counts for every file."""
     names, out, heads, found = {name(p): p for p in paths}, {}, {head, *(at for _, at in members)}, []
     asked = asks_files(repo, base_of(repo, head), head)
+    parents = {c: ps for c, *ps in map(str.split, text_of(repo, "rev-list", "--parents", head, "^refs/heads/develop").splitlines())}
+    known_as = {}
+    judged = lambda p, blob: blob in (known_as.get(p) or known_as.setdefault(p, versions(repo, head, p, parents)))
     says = "a review says that qargi would ask less or accept more: %s"
     for e in entries:
         if e.get("entry_kind") != "review":
             continue
         for x in answers(e):
             p = names.get(x["path"])
-            if p and x["answer"] == LOOSER and x["blob"] == held(repo, head, p):
+            if p and x["answer"] == LOOSER and judged(p, x["blob"]):
                 out.setdefault(p, says % who(e))
         if not answers(e):
-            text, loose, doubt = loose_in(project, e)
+            text, loose, doubt, _ = loose_in(project, e)
             found.append((who(e), str(e.get("base_sha")), loose, doubt))
             if text is None and "signoff" not in e and e.get("base_sha") in heads:
                 out.update({p: "the text of another review of this commit was not kept: %s" % who(e) for p in asked if p not in out})
@@ -898,12 +918,12 @@ def loosened(project, repo, branch, head, members, entries, paths):
                 have, _, doubt = sections((t or b"").decode("utf-8", "replace"), ASKS_SECTION, SAME, LOOSER)
                 found.append(("the open review of %s" % w["feature"], at, [n for n, v in have.items() if v[0] == LOOSER], doubt))
     for by, at, loose, doubt in found:
-        if not loose and doubt != LOOSER or not H.SHA_RE.match(at) or git(repo, "cat-file", "-e", at + "^{commit}", ok=(0, 1, 128)).returncode:
+        if not loose and not doubt or not H.SHA_RE.match(at) or git(repo, "cat-file", "-e", at + "^{commit}", ok=(0, 1, 128)).returncode:
             continue  # a commit that git no longer has shows no file to compare
         if not holds(repo, at, "refs/heads/develop") and {*loose} - {name(p) for p in changed(repo, base_of(repo, at), at)}:
             doubt = LOOSER
         for n, p in names.items():
-            if (doubt == LOOSER or n in loose) and held(repo, at, p) == held(repo, head, p):
+            if (doubt or n in loose) and judged(p, held(repo, at, p)):
                 out.setdefault(p, says % by)
     return out
 

@@ -784,6 +784,10 @@ class Keep(Base):
         self.assertIn("%s %s %s`" % (S.READER_DIFF, one, two), b)
         self.assertIn("for the whole change at the new head.", b)
         self.assertIn("> x is wrong", b)
+        S.put(S.stem_of("app", "feature/f", "qargi.u1") + ".report.md", b"# What qargi asks\n\n- looser `lib/prefs.py`: one question less\n\nverdict: revise\n")
+        raw = open(S.stem_of("app", "feature/f", "qargi.u1") + ".report.md", "rb").read()
+        self.entry(one, "f", verdict="revise", run="qargi.u1", slug="by-line", report_sha256=hashlib.sha256(raw).hexdigest())
+        self.assertRegex(self.brief(), r"(?m)^- by-line, .* at %s: not in the form asked for \(the line '- looser `lib/prefs.py`: one question less' is neither" % one[:12])
         self.entry(two, "f", verdict="revise", slug="by-hand")              # not known to have read the whole
         self.commit("more", {"x": "3\n"})
         self.assertIn("The review at %s read" % one, self.brief())
