@@ -6,7 +6,7 @@ P a directory the install made, c the configuration directory or a parent. One b
 The complete manifest is written before anything changes, so an interrupted run lists more than is there, never less; an uninstall removes the manifest last.
 Verbs: state, apply, programs, uninstall, excludes, record; status 1 is a refusal, its reason on stderr.
 PLAN on standard input, tab-separated: "M FILE KEY=VALUE..." starts a part; "D DIR"; "L PATH TARGET"; "C PATH SRC [NAME...]"; "c DIR"."""
-import hashlib, importlib.util, json, os, re, shutil, struct, subprocess, sys, tempfile, time
+import contextlib, hashlib, importlib.util, json, os, re, shutil, struct, subprocess, sys, tempfile, time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import release_layout as RL
@@ -18,6 +18,7 @@ SLOT_NAMES = ("qargi", "qargi.1", "_qargi", "qargi.fish")     # the command and 
 RUNTIME_FILE = re.compile(r"^runtime-([a-z0-9-]+)\.manifest$")
 PROJECT_FILE = re.compile(r"^project-([0-9]+)-([a-z0-9-]+)\.manifest$")
 NAME = re.compile(r"^[a-z0-9-]+$")
+TOOL = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DIGEST = re.compile(r"^(sha256|link):[0-9a-f]{64}$")
 
 
@@ -40,6 +41,73 @@ def at_or_above(p, d):
 
 def norm(p):
     return os.path.normpath(p) if p.startswith("/") else p
+
+
+def told(line, to=None):
+    """Print without ever stopping the run: an output that is full or closed must not leave an install half replaced."""
+    to = to or sys.stdout
+    try:
+        print(line, file=to, flush=True)
+    except UnicodeError:                                 # a file name that is no text
+        told(line.encode("ascii", "backslashreplace").decode(), to)
+    except OSError:
+        with open(os.devnull, "w") as null:
+            os.dup2(null.fileno(), to.fileno())          # python writes the rest at its exit, and would fail there
+
+
+def warn(line):
+    if sys.stderr:
+        told("qargi: " + line, sys.stderr)
+
+
+@contextlib.contextmanager
+def before_any_change():
+    try:
+        yield
+    except OSError as e:
+        raise Refused("cannot read %s, so whether it is yours cannot be told (%s); nothing was changed: make it readable for you or move it aside, "
+                      "and run this again" % (e.filename, e.strerror))
+
+
+def on_the_way(d):
+    """Every path that leads to D: its parents, the links among them and what those lead to."""
+    out, todo, cur, links = set(), d.split("/"), "/", 0
+    while todo:
+        name = todo.pop(0)
+        if name in ("", "."):
+            continue
+        if name == "..":
+            cur = os.path.dirname(cur)
+            continue
+        here = os.path.join(cur, name)
+        out.add(here)
+        if os.path.islink(here) and links < 40:
+            links += 1
+            to = os.readlink(here)
+            todo = to.split("/") + todo
+            if to.startswith("/"):
+                cur = "/"
+        else:
+            cur = here
+    return out
+
+
+def refuse_own(conf, kept, paths):
+    """qargi's own data must not lie in what the run replaces or removes: the records and the saved copies would go with it."""
+    own = [("configuration directory", conf, "QARGI_CONF"), ("state directory", os.path.dirname(kept), "QARGI_STATE"),
+           ("directory for saved copies", kept, "QARGI_STATE")]
+    ways = [(what, d, var, on_the_way(d)) for what, d, var in own]
+    for p in paths:
+        place = os.path.join(os.path.realpath(os.path.dirname(p)), os.path.basename(p))
+        for what, d, var, way in ways:
+            if place in way:
+                raise Refused("refusing: the %s %s lies at or below %s, which this run would replace or remove; nothing was changed: move it out of "
+                              "there, set %s to its new place (or QARGI_HOME, when both are there), and run this again" % (what, d, p, var))
+
+
+def recorded_there(m):
+    """The recorded links and copies that a run would take away."""
+    return [p for k, p, t in m.lines if k == "L" and os.path.islink(p) and os.readlink(p) == t or k == "C" and not os.path.islink(p)]
 
 
 def depth(p):
@@ -286,15 +354,21 @@ def tool_copy(conf):
         return None
 
 
-def source_in(tool, m, p):
-    """The file of the tool copy that p was copied from, or None: a project's copy may be of another version."""
-    if tool is None or under(p, tool) or m.header["kind"] == "project":
-        return None
+def source_at(tool, m, p):
+    """The file of TOOL that an install copies to p, or None."""
+    for d in m.header["data"]:
+        if under(p, d):
+            return os.path.join(tool, p[len(d) + 1:])
     for r in m.header["root"]:
         if under(p, r):
             return os.path.join(tool, "skills", p[len(r) + 1:])
     slots = {"qargi": "completions/qargi.bash", "qargi.1": "man/qargi.1", "_qargi": "completions/_qargi", "qargi.fish": "completions/qargi.fish"}
     return os.path.join(tool, slots[os.path.basename(p)]) if p in m.header["slot"] else None
+
+
+def source_in(tool, m, p):
+    """The file of the tool copy that p was copied from, or None: a project's copy may be of another version."""
+    return None if tool is None or under(p, tool) or m.header["kind"] == "project" else source_at(tool, m, p)
 
 
 def compare(m, tool):
@@ -318,7 +392,9 @@ A path has the digests of two installs while a run is unfinished; either counts.
             src = source_in(tool, m, p)
             want = digest(src) if src else None
             if want is None:
-                unknown.add(p)
+                own = source_at(TOOL, m, p)
+                if own is None or os.path.realpath(own) == os.path.realpath(p) or have != digest(own):
+                    unknown.add(p)
                 continue
             if have == want:
                 continue
@@ -326,14 +402,18 @@ A path has the digests of two installs while a run is unfinished; either counts.
     return changed, unknown
 
 
-def remove(m, say, found, keep=frozenset(), replaced=(), tell=None):
+def blind(found, replaced=()):
+    """The files that remove() takes away although nothing told whether they are yours: the caller saves them first."""
+    return sorted(p for p in found[1] if not any(at_or_above(r, p) for r in replaced))
+
+
+def remove(m, say, found, base, keep=frozenset(), replaced=(), tell=None):
     """A link goes only while it points at a recorded target, a directory only once it is empty, a copied file unless FOUND, the answer of
 compare(), has it as changed; below a path in REPLACED, which the caller has saved and writes again, it goes all the same.
-What stays is said; TELL (SAY without it) gets the lines on copied files. c lines are left to the caller."""
+What stays is said; BASE has the saved copies of blind(); TELL (SAY without it) gets the lines on copied files. c lines are left to the caller."""
     tell = tell or say
-    changed, unknown = found
-    again = {p for p in changed | unknown if any(at_or_above(r, p) for r in replaced)}
-    blind = {}
+    changed, unsure, gone = found[0], set(blind(found, replaced)), {}
+    again = {p for p in changed if any(at_or_above(r, p) for r in replaced)}
     targets = {}
     for k, p, t in m.lines:
         if k == "L":
@@ -371,15 +451,15 @@ What stays is said; TELL (SAY without it) gets the lines on copied files. c line
                 tell("kept %s (it is not what the install wrote)" % p)
                 continue
             os.unlink(p)
-            if p in unknown - again:
+            if p in unsure:
                 top = max((x for x in tops if at_or_above(x, p)), key=len, default=p)
-                blind[top] = blind.get(top, 0) + 1
+                gone[top] = gone.get(top, 0) + 1
             if k == "C":
                 say("removed " + p)
         elif k in "dP":
             dirs.add((p, k))
-    for top, n in sorted(blind.items()):
-        tell("removed without a comparison, since the record has no digests: %d file%s of %s" % (n, "" if n == 1 else "s", top))
+    for top, n in sorted(gone.items()):
+        tell("removed %d file%s of %s that could not be compared, since the record has no digests; saved: %s%s" % (n, "" if n == 1 else "s", top, base, top))
     for d, k in sorted(dirs, key=lambda x: depth(x[0]), reverse=True):
         if not os.path.isdir(d) or os.path.islink(d):
             continue
@@ -605,7 +685,10 @@ def yours(part):
 
 
 def save(kept, paths):
-    """Copy PATHS below a new directory of KEPT, each at its whole path, before anything is replaced; the directory."""
+    """Copy PATHS below a new directory of KEPT, each at its whole path, before anything is replaced; the directory, or None without PATHS.
+It is said at once: a run that stops later has already replaced files."""
+    if not paths:
+        return None
     name, n, base, p = "%s-%d" % (time.strftime("%Y%m%dT%H%M%SZ", time.gmtime()), os.getpid()), 1, None, paths[0]
     try:
         for d in to_make(kept):
@@ -626,8 +709,18 @@ def save(kept, paths):
     except (OSError, shutil.Error) as e:
         if base:
             shutil.rmtree(base, ignore_errors=True)
-        raise Refused("cannot save your version of %s below %s (%s); nothing was replaced" % (p, kept, e))
+        raise Refused("cannot save your version of %s below %s (%s); nothing was replaced or removed" % (p, kept, e))
+    warn("saved %d file%s of yours, or that could not be compared, below %s" % (len(paths), "" if len(paths) == 1 else "s", base))
     return base
+
+
+def unfinished_note(kept):
+    try:
+        last = max(os.listdir(kept), default=None)
+    except OSError:
+        return
+    if last:
+        warn("an earlier install did not finish; the newest copies saved of your files are below %s" % os.path.join(kept, last))
 
 
 def replaced_lines(items, base):
@@ -651,7 +744,7 @@ def records_dir(conf):
     return d
 
 
-def apply(conf, text, force, say=None, kept=None):
+def apply(conf, text, force, kept, say=None):
     """With say, every check is made and nothing is written. Without it, prints which files of yours were kept or replaced; those replaced are
 saved below KEPT first."""
     records = records_dir(conf)
@@ -674,12 +767,16 @@ saved below KEPT first."""
         cl = [("c", d, None) for d in part.cdirs] + [x for x in old if x[0] == "c"]
         part.final = unique(made + part.carried + entries + cl)
         parse(header_text(part.header) + "\n" + "".join("\t".join(x for x in line if x is not None) + "\n" for line in part.final), part.path)
+    refuse_own(conf, kept, [p for part in parts for p, t in part.links if not (os.path.islink(p) and os.readlink(p) == t)]
+               + [p for part in parts for p, _, _ in part.copies]
+               + [p for part in parts if part.old for p in recorded_there(part.old) if p not in dict(part.links)])
     for part in parts:
         part.state = {p: slot_state(p, t, part.old, force) for p, t in part.links}
         part.state.update({p: slot_state(p, None, part.old, force) for p, _, _ in part.copies})
     tool = tool_copy(conf)
     for part in parts:                             # before the first change: one part's files are compared with another's
-        part.found = compare(part.old, tool) if part.old else (set(), set())
+        with before_any_change():
+            part.found = compare(part.old, tool) if part.old else (set(), set())
         part.replaced = [p for p, s in part.state.items() if s != "keep"]
     # what the repository tracks is never written over or removed, --force or not
     for part in parts:
@@ -687,15 +784,18 @@ saved below KEPT first."""
             old = [p for k, p, _ in (part.old.lines if part.old else []) if k in "LCfd"]
             refuse_tracked(part.header.get("project"), list(part.state) + old)
     for part in parts:
-        part.yours = yours(part)
+        with before_any_change():
+            part.yours = yours(part)
+        part.blind = blind(part.found, part.replaced)
     if say:
         would(conf, records, parts, say)
         for part in parts:
-            for p, _, _ in part.yours:
+            for p in [p for p, _, _ in part.yours] + part.blind:
                 say("would save your version of %s below %s" % (p, kept))
         return
-    mine = [p for part in parts for p, _, _ in part.yours]
-    base = save(kept, mine) if mine else None
+    if any(part.old and part.old.header.get("unfinished") for part in parts):
+        unfinished_note(kept)
+    base = save(kept, [p for part in parts for p in [x for x, _, _ in part.yours] + part.blind])
     if not os.path.isdir(records):
         os.mkdir(records, 0o700)
     os.chmod(records, 0o700)
@@ -709,7 +809,7 @@ saved below KEPT first."""
         write(part.path, h, (part.old.lines if part.old else []) + part.final)
         keep = {("L", p) for p, s in part.state.items() if s == "keep"} | {(k, p) for k, p, _ in part.carried}
         if part.old:
-            remove(part.old, lambda _: None, part.found, keep, part.replaced, print)
+            remove(part.old, lambda _: None, part.found, base, keep, part.replaced, told)
         for p, s in part.state.items():
             if s != "keep" and os.path.lexists(p):
                 if not force:
@@ -720,7 +820,7 @@ saved below KEPT first."""
                 else:
                     os.unlink(p)
         for line in replaced_lines(part.yours, base):
-            print(line, flush=True)
+            told(line)
         for d in part.dirs:
             os.makedirs(d, exist_ok=True)
         for p, t in part.links:
@@ -874,17 +974,20 @@ def state(conf, data, key):
     return rows
 
 
-def uninstall(conf, files, drop_record, say):
+def uninstall(conf, files, drop_record, say, kept):
     tidy(conf)
     ms = [read(norm(os.path.abspath(f))) for f in files]      # every one is checked before anything is removed
     for m in ms:
         if m.header.get("kind") == "project":
             refuse_tracked(m.header.get("project"), [p for k, p, _ in m.lines if k in "LCfd"])
+    refuse_own(conf, kept, [p for m in ms for p in recorded_there(m)])
     created, tool = set(), tool_copy(conf)
-    found = [compare(m, tool) for m in ms]         # before the first change: the skills are compared with the tool copy
+    with before_any_change():
+        found = [compare(m, tool) for m in ms]     # before the first change: the skills are compared with the tool copy
+    base = save(kept, [p for f in found for p in blind(f)])
     for m, f in zip(ms, found):
         created |= {p for k, p, _ in m.lines if k == "c"}
-        remove(m, say, f)
+        remove(m, say, f, base)
         os.unlink(m.path)
     rec = os.path.join(conf, "install.json")
     if drop_record and os.path.lexists(rec):
@@ -944,7 +1047,7 @@ def main(argv):
     a = sub.add_parser("apply")
     a.add_argument("--conf", required=True)
     a.add_argument("--force", action="store_true")
-    a.add_argument("--kept", required=True, help="where your versions of replaced files are saved")
+    a.add_argument("--kept", required=True, help="STATE/install-kept, where your versions of replaced files are saved")
     a.add_argument("--dry-run", action="store_true")
     a.add_argument("--from", dest="here", help="with --dry-run: the checkout installed from")
     a.add_argument("--tool", help="with --dry-run: the tool the install runs from")
@@ -954,6 +1057,7 @@ def main(argv):
     g.add_argument("--definitions", required=True)
     u = sub.add_parser("uninstall")
     u.add_argument("--conf", required=True)
+    u.add_argument("--kept", required=True, help="as for apply")
     u.add_argument("--drop-record", action="store_true")
     u.add_argument("files", nargs="+")
     e = sub.add_parser("excludes")
@@ -971,7 +1075,7 @@ def main(argv):
                 print(row)
         elif o.verb == "apply" and o.dry_run:
             listed = []
-            apply(conf, sys.stdin.read(), o.force, listed.append, norm(os.path.abspath(o.kept)))
+            apply(conf, sys.stdin.read(), o.force, norm(os.path.abspath(o.kept)), listed.append)
             more = would_compile(o.here, o.tool)
             if o.state:                                # a project install records no tool and seeds no packs
                 more += [os.path.join(conf, "install.json")] + would_seed(os.path.join(o.here, "packs"), conf, norm(os.path.abspath(o.state)))
@@ -979,12 +1083,12 @@ def main(argv):
             for x in lines if o.verbose else summed(lines):
                 print(x)
         elif o.verb == "apply":
-            apply(conf, sys.stdin.read(), o.force, kept=norm(os.path.abspath(o.kept)))
+            apply(conf, sys.stdin.read(), o.force, norm(os.path.abspath(o.kept)))
         elif o.verb == "programs":
             for name, program, found in programs(o.definitions):
                 print("%s\t%s\t%s" % (name, program, "yes" if found else "no"))
         elif o.verb == "uninstall":
-            uninstall(conf, o.files, o.drop_record, print)
+            uninstall(conf, o.files, o.drop_record, told, norm(os.path.abspath(o.kept)))
         elif o.verb == "excludes":
             for x in excludes(norm(os.path.abspath(o.file))):
                 print(x)

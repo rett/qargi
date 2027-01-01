@@ -607,9 +607,14 @@ def pin_main(argv):
     return 0
 
 
-def _cut(text, limit=300):
-    s = "".join(c if " " <= c <= "~" else "?" for c in text)
-    return s if len(s) <= limit else "%s... (cut, %d characters; the file has the whole)" % (s[:limit], len(s))
+def _printable(text):
+    return "".join(c if " " <= c <= "~" else "?" for c in text)
+
+
+def _path(path):
+    """The sandbox binds what a link leads to, and the sha256 of the profile does not cover that."""
+    real = os.path.realpath(path)
+    return _printable(path) + ("" if real == path else " (a link: a check gets %s now, and later what it leads to then)" % _printable(real))
 
 
 def sandbox_lines(value):
@@ -620,11 +625,11 @@ def sandbox_lines(value):
     profile, env = box.profile, box.profile["env"]
     origin = "built into qargi" if box.name in task_check.BUILT_IN else os.path.join(task_check.profiles_dir(), box.name + ".json")
     modes = {"ro": "read-only", "overlay": "writable, and what is written is thrown away"}
-    return (["the sandbox profile %s (%s) gives a check, beside the programs of the system:" % (_cut(box.name), _cut(origin))]
-            + (["  folder, %s: %s" % (modes[b["mode"]], _cut(b["path"])) for b in profile["binds"]] or ["  folder: none"])
-            + ["  path under a hidden directory, read-only: %s" % _cut(p) for p in profile.get("expose", [])]
-            + (["  variable: %s=%s" % (_cut(e["name"]), _cut(json.dumps(e["value"]))) for e in env["set"]]
-               + ["  variable: %s, as it is in your environment" % _cut(n) for n in env["pass"]] or ["  variable: none"])
+    return (["the sandbox profile %s (%s) gives a check, beside the programs of the system:" % (_printable(box.name), _printable(origin))]
+            + (["  folder, %s: %s" % (modes[b["mode"]], _path(b["path"])) for b in profile["binds"]] or ["  folder: none"])
+            + ["  path under a hidden directory, read-only: %s" % _path(p) for p in profile.get("expose", [])]
+            + (["  variable: %s=%s" % (_printable(e["name"]), _printable(json.dumps(e["value"]))) for e in env["set"]]
+               + ["  variable: %s, as it is in your environment" % _printable(n) for n in env["pass"]] or ["  variable: none"])
             + ["  terminal: %s" % ("pseudo-terminals of its own" if "terminal" in profile else "none"),
                "  namespaces of its own: %s" % ", ".join(profile["unshare"])])
 

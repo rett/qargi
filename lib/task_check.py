@@ -186,10 +186,6 @@ def record_base(tree, done, box_sha):
     return os.path.join(PA.state(), "task-checks", tree, sha(done) + "." + box_sha)
 
 
-def stored(tree, done, box_sha):
-    return read_record(record_base(tree, done, box_sha) + ".json", tree)
-
-
 def records(tree):
     d = os.path.join(PA.state(), "task-checks", tree)
     try:
@@ -199,6 +195,18 @@ def records(tree):
     except OSError as e:
         raise NoVerdict("the records in %s cannot be read: %s" % (d, e.strerror or e))
     return [r for r in (read_record(os.path.join(d, n), tree) for n in names) if r]
+
+
+def present(tree, box):
+    """The verdicts that count in the profile BOX. A change from one built-in profile to another may take no words of the owner, so a fail in one of them counts in
+    all, also against a pass."""
+    recs = sorted(records(tree), key=lambda r: r["profile"]["sha256"] == box.sha)
+    fails = {r["done"]: r for r in recs if r["result"] == "fail" and box.name in BUILT_IN and r["profile"]["id"] in BUILT_IN}
+    return [*fails.values(), *(r for r in recs if r["profile"]["sha256"] == box.sha and r["done"] not in fails)]
+
+
+def stored(tree, done, box):
+    return next((r for r in present(tree, box) if r["done"] == done), None)
 
 
 def elsewhere(tree, done, box):
@@ -211,9 +219,8 @@ def elsewhere(tree, done, box):
 
 def failures(tree, box):
     """Whatever the run, branch or profile of the fail; the pass has to be of the present profile."""
-    recs = records(tree)
-    good = {r["done"] for r in recs if r["result"] == "pass" and r["profile"]["sha256"] == box.sha}
-    return [r for r in recs if r["result"] == "fail" and r["done"] not in good]
+    good = {r["done"] for r in present(tree, box) if r["result"] == "pass"}
+    return [r for r in records(tree) if r["result"] == "fail" and r["done"] not in good]
 
 
 def barred(tree, box, dones=None, but=""):
@@ -224,7 +231,7 @@ def failed_before(repo, branch, commit, base, done, box):
     """None: DONE failed itself."""
     tree = repo.subject(commit)[1]
     mine = set(git(repo.path, "log", "--format=%T", *([base + ".."] if base else []), commit).split())
-    good = {r["done"] for r in records(tree) if r["result"] == "pass" and r["profile"]["sha256"] == box.sha}
+    good = {r["done"] for r in present(tree, box) if r["result"] == "pass"}
     found = {}
     for path in glob.glob(os.path.join(glob.escape(os.path.join(PA.state(), "task-checks")), "*", "*.json")):
         at = os.path.basename(os.path.dirname(path))
@@ -405,7 +412,7 @@ def tail(path):
 
 def sandbox_help(a, profile_id):
     path = os.path.join(profiles_dir(), profile_id + ".json")
-    out("  the check runs in a sandbox: no network, an empty home directory, only the files of the commit. When that is why it fails, make it run there:")
+    out("  the check runs in a sandbox: no network, an empty home directory, and of the repository only the files of the commit. When that is why it fails, make it run there:")
     if os.path.lexists(path):
         out("    the sandbox profile of this project is %s" % path)
     else:
@@ -435,6 +442,9 @@ def verdict(a, rec, new):
     if a.run:
         out("        or send the task back as a new run based on %s, apply it, and run qargi review done %s --at agent/SLUG with the branch of the new run%s" % (
             shown(a.branch), a.run, WRONG))
+    name = Box(a.sandbox).name
+    if rec["profile"]["id"] != name and {rec["profile"]["id"], name} <= set(BUILT_IN):
+        out("  it failed in the sandbox profile %s: a change between the profiles built into qargi (now %s) gives no second run" % (rec["profile"]["id"], name))
     if rec["exit"] in (126, 127):
         out("  exit %d: a program %s. Either the command names it wrongly, or the sandbox does not show it (the log says which program); it counts as a failure all the same" % (
             rec["exit"], "was not found" if rec["exit"] == 127 else "was found and could not be run"))
@@ -469,7 +479,7 @@ def verb_run(a):
     if fault:
         raise BadPath(fault)
     if not a.run:
-        rec = stored(tree, done, box.sha)
+        rec = stored(tree, done, box)
         if a.why and rec and rec["result"] == "pass" and not rec.get("replaced"):
             raise NoVerdict("%s passed on this content before without a reason, and a record is never changed, so --why is not taken: a check that failed "
                             "still counts. Run that one again (--done), or commit a change and give the reason there" % done)
@@ -497,7 +507,7 @@ def verb_run(a):
                 raise
             out("another check of this tree runs: waiting for its verdict")
             fcntl.flock(lock, fcntl.LOCK_EX)
-        rec = stored(tree, done, box.sha)
+        rec = stored(tree, done, box)
         if rec is not None:
             return verdict(a, rec, False)
         out("task check: %s at %s%s" % (shown(done), a.commit[:12], elsewhere(tree, done, box)))
@@ -543,7 +553,7 @@ def verb_path(a):
 def verb_status(a):
     _, tree, done, _ = subject(a)
     box = Box(a.sandbox)
-    rec = bar(tree, done, box) or stored(tree, done, box.sha)
+    rec = bar(tree, done, box) or stored(tree, done, box)
     if rec is None:
         out("task check: none for %s (%s)%s" % (tree[:12], shown(done), elsewhere(tree, done, box)))
         return 3
@@ -577,7 +587,7 @@ def row_slug(row):
 
 def by_hand(tree, commit, branch, box):
     recs = records(tree)
-    here = [r for r in recs if r["profile"]["sha256"] == box.sha]
+    here = present(tree, box)
     failed = barred(tree, box) if any(r["result"] == "pass" for r in here) else next(iter(here), None)
     if failed:
         return [("failed", branch, branch, "%s, log %s" % (failed["done"], failed["log"]["path"]))]
@@ -601,7 +611,7 @@ def above(commits, tip):
 
 
 def later(commits, tip, box):
-    return [r for c in above(commits, tip) if c != tip for r in records(commits[c][0]) if r["profile"]["sha256"] == box.sha]
+    return [r for c in above(commits, tip) if c != tip for r in present(commits[c][0], box)]
 
 
 def standing(commits, box, rowed):
@@ -614,8 +624,8 @@ def standing(commits, box, rowed):
             continue
         good = set()
         for at in above(commits, c):
-            for r in records(commits[at][0]):
-                if r["result"] == "pass" and r["profile"]["sha256"] == box.sha:
+            for r in present(commits[at][0], box):
+                if r["result"] == "pass":
                     good.add(r["done"])
                     if commits[at][0] != tree:
                         good.update(e["old"] for e in replaced({"done_replaced": r.get("replaced")}))
@@ -660,7 +670,7 @@ def problems(repo, target, head, branch, project, box, kind=""):
                                                  "qargi review done %s --done 'COMMAND'%s" % (run, there)))
             continue
         olds = earlier(row)
-        recs = [r for r in ((barred(t, box, olds) if olds else None) or stored(t, done, box.sha) for t in dict.fromkeys(commits[c][0] for c in at)) if r]
+        recs = [r for r in ((barred(t, box, olds) if olds else None) or stored(t, done, box) for t in dict.fromkeys(commits[c][0] for c in at)) if r]
         if any(r["result"] == "pass" for r in recs):
             found += [(k, run, where, n) for k, n in told(row)]
             passed.append((run, where, done))
@@ -676,7 +686,7 @@ def problems(repo, target, head, branch, project, box, kind=""):
     if whole and kind == "merge" and not brought and not any(records(tree) for tree, _ in commits.values()):
         found.append((NOTE, branch, branch, UNCHECKED % head[:12]))
     if own is None and brought and not whole and all(f[0] in SAID for f in found):
-        recs = [r for r in (stored(commits[head][0], done_of(table[run]), box.sha) for run in brought) if r]
+        recs = [r for r in (stored(commits[head][0], done_of(table[run]), box) for run in brought) if r]
         if not any(r["result"] == "pass" for r in recs):
             why = "%s, log %s" % (recs[0]["done"], recs[0]["log"]["path"]) if recs else "no check of %s, the tip that would be merged" % head[:12]
             named.update(r["done"] for r in recs)
@@ -718,7 +728,7 @@ def unchecked(repo, target, project, box, only=None):
             found.append(("missing", run, a["branch"], "no check is recorded; qargi review done %s --done 'COMMAND'" % run))
             continue
         tree = repo.subject(a["tip"])[1]
-        recs = [r for r in (stored(tree, done, box.sha),) if r]
+        recs = [r for r in (stored(tree, done, box),) if r]
         for path in sorted(glob.glob(os.path.join(glob.escape(os.path.join(PA.state(), "task-checks")), "*", sha(done) + "." + box.sha + ".json"))):
             other = os.path.basename(os.path.dirname(path))
             r = read_record(path, other) if other != tree else None
@@ -755,7 +765,7 @@ def verb_failed(a):
     repo, box = GA.Repo(a.repo), Box(a.sandbox)
     commit = repo.commit(a.commit)
     olds = failed_before(repo, a.branch, commit, a.base, a.done, box)
-    if olds is None or stored(repo.subject(commit)[1], a.done, box.sha):
+    if olds is None or stored(repo.subject(commit)[1], a.done, box):
         return 4
     for d in olds:
         out(shown(d))

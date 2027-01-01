@@ -8,12 +8,14 @@ sid=${1:-}; dir=${2:-}
 mkdir -p "$dir"
 [ -z "$(ls -A "$dir")" ] || die "$dir is not empty; use a fresh directory"
 
-list=
+list='' unread=''
 for _ in 1 2 3; do
-  list=$(ant beta:files list --scope-id "$sid" --beta "$BETA" --max-items -1 2>/dev/null | jq -c 'select(.id != null)')
+  unread=''
+  list=$(ant beta:files list --scope-id "$sid" --beta "$BETA" --max-items -1 2>/dev/null) && list=$(jq -c 'select(.id != null)' <<<"$list") || { list='' unread=1; }
   [ -n "$list" ] && break
   sleep 10   # outputs appear a few seconds after the session goes idle
 done
+[ -z "$unread" ] || fail "could not list the output files of $sid, so whether there are any is not known; nothing was collected: run it again"
 [ -n "$list" ] || die "no output files found for $sid"
 
 # a listed name may start with the directory the session writes to, which the cloud runtime's notes name

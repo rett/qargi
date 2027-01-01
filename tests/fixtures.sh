@@ -57,7 +57,7 @@ box, repo = T.Box(""), T.GA.Repo(sys.argv[1])
 for branch in sys.argv[2:]:
     commit = repo.commit(branch)
     tree = repo.subject(commit)[1]
-    if T.stored(tree, "true", box.sha):
+    if T.stored(tree, "true", box):
         continue
     base = T.record_base(tree, "true", box.sha)
     os.makedirs(os.path.dirname(base), mode=0o700, exist_ok=True)

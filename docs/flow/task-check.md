@@ -92,7 +92,7 @@ of its own gate, and a commit made by hand on a feature, release or hotfix branc
 ## The sandbox
 
 The check runs in the [sandbox of the gate](gate.md#steps-and-the-sandbox), always. In it are the programs of the system, the clone, an empty home
-directory and an empty `TMPDIR`; there is no network, and nothing on the machine can be changed. Hidden are your home directory, the temporary and runtime directories (`/tmp`, `/run` and
+directory and an empty `TMPDIR`; there is no network, and no file outside the clone, that home directory and `TMPDIR` can be changed. Hidden are your home directory, the temporary and runtime directories (`/tmp`, `/run` and
 their like), qargi's own state and configuration, and the work trees of the repository. A file that lies elsewhere (`/srv`, a second disk) and that your user
 can read can be read by the check too. A check that needs more has to be made to run there:
 
@@ -121,8 +121,9 @@ git worktree remove --force ../try
 git branch -D lead/try
 ```
 
-The verdict belongs to that content and says nothing about the task's. The task's work is squashed because a branch that holds the commits of a run takes no
-command but the check of that run. For another try after a failure take another branch name (`lead/try2`): on the same one a new command needs `--why`.
+The verdict belongs to that content and says nothing about the task's. The task's work is squashed so that the try holds none of the commits of the run:
+where a check failed on one of them, another command would need `--why` and be recorded as a replaced check. For another try after a failure take another
+branch name (`lead/try2`): on the same one a new command needs `--why`.
 
 ### A profile for the project
 
@@ -151,13 +152,16 @@ built-in profile.
 
 The profile decides what a check can see, so the answer is one of the project's checks: `project set` prints a plan and asks for the owner's words, as for
 `test_command`. The plan shows what the profile gives a check: each folder with its mode, the variables with their values, and the terminal. So put no secret
-into `env.set`. A built-in profile that shows no more than the stored one (`default` for `terminal`, or either in place of a profile of yours, unless
-that one is stricter) needs neither. A member cannot set it.
+into `env.set`. For a folder that is a link it shows where the link leads now as well: the approval does not cover that, and a link changed later gives the check
+another folder without a new question. A built-in profile that shows no more than the stored one (`default` for `terminal`, or either in place of a profile of yours, unless
+that one is stricter) needs neither a plan nor the words. A member cannot set it.
 
 `binds` are sorted by path, `env.set` by name, and the file is one line without spaces, as the command writes it. Every path must exist. Without the answer
 `task_check.sandbox` the built-in profile `terminal` is used; `none` is refused.
 
-Another profile, or another content of its file, makes every earlier pass void: run `qargi review done RUN` again, in the new profile. A fail stays: it keeps
+Another profile, or another content of its file, makes every earlier pass void: run `qargi review done RUN` again, in the new profile. A change between
+the built-in profiles (`terminal`, `default`) gives no second run after a fail, since it may take no words: the fail is the verdict in both. For a check that needs a
+terminal and failed in `default`, commit other content or use a profile of your own. After a change to or from a profile of your own a fail stays too: it keeps
 other commands out and stops the merge until the same command passes in the new profile, or you replace it on other content with a reason. The refusal of a
 merge says when there is a verdict for another profile only.
 

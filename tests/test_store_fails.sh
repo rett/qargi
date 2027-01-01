@@ -19,6 +19,9 @@ printf '%s\n' "$*" >> "$FAKE/ant.log"
 case "$1 ${2:-}" in
   "beta:sessions retrieve") jq -nc '{id: "sesn_a", status: "idle", updated_at: "t", budget: {max_list_cost: {amount: "3000"}}, usage: {list_cost: {amount: "1"}}}';;
   "beta:deployments retrieve") jq -nc '{id: "depl_B", resources: [], agent: {id: "agent_B", version: 2}}';;
+  "beta:files list") n=$(cat "$FAKE/files-fail" 2>/dev/null || echo 0); [ "$n" = 0 ] || { echo $((n - 1)) > "$FAKE/files-fail"; exit 1; }
+    [ ! -e "$FAKE/files" ] || echo '{"id":"file_1","filename":"manifest.json"}';;
+  "beta:files download") while [ $# -gt 1 ]; do [ "$1" != --output ] || echo '{}' > "$2"; shift; done;;
   "beta:memory-stores create") echo '{"id": "memstore_new"}';;
   *) echo '{}';;
 esac
@@ -113,6 +116,16 @@ $DA tool remove files > "$T/o" 2>&1 && [ ! -e "$T/c/packs/tools/files.json" ] &&
   && $DA skill remove other; } > "$T/o" 2>&1; rc=$?
 { [ $rc = 0 ] && [ "$(find "$A" "$T/c/agents" -type f -printf '%f ' )" = "drifted.md drifted.md " ] && [ ! -e "$T/c/packs/skills/other" ] && [ -z "$(find "$T/c" "$R" -name '*.qargi-undo.*' -o -name '*.removed.*')" ] \
   && ! grep -qx /.claude/agents/carrier.md "$R/.git/info/exclude"; } && ok "writable again: rename, refresh, remove, disable and skill remove work and leave no file set aside" || no "writable again: rc=$rc $(cat "$T/o"); $(find "$A" "$T/c" -name '.*')"
+
+# a list of the output files that failed is not an empty one
+mkdir "$T/nap"; printf '#!/bin/sh\n' > "$T/nap/sleep"; chmod 755 "$T/nap/sleep"
+collect() { rc=0; out=$(PATH=$T/nap:$PATH "$DA" collect sesn_a "$T/got" 2>&1) || rc=$?; }
+echo 3 > "$FAKE/files-fail"; collect
+{ [ "$rc" = 1 ] && grep -qF "could not list the output files of sesn_a, so whether there are any is not known" <<<"$out" && ! grep -q "no output files" <<<"$out"; } \
+  && ok "collect: a list that fails is an error" || no "collect, failed list: rc=$rc $out"
+collect; { [ "$rc" = 1 ] && grep -qF "no output files found for sesn_a" <<<"$out"; } && ok "collect: an empty list says so" || no "collect, empty list: rc=$rc $out"
+echo 1 > "$FAKE/files-fail"; touch "$FAKE/files"; echo '{"sesn_a":{"instance":"alpha-build"}}' > "$T/s/sessions.json"; collect
+grep -qF "collected 1 file(s) into $T/got" <<<"$out" && [ -f "$T/got/manifest.json" ] && ok "collect: a list that fails once is asked again" || no "collect, second try: rc=$rc $out"
 
 # cloud verbs: what is done in the cloud stays done, so the verb says so
 if [ "$(id -u)" = 0 ]; then skip "the cloud verbs with a folder without write permission: root writes anyway"; exit "$fail"; fi

@@ -82,6 +82,13 @@ class Base(unittest.TestCase):
             f.write(data)
         return G.sha256(data)
 
+    @staticmethod
+    def need_sandbox():
+        ok, why = G.probe_namespaces(G.parse_profile(G.TERMINAL_BYTES))
+        if not ok and not REQUIRE:
+            raise unittest.SkipTest("the step sandbox cannot be set up on this host (probe: %s)" % why)
+        assert ok, why
+
     def private_dirs(self):
         return [n for n in os.listdir(self.d) if n.startswith("qargi-task-check.")]
 
@@ -89,10 +96,7 @@ class Base(unittest.TestCase):
 class Verdicts(Base):
     @classmethod
     def setUpClass(cls):
-        ok, why = G.probe_namespaces(G.parse_profile(G.TERMINAL_BYTES))
-        if not ok and not REQUIRE:
-            raise unittest.SkipTest("the step sandbox cannot be set up on this host (probe: %s)" % why)
-        assert ok, why
+        cls.need_sandbox()
 
     def test_a_pass_is_recorded_for_the_tree(self):
         done = 'test "$(cat tracked.txt)" = work'
@@ -231,6 +235,28 @@ class Verdicts(Base):
         self.assertEqual(self.check(self.run_line(done=fail_), None, "--sandbox", new, QARGI_BWRAP="/bin/false"), 3, self.said)
         self.assertNotIn("approved", self.said)
         self.assertEqual(self.check(run, tip, QARGI_BWRAP="/bin/false"), 0, self.said)  # back to the first: its verdicts count again
+
+    def test_a_fail_stands_between_the_built_in_profiles(self):
+        done = "! python3 -c 'import pty; pty.openpty()' 2>/dev/null"
+        run = self.run_line(done=done)
+        self.assertEqual(self.check(run), 1, self.said)
+        status = lambda box: subprocess.run([*[x if x != "run" else "status" for x in self.argv(run)], "--sandbox", box], env=self.env, capture_output=True, text=True).returncode
+        for spec, more in ((("--run", run), ()), (("--done", done), ("--branch", "agent/x"))):
+            self.assertEqual(self.check(run if spec[0] == "--run" else "", None, "--sandbox", "default", *more, *(spec if spec[0] == "--done" else ()), QARGI_BWRAP="/bin/false"), 1, self.said)
+            self.assertIn("it failed in the sandbox profile terminal: a change between the profiles built into qargi (now default) gives no second run", self.said)
+        self.assertEqual((status("default"), status("terminal")), (1, 1))
+        repo, default = T.GA.Repo(self.repo), T.Box("default")
+        gate = lambda: [f[0] for f in T.problems(repo, self.base, self.tip, "agent/x", "app", default)]
+        own = "own@" + self.profile("own", env={"pass": [], "set": [{"name": "X", "value": "1"}]})
+        with unittest.mock.patch.dict(os.environ, self.env):
+            self.assertEqual(gate(), ["failed"])
+            rec = self.record(done)  # a pass from before the fail
+            T.store(dict(rec, result="pass", exit=0, profile={"id": "default", "sha256": default.sha}))
+            self.assertEqual(gate(), ["failed"])
+            self.assertEqual(T.failures(rec["tree"], default), [rec])
+        self.assertEqual(self.check(run, None, "--sandbox", "default"), 1, self.said)
+        self.assertEqual(self.check(run, None, "--sandbox", own, QARGI_BWRAP="/bin/false"), 3, self.said)  # the owner approved it: a run of its own
+        self.assertEqual(self.check(run, self.commit("a fix", {"tracked.txt": "fixed\n"}), "--sandbox", "default"), 0, self.said)
 
     def test_files_of_the_check_that_the_series_changed_are_named(self):
         self.assertEqual(self.check(self.run_line(done="bash ./tests/check.sh && test -s tracked.txt")), 0, self.said)
@@ -376,9 +402,11 @@ class NoVerdict(Base):
                 self.assertFalse(os.path.exists(os.path.join(self.state, "task-checks")), path)
         own = "own@" + self.profile("own", env={"pass": [], "set": [{"name": "PATH", "value": ".:/usr/bin:/bin"}]})
         self.assertEqual(self.check(run, tip, "--sandbox", own), 2, self.said)
+        self.need_sandbox()
         self.assertEqual(self.check(run, tip, PATH=os.path.join(self.d, "apart") + ":/usr/bin:/bin"), 1, self.said)
 
     def test_a_partial_clone_without_the_files_gives_no_verdict(self):
+        self.need_sandbox()
         self.git("config", "uploadpack.allowFilter", "true")
         part = os.path.join(self.d, "part")
         subprocess.run([*GIT, "clone", "-q", "--filter=blob:none", "--no-checkout", "file://" + self.repo, part], check=True, capture_output=True)

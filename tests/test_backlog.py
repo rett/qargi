@@ -224,6 +224,37 @@ class Failure(unittest.TestCase):
         self.assertIn("2026-11-08: aa", got)
         self.assertRegex(err, r"No space left.*backlog-archive-2026-11\.md.*still open.*Input/output error")
 
+    def test_an_entry_of_another_run_is_not_cut_off(self):
+        for archived in (None, "# T\n"):
+            with self.subTest(archived=archived):
+                real = B.write_atomic
+
+                def late(path, text):
+                    with open(os.path.join(os.path.dirname(path), "backlog-archive-2026-11.md"), "a") as f:
+                        f.write("another entry\n")
+                    real(path, text)
+                with mock.patch.object(B, "write_atomic", late):
+                    got, err = self.fail(archived)
+                self.assertTrue(got.endswith("another entry\n"))
+                self.assertRegex(err, r"No space left.*backlog-archive-2026-11\.md may keep the entry.*something else was written")
+
+    def test_an_archive_that_is_a_dangling_link_is_refused_before_a_write(self):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        path, arch = os.path.join(d, "backlog.md"), os.path.join(d, "backlog-archive-2026-11.md")
+        with open(path, "w") as f:
+            f.write(self.TEXT)
+        os.symlink(os.path.join(d, "gone.md"), arch)
+        for verb in ("plan", "token", "apply"):
+            err = io.StringIO()
+            with mock.patch.dict(os.environ, QARGI_NOW="2026-11-08"), contextlib.redirect_stderr(err):
+                self.assertEqual(B.main([verb, path, "aa", "done"]), 1)
+            self.assertIn("the archive %s is a link to %s, which is not there; nothing was changed" % (arch, os.path.join(d, "gone.md")), err.getvalue())
+        self.assertEqual(sorted(os.listdir(d)), ["backlog-archive-2026-11.md", "backlog.md"])
+        self.assertTrue(os.path.islink(arch))
+        with open(path) as f:
+            self.assertEqual(f.read(), self.TEXT)
+
     def test_an_unknown_call_exits_2_and_the_text_says_so(self):
         with contextlib.redirect_stderr(io.StringIO()):
             self.assertEqual(B.main(["nosuch"]), 2)
