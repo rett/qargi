@@ -376,3 +376,4 @@
 84 bash tests/test_try.sh
 60 bash tests/test_setup.sh
 52 bash tests/test_store_fails.sh
+1 python3 tests/test_sandbox_help.py

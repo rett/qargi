@@ -108,7 +108,7 @@ The step has no capability (every set is empty, `no_new_privs` is set), runs as 
 
 Under the profile `none` there is no sandbox. A step runs in a new session, and the leftovers of its session are killed with SIGKILL. The gate waits for them to be gone, for about two seconds. The step then runs with the gate's rights and can read the signing key, so a record written under `none` is for local use only and CI never accepts one.
 
-`bwrap` (the package `bubblewrap`) is installed by `make bootstrap`. What it can do on a host is found by probe, never by its version number: `qargi doctor` and `make doctor` print `ok` or `expected` lines (see [Checking the host](../install-and-upgrade/README.md#checking-the-host)). Where unprivileged user namespaces are restricted (an AppArmor setting, for example) the gate refuses every profile but `none` with exit 2. Where bwrap cannot overlay, it refuses only a profile with an overlay bind, and it does not bind the path read-only or read-write in its place.
+`bwrap` (the package `bubblewrap`) is installed by `make bootstrap`. What it can do on a host is found by probe, never by its version number: `qargi doctor` and `make doctor` print `ok` or `expected` lines (see [Checking the host](../install-and-upgrade/README.md#checking-the-host)). Where unprivileged user namespaces are restricted (an AppArmor setting, for example) the gate refuses every profile but `none` with exit 2 ([what to do](../install-and-upgrade/README.md#when-the-sandbox-cannot-be-set-up)). Where bwrap cannot overlay, it refuses only a profile with an overlay bind, and it does not bind the path read-only or read-write in its place.
 
 ## Sandbox profiles
 

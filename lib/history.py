@@ -266,8 +266,8 @@ def repaired_dir(state=None):
 def repair(project, state=None):
     """Move the unreadable lines, and the unreadable files beside the history, to repaired/; None when there are none. The lines are
     written there first and only then overwritten with blanks of the same length:
-the file is never replaced or cut, so a concurrent append is not lost and a repair that is cut off can run again. When a line may have been a review,
-`void` lists the sign-offs it may have contradicted: they count no more (lib/signoff.py known)."""
+    the file is never replaced or cut, so a concurrent append is not lost and a repair that is cut off can run again. When a line may have been a review,
+    `void` lists the sign-offs it may have contradicted: they count no more (lib/signoff.py known)."""
     import signoff
     path = history_path(project, state)
     fd = None

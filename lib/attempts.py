@@ -415,6 +415,35 @@ def boot_time():
         return 0
 
 
+def open_dirs(parent, name):
+    """Give their owner back the right to write in the directories of a tree that goes: rm cannot empty a read-only one. By descriptor, so that no link is
+    followed, and not into another filesystem, as rm --one-file-system. What cannot be changed is left for rm to report."""
+    def enter(at, entry, device):
+        try:
+            held = os.open(entry, os.O_PATH | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=at)
+        except OSError:
+            return
+        try:
+            st = os.fstat(held)
+            if st.st_uid != os.getuid() or (device is not None and st.st_dev != device):
+                return
+            if st.st_mode & 0o700 != 0o700:
+                os.chmod("/proc/self/fd/%d" % held, stat.S_IMODE(st.st_mode) | 0o700)
+            fd = os.open(".", os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC, dir_fd=held)
+            try:
+                with os.scandir(fd) as entries:
+                    below = [e.name for e in entries if e.is_dir(follow_symlinks=False)]
+                for n in below:
+                    enter(fd, n, st.st_dev)
+            finally:
+                os.close(fd)
+        except (OSError, RecursionError):
+            pass
+        finally:
+            os.close(held)
+    enter(parent, name, None)
+
+
 def sync_dir(fd, effect):
     try:
         os.fsync(fd)
@@ -2316,6 +2345,7 @@ until its rm has stopped."""
                     item['phase'] = 'staged'
                     self._clean_commit(row)
                     if staged:
+                        open_dirs(parent, tomb)
                         subprocess.run(['rm', '-rf', '--one-file-system', '--',
                                         '/proc/self/fd/%d/%s' % (parent, tomb)],
                                        env={'PATH': clean_path()}, close_fds=True, pass_fds=(parent, lock), check=True)

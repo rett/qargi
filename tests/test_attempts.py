@@ -2907,6 +2907,26 @@ class StateRecovery(_AttemptCase):
             self.assertEqual((self.run / 'evidence').read_text(), 'keep')
             self.assertIsNone(self.store.clean_pending())
 
+    def test_cleanup_opens_read_only_directories_and_follows_no_link(self):
+        outside = self.run.with_name('outside')
+        (outside / 'sub').mkdir(parents=True)
+        (self.run / 'ro' / 'deep').mkdir(parents=True)
+        (self.run / 'ro' / 'deep' / 'f').write_text('x')
+        (self.run / 'ro' / 'none').mkdir()
+        (self.run / 'ro' / 'link').symlink_to(outside)
+        for path, mode in ((outside / 'sub', 0o500), (outside, 0o500), (self.run / 'ro/deep', 0o555), (self.run / 'ro/none', 0), (self.run / 'ro', 0o500)):
+            path.chmod(mode)
+        with self.locked():
+            self.prepare()
+            self.store.clean_begin(discard=True)
+            self.store.clean_stage()
+            self.store.clean_work()
+            self.assertFalse(self.run.exists())
+            self.assertEqual(self.store.clean_pending()['work']['run']['phase'], 'removed')
+        self.assertEqual([stat.S_IMODE(p.stat().st_mode) for p in (outside, outside / 'sub')], [0o500, 0o500])
+        outside.chmod(0o700)
+        (outside / 'sub').chmod(0o700)
+
     def test_cleanup_keeps_incomplete_one_filesystem_tombstone(self):
         with self.locked():
             self.prepare()

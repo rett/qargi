@@ -1040,7 +1040,8 @@ print(*counts)' "$(dirname "$0")" "$live/clone" "$RUN" </dev/null) && [[ $counts
 # gone PATH...: 0 when no name of PATH is there any more. A removal is recorded, or the directory around it removed, on this answer and not on the status of rm
 # alone: another rm on PATH may answer 0 for what it left, and bash takes 0 for a child whose end it could not read.
 gone() { local p; for p; do [ ! -e "$p" ] && [ ! -L "$p" ] || return 1; done; }
-remove_tree() { rm -rf --one-file-system -- "$1" && gone "$1"; }
+# A read-only directory is made writable first: rm cannot empty it.
+remove_tree() { find -P "$1" -xdev -type d ! -perm -u=rwx -exec chmod u+rwx -- {} \; 2>/dev/null || true; rm -rf --one-file-system -- "$1" && gone "$1"; }
 # guard_gone OWNER REMOVE PATH...: guard_removal, and 0 only when every PATH is gone. The guard is a child of this shell too, so the paths are looked at here again.
 guard_gone() { guard_removal "$@" && gone "${@:3}"; }
 
@@ -1295,7 +1296,6 @@ saved_stray_rm() {
   [ -d "$d" ] && [ ! -L "$d" ] && [ -O "$d" ] || return 1
   rp=$(realpath -- "$d" 2>/dev/null) && sr=$(runs_root) && [ "$(dirname -- "$rp")" = "$sr" ] || return 1
   ! tree_has_mount "$rp" || return 1
-  find -P "$rp" -xdev -type d ! -perm -u=rwx -exec chmod u+rwx -- {} \; 2>/dev/null
   remove_tree "$rp"
 }
 # pub_orphan_scan DAYS: the files a publication of file_rewrite (lib.sh) left in a saved copy of the state's runs/ when its verb was killed between its copy and its
