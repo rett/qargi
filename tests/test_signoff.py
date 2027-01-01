@@ -14,7 +14,8 @@ import unittest.mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 LIB = os.path.join(os.path.dirname(HERE), "lib")
-sys.path.insert(0, LIB)
+sys.path[:0] = [HERE, LIB]
+import forked
 import history as H
 import signoff as S
 
@@ -92,10 +93,10 @@ class Base(unittest.TestCase):
 
     def state(self, branch, members=(), **env):
         head = self.git("rev-parse", "refs/heads/feature/" + branch)
-        args = [sys.executable, "-I", os.path.join(LIB, "signoff.py"), "state", "--project", "app", "--repo", self.repo, "--branch", "feature/" + branch, "--head", head]
+        args = [os.path.join(LIB, "signoff.py"), "state", "--project", "app", "--repo", self.repo, "--branch", "feature/" + branch, "--head", head]
         for n in members:
             args += ["--member", "feature/%s:%s" % (n, self.at[n])]
-        r = subprocess.run(args, capture_output=True, text=True, env=dict(os.environ, **env))
+        r = forked.run(*args, env=dict(os.environ, **env))
         self.assertEqual(r.returncode, 0, r.stderr)
         return json.loads(r.stdout)
 
@@ -440,7 +441,7 @@ class Hidden(Base):
 
     def test_no_hint_of_git_is_printed_or_takes_the_place_of_a_reason(self):
         h = self.feature("f", {"x": "1\n"})
-        r = subprocess.run([sys.executable, "-I", os.path.join(LIB, "signoff.py"), "base", "--repo", self.repo, "--head", h], capture_output=True, text=True)
+        r = forked.run(os.path.join(LIB, "signoff.py"), "base", "--repo", self.repo, "--head", h)
         self.assertEqual((r.returncode, r.stderr), (0, ""))
         with self.assertRaises(S.Problem) as e:
             S.base_of(self.repo, self.git("commit-tree", "-m", "a root of its own", h + "^{tree}"))

@@ -16,6 +16,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 LIB = os.path.join(os.path.dirname(HERE), "lib")
 sys.path[:0] = [HERE, LIB]
 import finish_auto as F  # noqa: E402
+import forked  # noqa: E402
 import gated_answers as G  # noqa: E402
 import history as H  # noqa: E402
 import history_write as W  # noqa: E402
@@ -60,9 +61,9 @@ class Base(test_signoff.Base):
     def rows(self, branch="f", *more, develop=None, sent="", record=None, **env):
         """{id: (state, text)} of the program itself, and its two first lines."""
         head = self.git("rev-parse", "refs/heads/feature/" + branch)
-        args = [sys.executable, "-I", os.path.join(LIB, "finish_auto.py"), "--project", "app", "--repo", self.repo, "--branch", "feature/" + branch, "--head", head,
+        args = [os.path.join(LIB, "finish_auto.py"), "--project", "app", "--repo", self.repo, "--branch", "feature/" + branch, "--head", head,
                 "--record", record or self.record(head), "--skips", os.path.join(self.home, "list.json"), "--develop", develop or self.git("rev-parse", "refs/heads/develop"), *more]
-        r = subprocess.run(args, capture_output=True, text=True, input=sent, env=dict(os.environ, **env))
+        r = forked.run(*args, input=sent, env=dict(os.environ, **env))
         self.assertEqual((r.returncode, r.stderr), (0, ""))
         lines = [x.split("\t") for x in r.stdout.splitlines()]
         self.assertEqual([x[0] for x in lines], ["run", "entry", *F.CHECKS, "end"], r.stdout)
