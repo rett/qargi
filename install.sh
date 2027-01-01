@@ -242,7 +242,7 @@ if [ -n "$uninstall" ]; then
   if [ -n "$exclude_file" ] && [ ${#rels[@]} -gt 0 ]; then
     excl check "$proj" "${rels[@]}" || exit 1
   fi
-  records uninstall --conf "$liveconf" ${last:+--drop-record} "${files[@]}" || exit 1
+  records uninstall --conf "$liveconf" --kept "$livestate/install-kept" ${last:+--drop-record} "${files[@]}" || exit 1
   if [ -n "$exclude_file" ] && [ ${#rels[@]} -gt 0 ]; then
     excl remove --if-gone "$proj" "${rels[@]}" || echo "qargi: note: the exclude lines of the removed skills stay in $exclude_file (see above)" >&2
   fi

@@ -1,10 +1,5 @@
 #!/usr/bin/env bash
 # The wiring of the git-flow verbs (qargi feature, qargi local prepare) to the feature marshal.
-# Written from the SPEC of the wiring, not from its code. Fixtures and conventions follow tests/test_marshal.sh (identity from
-# QARGI_LEAD) and tests/test_flow.sh (a project with a bare origin and a fake gh). The leases are real (the default ttl is 15
-# minutes, so no lead goes stale during the run); only the verify tests take real time (a suite of about 3 seconds with
-# QARGI_MARSHAL_RENEW_SEC=1 and marshal.lease_minutes 1 minute).
-# Run: tests/test_marshal_flow.sh
 set -u
 cd "$(dirname "$0")/.." || exit 1
 # shellcheck source=hermetic.sh
@@ -34,15 +29,15 @@ commit_on() { # BRANCH FILE: one commit on BRANCH (in a temporary worktree)
   local w; w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R" worktree add -q "$w" "$1"
   echo "$1" > "$w/$2"; git -C "$w" add -A; git -C "$w" commit -q -m "$1 $2"; git -C "$R" worktree remove --force "$w"
 }
-task() { git -C "$R" branch "agent/$1" develop; commit_on "agent/$1" "$1.txt"; }   # a task branch with one commit
-mkfeat() { # NAME LEAD: branch feature/NAME and, for a LEAD, a record led by it, made with the marshal itself (not by the verbs under test)
+task() { git -C "$R" branch "agent/$1" develop; commit_on "agent/$1" "$1.txt"; task_pass "$R" "agent/$1"; }   # a task branch with one commit
+mkfeat() {   # NAME LEAD: branch feature/NAME and, for a LEAD, a record led by it, made with the marshal itself
   git -C "$R" branch "feature/$1" develop
   if [ -n "$2" ]; then "$DA" marshal claim "$1" --as "$2" >/dev/null 2>&1; fi
 }
 ttl() { jq --argjson n "$1" '.marshal.lease_minutes = $n' "$T/c/projects/app.json" > "$T/c/p.tmp" && mv "$T/c/p.tmp" "$T/c/projects/app.json"; }
 tc() { jq --arg c "$1" '.test_command = $c' "$T/c/projects/app.json" > "$T/c/p.tmp" && mv "$T/c/p.tmp" "$T/c/projects/app.json"; }
 
-# --- start: the first wiring assertion (the record the marshal keeps appears with the branch)
+# --- start: the record the marshal keeps appears with the branch
 export QARGI_LEAD=alice
 run $F start w1 --purpose "wire the thing"; rc=$?
 if [ $rc != 0 ]; then no "SPEC start: feature start must still succeed (rc=$rc): $(out)"; exit 1; fi
@@ -66,7 +61,7 @@ QARGI_LEAD=bob run $F sync m1; rc=$?
 [ $rc = 1 ] && grep -q alice <(out) && [ "$(tip feature/m1)" = "$b1" ] && ok "sync: another identity while the lead is LIVE exits 1, names the lead, moves nothing" || no "SPEC sync by non-lead: rc=$rc $(out)"
 run $F sync m1; rc=$?
 [ $rc = 0 ] && [ "$(tip feature/m1)" != "$b1" ] && ok "sync: the lead syncs" || no "sync by the lead: rc=$rc $(out)"
-# an unled record, and a feature without any record (started before the marshal)
+# an unled record, and a feature without any record
 mkfeat m2 alice; "$DA" marshal release m2 --as alice --note n >/dev/null 2>&1
 QARGI_LEAD=bob run $F merge m2 agent/t2; rc=$?
 [ $rc = 0 ] && grep -qi "no lead" "$T/e" && ok "merge: an unled feature merges, with 'no lead' on stderr" || no "SPEC merge, unled: rc=$rc $(out)"
@@ -134,7 +129,7 @@ run $F finish --without-review f1 --plan "$t" --approved "go ahead"; rc=$?
 
 # --- local prepare --base feature/N
 mkfeat p1 alice; mkfeat p2 carol; "$DA" marshal release p2 --as carol --note n >/dev/null 2>&1
-prep() { QARGI_LEAD=$1 "$DA" local prepare --repo "$R" --base "$2" --slug "$3" --scratch "$T/scratch" >"$T/o" 2>"$T/e"; }
+prep() { QARGI_LEAD=$1 "$DA" local prepare --done true --repo "$R" --base "$2" --slug "$3" --scratch "$T/scratch" >"$T/o" 2>"$T/e"; }
 nruns() { find "$T/scratch" -mindepth 1 -maxdepth 1 | wc -l; }
 n0=$(nruns); prep bob feature/p1 pt1; rc=$?
 [ $rc = 1 ] && grep -q alice <(out) && [ "$(nruns)" = "$n0" ] && ok "prepare: refused (exit 1) when another LIVE lead holds the feature; no RUN directory" || no "SPEC prepare by non-lead: rc=$rc runs $n0 -> $(nruns) $(out)"
@@ -146,7 +141,7 @@ prep bob feature/p2 pt3; rc=$?
 prep bob develop pt4; rc=$?
 [ $rc = 0 ] && ! grep -qiw "lead" "$T/e" && ok "prepare: --base develop is unaffected" || no "prepare develop: rc=$rc $(out)"
 
-# --- a feature that does not exist is refused by the gate; start still makes a brand-new one; need_free says how to free a branch
+# --- a feature that does not exist is refused by the gate; start still makes a brand-new one
 run $F merge nosuch-$$ agent/t3; rc=$?
 [ $rc = 1 ] && grep -q "qargi: no feature nosuch-$$ in app (no branch feature/nosuch-$$ and no record)" "$T/e" && ok "gate: a feature without branch and record is refused (exit 1, message shown)" || no "SPEC gate unknown feature: rc=$rc $(out)"
 run $F start brandnew-$$; rc=$?
@@ -176,7 +171,7 @@ EOS
   [ $rc = 0 ] && [ "$(tip "feature/br-$kind")" != "$b" ] && ok "marshal $kind: feature merge still works" || no "SPEC marshal $kind: merge rc=$rc $(out)"
 done
 
-# --- the shared marshal cannot be asked: the flow verbs refuse (exit 3, nothing changes) unless --assume-unreachable-ok, which is audited
+# --- the shared marshal cannot be asked: the flow verbs refuse (exit 3) unless --assume-unreachable-ok, which is audited
 GONE=$T/gone.git; AUD=$S/audit.log
 break_origin() { git -C "$R" remote set-url origin "$GONE"; }
 mend_origin() { git -C "$R" remote set-url origin "$T/origin.git"; }
@@ -191,7 +186,7 @@ b=$(tip feature/un0)
 run $F merge un0 agent/un2 --assume-unreachable-ok; rc=$?
 [ $rc = 0 ] && [ "$(tip feature/un0)" != "$b" ] && ! tail -n +"$((a0 + 1))" "$AUD" | grep -q unreachable-ok && ok "local marshal: the flag is accepted and writes no audit line" || no "local marshal with the flag: rc=$rc $(out)"
 mend_origin
-# switch the project to the shared refs backend the way the owner does, claim with the origin reachable, then lose the origin
+# the switch to the shared refs backend, the way the owner does it
 WORDS="the shared refs are fine for this project"
 run "$DA" marshal enable; tk=$(tokof)
 run "$DA" marshal enable --plan "$tk" --approved "$WORDS"; rc=$?

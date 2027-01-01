@@ -143,7 +143,7 @@ is left out.
 or `unset` is refused with a plan token and takes the owner's words (`repo-path-unapproved`, exit 1); `qargi project init --force` keeps the stored path, and the
 plan of `qargi project attach --force` says that the rules leave the old repository. Without such a rule a moved checkout is a plain command.
 
-The checks (`test_command`, `gates`, `release.test_command`) are compared too. A second project on a repository, stored with other checks, would be a way round
+The checks (`test_command`, `gates`, `release.test_command`, `task_check.sandbox`) are compared too. A second project on a repository, stored with other checks, would be a way round
 the ones the owner approved, so `project init`, `new` and `attach` refuse to store one (`check-answer-unapproved`): store it with the same checks, then change
 them with `project set`, which takes the token and the words. `project set` or `unset` of `repo.path` or `repo` that brings a project with other checks onto the
 repository takes them as well, in one plan with the rule above. Two paths are of one repository when their work trees share the git directory. A path that is no

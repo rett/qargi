@@ -19,7 +19,7 @@ HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE.parent / "lib")]
 REGISTRY = "local-runs.jsonl"
 # prepare only adds to these, or never opens them
-OTHER_RUNS = ("attempts", "runs", REGISTRY, REGISTRY + ".lock", "runs-kept", "runs-archive", "apply", "scrub", "audit.log", "audit.log.lock")
+OTHER_RUNS = ("attempts", "runs", REGISTRY, REGISTRY + ".lock", "runs-kept", "runs-archive", "apply", "scrub", "task-checks", "audit.log", "audit.log.lock")
 
 
 def listing(top, skip=()):

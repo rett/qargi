@@ -151,8 +151,9 @@ class PreparedRequests(unittest.TestCase):
 
     def prepare(self, *args):
         self.sequence += 1
+        done = [] if {"review", "--done"} & set(args) else ["--done", "true"]
         out = self.cmd("local", "prepare", "--repo", self.repo, "--base", "main", "--slug", "fixture-" + str(self.sequence),
-                       "--scratch", self.root, *args)
+                       "--scratch", self.root, *done, *args)
         self.run = Path(next(l[4:] for l in out.splitlines() if l.startswith("RUN=")))
         (self.run / "task.md").write_text("TASK: offline argv\nDONE: true\n")
         self.store = A.Store(self.run)
@@ -197,12 +198,12 @@ class PreparedRequests(unittest.TestCase):
         role.mkdir(parents=True)
         (role / "role.json").write_text('{"class":"write","description":"fixture"}')
         (role / "ROLE.md").write_text("Fixture checker.\n")
-        self.prepare("--role", "checker")
+        self.prepare("--role", "checker", "--done", "true")
         self.assertEqual(self.request()["profile"], "build")
         self.assertEqual(self.argv()[2:], ["--model", "fake-balanced", "--effort", "much"])
         self.answers["profiles"] = {"checker": {"base": "worker", "tier": "deep", "effort": "low"}}
         self.save_answers()
-        self.prepare("--role", "checker")
+        self.prepare("--role", "checker", "--done", "true")
         self.assertEqual(self.request()["profile"], "checker")
         self.assertEqual(self.argv()[2:], ["--model", "fake-deep", "--effort", "little"])
 
@@ -395,7 +396,8 @@ class PreparedRequests(unittest.TestCase):
             self.answers["profiles"] = {"build": entry}
             self.save_answers()
             before = set(self.root.glob("qargi.*"))
-            self.cmd("local", "prepare", "--repo", self.repo, "--base", "main", "--slug", "invalid", "--scratch", self.root, code=2)
+            self.cmd("local", "prepare", "--repo", self.repo, "--base", "main", "--slug", "invalid", "--scratch", self.root,
+                     "--done", "true", code=2)
             self.assertEqual(set(self.root.glob("qargi.*")), before)
         self.answers.pop("profiles")
         self.save_answers()

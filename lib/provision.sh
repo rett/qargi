@@ -205,6 +205,11 @@ canonise() {
   done
 }
 
+# after ant apply: the resources are there, so an error says so
+half_done() {
+  fail "$1. The cloud resources of $NAME exist (the deployment ${dep:-is not named in $LOCK}), but this apply stopped before it registered $NAME. Plan and apply it again: that goes on with what exists"
+}
+
 case $verb in
   plan)
     render
@@ -233,19 +238,19 @@ case $verb in
       (cd "$W" && ant apply --yes --lock-file "$LOCK" "${FILES[@]}") || die "ant apply failed"
     fi
     key() { jq -r --arg k "$1" '.resources | to_entries[] | select(.key|test($k)) | .value.id' "$LOCK" | head -1; }
+    dep=$(key 'deployment-standby')
     if [ -n "$ENVID" ]; then
-      cur=$(ant beta:environments retrieve --environment-id "$ENVID" </dev/null 2>/dev/null) || die "cannot read the shared environment $ENVID"
+      cur=$(ant beta:environments retrieve --environment-id "$ENVID" </dev/null 2>/dev/null) || half_done "cannot read the shared environment $ENVID"
       cur=$(jq -c '.config' <<<"$cur")
       lst() { printf '%s' "$1" | xargs -r -n1 2>/dev/null | jq -R . | jq -sc 'unique'; }
       new=$(jq -c --argjson a "$(lst "$ENV_APT")" --argjson p "$(lst "$ENV_PIP")" --argjson g "$(lst "$ENV_GO")" \
         '.packages.apt = ((.packages.apt // []) + $a | unique) | .packages.pip = ((.packages.pip // []) + $p | unique) | .packages.go = ((.packages.go // []) + $g | unique)' <<<"$cur")
       if [ "$new" != "$(jq -c . <<<"$cur")" ]; then
         ant beta:environments update --environment-id "$ENVID" --config "$new" </dev/null >/dev/null 2>&1 \
-          || die "could not add the packages to the shared environment $ENVID"
+          || half_done "could not add the packages to the shared environment $ENVID"
       fi
     fi
-    dep=$(key 'deployment-standby')
-    [ -n "$dep" ] || die "deployment id not found in $LOCK"
+    [ -n "$dep" ] || half_done "deployment id not found in $LOCK"
     store=$MEMID; refstore=$REFID
     newstores=
     if [ -z "$store" ]; then store=$(key 'memory_store-recipes'); newstores=1; fi
@@ -256,7 +261,7 @@ case $verb in
         {type:"memory_store", memory_store_id:$r, access:"read_write", instructions:"Recipes: verified how-to facts. Read README.md first, load what the task needs. Write only under roles/<role>/."},
         {type:"memory_store", memory_store_id:$f, access:"read_only", instructions:"Development reference (rules, workflow, conventions, architecture). Read README.md first, then load only what the task needs. Read-only."}]')
       ant beta:deployments update --deployment-id "$dep" --resource "$arr" >/dev/null 2>&1 \
-        || die "could not set the stores' access on the deployment; fix it before running a session"
+        || half_done "could not set the stores' access on the deployment; fix it before running a session"
     fi
     if [ -f "$PCFG" ]; then
       [ "$(jq -r '.memory.memory_store // ""' "$PCFG")" = "$store" ] || store_id memory_store "$store"

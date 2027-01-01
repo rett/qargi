@@ -1,10 +1,6 @@
 #!/usr/bin/env bash
-# verify.environment in the flow verbs (lib/gitflow.sh, feature.sh, release.sh; the launcher is lib/suite_env.py): `feature verify` and `release verify`
-# run the suite, or each gate, through the launcher when the answer is set and exactly as before when it is off or null; the refusal codes of the attempt,
-# the per-run waiver (token, the owner's words, audit line, record), the suite record and its staleness, and an answers file that was edited by hand.
-# systemd-run is a stand-in (tests/fixtures/fake-systemd-run) except in the last case, which uses the real one where it works and otherwise prints an
-# `expected:` line. Scratch homes only; the real ~/.qargi is never touched.
-# Run: tests/test_suite_env_flow.sh
+# verify.environment in the flow verbs: `feature verify` and `release verify` run the suite, or each gate, through the launcher (lib/suite_env.py) when
+# the answer is set.
 set -u
 cd "$(dirname "$0")/.." || exit 1
 # shellcheck source=hermetic.sh
@@ -22,7 +18,7 @@ git -C "$R" add -A && git -C "$R" commit -q -m one && git -C "$R" branch develop
 git -C "$R" checkout -q -b parked
 P=$T/c/projects/app.json
 $DA project template app | jq --arg p "$R" '.repo.url = "https://github.com/acme/app" | .repo.path = $p | .test_command = "true"' > "$P"
-# a verb run from below the directory of a member's run is a member run, where the waiver refuses: the verbs run from the scratch directory, outside any run
+# a verb run from below a member's run directory is a member run, where the waiver refuses
 cd "$T" || exit 1
 F="$DA feature"; REL="$DA release"
 FREC=$T/s/releases/app-feature_f.json; DREC=$T/s/releases/app-develop.json
@@ -37,7 +33,7 @@ fake
 run() { "$@" >"$T/o" 2>"$T/e"; rc=$?; }
 saw() { out | grep -qE -- "$1"; }
 setcmd() { jq --arg c "$1" '.test_command = $c' "$P" > "$P.new" && mv "$P.new" "$P"; }
-# the declaration as `project set` leaves it: in the answers, and the same one as the accepted declaration in the state (T2's job; written here by hand)
+# the declaration as `project set` leaves it: in the answers, and as the accepted declaration in the state
 setenv() {
   jq --argjson d "$1" '.verify = {environment: $d}' "$P" > "$P.new" && mv "$P.new" "$P"
   python3 -I "$SE" approved set app "$1" --by test --state "$T/s" >/dev/null
@@ -45,19 +41,13 @@ setenv() {
 unsetenv() { jq 'del(.verify)' "$P" > "$P.new" && mv "$P.new" "$P"; python3 -I "$SE" approved set app null --by test --state "$T/s" >/dev/null; }
 rawenv() { jq --argjson d "$1" '.verify = {environment: $d}' "$P" > "$P.new" && mv "$P.new" "$P"; }   # a hand edit of the answers file only
 calls() { grep -c "^argv-ok" "$T/fakelog" 2>/dev/null || true; }
-# the number of entries in the history of the runs: a run the launcher refused is no run, so no refusal adds one (not even an interrupted one)
+# a run the launcher refused is no run, so no refusal adds an entry to the history
 hcount() { if [ -f "$T/s/history/app.jsonl" ]; then wc -l < "$T/s/history/app.jsonl"; else echo 0; fi; }
 reset() { rm -f "$T/ran" "$T/fakelog" "$FREC" "$DREC"; }
 setcmd "echo suite-ran; touch $T/ran"
 $F start f >/dev/null 2>&1
 
-# offscen: the verbs with the setting off, run in order and printed normalised (a sha, the scratch directory, the times). tests/fixtures/suite-env-off.golden is
-# what the tree before verify.environment printed for it (the tree at 791595a1, before the flow verbs used the launcher); this tree must print the same, byte for byte.
-# The differences are the state listing at its end: the history of the runs (history/PROJECT.jsonl and suite-logs/runs/, lib/history.py) and the queue of the whole-suite runs
-# (suite-queue/ and its lock file, lib/suite_queue.py) and the directories of the skip reports (suite-logs/*.skips) are new, added to the listing by hand, and so is the line `expected length:` of the two verify verbs (unknown for the first
-# run; after it a guess from the passes there are, each of less than a minute), and so are the notes `review: ...` of feature verify and status and the lines of status on develop inside
-# each feature that holds a pass (lib/feature.sh review_note, develop_inside_lines).
-# OFF_GOLDEN_WRITE=FILE OFF_GOLDEN_ONLY=1 writes the file from the tree under test: only a deliberate change of what the verbs print with the setting off may do that.
+# the verbs with the setting off, printed normalised, are what tests/fixtures/suite-env-off.golden holds
 offscen() {
   say() { echo "### $*"; "$DA" "$@" 2>&1; echo "rc=$?"; }
   setcmd "echo suite-ran; touch $T/ran"; reset
@@ -68,7 +58,7 @@ offscen() {
   echo "### records"; jq -S 'del(.at, .seconds)' "$FREC" "$DREC"
   echo "### state"; (cd "$T/s" && find . -mindepth 1 -maxdepth 2 | sort | grep -v -e '^./audit' -e '^./ref-journal' -e '^./marshal' -e '^./locks' -e '^./leases')
 }
-# The line `runs of this head` of feature status (the history again) is new too.
+
 offnorm() { sed -e '/^  lead: /d' -e "s#$T#TMP#g" -e 's/[0-9a-f]\{7,40\}/SHA/g' -e 's/ran [0-9TZ:-]*/ran AT/g' -e 's/took [0-9][0-9]*s/took Ns/g' -e 's/([0-9][0-9]*s)/(Ns)/g'; }
 if [ -n "${OFF_GOLDEN_WRITE:-}" ]; then offscen 2>&1 | offnorm > "$OFF_GOLDEN_WRITE"; [ -z "${OFF_GOLDEN_ONLY:-}" ] || exit 0; fi
 if [ -z "${OFF_GOLDEN_ONLY:-}" ]; then
@@ -77,7 +67,7 @@ if [ -z "${OFF_GOLDEN_ONLY:-}" ]; then
   else no "off: differs from the tree before verify.environment: $(head -30 "$T/off.diff")"; fi
 fi
 
-# --- 1. off (unset, then null): the suite runs as it always did, and nothing of the launcher is seen
+# --- off (unset, then null): nothing of the launcher is seen
 setcmd "cat /proc/\$PPID/comm > $T/ppid; echo suite-ran; touch $T/ran"
 reset; run $F verify f
 [ "$rc" = 0 ] && saw '^full suite: pass at ' && ! saw 'verify.environment' && [ -f "$T/ran" ] && ok "off (unset): the suite runs and the verdict line is the old one" || no "off: rc=$rc: $(out)"
@@ -93,7 +83,7 @@ reset; run $F verify f
 run $F status f
 [ "$rc" = 0 ] && saw 'full suite: pass at this head' && ! saw 'verify.environment' && ! saw 'why:' && ok "off: status says nothing of verify.environment" || no "off status: $(out)"
 
-# --- 2. the four codes of the cpu part: nothing runs, nothing is recorded, a token follows
+# --- the four codes of the cpu part: nothing runs, nothing is recorded, a token follows
 setcmd "echo suite-ran; touch $T/ran"
 setenv '{"cpu_quota":"max"}'
 mode ok
@@ -120,7 +110,7 @@ PATH=$T/farm; export PATH; reset; run $F verify f; nofake; fake
 mode nouser; run $F verify f
 saw 'qargi: verify-env-cpu-no-user-manager: cpu: ' && saw -- '--waive-environment cpu --plan [0-9a-f]{12} --approved' && ok "a refusal names the code, the part, what was found and the waiver command" || no "refusal text: $(out)"
 
-# --- 3. the waiver: refused parts only, the owner's words, a token for exactly those parts
+# --- the waiver: refused parts only, the owner's words, a token for exactly those parts
 tok=$(tokof "$(out)")
 reset; run $F verify f --waive-environment cpu
 [ "$rc" = 1 ] && saw 'verify-env-waive-unapproved' && saw '^plan token: ' && [ ! -f "$T/ran" ] && [ ! -f "$FREC" ] && ok "a waiver without --plan and --approved is refused" || no "waive no words: rc=$rc: $(out)"
@@ -151,8 +141,7 @@ run $F status f
 [ "$rc" = 0 ] && saw 'full suite: pass at this head' && saw 'verify.environment: cpu waived-failed \(verify-env-cpu-no-user-manager\)' && ok "status shows the waiver again" || no "status waiver: $(out)"
 run $F finish --without-review f
 [ "$rc" = 0 ] && saw '^plan token: ' && saw 'verify.environment: cpu waived-failed' && ok "a waived run satisfies finish, and the finish plan shows the waiver again" || no "finish plan: rc=$rc: $(out)"
-# a token is good for one run: the same --plan and --approved at the same head are refused (nothing runs, nothing is audited), the refusal of the attempt prints the next
-# token, and the retry takes that one
+# a token is good for one run; the refusal of the second attempt prints the next token
 reset; na=$(grep -c 'verify:environment-waived' "$T/s/audit.log")
 run $F verify f --waive-environment cpu --plan "$tok" --approved "the owner said run it without the scope"
 tokb=$(tokof "$(out)")
@@ -163,11 +152,11 @@ run $F verify f --waive-environment cpu --plan "$tokb" --approved "the owner sai
 reset; run $F verify f --waive-environment cpu --plan "$tokb" --approved "the owner said so again"
 [ "$rc" = 1 ] && saw 'verify-env-waive-used' && [ ! -f "$T/ran" ] && ok "and that token is spent too" || no "third use: rc=$rc: $(out)"
 # the token is of this head: a feature that moved needs a new refusal
-git -C "$R" branch -q agent/x develop; w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R" worktree add -q "$w" agent/x; echo x > "$w/x.txt"; git -C "$w" add -A; git -C "$w" commit -q -m x; git -C "$R" worktree remove --force "$w"
+git -C "$R" branch -q agent/x develop; w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R" worktree add -q "$w" agent/x; echo x > "$w/x.txt"; git -C "$w" add -A; git -C "$w" commit -q -m x; git -C "$R" worktree remove --force "$w"; task_pass "$R" agent/x
 $F merge f agent/x >/dev/null 2>&1
 run $F verify f --waive-environment cpu --plan "$tok" --approved "the owner said run it without the scope"
 [ "$rc" = 1 ] && saw 'verify-env-waive-unapproved' && ok "the token of an earlier head does not cover the new one" || no "old token: rc=$rc: $(out)"
-# a waiver stands on a refusal: with cpu_quota null the attempt passes and refuses nothing, so no token is printed and no waiver is accepted; a part that is off is no part to waive
+# a waiver stands on a refusal: nothing refused, or a part that is off, is no part to waive
 setenv '{"cpu_quota":null}'
 reset; run $F verify f --waive-environment fds
 [ "$rc" = 1 ] && saw 'verify-env-waive-unapproved' && saw 'refused no part' && ! saw 'plan token' && [ ! -f "$FREC" ] && [ ! -f "$T/ran" ] && ok "a waiver when the attempt refused nothing is refused and prints no token" || no "waive nothing refused: rc=$rc: $(out)"
@@ -175,7 +164,7 @@ run $F verify f --waive-environment fds --plan 000000000000 --approved "owner wo
 [ "$rc" = 1 ] && saw 'verify-env-waive-unapproved' && ! saw 'plan token' && [ ! -f "$FREC" ] && [ ! -f "$T/ran" ] && ok "with a token and words too: no refusal printed that token" || no "waive nothing refused 2: rc=$rc: $(out)"
 run $F verify f --waive-environment cpu --plan 000000000000 --approved "owner words"
 [ "$rc" = 1 ] && saw 'verify-env-waive-unknown' && saw 'cpu is off' && ! saw 'plan token' && [ ! -f "$FREC" ] && ok "a part that is off (cpu with cpu_quota null) cannot be waived" || no "waive off part: rc=$rc: $(out)"
-# a waiver is the owner's: in a member run (the marked environment, or a directory of a run) --waive-environment with --approved is refused before anything is made, and the same call outside it runs
+# a waiver is the owner's: in a member run it is refused before anything is made
 setenv '{"cpu_quota":"max"}'; mode nouser
 reset; run $F verify f
 tokm=$(tokof "$(out)"); na=$(grep -c 'verify:environment-waived' "$T/s/audit.log")
@@ -193,9 +182,7 @@ run $F verify f --waive-environment cpu --plan x --approved y
 run $F status f --waive-environment cpu
 [ "$rc" = 2 ] && saw 'belongs to feature verify' && ok "--waive-environment is for verify only" || no "waive on status: rc=$rc $(out)"
 
-# --- 3b. the claim of a waiver comes first, and a deleted claim file does not make its token good again
-# a second verify that holds the same token and loses the claim (planted during the launcher's attempt, which comes after the token was read and before the claim)
-# runs nothing and touches nothing: not the log, not the reports of the winner, not the audit log
+# --- the claim of a waiver comes first, and a deleted claim file does not make its token good again
 setenv '{"cpu_quota":"max"}'; mode nouser
 WD=$T/s/verify-env-waivers
 reset; run $F verify f; tokr=$(tokof "$(out)")
@@ -220,7 +207,7 @@ for t in "$tokr" "$tokr2"; do
   [ "$rc" = 1 ] && saw 'verify-env-waive-used' && [ ! -f "$T/ran" ] && [ ! -f "$FREC" ] && ok "a deleted claim file does not make a spent token good again ($t)" || no "reopened $t: rc=$rc: $(out)"
 done
 tokr3=$(tokof "$(out)"); [ -n "$tokr3" ] && [ "$tokr3" != "$tokr" ] && [ "$tokr3" != "$tokr2" ] && ok "and the refusal prints the next token" || no "next token: $(out)"
-# a count that is no number cannot tell a spent token from a new one: refused, with the code of its own
+# a count that is no number cannot tell a spent token from a new one
 cp "$WD/$key.count" "$T/count.keep"; echo abc > "$WD/$key.count"
 reset; run $F verify f --waive-environment cpu --plan "$tokr3" --approved "the owner said so"
 [ "$rc" = 1 ] && saw 'verify-env-waiver-dir' && saw 'does not hold a number' && [ ! -f "$T/ran" ] && [ ! -f "$FREC" ] && ok "a count that is not a number is refused as verify-env-waiver-dir" || no "bad count: rc=$rc: $(out)"
@@ -232,7 +219,7 @@ reset; run $F verify f --waive-environment cpu --plan "$tokr4" --approved "the o
 [ "$rc" = 1 ] && saw 'verify-env-waiver-dir' && ! saw 'verify-env-no-log' && saw 'cannot be made' && [ ! -f "$T/ran" ] && [ ! -f "$FREC" ] && ok "a waivers directory that cannot be made is verify-env-waiver-dir, and nothing ran" || no "waiver dir: rc=$rc: $(out)"
 rm -f "$WD"; mv "$WD.keep" "$WD"; unsetenv
 
-# --- 4. a passing run through the launcher (no scope: cpu_quota null), the environment the suite sees, the record, and staleness
+# --- a passing run through the launcher (cpu_quota null: no scope), the environment the suite sees, the record, and staleness
 setcmd "echo \"PARENT=\$(cat /proc/\$PPID/comm)\" > $T/seen; echo \"LEAK=\${LEAK-unset} VERIFY_X=\${VERIFY_X-unset} LANG=\${LANG-unset} OTHER=\${OTHER-unset}\" >> $T/seen; FDS=; for f in /proc/\$\$/fd/*; do [ -e \"\$f\" ] && FDS=\"\$FDS \${f##*/}\"; done; echo \"FDS=\${FDS# }\" >> $T/seen; echo \"IN=\$(readlink /proc/\$\$/fd/0)\" >> $T/seen; echo suite-ran; touch $T/ran"
 setenv '{"cpu_quota":null,"env_pass":["LANG"],"env_set":{"VERIFY_X":"1"}}'
 reset; LEAK=secret run $F verify f
@@ -262,7 +249,7 @@ saw 'why: the last run used verify.environment [0-9a-f]{12}, the answers now giv
 reset; run $F verify f
 [ "$rc" = 0 ] && [ "$(jq -S -c 'del(.at, .seconds) | keys' "$FREC")" = '["command","mode","result","run","sha","tree"]' ] && run $F finish --without-review f && [ "$rc" = 0 ] && ok "verified with the setting off again: the record is the old one and finish plans" || no "off again: rc=$rc $(out)"
 
-# the launcher puts GIT_NO_REPLACE_OBJECTS=1 in every environment it builds; a declaration that sets it to another value or passes it is overridden, and the launcher's warning says so once
+# the launcher puts GIT_NO_REPLACE_OBJECTS=1 in every environment it builds, whatever the declaration says
 C4=$(jq -r .test_command "$P")
 setcmd "echo \"REPLACE=\${GIT_NO_REPLACE_OBJECTS-unset}\" > $T/seen2; echo suite-ran; touch $T/ran"
 setenv '{"cpu_quota":null}'
@@ -279,7 +266,7 @@ for d in '{"cpu_quota":null,"env_set":{"GIT_NO_REPLACE_OBJECTS":"0"}}' '{"cpu_qu
 done
 unsetenv; setcmd "$C4"
 
-# --- 5. an answers file edited by hand (revision 3): refused at verify and finish, reported by status, and a raised launcher version is no edit
+# --- an answers file edited by hand: refused at verify and finish, reported by status
 setenv '{"cpu_quota":null}'
 reset; run $F verify f
 [ "$rc" = 0 ] && ok "(setup) a run with the declaration on" || no "setup: $(out)"
@@ -333,7 +320,7 @@ reset; run $D2 feature verify f
 [ "$rc" = 0 ] && ok "a verify with the new launcher version runs" || no "launcher version verify: $(out)"
 unsetenv
 
-# --- 6. gates go through the launcher, one report each, merged into the record
+# --- gates go through the launcher, one report each, merged into the record
 setenv '{"cpu_quota":null}'
 jq --argjson g '[{"name":"one","tier":"feature","command":"echo g1; touch '"$T"'/g1"},{"name":"two","tier":"feature","command":"echo g2; touch '"$T"'/g2"}]' '.gates = $g' "$P" > "$P.new" && mv "$P.new" "$P"
 rm -f "$T/g1" "$T/g2" "$FREC"; run $F verify f
@@ -343,7 +330,7 @@ jq --argjson g '[{"name":"one","tier":"feature","command":"exit 3"},{"name":"two
 rm -f "$T/g2" "$FREC"; run $F verify f
 [ "$rc" = 1 ] && [ ! -f "$T/g2" ] && [ "$(jq -r '.result' "$FREC")" = fail ] && saw 'failing gate: one' && ok "a failing gate is a fail of the suite, and the next gate is not run" || no "gate fail: rc=$rc $(out)"
 jq 'del(.gates)' "$P" > "$P.new" && mv "$P.new" "$P"; unsetenv
-# a record is written only on the reports of the launcher, and only when they agree on the declaration and the launcher: the second gate edits the first one's report
+# the reports must agree on the declaration and the launcher: the second gate edits the first one's
 ENVD=$T/s/suite-logs/app.feature-f.env; setenv '{"cpu_quota":null}'
 for edit in '.id = "deadbeefdead"' '.launcher = 99'; do
   jq --arg c "jq '$edit' $ENVD/gate-000.json > $ENVD/t.new && mv $ENVD/t.new $ENVD/gate-000.json" --argjson g '[{"name":"one","tier":"feature","command":"true"}]' '.gates = ($g + [{"name":"two","tier":"feature","command":$c}])' "$P" > "$P.new" && mv "$P.new" "$P"
@@ -354,13 +341,13 @@ jq 'del(.gates)' "$P" > "$P.new" && mv "$P.new" "$P"; unsetenv
 ( export SUITE_ENV='{}' SUITE_ENV_ID=abc; ENV_DIR=$T/noreports; mkdir -p "$ENV_DIR"; eval "$(sed -n '/^suite_env_record() {/,/^}/p' "$ROOT/lib/gitflow.sh")";suite_env_record > "$T/o" 2> "$T/e" ); rc=$?
 [ "$rc" != 0 ] && [ ! -s "$T/o" ] && grep -q 'no launcher report' "$T/e" && ok "with the setting on and no report of the launcher there is no environment member to record" || no "no report: rc=$rc $(out)"
 
-# --- 7. a log that cannot be made is a refusal with the setting on and nothing new with it off
+# --- a log that cannot be made is a refusal with the setting on
 setcmd "echo suite-ran; touch $T/ran"
 mv "$T/s/suite-logs" "$T/s/suite-logs.keep"; : > "$T/s/suite-logs"
 setenv '{"cpu_quota":null}'
 reset; run $F verify f
 [ "$rc" = 1 ] && saw 'verify-env-no-log' && [ ! -f "$T/ran" ] && [ ! -f "$FREC" ] && ok "verify-env-no-log: with the setting on a suite log that cannot be created refuses" || no "no log on: rc=$rc $(out)"
-# under a waiver the claim comes before the log is made, so a log that cannot be made stops a run whose token is spent and audited: the message says so
+# the claim comes before the log is made: the message says that the token is spent and audited
 setenv '{"cpu_quota":"max"}'
 mode nouser; reset; run $F verify f; tokl=$(tokof "$(out)")
 na=$(grep -c 'verify:environment-waived' "$T/s/audit.log")
@@ -375,7 +362,7 @@ reset; run $F verify f
 [ "$rc" = 0 ] && [ -f "$T/ran" ] && ok "with the setting off a missing log directory changes nothing (the suite runs without a log)" || no "no log off: rc=$rc $(out)"
 rm -f "$T/s/suite-logs"; mv "$T/s/suite-logs.keep" "$T/s/suite-logs"
 
-# --- 8. release verify: the same seam, the same waiver
+# --- release verify: the same seam, the same waiver
 setenv '{"cpu_quota":"max"}'
 mode nouser; reset; run $REL verify 0.2.0
 [ "$rc" = 1 ] && saw 'verify-env-cpu-no-user-manager' && saw -- 'release verify 0.2.0 --waive-environment cpu --plan' && [ ! -f "$T/ran" ] && [ ! -f "$DREC" ] && ok "release verify: the attempt refuses with the code and the release waiver command" || no "release refuse: rc=$rc $(out)"
@@ -394,8 +381,7 @@ run $REL status 0.2.0
 reset; run $REL verify 0.2.0
 [ "$rc" = 0 ] && [ "$(jq -S -c 'del(.at, .seconds) | keys' "$DREC")" = '["command","mode","result","run","sha","tree"]' ] && ok "release verify with the setting off writes the old record" || no "release off: rc=$rc $(out)"
 
-# a refusal of the verb's own pre-run checks (--strict with a CI job that matches no gate) comes before the claim of the waiver: the token is not spent, nothing is
-# written to the waiver directory and no audit line says a waiver was made for a run that never ran
+# a refusal of the verb's own pre-run checks (--strict) comes before the claim of the waiver: the token is not spent
 setenv '{"cpu_quota":"max"}'; mode nouser
 dev0=$(git -C "$R" rev-parse develop)
 ix=$T/ci-index; wf=$(printf 'name: CI\non: [push]\njobs:\n  deploy:\n    runs-on: ubuntu-latest\n' | git -C "$R" hash-object -w --stdin)
@@ -413,12 +399,12 @@ reset; run $REL verify 0.2.0 --waive-environment cpu --plan "$tokc" --approved "
   && ok "and the same token still runs once the refusal is out of the way, with one audit line" || no "token after the strict refusal: rc=$rc $(out)"
 git -C "$R" update-ref refs/heads/develop "$dev0"; unsetenv
 
-# --- 9. the real scope, where systemd-run makes one (systemd 254 or newer); otherwise an expected line
+# --- the real scope, where systemd-run makes one (systemd 254 or newer)
 real=$(PATH=$PATH_PLAIN command -v systemd-run || true)
 rv=0; [ -n "$real" ] && rv=$("$real" --version 2>/dev/null | sed -n '1s/^systemd \([0-9]*\).*/\1/p')
 if [ -n "$real" ] && [ "${rv:-0}" -ge 254 ] && "$real" --user --scope --quiet --collect -p CPUQuota=200% -- true >/dev/null 2>&1; then
   nofake
-  # M1: the cpu.max files under app.slice are the same before and during the run (the controller is switched on only for our own slice)
+  # the cpu controller is switched on only for our own slice: the cpu.max files under app.slice stay the same
   cg=$(sed -n 's/^0:://p' /proc/self/cgroup); app=''; case $cg in *app.slice*) app=/sys/fs/cgroup${cg%%/app.slice*}/app.slice;; esac
   cpumax_files() { [ -z "$app" ] || find "$app" -name cpu.max 2>/dev/null | sort; }
   cpumax_files > "$T/cpumax.before"
@@ -443,8 +429,7 @@ if [ -n "$real" ] && [ "${rv:-0}" -ge 254 ] && "$real" --user --scope --quiet --
   chmod +x "$T/flaky/systemd-run"
   reset; PATH=$T/flaky:$PATH_PLAIN; export PATH; run $F verify f; nofake
   [ "$rc" = 1 ] && saw 'verify-env-cpu-no-user-manager' && saw 'left no report' && [ ! -f "$FREC" ] && ! saw '^full suite: fail' && ok "a scope that fails after a passing attempt is verify-env-cpu-no-user-manager, no record, never a fail" || no "flaky: rc=$rc $(out)"
-  # the attempt passes and the run is then refused (the second call of systemd-run asks for another quota than the declared one, so the read-back in the scope refuses):
-  # the refusal prints the token the message promises, for the refused part, and the retry takes it: the attempt passes, so the waiver is of a part nothing refused this time
+  # the second call of systemd-run asks for another quota than the declared one, so the read-back in the scope refuses: that refusal prints a token too
   setenv '{"cpu_quota":"200%"}'
   mkdir -p "$T/tamper"; rm -f "$T/tamper/n"
   cat > "$T/tamper/systemd-run" <<EOF
@@ -472,9 +457,7 @@ else
   echo "expected: no real user scope here (systemd-run ${rv:-absent}, needs --user --scope to work on 254 or newer): the real-scope cases did not run"
 fi
 
-# two verifies of the same name share one directory for the reports of the launcher, and the second would delete the first's: with the setting on a second verify of
-# a name whose first is alive is refused before anything is made (no run, no waiver spent, the first's reports and busy mark untouched); a dead pid, another name
-# and the setting off are not refused
+# two verifies of one name share the directory of the launcher's reports, and the second would delete the first's: it is refused before anything is made
 fake; mode ok; setenv '{"cpu_quota":null}'; setcmd "echo suite-ran; touch $T/ran"
 mkdir -p "$T/s/busy" "$T/s/suite-logs/app.feature-f.env" "$T/s/suite-logs/app.release-0.2.0.env"
 echo first > "$T/s/suite-logs/app.feature-f.env/gate.json"; echo first > "$T/s/suite-logs/app.release-0.2.0.env/gate.json"

@@ -1,9 +1,6 @@
 #!/usr/bin/env bash
-# The enabled set of runtimes of a project and its gate (the first task of the runtime-per-profile design): a project runs its members on its
-# own runtime and on the extra runtimes of models.extra_runtimes.local, each approved with `qargi provider enable PROJECT --runtime NAME` (a plan,
-# a token and the owner's words); a read-only role needs the barrier of its own runtime, and the acceptance of the project's runtime does not count
-# for an extra one; a profile may name one of them. Hermetic and offline: a copy of the tool holds the fake runtimes (tests/fakeprov.sh), so the
-# shipped definitions are never changed, and the sign-in of a fake runtime is a file of the test's own home. Run: tests/test_runtime_enable.sh
+# The enabled set of runtimes of a project and its gate: members run on the project's own runtime and on those of models.extra_runtimes.local, each
+# approved with `qargi provider enable PROJECT --runtime NAME`.
 set -u
 cd "$(dirname "$0")/.." || exit 1
 # shellcheck source=hermetic.sh
@@ -24,7 +21,7 @@ DA=$TOOL/bin/qargi
 # shellcheck source=fakeprov.sh
 . tests/fakeprov.sh
 # fakecx: the codex definition under another name (partial barrier, reads not confined); fakeyes: a barrier that holds; fakeno: none; fakeconf: its
-# reads are confined (the claim of the definition); each has its sign-in under the test's home, outside any directory of a user's own sessions
+# reads are confined
 BARRIER() { printf '.capabilities.read_only_barrier |= (.value = "%s" | .verified_on = "2026-11-11")' "$1"; }
 fake_command_runtime "$SRC" "$TOOL" fakecx
 fake_command_runtime "$SRC" "$TOOL" fakeyes "$(BARRIER yes)"
@@ -44,7 +41,7 @@ mkproj() { # NAME PROVIDER-JSON [EXTRAS-JSON]: stored answers with a repository 
 CC='{"local":"claude-code","cloud":"claude-platform"}'
 ACC='{"by":"me","at":"2026-11-11T12:00:00Z","reason":"the owner said so"}'
 
-# --- no extras: project validate of a project without them is what it was before the design (the fixture was recorded from the head before it)
+# --- project validate of a project without extras is what the fixture holds
 for f in project project-command; do
   out=$({ "$DA" project validate "$SRC/tests/fixtures/runtime-no-extras/$f.json" 2>&1; echo "exit $?"; })
   [ "$out" = "$(cat "$SRC/tests/fixtures/runtime-no-extras/validate-$f.golden")" ] && ok "no extras: project validate of $f.json is as recorded" || no "no extras: validate of $f.json changed: $out"
@@ -140,7 +137,7 @@ out=$("$DA" provider reads-warning nosuch 2>&1); rc=$?
 
 # --- provider enable|disable PROJECT --runtime NAME: the plan, the token, the approval
 ok() { echo "ok $1"; }            # the named cases below print `ok NAME`
-EN() { (cd "$T" && "$DA" provider enable "$@"); }      # not from inside a run directory: a member run stores no acknowledgement
+EN() { (cd "$T" && "$DA" provider enable "$@"); }   # not from inside a run directory: a member run stores no acknowledgement
 tokof_() { sed -n 's/^plan token: \([0-9a-f]*\).*/\1/p' <<<"$1"; }
 answers_of() { jq -c '.models.extra_runtimes // "none"' "$T/c/projects/$1.json"; }
 nlines() { local n; n=$(grep -c "provider:$1" "$T/s/audit.log" 2>/dev/null); echo "${n:-0}"; }
@@ -172,7 +169,7 @@ grep -q '^tool packs of role build: kb (project-role), notes (user)$' <<<"$out2"
 rm -f "$T/c/packs/links.json"
 out=$(EN en1 --runtime fakecx 2>&1); etok=$(tokof_ "$out")
 
-# approvals: the phrase is the owner's words
+# the phrase is the owner's words
 EN en1 --runtime fakecx --plan wrong --approved "go ahead, reads are not confined" >"$T/o" 2>"$T/e"; rc=$?
 { [ "$rc" = 1 ] && grep -q 'qargi-refusal/1' "$T/e" && grep -q '"code":"plan-stale"' "$T/e" && [ "$(answers_of en1)" = '"none"' ]; } && ok "a wrong token is plan-stale and stores nothing" || no "wrong token: rc=$rc $(cat "$T/e")"
 EN en1 --runtime fakecx --approved "go" >"$T/o" 2>"$T/e"; rc=$?
@@ -183,7 +180,7 @@ EN en1 --runtime fakecx --plan "$etok" --approved "go ahead" >"$T/o" 2>"$T/e"; r
 EN en1 --runtime fakecx --plan "$etok" --approved "all threads are not confined, they said" >"$T/o" 2>"$T/e"; rc=$?
 { [ "$rc" = 1 ] && grep -q '"code":"runtime-reads-unacknowledged"' "$T/e" && [ "$(answers_of en1)" = '"none"' ] && [ "$(nlines enable)" = 0 ]; } \
   && ok "reads-phrase-as-words: 'threads are not confined' does not carry the phrase (runtime-reads-unacknowledged, nothing stored)" || no "threads: rc=$rc $(cat "$T/e")"
-# a hyphen is part of a word: the phrase inside a longer hyphenated word is not carried, as it is not inside a longer word
+# a hyphen is part of a word: a phrase inside a longer word is not carried
 for words in "xreads are not confined" "x-reads are not confined" "reads are not confined-x" "reads are not confined_x" "pre-reads are not confined, they said"; do
   EN en1 --runtime fakecx --plan "$etok" --approved "$words" >"$T/o" 2>"$T/e"; rc=$?
   { [ "$rc" = 1 ] && grep -q '"code":"runtime-reads-unacknowledged"' "$T/e" && [ "$(answers_of en1)" = '"none"' ] && [ "$(nlines enable)" = 0 ]; } \
@@ -293,7 +290,7 @@ jq '.models.extra_runtimes = {local: ["fakecx"]}' "$T/before.json" > "$T/new.jso
 [ "$rc" -le 2 ] && ok "unset of an answer that is not there changes nothing" || no "unset: rc=$rc"
 python3 -I "$TOOL/lib/gated_answers.py" store en6 models.extra_runtimes '["fakecx"]' --conf "$T/c" >/dev/null 2>&1 && no "gated_answers stored a path it was not given" || ok "gated_answers stores models.extra_runtimes.local and no other path of it"
 
-# project validate: the shape of the answer is checked, what can change outside the answers is a finding
+# what can change outside the answers is a finding, not a fault of the shape
 vproj() { # NAME EXTRAS-JSON
   mkproj "$1" "$CC" "$2"
 }
@@ -311,11 +308,10 @@ out=$("$DA" project validate f1 2>&1); rc=$?
   && grep -q "^finding: models.extra_runtimes.local 'draftcx' cannot be used: not-sealed" <<<"$out" && ! grep -q "'fakecx'" <<<"$out"; } && ok "an extra that is unknown, in-session, not local or unsealed is a finding, and a usable one is none" || no "findings: rc=$rc $out"
 
 # --- a read-only local run of an extra runtime: the acceptance recorded for the project's own runtime does not count for it
-# (the verb passes the project's own runtime until it takes a profile's runtime, so these calls name the runtime as that change will)
 HOOK='{"input":"json-stdin","tool_pointer":"/event/tool","command_pointer":"/event/args/cmd","cwd_pointer":"/workdir","path_pointers":{"write":["/event/args/target"],"read":["/event/args/target"]},
   "tool_names":{"shell":["run_shell"],"write":["patch_file"],"read":["open_file"]},"deny":{"exit":2,"stream":"stderr"},"allow":{"exit":0}}'
-export PATH=$TOOL/stubs:$PATH          # the stubs are found by name, as a runtime's command is
-# the shipped codex hides /dev from its member's commands, and this test's directory may lie there (a TMPDIR under /dev/shm): the fakes hide a directory of the test's
+export PATH=$TOOL/stubs:$PATH   # the stubs are found by name, as a runtime's command is
+# the shipped codex hides /dev, where this test's directory may lie: the fakes hide a directory of the test's
 NOHIDE='.dispatch.hidden_paths.prefixes = ["'"$T"'/hidden-nowhere"]'
 fake_command_runtime "$SRC" "$TOOL" lryes "$(BARRIER yes) | .dispatch.argv[0] = \"lryes\" | $NOHIDE"
 fake_command_runtime "$SRC" "$TOOL" lrno "$(BARRIER no) | .dispatch.argv[0] = \"lrno\" | $NOHIDE"
@@ -324,12 +320,12 @@ for r in lryes lrno lrhk; do mkdir -p "$HOME/.$r-members"; echo '{}' > "$HOME/.$
 git init -q -b main "$T/lrrepo" && git -C "$T/lrrepo" -c user.name=t -c user.email=t@example.net commit -q --allow-empty -m one
 mkproj lr '{"local":"lryes","cloud":"claude-platform"}' '["lrno","lrhk"]'
 jq --arg p "$T/lrrepo" '.repo.path = $p' "$T/c/projects/lr.json" > "$T/lr.json" && mv "$T/lr.json" "$T/c/projects/lr.json"
-# a run starts a native program only (lib/runtime_exec.py) and the stubs are scripts: the project pins a copy of bash with each stub as its script
+# a run starts a native program only and the stubs are scripts: the project pins a copy of bash with each stub as its script
 native_copy "$(realpath "$HOME")/native/sh"
 for r in lryes lrno lrhk; do pin_program "$T/c/projects/lr.json" "$r" "$(realpath "$HOME")/native/sh" "$(realpath "$TOOL/stubs/$r")"; done
 eval "$("$DA" local prepare --repo "$T/lrrepo" --base main --slug lr1 --scratch "$T" --role review | sed '/^$/,$d' | sed 's/^/export /')"
 printf 'TASK: look\nDONE: a report\n' > "$RUN/task.md"
-# a run prepared before command requests names no runtime, so it may be run with any: the fixture of tests/test_local_run.sh
+# a run prepared before command requests names no runtime, so it may be run with any
 python3 -I - "$RUN" "$SRC/lib" <<'PY'
 import json, os, sys
 sys.path.insert(0, sys.argv[2])
@@ -361,7 +357,7 @@ jq 'del(.models.accept_no_barrier)' "$T/c/projects/lr.json" > "$T/lr.json" && mv
 out=$(lrun lrhk); rc=$?
 { [ "$rc" = 2 ] && grep -q 'is a hook' <<<"$out"; } && ok "local-run-extra: and without an acceptance it is refused the same way" || no "extra hook: rc=$rc $out"
 
-# --- profiles.NAME.runtime: a profile selects among the runtimes the project enabled, and its model is checked against that runtime
+# --- profiles.NAME.runtime: a profile selects among the enabled runtimes, and its model is checked against that runtime
 profproj() { # NAME EXTRAS-JSON PROFILES-JSON
   mkproj "$1" "$CC" "$2"
   jq --argjson p "$3" '.profiles = $p' "$T/c/projects/$1.json" > "$T/pp.json" && mv "$T/pp.json" "$T/c/projects/$1.json"
@@ -399,7 +395,7 @@ profproj pr11 '["fakenoeffort"]' '{"codex-build":{"base":"worker","effort":"high
 vcase pr11 0
 # a project without extras and without a profile runtime: validate is what it was (a second look at the fixture, with its profiles)
 vcase en6 0
-# project set of a profile's runtime: it selects among the enabled runtimes, so it is checked and stored by the plain verb
+# a profile's runtime selects among the enabled ones, so the plain verb checks and stores it
 profproj pr12 null '{"codex-build":{"base":"worker","tier":"balanced","effort":"high","abilities":["build"]}}'
 "$DA" project set pr12 profiles.codex-build.runtime fakecx >"$T/o" 2>&1; rc=$?
 { [ "$rc" = 1 ] && grep -q 'that would make the project invalid' "$T/o" && [ "$(jq -r '.profiles["codex-build"].runtime // "none"' "$T/c/projects/pr12.json")" = none ]; } \
@@ -414,14 +410,14 @@ out=$("$DA" provider disable pr12 --runtime fakeconf 2>&1); rc=$?
   && ok "disable is refused while a profile names the runtime, with no token" || no "disable with a profile: rc=$rc $out"
 cmd=$(sed -n 's/.*(\(qargi project unset pr12 profiles[^)]*\)).*/\1/p' <<<"$out")
 [ "$cmd" = "qargi project unset pr12 profiles.codex-build.runtime" ] && ok "the refusal names the unset it asks for, the profile's name with its hyphen" || no "disable refusal command: [$cmd] $out"
-out=$(cd "$T" && "$DA" project unset pr12 profiles.codex-build.runtime 2>&1); rc=$?      # not from inside a run directory: unset is the lead's verb
+out=$(cd "$T" && "$DA" project unset pr12 profiles.codex-build.runtime 2>&1); rc=$?   # not from inside a run directory: unset is the lead's verb
 { [ "$rc" = 0 ] && [ "$(jq -r '.profiles["codex-build"].runtime // "none"' "$T/c/projects/pr12.json")" = none ] && [ "$(jq -r '.profiles["codex-build"].base' "$T/c/projects/pr12.json")" = worker ]; } \
   && ok "project unset takes that path (a hyphen in a name of the path) and removes the runtime of the profile only" || no "unset of a hyphenated path: rc=$rc $out"
 out=$("$DA" provider disable pr12 --runtime fakeconf 2>&1); etok=$(tokof_ "$out")
 "$DA" provider disable pr12 --runtime fakeconf --plan "$etok" --approved "ok" >/dev/null 2>&1
 [ "$(answers_of pr12)" = '{"local":[]}' ] && ok "and disabled once it does not" || no "disable after unset: $(answers_of pr12)"
 
-# --- where a runtime becomes the project's own: the reads warning is printed, no phrase is asked, and validate stays silent
+# --- where a runtime becomes the project's own: the reads warning is printed, no phrase is asked
 W='warning: members on fakecx can read the real ~/.codex (sessions, history, sign-in) and whatever else this account can read: reads are not confined'
 mkdir -p "$T/newparent"
 out=$("$DA" project new nwa --dir "$T/newparent/nwa" --provider-local fakecx --provider-cloud claude-platform 2>&1); rc=$?
@@ -448,8 +444,8 @@ out=$("$DA" project validate st1 2>&1)
 ! grep -q 'warning:' <<<"$out" && ok "project validate of a project already on such a runtime stays silent" || no "validate: $out"
 out=$("$DA" project show st1 2>&1); ! grep -q 'warning:' <<<"$out" && ok "so do the other verbs" || no "show: $out"
 
-PA() { (cd "$T" && "$DA" provider accept "$@"); }      # likewise
-# The exception is local, separate from the read-only barrier and read acknowledgement, and scoped to one runtime.
+PA() { (cd "$T" && "$DA" provider accept "$@"); }   # likewise
+# the exception is local, separate from the read-only barrier and read acknowledgement, and scoped to one runtime
 mkproj box "$CC" '["fakecx"]'
 boxfile=$T/c/projects/box.json
 cp "$boxfile" "$T/box-before.json"
@@ -490,8 +486,6 @@ out=$(PA "${boxargs[@]}" 2>&1); rc=$?
   && ok "the sandbox acceptance is idempotent" || no "sandbox again: $out"
 
 # --- the owner's acknowledgement of read exposure: models.reads_ack.local.RUNTIME, once per project and runtime
-# one statement in both flows (the enable plan of an extra runtime, the plan of the own-runtime acknowledgement and the line project set prints), the phrase in the owner's
-# words, a record {by, at} stored only by the gated flows, and a prepare that says READS=not acknowledged for a runtime with none (the run goes on)
 ack_of() { jq -c '.models.reads_ack // "none"' "$T/c/projects/$1.json"; }
 mkproj rd1 '{"local":"fakecx","cloud":"claude-platform"}'
 mkproj rd2 "$CC"
@@ -545,7 +539,7 @@ out=$(EN rd5 --runtime fakecx 2>&1)
 out=$(PA fakecx --surface local --reads --project rd5 --asked "late" 2>&1); ptok=$(tokof_ "$out")
 PA fakecx --surface local --reads --project rd5 --asked "late" --plan "$ptok" --approved "reads are not confined" >/dev/null 2>&1
 [ "$("$DA" provider reads-ack rd5 fakecx)" = acknowledged ] && ok "and it takes for an extra runtime too" || no "extra late ack: $(ack_of rd5)"
-# the key is gated: project set and unset refuse it, as a key of a whole models object too, and a whole answers file may not add or change it
+# the key is gated also as a key of a whole models object, and in a whole answers file
 cp "$T/c/projects/rd1.json" "$T/before.json"
 for kv in 'models.reads_ack.local.fakecx|{"by":"a","at":"2026-12-12T12:00:00Z"}' 'models.reads_ack|{"local":{}}' 'models|{"reads_ack":{"local":{}}}'; do
   IFS='|' read -r k v <<<"$kv"
@@ -571,36 +565,33 @@ out=$("$DA" provider reads-ack rd2 claude-code; echo "rc=$?"); [ "$out" = "not-n
 rc=0" ] && ok "reads-ack: not-needed (exit 0) for a runtime of the session" || no "reads-ack claude-code: $out"
 out=$("$DA" provider reads-ack rd2 nosuchcx; echo "rc=$?"); [ "$out" = "unknown
 rc=1" ] && ok "reads-ack: unknown (exit 1) for a runtime that cannot be resolved" || no "reads-ack nosuch: $out"
-# local prepare: a project on such a runtime with no record prepares, and says so
-# (the fakes hide a directory of the test's own, as above, since this test's directory may lie under /dev)
+# the fakes hide a directory of the test's own
 fake_command_runtime "$SRC" "$TOOL" rdcx "$NOHIDE"
 fake_command_runtime "$SRC" "$TOOL" rdconf ".dispatch.reads = {\"confined\": true, \"exposes\": [], \"note\": \"nothing\"} | $NOHIDE"
 for r in rdcx rdconf; do mkdir -p "$HOME/.$r-members"; echo '{}' > "$HOME/.$r-members/auth.json"; done
 git init -q -b main "$T/repo-rdp" && git -C "$T/repo-rdp" -c user.name=t -c user.email=t@example.net commit -q --allow-empty -m one
 mkproj rdp '{"local":"rdcx","cloud":"claude-platform"}'
-# The member box (lib/member_box.py) confines a member's reads where it holds: prepare prints READS= only when the run would start without it
-# (SANDBOX= other than strong; lib/local.sh). Which one this host gives is not the test's to choose, so each case names it: a recording launcher
-# that contains (QARGI_BWRAP, the test seam of the box), or one that is not there with the owner's acceptance of writes without the box.
+# prepare prints READS= only when the run would start without the member box, which this host may or may not give: each case is made on its own
 mkdir -p "$T/box"; fake_process_bwrap "$T/box/bwrap"
 accept_unboxed() { # PROJECT RUNTIME: the owner's acceptance of write runs of RUNTIME that the box cannot hold
   jq --arg r "$2" '.models.accept_no_sandbox.local[$r] = {by: "fixture", at: "2026-12-15T00:00:00Z", reason: "offline test"}' "$T/c/projects/$1.json" > "$T/c/projects/$1.json.new" \
     && mv "$T/c/projects/$1.json.new" "$T/c/projects/$1.json"
 }
 accept_unboxed rdp rdcx
-out=$(QARGI_BWRAP=$T/box/absent "$DA" local prepare --repo "$T/repo-rdp" --base main --slug rdp1 --scratch "$T" --role build 2>&1); rc=$?
+out=$(QARGI_BWRAP=$T/box/absent "$DA" local prepare --done true --repo "$T/repo-rdp" --base main --slug rdp1 --scratch "$T" --role build 2>&1); rc=$?
 { [ "$rc" = 0 ] && grep -q '^SANDBOX=weak' <<<"$out" && grep -qx 'READS=not acknowledged for rdcx' <<<"$out" && grep -q '^RUN=' <<<"$out" && [ "$(sed -n '/^$/q;p' <<<"$out" | grep -c '^READS=')" = 0 ]; } \
   && ok "reads-ack-prepare: a project on an unconfined own runtime with no record, prepared without the box, prints READS=not acknowledged for rdcx, after the variables" || no "prepare unacknowledged: rc=$rc $out"
-out=$(QARGI_BWRAP=$T/box/bwrap "$DA" local prepare --repo "$T/repo-rdp" --base main --slug rdp1b --scratch "$T" --role build 2>&1); rc=$?
+out=$(QARGI_BWRAP=$T/box/bwrap "$DA" local prepare --done true --repo "$T/repo-rdp" --base main --slug rdp1b --scratch "$T" --role build 2>&1); rc=$?
 { [ "$rc" = 0 ] && grep -qx 'SANDBOX=strong' <<<"$out" && grep -q '^RUN=' <<<"$out" && ! grep -q '^READS=' <<<"$out"; } \
   && ok "the same run prepared with the box (SANDBOX=strong) prints no READS line: the box confines the member's reads" || no "prepare boxed: rc=$rc $out"
 out=$(PA rdcx --surface local --reads --project rdp --asked "the owner accepts" 2>&1); ptok=$(tokof_ "$out")
 PA rdcx --surface local --reads --project rdp --asked "the owner accepts" --plan "$ptok" --approved "reads are not confined" >/dev/null 2>&1
-out=$(QARGI_BWRAP=$T/box/absent "$DA" local prepare --repo "$T/repo-rdp" --base main --slug rdp2 --scratch "$T" --role build 2>&1); rc=$?
+out=$(QARGI_BWRAP=$T/box/absent "$DA" local prepare --done true --repo "$T/repo-rdp" --base main --slug rdp2 --scratch "$T" --role build 2>&1); rc=$?
 { [ "$rc" = 0 ] && grep -q '^SANDBOX=weak' <<<"$out" && grep -q '^RUN=' <<<"$out" && ! grep -q '^READS=' <<<"$out"; } && ok "with the acknowledgement the prepare prints nothing new" || no "prepare acknowledged: rc=$rc $out"
 git init -q -b main "$T/repo-rdq" && git -C "$T/repo-rdq" -c user.name=t -c user.email=t@example.net commit -q --allow-empty -m one
 mkproj rdq '{"local":"rdconf","cloud":"claude-platform"}'
 accept_unboxed rdq rdconf
-out=$(QARGI_BWRAP=$T/box/absent "$DA" local prepare --repo "$T/repo-rdq" --base main --slug rdq1 --scratch "$T" --role build 2>&1); rc=$?
+out=$(QARGI_BWRAP=$T/box/absent "$DA" local prepare --done true --repo "$T/repo-rdq" --base main --slug rdq1 --scratch "$T" --role build 2>&1); rc=$?
 { [ "$rc" = 0 ] && grep -q '^SANDBOX=weak' <<<"$out" && grep -q '^RUN=' <<<"$out" && ! grep -q '^READS=' <<<"$out"; } && ok "a runtime that confines reads prepares with no READS line" || no "prepare confined: rc=$rc $out"
 
 exit $fail

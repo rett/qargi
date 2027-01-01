@@ -211,7 +211,8 @@ if sys.argv[1:2] == ['exec'] and (run / 'print-usage').exists():   # the usage e
 
     def prepare(self, role="build"):
         out = self.setups.step("prepare %s in %s" % (role, self.root), self.env, lambda: self.cmd(
-            "local", "prepare", "--repo", self.repo, "--base", "develop", "--slug", "example", "--scratch", self.root, "--role", role))
+            "local", "prepare", "--repo", self.repo, "--base", "develop", "--slug", "example", "--scratch", self.root, "--role", role,
+            *([] if role == "review" else ["--done", "true"])))
         self.run = Path(next(l[4:] for l in out.splitlines() if l.startswith("RUN=")))
         (self.run / "task.md").write_text("TASK: offline fixture\nDONE: true\n")
         self.store = A.Store(self.run)
@@ -323,7 +324,7 @@ class PrepareAndVerify(Integration):
                     self.env["QARGI_RUN_TMP"] = str(parent)
                     entries = set(scratch.iterdir()), set(unsafe.iterdir())
                     out = self.cmd("local", "prepare", "--repo", self.repo, "--base", "develop",
-                                   "--slug", "nested", "--scratch", scratch, ok=False)
+                                   "--done", "true", "--slug", "nested", "--scratch", scratch, ok=False)
                     self.assertIn("unsafe --scratch" if fallback else "unsafe QARGI_RUN_TMP", out)
                     self.assertEqual(registry.read_bytes(), before)
                     self.assertEqual((set(scratch.iterdir()), set(unsafe.iterdir())), entries)
@@ -333,7 +334,7 @@ class PrepareAndVerify(Integration):
         for path in (first, later, external):
             path.mkdir()
         out = self.cmd("local", "prepare", "--repo", self.repo, "--base", "develop",
-                       "--slug", "first", "--scratch", first)
+                       "--done", "true", "--slug", "first", "--scratch", first)
         self.run = Path(next(l[4:] for l in out.splitlines() if l.startswith("RUN=")))
         row = self.registry_row()
         ready, release = self.root / "ready", self.root / "release"
@@ -362,7 +363,7 @@ exec "$REAL_GIT" "$@"
             release.unlink(missing_ok=True)
             with self.subTest(rollback=rollback), ThreadPoolExecutor(1) as pool:
                 prepare = pool.submit(self.cmd, "local", "prepare", "--repo", self.repo, "--base", "develop",
-                                      "--slug", "later", "--scratch", later, ok=not rollback)
+                                      "--done", "true", "--slug", "later", "--scratch", later, ok=not rollback)
                 try:
                     deadline = time.monotonic() + 20
                     while not ready.exists() and not prepare.done() and time.monotonic() < deadline:
@@ -403,7 +404,7 @@ exec "$REAL_GIT" "$@"
         self.answers["sandbox"] = {"member": {"binds": [str(public)]}}
         (self.conf / "projects/demo.json").write_text(json.dumps(self.answers))
         out = self.cmd("local", "prepare", "--repo", self.repo, "--base", "develop",
-                       "--slug", "first", "--scratch", first)
+                       "--done", "true", "--slug", "first", "--scratch", first)
         self.run = Path(next(l[4:] for l in out.splitlines() if l.startswith("RUN=")))
         row = self.registry_row()
         script = """
@@ -444,7 +445,7 @@ for path in hidden:
                     for name, parent in (("external", external), ("internal", self.root / "unavailable")):
                         self.env["QARGI_RUN_TMP"] = str(parent)
                         out = self.cmd("local", "prepare", "--repo", self.repo, "--base", "develop",
-                                       "--slug", name, "--scratch", later)
+                                       "--done", "true", "--slug", name, "--scratch", later)
                         run = Path(next(l[4:] for l in out.splitlines() if l.startswith("RUN=")))
                         tmp = Path(next(l[4:] for l in out.splitlines() if l.startswith("TMP=")))
                         if name == "internal":
@@ -490,7 +491,7 @@ for path in hidden:
         registry.write_text(original)
         registry.chmod(0o600)  # prepare and the cleanup rewrite keep the registry private
         output = self.cmd("local", "prepare", "--repo", self.repo, "--base", "develop",
-                          "--slug", "new", "--scratch", scratch)
+                          "--done", "true", "--slug", "new", "--scratch", scratch)
         run = Path(next(line[4:] for line in output.splitlines() if line.startswith("RUN=")))
         self.assertTrue(registry.read_text().startswith(original))
         self.assertEqual(run.parent, scratch)

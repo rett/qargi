@@ -1,13 +1,11 @@
 #!/usr/bin/env bash
-# The proof line of `feature finish` (lib/gitflow.sh proof_line, lib/feature.sh) and what it stands on: the verify record's `tree` and `run`
-# (record_suite), the merge message with the line in it, the plan and its token, and the reader of CI (.github/proof.py) on the merge that
-# `feature finish` pushed. Hermetic: a scratch HOME, a bare origin, a tiny suite with the copied tests/run.sh, a repository configured with merge.log=true.
-# Run: tests/test_finish_proof.sh
+# The proof line of `feature finish` (lib/gitflow.sh proof_line, lib/feature.sh): the verify record it stands on, the merge message, the plan and its
+# token, and the reader of CI (.github/proof.py).
 set -u
 cd "$(dirname "$0")/.." || exit 1
 # shellcheck source=hermetic.sh
 . tests/hermetic.sh
-unset GIT_NO_REPLACE_OBJECTS   # an outer verify of qargi sets it for its suite; the controls below need git's replace objects active (qargi sets it itself for what it runs)
+unset GIT_NO_REPLACE_OBJECTS   # an outer verify of qargi sets it for its suite; the controls below need git's replace objects active
 T=$(mktemp -d); fail=0; ROOT=$PWD; DA=$PWD/bin/qargi
 trap 'rm -rf "$T" "$HERMETIC"' EXIT
 # shellcheck source=fixtures.sh
@@ -32,7 +30,7 @@ git -C "$R" config merge.log true   # a shortlog would be appended to a message 
 F="$DA feature"; REL="$DA release"
 task() { # name: a task branch with one commit, cut from develop
   git -C "$R" branch "agent/$1" develop; local w; w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R" worktree add -q "$w" "agent/$1"
-  echo "$1" > "$w/$1.txt"; git -C "$w" add -A; git -C "$w" commit -q -m "task $1"; git -C "$R" worktree remove --force "$w"
+  echo "$1" > "$w/$1.txt"; git -C "$w" add -A; git -C "$w" commit -q -m "task $1"; git -C "$R" worktree remove --force "$w"; task_pass "$R" "agent/$1"
 }
 setcmd() { jq --arg c "$1" '.test_command = $c' "$P" > "$P.new" && mv "$P.new" "$P"; }   # the project's test command
 rec() { echo "$T/s/releases/app-$1.json"; }   # the record of a branch's last run (feature/x is feature_x)
@@ -40,7 +38,7 @@ feat() { # name: a feature with one task merged and verified (the test command i
   $F start "$1" >/dev/null 2>&1; task "t$1"; $F merge "$1" "agent/t$1" >/dev/null 2>&1; $F verify "$1" >/dev/null 2>&1
 }
 
-# --- 1. what the verify record holds: the tree the suite ran on and what ran
+# --- the verify record: the tree the suite ran on and what ran
 feat r1
 fh=$(git -C "$R" rev-parse feature/r1); ft=$(git -C "$R" rev-parse 'feature/r1^{tree}')
 jq -e --arg h "$fh" --arg t "$ft" '.sha == $h and .tree == $t and .run == "command" and .result == "pass" and .command == "bash tests/run.sh -j 3" and (has("gates") | not)' "$(rec feature_r1)" >/dev/null \
@@ -58,27 +56,27 @@ jq 'del(.gates)' "$P" > "$P.new" && mv "$P.new" "$P"; setcmd 'bash tests/run.sh 
 
 # --- helpers of the finish sections
 CLAIM='[claim] The line above is what qargi feature finish read from its verify record and it proves nothing by itself.'
-finish() { # NAME: the plan, then the apply. $T/plan and $T/apply hold the output of each; P1 is develop before, MERGE develop after, PLINE the line of the plan, TOK the token
+finish() {   # NAME: the plan, then the apply. $T/plan and $T/apply hold the output of each; P1 is develop before, MERGE develop after, PLINE the line of the plan, TOK the token
   P1=$(git -C "$R" rev-parse develop)
   $F finish --without-review "$1" > "$T/plan" 2>&1; TOK=$(tok < "$T/plan"); PLINE=$(sed -n 's/^proof line: //p' "$T/plan")
   $F finish --without-review "$1" --plan "$TOK" --approved go > "$T/apply" 2>&1; frc=$?
   MERGE=$(git -C "$R" rev-parse develop)
 }
-body() { git -C "$R" cat-file commit "$1" | sed '1,/^$/d'; }   # the stored message of a commit, from the first empty line, byte for byte
+body() { git -C "$R" cat-file commit "$1" | sed '1,/^$/d'; }   # the stored message, byte for byte
 planned() { printf "Merge branch 'feature/%s' into develop\n\n%s\n\n%s\n" "$1" "$2" "$CLAIM"; }
 READER_RAW=''
-reader() { # BEFORE AFTER [ORIGIN]: .github/proof.py in a fresh clone of origin's develop, as CI runs it, with an event of a push of that merge; prints the three outputs on one line
+reader() {   # BEFORE AFTER [ORIGIN]: .github/proof.py in a fresh clone of origin's develop, as CI runs it for a push of that merge; prints the three outputs on one line
   local c; c=$(mktemp -d "$T/ci.XXXXXX"); git clone -q -b develop "${3:-$T/origin.git}" "$c/r" >/dev/null 2>&1
   jq -nc --arg b "$1" --arg a "$2" '{before:$b, after:$a, created:false, forced:false, ref:"refs/heads/develop"}' > "$c/event.json"
   ( cd "$c/r" && GITHUB_EVENT_NAME=push GITHUB_REF=refs/heads/develop GITHUB_SHA=$2 GITHUB_EVENT_PATH=$c/event.json GITHUB_OUTPUT=$c/out PROOF_NOW=$(date -u +%Y%m%dT%H%M%SZ) \
       python3 -I "$ROOT/.github/proof.py" >/dev/null 2>&1 )
-  READER_RAW=$(cat "$c/out")   # the file as the step wrote it: the tree, the reason, and the flag last
+  READER_RAW=$(cat "$c/out")   # the tree, the reason, and the flag last
   { tail -n 1 "$c/out"; head -n 2 "$c/out"; } | tr '\n' ' '; rm -rf "$c"
 }
 digest() { printf '%s' "$1" | sha256sum | cut -d' ' -f1; }
 setcmd 'bash tests/run.sh -j 3'
 
-# --- 2. the project's command: the line, the stored message, the reader
+# --- the project's command: the line, the stored message, the reader
 feat fa
 recf=$(rec feature_fa)
 fh=$(git -C "$R" rev-parse feature/fa); ft=$(git -C "$R" rev-parse 'feature/fa^{tree}')
@@ -100,7 +98,7 @@ reader "$P1" "$MERGE" >/dev/null
 [ "$(jq -r '.lines[] | select(.label == "proof") | .value' "$T/s/plans/$TOK.json")" = "$(digest "$want" | cut -c1-40)" ] && ok "the plan record keeps the proof label: the first 40 hex of the sha256 of the line" || no "proof label: $(jq -c .lines "$T/s/plans/$TOK.json")"
 [ -z "$(find "$T/s" -maxdepth 1 -name 'proof-msg.*')" ] && ok "the file of the message is removed" || no "message file left: $(ls "$T/s")"
 
-# --- 3. a command that is not a whole-suite command: the line is written and the reader says suite-unknown
+# --- a command that is not a whole-suite command: the line is written and the reader says suite-unknown
 n=0
 for c in 'bash tests/run.sh --tier fast' 'bash tests/run.sh --only good' 'bash tests/run.sh --plan'; do
   n=$((n + 1)); setcmd "$c"; feat "u$n"
@@ -110,7 +108,7 @@ for c in 'bash tests/run.sh --tier fast' 'bash tests/run.sh --only good' 'bash t
 done
 setcmd 'bash tests/run.sh -j 3'
 
-# --- 4. declared gates: run gates, the identity of the gates as the suite, and the reader never accepts it
+# --- declared gates: the identity of the gates is the suite, and the reader never accepts it
 jq --argjson g '[{"name":"lint","command":"true","tier":"feature"},{"name":"unit","command":"true","tier":"feature"}]' '.gates = $g' "$P" > "$P.new" && mv "$P.new" "$P"
 feat gg
 finish gg
@@ -119,7 +117,7 @@ gid='[{"name":"lint","result":"pass","tier":"feature"},{"name":"unit","result":"
   && ok "with gates only the line says run gates with the digest of the gate identity, and the reader gives run-gates" || no "gates line: rc=$frc [$PLINE] $(reader "$P1" "$MERGE") $(cat "$T/apply")"
 jq 'del(.gates)' "$P" > "$P.new" && mv "$P.new" "$P"
 
-# --- 5. the plan, the dry run and the token
+# --- the plan, the dry run and the token
 feat tk
 $F finish --without-review tk > "$T/p1" 2>&1; $F finish --without-review tk > "$T/p2" 2>&1
 [ -n "$(tok < "$T/p1")" ] && [ "$(tok < "$T/p1")" = "$(tok < "$T/p2")" ] && grep -q '^proof line: \[qargi-proof\] v1 tree ' "$T/p1" && ok "a plan twice in a row with nothing changed has the same token and prints the line" || no "two plans: $(cat "$T/p1" "$T/p2")"
@@ -133,19 +131,19 @@ $F finish --without-review tk --plan "$t1" --approved go > "$T/o" 2> "$T/e"; rc=
 finish tk
 [ "$frc" = 0 ] && [ "$(body "$MERGE")" = "$(planned tk "$PLINE")" ] && ok "and the new plan applies" || no "new plan: rc=$frc $(cat "$T/apply")"
 
-# --- 6. no line: why, in the plan and the dry run, and the merge is as it was
+# --- no line: why, in the plan and the dry run
 feat lg
 jq 'del(.tree)' "$(rec feature_lg)" > "$T/rec.new" && mv "$T/rec.new" "$(rec feature_lg)"   # a record written by a qargi before the proof line
 why='proof line: none (the verify record has no tree (verify again with this qargi))'
 $F finish --without-review lg > "$T/plan" 2>&1; $F finish --without-review lg --dry-run > "$T/dry" 2>&1
 grep -qxF "$why" "$T/plan" && grep -qxF "$why" "$T/dry" && ok "a legacy record: the plan and the dry run say exactly why there is no line" || no "legacy why: $(cat "$T/plan" "$T/dry")"
 [ "$(jq -r '.lines[] | select(.label == "proof") | .value' "$T/s/plans/$(tok < "$T/plan").json")" = "$(digest '' | cut -c1-40)" ] && ok "the token then binds the empty claim" || no "empty claim label"
-# a pass counts only for the tree it ran on: the apply refuses a record that holds no tree (finish-suite-unproven) and says to verify again, nothing merged or pushed
+# a pass counts only for the tree it ran on: a record that holds none refuses the apply (finish-suite-unproven)
 finish lg
 [ "$frc" = 1 ] && grep -q '^qargi-refusal/1 {"code":"finish-suite-unproven","exit":1,"verb":"feature finish"' "$T/apply" && grep -q 'holds no tree .*verify again (qargi feature verify lg)' "$T/apply" \
   && [ "$MERGE" = "$P1" ] && [ "$(git -C "$T/origin.git" rev-parse develop)" = "$P1" ] \
   && ok "and its apply is refused (finish-suite-unproven), saying to verify again: develop here and on origin as they were" || no "legacy apply: rc=$frc $(cat "$T/apply")"
-# a record qargi does not stand behind for the line (malformed time), and that is still a pass at the head with its tree: the plan names no line and the finish lands
+# a malformed time: no line, but still a pass at the head with its tree, so the finish lands
 $F verify lg >/dev/null 2>&1
 jq '.at = "unknown"' "$(rec feature_lg)" > "$T/rec.new" && mv "$T/rec.new" "$(rec feature_lg)"
 finish lg
@@ -160,7 +158,7 @@ jq --arg t "$(git -C "$R" rev-parse 'feature/tm^{tree}')" '.tree = $t' "$(rec fe
 $F finish --without-review tm 2>&1 | grep -qxF "proof line: none (the verify record does not match the project's test command or gates)" && ok "a record with another run: it does not match the project's command or gates" || no "other run: $($F finish --without-review tm 2>&1)"
 setcmd 'bash tests/run.sh -j 3'
 
-# --- 7. a hook that changes the message: the note, and the finish completes
+# --- a hook that changes the message: the note, and the finish completes
 feat hk
 printf '#!/bin/sh\necho "added by a hook" >> "$1"\n' > "$R/.git/hooks/prepare-commit-msg"; chmod +x "$R/.git/hooks/prepare-commit-msg"
 finish hk
@@ -169,11 +167,11 @@ rm -f "$R/.git/hooks/prepare-commit-msg"
   && ok "a prepare-commit-msg hook that appends a line: the note, the finish completes and pushes" || no "hook: rc=$frc $(cat "$T/apply")"
 [ "$(reader "$P1" "$MERGE")" = "proof=false proof_tree=none proof_reason=shape " ] && ok "and the reader declines that merge (shape)" || no "reader after hook: $(reader "$P1" "$MERGE")"
 
-# --- 8. git's replace objects: a replacement below the root tree changes the bytes checked out, never the root tree id
+# --- git's replace objects: a replacement below the root tree changes the bytes checked out, never the root tree id
 setcmd 'grep -qx canonical sub/rp.txt && test "$(git show HEAD:sub/rp.txt)" = canonical'   # the checkout and git must agree
 $F start rp >/dev/null 2>&1
 git -C "$R" branch agent/trp develop; w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R" worktree add -q "$w" agent/trp
-mkdir "$w/sub"; echo canonical > "$w/sub/rp.txt"; git -C "$w" add -A; git -C "$w" commit -q -m trp; git -C "$R" worktree remove --force "$w"
+mkdir "$w/sub"; echo canonical > "$w/sub/rp.txt"; git -C "$w" add -A; git -C "$w" commit -q -m trp; git -C "$R" worktree remove --force "$w"; task_pass "$R" agent/trp
 $F merge rp agent/trp >/dev/null 2>&1   # the feature holds the canonical files before any replacement is made
 sub=$(git -C "$R" rev-parse agent/trp:sub); other=$(printf '100644 blob %s\trp.txt\n' "$(echo other | git -C "$R" hash-object -w --stdin)" | git -C "$R" mktree)
 git -C "$R" replace "$sub" "$other"
@@ -191,8 +189,8 @@ jq 'del(.gates)' "$P" > "$P.new" && mv "$P.new" "$P"
 git -C "$R" replace -d "$sub" >/dev/null 2>&1
 setcmd 'bash tests/run.sh -j 3'
 
-# --- 9. a checkout hook that changes the checkout before the suite starts (unstaged, staged) or leaves an index git cannot read: the tree the suite would run on is
-# not established, so the verify refuses (verify-tree-unknown) before the suite runs, writes no record (an earlier one stays as it was) and finish has no pass to stand on
+# --- a checkout hook that changes the checkout before the suite starts, or leaves an index git cannot read: the tree the suite would run on is not
+# established
 setcmd "touch $T/suite-ran && bash tests/run.sh -j 3"   # the suite leaves a mark when it runs
 feat_hook() { # NAME HOOK-BODY [pre]: with pre the feature is verified once (cleanly) before the hook is set
   $F start "$1" >/dev/null 2>&1; task "t$1"; $F merge "$1" "agent/t$1" >/dev/null 2>&1
@@ -228,7 +226,7 @@ rm -f "$R/.git/hooks/post-checkout"
   && ok "release verify on a checkout a hook changed: refused as release verify (verify-tree-unknown, checkout-changed), the suite not run, develop's record as it was" || no "release verify hook: rc=$vrc $vout"
 setcmd 'bash tests/run.sh -j 3'
 
-# --- 10. a hook that edits a field of the claim and keeps the five-line shape: the merge is made with the subject alone
+# --- a hook that edits a field of the claim and keeps the five-line shape: the merge is made with the subject alone
 feat qargi-proof
 printf '#!/bin/sh\nsed -i "s/ qargi [^ ]* / qargi 9.9.9 /" "$1"\n' > "$R/.git/hooks/prepare-commit-msg"; chmod +x "$R/.git/hooks/prepare-commit-msg"
 finish qargi-proof
@@ -239,8 +237,7 @@ rm -f "$R/.git/hooks/prepare-commit-msg"
 [ "$(git -C "$R" rev-parse "$MERGE^{tree}")" = "$(git -C "$R" rev-parse "$MERGE^2^{tree}")" ] && [ "$(reader "$P1" "$MERGE")" = "proof=false proof_tree=none proof_reason=shape " ] && ok "with the tree of the feature, and the reader declines it" || no "field hook merge: $(reader "$P1" "$MERGE")"
 [ -z "$(find "$T/s" -maxdepth 1 -name 'proof-msg.*')" ] && ok "no message file is left" || no "message file left"
 
-# --- 11. no claim planned (a pass at the head with its tree, whose time is malformed, so qargi stands behind no line) and a hook that introduces a valid claim: it
-# is removed before anything is published. (A record with no tree plans no line either, and its apply is refused: section 6.)
+# --- no claim planned, and a hook that introduces a valid one: it is removed before anything is published
 feat lh
 lhline=$($F finish --without-review lh 2>&1 | sed -n 's/^proof line: //p')   # the claim lh would have planned, before its record's time is made malformed
 jq '.at = "unknown"' "$(rec feature_lh)" > "$T/rec.new" && mv "$T/rec.new" "$(rec feature_lh)"
@@ -250,7 +247,7 @@ rm -f "$R/.git/hooks/prepare-commit-msg"
 [ "$frc" = 0 ] && [[ $PLINE == none* ]] && grep -q '^note: the claim in the merge message is not the one the plan approved' "$T/apply" && [ "$(body "$MERGE")" = "Merge branch 'feature/lh' into develop" ] \
   && [ "$(git -C "$T/origin.git" rev-parse develop)" = "$MERGE" ] && [ "$(git -C "$R" rev-parse "$MERGE^1")" = "$P1" ] \
   && ok "an empty claim and a hook that adds a valid one: the merge is made again with the subject alone before the push" || no "legacy hook: rc=$frc [$PLINE] $(cat "$T/apply") [$(body "$MERGE")]"
-# the control: the message the hook wrote, on a merge with the same tree and parents, is one the reader accepts; the subject alone that finish published is declined
+# the control: the hook's message, on a merge with the same tree and parents, is one the reader accepts
 [[ $lhline == "[qargi-proof] v1 tree "* ]] && ctl=$(planned lh "$lhline" | git -C "$R" commit-tree "$MERGE^{tree}" -p "$MERGE^1" -p "$MERGE^2" -F -) && git -C "$R" update-ref refs/ctl "$ctl" \
   && git clone -q --bare "$T/origin.git" "$T/o2.git" && git -C "$T/o2.git" fetch -q "$R" "+refs/ctl:refs/heads/develop" \
   && [ "$(reader "$P1" "$ctl" "$T/o2.git")" = "proof=true proof_tree=$(git -C "$R" rev-parse "$MERGE^{tree}") proof_reason=ok " ] && [ "$(reader "$P1" "$MERGE")" = "proof=false proof_tree=none proof_reason=shape " ] \
@@ -262,7 +259,7 @@ finish ls
 [ "$frc" = 0 ] && ! grep -q 'the claim in the merge message' "$T/apply" && [ "$(git -C "$R" log -1 --format=%s "$MERGE")" = "Merge branch 'feature/ls' into develop" ] && body "$MERGE" | grep -q '^\* ' \
   && ok "with no claim and no hook the message (with its merge.log shortlog) is left as git made it" || no "legacy plain: rc=$frc [$(body "$MERGE")]"
 
-# --- 12. a finish that merges nothing (the feature is develop's own head) leaves the tip alone, also when the tip carries a proof line and the record has none
+# --- a finish that merges nothing leaves the tip alone, also when the tip carries a proof line
 feat pt
 finish pt
 tip=$MERGE; [ "$(git -C "$R" cat-file commit "$tip" | grep -c '^\[qargi-proof\] ')" = 1 ] && ok "(setup) develop's tip is a finish with a proof line" || no "(setup) no proof line on the tip"
@@ -282,8 +279,7 @@ jq -e --arg t "$(git -C "$R" rev-parse "$tip^{tree}")" '.result == "pass" and .t
 finish nop2
 [ "$PLINE" = 'none (nothing to merge)' ] && ! grep -q '^proof line: \[qargi-proof\]' "$T/plan" && [ "$frc" = 0 ] && [ "$MERGE" = "$tip" ] && [ "$(git -C "$T/origin.git" rev-parse develop)" = "$tip" ] \
   && ok "a no-op finish whose record has a tree plans no proof line, and keeps the tip" || no "no-op plan: [$PLINE] rc=$frc $(cat "$T/plan") $(cat "$T/apply")"
-# the token binds the empty claim: the no-op plan's proof label holds the digest of the empty text, and the plan of a feature that does merge, with the same record shape,
-# holds another claim and so has another token (control)
+# the token binds the empty claim: a feature that does merge, with the same record shape, has another token (control)
 nop_tok=$(tok < "$T/plan")
 [ "$(jq -r '.lines[] | select(.label == "proof") | .value' "$T/s/plans/$nop_tok.json")" = "$(digest '' | cut -c1-40)" ] && ok "the no-op plan's proof label is the digest of the empty claim" || no "no-op empty claim label: $(jq -c .lines "$T/s/plans/$nop_tok.json")"
 feat nop3
@@ -293,7 +289,7 @@ nop3_tok=$(tok < "$T/plan3")
   && ok "(control) the plan of a finish that merges has another claim and so another token than the no-op plan" || no "(control) tokens: no-op [$nop_tok] merge [$nop3_tok]"
 [ "$(sed -n 's/^proof line: //p' "$T/plan3" | cut -c1-14)" = '[qargi-proof] ' ] && ok "(control) a finish that merges plans a proof line" || no "(control) plan: $(cat "$T/plan3")"
 
-# --- 13. a variable of the caller's environment named like one qargi uses inside is not overwritten before the suite starts
+# --- a variable of the caller's environment named like one qargi uses inside is not overwritten before the suite starts
 setcmd 'test "${cleanliness:-}" = approved'
 export cleanliness=approved
 feat cn
@@ -301,7 +297,7 @@ unset cleanliness
 jq -e '.result == "pass"' "$(rec feature_cn)" >/dev/null && ok "an exported variable called cleanliness reaches the suite as it was" || no "cleanliness clobbered: $(cat "$(rec feature_cn)")"
 setcmd 'bash tests/run.sh -j 3'
 
-# --- 14. a hook that refuses the message with the line: the merge is made again with the subject alone; a hook that refuses every message still fails the finish
+# --- a hook that refuses the message with the line: the merge is made again with the subject alone
 feat rh; rhh=$(git -C "$R" rev-parse feature/rh)
 printf '#!/bin/sh\nawk "length > 100 {exit 1}" "$1" || { echo "commit-msg: a line over 100 characters" >&2; exit 1; }\n' > "$R/.git/hooks/commit-msg"; chmod +x "$R/.git/hooks/commit-msg"
 finish rh
@@ -322,7 +318,7 @@ rm -f "$R/.git/hooks/commit-msg"
 finish rj
 [ "$frc" = 0 ] && [ "$(body "$MERGE")" = "$(planned rj "$PLINE")" ] && ok "and with the hook gone the same feature finishes with its line" || no "after the failure: rc=$frc $(cat "$T/apply")"
 
-# --- 15. a replace ref of the feature head: git merges the replacement, whose tree is not the one the suite passed on, so finish refuses it (finish-tree-unverified, against=head) before anything moves
+# --- a replace ref of the feature head: git merges the replacement, whose tree is not the one the suite passed on
 feat rr; rrh=$(git -C "$R" rev-parse feature/rr)
 rrt=$({ git -C "$R" ls-tree "$rrh^{tree}"; printf '100644 blob %s\tzz-replaced.txt\n' "$(echo replaced | git -C "$R" hash-object -w --stdin)"; } | git -C "$R" mktree)
 rra=$(git -C "$R" commit-tree "$rrt" -p "$rrh^1" -p "$rrh^2" -m replacement)

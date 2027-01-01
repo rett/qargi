@@ -1,13 +1,7 @@
 #!/usr/bin/env python3
-"""Run options of a command runtime (dispatch.run_config.options): what binds the prepared request, and that a project with none is untouched.
-
-A project and a profile with no option keep the prepared request they always had: the request of the fake runtime of tests/prepared_request_cases.py is
-compared with tests/golden/run-options-request.json, recorded from the head before run options existed (RUN_OPTIONS_RECORD=FILE records it again). With
-options the request moves in the bindings the design names and nowhere else: the project's enabled list and the profile's key bind the policy (the
-profile's whole entry also binds the selection), an edit of the definition's option binds the runtime and the composition, and taking everything away
-gives the first request back, byte for byte. Hermetic and offline: the runtimes are fakes.
-Run: python3 tests/test_run_options.py"""
-import hermetic  # noqa: F401
+"""Run options of a command runtime (dispatch.run_config.options): what binds the prepared request, and that a project with none keeps the request
+it had."""
+import hermetic
 import copy
 import json
 import os
@@ -17,16 +11,16 @@ import sys
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import prepared_request_cases as C  # noqa: E402
+import prepared_request_cases as C
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
-import provider as P  # noqa: E402
+import provider as P
 
 ROOT = C.ROOT
 GOLDEN = ROOT / "tests" / "golden" / "run-options-request.json"
 OPTION = {"set": {"features": {"img": True}}, "classes": ["write"], "outside_sandbox": True, "spends": "unknown", "writes": "the files the member saves",
           "phrase": "hosted images run outside the sandbox", "verified_on": None, "source": "a fixture", "note": "a hosted tool"}
 BASELINE = {"ask": "never", "features": {"img": False, "other": False}}
-# an option a read-only run may get too: a text the baseline holds as disabled, turned on with another word
+# an option a read-only run may get too
 SEARCH = {"set": {"search": "live"}, "classes": ["read-only", "write"], "outside_sandbox": True, "spends": "unknown", "writes": "nothing on the host",
           "phrase": "hosted search sends queries outside the sandbox", "verified_on": None, "source": "a fixture", "note": "a hosted search"}
 
@@ -72,8 +66,8 @@ class RunOptions(unittest.TestCase):
         self.save_answers()
 
     def enable(self, names=("img",), option=OPTION):
-        """The project enabling options for its runtime, as `qargi provider enable --option` stores them (models.run_options.local.RUNTIME, and in models.run_options.declared
-        the digest of the declaration the owner approved: OPTION unless another is given)."""
+        """The project enabling options for its runtime, as `qargi provider enable --option` stores them: the list, and the digest of the
+        declaration the owner approved."""
         self.answers["models"]["run_options"] = ({"local": {"cmdone": list(names)}, "declared": {"cmdone": {n: P.option_digest(option) for n in names}}} if names else {})
         self.save_answers()
 
@@ -118,7 +112,7 @@ class RunOptions(unittest.TestCase):
         edited = copy.deepcopy(OPTION)
         edited["note"] = "another note"
         self.option_runtime(edited)
-        self.enable(option=edited)                                                    # approved as it now is
+        self.enable(option=edited)  # approved as it now is
         self.assertEqual(self.moved(selected, self.binding("--profile", "imgs")), ["composition", "runtime"])
         # and taking everything away gives the first request back, byte for byte
         self.option_runtime(option=None)
@@ -153,7 +147,7 @@ class RunOptions(unittest.TestCase):
         def counted(*args, **kw):
             calls.append(args[2])
             return real(*args, **kw)
-        # current() hands over the options of the prepare it compared with the request, and reads them once: nothing reads the answers a second time
+        # current() hands over the options of the prepare it compared with the request: nothing reads the answers a second time
         with mock.patch.object(PR, "run_options", counted):
             chosen, declared, budget = PR.current(request, "demo", "cmdone", "write")
         self.assertEqual((chosen, list(declared), budget, calls), (["img"], ["img"], None, ["imgs"]))
@@ -161,13 +155,13 @@ class RunOptions(unittest.TestCase):
         # a profile that selects nothing hands over none
         plain = PR.prepare("demo", "cmdone", "build", "write", "plain")
         self.assertEqual(PR.current(plain, "demo", "cmdone", "write")[0], [])
-        # the options a changed answer would select are refused as drift, never handed over: the request no longer equals the prepare
+        # refused as drift: the request no longer equals the prepare
         self.profiles(imgs={"options": []}, plain={})
         with self.assertRaises(PR.Invalid) as drift:
             PR.current(request, "demo", "cmdone", "write")
         self.assertIn("re-prepare", str(drift.exception))
         self.profiles(imgs={"options": ["img"]}, plain={})
-        # local run takes them from current() and makes no read of its own; local prepare prints the line of the prepare that made its request
+        # local run takes them from current() and makes no read of its own
         self.assertNotIn("run_options(", (C.ROOT / "lib" / "local_run.py").read_text())
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
@@ -224,7 +218,7 @@ class RunOptions(unittest.TestCase):
         self.assertIn("CLASS=read-only\n", out)
         self.assertIn("RUN_OPTIONS=srch (hosted, outside the sandbox, may spend)\n", out)
         self.assertIn("RUN_OPTIONS_PHRASE=srch: hosted search sends queries outside the sandbox\n", out)
-        # one audit line: a read-only run got a tool its barrier does not hold
+        # a read-only run got a tool its barrier does not hold
         lines = self.audit_lines()[before:]
         self.assertEqual([l["verb"] for l in lines], ["local:read-only-option"])
         self.assertEqual(lines[0]["detail"], "demo runtime cmdone options srch run %s" % self.run)
@@ -299,7 +293,7 @@ class RunOptions(unittest.TestCase):
         edited = copy.deepcopy(OPTION)
         edited["phrase"] = "hosted images run anywhere"
         self.option_runtime(edited)
-        out = self.cmd("local", "prepare", "--repo", self.repo, "--base", "main", "--slug", "chg", "--scratch", self.root, "--profile", "imgs", code=2)
+        out = self.cmd("local", "prepare", "--repo", self.repo, "--base", "main", "--slug", "chg", "--scratch", self.root, "--done", "true", "--profile", "imgs", code=2)
         self.assertIn("the definition of the runtime cmdone changed the option img since the owner approved it", out)
         self.assertIn("approve it again", out)
         self.prepare("--profile", "plain")                                            # a profile that selects none is not held up
@@ -308,17 +302,17 @@ class RunOptions(unittest.TestCase):
         # an option enabled with no recorded digest is not an approved declaration
         self.answers["models"]["run_options"] = {"local": {"cmdone": ["img"]}}
         self.save_answers()
-        out = self.cmd("local", "prepare", "--repo", self.repo, "--base", "main", "--slug", "nod", "--scratch", self.root, "--profile", "imgs", code=2)
+        out = self.cmd("local", "prepare", "--repo", self.repo, "--base", "main", "--slug", "nod", "--scratch", self.root, "--done", "true", "--profile", "imgs", code=2)
         self.assertIn("has no recorded approval of its declaration", out)
 
     def test_a_profile_may_only_select_what_the_project_enabled_and_the_definition_declares(self):
         self.option_runtime()
         self.profiles(imgs={"options": ["img"]})
-        out = self.cmd("local", "prepare", "--repo", self.repo, "--base", "main", "--slug", "ne", "--scratch", self.root, "--profile", "imgs", code=2)
+        out = self.cmd("local", "prepare", "--repo", self.repo, "--base", "main", "--slug", "ne", "--scratch", self.root, "--done", "true", "--profile", "imgs", code=2)
         self.assertIn("the profile imgs selects the option img, which project demo has not enabled for the runtime cmdone", out)
         self.option_runtime(option=None)
         self.enable()
-        out = self.cmd("local", "prepare", "--repo", self.repo, "--base", "main", "--slug", "nd", "--scratch", self.root, "--profile", "imgs", code=2)
+        out = self.cmd("local", "prepare", "--repo", self.repo, "--base", "main", "--slug", "nd", "--scratch", self.root, "--done", "true", "--profile", "imgs", code=2)
         self.assertIn("the definition of the runtime cmdone declares no option img", out)
 
 

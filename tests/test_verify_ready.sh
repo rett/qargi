@@ -1,9 +1,6 @@
 #!/usr/bin/env bash
-# The ready lines of the feature checkpoint (lib/feature.sh finishable_gate, review_note, develop_inside_lines): before `feature verify` makes anything, queues or sends
-# anything it makes the checks of `feature finish` that need no run, and refuses as verify-not-finishable a head that finish would refuse today, unless --checkpoint;
-# a refusal leaves no record, history line, queue file, lock or spent waiver. The newest review entry based on the feature is a note in verify, status and the plan
-# of finish, and status says for each feature that holds a pass whether develop is still inside it. Scratch homes only.
-# Run: tests/test_verify_ready.sh
+# The ready lines of the feature checkpoint (lib/feature.sh finishable_gate, review_note, develop_inside_lines): `feature verify` first makes the checks
+# of `feature finish` that need no suite run.
 set -u
 cd "$(dirname "$0")/.." || exit 1
 # shellcheck source=hermetic.sh
@@ -30,7 +27,7 @@ saw() { out | grep -qE -- "$1"; }
 contract() { grep -m1 '^qargi-refusal/1 ' "$T/e"; }
 task() { # name: a task branch with one commit, cut from develop
   git -C "$R" branch "agent/$1" develop; local w; w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R" worktree add -q "$w" "agent/$1"
-  echo "$1" > "$w/$1.txt"; git -C "$w" add -A; git -C "$w" commit -q -m "task $1"; git -C "$R" worktree remove --force "$w"
+  echo "$1" > "$w/$1.txt"; git -C "$w" add -A; git -C "$w" commit -q -m "task $1"; git -C "$R" worktree remove --force "$w"; task_pass "$R" "agent/$1"
 }
 devcommit() { # name: a commit on develop
   local w; w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R" worktree add -q --detach "$w" develop
@@ -38,15 +35,14 @@ devcommit() { # name: a commit on develop
   git -C "$R" update-ref refs/heads/develop "$(git -C "$w" rev-parse HEAD)"; git -C "$R" worktree remove --force "$w"
 }
 feat() { $F start "$1" >/dev/null 2>&1; task "$2"; $F merge "$1" "agent/$2" >/dev/null 2>&1; }
-# the state a refusal must leave as it was: every file under the state directory with its size and content, but the marshal's lease (marshal/), which every
-# verb of the lead renews, the feature status included
+# what a refusal must leave as it was: every file of the state, but the marshal's lease, which every verb of the lead renews
 snap() { (cd "$T/s" && find . -path ./marshal -prune -o -type f -print0 | sort -z | xargs -0 -r sha256sum; find . -path ./marshal -prune -o -print | sort); }
 HF=$T/s/history/app.jsonl
 rec() { printf '%s' "$T/s/releases/app-feature_$1.json"; }
-# nhist: the entries of the whole-suite runs in the history (a run by hand, qargi suite run, leaves a line of kind hand, which is none)
+# the entries of the whole-suite runs in the history (a run by hand leaves a line of kind hand, which is none)
 nhist() { if [ -f "$HF" ]; then jq -s '[.[] | select(.entry_kind == "suite")] | length' "$HF"; else echo 0; fi; }
 
-# --- 1. a feature that develop has moved past: refused before anything is made; --checkpoint runs it
+# --- a feature that develop has moved past: refused before anything is made; --checkpoint runs it
 feat ra a1
 $F verify ra >/dev/null 2>&1; rm -f "$T/ran"   # one pass first: the queue directory, the history and the record exist, so the snapshot sees their change
 devcommit d1
@@ -73,7 +69,7 @@ run $F verify ra
 run $F status ra --checkpoint
 [ "$rc" = 2 ] && saw '[-]-checkpoint belongs to feature verify' && ok "--checkpoint belongs to feature verify (exit 2)" || no "checkpoint usage: rc=$rc $(out)"
 
-# --- 2. the other checks of finish: a graft file, a replace ref, a draft, origin's develop ahead, an open run; several at once are all named
+# --- the other checks of finish; several at once are all named
 feat rb b1; rm -f "$T/ran"
 git -C "$R" config advice.graftFileDeprecated false
 gf=$(git -C "$R" rev-parse --git-path info/grafts); case $gf in /*) ;; *) gf=$R/$gf;; esac
@@ -106,7 +102,7 @@ git -C "$R" remote set-url origin "$O"
 jq '.models = {provider: {local: "claude-code", cloud: "claude-platform"}}' "$P" > "$P.new" && mv "$P.new" "$P"
 export QARGI_RUN_TMP=$T/shm; mkdir -p "$QARGI_RUN_TMP" "$T/scr"
 feat rc c1
-prepared=$("$DA" local prepare --repo "$R" --base feature/rc --slug rc-task --scratch "$(readlink -f "$T/scr")" 2>/dev/null); orun=$(awk '/^$/ {exit} /^RUN=/ {print substr($0, 5); exit}' <<<"$prepared")
+prepared=$("$DA" local prepare --done true --repo "$R" --base feature/rc --slug rc-task --scratch "$(readlink -f "$T/scr")" 2>/dev/null); orun=$(awk '/^$/ {exit} /^RUN=/ {print substr($0, 5); exit}' <<<"$prepared")
 rm -f "$T/ran"; s0=$(snap)
 run $F verify rc
 { [ -n "$orun" ] && [ "$rc" = 1 ] && contract | grep -q 'checks=feature-runs-open"' && saw '^  feature-runs-open: 1 run\(s\) of the feature are open; clear it: take in or drop each run as its line says:$' \
@@ -116,7 +112,7 @@ run $F verify rc
 run $F verify rc
 [ "$rc" = 0 ] && [ -e "$T/ran" ] && ok "once the run is cleaned the verify runs" || no "after clean: rc=$rc $(out)"
 
-# duplicate changelog numbers: the duplicate lines as the checker lists them, without its advice (which is the one for a checkout after a run); several checks in finish's order
+# the duplicate lines without the checker's advice, which is for a checkout after a run
 jq '.release.changelog.numbered = true' "$P" > "$P.new" && mv "$P.new" "$P"
 feat rg h1; rm -f "$T/ran"
 w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R" worktree add -q "$w" feature/rg; printf '# Changelog\n\n## [Unreleased]\n1. one\n1. two\n' > "$w/CHANGELOG.md"
@@ -132,7 +128,7 @@ run $F verify rg
   && ok "the checks are made and named in finish's order: the graft file, the changelog, then develop" || no "order: rc=$rc $(out)"
 rm -f "$gf"; jq '.release.changelog.numbered = false' "$P" > "$P.new" && mv "$P.new" "$P"
 
-# an intent record of a finish: one that stopped before anything reached origin is stale, and every check is made; one cut off after its push narrows them
+# an intent record that stopped before anything reached origin is stale, and every check is made; one cut off after its push narrows them
 feat rh i1; devcommit d6; IR=$T/s/finish-intent/app-feature-rh.json; mkdir -p "$T/s/finish-intent"; chmod 700 "$T/s/finish-intent"
 od=$(git -C "$R" ls-remote origin refs/heads/develop | cut -f1); hh=$(git -C "$R" rev-parse feature/rh)
 intent() { jq -nc --arg lo "$(git -C "$R" rev-parse develop)" --arg oo "$1" --arg new "$2" \
@@ -160,7 +156,7 @@ run $F verify rh
   && ok "a damaged record narrows no check, as finish makes them all" || no "damaged record: rc=$rc $(out)"
 rm -f "$IR"
 
-# the checks come before the slot of the queue: a head finish would refuse is refused as such while another run holds the slot, and does not wait for it
+# the checks come before the slot of the queue: the refusal does not wait for it
 "$DA" suite run -- sh -c "touch $T/slot; until [ -e $T/go ]; do sleep 0.05; done" >/dev/null 2>&1 & hp=$!
 wait_until '[ -e "$T/slot" ]' 30 || no "the slot was not taken"
 rm -f "$T/ran"
@@ -171,7 +167,7 @@ run $F verify rh --queue-wait 0
 touch "$T/go"; wait "$hp"; rm -f "$T/go" "$T/slot"
 $F sync rh >/dev/null 2>&1
 
-# --- 3. a waiver given to a refused verify is not spent: the same token is good for the run that follows
+# --- a waiver given to a refused verify is not spent: the same token is good for the run that follows
 mkdir -p "$T/fakebin"; cp "$ROOT/tests/fixtures/fake-systemd-run" "$T/fakebin/systemd-run"; chmod +x "$T/fakebin/systemd-run"
 export FAKE_SYSTEMD_MODE_FILE=$T/mode; echo nouser > "$T/mode"; PATH_PLAIN=$PATH; export PATH=$T/fakebin:$PATH
 decl='{"cpu_quota":"max"}'
@@ -190,7 +186,7 @@ run $F verify rd --waive-environment cpu --plan "$wtok" --approved "go ahead"
 export PATH=$PATH_PLAIN
 jq 'del(.verify)' "$P" > "$P.new" && mv "$P.new" "$P"; python3 -I "$ROOT/lib/suite_env.py" approved set app null --by test --state "$T/s" >/dev/null
 
-# --- 4. with --on DEST the checks come before anything is sent: a stand-in ssh keeps what it was called with
+# --- with --on DEST the checks come before anything is sent: a stand-in ssh keeps what it was called with
 mkdir -p "$T/sshbin"; printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> "%s"\ncat >/dev/null\nexit 255\n' "$T/ssh-args" > "$T/sshbin/ssh"; chmod +x "$T/sshbin/ssh"
 feat re f1; devcommit d3
 s0=$(snap)
@@ -201,7 +197,7 @@ run env PATH="$T/sshbin:$PATH" $DA feature verify re --on build-b --checkpoint
 { saw '^qargi: note \[verify-not-finishable\]' && ! contract | grep -q 'verify-not-finishable'; } && ok "with --on --checkpoint the note is printed and the run on the other host goes on to its own checks" || no "--on checkpoint: rc=$rc $(out)"
 $F sync re >/dev/null 2>&1
 
-# --- 5. notes: the newest review entry based on the feature, in verify, status and the plan of finish; develop inside each verified feature, in status
+# --- notes: the newest review entry based on the feature, in verify, status and the plan of finish
 feat rf g1
 run $F verify rf
 saw '^review: no review entry based on feature/rf in the history$' && ok "verify says when no review entry is based on the feature" || no "no review: $(out)"
@@ -222,7 +218,7 @@ run $F status rf
 saw '^review: revise at [0-9a-f]{12} by late-look, this head \(a note: no sign-off, refuses nothing\)$' && ok "the newest entry wins, whatever its verdict" || no "newest: $(out)"
 run $F finish rf; t2=$(tokof "$(cat "$T/o")")
 saw '^review: revise at [0-9a-f]{12} by late-look, this head \(a note: no sign-off, refuses nothing\)$' && [ -n "$t" ] && [ "$t" = "$t2" ] && ok "the note changes no token: a new review entry leaves the plan's token as it was" || no "token: $t $t2"
-# the entries are chosen by their base before any limit: a thousand newer review entries of another feature hide nothing
+# the entries are chosen by their base before any limit
 jq -c 'select(.entry_kind == "review" and .base == "feature/ra")' "$HF" | head -1 > "$T/rv.json"
 awk -v n=1000 '{ for (i = 0; i < n; i++) { l = $0; sub(/"id":"[0-9a-f]*"/, sprintf("\"id\":\"%016x\"", 4096 + i), l); print l } }' "$T/rv.json" > "$T/rv.many"
 cat "$T/rv.many" >> "$HF"

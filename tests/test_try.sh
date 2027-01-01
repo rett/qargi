@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
-# `qargi try`: the first task ends as it says, and it is checked with the program that shares no code with qargi; the data directory of the person is
-# byte-identical afterwards, whatever variables are set and whatever lies in the way; a machine without what it needs gets a reason and no directory; --clean
-# removes what was made and nothing else. Run: tests/test_try.sh
+# `qargi try`: the first task ends as it says, checked with the program that shares no code with qargi; the data directory of the person stays
+# byte-identical.
 set -u
 cd "$(dirname "$0")/.." || exit 1
 # shellcheck source=hermetic.sh
@@ -21,7 +20,7 @@ TOOL=$T/inst/.local/share/qargi; mkdir "$T/inst"
 out=$(env -u QARGI_HOME -u XDG_DATA_HOME -u XDG_CONFIG_HOME HOME="$T/inst" bash "$SRC/install.sh" --user --copy 2>&1) || { no "install.sh --user --copy: $out"; exit 1; }
 DA=$TOOL/bin/qargi C=$T/u/.cache/qargi-try
 
-# the data of a person: the default place, and one place for each variable that moves it
+# the default place, and one place for each variable that moves it
 for d in u/.qargi home conf state; do
   mkdir -p "$T/$d/config/projects" "$T/$d/projects" "$T/$d/state"
   printf '{"project":"mine"}\n' | tee "$T/$d/config/projects/mine.json" "$T/$d/projects/mine.json" >/dev/null
@@ -69,7 +68,7 @@ for a in "" --clean; do
 done
 same "every refusal"
 
-# --- the first task, with every variable set that names other data and a link at the first name; ssh-keygen, the first command, notes what it was handed
+# --- the first task, with every variable set that names other data; ssh-keygen, the first command, notes what it was handed
 real=$(command -v ssh-keygen); mkdir "$T/spy"; printf '#!/bin/sh\n[ -e %q ] || env > %q\nexec %q "$@"\n' "$T/handed" "$T/handed" "$real" > "$T/spy/ssh-keygen"; chmod 755 "$T/spy/ssh-keygen"
 mkdir -p "$C"; chmod 700 "$C"; ln -s "$HOME/.qargi" "$C/1"
 out=$(env PATH="$T/spy:$PATH" QARGI_HOME="$T/home" QARGI_CONF="$T/conf" QARGI_STATE="$T/state" QARGI_PROJECT=mine QARGI_LEAD=someone QARGI_INSTANCE=mine QARGI_ROLE=build \
@@ -83,13 +82,14 @@ sed -E 's#qargi-try/2#qargi-try/1#; s#records/[^ ]*/0001\.pass#records/KEY/0001.
 W=$C/2; g() { git -C "$W/repo" "$@"; }
 tree() { git -C "$W/repo" rev-parse "$1^{tree}"; }
 recs() { find "$W/records" -name "*.$1.json"; }
-{ [ "$(recs fail | wc -l)" = 1 ] && [ "$(recs pass | wc -l)" = 1 ] && [ "$(jq -r .key.tree "$(recs fail)")" = "$(tree agent/sub-1)" ] && [ "$(jq -r .key.tree "$(recs pass)")" = "$(tree agent/sub-2)" ]; } \
-  && ok "one fail record for the tree of attempt 1 and one pass record for the tree of attempt 2" || no "records: $(recs '*')"
+checked() { jq -r .result "$W/home/state/task-checks/$(tree "$1")"/*.json; }
+{ [ "$(checked agent/sub-1)" = fail ] && [ "$(checked agent/sub-2)" = pass ] && [ -z "$(recs fail)" ] && [ "$(recs pass | wc -l)" = 1 ] && [ "$(jq -r .key.tree "$(recs pass)")" = "$(tree agent/sub-2)" ]; } \
+  && ok "the task check failed attempt 1 and passed attempt 2, and one signed pass record is for the tree of attempt 2" || no "records: $(recs '*')"
 { [ "$(tree main)" = "$(tree agent/sub-2)" ] && [ "$(tree main)" != "$(tree agent/sub-1)" ] && ! g merge-base --is-ancestor agent/sub-1 main && [ -z "$(g status --porcelain)" ]; } \
   && ok "main holds attempt 2 and not attempt 1, and the checkout is clean" || no "main: $(g log --oneline --graph --all)"
 v() { (cd "$W" && python3 -I "$TOOL/$VR" "$@" 2>&1); }
-v key "$(dirname "$(recs fail)")" --repo repo --checks checks.txt | grep -qx "verdict fail" && v key "$(dirname "$(recs pass)")" --repo repo --checks checks.txt | grep -qx "verdict pass" \
-  && v audit records | grep -q "^audit intact" && ok "the independent program says verdict fail, verdict pass and audit intact" || no "verify-record: $(v audit records)"
+v key "$(dirname "$(recs pass)")" --repo repo --checks checks.txt | grep -qx "verdict pass" \
+  && v audit records | grep -q "^audit intact" && ok "the independent program says verdict pass and audit intact" || no "verify-record: $(v audit records)"
 { [ "$(jq -s '[.[] | select(.run)] | map(.run) | unique | length' "$W/home/state/local-runs.jsonl")" = 2 ] && [ ! -e "$W/home/state/run-owners" ]; } \
   && ok "its two runs are started by qargi itself, so no agent of a session is tied to them" || no "runs: $(cat "$W/home/state/local-runs.jsonl") $(ls -A "$W/home/state")"
 grep -q '"verb":"project:attach".*"approved":"qargi try: throwaway project"' "$W/home/state/audit.log" && ok "its audit log has the words that qargi gave itself" || no "audit log: $(cat "$W/home/state/audit.log")"
@@ -103,10 +103,10 @@ same "a first task with every variable set and a link at its first name"
 # --- an outcome other than the expected one is no first task
 T2=$T/tool2; cp -a "$TOOL" "$T2"; sed -i 's/CALC.replace("a + b", "a - b") + SUB/CALC + SUB + "\\n"/' "$T2/lib/first-task/stand-in/member.py"
 out=$(XDG_CACHE_HOME=$T/x3 "$T2/bin/qargi" try 2>&1); rc=$?
-{ [ $rc = 1 ] && grep -q "^qargi try: not as expected" <<<"$out" && grep -q "^  qargi gate merge" <<<"$out" && grep -q "^logs: " <<<"$out" && ! grep -q "what you saw" <<<"$out"; } \
+{ [ $rc = 1 ] && grep -q "^qargi try: not as expected" <<<"$out" && grep -q "^  qargi review apply" <<<"$out" && grep -q "^logs: " <<<"$out" && ! grep -q "what you saw" <<<"$out"; } \
   && ok "a first attempt that passes the check ends with the command, its output, the logs and exit 1" || no "other outcome: rc=$rc $out"
 
-# --- an answer of another form: attempt 1 once more on the answers that the first task above got, as they were and then each broken in one way
+# --- an answer of another form: the answers that the first task got, each broken in one way
 python3 -I - "$TOOL" "$W" >"$T/o" 2>&1 <<'PY'
 import contextlib, glob, io, os, sys
 tool, made = sys.argv[1:]
@@ -114,7 +114,8 @@ sys.path.insert(0, tool + "/lib")
 import first_task as F
 
 class Again(F.Try):
-    def __init__(self, change=None):
+    def __init__(self, change=None, passes=True):
+        self.passes = passes                              # the logs of attempt 1 come first, and a name that both have is there twice
         self.place, self.dir, self.change = F.Place({"HOME": "/nonexistent"}), made, change or {}
         self.env, self.busy = dict(os.environ, GIT_CONFIG_GLOBAL="/dev/null"), open(os.devnull)
 
@@ -122,15 +123,15 @@ class Again(F.Try):
         pass
 
     def run(self, name, line, want=0, **values):
-        log = sorted(glob.glob("%s/log/[0-9][0-9]-%s.txt" % (made, name)))[0]
+        log = sorted(glob.glob("%s/log/[0-9][0-9]-%s.txt" % (made, name)))[-self.passes]
         with open(log, encoding="utf-8") as f:
             out = f.read().split("\n", 1)[1].rsplit("exit %d\n" % want, 1)[0]
         self.last = (line, self.change.get(name, lambda x: x)(out), want, log)
 
-def attempt(change=None):
+def attempt(change=None, n="2"):
     try:
         with contextlib.redirect_stdout(io.StringIO()):
-            Again(change).attempt("1", False)
+            Again(change, n == "2").attempt(n, n == "2")
         return "as expected"
     except F.Stop as e:
         return str(e)
@@ -153,6 +154,10 @@ def file_case(what, path, text, why):
 
 got = attempt()
 print("ok the answers as they were: as expected" if got == "as expected" else "FAIL as they were: " + got)
+got = attempt(n="1")
+print("ok those of attempt 1 too" if got == "as expected" else "FAIL attempt 1 as it was: " + got)
+case("a review apply without its check", attempt({"review-apply": lambda x: x.replace("task check: ", "")}, "1"), "no fail of the task check")
+case("a merge refused for something else", attempt({"review-merge": lambda x: x.replace("task-check-failed", "x")}, "1"), "the merge was not refused for the failed check")
 gate = "the last line is no result of the gate"
 case("a line after the result of the gate", attempt({"gate-merge": lambda x: x + "note: later\n"}), gate)
 case("no output of the gate", attempt({"gate-merge": lambda x: ""}), gate)
@@ -161,11 +166,11 @@ first.run("prepare", "")
 manifest = first.find(r"^RUN=(.+)$", "no run") + "/out/manifest.json"
 for text, why in (("", "JSONDecodeError"), ("[]", "TypeError"), ('{"status": "DONE"}', "KeyError")):
     file_case("the report %r" % text, manifest, text, "the report cannot be read: " + why)
-record, = glob.glob(made + "/records/**/*.fail.json", recursive=True)
+record, = glob.glob(made + "/records/**/*.pass.json", recursive=True)
 for text, why in (("{", "JSONDecodeError"), ("[]", "TypeError")):
     file_case("the signed record %r" % text, record, text, "the signed record cannot be read: " + why)
 PY
-rc=$?; cat "$T/o"; { [ $rc = 0 ] && [ "$(grep -c '^ok ' "$T/o")" = 8 ] && ! grep -q "^FAIL" "$T/o"; } && ok "answers of another form" || no "answers of another form: rc=$rc"
+rc=$?; cat "$T/o"; { [ $rc = 0 ] && [ "$(grep -c '^ok ' "$T/o")" = 11 ] && ! grep -q "^FAIL" "$T/o"; } && ok "answers of another form" || no "answers of another form: rc=$rc"
 
 # --- killed while a command of it still works, and a place that others may rename
 T3=$T/tool3; cp -a "$TOOL" "$T3"; sed -i 's/^if __name__ == "__main__":/&\n    __import__("time").sleep(6)/' "$T3/lib/first-task/stand-in/member.py"
@@ -235,7 +240,7 @@ slow_clean; touch "$T/step1.go"; until_ [ -e "$T/step2.at" ]; echo mine > "$X/no
 { [ $rc = 0 ] && [ "$(cat "$X/notes")" = mine ]; } && ok "what appears in the directory at the last moment stays, and --clean ends well" || no "clean, late file: rc=$rc $(cat "$T/slow")"
 rm -r "$X"
 
-# --- a whole --clean between the mkdir and the open of a first task: the copy with the broken report, which stops there
+# --- a whole --clean between the mkdir and the open of a first task
 python3 -I - "$T5/lib/first_task.py" "$T/step3" <<'PY' || no "the copy that stops before the open was not made"
 import re, sys
 path, step = sys.argv[1:]

@@ -32,7 +32,7 @@ jn() { if [ -f "$J" ]; then wc -l < "$J"; else echo 0; fi; }
 # jhas REF-SUFFIX OLD NEW: the journal holds a line for that ref (a branch name ending as given) going from OLD to NEW (a line that is not JSON is
 # skipped, as the readers of qargi skip it: a test puts one in the journal)
 jhas() { [ -f "$J" ] && jq -Rc --arg r "$1" --arg o "$2" --arg n "$3" 'fromjson? | select((.ref | endswith($r)) and .old == $o and .new == $n)' "$J" | grep -q .; }
-mkrun() { $DA local prepare --repo "$A" --base "${2:-develop}" --slug "$1" --scratch "$T/scr" | sed -n 's/^RUN=//p'; }
+mkrun() { $DA local prepare --done true --repo "$A" --base "${2:-develop}" --slug "$1" --scratch "$T/scr" | sed -n 's/^RUN=//p'; }
 verify() { $DA local verify "$1" 2>&1; }
 # a hand-made commit on top of a branch (nothing moves)
 hand() { git -C "$A" commit-tree -p "$1" -m "by hand" "$1^{tree}"; }
@@ -59,7 +59,7 @@ seriesrun() { # slug file base -> RUN prepared on base, with a one-commit series
 }
 task() { # branch file text: a task branch of one commit cut from develop (as an applied, verified series would be)
   local w; git -C "$A" branch "$1" develop; w=$(mktemp -d "$T/w.XXXXXX"); git -C "$A" worktree add -q "$w" "$1"
-  echo "$3" > "$w/$2"; git -C "$w" add -A; git -C "$w" commit -q -m "task $1"; git -C "$A" worktree remove --force "$w"
+  echo "$3" > "$w/$2"; git -C "$w" add -A; git -C "$w" commit -q -m "task $1"; git -C "$A" worktree remove --force "$w"; task_pass "$A" "$1"
 }
 # refused RUN NAME: verify exits non-zero and names the journal
 refused() { local out rc; out=$(verify "$1"); rc=$?; if [ $rc != 0 ] && grep -qi journal <<<"$out"; then ok "verify refuses $2 and names the journal"; else no "$2: rc=$rc $out"; fi; }
@@ -509,7 +509,7 @@ gone_flow() {
   byhand "release/$v" fix2.txt "$org"; byhand feature/gf lead.txt "$org"; byhand agent/gz two.txt "$org"
   r2=$(sha "release/$v"); f1=$(sha feature/gf); z1=$(sha agent/gz)
   [ -n "$org" ] || $REL verify "$v" >/dev/null 2>&1
-  $F merge gf agent/gz >/dev/null 2>&1 && $F verify gf >/dev/null 2>&1 || no "(setup) $lbl: merge and verify the feature"
+  task_pass "$A" agent/gz; $F merge gf agent/gz >/dev/null 2>&1 && $F verify gf >/dev/null 2>&1 || no "(setup) $lbl: merge and verify the feature"
   out=$(approve $F finish --without-review gf) || no "(setup) $lbl: feature finish: $out"; said=$out; pf=$(planned)
   out=$(approve $REL finish "$v") || no "(setup) $lbl: release finish: $out"; said+=$'\n'$out; pr=$(planned)
   out=$(approve $DA branch prune ${org:+--remote}) || no "(setup) $lbl: branch prune: $out"; said+=$'\n'$out; pp=$(planned)
@@ -586,7 +586,7 @@ git -C "$A" branch -D feature/hd >/dev/null
 ot1=$(git -C "$A" commit-tree -p develop -m "rewritten by hand" "agent/ot^{tree}"); git -C "$A" branch -f agent/ot "$ot1" >/dev/null
 hands agent/far 501; far1=$(sha agent/far)
 byhand agent/un un2.txt; un1=$(sha agent/un)
-$F merge ot agent/ot >/dev/null 2>&1 && $F merge ot agent/far >/dev/null 2>&1 && $F merge ot agent/un >/dev/null 2>&1 || no "(setup) merge the rewritten agent/ot, the long agent/far and the unnoted agent/un"
+for b in ot far un; do task_pass "$A" agent/$b; done; $F merge ot agent/ot >/dev/null 2>&1 && $F merge ot agent/far >/dev/null 2>&1 && $F merge ot agent/un >/dev/null 2>&1 || no "(setup) merge the rewritten agent/ot, the long agent/far and the unnoted agent/un"
 n=$(jn); out=$(approve $DA branch prune) || no "(setup) prune agent/ot, agent/far and agent/un: $out"
 [ "$(sha agent/ot)" = "$Z" ] && jhas agent/ot "$ot1" "$Z" && [ "$(sha agent/far)" = "$Z" ] && jhas agent/far "$far1" "$Z" && [ "$(sha agent/un)" = "$Z" ] && jhas agent/un "$un1" "$Z" && [ "$un1" != "$un0" ] && [ "$(jn)" = $((n + 3)) ] \
   && ok "branch prune of a branch rewritten by hand, of one 501 commits past what the journal has and of one the journal never had journals each deletion at the tip it deleted and no step" || no "prune of the rewritten, the long and the unnoted branch: $(tail -n +"$((n + 1))" "$J" | head -n 6)"
@@ -657,7 +657,7 @@ grep -q "agent/nt created by qargi ref note\$" <<<"$out" && ok "a branch noted w
 use app
 # on origin too: a branch pushed by hand and never noted, then deleted there by branch prune --remote, gets the note with origin's name of it
 $F start po >/dev/null 2>&1; task agent/po po.txt one; git -C "$A" push -q origin agent/po; byhand agent/po po2.txt push; po1=$(sha agent/po)
-$F merge po agent/po >/dev/null 2>&1 || no "(setup) merge agent/po"
+task_pass "$A" agent/po; $F merge po agent/po >/dev/null 2>&1 || no "(setup) merge agent/po"
 out=$(approve $DA branch prune --remote) || no "(setup) prune agent/po here and on origin: $out"
 [ "$(sha agent/po)" = "$Z" ] && [ -z "$(git -C "$A" ls-remote origin refs/heads/agent/po)" ] \
   && grep -q "^note: the journal does not lead to ${po1:0:7}, where origin/agent/po was deleted (the journal has no line of it: it was pushed by hand, or by an agent, and not noted with qargi ref note): $will, while origin/agent/po was at another commit\$" <<<"$out" \
@@ -748,7 +748,7 @@ out=$($DA ref note agent/cj 2>&1)
 [ "$(sha agent/cj)" = "$y0" ] && grep -q "^noted agent/cj: ${x0:0:12} to ${y0:0:12} (after your earlier note)" <<<"$out" && [ "$(grep -c "of the ref journal .* is not JSON" <<<"$out")" = 1 ] \
   && ok "ref note finds its own earlier note past the damaged line (it continues from it) and says so once" || no "ref note with a damaged line: $out"
 byhand agent/cj z.txt; z0=$(sha agent/cj)
-$F merge cj agent/cj >/dev/null 2>&1 || no "(setup) merge agent/cj again"
+task_pass "$A" agent/cj; $F merge cj agent/cj >/dev/null 2>&1 || no "(setup) merge agent/cj again"
 jc=$(jn); out=$(approve $DA branch prune) || no "(setup) prune agent/cj: $out"
 # the steps of a deleting verb fail closed: the skipped line may be the creation or the deletion that bounds the branch's life, so with a line
 # that cannot be read no step is written (the deletion itself goes on, from the tip, as it does for a branch the journal never had)

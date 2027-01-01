@@ -1,6 +1,4 @@
-"""`qargi try`: the first task with the prepared stand-in (lib/first-task), in a throwaway directory with a data directory of its own.
-
-It supplies the words of two approvals itself, so what it runs must never reach a person's data: every command runs with an environment built from the few names
+"""`qargi try`. It supplies the words of two approvals itself, so what it runs must never reach a person's data: every command gets only the names
 of KEPT, HOME and QARGI_HOME are in the directory just made, and no option or variable names another place. Do not add one."""
 import contextlib
 import errno
@@ -58,7 +56,8 @@ class Place:
         return "~" + path[len(self.home):] if below(path, self.home) else path
 
     def open(self, make=False):
-        """A descriptor of the directory; None when it is not there, never with make: what is in it is named through that, so a link put in the way later is not followed."""
+        """None when it is not there, never with make. What is in it is named through the descriptor, so a link put in the way later is not
+        followed."""
         up = os.path.dirname(self.top)
         while True:
             with contextlib.suppress(FileNotFoundError):
@@ -96,8 +95,8 @@ def below(path, root):
 
 @contextlib.contextmanager
 def locked(place, make=False):
-    """The descriptor of the directory, with its lock held, or None when it is not there. A --clean that had the lock before may have removed both, so a lock
-    counts only while the name is still that of its file (NFS keeps the link count of a removed file that is open)."""
+    """None when it is not there. A --clean that had the lock before may have removed both, so a lock counts only while the name is still that of
+    its file (NFS keeps the link count of a removed open file)."""
     while True:
         top = place.open(make)
         if top is None:
@@ -144,7 +143,7 @@ def write_index(top, made):
 
 
 def is_made(top, m):
-    """Whether the entry is still the directory that was made: no link, the same inode, and the id in its own record."""
+    """No link, the same inode, and the id in its own record."""
     try:
         fd = os.open(m["name"], os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=top)
     except OSError:
@@ -159,7 +158,7 @@ def is_made(top, m):
 
 
 def find_python(home):
-    """The interpreter to pin: a native program that is no link and is outside the home directory, which the sandbox hides. None when there is none."""
+    """A native program, no link, outside the home directory, which the sandbox hides; else None."""
     for d in os.environ.get("PATH", "").split(os.pathsep) + ["/usr/bin"]:
         real = os.path.realpath(os.path.join(d, "python3"))
         with contextlib.suppress(OSError):
@@ -170,11 +169,10 @@ def find_python(home):
 
 
 def preflight(place):
-    """The rows of qargi doctor that stop the first task on this machine, and the module that prints them. Nothing is made before there is none."""
     import doctor as D
     import gate_sandbox as GS
     import member_sandbox as MS
-    fault = GS.path_fault(os.environ.get("PATH"))        # first, since the checks below start programs from there
+    fault = GS.path_fault(os.environ.get("PATH"))  # first, since the checks below start programs from there
     if fault:
         return [D.check("path", "fail", "the PATH entry %s: the tree under test could supply the shell or a tool" % fault,
                         ["fix: start qargi try with a PATH without it (`env PATH=... qargi try`)"])], D
@@ -224,7 +222,7 @@ class Try:
             self.write("id", ident)
             write_index(top, made + [{"name": str(n), "id": ident, "inode": os.stat(self.dir).st_ino}])
             self.write(BUSY, "")
-            self.busy = open(self.path(BUSY))          # held until this process and every command it started have ended (run): --clean leaves a directory in use alone
+            self.busy = open(self.path(BUSY))  # held until this process and every command it started have ended: --clean leaves a directory in use alone
             fcntl.flock(self.busy, fcntl.LOCK_EX)
         for d in ("home", "user", "repo/.check-record", "runs", "records", "log", "tmp", "key"):
             os.makedirs(self.path(d), 0o700)
@@ -271,7 +269,6 @@ class Try:
 
     @contextlib.contextmanager
     def reading(self, what):
-        """Around the reads of what the last command left: an answer of another form is an unexpected one, like another exit status."""
         try:
             yield
         except (OSError, ValueError, LookupError, TypeError, AttributeError) as e:
@@ -287,7 +284,7 @@ class Try:
         return subprocess.run(["git", "-C", self.path("repo"), *args], env=self.env, check=True, pass_fds=(self.busy.fileno(),), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, text=True).stdout.strip()
 
     def approve(self, name, line, **values):
-        """The plan of a verb and then the verb with its token. The words are qargi's own: only for the project in the directory made here."""
+        """The words are qargi's own: only for the project in the directory made here."""
         self.run(name + "-plan", line, **values)
         token = self.find(r"^plan token: ([0-9a-f]+)", "no plan token")
         self.run(name, line + " --plan {token} --approved {words}", token=token, words=WORDS, **values)
@@ -334,36 +331,38 @@ class Try:
         row("your repository after the run", "refs unchanged")
         self.run("review-check", "qargi review check {out}", out=os.path.join(run, "out"))
         row("the form of what came back", "%s%s" % (self.find(r"^\d+ fail, \d+ warn\w*", "no result"), "" if passes else "   (form only: nobody has run the check yet)"))
-        self.run("review-apply", "qargi review apply {run}", run=run)
+        self.run("review-apply", "qargi review apply {run}", want=0 if passes else 1, run=run)
         row("the patch, on a branch of its own", branch + ("" if passes else "   (nothing is merged)"))
+        if not passes:
+            with self.reading("the task check"):
+                self.show_failure()
+            self.run("review-merge", "qargi review merge --project try " + branch, want=1)
+            self.find(r"^qargi: refused \[task-check-failed\]", "the merge was not refused for the failed check")
+            if self.git("rev-parse", "main") != main:
+                self.unexpected("main moved")
+            row("merge into main", "refused: main is unchanged")
+            say("  The report said pass; the check says fail. A fail is final for this content: the way on is a new patch.")
+            return
+        self.find(r"^task check: pass \(", "no pass of the task check")
+        row("qargi runs the task's check itself, on that commit", "pass")
         self.run("gate-merge", "qargi gate merge --repo {repo} --into main --from {branch} --checks {checks} --key {key} --ledger {records} -- {merger} {repo} {base} {commit}",
-                 want=0 if passes else 1, branch=branch, checks=self.path("checks.txt"), records=self.path("records"), merger=os.path.join(PREPARED, "merge.sh"),
+                 branch=branch, checks=self.path("checks.txt"), records=self.path("records"), merger=os.path.join(PREPARED, "merge.sh"),
                  base="{expect-base}", commit="{expect-commit}")
         answer = re.search(r"^check-record/1 (\S+) tree=(\S+)[^\n]*\s*\Z", self.last[1], re.M)
         if not answer:
             self.unexpected("the last line is no result of the gate")
         word, tree = answer.groups()
-        if word != ("merged" if passes else "fail"):
+        if word != "merged":
             self.unexpected("the gate answered %s" % word)
         with self.reading("the signed record"):
-            record = self.record(tree, "pass" if passes else "fail")
-        now = self.git("rev-parse", "main", "main^{tree}").split()
-        if passes:
-            with self.reading("the signed record"):
-                with open(record, encoding="utf-8") as f:
-                    tested = json.load(f)["subject"]["commit"]
-            if now[0] != tested:
-                self.unexpected("main is not the commit that was tested")
-            row("qargi runs the check on that exact tree", "pass")
-            row("merge into main", "merged, because of that pass")
-            row("the signed record", self.place.show(record))
-        else:
-            if now[0] != main:
-                self.unexpected("main moved")
-            with self.reading("the signed record"):
-                self.show_failure(record)
-            row("merge into main", "refused: main is unchanged")
-            say("  The report said pass; the check says fail. A fail is final for this tree: the way on is a new patch.")
+            record = self.record(tree, "pass")
+            with open(record, encoding="utf-8") as f:
+                tested = json.load(f)["subject"]["commit"]
+        if self.git("rev-parse", "main") != tested:
+            self.unexpected("main is not the commit that was tested")
+        row("and once more on the exact tree of the merge, signed", "pass")
+        row("merge into main", "merged, because of that pass")
+        row("the signed record", self.place.show(record))
 
     def record(self, tree, word):
         found = []
@@ -377,12 +376,10 @@ class Try:
             self.unexpected("%d signed records of this result, not one" % len(found))
         return found[0]
 
-    def show_failure(self, record):
-        """The failed step, and what the check said: the lines of its log without the frames of python's traceback."""
-        with open(record, encoding="utf-8") as f:
-            step = json.load(f)["steps"][-1]
-        row("qargi runs the check on that exact tree", 'FAIL  step "%s", exit %s' % (step["name"], step["exit"]))
-        with open(os.path.join(os.path.dirname(record), "0000.log"), encoding="utf-8", errors="replace") as f:
+    def show_failure(self):
+        status = self.find(r"^task check: FAIL \((exit [0-9]+), ", "no fail of the task check")
+        row("qargi runs the task's check itself, on that commit", "FAIL  " + status)
+        with open(self.find(r"^  log: (.+)$", "the task check names no log"), encoding="utf-8", errors="replace") as f:
             for line in f.read().splitlines():
                 if line.strip(" ^~") and not re.match(r"Traceback|  File ", line):
                     say("        " + line.strip())
@@ -409,7 +406,8 @@ def first_task(place):
     count = sum(1 for x in commands(t.dir) if x[4:].startswith("qargi "))
     say("""
 what you saw
-  An agent's report is a claim. qargi ran the check itself, on the exact tree, in a sandbox, and signed the result.
+  An agent's report is a claim. qargi ran the check itself, in a sandbox: no task is merged without that.
+  The second attempt was checked again on the exact tree of the merge, and that result is signed.
   Every line above was a real qargi command:  qargi try --commands   (%d commands, with their full output in
   %s/log)
 
@@ -497,7 +495,7 @@ def clean(place):
             os.unlink(LOCK, dir_fd=top)
             try:
                 os.rmdir(place.top)
-            except OSError as e:       # from the unlink on, another call may use the directory, or remove it itself
+            except OSError as e:  # from the unlink on, another call may use the directory or remove it
                 if e.errno not in (errno.ENOTEMPTY, errno.EEXIST, errno.ENOENT):
                     raise
     return 1 if left else 0
@@ -513,7 +511,7 @@ def main(argv):
     place = Place(os.environ)
     kept = {k: os.environ[k] for k in KEPT if k in os.environ}
     os.environ.clear()
-    # for the checks made in this process: a data directory that is not there, so no project of the person is read
+    # no project of the person is read by the checks made in this process
     os.environ.update(kept, HOME=place.home, QARGI_HOME=os.path.join(place.top, "none"), LANG="C.UTF-8")
     try:
         return options[argv[0]](place) if argv else first_task(place)

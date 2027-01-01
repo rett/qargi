@@ -1,9 +1,5 @@
 #!/usr/bin/env bash
-# The memory block `qargi local prepare` prints after TASK-BLOCK PATHS (lib/tiercontext.py packet): the tier summary, the always
-# rows of each present tier, the do-not-write rule, the cap of 3000 characters, the warning about a lead's uncommitted repo tier,
-# and that a failing or hanging packet never changes prepare's exit status. Offline: a throwaway repository with a committed
-# repo tier, a JSONL fixture for the cloud tier. QARGI_HOME, QARGI_CONF and QARGI_STATE are temporary directories.
-# Run: tests/test_tier_packet.sh
+# The memory block `qargi local prepare` prints after TASK-BLOCK PATHS (lib/tiercontext.py packet).
 set -u
 cd "$(dirname "$0")/.." || exit 1
 # shellcheck source=hermetic.sh
@@ -32,9 +28,9 @@ jq -n --arg r "$R" '{project:"alpha", repo:{path:$r}, memory:{memory_store:"mems
 cloud() { jq -nc --arg p "$1" --arg c "$2" '{type:"memory",id:("m"+$p),path:$p,content:$c,content_sha256:""}' >> "$T/fix/memstore_FIX1.jsonl"; }
 cloud /CANON.md "$MARKER"; cloud /README.md $'README-CLOUD\n'; cloud /roles/build/INDEX.md "# Build$(row c-always.md)"$'\n'
 slug=0
-prep() { # prepare output in $T/out, stderr in $T/err, status in $rc
+prep() {   # prepare output in $T/out, stderr in $T/err, status in $rc
   slug=$((slug + 1))
-  "$SRC/bin/qargi" local prepare --repo "$R" --base main --slug "p$slug" --scratch "$T/scratch" > "$T/out" 2> "$T/err"; rc=$?
+  "$SRC/bin/qargi" local prepare --done true --repo "$R" --base main --slug "p$slug" --scratch "$T/scratch" > "$T/out" 2> "$T/err"; rc=$?
 }
 
 prep; mem=$(sed '1,/^TASK-BLOCK MEMORY$/d' "$T/out")
@@ -46,7 +42,7 @@ printf '%s\n' "$mem" | grep -qE '^repo /shared/INDEX\.md: .*s-always\.md' && pri
 printf '%s\n' "$mem" | grep -qE 'b-later|s-later' && no "a row that is not always was listed" || ok "rows that are not always are left out"
 printf '%s\n' "$mem" | grep -qE '^repo +dir +' && printf '%s\n' "$mem" | grep -qE '^cloud +cloud +memstore_FIX1 +present' && ok "the block starts with the tier summary" || no "summary: $mem"
 printf '%s\n' "$mem" | grep -qF 'Do not write any tier: propose new or changed notes in your report; the lead files them.' && ok "it tells the member not to write any tier" || no "rule line"
-# a tier that does not exist has nothing to read: the packet lists the tiers that exist (repo and cloud here), not the missing ones the lead's summary shows
+# a tier that does not exist has nothing to read: the packet leaves it out, the lead's summary shows it
 python3 -I lib/tiercontext.py hook --project alpha 2>/dev/null | jq -r .context | grep -qE '^(project|shared|system) +[a-z]+ .* missing' || no "setup: the lead's summary shows no missing tier"
 { ! printf '%s\n' "$mem" | awk '$1 ~ /^(repo|cloud|project|shared|system)$/ && $4 == "missing"' | grep -q . && printf '%s\n' "$mem" | grep -q '^Memory tiers of project alpha that exist'; } \
   && ok "only the tiers that exist are listed" || no "a missing tier is listed: $mem"
@@ -76,22 +72,22 @@ printf '%s\n' "$mem" | grep -qF 'Do not write any tier' && ok "the rule survives
 
 # a project without tiers answers: nothing (an unregistered repository)
 git init -q -b main "$T/other"; G -C "$T/other" commit -q --allow-empty -m one
-"$SRC/bin/qargi" local prepare --repo "$T/other" --base main --slug none --scratch "$T/scratch" > "$T/out" 2> "$T/err"; rc=$?
+"$SRC/bin/qargi" local prepare --done true --repo "$T/other" --base main --slug none --scratch "$T/scratch" > "$T/out" 2> "$T/err"; rc=$?
 [ "$rc" = 0 ] && grep -q '^TASK-BLOCK PATHS$' "$T/out" && ! grep -q 'TASK-BLOCK MEMORY' "$T/out" && ok "no project: no memory block, prepare unchanged" || no "no project: rc $rc $(cat "$T/out")"
 
 # a registered project whose tiers are all missing: nothing is printed
 mkdir -p "$T/notier"; git init -q -b main "$T/notier"; G -C "$T/notier" commit -q --allow-empty -m one
 jq -n --arg r "$T/notier" '{project:"beta", repo:{path:$r}, memory:{}}' > "$T/c/projects/beta.json"
-"$SRC/bin/qargi" local prepare --repo "$T/notier" --base main --slug notier --scratch "$T/scratch" > "$T/out" 2> "$T/err"; rc=$?
+"$SRC/bin/qargi" local prepare --done true --repo "$T/notier" --base main --slug notier --scratch "$T/scratch" > "$T/out" 2> "$T/err"; rc=$?
 [ "$rc" = 0 ] && ! grep -q 'TASK-BLOCK MEMORY' "$T/out" && ok "every tier missing: the packet prints nothing" || no "all missing: rc $rc $(cat "$T/out")"
 
 # a packet that fails or hangs never changes prepare's exit status
 mkdir -p "$T/root"; tar --exclude=.git --exclude=tests -cf - . | tar -xf - -C "$T/root"
 printf 'import sys\nsys.exit(1)\n' > "$T/root/lib/tiercontext.py"
-"$T/root/bin/qargi" local prepare --repo "$R" --base main --slug failing --scratch "$T/scratch" > "$T/out" 2> "$T/err"; rc=$?
+"$T/root/bin/qargi" local prepare --done true --repo "$R" --base main --slug failing --scratch "$T/scratch" > "$T/out" 2> "$T/err"; rc=$?
 [ "$rc" = 0 ] && grep -q '^BASE_SHA=' "$T/out" && ! grep -q 'TASK-BLOCK MEMORY' "$T/out" && ok "a failing packet prints nothing and prepare still exits 0" || no "failing packet: rc $rc $(cat "$T/out" "$T/err")"
 printf 'import time\ntime.sleep(60)\n' > "$T/root/lib/tiercontext.py"
 s=$SECONDS
-timeout 300 "$T/root/bin/qargi" local prepare --repo "$R" --base main --slug hanging --scratch "$T/scratch" > "$T/out" 2> "$T/err"; rc=$?
+timeout 300 "$T/root/bin/qargi" local prepare --done true --repo "$R" --base main --slug hanging --scratch "$T/scratch" > "$T/out" 2> "$T/err"; rc=$?
 [ "$rc" = 0 ] && ! grep -q 'TASK-BLOCK MEMORY' "$T/out" && ok "a hanging packet is cut off (timeout 8) and prepare exits 0 ($((SECONDS - s)) s)" || no "hanging packet: rc $rc, $((SECONDS - s)) s"
 exit $fail

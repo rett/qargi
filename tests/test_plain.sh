@@ -1,14 +1,12 @@
 #!/usr/bin/env bash
-# The plain methodology (a project whose output is documents): methodology check accepts flow plain and names what breaks it, a new plain project
-# end to end, the flow verbs refuse it (methodology-no-flow) and change nothing, a write run on a document through review check and apply, a run
-# outside its SCOPE fails, and a gitflow project's scaffold, plan and template are what they were (tests/fixtures/gitflow-same).
-# Run: tests/test_plain.sh
+# The plain methodology (a project whose output is documents): the check, a new plain project end to end, the flow verbs that refuse it
+# (methodology-no-flow), and the verbs that apply.
 set -u
 cd "$(dirname "$0")/.." || exit 1
 ROOT=$PWD
 # shellcheck source=hermetic.sh
 . tests/hermetic.sh
-# Lead-state fixtures use private modes and their own configured Git identities.
+
 umask 077
 T=$(mktemp -d); trap 'rm -rf "$T" "$HERMETIC"' EXIT; fail=0; DA=$PWD/bin/qargi
 # shellcheck source=fixtures.sh
@@ -77,7 +75,7 @@ done
 out=$(variant 'del(.flow)'); grep -q "mine: branches.release is a pattern containing {version}" <<<"$out" && ok "without flow plain the one-branch methodology is still checked as gitflow and fails" || no "no flow: $out"
 rm -rf "$M"
 
-# --- a gitflow project is what it was: the scaffold, the show page, the check, the template and the plan of project new, byte for byte
+# --- a gitflow project: the scaffold, the show page, the check, the template and the plan of project new are the fixture, byte for byte
 G="$ROOT/tests/fixtures/gitflow-same"
 cmp -s <($DA methodology files gitflow --param project=acme --param year=2026) $G/files.json && ok "gitflow: the rendered scaffold is the recorded one, byte for byte" || no "gitflow files differ"
 cmp -s <($DA methodology show gitflow | sed "s|^dir: .*|dir: DIR|") $G/show.txt && ok "gitflow: methodology show is the recorded text" || no "gitflow show differs"
@@ -156,7 +154,7 @@ jq -e '.methodology == "plain" and .repo.long_lived == ["main"] and .repo.path =
   && $DA project validate notes >/dev/null 2>&1 && ok "the stored answers name the plain methodology, main as the only long-lived branch and the backlog file, and validate" || no "answers: $(cat "$T/c/projects/notes.json")"
 git -C "$R" config user.name lead; git -C "$R" config user.email lead@example.net
 $DA project new gfp --dir "$T/gfp" --url https://github.com/acme/gfp --plan "$(tokof "$($DA project new gfp --dir "$T/gfp" --url https://github.com/acme/gfp)")" --approved go >/dev/null 2>&1
-# --- adoption: a repository's own CLAUDE.md is kept as it is; the AGENTS.md written beside it is the environment section only, and one with none gets the import
+# --- adoption: a repository's own CLAUDE.md is kept; the AGENTS.md written beside it is the environment section only
 adopted() { # NAME DIR -> attach DIR as NAME with the plain methodology, adopt it, apply; the plan on stdout
   local out
   out=$($DA project attach "$2" --name "$1" --methodology plain --url "https://github.com/acme/$1" 2>&1)
@@ -185,7 +183,7 @@ refused() { # DESCRIPTION VERB-AS-SAID ARGS... -> the refusal of a flow verb
   out=$($DA "$@" --project notes 2>&1); rc=$?
   [ "$rc" = 2 ] && head -n 1 <<<"$out" | grep -Eq "^qargi-refusal/1 \{\"code\":\"methodology-no-flow\",\"exit\":2,\"verb\":\"$v\",\"project\":\"notes\"" \
     && grep -q "^qargi: refused \[methodology-no-flow\] $v is refused: the project follows the plain methodology, which has no feature, release or hotfix flow (its flow is plain, or cannot be read: qargi methodology check)$" <<<"$out" \
-    && grep -q "qargi local prepare, run and verify with --base BRANCH, qargi review check, save and apply, qargi local close and clean, and qargi backlog" <<<"$out" \
+    && grep -q "qargi local prepare, run and verify with --base BRANCH, qargi review check, save, apply, done and merge, qargi local close and clean, and qargi backlog" <<<"$out" \
     && ok "$d: exit 2, methodology-no-flow, naming the methodology and the verbs that apply" || no "$d: rc=$rc $out"
 }
 refused "feature start" "feature start" feature start ideas
@@ -203,7 +201,7 @@ refused "changelog renumber" "changelog renumber" changelog renumber
 out=$($DA feature list --project gfp 2>&1); rc=$?
 [ "$rc" = 0 ] && ! grep -q "methodology-no-flow" <<<"$out" && ok "the same verb on a gitflow project is not refused" || no "gitflow feature list: rc=$rc $out"
 
-# a flow that is not a valid value is not run as gitflow: the flow verbs refuse it as they refuse plain (a methodology that is not found keeps the old behaviour)
+# a flow that is not a valid value is not run as gitflow
 jq '.methodology = "mine"' "$T/c/projects/notes.json" > "$T/c/projects/odd.json"
 for v in '"Plain"' '["plain"]' 'null' '7' '""'; do
   variant ".flow = $v" >/dev/null
@@ -218,13 +216,14 @@ rm -rf "$M"; out=$($DA feature list --project odd 2>&1)
 rm -f "$T/c/projects/odd.json"
 [ "$(snap)" = "$before" ] && ok "(and those refusals changed nothing)" || no "the odd-flow refusals changed something"
 
-# --- the verbs that apply, with --base main: backlog, a write run on a document, review check and apply, a review run, a run outside its SCOPE
+# --- the verbs that apply, with --base main
 $DA backlog add first-note "write the first note" --project notes >/dev/null 2>&1 && grep -qx -- '- \[first-note\] write the first note' "$R/BACKLOG.md" && $DA backlog list --project notes 2>&1 | grep -q "first-note" \
   && ok "backlog add and list work on a plain project" || no "backlog: $($DA backlog list --project notes 2>&1)"
 git -C "$R" checkout -q -- BACKLOG.md
 prep() { # SLUG [prepare options...] -> RUN
   local s=$1; shift
-  $DA local prepare --repo "$R" --base main --slug "$s" --scratch "$T/scr" "$@" 2>/dev/null | sed -n 's/^RUN=//p'
+  done_arg "$@"
+  $DA local prepare ${DONE_ARG[@]+"${DONE_ARG[@]}"} --repo "$R" --base main --slug "$s" --scratch "$T/scr" "$@" 2>/dev/null | sed -n 's/^RUN=//p'
 }
 member() { # RUN FILE CONTENT SUBJECT -> the member's commit in the clone of RUN and its OUT: patches, series, manifest
   local r=$1 base
@@ -241,19 +240,19 @@ member() { # RUN FILE CONTENT SUBJECT -> the member's commit in the clone of RUN
 }
 printf 'Write the first note as artifacts/a.md.\n' > "$T/task.txt"
 RUN=$(prep first --task-file "$T/task.txt" --done 'test -s artifacts/a.md' --scope artifacts/)
-[ -n "$RUN" ] && grep -q '^BASE: main$' "$RUN/task.md" && grep -q '^SCOPE: artifacts/$' "$RUN/task.md" && grep -q '^DONE: test -s artifacts/a.md$' "$RUN/task.md" && ok "local prepare --base main cuts the run from main, with the DONE check and the SCOPE of the document" || no "prepare: $RUN"
+[ -n "$RUN" ] && grep -q '^BASE: main$' "$RUN/task.md" && grep -q '^SCOPE: artifacts/$' "$RUN/task.md" && grep -q '^DONE: test -s artifacts/a.md$' "$RUN/task.md" && ok "local prepare --done true --base main cuts the run from main, with the DONE check and the SCOPE of the document" || no "prepare: $RUN"
 member "$RUN" artifacts/a.md "# First note" "Notes: write the first note"
 out=$($DA local verify "$RUN" 2>&1); rc=$?
 [ "$rc" = 0 ] && ok "local verify passes: the refs of the repository are as prepare saw them" || no "verify: rc=$rc $out"
 out=$($DA review check "$RUN" 2>&1); rc=$?
 [ "$rc" = 0 ] && grep -q "0 fail" <<<"$out" && ! grep -q "outside SCOPE" <<<"$out" && ok "review check passes a series that adds artifacts/a.md inside its SCOPE" || no "review check: rc=$rc $out"
 main0=$(git -C "$R" rev-parse main)
-out=$($DA review apply "$RUN" 2>&1); rc=$?
+out=$($DA review apply "$RUN" 2>&1); rc=$?; applied=$out
 [ "$rc" = 0 ] && [ "$(git -C "$R" rev-list --count "main..agent/first")" = 1 ] && [ "$(git -C "$R" rev-parse agent/first~1)" = "$main0" ] && [ "$(git -C "$R" rev-parse main)" = "$main0" ] \
   && git -C "$R" cat-file -e agent/first:artifacts/a.md && ok "review apply makes agent/first at main with the commit; main did not move" || no "apply: rc=$rc $out"
 git -C "$R" worktree add -q "$T/wt" agent/first && ( cd "$T/wt" && bash -c 'test -s artifacts/a.md' ) && ok "the DONE check, run by the lead on the applied branch, passes" || no "DONE on the applied branch"
 git -C "$R" worktree remove --force "$T/wt"
-# a review run on the applied version: a report with Findings and a verdict (a read-only run is looked up through the project's provider)
+# a read-only run is looked up through the project's provider
 jq '.models = {provider: {local: "claude-code", cloud: "claude-platform"}}' "$T/c/projects/notes.json" > "$T/notes.tmp" && mv "$T/notes.tmp" "$T/c/projects/notes.json"
 RV=$($DA local prepare --repo "$R" --base agent/first --slug review1 --scratch "$T/scr" --role review 2>/dev/null | sed -n 's/^RUN=//p')
 if [ -n "$RV" ]; then
@@ -264,10 +263,64 @@ if [ -n "$RV" ]; then
 else
   no "a review run could not be prepared on the applied branch"
 fi
-# the reviewed branch is merged into main by the lead; the run is then cleaned
-git -C "$R" merge -q --no-ff -m "Merge branch 'agent/first'" agent/first && out=$($DA local clean "$RUN" 2>&1); rc=$?
+# the reviewed branch is merged into main with review merge; the run is then cleaned
+main_is() { [ "$(git -C "$R" rev-parse main)" = "$1" ]; }
+grep -q "qargi review merge agent/first" <<<"$applied" && ! grep -q "feature merge" <<<"$applied" && ok "review apply names review merge as the next command" || no "next command: $applied"
+out=$($DA review merge agent/first 2>&1); rc=$?; tok=$(tokof "$out")
+[ "$rc" = 0 ] && [ -n "$tok" ] && grep -q "Notes: write the first note" <<<"$out" && main_is "$main0" && ok "review merge prints the commits and a plan token, and changes nothing" || no "merge plan: rc=$rc $out"
+out=$($DA review merge agent/first --plan "$tok" 2>&1); rc=$?
+[ "$rc" != 0 ] && grep -q "takes the owner's words" <<<"$out" && main_is "$main0" && ok "the token alone is not enough: main is the branch others build on" || no "merge without words: rc=$rc $out"
+out=$($DA review merge agent/first --plan "$tok" --approved go 2>&1); rc=$?
+[ "$rc" != 0 ] && grep -q "checkout --detach" <<<"$out" && main_is "$main0" && ok "while main is checked out it refuses and says how to free it" || no "merge into a checked-out main: rc=$rc $out"
+git -C "$R" checkout -q --detach
+out=$($DA review merge agent/first --plan "$tok" --approved go 2>&1); rc=$?
+[ "$rc" = 0 ] && [ "$(git -C "$R" rev-parse main^1 main^2 | paste -sd ' ')" = "$main0 $(git -C "$R" rev-parse agent/first)" ] && [ "$(git -C "$R" rev-parse 'main^{tree}')" = "$(git -C "$R" rev-parse 'agent/first^{tree}')" ] \
+  && ok "with the owner's words it is a --no-ff merge whose tree is the tree that was checked" || no "merge: rc=$rc $out"
+git -C "$R" checkout -q main
+out=$($DA local clean "$RUN" 2>&1); rc=$?
 [ "$rc" = 0 ] && [ ! -d "$RUN" ] && ok "after the merge into main, local clean removes the run" || no "clean: rc=$rc $out"
 [ -n "$RV" ] && $DA local clean "$RV" --discard >/dev/null 2>&1
+out=$($DA review merge agent/first 2>&1); rc=$?
+[ "$rc" = 1 ] && grep -q "is already in main" <<<"$out" && ok "a branch that is in main is not merged again" || no "merged twice: rc=$rc $out"
+out=$($DA review merge agent/x --project gfp 2>&1); rc=$?
+[ "$rc" = 1 ] && grep -q "qargi feature merge NAME agent/x" <<<"$out" && ok "a git-flow project is sent to feature merge" || no "review merge on gitflow: rc=$rc $out"
+out=$($DA review merge main 2>&1); rc=$?
+[ "$rc" = 2 ] && ok "a branch that is no agent/SLUG is refused" || no "review merge main: rc=$rc $out"
+
+# a failed check, and a main that moved on, keep a branch out; a merge by hand is asked for its verdict when the run is cleaned
+RUNF=$(prep failing --task-file "$T/task.txt" --done 'test -s artifacts/other.md' --scope artifacts/)
+member "$RUNF" artifacts/f.md "# A note" "Notes: write a note under another name"
+$DA review apply "$RUNF" >/dev/null 2>&1; rc=$?
+main1=$(git -C "$R" rev-parse main)
+out=$($DA review merge agent/failing 2>&1)
+[ "$rc" = 1 ] && grep -q "\[task-check-failed\]" <<<"$out" && ! grep -q "plan token" <<<"$out" && ok "a branch whose check failed gets no plan" || no "failed check: apply rc=$rc, $out"
+RUNH=$(prep hand --task-file "$T/task.txt" --done 'test -s artifacts/h.md' --scope artifacts/)
+member "$RUNH" artifacts/h.md "# By hand" "Notes: write the note that is merged by hand"
+QARGI_BWRAP=/bin/false $DA review apply "$RUNH" >/dev/null 2>&1
+out=$($DA review merge agent/hand 2>&1); rc=$?
+[ "$rc" = 1 ] && grep -q "\[task-check-missing\]" <<<"$out" && ok "a branch without a verdict is refused" || no "missing check: rc=$rc $out"
+git -C "$R" merge -q --no-ff -m "Merge branch 'agent/hand'" agent/hand
+out=$($DA local clean "$RUNH" 2>&1); rc=$?
+[ "$rc" = 1 ] && [ -d "$RUNH" ] && grep -q "\[task-check-missing\]" <<<"$out" && grep -q "qargi review done" <<<"$out" && ok "after a merge by hand local clean keeps the run until there is a verdict" || no "clean without a verdict: rc=$rc $out"
+out=$($DA report 2>&1)
+grep -q "$(basename "$RUNH")" <<<"$(sed -n '/without a passing task check/,/^$/p' <<<"$out")" && ok "and report lists it" || no "report: $out"
+mkdir -p "$T/c/check-record/profiles"; printf '{"binds":[],"env":{"pass":[],"set":[]},"id":"mine","network":"loopback","schema":"check-record-sandbox/1","unshare":["ipc","net","pid"]}' > "$T/c/check-record/profiles/mine.json"
+cp "$T/c/projects/notes.json" "$T/notes.keep"
+jq --arg s "$(sha256sum < "$T/c/check-record/profiles/mine.json" | cut -d' ' -f1)" '.task_check = {sandbox: "mine", sandbox_sha256: $s}' "$T/notes.keep" > "$T/c/projects/notes.json"
+out=$($DA report 2>&1); mv "$T/notes.keep" "$T/c/projects/notes.json"
+grep -q "$(basename "$RUNH")" <<<"$(sed -n '/without a passing task check/,/^$/p' <<<"$out")" && ! grep -q "could not be checked" <<<"$out" && ok "also with an approved profile of the project" || no "report with a profile: $out"
+out=$($DA review merge agent/failing 2>&1)
+grep -q "\[review-merge-behind\]" <<<"$out" && ok "a branch cut from an earlier main is refused before its check is looked at" || no "behind: $out"
+cp "$T/c/projects/notes.json" "$T/notes.keep"
+jq --arg s "$(sha256sum < "$T/c/check-record/profiles/mine.json" | cut -d' ' -f1)" '.task_check = {sandbox: "mine", sandbox_sha256: $s}' "$T/notes.keep" > "$T/c/projects/notes.json"
+out=$($DA local clean "$RUNH" 2>&1); rc=$?; mv "$T/notes.keep" "$T/c/projects/notes.json"
+[ "$rc" = 1 ] && grep -q "\[task-check-missing\]" <<<"$out" && ok "with an approved profile of the project clean reads the verdicts too" || no "clean with a profile: rc=$rc $out"
+$DA review "done" "$RUNH" >/dev/null 2>&1; out=$($DA local clean "$RUNH" 2>&1); rc=$?
+[ "$rc" = 0 ] && [ ! -d "$RUNH" ] && ok "with the verdict the run is cleaned" || no "clean with a verdict: rc=$rc $out"
+out=$($DA report 2>&1); rc=$?
+[ "$rc" = 0 ] && ! grep -Eq "without a passing task check|could not be checked" <<<"$out" && ok "and report no longer lists it" || no "report after: $out"
+$DA local clean "$RUNF" --discard >/dev/null 2>&1
+[ "$main1" != "$(git -C "$R" rev-parse main)" ] || no "(setup) the merge by hand moved main"
 
 # a run that writes outside its SCOPE fails review check, and review apply makes nothing of it
 RUN2=$(prep wide --task-file "$T/task.txt" --done 'test -s artifacts/b.md' --scope artifacts/)
@@ -278,7 +331,7 @@ out=$($DA review apply "$RUN2" 2>&1); rc=$?
 [ "$rc" != 0 ] && grep -q "outside SCOPE" <<<"$out" && ! git -C "$R" rev-parse -q --verify agent/wide >/dev/null && ok "and review apply refuses it and creates no branch" || no "scope apply: rc=$rc $out"
 $DA local clean "$RUN2" --discard >/dev/null 2>&1
 
-# after a passing verify the lead may fast-forward main (the one long-lived branch) and nothing else: a stray branch and a rewind of main are still refused
+# after a passing verify the lead may fast-forward main (the one long-lived branch) and nothing else
 RUN3=$(prep guard --task-file "$T/task.txt" --done 'test -s artifacts/c.md' --scope artifacts/)
 member "$RUN3" artifacts/c.md "# Third note" "Notes: write the third note"
 $DA local verify "$RUN3" >/dev/null 2>&1 || no "(setup) the first verify of the guard run passes"
@@ -299,8 +352,7 @@ RUNG=$($DA local prepare --repo "$T/gfp" --base develop --slug gf --task-file "$
 [ -z "$RUNG" ] || $DA local clean "$RUNG" --discard >/dev/null 2>&1
 $DA local clean "$RUN3" --discard >/dev/null 2>&1
 
-# the one long-lived branch is fast-forwarded, never created: with main gone when the run was prepared, a main made after the first passing verify is refused,
-# as the creation of develop or master is in a git-flow project (the run is cut from another branch, agent/first)
+# the one long-lived branch is fast-forwarded, never created
 tip=$(git -C "$R" rev-parse main)
 git -C "$R" checkout -q --detach && git -C "$R" branch -q -D main
 RUN4=$($DA local prepare --repo "$R" --base agent/first --slug nomain --task-file "$T/task.txt" --done 'test -s artifacts/d.md' --scope artifacts/ --scratch "$T/scr" 2>/dev/null | sed -n 's/^RUN=//p')

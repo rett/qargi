@@ -30,7 +30,7 @@ jq -n --arg p "$A" '{schema:1, project:"app", methodology:"gitflow", repo:{url:"
 F="$DA feature"
 # only for a run a case starts from, never for a case about prepare (tests/prepared_run.py)
 prepared() { python3 "$ROOT/tests/prepared_run.py" "$T/.prepared" "$@"; }
-mkrun() { prepared $DA local prepare --repo "$A" --base "${2:-develop}" --slug "$1" --scratch "$T/scr" ${3:+--role "$3"} | sed -n 's/^RUN=//p'; }
+mkrun() { done_arg "${3:-}"; prepared $DA local prepare ${DONE_ARG[@]+"${DONE_ARG[@]}"} --repo "$A" --base "${2:-develop}" --slug "$1" --scratch "$T/scr" ${3:+--role "$3"} | sed -n 's/^RUN=//p'; }
 verify() { $DA local verify "$1" 2>&1; }
 hand() { git -C "$A" commit-tree -p "$1" -m "by hand" "$1^{tree}"; }
 mk() { GIT_AUTHOR_DATE="2026-10-27T10:00:00" GIT_COMMITTER_DATE="2026-10-27T10:00:00" git commit -q -m "$1" -m "$2"; }
@@ -312,6 +312,8 @@ git -C "$A" branch -D rogue-after-verify >/dev/null
 out=$($DA local close "$R" --applied-by-am 2>&1); rc=$?
 [ $rc = 0 ] && grep -q "closed $R" <<<"$out" && [ -d "$R/clone" ] && [ -d "$R/out" ] && ok "close marks the run and keeps its files" || no "close: rc=$rc $out"
 reg=$T/s/local-runs.jsonl
+[ "$(jq -r --arg r "$R" 'select(.run == $r) | .applied_tip | [.branch, .tip] | join(" ")' "$reg")" = "feature/cl $(git -C "$A" rev-parse feature/cl)" ] && grep -q "applied at feature/cl" <<<"$out" \
+  && ok "and where its patches ended, found by the content of the last one" || no "applied_tip: $out $(tail -1 "$reg")"
 jq -e --arg r "$R" 'select(.run == $r and .closed_by == "applied-by-am" and (.closed | length) > 0)' "$reg" >/dev/null && ok "the lead's registry records it (closed, closed_by)" || no "registry: $(tail -1 "$reg")"
 out=$($DA local close "$R" --applied-by-am 2>&1); rc=$?
 [ $rc = 1 ] && grep -q "closed already" <<<"$out" && ok "a run is closed once" || no "close twice: rc=$rc $out"

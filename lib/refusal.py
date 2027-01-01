@@ -1,31 +1,7 @@
 #!/usr/bin/env python3
-"""The catalogue of refusals (lib/refusals.json), its renderer, its lint and the page made from it. Standard library only.
-
-A refusal is a rule that stopped a verb. The catalogue names each rule once: a code, the rule, why it exists, its class and exit status,
-its status (`live`: some verb raises it; `planned`: written down, not raised yet; `withdrawn`), the typed `fields` a raise may fill, a `message`,
-and a `next` for a lead and for the owner's own session (`host`). A message and a next are templates: `{name}` is a declared field.
-
-  refusal.py refuse [--verb V] [--project P] [--role R] CODE [KEY=VALUE ...]
-        prints the refusal on standard error and exits with the code's exit status. The first line is the contract line, `qargi-refusal/1 `
-        and one JSON object (code, exit, verb, project, role, epoch, state, tx, detail, schema, kind; the last two name the document, lib/kinds/qargi-refusal.json); then `qargi: refused [CODE] MESSAGE`, `  why: ...`
-        and `  next: ...`. `detail` is qargi's own text: the typed fields as `key=value`, a lead-chosen value (ref, path, name and their lists)
-        only as a digest of 12 hex digits, a list as three items and `+N`. An unknown code, a code that is not live, an unknown field or a
-        value of the wrong type is a defect in the caller: exit 70, nothing else printed but the defect.
-  refusal.py notice [same arguments]
-        prints the same message and `next:` as `qargi: note [CODE] MESSAGE`, with no contract line, no why and no refusal, and exits 0: a verb
-        that did its work and names a rule that will apply later.
-  refusal.py check [--root DIR]     the lint: the catalogue against its own rules, against the code that raises it, against the seat contract
-                                    (skipped, with a line saying so, when the page is absent), the generated page and the ratchet.
-  refusal.py page                   the Markdown page of the catalogue (docs/reference/refusals.md)
-  refusal.py sites [--root DIR]     the ratchet file: the unclassified `die` calls of each lib/*.sh
-  refusal.py basis store TOKEN LABELS --verb VERB --target PROJECT:OBJECT
-                                        reads the plan on standard input, one labelled line per label, into STATE/plans/TOKEN.json: the record
-                                        `qargi.plan/0` (LABELS are `label` or `label:kind`; qargi plan show prints it)
-  refusal.py basis scratch TOKEN LABELS the same without them: the scratch copy of a dry run, only {token, basis}, which `plan show` does not know
-                                        (store and scratch write: a member's run is refused, member-lead-verb, exit 2, before anything is read)
-  refusal.py basis moved OLD NEW        the labels whose lines differ between two stored plans, comma separated; exit 1 when either is unknown
-
-The environment names the state directory (QARGI_STATE, else the layout of lib/paths.py). Library use: load, render, check, page_text."""
+"""The catalogue of refusals (lib/refusals.json): its renderer, lint, page and the stored plans. refusal.py refuse|notice|check|page|sites|basis
+(the parsers below have the arguments). refuse exits with the code's own status; a wrong caller or catalogue is a defect, exit 70, and never
+looks like a refusal. The first line of a refusal is the contract line, `qargi-refusal/1 ` and one JSON object (docs/reference/refusals.md)."""
 import calendar
 import errno
 import glob
@@ -47,23 +23,23 @@ SITES_SEE = {"verify-environment": "[verify.environment](verify-environment.md) 
              "guard": "`qargi help guard` says what a member's guard refuses."}
 CONTRACT = "qargi-refusal/1"
 LINE_MAX = 4096
-SCHEMA = 1                          # the integer of the document kind below, equal to the number in CONTRACT
+SCHEMA = 1  # the integer of the document kind below, equal to the number in CONTRACT
 KIND = "qargi-refusal"              # the kind the object names; lib/kinds/qargi-refusal.json declares both keys
-PLAN_DAYS = 7                       # a stored plan is kept this long
-PLAN_SCHEMA = "qargi.plan/0"        # draft: it may change without notice until a consumer publishes it as qargi.plan/1
-PLAN_KINDS = ("ref", "path", "name", "sha", "label", "count")   # what a line of a stored plan is, in the types of the catalogue; ref, path and name are lead-chosen
-PLAN_DEFAULT_KIND = "name"          # a label given without a kind: the conservative one, a lead-chosen text
-PLAN_MAX = 1 << 20                  # a stored plan is read up to this size
+PLAN_DAYS = 7
+PLAN_SCHEMA = "qargi.plan/0"  # draft: it may change without notice until a consumer publishes it as qargi.plan/1
+PLAN_KINDS = ("ref", "path", "name", "sha", "label", "count")  # ref, path and name are lead-chosen
+PLAN_DEFAULT_KIND = "name"  # the conservative one: a lead-chosen text
+PLAN_MAX = 1 << 20
 TIME_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
 
 STATUSES = ("live", "planned", "withdrawn")
 EXITS = (1, 2, 3, 77)               # a refusal, a guard's deny, a verb that does not apply to the project's methodology, a removal that something holds back or an owner signature asked outside the owner's own session, a remote that could not be asked, a lead refusal of the seat
-CLASS_EXITS = {"seat-gate": 77, "guard": 2, "methodology": 2, "project-remove": 2, "owner-context": 2, "marshal-remote": 3, "seat-push": 3, "runtime-lookup": 3}   # every other class exits 1
-LEADS = ("lead", "host")            # the two readers of a `next`
-LEAD_CHOSEN = ("ref", "path", "name", "ref-list", "path-list", "name-list")   # text a lead wrote: only a digest of it reaches `detail`
+CLASS_EXITS = {"seat-gate": 77, "guard": 2, "methodology": 2, "project-remove": 2, "owner-context": 2, "path-lookup": 2, "marshal-remote": 3, "seat-push": 3, "runtime-lookup": 3}  # every other class exits 1
+LEADS = ("lead", "host")
+LEAD_CHOSEN = ("ref", "path", "name", "ref-list", "path-list", "name-list")  # text a lead wrote: only a digest of it reaches `detail`
 SEAT_CLASSES = ("seat-gate", "seat-door")
 CODE_RE = re.compile(r"^[a-z][a-z0-9]*(?:-[a-z0-9]+)+$")
-RESERVED_PREFIX = "pack-"           # a provider pack prints its own codes as `[pack-...]`: none of qargi's may start with it
+RESERVED_PREFIX = "pack-"  # a provider pack prints its own codes as `[pack-...]`
 NAME_RE = re.compile(r"^[a-z][a-z0-9_]*$")
 PLACEHOLDER = re.compile(r"\{([a-z][a-z0-9_]*)\}")
 VERB_RE = re.compile(r"^[a-z][a-z0-9:-]*(?: [a-z][a-z0-9:-]*)*$")
@@ -72,14 +48,12 @@ TOKEN_RE = re.compile(r"^[0-9a-f]{12}$")
 SHA_RE = re.compile(r"^[0-9a-f]{7,40}$")
 PROJECT_RE = re.compile(r"^[a-z][a-z0-9]{0,23}$")
 ROLE_RE = re.compile(r"^[a-z][a-z0-9-]{0,40}$")
-VALUE_MAX = 200                     # a lead-chosen value, and one list item
+VALUE_MAX = 200  # a lead-chosen value, and one list item
 
 
 class Defect(Exception):
-    """The caller of the renderer, or the catalogue, is wrong: a defect (exit 70), never a refusal."""
+    """A defect in the caller or the catalogue (exit 70), never a refusal."""
 
-
-# ---------------------------------------------------------------------------------------------------------------------------- the catalogue
 
 def load(root=None):
     with open(os.path.join(root or ROOT, CATALOGUE), encoding="utf-8") as f:
@@ -87,7 +61,7 @@ def load(root=None):
 
 
 def split_type(spec):
-    """'enum:a,b' -> ('enum', ['a', 'b']); 'label-list' -> ('label-list', None). A spec that is not a type is a ValueError."""
+    """A spec that is not a type is a ValueError."""
     kind, _, arg = spec.partition(":")
     if kind == "enum":
         words = arg.split(",")
@@ -139,7 +113,6 @@ def is_list(spec):
 
 
 def list_text(items):
-    """Three items and `+N`."""
     shown = ", ".join(items[:3])
     return shown + (" +%d" % (len(items) - 3) if len(items) > 3 else "")
 
@@ -153,17 +126,15 @@ def digest(value):
 
 
 def detail_value(spec, value):
-    """What `detail` holds of a value: qargi's own words as they are (a list as three items and +N), a lead-chosen value as a digest."""
     if split_type(spec)[0] in LEAD_CHOSEN:
         return digest(value)
-    if is_list(spec):                   # no spaces: a pair of detail ends at the next space
+    if is_list(spec):  # no spaces: a pair of detail ends at the next space
         items = items_of(value)
         return ",".join(items[:3] + (["+%d" % (len(items) - 3)] if len(items) > 3 else []))
     return value
 
 
 def fill(template, fields, values, spec_of):
-    """The template with each {name} replaced: by the value as a person reads it; an absent verb is 'this verb', any other absent field '?'."""
     def one(m):
         name = m.group(1)
         if name in values:
@@ -172,10 +143,8 @@ def fill(template, fields, values, spec_of):
     return PLACEHOLDER.sub(one, template)
 
 
-# ---------------------------------------------------------------------------------------------------------------------------- the renderer
-
 def render(cat, code, pairs, notice=False, verb=None, project=None, role=None):
-    """(text, exit): the text to print on standard error and the exit status. Raises Defect for a caller that is wrong."""
+    """(text for standard error, exit status). Raises Defect."""
     codes = cat["codes"]
     if code not in codes:
         raise Defect("the refusal code %s is not in lib/refusals.json" % code)
@@ -198,7 +167,7 @@ def render(cat, code, pairs, notice=False, verb=None, project=None, role=None):
     nxt = fill(e["next"][who], fields, values, fields)
     if notice:
         return "qargi: note [%s] %s\n  next: %s\n" % (code, message, nxt), 0
-    verb = values.get("verb") or (verb if verb and len(verb) <= 80 and VERB_RE.fullmatch(verb) else None)   # the caller's default is an environment value: not a verb is no verb
+    verb = values.get("verb") or (verb if verb and len(verb) <= 80 and VERB_RE.fullmatch(verb) else None)  # the caller's default is an environment value: not a verb is no verb
     detail = " ".join("%s=%s" % (k, detail_value(fields[k], values[k])) for k in fields if k in values and k != "verb")
     obj = {"code": code, "exit": e["exit"], "verb": verb, "project": project if project and PROJECT_RE.fullmatch(project) else None,
            "role": role if role and ROLE_RE.fullmatch(role) else None, "epoch": None, "state": None, "tx": None, "detail": detail, "schema": SCHEMA, "kind": KIND}
@@ -210,13 +179,11 @@ def render(cat, code, pairs, notice=False, verb=None, project=None, role=None):
 
 
 def refuse(code, pairs=(), verb=None, project=None, role=None, out=None):
-    """Print the refusal on standard error (or out) as `refuse` of lib/lib.sh does, and return its exit status: for a verb written in Python. A Defect for a caller that is wrong."""
+    """For a verb written in Python; returns the exit status. Raises Defect."""
     text, rc = render(load(), code, list(pairs), verb=verb, project=project, role=role)
     (out or sys.stderr).write(text)
     return rc
 
-
-# ---------------------------------------------------------------------------------------------------------------------------- the stored plans
 
 def state_dir():
     sys.path.insert(0, HERE)
@@ -225,7 +192,7 @@ def state_dir():
 
 
 def now_epoch():
-    """The clock of the plan records: the time, or QARGI_PLAN_NOW (UTC, YYYY-MM-DDTHH:MM:SSZ) when that is set (tests)."""
+    """QARGI_PLAN_NOW (UTC, YYYY-MM-DDTHH:MM:SSZ) replaces the time, for tests."""
     given = os.environ.get("QARGI_PLAN_NOW", "")
     if given:
         try:
@@ -240,7 +207,7 @@ def stamp(epoch):
 
 
 def basis_lines(text, labels):
-    """[(label, [lines])] for the plan text: line N takes label N, and the lines after the last label belong to it."""
+    """Line N takes label N; the lines after the last label belong to it."""
     lines = text.split("\n")
     if lines and lines[-1] == "":
         lines.pop()
@@ -253,7 +220,6 @@ def basis_lines(text, labels):
 
 
 def parse_labels(words):
-    """[(label, kind)] of the words `label` or `label:kind`; a label without a kind is PLAN_DEFAULT_KIND. A word that is neither is a Defect."""
     out = []
     for word in words:
         label, colon, kind = word.partition(":")
@@ -264,7 +230,6 @@ def parse_labels(words):
 
 
 def plan_lines(text, specs):
-    """[{label, kind, value}], one for each line of the plan text, in order: the label of line N is the Nth, the last one for every line after it."""
     lines = text.split("\n")
     if text.endswith("\n"):
         lines.pop()
@@ -274,12 +239,11 @@ def plan_lines(text, specs):
 
 
 def plan_input(lines, newline):
-    """The text the lines of a record were made from: the bytes that were hashed."""
+    """The bytes that were hashed."""
     return "\n".join(x["value"] for x in lines) + ("\n" if newline else "")
 
 
 def target_of(spec):
-    """(project, object) of PROJECT:OBJECT; a Defect for anything else."""
     project, _, obj = spec.partition(":")
     if not PROJECT_RE.fullmatch(project) or not clean_text(obj):
         raise Defect("--target is PROJECT:OBJECT: a project and the one object the verb acts on, one line of at most %d characters" % VALUE_MAX)
@@ -287,29 +251,24 @@ def target_of(spec):
 
 
 class MemberRefused(Exception):
-    """A plan record asked for in a member's run: refused member-lead-verb, nothing written."""
+    pass
 
 
 def require_lead():
-    """MemberRefused in a member's run (QARGI_MEMBER_RUN, or a working directory inside a run directory: the test of marshal_refs.in_member_run that
-    `packs member-skills` uses); a test that cannot be made refuses too. The record names its context `lead` and `qargi plan show` presents it as the
-    lead's evidence, so only the lead writes one."""
+    """`qargi plan show` presents a record as the lead's evidence, so only the lead writes one. A test that cannot be made refuses too."""
     try:
         sys.path.insert(0, HERE)
         import marshal_refs
         member = marshal_refs.in_member_run()
-    except Exception:  # noqa: BLE001  a test that cannot be made refuses
+    except Exception:  # a test that cannot be made refuses
         member = True
     if member:
         raise MemberRefused()
 
 
 def basis_store(token, specs, text, verb=None, target=None, state=None):
-    """Keep the plan as the record qargi.plan/0 in STATE/plans/TOKEN.json: mode 600, in a directory of mode 700, by a temporary file and a rename.
-    specs is [(label, kind)], target (project, object). The old `basis` key, which `basis moved` reads, stays. With no verb it keeps only {token, basis}: the scratch copy
-    a dry run compares a token with, which `plan show` does not know (plan-unknown); the lead's dry runs keep it in a scratch state of their own (QARGI_STATE set to a
-    new temporary directory), never in the lead's state. Both are the lead's: a member's run is refused (require_lead, MemberRefused) before anything is read or
-    written, whatever state directory it names."""
+    """With no verb it keeps only {token, basis}, the scratch copy a dry run compares a token with, which `plan show` does not know. `basis moved`
+    reads the `basis` key."""
     require_lead()
     state = state or state_dir()
     digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
@@ -321,7 +280,7 @@ def basis_store(token, specs, text, verb=None, target=None, state=None):
     os.makedirs(d, mode=0o700, exist_ok=True)
     os.chmod(d, 0o700)
     cutoff = time.time() - PLAN_DAYS * 86400
-    for p in glob.glob(os.path.join(glob.escape(d), "*.json")):          # a plan is kept seven days
+    for p in glob.glob(os.path.join(glob.escape(d), "*.json")):
         try:
             if os.path.getmtime(p) < cutoff:
                 os.unlink(p)
@@ -329,7 +288,7 @@ def basis_store(token, specs, text, verb=None, target=None, state=None):
             pass
     basis = []
     for label, lines in basis_lines(text, [x[0] for x in specs]):
-        if basis and basis[-1]["label"] == label:       # a label given once for each of several lines (the parts of a waiver): the basis groups them
+        if basis and basis[-1]["label"] == label:  # a label given once for each of several lines (the parts of a waiver): the basis groups them
             basis[-1]["lines"] += lines
         else:
             basis.append({"label": label, "lines": lines})
@@ -341,7 +300,7 @@ def basis_store(token, specs, text, verb=None, target=None, state=None):
     path = os.path.join(d, token + ".json")
     tmp = path + ".tmp.%d" % os.getpid()
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    os.fchmod(fd, 0o600)                # exactly 600: a leftover temporary file of another mode (O_TRUNC keeps it) or a umask is not the record's mode
+    os.fchmod(fd, 0o600)  # a leftover temporary file keeps its mode through O_TRUNC, and a umask can take bits off
     with os.fdopen(fd, "w", encoding="utf-8") as f:
         json.dump(rec, f, separators=(",", ":"))
         f.write("\n")
@@ -349,8 +308,6 @@ def basis_store(token, specs, text, verb=None, target=None, state=None):
 
 
 class PlanRefusal(Exception):
-    """A plan record that cannot be shown: the code of the refusal and its fields."""
-
     def __init__(self, code, pairs):
         Exception.__init__(self, code)
         self.code, self.pairs = code, pairs
@@ -360,8 +317,8 @@ PLAN_KEYS = {"schema", "verb", "context", "target", "lines", "input_sha256", "in
 
 
 def plan_problem(rec, token):
-    """None when rec is a sound record of the token, else a word (a label) for what is wrong. The hash (input_sha256) binds the lines and input_newline only; the verb, the
-    target, the context, the labels, the kinds and the times are checked for their form (the types of the catalogue, and expires being created plus PLAN_DAYS days), not signed."""
+    """None for a sound record, else a word for what is wrong. The hash binds the lines and input_newline only; everything else is checked for its
+    form, not signed."""
     if not isinstance(rec, dict) or not PLAN_KEYS <= set(rec) or set(rec) - PLAN_KEYS - {"basis"}:
         return "bad-form"
     if rec["schema"] != PLAN_SCHEMA:
@@ -381,7 +338,7 @@ def plan_problem(rec, token):
         if not isinstance(rec[key], str) or not time_of(rec[key]):
             return "bad-form"
     if time_of(rec["expires"]) != time_of(rec["created"]) + PLAN_DAYS * 86400:
-        return "bad-form"               # the hash does not cover the times: a record is kept seven days from its creation, so another life is an edit
+        return "bad-form"  # the hash does not cover the times: another life than seven days is an edit
     digest = rec["input_sha256"]
     if not (isinstance(digest, str) and re.fullmatch(r"[0-9a-f]{64}", digest) and rec["token"] == token and digest.startswith(token)):
         return "bad-form"
@@ -401,8 +358,8 @@ def time_of(text):
 
 
 def plan_read(token, state=None):
-    """The stored record of the token, a dict, after every check; PlanRefusal (plan-unknown, plan-record-invalid, plan-expired) otherwise. Reads only:
-    the directory and the file are opened without following a link, the file must be a regular file of one link and mode 600, nothing is removed."""
+    """PlanRefusal (plan-unknown, plan-record-invalid, plan-expired) when it is no sound record. No link is followed; only a regular file of one
+    link and mode 600 is read."""
     def invalid(problem):
         return PlanRefusal("plan-record-invalid", [("token", token), ("problem", problem)])
     def unknown():
@@ -419,7 +376,7 @@ def plan_read(token, state=None):
             pfd = os.open("plans", flags | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=sfd)
         except FileNotFoundError:
             raise unknown()
-        except OSError as e:            # a link or not a directory, or one that cannot be opened
+        except OSError as e:  # a link or not a directory, or one that cannot be opened
             raise invalid("bad-directory" if e.errno in (errno.ELOOP, errno.ENOTDIR) else "unreadable")
         try:
             try:
@@ -454,10 +411,10 @@ def plan_read(token, state=None):
         raise invalid("too-large")
     try:
         rec = json.loads(data.decode("utf-8"))
-    except (ValueError, UnicodeError, RecursionError):      # RecursionError: a file of brackets nested deeper than the parser goes
+    except (ValueError, UnicodeError, RecursionError):  # RecursionError: brackets nested deeper than the parser goes
         raise invalid("bad-json")
     if isinstance(rec, dict) and "schema" not in rec:
-        raise unknown()                 # a record of before this schema: {token, at, basis}
+        raise unknown()  # a record of before this schema: {token, at, basis}
     problem = plan_problem(rec, token)
     if problem:
         raise invalid(problem)
@@ -484,15 +441,13 @@ def basis_read(token, state=None):
 
 
 def basis_moved(old, new, state=None):
-    """The labels whose lines differ between two stored plans, or None when either is not stored."""
+    """None when either is not stored."""
     a, b = basis_read(old, state), basis_read(new, state)
     if a is None or b is None:
         return None
     labels = list(a) + [k for k in b if k not in a]
     return [k for k in labels if a.get(k) != b.get(k)]
 
-
-# ---------------------------------------------------------------------------------------------------------------------------- the lint
 
 # a raise: `refuse CODE key=value ...` or `notice CODE ...` at the start of a command in a shell file, or refusal.refuse("CODE", ...) in Python
 RAISE_SH = re.compile(r"(?:^|[;&|({]|\bthen\b|\belse\b|\bdo\b)\s*(refuse|notice)\s+([a-z][a-z0-9]*(?:-[a-z0-9]+)+)\b([^;&|)\n]*)")
@@ -501,7 +456,6 @@ KEY_RE = re.compile(r"(?:^|\s)([a-z][a-z0-9_]*)=")
 
 
 def raised(root):
-    """[(path, line number, code, keys)] of every raise in lib/*.sh and lib/*.py."""
     out = []
     for path in sorted(glob.glob(os.path.join(glob.escape(root), "lib", "*.sh")) + glob.glob(os.path.join(glob.escape(root), "lib", "*.py"))):
         rel = os.path.relpath(path, root)
@@ -519,7 +473,6 @@ def raised(root):
 
 
 def seat_lists(text):
-    """(the codes of R52 in order, the codes of the table of R70) read from the contract page."""
     m52 = re.search(r"\*\*R52\*\*.*?The codes in order:(.*?)Refusal:", text, re.S)
     m70 = re.search(r"\*\*R70\*\*(.*?)\*\*R71\*\*", text, re.S)
     if not m52 or not m70:
@@ -530,8 +483,7 @@ def seat_lists(text):
 
 
 def check_seat_codes(cat, root):
-    """(problems, notes). The codes of the seat classes are the codes of R52, in its order, and of the table of R70; with no contract page at
-    this base the check is skipped and says so."""
+    """With no contract page at this base the check is skipped and says so."""
     page = os.path.join(root, SEAT_PAGE)
     if not os.path.isfile(page):
         return [], ["seat codes: not checked, %s is absent at this base" % SEAT_PAGE.replace(os.sep, "/")]
@@ -574,10 +526,10 @@ def check_catalogue(cat):
                 bad("%s is a non-empty string" % key)
         if isinstance(e["why"], str) and "{" in e["why"]:
             bad("why is static: no placeholder")
-        if type(e["exit"]) is not int or e["exit"] not in EXITS:   # not 1.0 (it would print "exit":1.0), not true
+        if type(e["exit"]) is not int or e["exit"] not in EXITS:  # not 1.0 (it would print "exit":1.0), not true
             bad("exit is one of %s" % (EXITS,))
         if e["exit"] != CLASS_EXITS.get(e["class"], 1):
-            bad("a seat-gate code exits 77, a guard, methodology, project-remove or owner-context code 2, a marshal-remote, seat-push or runtime-lookup code 3 and every other code 1")
+            bad("a seat-gate code exits 77, a guard, methodology, project-remove, owner-context or path-lookup code 2, a marshal-remote, seat-push or runtime-lookup code 3 and every other code 1")
         if e["status"] not in STATUSES:
             bad("status is one of %s" % (STATUSES,))
         fields = e["fields"]
@@ -649,7 +601,7 @@ DIE_RE = re.compile(r"\bdie\s+[\"'$]")
 
 
 def die_sites(root):
-    """{path: count} of the `die` calls of each lib/*.sh: unclassified refusals, a number that may only go down."""
+    """A number that may only go down (tests/refusal-sites.txt)."""
     out = {}
     for path in sorted(glob.glob(os.path.join(glob.escape(root), "lib", "*.sh"))):
         n = 0
@@ -689,7 +641,6 @@ def check_ratchet(root):
 
 
 def check(root=None):
-    """(problems, notes) of the whole lint."""
     root = root or ROOT
     cat = load(root)
     problems = check_catalogue(cat)
@@ -699,8 +650,6 @@ def check(root=None):
     sp, notes = check_seat_codes(cat, root)
     return problems + sp + check_raises(cat, root) + check_page(cat, root) + check_ratchet(root), notes
 
-
-# ---------------------------------------------------------------------------------------------------------------------------- the page
 
 def page_text(cat):
     codes = cat["codes"]
@@ -720,7 +669,7 @@ def page_text(cat):
            "lines only; in `detail` it is a digest of 12 hex digits. A list prints three items and `+N`. The line stays under 4 KiB. The object names",
            "its document with `schema` (an integer, 1; equal to the number in the prefix) and `kind` (`qargi-refusal`), its last two keys; a new field",
            "after them keeps the integer. `exit` is the exit status of the process: 1 for a refusal, 2 for a guard's deny, a verb that does not",
-           "apply or an owner signature asked outside the owner's own session (the class `owner-context`), 3 for a remote of the shared records that",
+           "apply, an owner signature asked outside the owner's own session (the class `owner-context`) or a PATH that reaches the files of a task (the class `path-lookup`), 3 for a remote of the shared records that",
            "could not be asked (the class `marshal-remote`), for a push request whose remote the relay could not ask (the class `seat-push`)",
            "and for a local run that finds no native program to start for a runtime's command (the class `runtime-lookup`),",
            "77 for a refusal of the lead seat. `notice`",
@@ -771,8 +720,6 @@ def page_text(cat):
     return "\n".join(out) + "\n"
 
 
-# ---------------------------------------------------------------------------------------------------------------------------- the command line
-
 def parse_raise(argv):
     opts = {"verb": None, "project": None, "role": None}
     rest = list(argv)
@@ -820,7 +767,7 @@ def main(argv):
             return 0
         if cmd == "basis" and len(argv) >= 2 and argv[1] in ("store", "scratch"):
             try:
-                require_lead()          # the writers of STATE/plans are the lead's: a member's run is refused before the arguments, the input or the state are read
+                require_lead()  # before the arguments, the input or the state are read
             except MemberRefused:
                 return refuse("member-lead-verb", verb=os.environ.get("QARGI_VERB") or None)
         if cmd == "basis" and len(argv) >= 4 and argv[1] in ("store", "scratch"):
@@ -838,14 +785,14 @@ def main(argv):
             try:
                 text = raw.decode("utf-8")
             except UnicodeError:
-                return 1                # a plan that is not UTF-8 cannot be kept: not a defect, the caller says so and goes on
+                return 1  # a plan that is not UTF-8 cannot be kept: no defect, the caller says so and goes on
             try:
                 if argv[1] == "scratch":
                     basis_store(argv[2], specs, text)
                 else:
                     basis_store(argv[2], specs, text, given["--verb"], target_of(given["--target"]))
             except OSError:
-                return 1                # the plan cannot be kept (a state directory that cannot be written): not a defect, the caller says so and goes on
+                return 1  # a state directory that cannot be written: no defect, the caller says so and goes on
             return 0
         if cmd == "basis" and len(argv) == 4 and argv[1] == "moved":
             moved = basis_moved(argv[2], argv[3])

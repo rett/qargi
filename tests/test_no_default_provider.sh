@@ -1,13 +1,6 @@
 #!/usr/bin/env bash
-# There is no default provider: a project's provider is its models.provider, and every verb that needs one refuses a project that has
-# none (exit 2, the one message of lib/provider.py), instead of falling back to claude. Covers each place that used to fall back:
-# agent add/list/models/for/refresh/rename, provision plan (the model default), local prepare and the cloud starts (the read-only
-# barrier and the session request), project attach/new (--provider is stored only when given) and project validate. Every verb works
-# when the project names claude and when it names a fake provider, and no output names claude for a project that does not. Last, a
-# grep that fails if a fallback to claude is written again. A provider per surface (models.provider is {local, cloud}) is covered too:
-# each verb asks for the surface it runs on, a surface left out is refused only by the verbs that need it, a string that resolves through
-# its family prints the notice, project set/attach/new write and validate the object. Hermetic, offline: a copy of the tool holds the fake provider, so the
-# shipped descriptors are never changed. Run: tests/test_no_default_provider.sh
+# A project's provider is its models.provider: every verb that needs one refuses a project that has none (exit 2, the one message of lib/provider.py),
+# instead of falling back to claude.
 set -u
 cd "$(dirname "$0")/.." || exit 1
 ROOT=$PWD
@@ -26,12 +19,11 @@ trap 'rm -rf "$T" "$HERMETIC"' EXIT
 TOOL=$T/tool; mkdir -p "$TOOL"
 copy_tool "$SRC" "$TOOL"; no_managed_settings "$TOOL"
 DA=$TOOL/bin/qargi
-# a fake provider: a family of two runtimes (fakeprov-local, fakeprov-cloud) built from the shipped claude-code and claude-platform
-# (tests/fakeprov.sh), with a catalog of its own (models, aliases, a pattern) and a reserved name of its own
+# a fake provider: a family of two runtimes built from the shipped ones (tests/fakeprov.sh), with a catalog and a reserved name of its own
 # shellcheck source=fakeprov.sh
 . tests/fakeprov.sh
 cd "$T" || exit 1   # not below the checkout: when that is a member's run directory, the verbs that are the lead's refuse
-# Give local selection and prepare a working probe even on hosts without namespaces.
+# local selection and prepare need a working probe, also on hosts without namespaces
 fake_process_bwrap "$T/bin/bwrap"
 export QARGI_BWRAP=$T/bin/bwrap
 FT='{fast: "fake-s-1", balanced: "fake-m-1", deep: "fake-l-1", frontier: "fake-xl-1"}'
@@ -64,10 +56,9 @@ esac
 EOS
 chmod 755 "$T/bin/ant"; export PATH=$T/bin:$PATH
 
-# three projects with a repository each: np names no provider, cl names claude, fk names the fake one. The roles carry no model, so the
-# model default comes from the provider (and, with none, from nowhere)
+# np names no provider, cl names claude, fk the fake one. The roles carry no model, so the default comes from the provider
 for p in np cl fk; do git init -q -b main "$T/repo-$p" && git -C "$T/repo-$p" -c user.name=t -c user.email=t@example.net commit -q --allow-empty -m one; done
-store() { # project provider (JSON: null for none, an object {local, cloud}) -> stored answers: roles build and review, the repository above, no role models
+store() {   # project provider (JSON: null for none, an object {local, cloud}) -> stored answers: roles build and review, no role models
   "$DA" project template "$1" | jq --argjson p "$2" --arg r "$T/repo-$1" '.repo.url = "https://github.com/example/\(.project)" | .repo.path = $r
     | .roles.review = .roles.build | .roles.review.apt = [] | del(.roles[].model) | if $p == null then del(.models) else .models.provider = $p end' > "$T/$1.json"
   "$DA" project init "$1" --answers "$T/$1.json" --force >/dev/null 2>&1 || { echo "FAIL init $1"; fail=1; }
@@ -78,7 +69,7 @@ msg() { echo "qargi: project $1 has no provider: set one with qargi project set 
 refuses() { # name rc output project: exit 2 with the shared message and no word claude
   if [ "$2" = 2 ] && [ "$3" = "$(msg "$4")" ]; then ok "$1"; else no "$1 (rc=$2: $3)"; fi
 }
-noclaude() { # name output: the output does not name claude (CLAUDE.md, a file of the methodology, is not the provider; nor is a word of the temporary directory's path)
+noclaude() {   # CLAUDE.md, a file of the methodology, is not the provider; nor is a word of the temporary directory's path
   if sed 's/CLAUDE\.md//g' <<<"${2//"$T"/}" | grep -qi claude; then no "$1 names claude: $2"; else ok "$1"; fi
 }
 
@@ -134,7 +125,7 @@ out=$("$DA" agent rename mc mc2 2>&1); [ "$?" = 0 ] && ok "agent rename: works a
 out=$(QARGI_PROJECT=cl "$DA" agent add ul 2>&1); rc=$?
 { [ "$rc" = 2 ] && grep -q -- '--project NAME' <<<"$out" && ! jq -e '[(.projects // {})[] | keys[]] | index("ul")' "$T/c/agents.json" >/dev/null; } && ok "agent add: the project in effect is not enough, --project is required" || no "add under QARGI_PROJECT: rc=$rc $out"
 
-# --- provision plan: the model default comes from the project's provider (the answers here name no role model)
+# --- provision plan: the model default comes from the project's provider
 mdl() { sed -n '/^model:/,/^[a-z]/p' "$T/s/provision/$1-build/agents/$1-build/agent.md" 2>/dev/null | tr -d '\n'; }   # the model block of the rendered agent
 out=$("$DA" provision plan --project np --role build 2>&1); refuses "provision plan: no model, and the project has no provider: refused" "$?" "$out" np
 grep -qw 'apply' "$FAKE/ant.log" 2>/dev/null && no "ant was asked to apply" || ok "and the cloud was not asked"
@@ -148,9 +139,10 @@ out=$("$DA" provision plan --project np --role build --model fake-m-1 2>&1); rc=
 [ "$rc" = 0 ] && ok "provision plan: a model given on the command line needs no provider lookup" || no "np with --model: rc=$rc $out"
 
 # --- local prepare: a read-only role needs the project's provider for its barrier
-prep() { # repo slug role: the output without the warning of a scratch on a tmpfs (this suite may run on one; test_local.sh checks the warning), the exit status of prepare
+prep() {   # the warning of a scratch on a tmpfs is left out: this suite may run on one
   local o rc
-  o=$("$DA" local prepare --repo "$1" --base main --slug "$2" --scratch "$T/scr" --role "$3" 2>&1); rc=$?
+  done_arg "$3"
+  o=$("$DA" local prepare ${DONE_ARG[@]+"${DONE_ARG[@]}"} --repo "$1" --base main --slug "$2" --scratch "$T/scr" --role "$3" 2>&1); rc=$?
   grep -v '^qargi: warning: --scratch .* is on a tmpfs' <<<"$o"
   return $rc
 }
@@ -171,7 +163,7 @@ out=$("$DA" start np-review --asked "start the review" 2>&1); refuses "start: a 
 out=$("$DA" start np-reviewer --role review --asked "start" 2>&1); refuses "start: a reviewer base of a project with none is refused" "$?" "$out" np
 out=$(QARGI_DRY_RUN=1 "$DA" start np-worker --role build --asked "start the build base" 2>&1); refuses "start: a worker base of a project with none is refused before the request is built" "$?" "$out" np
 grep -q 'sessions create\|deployments run' "$FAKE/ant.log" && no "a session was created" || ok "and no session was created"
-# the session request is built by the adapter of the project's provider: claude and the fake one (the copies have the cloud overrides verified)
+# the session request is built by the adapter of the project's provider (the copies have the cloud overrides verified)
 for p in cl fk; do
   out=$(QARGI_DRY_RUN=1 "$DA" start "$p-worker" --role build --asked "start the build base" 2>&1); rc=$?
   { [ "$rc" = 0 ] && jq -e '.agent.type == "agent_with_overrides"' <<<"$out" >/dev/null; } && ok "start: a worker base session of $p is built (dry run)" || no "start base $p: rc=$rc $(head -c 400 <<<"$out")"
@@ -182,7 +174,7 @@ out=$("$DA" start fk-review --asked "start the review" 2>&1); rc=$?
 { [ "$rc" = 2 ] && grep -q 'qargi provider accept fakeprov-cloud --surface cloud --no-barrier --project fk' <<<"$out" && ! grep -qi claude <<<"$out"; } && ok "start: the fake provider's barrier refusal names it, never claude" || no "start fake review: rc=$rc $out"
 out=$("$DA" start fk-worker --asked "start" 2>&1); rc=$?; [ "$rc" = 0 ] && ok "start: a worker of the fake provider starts" || no "start fake worker: rc=$rc $out"
 
-# --- project attach and new: --provider is stored only when given, and the roles' models are the named provider's
+# --- project attach and new: --provider is stored only when given
 git init -q -b main "$T/att" && git -C "$T/att" -c user.name=t -c user.email=t@example.net commit -q --allow-empty -m one
 git -C "$T/att" remote add origin https://github.com/example/att.git
 out=$("$DA" project attach "$T/att" --name att 2>&1); rc=$?
@@ -240,7 +232,7 @@ out=$("$DA" project new nx --dir "$T/nx" --url https://github.com/example/nx 2>&
 out=$("$DA" project new nx --dir "$T/nx" --url https://github.com/example/nx --plan "$tok" --approved go 2>&1); rc=$?
 { [ "$rc" = 0 ] && jq -e 'has("models") | not' "$T/c/projects/nx.json" >/dev/null && grep -q '^finding: models.provider is not set' <<<"$out"; } && ok "new without --provider stores no models key and prints the finding" || no "new no provider: rc=$rc $out"
 
-# --- project validate: no provider skips the provider's checks (the finding stays, the exit status does not change); an unknown one is a finding
+# --- project validate: no provider skips the provider's checks (the finding stays, the exit status does not change)
 v() { jq "$1" "$T/np.json" > "$T/v.json"; "$DA" project validate "$T/v.json" 2>&1; }
 out=$(v '.roles.build.model = "any-model-1"'); rc=$?
 { [ "$rc" = 0 ] && grep -q '^finding: models.provider is not set' <<<"$out"; } && ok "validate: no provider, a model id is only checked to look like one; the finding stays, exit 0" || no "validate no provider: rc=$rc $out"
@@ -252,9 +244,8 @@ out=$(v '.models.provider = {"local":"fakeprov-local","cloud":"fakeprov-cloud"} 
 out=$(v '.models.provider = "nosuchprov"'); rc=$?
 { [ "$rc" = 0 ] && grep -q "^finding: models.provider 'nosuchprov' has no descriptor" <<<"$out"; } && ok "validate: a provider with no descriptor is a finding (exit status unchanged)" || no "unknown provider: rc=$rc $out"
 
-# --- a provider per surface: models.provider is {local, cloud}; members run on local, instances and sessions on cloud, and a surface the
-# answers leave out is refused (exit 2) only by the verbs that run on it. ob names both, ol only local, oc only cloud.
-storeo() { # project models.provider-as-JSON -> stored answers like store(), with the object (or string) form given as JSON
+# --- a provider per surface: members run on local, instances and sessions on cloud. ob names both, ol only local, oc only cloud
+storeo() {   # project models.provider-as-JSON -> stored answers like store()
   "$DA" project template "$1" | jq --argjson p "$2" --arg r "$T/repo-$1" '.repo.url = "https://github.com/example/\(.project)" | .repo.path = $r
     | .roles.review = .roles.build | .roles.review.apt = [] | del(.roles[].model) | .models.provider = $p' > "$T/$1.json"
   "$DA" project init "$1" --answers "$T/$1.json" --force >/dev/null 2>&1 || { echo "FAIL init $1"; fail=1; }
@@ -310,14 +301,14 @@ rt() { jq -n --arg n "$1" --arg s "$2" '{schema:2, kind:"provider", provider:$n,
   dispatch:{mode:"command", argv:[$n, "run", "--model", "{model}"], prompt:{via:"stdin"}, cwd:"{clone}", output:{format:"text"}},
   agents:null, resources:{}, barrier:{kind:"none"}}'; }
 rt fam-cli local > "$LIB/fam-cli/definition.json"; rt fam-hosted cloud > "$LIB/fam-hosted/definition.json"
-python3 -I "$SRC/tests/handseal.py" "$LIB/fam-cli" "$LIB/fam-hosted"        # a library pack counts only once sealed
+python3 -I "$SRC/tests/handseal.py" "$LIB/fam-cli" "$LIB/fam-hosted"   # a library pack counts only once sealed
 storeo fm '"fam"'
 jq -e '.models.provider == "fam"' "$T/c/projects/fm.json" >/dev/null && ok "fm is stored with the family name (a string)" || no "fm not stored: $(jq -c .models "$T/c/projects/fm.json" 2>&1)"
 out=$(python3 -I "$TOOL/lib/provider.py" of fm --conf "$T/c" --surface local 2>"$T/err"); rc=$?
 { [ "$rc" = 0 ] && [ "$out" = fam-cli ] && grep -q "models.provider is the single name 'fam'; on the local surface it resolves to fam-cli through the family" "$T/err" && grep -q 'qargi project set fm models.provider.local fam-cli' "$T/err"; } \
   && ok "a family name: the runtime of the surface, and the notice says what to set" || no "of fm local: rc=$rc $out $(cat "$T/err")"
 out=$(python3 -I "$TOOL/lib/provider.py" of fm --conf "$T/c" --surface cloud 2>/dev/null); [ "$out" = fam-hosted ] && ok "and the family has another runtime on the other surface" || no "of fm cloud: $out"
-# The command runtime needs a process sandbox before prepare checks its read-only barrier.
+# the command runtime needs a process sandbox before prepare checks its read-only barrier
 out=$(prep "$T/repo-fm" unboxed review); rc=$?
 { [ "$rc" = 1 ] && grep -Fq 'refused [member-sandbox-off] local prepare' <<<"$out" && ! grep -q '^RUN=' <<<"$out"; } \
   && ok "fm: prepare refuses a review without a declared sandbox" || no "fm unboxed: rc=$rc $out"
@@ -414,10 +405,10 @@ out=$("$DA" project new nr --dir "$T/nr" --provider-local nosuch 2>&1); rc=$?
 out=$("$DA" project new nr --dir "$T/nr" --provider claude --provider-cloud claude-platform 2>&1); rc=$?
 { [ "$rc" != 0 ] && [ ! -e "$T/nr" ]; } && ok "new: --provider with --provider-cloud is refused" || no "new both forms: rc=$rc $out"
 
-# --- no fallback to claude is written in the code (the claude adapter, its shim and its descriptor are the only places that name it)
+# --- no fallback to claude is written in the code (its adapter, shim and descriptor are the only places that name it)
 hits=$(cd "$ROOT" && grep -nE '// *"claude"|default claude|load\("claude"\)|\.get\([^)]*"claude"\)|p=claude|_prov=claude|:-claude\}' lib/*.sh lib/*.py bin/qargi 2>/dev/null | grep -vE '^lib/(packs_claude\.py|guard\.py):')
 [ -z "$hits" ] && ok "no fallback to claude in lib/*.sh, lib/*.py or bin/qargi" || no "a fallback to claude is written: $hits"
-# the check itself finds each form (a self-test with the forbidden strings built here, so this file is not a hit)
+# the check itself finds each form (the forbidden strings are built here, so this file is not a hit)
 f=$T/forbidden.sh; q='"'
 { echo "x=\$(jq -r '.models.provider // ${q}claude${q}' f)"; echo "# the default claude"; echo "PV.load(${q}claude${q})"; echo 'p=claude'; } > "$f"
 [ "$(grep -cE '// *"claude"|default claude|load\("claude"\)|p=claude' "$f")" = 4 ] && ok "the grep finds each form it is for" || no "the grep misses a form"

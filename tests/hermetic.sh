@@ -160,6 +160,13 @@ release_lock() {
   rm -rf "$HOLD_DIR"
 }
 
+# done_arg ARGS... -> DONE_ARG, what `local prepare ARGS` needs besides: the --done of a role that writes, nothing when ARGS name one or the role review
+# shellcheck disable=SC2034  # read by the caller
+done_arg() {
+  DONE_ARG=(--done true)
+  case " $* " in *" --done "*|*" review "*) DONE_ARG=();; esac
+}
+
 # What a test copies to run a modified copy of the tool: the top-level directories and files below, whichever exist in the source. A new
 # top-level directory of the repository is added here once (tests/test_tool_copy.sh fails until it is, or is named there as not needed);
 # tests/hermetic.py reads this line.

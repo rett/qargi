@@ -1,27 +1,18 @@
 #!/usr/bin/env python3
-"""qargi report: what the session tracker says about cost, review and stuck sessions. Read-only; it reads
-sessions.json and, for the supervisor section, runs.json and nudges.jsonl (which `qargi supervise tick` writes); no cloud call, no registry. The free-text note and asked fields are never
-printed. summarize() is a pure function over the tracker's dict, so the tests feed it fixtures.
-
-Local runs are read from the run directories `qargi local prepare` makes (RUN/out holds the agent's manifest.json
-and log.txt), found through the one-line-per-run registry prepare appends to ($QARGI_STATE/local-runs.jsonl) and,
-with --runs-root DIR (or QARGI_RUNS_ROOT), by scanning DIR/qargi.* as well.
-
-Usage: report.py [--since DATE] [--instance NAME] [--stale-after DURATION] [--local-stale-after DURATION]
-                 [--runs-root DIR] [--json]"""
+"""qargi report: read-only, from sessions.json, the run directories, local-runs.jsonl and the supervisor's runs.json and nudges.jsonl; no cloud
+call. The free-text note and asked fields are never printed."""
 import json, os, statistics, sys
 from datetime import datetime, timezone
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import paths as P  # noqa: E402  where the data lives
-import noticed as N  # noqa: E402  the notes members saw and did not act on
+import paths as P
+import noticed as N
 
 STATE = P.state()
 REVIEW = ("pending", "applied", "rejected", "not-applicable")
-# status_idle stop reasons (Managed Agents): end_turn is a turn that ended on its own; the others need a person.
+# stop reasons of status_idle: the others need a person
 FINISHED = ("end_turn",)
 NEEDS_INPUT = ("requires_action", "budget_reached", "retries_exhausted")
-# a session in these states is working or not yet read, so it is not "waiting for review"
 NOT_SETTLED = ("running", "rescheduling", "unknown")
 
 LOCAL_LIMITS = [
@@ -50,7 +41,6 @@ def parse_time(s):
 
 
 def parse_duration(s):
-    """90, 90s, 45m, 2h or 1d, in seconds."""
     units = {"s": 1, "m": 60, "h": 3600, "d": 86400}
     s = str(s).strip()
     try:
@@ -74,8 +64,7 @@ def age(now, then):
 
 
 def newest_change(run, cap=20000):
-    """The mtime of the newest file the run has touched: everything under out/ and the clone's working tree, plus
-    the few git files a commit or checkout rewrites (the object store is not walked)."""
+    """Under out/ and the clone's working tree, plus the few git files a commit or checkout rewrites; the object store is not walked."""
     newest, n = None, 0
     def see(p):
         nonlocal newest
@@ -100,7 +89,7 @@ def newest_change(run, cap=20000):
 
 
 def inspect_run(entry):
-    """The facts about one local run directory, with class from the registry only."""
+    """The class comes from the registry only."""
     run = entry["run"]
     f = {"run": run, "label": entry.get("label") or "-", "ability": entry.get("ability"), "started": entry.get("started"),
          "class": entry.get("class"), "exists": os.path.isdir(run), "manifest": None, "last_change": None, "log_bytes": None, "saved": None}
@@ -126,7 +115,6 @@ def inspect_run(entry):
 
 
 def find_local_runs(state, root=None):
-    """The runs to look at: every line of the registry, then the directories under root not already listed."""
     seen, out = set(), []
     try:
         with open(os.path.join(state, "local-runs.jsonl")) as h:
@@ -136,7 +124,7 @@ def find_local_runs(state, root=None):
                 except ValueError:
                     continue
                 if isinstance(e, dict) and e.get("run") and e.get("cleaned"):
-                    seen.add(e["run"])                     # local clean removed it: not a run any more, and not a vanished one
+                    seen.add(e["run"])  # local clean removed it: not a run any more, and not a vanished one
                 elif isinstance(e, dict) and e.get("run") and e["run"] not in seen:
                     seen.add(e["run"])
                     out.append({"run": e["run"], "label": e.get("slug"), "ability": e.get("ability"),
@@ -161,8 +149,7 @@ def find_local_runs(state, root=None):
 
 
 def local_section(facts, now, stale_after=1800, since=None):
-    """Pure: classify the facts of local runs. A run with a manifest is finished; one without is either still
-    changing (a background command may be running after the agent ended its turn) or quiet for stale_after."""
+    """A run without a manifest is still changing (a background command may run after the agent ended its turn) or quiet for stale_after."""
     runs, counts = [], {"finished_DONE": 0, "finished_BLOCKED": 0, "finished_other": 0, "no_manifest_changing": 0, "possibly_stalled": 0, "directory_gone": 0}
     for f in facts:
         t = parse_time(f.get("started"))
@@ -190,7 +177,6 @@ def local_section(facts, now, stale_after=1800, since=None):
     return {"stale_after_seconds": stale_after, "runs": runs, "counts": counts}
 
 
-# what qargi supervise (the tick) found; the classes are the supervisor's, the data is runs.json and nudges.jsonl
 STALLS = ("stop_failure", "ended_no_manifest", "interim_overdue", "looping", "suspected_dead", "stale_running", "terminated")
 ASKS = ("waiting", "requires_action", "budget_reached", "idle_awaiting_review")
 
@@ -204,7 +190,7 @@ def read_json(path):
 
 
 def supervisor_section(runs, nudge_lines):
-    """Pure: runs is runs.json's dict (or {}), nudge_lines the parsed nudges.jsonl. None when the supervisor never ran."""
+    """None when the supervisor never ran."""
     if not runs or not runs.get("last_tick_at"):
         return None
     rows = runs.get("runs") or {}
@@ -231,7 +217,6 @@ def render_supervisor(sup, out):
 
 
 def scope(rows, now, stale_after):
-    """The figures for one set of sessions: [(sid, row)]."""
     out = {"sessions": len(rows), "review": {k: 0 for k in REVIEW}, "status": {}}
     spend, unknown_cost, applied = 0.0, 0, 0
     pending, stale, spans = [], [], []
@@ -286,8 +271,7 @@ def scope(rows, now, stale_after):
 
 
 def summarize(sessions, now, since=None, instance=None, stale_after=7200):
-    """sessions: the tracker's dict {sid: row}. since: a datetime (sessions created on or after it).
-    Returns the figures per instance and in total; nothing in it is free text from the tracker."""
+    """since: a datetime (sessions created on or after it). Nothing in the result is free text from the tracker."""
     rows = []
     for sid, r in sorted(sessions.items()):
         if not isinstance(r, dict):
@@ -388,6 +372,37 @@ def render_local(loc, out):
                 out.append("      saved copy %s (review apply --from-saved %s)" % (r["saved"], rid))
 
 
+def unchecked_merges(conf):
+    """A merge by hand with git is the one thing that brings such work in."""
+    import glob
+    import gate
+    import gated_answers
+    import methodology
+    import task_check
+    runs, unread = [], []
+    for path in sorted(glob.glob(os.path.join(glob.escape(os.path.join(conf, "projects")), "*.json"))):
+        name = os.path.basename(path)[:-len(".json")]
+        try:
+            with open(path, encoding="utf-8") as f:
+                doc = json.load(f)
+            if doc.get("methodology", "gitflow") == "gitflow" or methodology.flow(doc["methodology"]) != "plain":
+                continue
+            repo = gate.Repo(os.path.expanduser(doc["repo"]["path"]))
+            box = task_check.Box(gated_answers.sandbox_spec(doc.get("task_check")))
+            runs += [{"project": name, "result": k, "run": r, "branch": b, "why": w}
+                     for k, r, b, w in task_check.unchecked(repo, repo.commit(doc["repo"]["long_lived"][0]), name, box)]
+        except (task_check.NoVerdict, gate.Usage, OSError, ValueError, KeyError, IndexError, TypeError, AttributeError) as e:
+            unread.append({"project": name, "why": "%s: %s" % (e.__class__.__name__, e)})
+    return {"runs": runs, "unread": unread}
+
+
+def render_unchecked(got, out):
+    if got["runs"]:
+        out += ["", "Merged by hand without a passing task check (plain projects; docs/flow/task-check.md)"]
+        out += ["  %s  %s (%s): %s: %s" % (r["project"], r["run"], r["branch"], r["result"], r["why"]) for r in got["runs"]]
+    out += ["  %s: the merges could not be checked (%s)" % (u["project"], u["why"]) for u in got["unread"]]
+
+
 def render(rep):
     out = ["qargi report, %s%s" % (rep["generated"], (", sessions created since " + rep["since"]) if rep["since"] else "")]
     if not rep["total"]["sessions"]:
@@ -402,6 +417,8 @@ def render(rep):
     elif rep.get("local_skipped"):
         out.append("")
         out.append("Local runs: not shown (%s)" % rep["local_skipped"])
+    if rep.get("unchecked_merges"):
+        render_unchecked(rep["unchecked_merges"], out)
     if rep.get("supervisor") is not None:
         render_supervisor(rep["supervisor"], out)
     nt = rep.get("noticed")
@@ -464,6 +481,7 @@ def main(argv):
         rep["local_skipped"] = "local runs belong to no instance, so --instance leaves them out"
     else:
         rep["local"] = local_section([inspect_run(e) for e in find_local_runs(STATE, root)], now, lstale, since)
+        rep["unchecked_merges"] = unchecked_merges(P.conf())
         runs = read_json(os.path.join(STATE, "runs.json"))
         nudges = []
         try:

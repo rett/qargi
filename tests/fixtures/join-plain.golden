@@ -46,6 +46,7 @@ without the owner's words, when all of these hold (read again at the apply; the 
   review: missing: none at this head: qargi feature review plain
   suite: a pass at this head, and no run of it that did not pass
   skips: the suite does not report lines that it did not run
+  tasks: no task check was replaced by the lead
   paths: none of the 1 changed path(s) is one the owner is asked about
   rule: finish is auto and autonomy is act for app
   seat: the project has no seat
@@ -274,3 +275,5 @@ rc=0
 ./suite-logs/runs
 ./suite-queue
 ./suite-queue/lock
+./task-checks
+./task-checks/SHA

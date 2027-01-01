@@ -1,11 +1,6 @@
 #!/usr/bin/env bash
-# The documents of qargi marshal status, check and handoff (--json), and the refusals of the three verbs: each output is valid
-# against its registry file (lib/kinds), a marshal refusal keeps its own exit status and prints its contract line, and a call
-# that is switched to read only (--no-write) changes and fetches nothing.
-# Time is injected with QARGI_MARSHAL_NOW (the wall clock) and QARGI_MARSHAL_MONO (the monotonic clock of the refs backend); the
-# remote is a scratch bare repository; nothing leaves the temporary directory. check --json is the verb's own option
-# (lib/commands.py declares it), so the wrapper that turns --json into a plan document leaves the call alone.
-# Run: tests/test_marshal_json.sh
+# The documents of qargi marshal status, check and handoff (--json) and the refusals of the three verbs: each output is valid against its registry file
+# (lib/kinds), and a refusal keeps its own exit status and contract line.
 set -u
 cd "$(dirname "$0")/.." || exit 1
 # shellcheck source=hermetic.sh
@@ -38,11 +33,8 @@ ORIGIN=$T/origin.git
 make_origin "$ORIGIN"
 make_machine a
 for n in r1 r2; do git -C "$T/m/a/app" branch "feature/$n" develop; done
-# XE MACHINE [VAR=val...] ARGS...: qargi as that machine; output in $T/o and $T/e, the exit status returned. The monotonic clock of the refs
-# backend is always held: $HELD_MONO when the call sets none (a machine that has been up for 46 days, later than every clock a case sets,
-# so a case that sets a clock finds the timers of earlier calls restarted, "the clock went backwards"). A call that left it to the real
-# monotonic clock made the first observation of a record, the one its claim makes, depend on how long the host had been up: on a freshly
-# started machine (a CI runner, up for a few minutes) the claim was observed at 350 s, not at the 1000.7 of the status that follows.
+# XE MACHINE [VAR=val...] ARGS...: qargi as that machine; output in $T/o and $T/e, the exit status returned. Its monotonic clock is always held: a real
+# one would depend on the host's uptime
 HELD_MONO=4000000
 XE() {
   local m=$1; shift; local -a ev=()
@@ -55,8 +47,8 @@ en a || no "setup: enable the shared refs on machine a: $(out)"
 
 # valid KIND [FILE]: the document (FILE, else $T/o) is valid against the registry file of KIND
 valid() { local f=${2:-$T/o}; $JK validate "$1" "$f" 2>"$T/v"; }
-# refusal CODE RC: the last call exited RC, wrote nothing to stdout and has one valid contract line on stderr of CODE and exit RC, and the
-# plain sentence of the marshal follows the block
+# refusal CODE RC: the last call exited RC, wrote nothing to stdout, and stderr has one valid contract line of CODE and the plain sentence after the
+# block
 refusal() {
   local code=$1 rc=$2 line
   [ "$RC" = "$rc" ] || { echo "exit $RC, not $rc"; return 1; }
@@ -71,7 +63,7 @@ refusal() {
 # call ARGS...: runs "$@" and keeps its status in RC
 call() { "$@"; RC=$?; }
 
-# ================================================================ (1) every coded refusal of the three verbs: empty stdout, a valid line, the right status
+# --- every coded refusal of the three verbs
 call L marshal claim f1 --as alice --goal "one"
 [ "$RC" = 0 ] && ok "setup: alice leads f1" || no "setup: claim f1 ($RC): $(out)"
 NOW=$((NOW + 10))
@@ -119,10 +111,10 @@ refusal marshal-refused 1 && ok "check: a QARGI_MARSHAL_NOW that is no number is
 call L marshal check f2 --as 'bad id!'
 refusal marshal-refused 1 && ok "check: a lead identity that is not valid is the generic code" || no "check bad identity: $(refusal marshal-refused 1; out)"
 
-# the remote of the shared records cannot be asked: the claim is made first, then the origin goes away
+# the claim is made first, then the origin goes away
 call XE a marshal claim r1 --as alice --goal "shared"
 [ "$RC" = 0 ] && ok "setup: alice claims r1 on the shared refs" || no "setup: claim r1 on the refs backend ($RC): $(out)"
-# the claim was observed at the held clock, not at the real one (the first observation of a record is the claim's own push)
+# the first observation of a record is the claim's own push, at the held clock
 jq -e --argjson m "$HELD_MONO" '.r1[1] == $m' "$T/m/a/s/features/.observed-app.json" >/dev/null && ok "setup: the claim of r1 was observed at the held monotonic clock, whatever the uptime of the host" || no "setup: the observed clock of r1 is not the held one: $(cat "$T/m/a/s/features/.observed-app.json")"
 mv "$ORIGIN" "$ORIGIN.gone"
 call XE a QARGI_REMOTE_TIMEOUT=2 marshal check r1 --as alice
@@ -131,8 +123,8 @@ call XE a QARGI_REMOTE_TIMEOUT=2 marshal check
 refusal marshal-remote-unreachable 3 && ok "check with no NAME: the same, exit 3" || no "check all unreachable: $(refusal marshal-remote-unreachable 3; out)"
 mv "$ORIGIN.gone" "$ORIGIN"
 
-# ================================================================ (2) a refusal keeps its status whatever happens while it is rendered
-# a lead id that is 5000 characters long, and one that holds a newline: the record is edited by hand (the marshal itself takes neither)
+# --- a refusal keeps its status whatever happens while it is rendered: a lead id of 5000 characters or with a newline, which the marshal itself does
+# not take
 long=$(head -c 5000 /dev/zero | tr '\0' 'x')
 for kind in long newline; do
   if [ $kind = long ]; then id=$long; else id=$'ali\nce'; fi
@@ -152,7 +144,7 @@ env HOME="$L0/home" QARGI_CONF="$L0/c" QARGI_STATE="$L0/s" QARGI_LEAD=bob "$DA" 
 [ "$RC" = 1 ] && [ "$(git -C "$R" rev-parse feature/f1)" = "$tipf" ] && ! grep -q '^Traceback' "$T/e" && ok "feature merge: a feature whose lead id is 5000 characters long is still refused (exit 1) and does not move" || no "feature merge, long id: rc=$RC $(head -c 600 "$T/e")"
 jq '.lead.id = "alice"' "$(LREC f1)" > "$T/rec.tmp" && mv "$T/rec.tmp" "$(LREC f1)"
 
-# the catalogue cannot be read: a scratch copy of the tool; the refusal is the plain line, exit 1, no traceback
+# the catalogue cannot be read (a scratch copy of the tool): the plain line, exit 1, no traceback
 TC=$T/tool; mkdir -p "$TC"; cp -a "$TOOL/bin" "$TOOL/lib" "$TOOL/VERSION" "$TC/"
 for how in unreadable broken missing; do
   case $how in
@@ -166,7 +158,7 @@ for how in unreadable broken missing; do
 done
 
 
-# ================================================================ (2b) the same refusals of check --json: no document, the line, the status
+# --- the same refusals of check --json
 call L marshal check nosuch --as bob --json
 refusal marshal-feature-unknown 1 && ok "check --json: no such feature is marshal-feature-unknown, exit 1, no document" || no "check --json unknown: $(refusal marshal-feature-unknown 1; out)"
 call L marshal check f1 --as bob --json
@@ -187,7 +179,7 @@ call XE a QARGI_REMOTE_TIMEOUT=2 marshal check --json
 refusal marshal-remote-unreachable 3 && ok "check --json with no NAME: the same, exit 3" || no "check --json all unreachable: $(refusal marshal-remote-unreachable 3; out)"
 mv "$ORIGIN.gone" "$ORIGIN"
 
-# ================================================================ (3) status --json: one shape, with or without NAME, on both backends
+# --- status --json: one shape, with or without NAME, on both backends
 NOW=$((1000000 + 20))
 call L marshal status --all --json
 [ "$RC" = 0 ] && valid qargi-marshal-status && ok "status --all --json (local): a valid document" || no "status --all --json: rc=$RC $(cat "$T/v"; head -c 400 "$T/e")"
@@ -213,8 +205,7 @@ call XE a QARGI_MARSHAL_MONO=1000.7 marshal status --all --json
 call XE a QARGI_MARSHAL_MONO=1500.3 marshal status --all --json
 [ "$RC" = 0 ] && valid qargi-marshal-status && jq -e '[.features[] | select(.feature == "r1")] | .[0] | .lease_clock == "observed-here" and .lead.id == "alice"' "$T/o" >/dev/null \
   && grep -Eq '"minutes_since_renewal": 8,' "$T/o" && ok "status --json (refs): with the monotonic clock held minutes_since_renewal is the integer 8 (it was a float), lease_clock observed-here" || no "status refs minutes: rc=$RC $(cat "$T/v"; jq -c '.features[] | select(.feature == "r1")' "$T/o")"
-# the same two reads on a machine that had been up 350 s when the record was first observed (a freshly started CI runner): the timer started
-# then and is not restarted by a clock that moved forward, so 1500.3 - 350 s are 19 minutes, not the 8 of a record first seen at 1000.7
+# a machine that had been up 350 s at the first observation: the timer started then, so 1500.3 - 350 s are 19 minutes
 rm -rf "$T/s3"; cp -a "$T/m/a/s" "$T/s3"
 jq '.r1[1] = 350' "$T/s3/features/.observed-app.json" > "$T/s3/obs.tmp" && mv "$T/s3/obs.tmp" "$T/s3/features/.observed-app.json"
 call XE a QARGI_STATE="$T/s3" QARGI_MARSHAL_MONO=1000.7 marshal status --all --json
@@ -230,7 +221,7 @@ call XE a QARGI_REMOTE_TIMEOUT=2 marshal status r1 --json
   && ok "status --json (refs, remote unreachable): exit 0 from the cache, remote unchecked, the notice on stderr" || no "status refs unreachable: rc=$RC $(cat "$T/v"; head -c 300 "$T/o"; head -c 300 "$T/e")"
 mv "$ORIGIN.gone" "$ORIGIN"
 
-# ================================================================ (4) a record that holds a value the document does not allow: exit 70, no document; the text form is as before
+# --- a record that holds a value the document does not allow: exit 70, no document; the text form still prints
 call L marshal claim f4 --as alice --goal "text"
 call L marshal status f4
 cp "$T/o" "$T/text.before"; [ "$RC" = 0 ] || no "setup: status f4 (text) rc=$RC"
@@ -253,13 +244,13 @@ jq '.renewed_at = "2001-09-09T01:46:40Z"' "$(LREC f4)" > "$T/rec.tmp" && mv "$T/
 call L marshal status f4 --json
 [ "$RC" = 0 ] && valid qargi-marshal-status && ok "status --json: the record put right gives a document again" || no "status f4 repaired: rc=$RC $(cat "$T/o" "$T/e")"
 
-# ================================================================ (5) a stdout that cannot take the document: a failure with a plain line, never exit 0
+# --- a stdout that cannot take the document: a failure with a plain line, never exit 0
 env HOME="$L0/home" QARGI_CONF="$L0/c" QARGI_STATE="$L0/s" QARGI_MARSHAL_NOW="$NOW" "$DA" marshal status --all --json >&- 2>"$T/e"; RC=$?
 [ "$RC" != 0 ] && ! grep -q Traceback "$T/e" && ok "status --json with stdout closed: a non-zero exit, no traceback ($RC)" || no "status closed stdout: rc=$RC $(cat "$T/e")"
 env HOME="$L0/home" QARGI_CONF="$L0/c" QARGI_STATE="$L0/s" QARGI_MARSHAL_NOW="$NOW" "$DA" marshal status --all --json >/dev/full 2>"$T/e"; RC=$?
 [ "$RC" = 1 ] && [ "$(wc -l < "$T/e")" = 1 ] && grep -q '^qargi: cannot write the document' "$T/e" && ok "status --json to a full disk: exit 1 and one plain line" || no "status full stdout: rc=$RC $(cat "$T/e")"
 
-# ================================================================ (6) check --json: the answer, the lead and the warnings; one row each without NAME
+# --- check --json: the answer, the lead and the warnings; one row each without NAME
 NOW=$((1000000 + 30))
 call L marshal check f1 --as alice --json
 [ "$RC" = 0 ] && valid qargi-marshal-check && jq -e '.kind == "qargi-marshal-check" and .schema == 4 and .instance_state == "ok" and .old_records == 0 and .integrity == "off" and .backend == "local" and .remote == "none" and .feature == "f1" and .answer == "yours" and .lead == null and .warnings == [] and (has("features") | not)' "$T/o" >/dev/null \
@@ -296,7 +287,7 @@ call XE a QARGI_REMOTE_TIMEOUT=2 marshal check r1 --as alice --json
 refusal marshal-remote-unreachable 3 && ok "check --json (refs, remote unreachable, no override): exit 3, the line, no document" || no "check refs unreachable: $(refusal marshal-remote-unreachable 3; out)"
 mv "$ORIGIN.gone" "$ORIGIN"
 
-# ================================================================ (7) handoff --json: remote, backend_fallback, integers, the write
+# --- handoff --json: remote, backend_fallback, integers, the write
 NOW=$((1000000 + 40))
 call L marshal handoff --json
 [ "$RC" = 0 ] && valid qargi-handoff && jq -e '.kind == "qargi-handoff" and .backend == "local" and .remote == "none" and .backend_fallback == false and .truncated == false' "$T/o" >/dev/null \
@@ -360,8 +351,7 @@ if [ "$(id -u)" != 0 ]; then
   refusal marshal-handoff-file 1 && ok "handoff --write (text): the same refusal" || no "handoff text write to a read-only directory: $(refusal marshal-handoff-file 1)"
 fi
 chmod 755 "$W/ro"
-# a file that cannot be made although every check passed (a name the file system refuses) is found after the document was printed: the document stays on
-# standard output, standard error has one plain line, the exit is 1 and there is no refusal line, so a refusal still means an empty standard output
+# found after the document was printed: there is no refusal line, so a refusal still means an empty standard output
 LONG=$(printf 'n%.0s' $(seq 1 300))
 call L marshal handoff --json --write "$W/$LONG"
 if [ "$RC" = 1 ] && valid qargi-handoff && ! grep -q '^qargi-refusal/1 ' "$T/e" && grep -q '^qargi: cannot write ' "$T/e" && ! grep -q Traceback "$T/e" && [ "$(wc -l <"$T/e")" = 1 ]; then
@@ -370,8 +360,7 @@ else no "handoff write fails late: rc=$RC $(cat "$T/v"; head -c 200 "$T/o"; cat 
 call L marshal handoff --write "$W/$LONG"
 refusal marshal-handoff-file 1 && ok "handoff --write (text): the same file is a refusal with empty stdout (nothing was printed before it)" || no "handoff text write fails: $(refusal marshal-handoff-file 1; head -c 200 "$T/o")"
 
-# ================================================================ (8) --no-write: nothing is written and nothing is fetched
-# a local record whose branch is gone: status and check mark it abandoned (and write the record); with --no-write the record stays byte for byte
+# --- --no-write: nothing is written and nothing is fetched
 NOW=$((1000000 + 50))
 call L marshal claim f6 --as alice --goal "branch will go"
 git -C "$R" branch -q -D feature/f6
@@ -392,8 +381,7 @@ call L marshal status f6 --json
   && ok "status NAME (without --no-write): the default is unchanged, the record is marked abandoned" || no "status f6 default: rc=$RC $(head -c 300 "$T/o")"
 git -C "$R" branch -q feature/f6 develop
 
-# a record whose branch is gone but whose lead is another live lead: the writing call clears the lead (the feature is abandoned) and answers
-# free; --no-write must give the same answer from the same transition applied in memory, and leave the record byte for byte
+# --no-write must give the same answer as the writing call, from the same transition applied in memory
 git -C "$R" branch feature/f7 develop
 call L marshal claim f7 --as alice --goal "branch will go too"
 git -C "$R" branch -q -D feature/f7
@@ -411,7 +399,7 @@ call L marshal check f7 --as bob --json
   && diff <(sed 's/[0-9]\+ min/N min/' "$T/f7.nw.err") <(sed 's/[0-9]\+ min/N min/' "$T/e") >/dev/null \
   && ok "check NAME (writing): the same answer and warnings as with --no-write (but the snapshot: the digest of the file as read, and now the file is the abandoned one), and only now the record is marked abandoned" || no "check f7 writing: rc=$RC $(diff "$T/f7.nw.json" "$T/o"; diff "$T/f7.nw.err" "$T/e")"
 
-# nothing is made at all: not the releases directory that the project load makes, and not the state or config directories that the first load of lib.sh makes
+# not the releases directory that the project load makes, and not the state or config directories of the first load of lib.sh
 rm -rf "$L0/s/releases"
 call L marshal status --all --no-write --json
 [ "$RC" = 0 ] && valid qargi-marshal-status && [ ! -e "$L0/s/releases" ] && ok "status --no-write: the releases directory is not made when it is missing" || no "status --no-write makes releases: rc=$RC $(ls "$L0/s")"
@@ -437,17 +425,17 @@ call XE a QARGI_MARSHAL_MONO=9000 QARGI_REMOTE_TIMEOUT=2 marshal status --all --
 [ "$RC" = 0 ] && valid qargi-marshal-status && jq -e '.remote == "not-asked" and .backend == "refs"' "$T/o" >/dev/null && ! grep -q 'remote not checked' "$T/e" && cmp -s "$OBS" "$T/obs.before" \
   && ok "status --no-write (refs): remote not-asked, no fetch tried (the origin is away and nothing is said), the clock cache is as it was" || no "status refs --no-write: rc=$RC $(cat "$T/v"; head -c 300 "$T/o"; cat "$T/e")"
 mv "$ORIGIN.gone" "$ORIGIN"
-# the default is unchanged: without --no-write the call fetches and writes the clock cache
+# without --no-write the call fetches and writes the clock cache
 rm -f "$OBS"
 call XE a QARGI_MARSHAL_MONO=9000 marshal status --all --no-write --json
 [ "$RC" = 0 ] && [ ! -e "$OBS" ] && ok "status --no-write (refs): the clock cache is not even made" || no "status refs --no-write makes the cache: rc=$RC"
 call XE a QARGI_MARSHAL_MONO=9000 marshal status --all --json
 [ "$RC" = 0 ] && jq -e '.remote == "checked"' "$T/o" >/dev/null && [ -s "$OBS" ] && ok "status (refs) without --no-write: fetches, and the clock cache is written (the default is unchanged)" || no "status refs default: rc=$RC $(head -c 200 "$T/o")"
 
-# ================================================================ (9) a local prepare on a claimed feature records the lead id in its run record (lib/local.sh reads it from the one status shape)
+# --- a local prepare on a claimed feature records the lead id in its run record
 call L marshal claim f5 --as carol --goal "prepared"
 mkdir -p "$T/scratch2"
-env HOME="$L0/home" QARGI_CONF="$L0/c" QARGI_STATE="$L0/s" QARGI_MARSHAL_NOW="$NOW" QARGI_LEAD=carol "$DA" local prepare --repo "$R" --base feature/f5 --slug pj1 --scratch "$T/scratch2" >"$T/o" 2>"$T/e"; RC=$?
+env HOME="$L0/home" QARGI_CONF="$L0/c" QARGI_STATE="$L0/s" QARGI_MARSHAL_NOW="$NOW" QARGI_LEAD=carol "$DA" local prepare --done true --repo "$R" --base feature/f5 --slug pj1 --scratch "$T/scratch2" >"$T/o" 2>"$T/e"; RC=$?
 [ "$RC" = 0 ] && [ "$(jq -r 'select(.slug == "pj1") | .lead' "$L0/s/local-runs.jsonl" 2>/dev/null)" = carol ] && ok "local prepare: the run record of a claimed feature holds the lead id" || no "local prepare lead: rc=$RC $(cat "$T/e"; cat "$L0/s/local-runs.jsonl" 2>&1 | head -c 300)"
 
 # the shared records, check: nothing fetched, nothing written under the state's features, the answer says not-asked
@@ -461,8 +449,7 @@ call XE a QARGI_REMOTE_TIMEOUT=2 marshal check r1 --as alice --no-write --assume
 [ "$RC" = 0 ] && jq -e '.remote == "not-asked"' "$T/o" >/dev/null && [ ! -e "$T/m/a/s/audit.log" ] && ok "check --no-write --assume-unreachable-ok (refs): no audit line" || no "check refs --no-write --assume: rc=$RC $(cat "$T/e"; cat "$T/m/a/s/audit.log" 2>&1)"
 mv "$ORIGIN.gone" "$ORIGIN"
 
-# ================================================================ (10) a ref that vanished from the remote with no done record: a warning of severity damaging in the row of its feature
-# (machine k signs its records, so a read of them accepts them; v1 then vanishes, v2 stays)
+# --- a ref that vanished from the remote with no done record: a warning of severity damaging in the row of its feature
 make_machine k
 for n in v1 v2; do git -C "$T/m/k/app" branch "feature/$n" develop; done
 jq '.models = {provider: {local: "claude-code", cloud: "claude-platform"}}' "$T/m/k/c/projects/app.json" > "$T/m/k/c/p.tmp" && mv "$T/m/k/c/p.tmp" "$T/m/k/c/projects/app.json"
@@ -489,7 +476,7 @@ call XE k marshal status --all --json
 call XE k marshal check v2 --as alice --json
 [ "$RC" = 0 ] && valid qargi-marshal-check && jq -e '.warnings == []' "$T/o" >/dev/null && ok "check NAME --json (refs): a feature whose ref is still there has no damaging warning" || no "check v2: rc=$RC $(head -c 400 "$T/o"; cat "$T/e")"
 
-# ================================================================ (11) where the answer comes from: observed_at, snapshot, fetched_at and project_id (schema 4)
+# --- where the answer comes from: observed_at, snapshot, fetched_at and project_id
 iso() { date -u -d "@$1" +%Y-%m-%dT%H:%M:%SZ; }
 snap() { jq -r .snapshot "$T/o"; }
 ANSWERS=$L0/c/projects/app.json
@@ -521,7 +508,7 @@ call L marshal claim f3 --as alice --goal "three"
 call L marshal status --all --json; S3=$(snap)
 call L marshal status --all --json; S4=$(snap)
 [ "$S3" != "$S2" ] && [ "$S3" = "$S4" ] && ok "snapshot (local): a claim changes it, and the call after has the same one again" || no "snapshot local after a claim: $S2 $S3 $S4"
-# a record whose branch is gone: --no-write applies the abandoned transition in memory only, so the digest is of the file as read and the file stays; the writing call changes both
+# --no-write applies the abandoned transition in memory only, so the digest is of the file as read
 call L marshal claim f6 --as alice --goal "six"
 git -C "$R" branch -D feature/f6 >/dev/null 2>&1
 cp "$(LREC f6)" "$T/f6.before"
@@ -563,14 +550,14 @@ call XE a marshal claim r3 --as alice --goal "three"
 call XE a marshal status --all --json; R3=$(snap)
 call XE a marshal status --all --json; R4=$(snap)
 [ "$R3" != "$R2" ] && [ "$R3" = "$R4" ] && ok "snapshot (refs): a claim changes it, and the call after has the same one again" || no "snapshot refs after a claim: $R2 $R3 $R4"
-# with integrity on and no acceptance-marks file yet, the first call makes it: the digest of the marks is of the file as settle leaves it, so the first two calls agree too
+# the first call makes a missing acceptance-marks file: the digest is of the file as settle leaves it
 rm -f "$T/m/k/s/features/.accepted-r2-app.json" "$T/m/k/s/features/.observed-app.json"
 call XE k marshal status --all --json --no-fetch; K1=$(snap); KI=$(jq -r '.integrity' "$T/o")
 call XE k marshal status --all --json --no-fetch; K2=$(snap)
 call XE k marshal status --all --json --no-fetch; K3=$(snap)
 [ -n "$K1" ] && [ "$KI" = advisory ] && [ "$K1" = "$K2" ] && [ "$K2" = "$K3" ] \
   && ok "snapshot (refs, integrity advisory): from no marks file and no observation cache the first three calls are equal" || no "snapshot refs integrity one to three: $K1 $K2 $K3 ($KI)"
-# a git that cannot list the refs is exit 70 and no document, never an empty store (the refs of the records, then the refs of the shape before 0.3.11)
+# a git that cannot list the refs is exit 70 and no document, never an empty store
 mkdir -p "$T/gshim"
 { echo '#!/bin/sh'; echo 'for a in "$@"; do if [ "$a" = for-each-ref ]; then case " $* " in *" $T_FAIL_REF "*) echo "fatal: refused by the test" >&2; exit 128;; esac; fi; done'; echo "exec $(type -P git) \"\$@\""; } > "$T/gshim/git"; chmod 755 "$T/gshim/git"
 for ref in refs/qargi/r2/features refs/qargi/features; do

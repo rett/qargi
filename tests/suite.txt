@@ -53,7 +53,7 @@ full | par | 300 | 40 | bash tests/test_instruction_budget.sh | lib/provider*.sh
 full | par | 300 | 48 | python3 tests/test_run_options.py | lib/prepared_request.py lib/local_run.py lib/local.sh lib/provider.py lib/providers/* lib/agent.sh tests/prepared_request_cases.py tests/golden/run-options-request.json
 full | par | 1100 | 250 | bash tests/test_runtime_run.sh | lib/local.sh lib/review.sh lib/attempts.py lib/local_run.py lib/member_skills.py lib/refusals.json lib/agent.sh lib/rolecard.py lib/doctor.py lib/provider*.sh lib/provider*.py lib/providers/* lib/prepared_request.py tests/fakeprov.sh tests/fixtures/runtime-no-extras/* tests/dummy_signin.py
 full | par | 300 | 40 | bash tests/test_stand_in.sh | lib/first-task/* lib/provider.py
-full | par | 600 | 93 | bash tests/test_try.sh | lib/first_task.py install.sh lib/first-task/* lib/gate.py lib/gate_merge.py lib/doctor.py lib/gitleaks.py
+full | par | 600 | 93 | bash tests/test_try.sh | lib/first_task.py lib/task_check.py install.sh lib/first-task/* lib/gate.py lib/gate_merge.py lib/doctor.py lib/gitleaks.py
 full | par | 600 | 60 | bash tests/test_setup.sh | lib/setup_project.py lib/attach.py lib/agent.sh lib/install_record.py
 fast | par | 300 | 20 | bash tests/conformance.sh claude-code
 fast | par | 300 | 8 | bash tests/conformance.sh claude-platform
@@ -141,8 +141,8 @@ full | par | 300 | 87 | bash tests/test_verify_ready.sh | lib/feature.sh lib/git
 fast | par | 300 | 15 | python3 tests/test_signoff.py | lib/signoff.py lib/check-files.json lib/history.py lib/reports.py tests/test_signoff.py
 # The finish without the owner's words (lib/finish_auto.py): its answers on scratch repositories and written histories, and the verb itself, one refusal for each condition that
 # fails alone and the completion of a finish that was cut off. Recorded on a second host, not the reference machine.
-fast | par | 300 | 13 | python3 tests/test_finish_auto.py | lib/finish_auto.py lib/suite_remote.py lib/signoff.py lib/prefs.py lib/preferences.json lib/paths.py lib/history.py tests/test_signoff.py tests/test_finish_auto.py
-full | par | 900 | 347 | bash tests/test_finish_auto.sh | lib/feature.sh lib/finish_auto.py lib/gitflow.sh lib/suite_remote.py lib/signoff.py lib/prefs.py lib/preferences.json lib/paths.py lib/history.py lib/refusals.json tests/finish_auto_setup.sh tests/test_finish_auto.sh
+fast | par | 300 | 13 | python3 tests/test_finish_auto.py | lib/finish_auto.py lib/task_check.py lib/suite_remote.py lib/signoff.py lib/prefs.py lib/preferences.json lib/paths.py lib/history.py tests/test_signoff.py tests/test_finish_auto.py
+full | par | 900 | 347 | bash tests/test_finish_auto.sh | lib/feature.sh lib/finish_auto.py lib/task_check.py lib/gitflow.sh lib/suite_remote.py lib/signoff.py lib/prefs.py lib/preferences.json lib/paths.py lib/history.py lib/refusals.json tests/finish_auto_setup.sh tests/test_finish_auto.sh
 full | par | 900 | 171 | bash tests/test_finish_auto_begun.sh | lib/feature.sh lib/finish_auto.py lib/gitflow.sh lib/suite_remote.py lib/signoff.py lib/prefs.py lib/preferences.json lib/paths.py lib/history.py lib/refusals.json lib/approvals_report.py tests/finish_auto_setup.sh tests/test_finish_auto_begun.sh
 full | par | 900 | 157 | bash tests/test_finish_auto_origin.sh | lib/feature.sh lib/finish_auto.py lib/gitflow.sh lib/signoff.py lib/prefs.py lib/history.py lib/refusals.json tests/finish_auto_setup.sh tests/test_finish_auto_origin.sh
 full | par | 900 | 207 | bash tests/test_finish_no_review.sh | lib/feature.sh lib/finish_auto.py lib/gitflow.sh lib/signoff.py lib/refusals.json lib/approvals_report.py tests/finish_auto_setup.sh tests/test_finish_no_review.sh
@@ -532,6 +532,9 @@ full | par | 950 | 95 | bash tests/test_expect_tree.sh 3,6 | lib/feature.sh lib/
 full | par | 950 | 44 | bash tests/test_expect_tree.sh 1,7 | lib/feature.sh lib/gitflow.sh lib/commands.py
 # check-record/1, the exact-tree gate (docs/flow/gate.md): the sandbox and the record refs (a few seconds each), then the library, the independent verifier and the verbs, then the conformance suite (tests/conformance/check-record) against bin/qargi gate, one step for each group of fixtures; budgets measured at -j 4 on eight CPUs.
 fast | par | 300 | 5 | python3 tests/test_gate_sandbox.py | lib/gate_sandbox.py lib/doctor.py lib/gitleaks.py
+fast | par | 300 | 12 | python3 tests/test_task_check.py | lib/task_check.py lib/done_words.py lib/gate.py lib/gate_sandbox.py docs/flow/task-check.md
+full | par | 300 | 45 | bash tests/test_task_check_release.sh | lib/task_check.py lib/release.sh lib/gitflow.sh lib/refusals.json
+full | par | 1000 | 280 | bash tests/test_review_done.sh | lib/task_check.py lib/review.sh lib/feature.sh lib/gitflow.sh lib/finish_request.sh lib/local.sh lib/project.sh
 fast | par | 300 | 9 | python3 tests/test_gate_refs.py | lib/gate_refs.py lib/check_record.py
 full | par | 300 | 35 | python3 tests/test_check_record.py | lib/check_record.py lib/marshal_sign.py tests/conformance/check-record/verify-record.py tests/conformance/check-record/skforge.py tests/owner_sig_harness.py lib/owner_sig.py
 full | par | 300 | 90 | python3 tests/test_check_record_verifier.py | tests/conformance/check-record/verify-record.py tests/conformance/check-record/keys/* tests/conformance/check-record/skforge.py lib/owner_sig.py tests/fixtures/owner-sig/*
@@ -589,4 +592,4 @@ full | par | 500 | 213 | bash tests/test_finish_trailers.sh feature a,b,c,d,e,f,
 full | par | 500 | 132 | bash tests/test_finish_trailers.sh feature g,i | lib/gitflow.sh lib/lib.sh lib/feature.sh lib/refusals.json
 full | par | 500 | 105 | bash tests/test_finish_trailers.sh release | lib/gitflow.sh lib/lib.sh lib/release.sh lib/refusals.json
 # Verbs whose write fails: 53 cases measured 52s and 35s in a member run (not the reference machine); recorded 52s, budget ceil(52 * 1.10) = 58s.
-full | par | 300 | 58 | bash tests/test_store_fails.sh | lib/lib.sh lib/agent.sh lib/packs.sh lib/session.sh lib/provision.sh lib/project.sh
+full | par | 300 | 58 | bash tests/test_store_fails.sh | lib/lib.sh lib/agent.sh lib/packs.sh lib/session.sh lib/collect.sh lib/provision.sh lib/project.sh

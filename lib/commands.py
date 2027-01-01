@@ -1,18 +1,15 @@
-"""The description of the qargi command line: the single source of the terminal help, the man page and
-the bash completion. tests/test_help.py checks it against the scripts, so a flag or a verb that is added
-without being described here fails the suite.
+"""The description of the qargi command line: the single source of the terminal help, the man page and the bash completion; tests/test_help.py
+checks it against the scripts. A verb is verb(summary, args=[(NAME, type[, optional])], opts=[opt(...)], desc=..., examples=[...]).
 
-A verb is  verb(summary, args=[(NAME, type[, optional])], opts=[opt(...)], desc=..., examples=[...])
-Argument and option value types drive completion: project (left out inside the project's repository; project:named is always given, as
-the verbs that remove a project take it), instance, team, role, session, pack-skill,
-pack-tool, member, file, dir, none, or a tuple of fixed words."""
+Argument and option value types drive completion: project (left out inside the project's repository; project:named is always given, as the verbs
+that remove a project take it), instance, team, role, session, pack-skill, pack-tool, member, file, dir, none, or a tuple of fixed words."""
 
 import os
 import sys
 
 if os.path.dirname(os.path.abspath(__file__)) not in sys.path:
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import approvals as _APPROVALS  # noqa: E402  the class table of the verbs that ask the owner (lib/approvals.json), for the topic `approvals`
+import approvals as _APPROVALS
 
 with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "preferences.json"), encoding="utf-8") as _f:
     _PREFERENCES = __import__("json").load(_f)["keys"]                   # the keys of the owner's rules, for qargi help prefs
@@ -29,12 +26,11 @@ INTRO = (
 )
 
 ROLES = ("build", "write", "review", "test", "lead")
-ABILITIES = ROLES[:-1]   # the work roles; each is defined by roles/<role>/ROLE.md
+ABILITIES = ROLES[:-1]  # the work roles; each is defined by roles/<role>/ROLE.md
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
 
 
 def _provider_models():
-    """The model ids and aliases of the shipped runtimes (lib/provider.py, their catalogs followed), for completion."""
     import provider as P
     out = []
     for n in P.names(P.PROVIDERS):
@@ -47,8 +43,7 @@ def _provider_models():
 
 
 def __getattr__(name):
-    """MODELS is read from the runtime descriptors the first time it is asked for (completion of a model value), not at import:
-    every qargi command imports this table before it runs, and reading the descriptors is the costly part."""
+    """Read when first asked for, not at import: every qargi command imports this table, and reading the descriptors is the costly part."""
     if name == "MODELS":
         globals()["MODELS"] = _provider_models()
         return globals()["MODELS"]
@@ -74,7 +69,7 @@ OPTION_GATE = opt("--option", "with --runtime: a run option of that runtime's de
 ASKED_WORDS = opt("--asked", "your request, in your words (with --runtime)", "WORDS")
 PLAN = opt("--plan", "the plan token printed by the same command without --approved", "TOKEN")
 APPROVED = opt("--approved", "your go-ahead for exactly that plan, in your words", "WORDS")
-# the two options of a verb whose token is enough (class go of lib/approvals.json, need_go_plan of lib/lib.sh)
+# the two options of a verb whose token is enough (class go of lib/approvals.json)
 GO_PLAN = opt("--plan", "the plan token printed by the same command without it; the token is enough to apply", "TOKEN")
 GO_APPROVED = opt("--approved", "not needed; words given with --plan are written to the audit log", "WORDS")
 GO_NOTE = "The token of the plan is enough to apply: no words are asked for. A changed plan has another token, and a member run is refused. "
@@ -97,7 +92,7 @@ KIND = opt("--kind", "which store: memory or reference (default: both)", "KIND",
 
 REASONS = ("wrong-scope", "broke-check", "style", "too-slow", "too-costly", "skill-ignored", "skill-wrong", "brief-unclear", "gate-noise", "other")
 
-# Options every verb takes, handled once by bin/qargi (lib/jsonplan.py), not by the verb. A verb that documents an option of the same name keeps it.
+# Options every verb takes, handled once by bin/qargi (lib/jsonplan.py). A verb that documents an option of the same name keeps it.
 GLOBAL_OPTS = [opt("--json", "print the result as one JSON object with the verb, the plan, the token, the command that applies it and the exit status "
                              "(the output instead, when the verb gave no token: skill|tool import, seal and update give it in a structured result, "
                              "any other verb only as its last line, the token line in full, so a --dry-run, which ends with its own report, gives none); never supplies --plan or --approved")]
@@ -205,12 +200,12 @@ TRAILER_RULE_NOTE = ("The attribution rule is review.trailer_policy reject. Weak
                      "any weakening (member-lead-verb, exit 2).")
 TRAILER_FILE_NOTE = ("A file that weakens the stored attribution rule (see project set) is refused too (trailer-rule-unapproved, exit 1, nothing stored); with none stored, or a "
                      "stored rule that is off, there is nothing to weaken. A member run stores no file that changes review.trailer_policy or review.reject_trailers (exit 2).")
-CHECK_ANSWERS_NOTE = ("The checks of a project are test_command, gates and release.test_command: what a whole-suite run of a feature or a release runs, and so what a pass means. "
-                      "Every change of one, for set and unset alike, a first value and one inside a whole release object included, prints a plan of the three answers and its token as the last line of standard output "
-                      "and is refused (check-answer-unapproved, exit 1, nothing changed) unless --plan TOKEN --approved \"the owner's words\" are given; the token covers exactly the rows shown. "
-                      "An applied one writes a second audit line, project:checks-changed. The value that is stored already needs none, and an empty value counts as none. A member run is refused (exit 2).")
+CHECK_ANSWERS_NOTE = ("The checks of a project are test_command, gates and release.test_command, what a whole-suite run of a feature or a release runs, and task_check.sandbox, the sandbox profile of the task check (qargi review done): what a pass means. "
+                      "Every change of one, for set and unset alike, a first value and one inside a whole release object included, prints a plan of the four answers and its token as the last line of standard output "
+                      "and is refused (check-answer-unapproved, exit 1, nothing changed) unless --plan TOKEN --approved \"the owner's words\" are given; the token covers exactly the rows shown. For another sandbox profile the plan shows what it gives a check: each folder with its mode, the variables with their values and the terminal. "
+                      "An applied one writes a second audit line, project:checks-changed. The value that is stored already needs none, and an empty value counts as none; nor does task_check.sandbox with a profile built into qargi (terminal, default) that shows no more than the stored one. A member run is refused (exit 2).")
 CHECK_FILE_NOTE = ("A project is not stored with other checks than the projects that hold the same repository already (check-answer-unapproved, exit 1, nothing stored): a worktree or a link is the same one, a separate clone of the same origin counts as another. "
-                   "The checks (test_command, gates and release.test_command; see project set) must be in the file as they are stored: a file that changes one is refused "
+                   "The checks (test_command, gates, release.test_command and task_check.sandbox; see project set) must be in the file as they are stored: a file that changes one is refused "
                    "(check-answer-unapproved, exit 1, nothing stored). With no answers stored for the project they are part of its set-up; a member run stores none (exit 2).")
 PUSH_FILE_NOTE = ("The push answers (see project set) must be in the file as they are stored or narrower (none stored: their defaults): a file that widens one is "
                   "refused (push-answer-unapproved, exit 1, nothing stored), a narrower one is stored with the line note: the answers narrow the push answers of NAME (...), "
@@ -245,7 +240,7 @@ RELEASE_TAG_LINE_NOTE = ("The tag line says whether the tag is or will be signed
                          "and changes no refusal. ")
 FINISH_AUTO_NOTE = ("--plan TOKEN with no --approved applies the plan without the owner's words when all of these hold; the plan prints each with its state and says whether words are needed, and the apply reads them "
                     "again once the token fits and once more right before anything moves: review, the head has a sign-off (qargi feature review), its own or, for a clean join, one of each member; suite, the history holds a pass of the head made on this host and at most "
-                    "one run of it that did not pass, a cut-off one included; skips, that pass left out no line that develop's last pass on this host ran (with no such list yet: none, or the suite never reported any); paths, the feature changes no submodule, no path of the owner's ask_paths and, in qargi's own repository, no file that decides what is asked; rule, finish is auto and autonomy "
+                    "one run of it that did not pass, a cut-off one included; skips, that pass left out no line that develop's last pass on this host ran (with no such list yet: none, or the suite never reported any); tasks, the lead replaced the check of no task in it (qargi review done --why); paths, the feature changes no submodule, no path of the owner's ask_paths and, in qargi's own repository, no file that decides what is asked; rule, finish is auto and autonomy "
                     "is act for the person and every stored project of the repository (qargi help prefs); seat, no managed seat leads the project; checks, no other stored project of the repository has another test_command, gates or "
                     "release.test_command; deploy, the answer branches.develop_deploys is false; origin, origin's develop, asked live, is the develop the feature is merged into, so the push sends the feature and the merge and nothing else, and a push goes to the repository of the answer repo.url; data and tool, the installed qargi judges with its own configuration and state. CI definitions are not asked about: the sign-off names and accepts each. "
                     "With no sign-off it is refused as finish-needs-review: get the review, which is no question to the owner. Anything else that fails refuses it as finish-needs-words (both exit 1, nothing moved), with each reason named. "
@@ -273,7 +268,7 @@ GROUPS = [
 
 FIRST_SCREEN_TITLE = "qargi: hand a task to a coding agent, and check the result before you merge it."
 
-CORE = [   # the first screen, at most ten commands; every other command is an extra (COMMANDS[name]["area"], set at the end of this file)
+CORE = [  # the first screen, at most ten commands; every other command is an extra
     ("Try it", [("try", "Watch a first task from start to end: no account, no network")]),
     ("Set it up", [("setup", "Set up your own repository: you see a plan and approve it"),
                    ("project", "Show or change the settings of your repository"),
@@ -290,8 +285,8 @@ COMMANDS = {
     "try": {
         "summary": "See a first task from start to end, with a prepared stand-in for the agent: no account, no network",
         "desc": ("It makes a throwaway directory, ~/.cache/qargi-try/N (below XDG_CACHE_HOME when that is set), with a small repository, a signing key and a data directory of its own, and runs the "
-                 "verbs of a task there. The stand-in answers with prepared patches. The first one breaks a function and reports success all the same: qargi runs the check on the exact tree, "
-                 "and main does not move. The second one is right, and its merge is let in by the signed record of the pass. It takes well under a minute. "
+                 "verbs of a task there. The stand-in answers with prepared patches. The first one breaks a function and reports success all the same: qargi review apply runs the task's check itself, "
+                 "which fails, and the merge is refused. The second one passes, and its merge is let in by the signed record of the exact tree. It takes well under a minute. "
                  "Nothing is written to your ~/.qargi, and QARGI_HOME, QARGI_CONF, QARGI_STATE and the other variables of qargi are not handed on, but for QARGI_BWRAP, which names the program of the sandbox and no data. "
                  "Two of the verbs take the owner's words; qargi gives them itself (qargi try: throwaway project), for the project in the directory it has just made and for no other. "
                  "The stand-in is a runtime in such a directory only: elsewhere qargi does not know its name. "
@@ -430,7 +425,7 @@ COMMANDS = {
                               "roles.ROLE.tools is the list of the tools a role needs beyond its apt packages, each {kind, name, ...}: kind go (name a package path, version a tag: go install NAME@VERSION), "
                               "kind binary (name the file name, version, url of the file itself, sha256 of it: downloaded to ~/.local/bin and kept only when the hash matches) and kind submodule "
                               "(name as in .gitmodules, path: checked out in each member clone by qargi local prepare). env plan lists them, env apply installs them and env check reports one that is "
-                              "missing or wrong; a member's guard refuses setting them (and a whole role), as it refuses release.*, test_command, gates, env.*, upstream.*, site.*, backlog.*, ci.*, methodology_accepted, verify.environment, render.*, push_request.*, git.* and review.*. push_request ({mailbox, project, role, branch, next, result, owner_first}) says where the push requests of a lead that cannot write to origin and their answers go (qargi push-request; docs/flow/push-requests.md). render.owner ({principal, fingerprint}: the owner's pinned SSH key, which every render envelope is signed by) and render.broker ({key, command, timeout_seconds}: the broker's ssh-ed25519 public key line, the argv of the command that reaches it and its timeout, 1 to 3600 seconds, 120 when absent) are what the lead's render gate trusts and runs; project validate checks their form, and a set that changes either (render, render.owner, render.broker or a key below them) "
+                              "missing or wrong; a member's guard refuses setting them (and a whole role), as it refuses release.*, test_command, gates, env.*, upstream.*, site.*, backlog.*, ci.*, methodology_accepted, verify.environment, render.*, push_request.*, task_check.*, git.* and review.*. task_check.sandbox is the id of the sandbox profile the task checks run in (a file ID.json of check-record/profiles, default the built-in terminal, never none; docs/flow/task-check.md). push_request ({mailbox, project, role, branch, next, result, owner_first}) says where the push requests of a lead that cannot write to origin and their answers go (qargi push-request; docs/flow/push-requests.md). render.owner ({principal, fingerprint}: the owner's pinned SSH key, which every render envelope is signed by) and render.broker ({key, command, timeout_seconds}: the broker's ssh-ed25519 public key line, the argv of the command that reaches it and its timeout, 1 to 3600 seconds, 120 when absent) are what the lead's render gate trusts and runs; project validate checks their form, and a set that changes either (render, render.owner, render.broker or a key below them) "
                               "is refused with a plan token (render-answer-unapproved, exit 1, nothing changed) unless --plan TOKEN --approved \"the owner's words\" are given, and in a member run (exit 2). "
                               "backlog.file is the markdown file of the project's backlog (qargi backlog); a path outside the repository is fine. "
                               "git.author ('Name <email>') is the author qargi review apply gives the commits it applies, and review.keep_author true keeps the member's author instead; "
@@ -459,7 +454,7 @@ COMMANDS = {
                                 "The path id is refused (project-id-change, exit 1): the project's id is made once by qargi and no verb changes it. "
                                 "A name with no stored answers is refused (project-remove-unknown, exit 2, nothing changed), also when the answers are removed while the unset waits for the lock. "
                                 + VERIFY_ENV_UNSET + " The owner answers (owner.*, release.tag_sign, grants.*) are removed as project set changes them: a removal of one, or of the object that holds it, "
-                                "that changes what it means takes a plan token and the owner's words (owner-answer-unapproved, exit 1). So does a removal of a check that is set: test_command, gates, release.test_command, or a release that holds one (check-answer-unapproved, exit 1). " + REPO_PATH_NOTE),
+                                "that changes what it means takes a plan token and the owner's words (owner-answer-unapproved, exit 1). So does a removal of a check that is set: test_command, gates, release.test_command, or a release that holds one, and a task_check.sandbox that is stricter than the default (check-answer-unapproved, exit 1). " + REPO_PATH_NOTE),
                           examples=["qargi project unset acme backlog.file", "qargi project unset acme review.scrub"]),
             "show": verb("Print the stored answers and what they mean", [("NAME", "project")],
                          desc=("The answers go to standard output as JSON (so they can be piped). When the project declares gates, which replace the test command in feature verify and release verify, "
@@ -685,7 +680,7 @@ COMMANDS = {
                             opt("--checkpoint", "a deliberate checkpoint: run also when feature finish would refuse the head today; the checks that fail are printed as a note"),
                             FLOW_UNREACHABLE_OPT, WAIVE_ENV_OPT, QUEUE_WAIT_OPT, PLAN, APPROVED],
                            desc=("First, before it takes the slot of the queue and before anything is sent with --on, it makes the checks of feature finish that need no run, in finish's order: no open run of the feature, "
-                                 "no graft file, no draft under .qargi-drafts/ (a diff that cannot be listed fails the check, as it stops finish), no duplicate changelog item numbers, with review.trailer_policy reject no attribution line in a commit no long-lived branch holds (finish-trailer-rejected: see feature finish), develop inside the head (read with replace objects off), "
+                                 "no graft file, no work of a run without a passing task check and no failed one that nothing cleared, no draft under .qargi-drafts/ (a diff that cannot be listed fails the check, as it stops finish), no duplicate changelog item numbers, with review.trailer_policy reject no attribution line in a commit no long-lived branch holds (finish-trailer-rejected: see feature finish), develop inside the head (read with replace objects off), "
                                  "origin's develop inside develop (asked live with git ls-remote; an origin that cannot be asked is a note), no history of a detached branch, and no replace ref of the head. "
                                  "While a finish of the feature that was cut off waits to be completed, only the graft file and the replace ref, the checks its completion makes; the record of a finish that stopped "
                                  "before anything reached origin or moved here is stale (finish removes it and makes all of its checks), and all the checks are made. A check that fails "
@@ -1163,7 +1158,7 @@ COMMANDS = {
         },
     },
     "gate": {
-        "global_opts": False,   # the command refuses --json (see desc): help and completion do not offer the global options
+        "global_opts": False,  # the command refuses --json: help and completion do not offer the global options
         "summary": "Run declared checks on one exact tree and keep a signed record (check-record/1)",
         "desc": ("A gate runs the steps of a checks file on one exact tree and writes a signed record of the result. The key of a record is (tree, base, checks digest, env): "
                  "the subject's tree, its first parent, the sha256 of the checks file and the pins, and the env id. A pass counts only for that key; the first failed step stops "
@@ -1388,7 +1383,7 @@ COMMANDS = {
                                "still holds, and each prints the next one. start must find its own plan as it was frozen (the head of the base, the files bumped, the date); push the branch where start left it; "
                                "finish the branch where push left it (the head CI ran on), master and the second target as planned and --keep as planned; site the tag on the commit finish tagged. "
                                "With site.enabled true and an origin, finish does the site step itself under the same approval, right after its push (see release finish); the approval records site_push for it, with the site branch and the push addresses of origin (site_dest, as the plan shows them: credentials left out, a query string shown as ?REDACTED, what follows a # dropped; and site_dest_fp, a sha256 of the addresses exactly as git gives them, which is what is compared; both are in the plan token too, and finish and site refuse when they changed, or when the record has no site_dest or no site_dest_fp), "
-                               "and a cut planned with no origin, or recorded before that field existed, does not cover the site step (release site then takes its own plan). Finish under the cut is refused (cut-not-covering) before it moves anything when the cut's push step and the origin remote disagree: planned with no origin and one exists now, or planned with an origin and it is gone. "
+                               "and a cut planned with no origin, or recorded before that field existed, does not cover the site step (release site then takes its own plan). Finish under the cut is refused (cut-not-covering) before it moves anything when the cut's push step and the origin remote disagree: planned with no origin and one exists now, or planned with an origin and it is gone; and when the lead replaced a task check of the work in the branch, which the plan of the cut did not show. "
                                "release publish is not a step of the cut: what it creates (the notes and the release files, whose hashes exist only after the tag) is shown by its own plan, so it refuses the cut token (run publish with its own plan and approval). A step that no longer matches "
                                "is refused before anything moves and is run with its own plan and approval (a fix committed after start that changes a path outside fix_paths is pushed that way, release fix --push; one inside them rides the cut); the cut records it and goes on from "
                                "the new state. A step under the cut is the lead's, as approving is: it is refused (exit 2) in a member run and when QARGI_NESTED is set, and a --plan that is not the recorded cut's token (without --approved) is refused naming that a cut is recorded. "
@@ -1443,7 +1438,7 @@ COMMANDS = {
                                "'waits for the owner: run COMMAND', and a step that needs evidence says so. qargi release step marks one done; the list is kept in a file under the state directory.")),
             "verify": verb("Run the project's whole test suite on the release branch (develop's head before it starts) and record the result", [("VERSION", "none")],
                            [PROJECT_OPT, HOTFIX_OPT, opt("--strict", "refuse, before anything runs, when a CI job matches no declared gate name"), WAIVE_ENV_OPT, QUEUE_WAIT_OPT, PLAN, APPROVED],
-                           desc=TAG_NOTE + " " + TRAILER_FINISH_NOTE + "Nothing is run then. The exit status stays the suite's result. The command is release.test_command when the project sets one, else test_command. " + GATES_NOTE + " " + ENV_NOTE + " "
+                           desc=TAG_NOTE + " " + TRAILER_FINISH_NOTE + "Nothing is run then, nor when a task check failed on a commit of this branch since release start and was not cleared (task-check-failed, task-check-missing; docs/flow/task-check.md). The exit status stays the suite's result. The command is release.test_command when the project sets one, else test_command. " + GATES_NOTE + " " + ENV_NOTE + " "
                                  "Before it runs, it reads the workflow files of the tree it verifies (.github/workflows/*.yml and *.yaml; standard library only, no YAML library: the job ids under jobs: and the name: line of each job) "
                                  "and warns on standard error, naming each job whose name and id match no declared gate name, is not listed in a gate's ci_jobs and is not listed in the optional answer ci.not_gates (the jobs that are aggregate or publish jobs and not gates). "
                                  "A job a gate lists in ci_jobs is reported as a note, covered by that gate. With no gate declared it prints one note naming the jobs instead of a warning each. "
@@ -1505,7 +1500,9 @@ COMMANDS = {
                            [PROJECT_OPT, HOTFIX_OPT, opt("--keep", "keep the branch"),
                             opt("--ignore-checks", "pass over checks that cannot be read, or that all passed on a head without a workflow, in your own words. Needs a passing release verify at the released head. Checks that were read and did not pass, and a missing, wrong or ambiguous pull request, still refuse. The audit log records WORDS, the reason and the scope when used", "WORDS"),
                             PLAN, APPROVED, RESOLVED_OPT],
-                           desc=("A release or hotfix branch that adds or changes a path under .qargi-drafts/ since it parted from master is refused (exit 1, code draft-not-mergeable), before the plan: "
+                           desc=("A task check that failed on a commit of the release or hotfix branch since release start, and was not cleared, refuses in the plan and at the apply (task-check-failed, task-check-missing; docs/flow/task-check.md); "
+                                 "for a branch without a recorded start the plan says that only the commits that develop (a hotfix: master) does not have were looked at, which no cut covers; "
+                                 "a check that the lead replaced is named in the plan, and the approval of a cut does not cover it (cut-not-covering): the finish then takes its own plan and the owner's words. A release or hotfix branch that adds or changes a path under .qargi-drafts/ since it parted from master is refused (exit 1, code draft-not-mergeable), before the plan: "
                                  "a draft enters the library from its run (qargi skill|tool import --from-run), and merged into master it would ship pack content nobody approved as a pack. "
                                  "Each merge it builds, into master and into the second target, is held to the same rule before anything is tagged, recorded, pushed or moved: "
                                  "a merge whose tree adds such a path (a conflict resolved by hand with --resolved included) is refused the same way and the kept resolution is named. "
@@ -1737,6 +1734,8 @@ COMMANDS = {
                  "with; ok with its version, fail when it is missing, older or its version cannot be read, since with an older git every scan of commits fails. "
                  "gitleaks: the secret scanner of qargi secret-scan is on PATH and 8.27.0 or newer, ok with its version (the package manager's when the build prints none, else 'present, "
                  "version unknown', after a probe for what 8.27.0 added); a missing or too old one is fail, never a warning or expected, since a scan that cannot run is a failed check. "
+                 "task-check: with a project, whether its task checks (qargi review done) can run here: the sandbox profile task_check.sandbox names is the approved one, its paths exist and bwrap sets it up. "
+                 "fail, exit 1, when they cannot: no task branch can then be merged. "
                  "owner-sk: whether the ssh-keygen that verifies the owner's signatures (the first of /usr/bin/ssh-keygen and /bin/ssh-keygen, never one from PATH) verifies a security-key signature: ok with its OpenSSH version "
                  "(read from the ssh next to it) when it verifies a fixed signature of each sk type (sk-ssh-ed25519, sk-ecdsa-sha2-nistp256; tests/fixtures/owner-sig/vectors.json, copied into lib/owner_sig.py) through the verifier "
                  "qargi uses; expected when it verifies neither or one of them (OpenSSH 8.2 or newer verifies sk signatures; an owner key of that type is refused there, a known limit of the host and no warning), "
@@ -2508,7 +2507,7 @@ COMMANDS = {
                              opt("--profile", "the profile to dispatch under (for example advisor or auditor for review); command runtimes also resolve omitted profiles by role, then class fallback, before making run artifacts; the class must fit the role", "NAME"),
                              opt("--runtime", "the local runtime this run is prepared for: the project's own or one it enabled (provider enable --runtime); default the runtime the profile names (profiles.NAME.runtime), else the project's own. A runtime not enabled is refused (runtime-not-enabled)", "NAME"),
                              opt("--task-file", "the file with the task: prepare then writes the whole task block to RUN/task.md for every runtime (refused when the file is empty, not a regular file, a link, over 1 MiB, or has a line that starts SCOPE:); needs --done", "FILE", "file"),
-                             opt("--done", "the check that says the task is done, as one command line (with --task-file). Refused when it is empty, has several lines or bash -n cannot parse it, and when the word that starts any of its simple commands (at the start of the line and after ; & && || | ( or $(, past NAME=value words and redirections) is not an executable on PATH, a shell builtin or keyword, or a script, so prose that only contains an operator (coverage > 80%) is refused (a first word with a slash is a file of BASE, a file under a --scope path that the task may create, or an absolute one; with --repo-url a relative path is taken as given; a later word with a slash is not looked up, since a cd may precede it). Only command words are checked, never the arguments", "COMMAND"),
+                             opt("--done", "the check that says the task is done, as one command line. A role that writes must have one, with or without --task-file (prepare-no-done); the run's registry line keeps it, with the paths of --scope. A read-only role gives it with --task-file. Refused when it is empty, has several lines or bash -n cannot parse it, and when the word that starts any of its simple commands (at the start of the line and after ; & && || | ( or $(, past NAME=value words and redirections) is not an executable on PATH, a shell builtin or keyword, or a script, so prose that only contains an operator (coverage > 80%) is refused (a first word with a slash is a file of BASE, a file under a --scope path that the task may create, or an absolute one; with --repo-url a relative path is taken as given; a later word with a slash is not looked up, since a cd may precede it). Only command words are checked, never the arguments", "COMMAND"),
                              opt("--scope", "a path the task may change, relative, with no space, comma or .. in it (repeat for several; a directory, a file or a glob); written as the SCOPE: line, which qargi review check applies as the limit. Without it the line says none (with --task-file)", "PATH"),
                              opt("--medium", "the medium of the task (qargi medium list): the task block gets a MEDIUM section, and verify checks the spec the member returns; needs --task-file. Refused when the medium is unknown, unapproved or drifted, the role is not one it names, or its mode is render", "NAME")],
                             desc=("The run is prepared for one runtime: --runtime, else the runtime the profile names, else the project's own, and that runtime is used where the project's own was: the contract addenda, the mode, the prepared request, the read-only barrier (the barrier of an extra runtime is its own: runtime-barrier-missing for one that has none, whatever the project accepted for its own runtime) and the hidden-paths check. "
@@ -2609,15 +2608,17 @@ COMMANDS = {
                                  "a medium whose content moved since prepare) fails the verify (exit 1) as a failing gate does, and records nothing; so does a saved output whose patches are not the series checked. "
                                  "A run without --medium, and --saved, run no medium check.")),
             "close": verb("Close a verified run whose patches you applied by hand (git am): it is no longer open", [("RUN_DIR", "dir")],
-                          [opt("--applied-by-am", "the way the run was taken in: you applied its patches by hand with git am (the only way close knows; required)")],
+                          [opt("--applied-by-am", "the way the run was taken in: you applied its patches by hand with git am (the only way close knows; required)"),
+                           opt("--at", "where git am put them: the branch, or the last commit it made (default: found by the content of the last patch, else the tip of agent/SLUG)", "BRANCH-OR-COMMIT")],
                           desc=("Marks the run in the lead's registry (closed: the time, closed_by: applied-by-am), never in the run directory, which a member can write; the files are kept. "
+                                "The commit that the patches ended at is recorded with it, and the merges ask for the task check of the run from there (qargi review done), as after review apply; when none is found close says so. "
                                 "A closed run is no longer listed as open or counted as applied and not merged by qargi lead compact-check and the compaction advice, no longer blocks "
                                 "qargi feature finish and is listed by marshal status as closed; qargi local list shows closed in the APPLIED column. qargi local clean then removes it "
                                 "without asking for an applied tip (its commits are taken as applied by hand); clean --applied removes it too. Refused for a run that has no passing "
                                 "local verify (verify it first: close must not hide a failed comparison), a run whose ref comparison fails since that verify (close runs the refs check again), a read-only run, one applied with qargi review apply, "
                                 "or a run already closed or cleaned. Close suggests merging a branch only while it points to this run's private applied tip. A marker alone gives no branch advice. "
                                 "A hint to use qargi ref record --rewrite BRANCH OLD NEW --why ... requires the latest review:apply entry for that branch to match the private tip, identical trees and no recorded rewrite. Not available in a member run."),
-                          examples=["qargi local close ./run --applied-by-am"]),
+                          examples=["qargi local close ./run --applied-by-am", "qargi local close ./run --applied-by-am --at feature/search"]),
             "reassign": verb("Free a run for a new agent when the one that worked in it is gone", [("RUN_DIR", "dir")],
                              desc=("For members that work in the lead's own session, on a runtime whose hook names the agent of a call: the first call that names a run ties the run and the agent to each other, "
                                    "and the guard then refuses the run to every other agent and every other run to that agent (member-run-owner). An agent that is resumed keeps its id and its run. When it is gone, "
@@ -2752,7 +2753,7 @@ COMMANDS = {
     },
     "review": {
         "summary": "Check what an agent returned and put it on a task branch",
-        "scripts": ["review_check.py", "review.sh"],
+        "scripts": ["review_check.py", "review.sh", "feature.sh"],
         "verbs": {
             "check": verb("Check what a run returned: numbered patches, messages, manifest, groups", [("OUT", "dir")],
                           [opt("--allow-empty", "accept a manifest with no commits (a team member that was blocked or had nothing to change)"),
@@ -2820,8 +2821,36 @@ COMMANDS = {
                                 "When the run's project declared a take-in scrub (review.scrub, review.trailer_policy), apply runs it too, before anything is made, unless a passing review check recorded the same "
                                 "series (the patches in order and the declared scrub): then it prints the one line scrub: skipped (review check passed it for this series). A series changed after the check is scrubbed "
                                 "again; a failing scrub (scrub: FAIL and the first lines of the output) refuses the apply and nothing is applied. The record is the lead's, in its state directory. "
-                                "A call with the member mark (QARGI_MEMBER_RUN) is refused (apply-lead-only, exit 1, nothing applied): a member reports its output and the lead applies it."),
+                                "A call with the member mark (QARGI_MEMBER_RUN) is refused (apply-lead-only, exit 1, nothing applied): a member reports its output and the lead applies it. "
+                                "The last step is the task check, qargi review done, and the exit status is its own: 0 pass, 1 fail, 3 no verdict; the branch is made and stays in each case."),
                           examples=["qargi review apply ./run", "qargi feature merge search agent/fix-names", "qargi local clean ./run"]),
+            "done": verb("Run the task check: the --done command of a run, in a sandbox, on the tip of its task branch", [("RUN", "dir", False)],
+                         [opt("--branch", "instead of RUN: the task branch that no run stands behind (cloud work, or made by hand); or any branch but a long-lived one, to run a check on it that failed in its work before", "BRANCH"),
+                          opt("--done", "the check, one command line: for such a branch, for a run that has none, or in place of the one the run has", "COMMAND"),
+                          opt("--why", "with a check that is replaced, and with --branch after another command failed: the reason, one line of at most 500 characters", "TEXT"),
+                          opt("--at", "run the check of RUN at this branch or commit, which contains the work of the run: where a rework of the task ended. With --done and --why the check is replaced there", "BRANCH-OR-COMMIT"),
+                          opt("--project", "with --branch: the project (default: the one of the current directory)", "PROJECT")],
+                         desc=("review apply runs this check as its last step; run it by itself after an interruption, or after you added a commit to the task branch. RUN is the run directory, or its "
+                               "name (qargi.XXXXXX) when the directory is gone. The command is the one local prepare recorded in the lead's registry. It runs on a clone of the commit, with no network, an empty home directory "
+                               "and the tools that the sandbox profile of the project shows (task_check.sandbox); docs/flow/task-check.md says how a check is made to run there. "
+                               "The verdict is stored for the tree, the command and the sandbox profile: a second run prints it and starts nothing, so a fail stays until the branch has other content. "
+                               "Every branch agent/SLUG needs a pass to be merged; one with another name that holds no run is merged with a note. For one that no run stands behind, --branch and --done name its check; --done alone names the check of a run that was prepared "
+                               "before the task check existed. With --why it replaces the check of a run: the old command, the new one and the reason are kept in the registry and the record, and feature merge and the plans of "
+                               "feature finish and release finish show them; such a feature finish takes the owner's words. After a check failed, another command does not stand in for it on the same content (task-check-kept): commit a fix first. "
+                               "A failure belongs to the content: feature merge, review merge, feature verify, feature finish, release verify and release finish refuse a commit whose files a check failed on, whatever run or branch brings it, until the same "
+                               "check passed on it or on a later commit; the refusal names the command, which takes a feature branch too. When the rework of a failed task came as another run, --at runs the check of the first run, unchanged, where its work now is: a pass there clears it. A check that is itself wrong is replaced there: --at with --done and --why. "
+                               "A check that is the test_command or a declared gate of the project, as the same text, waits its turn in the queue of the whole-suite runs (qargi suite status); any other starts at once. "
+                               "Exit status: 0 pass, 1 fail, 2 a PATH that a file of the task could be found in or that leads through /proc (task-check-path), 3 no verdict (stopped, or no working sandbox: nothing is stored and it can be run again). feature merge and feature finish ask for a pass. Not available in a member run."),
+                         examples=["qargi review done ./run", "qargi review done qargi.Ab12Cd", "qargi review done qargi.Ab12Cd --at agent/fix-names-2",
+                                   "qargi review done qargi.Ab12Cd --at agent/fix-2 --done 'test -e a.txt' --why 'a wrong name'", "qargi review done --branch agent/fix-names --done 'make test'",
+                                   "qargi review done ./run --done 'make unit' --why 'the first command named a suite that is gone'"]),
+            "merge": verb("Merge a checked task branch into the one long-lived branch of a plain project, on this machine only", [("BRANCH", "branch")],
+                          [PLAN, APPROVED, opt("--project", "the project (default: the one of the current directory)", "PROJECT", "project")],
+                          desc=("For a project whose methodology has no features (docs/flow/plain.md); in a git-flow project feature merge does it. BRANCH is a task branch agent/SLUG that contains the tip of the "
+                                "long-lived branch: no whole-suite run follows, so what is merged has to be what the task check ran on (review-merge-behind otherwise). Its run must have a passing verify and its content "
+                                "a passing task check. Without --plan it prints the commits, their files and the plan token; with the token and the owner's words it makes a --no-ff merge and records it in the ref journal. "
+                                "Nothing is pushed and no file of yours is touched: a clean qargi worktree of the branch follows, and a branch that is checked out elsewhere is refused with the commands that free it."),
+                          examples=["qargi review merge agent/first-note", "qargi review merge agent/first-note --plan TOKEN --approved \"...\""]),
             "widen": verb("Accept paths outside the SCOPE you set at local prepare: a recorded widening that review check and review apply honour", [("RUN_DIR", "dir", True)],
                           [opt("--scope", "a path to add to the run's SCOPE: relative, written out (a file or a directory, no pattern), with no space or comma, and no . or .. component (repeat for several)", "PATH"),
                            opt("--why", "the reason, one line of at most 500 characters (required, not empty): it is recorded and printed with every check of the run", "TEXT")],
@@ -3011,7 +3040,7 @@ COMMANDS = {
                  "research and any verb given --online reach outside hosts, so a local member's run refuses them (member-lead-verb, exit 2) before anything is read or requested, and its guard refuses them too. "
                  "search, show, recommend and research take --json and print one document of their own (qargi-discover-search, qargi-discover-entry, qargi-discover-recommend, "
                  "qargi-research-report)."),
-        "scripts": ["discover.py", "research.py"],     # research.py parses the options of discover research (--online, --refresh, --dry-run, --json, --quotes)
+        "scripts": ["discover.py", "research.py"],  # research.py parses the options of discover research
         "verbs": {
             "sources": verb("List what is searched: the catalog, the library and each source of catalog/sources.json with its hosts", []),
             "search": verb("Search the catalog, your library and, with --online, the registries", [("QUERY", "none")],
@@ -3216,7 +3245,7 @@ COMMANDS = {
                  "what is pushed to origin without the owner being asked each time) are held the same way: they keep the stored value whatever the archive holds, also where "
                  "it lacks the key, and none is added, so a new machine gets no push grant from an archive; only qargi project set and unset change them (a widening with "
                  "a plan token and the owner's words), and a note says so. The answer push_request (docs/flow/push-requests.md) is held the same way: another machine has its own "
-                 "mailbox, so set it there with qargi project set. The checks of a project that is stored here (test_command, gates and release.test_command) are held the same way, "
+                 "mailbox, so set it there with qargi project set. The checks of a project that is stored here (test_command, gates, release.test_command and task_check.sandbox) are held the same way, "
                  "whatever the archive holds; a project that is not stored here takes the archive's. While the stored attribution rule is on (review.trailer_policy reject), an archive does not weaken it: "
                  "review.trailer_policy and review.reject_trailers keep the stored value, also where the archive lacks them, and repo.long_lived and upstream keep it when "
                  "the archive's would name a branch whose commits a finish reads now; a note says so. The project's id (the answer id, made by qargi project id NAME) is kept: an archive's answers with another id than the stored one are refused in every mode "
@@ -3460,7 +3489,6 @@ IMPORT_NOTE = ("SOURCE is an https URL of a git repository (userinfo, a query, a
                "that the lead's registry of runs names (a link to one too), is refused before anything is read (exit 1, code draft-live-source); take it in "
                "with --from-run RUN. A skill with scripts planned with a research report (--research) that has a flag keeps the exact content acquired readable "
                "at a private path the review names (STATE/packs/staged/TOKEN/NAME) until the plan is applied or expires; a new plan of the pack replaces it. ")
-# skill and tool share one set of verbs
 PACK_VERBS = {
     "new": verb("Create a pack from a template", [("NAME", "none")], [opt("--compatible", "the providers the pack works with: runtime or family names, comma separated, or any", "LIST")]),
     "import": verb("Import a pack from a directory, file or pinned git URL, after a review (a top-level .pack.json in the source is qargi's own record: ignored, not copied)", [("SOURCE", "file", True)],
@@ -3696,7 +3724,6 @@ COMMANDS["medium"] = {
     },
 }
 
-# The artifact store (lib/artifact.py): the bytes of a medium's binary items on the lead's side, a text pointer in git for each
 COMMANDS["artifact"] = {
     "summary": "The lead's store of a medium's binary items, and the check of a pointer to one",
     "desc": ("A binary item of a medium (an image in this stage) never goes into git or into a patch. A small text pointer does, at PATH.pointer.json "
@@ -3800,7 +3827,7 @@ COMMANDS["generator"] = {
 
 RENDER_PROJECT = opt("--project", "the stored project whose render answers (render.owner, render.broker) the verb reads; without it QARGI_PROJECT, else the project whose repository holds the current directory", "NAME", "project")
 COMMANDS["owner"] = {
-    "global_opts": False,   # the command takes its own --json (the verb says so): help and completion do not offer the global one
+    "global_opts": False,  # the command takes its own --json
     "summary": "Show the owner signers file and what each line is accepted for",
     "desc": ("The owner's hardware security keys (sk-ssh-ed25519 and sk-ecdsa-sha2-nistp256) and software ssh-ed25519 keys sign release tags, release files and grants; "
              "lib/owner_sig.py is the one place that accepts them. Which keys are accepted is the owner signers file: /etc/qargi/owner_signers when it exists "
@@ -3822,7 +3849,7 @@ COMMANDS["owner"] = {
 }
 
 COMMANDS["render"] = {
-    "global_opts": False,   # the command refuses --json: help and completion do not offer the global options
+    "global_opts": False,  # the command refuses --json
     "summary": "The lead's render gate: send a medium's item to the broker, verify what returns",
     "desc": ("The lead's side of the render broker protocol (draft revision 18). The owner signs a render envelope (render-envelope/1: the generator pack, "
              "the model, the unit, caps, bounds, hosts and a validity window) with the SSH key the project pins as render.owner, naming this gate's key (qargi "
@@ -3918,15 +3945,10 @@ COMMANDS["render"] = {
     },
 }
 
-# The coordinator label (QARGI_ACTOR): a session that carries a valid one is of coordinator class. It may run the verbs listed here and no other: a
-# verb that is not listed is the lead's, and so is every verb added later until it is listed (tests/test_gates.py, ActorVerbTable, checks that each name here is a
-# verb, and lists what is allowed). The label is attribution, not an identity: it grants nothing, it only narrows (lib/help.py actor_gate decides, once, in
-# the dispatcher's preamble, before any verb changes anything).
-#   ACTOR_VERBS     (area, verb) -> what the verb names that the label narrows: "" nothing, "run" a run directory (its registry base must be
-#                   feature/<the label's feature>), "feature" a feature name (it must be the label's feature), "base" the --base option
-#                   (it must be feature/<the label's feature>). An area with no verbs (doctor, status) has the verb "".
-#   ACTOR_OPTS      (area, verb) -> options that make an allowed verb the lead's (a verb that acts beyond one run, or removes without a check)
-#   ACTOR_ANY_OPTS  options no coordinator's command line may carry, on any verb: --approved (a go-ahead is the lead's), --push (a push is the lead's)
+# A session that carries a valid coordinator label (QARGI_ACTOR) may run the verbs listed here and no other: a verb added later is the lead's until it
+# is listed. The label grants nothing, it only narrows (lib/help.py actor_gate, before any verb changes anything). ACTOR_VERBS: (area, verb) -> what the
+# label narrows: "" nothing, "run" a run of the label's feature, "feature" its name, "base" the --base option. An area with no verbs has the verb "".
+# ACTOR_OPTS: options that make an allowed verb the lead's. ACTOR_ANY_OPTS: options no coordinator's command line may carry.
 ACTOR_VERBS = {}
 for _area, _names, _words in (
     # only read
@@ -3935,7 +3957,7 @@ for _area, _names, _words in (
     ("backlog", "", "graph list"), ("flow", "", "plan"), ("history", "", ""), ("suite", "", "status"), ("release", "", "plan status"), ("doctor", "", ""), ("env", "", "show check"),
     ("instances", "", "list show"), ("skill", "", "list show effective check lint"), ("tool", "", "list show effective check lint"), ("packs", "", "check outdated manifest"), ("medium", "", "list show check lint"),
     ("capability", "", "list show"),
-    ("owner", "", "signers"),    # only with the subcommands of ACTOR_SUBVERBS (status reads the signers file, writes nothing and asks for no key)
+    ("owner", "", "signers"),  # only with the subcommands of ACTOR_SUBVERBS
     ("artifact", "", "check"),
     ("generator", "", "list show lint"),
     ("status", "", ""), ("report", "", ""), ("watch", "", ""), ("methodology", "", "list show check files deployment"),
@@ -3948,12 +3970,8 @@ for _area, _names, _words in (
 ):
     for _verb in (_words.split() or [""]):
         ACTOR_VERBS[(_area, _verb)] = _names
-# ACTOR_SUBVERBS  (area, verb) of ACTOR_VERBS whose script dispatches on the word after the verb -> the subcommands a coordinator may run. The first word
-#                 after the verb must be one of them, else the command line is refused as an unlisted verb is: a subcommand added to such a verb later is
-#                 the lead's until it is listed here (tests/test_gates.py, ActorSubverbTable, reads each one from the verb's dispatch, and checks that every
-#                 allowed verb whose first argument is a subcommand or a fixed word is a key here). No word after the verb is let through: the script prints its usage.
-#                 Every other row of ACTOR_VERBS takes no subcommand: its first word is a name or a value (a project, role, run, feature, version, id, file,
-#                 topic, query), not a word its script dispatches on, or it takes no word at all.
+# For each verb above whose script dispatches on the word after it: the subcommands a coordinator may run; any other is refused as an unlisted verb is.
+# A row of ACTOR_VERBS that is not here takes a name, a value or no word there.
 ACTOR_SUBVERBS = {
     ("owner", "signers"): ("status",),                  # lib/owner_sig.py main: status only reads the signers file
     ("project", "profile"): ("check",),                 # lib/project.sh profile: check only reads the profile
@@ -3961,15 +3979,15 @@ ACTOR_SUBVERBS = {
     ("flow", "plan"): ("check",),                       # lib/run_plan.py main: check only reads the plan file
 }
 ACTOR_OPTS = {
-    ("local", "clean"): ("--discard", "--applied", "--legacy", "--stale", "--orphans", "--yes"),   # only clean RUN: the other forms reach runs of other features
-    ("marshal", "handoff"): ("--write",),                                                # a coordinator does not change who leads
-    ("release", "plan"): ("--again",),                                                   # it discards a recorded cut
-    ("discover", "search"): ("--online",),                                               # it fetches from outside hosts (the research grant is the lead's)
+    ("local", "clean"): ("--discard", "--applied", "--legacy", "--stale", "--orphans", "--yes"),  # only clean RUN: the other forms reach runs of other features
+    ("marshal", "handoff"): ("--write",),  # a coordinator does not change who leads
+    ("release", "plan"): ("--again",),  # it discards a recorded cut
+    ("discover", "search"): ("--online",),  # it fetches from outside hosts
     ("discover", "show"): ("--online",),
-    ("packs", "outdated"): ("--online",),                                                # it asks each origin for its ref (the lead's, audited)
-    ("packs", "check"): ("--archive-unmanaged",),                                        # its plan and apply move files out of a checkout
+    ("packs", "outdated"): ("--online",),  # it asks each origin for its ref
+    ("packs", "check"): ("--archive-unmanaged",),  # its plan and apply move files out of a checkout
 }
-# ACTOR_WORDS     (area, verb) of a verb whose first word may be a name, an option or an action -> the actions of it that are the lead's (the form of a reader that writes)
+# A verb whose first word may be a name, an option or an action: its actions that are the lead's.
 ACTOR_WORDS = {("history", ""): ("repair",)}
 ACTOR_ANY_OPTS = ("--approved", "--push")
 
@@ -4059,7 +4077,7 @@ TOPICS = {
         "read); release publish, sign, sign-tag, site, assets and fix; grant verbs but list, show; credential setup; lead grant and revoke; marshal claim, set, renew, release, take, "
         "takeover, finish, enable, disable, key, signers and resign (handoff only with --write); feature start, finish, verify and park; branch prune; changelog renumber without --check; "
         "upstream status, sync; backlog done; prefs; ref record; memory init, "
-        "move, split, merge and copy; cloud set, unset and login; upgrade; local run, prepare, verify, close, reassign and clean; agent remove; review apply, save and widen; env plan and apply; team run and task; --grant (any verb).",
+        "move, split, merge and copy; cloud set, unset and login; upgrade; local run, prepare, verify, close, reassign and clean; agent remove; review apply, done, merge, save and widen; env plan and apply; team run and task; --grant (any verb).",
         "A member reaches only its run (member-run-owner).",
         "It refuses writes in the pack library, credentials, the install record, the runtime's skills, agents and plugin directories, the installed copy, "
         "the state's render, providers, marshal, grants, feature and saved-run directories, its ref journal, the memory tiers, ~/.config/anthropic, and the "
@@ -4070,7 +4088,7 @@ TOPICS = {
         "A command is cut at every ; && || | and newline, inside quotes and heredocs, and a substitution is a command. A piece that starts with git push, git tag NAME, ssh, scp, sftp or gh "
         "is refused even in text (not mid-sentence); any other refused verb is text when every command is echo, cat, tee, grep, egrep, fgrep or git commit|log|status|diff|show|add (head, tail, wc, true and false may stand beside them; "
         "with a lead verb so may cd, pushd, popd, printf without -v, unless git does) "
-        "and the line has no comment, substitution or backslash that could move a quote or a separator (none at all beside a heredoc), "
+        "and the line has no comment, substitution or backslash that could move a quote or a separator (none beside a heredoc), "
         "as is a heredoc body cat or tee gets, bar lines starting qargi, and a commit message in a quoted heredoc that is the whole -m word (only recognized literal git commit options before it). "
         "Piped shell programs and here-strings are read; curl | sh, bash < f and unreadable constructs (case, coproc, functions, backslash-newline) are refused. A cd it cannot read refuses relative writes.",
         "Wrapper options (sudo, env, timeout...) are read from a table; except for the read-only class's writes, an unknown one is judged with and without the next word. "
@@ -4164,7 +4182,7 @@ TOPICS = {
         "copy; put <checkout>/bin first on PATH to test the guard or the hooks of a branch."]),
 }
 
-# A topic may have subtopics (qargi help TOPIC SUBTOPIC): text that is read on its own and kept out of the topic so that this stays short. TOPIC: {SUBTOPIC: (title, [paragraphs])}.
+# A topic may have subtopics (qargi help TOPIC SUBTOPIC), text kept out of the topic: {TOPIC: {SUBTOPIC: (title, [paragraphs])}}.
 SUBTOPICS = {
     "guard": {
         "barriers": ("Which barrier holds on each runtime, and the places the guard protects", [

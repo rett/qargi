@@ -57,15 +57,15 @@ concurrency:
 # manifest and fails when a limit here falls below them.
 # It allows 1.5 times each step's budget (the slow threshold) in sequence plus 600 s for checkout, packages and git setup. A shard
 # runs its steps in parallel, so this is a ceiling. With six shards balanced by the budgets in tests/suite.txt, the heaviest
-# plans 3680 s of budgets. That gives 1.5 x 3680 s + 600 s = 6120 s = 102 min, so pr needs at least 102 min.
+# plans 3736 s of budgets. That gives 1.5 x 3736 s + 600 s = 6204 s = 103.4 min, so pr needs at least 104 min.
 # That is only the lower bound: pr runs the fast tier and every step covering a changed file in one job, which can exceed one shard.
 # The widest pull requests need an estimated 91 to 110 min, so pr has 115 min.
 # CI balances the six suite shards by measured durations in tests/durations.txt. The commands in the heaviest
-# shard by budget add up to 3928 s, so 1.5 x 3928 s + 600 s = 6492 s = 108.2 min; suite has 110 min.
+# shard by budget add up to 4517 s, so 1.5 x 4517 s + 600 s = 7375.5 s = 122.9 min; suite has 125 min.
 # Running all steps in sequence at the slow threshold would take over nine hours before setup
-# (now 22078 s x 1.5 = 552 min to the nearest minute).
+# (now 22415 s x 1.5 = 560 min to the nearest minute).
 # The smoke job runs only the fast tier. The fast tier's budgets add up to
-# 1751 s, so 1.5 x 1751 s + 600 s = 3226.5 s = 53.8 min. Smoke has 60 min.
+# 1763 s, so 1.5 x 1763 s + 600 s = 3244.5 s = 54.1 min. Smoke has 60 min.
 # The carry job reads the list of runs and the git history, a few seconds each, and has 5 min.
 # Member sandbox runs the sandbox, box, escape corpus and local run fake steps in sequence.
 # 1.5 x (9 + 37 + 4 + 76) s + 600 s = 789 s = 13.15 min, rounded up to 15 min.
@@ -183,7 +183,7 @@ jobs:
       || contains(github.event.pull_request.labels.*.name, 'full-suite'))
     name: shard ${{ matrix.shard }} of 6
     runs-on: ubuntu-24.04
-    timeout-minutes: 110
+    timeout-minutes: 125
     strategy:
       fail-fast: false
       matrix:

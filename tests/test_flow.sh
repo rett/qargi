@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
 # The git-flow verbs (qargi feature, qargi release) on a throwaway repository with a bare origin and a fake gh.
-# Run: tests/test_flow.sh
 set -u
 cd "$(dirname "$0")/.." || exit 1
 ROOT=$PWD
@@ -24,7 +23,7 @@ jq -n --arg p "$R" '{schema:1, project:"app", methodology:"gitflow", repo:{url:"
 F="$DA feature"; REL="$DA release"
 task() { # name: a task branch with one commit, cut from develop (as an applied, verified series would be)
   git -C "$R" branch "agent/$1" develop; local w; w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R" worktree add -q "$w" "agent/$1"
-  echo "$1" > "$w/$1.txt"; git -C "$w" add -A; git -C "$w" commit -q -m "task $1"; git -C "$R" worktree remove --force "$w"
+  echo "$1" > "$w/$1.txt"; git -C "$w" add -A; git -C "$w" commit -q -m "task $1"; git -C "$R" worktree remove --force "$w"; task_pass "$R" "agent/$1"
 }
 # rstart ARGS: release start through its plan (a token) and the approval; a refusal of the plan is printed and fails
 rstart() { local p t; p=$($REL start "$@" 2>&1); t=$(tok <<<"$p"); [ -n "$t" ] || { printf '%s\n' "$p"; return 1; }; $REL start "$@" --plan "$t" --approved go; }
@@ -46,7 +45,7 @@ $F status search | grep -q "at an older head" && ok "a merge after verify makes 
 $F finish --without-review search >/dev/null 2>&1 && no "finish accepted a stale run" || ok "and finish refuses it"
 $F verify search >/dev/null 2>&1
 out=$($F finish --without-review search 2>&1); t=$(tok <<<"$out")
-# Finish must not proceed when the open-run list cannot be trusted, including on apply.
+# finish must not proceed when the open-run list cannot be trusted, including on apply
 refs_before=$(git -C "$R" show-ref); remote_before=$(git -C "$T/origin.git" show-ref)
 audit_before=$(cat "$T/s/audit.log" 2>/dev/null)
 real_python=$(command -v python3)
@@ -70,8 +69,7 @@ for mode in empty traceback noisy-success; do
     && ok "finish distinguishes $mode reader output from rows of open runs" || no "reader $mode rc=$rc: $out"
 done
 rm "$T/bin/python3"
-# Missing repository identity cannot attribute live work; a confirmed absent
-# run cannot be open work, regardless of when its record was written.
+# missing repository identity cannot attribute live work; a confirmed absent run cannot be open work
 jq -nc --arg d "$T/absent-legacy-run" '{run:$d,slug:"legacy",ability:"build",base:"feature/search",started:"2026-01-01T00:00:00Z"}' > "$T/s/local-runs.jsonl"
 out=$($F finish --without-review search 2>&1); rc=$?
 [ "$rc" = 0 ] && ! grep -q 'could not list the open runs' <<<"$out" && ok "finish plans with an absent pre-identity legacy record" || no "legacy plan: rc=$rc $out"
@@ -94,8 +92,7 @@ ln -s "$T/missing-registry" "$T/s/local-runs.jsonl"
 out=$($F finish --without-review search --plan "$t" --approved go 2>&1); rc=$?
 [ "$rc" = 1 ] && grep -q 'cannot read the open-run registry' <<<"$out" && ok "finish refuses a dangling registry" || no "dangling registry rc=$rc: $out"
 rm "$T/s/local-runs.jsonl"
-# Corrupt the answers at the reader boundary, after the shell loaded the project.
-# The strict reader must refuse instead of losing repo/url identity and returning empty.
+# the answers are corrupted after the shell loaded the project: the strict reader must refuse instead of losing the identity and returning empty
 cp "$T/c/projects/app.json" "$T/answers.keep"
 cat > "$T/bin/python3" <<'PY'
 #!/usr/bin/env bash
@@ -140,7 +137,7 @@ $F start c1 --purpose "first theme" >/dev/null 2>&1; $F start c2 --purpose "seco
 for n in c1 c2; do w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R" worktree add -q "$w" "feature/$n"; echo "$n" > "$w/clash.txt"; git -C "$w" add -A; git -C "$w" commit -q -m "$n"; git -C "$R" worktree remove --force "$w"; done
 out=$($F list 2>&1)
 grep -q "feature/c1: 1 ahead, 0 behind develop; first theme" <<<"$out" && grep -q "overlap feature/c1 / feature/c2: clash.txt" <<<"$out" && ok "list shows each open feature's purpose and the files two of them both change" || no "list: $out"
-# a local file that a 0.3.10 binary rewrote (a lead with a user and a host, or with no valid instance) is an old record for the marshal: its purpose is not shown either
+# a lead with a user and a host, or with no valid instance, is an old record for the marshal: its purpose is not shown either
 cp "$T/s/features/app-c2.json" "$T/c2.keep"
 for lead in '{"id":"bob","user":"u","host":"h","since":"2026-01-01T00:00:00Z","worktree":"/w"}' '{"id":"bob","instance":"i-1","user":"u","since":"2026-01-01T00:00:00Z"}' '{"id":"bob","instance":"not valid!","since":"2026-01-01T00:00:00Z"}'; do
   jq --argjson l "$lead" '.lead = $l | .purpose = "second theme"' "$T/c2.keep" > "$T/s/features/app-c2.json"
@@ -149,14 +146,13 @@ for lead in '{"id":"bob","user":"u","host":"h","since":"2026-01-01T00:00:00Z","w
 done
 jq '.lead = {id:"bob", instance:"i-1", since:"2026-01-01T00:00:00Z"} | .purpose = "second theme"' "$T/c2.keep" > "$T/s/features/app-c2.json"
 out=$($F list 2>&1); grep -q "feature/c2: .*second theme" <<<"$out" && ok "list: a lead of this release (an instance, no user, no host) keeps the purpose shown" || no "list of a lead of this release: $out"
-# the marshal reads the file with Python's rules: an instance id with a trailing newline, or "record": 2.0, is not a record of this release, and the list agrees
+# the marshal reads the file with Python's rules: an instance id with a trailing newline, or "record": 2.0, is no record of this release
 jq '.lead = {id:"bob", instance:"i-1\n", since:"2026-01-01T00:00:00Z"} | .purpose = "second theme"' "$T/c2.keep" > "$T/s/features/app-c2.json"
 out=$($F list 2>&1); { grep -q "feature/c2: .*no purpose recorded" <<<"$out" && ! grep -q "second theme" <<<"$out"; } && ok "list: an instance id with a trailing newline is not a lead of this release (no purpose shown)" || no "list of an instance with a newline: $out"
 jq '.lead = {id:"bob", instance:"i-1", since:"2026-01-01T00:00:00Z"} | .purpose = "second theme"' "$T/c2.keep" | sed 's/"record": 2,/"record": 2.0,/' > "$T/s/features/app-c2.json"
 grep -q '"record": 2.0,' "$T/s/features/app-c2.json" || no "setup: the record key was not rewritten as 2.0: $(cat "$T/s/features/app-c2.json")"
 out=$($F list 2>&1); { grep -q "feature/c2: .*no purpose recorded" <<<"$out" && ! grep -q "second theme" <<<"$out"; } && ok "list: \"record\": 2.0 is not a record of this release (no purpose shown)" || no "list of record 2.0: $out"
-# the list asks the marshal's own reader (lib/feature_purpose.py, marshal_store local_r2), not jq: jq 1.6 (Debian 12's) prints 2.0 as 2, so a test of the number through jq holds only on jq 1.7 or newer.
-# A jq that is logged: no call of it may read a record file, and the result is the same
+# the list asks the marshal's own reader, not jq: jq 1.6 prints 2.0 as 2. The jq here is logged
 mkdir -p "$T/jqlog"; printf '#!/bin/sh\necho "$*" >> "%s/calls"\nexec %s "$@"\n' "$T/jqlog" "$(type -P jq)" > "$T/jqlog/jq"; chmod 755 "$T/jqlog/jq"
 : > "$T/jqlog/calls"
 out=$(PATH="$T/jqlog:$PATH" $F list 2>&1); { grep -q "feature/c2: .*no purpose recorded" <<<"$out" && ! grep -q "second theme" <<<"$out" && ! grep -q "app-c[12].json" "$T/jqlog/calls"; } && ok "list: record 2.0 shows no purpose without a jq reading the record files (the answer does not depend on the jq version)" || no "list of record 2.0 with a logged jq: $out / $(cat "$T/jqlog/calls")"
@@ -170,7 +166,7 @@ jq '.lead = null | .purpose = "second theme"' "$T/c2.keep" > "$T/s/features/app-
 out=$($F list 2>&1); grep -q "feature/c2: .*second theme" <<<"$out" && ok "list: a record of this release with no lead shows its purpose" || no "list of a record with no lead: $out"
 jq '.lead = null | .purpose = ""' "$T/c2.keep" > "$T/s/features/app-c2.json"
 out=$($F list 2>&1); grep -q "feature/c2: .*; no purpose recorded" <<<"$out" && ok "list: a record of this release with an empty purpose says no purpose recorded" || no "list of a record with an empty purpose: $out"
-# a purpose that is not a string is printed as jq -r prints it (pretty, two-space indent, the keys in file order), as before the list asked the marshal's reader
+# a purpose that is not a string is printed as jq -r prints it (pretty, two-space indent, the keys in file order)
 for pv in '{"b":{"c":[1,2],"e":{}},"a":"café"}' '["x",{"y":null},[]]' '7'; do
   jq --argjson p "$pv" '.lead = null | .purpose = $p' "$T/c2.keep" > "$T/s/features/app-c2.json"
   want=$(jq -r .purpose "$T/s/features/app-c2.json"); out=$($F list 2>&1)
@@ -191,13 +187,13 @@ $F sync c2 --resolved >/dev/null 2>&1 && git -C "$R" merge-base --is-ancestor de
 [ ! -d "$cd2" ] && ok "and the resolution worktree is gone" || no "worktree remains"
 $F verify c2 >/dev/null 2>&1; t=$($F finish --without-review c2 | tok); $F finish --without-review c2 --plan "$t" --approved go >/dev/null 2>&1 && [ "$(git -C "$R" show develop:clash.txt)" = "c1 and c2" ] && ok "the resolved feature then lands in develop" || no "finish c2"
 git -C "$R" worktree prune; [ -z "$(git -C "$R" worktree list | sed -n '2,$p')" ] && ok "no worktree is left behind" || no "left: $(git -C "$R" worktree list)"
-# rerere in the repository: a conflict git would resolve from its cache is still a conflict the lead resolves, in the kept worktree (qargi merges with rerere off)
+# a conflict git would resolve from its rerere cache is still a conflict the lead resolves (qargi merges with rerere off)
 git -C "$R" config rerere.enabled true; git -C "$R" config rerere.autoupdate true   # autoupdate: git stages a file it resolved from the cache, so no path is left unmerged
 $F start r1 >/dev/null 2>&1; $F start r2 >/dev/null 2>&1
 for n in r1 r2; do w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R" worktree add -q "$w" "feature/$n"; echo "$n" > "$w/rr.txt"; git -C "$w" add -A; git -C "$w" commit -q -m "$n"; git -C "$R" worktree remove --force "$w"; done
 $F verify r1 >/dev/null 2>&1; t=$($F finish --without-review r1 | tok); $F finish --without-review r1 --plan "$t" --approved go >/dev/null 2>&1
 w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R" worktree add -q --detach "$w" feature/r2
-# the merge is named as qargi names it (refs/heads/develop): git reuses a recorded resolution only for the same conflict markers
+# named as qargi names it: git reuses a recorded resolution only for the same conflict markers
 git -C "$w" merge -q refs/heads/develop >/dev/null 2>&1; echo "r1 and r2" > "$w/rr.txt"; git -C "$w" add rr.txt; git -C "$w" commit -q --no-edit; git -C "$R" worktree remove --force "$w"
 [ -n "$(ls -A "$R/.git/rr-cache" 2>/dev/null)" ] && ok "setup: git recorded a resolution of the conflict in its rerere cache" || no "setup: no resolution in the rerere cache"
 r2=$(git -C "$R" rev-parse feature/r2)
@@ -210,7 +206,7 @@ cdr=$(ls -d "$T"/s/conflicts/app-feature-r2-sync 2>/dev/null)
 [ -z "$cdr" ] || git -C "$R" worktree remove --force "$cdr" >/dev/null 2>&1
 git -C "$R" branch -D feature/r2 >/dev/null 2>&1; git -C "$R" config --unset rerere.enabled; git -C "$R" config --unset rerere.autoupdate; rm -rf "$R/.git/rr-cache"
 git -C "$R" worktree prune
-# develop moving on is caught before the finish, not as a surprise conflict: the run must have seen what develop holds
+# the run must have seen what develop holds
 $F start d1 >/dev/null 2>&1; $F start d2 >/dev/null 2>&1
 for n in d1 d2; do w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R" worktree add -q "$w" "feature/$n"; echo "$n" > "$w/other-$n.txt"; git -C "$w" add -A; git -C "$w" commit -q -m "$n"; git -C "$R" worktree remove --force "$w"; done
 $F verify d1 >/dev/null 2>&1; $F verify d2 >/dev/null 2>&1; t=$($F finish --without-review d1 | tok); $F finish --without-review d1 --plan "$t" --approved go >/dev/null 2>&1
@@ -235,7 +231,7 @@ git -C "$R" branch -D feature/g2 >/dev/null 2>&1
 
 # --- a release
 release_stop() { no "$1"; exit 1; }
-# Save the command output for assertions and show it if a prerequisite fails.
+
 release_ok() {
   out=$("$@" 2>&1) || release_stop "$*: rc=$? $out"
 }
@@ -273,7 +269,7 @@ grep -qx "push: yes, to origin/release/0.2.0 (no other branch is pushed; a plain
   && ok "the push plan says what is pushed (origin/release/0.2.0) and that master is the merge destination" || no "push plan facts: $out"
 release_ok $REL push 0.2.0 --plan "$t" --approved go
 git -C "$T/origin.git" rev-parse -q --verify refs/heads/release/0.2.0 >/dev/null && grep -q "pr create --base master --head release/0.2.0" "$T/gh.log" && ok "push publishes the branch and opens the pull request into master" || release_stop "push: $out $(cat "$T/gh.log")"
-# An approval from before the change must also stop for the same reason.
+# an approval from before the change must also stop for the same reason
 release_plan finish 0.2.0
 prior=$t
 finish_blocked() {
@@ -317,7 +313,7 @@ git -C "$R" merge-base --is-ancestor "$rs" develop && git -C "$R" merge-base --i
 [ "$(git -C "$T/origin.git" rev-parse master)" = "$(git -C "$R" rev-parse master)" ] && git -C "$T/origin.git" rev-parse -q --verify refs/tags/0.2.0 >/dev/null && ok "master, develop and the tag are pushed" || no "push all"
 rstart 0.2.0 >/dev/null 2>&1 && no "a tag that exists was reused" || ok "a released version cannot be started again"
 
-# --- a hotfix goes into the open release branch when there is one; the version conflict the model warns about is resolved
+# --- a hotfix goes into the open release branch when there is one
 release_ok $REL verify 0.3.0
 release_ok rstart 0.3.0 --allow-empty-notes
 out=$($REL start 0.2.1 --hotfix --allow-empty-notes 2>&1)
@@ -360,8 +356,7 @@ release_plan finish 0.4.0
 out=$($REL finish 0.4.0 --plan "$t" --approved go 2>&1); rc=$?
 cm=$T/s/conflicts/app-release-0.4.0-into-master
 [ $rc = 3 ] && [ -d "$cm" ] && ok "the first conflict (master) exits 3 with a worktree to resolve it in" || release_stop "master conflict rc=$rc: $out"
-# CHANGELOG.md conflicts here too (master has the section of the hotfix above, which release/0.4.0 lacks): the release branch's is the one released, so it is taken; one
-# committed with the conflict markers in the section of 0.4.0 is refused by finish, as that section would not be the release branch's
+# CHANGELOG.md conflicts here too: the release branch's is the one released, so it is taken, unless it holds conflict markers
 echo 0.4.0 > "$cm/VERSION"; git -C "$cm" checkout -q --theirs CHANGELOG.md 2>/dev/null; git -C "$cm" add -A; git -C "$cm" commit -q --no-edit; msha=$(git -C "$cm" rev-parse HEAD)
 out=$($REL finish 0.4.0 --resolved --plan "$t" --approved go 2>&1); rc=$?
 cd4=$T/s/conflicts/app-release-0.4.0-into-develop
@@ -389,7 +384,7 @@ grep -q "origin may hold the release anyway" <<<"$fout" && ! grep -q "nothing wa
 rm "$T/origin2.git/hooks/pre-receive"
 fout=$($REL finish 0.5.0 --plan "$t" --approved go 2>&1) && ok "so it can simply be run again" || no "rerun after push failure: $fout"
 [ "$(git -C "$T/origin2.git" rev-parse master)" = "$(git -C "$R2" rev-parse master)" ] && git -C "$T/origin2.git" rev-parse -q --verify refs/tags/0.5.0 >/dev/null && ok "and then master and the tag are on origin" || no "after rerun"
-# --- refusals exit non-zero; what is pushed is read from the live remote, not from stale tracking refs
+# --- what is pushed is read from the live remote, not from stale tracking refs
 R3=$T/app3; O3=$T/origin3.git; U3=file://$T/origin3.git; git init -q -b master "$R3"; git init -q --bare "$O3"
 echo 0.1.0 > "$R3/VERSION"; git -C "$R3" add -A && git -C "$R3" commit -q -m one && git -C "$R3" branch develop && git -C "$R3" remote add origin "$O3" && git -C "$R3" push -q origin master develop
 git -C "$R3" checkout -q -b parked
@@ -406,7 +401,7 @@ jq '.test_command = "false"' "$T/c/projects/app3.json" > "$T/c/projects/app3.new
 $F verify v1 >/dev/null 2>&1; rc1=$?; $REL verify 0.1.1 >/dev/null 2>&1; rc2=$?
 [ $rc1 = 1 ] && [ $rc2 = 1 ] && ok "a suite that fails keeps its exit code (1)" || no "failing suite rc=$rc1,$rc2"
 jq '.test_command = "true"' "$T/c/projects/app3.json" > "$T/c/projects/app3.new" && mv "$T/c/projects/app3.new" "$T/c/projects/app3.json"
-# develop is sent to origin by a file:// URL (not the remote's own), so refs/remotes/origin/develop stays where it was: only the live remote knows
+# a file:// URL is not the remote's own, so refs/remotes/origin/develop stays where it was
 w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R3" worktree add -q --detach "$w" develop; echo more > "$w/more.txt"; git -C "$w" add -A; git -C "$w" commit -q -m "pushed develop"
 git -C "$R3" update-ref refs/heads/develop "$(git -C "$w" rev-parse HEAD)"; git -C "$R3" worktree remove --force "$w"
 git -C "$R3" push -q "$U3" develop; d3=$(git -C "$R3" rev-parse --short develop)
@@ -445,7 +440,7 @@ out=$($F start v1 2>&1); rc=$?
 git -C "$R3" fetch -q origin; git -C "$R3" push -q "$U3" --delete feature/theirs
 out=$($F start theirs 2>&1); rc=$?
 [ $rc = 0 ] && git -C "$R3" rev-parse -q --verify refs/heads/feature/theirs >/dev/null && ok "a stale tracking ref of a branch that is gone from origin does not block the start" || no "start after delete rc=$rc: $out"
-# --- a marshal that refuses the start with a code the owner must act on (here the switch of 0.3.10) stops it before the branch is made
+# --- a marshal that refuses the start with a code the owner must act on stops it before the branch is made
 mkdir -p "$T/s/marshal"; printf '{"backend": "refs", "remote": "origin", "enabled_at": "2026-01-01T00:00:00Z", "words": "w", "integrity": "advisory"}\n' > "$T/s/marshal/app3.enabled"
 out=$($F start oldsw 2>&1); rc=$?
 [ $rc = 1 ] && grep -q "the marshal switch of app3 was written before 0.3.11" <<<"$out" && grep -q "feature start oldsw is refused: the marshal refused it" <<<"$out" && ! grep -q "was not written" <<<"$out" && ! git -C "$R3" rev-parse -q --verify refs/heads/feature/oldsw >/dev/null && ok "feature start with a switch of 0.3.10: the marshal's own refusal, exit 1, and no branch is made" || no "start with an old switch rc=$rc: $out"
@@ -492,7 +487,7 @@ git -C "$R5" restore VERSION; git -C "$R5" merge -q --ff-only develop
 feat p4; t=$($F finish --without-review p4 | tok)
 out=$($F finish --without-review p4 --plan "$t" --approved go 2>&1)
 grep -q "parking branch scratch: fast-forwarded to develop" <<<"$out" && [ "$(git -C "$R5" rev-parse scratch)" = "$(git -C "$R5" rev-parse develop)" ] && [ "$(cat "$R5/.agents/config")" = settings ] && [ "$(stat -c %a "$R5/.agents/config")" = 600 ] && [ "$(readlink "$R5/.codex/link")" = ../.agents/config ] && ok "parking preserves untracked runtime files, modes and symlinks through park and follow" || no "ff finish: $out"
-# Both ignored and untracked collisions must block checkout -B and merge --ff-only.
+# ignored and untracked collisions must block both checkout -B and merge --ff-only
 for kind in ignored untracked; do
   path="collision-$kind"; [ "$kind" != ignored ] || printf '%s\n' "$path" >> "$R5/.git/info/exclude"
   feat "park-$kind"; t=$($F finish --without-review "park-$kind" | tok)
@@ -518,8 +513,7 @@ out=$($F park 2>&1); rc=$?
 rm "$R5/linkdir"; git -C "$R5" merge -q --ff-only develop
 [ -z "$(git -C "$O5" for-each-ref refs/heads/scratch)" ] && ok "the parking branch is never pushed" || no "scratch pushed"
 $F park >/dev/null 2>&1 && jq '.repo.parking_branch = "rest"' "$T/c/projects/app5.json" > "$T/c/projects/app5.new" && mv "$T/c/projects/app5.new" "$T/c/projects/app5.json" && $F park >/dev/null 2>&1 && [ "$(git -C "$R5" branch --show-current)" = rest ] && ok "repo.parking_branch names another branch" || no "custom parking branch"
-# a develop that carries a draft (.qargi-drafts/, here a commit made on it by hand) is never followed by the parking branch, which is not an agent branch: a finish
-# leaves it where it was with a line that names the path, and park refuses (draft-not-mergeable) before the ref moves, for a new parking branch too
+# a develop that carries a draft (.qargi-drafts/) is never followed by the parking branch, which is not an agent branch
 w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R5" worktree add -q --detach "$w" develop
 mkdir -p "$w/.qargi-drafts/skills/x"; echo draft > "$w/.qargi-drafts/skills/x/SKILL.md"; git -C "$w" add -A; git -C "$w" commit -q -m "a draft on develop by hand"
 git -C "$R5" update-ref refs/heads/develop "$(git -C "$w" rev-parse HEAD)"; git -C "$R5" worktree remove --force "$w"
@@ -552,7 +546,7 @@ $F start never >/dev/null 2>&1
 [ -z "$(oref feature/never)" ] && ok "branches.push_features defaults to never: feature start pushes nothing" || no "pushed by default"
 setans '.branches={push_features:"when-shared"}'; $F start shared1 >/dev/null 2>&1
 [ -z "$(oref feature/shared1)" ] && ok "when-shared: a branch origin does not have is not pushed" || no "when-shared pushed a new branch"
-git -C "$R6" push -q origin feature/shared1; task6() { git -C "$R6" branch "agent/$1" "feature/shared1"; local w; w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R6" worktree add -q "$w" "agent/$1"; echo "$1" > "$w/$1.txt"; git -C "$w" add -A; git -C "$w" commit -q -m "task $1"; git -C "$R6" worktree remove --force "$w"; }
+git -C "$R6" push -q origin feature/shared1; task6() { git -C "$R6" branch "agent/$1" "feature/shared1"; local w; w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R6" worktree add -q "$w" "agent/$1"; echo "$1" > "$w/$1.txt"; git -C "$w" add -A; git -C "$w" commit -q -m "task $1"; git -C "$R6" worktree remove --force "$w"; task_pass "$R6" "agent/$1"; }
 task6 s1; $F merge shared1 agent/s1 >/dev/null 2>&1
 [ "$(oref feature/shared1)" = "$(git -C "$R6" rev-parse feature/shared1)" ] && ok "when-shared: a branch origin has is pushed after a merge into it" || no "when-shared did not push"
 setans '.branches={push_features:"always"}'; $F start pushed1 >/dev/null 2>&1
@@ -576,7 +570,7 @@ out=$($F finish --without-review q3); t=$(tok <<<"$out")
 grep -q "has commits the feature lacks" <<<"$out" && ! grep -q "delete origin/feature/q3" <<<"$out" && ok "a branch on origin with commits the feature lacks is not offered for deletion" || no "plan q3: $out"
 $F finish --without-review q3 --plan "$t" --approved go >/dev/null 2>&1; [ -n "$(oref feature/q3)" ] && ok "and stays on origin" || no "q3 deleted"
 feat6 q4; t=$($F finish --without-review q4 | tok); $F finish --without-review q4 --plan "$t" --approved go >/dev/null 2>&1 && ok "a feature that origin never had finishes with local+remote" || no "q4"
-# --- the worktree root: feature start --worktree, finish removes it, a worktree outside the root is flagged
+# --- the worktree root: feature start --worktree, finish removes it
 R7=$T/app7; git init -q -b master "$R7"; echo 0.1.0 > "$R7/VERSION"; git -C "$R7" add -A && git -C "$R7" commit -q -m one && git -C "$R7" branch develop
 git -C "$R7" checkout -q -b parked
 jq -n --arg p "$R7" '{schema:1, project:"app7", methodology:"gitflow", repo:{url:"https://github.com/acme/app7", path:$p, long_lived:["master","develop"]}, test_command:"true"}' > "$T/c/projects/app7.json"
@@ -588,11 +582,11 @@ WR=$T/wtroot; jq --arg r "$WR" '.worktrees={root:$r}' "$T/c/projects/app7.json" 
 $F start w1 --worktree --purpose "in a worktree" 2>&1 | grep -q "^worktree: $WR/feature/w1\$" && ok "worktrees.root moves the root" || no "custom root"
 mkdir -p "$WR/feature/w4"; out=$($F start w4 --worktree 2>&1) && no "a start over an existing path was accepted" || { grep -q "exists already" <<<"$out" && ! git -C "$R7" rev-parse -q --verify refs/heads/feature/w4 >/dev/null && ok "a path in the way is refused before the branch is made" || no "w4: $out"; }
 rmdir "$WR/feature/w4"
-w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R7" worktree add -q "$w" -b agent/wa develop; echo a > "$w/a.txt"; git -C "$w" add -A; git -C "$w" commit -q -m "task wa"; git -C "$R7" worktree remove --force "$w"
+w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R7" worktree add -q "$w" -b agent/wa develop; echo a > "$w/a.txt"; git -C "$w" add -A; git -C "$w" commit -q -m "task wa"; git -C "$R7" worktree remove --force "$w"; task_pass "$R7" agent/wa
 $F merge w1 agent/wa >/dev/null 2>&1; rc=$?
 [ $rc = 0 ] && [ -f "$WR/feature/w1/a.txt" ] && [ "$(git -C "$WR/feature/w1" rev-parse HEAD)" = "$(git -C "$R7" rev-parse feature/w1)" ] && [ "$(git -C "$WR/feature/w1" branch --show-current)" = feature/w1 ] && ok "a merge into a feature whose worktree is under the root brings the worktree along" || no "merge with worktree rc=$rc"
 echo wip > "$WR/feature/w1/wip.txt"
-w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R7" worktree add -q "$w" -b agent/wb develop; echo b > "$w/b.txt"; git -C "$w" add -A; git -C "$w" commit -q -m "task wb"; git -C "$R7" worktree remove --force "$w"
+w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R7" worktree add -q "$w" -b agent/wb develop; echo b > "$w/b.txt"; git -C "$w" add -A; git -C "$w" commit -q -m "task wb"; git -C "$R7" worktree remove --force "$w"; task_pass "$R7" agent/wb
 out=$($F merge w1 agent/wb 2>&1) && no "a merge went under a dirty worktree" || { grep -q "uncommitted changes" <<<"$out" && ok "a dirty worktree of the feature stops a merge into it" || no "dirty merge: $out"; }
 $F verify w1 >/dev/null 2>&1
 out=$($F finish --without-review w1 2>&1) && no "finish planned over a dirty worktree" || { grep -q "uncommitted changes" <<<"$out" && ok "and the finish, before any plan" || no "dirty finish: $out"; }
@@ -616,7 +610,7 @@ jq -n --arg p "$R8" '{schema:1, project:"app8", methodology:"gitflow", repo:{url
 export QARGI_PROJECT=app8
 task8() { # name [base]: agent/NAME with one commit
   git -C "$R8" branch "agent/$1" "${2:-develop}"; local w; w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R8" worktree add -q "$w" "agent/$1"
-  echo "$1" > "$w/$1.txt"; git -C "$w" add -A; git -C "$w" commit -q -m "task $1"; git -C "$R8" worktree remove --force "$w"
+  echo "$1" > "$w/$1.txt"; git -C "$w" add -A; git -C "$w" commit -q -m "task $1"; git -C "$R8" worktree remove --force "$w"; task_pass "$R8" "agent/$1"
 }
 $F start f1 --worktree >/dev/null 2>&1; task8 ta; task8 tb; $F merge f1 agent/ta >/dev/null 2>&1; $F merge f1 agent/tb >/dev/null 2>&1; $F verify f1 >/dev/null 2>&1
 t=$($F finish --without-review f1 --keep | tok); $F finish --without-review f1 --keep --plan "$t" --approved go >/dev/null 2>&1
@@ -626,7 +620,7 @@ task8 site docs; task8 sitex docs; t=$($F merge docs agent/site 2>&1 | tok); $F 
 git -C "$R8" push -q origin feature/f1 agent/ta agent/open
 WT8=$T/s/worktrees/app8/feature/f1
 [ -d "$WT8" ] && ok "(setup) feature f1 is finished and kept, with its worktree; ta, tb are in it; tc is in the open f3" || no "setup: $(git -C "$R8" worktree list)"
-# what git does not keep of a worktree: an ignored file and directory, and a tracked file it was told not to look at
+# what git does not keep of a worktree: ignored files, and a tracked file it was told not to look at
 printf '*.log\nbuild/\n' >> "$R8/.git/info/exclude"; echo "a night of measuring" > "$WT8/run.log"; mkdir "$WT8/build"; echo o > "$WT8/build/x.o"
 git -C "$WT8" update-index --assume-unchanged VERSION; echo "my own" > "$WT8/VERSION"
 heads8=$(git -C "$R8" for-each-ref --format='%(refname)' refs/heads | sort | md5sum)
@@ -689,12 +683,11 @@ out=$($B prune --remote --plan "$t" 2>&1); rc=$?
 [ $rc = 0 ] && [ -z "$(git -C "$O8" for-each-ref refs/heads/agent/ta refs/heads/feature/f1)" ] && [ -n "$(git -C "$O8" for-each-ref refs/heads/agent/open)" ] && [ -n "$(git -C "$O8" for-each-ref refs/heads/develop)" ] && ok "and deletes them there, leaving the unmerged branch and develop" || no "remote apply rc=$rc: $out"
 jq -se --arg b " origin/agent/ta=$ta8" '[.[] | select(.verb == "branch:prune")] | last | (.detail | contains($b)) and .approved == ""' "$T/s/audit.log" >/dev/null && ok "the audit line names the branches of origin with their tips, and has no words" || no "remote audit: $(tail -1 "$T/s/audit.log")"
 
-# --- CHANGELOG.md merge=union: the rule of this checkout's .gitattributes, copied into a project, where qargi merges (the temporary worktree of feature merge,
-# feature sync and release finish). Two branches that add an entry at the same place merge with both entries; an entry both sides edit is kept twice.
+# --- CHANGELOG.md merge=union: the rule of this checkout's .gitattributes, copied into a project, where qargi merges
 R9=$T/app9; O9=$T/origin9.git; git init -q -b master "$R9"; git init -q --bare "$O9"
 grep -qx 'CHANGELOG.md merge=union' "$ROOT/.gitattributes" 2>/dev/null && ok "(setup) this checkout's .gitattributes merges CHANGELOG.md with the union driver" || no "setup: no line 'CHANGELOG.md merge=union' in .gitattributes"
 cp "$ROOT/.gitattributes" "$R9/" 2>/dev/null; echo 0.1.0 > "$R9/VERSION"
-# the entry under Fixed is written as a numbered item, so one merge shows both layouts of release.changelog.numbered
+# the entry under Fixed is a numbered item, so one merge shows both layouts of release.changelog.numbered
 printf '# Changelog\n\n## [Unreleased]\n\n### Added\n- an entry before the release\n\n### Fixed\n- 1. a fix\n\n## [0.1.0] - 2026-01-01\n\n- the first release\n' > "$R9/CHANGELOG.md"
 git -C "$R9" add -A && git -C "$R9" commit -q -m one && git -C "$R9" branch develop && git -C "$R9" remote add origin "$O9" && git -C "$R9" push -q origin master develop
 git -C "$R9" checkout -q -b parked
@@ -703,7 +696,7 @@ jq -n --arg p "$R9" '{schema:1, project:"app9", methodology:"gitflow", repo:{url
 export QARGI_PROJECT=app9
 cltask() { # name base awk-program: agent/NAME, cut from BASE, with one commit that rewrites CHANGELOG.md through the awk program
   git -C "$R9" branch "agent/$1" "$2"; local w; w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R9" worktree add -q "$w" "agent/$1"
-  awk "$3" "$w/CHANGELOG.md" > "$w/CL.new" && mv "$w/CL.new" "$w/CHANGELOG.md"; git -C "$w" commit -q -am "task $1"; git -C "$R9" worktree remove --force "$w"
+  awk "$3" "$w/CHANGELOG.md" > "$w/CL.new" && mv "$w/CL.new" "$w/CHANGELOG.md"; git -C "$w" commit -q -am "task $1"; git -C "$R9" worktree remove --force "$w"; task_pass "$R9" "agent/$1"
 }
 add_after() { printf '{ print } $0 == "%s" { print "%s" }' "$1" "$2"; }   # the awk program that adds the line $2 after the line $1
 cl9() { git -C "$R9" show "$1:CHANGELOG.md"; }
@@ -735,8 +728,7 @@ jq '.release = {changelog: {numbered: true}}' "$AF9" > "$AF9.new" && mv "$AF9.ne
 out=$($F finish --without-review u3 2>&1); rc=$?
 [ $rc = 1 ] && grep -q "feature/u3 has duplicate changelog item numbers" <<<"$out" && [ -z "$(tok <<<"$out")" ] && ok "with release.changelog.numbered the doubled item is a duplicate number, and finish refuses it" || no "doubled entry, numbered rc=$rc: $out"
 jq 'del(.release)' "$AF9" > "$AF9.new" && mv "$AF9.new" "$AF9"; git -C "$R9" branch -D feature/u3 >/dev/null 2>&1
-# a release: start inserts the dated heading under the unreleased one; develop meanwhile adds a category at the top of the unreleased section, the same
-# place, so the merge of the release back into develop met a conflict in CHANGELOG.md. With the union it merges, and the new entry stays unreleased
+# develop adds a category at the top of the unreleased section, where the release start inserted its heading
 $F verify u2 >/dev/null 2>&1; t=$($F finish --without-review u2 | tok); $F finish --without-review u2 --plan "$t" --approved go >/dev/null 2>&1
 $REL verify 0.2.0 >/dev/null 2>&1; rstart 0.2.0 --date 2026-01-02 >/dev/null 2>&1
 w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R9" worktree add -q --detach "$w" develop
@@ -754,8 +746,7 @@ cl9 develop > "$T/cl9"; sect=$(bash "$ROOT/lib/changelog_section.sh" 0.2.0 "$T/c
   && ok "and the entry made on develop during the release stays under the unreleased heading, out of the section of 0.2.0" || no "union release placement: $(cat "$T/cl9")"
 ! cl9 master | grep -q 'during the release' && once master '## [0.2.0] - 2026-01-02' && ok "and master holds the release's changelog as it was cut" || no "union release master: $(cl9 master)"
 
-# --- a draft is never merged: a branch that adds a path under .qargi-drafts/ is refused by feature merge (into a feature or a detached branch) and by
-# feature finish, nothing moved; the draft enters the library through qargi skill|tool import --from-run, and a branch that drops it again merges
+# --- a draft is never merged: a path under .qargi-drafts/ enters the library through qargi skill|tool import --from-run
 R10=$T/app10; git init -q -b master "$R10"; echo 0.1.0 > "$R10/VERSION"
 git -C "$R10" add -A && git -C "$R10" commit -q -m one && git -C "$R10" branch develop && git -C "$R10" branch pages && git -C "$R10" checkout -q -b parked
 jq -n --arg p "$R10" '{schema:1, project:"app10", methodology:"gitflow", repo:{url:"https://github.com/acme/app10", path:$p, long_lived:["master","develop","pages"], detached:["pages"]}, test_command:"true"}' > "$T/c/projects/app10.json"
@@ -763,14 +754,14 @@ export QARGI_PROJECT=app10
 dtask() { # name base: agent/NAME from BASE with one commit that adds code and a skill draft
   git -C "$R10" branch "agent/$1" "$2"; local w; w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R10" worktree add -q "$w" "agent/$1"
   mkdir -p "$w/.qargi-drafts/skills/$1"; printf -- '---\nname: %s\n---\n' "$1" > "$w/.qargi-drafts/skills/$1/SKILL.md"; echo "$1" > "$w/$1.txt"
-  git -C "$w" add -A; git -C "$w" commit -q -m "task $1 with a draft"; git -C "$R10" worktree remove --force "$w"
+  git -C "$w" add -A; git -C "$w" commit -q -m "task $1 with a draft"; git -C "$R10" worktree remove --force "$w"; task_pass "$R10" "agent/$1"
 }
 $F start dr >/dev/null 2>&1; dtask d1 develop; h10=$(git -C "$R10" rev-parse feature/dr)
 out=$($F merge dr agent/d1 2>&1); rc=$?
 { [ $rc = 1 ] && grep -q 'refused \[draft-not-mergeable\] feature merge: agent/d1 adds .qargi-drafts/skills/d1/SKILL.md under .qargi-drafts/; nothing was merged' <<<"$out" \
   && [ "$(git -C "$R10" rev-parse feature/dr)" = "$h10" ] && [ "$(git -C "$R10" rev-list --merges --count develop..feature/dr)" = 0 ]; } \
   && ok "feature merge refuses a branch that adds a path under .qargi-drafts/, and the feature does not move" || no "draft merge rc=$rc: $out"
-w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R10" worktree add -q "$w" agent/d1; git -C "$w" rm -q -r .qargi-drafts; git -C "$w" commit -q -m "drop the draft"; git -C "$R10" worktree remove --force "$w"
+w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R10" worktree add -q "$w" agent/d1; git -C "$w" rm -q -r .qargi-drafts; git -C "$w" commit -q -m "drop the draft"; git -C "$R10" worktree remove --force "$w"; task_pass "$R10" agent/d1
 out=$($F merge dr agent/d1 2>&1); rc=$?
 [ $rc = 0 ] && git -C "$R10" cat-file -e feature/dr:d1.txt && ! git -C "$R10" cat-file -e feature/dr:.qargi-drafts 2>/dev/null && ok "a branch that drops its draft again merges, with its code" || no "dropped draft merge rc=$rc: $out"
 dtask d2 pages; p10=$(git -C "$R10" rev-parse pages)
@@ -786,9 +777,8 @@ out=$($F finish --without-review dr 2>&1); rc=$?
   && [ "$(git -C "$R10" rev-parse develop)" = "$d10" ] && ok "feature finish refuses a feature that carries a draft, before its plan, develop unmoved" || no "draft finish rc=$rc: $out"
 out=$($F finish --without-review dr --dry-run 2>&1); rc=$?
 [ $rc = 1 ] && grep -q '\[draft-not-mergeable\]' <<<"$out" && grep -q '"detail":"dry=1 ' <<<"$out" && ok "and its dry run names the same refusal" || no "draft finish dry run rc=$rc: $out"
-# the merge as built is held to the rule too: neither side adds a draft, but the resolution of a conflict stages one. Refused after the resolution, before any ref
-# moves, and the kept resolution is named; for feature finish (whose merge cannot conflict: develop is in the feature) a kept resolution of its merge stands for it
-fe() { local w; w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R10" worktree add -q "$w" "$1"; printf '%s\n' "$3" > "$w/$2"; git -C "$w" add -A; git -C "$w" commit -q -m "$2 on $1"; git -C "$R10" worktree remove --force "$w"; }
+# the merge as built is held to the rule too: neither side adds a draft, but the resolution of a conflict stages one
+fe() { local w; w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R10" worktree add -q "$w" "$1"; printf '%s\n' "$3" > "$w/$2"; git -C "$w" add -A; git -C "$w" commit -q -m "$2 on $1"; git -C "$R10" worktree remove --force "$w"; task_pass "$R10" "$1"; }
 # rdraft DIR: resolve the conflict in DIR, a file each way, and stage a draft with the resolution
 rdraft() { local f; for f in $(git -C "$1" diff --name-only --diff-filter=U); do printf 'resolved\n' > "$1/$f"; done
   mkdir -p "$1/.qargi-drafts/skills/res"; printf -- '---\nname: res\n---\n' > "$1/.qargi-drafts/skills/res/SKILL.md"; git -C "$1" add -A; git -C "$1" commit -q --no-edit; }
@@ -819,7 +809,7 @@ t=$($F finish --without-review ff | tok); out=$($F finish --without-review ff --
 { [ -n "$t" ] && [ $rc = 1 ] && grep -q 'refused \[draft-not-mergeable\] feature finish: feature/ff adds .qargi-drafts/tools/r.tool.json under .qargi-drafts/' <<<"$out" \
   && [ "$(git -C "$R10" rev-parse develop)" = "$d10" ] && [ "$(git -C "$R10" rev-parse feature/ff)" = "$hff" ] && [ ! -e "$T/s/finish-intent/app10-feature-ff.json" ]; } \
   && ok "feature finish: a kept resolution of its merge that adds a draft is refused before the intent record, develop and the feature unmoved" || no "resolved draft finish rc=$rc: $out"
-# feature sync is a merge into a feature, held to the same rule: a draft that reached develop (a commit made on develop itself) is not carried into a feature
+# feature sync is held to the same rule
 $F start sy >/dev/null 2>&1; hsy=$(git -C "$R10" rev-parse feature/sy)
 w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R10" worktree add -q "$w" develop; mkdir -p "$w/.qargi-drafts/skills/sy"; printf -- '---\nname: sy\n---\n' > "$w/.qargi-drafts/skills/sy/SKILL.md"
 echo sy > "$w/sy.txt"; git -C "$w" add -A; git -C "$w" commit -q -m "a draft on develop"; git -C "$R10" worktree remove --force "$w"

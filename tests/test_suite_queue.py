@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
-"""The queue of the whole-suite runs (lib/suite_queue.py): first in, first out with three waiters, the waiter file of a dead pid skipped, a holder killed with
-SIGKILL freeing the slot, the bounded wait that refuses and names the holder, the one line of the wait that is printed again only when the holder or the position
-changes, the modes of the files, `status` (text and --json against its registry file), and the expected ends and starts (from a written history, --expect and a
-clock of the test's own). Hermetic, no fixed sleep: every wait is a bounded poll for a file or a
-line. Run: python3 tests/test_suite_queue.py"""
-import hermetic  # noqa: F401  (first: scrubs the caller's environment)
+"""The queue of the whole-suite runs (lib/suite_queue.py): first in, first out with three waiters, the waiter file of a dead pid skipped, a holder
+killed with SIGKILL freeing the slot, the bounded wait that refuses and names the holder, the one line of the wait that is printed again only
+when the holder or the position changes, the modes of the files, `status` (text and --json against its registry file), and the expected ends and
+starts (from a written history, --expect and a clock of the test's own)."""
+import hermetic  # first: scrubs the caller's environment
 import fcntl
 import io
 import json
@@ -26,11 +25,11 @@ LIB = os.path.join(ROOT, "lib")
 SQ = os.path.join(LIB, "suite_queue.py")
 BIN = os.path.join(ROOT, "bin", "qargi")
 sys.path.insert(0, LIB)
-import suite_queue as Q  # noqa: E402
-import jsonkind as K  # noqa: E402
+import suite_queue as Q
+import jsonkind as K
 
-# What the shell of a verb does (lib/suite_queue.sh), as a process of its own: it opens the lock file, asks `acquire` to take the flock on that descriptor, says when
-# it holds the slot (the time of its monotonic clock, which every process of the machine shares), and holds it until it is told to let go (mode hold) or at once (auto).
+# What the shell of a verb does (lib/suite_queue.sh), as a process of its own: it takes the flock on a descriptor it opened, says when it holds the slot
+# (the monotonic clock is shared by every process of the machine), and holds it
 HELPER = r'''
 import os, subprocess, sys, time
 sq, state, name, mode = sys.argv[1:5]
@@ -126,8 +125,8 @@ class Base(unittest.TestCase):
         return h
 
     def waits(self, helper):
-        """The waiter file of helper once it is whole: wait.PID.START, never the NAME.tmp.PID its first write is renamed from (lib/lane.py _atomic). Until the
-        rename the queue has no file of the helper, so a listing, a status or a run that comes next would not find it in line."""
+        """The waiter file of helper once it is whole: until the rename (lib/lane.py _atomic) the queue has no file of the helper, and the next run
+        would not find it in line"""
         if not os.path.isdir(self.dir):
             return []
         return [n for n in os.listdir(self.dir) if re.fullmatch(r"wait\.%d\.[0-9]+" % helper.p.pid, n)]
@@ -147,7 +146,7 @@ class Order(Base):
         a = self.helper("holder")
         a.taken()
         waiters = []
-        for name in ("first", "second", "third"):          # each is known to wait before the next starts: the order of arrival is not a race
+        for name in ("first", "second", "third"):  # each is known to wait before the next starts: the order of arrival is not a race
             h = self.helper(name, "auto")
             until(lambda h=h: self.waits(h), "the waiter file of " + name)
             waiters.append(h)
@@ -167,7 +166,7 @@ class Order(Base):
         dead = subprocess.Popen([sys.executable, "-I", "-c", "pass"])
         dead.wait()
         d = Q.prepare(self.state)
-        # a file that claims the head of the line: the oldest time, the pid of a process that is gone; and one of a pid that lives but with another start token (a reused pid)
+        # a file that claims the head of the line: the pid of a process that is gone, or a live pid with another start token (a reused pid)
         for name in ("wait.%d.123456" % dead.pid, "wait.%d.1" % os.getpid()):
             with open(os.path.join(d, name), "w") as f:
                 json.dump({"schema": 1, "pid": int(name.split(".")[1]), "start": name.split(".")[2], "project": "app", "verb": "feature verify", "name": "ghost", "enqueued": 1}, f)
@@ -200,7 +199,7 @@ class Holder(Base):
         until(lambda: self.waits(b), "the waiter file of next")
         self.assertNotIn("rc=", " ".join(b.out))
         a.kill()
-        b.taken()                                           # the kernel let go of the lock when the process died: nothing else did
+        b.taken()  # the kernel let go of the lock when the process died: nothing else did
         b.line("released")
         self.assertEqual(self.status()["state"], "free")
 
@@ -283,7 +282,7 @@ class Bound(Base):
             self.assertEqual(self.status()["holder"]["name"], "x")
             self.assertEqual(self.status()["state"], "held")
         finally:
-            os.close(fd)                                    # the descriptor of the owner closes: the slot is free again
+            os.close(fd)
         until(lambda: self.status()["state"] == "free", "the slot to be free")
 
     def test_a_bound_of_zero_does_not_pass_a_run_that_is_ahead(self):
@@ -293,7 +292,7 @@ class Bound(Base):
         until(lambda: self.waits(b), "the waiter file")
         a.let_go()
         b.line("rc=")
-        # a free slot with a run ahead is not taken by a run that came later; the one ahead has finished by now, so the order is the test's, not a race: hold again and queue
+        # the one ahead has finished by now, so the order is the test's, not a race: hold again and queue
         c = self.helper("holder2")
         c.taken()
         d = self.helper("ahead2", "auto")
@@ -308,8 +307,7 @@ class Bound(Base):
 
 
 class ProbeRace(Base):
-    """A probe of the lock (`suite status`, the line of another waiter) holds it for a moment. A run that comes at that moment, with a bound that is out (--queue-wait 0, or
-    the end of the bound), is not told the slot is busy: it tries again. The probe is a real flock on a descriptor of its own, let go by the test at the first pause."""
+    """A probe of the lock (`suite status`, the line of another waiter) holds it for a moment."""
 
     def setUp(self):
         super().setUp()
@@ -348,14 +346,14 @@ class ProbeRace(Base):
         self.assertEqual([n for n in os.listdir(self.d) if n.startswith("wait.")], [])
 
     def test_the_end_of_a_bound_is_not_refused_by_a_probe_either(self):
-        ticks = iter([0.0] + [30.0] * 50)                   # the run came at 0; at its first look the bound of 5 seconds is long out
+        ticks = iter([0.0] + [30.0] * 50)  # the run came at 0; at its first look the bound of 5 seconds is long out
         status, waited, holder = Q.acquire(self.d, self.fd, os.getpid(), Q.info("app", "feature verify", "racer", ""), bound=5, err=io.StringIO(), poll=0.01,
                                            parents=[], clock=lambda: next(ticks))
         self.assertEqual((status, waited), ("ok", 30))
         self.assertEqual(self.pauses, 1, "it took the slot at the first try after the pause, not by polling on")
 
     def test_a_lock_that_stays_held_is_still_busy_after_the_tries(self):
-        self.after = 10 ** 6                                # the probe is never let go: another holder
+        self.after = 10 ** 6  # the probe is never let go: another holder
         status, waited, holder = self.run_acquire(0)
         self.assertEqual(status, "busy")
         self.assertEqual(self.pauses, Q.RETRIES, "the tries are the ones named, and no more")
@@ -374,7 +372,7 @@ class Reentry(Base):
         d = Q.prepare(self.state)
         held = os.open(os.path.join(d, "lock"), os.O_RDONLY)             # the slot is held, by a descriptor of its own
         fcntl.flock(held, fcntl.LOCK_EX)
-        me = Q.who(os.getppid())                                         # the holder is a parent of this test, which is the owner of the run that waits
+        me = Q.who(os.getppid())  # the holder is a parent of this test, which is the owner of the run that waits
         Q._write(os.path.join(d, Q.RECORD), dict(Q.info("app", "feature verify", "outer", "a" * 40), schema=1, pid=me["pid"], start=me["start"], started=int(time.time())))
         fd = os.open(os.path.join(d, "lock"), os.O_RDONLY)
         result = os.path.join(self.tmp, "result")
@@ -443,10 +441,9 @@ class Line(Base):
         self.assertGreaterEqual(len(calls), 10)
 
     def test_a_hand_over_is_not_a_line_but_a_holder_that_stays_unrecorded_is(self):
-        """The slot passes from one holder to the next through moments with the lock held and no record: seen for less than GRACE they say nothing, seen for longer
-        they are a line. A fake clock (the test's own sleep moves it) and a fake lock state; no real wait."""
+        """The slot passes from one holder to the next through moments with the lock held and no record: seen for less than GRACE they say nothing."""
         d = Q.prepare(self.state)
-        away = os.open(os.path.join(d, "lock"), os.O_RDONLY)             # the descriptor of whoever holds the slot, on a description of its own
+        away = os.open(os.path.join(d, "lock"), os.O_RDONLY)  # the descriptor of whoever holds the slot, on a description of its own
         fcntl.flock(away, fcntl.LOCK_EX | fcntl.LOCK_NB)
         state = {"away": True}
         self.addCleanup(lambda: state["away"] and os.close(away))
@@ -476,7 +473,7 @@ class Line(Base):
                 now[0] = round(now[0] + seconds, 6)
                 if len(calls) in script:
                     script[len(calls)]()
-            fd = os.open(os.path.join(d, "lock"), os.O_RDONLY)           # the waiter's own descriptor: it holds the slot once taken, so it is closed at the end
+            fd = os.open(os.path.join(d, "lock"), os.O_RDONLY)  # it holds the slot once taken, so it is closed at the end
             try:
                 with mock.patch.object(Q.time, "sleep", sleep), mock.patch.object(Q, "lock_held", lambda _d: state["away"]):
                     result = Q.acquire(d, fd, os.getpid(), Q.info("app", "release verify", "waits", ""), bound=bound, err=Err(), poll=poll, clock=lambda: now[0], parents=[])
@@ -505,7 +502,7 @@ class Line(Base):
         self.assertEqual(status, "ok")
         self.assertEqual(len(lines), 1, lines)
         self.assertIn("holder is app feature verify three", lines[0][1])
-        # no record that lasts: the line comes once the same answer has been seen for the grace, and only once
+        # the line comes once the same answer has been seen for the grace, and only once
         os.unlink(record)                                               # (the waiter that took the slot above left its own)
         state["away"] = True
         away = os.open(os.path.join(d, "lock"), os.O_RDONLY)
@@ -516,7 +513,7 @@ class Line(Base):
         when = lines[0][0]
         self.assertGreaterEqual(when, Q.GRACE)
         self.assertLess(when, Q.GRACE + poll + 1e-6, "the line waited longer than the grace and one poll")
-        # a holder that was killed (a record that names nobody alive, the lock still held) is a state that lasts: its line has no grace
+        # a record that names nobody alive, the lock still held, is a state that lasts: its line has no grace
         state["away"] = True
         away = os.open(os.path.join(d, "lock"), os.O_RDONLY)
         fcntl.flock(away, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -529,10 +526,10 @@ class Line(Base):
         self.assertIn("whose verb is gone", lines[0][1])
 
     def test_a_poll_reads_the_record_of_the_holder_once(self):
-        """The grace, the key and the line of a poll all go by one read of the record: a record written between what used to be separate reads neither skips the
-        grace nor prints the new holder twice. read_holder is faked with a sequence of answers, one per call; a fake clock; no real wait."""
+        """The grace, the key and the line of a poll all go by one read of the record: a record written between separate reads would skip the grace
+        or print the new holder twice."""
         d = Q.prepare(self.state)
-        away = os.open(os.path.join(d, "lock"), os.O_RDONLY)             # whoever holds the slot, on a description of its own
+        away = os.open(os.path.join(d, "lock"), os.O_RDONLY)
         fcntl.flock(away, fcntl.LOCK_EX | fcntl.LOCK_NB)
         state = {"away": True}
         self.addCleanup(lambda: state["away"] and os.close(away))
@@ -597,7 +594,7 @@ class Line(Base):
                 fcntl.flock(self.holder_fd, fcntl.LOCK_UN)
         with mock.patch.object(Q.time, "sleep", sleep):
             result = Q.acquire(d, fd, os.getpid(), Q.info("app", "feature verify", "waits", ""), err=io.StringIO(), poll=0.4, clock=lambda: now[0])
-        self.assertEqual(result, ("ok", 2, ""))              # 1.2 seconds waited: 2
+        self.assertEqual(result, ("ok", 2, ""))  # 1.2 seconds waited
         self.assertEqual(Q.live_holder(d)["name"], "waits")
 
 
@@ -608,18 +605,15 @@ class Status(Base):
         self.assertFalse(os.path.exists(self.dir), "status made the directory")
 
     def snapshot(self):
-        """The queue directory as a write would change it: the directory's own modification time (a name made, removed or renamed in it moves it, even when the
-        name is gone again) and each name with its inode, modification time and size."""
+        """The queue directory as a write would change it: its own modification time moves with a name made, removed or renamed in it."""
         def look(path):
             st = os.lstat(path)
             return (st.st_ino, st.st_mtime_ns, st.st_size)
         return look(self.dir), {n: look(os.path.join(self.dir, n)) for n in sorted(os.listdir(self.dir))}
 
     def test_status_json_lists_the_holder_and_the_waiters(self):
-        """Status writes and removes nothing. The waiter is settled before the first snapshot: its file is whole (waits) and it has printed the line of its
-        wait, so it has polled once and writes nothing more while the holder holds. Before, the waiter file was looked for by a prefix that the temporary name of
-        its first write also has, so the first listing could be taken before the rename. At the end the waiter is asserted to be alive and still waiting, so a
-        waiter that left is told apart from a status that wrote."""
+        """Status writes and removes nothing. The waiter is settled before the first snapshot: it has polled once and writes nothing more while the
+        holder holds."""
         a = self.helper("running")
         a.taken()
         b = self.helper("next", "auto")
@@ -666,7 +660,7 @@ class Status(Base):
         self.assertTrue(form[0]["when"].strip())
 
 
-NOW = 1796126400                                            # 2026-12-01T12:00:00Z, the clock of the tests of the expected times
+NOW = 1796126400  # 2026-12-01T12:00:00Z
 CMD = "make test"
 
 
@@ -681,7 +675,7 @@ class Forecast(unittest.TestCase):
     def test_the_starts_add_up_what_comes_before(self):
         end, starts = Q.forecast(True, row(1, 600, started=NOW - 240), [row(2, 300), row(3, 60), row(4)], NOW)
         self.assertEqual(end, NOW + 360)
-        self.assertEqual(starts, [(NOW + 360, False), (NOW + 660, False), (NOW + 720, False)])      # the last one's own length is not in its start
+        self.assertEqual(starts, [(NOW + 360, False), (NOW + 660, False), (NOW + 720, False)])  # the last one's own length is not in its start
 
     def test_an_approximate_length_marks_all_that_builds_on_it_and_not_what_comes_before(self):
         self.assertEqual(Q.forecast(True, row(1, 600, started=NOW), [row(2, 300, True), row(3, 60), row(4, 60)], NOW)[1],
@@ -723,8 +717,7 @@ class Forecast(unittest.TestCase):
 
 
 class Expected(Base):
-    """The expected lengths in the records, the status and the line of the wait. The holder and the waiters are processes that do nothing; their records are written
-    here with the times of NOW, and the slot is held by a descriptor of the test."""
+    """The holder and the waiters are processes that do nothing; their records are written here with the times of NOW."""
 
     def history(self, project, *runs, raw=b""):
         """Passes in file order: (seconds, command, environment id)."""
@@ -767,8 +760,8 @@ class Expected(Base):
         self.history("app", (600, CMD, None), (900, CMD, None), (300, CMD, None), (50, CMD, "e1"), (40, "other", None))
         self.history("lib", (7, CMD, None))
         self.assertEqual(Q.expected_of(self.state, "app", CMD, ""), (600, False))
-        self.assertEqual(Q.expected_of(self.state, "app", CMD, "e1"), (50, True))          # the last three of any identity: 300, 50, 40
-        self.assertEqual(Q.expected_of(self.state, "lib", CMD, ""), (7, True))             # another project: its own passes only
+        self.assertEqual(Q.expected_of(self.state, "app", CMD, "e1"), (50, True))  # the last three of any identity: 300, 50, 40
+        self.assertEqual(Q.expected_of(self.state, "lib", CMD, ""), (7, True))  # another project: its own passes only
         self.assertEqual(Q.expected_of(self.state, "none", CMD, ""), (None, False))
         self.assertEqual(Q.expected_of(self.state, "", CMD, ""), (None, False))
 
@@ -916,7 +909,7 @@ class Probe(Base):
         self.d = Q.prepare(self.state)
         self.lock = os.path.join(self.d, "lock")
         st = os.stat(self.lock)
-        # a /proc/locks that has the inode of the lock file under a device that is not stat's and has no major number: the entry cannot be compared
+        # a device that is not stat's and has no major number: the entry cannot be compared
         self.proc = os.path.join(self.tmp, "locks")
         with open(self.proc, "w") as f:
             f.write("1: FLOCK  ADVISORY  WRITE 4242 00:2c:%d 0 EOF\n" % st.st_ino)
@@ -1018,16 +1011,16 @@ class Probe(Base):
     def test_two_probes_at_once_do_not_take_each_other_for_a_holder(self):
         fd = os.open(self.lock, os.O_RDONLY)
         self.addCleanup(os.close, fd)
-        fcntl.flock(fd, fcntl.LOCK_SH)                      # as another probe holds it
+        fcntl.flock(fd, fcntl.LOCK_SH)  # as another probe holds it
         self.assertIs(Q.L.probe(self.lock), False)
 
     def test_the_probe_does_not_open_a_fifo_or_a_link(self):
-        """The directory of a lock file can be written by other processes of the user: a FIFO in its place must not hang a listing, a link is not followed."""
+        """A FIFO in its place must not hang a listing, and a link is not followed."""
         fifo, link = os.path.join(self.tmp, "fifo"), os.path.join(self.tmp, "link")
         os.mkfifo(fifo)
         os.symlink(self.lock, link)
         code = "import sys; sys.path.insert(0, %r); import lane; print(lane.probe(%r), lane.probe(%r))" % (LIB, fifo, link)
-        r = subprocess.run([sys.executable, "-I", "-c", code], capture_output=True, text=True, timeout=30)        # a probe that blocks ends here, not the run
+        r = subprocess.run([sys.executable, "-I", "-c", code], capture_output=True, text=True, timeout=30)  # a probe that blocks ends here, not the run
         self.assertEqual((r.returncode, r.stdout.strip()), (0, "None None"), r.stderr)
 
     def test_a_locks_file_that_cannot_be_read_is_probed_and_a_lock_file_that_cannot_be_opened_stays_unknown(self):
@@ -1058,8 +1051,6 @@ class Probe(Base):
 
 
 class Verbs(Base):
-    """qargi suite run and qargi suite status, started as a user starts them (bin/qargi, the state of the test)."""
-
     def env(self):
         return dict(os.environ, QARGI_STATE=self.state)
 
@@ -1082,7 +1073,7 @@ class Verbs(Base):
         self.assertEqual((r.returncode, r.stdout, r.stderr), (7, "out\n", "err\n"))
         r = self.qargi("suite", "run", "--", "cat", stdin="hello\n")
         self.assertEqual((r.returncode, r.stdout), (0, "hello\n"))
-        r = self.qargi("suite", "run", "--", "echo", "--json", "--help", "-h")        # what follows -- is the command's own
+        r = self.qargi("suite", "run", "--", "echo", "--json", "--help", "-h")  # what follows -- is the command's own
         self.assertEqual((r.returncode, r.stdout), (0, "--json --help -h\n"))
         self.assertEqual(self.qargi("suite", "run", "--", "no-such-command-of-qargi").returncode, 127)
         self.assertFalse(os.path.exists(os.path.join(self.state, "history")), "suite run wrote a history")
@@ -1159,7 +1150,7 @@ class Verbs(Base):
 
     def test_a_suite_run_started_from_inside_a_suite_run_is_refused_not_waited_for(self):
         r = subprocess.run([BIN, "suite", "run", "--", "sh", "-c", '"$0" suite run -- echo inner; echo "inner status $?"', BIN], capture_output=True, text=True, env=self.env(),
-                           stdin=subprocess.DEVNULL, timeout=60)        # the bound of a hang is the test's own timeout
+                           stdin=subprocess.DEVNULL, timeout=60)  # the bound of a hang is the test's own timeout
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("inner status 1", r.stdout)
         self.assertNotIn("inner\n", r.stdout.replace("inner status", ""), "the inner command ran")
@@ -1169,7 +1160,7 @@ class Verbs(Base):
 
 
 def words(command):
-    """The words of a command line as the shell reads it back (the command of a history line has each word quoted that way)."""
+    """The words of a command line as the shell reads it back."""
     return subprocess.run(["bash", "-c", 'eval "set -- $1"; printf "%s\\0" "$@"', "-", command], capture_output=True, text=True, check=True).stdout.split("\0")[:-1]
 
 
@@ -1266,7 +1257,7 @@ class VerifyVerbs(Base):
     def test_the_two_verbs_say_the_expected_length(self):
         self.assertEqual(self.length("feature", "verify", "f"), "expected length: unknown (no pass of app in the history that can be read)")
         self.assertEqual(self.length("release", "verify", "0.2.0"), "expected length: ~1 min (approximate: the last passes of app under any command)")
-        path = os.path.join(self.state, "history", "app.jsonl")          # the entries the two runs wrote have the identity the next run looks for: with other seconds, and one more
+        path = os.path.join(self.state, "history", "app.jsonl")  # the entries the two runs wrote have the identity the next run looks for
         with open(path) as f:
             entries = [json.loads(line) for line in f]
         self.assertEqual(len(entries), 2)
@@ -1277,7 +1268,7 @@ class VerifyVerbs(Base):
 
 
 class LaneLabel(unittest.TestCase):
-    """The label of the lead in a lane record: the coordinator label, else the lead identity, else `anonymous`. It names no OS user and no host and reads no instance file."""
+    """It names no OS user and no host and reads no instance file."""
     def test_a_lane_recorded_with_neither_label_set_has_the_lead_anonymous(self):
         import lane
         with mock.patch.dict(os.environ):
@@ -1306,8 +1297,8 @@ class LaneLabel(unittest.TestCase):
 
 
 class QuietLines(Base):
-    """The lines of the quiet start while it waits (suite_queue.py quiet_check): the end of the wait with its date on another day, and the advice line on what loads
-    the host: the runs this user's qargi knows to be running, else the commands that use the most CPU, else none. The load is the stand-in QARGI_TEST_LOAD."""
+    """The lines of the quiet start while it waits (suite_queue.py quiet_check): the end of the wait with its date on another day, and the advice
+    line on what loads the host: the runs this user's qargi knows to be running, else the commands that use the most CPU, else none."""
 
     def check(self, wall, env=None, top=None):
         Q.quiet_set(self.state, "0.5", "60", None)
@@ -1357,7 +1348,7 @@ class QuietLines(Base):
             f.write("cc1 ld make python3\n")
         lines = self.check(self.at(12, 0, 0), env={"QARGI_TEST_TOP": top})
         self.assertEqual(lines[1], "  loading this host (advice): no other whole-suite or member run of qargi; the commands that use the most CPU now: cc1, ld, make")
-        self.assertEqual(len(self.check(self.at(12, 0, 0))), 1)        # the stand-in of the load and no stand-in of the commands: no line
+        self.assertEqual(len(self.check(self.at(12, 0, 0))), 1)  # the stand-in of the load and no stand-in of the commands: no line
 
     def test_the_commands_are_names_from_proc_never_arguments(self):
         if not os.path.isdir("/proc/self"):
@@ -1371,7 +1362,7 @@ class QuietLines(Base):
                 spin.kill()
                 spin.wait()
         self.assertLessEqual(len(names), 3)
-        self.assertTrue(all(" " not in n and "an-argument" not in n for n in names), names)
+        self.assertFalse([n for n in names if "an-argument" in n or len(os.fsencode(n)) > 15], names)  # comm holds 15 bytes, and a name can hold a space
 
 
 if __name__ == "__main__":

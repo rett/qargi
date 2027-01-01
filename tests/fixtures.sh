@@ -46,6 +46,26 @@ wait_until() {
   done
 }
 
+# --- the task check
+# task_pass REPO BRANCH...: records a pass of the task check for the tree at the tip of each BRANCH, in $QARGI_STATE, with no run and no sandbox: for a test
+# that merges task branches made by hand and is about something else. A commit with other content needs another call.
+task_pass() {
+  PYTHONPATH=${DA%/bin/qargi}/lib python3 -B - "$@" <<'EOF' || no "task_pass $*"
+import os, sys
+import task_check as T
+box, repo = T.Box(""), T.GA.Repo(sys.argv[1])
+for branch in sys.argv[2:]:
+    commit = repo.commit(branch)
+    tree = repo.subject(commit)[1]
+    if T.stored(tree, "true", box):
+        continue
+    base = T.record_base(tree, "true", box.sha)
+    os.makedirs(os.path.dirname(base), mode=0o700, exist_ok=True)
+    T.store({"schema": T.SCHEMA, "result": "pass", "exit": 0, "tree": tree, "commit": commit, "branch": branch, "run": "", "done": "true", "done_sha256": T.sha("true"),
+             "done_from": "registry", "profile": {"id": box.name, "sha256": box.sha}, "log": {"path": base + ".log", "sha256": ""}})
+EOF
+}
+
 # --- repositories
 # make_repo DIR: a repository with one commit on master (VERSION 0.1.0) and a develop branch at it.
 # keep_hotfix_section DIR VER: the resolution of CHANGELOG.md that docs/flow/git-flow.md gives for the merge of a hotfix into an open release branch, in the worktree DIR

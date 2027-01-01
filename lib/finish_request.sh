@@ -13,7 +13,6 @@ fr_load() {
   FR_NEXT=$(jq -r '.push_request.next // empty' "$af"); FR_NEXT=${FR_NEXT:-$(jq -r .defaults.next "$QARGI_TOOL/lib/push-request.json")}
 }
 
-# fr_open -> is the record of this feature one of a finish in two halves
 fr_open() {
   local s
   s=$(jq -r '.schema // 1 | tostring' "$(intent_file "$FR_KEY")" 2>/dev/null) || s=${FR:+damaged}
@@ -22,7 +21,7 @@ fr_open() {
   refuse finish-request-record
 }
 
-# fr_ask VERB [jq arguments that name more input] -> FRO, the answer of lib/finish_request.py
+# fr_ask VERB [jq arguments that name more input] -> FRO
 fr_ask() {
   local verb=$1 rc=0
   local -a f=()
@@ -69,7 +68,6 @@ fr_ask() {
 fr_bool() { if [ -n "$1" ]; then echo true; else echo false; fi; }
 fr_get() { jq -r "$1" <<<"$FRO"; }
 
-# fr_plan HEAD DEVELOP
 fr_plan() {
   fr_ask plan --arg head "$1" --arg develop "$2" --argjson fixes "$(fr_bool "$FIXES")"
   FR_KNOWN=$(fr_get .known) FR_STALE=$(fr_get .next) FR_WHY=$(fr_get .why) FR_MENDS=$(jq -c .mends <<<"$FRO")
@@ -86,7 +84,7 @@ fr_move() {
     || fail "$FR_NEXT is not at ${1:-nothing} any more; run qargi feature finish $NAME_ARG again"
   fr_line "$1" "$2" "$3"
 }
-# fr_line OLD NEW VERB -> the line of such a move, unless the journal has it: a run may end between the two
+# fr_line OLD NEW VERB: does nothing when the journal has the line, since a run may end between the move and its line
 fr_line() {
   local last
   fr_ask line; last=$(fr_get .new)
@@ -94,7 +92,7 @@ fr_line() {
   [ "$last" = "$2" ] || journal_ref "$REPO" "refs/heads/$FR_NEXT" "$1" "$2" "$3"
 }
 
-# fr_shown TOKEN: keep which conditions fail in every plan that was shown with this token. The token does not cover them, and words cover no other: fr_covered TOKEN gives those that still fail
+# fr_shown TOKEN: keeps which conditions failed in a plan shown with this token, which does not cover them; fr_covered TOKEN: those that still fail
 fr_shown() {
   local kept=$FR_DIR/shown-$NAME_ARG rows
   rows=$(auto_rows failing)
@@ -108,7 +106,7 @@ fr_covered() {
   return 0
 }
 
-# fr_write HEAD DEVELOP CTX. pushed and refs are for a qargi that does not know this record: it asks origin, finds neither value of develop, and stops instead of removing the record
+# pushed and refs are for a qargi that does not know this record: it finds neither value of develop at origin and stops, and does not remove the record
 fr_write() {
   local raw was="$FR_STALE $FR_MENDS"
   mkdir -p "$FR_DIR" && chmod 700 "$FR_DIR" || fail "could not make $FR_DIR"
@@ -151,7 +149,7 @@ fr_send() {
   printf '%s\n' "$out" | sed '/^next: /d'
   intent_update "$FR_KEY" '.phase = "sent" | .nonce = $n' --arg n "$(sed -n 's/^request \([0-9a-f]*\) .*/\1/p' <<<"$out")"
 }
-# fr_notes -> what a session should know: the finishes that wait and a failed run of develop
+
 fr_notes() {
   jq -e '.push_request != null' "$af" >/dev/null || compgen -G "$DA_STATE/finish-intent/$PROJ-feature-*.json" >/dev/null || return 0
   ( fr_load; DRY_RUN=1; fr_ask notes && fr_get '.lines[]' ) || echo "qargi: note: which finishes wait for origin could not be read (above)" >&2
@@ -161,12 +159,12 @@ fr_waits() {
   echo "next: qargi feature finish $NAME_ARG reads the answer and goes on"
 }
 
-# fr_gate -> the gate of the first half once more, before a request that was never sent or has to be made anew. The owner's words stand for the failed conditions they were given for, letter for letter.
-# A line that does not say all of what fails covers no later request: a condition that could not be checked, and other lines that the suite did not run
+# the gate of the first half again, before a request that was never sent or is made anew. The owner's words cover only the failed conditions they were
+# given for, letter for letter
 fr_gate() {
   local rows open tok asked fixes=false
   [ "$FR_MENDS" = '[]' ] || fixes=true
-  open_run_gate "$NAME_ARG"; join_finish_gate "$h"
+  open_run_gate "$NAME_ARG"; join_finish_gate "$h"; task_check_gate "feature finish" "$d0" "$h" "$BR"
   [ -z "$DRY_RUN" ] || g rev-parse -q --verify "$MERGED^{commit}" >/dev/null 2>&1 \
     || fail "the merge ${MERGED:0:12} is not in this workspace, so a dry run cannot check it: qargi feature finish $NAME_ARG makes the same commit again from the record, checks it and goes on"
   finish_tree_gate "$MERGED" "$h"
@@ -255,7 +253,7 @@ fr_end() {
   if [ "$ENDED" = has ]; then fr_land; else fr_drop origin-lacks; fi
 }
 
-# fr_give_up: a request that is open outside is closed only by a final answer, which it gets when the branch stands elsewhere and it goes out once more
+# a request that is open outside is closed only by a final answer
 fr_give_up() {
   case $FR_GIVEUP in
     now) fr_drop given-up;;
@@ -310,7 +308,7 @@ fr_land() {
     need_free develop
   fi
   [ -n "$KEEP" ] || [ -n "$(wt_of "$BR")" ] || need_free "$BR"
-  # the pass that the merge went out with, not the record as it is now: a later run of the branch, or other tests, change nothing about a merge that origin holds
+  # the pass that the merge went out with: a later run of the branch changes nothing about a merge that origin holds
   FINISH_RECORD=$(intent_get "$FR_KEY" '.suite | tojson')
   [ "$(GIT_NO_REPLACE_OBJECTS=1 g rev-parse "$MERGED^{tree}")" = "$(jq -r .tree <<<"$FINISH_RECORD")" ] || { REFUSE_MORE="the merge $MERGED does not have the tree of the whole-suite pass in the record"; refuse finish-request-record; }
   RESUMING=1 APPROVED='' FR_LAND=1

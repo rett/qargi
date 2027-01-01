@@ -1,39 +1,20 @@
 #!/usr/bin/env python3
-"""The draft kind `qargi-paths` (lib/kinds/qargi-paths.json): the document of `qargi paths --json [--project P]`, which says what qargi reads, writes
-and executes for one project and which network destinations it contacts, so that a sandbox profile is built from data. The verb is not built yet
-(managed lead, task M1a); this file holds the full example document of the kind, in its seated form, and checks
-
-  1. the registry file is well formed, registered in lib/kinds/MANIFEST.json with its own digest, and a draft of the verb `paths --json` that writes nothing;
-  2. the example (a whole document for a seated project with every role and every forbidden id, which fetches from the seat's mirror and has no
-     network entry) validates against the registry file, and so do the form of a project without a seat (one remote, read only, no credential)
-     and the form without --project;
-  3. the example keeps the rules a validator cannot say (path = root path + rel, every entry stated against a root that has a path, `within` names a
-     role that grants at least its access, the configuration bound file by file and nothing below its credentials directory, the seat's entries and
-     the network as `seated` says, a runtime on the entries a runtime places, the ids of `forbidden` in the vocabulary's order and mapped to the
-     checks of lead-seat R101), and uses every word of the `role` vocabulary, so the list and the example cannot drift apart;
-  4. each field's rule breaks on its own: a document with a rule broken once is refused by the rule that says so.
-
-The draft kind `qargi-lead-state` (lib/kinds/qargi-lead-state.json), the manifest of a bundle of the lead's state (`qargi lead state export|import`,
-lib/lead_state.py), is checked here too: the registry file, its writes and its entry in the manifest, the steps and roots of the design (the module
-runs the steps the kind names), an example manifest and the record of an import are valid, and each field's rule breaks on its own (a path that
-leaves the bundle or its root, a class, root, rule or step outside its enum, a digest, a ref, a type).
-
-Offline; no repository state. Run: python3 tests/test_kinds.py"""
-import hermetic  # noqa: F401  (first: scrubs the caller's environment)
+"""The draft kind `qargi-paths` (lib/kinds/qargi-paths.json): the document of `qargi paths --json [--project P]`, which says what qargi reads,
+writes and executes for one project and which network destinations it contacts, so that a sandbox profile is built from data."""
+import hermetic  # first: scrubs the caller's environment
 import copy, hashlib, json, os, re, subprocess, sys, unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LIB = os.path.join(ROOT, "lib")
 KINDS = os.path.join(LIB, "kinds")
 sys.path.insert(0, LIB)
-import jsonkind as J  # noqa: E402
+import jsonkind as J
 
 KIND = "qargi-paths"
 FILE = os.path.join(KINDS, KIND + ".json")
 PY = [sys.executable, "-B", "-I", os.path.join(LIB, "jsonkind.py")]
 
-# The roots of the example. Every path below is invented: a lead called `lead`, its qargi home, a tool installed under /opt, a repository `demo`,
-# and the seat's directories and mirror under /srv/seat.
+# every path below is invented
 H = "/srv/lead/qargi"
 ROOTS = [
     ("QARGI_HOME", H, "environment"),
@@ -46,11 +27,11 @@ ROOTS = [
 ORDER = [r[0] for r in ROOTS]
 ROOT_PATH = {n: p for n, p, _ in ROOTS}
 
-# The roles only a seated document has (lead-seat Roots, R19, R32), and the roles a runtime's definition places.
+# the roles only a seated document has, and the roles a runtime's definition places
 SEAT_ROLES = ("assignment-directory", "projection-directory", "mirror", "spool")
 RUNTIME_ROLES = ("work-skills", "work-agents", "runtime-memory")
 
-# The verbs of the owner's class, the way the design of the seat lists them (writes below the configuration, the clone's runtime files, its exclude file).
+# the verbs of the owner's class: writes below the configuration, the clone's runtime files, its exclude file
 LINKERS = ["agent add", "agent refresh", "agent remove", "agent rename", "packs link", "packs unlink", "project link", "project unlink", "skill link", "skill unlink", "tool link", "tool unlink"]
 LIBRARY = ["discover install", "packs member-skills", "packs seed", "skill accept", "skill disable", "skill enable", "skill import", "skill new", "skill remove", "skill seal",
            "skill unaccept", "skill update", "tool disable", "tool enable", "tool import", "tool new", "tool remove", "tool seal", "tool update"]
@@ -116,6 +97,7 @@ PATHS = [
     ("apply", H + "/state/apply", "QARGI_HOME", "state/apply", "dir", "write", False, "default", "state", [], None),
     ("finish-intent", H + "/state/finish-intent", "QARGI_HOME", "state/finish-intent", "dir", "write", False, "default", "state", [], None),
     ("push-requests", H + "/state/push-requests", "QARGI_HOME", "state/push-requests", "dir", "write", False, "default", "state", [], None),
+    ("task-checks", H + "/state/task-checks", "QARGI_HOME", "state/task-checks", "dir", "write", False, "default", "state", [], None),
     ("scrub-ok", H + "/state/scrub_ok", "QARGI_HOME", "state/scrub_ok", "dir", "write", False, "default", "state", [], None),
     ("render", H + "/state/render", "QARGI_HOME", "state/render", "dir", "write", False, "default", "state", [], None),
     ("render-gate", H + "/state/render-gate", "QARGI_HOME", "state/render-gate", "dir", "write", False, "default", "state", [], None),
@@ -187,7 +169,7 @@ def a_program(row):
     return {"name": name, "required": req, "condition": cond, "needed_for": why, "resolution": res, "candidates": cands, "path": path}
 
 
-# The one remote of a project without a seat: the origin's fetch URL, read over https with no credential. A seated document has none.
+# the one remote of a project without a seat, read over https with no credential; a seated document has none
 REMOTE = {"purpose": "remote", "host": "git.example.org", "port": 443, "protocol": "https", "access": "read", "repository": "example/demo",
           "address": "https://git.example.org/example/demo.git", "origin": "origin-fetch-url", "credential": "none"}
 
@@ -232,10 +214,10 @@ FORBIDDEN = [
      "qualification": None,
      "check": "the file and every directory above it are owned by root and not writable by group or others; the fallback file of the qargi home fails the check"},
 ]
-for _f in FORBIDDEN:          # everything of the example resolved: no entry says what to set
+for _f in FORBIDDEN:  # everything of the example resolved: no entry says what to set
     _f["unresolved"] = None
 
-# Each id and the check of the qualification of lead-seat R101 it makes (null: no numbered check of R101).
+# each id and the check of the seat's qualification it makes (null: no numbered check)
 QUALIFICATION = {"authority-store": "R101 check 1", "credentials-directory": "R101 check 1", "owner-keys": None, "security-key-device": None, "agent-sockets": None,
                  "broker-key-agent": "R101 check 2", "push-credentials": "R101 check 3", "hosting-login": "R101 check 3", "cloud-keys": "R101 check 3",
                  "trusted-signing-keys": "R101 check 4", "owner-signers-writable": None}
@@ -340,7 +322,7 @@ class Registry(unittest.TestCase):
         self.assertEqual(registry()["document"]["properties"]["network_rule"]["const"], RULE)
 
     def test_no_role_or_id_names_a_credential_the_seat_bars(self):
-        """lead-seat R101: no push credential, no hosting token, no marshal key; the ids cover $AUTH, the broker's agent and the credentials directory."""
+        """No push credential, no hosting token, no marshal key; the ids cover $AUTH, the broker's agent and the credentials directory."""
         roles = defs()["path"]["properties"]["role"]["enum"]
         for word in ("push-credential", "marshal-key", "marshal-key-public", "config", "qargi-home"):
             self.assertNotIn(word, roles)
@@ -399,7 +381,7 @@ class Example(unittest.TestCase):
             want = base if not p["rel"] else (base.rstrip("/") + "/" + p["rel"])
             if p["path"] != want:
                 out.append("%s: path %s is not %s" % (p["role"], p["path"], want))
-        order = lambda p: (ORDER.index(p["root"]), p["rel"])      # noqa: E731
+        order = lambda p: (ORDER.index(p["root"]), p["rel"])
         if [order(p) for p in d["paths"]] != sorted(order(p) for p in d["paths"]):
             out.append("paths are sorted by root and rel")
         if len({p["path"] for p in d["paths"]}) != len(d["paths"]):
@@ -526,8 +508,7 @@ class Example(unittest.TestCase):
 
 
 class Broken(unittest.TestCase):
-    """Each rule of the registry file, broken once in a copy of the example: the validator names the rule. The rules of `network` are broken in the
-    form without a seat, which has the entry."""
+    """Each rule of the registry file, broken once in a copy of the example: the validator names the rule."""
 
     def broken(self, change, base=example):
         d = base()
@@ -651,7 +632,7 @@ class Broken(unittest.TestCase):
         self.assertEqual(self.broken(lambda d: d["forbidden"][0].update(paths=["a"])), {"pattern-mismatch"})
 
 
-# ---- the draft kind qargi-lead-state: the manifest of a bundle of the lead's state (lib/lead_state.py) ------------------------------
+# --- the draft kind qargi-lead-state: the manifest of a bundle of the lead's state (lib/lead_state.py)
 
 LS_KIND = "qargi-lead-state"
 LS_FILE = os.path.join(KINDS, LS_KIND + ".json")
@@ -666,7 +647,7 @@ def ls_registry():
 
 def ls_example():
     """A whole manifest as an export writes it: every class, a bundled ref and one the remote holds, the audit digest, what is never copied and
-    what was left out. The names are invented."""
+    what was left out."""
     sha = "a" * 64
     files = [
         ("config/packs/skills/s1/SKILL.md", "library", "QARGI_HOME", "config/packs/skills/s1/SKILL.md"),
@@ -733,7 +714,7 @@ class LeadStateRegistry(unittest.TestCase):
         self.assertEqual(list(LS.STEPS), LS_STEPS, "the module runs the steps the kind names, in that order")
 
     def test_no_field_or_class_names_a_credential(self):
-        """A managed lead holds no push key or hosting token (lead-seat R101): the bundle has no class for one."""
+        """A managed lead holds no push key or hosting token: the bundle has no class for one."""
         d = ls_registry()["document"]
         words = json.dumps(d["$defs"]["file"]["properties"]["class"]["enum"]) + json.dumps(list(d["properties"]))
         for word in ("credential", "token", "key", "grant", "plan"):
@@ -810,7 +791,7 @@ class LeadStateBroken(unittest.TestCase):
         self.assertEqual(self.broken(lambda d: d["source"].update(lead="a lead")), {"pattern-mismatch"})
 
     def test_a_pattern_is_anchored_at_the_end_of_the_value(self):
-        """A pattern's $ is the end of the value (ECMA-262), not the place before a final newline (Python's re): a trailing newline breaks it."""
+        """A pattern's $ is the end of the value (ECMA-262), not the place before a final newline (Python's re)."""
         self.assertEqual(self.broken(lambda d: d.update(project="demo\n")), {"pattern-mismatch"})
         self.assertEqual(self.broken(lambda d: d.update(root_commit="3" * 40 + "\n")), {"pattern-mismatch"})
         self.assertEqual(self.broken(lambda d: d["files"][0].update(sha256="a" * 64 + "\n")), {"pattern-mismatch"})

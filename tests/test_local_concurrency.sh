@@ -32,7 +32,7 @@ concurrent_round() { # own|shared -> ten prepares at once, ten verifies at once,
   nb=$(reg_ok) || { no "concurrent $mode: the registry is not whole before the round"; return; }
   for i in $(seq $n); do
     case $mode in own) td=$scr/td$i;; *) td=$scr/td;; esac; mkdir -p "$td"
-    spawn_bg env TMPDIR="$td" QARGI_RUN_TMP="$rt" "$ROOT/bin/qargi" local prepare --repo "$T/r" --base main --slug "$mode-$i" --scratch "$scr" > "$scr/log/p$i" 2> "$scr/log/p$i.err"
+    spawn_bg env TMPDIR="$td" QARGI_RUN_TMP="$rt" "$ROOT/bin/qargi" local prepare --done true --repo "$T/r" --base main --slug "$mode-$i" --scratch "$scr" > "$scr/log/p$i" 2> "$scr/log/p$i.err"
     pids+=("$SPAWNED_PID")
   done
   for i in $(seq $n); do wait "${pids[i - 1]}"; rcs+=("$?"); done
@@ -136,7 +136,7 @@ slow_case() { # early|late -> one prepare against one slow removal, which starts
       "$PATH" "$d/removal" "$ROOT" "$d" "$NOTE" "$d/held" > "$d/shim/python3"
     chmod +x "$d/shim/python3"; path=$d/shim:$PATH
   fi
-  PATH=$path QARGI_STATE=$d/s QARGI_RUN_TMP=$d/rt "$ROOT/bin/qargi" local prepare --repo "$T/r" --base main --slug "slow-$1" --scratch "$d/scr" > "$d/out" 2>> "$d/err"
+  PATH=$path QARGI_STATE=$d/s QARGI_RUN_TMP=$d/rt "$ROOT/bin/qargi" local prepare --done true --repo "$T/r" --base main --slug "slow-$1" --scratch "$d/scr" > "$d/out" 2>> "$d/err"
   echo $? > "$d/rc"
   wait
 }
@@ -159,7 +159,7 @@ cp "$REG" "$T/reg.before"; mkdir -p "$T/lockshim"
 for mode in s x; do
   scr=$T/busy-$mode; mkdir -p "$scr" "$scr.rt"
   printf '#!/bin/sh\ncase " $* " in " -%s -w "*" 9 ") exit 1;; esac\nexec %s "$@"\n' "$mode" "$(command -v flock)" > "$T/lockshim/flock"; chmod +x "$T/lockshim/flock"
-  o=$(PATH=$T/lockshim:$PATH QARGI_RUN_TMP=$scr.rt "$ROOT/bin/qargi" local prepare --repo "$T/r" --base main --slug "busy-$mode" --scratch "$scr" 2>&1); rc=$?
+  o=$(PATH=$T/lockshim:$PATH QARGI_RUN_TMP=$scr.rt "$ROOT/bin/qargi" local prepare --done true --repo "$T/r" --base main --slug "busy-$mode" --scratch "$scr" 2>&1); rc=$?
   { [ $rc = 1 ] && grep -Eq "$NOTE" <<<"$o" && grep -q "the registry lock .* is still held" <<<"$o" && [ -z "$(ls -A "$scr")$(ls -A "$scr.rt")" ] && cmp -s "$T/reg.before" "$REG"; } \
     && ok "a registry lock that stays held (flock -$mode) ends the prepare with the reason and leaves nothing" || no "busy registry lock -$mode: rc=$rc [$(ls -A "$scr")] [$(ls -A "$scr.rt")] $o"
 done
@@ -169,7 +169,7 @@ done
 cp "$REG" "$T/reg.before"; echo keep > "$T/other"; scr=$T/hl; mkdir -p "$scr" "$T/pyshim"
 printf '#!/bin/sh\n%s "$@"; rc=$?\ncase "$*" in *"/lib attempts init "*) ln -f "%s" "%s";; esac\nexit $rc\n' "$(command -v python3)" "$T/other" "$REG.lock" > "$T/pyshim/python3"
 chmod +x "$T/pyshim/python3"
-o=$(PATH=$T/pyshim:$PATH "$ROOT/bin/qargi" local prepare --repo "$T/r" --base main --slug hardlinked --scratch "$scr" 2>&1); rc=$?
+o=$(PATH=$T/pyshim:$PATH "$ROOT/bin/qargi" local prepare --done true --repo "$T/r" --base main --slug hardlinked --scratch "$scr" 2>&1); rc=$?
 { [ $rc = 1 ] && grep -q "the lock $REG.lock is not a regular file of this user with one name" <<<"$o" && [ "$(cat "$T/other")" = keep ] && cmp -s "$T/reg.before" "$REG"; } \
   && ok "a prepare whose registry lock is a hard link of another file ends with exit 1, and neither file changes" || no "hard-linked registry lock: rc=$rc other=$(cat "$T/other") $o"
 exit $fail

@@ -56,7 +56,7 @@ class Base(unittest.TestCase):
         return "\n".join(lines) + "\n"
 
     def apply(self, text, force=False):
-        R.apply(self.conf, text, force, kept=self.kept)
+        R.apply(self.conf, text, force, self.kept)
 
     def refused(self, fn, *a, **k):
         with self.assertRaises(R.Refused) as cm:
@@ -264,7 +264,7 @@ class Apply(Base):
         m = R.read(self.mf())
         self.assertNotIn("L", {k for k, _, _ in m.lines}, "the converged record lists what is there, no more")
         self.assertTrue(os.path.isfile(os.path.join(self.sk(), "qargi-task", "ref.md")))
-        R.uninstall(self.conf, [self.mf()], True, lambda _: None)
+        R.uninstall(self.conf, [self.mf()], True, lambda _: None, self.kept)
         self.assertFalse(os.path.lexists(os.path.dirname(self.sk())), "and an uninstall then leaves nothing")
 
     def test_nothing_unrecorded_is_replaced_without_force(self):
@@ -370,7 +370,7 @@ class Remove(Base):
         os.symlink("/mine", os.path.join(sk, "qargi-flow"))
         said = []
         self.assertEqual(R.excludes(pm), ["/.claude/skills/" + s for s in SKILLS])
-        R.uninstall(conf, [pm], False, said.append)
+        R.uninstall(conf, [pm], False, said.append, self.kept)
         self.assertEqual(os.readlink(os.path.join(sk, "qargi-flow")), "/mine")
         self.assertFalse(os.path.lexists(os.path.join(sk, "qargi-task")))
         self.assertIn("kept %s/qargi-flow (a link to /mine, not the one the install made)" % sk, said)
@@ -382,7 +382,7 @@ class Remove(Base):
         with open(self.mf("codex"), "a") as f:
             f.write("f\t/etc/passwd\n")
         snap = self.snapshot(self.home)
-        self.refused(R.uninstall, self.conf, [self.mf(), self.mf("codex")], False, print)
+        self.refused(R.uninstall, self.conf, [self.mf(), self.mf("codex")], False, print, self.kept)
         self.assertEqual(self.snapshot(self.home), snap)
         self.assertTrue(os.path.isfile(self.mf()))
 
@@ -404,7 +404,7 @@ class Remove(Base):
         self.assertIn("refusing to replace existing %s/qargi-task" % sk, self.refused(self.apply, self.plan(copy=True)))
         self.assertEqual(self.snapshot(self.home), snap, "a refresh refuses before it changes anything")
         said = []
-        R.uninstall(self.conf, [self.mf()], False, said.append)
+        R.uninstall(self.conf, [self.mf()], False, said.append, self.kept)
         self.assertEqual(self.snapshot(dev), devsnap, "nothing is removed through the links, the bytecode there included")
         self.assertIn("kept what the record lists under %s (a link now, not the directory the install made; not followed)" % lib, said)
         self.assertTrue(os.path.islink(lib))
@@ -424,7 +424,7 @@ class Remove(Base):
         self.apply(self.plan(copy=True))
         pyc = os.path.join(self.sk(), "qargi-task", "__pycache__")
         spit(os.path.join(pyc, "x.pyc"), "")
-        R.uninstall(self.conf, [self.mf()], False, lambda _: None)
+        R.uninstall(self.conf, [self.mf()], False, lambda _: None, self.kept)
         self.assertFalse(os.path.lexists(self.sk()))
 
 
@@ -455,7 +455,7 @@ class Edited(Base):
 
     def uninstall(self, *files):
         said = []
-        R.uninstall(self.conf, list(files or (self.mf(), self.shared)), not files, said.append)
+        R.uninstall(self.conf, list(files or (self.mf(), self.shared)), not files, said.append, self.kept)
         return said
 
     def strip_digests(self):
@@ -506,17 +506,150 @@ class Edited(Base):
             self.assertEqual(slurp(p), "mine\n")
             self.assertIn("kept %s (it is not what the install wrote)" % p, said)
         self.assertFalse(os.path.lexists(self.data))
+        run, files = self.saved()
         self.assertEqual([x for x in said if "compar" in x],
-                         ["removed without a comparison, since the record has no digests: 4 files of %s" % self.data])
+                         ["removed 4 files of %s that could not be compared, since the record has no digests; saved: %s%s" % (self.data, run, self.data)])
+        self.assertEqual((len(files), files[os.path.join(self.data, "man", "qargi.1")]), (4, "manual\n"))
 
-    def test_a_record_without_digests_and_no_tool_copy_says_what_was_not_compared(self):
+    def test_a_record_without_digests_and_no_tool_copy_saves_what_was_not_compared(self):
         self.install()
         self.strip_digests()
         R.record(self.conf, self.tool, "1", "link")
         spit(self.ref, "mine\n")
         said = self.uninstall(self.mf())
         self.assertFalse(os.path.lexists(self.task))
-        self.assertIn("removed without a comparison, since the record has no digests: 2 files of %s" % self.task, said)
+        run, files = self.saved()
+        self.assertEqual(files[self.ref], "mine\n")
+        self.assertIn("removed 2 files of %s that could not be compared, since the record has no digests; saved: %s%s" % (self.task, run, self.task), said)
+
+    def test_what_this_qargi_ships_is_not_saved_as_not_compared(self):
+        self.install()
+        self.strip_digests()
+        spit(self.ref, "mine\n")
+        R.record(self.conf, self.tool, "1", "link")
+        with mock.patch.object(R, "TOOL", self.tool):
+            self.uninstall()
+        self.assertEqual(self.saved()[1], {self.ref: "mine\n"})
+        self.assertFalse(os.path.lexists(self.task) or os.path.lexists(self.data))
+
+    def test_an_edited_file_of_the_running_tool_copy_is_not_compared_with_itself(self):
+        self.install()
+        self.strip_digests()
+        tool = os.path.join(self.data, "skills", "qargi-task", "ref.md")
+        spit(tool, "mine\n")
+        with mock.patch.object(R, "TOOL", self.data):
+            self.uninstall()
+        self.assertEqual(self.saved()[1][tool], "mine\n")
+
+    def test_a_refresh_that_leaves_a_copy_saves_what_was_not_compared(self):
+        self.install()
+        self.strip_digests()
+        R.record(self.conf, self.tool, "1", "link")
+        spit(self.ref, "mine\n")
+        listed = []
+        alt = os.path.join(self.home, ".alt", "skills")
+        R.apply(self.conf, self.plan(copy=True, root=alt), False, self.kept, listed.append)
+        self.assertIn("would save your version of %s below %s" % (self.ref, self.kept), listed)
+        self.install(root=alt)
+        self.assertEqual(self.saved()[1][self.ref], "mine\n")
+        self.assertFalse(os.path.lexists(self.ref))
+
+    def test_not_compared_files_that_cannot_be_saved_are_not_removed(self):
+        self.install()
+        self.strip_digests()
+        spit(self.kept, "")
+        snap = self.snapshot(self.home)
+        self.assertIn("nothing was replaced or removed", self.refused(self.uninstall))
+        self.assertEqual(self.snapshot(self.home), snap)
+
+    def test_an_unreadable_file_stops_the_run_with_a_way_out(self):
+        if os.geteuid() == 0:
+            self.skipTest("running as root")
+        self.install()
+        os.chmod(self.ref, 0)
+        snap = self.snapshot(self.home, self.conf)
+        for run in (self.install, lambda: self.install(force=True), self.uninstall):
+            msg = self.refused(run)
+            for part in ("cannot read " + self.ref, "nothing was changed", "make it readable for you or move it aside"):
+                self.assertIn(part, msg)
+        self.assertEqual(self.snapshot(self.home, self.conf), snap)
+
+    def fails_to_print(self, err=OSError(32, "Broken pipe")):
+        """A standard output and error that take nothing."""
+        class Shut(io.StringIO):
+            def write(self, text):
+                raise err
+
+            def fileno(self):
+                return os.open(os.devnull, os.O_WRONLY)
+        return redirect_stdout(Shut()), redirect_stderr(Shut())
+
+    def test_an_output_that_takes_nothing_does_not_stop_a_refresh_or_an_uninstall(self):
+        self.install()
+        spit(self.ref, "mine\n")
+        plan = self.plan(copy=True)
+        out, err = self.fails_to_print()
+        with out, err:
+            self.apply(plan)
+        self.assertEqual((slurp(self.ref), self.saved()[1]), ("ref\n", {self.ref: "mine\n"}))
+        self.assertNotIn("unfinished", R.read(self.mf()).header)
+        with out, err:
+            self.assertEqual(R.main(["uninstall", "--conf", self.conf, "--kept", self.kept, "--drop-record", self.mf(), self.shared]), 0)
+        self.assertFalse(os.path.lexists(self.task) or os.path.lexists(self.rdir))
+
+    def test_a_file_name_that_is_no_text_is_printed(self):
+        raw = io.BytesIO()
+        out = io.TextIOWrapper(raw, encoding="utf-8")
+        R.told("kept " + os.fsdecode(b"/a\xff"), out)
+        self.assertEqual(raw.getvalue(), b"kept /a\\udcff\n")
+
+    def test_the_place_of_the_saved_copy_is_said_before_anything_is_removed(self):
+        self.install()
+        spit(self.ref, "mine\n")
+        err = io.StringIO()
+        with redirect_stderr(err), mock.patch.object(R, "remove", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            self.install()
+        run = self.saved()[0]
+        self.assertIn("below %s\n" % run, err.getvalue())
+        err = io.StringIO()
+        with redirect_stderr(err):
+            self.install()
+        self.assertIn("an earlier install did not finish; the newest copies saved of your files are below " + run, err.getvalue())
+
+    def test_qargis_own_directories_inside_what_is_replaced_or_removed_refuse_the_run(self):
+        self.install()
+        spit(self.ref, "mine\n")
+        inside, link = os.path.join(self.data, "state"), os.path.join(self.t, "elsewhere")
+        os.makedirs(os.path.join(inside, "install-kept"))
+        spit(os.path.join(inside, "sessions.json"), "{}")
+        os.symlink(inside, link)
+        os.makedirs(os.path.join(self.t, "st"))
+        os.symlink(os.path.join(inside, "install-kept"), os.path.join(self.t, "st", "install-kept"))
+        snap = self.snapshot(self.home, self.conf)
+        for state, what in ((inside, "state directory"), (link, "state directory"), (os.path.join(self.t, "st"), "directory for saved copies")):
+            self.kept = os.path.join(state, "install-kept")
+            for run in (self.install, lambda: self.install(force=True), lambda: self.install(copy=False), self.uninstall):
+                with self.subTest(state=state):
+                    msg = self.refused(run)
+                    for part in ("the %s %s" % (what, state), "at or below %s," % self.data, "nothing was changed", "QARGI_STATE"):
+                        self.assertIn(part, msg)
+                    self.assertEqual(self.snapshot(self.home, self.conf), snap)
+        self.kept = os.path.join(self.t, "state", "install-kept")
+        self.install(force=True)
+        self.assertEqual(slurp(self.saved()[0] + os.path.join(inside, "sessions.json")), "{}")
+
+    def test_a_configuration_directory_reached_through_a_replaced_link_refuses_the_run(self):
+        real = os.path.join(self.t, "real")
+        os.makedirs(os.path.join(real, "config"))
+        os.makedirs(os.path.dirname(self.data))
+        os.symlink(real, self.data)
+        self.conf = os.path.join(self.data, "config")
+        self.rdir = os.path.join(self.conf, "install.d")
+        self.shared = os.path.join(self.rdir, "shared.manifest")
+        msg = self.refused(self.install, True)
+        self.assertIn("the configuration directory %s lies at or below %s," % (self.conf, self.data), msg)
+        self.assertIn("QARGI_CONF", msg)
+        self.assertEqual((os.readlink(self.data), os.listdir(self.conf)), (real, []))
 
     def saved(self):
         """What the last run saved: its directory, and {the original path: the content, or ("link", target)}."""
@@ -633,7 +766,7 @@ class Edited(Base):
         self.install()
         spit(self.ref, "mine\n")
         listed = []
-        R.apply(self.conf, self.plan(copy=True), False, listed.append, self.kept)
+        R.apply(self.conf, self.plan(copy=True), False, self.kept, listed.append)
         self.assertIn("would save your version of %s below %s" % (self.ref, self.kept), listed)
         self.assertFalse(os.path.lexists(self.kept))
 
@@ -648,7 +781,7 @@ class Edited(Base):
         spit(tool, "mine\n")
         listed = []
         plan = "M\t%s\tkind=shared\tdata=%s\tslot=%s\nL\t%s\t%s/man/qargi.1\n" % (self.shared, self.data, self.man, self.man, self.tool)
-        R.apply(self.conf, plan, False, listed.append, self.kept)
+        R.apply(self.conf, plan, False, self.kept, listed.append)
         self.assertNotIn("would remove " + tool, listed)
         self.assertNotIn("would remove " + self.data, listed)
         self.assertIn("would remove " + os.path.join(self.data, "man"), listed)
@@ -697,7 +830,7 @@ class Leftovers(Base):
         self.apply(self.plan("codex"))
         self.assertFalse(os.path.lexists(tmp))
         spit(tmp, "planted\n")
-        R.uninstall(self.conf, [self.mf("codex")], False, lambda m: None)
+        R.uninstall(self.conf, [self.mf("codex")], False, lambda m: None, self.kept)
         self.assertFalse(os.path.lexists(tmp))
         self.assertEqual(sorted(os.listdir(self.rdir)), ["runtime-claude-code.manifest"])
 
@@ -708,7 +841,7 @@ class Leftovers(Base):
         self.apply(self.plan("codex"))
         self.assertEqual(R.state(self.conf, os.path.join(self.t, "data"), "123"), ["runtime\tclaude-code\t" + self.mf(), "runtime\tcodex\t" + self.mf("codex")])
         self.assertEqual(sorted(os.listdir(self.rdir)), ["runtime-claude-code.manifest", "runtime-codex.manifest"])
-        R.uninstall(self.conf, [self.mf("codex"), self.mf()], False, lambda m: None)
+        R.uninstall(self.conf, [self.mf("codex"), self.mf()], False, lambda m: None, self.kept)
         self.assertFalse(os.path.lexists(self.rdir), "install.d goes with the last record")
         self.assertEqual({p: slurp(p) for p in legacy}, before, "the legacy files are left as they were")
         self.assertFalse(os.path.lexists(self.sk()))

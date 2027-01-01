@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
-# `qargi push-request`, the verbs end to end, second half (tests/test_push_request.sh is the first): what a further call sends after each answer, what an unclear answer holds back,
-# what an answer names and is not here, a call that dies in between, and a request branch that somebody worked on.
-# Offline, scratch homes only. Run: tests/test_push_request_answers.sh
+# `qargi push-request`, the verbs end to end, second half (tests/test_push_request.sh is the first): what a further call sends after each answer, and
+# what an unclear answer holds back.
 # shellcheck disable=SC2034,SC2154  # rc and fail are set by push_request_setup.sh, which reads NONCE
 set -u
 cd "$(dirname "$0")/.." || exit 1
@@ -77,7 +76,7 @@ refuses push-request-final "" "  and not taken" develop fo --commit "$im"
 
 # --- a call that dies after it moved the request branch
 printf '#!/usr/bin/env bash\ncase " $* " in *" update-ref "*"%s"*) %q "$@"; kill -9 "$PPID"; exit 1;; esac\nexec %q "$@"\n' "$RB" "$T/bin/git" "$T/bin/git" > "$T/hook/git"; chmod +x "$T/hook/git"
-mkdir "$T/scr"; RUN=$("$DA" local prepare --repo "$R" --base develop --slug opened --scratch "$T/scr" 2>"$T/p" | sed -n 's/^RUN=//p')
+mkdir "$T/scr"; RUN=$("$DA" local prepare --done true --repo "$R" --base develop --slug opened --scratch "$T/scr" 2>"$T/p" | sed -n 's/^RUN=//p')
 check() { run env QARGI_VERIFY_REFS_ONLY=1 "$DA" local verify "$RUN"; }
 check; [ -n "$RUN" ] && [ "$rc" = 0 ] || no "(setup) the open run: rc=$rc $(cat "$T/p") $(out)"
 before=$(rtip); was=$PATH; PATH=$T/hook:$PATH; pr feature fl; PATH=$was; moved=$(rtip)
