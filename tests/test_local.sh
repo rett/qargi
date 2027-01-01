@@ -134,7 +134,9 @@ git -C "$T/r2" -c user.name=t -c user.email=t@example.net commit -q --allow-empt
 [ -d "$C1" ] && ok "the evidence stays" || no "evidence removed"
 out=$("$ROOT/bin/qargi" local prepare --done true --repo "$T/r2" --base main --slug c2 --scratch "$T"); C2=$(sed -n '1,/^$/s/^RUN=//p' <<<"$out"); TM2=$(sed -n '1,/^$/s/^TMP=//p' <<<"$out")
 echo '{}' > "$C2/out/p--manifest.json"; touch "$TM2/leftover"
-"$ROOT/bin/qargi" local clean "$C2" >/dev/null 2>&1 && [ ! -e "$C2" ] && [ ! -e "$TM2" ] && ok "clean removes the run and its temporary directory" || no "clean: $C2 $TM2"
+mkdir -p "$TM2/ro/in" "$T/outside-ro"; touch "$TM2/ro/in/f"; ln -s "$T/outside-ro" "$TM2/ro/link"; chmod 500 "$TM2/ro/in" "$TM2/ro" "$T/outside-ro"
+"$ROOT/bin/qargi" local clean "$C2" >/dev/null 2>&1 && [ ! -e "$C2" ] && [ ! -e "$TM2" ] && [ "$(stat -c %a "$T/outside-ro")" = 500 ] \
+  && ok "clean removes the run and its temporary directory, with read-only directories in it, and changes nothing behind a link" || no "clean: $C2 $TM2"; chmod 700 "$T/outside-ro"
 [ -d "$TM" ] && ok "another run's temporary directory is untouched" || no "touched another run's tmp"
 # the registry (one line per run) records the clean: the line stays, marked cleaned, so a cleaned run is never listed as an open task
 fi
