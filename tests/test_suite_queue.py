@@ -1362,7 +1362,8 @@ class QuietLines(Base):
                 spin.kill()
                 spin.wait()
         self.assertLessEqual(len(names), 3)
-        self.assertFalse([n for n in names if "an-argument" in n or len(os.fsencode(n)) > 15], names)  # comm holds 15 bytes, and a name can hold a space
+        # comm holds 15 bytes, and a name can hold a space; the kernel shows a worker of its own with a longer name
+        self.assertFalse([n for n in names if "an-argument" in n or (len(os.fsencode(n)) > 15 and not n.startswith("kworker/"))], names)
 
 
 if __name__ == "__main__":
