@@ -372,6 +372,31 @@
                   "x-text": true
                 },
                 "description": "The changed CI definitions that the report named and accepted, both names of a moved file; empty when the feature changes none."
+              },
+              "asks": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": ["path", "blob", "answer"],
+                  "properties": {
+                    "path": {
+                      "type": "string",
+                      "x-text": true,
+                      "description": "A changed file; empty for a line with the word looser that is not in the form asked for, which is unclear."
+                    },
+                    "blob": {
+                      "type": "string",
+                      "description": "Its mode and object id in that commit; empty when there is no such changed file or the change removes it."
+                    },
+                    "answer": {
+                      "type": "string",
+                      "enum": ["same", "looser", "unclear"],
+                      "description": "same: by the report, qargi asks the owner no less and accepts no more than before. looser: it says otherwise, or is in doubt. unclear: the report names no such file, or not in the form asked for."
+                    }
+                  }
+                },
+                "x-when": "in qargi's own repository, when there is such an answer",
+                "description": "What the report says of each changed file that decides what qargi asks, and of any other that it calls looser. Anything but same makes the finish take the owner's words."
               }
             },
             "x-when": "entry_kind is review and qargi feature review wrote it for an accept",

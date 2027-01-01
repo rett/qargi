@@ -50,6 +50,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `qargi help` is one short screen, and the README a short front page.
 - `qargi upgrade --plan TOKEN` goes without your words when its conditions hold, and ends with a check of all stored projects. The rule `upgrade_signed=required` allows only signed tags.
 - `qargi gate merge` lands exactly the commit it tested.
+- In qargi's own repository, `qargi feature finish` asks about a file that decides what qargi asks only when a review says that qargi would ask less (`looser`) or is not clear. No later commit or review takes a `looser` back.
 - The installer picks the agent programs on `PATH`, names missing tools, and stops before writing when it needs one itself or when the state or configuration directory lies inside something it replaces.
 - The installer, `qargi setup` and `qargi try` say in plain words when the system does not let qargi set up its sandbox, and what to do. On Ubuntu 24.04 that takes three commands.
 - `qargi project attach` accepts a repository without a remote, and takes `--test COMMAND`.
