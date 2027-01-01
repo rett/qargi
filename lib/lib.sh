@@ -185,9 +185,13 @@ _REG_FIELDS='. as $o | [keys_unsorted[] | select((($o[.] | type) == "string") an
     | if ($o[.] | (contains("\\") or contains("\t") or contains("\n") or contains("\r"))) then "!" + . else . + "=" + $o[.] end]
   + (if has("lifecycle") then ["#lifecycle"] else [] end) + (if has("model_confirmed") then ["#extras"] else [] end)
   + (if ($o.answers | type) == "object" then (($o.answers | tojson) as $a | if ($a | (contains("\\") or contains("\t") or contains("\n") or contains("\r"))) then ["!@answers"] else ["@answers=" + $a] end) else [] end)'
-reg_load() {
+reg_load() { _reg_read || fail "could not read the lead's registry of runs $DA_STATE/local-runs.jsonl: nothing was changed"; }
+# reg_preload: reg_load in the shell of a verb whose next readers each load in a $(...) of their own. A failure is silent: the next reg_load reads again and says it.
+reg_preload() { _reg_read || return 0; }
+_reg_read() {
   local f=$DA_STATE/local-runs.jsonl r line rr i prog sig=''
-  local -a PATHS=() ROWS=() RES=()
+  local -a PATHS=() ROWS=() RES=() LENS=()
+  local LC_ALL=C   # the text is split by bytes: in a multibyte locale each step counts characters, for every line of the registry
   # a registry that is the same file as when this process last read it (the same device, inode, size and modification time to the nanosecond: every writer renames a new file
   # over it or appends) is not read again; where each path resolves (RLC) is asked again, as it was for every call
   [ -f "$f" ] && sig=$(stat -c '%d:%i:%s:%y' -- "$f" 2>/dev/null) || sig=''
@@ -200,19 +204,21 @@ reg_load() {
   # adds, after the run and the line, KEY=VALUE for each string field with no "=", tab or line break in its name and no backslash, tab or line break in its value, and !KEY for
   # a field that has (it is read with jq when asked for), and the lines are split by the shell itself, a tab the only separator and no pattern expanded. Without it the fields
   # of a run are read with one jq the first time one of them is asked for (_reg_fill).
-  prog='fromjson? | select(type == "object" and (.run | type) == "string" and (.run | length) > 0) | [.run, tojson]'
-  [ -z "${REG_BULK:-}" ] || prog+=" + ($_REG_FIELDS)"
+  prog='fromjson? | select(type == "object" and (.run | type) == "string" and (.run | length) > 0) | '
+  # @tsv changes only what a compact line writes with a backslash: a line without one is joined, which is faster
+  if [ -n "${REG_BULK:-}" ]; then prog+="[.run, tojson] + ($_REG_FIELDS) | @tsv"
+  else prog+='tojson as $line | if $line | contains("\\") then [.run, $line] | @tsv else .run + "\t" + $line end'; fi
   # a command substitution, split in memory: mapfile reads a pipe a byte at a time, three times slower, and a here-string as long as the registry is written to a
   # temporary file first, whose write can fail (a full file system, the file size limit) and left no row. A read that fails ends the verb: a registry that
   # cannot be read is never taken for one with no run in it (a run not found, a run not closed, no scrub declared), and nothing is changed on such a read.
-  r=$(jq -Rr "$prog | @tsv" "$f" 2>/dev/null) || fail "could not read the lead's registry of runs $f: nothing was changed"
+  r=$(jq -Rr "$prog" "$f" 2>/dev/null) || { _REG_SIG=''; return 1; }
   [ -n "$r" ] || return 0
   local IFS=$'\n' -
   set -f
   # shellcheck disable=SC2206  # the split is the point: a line break is the only separator (IFS) and no pattern is expanded (set -f); no row is empty
   ROWS=($r)
   for i in "${!ROWS[@]}"; do
-    r=${ROWS[i]%%$'\t'*}; PATHS[i]=${r//\\\\/\\}
+    r=${ROWS[i]%%$'\t'*}; LENS[i]=$((${#r} + 1)); PATHS[i]=${r//\\\\/\\}
   done
   # one readlink for all the runs of the registry; a path it cannot place is passed over, as it was one by one
   mapfile -d '' -t RES < <(readlink -mz -- "${PATHS[@]}" 2>/dev/null)
@@ -222,10 +228,11 @@ reg_load() {
   for i in "${!ROWS[@]}"; do
     rr=${RES[i]:-}
     [ -n "$rr" ] || continue
-    line=${ROWS[i]#*$'\t'}; line=${line%%$'\t'*}; line=${line//\\\\/\\}
+    r=${ROWS[i]:LENS[i]}; line=$r
+    if [ -n "${REG_BULK:-}" ]; then line=${r%%$'\t'*}; LRRAW[$rr]=${r:${#line}+1}; fi
+    [[ $line != *\\* ]] || line=${line//\\\\/\\}
     [ -n "${LRUNS[$rr]+x}" ] || LRUNS_ORDER+=("$rr")   # a later line of the same run replaces the earlier one
     LRUNS[$rr]=$line
-    [ -z "${REG_BULK:-}" ] || LRRAW[$rr]=${ROWS[i]#*$'\t'*$'\t'}
   done
 }
 # _reg_fill RUN: puts the string fields of the line of RUN (a real path the registry names) in LRF and LRX, once
@@ -264,19 +271,29 @@ reg_rp() {
 # asks for are read already, so no substitution reads them again (where a failure ends the substitution, not the verb)
 reg_has() { local rr; reg_rp rr "$1" || return 1; [ -n "${LRUNS[$rr]+x}" ] || return 1; _reg_fill "$rr"; }
 # reg_val VAR DIR FIELD: VAR is the text of FIELD in the registry's line for DIR (empty when absent or not a string); no process unless the value has an escape in it
+# reg_row VAR KEY FIELD: reg_val for a KEY of LRUNS as it is (a loop over LRUNS_ORDER): reg_load resolved it, so it is not resolved again
 reg_val() {
   local -n _v=$1
   local _rr
   _v=''
   reg_rp _rr "$2" || return 0
+  _reg_row "$2" "$3"
+}
+reg_row() {
+  local -n _v=$1
+  local _rr=$2
+  _v=''
+  _reg_row "$2" "$3"
+}
+_reg_row() {   # GIVEN FIELD, with _v and _rr of reg_val or reg_row
   [ -n "${LRUNS[$_rr]+x}" ] || return 0
   _reg_fill "$_rr"
-  if [[ $3 =~ ^[A-Za-z0-9_]+$ ]]; then
-    if [ -n "${LRF[$_rr$_US$3]+x}" ]; then _v=${LRF[$_rr$_US$3]}; return 0; fi
-    [ -n "${LRX[$_rr$_US$3]+x}" ] || return 0
+  if [[ $2 =~ ^[A-Za-z0-9_]+$ ]]; then
+    if [ -n "${LRF[$_rr$_US$2]+x}" ]; then _v=${LRF[$_rr$_US$2]}; return 0; fi
+    [ -n "${LRX[$_rr$_US$2]+x}" ] || return 0
   fi
-  _v=$(set -o pipefail; printf '%s\n' "${LRUNS[$_rr]}" | jq -r --arg k "$3" 'if (.[$k] | type) == "string" then .[$k] else "" end' 2>/dev/null) \
-    || fail "could not read $3 of $2 in the lead's registry of runs: nothing was changed"
+  _v=$(set -o pipefail; printf '%s\n' "${LRUNS[$_rr]}" | jq -r --arg k "$2" 'if (.[$k] | type) == "string" then .[$k] else "" end' 2>/dev/null) \
+    || fail "could not read $2 of $1 in the lead's registry of runs: nothing was changed"
 }
 reg_get() {
   local _rg
@@ -493,7 +510,8 @@ reg_rewrite_locked() { # same arguments, already under reg_lock
   file_rewrite "$f" "$DA_STATE" _reg_lines "$f" "$@"
 }
 _reg_lines() { # FILE [--hit] FN [ARGS...]
-  local f=$1 need=0 hits=0 line drop hit regtext reglines=(); shift
+  local f=$1 need=0 hits=0 line drop hit regtext reglines=() regi regruns='' regreals='' regout=() LC_ALL=C; shift
+  local -a regrun=() regreal=()   # what _reg_line_run and _reg_line_real have read, for this rewrite only
   if [ "$1" = --hit ]; then need=1; shift; fi
   # read takes a read error for the end of the file, so the whole registry comes from cat, whose status is checked before FN sees a line: a registry read only
   # in part is never written back as the whole of it. No reader is left to wait for after the lines: bash can lose the status of a process substitution that
@@ -502,16 +520,54 @@ _reg_lines() { # FILE [--hit] FN [ARGS...]
   regtext=${regtext%.}
   # the lines as read gives them: none for an empty file, and a last line without a line break is a line
   [ -z "$regtext" ] || mapfile -t reglines <<<"${regtext%$'\n'}" || return 1
-  for line in "${reglines[@]}"; do
+  for regi in "${!reglines[@]}"; do
+    line=${reglines[regi]}
     drop=0 hit=0
     "$@" || return 1
     hits=$((hits + hit))
-    [ "$drop" = 1 ] || fw_line "$line"
+    [ "$drop" = 1 ] || regout+=("$line")
   done
+  [ "${#regout[@]}" = 0 ] || { local IFS=$'\n'; fw_line "${regout[*]}"; }
   [ "$need" = 0 ] || [ "$hits" -gt 0 ]
 }
 # _reg_run_of -> the run a registry line names (a string), or nothing (a line that is no JSON object, or has no run)
 _reg_run_of() { jq -r 'if type == "object" and (.run | type) == "string" then .run else empty end' <<<"$line" 2>/dev/null || true; }
+# _reg_line_run VAR: VAR is what _reg_run_of prints for the line FN is called for. The runs of all the lines are read by one jq the first time FN asks. A line that
+# jq cannot answer in one line of text (no JSON object, more than one, no run, a run with a line break or a NUL), and every line when that jq fails, is read by itself.
+_reg_line_run() {
+  local -n _lr=$1
+  local out IFS=$'\n' -
+  if [ -z "$regruns" ]; then
+    regruns=1
+    if out=$(set -o pipefail; printf '%s\n' "${reglines[@]}" | jq -Rr '(try fromjson catch null) as $o
+        | if ($o | type) == "object" and ($o.run | type) == "string" and $o.run != "" and ($o.run | tojson | (contains("\\n") or contains("\\u0000")) | not) then "=" + $o.run else "!" end' 2>/dev/null); then
+      set -f
+      # shellcheck disable=SC2206  # the split is the point: a line break is the only separator (IFS) and no pattern is expanded (set -f); no row is empty
+      regrun=($out)
+      [ "${#regrun[@]}" = "${#reglines[@]}" ] || regrun=()
+    fi
+  fi
+  case ${regrun[regi]:-} in =*) _lr=${regrun[regi]#=};; *) _lr=$(_reg_run_of);; esac
+}
+# _reg_line_real VAR RUN: VAR is where RUN, the run _reg_line_run gave for this line, resolves (readlink -m), or empty. One readlink asks for all the lines the
+# first time; when it cannot place each of them, and for a line that was read by itself, readlink is asked for the one.
+_reg_line_real() {
+  local -n _lp=$1
+  local i
+  local -a ask=() at=() res=()
+  if [ -z "$regreals" ]; then
+    regreals=1
+    for i in "${!regrun[@]}"; do case ${regrun[i]} in =*) ask+=("${regrun[i]#=}"); at+=("$i");; esac; done
+    if [ "${#ask[@]}" != 0 ]; then
+      mapfile -d '' -t res < <(readlink -mz -- "${ask[@]}" 2>/dev/null)
+      wait $! || res=()
+    fi
+    if [ "${#ask[@]}" = "${#res[@]}" ]; then
+      for i in "${!at[@]}"; do [ "${res[i]%$'\n'}" != "${res[i]}" ] || regreal[${at[i]}]=${res[i]}; done   # a line break at the end: $(...) below drops it
+    fi
+  fi
+  if [ -n "${regreal[regi]:-}" ]; then _lp=${regreal[regi]}; else _lp=$(readlink -m -- "$2" 2>/dev/null) || _lp=''; fi
+}
 reg_mark() {
   local f=$DA_STATE/local-runs.jsonl rr
   rr=$(readlink -f -- "$1" 2>/dev/null) || rr=$1
@@ -521,7 +577,7 @@ reg_mark() {
 _reg_mark_line() { # RR GIVEN KEY VALUE: the line whose run is RR or GIVEN gets KEY = VALUE
   local r
   # a line with neither path in it (and no escape that could spell one) is not the run's: no process for it
-  if [[ $line != *\\* && $1$2 != *[\"\\[:cntrl:]]* && $line != *"$1"* && $line != *"$2"* ]]; then return 0; fi
+  if [[ $line != *\\* && $1$2 != *[\"\\[:cntrl:]]* && $line != *"$1"* && ( $1 = "$2" || $line != *"$2"* ) ]]; then return 0; fi
   r=$(_reg_run_of)
   [ -n "$r" ] && { [ "$r" = "$1" ] || [ "$r" = "$2" ]; } || return 0
   line=$(jq -c --arg k "$3" --arg v "$4" '.[$k] = $v' <<<"$line") && hit=1
@@ -537,9 +593,11 @@ reg_del() {
   reg_rewrite _reg_del_line "$rr" "$2" && reg_load
 }
 _reg_del_line() { # RR KEY: the line whose run resolves to RR loses KEY
-  local r
-  r=$(_reg_run_of)
-  [ -n "$r" ] && [ "$(readlink -m -- "$r" 2>/dev/null)" = "$1" ] || return 0
+  local r real
+  _reg_line_run r
+  [ -n "$r" ] || return 0
+  _reg_line_real real "$r"
+  [ "$real" = "$1" ] || return 0
   line=$(jq -c --arg k "$2" 'del(.[$k])' <<<"$line") && hit=1
 }
 
@@ -639,9 +697,9 @@ reg_edit() {
 # a line is the run's when its run, resolved as far as it exists (as it is written: exact), is the same path; any other line, a malformed one too, is kept as it is
 _reg_edit_line() { # RR drop|cleaned [exact] TIME
   local r match
-  r=$(_reg_run_of); match=$r
+  _reg_line_run r; match=$r
   [ -n "$r" ] || return 0
-  if [ "$3" != exact ]; then match=$(readlink -m -- "$r" 2>/dev/null) || match=''; fi
+  [ "$3" = exact ] || _reg_line_real match "$r"
   [ "$match" = "$1" ] || return 0
   hit=1
   if [ "$2" = drop ]; then drop=1; return 0; fi
@@ -999,7 +1057,7 @@ need_plan() { # expected-token; the caller's --plan value is $PLAN_ARG; always c
 # error exits 1) are never read as that answer.
 member_call() {
   local mrc=0 here t tmps
-  local -a tl=()
+  local -a tl=() res=()
   [ -z "${QARGI_MEMBER_RUN:-}" ] || return 0
   python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import marshal_refs; sys.exit(0 if marshal_refs.in_member_run() else 10)' "$QARGI_TOOL/lib" 2>/dev/null || mrc=$?
   case $mrc in 0) return 0;; 10) ;; *) return 2;; esac
@@ -1012,6 +1070,19 @@ member_call() {
   set -f
   # shellcheck disable=SC2206  # the split is the point: a line break is the only separator (IFS) and no pattern is expanded (set -f)
   tl=($tmps)
+  if [ "${#tl[@]}" != 0 ]; then
+    mapfile -d '' -t res < <(readlink -mz -- "${tl[@]}" 2>/dev/null)
+    wait $! || res=()
+  fi
+  if [ "${#tl[@]}" = "${#res[@]}" ]; then
+    for t in ${res[@]+"${res[@]}"}; do
+      while [ "${t%$'\n'}" != "$t" ]; do t=${t%$'\n'}; done   # as $(...) below
+      [ -n "$t" ] || return 2
+      case $here in "$t"|"$t"/*) return 0;; esac
+    done
+    return 1
+  fi
+  # one that cannot be placed: each in turn, since a match before it is an answer
   for t in ${tl[@]+"${tl[@]}"}; do
     t=$(readlink -m -- "$t" 2>/dev/null) && [ -n "$t" ] || return 2
     case $here in "$t"|"$t"/*) return 0;; esac
