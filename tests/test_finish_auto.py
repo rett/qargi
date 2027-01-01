@@ -6,6 +6,7 @@ import hermetic  # noqa: F401  (first: scrubs the caller's environment)
 import hashlib
 import json
 import os
+import pathlib
 import re
 import socket
 import subprocess
@@ -16,6 +17,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 LIB = os.path.join(os.path.dirname(HERE), "lib")
 sys.path[:0] = [HERE, LIB]
 import finish_auto as F  # noqa: E402
+import forked  # noqa: E402
 import gated_answers as G  # noqa: E402
 import history as H  # noqa: E402
 import history_write as W  # noqa: E402
@@ -60,9 +62,9 @@ class Base(test_signoff.Base):
     def rows(self, branch="f", *more, develop=None, sent="", record=None, **env):
         """{id: (state, text)} of the program itself, and its two first lines."""
         head = self.git("rev-parse", "refs/heads/feature/" + branch)
-        args = [sys.executable, "-I", os.path.join(LIB, "finish_auto.py"), "--project", "app", "--repo", self.repo, "--branch", "feature/" + branch, "--head", head,
+        args = [os.path.join(LIB, "finish_auto.py"), "--project", "app", "--repo", self.repo, "--branch", "feature/" + branch, "--head", head,
                 "--record", record or self.record(head), "--skips", os.path.join(self.home, "list.json"), "--develop", develop or self.git("rev-parse", "refs/heads/develop"), *more]
-        r = subprocess.run(args, capture_output=True, text=True, input=sent, env=dict(os.environ, **env))
+        r = forked.run(*args, input=sent, env=dict(os.environ, **env))
         self.assertEqual((r.returncode, r.stderr), (0, ""))
         lines = [x.split("\t") for x in r.stdout.splitlines()]
         self.assertEqual([x[0] for x in lines], ["run", "entry", *F.CHECKS, "end"], r.stdout)
@@ -840,7 +842,7 @@ class Skips(Base):
         self.commit("later", {"later": "1\n"})
         self.assertIn("which this head does not hold", self.held(["a"], ["a"])[1])
         path = os.path.join(self.home, "list.json")
-        for make in (lambda: open(path, "w").write("{"), lambda: open(path, "w").write('{"sha": "%s", "skips": [1]}' % self.head), lambda: os.symlink("gone", path), lambda: os.mkdir(path)):
+        for make in (lambda: pathlib.Path(path).write_text("{"), lambda: pathlib.Path(path).write_text('{"sha": "%s", "skips": [1]}' % self.head), lambda: os.symlink("gone", path), lambda: os.mkdir(path)):
             if os.path.lexists(path):
                 os.unlink(path)
             make()

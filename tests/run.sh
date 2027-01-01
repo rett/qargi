@@ -6,7 +6,7 @@
 #
 #   -j N             run N steps at a time (default: the number of CPUs, at most the cgroup CPU quota when there is one;
 #                     -j 1 runs the steps one after the other, phase by phase, in the manifest's order)
-#   --tier T          fast: the steps marked fast (about 12 minutes); all: every step (default)
+#   --tier T          fast: the steps marked fast (about 7 minutes); all: every step (default)
 #   --only PAT        only the steps whose command matches the extended regular expression PAT
 #   --changed-from REF   with --tier fast: also the steps whose `covers` globs match a file changed since REF (git diff REF...HEAD),
 #                     and those whose command names a changed file; a step with no `covers` is not added by its globs
@@ -48,8 +48,8 @@
 # matches nothing, a shard that holds no step; --plan only prints and is exempt), and 2 on a usage error or a failed `git diff` of --changed-from.
 # The skip report: with SUITE_SKIPS naming a file (`qargi` gives each suite command an empty one), the run appends one line per case that did not run,
 # `STEP COMMAND<TAB>TEXT`, and a last line `end` after the last step. TEXT is `TEST ID<TAB>REASON` for a skip of unittest (tests/hermetic.py) and, for every
-# line of the step's log that holds the word skip in any letter case, that line. A step of a phase the run did not start (a failed phase stopped it) is one
-# line (one for each step, also with --repeat), `STEP COMMAND<TAB>not run: phase P was not started (phase F failed)`, before `end`. A run that was cut off, or could not write a line, leaves no `end`. The report
+# line of the step's log that holds the word skip (any case), that line, but not the name of a passing case. A step of a phase the run
+# did not start is one line (one for each step, also with --repeat), `STEP COMMAND<TAB>not run: phase P was not started (phase F failed)`, before `end`. A run that was cut off, or could not write a line, leaves no `end`. The report
 # never changes the result, and no step sees the file: each has one of its own.
 set -u
 # hermetic: nothing of the caller's cloud binding or qargi setup reaches the tests
@@ -405,13 +405,15 @@ keep_log() {   # copies a failed step's log where it stays after the run; prints
 # left out of the skip report: unittest's count when the step's own report has those cases, and the conformance runners' counts (they differ by host);
 # the run's directory is written TMP
 SKIP_COUNTS='# [0-9]+ ok, [0-9]+ skipped, [0-9]+ not ok|# sandbox skips \([0-9]+\):( [A-Z][0-9]+)+|conformance: [a-z0-9-]+: [0-9]+ ok, [0-9]+ FAIL, [0-9]+ skip'
+# nor is a passing case whose own name holds the word, `ok   NAME` or unittest's verbose line. A case left out is `ok   (...)`, `ok NAME # skip` or `ok NAME (skip: ...)`
+SKIP_PASSED='/^ok +[^ (]/ && !/# *[Ss][Kk][Ii][Pp]|[(][Ss][Kk][Ii][Pp][a-z]*:/ { next } /^test_[A-Za-z0-9_]+ [(][A-Za-z0-9_.]+[)] [.][.][.] ok$/ { next } { print }'
 skips_cut=0
 merge_skips() {
   [ -n "$SKIPS" ] || return 0
   local own=$WORK/out/$1.skips n
   n=$(wc -l < "$own") && {
     cat "$own"
-    LC_ALL=C grep -ai skip "$WORK/out/$1.log" | LC_ALL=C grep -avxE "(OK|FAILED) \((.*, )?skipped=$n(, .*)?\)|$SKIP_COUNTS"
+    LC_ALL=C grep -ai skip "$WORK/out/$1.log" | LC_ALL=C grep -avxE "(OK|FAILED) \((.*, )?skipped=$n(, .*)?\)|$SKIP_COUNTS" | LC_ALL=C awk "$SKIP_PASSED"
   } | LC_ALL=C tr -d '\000-\010\013-\037\177' | STEP=${s_cmd[${it_step[$1]}]} DIR=$WORK awk '{
     line = ""
     while ((at = index($0, ENVIRON["DIR"])) > 0) {

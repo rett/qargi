@@ -1329,7 +1329,7 @@ if [ "$(id -u)" != 0 ]; then
   { [ "$rc" = 2 ] && grep -qF 'codex member runs that share the sign-in run one at a time and an unlocked run is never started: the lock file ~/.codex-members/.qargi-run.lock cannot be made or opened (Permission denied)' <<<"$out" \
     && [ ! -e "$OUT/transcript" ] && [ "$(jq -r .outcome "$RUN/dispatch.json")" = refused ] && [ ! -e "$LOCKF" ] && [ ! -e "$RUN/home/.codex/auth.json" ]; } \
     && ok "a members' directory that cannot be written: the run is refused (exit 2) with the reason, and no member is started without the lock" || no "lock not writable: rc=$rc $out"
-else ok "a members' directory that cannot be written: skipped (running as root, a mode does not refuse the write)"; fi
+else ok "(running as root, a mode does not refuse the write: the members' directory that cannot be written is skipped)"; fi
 # the sign-in is checked again when the lock is taken: the file can be swapped during the wait
 rm -f "$T/hold-go" "$T/hold-ready" "$T/sw1.rc" "$T/sw2.rc"; echo hold > "$T/codex-mode"
 prep "$T/r" sw1; task; SW1=$RUN; prep "$T/r" sw2; task; SW2=$RUN

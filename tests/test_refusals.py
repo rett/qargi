@@ -480,6 +480,42 @@ def sh(script, **env):
     return r.returncode, r.stdout, r.stderr
 
 
+class Shell:
+    """As sh(), for a script that runs for many environments: lib.sh and SETUP are read once, and each run is a subshell of that state, so
+    nothing one run sets is seen by the next."""
+    LOOP = """
+        while IFS= read -r -d '' _dir; do
+            (
+                while IFS= read -r -d '' _line; do export "$_line"; done < "$_dir/env"
+                unset _line
+                eval "$_script"
+            ) < /dev/null > "$_dir/out" 2> "$_dir/err"
+            echo $?
+        done
+    """
+
+    def __init__(self, test, setup, script):
+        self.dir = tempfile.mkdtemp(prefix="shell.")
+        self.p = subprocess.Popen(["bash", "-c", 'set -u; . "$1/lib.sh"; _script=$2; shift 2\n' + setup + self.LOOP, "bash", LIB, script],
+                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE, universal_newlines=True, cwd=tempfile.gettempdir())
+        test.addCleanup(self.close)
+
+    def close(self):
+        self.p.stdin.close()
+        self.p.wait()
+        self.p.stdout.close()
+        shutil.rmtree(self.dir, True)
+
+    def run(self, **env):
+        with open(os.path.join(self.dir, "env"), "w") as f:
+            f.write("".join("%s=%s\0" % kv for kv in env.items()))
+        self.p.stdin.write(self.dir + "\0")
+        self.p.stdin.flush()
+        rc = int(self.p.stdout.readline())
+        with open(os.path.join(self.dir, "out")) as out, open(os.path.join(self.dir, "err")) as err:
+            return rc, out.read(), err.read()
+
+
 def contract(err):
     """The JSON object of the contract line in a standard error text."""
     lines = [l for l in err.split("\n") if l.startswith("qargi-refusal/1 ")]
@@ -499,15 +535,20 @@ def combined_state(head, results, state=None, total=None):
 
 
 class TheShellHelpers(unittest.TestCase):
-    def release_helper(self, script, **env):
-        """Load only the PR helpers, without running a release command."""
+    @staticmethod
+    def helpers():
+        """Only the PR helpers, without running a release command."""
         with open(os.path.join(LIB, "release.sh")) as f:
             source = f.read()
-        helpers = source[source.index("PR_TOOL="):source.index("pr_checks_print()")]
-        return sh('. "$QARGI_TOOL/lib/gitflow.sh"\n' + helpers + '''
+        return '. "$QARGI_TOOL/lib/gitflow.sh"\n' + source[source.index("PR_TOOL="):source.index("pr_checks_print()")] + "\n"
+
+    SCOPE = """
             set -eo pipefail
             VER=1.0.0 HOTFIX='' BR=release/1.0.0 PR_REPO=github.com/acme/demo h=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
-            ''' + script, **env)
+            """
+
+    def release_helper(self, script, **env):
+        return sh(self.helpers() + self.SCOPE + script, **env)
 
     def test_hosted_ref_read_and_decoder_must_both_succeed(self):
         script = '''
@@ -728,10 +769,12 @@ class TheShellHelpers(unittest.TestCase):
         with open(remote, "w") as f:
             json.dump({"sha": head, "result": "pass", "remote": {"principal": "qargi-b"}}, f)
 
+        shell = Shell(self, self.helpers(), self.SCOPE + script)
+
         def run(phase, state, given=words, why="", asked=None, seen=None, record=head + " pass", tree="", master="", files="", recfile=local):
             line = state + (": " + why if why else "")
-            return self.release_helper(script, PHASE=phase, STATE=state, WHY=why, WORDS=given, RECORD=record, TREE=tree, MASTER=master, HEAD_FILES=files, RECFILE=recfile,
-                                       FOR=line if asked is None else asked, SEEN=line if seen is None else seen)
+            return shell.run(PHASE=phase, STATE=state, WHY=why, WORDS=given, RECORD=record, TREE=tree, MASTER=master, HEAD_FILES=files, RECFILE=recfile,
+                             FOR=line if asked is None else asked, SEEN=line if seen is None else seen)
 
         def refused(result, phase, state, *texts):
             rc, out, err = result

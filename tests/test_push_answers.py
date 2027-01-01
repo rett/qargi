@@ -301,11 +301,20 @@ sys.exit(r.returncode)
 
 class Verbs(unittest.TestCase):
 
+    made = None   # (the directory, its template, a copy of it after `project init`): the stored answers hold the path, so each test gets the same one
+
     def setUp(self):
-        self.t = tempfile.mkdtemp()
+        at = Verbs.made
+        self.t = at[0] if at else tempfile.mkdtemp()
         self.env = dict(os.environ, QARGI_CONF=os.path.join(self.t, "c"), QARGI_STATE=os.path.join(self.t, "s"), HOME=os.path.join(self.t, "h"), **GIT_ID)
-        os.makedirs(self.env["HOME"])
         self.member = dict(self.env, QARGI_MEMBER_RUN="1")
+        self.stored_path = os.path.join(self.t, "c", "projects", "demo.json")
+        if at:
+            os.rename(self.t, os.path.join(tempfile.mkdtemp(), "used"))
+            shutil.copytree(at[2], self.t, symlinks=True)
+            self.template = json.loads(at[1])
+            return
+        os.makedirs(self.env["HOME"])
         tpl = self.q("project", "template", "demo")
         self.assertEqual(tpl.returncode, 0, tpl.stderr)
         self.template = json.loads(tpl.stdout)
@@ -313,7 +322,9 @@ class Verbs(unittest.TestCase):
         self.write(os.path.join(self.t, "a.json"), self.template)
         r = self.q("project", "init", "demo", "--answers", os.path.join(self.t, "a.json"))
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.stored_path = os.path.join(self.t, "c", "projects", "demo.json")
+        kept = os.path.join(tempfile.mkdtemp(), "kept")
+        shutil.copytree(self.t, kept, symlinks=True)
+        Verbs.made = (self.t, json.dumps(self.template), kept)
 
     def q(self, *args, env=None, tool=QARGI):
         return subprocess.run([tool] + list(args), cwd=self.t, env=env or self.env, capture_output=True, text=True, stdin=subprocess.DEVNULL)

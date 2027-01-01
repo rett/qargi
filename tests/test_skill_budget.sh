@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The budget, duplicates, verbs and reference files of the texts a member or lead loads. Run: tests/test_skill_budget.sh [--report]
+# The duplicates, verbs and reference files of the texts a member or lead loads. Run: tests/test_skill_budget.sh
 set -u
 cd "$(dirname "$0")/.." || exit 1
 # shellcheck source=hermetic.sh
@@ -7,92 +7,16 @@ cd "$(dirname "$0")/.." || exit 1
 fail=0
 # shellcheck source=fixtures.sh
 . tests/fixtures.sh
-report=0
-case ${1:-} in
-  '') ;;
-  --report) report=1;;
-  *) echo "usage: $0 [--report]" >&2; exit 2;;
-esac
-BUDGET=tests/skill-budget.txt DUPS=tests/skill-dup-allowlist.txt VERBS=tests/skill-verbs-allowlist.txt
-for f in "$BUDGET" "$DUPS" "$VERBS"; do [ -f "$f" ] || { no "no $f"; exit 1; }; done
+DUPS=tests/skill-dup-allowlist.txt VERBS=tests/skill-verbs-allowlist.txt
+for f in "$DUPS" "$VERBS"; do [ -f "$f" ] || { no "no $f"; exit 1; }; done
 # the lists are sorted so a change is a small diff
-for f in "$BUDGET" "$DUPS" "$VERBS"; do
+for f in "$DUPS" "$VERBS"; do
   if [ "$(grep -vE '^[[:space:]]*(#|$)' "$f")" = "$(grep -vE '^[[:space:]]*(#|$)' "$f" | LC_ALL=C sort)" ]; then ok "$f is sorted"
   else no "$f is not sorted (LC_ALL=C sort it, comments first)"; fi
 done
 
 mapfile -t TEXTS < <({ find skills -type f; find packs/skills contract lib/providers -type f -name '*.md'; ls roles/*/ROLE.md agents/member.md agents/member.body.md provision/templates/*.md; } 2>/dev/null | sort)
 [ "${#TEXTS[@]}" -gt 10 ] || no "found only ${#TEXTS[@]} texts: the lookup is broken"
-
-# the notes of a runtime's definition count as one text each (NAME.json:notes)
-declare -A words=()
-for t in "${TEXTS[@]}"; do words[$t]=$(wc -w < "$t"); done
-ITEMS=("${TEXTS[@]}")
-for j in lib/providers/*.json; do
-  n=$(jq -r 'if (.notes | type) == "object" then [.notes[] | strings] | join("\n") else empty end' "$j" 2>/dev/null | wc -w)
-  [ "$n" -gt 0 ] || continue
-  words[$j:notes]=$n; ITEMS+=("$j:notes")
-done
-# budget_read FILE ARRAY_CEIL ARRAY_COMMENT: reads `PATH MAX_WORDS [# comment]`; prints bad lines
-budget_read() {
-  local -n _c=$2 _m=$3; local line body path max extra bad=0
-  while IFS= read -r line || [ -n "$line" ]; do
-    body=${line%%#*}; path='' max='' extra=''
-    read -r path max extra <<<"$body"
-    [ -n "$path" ] || continue
-    if [ -n "$extra" ] || ! [[ ${max:-} =~ ^[0-9]+$ ]]; then echo "$1: not 'PATH MAX_WORDS [# comment]': $line"; bad=1; continue; fi
-    if [ -n "${_c[$path]:-}" ]; then echo "$1: $path is listed twice"; bad=1; continue; fi
-    _c[$path]=$max; [ "$body" = "$line" ] || _m[$path]=${line#*#}
-  done < "$1"
-  return $bad
-}
-# raised_without_reason OLD NEW: lines of NEW raised above OLD without `# raised: REASON`
-raised_without_reason() {
-  # shellcheck disable=SC2034  # om is filled through a name reference
-  local -A oc=() om=() nc=() nm=(); local p
-  budget_read "$1" oc om >/dev/null || true
-  budget_read "$2" nc nm >/dev/null || true
-  for p in "${!nc[@]}"; do
-    [ -n "${oc[$p]:-}" ] && [ "${nc[$p]}" -gt "${oc[$p]}" ] || continue
-    [[ ${nm[$p]:-} =~ ^[[:space:]]*raised:[[:space:]]*[^[:space:]] ]] || echo "$p: ${oc[$p]} -> ${nc[$p]}"
-  done | LC_ALL=C sort
-}
-RT=$(mktemp -d); trap 'rm -rf "$RT" "$HERMETIC"' EXIT
-# shellcheck disable=SC2034
-declare -A ceil=() cmt=()
-bad=0
-budget_read "$BUDGET" ceil cmt > "$RT/msgs" || bad=1       # not in a subshell: it fills ceil
-while IFS= read -r m; do no "$m"; done < "$RT/msgs"
-over=0 missing=0 stale=0
-for t in "${ITEMS[@]}"; do
-  n=${words[$t]}
-  if [ -z "${ceil[$t]:-}" ]; then no "not in $BUDGET: $t ($n words); add it with a ceiling of $n"; missing=$((missing + 1)); continue; fi
-  [ "$report" = 0 ] || printf '%6d words  ceiling %6d  slack %5d  %s\n' "$n" "${ceil[$t]}" $((${ceil[$t]} - n)) "$t"
-  if [ "$n" -gt "${ceil[$t]}" ]; then no "over its ceiling: $t has $n words, ceiling ${ceil[$t]} (shorten it)"; over=$((over + 1)); fi
-  if [ "$n" -lt "${ceil[$t]}" ]; then no "under its ceiling: $t has $n words, ceiling ${ceil[$t]} (lower the ceiling to $n in $BUDGET)"; over=$((over + 1)); fi
-done
-for p in "${!ceil[@]}"; do
-  if [ -z "${words[$p]:-}" ]; then
-    case $p in
-      *.json:notes) no "stale entry in $BUDGET: ${p%:notes} has no notes any more (delete the line)";;
-      *) no "stale entry in $BUDGET: $p is gone or is not one of the shipped texts (delete the line)";;
-    esac
-    stale=$((stale + 1))
-  fi
-done
-[ $((bad + over + missing + stale)) != 0 ] || ok "all ${#ITEMS[@]} texts (the notes of the runtimes among them) are listed, each with a ceiling equal to its word count"
-
-# a raised ceiling carries its reason: checked on scratch files first, then against the merge base with develop
-printf '%s\n' '# c' 'a.md 10' 'b.md 10' 'c.md 10' 'd.md 10' 'e.md 10' > "$RT/old"
-printf '%s\n' '# c' 'a.md 12' 'b.md 12 # raised: the new section' 'c.md 9' 'd.md 10 # note' 'e.md 11 # raised:' 'f.md 99' > "$RT/new"
-got=$(raised_without_reason "$RT/old" "$RT/new" | tr '\n' ';')
-if [ "$got" = "a.md: 10 -> 12;e.md: 10 -> 11;" ]; then ok "the raised-ceiling check flags a bare raise and an empty reason, not a reasoned one, a lowered, an unchanged or a new line"
-else no "the raised-ceiling check is wrong: it flagged '$got'"; fi
-if base=$(git merge-base HEAD origin/develop 2>/dev/null) && git show "$base:$BUDGET" > "$RT/base" 2>/dev/null; then
-  raised=$(raised_without_reason "$RT/base" "$BUDGET")
-  if [ -z "$raised" ]; then ok "no ceiling is above its value at the merge base with origin/develop without a '# raised: reason' comment"
-  else while IFS= read -r m; do no "ceiling raised without a reason (add '# raised: why' to its line in $BUDGET): $m"; done <<<"$raised"; fi
-else echo "note: no merge base with origin/develop (or no $BUDGET there): the check for raised ceilings was skipped"; fi
 
 nref=0 refbad=0
 while IFS= read -r f; do

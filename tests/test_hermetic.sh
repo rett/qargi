@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 # The hermetic environment (hermetic.sh, hermetic.py), its lock helpers and the lint (hermetic_lint.py). Run: tests/test_hermetic.sh
 set -u
+PARTS="main corpus"   # corpus: the one case that runs both corpora of the conformance suite without the run's bytecode cache
+PART=${1:-all}
+[[ $# -le 1 && $PART =~ ^[a-z]+$ && " all $PARTS " == *" $PART "* ]] || { echo "usage: tests/test_hermetic.sh [all|${PARTS// /|}]" >&2; exit 2; }
+part() { [[ " $PARTS " == *" $1 "* ]] || { echo "unknown part $1 (PARTS: $PARTS)" >&2; exit 2; }; [ "$PART" = all ] || [ "$PART" = "$1" ]; }
 cd "$(dirname "$0")/.." || exit 1
 SRC=$PWD
 # shellcheck source=hermetic.sh
@@ -9,6 +13,16 @@ T=$(mktemp -d); fail=0
 trap 'rm -rf "$T" "$HERMETIC"' EXIT
 # shellcheck source=fixtures.sh
 . tests/fixtures.sh
+
+conformance_leaves_no_bytecode() { # NAME
+  rm -rf "$T/pyc"; copy_tool "$SRC" "$T/pyc" bin lib tests agents; find "$T/pyc" -name __pycache__ -prune -exec rm -rf {} +
+  (cd "$T/pyc" && bash lib/conformance/run.sh "$1" >"$T/conf-$1.txt" 2>&1)
+  [ "$(find "$T/pyc/lib" -name '*.pyc' | wc -l)" = 0 ] && grep -q '^ok' "$T/conf-$1.txt" && ok "no bytecode: the conformance suite of the shipped runtime $1 writes no __pycache__ under lib/" \
+    || no "conformance bytecode: $(find "$T/pyc/lib" -name '*.pyc' | head -3) $(grep -c '^FAIL' "$T/conf-$1.txt")"
+}
+if part corpus; then conformance_leaves_no_bytecode claude-code; fi
+[ "$PART" != corpus ] || exit $fail
+part main && conformance_leaves_no_bytecode claude-platform
 
 cat > "$T/probe.sh" <<EOF
 #!/usr/bin/env bash
@@ -317,20 +331,17 @@ rm -rf "$T/pyc"; copy_tool "$SRC" "$T/pyc" bin lib tests; find "$T/pyc" -name __
 out=$(cd / && env -i PATH="${PATH#"$HERMETIC/bin:"}" HOME="$T" PYTHONDONTWRITEBYTECODE=1 python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import hermetic, subprocess; subprocess.run(["python3", "-I", "-c", "import sys; sys.path.insert(0, sys.argv[2]); import help", "x", sys.argv[2]])' "$T/pyc/tests" "$T/pyc/lib" 2>&1)
 [ "$(find "$T/pyc" -name '*.pyc' | wc -l)" = 0 ] && ok "no bytecode: a python test (hermetic.py) and what it starts with python3 -I write no __pycache__" || no "hermetic.py bytecode: $(find "$T/pyc" -name '*.pyc' | head -3) $out"
 
-rm -rf "$T/pyc"; copy_tool "$SRC" "$T/pyc" bin lib tests agents; find "$T/pyc" -name __pycache__ -prune -exec rm -rf {} +
-for p in claude-code claude-platform; do (cd "$T/pyc" && bash lib/conformance/run.sh "$p" >"$T/conf-$p.txt" 2>&1); done
-[ "$(find "$T/pyc/lib" -name '*.pyc' | wc -l)" = 0 ] && grep -q '^ok' "$T/conf-claude-code.txt" && ok "no bytecode: the conformance suite of the shipped runtimes writes no __pycache__ under lib/" || no "conformance bytecode: $(find "$T/pyc/lib" -name '*.pyc' | head -3) $(grep -c '^FAIL' "$T"/conf-*.txt)"
-
 lint=$(python3 -I tests/hermetic_lint.py tests 2>&1); rc=$?
 [ "$rc" = 0 ] && [ -z "$lint" ] && ok "lint: no test file breaks a rule" || no "lint of the tests: $lint"
 lint=$(python3 -I tests/hermetic_lint.py tests/fixtures/hermetic-lint 2>&1)
 for want in test_nosource.sh:source test_py.py:source test_tmp.sh:tmp test_pgrep.sh:pgrep test_sleep.sh:sleep test_py.py:sleep test_rm.sh:rm \
-            test_port.sh:port test_lock.sh:lock test_clock.sh:clock test_py.py:clock test_absent.sh:absent; do
+            test_port.sh:port test_lock.sh:lock test_clock.sh:clock test_py.py:clock test_absent.sh:absent test_skip.sh:skip; do
   grep -q "^${want%%:*}:[0-9]*: ${want##*:}:" <<<"$lint" && ok "lint: ${want%%:*} breaks rule ${want##*:}" || no "lint misses ${want%%:*} / ${want##*:}: $lint"
 done
 [ "$(grep -c '^test_tmp.sh:' <<<"$lint")" = 3 ] && [ "$(grep -c '^test_pgrep.sh:' <<<"$lint")" = 3 ] && [ "$(grep -c '^test_rm.sh:' <<<"$lint")" = 3 ] \
   && ok "lint: each line of a sample is found (three shared places, three ways to kill by pattern, three directories not made by the test)" || no "lint: lines found: $lint"
 [ "$(grep -c '^test_absent.sh:' <<<"$lint")" = 7 ] && ok "lint: each of the seven short absent tokens of a sample is found (! grep, && no, a count of 0, an empty capture, one alternative of a pattern)" || no "lint: absent lines found: $lint"
+[ "$(grep -c '^test_skip.sh:' <<<"$lint")" = 2 ] && ok "lint: a case left out that is not in parentheses is found, and neither one that is nor the name of a passing case" || no "lint: skip lines found: $lint"
 # SLEEP stands for the word, so this file holds no wait of its own for the lint to read
 mkdir -p "$T/lintsleep"
 sed 's/SLEEP/sleep/g' > "$T/lintsleep/test_closed.sh" <<'EOF'

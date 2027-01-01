@@ -2,6 +2,7 @@
 """`qargi review check` accepts no red, missing or skipped check as a finished task. Offline. Run: python3 tests/test_review_check_red.py"""
 import hermetic  # first: scrubs the caller's environment
 import json, os, shutil, subprocess, sys, tempfile, unittest
+import forked
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CHECK = os.path.join(ROOT, "lib", "review_check.py")
@@ -65,7 +66,7 @@ class RedCheck(unittest.TestCase):
         shutil.copytree(self.patches, os.path.join(out, "patches"))
         with open(os.path.join(out, "manifest.json"), "w") as f:
             json.dump(man, f)
-        r = subprocess.run([sys.executable, "-I", CHECK, out], capture_output=True, text=True)
+        r = forked.run(CHECK, out)
         return r.returncode, r.stdout + r.stderr
 
     def test_green_manifest_passes(self):
@@ -262,7 +263,7 @@ class SecretScanGate(unittest.TestCase):
             if value is not None:
                 with open(os.path.join(run, name), "w") as f:
                     f.write(value + "\n")
-        r = subprocess.run([sys.executable, "-I", CHECK, out], capture_output=True, text=True)
+        r = forked.run(CHECK, out)
         return r.returncode, r.stdout + r.stderr
 
     def scanned(self, gate=None):
@@ -354,13 +355,13 @@ class SecretScanGate(unittest.TestCase):
         os.makedirs(out)
         with open(os.path.join(out, "manifest.json"), "w") as f:
             json.dump(man, f)
-        r = subprocess.run([sys.executable, "-I", CHECK, out, "--allow-empty"], capture_output=True, text=True)
+        r = forked.run(CHECK, out, "--allow-empty")
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
         self.assertIn("with no secret-scan gate in gates[]", r.stdout)
         man["gates"].append(dict(self.PASS))
         with open(os.path.join(out, "manifest.json"), "w") as f:
             json.dump(man, f)
-        r = subprocess.run([sys.executable, "-I", CHECK, out, "--allow-empty"], capture_output=True, text=True)
+        r = forked.run(CHECK, out, "--allow-empty")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
     def test_read_only_runs_reject_patch_mail_even_when_blocked(self):
@@ -418,7 +419,7 @@ class SecretScanGate(unittest.TestCase):
                         json.dump({"secret_scan": record} if record else {}, f)
                     with open(os.path.join(out, "report.md"), "w") as f:
                         f.write("# Findings\nSECRET_SCAN=%s\n# Checked\n%s\nverdict: accept\n" % (passed, quote))
-                    r = subprocess.run([sys.executable, "-I", CHECK, out, "--lead"], capture_output=True, text=True)
+                    r = forked.run(CHECK, out, "--lead")
                     self.assertEqual(r.returncode, expected, r.stdout + r.stderr)
                     self.assertIn("FAIL" if expected else "OK report-only run", r.stdout)
 
@@ -435,7 +436,7 @@ class SecretScanGate(unittest.TestCase):
                 with self.subTest(quote=quote):
                     with open(os.path.join(out, "report.md"), "w") as f:
                         f.write("# Findings\nNone\n# Checked\n%s\nverdict: accept\n" % quote)
-                    r = subprocess.run([sys.executable, "-I", CHECK, out, "--lead"], capture_output=True, text=True)
+                    r = forked.run(CHECK, out, "--lead")
                     self.assertEqual(r.returncode, expected, r.stdout + r.stderr)
 
     def test_the_contracts_example_manifest_reports_a_green_scan(self):
@@ -493,8 +494,7 @@ class DoneProof(unittest.TestCase):
             with open(os.path.join(state, "local-runs.jsonl"), "w") as f:
                 f.write(json.dumps({"run": run, "class": registered}) + "\n")
         empty = not (commits or report) if empty is None else empty
-        r = subprocess.run([sys.executable, "-I", CHECK, out] + (["--allow-empty"] if empty else []), capture_output=True, text=True,
-                           env=dict(os.environ, QARGI_STATE=state))
+        r = forked.run(CHECK, out, *(["--allow-empty"] if empty else []), env=dict(os.environ, QARGI_STATE=state))
         return r.returncode, r.stdout + r.stderr
 
     def refused(self, rc, out, what):
@@ -644,7 +644,7 @@ class SeriesRescan(unittest.TestCase):
                "gates": [dict(SCAN_PASS)], "commits": [commit], "scope": [], "touched_paths": []}
         with open(os.path.join(out, "manifest.json"), "w") as f:
             json.dump(man, f)
-        r = subprocess.run([sys.executable, "-I", CHECK, out], capture_output=True, text=True, env=env)
+        r = forked.run(CHECK, out, env=env)
         return r.returncode, r.stdout + r.stderr
 
     def test_a_clean_series_is_scanned_and_passes(self):
@@ -679,7 +679,7 @@ class SeriesRescan(unittest.TestCase):
         with open(os.path.join(out, "manifest.json"), "w") as f:
             json.dump({"status": "DONE", "done": {"command": "true", "exit_code": 0}, "gates": [dict(SCAN_PASS)], "commits": [self.keyed_commit],
                        "scope": [], "touched_paths": []}, f)
-        r = subprocess.run([sys.executable, "-I", CHECK, out], capture_output=True, text=True)
+        r = forked.run(CHECK, out)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn("is not beside a run qargi local prepare made (no RUN/refs.before), so this check runs no secret scan", r.stdout)
 

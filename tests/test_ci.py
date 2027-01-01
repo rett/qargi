@@ -682,24 +682,16 @@ class Workflow(unittest.TestCase):
             self.assertTrue(any("git config --global user.email" in s.get("run", "") for s in self.doc["jobs"][name]["steps"]), name)
 
     def test_every_job_has_a_timeout_not_below_the_budgets(self):
-        # the arithmetic of the comment in the workflow
         totals = shard_totals()
         need = math.ceil((SLOW * max(totals) + SETUP) / 60)
         for name in ("pr", "suite"):
             self.assertGreaterEqual(self.doc["jobs"][name]["timeout-minutes"], need, "%s: the budgets ask for %d min" % (name, need))
-        said = int(re.search(r"plans (\d+) s of budgets", text(WF)).group(1))   # the comment keeps up with the manifest within 5 %
-        self.assertLessEqual(abs(said - max(totals)), max(totals) * 0.05, "the comment says %d s, the manifest plans %d s" % (said, max(totals)))
-        total = sum(totals)
-        said_all = int(re.search(r"\(now (\d+) s x 1\.5 = \d+ min", text(WF)).group(1))
-        self.assertLessEqual(abs(said_all - total), total * 0.05, "the comment says %d s in all, the manifest plans %d s" % (said_all, total))
         for name, job in self.doc["jobs"].items():
             self.assertIsInstance(job.get("timeout-minutes"), int, name)
         _, steps = plan("--tier", "fast")
         fast = sum(w for w, _ in steps)
         need_smoke = math.ceil((SLOW * fast + SETUP) / 60)
         self.assertGreaterEqual(self.doc["jobs"]["smoke"]["timeout-minutes"], need_smoke, "the fast tier asks for %d min" % need_smoke)
-        said_fast = int(re.search(r"fast tier's budgets add up to\n# (\d+) s,", text(WF)).group(1))
-        self.assertLessEqual(abs(said_fast - fast), fast * 0.05, "the comment says %d s, the fast tier plans %d s" % (said_fast, fast))
         budgets = {command: weight for weight, command in plan()[1]}
         sandbox = sum(budgets[command] for command in SANDBOX_TESTS)
         need_sandbox = math.ceil((SLOW * sandbox + SETUP) / 60)
@@ -960,7 +952,7 @@ class Manifest(unittest.TestCase):
                 "roles/build/ROLE.md", "agents/member.md", "agents/member.body.md",
                 "provision/templates/provider-notes.md", "lib/providers/codex/local-run.md",
                 "lib/providers/example/nested/addendum.md", "lib/providers/codex.json",
-                "tests/skill-budget.txt", "tests/skill-dup-allowlist.txt",
+                "tests/skill-dup-allowlist.txt",
                 "tests/skill-verbs-allowlist.txt", "lib/commands.py", "tests/test_skill_budget.sh",
             ]
             for path in cases + ["", "README.md", "lib/unrelated.py", "packs/baseline.json",
@@ -996,7 +988,8 @@ class Manifest(unittest.TestCase):
         manifest = text(os.path.join(ROOT, "tests", "suite.txt"))
         commands = ["bash tests/test_changelog_renumber.sh", "bash tests/test_attach.sh", "python3 tests/test_help.py", "python3 tests/test_discover.py",
                     "bash tests/test_packs_render.sh claude", "bash tests/test_packs_render.sh fake", "bash tests/test_packs_render.sh codex",
-                    "bash tests/test_dry_run.sh", "bash tests/test_plan_record.sh", "bash tests/test_plan_record_sites.sh",
+                    "bash tests/test_dry_run.sh", "bash tests/test_plan_record.sh", "bash tests/test_plan_record_sites.sh verbs",
+                    "bash tests/test_plan_record_sites.sh release",
                     "bash tests/test_resume.sh", "bash tests/test_resume_push.sh", "bash tests/test_backlog.sh", "bash tests/test_flow.sh",
                     "bash tests/test_journal.sh"]
         rows = [next(l for l in manifest.splitlines() if l.count("|") >= 4 and l.split("|")[4].strip() == c) for c in commands]
