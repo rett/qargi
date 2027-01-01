@@ -169,30 +169,30 @@ def find_python(home):
 
 
 def preflight(place):
+    """([a check of the doctor that failed], the doctor, the lines that explain a sandbox that cannot be set up, or None)"""
     import doctor as D
     import gate_sandbox as GS
     import member_sandbox as MS
+    import sandbox_help as SH
     fault = GS.path_fault(os.environ.get("PATH"))  # first, since the checks below start programs from there
     if fault:
         return [D.check("path", "fail", "the PATH entry %s: the tree under test could supply the shell or a tool" % fault,
-                        ["fix: start qargi try with a PATH without it (`env PATH=... qargi try`)"])], D
+                        ["fix: start qargi try with a PATH without it (`env PATH=... qargi try`)"])], D, None
     rows = [D.check_tools(), D.check_git(), D.check_gitleaks()]
     for name in ("jq", "ssh-keygen"):
         if not shutil.which(name):
-            rows.append(D.check(name, "fail", "%s is not on PATH" % name, ["fix: make bootstrap in the checkout of qargi installs it"]))
+            rows.append(D.check(name, "fail", "%s is not on PATH" % name, ["fix: install it with your package manager"]))
     if not find_python(place.home):
         rows.append(D.check("python", "fail", "no python3 on PATH or in /usr/bin is a native program outside your home directory, and the sandbox of a member hides that directory",
                             ["fix: install the python3 of your distribution"]))
-    boxes = D.check_sandbox()[:2]
-    rows += boxes
-    if all(b["status"] == "ok" for b in boxes):
+    boxed = SH.problem()
+    if not boxed:
         with open(os.path.join(PREPARED, "stand-in.json"), encoding="utf-8") as f:
             shape = json.load(f)["dispatch"]["sandbox"]
         for kind, runtime in (("per_call", None), ("process", shape)):
             ok, why = MS.probe(kind, runtime)
             if not ok:
-                rows.append(D.check("member-sandbox", "fail", "the sandbox of a member cannot be set up here: %s" % D.clean(why, 1024),
-                                    ["fix: qargi doctor says more; there is no first task without the sandbox"]))
+                boxed = SH.block(*SH.explain(why, GS.find_bwrap()))
                 break
     masks = [os.path.realpath(p) for p in MS.allocation_roots()]
     for what, path in (("your home directory", place.home), ("the place of the throwaway directory", place.top)):
@@ -202,7 +202,7 @@ def preflight(place):
             break
     if any(below(place.top, d) for d in place.data):
         rows.append(D.check("place", "fail", "%s is inside a data directory of qargi" % place.top, ["fix: set XDG_CACHE_HOME to a directory outside it"]))
-    return [r for r in rows if r["status"] != "ok"], D
+    return [r for r in rows if r["status"] != "ok"], D, boxed
 
 
 class Try:
@@ -386,10 +386,13 @@ class Try:
 
 
 def first_task(place):
-    failed, doctor = preflight(place)
+    failed, doctor, boxed = preflight(place)
     if failed:
         say(doctor.render(failed))
-        raise Stop("this machine cannot do the first task as it is, for the reason%s above. Nothing was made; there is no mode without the sandbox or the scan" % ("s" if len(failed) > 1 else ""))
+    if boxed:
+        say("\n".join(["This machine does not let qargi set up its sandbox, so the first task cannot run yet.", *boxed]))
+    if failed or boxed:
+        raise Stop("nothing was made. Put right what is said above, then run qargi try again: no option leaves out the sandbox or the search for secrets")
     spec = importlib.util.spec_from_file_location("member", MEMBER)
     member = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(member)

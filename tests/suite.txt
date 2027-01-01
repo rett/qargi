@@ -1,6 +1,6 @@
 # The test suite: one step per line, run by tests/run.sh.
 #   tier | mode | timeout s | budget s | command | covers (optional)
-# tier: fast (the quick run, `--tier fast`, about a minute) or full (only in the whole run). mode: par (may run beside other
+# tier: fast (the quick run, `--tier fast`, about 12 minutes) or full (only in the whole run). mode: par (may run beside other
 # steps) or serial (runs alone after the pool). timeout: the step is stopped after this many seconds and fails. budget: the
 # seconds the step takes on the reference machine; a budget is the last recorded duration of the step on the reference machine,
 # rounded up by a tenth; the run reports a step that takes more than 1.5x its budget. covers: globs of the files the step tests,
@@ -532,6 +532,7 @@ full | par | 950 | 95 | bash tests/test_expect_tree.sh 3,6 | lib/feature.sh lib/
 full | par | 950 | 44 | bash tests/test_expect_tree.sh 1,7 | lib/feature.sh lib/gitflow.sh lib/commands.py
 # check-record/1, the exact-tree gate (docs/flow/gate.md): the sandbox and the record refs (a few seconds each), then the library, the independent verifier and the verbs, then the conformance suite (tests/conformance/check-record) against bin/qargi gate, one step for each group of fixtures; budgets measured at -j 4 on eight CPUs.
 fast | par | 300 | 5 | python3 tests/test_gate_sandbox.py | lib/gate_sandbox.py lib/doctor.py lib/gitleaks.py
+fast | par | 60 | 1 | python3 tests/test_sandbox_help.py | lib/sandbox_help.py lib/gate_sandbox.py docs/install-and-upgrade/README.md
 fast | par | 300 | 12 | python3 tests/test_task_check.py | lib/task_check.py lib/done_words.py lib/gate.py lib/gate_sandbox.py docs/flow/task-check.md
 full | par | 300 | 45 | bash tests/test_task_check_release.sh | lib/task_check.py lib/release.sh lib/gitflow.sh lib/refusals.json
 full | par | 1000 | 280 | bash tests/test_review_done.sh | lib/task_check.py lib/review.sh lib/feature.sh lib/gitflow.sh lib/finish_request.sh lib/local.sh lib/project.sh

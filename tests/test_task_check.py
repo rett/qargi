@@ -218,7 +218,7 @@ class Verdicts(Base):
         self.assertEqual(self.check(run, None, "--sandbox", "go@" + go), 0, self.said)
         self.assertEqual(self.record(done, box=go)["profile"], {"id": "go", "sha256": go})
         self.assertEqual(self.check(self.run_line(done="exit 1"), None, "--sandbox", "go@" + go), 1)
-        self.assertIn("the sandbox profile of this project is " + os.path.join(self.conf, "check-record", "profiles", "go.json"), self.said)
+        self.assertIn("the sandbox profile it ran in is " + os.path.join(self.conf, "check-record", "profiles", "go.json"), self.said)
 
     def test_another_profile_voids_a_fail_and_a_pass(self):
         fail_, pass_ = 'test "$WANTED" = yes', 'test -z "$WANTED"'
@@ -234,7 +234,8 @@ class Verdicts(Base):
         self.assertIn("is not the one the owner approved", self.said)
         self.assertEqual(self.check(self.run_line(done=fail_), None, "--sandbox", new, QARGI_BWRAP="/bin/false"), 3, self.said)
         self.assertNotIn("approved", self.said)
-        self.assertEqual(self.check(run, tip, QARGI_BWRAP="/bin/false"), 0, self.said)  # back to the first: its verdicts count again
+        self.assertEqual(self.check(run, tip, QARGI_BWRAP="/bin/false"), 1, self.said)  # back to the built-in one: the fail counts there too, against its pass
+        self.assertIn("it failed in the sandbox profile mine: a change to a profile built into qargi (now terminal) gives no second run", self.said)
 
     def test_a_fail_stands_between_the_built_in_profiles(self):
         done = "! python3 -c 'import pty; pty.openpty()' 2>/dev/null"
@@ -243,7 +244,7 @@ class Verdicts(Base):
         status = lambda box: subprocess.run([*[x if x != "run" else "status" for x in self.argv(run)], "--sandbox", box], env=self.env, capture_output=True, text=True).returncode
         for spec, more in ((("--run", run), ()), (("--done", done), ("--branch", "agent/x"))):
             self.assertEqual(self.check(run if spec[0] == "--run" else "", None, "--sandbox", "default", *more, *(spec if spec[0] == "--done" else ()), QARGI_BWRAP="/bin/false"), 1, self.said)
-            self.assertIn("it failed in the sandbox profile terminal: a change between the profiles built into qargi (now default) gives no second run", self.said)
+            self.assertIn("it failed in the sandbox profile terminal: a change to a profile built into qargi (now default) gives no second run", self.said)
         self.assertEqual((status("default"), status("terminal")), (1, 1))
         repo, default = T.GA.Repo(self.repo), T.Box("default")
         gate = lambda: [f[0] for f in T.problems(repo, self.base, self.tip, "agent/x", "app", default)]
@@ -257,6 +258,20 @@ class Verdicts(Base):
         self.assertEqual(self.check(run, None, "--sandbox", "default"), 1, self.said)
         self.assertEqual(self.check(run, None, "--sandbox", own, QARGI_BWRAP="/bin/false"), 3, self.said)  # the owner approved it: a run of its own
         self.assertEqual(self.check(run, self.commit("a fix", {"tracked.txt": "fixed\n"}), "--sandbox", "default"), 0, self.said)
+
+    def test_a_fail_in_a_profile_of_your_own_stands_in_a_built_in_one(self):
+        done = 'test -z "$WANTED"'
+        own = "own@" + self.profile("own", env={"pass": [], "set": [{"name": "WANTED", "value": "yes"}]})
+        run = self.run_line(done=done)
+        self.assertEqual(self.check(run, None, "--sandbox", own), 1, self.said)
+        repo = T.GA.Repo(self.repo)
+        for name in ("terminal", "default"):
+            self.assertEqual(self.check(run, None, "--sandbox", name), 1, self.said)
+            self.assertIn("it failed in the sandbox profile own: a change to a profile built into qargi (now %s) gives no second run" % name, self.said)
+            self.assertIsNone(self.record(done, box=T.Box(name).sha))
+            with unittest.mock.patch.dict(os.environ, self.env):
+                self.assertEqual([f[0] for f in T.problems(repo, self.base, self.tip, "agent/x", "app", T.Box(name))], ["failed"])
+        self.assertEqual(self.check(run, self.commit("a fix", {"tracked.txt": "fixed\n"})), 0, self.said)
 
     def test_files_of_the_check_that_the_series_changed_are_named(self):
         self.assertEqual(self.check(self.run_line(done="bash ./tests/check.sh && test -s tracked.txt")), 0, self.said)
@@ -505,7 +520,7 @@ class Merge(Base):
                       self.whys[0])
         self.verdict(self.tip, "make a", "fail", ("mine", mine))
         self.assertEqual(self.gate("agent/x", "agent/x", "develop", "--sandbox", "mine@" + mine), [("failed", run, "agent/x")])
-        self.assertEqual(self.gate(), [])
+        self.assertEqual(self.gate(), [("failed", run, "agent/x")])
 
     def test_another_name_a_hand_merge_and_a_checked_fix(self):
         run = self.run_line(done="make a", cleaned="2026-01-01T00:00:00Z", **self.applied())

@@ -5,6 +5,7 @@ set -eu
 
 here=$(cd "$(dirname "$0")" && pwd -P)
 commas() { local out='' x; for x in "$@"; do out="${out:+$out, }$x"; done; printf '%s' "$out"; }
+sandbox() { python3 -I -B "$here/lib/sandbox_help.py"; }
 scanner() { python3 -I -B "$here/lib/gitleaks.py" "$@"; }
 python_ok() { python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))' 2>/dev/null; }
 # prints the lines that install TOOL..., never runs them; the packages are words of the Makefile's bootstrap line, so there is one list
@@ -55,9 +56,10 @@ how_to_install() {
   if python_ok; then scanner lines | sed '/^export PATH=/d; s/^/    /'
   else echo "    (run this again once python3 is here: it prints them)"; fi
 }
-# ~/.local/bin, where the scanner lines put gitleaks, counts before it is on PATH
+# ~/.local/bin, where the scanner lines put gitleaks, counts before it is on PATH. Sets lacks (a tool is missing) and boxless (the sandbox fails).
 checks() {
   local t v why hidden='' ok=() miss=()
+  lacks='' boxless=''
   for t in git jq python3 flock setsid timeout cmp ssh-keygen bwrap gitleaks; do
     if [ "$t" = python3 ] && command -v python3 >/dev/null 2>&1 && ! python_ok; then miss+=("python3 (3.11 or newer)")
     elif [ "$t" = gitleaks ] && python_ok; then
@@ -70,9 +72,15 @@ checks() {
       miss+=("git (2.36 or newer; $v is here)")
     else ok+=("$t"); fi
   done
+  if [[ " ${ok[*]} " == *" bwrap "* ]] && python_ok && ! why=$(sandbox); then boxless=${why:-  the sandbox could not be looked at}; fi
   [ -z "${1:-}" ] || { echo "checking this machine"; echo "  ok       $(commas "${ok[@]}")"; }
   [ -z "$hidden" ] || printf '%s\n' "$hidden" '    export PATH="$HOME/.local/bin:$PATH"'
+  if [ -n "$boxless" ]; then
+    echo "this machine does not let qargi set up its sandbox, so no task can be checked or merged here yet; what only reads or plans works"
+    printf '%s\n' "$boxless"
+  fi
   [ ${#miss[@]} -gt 0 ] || return 0
+  lacks=1
   echo "  missing  $(commas "${miss[@]}")"
   how_to_install "${miss[@]}"
 }
@@ -87,7 +95,7 @@ usage: install.sh --user|--project DIR [--runtime NAME] [--copy] [--force] [--ve
   --force         replace a file or a link that is in the way and that the installer did not make
   --verbose       say more: each part installed and, with --dry-run, each compiled file
   --dry-run       write nothing: list every path that the same command without --dry-run would write or remove
-  --uninstall     remove what the installer wrote, and nothing else
+  --uninstall     remove what the installer wrote, and nothing else; it names what stays
   --help          show this text
 EOF
 }
@@ -97,7 +105,7 @@ python_ok || { { echo "qargi: install.sh needs python3 3.11 or newer; nothing wa
 tool_dirs="bin lib provision contract canon catalog roles methodologies packs skills agents examples man completions VERSION"
 skills="qargi-task qargi-project qargi-instances qargi-provision qargi-memory qargi-packs qargi-providers qargi-verify qargi-flow qargi-team qargi-session"
 proj='' mode='' copy='' force='' uninstall='' runtime='' dry='' verbose=''
-again=("$0" "$@")
+again=("$0" "$@") lacks='' boxless=''
 while [ $# -gt 0 ]; do
   case $1 in
     --user) mode=user; shift;;
@@ -203,6 +211,15 @@ read_state() {
     esac
   done <<<"$st"
 }
+stays() {
+  local d=${QARGI_HOME:-$HOME/.qargi} c=${XDG_CACHE_HOME:-$HOME/.cache}/qargi-try
+  echo "kept, because it is not the installer's:"
+  [ ! -d "$d" ] || echo "  $d    your data: what you told qargi about your projects, your packs, the log of your approvals"
+  ! ls "$liveconf"/projects/*.json >/dev/null 2>&1 || echo "  the files qargi setup wrote in your repositories, such as .claude/agents/worker.md and reviewer.md"
+  [ ! -d "$c" ] || echo "  $c    what qargi try made; to remove it: $here/bin/qargi try --clean"
+  [ ! -e "$HOME/.local/bin/gitleaks" ] || echo "  $HOME/.local/bin/gitleaks    you put it there"
+  echo "  $here    the files qargi is installed from"
+}
 no_record() {
   echo "qargi: no install manifest in $rdir${1:+ for $1}, so nothing is recorded to remove and nothing was removed (the manifests list every path an install wrote; without them your files cannot be told from ours)" >&2
   exit 1
@@ -248,6 +265,7 @@ if [ -n "$uninstall" ]; then
   fi
   # shellcheck disable=SC2086
   [ -z "$left" ] || echo "still installed$where: $(commas $left)"
+  [ -z "$last" ] || stays
   exit 0
 fi
 
@@ -379,7 +397,8 @@ printf '%s' "$plan" | records apply --conf "$liveconf" --kept "$livestate/instal
 
 # The guard is imported from lib/ on every tool call of a member, and python caches only what it imports. Compiled at each install, --project
 # too, a tool that is read-only afterwards never needs to write (python3 -I ignores PYTHONDONTWRITEBYTECODE).
-if ! python3 -I -m compileall -q "$src/lib" >/dev/null 2>&1; then
+keep=(); [ "$src" != "$here" ] || keep=(--record)
+if ! records compile --conf "$liveconf" --tool "$src" "${keep[@]}"; then
   echo "note: the bytecode of $src/lib was not compiled (the tool is read-only for you), so qargi __guard starts slower; once, as the owner: sudo python3 -I -m compileall -q $src/lib" >&2
 fi
 
@@ -416,11 +435,15 @@ if [ "$mode" = user ]; then
   checks "$verbose"
   case :$PATH: in
     *":$HOME/.local/bin:"*) ;;
-    *) echo "your PATH does not have ~/.local/bin yet; type this before the next command:"; echo '    export PATH="$HOME/.local/bin:$PATH"';;
+    *) echo "your PATH does not have ~/.local/bin yet; type this now, and add it to the start file of your shell (~/.bashrc for bash):"; echo '    export PATH="$HOME/.local/bin:$PATH"';;
   esac
 fi
-if [ -n "$runs" ]; then
+if [ -n "$lacks" ]; then
+  echo "next: install what is missing (above), then run this again: ${again[*]}"
+elif [ -n "$runs" ]; then
   echo "next: cd your-repository && qargi setup    (it shows a plan, and stores nothing before you approve it)"
+elif [ -n "$boxless" ]; then
+  echo "next: let the sandbox work (\"to do\" above), then run this again: ${again[*]}"
 else
   echo "next: qargi try    (a first task from start to end, which needs no agent program)"
 fi
