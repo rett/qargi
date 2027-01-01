@@ -1584,7 +1584,7 @@ out=$(PATH="$T/failshim:$PATH" FAIL_JQ=.tmpdir $DA review widen "$R42J" --scope 
 { [ $rc = 1 ] && grep -q "cannot tell whether this call is a member's" <<<"$out" && [ "$(jq -c --arg r "$(readlink -f "$R42J")" 'select(.run == $r) | .scope_widened // []' "$T/s/local-runs.jsonl")" = '[]' ]; } \
   && ok "and review widen refuses such a call, with nothing recorded" || no "widen on a failed read: rc=$rc $out"
 tmpd=$(jq -r --arg r "$(readlink -f "$R42J")" 'select(.run == $r) | .tmpdir' "$T/s/local-runs.jsonl"); mkdir -p "$tmpd"
-out=$(cd "$tmpd" && PATH="$T/failshim:$PATH" FAIL_READLINK="-m -- $tmpd" $DA review check "$R42J/out" 2>&1); rc=$?
+out=$(cd "$tmpd" && PATH="$T/failshim:$PATH" FAIL_READLINK="$tmpd" $DA review check "$R42J/out" 2>&1); rc=$?
 { [ $rc != 0 ] && grep -q "cannot tell whether this call is a member's" <<<"$out" && [ ! -e "$MK" ]; } \
   && ok "a check made in a TMP of the registry that cannot be resolved is refused, never taken for the lead's" || no "member_call readlink failure: rc=$rc $out"
 # and so is a check whose in-run test does not run: a python3 that exits 1 for it (as an import or runtime error does) was read as "not in a run" and the call

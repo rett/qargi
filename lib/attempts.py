@@ -88,10 +88,8 @@ def encode(value):
 
 
 def _pairs(pairs):
-    obj = {}
-    for key, value in pairs:
-        need(key not in obj, "duplicate JSON key")
-        obj[key] = value
+    obj = dict(pairs)
+    need(len(obj) == len(pairs), "duplicate JSON key")
     return obj
 
 
@@ -606,15 +604,19 @@ def check_allocation(scratch, parent):
 def registry_row(data, run_id, run):
     """The row, or None. Refuses an oversized line, an unparseable line that holds the id, a second line with it, and the id under another path."""
     found = None
+    name = run_id.encode()
     for line in data.splitlines():
         need(len(line) <= MAX_RECORD, "oversized registry line")
+        # without the id as bytes, an escape or a NUL (UTF-16) that could spell it, no outcome below concerns this run
+        if name not in line and b"\\" not in line and b"\0" not in line:
+            continue
         try:
             row = decode(line)
         except Refuse:
-            need(run_id.encode() not in line, "ambiguous malformed registry line")
+            need(name not in line, "ambiguous malformed registry line")
             continue
         if type(row) is not dict or not isinstance(row.get("run"), str):
-            need(run_id.encode() not in line, "ambiguous malformed registry line")
+            need(name not in line, "ambiguous malformed registry line")
             continue
         if os.path.basename(row["run"]) == run_id:
             need(row["run"] == run and found is None, "ambiguous lifecycle run id in registry")

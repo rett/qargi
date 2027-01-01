@@ -56,6 +56,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `qargi project attach` accepts a repository without a remote, and takes `--test COMMAND`.
 - Discarded runs and removed worktrees, skills and tools are first saved in `runs-archive` in the state directory, which takes disk space.
 - `qargi local run` shows the client version and the model that was reported. Codex is qualified at 0.179.0.
+- Verifying, listing and closing a run take seconds instead of minutes when the registry holds thousands of runs.
 
 ### Fixed
 - Release notes too long for GitHub are shortened, with required actions first.
