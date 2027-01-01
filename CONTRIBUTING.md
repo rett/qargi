@@ -9,8 +9,9 @@ Report a security problem in private, not in an issue: [SECURITY.md](SECURITY.md
 - Work happens on `feature/<name>` branches, with every merge `--no-ff`. Use
   the `qargi feature` commands, which follow the git-flow model: `qargi feature
   start <name>`, `qargi feature merge <name> <branch>` for each verified task,
-  and `qargi feature finish <name>` (merge into `develop`, after
-  `qargi feature verify <name>` passed the whole suite).
+  and `qargi feature finish <name>` (merge into `develop`, after its review and
+  `qargi feature verify <name>`). What each change needs before that is its
+  class ([Classes of a change](#classes-of-a-change)).
 - A release is `qargi release start <version>` (it prints a plan and a token; apply it with `--plan TOKEN --approved "..."`); the `VERSION` and
   `CHANGELOG.md` update is its first commit, then
   `qargi release verify <version>`, `qargi release push <version>` (the branch and a pull request, so CI
@@ -41,6 +42,32 @@ Report a security problem in private, not in an issue: [SECURITY.md](SECURITY.md
   has a key ([Before the first key](docs/flow/owner-keys.md#before-the-first-key)), and an existing release is left alone. A tag pushed before the
   workflow existed is published by running the workflow by hand with that tag.
 - Tags are the bare version number, for example `0.1.0`.
+
+## Classes of a change
+
+| Class | What it is | Before `develop` |
+|---|---|---|
+| light | documentation, the changelog, the manual page, tests, a change of comments alone | the quick tests and a short review, or it rides along with the next feature |
+| normal | everything else, agent instructions and `test.yml` too | the quick tests and one review of the finished feature |
+| core | more than 20 changed lines in code that approves, finishes, gates, guards, sandboxes, signs or scans for secrets, or in the scripts of `.github/` | as normal, with a review that attacks the change, at most three rounds of review, and a green CI run of all tests at the head |
+| release | a release or hotfix branch | the whole suite (`release.test_command`) and the owner's words, as described above |
+
+- The quick tests are `bash tests/run.sh --tier fast`, the `test_command` of this
+  project, so `qargi feature verify` runs them. All tests run in CI, started on the
+  pushed feature branch by hand (`workflow_dispatch`) when the review starts. Only
+  core and release wait for that result.
+- A feature gets one review, `qargi feature review <name>` at its finished head, and
+  that is the final one. After a rejection, fix what it found; the next review looks
+  at the fix and at nothing else. A core change that three rounds did not settle is
+  cut smaller or designed again.
+- Accepted means it lands. Small findings on an accepted feature go into the next one.
+- A red check is never waived. A red `develop` is repaired before any other merge,
+  upgrade or release.
+- The finish asks the owner only when one of its conditions does not hold
+  ([Without your words](docs/flow/git-flow.md#without-your-words)). A change of a file
+  that decides what qargi asks needs no words when the review says that, with it, qargi
+  asks no less and accepts no more.
+- The secret scan passes before every push, whatever the class.
 
 ## Layout
 
@@ -198,8 +225,9 @@ depends on it.
 
 ## Changes
 
-Every user-visible change adds a line under `## [Unreleased]` in
-`CHANGELOG.md`, in the same commit as the change. Each commit holds one
+A feature has one entry under `## [Unreleased]` in `CHANGELOG.md`: its first
+user-visible change adds it in the same commit as the change, and a later one
+extends it. Each commit holds one
 logical change with its supporting tests, docs and changelog entry, and
 builds and passes independently. Concrete changes and dependencies determine
 commit boundaries. Directory counts and patch size prompt substantive
@@ -219,8 +247,8 @@ begins with `**Action`, for example `- **Action for projects that ...:**`.
 When a section is too long for a release page, those entries are kept
 whole at the top of the shortened notes (`lib/release_notes.py`).
 
-A change adds its changelog entry at the end of its category and never
-rewrites the entry of another change. `.gitattributes` merges `CHANGELOG.md`
+A feature adds its changelog entry at the end of its category and never
+rewrites the entry of another feature. `.gitattributes` merges `CHANGELOG.md`
 with git's union driver, so two branches that add entries at the same place
 merge without a conflict and both entries are kept. The driver also keeps
 both versions of an entry that two branches edited. No check finds that
