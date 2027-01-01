@@ -13,8 +13,8 @@ The order is close, sync, sign-off, verify, finish: a pass counts only for the t
 
 `qargi feature review NAME` writes the brief, gets an independent report on exactly this head, records the verdict and closes the run.
 
-- **Accept** (exit 0): verify, then finish.
-- **Revise** (exit 1): read the report it names. Settle each finding in a new commit (a fix, or a text that says why it is none), run the covering checks of the new head and review that. Nothing else clears a revise, or a report whose verdict cannot be read (`signoff-disputed`): `--again` is refused on such a head. Only a reviewer that itself failed without a verdict may be replaced with `--again`.
+- **Accept** (exit 0): verify, then finish. Small findings go into the next feature, not into another round.
+- **Revise** (exit 1): read the report it names. Settle each finding in a new commit (a fix, or a text that says why it is none), run the covering checks of the new head and review that, for the fix alone. Nothing else clears a revise, or a report whose verdict cannot be read (`signoff-disputed`): `--again` is refused on such a head. Only a reviewer that itself failed without a verdict may be replaced with `--again`.
 - **Exit 4**: the reviewer is a member of your own session. Hand the task block it names to a new agent, then repeat the command.
 - **`signoff-not-taken`**: there is no sign-off; do as it says.
 - **`signoff-history-damaged`**: look at the lines it names, then `qargi history repair` and review again.
@@ -32,7 +32,7 @@ The verdict passes no failed check and is no approval: never put it in `--approv
 
 ## After the run
 
-- **Pass**: `qargi feature finish NAME` at once, then `--plan TOKEN` alone. `finish-needs-review`: get the review. Ask the owner only at `finish-needs-words`, naming its reasons. A yes to the finish replaces no review: `--without-review` only when the owner said exactly that. A merge into develop in between costs you a sync, a sign-off and a run.
+- **Pass**: `qargi feature finish NAME` at once, then `--plan TOKEN` alone. `finish-needs-review`: get the review. Ask the owner only at `finish-needs-words`, naming its reasons; otherwise finish and report afterwards. In qargi's own repository the finish also asks when any review of the feature said `looser`, or was unclear where it had to answer. A yes to the finish replaces no review: `--without-review` only when the owner said exactly that. A merge into develop in between costs you a sync, a sign-off and a run.
 - **Fail**: the verify names the failing tests and the log. Look at the failure first; you may run the same head again. A fix (a task, taken in like any other) is a changed head: it needs its affected checks and a review of the new head, then verify again. The finish needs a passing run at the current head.
 - **Refused before the suite started**: nothing ran; clear the cause, verify the same head.
   - `suite-queue-busy`, a `verify.environment` part: clear what the refusal names.

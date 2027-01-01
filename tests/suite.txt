@@ -1,6 +1,6 @@
 # The test suite: one step per line, run by tests/run.sh.
 #   tier | mode | timeout s | budget s | command | covers (optional)
-# tier: fast (the quick run, `--tier fast`, about a minute) or full (only in the whole run). mode: par (may run beside other
+# tier: fast (the quick run, `--tier fast`, about 12 minutes) or full (only in the whole run). mode: par (may run beside other
 # steps) or serial (runs alone after the pool). timeout: the step is stopped after this many seconds and fails. budget: the
 # seconds the step takes on the reference machine; a budget is the last recorded duration of the step on the reference machine,
 # rounded up by a tenth; the run reports a step that takes more than 1.5x its budget. covers: globs of the files the step tests,

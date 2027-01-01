@@ -89,6 +89,20 @@ echo 'exit 7' > "$T/reviewer"; review cj
 { [ "$rc" = 1 ] && grep -qF -- "- feature/ca, merged at $(tip ca)" "$T/prompt" && grep -qF -- "- feature/cb, merged at $(tip cb)" "$T/prompt"; } && ok "the brief of its review says what it joins" || no "join brief: rc=$rc $(grep -n merged "$T/prompt")"
 sign cj; review cj; { [ "$rc" = 0 ] && saw '^sign-off: accept at this head'; } && ok "such a join is signed off at its own head" || no "join review: rc=$rc $(out)"
 
+feature asks 'mkdir -p bin lib; echo x > bin/qargi; echo rule > lib/prefs.py'
+says accept; review asks
+{ [ "$rc" = 0 ] && saw 'no clear answer whether qargi asks less for lib/prefs.py, so the finish asks the owner' && saw '^  lib/prefs.py is not named$' && grep -qF 'Changed files that decide what qargi asks: 1' "$T/prompt"; } \
+  && ok "a report that says nothing of a file that decides what qargi asks is a sign-off, and the verb says what is missing" || no "asks, no answer: rc=$rc $(out)"
+says accept '# What qargi asks
+
+## same `lib/prefs.py`
+> +rule
+It is a new file that nothing reads yet.
+'
+review asks --again
+{ [ "$rc" = 0 ] && saw 'qargi asks the owner no less, by the review of lib/prefs.py' && ! saw 'no clear answer'; } && ok "another review answers it" || no "asks, same: rc=$rc $(out)"
+run "$DA" feature verify asks --project app; run "$DA" feature finish asks --project app; ! saw 'it decides what qargi asks' && saw '^  paths: none of the' && ok "and the finish plan asks nothing for it" || no "asks, plan: rc=$rc $(out)"
+
 feature behind 'echo b > b.txt'; commit_on "$R" develop 'echo d > d.txt'; n=$(wc -l < "$T/starts"); review behind
 { [ "$rc" = 1 ] && [ "$(code)" = signoff-behind-develop ] && [ "$(wc -l < "$T/starts")" = "$n" ]; } && ok "a feature behind develop is not reviewed" || no "behind: rc=$rc $(out)"
 jq '.models.provider.local = "claude-code"' "$T/c/projects/app.json" > "$T/p" && jq --slurpfile a "$T/c/projects/app.json" '.models.provider = $a[0].models.provider | del(.models.runtime_exec)' "$T/p" > "$T/c/projects/app.new"

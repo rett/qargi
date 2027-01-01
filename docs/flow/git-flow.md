@@ -665,6 +665,16 @@ line that is not in the diff, the same words for two files, a heading of another
 and no line of the diff, so a report that only repeats the brief fails. That is as far as a program can tell: it shows that the reviewer opened each
 change, not that it understood it.
 
+**What qargi asks.** In qargi's own repository a feature may change a file that decides what the owner is asked: one on the list `ASKS` of `lib/signoff.py`, as the installed
+qargi, develop or the feature has it. The report then has a section `# What qargi asks` in the same form, with `## same PATH` for a file when, with this change, qargi asks the owner no
+less and accepts no more than before, and `## looser PATH` otherwise and in doubt. `same` is wrong too when a rule moves to, or begins to depend on, a file off the list, unless the
+change adds that file to it. A reviewer writes `## looser PATH` for any other changed file by which qargi asks less or accepts more; silence about such a file asks nothing. The mark keeps each answer with the file's mode and blob. This section never refuses the sign-off: `looser`,
+a file left out and a section of another form only mean that the finish asks the owner. When an accept leaves an answer out or unclear, `--again` asks another reviewer, and the last accept counts; a line with the word `looser` that has not the form is not settled that way.
+Apart from that, when any review of what would be merged said `looser`, or was unclear where it had to answer, the finish asks the owner, whatever changed since and whatever a later review says. One review is not found: that of a commit which was rewritten before the work went on under another branch name. The plan
+names the review, its commit and date, the file, and whether the file has changed since. Those reviews are the ones of a commit that only the feature holds, and the ones made for the branch or a
+member of a join since a feature of that name was last merged; when they cannot be told or a report cannot be read, the finish asks too. The brief of the next review names such answers. The owner is asked whatever the
+report says when such a file is removed, moved or no plain file any more, when the list loses a name or cannot be read, and when two members of a join changed such files.
+
 **What leaves no mark.** A `revise`; a runtime that did not start; a reviewer that died; a report that cannot be read; a head that moved meanwhile. The
 refusal (`signoff-not-taken`) says why, and the same command goes on from there: it drops a run without a report, and it closes a run of an older head.
 `--again` closes a run whose report cannot be used. Before any run is dropped, what its reviewer wrote is in the history as an ordinary entry of its
@@ -684,7 +694,7 @@ ended well, when you stopped the reviewer yourself, when no record says how it e
 the verb stops with the plan of that discard, and goes on once the run is removed. `qargi local run --again` refuses such a run too.
 
 **A second review.** A `revise` stands for its head, whoever ran the review (`signoff-revised`). What ends it is a new commit that settles the finding (a
-fix, or a text that says why it is none) and the review of that new head, whose brief names the earlier revise and quotes its report. `--again` is refused on such a head, since another review could change nothing; it is for an
+fix, or a text that says why it is none) and the review of that new head, whose brief names the earlier revise, quotes its report and asks for a look at what changed since that head; the verdict is for the whole change. `--again` is refused on such a head, since another review could change nothing; it is for an
 open run, and for a second look at a head that is signed off. An accept beside a revise is `disputed`, which is no sign-off (`signoff-disputed`, exit 1).
 
 **A damaged history.** A line of the history that cannot be read may be such a revise, so no head has a sign-off while it is there
@@ -761,7 +771,7 @@ refuse with words too: the plan token, a pass of the whole suite at the head, no
 | `suite` | the history holds a pass of exactly this head made on this host (one of [another host](../reference/suite-serve.md) takes your words), and at most one run of it that did not pass. A run that was cut off counts as one, and so does a damaged line that may be one |
 | `skips` | the suite left out no line that develop's last pass on this host ran, by the [skip reference](../reference/skip-report.md#the-reference). With no such list yet, it left out none, or it is a suite that reports nothing |
 | `tasks` | the lead replaced the check of no task in the feature ([the task check](task-check.md#a-replaced-check)); the plan shows the old command, the new one and the reason. A failed check of an earlier run of the same task is listed and asks for nothing |
-| `paths` | the feature changes no submodule, no path that `ask_paths` names and, in qargi's own repository, no file that decides what is asked (`ASKS` in `lib/signoff.py`) |
+| `paths` | the feature changes no submodule, no path that `ask_paths` names and, in qargi's own repository, no file that decides what is asked (`ASKS` in `lib/signoff.py`) unless the review says `same` of it, and no review of it said `looser` of any file ([What qargi asks](#the-sign-off-of-a-feature)) |
 | `rule` | `finish` is `auto` and `autonomy` is `act`, as both are built in, for the person and for every stored project of the repository ([the owner's rules](owner-rules.md)) |
 | `seat` | no managed seat leads the project |
 | `checks` | no other stored project of the repository has another `test_command`, `gates` or `release.test_command`, or a looser `task_check.sandbox` |
@@ -788,7 +798,7 @@ refuse with words too: the plan token, a pass of the whole suite at the head, no
   scp-like and the https form of one address are the same repository, whatever user they name: `git@h:srv/x`, `ssh://git@h/srv/x` and `ssh://a@h/srv/x` count as one, as on a forge, although on a plain ssh server they can be
   different directories. An alias of an ssh configuration is not, nor are `http://` and `git://`, which are not encrypted, and an address that git, ssh and
   the web library could read differently (a `?`, `#`, `%`, a backslash, a blank, a second `@`, brackets, a dot at the end of the host): one of those counts only when it is `repo.url` letter for letter. A branch that would be deleted on origin while develop is not pushed takes words as well.
-- In qargi's own repository a change of `lib/feature.sh`, `bin/qargi` or another file that takes part in it takes no words, since most features change one. The brief of the sign-off names each to the reviewer.
+- In qargi's own repository a change of `lib/feature.sh`, `bin/qargi` or another file that takes part in it takes no words unless a review said `looser`, since most features change one. The brief of the sign-off names each to the reviewer.
 - A finish that was cut off before the merge was held, by develop on origin or, when nothing is pushed, by develop here, is a new finish: its record is dropped, and every gate, condition and word is asked for as of any other.
 - Once the merge is held, the finish is only completed, whatever a review says since. Without words that takes the line in the audit log that shows that this very finish was begun so.
   Without that line it goes so only while develop here has not moved yet (origin alone holds the merge) and every condition holds now. Else it takes words, and one that was begun with `--without-review` takes the option again too, unless the head has a sign-off by now.
