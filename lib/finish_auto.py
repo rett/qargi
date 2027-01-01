@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
 """Does `qargi feature finish` need the owner's words (docs/flow/git-flow.md, Without your words). Reads only. Input: origin's push addresses.
+--record: the branch's last whole-suite run. --skips: the skip reference. --push: develop goes to origin, whose develop is this commit, `absent`, or why it
+is not known. --landed: origin has this commit. --request: a program outside pushes, from this commit. --delete: a branch goes on origin.
 Prints `run<TAB>ID`, `entry<TAB>ID...`, `ID<TAB>ok|no<TAB>TEXT` for each of CHECKS in that order, and `end`; anything else is no answer."""
 import argparse
 import fnmatch
@@ -20,7 +22,7 @@ import suite_remote as R
 
 CHECKS = ("review", "suite", "skips", "tasks", "paths", "rule", "seat", "checks", "deploy", "origin", "data", "tool")
 SHOWN = 5
-FAILED_RUNS = 1
+FAILED_RUNS = 1  # with more runs of the head that did not pass, the finish asks
 ADDRESS = re.compile(r"(?:(?P<scheme>https|ssh)://(?:[\w.~+:=!$&-]*@)?(?P<host>\w(?:[\w.-]*\w)?)(?::(?P<port>[0-9]{1,5}))?/|(?:[\w.~+-]+@)?(?P<scp>\w(?:[\w.-]*\w)?):(?!:|//))"
                      r"(?P<path>(?:(?![?#%\\])[!-~])+)", re.ASCII)
 ELSEWHERE = ("GIT_DIR", "GIT_COMMON_DIR", "GIT_WORK_TREE", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_NAMESPACE", "GIT_REPLACE_REF_BASE",
