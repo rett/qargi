@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The topic table of docs/README.md and every relative link of the documentation. Run: python3 tests/test_docs_links.py"""
 import hermetic  # first: scrubs the caller's environment
-import glob, os, re, sys, tempfile, unittest
+import functools, glob, os, re, sys, tempfile, unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -39,6 +39,7 @@ def slug(title):
     return re.sub(r"[^\w\- ]", "", title.lower()).strip().replace(" ", "-")
 
 
+@functools.lru_cache(maxsize=None)
 def anchors(path):
     seen, out = {}, set()
     for _, line in prose(read(path)):
