@@ -309,7 +309,7 @@ git -C "$R" config --unset remote.origin.pushurl
 # --- feature finish: the token covers the push addresses, and origin is read again right before the push of develop
 git -C "$R" checkout -q parked
 task() { git -C "$R" branch "agent/$1" develop; local w; w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R" worktree add -q "$w" "agent/$1"
-  echo "$1" > "$w/$1.txt"; git -C "$w" add -A; git -C "$w" commit -q -m "task $1"; git -C "$R" worktree remove --force "$w"; }
+  echo "$1" > "$w/$1.txt"; git -C "$w" add -A; git -C "$w" commit -q -m "task $1"; git -C "$R" worktree remove --force "$w"; task_pass "$R" "agent/$1"; }
 $F start fa >/dev/null 2>&1; task ta; $F merge fa agent/ta >/dev/null 2>&1; $F verify fa >/dev/null 2>&1 || no "(setup) feature fa"
 D0=$(git -C "$R" rev-parse develop); OD0=$("$RG" -C "$T/origin.git" rev-parse refs/heads/develop)
 out=$($F finish --without-review fa 2>&1); t=$(tok <<<"$out")

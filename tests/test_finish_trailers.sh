@@ -498,7 +498,7 @@ run $F finish --without-review tq --resolved --plan "$TOK" --approved go
 # 12h. a run whose work was applied, merged and cleaned; a key added after it; an amend of its commit, a new verify and the finish
 mkdir -p "$T/shm" "$T/scr"; export QARGI_RUN_TMP=$T/shm
 fans '.review = {trailer_policy: "reject"} | .models = {provider: {local: "claude-code", cloud: "claude-platform"}}'; start rn
-RUN=$($DA local prepare --repo "$R" --base feature/rn --slug rn-task --scratch "$T/scr" 2>/dev/null | sed -n 's/^RUN=//p')
+RUN=$($DA local prepare --done true --repo "$R" --base feature/rn --slug rn-task --scratch "$T/scr" 2>/dev/null | sed -n 's/^RUN=//p')
 ( cd "$RUN/clone" || exit 1; B=$(git rev-parse HEAD); echo r > run.txt; git add -A; git commit -q -m "add run.txt" -m "The file the task asks for." -m "Signed-off-by: Example Author <author@example.com>"
   mkdir -p "$RUN/out/patches"; git format-patch -q -o "$RUN/out/patches" "$B..HEAD"; echo "# series" > "$RUN/out/series.md"
   jq -n --arg s "$(git rev-parse HEAD)" '{status:"DONE", commits:[{sha:$s, subject:"add run.txt"}], gates:[{name:"secret-scan", command:"qargi secret-scan --project PROJECT --range BASE_SHA..HEAD", result:"pass", exit_code:0, verdict_line:"secret-scan pass 1 commits, 0 allowed"}],
@@ -720,7 +720,7 @@ w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R" worktree add -q "$w" develop; git -C "
 git -C "$R" push -q origin master develop; fans '.review = {trailer_policy: "none", reject_trailers: ["Signed-off-by"]}'; mkrel release/0.4.0 0.4.0 develop; addc release/0.4.0 "$T/m/co" >/dev/null; run $L verify 0.4.0; vrc=$rc; rplan push 0.4.0
 [ $vrc = 0 ] && [ $rc = 0 ] && ! saw 'attribution|trailer' && [ "$(jq -c '[.basis[]? | select(.lines != []) | .label]' "$T/s/plans/$TOK.json")" = '["project","branch","head","push-dest","pull-request"]' ] && ok "rule off: verify passes, the plan of push has no word of it" || no "off push: $vrc $rc $(out)"
 must run $L push 0.4.0 --plan "$TOK" --approved go; rplan finish 0.4.0
-[ $rc = 0 ] && ! saw 'attribution|trailer' && [ "$(jq -c '[.basis[]? | .label] | .[-3:]' "$T/s/plans/$TOK.json")" = '["tag-sign","pull-request","checks"]' ] && ok "nor the plan of finish" || no "off finish plan: $rc $(out)"
+[ $rc = 0 ] && ! saw 'attribution|trailer' && [ "$(jq -c '[.basis[]? | .label] | .[-4:]' "$T/s/plans/$TOK.json")" = '["tag-sign","pull-request","task-checks","checks"]' ] && ok "nor the plan of finish" || no "off finish plan: $rc $(out)"
 SIGN='.owner = {principal: "owner@test.invalid", application: "ssh:app-owner"} | .release = {tag_sign: true}'
 KEY2='.review = {trailer_policy: "reject"}'; b=$(tip release/0.4.0); git -C "$R" update-ref refs/heads/release/0.4.0 "$b~1"; git -C "$R" push -q --force origin release/0.4.0; git -C "$R" fetch -q origin
 fans "$KEY2 | $SIGN"; must rplan finish 0.4.0; t1=$TOK; S0=$(state); rhook "Merge tag"; run $L finish 0.4.0 --plan "$t1" --approved go

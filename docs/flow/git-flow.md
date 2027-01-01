@@ -13,6 +13,9 @@ refusal changes nothing.
      of each commit is reset to yours: the answer `git.author`, a string `Name <email>`, else the repository's `user.name` and
      `user.email`. `review.keep_author` `true` keeps the member's. The member's author is recorded in the ref journal and the audit log.
      The patches go in with `git am --keep-cr`, so a line that ends in CRLF keeps its CR and every file is the member's, byte for byte.
+   - The apply ends with [the task check](task-check.md): qargi's own run of the task's DONE on the tip of `agent/<slug>`, in a sandbox.
+     `feature merge` and `feature finish` refuse work without a pass; `qargi review done RUN` runs the check again after a fix.
+     For an `agent/<slug>` without a run (cloud work, or made by hand) name its check: `qargi review done --branch agent/SLUG --done COMMAND`.
    - A project can declare a take-in scrub. `qargi review check` runs it after the series check passes, and `qargi review apply`
      runs it again before it applies anything, unless a passing check recorded the same series. The record, in your state directory,
      holds a hash of the patches and of the declared scrub. When it matches, apply prints
@@ -127,7 +130,8 @@ refusal changes nothing.
    pass counts only for the tree it ran on: a change that the review asks for after the run makes the run void. A finish
    without the owner's words needs both ([Without your words](#without-your-words)); one with them asks for the passing run only.
    Before it takes the slot of the queue (and, with `--on`, before anything is sent) `feature verify` makes the checks of
-   `feature finish` that need no run, in finish's order: no open run of the feature, no graft file, no draft (a diff that cannot be
+   `feature finish` that need no run, in finish's order: no open run of the feature, no graft file, no work of a run without a
+   passing [task check](task-check.md) and no failed one that nothing cleared, no draft (a diff that cannot be
    listed fails the check, as it stops finish), no duplicate changelog numbers, develop inside the head (read with replace objects
    off), origin's develop inside develop (asked with `ls-remote`; an origin that cannot be asked is a note), no history of a
    detached branch, and no replace ref of the head. While a finish that was cut off waits to be completed, only the graft file and
@@ -749,17 +753,18 @@ qargi feature sync pair && qargi feature verify pair && qargi feature finish pai
 ## Without your words
 
 `qargi feature finish NAME --plan TOKEN`, with no `--approved`, merges the feature, pushes develop and removes the branch when all of these hold. The gates of every finish come first, and
-refuse with words too: the plan token, a pass of the whole suite at the head, no open run, develop and origin where the plan saw them, the tree of the merge, the secret scan.
+refuse with words too: the plan token, a pass of the whole suite at the head, no open run, a passing [task check](task-check.md) for the work of every run and no failed one that nothing cleared, develop and origin where the plan saw them, the tree of the merge, the secret scan.
 
 | Condition | Holds when |
 |---|---|
 | `review` | the head has a [sign-off](#the-sign-off-of-a-feature): `accept`, or `covered` for a clean join. Disputed, damaged, none and anything unknown do not count |
 | `suite` | the history holds a pass of exactly this head made on this host (one of [another host](../reference/suite-serve.md) takes your words), and at most one run of it that did not pass. A run that was cut off counts as one, and so does a damaged line that may be one |
 | `skips` | the suite left out no line that develop's last pass on this host ran, by the [skip reference](../reference/skip-report.md#the-reference). With no such list yet, it left out none, or it is a suite that reports nothing |
+| `tasks` | the lead replaced the check of no task in the feature ([the task check](task-check.md#a-replaced-check)); the plan shows the old command, the new one and the reason. A failed check of an earlier run of the same task is listed and asks for nothing |
 | `paths` | the feature changes no submodule, no path that `ask_paths` names and, in qargi's own repository, no file that decides what is asked (`ASKS` in `lib/signoff.py`) |
 | `rule` | `finish` is `auto` and `autonomy` is `act`, as both are built in, for the person and for every stored project of the repository ([the owner's rules](owner-rules.md)) |
 | `seat` | no managed seat leads the project |
-| `checks` | no other stored project of the repository has another `test_command`, `gates` or `release.test_command` |
+| `checks` | no other stored project of the repository has another `test_command`, `gates` or `release.test_command`, or a looser `task_check.sandbox` |
 | `deploy` | the set-up answer `branches.develop_deploys` is `false`, and no other stored project of the repository says `true` |
 | `origin` | origin's develop, asked live, is the develop that the feature is merged into, and every address a push to origin goes to is the repository of the answer `repo.url` |
 | `data` | the configuration, the state and the repository are the ones the installed qargi uses: no `QARGI_CONF`, `QARGI_STATE`, `QARGI_HOME`, `HOME` or `GIT_DIR` that leads elsewhere |

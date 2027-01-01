@@ -145,6 +145,7 @@
 216 bash tests/test_taskblock.sh
 54 bash tests/test_release_checks.sh
 19 bash tests/test_release_local_pass.sh
+45 bash tests/test_task_check_release.sh
 76 bash tests/test_marshal_flow.sh
 95 bash tests/test_release_unrelated.sh
 41 bash tests/test_release_assets.sh
@@ -262,6 +263,8 @@
 6 python3 tests/test_report.py
 4 python3 tests/test_approvals_report.py
 7 python3 tests/test_gate_sandbox.py
+15 python3 tests/test_task_check.py
+250 bash tests/test_review_done.sh
 9 bash tests/test_leadcred.sh
 9 python3 tests/test_usage_exit.py
 0 python3 tests/test_completions.py

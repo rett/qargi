@@ -205,7 +205,8 @@ P=pfakecli; REPO=$T/r-fakecli
 prep() {
   local prepared key value run=''
   RUN='' CLONE='' MODEL='' EFFORT=''
-  prepared=$("$DA" local prepare --repo "$1" --base main --slug "$2" --scratch "$T" ${3:+--role "$3"}) || return $?
+  done_arg "${3:-}"
+  prepared=$("$DA" local prepare ${DONE_ARG[@]+"${DONE_ARG[@]}"} --repo "$1" --base main --slug "$2" --scratch "$T" ${3:+--role "$3"}) || return $?
   while IFS='=' read -r key value && [ -n "$key" ]; do
     case $key in
       RUN) run=$value;;

@@ -26,7 +26,7 @@ feature cut 'echo cut > cut.txt'; m=$(marks)
 feature mid2 'echo mid2 > mid2.txt'; m=$(marks)
 : > "$T/reviewer"; review mid2; { [ "$rc" = 1 ] && [ "$(marks)" = "$m" ]; } && ok "a reviewer without a report: no mark" || no "no report: rc=$rc $(out)"
 says accept; waits
-old=$(tip mid2); git -C "$R" branch -q agent/mid2-task feature/mid2; commit_on "$R" agent/mid2-task 'echo task > task.txt'
+old=$(tip mid2); git -C "$R" branch -q agent/mid2-task feature/mid2; commit_on "$R" agent/mid2-task 'echo task > task.txt'; task_pass "$R" agent/mid2-task
 later mid2   # a run without a report is dropped by the next call
 "$DA" feature merge mid2 agent/mid2-task --project app > "$T/o" 2>&1 || no "(setup) merge of a task: $(cat "$T/o")"
 go; wait "$BG"; rc=$?

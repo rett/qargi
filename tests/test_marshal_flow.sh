@@ -34,7 +34,7 @@ commit_on() { # BRANCH FILE: one commit on BRANCH (in a temporary worktree)
   local w; w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R" worktree add -q "$w" "$1"
   echo "$1" > "$w/$2"; git -C "$w" add -A; git -C "$w" commit -q -m "$1 $2"; git -C "$R" worktree remove --force "$w"
 }
-task() { git -C "$R" branch "agent/$1" develop; commit_on "agent/$1" "$1.txt"; }   # a task branch with one commit
+task() { git -C "$R" branch "agent/$1" develop; commit_on "agent/$1" "$1.txt"; task_pass "$R" "agent/$1"; }   # a task branch with one commit
 mkfeat() { # NAME LEAD: branch feature/NAME and, for a LEAD, a record led by it, made with the marshal itself (not by the verbs under test)
   git -C "$R" branch "feature/$1" develop
   if [ -n "$2" ]; then "$DA" marshal claim "$1" --as "$2" >/dev/null 2>&1; fi
@@ -134,7 +134,7 @@ run $F finish --without-review f1 --plan "$t" --approved "go ahead"; rc=$?
 
 # --- local prepare --base feature/N
 mkfeat p1 alice; mkfeat p2 carol; "$DA" marshal release p2 --as carol --note n >/dev/null 2>&1
-prep() { QARGI_LEAD=$1 "$DA" local prepare --repo "$R" --base "$2" --slug "$3" --scratch "$T/scratch" >"$T/o" 2>"$T/e"; }
+prep() { QARGI_LEAD=$1 "$DA" local prepare --done true --repo "$R" --base "$2" --slug "$3" --scratch "$T/scratch" >"$T/o" 2>"$T/e"; }
 nruns() { find "$T/scratch" -mindepth 1 -maxdepth 1 | wc -l; }
 n0=$(nruns); prep bob feature/p1 pt1; rc=$?
 [ $rc = 1 ] && grep -q alice <(out) && [ "$(nruns)" = "$n0" ] && ok "prepare: refused (exit 1) when another LIVE lead holds the feature; no RUN directory" || no "SPEC prepare by non-lead: rc=$rc runs $n0 -> $(nruns) $(out)"

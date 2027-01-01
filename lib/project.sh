@@ -50,8 +50,8 @@
 #                                         branch into repo.long_lived or upstream.into that a finish read until now; the audit line is
 #                                         project:trailer-rule-weakened; switching it on and a stricter rule are plain; a member run changes the
 #                                         review answers of the rule in neither direction; init, new and attach store no file that weakens it.
-#                                         test_command, gates and release.test_command (lib/gated_answers.py CHECK_ANSWERS) say what a
-#                                         whole-suite run runs: every change of one, a first value given here too, takes a plan token and the owner's
+#                                         test_command, gates, release.test_command, task_check.sandbox (CHECK_ANSWERS of
+#                                         lib/gated_answers.py): a change, a first value too, takes a plan token and the owner's
 #                                         words (check-answer-unapproved; audit line project:checks-changed) and is refused in a member run; init
 #                                         --force stores them only as they are; attach --force shows a change in its own plan
 #                                         repo.path: a change of it takes a plan token and the owner's words while the owner's rules of the
@@ -454,6 +454,20 @@ if isinstance(rvw, dict):
         need(keys_ok and len({x.lower() for x in rt}) == len(rt),
              "review.reject_trailers: a list of distinct trailer keys to refuse besides Co-Authored-By and Generated-with, each of letters, digits and hyphens where * stands for any run of them (for example [\"Signed-off-by\", \"Change-Id\", \"X-*\"])")
         need(rvw.get("trailer_policy", "none") == "reject", "review.reject_trailers: it adds to the built-in two under review.trailer_policy reject, which is not set (qargi project set PROJECT review.trailer_policy reject first)")
+# task_check.sandbox: the sandbox profile of the task checks (lib/task_check.py), a file of CONF/check-record/profiles or a built-in one; never none.
+# task_check.sandbox_sha256: with a file of the owner's, the content that was approved; project set stores it (sandbox_pin)
+tkc = c.get("task_check", {})
+if isinstance(tkc, dict): tkc = {k: v for k, v in tkc.items() if v is not None}
+need(isinstance(tkc, dict) and set(tkc) <= {"sandbox", "sandbox_sha256"}, "task_check: an object like {sandbox: \"PROFILE\"} (unknown key: only sandbox, and sandbox_sha256, which project set stores)")
+if isinstance(tkc, dict) and "sandbox" in tkc:
+    need(isinstance(tkc["sandbox"], str) and re.fullmatch(r"[A-Za-z0-9._-]{1,64}", tkc["sandbox"]) and tkc["sandbox"] != "none",
+         "task_check.sandbox: the id of a sandbox profile (a file ID.json of check-record/profiles, or the built-in terminal or default); none is refused, since a task check always runs in a sandbox")
+if isinstance(tkc, dict):
+    if tkc.get("sandbox", "terminal") in ("terminal", "default", "none"):
+        need("sandbox_sha256" not in tkc, "task_check.sandbox_sha256: it goes with a sandbox profile of your own (task_check.sandbox), and none is named")
+    else:
+        need(isinstance(tkc.get("sandbox_sha256"), str) and re.fullmatch(r"[0-9a-f]{64}", tkc["sandbox_sha256"]),
+             "task_check.sandbox_sha256: the sha256 of the profile file that is approved with the name (qargi project set PROJECT task_check.sandbox NAME stores both; for an answers file: sha256sum FILE)")
 # gates: the declared gates (optional), an ordered list of {name, command, tier}: feature verify runs the feature tier, release verify the feature
 # tier then the release tier, and the CI jobs of a release are compared with the names (lib/gates.py)
 import gates as _gates
@@ -1380,16 +1394,15 @@ trailer_refuse() {
   echo "qargi: trailer-rule-unapproved: the answers would weaken the attribution rule of $n ($weak), which no whole answers file does: hold these answers as they are stored or stricter, and change them after with qargi project set $n PATH VALUE, which takes a plan token and the owner's words; nothing stored" >&2
   return 1
 }
-# The checks of a project (lib/gated_answers.py CHECK_ANSWERS: test_command, gates, release.test_command) are what a pass of the whole suite means. Every change of one takes a
-# plan token over the three rows the plan shows and the owner's words, in set and unset alike, at the leaf and at the object that holds it, a first value included; a member run
-# changes none; init --force stores them only as they are stored; attach --force, whose plan shows them, stores a detected test command under its own token and words. The first
+# The checks of a project (lib/gated_answers.py CHECK_ANSWERS) are what a pass means. A change of one, but to a stricter built-in sandbox profile, takes a plan token over the
+# four rows the plan shows and the owner's words, in set and unset alike, at the leaf and at the object that holds it, a first value included; a member run changes none; init --force stores them only as they are stored; attach --force, whose plan shows them, stores a detected test command under its own token and words. The first
 # set-up of a project (init, new, attach with nothing stored) and a file that changes none of them are plain
-check_path() { case $1 in test_command|test_command.*|gates|gates.*|release|release.test_command|release.test_command.*) return 0;; esac; return 1; }   # PATH: a set or unset of it may change a check
-# check_rows NEWFILE STOREDFILE -> CHECK_ROWS: the three rows of check-changed; CHECK_CHANGES: the rows that change as "PATH OLD -> NEW, ..." (empty: none)
+check_path() { case $1 in task_check|task_check.*|test_command|test_command.*|gates|gates.*|release|release.test_command|release.test_command.*) return 0;; esac; return 1; }   # PATH: a set or unset of it may change a check
+# check_rows NEWFILE STOREDFILE -> CHECK_ROWS: the four rows of check-changed; CHECK_CHANGES: the rows that need the owner's words as "PATH OLD -> NEW, ..." (empty: none)
 check_rows() {
   CHECK_ROWS=$(python3 -I "$OWNER_PY" check-changed "$1" "$2") \
-    && awk -F'\t' 'NF != 4 || ($4 != "changed" && $4 != "unchanged") { bad = 1 } END { exit (bad || NR != 3) }' <<<"$CHECK_ROWS" || return 1
-  CHECK_CHANGES=$(trailer_rows_changes <<<"$CHECK_ROWS")
+    && awk -F'\t' 'NF != 4 || $4 !~ /^(changed|unchanged|free)$/ { bad = 1 } END { exit (bad || NR != 4) }' <<<"$CHECK_ROWS" || return 1
+  CHECK_CHANGES=$(awk -F'\t' '$4 != "free"' <<<"$CHECK_ROWS" | trailer_rows_changes)
 }
 # check_member_refuse VERB OBJECT NAME: in a member run, refuse qargi project VERB of OBJECT, which changes a check, with one line of why and member-lead-verb (exit 2); a
 # check that cannot tell is refused with exit 2 (fail closed). Returns 0 outside a member run
@@ -1398,29 +1411,39 @@ check_member_refuse() {
   python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import marshal_refs; sys.exit(0 if marshal_refs.in_member_run() else 3)' "$(dirname "$(readlink -f "$0")")" || mrc=$?
   case $mrc in
     3) return 0;;
-    0) echo "qargi: project $1 of $2 is not available in a member run: it changes what the whole-suite runs of the project check; propose the value in your report" >&2
+    0) echo "qargi: project $1 of $2 is not available in a member run: it changes the checks of the project; propose the value in your report" >&2
        QARGI_VERB="project $1" PROJECT=$3 refuse member-lead-verb;;
-    *) echo "qargi: project $1 of $2 could not tell whether this is a member run (the check failed with status $mrc); refused: it changes what the whole-suite runs of the project check" >&2; exit 2;;
+    *) echo "qargi: project $1 of $2 could not tell whether this is a member run (the check failed with status $mrc); refused: it changes the checks of the project" >&2; exit 2;;
   esac
 }
 # check_answer_gate NAME PATH NEWFILE VERB: for project set|unset (VERB) of a PATH check_path names, after validate. A change of no check passes and prints nothing (CHECK_CHANGES
-# is empty). A change passes only when --plan names the token of the three rows ($PLAN_ARG) and the owner's words are given ($APPROVED). Otherwise it prints the plan and the
+# is empty). A change passes only when --plan names the token of the four rows ($PLAN_ARG) and the owner's words are given ($APPROVED). Otherwise it prints the plan and the
 # token (the last line of standard output) and the refusal on standard error, and returns 1
 check_answer_gate() {
-  local tok
+  local tok box=''
   check_rows "$3" "$PROJ_DIR/$1.json" || { echo "qargi: the checks of $1 could not be compared; nothing changed" >&2; return 1; }
   [ -n "$CHECK_CHANGES" ] || return 0
   check_member_refuse "$4" "$2" "$1"
   tok=$({ printf '%s\n%s\n' "$1" "$2"; cut -f1-3 <<<"$CHECK_ROWS"; } | plan_token --basis "project:name path:name checks:name" --verb "project $4" --target "$1:$2")
   if [ -n "$APPROVED" ] && [ -n "$tok" ] && [ "${PLAN_ARG:-}" = "$tok" ]; then return 0; fi   # an empty token is no plan: it never equals an empty --plan
-  echo "plan: project $4 $1 $2 changes the checks of $1 (what a whole-suite run of a feature or a release runs):"
+  if grep -q $'^task_check\t.*\tchanged$' <<<"$CHECK_ROWS"; then
+    box=$(python3 -I "$OWNER_PY" sandbox-shown "$3") || { echo "qargi: what the sandbox profile gives a check could not be shown; nothing changed" >&2; return 1; }
+  fi
+  echo "plan: project $4 $1 $2 changes the checks of $1 (what a whole-suite run of a feature or a release runs, and the sandbox of the task check):"
   awk -F'\t' '{ if ($4 == "unchanged") printf "  %s: %s (unchanged)\n", $1, $3; else printf "  %s: %s -> %s\n", $1, $2, $3 }' <<<"$CHECK_ROWS"
+  [ -z "$box" ] || sed 's/^/  /' <<<"$box"
   echo "qargi: check-answer-unapproved: $2 would change the checks of $1 ($(awk -F'\t' '$4 == "changed" { printf "%s%s", (n++ ? ", " : ""), $1 }' <<<"$CHECK_ROWS")); a change takes a plan token and the owner's words; nothing changed" >&2
   if [ -n "$PLAN_ARG$APPROVED" ]; then echo "qargi: the plan token or the approval given does not cover this change (both --plan and --approved are needed, and the token is for these values). A set of a whole object that also changes an answer with a plan of its own is made one answer at a time" >&2; fi
   # the token is the last line of standard output, a line of its own, as for the push answers; the refusal stays on standard error
   if [ "$4" = set ]; then echo "plan token: $tok   (apply with: qargi project set $1 $2 VALUE --plan $tok --approved \"<the owner's words>\")"
   else echo "plan token: $tok   (apply with: qargi project unset $1 $2 --plan $tok --approved \"<the owner's words>\")"; fi
   return 1
+}
+# sandbox_pin FILE: the answers FILE get the sha256 of the sandbox profile file they name for the task checks, or lose the one of a profile they name no more
+sandbox_pin() {
+  local pin doc
+  pin=$(python3 -I "$OWNER_PY" sandbox-pin "$1") || return 1
+  doc=$(jq --arg p "$pin" 'if (.task_check | type) != "object" then . elif $p == "" then del(.task_check.sandbox_sha256) else .task_check.sandbox_sha256 = $p end' "$1") && printf '%s\n' "$doc" > "$1"
 }
 check_record() { # NAME WHAT: after the answers are stored, the audit line of a change of the checks and the line that says what changed
   [ -n "$CHECK_CHANGES" ] || return 0
@@ -1449,7 +1472,7 @@ check_refuse() {
   check_member_refuse "$verb" "$n" "$n"
   if [ "$old" = /dev/null ]; then CHECK_CHANGES=''; return 0; fi
   [ "${3:-}" != planned ] || return 0
-  echo "qargi: check-answer-unapproved: the answers would change the checks of $n ($CHECK_CHANGES), which no whole answers file does: hold test_command, gates and release.test_command as they are stored, and change them after with qargi project set $n PATH VALUE, which takes a plan token and the owner's words; nothing stored" >&2
+  echo "qargi: check-answer-unapproved: the answers would change the checks of $n ($CHECK_CHANGES), which no whole answers file does: hold test_command, gates, release.test_command and task_check.sandbox as they are stored, and change them after with qargi project set $n PATH VALUE, which takes a plan token and the owner's words; nothing stored" >&2
   return 1
 }
 verify_env_record() { # NAME PATH VERB: after the answers are stored, the approved declaration follows them, and a loosening is audited with the owner's words
@@ -1893,7 +1916,7 @@ PY
     while [ $# -gt 0 ]; do
       case $1 in --plan) need_val "$1" $#; PLAN_ARG=$2; shift 2;; --approved) need_val "$1" $#; APPROVED=$2; shift 2;; *) usage_die "unknown option $1";; esac
     done
-    case $path in verify|verify.*|repo.path|render|render.*|owner|owner.*|grants|grants.*|release|release.*) ;; *) push_path "$path" || trailer_path "$path" || check_path "$path" || [ -z "$PLAN_ARG$APPROVED" ] || usage_die "--plan and --approved apply only to verify.environment (a loosening of it takes a plan token and the owner's words), to the owner answers owner.*, grants.* and release.tag_sign (every change of what they mean does) and to render.owner and render.broker (every change of them does), and to the push answers under lead, lead.push and branches (a widening of lead.push.local, cloud, branch_pattern, merge or release or of branches.push_features or push_develop does), and to the answers of the attribution rule under review, repo.long_lived and upstream (weakening the rule while it is on does), and to the checks test_command, gates and release.test_command (every change does), and to repo.path (a change of it does while the owner's rules of the project ask more); $path takes neither";; esac
+    case $path in verify|verify.*|repo.path|render|render.*|owner|owner.*|grants|grants.*|release|release.*) ;; *) push_path "$path" || trailer_path "$path" || check_path "$path" || [ -z "$PLAN_ARG$APPROVED" ] || usage_die "--plan and --approved apply only to verify.environment (a loosening of it takes a plan token and the owner's words), to the owner answers owner.*, grants.* and release.tag_sign (every change of what they mean does) and to render.owner and render.broker (every change of them does), and to the push answers under lead, lead.push and branches (a widening of lead.push.local, cloud, branch_pattern, merge or release or of branches.push_features or push_develop does), and to the answers of the attribution rule under review, repo.long_lived and upstream (weakening the rule while it is on does), and to the checks test_command, gates, release.test_command and task_check.sandbox (a change does), and to repo.path (a change of it does while the owner's rules of the project ask more); $path takes neither";; esac
     printf '%s' "$path" | grep -Eq '^[a-z_][a-z0-9_.-]*$' || die "PATH: dotted keys such as roles.write.effort"
     case $path in *..*|*.) usage_die "PATH $path has an empty segment (two dots in a row, or a dot at the end): dotted keys such as roles.write.effort; nothing changed";; esac
     # the id of the project is made once by qargi and no verb changes it
@@ -1993,6 +2016,7 @@ PY
       (if ($p | startswith("models.provider.")) and ((try .models.provider catch null) | type) == "string"
        then .models.provider = (if $carry == "" then {} else {local: $carry, cloud: $carry} end) else . end)
       | setpath($p | split("."); $v)' "$PROJ_DIR/$n.json" > "$ANS_TMP" || fail "cannot read the stored answers of $n; nothing changed"
+    case $path in task_check|task_check.*) sandbox_pin "$ANS_TMP" || fail "the sandbox profile of $path cannot be read; nothing changed";; esac
     case $path in repo|repo.url) ! url_signed_in "$(jq -r '.repo.url? // "" | strings' "$ANS_TMP")" || refuse repo-url-sign-in verb="project set" from=value;; esac
     out=$(validate "$ANS_TMP") || { echo "$out" >&2; trailer_off_route "$n" "$path"; die "that would make the project invalid; nothing changed"; }
     case $path in verify|verify.*) verify_env_gate "$n" "$path" "$ANS_TMP" || exit 1;; esac
@@ -2025,7 +2049,7 @@ PY
     while [ $# -gt 0 ]; do
       case $1 in --plan) need_val "$1" $#; PLAN_ARG=$2; shift 2;; --approved) need_val "$1" $#; APPROVED=$2; shift 2;; *) usage_die "unknown option $1";; esac
     done
-    case $path in verify|verify.*|repo.path|owner|owner.*|grants|grants.*|release|release.*) ;; *) push_path "$path" || trailer_path "$path" || check_path "$path" || [ -z "$PLAN_ARG$APPROVED" ] || usage_die "--plan and --approved apply only to verify.environment (removing it takes a plan token and the owner's words), to the owner answers owner.*, grants.* and release.tag_sign (removing what they mean does) and to the push answers under lead, lead.push and branches (a removal that widens lead.push.local, cloud, branch_pattern, merge or release or branches.push_features or push_develop does) and to the answers of the attribution rule under review, repo.long_lived and upstream (weakening the rule while it is on does) and to the checks test_command, gates and release.test_command (removing one does), and to repo.path (a change of it does while the owner's rules of the project ask more); $path takes neither";; esac
+    case $path in verify|verify.*|repo.path|owner|owner.*|grants|grants.*|release|release.*) ;; *) push_path "$path" || trailer_path "$path" || check_path "$path" || [ -z "$PLAN_ARG$APPROVED" ] || usage_die "--plan and --approved apply only to verify.environment (removing it takes a plan token and the owner's words), to the owner answers owner.*, grants.* and release.tag_sign (removing what they mean does) and to the push answers under lead, lead.push and branches (a removal that widens lead.push.local, cloud, branch_pattern, merge or release or branches.push_features or push_develop does) and to the answers of the attribution rule under review, repo.long_lived and upstream (weakening the rule while it is on does) and to the checks test_command, gates, release.test_command and task_check.sandbox (removing one does), and to repo.path (a change of it does while the owner's rules of the project ask more); $path takes neither";; esac
     [ -f "$PROJ_DIR/$n.json" ] || refuse project-remove-unknown verb="project unset" name="$n"      # the same refusal, with the same exit, as when it is seen again under the lock below
     # the check answers 0 (a member run) or 3 (not one); any other status (python missing, the module unreadable, a traceback) is a failure to tell,
     # and an unknown caller is refused (fail closed), with python's own message left on stderr
@@ -2048,6 +2072,7 @@ PY
     [ "$was" != "(not set)" ] || die "$n: $path is not set; nothing to remove"
     ans_stage
     jq --arg p "$path" 'delpaths([$p | split(".")])' "$PROJ_DIR/$n.json" > "$ANS_TMP" || fail "cannot read the stored answers of $n; nothing changed"
+    case $path in task_check|task_check.*) sandbox_pin "$ANS_TMP" || fail "the sandbox profile of $path cannot be read; nothing changed";; esac
     out=$(validate "$ANS_TMP") || { echo "$out" >&2; trailer_off_route "$n" "$path"; die "that would make the project invalid (an answer it needs); nothing changed"; }
     case $path in verify|verify.*) verify_env_gate "$n" "$path" "$ANS_TMP" || exit 1;; esac
     if owner_path "$path"; then owner_answer_gate "$n" "$path" "$ANS_TMP" unset || exit $?; fi

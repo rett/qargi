@@ -54,11 +54,11 @@ attempt 1
   your repository after the run                          refs unchanged
   the form of what came back                             0 fail, 0 warn   (form only: nobody has run the check yet)
   the patch, on a branch of its own                      agent/sub-1   (nothing is merged)
-  qargi runs the check on that exact tree                FAIL  step "test", exit 1
+  qargi runs the task's check itself, on that commit     FAIL  exit 1
         assert add(2, 3) == 5
         AssertionError
   merge into main                                        refused: main is unchanged
-  The report said pass; the check says fail. A fail is final for this tree: the way on is a new patch.
+  The report said pass; the check says fail. A fail is final for this content: the way on is a new patch.
 
 attempt 2
   the stand-in works in its own copy of the repository   sandboxed, no network, cannot push
@@ -66,12 +66,14 @@ attempt 2
   your repository after the run                          refs unchanged
   the form of what came back                             0 fail, 0 warn
   the patch, on a branch of its own                      agent/sub-2
-  qargi runs the check on that exact tree                pass
+  qargi runs the task's check itself, on that commit     pass
+  and once more on the exact tree of the merge, signed   pass
   merge into main                                        merged, because of that pass
   the signed record                                      ~/.cache/qargi-try/1/records/KEY/0001.pass.json
 
 what you saw
-  An agent's report is a claim. qargi ran the check itself, on the exact tree, in a sandbox, and signed the result.
+  An agent's report is a claim. qargi ran the check itself, in a sandbox: no task is merged without that.
+  The second attempt was checked again on the exact tree of the merge, and that result is signed.
   Every line above was a real qargi command:  qargi try --commands   (16 commands, with their full output in
   ~/.cache/qargi-try/1/log)
 
@@ -104,18 +106,23 @@ which files changed, and whether a secret slipped in. It does not run the task's
 
 **The patch, on a branch of its own.** `qargi review apply` puts the patch on a new branch. Your main branch does not move.
 
-**qargi runs the check on that exact tree.** A **tree** is git's id for one exact set of files. `qargi gate merge` builds
-the merge commit of the branch and `main`, runs the test on its tree, and writes a signed record of the result.
+**qargi runs the task's check itself, on that commit.** This is the last step of `qargi review apply`: it runs the test in a
+sandbox without network, on the committed files of the branch. The branch stays when the test fails. [The task
+check](../flow/task-check.md) says what is run and what it can see.
 
-**Merge into main.** The same command moves `main` to the commit that it tested, and only when that commit passed.
+**Merge into main: refused.** In the first attempt `qargi review merge` finds the failure and merges nothing.
+
+**Once more on the exact tree of the merge, signed.** A **tree** is git's id for one exact set of files. `qargi gate merge` is
+a further step that a project can have. It builds the merge commit of the branch and `main`, runs the test on its tree, and
+writes a signed record of the result. It moves `main` to the commit that it tested, and only when that commit passed.
 
 ## 4. Why the first attempt was stopped
 
 The report was false. It said the test passed, and the test fails. The form of what came back was fine, so the form check
 had nothing to say. Only running the test showed it.
 
-A fail is final. qargi does not run the same checks again on the same tree and parent, and no option turns the fail into a
-pass. The way on is a change to the files, which makes a new tree.
+A fail is final. qargi does not run the same check again on the same files, and no option turns the fail into a pass. The
+way on is a change to the files, which makes a new tree.
 
 ## 5. What this did not show
 

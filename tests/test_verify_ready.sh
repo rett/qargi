@@ -30,7 +30,7 @@ saw() { out | grep -qE -- "$1"; }
 contract() { grep -m1 '^qargi-refusal/1 ' "$T/e"; }
 task() { # name: a task branch with one commit, cut from develop
   git -C "$R" branch "agent/$1" develop; local w; w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R" worktree add -q "$w" "agent/$1"
-  echo "$1" > "$w/$1.txt"; git -C "$w" add -A; git -C "$w" commit -q -m "task $1"; git -C "$R" worktree remove --force "$w"
+  echo "$1" > "$w/$1.txt"; git -C "$w" add -A; git -C "$w" commit -q -m "task $1"; git -C "$R" worktree remove --force "$w"; task_pass "$R" "agent/$1"
 }
 devcommit() { # name: a commit on develop
   local w; w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R" worktree add -q --detach "$w" develop
@@ -106,7 +106,7 @@ git -C "$R" remote set-url origin "$O"
 jq '.models = {provider: {local: "claude-code", cloud: "claude-platform"}}' "$P" > "$P.new" && mv "$P.new" "$P"
 export QARGI_RUN_TMP=$T/shm; mkdir -p "$QARGI_RUN_TMP" "$T/scr"
 feat rc c1
-prepared=$("$DA" local prepare --repo "$R" --base feature/rc --slug rc-task --scratch "$(readlink -f "$T/scr")" 2>/dev/null); orun=$(awk '/^$/ {exit} /^RUN=/ {print substr($0, 5); exit}' <<<"$prepared")
+prepared=$("$DA" local prepare --done true --repo "$R" --base feature/rc --slug rc-task --scratch "$(readlink -f "$T/scr")" 2>/dev/null); orun=$(awk '/^$/ {exit} /^RUN=/ {print substr($0, 5); exit}' <<<"$prepared")
 rm -f "$T/ran"; s0=$(snap)
 run $F verify rc
 { [ -n "$orun" ] && [ "$rc" = 1 ] && contract | grep -q 'checks=feature-runs-open"' && saw '^  feature-runs-open: 1 run\(s\) of the feature are open; clear it: take in or drop each run as its line says:$' \

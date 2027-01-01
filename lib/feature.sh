@@ -89,8 +89,14 @@ while [ $# -gt 0 ]; do
 done
 export PLAN_ARG   # need_plan reads it
 if [ "$verb" = list ] || [ "$verb" = park ]; then NAME_ARG=-; fi
+if [ "$verb" = review-merge ]; then   # qargi review merge BRANCH: the merge of a plain project, which has no feature
+  # shellcheck disable=SC2034  # lib.sh uses the full verb in the refusal contract
+  QARGI_VERB="review merge"
+  [ -n "$NAME_ARG" ] && [ -z "$EXTRA$EXPECT_TREE$RESOLVED$KEEP" ] || usage_die "usage: qargi review merge agent/SLUG [--project P] [--plan TOKEN --approved \"the owner's words\"]"
+  EXTRA=$NAME_ARG NAME_ARG=-
+fi
 [ -n "$NAME_ARG" ] || usage_die "usage: qargi feature start|list|park|sync|merge|status|review|verify|finish NAME [BRANCH] [--project P]"
-{ [ "$verb" = list ] || [ "$verb" = park ]; } || printf '%s' "$NAME_ARG" | grep -Eq '^[a-z0-9]+(-[a-z0-9]+)*$' && [ "${#NAME_ARG}" -le 40 ] || die "'$NAME_ARG' is not a feature name: kebab-case, lower-case letters, digits and single '-' (at most 40)"
+[ "$NAME_ARG" = - ] || printf '%s' "$NAME_ARG" | grep -Eq '^[a-z0-9]+(-[a-z0-9]+)*$' && [ "${#NAME_ARG}" -le 40 ] || die "'$NAME_ARG' is not a feature name: kebab-case, lower-case letters, digits and single '-' (at most 40)"
 case $NAME_ARG in master|develop) die "'$NAME_ARG' is a long-lived branch";; esac
 case $verb in status|verify) actor_check feature "feature $verb" "$NAME_ARG" || exit $?;; esac   # a coordinator label: the feature this verb acts on is its own, checked where the name is resolved
 export RESOLVED
@@ -130,14 +136,14 @@ feat_exit() {   # the one EXIT handler: what gitflow.sh cleans up, the temporary
 }
 trap feat_exit EXIT
 # shellcheck disable=SC2154  # PROJ and TESTCMD come from project_load
-project_load "feature $verb"
+if [ "$verb" = review-merge ]; then project_load; else project_load "feature $verb"; fi
 # the declared gates (the answer gates; lib/gates.py) replace test_command in the verbs that read or make the whole-suite record: the feature tier
 case $verb in status|review|verify|finish) gates_load feature;; esac
 # verify.environment (lib/suite_env.py): the declaration, and the id that `verified` selects the suite record by; status only reports a finding
 case $verb in status) suite_env_load report;; verify|finish) suite_env_load refuse;; esac
 # NAME is a feature, or (feature merge only) a detached long-lived branch of the answers (repo.detached): the target of a merge, no feature
 DET=''
-if [ "$verb" != list ] && [ "$verb" != park ]; then
+if [ "$NAME_ARG" != - ]; then
   if is_detached "$NAME_ARG"; then
     [ "$verb" = merge ] || die "$NAME_ARG is a detached long-lived branch (repo.detached): it has no feature flow. Cut tasks from it (--base $NAME_ARG) and merge them with qargi feature merge $NAME_ARG BRANCH"
     DET=1
@@ -157,11 +163,13 @@ merge_detached() {
   g merge-base --is-ancestor "$t" "$h" && die "$EXTRA is already in $d"
   draft_gate "$t" "$h" "feature merge" "$EXTRA"
   run_verified_gate "$EXTRA" "feature merge"
+  task_check_gate "feature merge" "$h" "$t" "$EXTRA"
   detached_mix "$EXTRA" "$d"
-  tok=$( { printf '%s\n%s\n%s\n%s\n%s\n' "$PROJ" "$d" "$h" "$EXTRA" "$t"; [ -z "$EXPECT_TREE" ] || printf '%s\n' "$EXPECT_TREE"; } \
-         | plan_token --basis "project:name detached:ref head:sha task:ref task-head:sha${EXPECT_TREE:+ expect-tree:sha}" --verb "feature merge" --target "$PROJ:$d")
+  tok=$( { printf '%s\n%s\n%s\n%s\n%s\n' "$PROJ" "$d" "$h" "$EXTRA" "$t"; [ -z "$EXPECT_TREE" ] || printf '%s\n' "$EXPECT_TREE"; [ -z "$TC_NOTES" ] || task_check_digest; } \
+         | plan_token --basis "project:name detached:ref head:sha task:ref task-head:sha${EXPECT_TREE:+ expect-tree:sha}${TC_NOTES:+ task-checks:sha}" --verb "feature merge" --target "$PROJ:$d")
   echo "merge $EXTRA into the detached branch $d with --no-ff (local only: nothing is pushed)"
   [ -z "$EXPECT_TREE" ] || echo "expect tree: $EXPECT_TREE (a merge of another tree is refused and nothing moves)"
+  task_check_notes
   show_incoming "$d" "$EXTRA"
   if [ -z "$PLAN_ARG$APPROVED" ]; then echo "plan token: $tok   (apply with: qargi feature merge $d $EXTRA${EXPECT_TREE:+ --expect-tree $EXPECT_TREE} --plan $tok)"; return 0; fi
   need_go_plan "$tok" "feature merge"
@@ -174,6 +182,41 @@ merge_detached() {
   merge_forget "detached-${d//\//_}-merge-${EXTRA//\//_}"
   audit_log "feature:merge" "$PROJ $d $EXTRA $h..$MERGED"
   echo "merged $EXTRA into the detached branch $d ($(g rev-parse --short "$d"))"
+}
+# merge_plain: review merge BRANCH -> the merge of merge_detached into the one long-lived branch of a plain project. No suite runs after it, so what is merged is the tree that was
+# checked: the branch still stands where the task was cut, or the task holds what came since. Everything of the project lands there: it takes the owner's words.
+merge_plain() {
+  local d h t w tok
+  lead_apply "review merge"
+  d=$(plain_branch) || fail "the long-lived branch of $PROJ could not be read"
+  [ -n "$d" ] || fail "review merge is the merge of a project without features, and $PROJ follows $METH: qargi feature merge NAME $EXTRA"
+  case $EXTRA in agent/*) ;; *) usage_die "review merge takes a task branch agent/SLUG, not $EXTRA";; esac
+  h=$(sha_of "$d"); [ -n "$h" ] || fail "no branch $d in $REPO"
+  t=$(sha_of "$EXTRA"); [ -n "$t" ] || fail "no local branch $EXTRA: apply the run first (qargi review apply RUN)"
+  ! g merge-base --is-ancestor "$t" "$h" || fail "$EXTRA is already in $d"
+  GIT_NO_REPLACE_OBJECTS=1 g merge-base --is-ancestor "$h" "$t" || refuse review-merge-behind branch="$EXTRA" into="$d"
+  draft_gate "$t" "$h" "review merge" "$EXTRA"
+  run_verified_gate "$EXTRA" "review merge"
+  task_check_gate "review merge" "$h" "$t" "$EXTRA"
+  tok=$({ printf '%s\n%s\n%s\n%s\n%s\n' "$PROJ" "$d" "$h" "$EXTRA" "$t"; [ -z "$TC_NOTES" ] || task_check_digest; } \
+        | plan_token --basis "project:name branch:ref head:sha task:ref task-head:sha${TC_NOTES:+ task-checks:sha}" --verb "review merge" --target "$PROJ:$d")
+  echo "merge $EXTRA into $d with --no-ff (local only: nothing is pushed)"
+  task_check_notes
+  show_incoming "$d" "$EXTRA"
+  if [ -z "$PLAN_ARG$APPROVED" ]; then echo "plan token: $tok   (apply with: qargi review merge $EXTRA --plan $tok --approved \"...\")"; return 0; fi
+  need_plan "$tok"
+  [ -n "$APPROVED" ] || fail "a merge into $d takes the owner's words: --approved \"...\"; nothing was changed"
+  w=$(held "$d")
+  if [ -n "$w" ] && [ -z "$(wt_of "$d")" ]; then fail "$d is checked out in $w, and qargi moves a branch without touching your files: git -C $w checkout --detach, run this again, then git -C $w checkout $d"; fi
+  need_free_wt "$d"
+  merge_step "$h" "$t" "plain-${d//\//_}-merge-${EXTRA//\//_}" "Merge branch '$EXTRA' into $d" "refs/heads/$EXTRA"
+  merge_draft_gate "$h" "$MERGED" "review merge" "$EXTRA" "plain-${d//\//_}-merge-${EXTRA//\//_}"
+  g update-ref "refs/heads/$d" "$MERGED" "$h" || fail "could not move $d (it changed meanwhile)"
+  wt_follow "$d" "$MERGED"
+  journal_ref "$REPO" "refs/heads/$d" "$h" "$MERGED" review:merge
+  merge_forget "plain-${d//\//_}-merge-${EXTRA//\//_}"
+  audit_log "review:merge" "$PROJ $d $EXTRA $h..$MERGED"
+  echo "merged $EXTRA into $d ($(g rev-parse --short "$d")); next: qargi local clean RUN"
 }
 
 # run_verified_gate BRANCH VERB -> refuses (feature-merge-unverified, exit 1: the count and the names of the runs, and a `more:` line with the command that verifies each) when a run
@@ -233,9 +276,9 @@ open_run_gate() {
   refuse feature-runs-open verb="feature finish" count="$n" runs="$(IFS=,; echo "${names[*]}")"
   DRY_INDEP=''
 }
-# finishable_gate HEAD -> the checks of `feature finish` that need no suite, made by `feature verify` before anything is made, sent or queued: a pass of a head that
-# finish would refuse today cannot be used. Each check reads what finish reads, in finish's order: the open runs of the feature (feature-runs-open), the graft file
-# (finish-graft-file), for a join the checks of its members (join_ready_lines), a draft the feature adds against develop (draft-not-mergeable; a diff that cannot be
+# finishable_gate HEAD -> the checks of `feature finish` that need no suite, made by `feature verify` before anything is made, sent or queued: a pass of a head
+# that finish refuses cannot be used. Each check reads what finish reads, in finish's order: the open runs of the feature (feature-runs-open), the graft file
+# (finish-graft-file), for a join the checks of its members (join_ready_lines), the task checks (task_check_rows), a draft against develop (draft-not-mergeable; a diff that cannot be
 # listed fails the check, as it stops finish), duplicate changelog item numbers (changelog-numbers), under
 # review.trailer_policy reject a refused attribution line in a commit no long-lived branch holds (finish-trailer-rejected), develop inside the head, read with replace objects off
 # (develop-not-contained), origin's develop inside develop, asked live with ls-remote (finish-develop-behind-origin; an origin that cannot be asked is a note, as
@@ -282,6 +325,10 @@ finishable_gate() {
   case $gf in /*) ;; *) gf=$REPO/$gf;; esac
   if [ -s "$gf" ]; then codes+=(finish-graft-file); lines+=$'\n'"  finish-graft-file: the repository has the graft file $gf; clear it: find who made it and why, then remove it or convert it with git replace --convert-graft-file"; fi
   [ -n "$cut" ] || join_ready_lines "$h"   # a join: the checks finish makes of its members (join_finish_gate) that need no marshal, after the graft file as there
+  if [ -z "$cut" ] && [ ! -s "$gf" ] && branch_exists develop; then
+    task_check_rows develop "$h" "$BR"
+    [ -z "$TC_CODE" ] || { codes+=("$TC_CODE"); lines+=$'\n'"  $TC_CODE: $TC_N run(s) whose work the feature holds have no passing task check; clear it: as each line says, or a commit that mends it:${TC_LINES//$'\n'/$'\n'  }"; }
+  fi
   if [ -z "$cut" ]; then
     # the drafts: draft_gate's reading, where finish stops at a fork point or a diff it cannot read, a check that fails here
     if branch_exists develop; then
@@ -1082,8 +1129,8 @@ auto_conditions() {
   [ "${#sent[@]}" = 0 ] || dests=$(g remote get-url --push --all origin 2>/dev/null) || dests=''
   out=$(signoff_args "$1" && python3 -I "$(dirname "$SIGNOFF")/finish_auto.py" "${SOA[@]}" --develop "$2" --record "$(rec "$BR")" --skips "$(skips_reference "$TESTCMD" "${SUITE_ENV_ID:-}")" ${sent[@]+"${sent[@]}"} <<<"$dests") || out=''
   AC=() AC_WORDS='' AC_REVIEW='' AC_SIGNED='' AC_RUN='' AC_ENTRY=''
-  if [[ $out =~ $re ]] && [ "$(sed -n '3,$p' <<<"$out" | cut -f1 | tr '\n' ' ')" = "review suite skips paths rule seat checks deploy origin data tool end " ]; then
-    mapfile -t AC <<<"$out"; AC_RUN=${AC[0]#*$'\t'} AC_ENTRY=${AC[1]#*$'\t'}; AC=("${AC[@]:2:11}")
+  if [[ $out =~ $re ]] && [ "$(sed -n '3,$p' <<<"$out" | cut -f1 | tr '\n' ' ')" = "review suite skips tasks paths rule seat checks deploy origin data tool end " ]; then
+    mapfile -t AC <<<"$out"; AC_RUN=${AC[0]#*$'\t'} AC_ENTRY=${AC[1]#*$'\t'}; AC=("${AC[@]:2:12}")
   else AC=($'unchecked\tno\tthe conditions could not be checked'); fi
   for row in "${AC[@]}"; do
     case $row in review$'\tok\t'*) AC_SIGNED=1;; *$'\tok\t'*) ;; review$'\t'*) AC_REVIEW=1 AC_ENTRY=none;; *) AC_WORDS+=${AC_WORDS:+,}${row%%$'\t'*};; esac
@@ -1290,6 +1337,7 @@ stale_why() {
 }
 
 case $verb in
+  review-merge) merge_plain;;
   park)
     # the main checkout rests on the parking branch (answers repo.parking_branch, default scratch), so qargi can move develop under it
     branch_exists develop || die "no develop branch to park on"
@@ -1370,8 +1418,10 @@ case $verb in
         if [ "${#JN[@]}" -gt 0 ]; then join_strays "$h" "$t"; join_other "feature merge"; fi;;
     esac
     draft_gate "$t" "$h" "feature merge" "$EXTRA"
-    run_verified_gate "$EXTRA" "feature merge"
     detached_mix "$EXTRA" "$BR"
+    run_verified_gate "$EXTRA" "feature merge"
+    task_check_gate "feature merge" "$h" "$t" "$EXTRA"
+    task_check_notes
     need_free_wt "$BR"
     # the commits the gates saw (h, t) are the ones merged, and the merge as built is held to the draft rule before the ref moves
     merge_step "$h" "$t" "feature-$NAME_ARG-merge-${EXTRA//\//_}" "Merge branch '$EXTRA' into $BR" "refs/heads/$EXTRA"
@@ -1515,6 +1565,7 @@ case $verb in
       ov=$(comm -12 <(g diff --ignore-submodules=none --name-only --no-renames "develop...$BR" | sort) <(g diff --ignore-submodules=none --name-only --no-renames "$BR...develop" | sort))
       [ -z "$ov" ] || die "$BR is behind develop, and both changed these files since they parted:"$'\n'"$(printf '%s\n' "$ov" | head -20 | sed 's/^/  /')"$'\n'"run qargi feature sync $NAME_ARG first (resolve any conflict), verify again, then finish. Nothing was changed."
     fi
+    ! branch_exists develop || task_check_gate "feature finish" develop "$h" "$BR"
     # a draft that reached the feature some other way (a merge from before this rule, a commit made on the branch) is not carried into develop either
     if branch_exists develop; then draft_gate "$h" develop "feature finish" "$BR"; fi
     cdups=$(changelog_check "$BR") || die "$BR has duplicate changelog item numbers (release.changelog.numbered):"$'\n'"$(printf '%s\n' "$cdups" | sed 's/^/  /')"$'\n'"Nothing was changed."
@@ -1578,10 +1629,11 @@ case $verb in
     ! jq -e 'has("skips") and (has("remote") | not)' "$(rec "$BR")" >/dev/null 2>&1 || [ "$(skips_local < "$(rec "$BR")" | jq -r .ok)" = true ] || slabel=$(skips_digest < "$(rec "$BR")")
     noreview_plan "$h" "$d0"
     # with the attribution rule on, the rule and its keys are one more line of the token (TRAILER_LINE): a rule switched off or changed after the plan is a stale plan
-    tok=$( { printf '%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n' "$PROJ" "$BR" "$h" "$d0" "$KEEP" "$DELETE_MERGED" "$rdel" "$pushd" "$psha"; [ -z "$TRAILER_ON" ] || printf '%s\n' "$TRAILER_LINE"; [ -z "$JPLAN" ] || printf '%s' "$JPLAN"; printf '%s' "$WTLINES"; [ -z "$plabel" ] || printf '%s\n' "$OD_LINE"; [ -z "$EXPECT_TREE" ] || printf '%s\n' "$EXPECT_TREE"; [ -z "$slabel" ] || printf '%s\n' "$slabel"; [ -z "$NRKEY" ] || printf '%s\n' "$NRKEY"; [ -z "$FR" ] || printf '%s\n' "$FR_NEXT $FR_STALE $FR_MENDS"; } | tee "$PSF" \
-           | plan_token --basis "project:name branch:ref head:sha develop:sha keep:label delete-merged:label origin-branch:sha push:label proof:sha${TRAILER_ON:+ trailer-policy:name}${JLABELS}$(jq -r '[.[] | " worktree:name"] | add // ""' <<<"$WTS")${plabel:+ push-dest:name}${EXPECT_TREE:+ expect-tree:sha}${slabel:+ skips:sha}${NRKEY:+ without-review:sha}${FR:+ request:name}" --verb "feature finish" --target "$PROJ:$NAME_ARG")
+    tok=$( { printf '%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n' "$PROJ" "$BR" "$h" "$d0" "$KEEP" "$DELETE_MERGED" "$rdel" "$pushd" "$psha"; [ -z "$TRAILER_ON" ] || printf '%s\n' "$TRAILER_LINE"; [ -z "$JPLAN" ] || printf '%s' "$JPLAN"; printf '%s' "$WTLINES"; [ -z "$plabel" ] || printf '%s\n' "$OD_LINE"; [ -z "$EXPECT_TREE" ] || printf '%s\n' "$EXPECT_TREE"; [ -z "$slabel" ] || printf '%s\n' "$slabel"; [ -z "$NRKEY" ] || printf '%s\n' "$NRKEY"; [ -z "$FR" ] || printf '%s\n' "$FR_NEXT $FR_STALE $FR_MENDS"; [ -z "$TC_NOTES" ] || task_check_digest; } | tee "$PSF" \
+           | plan_token --basis "project:name branch:ref head:sha develop:sha keep:label delete-merged:label origin-branch:sha push:label proof:sha${TRAILER_ON:+ trailer-policy:name}${JLABELS}$(jq -r '[.[] | " worktree:name"] | add // ""' <<<"$WTS")${plabel:+ push-dest:name}${EXPECT_TREE:+ expect-tree:sha}${slabel:+ skips:sha}${NRKEY:+ without-review:sha}${FR:+ request:name}${TC_NOTES:+ task-checks:sha}" --verb "feature finish" --target "$PROJ:$NAME_ARG")
     if [ -n "$FR" ]; then fr_plan_lines; elif [ -n "$pushd" ]; then echo "push: yes, to origin/develop"; else echo "push: no, develop stays local ($pushwhy)"; fi
     echo "merge into: develop"
+    task_check_notes
     trailer_plan_line "$BR" "$h"   # with the rule on, that no commit has a refused line; nothing with it off
     echo "finish feature $NAME_ARG of $PROJ: merge $BR into develop with --no-ff${KEEP:+, keep the branch}$([ -n "$KEEP" ] || echo ", delete the branch")${rdel:+, delete origin/$BR (${rdel:0:7})}${pushd:+, push develop}"
     [ -z "$plabel" ] || echo "push addresses: $OD_SHOW (the plan token covers these; a push to origin is refused if it goes elsewhere when it is made)"
@@ -1606,7 +1658,7 @@ case $verb in
       echo "plan token: $tok   (apply with: qargi feature finish $NAME_ARG${KEEP:+ --keep}${EXPECT_TREE:+ --expect-tree $EXPECT_TREE}${NOREVIEW:+ --without-review}${FIXES:+ --fixes-develop} --plan $tok$([ -n "$AUTO" ] || echo ' --approved "..."'))"
       [ -n "$DRY_RUN" ] || exit 0
     fi
-    [ -z "$DRY_RUN" ] || feat_dry_end "$tok" "project branch head develop keep delete-merged origin-branch push proof${TRAILER_ON:+ trailer-policy}${JPLAN:+ member}${WTLINES:+ worktree}${plabel:+ push-dest}${EXPECT_TREE:+ expect-tree}${slabel:+ skips}${NRKEY:+ without-review}${FR:+ request}" feat_finish_checks
+    [ -z "$DRY_RUN" ] || feat_dry_end "$tok" "project branch head develop keep delete-merged origin-branch push proof${TRAILER_ON:+ trailer-policy}${JPLAN:+ member}${WTLINES:+ worktree}${plabel:+ push-dest}${EXPECT_TREE:+ expect-tree}${slabel:+ skips}${NRKEY:+ without-review}${FR:+ request}${TC_NOTES:+ task-checks}" feat_finish_checks
     need_plan "$tok"
     feat_finish_checks
     hold_begin "$NAME_ARG"

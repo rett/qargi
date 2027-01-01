@@ -924,9 +924,10 @@ class Import(Env):
         stored = os.path.join(conf, "projects", "alpha.json")
         mine = {"project": "alpha", "memory": {"memory_store": "memstore_A", "reference_store": "memstore_B"}}
         gate = [{"name": "lint", "command": "make lint", "tier": "feature"}]
-        theirs = {"test_command": "true", "gates": gate, "release": {"test_command": "true", "after_steps": ["publish"]}, "lint_command": "make lint"}
+        theirs = {"test_command": "true", "gates": gate, "release": {"test_command": "true", "after_steps": ["publish"]}, "lint_command": "make lint",
+                  "task_check": {"sandbox": "loose", "sandbox_sha256": "a" * 64}}
         note = "the checks of the project (what a whole-suite run runs), which only qargi project set and unset change (a plan token and the owner's words)"
-        read = lambda d: (d.get("test_command"), d.get("gates"), (d.get("release") or {}).get("test_command"))
+        read = lambda d: (d.get("test_command"), d.get("gates"), (d.get("release") or {}).get("test_command"), d.get("task_check"))
 
         def imported(theirs, own, name):
             self.write(src, json.dumps(dict(base, **theirs)))
@@ -938,15 +939,15 @@ class Import(Env):
             self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
             return jd(stored), r.stderr
 
-        own = {"test_command": "make check", "gates": gate * 1 + [dict(gate[0], name="unit")], "release": {"test_command": "make all"}}
+        own = {"test_command": "make check", "gates": gate * 1 + [dict(gate[0], name="unit")], "release": {"test_command": "make all"}, "task_check": {"sandbox": "default"}}
         got, err = imported(theirs, own, "a.tar.gz")                     # each changed
         self.assertEqual(read(got), read(own))
         self.assertEqual((got["lint_command"], got["release"]["after_steps"]), ("make lint", ["publish"]))
-        self.assertIn("would add, change or remove test_command, gates, release.test_command, " + note, err)
+        self.assertIn("would add, change or remove test_command, gates, release.test_command, task_check, " + note, err)
         got, err = imported({}, own, "b.tar.gz")                         # each absent in the archive
         self.assertEqual(read(got), read(own))
         got, err = imported(theirs, {}, "c.tar.gz")                      # none stored in a project that is stored: none is added
-        self.assertEqual(read(got), (None, None, None))
+        self.assertEqual(read(got), (None, None, None, None))
         got, err = imported(own, own, "d.tar.gz")
         self.assertNotIn(note, err)
         got, err = imported(theirs, None, "e.tar.gz")                    # a project not stored here: its first set-up

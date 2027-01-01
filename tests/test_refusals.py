@@ -230,6 +230,10 @@ class TheCatalogue(unittest.TestCase):
             with self.subTest(checks=state), self.assertRaises(R.Defect):
                 R.render(real(), "release-pr-checks", [("verb", "release finish"), ("phase", "final"), ("checks", state)])
 
+    def test_path_lookup_exits_2(self):
+        self.assertEqual({c: e["exit"] for c, e in real()["codes"].items() if e["class"] == "path-lookup"}, {"task-check-path": 2})
+        self.assertNotEqual(R.check_catalogue(demo(**{"class": "path-lookup", "exit": 1})), [], "a path-lookup code that exits 1 is a problem")
+
     def test_runtime_lookup_exits_3(self):
         codes = real()["codes"]
         self.assertEqual(R.CLASS_EXITS["runtime-lookup"], 3)

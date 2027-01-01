@@ -1632,7 +1632,9 @@ class Policy(Scratch):
         # the keys prepare writes besides (repo_profile, the repository profile of the task block, and effort) are admitted, so a cleaned run is still known
         for name, fields in ((str(tmp) + "/", {}), (str(tmp) + "//", {"command_request": 1}),
                              (str(run / "tmp") + "/", {"in_session_runtime": "fixture"}),
-                             (str(tmp) + "/", {"repo_profile": {"file": "Widget.md", "sha256": "0" * 64}, "effort": "high"})):
+                             (str(tmp) + "/", {"repo_profile": {"file": "Widget.md", "sha256": "0" * 64}, "effort": "high"}),
+                             (str(tmp) + "/", {"done": "make test", "scope": ["src"], "task_block": True,
+                                               "applied_tip": {"branch": "agent/sample", "base": "0" * 40, "tip": "1" * 40}})):
             with self.subTest(tmpdir=name):
                 data = register(row | {"tmpdir": name} | fields)
                 self.assertEqual(M.paths_doc.sandbox_run_roots(), (parents, [self.row["run"]], [str(self.tmp)]))

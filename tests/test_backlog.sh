@@ -263,7 +263,7 @@ $DA project set app backlog.file "$MEM" >/dev/null 2>&1
 printf -- '# Backlog\n\n- [add-cache] Cache the lookups\n- [late-one] The last one\n- [never-named] Nobody mentions it\n- [ci] a short id\n- plain\n' > "$MEM"
 task() { # name SUBJECT [BODY]: a task branch with one commit, cut from develop
   git -C "$R" branch "agent/$1" develop; local w; w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R" worktree add -q "$w" "agent/$1"
-  echo "$1" > "$w/$1.txt"; git -C "$w" add -A; git -C "$w" commit -q -m "$2" ${3:+-m "$3"}; git -C "$R" worktree remove --force "$w"
+  echo "$1" > "$w/$1.txt"; git -C "$w" add -A; git -C "$w" commit -q -m "$2" ${3:+-m "$3"}; git -C "$R" worktree remove --force "$w"; task_pass "$R" "agent/$1"
 }
 $F start bl >/dev/null 2>&1
 task b1 "Cache the lookups, closes add-cache"; task b2 "Touches xadd-cache, add-cache-more and late-one2" "and a body that says late-one."; task b3 "Not a word: specific"

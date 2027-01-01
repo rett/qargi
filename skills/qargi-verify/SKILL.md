@@ -1,6 +1,6 @@
 ---
 name: qargi-verify
-description: "Take in the patches a member or cloud agent returned: verify every open run, scrub, apply on a scratch branch, re-run the gates and the DONE check yourself, report, and merge what the approval rules allow. Use when a dispatched run has finished or the user asks to review, apply or merge returned work."
+description: "Take in the patches a member or cloud agent returned: verify every open run, scrub, apply on a scratch branch, have DONE checked, re-run the gates, report, and merge what the approval rules allow. Use when a dispatched run has finished or the user asks to review, apply or merge returned work."
 argument-hint: <run directory with patches/ and manifest.json>
 ---
 
@@ -19,8 +19,8 @@ For each run:
 
 ## 2. Apply and check
 
-- Local: `qargi review apply RUN_DIR` makes `agent/<slug>` (the slug it prints) in a temporary base worktree. Cloud: `git am --3way --keep-cr` the patches in name order on a scratch base checkout (no `agent/SLUG`: rerun there without `--at`).
-- Rebuild the profile's generated files and commit them on `agent/SLUG`: `qargi suite run --at agent/SLUG -- COMMAND` reruns the gates and DONE on its committed tree, queued, as the official run does, with a history line. Trust only verdict lines; DONE is `RUN_DIR/task.md`'s, verbatim. Check each commit builds.
+- Local: `qargi review apply RUN_DIR` makes `agent/<slug>` (the slug it prints) and ends with the task check, qargi's own run of DONE. Cloud: `git am --3way --keep-cr` the patches in name order on a scratch base checkout as `agent/SLUG`, then `qargi review done --branch agent/SLUG --done DONE`.
+- Rebuild the profile's generated files, commit them: `qargi review done RUN_DIR` checks DONE again; `qargi suite run --at agent/SLUG -- COMMAND` the gates on its committed tree, queued, with a history line. Trust only verdict lines. Check each commit builds.
 - No whole-suite run here: `feature verify` is the one (`qargi-flow`).
 - Anything the profile marks for a second-model review gets one first.
 
@@ -28,11 +28,11 @@ For each run:
 
 Report DONE or BLOCKED, evidence, deviations and the agent's `noticed_not_acted_on` notes (`qargi noticed list`, `resolve`). Pushes by hand, and merges to a long-lived branch, follow `qargi help approvals`.
 
-Once verified, a run of an open feature needs no token and no approval: `qargi feature merge NAME agent/<slug>`. A cloud collect, or a project with no open feature, still needs the user's approval: then apply the series with `git am --keep-cr` onto the branch the user names (authors reset to the user), or split a mixed commit by file yourself. Apply the profile's coordinator steps and strip trailers. Colliding changelog numbers: `qargi changelog renumber`, then commit. **Never squash**: keep the agent's separate commits; send back one that mixes changes.
+Once verified, a run of an open feature needs no token and no approval: `qargi feature merge NAME agent/<slug>`. It wants a passing task check; the refusal names its command (`qargi help review done`). Plain project: `qargi review merge agent/<slug>`. A cloud collect, or a project with no open feature, still needs the user's approval: then apply the series with `git am --keep-cr` onto the branch the user names (authors reset to the user). Apply the profile's coordinator steps and strip trailers. Colliding changelog numbers: `qargi changelog renumber`, then commit. **Never squash**: keep separate commits; send back a mixed one.
 
 ## 4. Clean up, after the merge
 
-`qargi local clean RUN_DIR` refuses unmerged work, failed ref comparisons, dirty clones and missing manifests. A read-only report (`report.md`) needs no manifest. Preserve untracked files, tracked edits and evidence outside RUN and TMP first. Ask the member to commit and collect wanted changes. Never run Git in a member's clone. `--discard` archives the run (not TMP) before it goes. For legacy runs, first establish process safety independently. `qargi local clean --applied --scratch DIR` removes applied, merged runs (`qargi local list --scratch DIR` lists them). Then `qargi branch prune`. Close a run applied by hand (`git am`) with `qargi local close RUN --applied-by-am`. Before a reboot, apply verified runs or rely on their current verified saved generation (`qargi review apply --from-saved ID`); after a failed save, re-verify the run. Never delete in /dev/shm by pattern; only a run's own TMP. Cloud: `qargi mark SID applied|rejected [--why CODE]` (ask the user for the reason code of a rejection or rework; `--help` lists them), then `qargi close SID`.
+`qargi local clean RUN_DIR` refuses unmerged work, failed ref comparisons, dirty clones and missing manifests. A read-only report (`report.md`) needs no manifest. First preserve untracked files, edits and evidence outside RUN and TMP; the member commits wanted changes. Never run Git in a member's clone. `--discard` archives the run (not TMP) before it goes. For legacy runs, first establish process safety independently. `qargi local clean --applied --scratch DIR` removes applied, merged runs (`qargi local list --scratch DIR` lists them). Then `qargi branch prune`. Close a run applied by hand (`git am`) with `qargi local close RUN --applied-by-am`. Before a reboot, apply verified runs or rely on their verified saved copy (`qargi review apply --from-saved ID`); after a failed save, re-verify the run. Never delete in /dev/shm by pattern; only a run's own TMP. Cloud: `qargi mark SID applied|rejected [--why CODE]` (the user gives the reason code; `--help` lists them), then `qargi close SID`.
 
 ## Never
 

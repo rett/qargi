@@ -42,6 +42,7 @@ exit 0
   "base": "develop",
   "class": "write",
   "command_request": 1,
+  "done": "true",
   "effort": "low",
   "lead": null,
   "lifecycle": 1,
@@ -55,7 +56,9 @@ exit 0
   },
   "run": "RUN",
   "runtime": "codex",
+  "scope": [],
   "slug": "nxa",
+  "task_block": false,
   "tmpdir": "TMP"
 }
 --- prepare nxcommand --slug nxb --role review

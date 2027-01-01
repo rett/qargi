@@ -24,7 +24,7 @@ jq -n --arg p "$REPO" '{schema:1,project:"bulkproj",repo:{url:"https://github.co
 # --- the synthetic runs
 newrun() { # SLUG [SCRATCH [BASE]] -> the run directory: prepared, one commit in its clone, a manifest and a report, verified (a lifecycle run, as prepare makes them today)
   local o r g c
-  o=$($DA local prepare --repo "$REPO" --base "${3:-main}" --slug "$1" --scratch "${2:-$SCR}" 2>/dev/null) || return 1
+  o=$($DA local prepare --done true --repo "$REPO" --base "${3:-main}" --slug "$1" --scratch "${2:-$SCR}" 2>/dev/null) || return 1
   r=$(sed -n '1,/^$/s/^RUN=//p' <<<"$o"); g=$(sed -n '1,/^$/s/^GIT=//p' <<<"$o"); c=$(sed -n '1,/^$/s/^CLONE=//p' <<<"$o")
   echo "$1" > "$c/f-$1"; "$g" -C "$c" add "f-$1"; "$g" -C "$c" commit -q -m "work $1"
   echo '{}' > "$r/out/manifest.json"; echo r > "$r/out/report.md"
