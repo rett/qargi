@@ -161,7 +161,8 @@ that one is stricter) needs neither a plan nor the words. A member cannot set it
 
 Another profile, or another content of its file, makes every earlier pass void: run `qargi review done RUN` again, in the new profile. A change to a built-in
 profile (`terminal`, `default`) gives no second run after a fail, since it may take no words: a fail in any profile, one of your own included, is the verdict
-there too, also where the check passed before. Commit other content. For a check that needs a terminal and failed in `default` you can also use a profile of
+there too, also where the check passed before. That holds as well when a later qargi changes the content of a built-in
+profile. Commit other content. For a check that needs a terminal and failed in `default` you can also use a profile of
 your own. After a change to a profile of your own, which the owner approves, a check that failed can run again. Until it passes there the fail keeps other
 commands out and stops the merge, unless you replace the check on other content with a reason. The refusal of a merge says when there is a verdict for another
 profile only.
