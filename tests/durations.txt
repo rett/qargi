@@ -1,4 +1,7 @@
-327 bash tests/test_release_fix_record.sh
+75 bash tests/test_release_fix_record.sh 1,2,9
+82 bash tests/test_release_fix_record.sh 3,7
+92 bash tests/test_release_fix_record.sh 4,6
+78 bash tests/test_release_fix_record.sh 5,8,10
 337 bash tests/test_marshal_sign.sh main
 387 python3 tests/test_pack_targets.py TokensAndApproval
 494 bash tests/test_packs_audit.sh
@@ -22,13 +25,25 @@
 519 bash tests/test_runtime_run.sh
 192 bash tests/test_packs_link.sh
 139 bash tests/test_marshal_refs.sh
-1058 bash tests/test_release_site.sh
-282 bash tests/test_packs_render.sh
+734 bash tests/test_release_site.sh
+176 bash tests/test_packs_render.sh claude
+50 bash tests/test_packs_render.sh fake
+56 bash tests/test_packs_render.sh codex
 287 python3 tests/test_pack_targets.py SecondaryTargets
 244 bash tests/test_medium.sh
 201 bash tests/test_no_default_provider.sh
-451 bash tests/test_marshal_handoff.sh
-447 bash tests/test_project.sh
+54 bash tests/test_marshal_handoff.sh 2
+60 bash tests/test_marshal_handoff.sh 8
+33 bash tests/test_marshal_handoff.sh 16
+60 bash tests/test_marshal_handoff.sh 17,18,19,20
+66 bash tests/test_marshal_handoff.sh 5,6,7
+61 bash tests/test_marshal_handoff.sh 1,3,4,9
+71 bash tests/test_marshal_handoff.sh 10,11,12,13
+46 bash tests/test_marshal_handoff.sh 14,15,21
+93 bash tests/test_project.sh validate
+123 bash tests/test_project.sh set
+192 bash tests/test_project.sh env
+42 bash tests/test_project.sh link
 743 python3 tests/test_member_skills.py
 264 bash tests/test_run_options.sh
 194 bash tests/test_fverify.sh
@@ -60,7 +75,7 @@
 227 bash tests/test_release_preflight.sh
 164 bash tests/test_open_providers.sh
 227 bash tests/test_release_push_dest.sh
-992 bash tests/test_release_cut.sh
+672 bash tests/test_release_cut.sh
 160 python3 tests/test_doctor.py
 109 bash tests/test_json_live.sh
 166 bash tests/test_marshal_shape.sh
@@ -83,20 +98,29 @@
 310 python3 tests/test_attempt_integration.py PrepareAndVerify
 155 bash tests/test_finish_secret_scan.sh
 35 bash tests/test_finish_trailers.sh read
-313 bash tests/test_finish_trailers.sh feature
+193 bash tests/test_finish_trailers.sh feature a,b,c,d,e,f,h
+120 bash tests/test_finish_trailers.sh feature g,i
 208 bash tests/test_finish_trailers.sh release
 72 bash tests/test_marshal.sh
 259 bash tests/test_local.sh refs
 162 bash tests/test_plan_record_sites.sh
 275 bash tests/test_local.sh clean
 203 bash tests/test_provider_degrade.sh
-315 bash tests/test_expect_tree.sh
+106 bash tests/test_expect_tree.sh 4
+83 bash tests/test_expect_tree.sh 5,8
+86 bash tests/test_expect_tree.sh 3,6
+40 bash tests/test_expect_tree.sh 1,7
 882 bash tests/test_local_run.sh fake
 135 bash tests/test_check_record_conformance.sh Z
 136 bash tests/test_session_profiles.sh
-309 bash tests/test_install_runtimes.sh
+175 bash tests/test_install_runtimes.sh chain
+67 bash tests/test_install_runtimes.sh legacy
+67 bash tests/test_install_runtimes.sh rest
 54 bash tests/test_install_shows.sh
-333 bash tests/test_release_master_merge.sh
+89 bash tests/test_release_master_merge.sh 4
+80 bash tests/test_release_master_merge.sh 1,2
+84 bash tests/test_release_master_merge.sh 3,5,8
+80 bash tests/test_release_master_merge.sh 6,7
 816 python3 tests/test_attempt_integration.py ApplyAndSignals
 66 bash tests/test_marshal_sign.sh review-b
 54 bash tests/test_check_record_conformance.sh M
@@ -110,7 +134,7 @@
 123 bash tests/test_release_publish.sh
 8 python3 tests/test_attempts.py Receipts CleanupOutputs
 63 python3 tests/test_env_apply.py
-631 bash tests/test_conformance_selftest.sh codex
+418 bash tests/test_conformance_selftest.sh codex
 42 python3 tests/test_membackend.py
 49 python3 tests/test_render_cmd.py
 84 python3 tests/test_lead_usage.py
@@ -127,7 +151,7 @@
 54 bash tests/test_marshal_remote.sh
 361 bash tests/test_local_run.sh request
 65 bash tests/test_cloud_bases.sh
-620 bash tests/test_conformance_selftest.sh hidden
+389 bash tests/test_conformance_selftest.sh hidden
 489 bash tests/test_local_run.sh report
 146 bash tests/test_runtime_enable.sh
 106 bash tests/test_plain.sh
@@ -154,14 +178,14 @@
 120 python3 tests/test_transfer.py
 40 bash tests/test_check_record_conformance.sh V
 130 python3 tests/test_attempts.py Recovery Cleanup
-396 bash tests/test_conformance_selftest.sh layouts
+262 bash tests/test_conformance_selftest.sh layouts
 75 bash tests/test_marshal_sign.sh review-a
 83 bash tests/test_gitflow_detached.sh
 85 bash tests/test_local_report.sh
 117 bash tests/test_resume.sh
 52 bash tests/test_check_record_conformance.sh T
 24 bash tests/test_tier_hook.sh
-315 bash tests/test_conformance_selftest.sh adapters
+225 bash tests/test_conformance_selftest.sh adapters
 12 python3 tests/test_attempts.py StateRecovery RegistryAndLocks
 37 python3 tests/test_suite_env.py
 47 bash tests/test_plan_record.sh

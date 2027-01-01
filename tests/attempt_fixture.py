@@ -2,11 +2,14 @@
 import contextlib
 import ctypes
 import fcntl
+import hashlib
 import json
 import os
 import re
 import select
+import shutil
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
@@ -215,3 +218,114 @@ def as_run(prepared_request):
     """In a test's own process the `agent for` answer has a `sandbox` key that a real run's does not, which changes the selection digest.
 as_run(module) probes the box as before and drops the key."""
     prepared_request.subprocess = _LookupAsRun()
+
+
+class Setups:
+    """Directories with the same names for every test, and setup steps kept per input. step(name, env, make) runs make() once for one environment and one state
+    of the directories, and writes its changes again later, with the new inodes in work.json. A name a former test's process still uses is not reused."""
+
+    INODES = re.compile(rb"\[(\d+),(\d+)\]")
+    PATHS = re.compile(rb'"path":"([^"]+)"')
+    BIRTH = re.compile(rb"(?<=,)\d+(?=\])")
+
+    def __init__(self, parent):
+        self.parent, self.kept, self.names = parent, {}, {}
+
+    def directories(self, *prefixes):
+        self.dirs = []
+        for prefix in prefixes:
+            if prefix in self.names:
+                os.mkdir(self.names[prefix], 0o700)
+            else:
+                self.names[prefix] = tempfile.mkdtemp(dir=self.parent, prefix=prefix or None)
+            self.dirs.append(self.names[prefix])
+        return self.dirs
+
+    def remove(self):
+        used = [d.encode() for d in self.dirs]
+        for d in self.dirs:
+            shutil.rmtree(d, ignore_errors=True)
+        if any(map(os.path.lexists, self.dirs)):
+            self.names = {}
+        for pid in filter(str.isdigit, os.listdir("/proc")):
+            if int(pid) == os.getpid():
+                continue
+            with contextlib.suppress(OSError):
+                said = os.fsencode(os.readlink("/proc/%s/cwd" % pid))
+                for part in ("cmdline", "environ"):
+                    with open("/proc/%s/%s" % (pid, part), "rb") as f:
+                        said += b"\0" + f.read()
+                if any(d in said for d in used):
+                    self.names = {}
+                    return
+
+    def tree(self):
+        """{path: (type and mode, content or link target)}; in a work.json a path stands for each inode number and creation time."""
+        found, inodes, works = {}, {}, []
+        todo = list(self.dirs)
+        for path in todo:
+            st = os.lstat(path)
+            inodes[st.st_dev, st.st_ino] = os.fsencode(path)
+            data = None
+            if stat.S_ISDIR(st.st_mode):
+                todo.extend(sorted(e.path for e in os.scandir(path)))
+            elif stat.S_ISLNK(st.st_mode):
+                data = os.readlink(path)
+            elif stat.S_ISREG(st.st_mode):
+                with open(path, "rb") as f:
+                    data = f.read()
+                if path.endswith("/work.json"):
+                    works.append(path)
+            else:
+                data = (st.st_ino, st.st_ctime_ns)  # a FIFO or a socket is never the same input
+            found[path] = (st.st_mode, data)
+        for path in works:
+            mode, data = found[path]
+            data = self.INODES.sub(lambda m: b"<%s>" % inodes[int(m[1]), int(m[2])] if (int(m[1]), int(m[2])) in inodes else m[0], data)
+            born = {b"%d" % self.born(p): p for p in self.PATHS.findall(data) if os.path.isdir(p)}
+            found[path] = (mode, self.BIRTH.sub(lambda m: b"<born:%s>" % born[m[0]] if m[0] in born else m[0], data))
+        return found
+
+    @staticmethod
+    def born(path):
+        import attempts as A
+        return A.Store._dir_fs(os.fsdecode(path))[2] or 0
+
+    def renumber(self, m):
+        if m[1]:
+            return b"%d" % self.born(m[2])
+        st = os.lstat(m[2])
+        return b"[%d,%d]" % (st.st_dev, st.st_ino)
+
+    def step(self, name, env, make):
+        before = self.tree()
+        key = hashlib.sha256(repr((name, sorted(env.items()), sorted(before.items()))).encode()).digest()
+        if key not in self.kept:
+            result = make()
+            after = self.tree()
+            new = [(p, *after[p]) for p in after if after[p] != before.get(p)]
+            gone = [p for p in before if p not in after]
+            if all(stat.S_IFMT(mode) in (stat.S_IFREG, stat.S_IFDIR, stat.S_IFLNK) for _, mode, _ in new):
+                times = {p: os.lstat(p).st_mtime_ns for p in after if not stat.S_ISLNK(after[p][0])}
+                self.kept[key] = result, new, gone, times
+            return result
+        result, new, gone, times = self.kept[key]
+        for path in reversed(gone):
+            (os.rmdir if stat.S_ISDIR(before[path][0]) else os.unlink)(path)
+        for path, mode, data in new:
+            if path in before and (not stat.S_ISDIR(mode) or not stat.S_ISDIR(before[path][0])):
+                os.unlink(path)
+            if stat.S_ISLNK(mode):
+                os.symlink(data, path)
+                continue
+            if stat.S_ISREG(mode):
+                if path.endswith("/work.json"):
+                    data = re.sub(rb"<(born:)?([^<>]+)>", self.renumber, data)
+                with open(path, "xb") as f:
+                    f.write(data)
+            elif path not in before:
+                os.mkdir(path)
+            os.chmod(path, stat.S_IMODE(mode))
+        for path in reversed(times):
+            os.utime(path, ns=(times[path], times[path]))
+        return result

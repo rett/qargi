@@ -18,14 +18,24 @@ REL="$DA release"
 # rstart ARGS: release start through its plan (a token) and the approval; a refusal of the plan is printed and fails
 rstart() { local p t; p=$($REL start "$@" 2>&1); t=$(tok <<<"$p"); [ -n "$t" ] || { printf '%s\n' "$p"; return 1; }; $REL start "$@" --plan "$t" --approved go; }
 mk() { # NAME [with-origin]: a repository with master and develop, a version file and a changelog; the project's answers; the suite recorded as passed
-  R=$T/$1; git init -q -b master "$R"; echo 0.1.0 > "$R/VERSION"
+  R=$T/$1; export QARGI_PROJECT=$1
+  jq -n --arg p "$R" --arg n "$1" '{schema:1, project:$n, methodology:"gitflow", repo:{url:"https://github.com/acme/x", path:$p, long_lived:["master","develop"]}, test_command:"true"}' > "$T/c/projects/$1.json"
+  if [ ! -d "$T/.mk" ]; then mkfirst "$1"; else mkcopy "$1"; fi
+  if [ -n "${2:-}" ]; then O=$T/$1-origin.git; cp -a "$T/.mk/origin.git" "$O"; git -C "$R" remote add origin "$O"; git -C "$R" fetch -q origin; fi
+}
+# The first one is made and verified; the others are copies: the same commits, so the same record of the run. Only its line in the history names the project.
+mkfirst() {
+  git init -q -b master "$R"; echo 0.1.0 > "$R/VERSION"
   printf '# Changelog\n\n## [Unreleased]\n\n### Added\n- a thing\n' > "$R/CHANGELOG.md"
   git -C "$R" add -A && git -C "$R" commit -q -m one && git -C "$R" branch develop
-  if [ -n "${2:-}" ]; then O=$T/$1-origin.git; git init -q --bare "$O"; git -C "$R" remote add origin "$O"; git -C "$R" push -q origin master develop; fi
   git -C "$R" checkout -q -b parked
-  jq -n --arg p "$R" --arg n "$1" '{schema:1, project:$n, methodology:"gitflow", repo:{url:"https://github.com/acme/x", path:$p, long_lived:["master","develop"]}, test_command:"true"}' > "$T/c/projects/$1.json"
-  export QARGI_PROJECT=$1
   $REL verify 0.2.0 >/dev/null 2>&1
+  mkdir "$T/.mk"; git init -q --bare "$T/.mk/origin.git"; git -C "$R" push -q "$T/.mk/origin.git" master develop
+  cp -a "$R" "$T/.mk/repo" && cp -a "$T/s/releases/$1-develop.json" "$T/.mk/record" && cp -a "$T/s/history/$1.jsonl" "$T/.mk/history" || no "(setup) the template of the repositories"
+}
+mkcopy() {
+  cp -a "$T/.mk/repo" "$R" && cp -a "$T/.mk/record" "$T/s/releases/$1-develop.json" \
+    && jq -c --arg n "$1" '.project = $n' "$T/.mk/history" > "$T/s/history/$1.jsonl" || no "(setup) the copy of the repository for $1"
 }
 
 # --- pid_lock: a flock that fails is reported, not ignored
