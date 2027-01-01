@@ -71,6 +71,7 @@ hist() {  # ID VERB: one history line of the project app
 H1=$(hist 00000000000000a1 "feature verify")
 echo "$H1" > "$A/s/history/app.jsonl"
 mkdir -p "$A/s/history/signoff"; jq -n '{project: "app", verdict: "revise", base_sha: ("a" * 40), run: "qargi.kkkkkk"}' > "$A/s/history/signoff/app-f1.qargi.kkkkkk.kept.json"
+echo 'verdict: accept' > "$A/s/history/signoff/app-f1.qargi.llllll.report.md"
 echo '{"token":"cafe00000000","approval":{"words":"the owner: cut it"},"steps":["sign","tag"],"done":{"sign":"x","tag":"y"}}' > "$A/s/release/app-1.0.0.cut.json"
 echo '{"schema":2,"state":"completed"}' > "$A/s/finish-intent/app-release-1.0.0.json"
 echo '{}' > "$A/c/projects/app-release.json"  # a stray answers file cannot claim app's finish intent
@@ -156,6 +157,7 @@ lo '^config/packs/media/m1$' && lo 'state/ref-journal\.jsonl' && lo 'state/marsh
   && ok "export: a medium, the ref journal, the fetch stamp and a memory dot file left out and named" || no "left_out state: $(jq -c .left_out "$M")"
 jq -e '.left_out | map(select(.what == "state/history/signoff/app-f1.qargi.kkkkkk.kept.json" and (.why | test("verdict revise")))) | length == 1' "$M" >/dev/null \
   && ok "export: a review kept beside the history is left out and named, with its verdict" || no "left_out kept review: $(jq -c .left_out "$M")"
+lo '^state/history/signoff/app-f1\.qargi\.llllll\.report\.md$' && ok "export: the kept text of a review is left out and named" || no "left_out review text: $(jq -c .left_out "$M")"
 lo 'paths, host and user names in the records' && ok "export: says the records may name paths, the host and the user (they are copied as facts)" || no "no records disclosure: $(jq -c .left_out "$M")"
 [ "$(jq -r '.audit | "\(.sha256) \(.bytes)"' "$M")" = "$(sha256sum < "$A/s/audit.log" | cut -d' ' -f1) $(wc -c < "$A/s/audit.log")" ] && ok "export: the audit log as its sha256 and length only" || no "audit: $(jq -c .audit "$M")"
 BA=$X/b1/config/projects/app.json

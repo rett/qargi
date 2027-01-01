@@ -862,8 +862,8 @@ def would(conf, records, parts, say):
 
 def compiled(source, pyc):
     """compileall's own test"""
-    want = struct.pack("<4sLL", importlib.util.MAGIC_NUMBER, 0, int(os.stat(source).st_mtime) & 0xFFFFFFFF)
     try:
+        want = struct.pack("<4sLL", importlib.util.MAGIC_NUMBER, 0, int(os.stat(source).st_mtime) & 0xFFFFFFFF)
         with open(pyc, "rb") as f:
             return f.read(12) == want
     except OSError:

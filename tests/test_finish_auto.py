@@ -546,6 +546,11 @@ class Asks(Base):
             same = "%s\n\n## same `%s`\n> %d###\nIt only gets another name here.\n" % (title, self.P1, n)
             self.assertEqual([x["answer"] for x in S.asks_judge(self.repo, S.base_of(self.repo, h), h, same)[0]], ["unclear"])
             self.assertTrue(S.sections("%s\n\n- looser `x`\n" % title, S.ASKS_SECTION, S.SAME, S.LOOSER)[2])
+            for level in ("#", "##", "###"):
+                for first in ("same `a`", "`same` a", "**Same** a"):
+                    with self.subTest(title=title, level=level, first=first):
+                        text = "%s\n\n%s %s\nno less\n\n%s looser `x`\nless\n" % (title, level, first, level)
+                        self.assertEqual(S.sections(text, S.ASKS_SECTION, S.SAME, S.LOOSER)[0], {"x": ["looser", [], ""]})
             for text in ("the word looser inside a line\n", "> looser\n", "# Checked\n\nlooser\n"):
                 self.assertEqual(S.sections("%s\n\n%s" % (title, text), S.ASKS_SECTION, S.SAME, S.LOOSER), ({}, [], False))
         good = "# What qargi asks\n\n## same `%s`\n> %d###\nIt only gets another name here.\n" % (self.P1, len(titles) - 1)

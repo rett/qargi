@@ -1364,6 +1364,7 @@ class QuietLines(Base):
                 spin.wait()
         self.assertEqual(len(names), 1)
         self.assertLessEqual(len(os.fsencode(names[0])), 15)  # comm holds 15 bytes
+        self.assertNotIn("an-argument", names[0])
 
 
 if __name__ == "__main__":

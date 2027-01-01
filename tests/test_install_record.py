@@ -619,6 +619,26 @@ class Edited(Base):
         self.uninstall()
         self.assertFalse(os.path.lexists(self.rdir))
 
+    def test_a_module_that_is_gone_after_a_cut_off_compile_stops_no_later_one(self):
+        tool = os.path.join(self.t, "tool")
+        for n in "ab":
+            spit(os.path.join(tool, "lib", n + ".py"), "x = 1\n")
+        os.makedirs(R.records_dir(self.conf))
+        real = subprocess.run
+
+        def cut(*args, **more):
+            real(*args, **more)
+            raise KeyboardInterrupt
+        with mock.patch.object(R.subprocess, "run", side_effect=cut), self.assertRaises(KeyboardInterrupt):
+            R.compile_tool(self.conf, tool, True)
+        os.unlink(os.path.join(tool, "lib", "b.py"))
+        for _ in range(2):
+            self.assertTrue(R.compile_tool(self.conf, tool, True))
+        a = os.path.join(tool, "lib", "__pycache__", "a.%s.pyc" % sys.implementation.cache_tag)
+        self.assertEqual(R.compiled_record(self.conf)[a], R.digest(a))
+        R.remove_compiled(self.conf)
+        self.assertFalse(os.path.exists(a))
+
     def test_a_compile_that_writes_nothing_leaves_no_record(self):
         tool = os.path.join(self.t, "tool")
         spit(os.path.join(tool, "lib", "a.py"), "x = 1\n")
