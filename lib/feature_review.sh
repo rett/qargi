@@ -107,6 +107,10 @@ signoff_take() {
     signoff_state
     signoff_unsettled
     signoff_note "$SO_HEAD"
+    if jq -e '.unclear != []' <<<"$res" >/dev/null; then
+      echo "the report gives no clear answer on what qargi asks; --again asks another reviewer, else the finish asks the owner:"
+      jq -r '.unclear[] | "  " + .' <<<"$res"
+    fi
     exit "$rc"
   fi
   if [ "$verdict" = accept ]; then signoff_stop ci-definitions "$(jq -r '.problems[]' <<<"$res")"$'\n'"the report: $dest"; fi

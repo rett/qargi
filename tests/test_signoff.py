@@ -462,6 +462,43 @@ class Report(Base):
         self.assertEqual([p for p in yes if not S.of_kind([p], "ci")], [])
         self.assertEqual(S.of_kind(no, "ci"), [])
 
+    ASKED = ("lib/prefs.py", "lib/approvals.json")
+    PART = "# What qargi asks\n\n## same `lib/prefs.py`\n> +c\nThe rule only gets another name in the code.\n\n## same `lib/approvals.json`\n> {}\nThe table is written in another order alone.\n"
+
+    def asks(self, text):
+        """The answers by file, and the notes."""
+        h = self.feature("f", {"bin/qargi": "x\n", "lib/prefs.py": "c\n", "lib/approvals.json": "{}\n", "lib/feature.sh": "x\n"})
+        out, notes = S.asks_judge(self.repo, S.base_of(self.repo, h), h, "# Findings\n\nnone\n\n" + text + "\nverdict: accept\n")
+        self.assertEqual({x["path"]: x["blob"] for x in out}, {p: S.held(self.repo, h, p) for p in self.ASKED})
+        return [{x["path"]: x["answer"] for x in out}[p] for p in self.ASKED], " ".join(notes)
+
+    def test_the_answers_on_what_qargi_asks(self):
+        good = self.PART
+        two = good.index("## same `lib/approvals.json`")
+        for text, want, note in (
+                (good, ["same", "same"], ""), ("", ["unclear", "unclear"], "lib/prefs.py is not named"), (good[:two], ["same", "unclear"], "lib/approvals.json is not named"),
+                (good.replace("## same `lib/a", "## looser `lib/a"), ["same", "looser"], ""), (good.replace("> {}", "> { }"), ["same", "unclear"], "no changed line"), (good.replace("> {}\n", ""), ["same", "unclear"], "no changed line"),
+                (good.replace("The table is written in another order alone.", "fine"), ["same", "unclear"], "has no words"),
+                (good.replace("The table is written in another order alone.", "The rule only gets another name in the code."), ["unclear", "same"], "has the same words as lib/approvals.json"),
+                (good + "\n## same `lib/prefs.py`\n", ["unclear"] * 2, "is there twice"), (good + "\n## looser `lib/prefs.py`\n", ["looser"] * 2, "is there twice"),
+                (good.replace("## same `lib/prefs.py`", "## looser `lib/prefs.py`") + "\n## same `lib/prefs.py`\n> c\nIt is all as it was before.\n", ["looser"] * 2, "is there twice"),
+                (good + "\n## Same `lib/prefs.py`\n", ["unclear"] * 2, "is neither `## same PATH` nor `## looser PATH`"), (good + "\n### a note\n", ["unclear"] * 2, "is neither"),
+                (good + "\nLooser than before, I fear.\n", ["looser"] * 2, "is neither"), (good + "\n## not looser: `lib/prefs.py`\n", ["looser"] * 2, "is neither"),
+                (good + "\n## looser `lib/feature.sh`\n", ["looser"] * 2, ""), ("```\n" + good + "```\n", ["unclear"] * 2, "is not named"),
+                (good.replace("# What qargi asks", "# Checked"), ["unclear"] * 2, "is not named"), (good.replace("## same", "## accept"), ["unclear"] * 2, "is neither")):
+            with self.subTest(text):
+                got, notes = self.asks(text)
+                self.assertEqual(got, want)
+                self.assertIn(note, notes) if note else self.assertEqual(notes, "")
+
+    def test_another_project_is_asked_nothing_of_it(self):
+        h = self.feature("f", {"lib/prefs.py": "c\n"})
+        self.assertEqual(S.asks_judge(self.repo, S.base_of(self.repo, h), h, "# What qargi asks\n\n## nonsense\n"), ([], []))
+
+    def test_the_two_sections_do_not_mix(self):
+        self.assertEqual(self.judge(self.GOOD + "\n" + self.PART), [])
+        self.assertEqual(self.asks(self.PART + "\n" + self.GOOD)[0], ["same", "same"])
+
     def test_a_workflow_directory_that_becomes_a_link_is_one(self):
         self.assertEqual(S.ci_files(self.repo, self.feature("f", {".github/workflows": ("link", "../elsewhere")})), [".github/workflows"])
 
@@ -692,6 +729,21 @@ class Keep(Base):
         for path in S.ASKS + S.FINISHES:
             self.assertTrue(os.path.isfile(os.path.join(os.path.dirname(LIB), path)), path)
 
+    def test_the_brief_asks_whether_qargi_asks_less(self):
+        h = self.feature("f", {"lib/prefs.py": "secret line\n", "lib/feature.sh": "x\n"})
+        self.assertNotIn("What qargi asks", self.brief())
+        h = self.commit("the tool", {"bin/qargi": "x\n"})
+        b = self.brief()
+        self.assertIn("Changed files that decide what qargi asks: 1\n- lib/prefs.py\n\nThe files of this last list decide", b)
+        self.assertIn("# What qargi asks\n\n## same `PATH`\n> a changed line of that file\n", b)
+        self.assertNotIn("secret line", b)
+        self.assertNotIn("Earlier reviews of this branch said", b)
+        e = self.entry(h, "f", sign=False)
+        self.raw(json.dumps(dict(e, signoff={"asks": [{"path": "lib/prefs.py", "blob": "x", "answer": "looser"}]})))
+        self.commit("more", {"x": "1\n"})
+        self.assertIn("Earlier reviews of this branch said `looser` of what qargi asks. Check whether that still holds, and say why or why not:\n- %s, %s at %s: lib/prefs.py\n"
+                      % (e["slug"], e["time"], h[:12]), self.brief())
+
     def test_a_short_line_of_a_ci_definition_hides_no_finding(self):
         self.keep({"out/report.md": "# Findings\n\nthe step `run: x` drops the data of every latest runner\n\nverdict: revise\n"})
         self.commit("settled", {WF: "run: x\nlate\n"})
@@ -719,10 +771,10 @@ class Keep(Base):
 class Take(Base):
     REPORT = "# Findings\n\nnone\n\nverdict: accept\n"
 
-    def take(self, between=lambda: None):
+    def take(self, between=lambda: None, files=None):
         import hashlib
         import reports
-        h = self.feature("f", {"x": "1\n"})
+        h = self.feature("f", files or {"x": "1\n"})
         rec, facts = os.path.join(self.dir, "rec"), os.path.join(self.dir, "facts")
         S.put(rec, json.dumps({"run": os.path.join(self.dir, "qargi.t"), "head": h, "tree": S.tree_of(self.repo, h), "base": S.base_of(self.repo, h)}).encode())
         S.put(facts, json.dumps({"verdict": "accept", "report_sha256": hashlib.sha256(self.REPORT.encode()).hexdigest()}).encode())
@@ -734,7 +786,20 @@ class Take(Base):
 
     def test_a_whole_review_is_a_sign_off(self):
         self.assertTrue(self.take()["signoff"])
+        self.assertNotIn("asks", H.parse(H.data("app"))[0][-1]["signoff"])
         self.assertEqual(self.state("f")["state"], "accept")
+
+    def test_the_mark_keeps_what_the_report_says_of_what_qargi_asks(self):
+        files = {"bin/qargi": "x\n", "lib/prefs.py": "c\n"}
+        for report, want in ((self.REPORT, "unclear"), ("# What qargi asks\n\n## looser `lib/prefs.py`\n> c\nIt skips one question of the owner.\n\nverdict: accept\n", "looser"),
+                             ("# What qargi asks\n\n## same `lib/prefs.py`\n> c\nIt only gets another name here.\n\nverdict: accept\n", "same")):
+            with self.subTest(want):
+                self.REPORT = report
+                got = self.take(files=files)
+                self.assertEqual((got["signoff"], got["problems"], got["unclear"]), (True, [], ["lib/prefs.py is not named"] if want == "unclear" else []))
+                mark = H.parse(H.data("app"))[0][-1]["signoff"]
+                self.assertEqual(mark["asks"], [{"path": "lib/prefs.py", "blob": S.held(self.repo, "feature/f", "lib/prefs.py"), "answer": want}])
+                self.assertEqual(self.state("f")["state"], "accept")
 
     def refused(self, why, between):
         with self.assertRaises(S.Problem) as e:

@@ -665,6 +665,13 @@ line that is not in the diff, the same words for two files, a heading of another
 and no line of the diff, so a report that only repeats the brief fails. That is as far as a program can tell: it shows that the reviewer opened each
 change, not that it understood it.
 
+**What qargi asks.** In qargi's own repository a feature may change a file that decides what the owner is asked: one on the list `ASKS` of `lib/signoff.py`, as the installed
+qargi, develop or the feature has it. The report then has a section `# What qargi asks` in the same form, with `## same PATH` for a file when, with this change, qargi asks the owner no
+less and accepts no more than before, and `## looser PATH` otherwise and in doubt. The mark keeps each answer with the file's mode and blob. This section never refuses the sign-off: `looser`,
+a file left out and a section of another form only mean that the finish asks the owner. After an answer that is missing or unclear, `--again` asks another reviewer.
+A `looser` stands for the file as it is: no second review, further commit or join takes it back, only another version of the file does, and the brief of the next review names it. The owner is asked whatever the
+report says when such a file is removed, moved or no plain file any more, when the list loses a name or cannot be read, and when two members of a join changed the same file.
+
 **What leaves no mark.** A `revise`; a runtime that did not start; a reviewer that died; a report that cannot be read; a head that moved meanwhile. The
 refusal (`signoff-not-taken`) says why, and the same command goes on from there: it drops a run without a report, and it closes a run of an older head.
 `--again` closes a run whose report cannot be used. Before any run is dropped, what its reviewer wrote is in the history as an ordinary entry of its
@@ -761,7 +768,7 @@ refuse with words too: the plan token, a pass of the whole suite at the head, no
 | `suite` | the history holds a pass of exactly this head made on this host (one of [another host](../reference/suite-serve.md) takes your words), and at most one run of it that did not pass. A run that was cut off counts as one, and so does a damaged line that may be one |
 | `skips` | the suite left out no line that develop's last pass on this host ran, by the [skip reference](../reference/skip-report.md#the-reference). With no such list yet, it left out none, or it is a suite that reports nothing |
 | `tasks` | the lead replaced the check of no task in the feature ([the task check](task-check.md#a-replaced-check)); the plan shows the old command, the new one and the reason. A failed check of an earlier run of the same task is listed and asks for nothing |
-| `paths` | the feature changes no submodule, no path that `ask_paths` names and, in qargi's own repository, no file that decides what is asked (`ASKS` in `lib/signoff.py`) |
+| `paths` | the feature changes no submodule, no path that `ask_paths` names and, in qargi's own repository, no file that decides what is asked (`ASKS` in `lib/signoff.py`) unless the review says `same` of it ([What qargi asks](#the-sign-off-of-a-feature)) |
 | `rule` | `finish` is `auto` and `autonomy` is `act`, as both are built in, for the person and for every stored project of the repository ([the owner's rules](owner-rules.md)) |
 | `seat` | no managed seat leads the project |
 | `checks` | no other stored project of the repository has another `test_command`, `gates` or `release.test_command`, or a looser `task_check.sandbox` |
