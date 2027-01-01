@@ -1,63 +1,18 @@
 #!/usr/bin/env python3
-"""The reference verifier of check-record/1: an independent reading of the frozen spec, used by the conformance suite to check
-every record an implementation writes. It imports nothing of qargi (it must not cross-check qargi with qargi's own code): the
-standard library, plus ssh-keygen and git, each run with an argument list and a timeout.
+"""The reference verifier of check-record/1, an independent reading of the frozen spec: it imports nothing of qargi.
 
 Usage:
   verify-record.py key   [KEYDIR] [--ledger L --tree T --base B|root --digest D --env E] (--trust DIR | --repo R [--trust-rev REV])
                          [--repo R] [--require-objects] [--checks FILE [--pin FILE]...] [--no-lock] [--expect WORD]
   verify-record.py audit LEDGER
-  verify-record.py ci    --repo R --commit C [--target T] [--ref REF] (--digest D | --checks FILE [--pin FILE]...) [--env E]
-                         [--require-objects]
-  verify-record.py bootstrap --repo R --commit C --owner-signers FILE [--policy qargi-owner --principal P --application A [--pins PINS]]
+  verify-record.py ci    --repo R --commit C --target T --require-objects [--ref REF] (--digest D | --checks FILE [--pin FILE]...)
+                         [--env E]
+  verify-record.py bootstrap --repo R --commit C --target T --owner-signers FILE
+                         [--policy qargi-owner --principal P --application A [--pins PINS]]
 
-key (spec 11.1, 11.2): verifies every record file of one key directory and prints its verdict. KEYDIR is
-LEDGER/check-record-1/<tree>/<base or root>/<digest>/<env>; with --ledger and the four key values it is built from them. The trust
-set is read from --trust DIR, or else from the key's base commit in --repo (--trust-rev REV names another revision). --repo also
-gives the objects (item 9): a subject commit that is not in the repository is not checked unless --require-objects is given.
---checks and --pin give the checks file and the pins (item 10). The key lock is tested without waiting and without creating it;
---no-lock treats the lock as free, as CI does. Output: one line per record (`ok NAME` or `invalid NAME: why`), one line per
-unexpected name, then `verdict WORD`. Exit 0 when the directory holds no invalid record, unexpected name or repeated seq
-(whatever the verdict), 1 otherwise; with --expect WORD, exit 0 only when the verdict is WORD. Exit 2: usage, or a trust set
-that is missing or invalid.
-
-audit (spec 11.5): checks the ledger chain of LEDGER (the directory that holds check-record-1/). Prints `audit intact N` or one
-`broken: why` line per problem and `audit broken N`. Exit 0 intact, 1 broken, 2 usage.
-
-ci (spec 11.4, items 1 to 8): decides whether CI accepts commit C. The trust set is read from the trusted revision: --target, or
-else C's first parent (never an override). The record ref (--ref, default refs/check-record/1/<tree of C>) is read from --repo
-with its first-parent history, which item 8 (late roots) needs. Prints `reject: why` lines, then `ci accepted|rejected
-verdict=WORD tree=... base=... digest=... env=...` where WORD is the key's mirror verdict. Exit 0 accepted, 1 rejected, 2 usage.
-A CI MUST check the subject commits of the records as present (rev 3, D4): with --require-objects a record whose subject commit is not
-in --repo is invalid; without it such a record is not checked, as in key mode. A CI that runs without the flag is not conformant.
-
-bootstrap (spec 10.4): decides whether commit C lands under the owner-signed bootstrap rule. FILE is the owner signers file
-(an ssh allowed signers file, held outside the repository); C's signature must be an SSH signature (namespace git) of one of
-its keys. Prints `bootstrap accepted` or `bootstrap rejected: why`. Exit 0 accepted, 1 rejected, 2 usage.
-
-bootstrap --policy qargi-owner (ERRATA.md E2; not part of the spec, which the mode without --policy reads unchanged): items 1 and 2
-as above, and item 3 under qargi's owner rules. The commit is named by its full object id; its bytes are read with replacement
-objects off and hashed again (a grafts file, or bytes that are not the object C, is exit 2). The signature must be by one fixed
-principal P (no loop over the principals the file lists), in namespace git, from a key of one of three types: sk-ssh-ed25519@openssh.com
-or sk-ecdsa-sha2-nistp256@openssh.com with the application A and the flags touch and PIN (flags & 0x05 == 0x05), or a software
-ssh-ed25519 key (no flags; the accepted line says `software key: no touch or PIN`). FILE must hold only lines of the grammar
-    PRINCIPAL namespaces="NS[,NS]"[,valid-before="YYYYMMDD"] TYPE BASE64 [COMMENT]
-(literal principal and namespaces, owner namespaces only, one comma-separated options field, a calendar date that ends the line at
-00:00:00 UTC, each key once, no software key for qargi-grant/1); none of its keys may be a key of the commit's allowed_signers. The
-signature is parsed whole (every length bounded, every level consumed) before ssh-keygen verifies the same bytes at the current
-time. A refusal is `bootstrap rejected: item 3: policy qargi-owner: CODE: why` (CODE as in qargi's owner_sig.py); acceptance is
-`bootstrap accepted signer=P policy=qargi-owner type=T key=SHA256:... flags=0xNN|none signers=sha256:... (what the flags say)`.
-
-bootstrap --policy qargi-owner --pins PINS (rev 3 D9): PINS lists commits the owner has pinned, one full commit id per line in the
-repository's object format (40 hex digits for sha1, 64 for sha256, lower case); blank lines are ignored. An abbreviated id, an id of the
-other object format, a pattern or any other text in PINS is exit 2, and so is --pins without --policy. Items 1 and 2 apply as above.
-Item 3 is met when C (the object read with replacement objects off, its id computed again from its bytes) is listed in PINS: the
-signature is then not checked, and acceptance is `bootstrap accepted pinned=C policy=qargi-owner pins=sha256:...` (the sha256 of
-PINS). A commit that is not listed is decided by its signature, as without --pins; a pin of another commit changes nothing for it.
-
-Where the spec leaves a choice to the verifier, this one is strict: a record must also be consistent with its own definitions
-(the digest of its checks, its base and the subject's first parent, the shell string, the ignored entries of a pass under the
-declared paths), and a mirror that holds anything outside the layout of spec 9.3 is rejected."""
+Exit 0 accepted or intact, 1 invalid, broken or rejected, 2 usage; a missing or invalid trust set is 2 for key and 1 for ci and
+bootstrap. ERRATA.md E2 and E4 add to the spec.
+key exits 0 when every record is valid and no name is unexpected or seq repeated, whatever the verdict; with --expect only when the verdict is WORD."""
 import argparse
 import base64
 import datetime
@@ -84,7 +39,7 @@ TRUST_FILES = ('allowed_signers', 'sandbox_profiles', 'envs')
 HEX64 = re.compile(r'[0-9a-f]{64}\Z')
 OID = re.compile(r'(?:[0-9a-f]{40}|[0-9a-f]{64})\Z')
 RUN_ID = re.compile(r'[0-9a-f]{32}\Z')
-ENV = re.compile(r'(?:none|[A-Za-z0-9._-]{1,64})\Z')
+ENV = re.compile(r'(?!\.\.?\Z)[A-Za-z0-9._-]{1,64}\Z')   # not `.` or `..`: an env id is a directory name
 PROFILE_ID = re.compile(r'[A-Za-z0-9._-]{1,64}\Z')
 PIN_NAME = re.compile(r'[A-Za-z0-9._-]{1,128}\Z')
 STEP_NAME = re.compile(r'[A-Za-z0-9._-]{1,64}\Z')
@@ -109,17 +64,15 @@ SHELLS = ('bash -e -o pipefail -c', 'sh -e -c')
 
 
 class Usage(Exception):
-    """A call or a configuration this verifier cannot work with: exit 2."""
+    pass
 
 
 class TrustError(Usage):
-    """A trust set that is missing or invalid at the trusted revision."""
+    pass
 
 
-# ---------------------------------------------------------------------------------------------------------------- canonical JSON
 
 def canonical(obj):
-    """Spec 7: keys sorted, `,` and `:` with no whitespace, ASCII only, integers only, no trailing newline."""
     return json.dumps(obj, sort_keys=True, separators=(',', ':'), ensure_ascii=True, allow_nan=False).encode('ascii')
 
 
@@ -137,12 +90,14 @@ def _no_float(s):
 
 
 def strict_load(data):
-    """The parse of a canonical JSON file: ASCII, no repeated key, integers only. Raises ValueError."""
     try:
         text = data.decode('ascii')
     except UnicodeDecodeError:
         raise ValueError('a byte outside ASCII')
-    return json.loads(text, object_pairs_hook=_no_dups, parse_float=_no_float, parse_constant=_no_float)
+    try:
+        return json.loads(text, object_pairs_hook=_no_dups, parse_float=_no_float, parse_constant=_no_float)
+    except RecursionError:
+        raise ValueError('nested too deep')
 
 
 def sha256(data):
@@ -166,7 +121,6 @@ def is_oid(v, width=None):
 
 
 def checks_digest(file_sha, pins):
-    """Spec 5: the sha256 of the canonical bytes of {file_sha256, pins (sorted by name), schema}."""
     pins = sorted(({'name': n, 'sha256': s} for n, s in pins), key=lambda p: p['name'].encode())
     return sha256(canonical({'file_sha256': file_sha, 'pins': pins, 'schema': SCHEMA}))
 
@@ -178,7 +132,6 @@ def ignored_path_ok(p):
 
 
 def covered(entry, declared):
-    """Spec 6.5 item 4."""
     for d in declared:
         d = d.rstrip('/')
         if entry == d or entry.startswith(d + '/'):
@@ -186,10 +139,8 @@ def covered(entry, declared):
     return False
 
 
-# ---------------------------------------------------------------------------------------------------------------- tools
 
 def _env():
-    """The environment of every tool call: no GIT_* variable, no agent socket, no user or system git configuration."""
     env = {k: v for k, v in os.environ.items() if not k.startswith('GIT_') and k not in ('SSH_AUTH_SOCK', 'SSH_AGENT_PID')}
     env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM='1', LC_ALL='C')
     return env
@@ -204,24 +155,35 @@ def run(argv, data=None):
 
 
 class Git:
-    def __init__(self, repo, no_replace=False):
+    """Objects as stored (ERRATA.md E4): replacement objects are off and a non-empty graft file is a Usage error."""
+
+    def __init__(self, repo):
         if not shutil.which('git'):
             raise Usage('git is not installed')
         self.repo = repo
         self.blobs = {}
-        self.no_replace = no_replace
         rc, out, err = self.run('rev-parse', '--git-dir')
         if rc != 0:
             raise Usage('%s is not a git repository: %s' % (repo, err.decode(errors='replace').strip()))
         rc, out, _ = self.run('rev-parse', '--show-object-format')
         self.format = out.decode().strip() if rc == 0 and out.strip() else 'sha1'
+        rc, out, err = self.run('rev-parse', '--path-format=absolute', '--git-path', 'info/grafts')
+        grafts = os.fsdecode(out).rstrip('\n')
+        if rc != 0 or not grafts:
+            raise Usage('cannot find the graft file of %s: %s' % (repo, err.decode(errors='replace').strip()))
+        try:
+            st = os.lstat(grafts)
+        except FileNotFoundError:
+            return
+        except OSError as e:
+            raise Usage('cannot read the graft file %s: %s' % (grafts, e.strerror))
+        if not stat.S_ISREG(st.st_mode) or st.st_size:
+            raise Usage("%s has a graft file that is not empty (%s): the history it shows is not the objects' own" % (repo, grafts))
 
     def run(self, *args, data=None):
-        pre = ['--no-replace-objects'] if self.no_replace else []
-        return run(['git'] + pre + ['-C', self.repo, '-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false'] + list(args), data)
+        return run(['git', '--no-replace-objects', '-C', self.repo, '-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false'] + list(args), data)
 
     def commit(self, rev):
-        """The commit oid REV names, or None."""
         rc, out, _ = self.run('rev-parse', '--verify', '--quiet', '--end-of-options', rev + '^{commit}')
         return out.decode().strip() if rc == 0 else None
 
@@ -240,12 +202,10 @@ class Git:
         return out.decode().strip() if rc == 0 else None
 
     def parents(self, oid):
-        """The parents of a commit, in order, from its object."""
         head = self.raw_commit(oid).split(b'\n\n', 1)[0]
         return [line[7:].decode() for line in head.split(b'\n') if line.startswith(b'parent ')]
 
     def ls_tree(self, rev, *paths, recursive=True):
-        """[(mode, type, oid, path)] of REV's tree (under PATHS)."""
         args = ['ls-tree', '-z', '--full-tree'] + (['-r'] if recursive else []) + [rev]
         if paths:
             args += ['--'] + list(paths)
@@ -261,6 +221,21 @@ class Git:
             items.append((mode, typ, oid, path.decode('utf-8', errors='surrogateescape')))
         return items
 
+    def record_tree(self, rev):
+        """ls_tree of a record ref commit; git lists nothing for the all-zero id, so it is an entry of type tree."""
+        try:
+            return self.ls_tree(rev)
+        except Usage:
+            items, todo = [], [(rev, '')]
+            while todo:
+                oid, at = todo.pop()
+                for mode, typ, o, path in self.ls_tree(oid, recursive=False):
+                    if typ == 'tree' and o.strip('0'):
+                        todo.append((o, at + path + '/'))
+                    else:
+                        items.append((mode, typ, o, at + path))
+            return items
+
     def blob(self, oid):
         if oid not in self.blobs:
             rc, out, err = self.run('cat-file', 'blob', oid)
@@ -270,7 +245,7 @@ class Git:
         return self.blobs[oid]
 
     def first_parent_history(self, rev):
-        """The first-parent history of REV, oldest first; Usage when it cannot be read whole."""
+        """Oldest first; Usage when it cannot be read whole."""
         rc, out, err = self.run('rev-list', '--first-parent', '--reverse', rev)
         if rc != 0:
             raise Usage('cannot read the history of %s: %s' % (rev, err.decode(errors='replace').strip()))
@@ -279,9 +254,17 @@ class Git:
             raise Usage('the history of %s is incomplete (a shallow fetch): its oldest commit names a parent' % rev)
         return commits
 
+    def broken_trust(self, rev, workdir):
+        if not self.ls_tree(rev, '.check-record', recursive=False):
+            return None
+        try:
+            Trust.from_rev(self, rev, workdir)
+        except TrustError as e:
+            return str(e)
+        return None
+
 
 class Signers:
-    """The trusted allowed signers, as a file ssh-keygen reads, and the signature checks of spec 10.2."""
 
     def __init__(self, data, workdir):
         self.path = os.path.join(workdir, 'allowed_signers.%d' % id(self))
@@ -291,8 +274,7 @@ class Signers:
         self.count = 0
 
     def check(self, principal, sig, message, namespace=NAMESPACE, exact=True):
-        """None when SIG is a valid signature of MESSAGE by PRINCIPAL in NAMESPACE, else why not. EXACT: find-principals must
-        print exactly PRINCIPAL (spec 10.2); otherwise PRINCIPAL must be among the principals it prints."""
+        """None when valid, else why not. EXACT: find-principals must print exactly PRINCIPAL (spec 10.2)."""
         if len(sig) > MAX_SIG:
             return 'the signature is larger than %d bytes' % MAX_SIG
         if not SIG_ARMOR.match(sig):
@@ -316,7 +298,6 @@ class Signers:
         return None
 
 
-# ---------------------------------------------------------------------------------------------------------------- trust set
 
 def _trust_lines(name, data):
     if any(b != 0x0a and not 0x20 <= b <= 0x7e for b in data):
@@ -370,14 +351,20 @@ def parse_envs(data):
 
 class Trust:
     def __init__(self, files, workdir):
-        """FILES: {name: bytes or None} for the three files of spec 10.3."""
+        """FILES: {name: bytes or None}; ERRATA.md E4 condition 13 says what each has to list."""
         for name in TRUST_FILES:
             if files.get(name) is None:
                 raise TrustError('the trust set has no .check-record/%s' % name)
         signer_lines = parse_signers(files['allowed_signers'])
         self.profiles = parse_profiles(files['sandbox_profiles'])
         self.envs = parse_envs(files['envs'])
-        self.signers = Signers(('\n'.join(signer_lines) + '\n').encode() if signer_lines else b'', workdir)
+        if not signer_lines:
+            raise TrustError('.check-record/allowed_signers lists no signer')
+        if all(name == 'none' for name, _ in self.profiles):
+            raise TrustError('.check-record/sandbox_profiles lists no profile other than none')
+        if not self.envs:
+            raise TrustError('.check-record/envs lists no env')
+        self.signers = Signers(('\n'.join(signer_lines) + '\n').encode(), workdir)
 
     @classmethod
     def from_dir(cls, d, workdir):
@@ -403,7 +390,6 @@ class Trust:
 
 
 def read_trust_files(git, rev):
-    """{name: bytes or None} of REV's .check-record/ (a link or a non-blob entry is refused)."""
     if git.commit(rev) is None:
         raise TrustError('the trusted revision %s is not a commit' % rev)
     files = {name: None for name in TRUST_FILES}
@@ -415,7 +401,6 @@ def read_trust_files(git, rev):
     return files
 
 
-# ---------------------------------------------------------------------------------------------------------------- one record
 
 def _exact(obj, keys):
     return isinstance(obj, dict) and set(obj) == set(keys)
@@ -432,7 +417,6 @@ def _stamp_ok(v):
 
 
 def record_problems(rec, sha):
-    """Spec 8: the fields, their types and the rules that hold within one record (the chain is checked with the directory)."""
     p = []
     if not _exact(rec, FIELDS):
         extra = sorted(set(rec) - FIELDS) if isinstance(rec, dict) else []
@@ -572,7 +556,6 @@ def record_problems(rec, sha):
     if rec['tree_prev'] is not None and rec['tree_prev'] == sha:
         p.append('tree_prev names the record itself')
 
-    # the rules of each result
     def all_not_run():
         return steps is not None and all(s['result'] == 'not-run' for s in steps)
     if result == 'pending':
@@ -635,10 +618,9 @@ def record_problems(rec, sha):
     return p
 
 
-# ---------------------------------------------------------------------------------------------------------------- key directory
 
 class Entry:
-    """One name of a key directory: regular says whether it is a regular file; read() gives its bytes."""
+    """regular says whether it is a regular file; read() gives its bytes."""
 
     def __init__(self, name, regular, reader, size):
         self.name, self.regular, self._reader, self.size = name, regular, reader, size
@@ -648,7 +630,6 @@ class Entry:
 
 
 def disk_entries(keydir):
-    """{name: Entry} of a key directory on disk; {} when it does not exist."""
     out = {}
     try:
         names = os.listdir(keydir)
@@ -669,7 +650,6 @@ def disk_entries(keydir):
 
 
 def log_matches(keydir, name, log):
-    """None when the log file NAME is absent or equals LOG, else why not (spec 11.1)."""
     path = os.path.join(keydir, name)
     try:
         fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
@@ -688,11 +668,7 @@ def log_matches(keydir, name, log):
 
 
 class Ctx:
-    """How one key directory is verified.
-    trust: the Trust; key: (tree, base or None, digest, env), the key asked about; git: a Git for the objects (item 9) or None;
-    require_objects: a missing subject commit is invalid; checks: (file_sha256, [(name, sha256)], steps, ignored_paths) or None
-    (item 10); lock: 'held' or 'free'; principal: the mirror principal directory, or None for a ledger; keydir: the directory on
-    disk whose logs are checked, or None; late: a function sha256 -> reason when a pass descends from a late root, or None."""
+    """key: (tree, base or None, digest, env); git reads the objects (item 9) or is None."""
 
     def __init__(self, trust, key, git=None, require_objects=False, checks=None, lock='free', principal=None, keydir=None,
                  late=None):
@@ -715,7 +691,6 @@ def _key_of(rec):
 
 
 def _subject_problems(ctx, subject, key):
-    """Item 9, cached per commit."""
     commit = subject['commit']
     if commit not in ctx.subjects:
         g, p = ctx.git, []
@@ -737,7 +712,6 @@ def _subject_problems(ctx, subject, key):
 
 
 def standalone(entries, rec, ctx):
-    """Items 1 to 6, 8 to 10 for one record file."""
     e = entries[rec.name]
     if not e.regular:
         return ['not a regular file']
@@ -747,10 +721,10 @@ def standalone(entries, rec, ctx):
     rec.data, rec.sha = data, sha256(data)
     try:
         obj = strict_load(data)
-    except ValueError as ex:
+        if canonical(obj) != data:
+            return ['not the canonical JSON of its own parse']
+    except (ValueError, RecursionError) as ex:
         return ['not JSON of check-record/1 (%s)' % ex]
-    if canonical(obj) != data:
-        return ['not the canonical JSON of its own parse']
     rec.obj = obj
     p = record_problems(obj, rec.sha)
     if p:
@@ -791,11 +765,11 @@ def standalone(entries, rec, ctx):
 
 class KeyResult:
     def __init__(self):
-        self.records = []          # [Rec], sorted by seq and name
-        self.unexpected = []       # names that are neither ignored nor a record or its signature
-        self.repeated = []         # seq values held by more than one record
+        self.records = []
+        self.unexpected = []
+        self.repeated = []
         self.verdict = None
-        self.last = None           # the Rec that decided a pass, busy or dead-pending verdict
+        self.last = None
 
     def well_formed(self):
         return not self.unexpected and not self.repeated and all(r.valid for r in self.records)
@@ -808,7 +782,6 @@ class KeyResult:
 
 
 def verify_keydir(entries, ctx):
-    """Spec 11.1 for every record of a key directory, then the verdict of spec 11.2."""
     res = KeyResult()
     for name in sorted(entries):
         if name == 'lock' or name.endswith('.log') or name.startswith('.'):
@@ -869,7 +842,6 @@ def verify_keydir(entries, ctx):
 
 
 def verdict(res, ctx):
-    """Spec 11.2, the first row that holds."""
     if any(r.valid and r.result == 'fail' for r in res.records):
         return 'fail'
     if not res.well_formed():
@@ -882,11 +854,11 @@ def verdict(res, ctx):
         return 'busy' if ctx.lock == 'held' else 'fail'
     if last.result == 'pass':
         return 'pass'
-    return 'none'   # an aborted record (a fail is the first row)
+    return 'none'
 
 
 def lock_state(keydir):
-    """'held' when another process holds KEYDIR/lock; tested without waiting and without creating the file."""
+    """Tested without waiting and without creating the file."""
     try:
         fd = os.open(os.path.join(keydir, 'lock'), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     except OSError:
@@ -901,7 +873,6 @@ def lock_state(keydir):
 
 
 def read_checks(checks, pin_paths):
-    """(file_sha256, [(name, sha256)] sorted by name, [(step, command)], [ignored path]) of a checks file and its pins."""
     try:
         with open(checks, 'rb') as f:
             data = f.read()
@@ -971,7 +942,6 @@ def cmd_key(a, workdir):
     return 0 if res.well_formed() else 1
 
 
-# ---------------------------------------------------------------------------------------------------------------- audit
 
 def cmd_audit(a, workdir):
     root = os.path.join(a.ledger, 'check-record-1')
@@ -1049,7 +1019,6 @@ def cmd_audit(a, workdir):
     return 1 if broken else 0
 
 
-# ---------------------------------------------------------------------------------------------------------------- mirror and CI
 
 class Mirror:
     """The tree of a record ref commit (spec 9.3): {(base, digest, env): {principal: {name: Entry}}}, the record bytes by sha256,
@@ -1057,9 +1026,9 @@ class Mirror:
 
     def __init__(self, git, commit):
         self.keys, self.records, self.stray = {}, {}, []
-        for mode, typ, oid, path in git.ls_tree(commit):
+        for mode, typ, oid, path in git.record_tree(commit):
             parts = path.split('/')
-            if (len(parts) != 5 or typ != 'blob' or mode not in ('100644', '100755')
+            if (len(parts) != 5 or typ != 'blob' or mode not in ('100644', '100755') or not oid.strip('0')
                     or not (parts[0] == 'root' or OID.match(parts[0])) or not HEX64.match(parts[1])
                     or not ENV.match(parts[2]) or not PRINCIPAL.match(parts[3])):
                 self.stray.append(path)
@@ -1074,9 +1043,47 @@ class Mirror:
                 self.records[sha256(data)] = data
 
 
-def record_set(git, commit):
-    """{(path, blob oid)} of the record files of a record ref commit."""
-    return {(path, oid) for mode, typ, oid, path in git.ls_tree(commit)
+PLACE = ('the tree', 'the base', 'the checks digest', 'the env', 'the signer', 'the seq', 'the result')
+
+
+def _misplaced_record(data, place):
+    if len(data) > MAX_RECORD:
+        return 'it is larger than %d bytes' % MAX_RECORD
+    try:
+        obj = strict_load(data)
+        if canonical(obj) != data:
+            return 'it is not the canonical JSON of its own parse'
+    except (ValueError, RecursionError) as e:
+        return 'it is not canonical JSON (%s)' % e
+    problems = record_problems(obj, sha256(data))
+    if problems:
+        return '; '.join(problems)
+    key = obj['key']
+    says = (key['tree'], key['base'] or 'root', key['checks_digest'], key['env'], obj['runner']['signer'], obj['seq'], obj['result'])
+    wrong = ['%s %s, not %s' % (what, a, b) for what, a, b in zip(PLACE, says, place) if a != b]
+    return 'it says ' + ', '.join(wrong) if wrong else None
+
+
+def misplaced(mirror, tree):
+    """Checks no signature: tree_prev fixes a record's bytes, so a moved one still says where it belongs (ERRATA.md E4)."""
+    out = []
+    for (base, digest, env), principals in sorted(mirror.keys.items()):
+        for principal, entries in sorted(principals.items()):
+            for name in sorted(entries):
+                m = REC_NAME.match(name)
+                if m:
+                    why = _misplaced_record(entries[name].read(), (tree, base, digest, env, principal, int(m.group(1)), m.group(2)))
+                elif not SIG_NAME.match(name):
+                    why = 'its name is not that of a record or of a signature'
+                else:
+                    why = None if name[:-len('.sig')] in entries else 'the record it signs is not beside it'
+                if why:
+                    out.append(('/'.join((base, digest, env, principal, name)), why))
+    return out
+
+
+def record_set(items):
+    return {(path, oid) for mode, typ, oid, path in items
             if typ == 'blob' and len(path.split('/')) == 5 and REC_NAME.match(path.rsplit('/', 1)[1])}
 
 
@@ -1090,12 +1097,16 @@ def _tree_prev(data):
 
 
 def first_root(git, ref):
-    """Spec 11.4 item 8: the sha256 of the first root of the record ref's first-parent history, or None when there is none."""
+    history = [git.record_tree(commit) for commit in git.first_parent_history(ref)]
+    # git does not list what is under a tree entry (record_tree): what such a commit added cannot be known
+    if any(typ == 'tree' for items in history for _, typ, _, _ in items):
+        return None
     prev = set()
-    for commit in git.first_parent_history(ref):
-        cur = record_set(git, commit)
+    for cur in map(record_set, history):
         added = cur - prev
         if added:
+            if any(not oid.strip('0') for _, oid in added):  # the all-zero id names no object
+                return None
             roots = [sha256(git.blob(oid)) for path, oid in added if _tree_prev(git.blob(oid)) is None]
             return roots[0] if len(roots) == 1 else None
         prev = cur
@@ -1124,13 +1135,12 @@ def late_check(mirror, first):
     return late
 
 
-def mirror_key_verdict(mirror, tree, mkey, trust, git, late, require_objects=False):
-    """Spec 11.4: the mirror verdict of one key path, and {principal: KeyResult}."""
+def mirror_key_verdict(mirror, tree, mkey, trust, git, late, checks=None):
     base, digest, env = mkey
     key = (tree, None if base == 'root' else base, digest, env)
     results = {}
     for principal, entries in sorted(mirror.keys.get(mkey, {}).items()):
-        ctx = Ctx(trust, key, git=git, require_objects=require_objects, lock='free', principal=principal, late=late)
+        ctx = Ctx(trust, key, git=git, require_objects=True, checks=checks, lock='free', principal=principal, late=late)
         results[principal] = verify_keydir(entries, ctx)
     words = [r.verdict for r in results.values()]
     for w in ('fail', 'invalid', 'pass'):
@@ -1140,13 +1150,13 @@ def mirror_key_verdict(mirror, tree, mkey, trust, git, late, require_objects=Fal
 
 
 def principal_audit(mirror):
-    """The audit CI SHOULD run over the records it fetched, per principal: two records of one principal with one ledger_seq,
-    or a record whose ledger_prev differs from the record one lower of the same principal. Warnings only."""
     warn, by = [], {}
     for data in mirror.records.values():
         try:
             obj = strict_load(data)
-            by.setdefault(obj['runner']['signer'], {}).setdefault(obj['ledger_seq'], []).append((obj['ledger_prev'], sha256(data)))
+            ls, signer = obj['ledger_seq'], obj['runner']['signer']
+            if is_int(ls) and isinstance(signer, str) and PRINCIPAL.match(signer):
+                by.setdefault(signer, {}).setdefault(ls, []).append((obj['ledger_prev'], sha256(data)))
         except (ValueError, KeyError, TypeError):
             continue
     for principal, seqs in sorted(by.items()):
@@ -1161,6 +1171,12 @@ def principal_audit(mirror):
 
 
 def cmd_ci(a, workdir):
+    if not a.target:
+        raise Usage("ci: --target is missing: give the head of the target branch before the push or, for a pull request, the present head of its target branch. The trust "
+                    "set is read there; read from the commit's own parent, a push of two commits could bring its own signer, and so could one for which the caller computes COMMIT^")
+    if not a.require_objects:
+        raise Usage('ci: --require-objects is missing: a CI must find the subject commit of every record in --repo (spec 11.4), or a '
+                    'record could speak of a commit that nobody can look at')
     git = Git(a.repo)
     c = git.commit(a.commit)
     if c is None:
@@ -1170,10 +1186,10 @@ def cmd_ci(a, workdir):
     if a.digest:
         if not HEX64.match(a.digest):
             raise Usage('--digest is not a hex64')
-        digest = a.digest
+        digest, checks = a.digest, None
     elif a.checks:
-        file_sha, pins, _, _ = read_checks(a.checks, a.pin)
-        digest = checks_digest(file_sha, pins)
+        checks = read_checks(a.checks, a.pin)
+        digest = checks_digest(checks[0], checks[1])
     else:
         raise Usage('ci: give --digest or --checks')
     if not ENV.match(a.env):
@@ -1191,36 +1207,43 @@ def cmd_ci(a, workdir):
                                                                       digest, a.env))
         return 1 if reasons else 0
 
-    # item 1: the trust set of the trusted revision
-    target = git.commit(a.target) if a.target else first
-    if a.target and target is None:
-        raise Usage('--target %s is not a commit' % a.target)
+    target = git.commit(a.target)
     if target is None:
-        reasons.append('a root commit has no trusted revision, and CI uses no override (spec 10.3)')
-        return done('none')
+        raise Usage('--target %s is not a commit' % a.target)
+    broken = git.broken_trust(c, workdir)
+    if broken:
+        reasons.append("the commit's own tree has a .check-record entry and no valid trust set (%s): no commit on it could be gated" % broken)
     try:
         trust = Trust.from_rev(git, target, workdir)
     except TrustError as e:
         reasons.append('item 1: the trusted revision %s holds no valid trust set (%s); only the bootstrap rule can accept' % (target, e))
         return done('none')
-    # item 2
     if first != target:
         reasons.append("item 2: the commit's first parent %s is not the target %s" % (first, target))
-    # item 3
     if a.env not in trust.envs:
         reasons.append('item 3: the env %s is not in the trusted envs' % a.env)
-    # item 4: the record ref
     ref = a.ref or 'refs/check-record/1/%s' % tree
     tip = git.commit(ref)
     if tip is None:
         reasons.append('item 4: there is no record ref %s' % ref)
         return done('none')
     mirror = Mirror(git, tip)
-    if mirror.stray:
-        reasons.append('the mirror holds paths outside the layout of spec 9.3: %s' % ', '.join(mirror.stray[:5]))
-    # item 8 is part of every mirror verdict: a pass from a late root is invalid
-    late = late_check(mirror, first_root(git, tip))
-    word, results = mirror_key_verdict(mirror, tree, (base, digest, a.env), trust, git, late, a.require_objects)
+    if mirror.stray:   # a path is the pusher's data: ascii() keeps a newline in it from starting a line of the output
+        reasons.append('the mirror holds paths outside the layout of spec 9.3, or that are no ordinary file: %s' % ', '.join(ascii(p) for p in mirror.stray[:5]))
+    astray = misplaced(mirror, tree)
+    reasons += ['the mirror file %s does not belong at its place: %s' % (ascii(p), why) for p, why in astray[:5]]
+    if len(astray) > 5:
+        reasons.append('%d more mirror files do not belong at their place' % (len(astray) - 5))
+    merges = [m for m in git.first_parent_history(tip) if len(git.parents(m)) > 1]
+    if merges:
+        reasons.append('the history of the record ref holds a commit with more than one parent: %s' % ', '.join(merges[:5]))
+    root = first_root(git, tip)
+    if mirror.records and root is None:
+        reasons.append('item 8: the record ref has no first root, so no pass of it counts: the first commit of its history that adds a '
+                       'record adds no root, several, or an entry that cannot be read, or a commit of the history holds a directory '
+                       'with the all-zero id')
+    late = late_check(mirror, root)
+    word, results = mirror_key_verdict(mirror, tree, (base, digest, a.env), trust, git, late, checks)
     for principal, res in sorted(results.items()):
         for r in res.records:
             if not r.valid:
@@ -1228,7 +1251,6 @@ def cmd_ci(a, workdir):
     if word != 'pass':
         reasons.append('item 4: the mirror verdict of the key is %s' % word)
     else:
-        # item 5: a deciding pass and its pending record under a profile other than none
         deciding = []
         for principal, res in sorted(results.items()):
             if res.verdict == 'pass':
@@ -1238,13 +1260,11 @@ def cmd_ci(a, workdir):
                     deciding.append(principal)
         if not deciding:
             reasons.append('item 5: every pass of the key was written under the sandbox profile none')
-    # item 6: the any-digest refusal on the mirror
     for (b, d, e) in sorted(mirror.keys):
         if b == base and e == a.env and d != digest:
-            w, _ = mirror_key_verdict(mirror, tree, (b, d, e), trust, git, late, a.require_objects)
+            w, _ = mirror_key_verdict(mirror, tree, (b, d, e), trust, git, late)
             if w in ('fail', 'invalid'):
                 reasons.append('item 6: the checks digest %s of the same tree, base and env has the mirror verdict %s' % (d, w))
-    # item 7: tree chain presence
     for sha, data in sorted(mirror.records.items()):
         tp = _tree_prev(data)
         if tp not in (None, 'bad') and tp not in mirror.records:
@@ -1254,10 +1274,8 @@ def cmd_ci(a, workdir):
     return done(word)
 
 
-# ---------------------------------------------------------------------------------------------------------------- bootstrap
 
 def split_signature(raw, fmt):
-    """(payload, signature) of a commit object: the payload is the object without its signature headers (as git signs it)."""
     head, sep, body = raw.partition(b'\n\n')
     native = b'gpgsig' if fmt == 'sha1' else b'gpgsig-sha256'
     payload, sigs, cur = [], {}, None
@@ -1279,13 +1297,7 @@ def split_signature(raw, fmt):
     return b'\n'.join(payload) + sep + body, b'\n'.join(sigs[native]) + b'\n'
 
 
-# ---------------------------------------------------------------------------------------------------------------- policy qargi-owner
-# The owner rules of qargi (bootstrap --policy qargi-owner; ERRATA.md E2), read again here without importing qargi: one fixed
-# principal; owner keys of three types (sk-ssh-ed25519@openssh.com and sk-ecdsa-sha2-nistp256@openssh.com, which must show touch and
-# PIN, flags & 0x05 == 0x05, and the given application; software ssh-ed25519, which shows no flags); a signers file of one strict
-# grammar (literal principal and namespaces, one comma-separated options field, namespaces and valid-before only); the SSHSIG parsed
-# whole, every length bounded and every level consumed. The same rules, refusal codes and limits as qargi's owner_sig.py, so its
-# vectors give the same outcomes here (the verifier's unit tests compare the two).
+# The owner rules of policy qargi-owner (ERRATA.md E2), written again without importing qargi: for a signers file's bytes and a signature the same rules, refusal codes and size limits as owner_sig.py.
 
 OWNER_POLICY = 'qargi-owner'
 OW_ED = 'ssh-ed25519'
@@ -1294,7 +1306,6 @@ OW_SK_EC = 'sk-ecdsa-sha2-nistp256@openssh.com'
 OW_WEBAUTHN = 'webauthn-sk-ecdsa-sha2-nistp256@openssh.com'
 OW_SK = (OW_SK_ED, OW_SK_EC)
 OW_TYPES = (OW_SK_ED, OW_SK_EC, OW_ED)
-# namespace -> (key types it admits, the flags an sk signature must show); `git` is the row of the bootstrap commit
 OW_ROWS = {'git': (OW_TYPES, 0x05), 'qargi-release-file/1': (OW_TYPES, 0x05), 'qargi-grant/1': (OW_SK, 0x01)}
 OW_FLAG_WORDS = ((0x01, 'touch'), (0x04, 'PIN'))
 OW_SOFTWARE = 'software key: no touch or PIN'
@@ -1312,7 +1323,7 @@ OW_N = 0xFFFFFFFF00000000FFFFFFFFFFFFFFFFBCE6FAADA7179E84F3B9CAC2FC632551
 
 
 class OwnerRefusal(Exception):
-    """A refusal of the qargi-owner policy: CODE is the refusal code of qargi's owner_sig.py, the text says what was found."""
+    """CODE is the refusal code of owner_sig.py."""
 
     def __init__(self, code, why):
         self.code = code
@@ -1329,7 +1340,6 @@ def ow_flag_words(flags):
 
 
 class OwWire:
-    """SSH wire values of BYTES, each read bounded; end() requires that nothing is left. WHAT names the level in a refusal."""
 
     def __init__(self, data, what):
         self.b, self.o, self.what = data, 0, what
@@ -1375,7 +1385,6 @@ class OwWire:
 
 
 def ow_kind(name, what):
-    """The refusal (sig-kind) of a key type or signature algorithm NAME that is not an owner type."""
     if name.endswith('-cert-v01@openssh.com'):
         return OwnerRefusal('sig-kind', '%s %s is a certificate: refused' % (what, name))
     if name == OW_WEBAUTHN:
@@ -1384,7 +1393,6 @@ def ow_kind(name, what):
 
 
 def ow_key(blob, what='the key'):
-    """(type, public bytes, application or None) of an owner public key blob, consumed whole."""
     if len(blob) > OW_MAX_KEY:
         raise OwnerRefusal('sig-malformed', '%s: a key blob over %d bytes' % (what, OW_MAX_KEY))
     r = OwWire(blob, what)
@@ -1415,7 +1423,6 @@ def ow_key(blob, what='the key'):
 
 
 def ow_dearmor(armored):
-    """The blob of an armoured SSH signature (bytes or text), canonical base64 only."""
     if isinstance(armored, (bytes, bytearray)):
         try:
             armored = bytes(armored).decode('ascii')
@@ -1449,8 +1456,6 @@ def ow_dearmor(armored):
 
 
 def ow_signature(armored):
-    """{key_blob, type, app, namespace, flags, counter, blob} of an armoured SSHSIG, under the exact wire contract; OwnerRefusal
-    (sig-armor, sig-malformed, sig-kind, sig-mismatch) otherwise. Nothing here authenticates: ssh-keygen does, on the same bytes."""
     blob = ow_dearmor(armored)
     if blob[:6] != b'SSHSIG':
         raise OwnerRefusal('sig-malformed', 'the blob does not start with SSHSIG')
@@ -1501,7 +1506,6 @@ def ow_grammar(lineno, why):
 
 
 def ow_options(text, lineno):
-    """{name: value} of the one comma-separated options field: namespaces and valid-before, each once, each quoted."""
     out, i = {}, 0
     while True:
         m = OW_OPTION.match(text, i)
@@ -1529,7 +1533,6 @@ def ow_options(text, lineno):
 
 
 def ow_date(text, lineno):
-    """valid-before: a calendar date YYYYMMDD, from 1970; it ends the line at 00:00:00 UTC of that day."""
     if not re.match(r'[0-9]{8}\Z', text):
         raise ow_grammar(lineno, 'valid-before=%r is not YYYYMMDD' % text)
     try:
@@ -1542,9 +1545,6 @@ def ow_date(text, lineno):
 
 
 def ow_signers(data):
-    """[{lineno, principal, namespaces, valid_before, valid_before_text, type, public, app, blob}] of an owner signers file (bytes):
-        PRINCIPAL namespaces="NS[,NS]"[,valid-before="YYYYMMDD"] TYPE BASE64 [COMMENT]
-    Blank lines and lines starting with # are skipped. The first refusal refuses the whole file (signers-grammar, with its line)."""
     if len(data) > OW_MAX_FILE:
         raise OwnerRefusal('signers-grammar', 'the file is over %d bytes' % OW_MAX_FILE)
     try:
@@ -1616,8 +1616,7 @@ def ow_signers(data):
 
 
 def ow_distinct(entries, allowed_signers):
-    """OwnerRefusal signers-not-distinct when an owner key is also a key of ALLOWED_SIGNERS (the trust set's allowed_signers, bytes):
-    by its blob, and for the Ed25519 family by the raw public key, so the same key under the other type is caught too."""
+    """Compares Ed25519 keys by raw public key too, so the same key under the other type is caught."""
     blobs, raws = set(), set()
     for line in allowed_signers.decode('ascii', 'replace').splitlines():
         tokens = line.split()
@@ -1648,8 +1647,6 @@ def ow_rearmor(blob):
 
 
 def ow_keygen_verify(signers_data, sig_blob, message, principal, namespace, when, workdir):
-    """(status, first line) of `ssh-keygen -Y verify` on the snapshot of the signers file and the parsed signature bytes, at WHEN
-    (-O verify-time, TZ=UTC so that valid-before is read in UTC), with no agent and no git variables."""
     if not shutil.which('ssh-keygen'):
         raise Usage('ssh-keygen is not installed')
     d = tempfile.mkdtemp(prefix='owner.', dir=workdir)
@@ -1672,10 +1669,7 @@ def ow_keygen_verify(signers_data, sig_blob, message, principal, namespace, when
 
 
 def owner_check(signers_data, principal, application, namespace, message, armored, workdir, now=None, allowed_signers=None):
-    """The receipt (dict) of an owner signature ARMORED over MESSAGE by PRINCIPAL in NAMESPACE under the qargi-owner policy, checked
-    against the owner signers file SIGNERS_DATA (bytes, read once) at NOW (an aware datetime, default the current time); OwnerRefusal
-    otherwise. ALLOWED_SIGNERS: the trust set's allowed_signers (bytes), whose keys an owner key must not be. The order of the checks
-    is owner_sig.py's, so a signature that breaks two rules gives the same code in both."""
+    """The receipt dict of an owner signature over MESSAGE under the policy. The order of the checks is owner_sig.py's: a signature that breaks two rules gives the same code in both."""
     when = (now or datetime.datetime.now(datetime.timezone.utc)).astimezone(datetime.timezone.utc).replace(microsecond=0)
     entries = ow_signers(signers_data)
     if allowed_signers is not None:
@@ -1710,7 +1704,7 @@ def owner_check(signers_data, principal, application, namespace, message, armore
     if rc != 0 or not first.startswith('Good "%s" signature for %s with ' % (namespace, principal)):
         raise OwnerRefusal('sig-invalid', 'ssh-keygen does not verify the signature (status %d): %s'
                            % (rc, ''.join(c for c in first if ' ' <= c <= '~')[:200]))
-    named = first[len('Good "%s" signature for %s with ' % (namespace, principal)):].split()[-1:]   # `TYPE key SHA256:...`: its last word
+    named = first[len('Good "%s" signature for %s with ' % (namespace, principal)):].split()[-1:]
     if named != [fp]:
         raise OwnerRefusal('sig-tool-key', 'ssh-keygen verifies the signature with the key %s, and the signature carries the key %s: the key tool '
                            'and the parser do not agree about which key signed'
@@ -1725,15 +1719,7 @@ def owner_check(signers_data, principal, application, namespace, message, armore
 
 
 def ow_exact_commit(git, oid):
-    """The raw bytes of commit OID read with replacement objects off, after the object id is computed again from them; Usage when
-    a grafts file could change the history or the bytes are not the object OID names."""
-    rc, out, _ = git.run('rev-parse', '--git-path', 'info/grafts')
-    grafts = out.decode().strip()
-    if rc != 0:
-        raise Usage('cannot find the grafts file of %s' % git.repo)
-    grafts = grafts if os.path.isabs(grafts) else os.path.join(git.repo, grafts)
-    if os.path.exists(grafts) and os.path.getsize(grafts) > 0:
-        raise Usage('%s has a grafts file: the history it shows is not the objects\' own' % git.repo)
+    """Usage when the bytes of OID do not hash to it."""
     raw = git.raw_commit(oid)
     h = hashlib.new('sha256' if git.format == 'sha256' else 'sha1', b'commit %d\0' % len(raw) + raw).hexdigest()
     if h != oid:
@@ -1742,9 +1728,7 @@ def ow_exact_commit(git, oid):
 
 
 def ow_pins(path, fmt):
-    """(set of commit ids, sha256 of the file) of the pins file PATH (rev 3 D9): one full commit id per line in the object format
-    FMT, blank lines (empty, or spaces and tabs only) ignored. Usage for anything else: an abbreviated id, an id of the other format, a
-    pattern, a comment, upper case, white space around an id, bytes that are not ASCII, a file larger than OW_MAX_FILE."""
+    """(commit ids, sha256 of the file): one full id per line, blank lines ignored, anything else is Usage."""
     width = 64 if fmt == 'sha256' else 40
     try:
         with open(path, 'rb') as f:
@@ -1778,10 +1762,16 @@ def cmd_bootstrap(a, workdir):
             raise Usage('--application %r is not printable ASCII' % a.application)
     elif a.principal is not None or a.application is not None or a.pins is not None:
         raise Usage('--principal, --application and --pins belong to --policy %s' % OWNER_POLICY)
-    git = Git(a.repo, no_replace=policy)
+    if not a.target:
+        raise Usage('bootstrap: --target is missing: give the head of the target branch before the push or, for a pull request, the present head of its target branch. '
+                    'Without it nothing says that the signed commit is the only one that lands')
+    git = Git(a.repo)
     c = git.commit(a.commit)
     if c is None:
         raise Usage('%s is not a commit' % a.commit)
+    target = git.commit(a.target)
+    if target is None:
+        raise Usage('--target %s is not a commit' % a.target)
     if policy and c != a.commit:
         raise Usage('--policy %s takes the full object id of the commit, not %r' % (OWNER_POLICY, a.commit))
     try:
@@ -1798,9 +1788,12 @@ def cmd_bootstrap(a, workdir):
     parents = git.parents(c)
     if len(parents) != 1:
         return reject('item 1: the commit has %d parents, not one' % len(parents))
+    if parents[0] != target:
+        return reject("item 1: the commit's one parent %s is not the target %s" % (parents[0], target))
     if git.ls_tree(parents[0], '.check-record', recursive=False):
         return reject('item 1: the parent already has a .check-record entry; a change to the trust set goes through the gate')
-    rc, out, err = git.run('diff-tree', '-r', '-z', '--no-renames', '--no-commit-id', parents[0], c)
+    # --ignore-submodules=none: the .gitmodules of the checkout of --repo can have `ignore = all`, which leaves a gitlink out of the comparison
+    rc, out, err = git.run('diff-tree', '-r', '-z', '--no-renames', '--no-commit-id', '--ignore-submodules=none', parents[0], c)
     if rc != 0:
         raise Usage('cannot compare the commit with its parent: %s' % err.decode(errors='replace').strip())
     fields = out.split(b'\0')
@@ -1820,7 +1813,7 @@ def cmd_bootstrap(a, workdir):
     except TrustError as e:
         return reject('item 2: %s' % e)
     if c in pins:
-        # item 3 by the pin (rev 3 D9): c is the object whose bytes ow_exact_commit hashed again, read with replacement objects off
+        # item 3 by the pin: c is the object whose bytes ow_exact_commit hashed again, read as stored
         print('bootstrap accepted pinned=%s policy=%s pins=sha256:%s' % (c, OWNER_POLICY, pins_sha))
         return 0
     payload, sig = split_signature(raw if policy else git.raw_commit(c), git.format)
@@ -1851,7 +1844,6 @@ def cmd_bootstrap(a, workdir):
     return reject('item 3: the commit signature does not verify against the owner signers file')
 
 
-# ---------------------------------------------------------------------------------------------------------------- main
 
 class Parser(argparse.ArgumentParser):
     def error(self, message):
@@ -1881,7 +1873,7 @@ def parser():
     b = sub.add_parser('bootstrap', allow_abbrev=False)
     for opt in ('--repo', '--commit', '--owner-signers'):
         b.add_argument(opt, required=True)
-    for opt in ('--policy', '--principal', '--application', '--pins'):
+    for opt in ('--target', '--policy', '--principal', '--application', '--pins'):
         b.add_argument(opt)
     return p
 

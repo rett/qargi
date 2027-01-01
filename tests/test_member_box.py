@@ -1,7 +1,7 @@
 """The per-call member sandbox through bin/qargi, including its refusal status."""
 import os
 
-# hermetic clears the caller's QARGI_* variables.
+# read before hermetic clears the caller's QARGI_* variables
 REQUIRE = os.environ.get("QARGI_TEST_REQUIRE_SANDBOX") == "1"
 import hermetic
 import fcntl
@@ -300,7 +300,7 @@ class Product(Box):
         self.assertIn("kept", self.member(command))
         self.assertEqual(json.loads(manifest.read_text())["task"], "mine")
         self.assertTrue(published.exists())
-        # The lead's call still takes the base from the private record alone, with or without a manifest.
+        # the lead's call takes the base from the private record alone
         refs.write_text(local)
         published.unlink()
         for step in (lambda: None, manifest.unlink):

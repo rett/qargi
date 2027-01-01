@@ -1,42 +1,34 @@
 #!/usr/bin/env python3
-"""Attach qargi to an existing repository without changing it.
+"""Attach qargi to an existing repository without changing it; `detect` and `adopt-plan` only read.
 
-  attach.py detect DIR [--name N] [--methodology M] [--provider P | --provider-local L --provider-cloud C] [--answers FILE]
-                                                   print JSON: what was found, the draft answers, the gaps, the questions
-  attach.py check-provider [--provider P | --provider-local L --provider-cloud C]
-                                                   exit 1 and the reason when a provider named there cannot be used (nothing is written)
-  attach.py adopt-plan PROJECT ANSWERS [--methodology M]   print JSON: the safe gaps `qargi project adopt` would close (reads only)
-  attach.py adopt-apply PROJECT ANSWERS < PLAN          create what that plan lists (stdin is the plan adopt-plan printed)
-
-detect only reads DIR (files and `git` queries). The draft answers are what `qargi project init` would store; the gaps are what
-the chosen methodology has that the repository lacks (`qargi project adopt` closes the safe ones, as a branch to review); the
-questions are the facts it could not determine. There is no default provider: models.provider (and the roles' models, which are the provider's)
-is in the draft only when --provider (one name for both surfaces) or --provider-local / --provider-cloud (the object form, one runtime per
-surface) names one; otherwise a question says so, and a surface the object leaves out is a question too. Nothing is written by detect or adopt-plan, and nothing about the project goes
-into its repository.
-
-adopt-apply writes exactly two kinds of thing: local branches that did not exist (git branch, never -f), and one commit of
-files that did not exist, made with git plumbing in a temporary index on a new branch, so the checked-out branch, the index
-and the working tree are never touched. It refuses (exit 2) a member run, an unattached project, a repository with no commit,
-a detached HEAD and a dirty working tree.
-"""
+adopt-apply creates only branches that did not exist and one commit of new files on a new branch, through a temporary index: the checked-out
+branch, the index and the working tree are never touched. adopt-* exit 2: refused; holds-sign-in (a URL on standard input): 0 it does, 3 it does not."""
 import hashlib, json, os, re, subprocess, sys, tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import marshal_refs as MR  # noqa: E402  (in_member_run)
-import methodology as M  # noqa: E402
-import env as ENV  # noqa: E402
-import provider as PV  # noqa: E402
-import release_layout as RLAY  # noqa: E402  (the headings and the version file of the release flow)
+import marshal_refs as MR
+import methodology as M
+import env as ENV
+import provider as PV
+import release_layout as RLAY
+
+
+# read before anyone approved anything, so nothing the repository configures may start: no fsmonitor, hook or transport (GIT_NO_LAZY_FETCH alone needs git 2.45).
+# Never `git status` or `git diff`: a clean filter has no such switch
+QUIET = {"GIT_ALLOW_PROTOCOL": "none", "GIT_NO_LAZY_FETCH": "1", "GIT_TERMINAL_PROMPT": "0", "GIT_OPTIONAL_LOCKS": "0"}
+
+
+def git_bytes(d, *args):
+    r = subprocess.run(["git", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-C", d] + list(args), capture_output=True, env=dict(os.environ, **QUIET))
+    return r.stdout if r.returncode == 0 else b""
 
 
 def git(d, *args):
-    r = subprocess.run(["git", "-C", d] + list(args), capture_output=True, text=True)
-    return r.stdout.strip() if r.returncode == 0 else ""
+    return git_bytes(d, *args).decode("utf-8", "surrogateescape").removesuffix("\n")
 
 
 class Tree:
-    """The files of one commit of the repository, read with git (ls-tree, show): never the working tree."""
+    """The files of one commit, read with git: never the working tree."""
 
     def __init__(self, d, ref):
         self.d, self.ref = d, ref
@@ -51,8 +43,7 @@ class Tree:
     def read(self, rel):
         if rel not in self.files:
             return ""
-        r = subprocess.run(["git", "-C", self.d, "show", "%s:%s" % (self.ref, rel)], capture_output=True)
-        return r.stdout.decode("utf-8", "replace") if r.returncode == 0 else ""
+        return git_bytes(self.d, "cat-file", "blob", "%s:%s" % (self.ref, rel)).decode("utf-8", "replace")
 
     def exists(self, rel):
         rel = rel.rstrip("/")
@@ -64,7 +55,7 @@ class Tree:
 
 
 class TreeRepo:
-    """A Tree as lib/env.py reads a repository (read, present, first, root, notes, refused), so the environment is detected in a commit."""
+    """A Tree with the interface lib/env.py reads a repository through."""
 
     def __init__(self, tree, root):
         self.t, self.root, self.notes, self.refused = tree, root, [], []
@@ -90,12 +81,7 @@ class TreeRepo:
 
 
 def env_view(m, tree, root, answers=None):
-    """What the development environment of a tree is and what a methodology's scaffold adds to it: {found, skip, gaps, params}.
-    The environment is the effective one (lib/env.py effective): a command the project's answers declare (env.bootstrap_command, env.doctor_command) is in effect, so the
-    target it stands for is not a gap.
-    found: the summary detect reports; skip: the scaffold destinations that are not written or listed because the piece they hold exists
-    elsewhere; gaps: the pieces that are missing and that no scaffold file will supply; params: the scaffold parameters that fit the runner;
-    missing: the roles (bootstrap, doctor) with no command at all, whose command no scaffold line may then name."""
+    """{found, skip, gaps, params, missing}. skip: scaffold files not written because the piece exists elsewhere; missing: roles with no command, which no scaffold line may name."""
     envd = ENV.effective(root, answers, TreeRepo(tree, root))
     tg = envd["targets"]
     runner = envd["runner"] or (envd["runners"][0]["runner"] if envd["runners"] else None) or "make"
@@ -143,7 +129,6 @@ def exists(t, rel):
 
 
 def integration_ref(d, long_lived, branches):
-    """(ref, why): the methodology's integration branch (its last long-lived one), else the default branch, else HEAD."""
     def has(b):
         for full in ("refs/heads/" + b, "refs/remotes/origin/" + b):
             if git(d, "rev-parse", "--verify", "-q", full + "^{commit}"):
@@ -163,9 +148,35 @@ def integration_ref(d, long_lived, branches):
     return "", "no commit yet"
 
 
+def holds_sign_in(url):
+    """A user name in an http address counts too (often a token), and a password with an unescaped /, at which a parser ends the host. TRANSPORT::ADDRESS counts whole."""
+    url = re.sub("%3a", ":", "".join(c for c in url if c.isprintable()).strip(), flags=re.I)
+    if re.match(r"[a-z][a-z0-9+.-]*::|[^/@:]*:[^/@]*@", url, re.I):
+        return True
+    m = re.match(r"([a-z][a-z0-9+.-]*)://([^/?#]*)(.*)", url, re.I) or re.match(r"(https?|ftps?):/*([^/?#]*)(.*)", url, re.I)
+    if not m:
+        return False
+    scheme, authority, rest = m.group(1).lower(), m.group(2), m.group(3)
+    user, at, _ = authority.rpartition("@")
+    cut = not at and "@" in rest and re.search(r":(?!\d*$)[^\]]*$", authority) is not None
+    return cut or ":" in user or bool(at) and scheme not in SSH or scheme in ("http", "https") and ("?" in rest or "#" in rest)
+
+
+SSH = ("ssh", "git+ssh", "ssh+git")
+
+
+def one_line(value):
+    """The repository chooses its file names, branches and version, so what is not printable is written out."""
+    if isinstance(value, dict):
+        return {one_line(k): one_line(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [one_line(v) for v in value]
+    return "".join(c if c.isprintable() else c.encode("unicode_escape", "surrogatepass").decode("ascii") for c in value) if isinstance(value, str) else value
+
+
 def project_name(d, remote):
     base = ""
-    if remote:
+    if remote and not holds_sign_in(remote):         # a part of it could end up in the name
         base = re.sub(r"\.git$", "", remote.rstrip("/").split("/")[-1].split(":")[-1])
     base = base or os.path.basename(d.rstrip("/"))
     name = re.sub(r"[^a-z0-9]", "", base.lower())
@@ -175,7 +186,6 @@ def project_name(d, remote):
 
 
 def https_url(remote):
-    """The https form of a remote (the answers keep one; a private key never leaves the machine)."""
     m = re.match(r"^(?:ssh://)?git@([^:/]+)[:/](.+?)(?:\.git)?$", remote)
     if m:
         return "https://%s/%s" % (m.group(1), m.group(2))
@@ -183,23 +193,24 @@ def https_url(remote):
 
 
 def test_command(d):
-    mk = read(d, "Makefile")
-    if re.search(r"(?m)^test\s*:", mk):
-        return "make test", "Makefile has a test target"
+    mk = next((f for f in ("GNUmakefile", "makefile", "Makefile") if exists(d, f)), "")
+    if mk and re.search(r"(?m)^(?:[\w./-]+[ \t]+)*test(?:[ \t]+[\w./-]+)*[ \t]*::?(?![:=])", read(d, mk)):
+        return "make test", "%s has a test target" % mk
     if exists(d, "tests/run.sh"):
         return "bash tests/run.sh", "tests/run.sh"
     pj = read(d, "package.json")
     if pj:
         try:
-            if (json.loads(pj).get("scripts") or {}).get("test"):
+            script = (json.loads(pj).get("scripts") or {}).get("test")
+            if script and "no test specified" not in script:           # what npm init writes only fails
                 return "npm test", "package.json has a test script"
-        except ValueError:
+        except (ValueError, AttributeError, TypeError):
             pass
     if exists(d, "go.mod"):
         return "go test ./...", "go.mod"
     if exists(d, "Cargo.toml"):
         return "cargo test", "Cargo.toml"
-    if exists(d, "pyproject.toml") or exists(d, "pytest.ini") or exists(d, "setup.cfg") or exists(d, "tox.ini"):
+    if exists(d, "pyproject.toml") or exists(d, "pytest.ini") or exists(d, "setup.cfg") or exists(d, "tox.ini") or exists(d, "conftest.py") or exists(d, "tests/conftest.py"):
         return "python3 -m pytest", "Python project files"
     return "", ""
 
@@ -213,8 +224,6 @@ def language(d):
 
 
 def version_info(d, version_file=None):
-    """The file that holds the version and its value. version_file is the answer release.version_file: a project that names one is read there, and
-    `none` says there is no such file (the version then comes from the changelog heading and the tag, so no file is looked for)."""
     if version_file == "none":
         return {}
     vf = version_file or "VERSION"
@@ -244,7 +253,6 @@ def tag_pattern(tags):
 
 
 def last_release(text, released):
-    """The version of the newest released section of a changelog (the first heading that follows the released template), or ''."""
     parts = []
     for i, piece in enumerate(RLAY.PLACEHOLDER_RE.split(released)):
         if i % 2 == 0:
@@ -257,10 +265,6 @@ def last_release(text, released):
 
 
 def changelog_info(d, unreleased=None, released=None):
-    """The changelog file and whether it has the heading of the changes to come: '## [Unreleased]' (also without the brackets) unless the
-    project's answer release.changelog.unreleased names another heading. The key is called keepachangelog: with the default it is that format.
-    versioned: the heading carries the version ({version}), so right after a release there is none until the next change starts one;
-    last_release: the version of the newest released section (the released template), when there is one."""
     unreleased = unreleased or RLAY.DEFAULT_UNRELEASED
     for f in ("CHANGELOG.md", "CHANGELOG", "HISTORY.md", "NEWS.md"):
         if exists(d, f):
@@ -275,7 +279,6 @@ def changelog_info(d, unreleased=None, released=None):
 
 
 def provider_arg(prov=None, local=None, cloud=None):
-    """The models.provider answer the options name: None, a string (--provider) or {local, cloud} (--provider-local, --provider-cloud)."""
     if prov and (local or cloud):
         raise SystemExit("qargi: give --provider (one name for both surfaces) or --provider-local / --provider-cloud (one per surface), not both")
     if prov:
@@ -285,10 +288,7 @@ def provider_arg(prov=None, local=None, cloud=None):
 
 
 def balanced_model(provider):
-    """The balanced model id of the provider the options name, to default the roles' models to: a string is a runtime (the model of each
-    surface it serves) or else a family that resolves on some surface; an object is checked per surface (a name there is a runtime or a
-    family) and gives a model only when the runtimes it names agree on it. The id, not an alias: the roles' models are read on both
-    surfaces. A name that cannot be used ends the verb (exit 1)."""
+    """The balanced model id, or None when the surfaces' runtimes disagree. An id, not an alias: both surfaces read it. An unusable name exits 1."""
     def balanced(runtime, surface):
         return PV.models_of(runtime, surface)["tiers"]["balanced"]["model"]
     try:
@@ -311,17 +311,14 @@ def balanced_model(provider):
 
 
 def _agreed(models):
-    """The one model the runtimes agree on, else None."""
     return next(iter(models)) if len(models) == 1 else None
 
 
 def gap_id(g):
-    """How a gap is named in methodology_accepted: 'KIND: WHAT' (as attach prints it)."""
     return "%s: %s" % (g["kind"], g["what"])
 
 
 def accepted_entries(answers):
-    """The usable entries of the answers' methodology_accepted: [{gap, reason, date}] (project validation reports a list that is not valid)."""
     ma = (answers or {}).get("methodology_accepted") if isinstance(answers, dict) else None
     out = []
     for x in ma if isinstance(ma, list) else []:
@@ -331,13 +328,11 @@ def accepted_entries(answers):
 
 
 def accepted_status(entries, present):
-    """The entries with their status: 'accepted' while the gap is still there (its id is in present), else 'accepted, no longer applies'."""
     return [dict(e, status="accepted" if e["gap"] in present else "accepted, no longer applies") for e in entries]
 
 
 def detect(d, name=None, methodology="gitflow", provider=None, release=None, answers=None):
-    """release: the `release` answers of the project when it has any (its version file and changelog headings are looked for, not the defaults).
-    answers: the project's stored answers when it has any (release is then theirs, and their env commands are in effect)."""
+    """release, answers: the project's stored ones, when it has any."""
     ans_in = answers
     if isinstance(answers, dict) and release is None:
         release = answers.get("release")
@@ -347,7 +342,12 @@ def detect(d, name=None, methodology="gitflow", provider=None, release=None, ans
     if not top:
         raise SystemExit("qargi: %s is not inside a git repository (a new project: qargi project new)" % d)
     d = os.path.realpath(top)
+    if not d.isprintable():
+        raise SystemExit("qargi: the path of the repository holds a line break or another character that is not printable: %s. Nothing is stored; rename the directory" % ascii(d))
     remote = git(d, "remote", "get-url", "origin")
+    if not remote.isprintable():
+        raise SystemExit("qargi: the address of origin holds a line break or another character that is not printable, so it is not shown and nothing is stored. "
+                         "Look at it with git config --get remote.origin.url | cat -v, and put it right: git remote set-url origin URL")
     branches = sorted(set(b.strip().replace("origin/", "", 1) for b in git(d, "branch", "-a", "--format=%(refname:short)").splitlines()
                           if b.strip() and "HEAD" not in b))
     head = git(d, "symbolic-ref", "--short", "-q", "HEAD")
@@ -366,18 +366,22 @@ def detect(d, name=None, methodology="gitflow", provider=None, release=None, ans
         "changelog": changelog_info(d, *RLAY.templates(release)),
         "test_command": cmd, "test_command_from": why, "language": language(d), "ci_workflows": ci,
         "files": {f: exists(d, f) for f in ("README.md", "CONTRIBUTING.md", "CLAUDE.md", "AGENTS.md", "LICENSE", ".gitignore")},
-        "dirty": bool(git(dpath, "status", "--porcelain")),
         "url": https_url(remote) if remote else "", "env": ev["found"],
     }
     pname = name or project_name(dpath, remote)
+    found["sign_in"] = holds_sign_in(remote)
+    if found["sign_in"]:
+        remote, found["remote"], found["url"] = "", "(an address with a sign-in, not shown)", ""
     questions = []
     if not remote:
-        questions.append("repo.url: the repository has no origin remote; give its https URL (qargi project set %s repo.url ...)" % pname)
+        questions.append("repo.url: the repository has no origin remote, so none is stored and the project is of this machine only. Cloud agents need one: --url URL, or later qargi project set %s repo.url URL" % pname)
     if not long_lived:
         questions.append("repo.long_lived: no master, main, trunk or develop branch was found; name the branches no agent may touch")
     if not cmd:
         questions.append("test_command: no test command was recognised; name the command that runs the whole suite")
-    # there is no default provider: the models are the named provider's, or the roles name none and a question says why
+    if "develop" in long_lived:
+        questions.append("branches.develop_deploys: does a push to develop deploy or publish anything? Ask the owner once and store it with qargi project set %s "
+                         "branches.develop_deploys true|false; until then every feature finish asks for the owner's words" % pname)
     default_model = None
     if provider:
         default_model = balanced_model(provider)
@@ -400,11 +404,11 @@ def detect(d, name=None, methodology="gitflow", provider=None, release=None, ans
             roles[r]["model"] = default_model
     answers = {
         "schema": 1, "project": pname, "methodology": methodology,
-        "repo": {"url": https_url(remote) if remote else "https://github.com/OWNER/REPO", "path": dpath, "credential_file": "",
+        "repo": {"url": https_url(remote) if remote else "", "path": dpath, "credential_file": "",
                  "long_lived": long_lived or list((m.get("branches") or {}).get("long_lived") or ["master", "develop"])},
         "roles": roles, "memory": {"memory_store": "", "reference_store": ""}, "budget_cents": 500,
     }
-    if isinstance(m.get("backlog"), dict) and m["backlog"].get("file"):   # a methodology that ships a backlog file names it as the answer
+    if isinstance(m.get("backlog"), dict) and m["backlog"].get("file"):
         answers["backlog"] = {"file": m["backlog"]["file"]}
     if provider:
         answers["models"] = {"provider": provider}
@@ -423,7 +427,6 @@ def detect(d, name=None, methodology="gitflow", provider=None, release=None, ans
         unrel = RLAY.templates(release)[0]
         cl = found["changelog"]
         if cl["versioned"] and cl["last_release"]:
-            # the heading carries the version and the release renamed it: there is none until the next change starts one. Nothing is wrong
             info.append({"kind": "changelog", "what": cl["file"], "why": "no unreleased section yet; the last release is %s (the heading '%s' is started by the next change)" % (cl["last_release"], unrel)})
         else:
             why = ("no '## [Unreleased]' heading: not in the Keep a Changelog format" if unrel == RLAY.DEFAULT_UNRELEASED
@@ -431,7 +434,7 @@ def detect(d, name=None, methodology="gitflow", provider=None, release=None, ans
             gaps.append({"kind": "format", "what": cl["file"], "why": why})
     if tags and not found["tags"]["pattern"]:
         gaps.append({"kind": "tags", "what": "tags", "why": "the existing tags are not semantic versions"})
-    if not ci and m.get("ci"):   # a methodology with no CI (the plain one) does not miss it
+    if not ci and m.get("ci"):
         gaps.append({"kind": "ci", "what": ".github/workflows", "why": "no CI workflow was found"})
     acc = accepted_entries(ans_in)
     open_gaps = [g for g in gaps if gap_id(g) not in {e["gap"] for e in acc}]
@@ -440,11 +443,10 @@ def detect(d, name=None, methodology="gitflow", provider=None, release=None, ans
 
 
 class Refuse(Exception):
-    """A precondition of adopt that does not hold: exit 2 with the message."""
+    """Exit 2 with the message."""
 
 
 def adopt_checks(answers_file, project):
-    """(answers, repository directory): the stored answers of the project and the repository they name, after every refusal."""
     if MR.in_member_run():
         raise Refuse("project adopt is not available in a member run: a member never changes the branches of a repository outside its clone; the lead does")
     try:
@@ -466,7 +468,6 @@ def adopt_checks(answers_file, project):
 
 
 def ref_sha(d, name):
-    """(full ref, sha) of branch NAME: the local one, else origin's, else ('', '')."""
     for full in ("refs/heads/" + name, "refs/remotes/origin/" + name):
         sha = git(d, "rev-parse", "--verify", "-q", full + "^{commit}")
         if sha:
@@ -475,7 +476,6 @@ def ref_sha(d, name):
 
 
 def default_branch_tip(d):
-    """(name, sha) of the repository's default branch: origin's HEAD, else master, main, trunk; else the checked-out branch."""
     dflt = git(d, "symbolic-ref", "-q", "--short", "refs/remotes/origin/HEAD").replace("origin/", "", 1)
     for b in ([dflt] if dflt else []) + ["master", "main", "trunk"]:
         full, sha = ref_sha(d, b)
@@ -486,16 +486,13 @@ def default_branch_tip(d):
 
 
 def no_merge_base(d, a, b):
-    """True when the commits A and B share no history (git merge-base exits 1: for example a master that is one parentless snapshot commit)."""
     return subprocess.run(["git", "-C", d, "merge-base", a, b], capture_output=True).returncode == 1
 
 
-ABSENT = "@@ABSENT@@"   # stands for a command the repository lacks while the scaffold is rendered; a line that holds it is dropped, so no file names a command that does not exist
+ABSENT = "@@ABSENT@@"   # a scaffold line that holds it is dropped, so no file names a command the repository lacks
 
 
 def changelog_params(release):
-    """The scaffold parameters that say how the project's changelog is laid out: unreleased_heading (the heading a new changelog starts with) and
-    changelog_entry (the sentence part that says where an entry goes: its release.changelog.unreleased heading and release.changelog.numbered)."""
     unrel, _ = RLAY.templates(release)
     cl = (release or {}).get("changelog")
     numbered = isinstance(cl, dict) and cl.get("numbered") is True
@@ -504,13 +501,11 @@ def changelog_params(release):
 
 
 def drop_absent(text):
-    """text without the lines that name a command the repository lacks."""
     return "".join(l for l in text.splitlines(True) if ABSENT not in l)
 
 
 def section_only(text):
-    """An AGENTS.md reduced to its title and the Development environment section (the part the environment detection reads): the section
-    ends at the next heading of level one or two outside a fenced block, so a section after it is not written."""
+    """The title and the Development environment section of an AGENTS.md."""
     lines = text.splitlines(True)
     at = next((i for i, l in enumerate(lines) if re.match(r"## +Development environment\s*$", l)), None)
     if at is None:
@@ -527,9 +522,6 @@ def section_only(text):
 
 
 def instruction_notes(tree, written, methodology):
-    """[{file, text}]: what the repository's own agent instructions (CLAUDE.md, AGENTS.md) are, and what adopt does about them. No existing file is edited.
-    With an AGENTS.md of the repository's own and no file importing it, the methodology's rules, which the scaffold keeps in its AGENTS.md, are not written:
-    a note says they reach agents through CONTRIBUTING.md."""
     a, c = tree.exists("AGENTS.md"), tree.exists("CLAUDE.md")
     if not (a or c):
         return []
@@ -559,7 +551,7 @@ def adopt_plan(project, answers_file, methodology=None):
     base_name, base_sha = default_branch_tip(d)
     heads = git(d, "for-each-ref", "--format=%(refname:short) %(objectname)", "refs/heads").splitlines()
 
-    def sha_of(b):   # the commit of a long-lived branch (local, else origin's; main stands for master), or ""
+    def sha_of(b):
         return ref_sha(d, b)[1] or (ref_sha(d, "main")[1] if b == "master" else "")
 
     # a branch that exists only as origin's is present: it is never created or moved here
@@ -568,9 +560,9 @@ def adopt_plan(project, answers_file, methodology=None):
     integ_sha = sha_of(integ) or base_sha
     adopt_branch = "agent/adopt-" + methodology
     adopt_exists = bool(git(d, "rev-parse", "--verify", "-q", "refs/heads/" + adopt_branch) or git(d, "rev-parse", "--verify", "-q", "refs/remotes/origin/" + adopt_branch))
-    acc = accepted_entries(answers)       # the lead's accepted deviations: a gap named there is not open, and adopt writes nothing for it
+    acc = accepted_entries(answers)
     accepted_ids = {e["gap"] for e in acc}
-    universe = {gap_id(g) for g in det["gaps"]} | {e["gap"] for e in det["accepted"] if e["status"] == "accepted"}   # every gap this plan knows, to tell an accepted one that is gone
+    universe = {gap_id(g) for g in det["gaps"]} | {e["gap"] for e in det["accepted"] if e["status"] == "accepted"}
     universe |= {"branch: %s" % b["name"] for b in branches}
     branches = [b for b in branches if "branch: %s" % b["name"] not in accepted_ids]
     tree = Tree(d, integ_sha)
@@ -585,7 +577,7 @@ def adopt_plan(project, answers_file, methodology=None):
     if answers.get("test_command") and "test_command" in (m.get("params") or {}) and "\n" not in answers["test_command"]:
         params["test_command"] = answers["test_command"]
     if answers.get("gates") and "gates" in (m.get("params") or {}) and not M.G.problems(answers["gates"]):
-        params["gates"] = json.dumps(answers["gates"], separators=(",", ":"))   # the declared gates replace the test command in the files written (a gate list that is not valid is left out: project validate reports it)
+        params["gates"] = json.dumps(answers["gates"], separators=(",", ":"))   # an invalid gate list is left out: project validate reports it
     versioning, ci = m.get("versioning") or {}, m.get("ci") or {}
     files, skipped, declared = [], [], []
     for item in M.render(methodology, params):
@@ -619,18 +611,16 @@ def adopt_plan(project, answers_file, methodology=None):
             universe.add("file: %s" % dest)
             item = dict(item, content=drop_absent(item["content"]))
             if dest == "AGENTS.md" and tree.exists("CLAUDE.md"):
-                item["content"] = section_only(item["content"])   # the repository keeps its instructions in its own CLAUDE.md: only what environment detection reads is added
+                item["content"] = section_only(item["content"])   # the repository keeps its instructions in its own CLAUDE.md
             files.append(item)
     if adopt_exists:
         files = []
     instructions = instruction_notes(tree, {f["dest"] for f in files}, methodology)
-    info = det["info"] + declared       # what the changelog or the answers say is so: not gaps, so not left for you to judge
+    info = det["info"] + declared
     left = [g for g in det["gaps"] if g["kind"] in ("format", "tags", "ci")]
     left += [dict(g, why="not written: " + g["why"]) for g in ev["gaps"]]
     left += [{"kind": "file", "what": x["what"], "why": "not written: " + x["why"]} for x in skipped]
-    # The branches adopt creates start at the tip of the default branch, so they share history with it and with each other. A long-lived branch
-    # that exists already and shares none with another (a master made as a snapshot of the code, say) is not changed here: no existing branch is
-    # touched. It is named with the next step, because a release cannot be merged into it; `qargi release push` joins its history into the release branch.
+    # a release cannot be merged into a long-lived branch that shares no history with it; no existing branch is touched, so the next step is only named
     tips = {b: sha_of(b) or base_sha for b in long_lived}
     for i, a in enumerate(long_lived):
         for b in long_lived[i + 1:]:
@@ -640,7 +630,7 @@ def adopt_plan(project, answers_file, methodology=None):
                                     "Next step: the first release joins them (qargi release start VERSION, then qargi release push VERSION, whose plan joins the history of %s into "
                                     "the release branch, keeping the release tree, before CI runs, then qargi release finish VERSION); or join them now by hand: "
                                     "git switch %s && git merge -s ours --allow-unrelated-histories %s (keeps the tree of %s)" % (a, b, a, b)})
-    if any(f["dest"] == ci.get("file") for f in files):   # the template replaces the "no CI" gap; its content is still the owner's to judge
+    if any(f["dest"] == ci.get("file") for f in files):
         left = [g for g in left if g["kind"] != "ci"] + [{"kind": "ci", "what": ci["file"], "why": "written from the template: check that its steps fit this project"}]
     universe |= {gap_id(g) for g in left}
     left = [g for g in left if gap_id(g) not in accepted_ids]
@@ -671,7 +661,7 @@ def adopt_apply(project, answers_file, plan):
         raise SystemExit("qargi: the plan is for %s, not %s" % (plan["path"], d))
     commit = ""
     if plan["files"]:
-        # the commit first (objects only): if it cannot be made (no git identity) no branch has been created yet
+        # the commit first: if it cannot be made (no git identity), no branch has been created yet
         idx = tempfile.mkdtemp(prefix="qargi-adopt-")
         env = {"GIT_INDEX_FILE": os.path.join(idx, "index")}
         try:
@@ -693,6 +683,10 @@ def adopt_apply(project, answers_file, plan):
 
 
 def main(argv):
+    if argv == ["holds-sign-in"]:
+        return sys.exit(0 if holds_sign_in(sys.stdin.read()) else 3)
+    if argv == ["one-line"]:
+        return print(json.dumps(one_line(json.load(sys.stdin))))
     if argv and argv[0] in ("adopt-plan", "adopt-apply"):
         if len(argv) < 3:
             raise SystemExit("usage: attach.py %s PROJECT ANSWERS [--methodology M]" % argv[0])

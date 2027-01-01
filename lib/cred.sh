@@ -1,13 +1,7 @@
 #!/usr/bin/env bash
-# Optional credentials for private git repositories. The token lives in a file you
-# own (repo.credential_file in the project answers), outside every repository; it is
-# never put on a command line, in the tracker, in the audit log or in a repository.
-#
-#   cred.sh check PROJECT [--allow-write-token]   probe the token: it must read and should not push
-#   cred.sh setup lead-push PROJECT ...           store, check and wire the cloud lead's write token (see below)
-#
-# Prefer a fine-grained, read-only token (contents: read): the policy is that agents never
-# push, and a token that cannot push makes that true on the server side as well.
+# cred.sh check PROJECT [--allow-write-token]: probe the project's git token: it must read and should not push
+# cred.sh setup lead-push PROJECT ...: store, check and wire the cloud lead's write token
+# The token is never on a command line, in the tracker, in the audit log or in a repository.
 . "$(dirname "$0")/lib.sh"
 
 verb=${1:-}; shift || true
@@ -16,13 +10,14 @@ case $verb in
     PROJECT=${1:-}; shift || true; ALLOW=''
     [ "${1:-}" = --allow-write-token ] && ALLOW=1
     valid_project "$PROJECT" || usage_die "usage: cred.sh check PROJECT [--allow-write-token]"
+    need_repo_url "$PROJECT" "credential check"
     f=$(cred_file "$PROJECT"); [ -n "$f" ] || die "the project has no repo.credential_file: nothing to check (public repositories need none)"
     url=$(jq -r .repo.url "$DA_CONF/projects/$PROJECT.json")
     case $url in https://*) ;; *) die "a credential file is for https repository URLs";; esac
     [ -f "$f" ] && [ -z "$(find "$f" -perm /077 2>/dev/null)" ] || die "$f must exist and be readable by you only (chmod 600)"
     tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
     ( git_auth_env "$f"
-      # user name in the URL, the token comes from the askpass helper (lib/askpass.sh)
+      # the token comes from lib/askpass.sh
       authurl=${url/https:\/\//https://x-access-token@}
       if timeout 60 git ls-remote "$authurl" HEAD >/dev/null 2>"$tmp/read.err" </dev/null; then echo "read:  ok (the token can read $url)"; else echo "read:  FAILED (the token cannot read $url)"; exit 3; fi
       git -C "$tmp" init -q -b probe && git -C "$tmp" -c user.name=probe -c user.email=probe@example.invalid commit -q --allow-empty -m probe
@@ -39,11 +34,15 @@ case $verb in
     esac;;
   setup)
     # setup lead-push PROJECT [--from-file F] [--allow-more-repos] --asked "..." [--plan T --approved "..."]
-    # One command for the cloud lead's write token: the token is read from a file or from stdin (never
-    # from an argument), checked against GitHub (fine-grained, this repository only, no administration),
-    # stored in a file only you can read, put in a vault of its own as a bearer credential for the GitHub
-    # tool, attached to the lead's deployment, and recorded in the project's answers. Without --approved it
-    # only checks and prints the plan.
+    # The grant widens the push answers, so the plan's token covers all eight and --approved holds the owner's words, never text qargi wrote.
+    # A member run is refused before the token is read or any host is asked (fail closed).
+    mrc=0; python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import marshal_refs; sys.exit(0 if marshal_refs.in_member_run() else 3)' "$(dirname "$(readlink -f "$0")")" || mrc=$?
+    case $mrc in
+      3) ;;
+      0) echo "qargi: credential setup is not available in a member run: it records the cloud lead's push grant; nothing was read or made" >&2
+         QARGI_VERB="credential setup" PROJECT=$(valid_project "${2:-}" && printf '%s' "$2") refuse member-lead-verb;;
+      *) echo "qargi: credential setup could not tell whether this is a member run (the check failed with status $mrc); refused: it records the cloud lead's push grant; nothing was read or made" >&2; exit 2;;
+    esac
     kind=${1:-}; PROJECT=${2:-}; shift 2 || true
     [ "$kind" = lead-push ] && valid_project "$PROJECT" || usage_die "usage: cred.sh setup lead-push PROJECT [--from-file F] [--allow-more-repos] --asked \"...\" [--plan T --approved \"...\"]"
     FROM='' MORE='' ASKED='' APPROVED='' PLAN_ARG=''
@@ -60,6 +59,7 @@ case $verb in
     export PLAN_ARG ASKED
     PCFG=$DA_CONF/projects/$PROJECT.json; [ -f "$PCFG" ] || die "no stored answers for $PROJECT"
     jq -e '(.teams // {}) | length > 0' "$PCFG" >/dev/null || die "project $PROJECT defines no teams, so it has no lead to grant"
+    need_repo_url "$PROJECT" "credential setup"
     url=$(jq -r .repo.url "$PCFG"); slug=${url#https://github.com/}; slug=${slug%.git}
     printf '%s' "$slug" | grep -Eq '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$' || die "the repository URL is not a github.com/OWNER/REPO URL: $url"
     tmp=$(mktemp -d); chmod 700 "$tmp"; trap 'rm -rf "$tmp"' EXIT
@@ -69,15 +69,14 @@ case $verb in
     [ -n "$tok" ] || die "no token given (--from-file F, stdin, or type it when asked)"
     case $tok in github_pat_*) ;; *) die "that is not a fine-grained token (it should start with github_pat_). Classic tokens reach every repository you can; create a fine-grained one for $slug only";; esac
     umask 077; { printf 'Authorization: Bearer %s\n' "$tok"; } > "$tmp/h"
-    # GitHub answers with the body, a newline and the HTTP status.
+    # the body, a newline and the HTTP status
     gh_api() { curl -sS --max-time 30 -w '\n%{http_code}' -H @"$tmp/h" -H 'Accept: application/vnd.github+json' -H 'X-GitHub-Api-Version: 2022-11-28' "https://api.github.com$1"; }
     resp=$(gh_api "/repos/$slug") || die "could not reach api.github.com"
     code=${resp##*$'\n'}; repo=${resp%$'\n'*}
     [ "$code" = 200 ] && [ "$(jq -r '.full_name // empty' <<<"$repo" | tr A-Z a-z)" = "$(printf '%s' "$slug" | tr A-Z a-z)" ] || die "the token cannot see $slug (HTTP $code): $(jq -r '.message // "no answer"' <<<"$repo")"
-    # What the token itself may do, not what your account may do (the repository answer shows your role).
-    # Write: a push dry-run over https asks GitHub for write access with this token and sends nothing.
+    # the repository answer shows your account's role, not the token's rights: only a push dry run shows those
     printf '%s' "$tok" > "$tmp/tok"; chmod 600 "$tmp/tok"
-    probe_write() { # OWNER/REPO: succeeds if this token can push there (a dry run sends nothing)
+    probe_write() {
       ( git_auth_env "$tmp/tok"
         d=$(mktemp -d "$tmp/p.XXXXXX")
         git -C "$d" init -q -b probe 2>/dev/null && git -C "$d" -c user.name=probe -c user.email=probe@example.invalid commit -q --allow-empty -m probe
@@ -85,14 +84,14 @@ case $verb in
     }
     wrote=0; probe_write "$slug" && wrote=1
     [ "$wrote" = 1 ] || die "the token cannot push to $slug: grant Contents (read and write) for this repository"
-    # Administration: reading branch protection needs it, so a token without it is refused with 403.
+    # reading branch protection needs Administration, so a token without it gets 403
     branch=$(jq -r '.default_branch // "main"' <<<"$repo")
     aresp=$(gh_api "/repos/$slug/branches/$branch/protection"); acode=${aresp##*$'\n'}; abody=${aresp%$'\n'*}
     if [ "$acode" = 200 ] || { [ "$acode" = 404 ] && [ "$(jq -r '.message // ""' <<<"$abody")" = "Branch not protected" ]; }; then
       die "the token has Administration on $slug (it should not): create one without it"
     elif [ "$acode" = 403 ]; then admin_note="cannot administer it"
     else admin_note="could not confirm it cannot administer it (HTTP $acode): check that Administration is not granted"; fi
-    # A fine-grained token can read every public repository, so what matters is where it can write.
+    # a fine-grained token can read every public repository, so what matters is where it can write
     others=$(gh_api "/user/repos?per_page=100" | sed '$d' | jq -r 'if type == "array" then .[].full_name else empty end' | grep -vix "$slug" | head -60 || true)
     writable=''
     for r in $others; do probe_write "$r" && writable="$writable $r"; done
@@ -100,29 +99,56 @@ case $verb in
     echo "token: ok, fine-grained, can push to $slug, $admin_note; checked $(printf '%s\n' $others | grep -c .) other repositories: $([ "$nw" = 0 ] && echo "it can write to none" || echo "it can write to$writable"); Pull requests write cannot be checked without opening one"
     if [ "$nw" -gt 0 ] && [ -z "$MORE" ]; then die "the token can also write to:$writable. Limit it to $slug (or accept this knowingly with --allow-more-repos)"; fi
     dest=$DA_CONF/credentials/$PROJECT-lead-push
+    grant_rows() {
+      local r
+      jq '.lead = ((.lead // {}) | .push = ((.push // {}) + {cloud: "branches"} | . + {branch_pattern: (.branch_pattern // "agent/*"), merge: (.merge // "ask"), release: (.release // "ask")}))' \
+        "$PCFG" > "$tmp/granted.json" 2>/dev/null || return 1
+      r=$(python3 -I "$(dirname "$(readlink -f "$0")")/gated_answers.py" push-changed "$tmp/granted.json" "$PCFG") || return 1
+      awk -F'\t' 'NF != 4 || ($4 != "widened" && $4 != "narrowed" && $4 != "unchanged") { bad = 1 } END { exit (bad || NR != 8) }' <<<"$r" || return 1
+      printf '%s\n' "$r"
+    }
+    grant_token() { { printf '%s\n%s\n%s\n' "$PROJECT" "$slug" "$dest"; cut -f1-3 <<<"$rows"; } | plan_token --basis "project:name repository:name credential-file:path push-answers:name" --verb "credential setup" --target "$PROJECT:$slug"; }
+    rows=$(grant_rows) || fail "the push answers of $PROJECT could not be compared; nothing changed"
+    text=$(python3 -I "$(dirname "$(readlink -f "$0")")/gated_answers.py" push-text <<<"$rows") || fail "the push answers of $PROJECT could not be shown; nothing changed"
     echo "plan: store the token in $dest (mode 600); create the vault $PROJECT-vault-lead with a bearer credential for the GitHub tool; attach it to the lead's deployment; record it in the project answers (lead.push)"
-    tok_plan=$(printf '%s|%s|%s' "$PROJECT" "$slug" "$dest" | plan_token --basis "grant:name" --verb "credential setup" --target "$PROJECT:$slug")
-    if [ -z "$APPROVED" ]; then echo "plan token: $tok_plan   (apply with: --plan $tok_plan --approved \"<the user's go-ahead>\" --asked \"...\"; nothing was changed)"; exit 0; fi
-    need_asked; ant_ok; need_plan "$tok_plan"; audit_log credential-setup "$PROJECT lead-push $slug"
+    echo "push answers of $PROJECT (what is pushed to origin without the owner being asked each time):"
+    printf '%s\n' "$text"
+    tok_plan=$(grant_token)
+    if [ -z "$APPROVED" ]; then echo "plan token: $tok_plan   (apply with: --plan $tok_plan --approved \"<the owner's words>\" --asked \"...\"; nothing was changed)"; exit 0; fi
+    need_asked; ant_ok
+    # planned again just before the token is checked: a push answer changed since the plan is refused with nothing written and no vault asked
+    rows=$(grant_rows) || fail "the push answers of $PROJECT could not be compared; nothing changed"
+    tok_plan=$(grant_token)
+    need_plan "$tok_plan"
+    GATE=$(push_answer_token "$PROJECT" lead.push set <<<"$rows")   # the gate `project set` computes for these rows
+    audit_log credential-setup "$PROJECT lead-push $slug"
     mkdir -p "$(dirname "$dest")"; chmod 700 "$(dirname "$dest")"
     ( umask 077; printf '%s' "$tok" > "$dest" ); chmod 600 "$dest"
     vname=$PROJECT-vault-lead
-    vid=$(ant beta:vaults list </dev/null 2>/dev/null | jq -r --arg n "$vname" 'select(.display_name == $n and (.archived_at // null) == null) | .id' | head -1)
+    vs=$(ant beta:vaults list </dev/null 2>/dev/null) || fail "cannot list the vaults, so none was created (the token file is stored at $dest)"
+    vid=$(jq -r --arg n "$vname" 'select(.display_name == $n and (.archived_at // null) == null) | .id' <<<"$vs" | head -1)
     if [ -z "$vid" ]; then vid=$(ant beta:vaults create --display-name "$vname" </dev/null 2>/dev/null | jq -r '.id // empty'); fi
     [ -n "$vid" ] || die "could not create the vault $vname (the token file is stored at $dest)"
-    old=$(ant beta:vaults:credentials list --vault-id "$vid" </dev/null 2>/dev/null | jq -r 'select((.archived_at // null) == null) | .id')
-    # the token goes to jq on standard input (an argument is readable in the process list), as the raw text it is
+    old=$(ant beta:vaults:credentials list --vault-id "$vid" </dev/null 2>/dev/null) || fail "cannot list the credentials of the vault $vid, so none was stored in it (the token file is stored at $dest)"
+    old=$(jq -r 'select((.archived_at // null) == null) | .id' <<<"$old")
+    # on standard input: an argument is readable in the process list
     printf '%s' "$tok" | jq -Rsc --arg u "https://api.githubcopilot.com/mcp/" --arg n "$PROJECT lead: GitHub write token" \
       '{display_name: $n, auth: {type: "static_bearer", mcp_server_url: $u, token: .}}' \
       | ant beta:vaults:credentials create --vault-id "$vid" >/dev/null 2>&1 || die "could not store the credential in $vid"
-    for c in $old; do ant beta:vaults:credentials archive --vault-id "$vid" --credential-id "$c" </dev/null >/dev/null 2>&1 || true; done   # a rotation replaces the old one
+    for c in $old; do ant beta:vaults:credentials archive --vault-id "$vid" --credential-id "$c" </dev/null >/dev/null 2>&1 || true; done
     cur=$(jq -c '.lead.push // {}' "$PCFG")
     merged=$(jq -c --arg f "$dest" --arg v "$vid" '. + {cloud: "branches", credential_file: $f, vault_id: $v} + {branch_pattern: (.branch_pattern // "agent/*"), merge: (.merge // "ask"), release: (.release // "ask")}' <<<"$cur")
-    "$(dirname "$0")/project.sh" set "$PROJECT" lead.push "$merged" >/dev/null || die "could not record the grant in the project answers (vault $vid is ready)"
+    # the token file and the vault are made by now, so a refusal names what was made and kept
+    if ! "$(dirname "$0")/project.sh" set "$PROJECT" lead.push "$merged" --plan "$GATE" --approved "$APPROVED" >/dev/null; then
+      now=$(grant_rows) && [ "$now" = "$rows" ] \
+        || fail "the grant was not recorded: the push answers of $PROJECT changed while the token was being stored, and the plan no longer covers them. Made and kept: the token file $dest and the vault $vid with the new credential. No push answer changed. Run qargi credential setup lead-push $PROJECT again for a plan of the answers as they are now (it replaces the credential)"
+      fail "the grant was not recorded in the project answers (the error above). Made and kept: the token file $dest and the vault $vid with the new credential. Run qargi credential setup lead-push $PROJECT again once it is cleared (it replaces the credential)"
+    fi
     li=$(jq -c --arg n "$PROJECT-lead" '.[$n] // empty' "$REG" 2>/dev/null)
     if [ -n "$li" ]; then
       did=$(jq -r .deployment_id <<<"$li")
-      vs=$(ant beta:deployments retrieve --deployment-id "$did" </dev/null 2>/dev/null | jq -c --arg v "$vid" '(.vault_ids // []) + [$v] | unique')
+      vs=$(ant beta:deployments retrieve --deployment-id "$did" </dev/null 2>/dev/null) || fail "the grant is recorded, but the vault $vid was not attached: cannot read the lead's deployment $did"
+      vs=$(jq -c --arg v "$vid" '(.vault_ids // []) + [$v] | unique' <<<"$vs")
       ant beta:deployments update --deployment-id "$did" --vault-id "$vs" </dev/null >/dev/null 2>&1 || die "could not attach the vault to the lead's deployment $did"
     fi
     echo "done: token file $dest, vault $vid, grant recorded (lead.push: agent branches and pull requests; merges asked of you; no releases through this tool)"

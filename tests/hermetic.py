@@ -1,14 +1,4 @@
-"""Imported first by every Python test (the tests directory is on sys.path when a test runs as a script).
-It makes the test independent of the caller, with the environment of tests/hermetic.sh (read its header for the reasons): no ANTHROPIC_*
-or QARGI_* variable gets through, nor the shell variables of the runtime that may run the test (its configuration directory and environment
-file, through which the guard would read the session's real ones, its shell and shell prefix), HOME, TMPDIR and qargi's config and state are
-fresh directories under one temporary directory (ROOT,
-removed at exit; what tempfile makes goes into ROOT/tmp), and the first program on PATH named after a runtime's client (ant, claude, codex,
-grok, gemini and each runtime and command word of lib/providers/*.json) is a native stop in ROOT/stop (native_stop below), so a test that
-did not bring its own fake cannot reach the real tools, not even through a local run's ladder, which passes over scripts. The locale, time zone and umask are fixed, git reads no configuration of the
-host or the user and has a default branch name (no identity: a test that commits sets its own), and python writes no bytecode (the first
-`python3` on PATH is a wrapper that adds -B, because PYTHONDONTWRITEBYTECODE is ignored under `python3 -I`, which qargi's scripts use). A test can still build its own
-environment from os.environ and override any of it."""
+"""Imported by every Python test before any code of qargi: makes it independent of the caller's environment, as tests/hermetic.sh does."""
 import atexit
 import glob
 import json
@@ -22,12 +12,7 @@ import sys
 import tempfile
 import time
 
-# The native stop. A local run starts a native program (lib/runtime_exec.py): it passes over a script first on PATH and goes on down PATH,
-# where the host's real client may be (a plain launcher of it is followed). So the stop of a runtime's client is a native program, first on
-# PATH after ROOT/bin: whatever starts it, the ladder of a run or a test by name, it prints STOP_MESSAGE on its standard error and exits
-# STOP_EXIT, and nothing further down PATH is reached. It is made here, byte by byte (a static program with no interpreter, no compiler
-# needed), for x86_64 Linux; on another machine it is a copy of the host's false (exit 1, silent), a native program all the same.
-# tests/hermetic.sh makes the same directory by running this file (`python3 -I tests/hermetic.py stop DIR`).
+# A local run passes over a script on PATH (a plain launcher it follows) and goes on down PATH, so the stop of a client must be a native program.
 STOP_CLIENTS = ("ant", "claude", "codex", "gemini", "grok")
 STOP_MESSAGE = "hermetic test: the real %s is not available; put a fake first on PATH (a native stop of tests/hermetic.py)\n"
 STOP_EXIT = 127
@@ -53,7 +38,7 @@ def stop_names(src=None):
 
 
 def _stop_x86_64(name):
-    """A static x86_64 Linux program: write(2, STOP_MESSAGE % name), exit(STOP_EXIT)."""
+    """A static x86_64 Linux program: write(2, message), exit(STOP_EXIT)."""
     base, head = 0x400000, 64 + 56
     msg = (STOP_MESSAGE % name).encode()
     code_len = 34
@@ -70,7 +55,6 @@ def _stop_x86_64(name):
 
 
 def native_stop(directory, names=None):
-    """Makes directory (if missing) and in it a native stop for each of names (stop_names() when None); returns directory."""
     os.makedirs(directory, exist_ok=True)
     false = None
     for name in names or stop_names():
@@ -85,21 +69,52 @@ def native_stop(directory, names=None):
     return directory
 
 
+def hide_tool(directory, path, names=("qargi",)):
+    """PATH without the programs NAMES: an absolute directory holding one is replaced by one below DIRECTORY that lacks them.
+    No failing decoy instead: a lookup would still find it."""
+    out = []
+    for i, d in enumerate(path.split(os.pathsep)):
+        if os.path.isabs(d) and any(os.path.lexists(os.path.join(d, n)) for n in names):
+            links = os.path.join(directory, str(i))
+            os.makedirs(links)
+            for name in os.listdir(d):
+                if name not in names:
+                    os.symlink(os.path.join(d, name), os.path.join(links, name))
+            d = links
+        out.append(d)
+    return os.pathsep.join(out)
+
+
 if __name__ == "__main__":
-    # python3 -I tests/hermetic.py stop DIR: the native stops of tests/hermetic.sh; nothing else of this file runs
-    if sys.argv[1:2] != ["stop"] or len(sys.argv) != 3:
-        raise SystemExit("usage: hermetic.py stop DIR")
+    if sys.argv[1:2] == ["hide"] and len(sys.argv) > 3:
+        print(hide_tool(sys.argv[2], os.environ.get("PATH", ""), tuple(sys.argv[3:])))
+        raise SystemExit(0)
+    if sys.argv[1:2] != ["stop"] or len(sys.argv) != 4:
+        raise SystemExit("usage: hermetic.py stop DIR LINKS")
     native_stop(sys.argv[2])
+    print(hide_tool(sys.argv[3], os.environ.get("PATH", "")))
     raise SystemExit(0)
 
-_pyc = os.environ.get("QARGI_TEST_PYC", "")   # the bytecode cache of the suite run (tests/run.sh, tests/bytecode.py), or empty
-for _k in [k for k in os.environ if k.startswith(("ANTHROPIC_", "QARGI_"))]:
+_pyc = os.environ.get("QARGI_TEST_PYC", "")
+for _k in [k for k in os.environ if k.startswith(("ANTHROPIC_", "QARGI_", "PR_TEST_"))]:
     del os.environ[_k]
-# the runtime's shell variables, named here (tests only, never in lib/): a session that sets its configuration directory would make the guard read the real one
-for _k in ("CLAUDE_CONFIG_DIR", "CLAUDE_CODE_SHELL", "CLAUDE_ENV_FILE", "CLAUDE_CODE_SHELL_PREFIX"):
+# with the session's own configuration directory the guard would read its real settings
+for _k in ("CLAUDECODE", "CLAUDE_CONFIG_DIR", "CLAUDE_CODE_MANAGED_SETTINGS_PATH", "CLAUDE_CODE_SAFE_MODE", "CLAUDE_CODE_SIMPLE", "CLAUDE_CODE_SHELL", "CLAUDE_ENV_FILE", "CLAUDE_CODE_SHELL_PREFIX",
+           "DIE_BEFORE", "DIE_AFTER", "DIE_ARM", "DIE_FLAG", "LOSE_PUSH", "TIP_OUTAGE", "XDG_CACHE_HOME"):
     os.environ.pop(_k, None)
-# A TMPDIR that is gone (removed under the test) is not replaced by another directory: tempfile would quietly fall back to /tmp,
-# outside the temporary root the caller gave the test. The test does not run (the same rule as tests/hermetic.sh).
+# out of the environment, so that nothing the test starts writes to the step's skip report
+_skips = os.environ.pop("SUITE_SKIPS", "")
+if _skips:
+    import unittest
+
+    def _reported(add_skip, path):
+        def addSkip(self, test, reason):
+            with open(path, "a", encoding="utf-8", errors="backslashreplace") as f:
+                f.write("%s\t%s\n" % (" ".join(test.id().split()), " ".join(str(reason).split())))
+            return add_skip(self, test, reason)
+        return addSkip
+    unittest.TestResult.addSkip = _reported(unittest.TestResult.addSkip, _skips)
+# tempfile would fall back to /tmp when TMPDIR is gone, so the test does not run
 if os.environ.get("TMPDIR") and not (os.path.isdir(os.environ["TMPDIR"]) and os.access(os.environ["TMPDIR"], os.W_OK)):
     raise SystemExit("hermetic test: TMPDIR=%s is not a writable directory: the test does not run" % os.environ["TMPDIR"])
 ROOT =tempfile.mkdtemp(prefix="hermetic.")
@@ -107,41 +122,21 @@ atexit.register(shutil.rmtree, ROOT, True)
 for _d in ("home", "bin", "tmp"):
     os.makedirs(os.path.join(ROOT, _d))
 native_stop(os.path.join(ROOT, "stop"))
-# the bytecode cache of a suite run, read through ROOT/pyc as in tests/hermetic.sh (the reasons are there); "" when there is none, one this test could write to, or one of another user
-PYC = _pyc if _pyc and os.path.isfile(os.path.join(_pyc, "roots")) and os.stat(_pyc).st_uid == os.geteuid() and not any(os.access(d, os.W_OK) for d in (_pyc, os.path.join(_pyc, "lib"))) else ""
+PYC = _pyc if _pyc and os.path.exists(os.path.join(_pyc, "py", "bin", "python3")) and os.stat(_pyc).st_uid == os.geteuid() and not any(os.access(d, os.W_OK) for d in (_pyc, os.path.join(_pyc, "lib"))) else ""
 
-
-def link_bytecode(tool):
-    """python3 (the wrapper below) finds the compiled modules of tool/lib, a checkout or a copy of the tool, in the cache; a module of it that was
-    edited is compiled from its source (the cache is checked by hash). Does nothing without a cache."""
-    if not PYC:
-        return
-    at = ROOT + "/pyc" + os.path.realpath(tool)
-    for d in ("bin", "tests"):          # for a path spelled bin/../lib
-        os.makedirs(os.path.join(at, d), exist_ok=True)
-    if not os.path.lexists(os.path.join(at, "lib")):
-        os.symlink(os.path.join(PYC, "lib"), os.path.join(at, "lib"))
-
-
-if PYC:
-    with open(os.path.join(PYC, "roots")) as _f:
-        for _d in _f.read().splitlines():
-            os.makedirs(os.path.dirname(ROOT + "/pyc" + _d), exist_ok=True)
-            os.symlink(PYC + "/std" + _d, ROOT + "/pyc" + _d)
-    link_bytecode(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-# the wrapper: the real python3 with -B (`python3 -I` ignores PYTHONDONTWRITEBYTECODE, and every qargi script starts that way), and with the cache when there is one
+# -B because `python3 -I` ignores PYTHONDONTWRITEBYTECODE
 _py = shutil.which("python3")
 if _py:
     with open(os.path.join(ROOT, "bin", "python3"), "w") as _f:
         if PYC:
-            _f.write("#!/bin/sh\ncase \"$*\" in *compileall*|*/lib/prepared_request.py*|*/lib/local_run.py*) exec '%s' -B \"$@\";; esac\nexec '%s' -B -X pycache_prefix='%s/pyc' \"$@\"\n" % (_py, _py, ROOT))
+            _f.write("#!/bin/sh\ncase \"$*\" in *compileall*) exec '%s' -B \"$@\";; esac\n[ ! -x '%s/py/bin/python3' ] || exec '%s/py/bin/python3' -B \"$@\"\nexec '%s' -B \"$@\"\n" % (_py, PYC, PYC, _py))
         else:
             _f.write("#!/bin/sh\nexec '%s' -B \"$@\"\n" % _py)
     os.chmod(os.path.join(ROOT, "bin", "python3"), 0o755)
 os.environ.update(HOME=os.path.join(ROOT, "home"), QARGI_CONF=os.path.join(ROOT, "conf"), QARGI_STATE=os.path.join(ROOT, "state"),
                   XDG_CONFIG_HOME=os.path.join(ROOT, "home", ".config"), XDG_STATE_HOME=os.path.join(ROOT, "home", ".local", "state"),
-                  PATH=os.pathsep.join((os.path.join(ROOT, "bin"), os.path.join(ROOT, "stop"), os.environ.get("PATH", ""))))
-# the temporary files of the test and of what it runs go into ROOT: tempfile has cached the caller's directory by now
+                  PATH=os.pathsep.join((os.path.join(ROOT, "bin"), os.path.join(ROOT, "stop"), hide_tool(os.path.join(ROOT, "path"), os.environ.get("PATH", "")))))
+# tempfile has cached the caller's directory by now
 os.environ["TMPDIR"] = tempfile.tempdir = os.path.join(ROOT, "tmp")
 for _k in ("LC_ALL", "LANGUAGE", "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "SSH_AUTH_SOCK", "SSH_ASKPASS", "PYTHONPATH", "PYTHONSTARTUP"):
     os.environ.pop(_k, None)
@@ -149,29 +144,47 @@ os.environ.update(LANG="C.UTF-8" if any(l.lower().replace("-", "") == "c.utf8" f
                       ["locale", "-a"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, universal_newlines=True).stdout.split()) else "C",
                   TZ="UTC", NO_COLOR="1", COLUMNS="80", TERM="dumb", PYTHONNOUSERSITE="1", PYTHONDONTWRITEBYTECODE="1",
                   GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_NOSYSTEM="1", GIT_TERMINAL_PROMPT="0",
-                  GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0="init.defaultBranch", GIT_CONFIG_VALUE_0="master")
+                  GIT_CONFIG_COUNT="2", GIT_CONFIG_KEY_0="init.defaultBranch", GIT_CONFIG_VALUE_0="master",
+                  GIT_CONFIG_KEY_1="maintenance.auto", GIT_CONFIG_VALUE_1="false")
 os.umask(0o022)
 sys.dont_write_bytecode = True
 
-# The directories and files a test copies to run a modified copy of the tool: the one list of tests/hermetic.sh (TOOL_DIRS).
 with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "hermetic.sh")) as _f:
     TOOL_DIRS = tuple(re.search(r'^TOOL_DIRS="([^"]*)"', _f.read(), re.M).group(1).split())
 
 
-# Waiting for a writer that is blocked on a lock. A fixed sleep guesses how long the writer takes to reach the lock: too short on a slow host
-# (the test then looks at a writer that has not blocked yet and passes or fails by chance), too long on a fast one. The kernel knows: a
-# process blocked on a lock is a line of /proc/locks that begins "N: ->" and carries the device and inode of the lock file.
+def copy_tool(dest):
+    src = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    os.makedirs(dest, exist_ok=True)
+    for name in TOOL_DIRS:
+        at = os.path.join(src, name)
+        if os.path.isdir(at):
+            shutil.copytree(at, os.path.join(dest, name), symlinks=True, ignore=shutil.ignore_patterns("__pycache__"))
+        elif os.path.exists(at):
+            shutil.copy2(at, os.path.join(dest, name))
+    return dest
+
+
+def managed_settings_below(tool, base):
+    path = os.path.join(tool, "lib", "providers", "claude-code.json")
+    with open(path, encoding="utf-8") as f:
+        doc = json.load(f)
+    for source in doc["barrier"]["hook_settings"]["sources"]["managed"]:
+        for key in ("path", "dir"):
+            if source.get(key, "").startswith("/"):
+                source[key] = base + source[key]
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(doc, f)
+
+
+# Wait for a blocked writer by /proc/locks, not a fixed sleep: a blocked process is a line "N: ->" with the lock file's device and inode.
 def lock_table_waiters(lines, st_dev, st_ino):
-    """The number of processes blocked on a lock of the file with device st_dev and inode st_ino (as os.stat gives them), read from the lines of
-    a lock table in the format of /proc/locks. A line names the file by device and inode. The device decides, and the inode with it: the lines
-    of the table with this device and inode (a holder's or a waiter's) are the file's. Only when no line of the table has this device exactly is
-    the inode alone taken, and only for a line with an anonymous device (major number 0), or when stat reports one: btrfs and an overlay report
-    one device to stat and another to /proc/locks, as lib/lane.py match_flock reads it. With an exact match, the file of another filesystem that
-    has the same inode number (a tmpfs, a btrfs subvolume) is not counted. The same rule as lock_table_waiters of tests/hermetic.sh."""
-    exact, exact_n, loose_n = False, 0, 0
+    """The inode alone counts only when no line has the exact device and one side is anonymous (major 0): btrfs and overlays report
+    one device to stat and another to /proc/locks. A process counts once, since a table read in parts can repeat it."""
+    exact, exact_n, loose_n, seen = False, 0, 0, set()
     for line in lines:
         parts = line.split()
-        for part in parts[2:]:
+        for i, part in enumerate(parts[2:], 2):
             q = part.split(":")
             if len(q) != 3 or not q[2].isdigit() or int(q[2]) != st_ino:
                 continue
@@ -179,27 +192,25 @@ def lock_table_waiters(lines, st_dev, st_ino):
                 dev = os.makedev(int(q[0], 16), int(q[1], 16))
             except ValueError:
                 continue
-            if dev == st_dev:
-                exact = True
-                exact_n += parts[1:2] == ["->"]
-            elif parts[1:2] == ["->"] and (os.major(dev) == 0 or os.major(st_dev) == 0):
-                loose_n += 1
+            kind = "exact" if dev == st_dev else "loose" if os.major(dev) == 0 or os.major(st_dev) == 0 else None
+            exact = exact or kind == "exact"
+            if kind and parts[1] == "->" and (kind, parts[i - 1]) not in seen:
+                if parts[i - 1] not in ("0", "-1"):
+                    seen.add((kind, parts[i - 1]))
+                exact_n += kind == "exact"
+                loose_n += kind == "loose"
             break
     return exact_n if exact else loose_n
 
 
 def lock_waiters(path):
-    """The number of processes blocked on a lock of the file at path (an flock or a POSIX lock another process holds), by lock_table_waiters over
-    /proc/locks. Linux only: it raises OSError when that cannot be read or the file is not there."""
     st = os.stat(path)
     with open("/proc/locks") as f:
         return lock_table_waiters(f, st.st_dev, st.st_ino)
 
 
 def wait_lock_waiters(path, n, procs=(), timeout=60):
-    """Polls (50 ms) until at least n processes are blocked on a lock of the file at path; True then. Stops at once with False when one of
-    procs (the writers the test started, Popen objects) has ended before that, since a writer that ended did not block, and with False when
-    timeout seconds have passed. The test asserts the result: a writer that never blocks fails it."""
+    """True when at least n processes are blocked on the lock; False at once when one of procs ends, or after timeout."""
     end = time.monotonic() + timeout
     while True:
         if lock_waiters(path) >= n:
@@ -207,3 +218,12 @@ def wait_lock_waiters(path, n, procs=(), timeout=60):
         if any(p.poll() is not None for p in procs) or time.monotonic() >= end:
             return False
         time.sleep(0.05)
+
+
+def other_group():
+    try:
+        with open("/proc/sys/kernel/overflowgid") as f:
+            none = int(f.read())
+    except (OSError, ValueError):
+        none = 65534
+    return next((g for g in os.getgroups() if g not in (os.getgid(), none)), None)

@@ -2,14 +2,22 @@
 # The render of packs for the local runtime (Claude Code here): render a project's enabled skills and tools into a state directory, with a
 # manifest and a drift check. Offline, hermetic. Run: tests/test_packs_render.sh
 set -u
+# PART (tests/suite.txt names each): claude, from the plan to the cloud path; fake, a runtime defined by data alone; codex, with the TOML writer and
+# a leftover render directory; without it, all.
+PARTS="claude fake codex"
+PART=${1:-all}
+[[ $PART =~ ^[a-z0-9-]+$ && " all $PARTS " == *" $PART "* ]] || { echo "usage: tests/test_packs_render.sh [all|${PARTS// /|}]" >&2; exit 2; }
+part() { [[ " $PARTS " == *" $1 "* ]] || { echo "unknown part $1 (PARTS: $PARTS)" >&2; exit 2; }; [ "$PART" = all ] || [ "$PART" = "$1" ]; }
 cd "$(dirname "$0")/.." || exit 1
+ROOT=$PWD; export CHECKOUT=$ROOT   # CHECKOUT: for the python of the cases, which run in $T
 # shellcheck source=hermetic.sh
 . tests/hermetic.sh
 T=$(mktemp -d); fail=0
 # shellcheck source=fixtures.sh
 . tests/fixtures.sh
+cd "$T" || exit 1   # not below the checkout: when that is a member's run directory, the verbs that are the lead's refuse
 export QARGI_CONF=$T/c QARGI_STATE=$T/s; mkdir -p "$T/c/projects" "$T/s"
-DA=./bin/qargi
+DA="$ROOT/bin/qargi"
 proj() { jq -n --arg p "$1" '{schema:1,project:$p,repo:{url:"https://github.com/example/x",path:"",long_lived:["main"]},
   roles:{build:{base:"@dispatcher",push:{mode:"none"},model:"claude-sonnet-5-5",effort:"high",apt:[],skills:[]},
          write:{base:"gh-pages",push:{mode:"none"},model:"claude-opus-5-5",effort:"medium",apt:[],skills:[]}},
@@ -31,6 +39,17 @@ $DA skill link s-all --scope project --project alpha >/dev/null
 $DA skill link s-build --scope project-role --project alpha --role build >/dev/null
 $DA skill link s-write --scope project-role --project alpha --role write >/dev/null
 
+listing() { python3 -I -c 'import json, sys; sys.path.insert(0, sys.argv[2]); import packs_check as C
+d = json.load(open(sys.argv[1]))
+print(json.dumps({"tools": [{"name": k, "annotations": {} if C.write_like(k) else {"readOnlyHint": True}} for k in d["tools"]]}))' "$1" "$ROOT/lib" > "${1%.json}.list.json"; }
+import_issues() {
+  printf '%s' '{"name":"issues","url":"https://mcp.example.net/","vault_ids":["vlt_abc123"],"tools":{"list_issues":"always_allow","create_issue":"always_ask","other":"auto"}}' > "$T/t.json"
+  listing "$T/t.json"; itok=$($DA tool import "$T/t.json" --compatible any --tool-list "$T/t.list.json" | tok_of)
+  $DA tool import "$T/t.json" --compatible any --tool-list "$T/t.list.json" --plan "$itok" --approved test >/dev/null
+}
+TOOL=$T/tool; FX=$TOOL/bin/qargi
+if part fake || part codex; then mkdir -p "$TOOL"; copy_tool "$ROOT" "$TOOL"; fi
+if part claude; then
 # --- plan changes nothing; apply needs the token
 out=$(apply); tok=$(tok_of <<<"$out")
 [ -n "$tok" ] && [ ! -e "$D" ] && grep -q "added .*skill s-all" <<<"$out" && grep -q "advisory" <<<"$out" && ok "the plan lists the packs and says role scoping is advisory, and writes nothing" || no "plan: $out"
@@ -73,7 +92,7 @@ def after(f):
         return r
     return g
 setattr(R, sys.argv[2], after(getattr(R, sys.argv[2])))
-inp = R.load(sys.argv[3]); R.prepare(inp); R.cmd_plan(inp, sys.argv[4])' "$PWD/lib" "$1" "$T/in-alpha.json" "$T/tok/token")
+inp = R.load(sys.argv[3]); R.prepare(inp); R.cmd_plan(inp, sys.argv[4])' "$ROOT/lib" "$1" "$T/in-alpha.json" "$T/tok/token")
 }
 for site in "token_of@$T/tok/token.stage" "report@$T/tok/token"; do
   printf 'an earlier token\n' > "$T/tok/token"; printf '{"stage": "an earlier stage"}\n' > "$T/tok/token.stage"; cp "$T/tok/token" "$T/tok.before"; cp "$T/tok/token.stage" "$T/tok.stage.before"
@@ -87,7 +106,7 @@ done
 mkdir -p "$T/tokdir" "$T/toklinks"; : > "$T/tokdir/t"; : > "$T/tokdir/t.stage"
 ln -sfn "$T/tokdir/t" "$T/toklinks/token"; ln -sfn "$T/tokdir/t.stage" "$T/toklinks/token.stage"
 python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import packs_render as R; inp = R.load(sys.argv[2]); R.prepare(inp); R.cmd_plan(inp, sys.argv[3])' \
-  "$PWD/lib" "$T/in-alpha.json" "$T/toklinks/token" >/dev/null 2>&1; rc=$?
+  "$ROOT/lib" "$T/in-alpha.json" "$T/toklinks/token" >/dev/null 2>&1; rc=$?
 { [ $rc = 0 ] && [ -L "$T/toklinks/token" ] && [ -L "$T/toklinks/token.stage" ] && grep -qx '[0-9a-f]\{12\}' "$T/tokdir/t" \
   && [ "$(jq -r .token "$T/tokdir/t.stage")" = "$(cat "$T/tokdir/t")" ]; } \
   && ok "token files that are symbolic links are written through them: the links stay, their targets hold the token and the stage" \
@@ -109,7 +128,7 @@ try:
     R.write_whole(sys.argv[2], "replaced\n")
 except PermissionError as e:
     print(e.strerror)
-    sys.exit(3)' "$PWD/lib" "$1" "${2:-}"; }
+    sys.exit(3)' "$ROOT/lib" "$1" "${2:-}"; }
 meta() { getfacl -cpn "$1" 2>&1; stat -c '%a %u %g' "$1"; }
 A=$T/acl; mkdir -p "$A"; echo kept > "$A/f"
 if command -v setfacl >/dev/null && setfacl -m u:65534:rw,g::---,m::rw "$A/f" 2>/dev/null; then
@@ -139,12 +158,7 @@ go >/dev/null; $DA skill enable alpha write s-write >/dev/null; go >/dev/null
 # --- tool pack -> mcp.json, settings.json
 # A tool pack whose origin is not created needs the server's tool listing before a tool may run unattended (tool-unlisted-unattended), and only the
 # listing makes a tool a declared read: every pack here is imported with one (FILE.list.json), which marks a tool read-only unless its name is write-like.
-listing() { python3 -I -c 'import json, sys; sys.path.insert(0, sys.argv[2]); import packs_check as C
-d = json.load(open(sys.argv[1]))
-print(json.dumps({"tools": [{"name": k, "annotations": {} if C.write_like(k) else {"readOnlyHint": True}} for k in d["tools"]]}))' "$1" "$PWD/lib" > "${1%.json}.list.json"; }
-printf '%s' '{"name":"issues","url":"https://mcp.example.net/","vault_ids":["vlt_abc123"],"tools":{"list_issues":"always_allow","create_issue":"always_ask","other":"auto"}}' > "$T/t.json"
-listing "$T/t.json"; itok=$($DA tool import "$T/t.json" --compatible any --tool-list "$T/t.list.json" | tok_of)
-$DA tool import "$T/t.json" --compatible any --tool-list "$T/t.list.json" --plan "$itok" --approved test >/dev/null
+import_issues
 $DA tool link issues --scope project-role --project alpha --role build >/dev/null
 out=$(apply); grep -q "needs credentials you configure yourself.*issues" <<<"$out" && ok "the plan lists tools that need credentials" || no "credentials note: $out"
 out=$(go)
@@ -161,7 +175,7 @@ printf '%s' '{"name":"bare","url":"https://mcp.example.net/bare","tools":{"list_
 # no origin and the approval of its content
 $DA tool import "$T/bare.json" --compatible any >/dev/null 2>&1 && no "an unlisted always_allow tool was imported" || ok "the import refuses an unlisted always_allow tool"
 cp "$T/bare.json" "$T/c/packs/tools/bare.json"; printf '{"kind":"tool","source":"by hand","compatible_providers":["any"]}\n' > "$T/c/packs/tools/bare.pack.json"
-jq --arg h "$(python3 -I lib/packs_check.py hash "$T/c/packs/tools/bare.json")" '.sha256 = $h' "$T/c/packs/tools/bare.pack.json" > "$T/bare.rec" && cp "$T/bare.rec" "$T/c/packs/tools/bare.pack.json"
+jq --arg h "$(python3 -I "$ROOT/lib/packs_check.py" hash "$T/c/packs/tools/bare.json")" '.sha256 = $h' "$T/c/packs/tools/bare.pack.json" > "$T/bare.rec" && cp "$T/bare.rec" "$T/c/packs/tools/bare.pack.json"
 $DA tool link bare --scope project-role --project alpha --role build >/dev/null 2>&1 && no "link took an unlisted always_allow tool" || ok "link refuses it (the canonical review)"
 jq '.links += [{"pack":"tool:bare","scope":"project-role","project":"alpha","role":"build"}]' "$T/c/packs/links.json" > "$T/links.tmp" && cp "$T/links.tmp" "$T/c/packs/links.json"   # linked by hand
 out=$(apply 2>&1) && no "apply planned an unlisted tool pack with no origin" || { grep -q "tool:bare: fails its review" <<<"$out" && ! grep -q "plan token" <<<"$out" && ok "an unlisted always_allow tool of a pack with no recorded origin is refused by the render" || no "unlisted tool: $out"; }
@@ -229,7 +243,7 @@ check >/dev/null && ok "with its approval back the render checks clean" || no "c
 
 # --- a record with exec binds the executable bit: a mode-only change of the library copy is drift for apply and check
 P=$T/c/packs/skills/s-all; cp "$P/.pack.json" "$T/rec.saved"
-jq --arg h "$(python3 -I lib/packs_check.py hash "$P" --bind-exec)" '.exec = ["run.sh"] | .sha256 = $h' "$T/rec.saved" > "$P/.pack.json"
+jq --arg h "$(python3 -I "$ROOT/lib/packs_check.py" hash "$P" --bind-exec)" '.exec = ["run.sh"] | .sha256 = $h' "$T/rec.saved" > "$P/.pack.json"
 go >/dev/null; check >/dev/null && ok "a record that binds the executable bit renders and checks clean" || no "exec-bound render: $(check 2>&1)"
 chmod 644 "$P/run.sh"
 out=$(apply 2>&1) && no "apply planned a pack whose mode changed after its approval" || { grep -q "skill:s-all: library drift" <<<"$out" && ok "apply refuses a mode-only change of a pack whose approval binds the bit" || no "mode drift: $out"; }
@@ -303,14 +317,14 @@ out=$($DA packs check --target claude-code gamma 2>&1); rc=$?
 jq '.models.provider = {cloud: "claude-platform"}' "$T/c/projects/gamma.json" > "$T/p.tmp" && mv "$T/p.tmp" "$T/c/projects/gamma.json"
 out=$($DA packs check --target claude-code gamma 2>&1); rc=$?
 [ "$rc" = 2 ] && [ "$out" = "qargi: project gamma has no local provider: set one with qargi project set gamma models.provider.local NAME" ] && ok "an object that names only a cloud runtime has no local provider: exit 2 and the fix" || no "cloud-only object (rc=$rc): $out"
+fi
+if part fake; then
+import_issues
 # --- the renderer is neutral: the skills directory, the MCP file and entry, the permission rule and the settings file come from the
 # runtime's definition. fakert is a definition in a copy of the tool with its own names for all of them (a schema 2 file made from
 # claude-code's); it has no agent hooks, no adapter and a launch line of its own.
-ROOT=$PWD; TOOL=$T/tool; mkdir -p "$TOOL"
-copy_tool "$ROOT" "$TOOL"
-FX=$TOOL/bin/qargi
 mkfake() { # name jq-filter: a runtime made from claude-code's definition
-  jq --arg n "$1" '.provider = $n | .family = null | .adapter = null | .adapter_verbs = [] | .resources.skills.project_dir = ".fk/skills" | .resources.skills.user_dir = "~/.fk/skills"
+  jq --arg n "$1" '.provider = $n | .family = null | del(.lead_session) | .adapter = null | .adapter_verbs = [] | .resources.skills.project_dir = ".fk/skills" | .resources.skills.user_dir = "~/.fk/skills"
     | .resources.skills.exclusion = null | .resources.settings.files = [{scope:"user",path:"~/.fk/settings.json",format:"json"}] | .session.render_target = "fk-render"
     | .session.launch = "fk run --render {render}[ --servers {render}/conf/servers.json]" | '"$2" "$ROOT/lib/providers/claude-code.json" > "$TOOL/lib/providers/$1.json"
 }
@@ -379,10 +393,12 @@ out=$($FX packs check --target fk-render delta 2>&1); rc=$?
 [ "$rc" = 0 ] && ok "and check reads the same composed definition and passes" || no "extension check (rc=$rc): $out"
 jq '.models = {provider: "nomcp"}' "$T/c/projects/delta.json" > "$T/p.tmp" && mv "$T/p.tmp" "$T/c/projects/delta.json"
 
+fi
+if part codex; then
 # --- the TOML writer of the render: tables, texts, whole numbers, booleans and lists of texts, every text escaped, and nothing else written
 out=$(python3 -I -c '
 import sys, tomllib
-sys.path.insert(0, "lib")
+sys.path.insert(0, __import__("os").environ["CHECKOUT"] + "/lib")
 import packs_render as R
 doc = {"mcp_servers": {"kb": {"url": "https://x.example/a\"b\\c\nd\u0001\u007f", "enabled_tools": ["a.b", "q\"x"], "n": 7, "on": True},
        "odd key": {"x": {"deep": False}}}, "top": "v"}
@@ -479,4 +495,5 @@ out=$("$FX" packs apply --target claude-code fin1 --plan "$atok" --approved test
 out=$("$FX" packs check --target claude-code fin1 2>&1); rc=$?
 [ "$rc" = 0 ] && grep -q "^ok   fin1: " <<<"$out" && ok "packs check --target claude-code still passes on that render" || no "check (rc=$rc): $out"
 [ "$legacy_sig" = "$(find "$T/s/claude" -printf '%p %y\n' | sort)" ] && ok "the leftover directory is untouched by apply and check" || no "the leftover directory changed"
+fi
 exit $fail

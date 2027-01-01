@@ -15,6 +15,7 @@ import fcntl
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import shlex
@@ -31,8 +32,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "lib"))
 import attempts as A
 import local_run as R
-import lead_usage
-from attempt_fixture import as_run, wire, ForkAfterEnumeration
+import run_state
+from attempt_fixture import as_run, wire, ForkAfterEnumeration, Setups
 from dummy_signin import signin
 
 as_run(R.PR)   # the tests call the runner in their own process, which is not the program a run checks its request from
@@ -80,6 +81,9 @@ SCRATCH, SCRATCH_NOTE = scratch_parent()
 def setUpModule():
     if SCRATCH is not None and SCRATCH_NOTE:
         print("test_attempt_integration: note: " + SCRATCH_NOTE, file=sys.stderr)
+    if SCRATCH is not None:
+        Integration.setups = Setups(SCRATCH)
+        Integration.signin = signin()  # its expiry is part of the input of a setup step
 
 
 class Integration(unittest.TestCase):
@@ -88,12 +92,11 @@ class Integration(unittest.TestCase):
     def setUp(self):
         if SCRATCH is None:
             self.skipTest(SCRATCH_NOTE)
-        self.tmp = tempfile.TemporaryDirectory(dir=SCRATCH)
-        self.addCleanup(self.tmp.cleanup)
-        self.root = Path(self.tmp.name)
-        pins = tempfile.TemporaryDirectory(dir=SCRATCH, prefix="pin.")   # the pinned files lie outside the run's temporary parent
-        self.addCleanup(pins.cleanup)
-        self.pins = Path(os.path.realpath(pins.name))
+        self.used = False
+        root, pins = self.setups.directories("", "pin.")  # outside the run's temporary parent
+        self.addCleanup(self.setups.remove)
+        self.root = Path(root)
+        self.pins = Path(os.path.realpath(pins))
         self.python = self.pins / "python3"
         shutil.copyfile(os.path.realpath(sys.executable), self.python)
         self.python.chmod(0o755)
@@ -110,7 +113,7 @@ class Integration(unittest.TestCase):
         # the tests' home is their own, with a sign-in of nothing in it.
         self.home = self.root / "home"
         (self.home / ".codex-members").mkdir(parents=True)
-        (self.home / ".codex-members/auth.json").write_text(signin())   # dummy tokens: a private copy of it is made for each run
+        (self.home / ".codex-members/auth.json").write_text(self.signin)  # dummy tokens
         self.env["HOME"] = str(self.home)
         # Attribution assertions must use the fixture's configured identity.
         for key in list(self.env):
@@ -119,10 +122,7 @@ class Integration(unittest.TestCase):
         self.patch = mock.patch.dict(os.environ, self.env, clear=True)
         self.patch.start()
         self.addCleanup(self.patch.stop)
-        self.git("init", "-q", "-b", "develop")
-        self.git("config", "user.name", "Fixture Lead")
-        self.git("config", "user.email", "lead@example.invalid")
-        self.git("commit", "-q", "--allow-empty", "-m", "initial")
+        self.setups.step("repo", self.env, self.make_repo)
         self.sha = self.git("rev-parse", "HEAD")
         self.answers = {"schema": 1, "project": "demo", "repo": {"path": str(self.repo), "long_lived": ["develop"]},
                         "models": {"provider": {"local": "codex"}}, "roles": {"build": {"base": "develop", "push": {"mode": "none"}}},
@@ -145,9 +145,25 @@ if sys.argv[1:2] == ['exec'] and (run / 'wait-member').exists():
 if '-o' in sys.argv:
     Path(sys.argv[sys.argv.index('-o') + 1]).write_text('fixture report\\n')
 print('fixture transcript')
+if sys.argv[1:2] == ['exec'] and (run / 'print-usage').exists():   # the usage events of codex exec --json, which the runner sums
+    for n in (1200, 800):
+        print('{"type":"turn.completed","usage":{"input_tokens":%d,"cached_input_tokens":100,"output_tokens":%d}}' % (n, n // 4))
 ''')
         self.fake.chmod(0o755)
         self.pin_fake()
+
+    def renew(self):
+        """The state a test starts with, for the next case of a loop, so that kept setup steps apply."""
+        if self.used:
+            self.doCleanups()
+            self.setUp()
+        self.used = True
+
+    def make_repo(self):
+        self.git("init", "-q", "-b", "develop")
+        self.git("config", "user.name", "Fixture Lead")
+        self.git("config", "user.email", "lead@example.invalid")
+        self.git("commit", "-q", "--allow-empty", "-m", "initial")
 
     def pin(self, program, script=None):
         """The owner's pin of the codex runtime (models.runtime_exec.local.codex) to the native program and the script, written with the answers."""
@@ -194,8 +210,9 @@ print('fixture transcript')
         return p.stdout.strip()
 
     def prepare(self, role="build"):
-        out = self.cmd("local", "prepare", "--repo", self.repo, "--base", "develop", "--slug", "example",
-                       "--scratch", self.root, "--role", role)
+        out = self.setups.step("prepare %s in %s" % (role, self.root), self.env, lambda: self.cmd(
+            "local", "prepare", "--repo", self.repo, "--base", "develop", "--slug", "example", "--scratch", self.root, "--role", role,
+            *([] if role == "review" else ["--done", "true"])))
         self.run = Path(next(l[4:] for l in out.splitlines() if l.startswith("RUN=")))
         (self.run / "task.md").write_text("TASK: offline fixture\nDONE: true\n")
         self.store = A.Store(self.run)
@@ -210,6 +227,9 @@ print('fixture transcript')
         self.git("branch", "feature/archive-" + self.run.name, branch)
 
     def collect(self):
+        self.setups.step("collect %s" % self.run, self.env, self.make_collection)
+
+    def make_collection(self):
         clone = self.run / "clone"
         (clone / "result.txt").write_text("result\n")
         self.git("-c", "user.name=Fixture Member", "-c", "user.email=member@example.invalid", "add", "result.txt", repo=clone)
@@ -269,6 +289,12 @@ print('fixture transcript')
     def verify(self):
         return self.cmd("local", "verify", self.run)
 
+    def accepted(self):
+        return self.setups.step("verify %s" % self.run, self.env, self.verify)
+
+    def saved_review(self, text):
+        return self.setups.step("save %s %s" % (self.run, text), self.env, lambda: self.cmd("review", "save", self.run, input=text))
+
     def dispatch(self, **kw):
         return self.cmd("local", "run", self.run, "--again", **kw)
 
@@ -298,7 +324,7 @@ class PrepareAndVerify(Integration):
                     self.env["QARGI_RUN_TMP"] = str(parent)
                     entries = set(scratch.iterdir()), set(unsafe.iterdir())
                     out = self.cmd("local", "prepare", "--repo", self.repo, "--base", "develop",
-                                   "--slug", "nested", "--scratch", scratch, ok=False)
+                                   "--done", "true", "--slug", "nested", "--scratch", scratch, ok=False)
                     self.assertIn("unsafe --scratch" if fallback else "unsafe QARGI_RUN_TMP", out)
                     self.assertEqual(registry.read_bytes(), before)
                     self.assertEqual((set(scratch.iterdir()), set(unsafe.iterdir())), entries)
@@ -308,7 +334,7 @@ class PrepareAndVerify(Integration):
         for path in (first, later, external):
             path.mkdir()
         out = self.cmd("local", "prepare", "--repo", self.repo, "--base", "develop",
-                       "--slug", "first", "--scratch", first)
+                       "--done", "true", "--slug", "first", "--scratch", first)
         self.run = Path(next(l[4:] for l in out.splitlines() if l.startswith("RUN=")))
         row = self.registry_row()
         ready, release = self.root / "ready", self.root / "release"
@@ -337,7 +363,7 @@ exec "$REAL_GIT" "$@"
             release.unlink(missing_ok=True)
             with self.subTest(rollback=rollback), ThreadPoolExecutor(1) as pool:
                 prepare = pool.submit(self.cmd, "local", "prepare", "--repo", self.repo, "--base", "develop",
-                                      "--slug", "later", "--scratch", later, ok=not rollback)
+                                      "--done", "true", "--slug", "later", "--scratch", later, ok=not rollback)
                 try:
                     deadline = time.monotonic() + 20
                     while not ready.exists() and not prepare.done() and time.monotonic() < deadline:
@@ -378,7 +404,7 @@ exec "$REAL_GIT" "$@"
         self.answers["sandbox"] = {"member": {"binds": [str(public)]}}
         (self.conf / "projects/demo.json").write_text(json.dumps(self.answers))
         out = self.cmd("local", "prepare", "--repo", self.repo, "--base", "develop",
-                       "--slug", "first", "--scratch", first)
+                       "--done", "true", "--slug", "first", "--scratch", first)
         self.run = Path(next(l[4:] for l in out.splitlines() if l.startswith("RUN=")))
         row = self.registry_row()
         script = """
@@ -419,7 +445,7 @@ for path in hidden:
                     for name, parent in (("external", external), ("internal", self.root / "unavailable")):
                         self.env["QARGI_RUN_TMP"] = str(parent)
                         out = self.cmd("local", "prepare", "--repo", self.repo, "--base", "develop",
-                                       "--slug", name, "--scratch", later)
+                                       "--done", "true", "--slug", name, "--scratch", later)
                         run = Path(next(l[4:] for l in out.splitlines() if l.startswith("RUN=")))
                         tmp = Path(next(l[4:] for l in out.splitlines() if l.startswith("TMP=")))
                         if name == "internal":
@@ -465,7 +491,7 @@ for path in hidden:
         registry.write_text(original)
         registry.chmod(0o600)  # prepare and the cleanup rewrite keep the registry private
         output = self.cmd("local", "prepare", "--repo", self.repo, "--base", "develop",
-                          "--slug", "new", "--scratch", scratch)
+                          "--done", "true", "--slug", "new", "--scratch", scratch)
         run = Path(next(line[4:] for line in output.splitlines() if line.startswith("RUN=")))
         self.assertTrue(registry.read_text().startswith(original))
         self.assertEqual(run.parent, scratch)
@@ -546,9 +572,9 @@ for path in hidden:
         warning, command, _ = out.partition(f'qargi local clean {self.run} --discard')
         self.assertTrue(command, out)
         self.assertIn('its work is merged', warning)
-        self.assertIn('out/ excludes the clone', warning)
-        self.assertIn('preserve wanted clone work outside RUN and TMP', warning)
-        self.assertIn('only with authorization', warning)
+        self.assertIn('which no archive holds', warning)
+        self.assertIn('confirm all processes have stopped', warning)
+        self.assertIn('archives the rest of the run, its clone included', warning)
         self.assertEqual(work.read_bytes(), b'wanted')
 
     def test_legacy_stale_and_applied_batches_and_retained_evidence(self):
@@ -600,19 +626,52 @@ for path in hidden:
         self.assertTrue(tmp.is_dir())
         (tmp / 'keep').write_text('mounted evidence')
         self.unmark()
+        # A real failure first: the directory itself cannot go from a parent without write permission, which no clean changes.
+        self.run.chmod(0o500)
+        try:
+            p = subprocess.run([str(ROOT / 'bin/qargi'), 'local', 'clean', str(self.run), '--discard'], cwd=self.repo,
+                               env=self.env, text=True, capture_output=True, timeout=30)
+        finally:
+            self.run.chmod(0o700)
+        self.assertNotEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn('Permission denied', p.stderr)   # rm itself failed, not a check before it
+        self.assertIn('not recorded as cleaned', p.stderr)
+        self.assertTrue(tmp.is_dir())
+        (tmp / 'keep').write_text('mounted evidence')
+        self.assertTrue((self.run / 'refs.before').exists(), 'the clean went on after the failed removal')
+        self.assertFalse(self.registry_row().get('cleaned'))
         shim = self.bin / 'rm'
         real_rm = shutil.which('rm')
-        shim.write_text(f'#!{sys.executable}\nimport os, sys\n'
-                        f'if {str(tmp)!r} in sys.argv:\n'
-                        "    assert '--one-file-system' in sys.argv\n"
-                        '    sys.exit(1)\n'
-                        f'os.execv({real_rm!r}, [{real_rm!r}, *sys.argv[1:]])\n')
-        shim.chmod(0o755)
-        out = self.cmd('local', 'clean', self.run, '--discard', ok=False)
-        self.assertIn('not recorded as cleaned', out)
-        self.assertEqual((tmp / 'keep').read_text(), 'mounted evidence')
-        self.assertFalse(self.registry_row().get('cleaned'))
-        shim.unlink()
+        calls = self.root / 'rm-calls'
+        # bash takes an exported function before any program on PATH, so a stand-in is never called when the caller exports an rm.
+        # That function can be a check in front of rm: it is left in place, and the stand-in's cases are left out.
+        stand_in = 'BASH_FUNC_rm%%' not in self.env
+        if not stand_in:
+            with self.subTest('stand-in rm'):
+                self.skipTest('the caller exports an rm function: the cases with a stand-in rm did not run')
+        for status in (1, 0) if stand_in else ():   # 0: an rm that says it removed what it left; only the directory itself tells
+            with self.subTest(status=status):
+                calls.write_text('')
+                shim.write_text(f'#!{sys.executable}\nimport os, sys\n'
+                                f'with open({str(calls)!r}, "a") as f:\n'
+                                "    print(os.getpid(), os.getppid(), sys.argv, file=f)\n"
+                                f'if {str(tmp)!r} in sys.argv:\n'
+                                "    assert '--one-file-system' in sys.argv\n"
+                                f'    sys.exit({status})\n'
+                                f'os.execv({real_rm!r}, [{real_rm!r}, *sys.argv[1:]])\n')
+                shim.chmod(0o755)
+                p = subprocess.run([str(ROOT / 'bin/qargi'), 'local', 'clean', str(self.run), '--discard'], cwd=self.repo,
+                                   env=self.env, text=True, capture_output=True, timeout=30)
+                # what a clean that did not stop leaves to look at: which rm ran, for what, and what is there now
+                state = (f'rc={p.returncode} RUN there: {self.run.exists()} RUN/tmp there: {tmp.exists()} cleaned: {self.registry_row().get("cleaned")!r}\n'
+                         f'rm on PATH: {shutil.which("rm", path=self.env["PATH"])}, passes on to {real_rm}\n'
+                         f'calls of the stand-in (pid, parent, arguments):\n{calls.read_text()}{p.stdout}{p.stderr}')
+                self.assertNotEqual(p.returncode, 0, state)
+                self.assertIn('not recorded as cleaned', p.stderr, state)
+                self.assertTrue((tmp / 'keep').is_file(), state)
+                self.assertEqual((tmp / 'keep').read_text(), 'mounted evidence')
+                self.assertFalse(self.registry_row().get('cleaned'), state)
+        shim.unlink(missing_ok=True)
         self.cmd('local', 'clean', self.run, '--discard')
         self.assertFalse(self.run.exists())
 
@@ -737,7 +796,7 @@ for path in hidden:
         (self.run / "refs.before").write_text(forged)
         (self.run / "applied").write_text(f"agent/forged {self.sha}\n")
         self.assertIn("REFS CHANGED", self.cmd("local", "verify", self.run, ok=False))
-        runs = lead_usage.open_runs(str(self.state), str(self.repo), "")
+        runs = run_state.open_runs(str(self.state), str(self.repo), "")
         self.assertEqual(runs[0][4], "prepared, not verified")
 
     def test_between_attempt_and_journaled_moves(self):
@@ -898,6 +957,61 @@ for path in hidden:
         self.assertEqual(before, (self.bytes_tree(self.run), self.bytes_tree(self.saved), self.registry_row()))
         self.assertFalse(Path(self.store.path).exists())
 
+    def noted(self, *notes):
+        """The member's manifest with these noticed_not_acted_on notes."""
+        manifest = self.run / "out/manifest.json"
+        doc = json.loads(manifest.read_text())
+        doc["noticed_not_acted_on"] = list(notes)
+        manifest.write_text(json.dumps(doc))
+        return manifest
+
+    def noticed_events(self):
+        path = self.state / "events.jsonl"
+        return [json.loads(l) for l in path.read_text().splitlines()] if path.exists() else []
+
+    def test_verify_records_the_notes_of_the_saved_copy_once(self):
+        self.prepare()
+        self.collect()
+        manifest = self.noted("the changelog test still names the old flag")
+        out = self.verify()
+        self.assertIn("noticed: 1 new note(s) recorded", out)
+        self.assertLess(out.index("saved a copy of the run's output"), out.index("noticed: 1 new"))
+        listed = self.cmd("noticed", "list")
+        self.assertIn("local:%s/example  the changelog test still names the old flag" % self.run.name, listed)
+        self.assertIn("noticed: nothing new", self.verify())                  # the copy is reused: nothing twice
+        self.assertEqual(len(self.noticed_events()), 1)
+        # the member's OUT after the save never reaches the store: the verify refuses the changed OUT, and the note stays the saved one
+        original = manifest.read_bytes()
+        self.noted("written after the verify")
+        self.cmd("local", "verify", self.run, ok=False)
+        self.assertEqual([e["text"] for e in self.noticed_events()], ["the changelog test still names the old flag"])
+        manifest.write_bytes(original)
+        shutil.rmtree(self.run)
+        out = self.cmd("local", "verify", "--saved", self.run.name)
+        self.assertNotIn("noticed:", out)
+        self.assertEqual(len(self.noticed_events()), 1)
+
+    def test_a_note_that_cannot_be_recorded_leaves_the_verify_as_it_is(self):
+        self.prepare()
+        self.collect()
+        self.noted("one note")
+        (self.state / "events.jsonl").mkdir(parents=True)                    # the store cannot be written
+        p = subprocess.run([str(ROOT / "bin/qargi"), "local", "verify", str(self.run)], cwd=self.repo, env=self.env, text=True,
+                           capture_output=True, timeout=30)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn("noticed: could not record the manifest's notes", p.stderr)
+        self.assertNotIn("noticed:", p.stdout)
+        self.assertTrue(self.registry_row()["verified"])
+        self.assertIsNotNone(self.state_json()["attempts"][-1]["verified"])
+
+    def test_a_legacy_verify_records_no_notes(self):
+        self.prepare()
+        self.collect()
+        self.noted("one note")
+        self.unmark()
+        self.assertNotIn("noticed:", self.verify())
+        self.assertEqual(self.noticed_events(), [])
+
     def test_external_read_only_report_without_dispatch(self):
         self.prepare("review")
         self.cmd("review", "save", self.run, input="# Findings\nNo findings.\nverdict: accept\n")
@@ -912,7 +1026,8 @@ class ApplyAndSignals(Integration):
 
     def test_local_clean_writes_the_outcome_receipt_or_exits_3_with_the_run_kept(self):
         self.prepare("review")
-        self.cmd("review", "save", self.run, input="# Findings\nNo findings.\nverdict: accept\n")
+        row = self.registry_row()
+        self.saved_review("# Findings\nNo findings.\nverdict: accept\n")
         self.verify()
         receipts = self.state / "attempts" / ".receipts"
         receipt = receipts / ("%s.%s.json" % (self.run.name, self.state_json()["prepared"]["identity"]))
@@ -942,18 +1057,75 @@ class ApplyAndSignals(Integration):
         self.assertEqual((st.st_mode & 0o7777, st.st_nlink), (0o600, 1))
         doc = json.loads(receipt.read_text())
         self.assertEqual({k: doc[k] for k in ("version", "run", "slug", "role", "class", "base", "apply", "disposition")},
-                         {"version": 1, "run": self.run.name, "slug": "example", "role": "review", "class": "read-only",
+                         {"version": 2, "run": self.run.name, "slug": "example", "role": "review", "class": "read-only",
                           "base": {"branch": "develop", "commit": self.sha}, "apply": "none", "disposition": "cleaned"})
         self.assertEqual((doc["verification"]["state"], doc["attempt_count"]), ("verified", 1))
+        # the keys a receipt copies from the row that a real qargi local prepare wrote (the model is the catalog's: compared with the row)
+        self.assertEqual({k: doc[k] for k in ("project", "profile", "runtime", "mode", "asked_model", "prepared")},
+                         {"project": "demo", "profile": "review", "runtime": "codex", "mode": "command", "asked_model": row["model"],
+                          "prepared": row["started"]})
+        self.assertTrue(isinstance(row["model"], str) and row["model"] and row["command_request"] == 1)
         self.assertFalse(self.run.exists() or self.saved.exists() or Path(self.store.path).exists())
         self.assertTrue(self.registry_row().get("cleaned"))
         self.assertIn("cleaned already", self.cmd("local", "clean", self.run))
         self.assertEqual(os.listdir(receipts), [receipt.name])
 
+    def test_the_attempt_facts_of_a_command_run_arrive_in_the_receipt(self):
+        """A run of the fake codex that reports usage: the launch, the runner's seconds and the usage the lifecycle record holds are the
+        receipt's attempt facts after local clean, and they agree with RUN/dispatch.json."""
+        self.prepare()
+        (self.run / "print-usage").write_text("")
+        self.dispatch()
+        dispatch = json.loads((self.run / "dispatch.json").read_text())
+        facts = self.state_json()["attempts"][-1]["dispatch"]
+        self.assertEqual({k: dispatch["usage"][k] for k in ("events", "tokens")},
+                         {"events": 2, "tokens": {"input_tokens": 2000, "cached_input_tokens": 200, "output_tokens": 500}})
+        self.assertEqual(facts["usage"], {"events": 2, "tokens": dispatch["usage"]["tokens"], "model": None, "cut": False})
+        launched = facts["launched"]
+        self.assertEqual({k: launched[k] for k in ("runtime", "usage_rule", "usage_model")}, {"runtime": "codex", "usage_rule": True, "usage_model": False})
+        self.assertEqual(set(launched), {"runtime", "model", "effort", "usage_rule", "usage_model", "client"})
+        self.assertTrue(launched["model"] and launched["model"] == dispatch["model"])     # the shipped catalog's model: compared, not named
+        self.assertEqual(launched["effort"] is None, not dispatch["effort_native"])
+        pin = json.loads((ROOT / "lib/providers/codex.json").read_text())["dispatch"]["qualify"]["client_version"]
+        self.assertEqual(launched["client"], {"version": A.stream_text(dispatch["client"]["version"]), "pin": pin})
+        self.assertEqual(facts["seconds"], int(dispatch["seconds"]))
+        identity = self.state_json()["prepared"]["identity"]
+        self.cmd("local", "clean", self.run, "--discard")
+        doc = json.loads((self.state / "attempts" / ".receipts" / ("%s.%s.json" % (self.run.name, identity))).read_text())
+        self.assertEqual(doc["attempt_count"], 1)
+        self.assertEqual({k: doc["attempts"][-1][k] for k in ("launched", "seconds", "usage")},
+                         {k: facts[k] for k in ("launched", "seconds", "usage")})
+        self.assertEqual((doc["attempts"][-1]["outcome"], doc["observed"], doc["disposition"]), ("ok", {"model": None, "effort": None}, "discarded"))
+
+    def test_a_real_prepare_gives_the_receipt_the_repository_profile_and_the_effort(self):
+        """qargi local prepare with a task block and a profile of the project's repository (CONF/profiles/repo.md, named after repo.path): the
+        registry row keeps repo_profile ({file, sha256}) and the effort it resolved, and the receipt of local clean copies both."""
+        text = "# Profile of the fixture\n\nGates: `true`.\n"
+        (self.conf / "profiles").mkdir()
+        (self.conf / "profiles/repo.md").write_text(text)
+        digest = hashlib.sha256(text.encode()).hexdigest()
+        (self.root / "task.txt").write_text("Change nothing.\n")
+        out = self.cmd("local", "prepare", "--repo", self.repo, "--base", "develop", "--slug", "example", "--scratch", self.root,
+                       "--task-file", self.root / "task.txt", "--done", "true")
+        self.run = Path(next(l[4:] for l in out.splitlines() if l.startswith("RUN=")))
+        self.store = A.Store(self.run)
+        self.record = Path(self.store.path) / "state.json"
+        self.assertIn("REPO_PROFILE=%s (sha256 %s), in the task block" % (self.conf / "profiles/repo.md", digest[:12]), out.splitlines())
+        self.assertIn("\nPROFILE:\n" + text, (self.run / "task.md").read_text())
+        row = self.registry_row()
+        request = self.state_json()["prepared"]["request"]
+        self.assertEqual((row["repo_profile"], row["effort"]), ({"file": "repo.md", "sha256": digest}, request["effort"]))
+        identity = self.state_json()["prepared"]["identity"]
+        self.cmd("local", "clean", self.run, "--discard")
+        doc = json.loads((self.state / "attempts" / ".receipts" / ("%s.%s.json" % (self.run.name, identity))).read_text())
+        self.assertEqual((doc["repo_profile"], doc["asked_effort"]), ({"file": "repo.md", "sha256": digest, "why": None}, request["effort"]))
+        self.assertTrue(isinstance(doc["asked_effort"], str) and doc["asked_effort"])
+
     def test_report_publication_status_and_conflict(self):
         for command in (("review", "save"), ("local", "report")):
             for status, other in (("BLOCKED", "DONE"), ("DONE", "BLOCKED")):
                 with self.subTest(command=command, status=status):
+                    self.renew()
                     self.prepare("review")
                     text = "\n**Status:** " + status + "\n# Findings\nNone\n# Checked\nRead\nverdict: revise\n"
                     self.cmd(*command, self.run, input=text)
@@ -967,7 +1139,7 @@ class ApplyAndSignals(Integration):
     def test_legacy_external_report_has_only_one_name_before_save(self):
         self.prepare("review")
         self.unmark()
-        self.cmd("review", "save", self.run, input="# Findings\nNone\n# Checked\nRead\nverdict: accept\n")
+        self.saved_review("# Findings\nNone\n# Checked\nRead\nverdict: accept\n")
         out = self.run / "out"
         other = self.root / "second-name"
         other.hardlink_to(out / "report.md")
@@ -991,7 +1163,7 @@ class ApplyAndSignals(Integration):
                 self.prepare("review")
                 if legacy:
                     self.unmark()
-                self.cmd("review", "save", self.run, input="# Findings\nNone\n# Checked\nRead\nverdict: accept\n")
+                self.saved_review("# Findings\nNone\n# Checked\nRead\nverdict: accept\n")
                 self.verify()
                 for root in (self.run, self.saved):
                     out = root / "out"
@@ -1141,7 +1313,7 @@ if '-o' in sys.argv:
     def test_saved_generation_failure_recovery_and_identity(self):
         self.prepare()
         (self.run / "out/report.md").write_text("C1")
-        self.verify()
+        self.accepted()
         r1 = self.state_json()["attempts"][-1]["verified"]
         with self.locked():
             marker = self.store.prepare_save()
@@ -1205,6 +1377,7 @@ if '-o' in sys.argv:
     def test_runtime_failure_timeout_and_unknown_probe_cannot_complete_ok(self):
         for mode in ('failure', 'timeout', 'unknown-probe'):
             with self.subTest(mode=mode):
+                self.renew()
                 self.prepare()
                 code = {'failure': 'raise SystemExit(7)',
                         'timeout': 'import time; time.sleep(30)',
@@ -1231,7 +1404,7 @@ if '-o' in sys.argv:
     def test_merged_run_keeps_uncollected_head_then_cleans_rewritten_series(self):
         self.prepare()
         self.collect()
-        self.verify()
+        self.accepted()
         clone = self.run / "clone"
         source = self.git("rev-parse", "HEAD", repo=clone)
         self.cmd("review", "apply", self.run, "--project", "demo")
@@ -1260,7 +1433,7 @@ if '-o' in sys.argv:
         self.prepare()
         self.unmark()
         self.collect()
-        self.verify()
+        self.accepted()
         self.cmd("local", "close", self.run, "--applied-by-am")
         saved = self.bytes_tree(self.saved)
         clone = self.run / "clone"
@@ -1283,7 +1456,7 @@ if '-o' in sys.argv:
         self.prepare()
         self.unmark(started="2020-01-01T00:00:00Z")
         self.collect()
-        self.verify()
+        self.accepted()
         self.cmd("review", "apply", self.run, "--project", "demo")
         self.git("merge", "--ff-only", "agent/example")
         shutil.rmtree(self.run)
@@ -1304,7 +1477,7 @@ if '-o' in sys.argv:
         self.prepare()
         self.unmark()
         self.collect()
-        self.verify()
+        self.accepted()
         clone = self.run / "clone"
         source = self.git("rev-parse", "HEAD", repo=clone)
         alias = self.root / "scratch-alias"
@@ -1349,7 +1522,7 @@ if '-o' in sys.argv:
     def test_merged_run_with_dirty_clone_survives_bulk_cleanup(self):
         self.prepare()
         self.collect()
-        self.verify()
+        self.accepted()
         self.cmd("review", "apply", self.run, "--project", "demo")
         self.git("merge", "--no-edit", "agent/example")
         # The collected, verified and merged commit does not cover later edits.
@@ -1394,7 +1567,7 @@ if '-o' in sys.argv:
     def test_apply_uses_prepared_base_nested_verify_scrub_and_clean(self):
         self.prepare()
         self.collect()
-        self.verify()
+        self.accepted()
         # Legitimate lead move after verification cannot change the patch base.
         new = self.commit()
         (self.run / "refs.before").write_text(f"local refs/heads/develop {new}\n")
@@ -1411,7 +1584,7 @@ if '-o' in sys.argv:
     def test_closed_and_cleaned_retry_refused(self):
         self.prepare()
         self.collect()
-        self.verify()
+        self.accepted()
         self.cmd("local", "close", self.run, "--applied-by-am")
         self.assertIn("closed", self.dispatch(ok=False))
         self.cmd("local", "clean", self.run)
@@ -1420,7 +1593,7 @@ if '-o' in sys.argv:
     def test_reset_does_not_authorize_removal_of_a_collection(self):
         self.prepare()
         self.collect()
-        self.verify()
+        self.accepted()
         self.git("reset", "--hard", self.sha, repo=self.run / "clone")
         self.assertIn("never applied", self.cmd("local", "clean", self.run, ok=False))
         self.cmd("review", "apply", self.run, "--project", "demo")
@@ -1432,7 +1605,7 @@ if '-o' in sys.argv:
     def test_ordinary_resume_keeps_changed_mail_and_rechecks_merge_after_run_loss(self):
         self.prepare()
         self.collect()
-        self.verify()
+        self.accepted()
         self.cmd("review", "apply", self.run, "--project", "demo")
         self.git("branch", "feature/landed", "agent/example")
         private = self.state / "apply" / (self.run.name + ".json")
@@ -1479,7 +1652,7 @@ if '-o' in sys.argv:
     def test_saved_apply_after_directory_loss(self):
         self.prepare()
         self.collect()
-        self.verify()
+        self.accepted()
         shutil.rmtree(self.run)
         self.cmd("local", "verify", "--saved", self.run.name)
         self.cmd("review", "apply", "--from-saved", self.run.name, "--project", "demo")
@@ -1488,13 +1661,13 @@ if '-o' in sys.argv:
         self.cmd("local", "clean", self.run)
 
     def test_a_keep_view_a_killed_clean_left_is_ignored_by_apply_from_saved_and_clean(self):
-        # a clean killed while it kept a file under a second name leaves its .keep-view.XXXXXX (a hard link of the file) beside the OUT it
-        # copied from: in RUN, and in the saved copy. Neither stops review apply --from-saved, nor the clean that comes after, which keeps
+        # a clean of an earlier version, killed while it kept a file under a second name, left its .keep-view.XXXXXX
+        # (a hard link of the file) beside the OUT it copied from: in RUN, and in the saved copy. Neither stops review apply --from-saved, nor the clean that comes after, which keeps
         # the side file and removes the view with the copy it is in.
         self.prepare()
         self.collect()
         (self.run / "out/proposed.diff").write_text("proposed\n")
-        self.verify()
+        self.accepted()
         saved = self.state / "runs" / self.run.name
         for parent in (self.run, saved):
             view = parent / ".keep-view.Ab12Cd"
@@ -1530,7 +1703,7 @@ if '-o' in sys.argv:
     def test_changed_accepted_output_refused_by_verify_check_apply(self):
         self.prepare()
         self.collect()  # External/session output: no local dispatch.
-        self.verify()
+        self.accepted()
         original = self.bytes_tree(self.saved / "out")
         patch = next((self.run / "out/patches").glob("*.patch"))
         patch.write_text(patch.read_text().replace('+result\n', '+changed\n'))
@@ -1545,13 +1718,13 @@ if '-o' in sys.argv:
         runs = self.state / "runs"
         runs.mkdir(mode=0o755)
         runs.chmod(0o755)
-        self.verify()
+        self.accepted()
         self.assertEqual(runs.stat().st_mode & 0o777, 0o700)
 
     def test_failed_retry_stale_cleanup_keeps_retained_product(self):
         self.prepare()
         (self.run / "out/report.md").write_text("C1")
-        self.verify()
+        self.accepted()
         self.pin_unrunnable()
         self.dispatch(ok=False)
         self.assertIn("cannot be attributed", self.cmd("local", "verify", self.run, ok=False))
@@ -1563,8 +1736,8 @@ if '-o' in sys.argv:
 
     def test_forked_group_refuses_public_retry_and_cleanup_preserving_evidence(self):
         self.prepare('review')
-        self.cmd('review', 'save', self.run, input='# Findings\nNo findings.\nverdict: accept\n')
-        self.verify()
+        self.saved_review('# Findings\nNo findings.\nverdict: accept\n')
+        self.accepted()
         with ForkAfterEnumeration() as group:
             with self.locked():
                 refs = (Path(self.store.path) / 'prepared.refs').read_bytes()
@@ -1625,7 +1798,7 @@ if '-o' in sys.argv:
         self.assertEqual(rc, 0)
         self.assertEqual(json.loads((self.run / "dispatch.json").read_text())["outcome"], "ok")
         self.assertEqual(self.state_json()["attempts"][-1]["dispatch"]["outcome"], "ok")
-        self.verify()
+        self.accepted()
         self.assertIsNotNone(self.state_json()["attempts"][-1]["verified"])
 
     def test_running_signal_cancels_attempt_and_stops_group(self):
@@ -1680,7 +1853,7 @@ if '-o' in sys.argv:
     def test_failed_retry_cannot_accept_prior_external_output(self):
         self.prepare()
         self.collect()
-        self.verify()
+        self.accepted()
         original = self.bytes_tree(self.saved / "out")
         self.fake.write_text("#!/usr/bin/env python3\nraise SystemExit(1)\n")
         self.pin_fake()
@@ -1786,11 +1959,12 @@ A.save_product(s, Path(s.path + '/prepared.refs').read_bytes())
     def test_interrupted_clean_resumes_at_each_private_boundary(self):
         for boundary in ("intent", "saved-rename", "staged", "registry", "marker-removed", "state-removed"):
             with self.subTest(boundary=boundary):
+                self.renew()
                 self.prepare()
                 tmp = Path((self.run / 'tmpdir').read_text().strip())
                 (tmp / 'evidence').write_text('temporary evidence')
                 (self.run / "out/report.md").write_text("retained product")
-                self.verify()
+                self.accepted()
                 with self.locked():
                     self.store.clean_begin(discard=True)
                     if boundary == "saved-rename":
@@ -1842,8 +2016,8 @@ class Cleanup(Integration):
 
     def test_refused_clean_preserves_tmp_run_and_retained_review_generation(self):
         self.prepare('review')
-        self.cmd('review', 'save', self.run, input='# Findings\nNo findings.\nverdict: accept\n')
-        self.verify()
+        self.saved_review('# Findings\nNo findings.\nverdict: accept\n')
+        self.accepted()
         with self.locked():
             refs = (Path(self.store.path) / 'prepared.refs').read_bytes()
             pending = self.store.gate_pending(refs, epoch=int(time.time()))
@@ -1874,13 +2048,14 @@ class Cleanup(Integration):
     def test_clean_requires_a_nonempty_live_review_even_after_verification(self):
         for legacy in (False, True):
             with self.subTest(legacy=legacy):
+                self.renew()
                 self.prepare('review')
                 if legacy:
                     self.unmark()
                 tmp = Path((self.run / 'tmpdir').read_text().strip())
                 report = self.run / 'out/report.md'
-                self.cmd('review', 'save', self.run, input='# Findings\nNone.\nverdict: accept\n')
-                self.verify()
+                self.saved_review('# Findings\nNone.\nverdict: accept\n')
+                self.accepted()
                 saved = self.bytes_tree(self.saved)
                 report.unlink()
                 for body in (None, '', ' \t\n'):
@@ -1899,7 +2074,7 @@ class Cleanup(Integration):
     def test_clean_and_close_refuse_failed_publication_after_passing_comparison(self):
         self.prepare()
         (self.run / "out/manifest.json").write_text("{}")
-        self.verify()
+        self.accepted()
         target = self.run / "refs.after"
         target.unlink()
         target.mkdir()
@@ -1919,9 +2094,10 @@ class Cleanup(Integration):
     def test_resume_requires_the_report_at_the_owned_path(self):
         for point in ('intent', 'rename', 'staged'):
             with self.subTest(point=point):
+                self.renew()
                 self.prepare('review')
-                self.cmd('review', 'save', self.run, input='# Findings\nNone.\nverdict: accept\n')
-                self.verify()
+                self.saved_review('# Findings\nNone.\nverdict: accept\n')
+                self.accepted()
                 if point == 'intent':
                     with self.locked():
                         self.store.clean_begin()
@@ -1956,7 +2132,7 @@ class Cleanup(Integration):
         (self.run / 'out/report.md').write_text('# Findings\nNo findings.\nverdict: accept\n')
         (self.run / 'out/only-retained.diff').write_text('retained bytes')
         (self.run / 'out/both.diff').write_text('both bytes')
-        self.verify()
+        self.accepted()
         with self.locked():
             self.store.prepare_save()   # the verified copy is retained as a1.saved.1: the state holds it, runs/ID is gone
         retained = Path(self.store.path) / 'a1.saved.1/out'
@@ -1976,7 +2152,7 @@ class Cleanup(Integration):
         # the saved copy does not hold) before it deletes it, and a replacement made at RUN's name since is neither kept nor removed.
         self.prepare('review')
         (self.run / 'out/report.md').write_text('# Findings\nNo findings.\nverdict: accept\n')
-        self.verify()
+        self.accepted()
         (self.run / 'out/late.diff').write_text('late bytes')
         source, tomb = self.interrupted_work_cleanup('run', 'rename')
         self.assertEqual((tomb / 'out/late.diff').read_text(), 'late bytes')
@@ -1995,7 +2171,7 @@ class Cleanup(Integration):
         self.prepare()
         self.unmark()
         (self.run / 'out/manifest.json').write_text('{}')
-        self.verify()
+        self.accepted()
         (self.run / 'applied').write_text('agent/example %s now\n' % self.sha)
         with (self.run / 'verified').open('a') as f:
             f.write('local refs/heads/gone ' + self.sha + '\n')
@@ -2012,7 +2188,7 @@ class Cleanup(Integration):
         self.prepare()
         self.unmark()
         (self.run / 'out/manifest.json').write_text('{}')
-        self.verify()
+        self.accepted()
         self.archive_product()
         args = ('local', 'clean', '--applied', '--legacy', '--scratch', self.root)
         token = self.cmd(*args).split('plan token: ')[1].split()[0]
@@ -2038,10 +2214,11 @@ class Cleanup(Integration):
     def test_legacy_archive_keeps_work_only_on_another_branch(self):
         for missing in (False, True):
             with self.subTest(missing=missing):
+                self.renew()
                 self.prepare()
                 self.unmark()
                 (self.run / 'out/manifest.json').write_text('{}')
-                self.verify()
+                self.accepted()
                 self.archive_product()
                 clone = self.run / 'clone'
                 obj = self.secondary_commit(clone)
@@ -2060,10 +2237,11 @@ class Cleanup(Integration):
     def test_legacy_archive_retry_after_commit_refusal(self):
         for missing in (False, True):
             with self.subTest(missing=missing):
+                self.renew()
                 self.prepare()
                 self.unmark()
                 (self.run / 'out/manifest.json').write_text('{}')
-                self.verify()
+                self.accepted()
                 self.archive_product()
                 for name in ('refs.after', 'refs.accepted', 'refs.diff'):
                     (self.run / name).write_text('prior observation\n')
@@ -2095,9 +2273,10 @@ class Cleanup(Integration):
     def test_resume_keeps_new_commits_at_head(self):
         for point in ('intent', 'rename', 'staged'):
             with self.subTest(point=point):
+                self.renew()
                 self.prepare()
                 (self.run / 'out/manifest.json').write_text('{}')
-                self.verify()
+                self.accepted()
                 if point == 'intent':
                     with self.locked():
                         self.store.clean_begin()
@@ -2119,9 +2298,10 @@ class Cleanup(Integration):
     def test_resume_protects_secondary_commits_and_unreadable_history(self):
         for point in ('intent', 'rename', 'staged', 'legacy-intent'):
             with self.subTest(point=point):
+                self.renew()
                 self.prepare()
                 (self.run / 'out/manifest.json').write_text('{}')
-                self.verify()
+                self.accepted()
                 tmp = Path((self.run / 'tmpdir').read_text().strip())
                 if point in ('intent', 'legacy-intent'):
                     live = self.run
@@ -2165,11 +2345,12 @@ class Cleanup(Integration):
     def test_dirty_clean_needs_explicit_logged_discard(self):
         for legacy in (False, True):
             with self.subTest(legacy=legacy):
+                self.renew()
                 self.prepare()
                 if legacy:
                     self.unmark()
                 (self.run / 'out/manifest.json').write_text('{}')
-                self.verify()
+                self.accepted()
                 wanted = self.run / 'clone/new'
                 wanted.write_bytes(b'new\x00')
                 self.assertIn('1 untracked file(s)', self.cmd('local', 'clean', self.run, ok=False))
@@ -2210,7 +2391,7 @@ class Cleanup(Integration):
         tmp = Path((self.run / 'tmpdir').read_text().strip())
         (tmp / 'keep').write_bytes(b'evidence')
         (self.run / 'out/report.md').write_text('# Findings\nNone.\nverdict: accept\n')
-        self.verify()
+        self.accepted()
         with self.locked():
             self.store.clean_begin()
         wanted = self.run / 'clone/late'
@@ -2266,9 +2447,10 @@ class Cleanup(Integration):
     def test_cleanup_refuses_replaced_tmp_before_staging(self):
         for boundary in ('before-intent', 'after-intent'):
             with self.subTest(boundary=boundary):
+                self.renew()
                 self.prepare('review')
-                self.cmd('review', 'save', self.run, input='# Findings\nNo findings.\nverdict: accept\n')
-                self.verify()
+                self.saved_review('# Findings\nNo findings.\nverdict: accept\n')
+                self.accepted()
                 tmp = Path((self.run / 'tmpdir').read_text().strip())
                 if boundary != 'before-intent':
                     with self.locked():
@@ -2284,6 +2466,36 @@ class Cleanup(Integration):
                 self.assertIn('ownership mismatch', out)
                 self.assertEqual(kept, snapshot())
                 self.assertTrue(self.run.exists())
+
+    def test_clean_keeps_a_hidden_submodule_that_the_patches_lack(self):
+        """git leaves a submodule out of a patch when .gitmodules says `ignore = all`, unless the command says otherwise."""
+        for option, kept in (((), True), (("--ignore-submodules=none",), False)):
+            with self.subTest(option=option):
+                self.renew()
+                self.prepare()
+                self.collect()
+                clone, patches = self.run / "clone", self.run / "out/patches"
+                (clone / ".gitmodules").write_text('[submodule "s"]\n\tpath = s\n\turl = https://example.invalid/s\n\tignore = all\n')
+                (clone / "s").mkdir()
+                self.git("add", ".gitmodules", repo=clone)
+                self.git("update-index", "--add", "--cacheinfo", "160000," + self.sha + ",s", repo=clone)
+                self.git("-c", "user.name=Fixture Member", "-c", "user.email=member@example.invalid",
+                         "commit", "-q", "--amend", "--no-edit", repo=clone)
+                for old in patches.iterdir():
+                    old.unlink()
+                self.git("format-patch", "--binary", *option, "-o", str(patches), self.sha + "..HEAD", repo=clone)
+                mail, = patches.iterdir()
+                self.assertEqual("160000" in mail.read_text(), not kept)
+                sha = self.git("rev-parse", "HEAD", repo=clone)
+                manifest = self.run / "out/manifest.json"
+                manifest.write_text(re.sub("[0-9a-f]{40}", sha, manifest.read_text()))
+                self.accepted()
+                self.cmd("local", "close", self.run, "--applied-by-am")
+                if kept:
+                    self.assertIn("outside the collected history", self.cmd("local", "clean", self.run, ok=False))
+                    self.assertEqual(self.git("rev-parse", "HEAD:s", repo=clone), self.sha)
+                self.cmd("local", "clean", self.run, *["--discard"] * kept)
+                self.assertFalse(self.run.exists())
 
     def test_prepared_submodule_cleanup(self):
         dep = self.root / 'dep'
@@ -2418,7 +2630,7 @@ class Cleanup(Integration):
         self.git('commit', '-qm', 'tracked data and ignore rules')
         self.prepare()
         (self.run / 'out/manifest.json').write_text('{}')
-        self.verify()
+        self.accepted()
         tmp = Path((self.run / 'tmpdir').read_text().strip())
         (tmp / 'keep').write_bytes(b'evidence')
         clone = self.run / 'clone'
@@ -2535,7 +2747,7 @@ class Cleanup(Integration):
     def test_plain_resume_after_partial_run_deletion(self):
         self.prepare('review')
         (self.run / 'out/report.md').write_text('# Findings\nNone.\nverdict: accept\n')
-        self.verify()
+        self.accepted()
         clone = self.run / 'clone'
         clone.rename(self.root / 'away')
         self.assertIn('cannot inspect worktree', self.cmd('local', 'clean', self.run, ok=False))
@@ -2595,9 +2807,10 @@ class Cleanup(Integration):
         for key in ('tmp', 'run'):
             for point in ('rename', 'staged', 'delete', 'removed'):
                 with self.subTest(key=key, point=point):
+                    self.renew()
                     self.prepare('review')
-                    self.cmd('review', 'save', self.run, input='# Findings\nNo findings.\nverdict: accept\n')
-                    self.verify()
+                    self.saved_review('# Findings\nNo findings.\nverdict: accept\n')
+                    self.accepted()
                     tmp = Path((self.run / 'tmpdir').read_text().strip())
                     source, tomb = self.interrupted_work_cleanup(key, point)
                     source.mkdir(mode=0o700)
@@ -2732,13 +2945,13 @@ touch %(used)s
         self.assertFalse(self.run.exists() or tmp.exists())
 
     def test_internal_tmp_cleanup_never_traverses_replacement_run(self):
-        parent = self.root
         for point in ('rename', 'staged', 'delete', 'removed'):
             for kind in ('directory', 'symlink'):
                 with self.subTest(point=point, kind=kind):
                     # A replacement symlink leaves two registry names for one directory.
                     # Keep that evidence out of the next prepare, including its in-process Store.
-                    self.root = parent / (point + '-' + kind)
+                    self.renew()
+                    self.root = self.root / 'case'
                     self.root.mkdir(mode=0o700)
                     self.state = self.root / 'state'
                     self.env['QARGI_STATE'] = os.environ['QARGI_STATE'] = str(self.state)
@@ -2779,6 +2992,7 @@ touch %(used)s
         for key in ('tmp', 'run'):
             for point in ('staged', 'delete'):
                 with self.subTest(key=key, point=point):
+                    self.renew()
                     self.prepare()
                     source, tomb = self.interrupted_work_cleanup(key, point)
                     decoy = self.root / ('decoy-' + key + '-' + point)
@@ -2796,6 +3010,7 @@ touch %(used)s
         for key in ('tmp', 'run'):
             for when in ('before-staging', 'after-staging'):
                 with self.subTest(key=key, when=when):
+                    self.renew()
                     self.prepare()
                     if when == 'before-staging':
                         item = json.loads((Path(self.store.path) / 'work.json').read_text())[key]
@@ -2819,6 +3034,7 @@ touch %(used)s
     def test_missing_run_cleanup_requires_prepared_tmp_ownership(self):
         for ownership in ('known', 'missing', 'replaced', 'registry-decoy'):
             with self.subTest(ownership=ownership):
+                self.renew()
                 self.prepare()
                 tmp = Path((self.run / 'tmpdir').read_text().strip())
                 (tmp / 'keep').write_text('diagnostic')
@@ -2880,7 +3096,7 @@ touch %(used)s
         self.git("init", "--bare", "-q", str(remote))
         self.git("remote", "add", "origin", str(remote))
         self.prepare()
-        self.verify()
+        self.accepted()
         probe = self.root / "remote-probe"
         real_git = shutil.which("git")
         shim = self.bin / "git"

@@ -30,6 +30,10 @@ Eleven skills, all prefixed `qargi-`, drive one `qargi` command. A lead loads a 
 | `/qargi-team` | a team on one task: a lead coordinating members for build, write and review; led by this session, a cloud lead, or a lead started in the console |
 | `/qargi-session` | the lead's handoff to a fresh session: `qargi marshal handoff` writes the note from stored state, the new session reports what it believes before it does anything |
 
+`/qargi-task` is the Claude Code slash command of the `qargi-task` skill; another lead loads that skill by name or runs the verbs
+it describes (`qargi local prepare`, `qargi local run`, `qargi local verify`); a Codex lead's setup is in
+[Codex as the lead](../members-and-providers/codex.md#codex-as-the-lead).
+
 ## Answers and verbs the lead reaches for
 
 The skills drive the verbs above; these answers and verbs are the lead's too (a member's guard refuses them), and their pages hold the detail:
@@ -38,3 +42,5 @@ The skills drive the verbs above; these answers and verbs are the lead's too (a 
 - **Backlog.** `backlog.section` limits the items to the list under one heading of the backlog file and `backlog.archive` says where the finished ones go. `qargi backlog add ID "text"` appends an item and `qargi backlog done ID [ID...]` finishes several in one plan ([The backlog](../flow/git-flow.md#the-backlog)).
 - **Review and release.** `review.reject_trailers` adds trailer keys that the scrub refuses besides `Co-Authored-By` and `Generated-with`. `ci.not_gates` lists the CI jobs that are not gates, so `release verify` does not count them unmatched. `qargi release plan VERSION` gives one plan and one approval for the whole release cut ([Git-flow](../flow/git-flow.md)).
 - **Reports.** `qargi local report RUN` is a read-only member's own way to put its report into OUT when its file tool is refused for `report.md`; `qargi review save RUN` is the lead's, for a report that came back in the final message.
+- **Waiting for a cloud session.** `qargi watch` exits 0 when the session no longer runs, 2 on its time limit (and on a usage error), 3 when the sign-in is gone and 4 on `budget_tight`.
+- **Resources made by hand.** `qargi provision` does not take over an agent or a deployment made in the Console or with `ant beta:... create`: it makes new ones. It attaches an environment and memory stores that already have its names, and `--memory-store` and `--reference-store` name other stores.

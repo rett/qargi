@@ -1,7 +1,5 @@
 #!/usr/bin/env bash
-# Why a session went idle: the tracker's stop_reason is read from the last session.status_idle event, because the
-# session object itself carries no stop_reason. The fake ant returns the shapes the real one does (a session object
-# without stop_reason; events with stop_reason and, for requires_action, event_ids). Offline. Run: tests/test_session.sh
+# The session's stop_reason is read from the last session.status_idle event: the session object has none. Offline. Run: tests/test_session.sh
 set -u
 cd "$(dirname "$0")/.." || exit 1
 # shellcheck source=hermetic.sh
@@ -44,7 +42,7 @@ row() { jq -n --arg s "$1" '{($s): {instance:"alpha-build",label:"x",created:"20
 { row sesn_a; row sesn_b; row sesn_c; row sesn_d; row sesn_e; row sesn_w; row sesn_v; } | jq -s add > "$T/s/sessions.json"
 trk() { jq -r --arg s "$1" ".[\$s] | ($2)" "$T/s/sessions.json"; }
 
-# the events, as the real CLI emits them: one JSON object per event, with other event types and a thread_status_idle mixed in
+# one JSON object per event as the real CLI emits them, with other event types mixed in
 cat > "$FAKE/events.sesn_a" <<'EOF'
 {"id":"sevt_1","type":"agent.message","processed_at":"2026-10-30T10:00:01Z"}
 {"id":"sevt_2","type":"session.status_idle","processed_at":"2026-10-30T10:05:00Z","stop_reason":{"type":"requires_action","event_ids":["sevt_9"]},"stop_details":null}
@@ -72,7 +70,7 @@ $DA status sesn_d >/dev/null 2>&1
 [ "$(trk sesn_d .stop_reason)" = null ] && ok "a running session has no stop reason (an earlier one is cleared)" || no "running: $(trk sesn_d .stop_reason)"
 grep -q "sessions:events list --session-id sesn_d" "$FAKE/ant.log" && no "events were listed for a running session" || ok "events are only read for an idle session"
 
-# the interrupt: end_turn also follows qargi stop, so stop records it
+# end_turn also follows qargi stop, so stop records the interrupt
 cp "$FAKE/events.sesn_a" "$FAKE/events.sesn_e"
 $DA stop sesn_e >/dev/null 2>&1; $DA status sesn_e >/dev/null 2>&1
 [ "$(trk sesn_e .stop_reason)" = end_turn ] && [ "$(trk sesn_e .interrupt_sent_at)" != null ] && ok "stop records interrupt_sent_at next to the end_turn it causes" || no "interrupt: $(trk sesn_e '.stop_reason, .interrupt_sent_at')"
@@ -84,7 +82,7 @@ echo "$out" | grep -q "stopped needing input: requires_action 1" && ok "report s
 $DA send alpha-build "next task" --label again --asked "t" --session sesn_e >/dev/null 2>&1
 [ "$(trk sesn_e .status)" = running ] && [ "$(trk sesn_e .interrupt_sent_at)" = null ] && ok "sending a new task clears the interrupt mark" || no "send: $(trk sesn_e '.status, .interrupt_sent_at')"
 
-# watch prints the recovered reason (the poller sleeps 30 s between reads, so the two run side by side)
+# the poller sleeps 30 s between reads, so the two run side by side
 cat > "$FAKE/events.sesn_w" <<'EOF'
 {"id":"sevt_4","type":"session.status_idle","processed_at":"2026-10-30T10:20:00Z","stop_reason":{"type":"end_turn"}}
 EOF

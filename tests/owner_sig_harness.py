@@ -1,31 +1,5 @@
-"""The test seam of lib/owner_sig.py's sign() and accept(): what a test injects, always by function argument (an owner_sig.SignContext), never by an
-environment variable. There is no QARGI_OWNER_KEYGEN or any other variable that names the key tool, a terminal or a root.
-
-  context(**fields)              a SignContext with test values: this checkout as both tool roots, a terminal, no member run, the real
-                                 key tool (system_keygen()), no qargi directory, this user, output to a StringIO; FIELDS override any
-                                 of them. The caller's environment is sign()'s own argument (environ=), as it is for every caller
-  software_key(dir, passphrase=PASSPHRASE, name="owner")
-                                 a software ssh-ed25519 test key made by the real ssh-keygen in DIR (encrypted unless PASSPHRASE is ""),
-                                 mode 0600: (private path, public line)
-  decrypted_copy(path, dest, passphrase=PASSPHRASE)   an unencrypted copy of a test key (the stand-in signs with it)
-  sk_stub(dir, name, vector_key)  an OpenSSH private key file for one of the sk keys of tests/fixtures/owner-sig/vectors.json: the public
-                                 key of the vector and a key handle of random bytes, as `ssh-keygen -t ed25519-sk` writes one. No device
-                                 can use it; the stand-in answers with the fixed vector instead
-  StandIn(dir)                   a stand-in key tool. `-Y sign` is recorded (arguments, environment, directory and its mode, whether
-                                 stdin is a terminal, the key and payload files it was given, the display file's text at that moment)
-                                 and then answered as configured: answer(TEXT) writes TEXT as the signature, twin(PATH) signs for real
-                                 with the real ssh-keygen and the unencrypted key PATH, fail(N) exits N, nothing() writes no signature.
-                                 Every other use (`-Y verify`) runs the real ssh-keygen with the same arguments.
-  plain_sign(dir, key, namespace, payload, name="payload")
-                                 the owner's laptop: the real `ssh-keygen -Y sign -f KEY -n NAMESPACE DIR/NAME` over PAYLOAD written to
-                                 the file DIR/NAME, run as a person runs it there (no qargi code, no agent: a minimal environment); the
-                                 bytes of the DIR/NAME.sig it wrote, which accept() takes in
-  signers(root, lines)           the snapshot (owner_sig.read_signers) of an owner signers file with LINES, below a scratch root
-  in_pty(fn, typed=(), timeout=30) -> (result, transcript)
-                                 runs FN() in a child on a new pseudo-terminal (its stdin, stdout, stderr and controlling terminal), types
-                                 each (WAIT, TEXT) of TYPED once WAIT has appeared in what the terminal showed, and returns FN's result
-                                 (JSON) or its OwnerSigError code, with the bytes the terminal showed
-Test keys are made in temporary directories and removed with them; no agent, no ~/.ssh and no device is used."""
+"""Test seam of lib/owner_sig.py sign() and accept(): injected by function argument only, never by an environment variable.
+Test keys live in temporary directories; no agent, no ~/.ssh, no device."""
 import base64
 import io
 import json
@@ -36,15 +10,56 @@ import shutil
 import subprocess
 import sys
 import time
+import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.realpath(os.path.join(HERE, ".."))
 sys.path.insert(0, os.path.join(REPO, "lib"))
-import owner_sig as O  # noqa: E402
+import owner_sig as O
 
 PASSPHRASE = "owner test passphrase"
-REAL_KEYGEN = O.system_keygen()
-KEYGEN_ENV = {"PATH": "/usr/bin:/bin", "LANG": "C", "LC_ALL": "C", "TZ": "UTC"}     # no agent, no askpass: the tests' own key tool runs
+
+
+def owner_uid_mapped(text=None):
+    """Is uid 0 mapped in this user namespace? True when that cannot be told. TEXT: a uid_map."""
+    try:
+        if text is None:
+            with open("/proc/self/uid_map") as f:
+                text = f.read()
+        rows = [[int(n) for n in line.split()] for line in text.splitlines()]
+        return not rows or any(inside <= 0 < inside + count for inside, _, count in rows)
+    except (OSError, ValueError):
+        return True
+
+
+def unusable(tools=None, mapped=None):
+    """Why a signature-tool case cannot run here, or None: only keygen-unsafe or git-unsafe with uid 0 unmapped skips."""
+    if (owner_uid_mapped() if mapped is None else mapped):
+        return None
+    for tool in tools or (O.system_keygen, O.system_git):
+        try:
+            tool()
+        except O.OwnerSigError as e:
+            if e.code in ("keygen-unsafe", "git-unsafe"):
+                return "the owner's signature tools are refused here, for uid 0 is not mapped in this user namespace: %s" % e
+    return None
+
+
+UNUSABLE = unusable()
+needs_owner_tools = unittest.skipIf(UNUSABLE, UNUSABLE)
+
+
+def _real(tool, name):
+    """The tool the product takes; where it refuses one, the path by name, so a product case still meets the refusal."""
+    try:
+        return tool()
+    except O.OwnerSigError:
+        return "/usr/bin/" + name
+
+
+REAL_KEYGEN = _real(O.system_keygen, "ssh-keygen")
+REAL_GIT = _real(O.system_git, "git")
+KEYGEN_ENV = {"PATH": "/usr/bin:/bin", "LANG": "C", "LC_ALL": "C", "TZ": "UTC"}  # no agent, no askpass
 
 
 def context(**fields):
@@ -80,9 +95,8 @@ def _sstr(b):
 
 
 def sk_stub(directory, name, vector_key):
-    """VECTOR_KEY: an entry of vectors.json's keys (type, public, application)."""
     blob = base64.b64decode(vector_key["public"].split()[1])
-    fields = blob[4 + int.from_bytes(blob[:4], "big"):]                # the key blob without its type string
+    fields = blob[4 + int.from_bytes(blob[:4], "big"):]
     check = os.urandom(4)
     private = (check + check + _sstr(vector_key["type"].encode("ascii")) + fields + bytes([0x05]) + _sstr(os.urandom(64))
                + _sstr(b"") + _sstr(b"owner test sk key"))
@@ -170,7 +184,6 @@ class StandIn:
         return self._set()
 
     def record(self):
-        """The record of the last `-Y sign`, or None when the stand-in was not asked to sign."""
         try:
             with open(self.record_path) as f:
                 return json.load(f)
@@ -194,7 +207,6 @@ def plain_sign(directory, key, namespace, payload, name="payload"):
 
 
 def signers(root, lines):
-    """A snapshot of LINES as the home owner signers file below ROOT (a scratch directory of this user, mode 0755 down to the file)."""
     home = os.path.join(root, "qargi-home")
     os.makedirs(home, exist_ok=True)
     os.chmod(root, 0o755)
@@ -207,11 +219,10 @@ def signers(root, lines):
 
 
 def in_pty(fn, typed=(), timeout=30):
-    """(result, transcript) of FN run in a child on a new pseudo-terminal, as the module's header says. RESULT is {"ok": FN()} or
-    {"code": the OwnerSigError code, "error": its text} or {"crash": text}."""
+    """(result, transcript) of FN in a child on a new pty; result is {"ok"}, {"code", "error"} or {"crash"}."""
     r, w = os.pipe()
     pid, fd = pty.fork()
-    if pid == 0:                                               # the child: a session leader whose controlling terminal is the pty
+    if pid == 0:
         status = 0
         try:
             os.close(r)
@@ -219,10 +230,10 @@ def in_pty(fn, typed=(), timeout=30):
                 out = {"ok": fn()}
             except O.OwnerSigError as e:
                 out = {"code": e.code, "error": str(e)}
-            except BaseException as e:                         # noqa: BLE001 (reported to the parent, which fails the test)
+            except BaseException as e:
                 out = {"crash": "%s: %s" % (type(e).__name__, e)}
             os.write(w, json.dumps(out).encode("utf-8"))
-        except BaseException:                                  # noqa: BLE001
+        except BaseException:
             status = 1
         finally:
             os._exit(status)
@@ -238,7 +249,7 @@ def in_pty(fn, typed=(), timeout=30):
             if ready:
                 try:
                     chunk = os.read(fd, 4096)
-                except OSError:                                # EIO: the child closed its side
+                except OSError:  # EIO: the child closed its side
                     chunk = b""
                 if not chunk:
                     break
@@ -260,3 +271,9 @@ def in_pty(fn, typed=(), timeout=30):
         data += b
     os.close(r)
     return (json.loads(data.decode("utf-8")) if data else {"crash": "no result"}), transcript.decode("utf-8", "replace")
+
+
+if __name__ == "__main__":
+    if not UNUSABLE:
+        sys.exit(1)
+    print("skip: " + UNUSABLE)

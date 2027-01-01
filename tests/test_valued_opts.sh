@@ -1,10 +1,6 @@
 #!/usr/bin/env bash
-# A valued option given as the last word ends the command with exit 2 and "OPT needs a value": it never hangs and never
-# dies on an unbound variable. The options come from the parsers themselves: every `--opt) need_val` branch of every
-# lib/*.sh option loop is run as the last word of the verbs that script serves (SCRIPTS below), and a branch that reads
-# its value without need_val, or a script with valued options that SCRIPTS does not name, fails the test.
-# The same holds for the other usage errors: an unknown option and a missing argument end with exit 2.
-# Run: tests/test_valued_opts.sh
+# A valued option given as the last word ends the command with exit 2 and "OPT needs a value". The options come from the parsers themselves: every
+# `--opt) need_val` branch of lib/*.sh.
 set -u
 cd "$(dirname "$0")/.." || exit 1
 # shellcheck source=hermetic.sh
@@ -16,7 +12,7 @@ T=$(mktemp -d -p "$HERMETIC"); export TMPDIR=$T
 mkdir -p "$QARGI_CONF/projects" "$QARGI_STATE"
 echo '{}' > "$QARGI_CONF/projects/demo.json"   # verbs that look the project up before they read their options
 
-# run_last "verb words" OPTION: prints the output and exit status of the command with OPTION as its last word
+# "verb words" OPTION: prints the output and exit status of the command with OPTION as its last word
 run_last() {
   local out rc
   # shellcheck disable=SC2086
@@ -28,8 +24,7 @@ needs_value() { # "verb words" OPTION: true when the command ends with exit 2 an
   [ "${res%%$'\n'*}" = 2 ] && grep -q -- "$2 needs a value" <<<"${res#*$'\n'}" && ! grep -q 'unbound variable' <<<"$res"
 }
 
-# script -> the verbs (with their positional words) that reach its option loops. An option is tested against every verb
-# of its script and passes when one of them reports that it needs a value.
+# script -> the verbs (with their positional words) that reach its option loops; an option passes when one of them reports that it needs a value
 declare -A SCRIPTS=(
   [agent.sh]="agent for build|agent add forge|agent list|agent models"
   [canon.sh]="canon check demo|canon plan demo|canon apply demo|canon seed-role demo|canon promote demo"
@@ -37,7 +32,7 @@ declare -A SCRIPTS=(
   [feature.sh]="feature start x|feature list x|feature merge x y"
   [hook.sh]="hook session-start"
   [lead.sh]="lead grant demo|lead status demo|lead revoke demo"
-  [local.sh]="local prepare|local clean|local list|local verify|local run|local report x"
+  [local.sh]="local prepare|local clean|local list|local verify|local run|local report x|local close x"
   [memory.sh]="memory copy a b|memory split a b|memory merge a b|memory lint memstore_x|memory get memstore_x /a.md|memory init repo|memory move /a.md"
   [packs.sh]="skill list|skill new x|skill import x|tool list|tool import x|packs render|packs check"
   [project.sh]="project init demo|project new demo|project attach|project adopt demo|project link demo|project unlink demo|project set demo a b|project profile check demo"
@@ -49,9 +44,11 @@ declare -A SCRIPTS=(
   [changelog.sh]="changelog renumber"
   [upstream.sh]="upstream status|upstream review|upstream sync"
   [backlog.sh]="backlog list|backlog done x"
+  [push_request.sh]="push-request feature x|push-request develop x|push-request answer|push-request looked develop"
   [ref.sh]="ref record"
-  [review.sh]="review apply x|review widen x"
+  [review.sh]="review apply x|review widen x|review done x"
   [session.sh]="start x|send x|track x|status|stop x|close x"
+  [suite.sh]="suite quiet"
   [supervise.sh]="supervise nudge x|supervise tick"
   [team.sh]="team brief demo t"
   [tierwrite.sh]="memory init repo|memory move /a.md"

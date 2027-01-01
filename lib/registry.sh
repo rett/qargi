@@ -1,19 +1,5 @@
 #!/usr/bin/env bash
-# qargi registry verbs: init, list, show, remove.
-# Usage: registry.sh init --location cloud --deployment ID [--name N] [--no-session] --asked "..."
-#        registry.sh init --location cloud --deployment ID [--budget CENTS] --model M --effort E --asked "..." [--approved "..."]
-#                         (changes the existing agent's model/effort; shows the change first)
-#        registry.sh init --location cloud --provision --name N [--model M] [--effort E] [--apt "pkg ..."]
-#                         [--networking unrestricted|limited] --asked "..." [--approved "..."]
-#                         (creates new resources through provision.sh; without --approved it only prints the plan)
-#        registry.sh init --location local --agent FILE [--name N] [--model M] [--effort E]
-#        registry.sh list [--reconcile]
-#        registry.sh show NAME [--reconcile]
-#        registry.sh remove NAME
-#        registry.sh budget NAME CENTS --asked "..."   (change the spend ceiling of the instance's deployment)
-#        registry.sh refresh-prompt NAME [--if-stale] --asked "..." [--plan TOKEN --approved "..."]   (rebuild the agent's prompt from the current contract;
-#                         --if-stale does nothing when the prompt rendered now has the hash recorded at the last refresh)
-#        registry.sh normalize NAME --asked "..." [--approved "..."]   (rename an instance's resources to <project>-<role>, -environment, -memory, -reference, <project>-deployment-<role>)
+# The verbs of `qargi instances`: registry.sh init|list|show|remove|budget|refresh-prompt|normalize.
 . "$(dirname "$0")/lib.sh"
 
 verb=${1:-}; shift || true
@@ -57,6 +43,7 @@ init_cloud() {
   local d name rec run sid pj
   d=$(ant beta:deployments retrieve --deployment-id "$DEP" 2>/dev/null) || die "cannot read deployment $DEP"
   [ "$(jq -r '.archived_at' <<<"$d")" = null ] || die "deployment is archived"
+  name=${NAME:-$(slug "$(jq -r '.name' <<<"$d")")}; need_repo_url "${name%%-*}" "instances init"
   local ag aid aver cur_m cur_e new_m new_e
   if [ -n "$BUDGET" ]; then
     ant beta:deployments update --deployment-id "$DEP" \
@@ -71,7 +58,7 @@ init_cloud() {
   new_m=${MODEL:-$cur_m}; new_e=${EFFORT:-$cur_e}
   if [ "$new_m" != "$cur_m" ] || { [ -n "$EFFORT" ] && [ "$new_e" != "$cur_e" ]; }; then
     echo "PLAN: agent $aid v$aver: model $cur_m -> $new_m, effort $cur_e -> $new_e (creates a new agent version and re-points the deployment)"
-    pj=${NAME:-$(slug "$(jq -r .name <<<"$d")")}; pj=${pj%%-*}; valid_project "$pj" || pj=cloud   # the project of the instance this makes (its name is checked below, after the plan)
+    pj=${NAME:-$(slug "$(jq -r .name <<<"$d")")}; pj=${pj%%-*}; valid_project "$pj" || pj=cloud   # the name is checked below, after the plan
     ptok=$(printf '%s' "$aid|$aver|$new_m|$new_e" | plan_token --basis "agent:name" --verb "instances init" --target "$pj:$aid")
     [ -n "$APPROVED" ] || { echo "plan token: $ptok   (re-run with --plan $ptok --approved \"<the user's go-ahead>\" to apply; nothing changed)"; return 0; }
     need_plan "$ptok"; audit_log agent-update "$aid $cur_m->$new_m $cur_e->$new_e"
@@ -81,7 +68,6 @@ init_cloud() {
     ag=$(ant beta:agents retrieve --agent-id "$aid" 2>/dev/null)
     echo "agent updated to v$(jq -r .version <<<"$ag"); deployment now pins v$(jq -r .agent.version <<<"$d")"
   fi
-  name=${NAME:-$(slug "$(jq -r '.name' <<<"$d")")}
   [ -n "$name" ] || usage_die "empty instance name; pass --name"
   split_instance "$name"
   rec=$(jq -n --argjson d "$d" --argjson ag "$ag" --arg t "$(now)" '{
@@ -133,7 +119,6 @@ init_local() {
   echo "registered local instance: $name"
 }
 
-# What the recorded prompt hash says about one instance, offline (see prompt_state in lib.sh).
 prompt_report() {
   local n=$1 st at
   st=$(prompt_state "$n")
@@ -141,11 +126,12 @@ prompt_report() {
   case $st in
     current) echo "PROMPT: current (matches the prompt rendered at $at)";;
     stale*) echo "STALE: the prompt rendered now differs from the one pushed at $at (${st#stale }); qargi instances refresh-prompt $n --asked \"...\" shows what changes";;
-    unknown) echo "PROMPT: unknown (no hash recorded; the next refresh-prompt records one)";;
+    unknown) echo "PROMPT: not compared (no hash recorded; the next refresh-prompt records one)";;
+    unrendered) echo "PROMPT: not compared (the prompt cannot be rendered now; a hash was recorded at $at)";;
+    none) [ "$(jq -r --arg n "$n" '.[$n].location' "$REG")" != cloud ] || echo "PROMPT: not compared (no prompt can be rendered for this name: it is not PROJECT-ROLE, or the role is gone)";;
   esac
 }
 
-# Staleness checks for one cloud instance; prints findings.
 stale_checks() {
   local n=$1 i a latest dep
   i=$(inst_get "$n") || exit 1
@@ -252,13 +238,14 @@ budget_set() {
 refresh_prompt() {
   local n=$1 i aid ag cur new aver ptok nv members='' newm='' mdiff='' id cv
   local -a mflag=()
-  if [ -n "$IFSTALE" ]; then   # offline: compare the hash recorded at the last refresh with the prompt rendered now
+  if [ -n "$IFSTALE" ]; then
     inst_get "$n" >/dev/null || exit 1
     case $(prompt_state "$n") in
       current) echo "the prompt of $n is unchanged since it was last rendered (hash matches); nothing done"
         [ "${n#*-}" != lead ] || echo "  (a lead's pinned member versions are checked against the cloud only by refresh-prompt without --if-stale)"
         return 0;;
       unknown) echo "no prompt hash is recorded for $n; checking the cloud";;
+      unrendered) echo "the prompt of $n cannot be rendered now, so it was not compared with the recorded hash";;
       none) die "refresh-prompt applies to cloud instances";;
       *) echo "the prompt of $n changed since it was last rendered; planning the refresh";;
     esac
@@ -267,12 +254,12 @@ refresh_prompt() {
   i=$(inst_get "$n") || exit 1
   [ "$(jq -r .location <<<"$i")" = cloud ] || die "refresh-prompt applies to cloud instances"
   split_instance "$n"; aid=$(jq -r .agent.id <<<"$i")
-  # the prompt is rendered before any cloud call: one that cannot be rendered (an addendum that cannot be read) is never pushed in part
+  # before any cloud call: a prompt that cannot be rendered is never pushed in part
   new=$(agent_prompt "$ROLE" "$PROJECT") || die "could not render the system prompt of $ROLE (a contract addendum of the project's cloud runtime cannot be read?); nothing was sent"
   ant_ok
   ag=$(ant beta:agents retrieve --agent-id "$aid" </dev/null 2>/dev/null) || die "cannot read the agent"
   aver=$(jq -r .version <<<"$ag"); cur=$(jq -r '.system // ""' <<<"$ag")
-  if [ "$ROLE" = lead ]; then   # a lead pins its members by version: point it at their current versions
+  if [ "$ROLE" = lead ]; then   # a lead pins its members by version
     members=$(jq -c '[.multiagent.agents[]? | {id, version}]' <<<"$ag")
     for id in $(jq -r '.[].id' <<<"$members"); do
       cv=$(ant beta:agents retrieve --agent-id "$id" </dev/null 2>/dev/null | jq -r '.version // empty')
@@ -282,7 +269,7 @@ refresh_prompt() {
     newm=$(jq -sc '.' <<<"$newm")
     [ "$members" = "$newm" ] || mdiff=1
   fi
-  [ "$cur" != "$new" ] || prompt_record "$n"   # the cloud has the prompt rendered now: remember its hash
+  [ "$cur" != "$new" ] || prompt_record "$n" || fail "the prompt of $n is current, but its hash could not be recorded in $REG"
   [ "$cur" != "$new" ] || [ -n "$mdiff" ] || { echo "the prompt of $aid v$aver is current"; return 0; }
   echo "PLAN: update $aid v$aver ($PROJECT/$ROLE) to the current contract and members; changes:"
   if [ "$cur" != "$new" ]; then
@@ -301,7 +288,7 @@ refresh_prompt() {
   ant beta:deployments update --deployment-id "$(jq -r .deployment_id <<<"$i")" --agent "$aid" </dev/null >/dev/null 2>&1 || die "agent updated but re-pointing the deployment failed"
   nv=$(ant beta:deployments retrieve --deployment-id "$(jq -r .deployment_id <<<"$i")" </dev/null 2>/dev/null | jq .agent.version)
   json_update "$REG" '.[$n].agent.version_pinned = $v' --arg n "$n" --argjson v "$nv" || fail "the prompt of $n was refreshed, but the pinned agent version could not be recorded in $REG"
-  prompt_record "$n"
+  prompt_record "$n" || fail "the prompt of $n was refreshed, but its hash could not be recorded in $REG"
   echo "prompt refreshed$([ -z "$mdiff" ] || echo ", members re-pointed"); the deployment now pins agent v$nv"
 }
 
@@ -316,9 +303,9 @@ case $verb in
       *) usage_die "init needs --location local|cloud";;
     esac;;
   list)
-    ps=$(for n in $(jq -r 'keys[]' "$REG"); do printf '%s\t%s\n' "$n" "$(prompt_state "$n")"; done | jq -Rn '[inputs | split("\t") | {(.[0]): .[1]}] | add // {}')
+    ps=$(while IFS= read -r n <&3; do printf '%s\t%s\n' "$n" "$(prompt_state "$n")"; done 3< <(jq -r 'keys[]' "$REG") | jq -Rn '[inputs | split("\t") | {(.[0]): .[1]}] | add // {}')
     jq -r --argjson ps "$ps" 'to_entries[] | "\(.key)\t\(.value.location)\t" +
-        (if .value.location=="cloud" then "agent v\(.value.agent.version_pinned) \(.value.agent.model // "?")/\(.value.agent.effort // "?")\tenv \(.value.environment_id)" + (if (($ps[.key] // "") | startswith("stale")) then "  prompt STALE" else "" end)
+        (if .value.location=="cloud" then "agent v\(.value.agent.version_pinned) \(.value.agent.model // "?")/\(.value.agent.effort // "?")\tenv \(.value.environment_id)" + (($ps[.key] // "") | if startswith("stale") then "  prompt STALE" elif . == "current" then "" else "  prompt not compared" end)
          else "model \(.value.local.model)/\(.value.local.effort // "default")\t\(.value.local.agent_file)" end)' "$REG" | column -t -s "$(printf '\t')"
     echo "-- active sessions --"
     jq -r 'to_entries[] | select(.value.closed_at==null) | "\(.key)\t\(.value.instance)\t\(.value.status)\tlabel=\(.value.label // "-")\tcost=\(.value.list_cost // "-")\tcollected=\(.value.outputs_collected)\treview=\(.value.review_state)"' "$TRK" | column -t -s "$(printf '\t')"

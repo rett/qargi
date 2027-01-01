@@ -3,12 +3,12 @@
 selection by tier (a list of words is shell-quoted into one line), and the reading of workflow files without a YAML library: the job
 ids and the name: line of each job, and the findings of the scan (unmatched jobs; unknown names, which are never counted as unmatched).
 Run: python3 tests/test_gates.py"""
-import hermetic  # noqa: F401  (first: scrubs the caller's environment)
+import hermetic  # first: scrubs the caller's environment
 import json, os, subprocess, sys, tempfile, unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "lib"))
-import gates  # noqa: E402
+import gates
 
 
 def G(name="test", command="make test", tier="feature"):
@@ -46,7 +46,6 @@ class Validation(unittest.TestCase):
 
 
 class CiAnswers(unittest.TestCase):
-    """gates[].ci_jobs and the answer ci.not_gates: lists of job names or ids."""
     def test_valid(self):
         self.assertEqual(gates.problems([dict(G(), ci_jobs=["Unit tests", "unit-linux"])]), [])
         self.assertEqual(gates.ci_problems(None), [])
@@ -65,15 +64,14 @@ class CiAnswers(unittest.TestCase):
 
 
 class CoveredBy(unittest.TestCase):
-    """covered_by on a feature gate names a release gate."""
     def test_valid(self):
         self.assertEqual(gates.problems([dict(G("lint"), covered_by="ci"), G("ci", tier="release")]), [])
-        self.assertEqual(gates.problems([G("ci", tier="release"), dict(G("lint"), covered_by="ci")]), [])   # the order does not matter
+        self.assertEqual(gates.problems([G("ci", tier="release"), dict(G("lint"), covered_by="ci")]), [])
 
     def test_a_name_that_is_no_release_gate_is_refused(self):
-        for gs in ([dict(G("lint"), covered_by="ci")],                                              # no such gate
-                   [dict(G("lint"), covered_by="unit"), G("unit")],                                 # a feature gate
-                   [dict(G("lint"), covered_by="lint"), G("ci", tier="release")],                   # itself
+        for gs in ([dict(G("lint"), covered_by="ci")],
+                   [dict(G("lint"), covered_by="unit"), G("unit")],
+                   [dict(G("lint"), covered_by="lint"), G("ci", tier="release")],
                    [dict(G("lint"), covered_by=5), G("ci", tier="release")],
                    [dict(G("lint"), covered_by=["ci"]), G("ci", tier="release")],
                    [dict(G("lint"), covered_by=None), G("ci", tier="release")]):
@@ -94,7 +92,7 @@ class Selection(unittest.TestCase):
     def test_tiers_and_order(self):
         gs = [G("a"), G("b", tier="release"), G("c", ["make", "two words"])]
         self.assertEqual([g["name"] for g in gates.select(gs, ["feature"])], ["a", "c"])
-        self.assertEqual([g["name"] for g in gates.select(gs, ["feature", "release"])], ["a", "c", "b"])   # the feature tier, then the release tier
+        self.assertEqual([g["name"] for g in gates.select(gs, ["feature", "release"])], ["a", "c", "b"])
         self.assertEqual(gates.select(gs, ["feature"])[1]["command"], "make 'two words'")
 
 
@@ -158,7 +156,6 @@ class Scan(Trees, unittest.TestCase):
         self.assertEqual(bad, 1)
 
     def test_a_tree_whose_path_holds_pattern_characters_is_read_as_a_literal_path(self):
-        # glob.glob(os.path.join(tree, ...)) took the "[sq]*odd" of the path for a pattern: no workflow was found and the scan said nothing
         top = tempfile.mkdtemp(dir=os.environ["TMPDIR"])
         self.addCleanup(lambda: subprocess.run(["rm", "-rf", top]))
         d = os.path.join(top, "[sq]*odd")
@@ -189,7 +186,6 @@ class Scan(Trees, unittest.TestCase):
 
 
 class ScanListed(Trees, unittest.TestCase):
-    """ci_jobs and ci.not_gates in the scan."""
     WF = "jobs:\n  lint:\n    runs-on: x\n  unit-linux:\n    runs-on: x\n  unit-mac:\n    name: Unit (mac)\n  publish:\n    runs-on: x\n  all:\n    name: All checks\n"
 
     def test_a_job_in_ci_jobs_is_covered_not_unmatched(self):
@@ -223,6 +219,17 @@ class ScanListed(Trees, unittest.TestCase):
         d = tempfile.mkdtemp(dir=os.environ["TMPDIR"])
         self.addCleanup(lambda: subprocess.run(["rm", "-rf", d]))
         self.assertEqual(gates.scan([dict(G(), ci_jobs=["x"])], d, ["y"]), ([], 0))
+
+
+class Usage(Trees, unittest.TestCase):
+    def test_the_text_says_what_select_and_scan_print(self):
+        text = " ".join(gates.__doc__.split())
+        gs = [dict(G("lint"), covered_by="all"), dict(G("all", tier="release"), ci_jobs=["gone"])]
+        keys = list(gates.select(gs, ["feature"])[0])
+        self.assertIn("{%s}, covered_by only for a gate that declares it" % ", ".join(keys[:-1]), text)
+        self.assertEqual(keys[-1], "covered_by")
+        self.assertEqual(gates.scan(gs, self.tree({}), ["gone-too"]), ([], 0))
+        self.assertIn("not reported when there is no workflow file, or when a workflow or a job name cannot be read", text)
 
 
 class Cli(unittest.TestCase):
@@ -274,9 +281,7 @@ class Cli(unittest.TestCase):
         self.assertIn("ci.not_gates", p.stderr)
 
 
-# ---- the coordinator label (QARGI_ACTOR): the form, and the narrowing of a session that carries one --------------------------------------------
-# What a coordinator may run, written out here on purpose and independently of lib/commands.py ACTOR_VERBS: the test compares the two, so a verb that is
-# added or moved in the table without this list changing fails. Every other verb of the table of commands is refused (the lead runs it).
+# What a coordinator may run, written out on purpose apart from lib/commands.py ACTOR_VERBS: the test compares the two.
 COORD_ALLOWED = {
     "project": "template show list validate profile", "agent": "list models for", "role": "list show prompt card check", "feature": "list status verify",
     "marshal": "status check handoff", "upstream": "status review", "campaign": "show check log", "backlog": "graph list", "flow": "plan", "history": "", "suite": "status", "release": "plan status",
@@ -289,12 +294,11 @@ COORD_ALLOWED = {
 }
 LABEL = "lead-1:coord:alpha:1"
 sys.path.insert(0, ROOT + "/lib")
-import commands as C  # noqa: E402
-import help as H  # noqa: E402
+import commands as C
+import help as H
 
 
 def gate(argv, label=LABEL):
-    """(exit status, standard error) of the narrowing for one command line, with QARGI_ACTOR set to label (None: unset)."""
     import contextlib, io
     saved = os.environ.pop("QARGI_ACTOR", None)
     if label is not None:
@@ -326,7 +330,7 @@ class ActorLabelForm(unittest.TestCase):
                     long_lead + ":coord:alpha:1", "lead:coord:alpha:١", "léad:coord:alpha:1"):
             self.assertIsNone(H.actor_parse(bad), repr(bad))
         self.assertEqual(len(long_lead + ":coord:alpha:1"), 132)
-        self.assertEqual(H.actor_parse("a" * 114 + ":coord:alpha:1"), ("a" * 114, "alpha", "1"))   # 128 characters: the longest
+        self.assertEqual(H.actor_parse("a" * 114 + ":coord:alpha:1"), ("a" * 114, "alpha", "1"))
         self.assertIsNone(H.actor_parse("a" * 115 + ":coord:alpha:1"))
 
     def test_unset_and_empty_are_no_label(self):
@@ -345,8 +349,8 @@ class ActorLabelForm(unittest.TestCase):
     def test_help_hooks_and_a_bare_area_pass_the_gate(self):
         for argv in (["feature", "--help"], ["feature", "finish", "--help"], ["hook", "tool-use"], ["feature"], ["nosuch", "x"], []):
             self.assertEqual(gate(argv), (0, ""), argv)
-        self.assertEqual(gate(["hook", "tool-use"], "junk")[0], 0)      # a run-event hook never fails, whatever the label
-        self.assertEqual(gate(["feature", "finish", "--help"], "junk")[0], 0)       # nor does a request for help
+        self.assertEqual(gate(["hook", "tool-use"], "junk")[0], 0)
+        self.assertEqual(gate(["feature", "finish", "--help"], "junk")[0], 0)
         self.assertEqual(gate(["feature", "list"], "junk")[0], 2)
 
 
@@ -370,8 +374,17 @@ class ActorVerbTable(unittest.TestCase):
             for o in opts:
                 self.assertIn(o, flags, (area, verb, o))
 
+    def test_the_one_form_of_history_that_writes_is_the_leads(self):
+        for argv in (["history"], ["history", "--kind", "review"], ["history", "show", "0123"], ["history", "stats", "--json"], ["history", "--project", "repair"], ["history", "--project", "repair", "show"]):
+            self.assertEqual(gate(argv), (0, ""), argv)
+        for argv in (["history", "repair"], ["history", "--project", "acme", "repair"], ["history", "--", "repair"], ["history", "--json", "repair"]):
+            rc, err = gate(argv)
+            self.assertEqual(rc, 2, argv)
+            self.assertIn("a coordinator does not run history repair;", err)
+        for (area, _), words in C.ACTOR_WORDS.items():
+            self.assertLessEqual(set(words), set(C.COMMANDS[area]["usage"][0][1]))
+
     def test_role_card_is_a_coordinator_verb_that_narrows_nothing(self):
-        """`role card ROLE` only prints (nothing is written, no remote asked), so a coordinator may run it, with its options, and it names nothing the label narrows."""
         self.assertEqual(C.ACTOR_VERBS[("role", "card")], "")
         self.assertTrue(any("role card" in para for para in C.TOPICS["coordinator"][1]))
         for argv in (["role", "card", "build"], ["role", "card", "review", "--json"], ["role", "card", "build", "--run", "/x"]):
@@ -379,7 +392,6 @@ class ActorVerbTable(unittest.TestCase):
         self.assertEqual(gate(["role", "card", "build"], None), (0, ""))
 
     def test_owner_signers_status_is_a_coordinator_verb_that_narrows_nothing(self):
-        """owner signers status only reads the owner signers file (no file written, no audit line, no key asked for), so a coordinator may run it, with its options."""
         self.assertEqual(C.ACTOR_VERBS[("owner", "signers")], "")
         self.assertTrue(any("owner signers status" in para for para in C.TOPICS["coordinator"][1]))
         for argv in (["owner", "signers", "status"], ["owner", "signers", "status", "--json"], ["owner", "signers", "status", "--project", "acme"]):
@@ -423,16 +435,13 @@ class ActorVerbTable(unittest.TestCase):
                           (["local", "clean", "--orphans"], "--orphans"), (["local", "clean", "/x", "--yes"], "--yes"),
                           (["doctor", "--push"], "--push"), (["feature", "status", "alpha", "--push=origin"], "--push"),
                           (["packs", "outdated", "--online"], "--online"), (["packs", "outdated", "alpha", "--online"], "--online"),
-                          (["packs", "check", "alpha", "--archive-unmanaged"], "--archive-unmanaged")):   # its plan moves checkout files: the lead's
+                          (["packs", "check", "alpha", "--archive-unmanaged"], "--archive-unmanaged")):
             rc, err = gate(argv)
             self.assertEqual(rc, 2, argv)
             self.assertIn(why, err)
             self.assertIn("the lead runs it", err)
 
     def test_the_label_is_not_an_identity_the_verbs_compare(self):
-        # nothing of the marshal, the leases or the approvals reads it: only help.py (the gate and its parser), lib.sh (actor_label) and local.sh (the run's record) name it,
-        # and lane.py, which reads it only to name the holder in the lane record and the waiters' files, for display: the holder check compares pid and start token, never the label;
-        # owner_sig.py, release.sh and release_sign.py name it only to refuse owner signing when it is set (a coordinator session never signs with an owner key: fail closed), never to compare it
         import glob
         users = []
         for f in glob.glob(os.path.join(glob.escape(ROOT), "lib", "*")):
@@ -441,7 +450,8 @@ class ActorVerbTable(unittest.TestCase):
                     if "QARGI_ACTOR" in h.read():
                         users.append(os.path.basename(f))
         users.sort()
-        self.assertEqual(users, ["commands.py", "help.py", "lane.py", "lib.sh", "local.sh", "owner_sig.py", "release.sh", "release_sign.py"])
+        # beside the gate and the run's record: lane.py only displays it; owner_sig.py, prefs.py, release.sh and release_sign.py only refuse when it is set
+        self.assertEqual(users, ["commands.py", "help.py", "lane.py", "lib.sh", "local.sh", "owner_sig.py", "prefs.py", "release.sh", "release_sign.py"])
 
 
 def _read(rel):
@@ -450,7 +460,6 @@ def _read(rel):
 
 
 def _main_of(rel):
-    """The source of the function main of a python file of the tool, and its syntax tree."""
     import ast
     src = _read(rel)
     for node in ast.parse(src).body:
@@ -460,7 +469,6 @@ def _main_of(rel):
 
 
 def _argparse_choices(rel, dest):
-    """The choices of the positional argument DEST that main of a python file declares (parser.add_argument(DEST, choices=...))."""
     import ast
     for call in ast.walk(_main_of(rel)[1]):
         if (isinstance(call, ast.Call) and isinstance(call.func, ast.Attribute) and call.func.attr == "add_argument" and call.args
@@ -472,29 +480,26 @@ def _argparse_choices(rel, dest):
 
 
 def _dispatched(area, verb):
-    """The subcommands the script of AREA VERB dispatches on, read from its source: the words it runs, so a table entry that names none of them fails."""
     import re
-    if (area, verb) == ("owner", "signers"):       # lib/owner_sig.py main: if argv[:2] != ["signers", "status"]: usage
+    if (area, verb) == ("owner", "signers"):
         return set(re.findall(r'\["signers", "([a-z][a-z-]*)"\]', _main_of("lib/owner_sig.py")[0]))
-    if (area, verb) == ("project", "profile"):     # lib/project.sh, the case profile): [ "${1:-}" = check ] || usage_die
+    if (area, verb) == ("project", "profile"):
         m = re.search(r"\n  profile\)\n(.*?)\n  [^ \n].*?\)", _read("lib/project.sh"), re.S)
         assert m, "no profile) case in lib/project.sh"
         return set(re.findall(r'\[ "\$\{1:-\}" = ([a-z][a-z-]*) \]', m.group(1)))
-    if (area, verb) == ("backlog", "graph"):       # lib/backlog.sh hands graph to lib/backlog_graph.py, whose first positional is the subcommand
+    if (area, verb) == ("backlog", "graph"):
         return _argparse_choices("lib/backlog_graph.py", "command")
-    if (area, verb) == ("flow", "plan"):           # lib/run_plan.py: qargi flow plan ACTION FILE
+    if (area, verb) == ("flow", "plan"):
         return _argparse_choices("lib/run_plan.py", "action")
     raise AssertionError("no reader of the dispatch of %s %s: add one here" % (area, verb))
 
 
 class ActorSubverbTable(unittest.TestCase):
-    """A verb of the coordinator table that dispatches on the word after it (lib/commands.py ACTOR_SUBVERBS) is allowed only with the listed
-    subcommands: any other is refused as an unlisted verb is, so a write subcommand added later is the lead's until it is listed."""
 
     def test_every_entry_names_a_subcommand_its_script_dispatches_on(self):
         self.assertTrue(C.ACTOR_SUBVERBS)
         for (area, verb), subs in C.ACTOR_SUBVERBS.items():
-            self.assertEqual(C.ACTOR_VERBS.get((area, verb)), "", (area, verb))     # an allowed verb that narrows nothing else
+            self.assertEqual(C.ACTOR_VERBS.get((area, verb)), "", (area, verb))
             self.assertIsInstance(subs, tuple, (area, verb))
             self.assertTrue(subs, (area, verb))
             have = _dispatched(area, verb)
@@ -502,11 +507,10 @@ class ActorSubverbTable(unittest.TestCase):
             for s in subs:
                 self.assertIn(s, have, (area, verb, s))
             declared = C.COMMANDS[area]["verbs"][verb]["args"][0][1]
-            if isinstance(declared, tuple):                                             # the table of commands lists the words too
+            if isinstance(declared, tuple):
                 self.assertLessEqual(set(subs), set(declared), (area, verb))
 
     def test_every_allowed_verb_that_takes_a_subcommand_is_an_entry(self):
-        """An allowed verb whose first argument is a subcommand or an action (a fixed word) must say which of them a coordinator may run."""
         for (area, verb) in C.ACTOR_VERBS:
             if not verb:
                 continue
@@ -527,10 +531,9 @@ class ActorSubverbTable(unittest.TestCase):
                      ["owner", "signers", "--json"], ["owner", "signers", ""], ["owner", "signers", "bogus", "status"]):
             self.assertEqual(gate(argv)[0], 2, argv)
         self.assertIn('a coordinator does not run owner signers "";', gate(["owner", "signers", ""])[1])
-        self.assertEqual(gate(["owner", "signers", "bogus"], None), (0, ""))        # no label: nothing is narrowed
+        self.assertEqual(gate(["owner", "signers", "bogus"], None), (0, ""))
 
     def test_no_subcommand_is_let_through(self):
-        """With no word after the verb the script prints its usage, as with a command line with no verb."""
         for key in C.ACTOR_SUBVERBS:
             self.assertEqual(gate(list(key)), (0, ""), key)
 
@@ -548,7 +551,6 @@ class ActorSubverbTable(unittest.TestCase):
 
 
 class ActorFeatureNarrowing(unittest.TestCase):
-    """A local or review verb that names a run is refused when the run's base is not the label's feature; a feature verb that names a feature, for another feature."""
 
     @classmethod
     def setUpClass(cls):
@@ -583,14 +585,14 @@ class ActorFeatureNarrowing(unittest.TestCase):
             self.assertIn("feature beta", err)
             self.assertIn("this coordinator's feature is alpha", err)
             self.assertIn("the lead runs it", err)
-        self.assertEqual(gate(["feature", "list"]), (0, ""))                       # it names no feature
+        self.assertEqual(gate(["feature", "list"]), (0, ""))
         self.assertEqual(gate(["feature", "status", "beta"], "lead-1:coord:beta:3"), (0, ""))
-        self.assertEqual(gate(["feature", "status", "--project", "p", "alpha"]), (0, ""))   # an option's value is no feature name
+        self.assertEqual(gate(["feature", "status", "--project", "p", "alpha"]), (0, ""))
         self.assertEqual(gate(["feature", "status", "--project", "alpha", "beta"])[0], 2)
 
     def test_an_undeclared_option_fails_closed(self):
-        # feature.sh reads --purpose with a value and --keep and --resolved without, and the table of verify declares none of them (--plan it declares since
-        # verify.environment: a waiver needs it): without this the gate read alpha, the verb ran beta
+        # feature.sh reads --purpose with a value and --keep and --resolved without, and verify declares none of them:
+        # a gate that let them pass would read alpha where the verb runs beta
         for line in (["feature", "verify", "--purpose", "alpha", "beta"], ["feature", "verify", "--keep", "alpha", "beta"], ["feature", "status", "--purpose", "alpha", "beta"],
                      ["feature", "verify", "--purpose=x", "alpha"], ["feature", "verify", "alpha", "--bogus"], ["feature", "verify", "-x", "alpha"], ["feature", "verify", "--", "alpha"]):
             rc, err = gate(line)
@@ -613,7 +615,7 @@ class ActorFeatureNarrowing(unittest.TestCase):
             self.assertIn("feature/alpha", err)
             self.assertIn("the lead runs it", err)
         self.assertEqual(gate(base + ["--base", "feature/alpha", "--base", "develop"])[0], 2)   # the last --base would win: every one is checked
-        self.assertEqual(gate(base), (0, ""))                                      # no base: the verb refuses it itself
+        self.assertEqual(gate(base), (0, ""))
 
     def test_a_local_verb_that_names_a_run(self):
         a, b, c = (self.runs[n] for n in ("qargi.aaaaaa", "qargi.bbbbbb", "qargi.cccccc"))
@@ -628,12 +630,12 @@ class ActorFeatureNarrowing(unittest.TestCase):
         self.assertEqual(gate(["local", "verify", "--saved", "qargi.aaaaaa"]), (0, ""))
         self.assertEqual(gate(["local", "verify", "--saved", "qargi.bbbbbb"])[0], 2)
         self.assertEqual(gate(["local", "verify", "--saved=qargi.bbbbbb"])[0], 2)
-        self.assertEqual(gate(["local", "run", a, "--task", b, "--dry-run"]), (0, ""))   # --task's value is a file, not a run
+        self.assertEqual(gate(["local", "run", a, "--task", b, "--dry-run"]), (0, ""))
         self.assertEqual(gate(["local", "verify", "--mine"]), (0, ""))
         self.assertEqual(gate(["local", "list"]), (0, ""))
         self.assertEqual(gate(["local", "list", "--scratch", b]), (0, ""))
         self.assertEqual(gate(["local", "verify", a], "lead-2:coord:beta:1")[0], 2)
-        self.assertEqual(gate(["local", "verify", b], "lead-2:coord:beta:1"), (0, ""))   # feature-scoped: any coordinator of the feature, a predecessor's run too
+        self.assertEqual(gate(["local", "verify", b], "lead-2:coord:beta:1"), (0, ""))
 
     def test_review_check_reads_a_run_by_its_out_or_the_run(self):
         a, b = self.runs["qargi.aaaaaa"], self.runs["qargi.bbbbbb"]
@@ -641,11 +643,11 @@ class ActorFeatureNarrowing(unittest.TestCase):
         self.assertEqual(gate(["review", "check", a]), (0, ""))
         self.assertEqual(gate(["review", "check", b + "/out"])[0], 2)
         self.assertEqual(gate(["review", "check", b])[0], 2)
-        self.assertEqual(gate(["review", "check", os.path.join(self.d, "loose", "out")]), (0, ""))   # an output no run of the registry owns: it only reads it
+        self.assertEqual(gate(["review", "check", os.path.join(self.d, "loose", "out")]), (0, ""))
         self.assertEqual(gate(["review", "check", "--allow-empty", a + "/out"]), (0, ""))
 
     def test_an_empty_word_names_nothing_and_is_refused(self):
-        # lib/local.sh clean skips an empty word and cleans the next one; the gate read "" as realpath(""), the current directory: inside run A, clean "" B passed
+        # clean skips an empty word and cleans the next; realpath("") is the current directory, which the gate must not take it for
         a, b = self.runs["qargi.aaaaaa"], self.runs["qargi.bbbbbb"]
         cwd = os.getcwd()
         os.chdir(a)
@@ -656,12 +658,12 @@ class ActorFeatureNarrowing(unittest.TestCase):
                 self.assertEqual(rc, 2, line)
                 self.assertIn("with an empty word", err)
                 self.assertIn("the lead runs it", err)
-            self.assertEqual(gate(["local", "clean", "."]), (0, ""))          # the current directory, named, is run A: its base is the label's feature
-            self.assertEqual(gate(["local", "clean", "", a])[0], 2)           # refused even when every other word is the label's own
+            self.assertEqual(gate(["local", "clean", "."]), (0, ""))
+            self.assertEqual(gate(["local", "clean", "", a])[0], 2)
             self.assertEqual(gate(["local", "clean", b])[0], 2)
         finally:
             os.chdir(cwd)
-        self.assertEqual(gate(["local", "list", ""]), (0, ""))              # a verb that names nothing is not narrowed here: it reads its own words
+        self.assertEqual(gate(["local", "list", ""]), (0, ""))
 
     def test_every_positional_is_checked(self):
         a, b = self.runs["qargi.aaaaaa"], self.runs["qargi.bbbbbb"]
@@ -675,32 +677,31 @@ class ActorFeatureNarrowing(unittest.TestCase):
 
     def test_the_run_of_local_run_and_verify_is_the_first_word(self):
         a, b = self.runs["qargi.aaaaaa"], self.runs["qargi.bbbbbb"]
-        rc, err = gate(["local", "run", "--timeout", b, a])               # the script takes $1, --timeout, as the run: the gate read a, the word after the option's value
+        rc, err = gate(["local", "run", "--timeout", b, a])               # the script takes $1, --timeout, as the run
         self.assertEqual(rc, 2)
         self.assertIn("not its first word", err)
         for verb in ("run", "verify"):
             self.assertEqual(gate(["local", verb, "--bogus", a])[0], 2, verb)
             self.assertEqual(gate(["local", verb, a]), (0, ""), verb)
         self.assertEqual(gate(["local", "run", a, "--timeout", "5"]), (0, ""))
-        self.assertEqual(gate(["local", "run", "--timeout", "5", a])[0], 2)   # fail closed: the script reads --timeout as the run, whatever follows
+        self.assertEqual(gate(["local", "run", "--timeout", "5", a])[0], 2)
         self.assertEqual(gate(["local", "verify", "--saved", "qargi.aaaaaa"]), (0, ""))
         self.assertEqual(gate(["local", "verify", "--mine"]), (0, ""))
-        self.assertEqual(gate(["local", "run", "--json", a]), (0, ""))        # bin/qargi takes --json out before the script runs, so a is its first word
+        self.assertEqual(gate(["local", "run", "--json", a]), (0, ""))
         self.assertEqual(gate(["local", "run", "--json", "--timeout", b, a])[0], 2)
 
     def test_json_is_the_dispatchers_option_and_passes_on_a_narrowed_verb(self):
-        # bin/qargi runs the call again without --json (lib/jsonplan.py), so the gate runs twice: with it and without
+        # bin/qargi runs the call again without --json (lib/jsonplan.py), so the gate runs twice
         a, b = self.runs["qargi.aaaaaa"], self.runs["qargi.bbbbbb"]
         for line in (["feature", "status", "alpha", "--json"], ["feature", "status", "--json", "alpha"], ["feature", "verify", "alpha", "--json"], ["local", "verify", a, "--json"],
                      ["review", "check", a + "/out", "--json"], ["local", "clean", a, "--json"]):
             self.assertEqual(gate(line), (0, ""), line)
         for line in (["feature", "status", "beta", "--json"], ["local", "verify", b, "--json"], ["feature", "status", "alpha", "--json", "--bogus"]):
             self.assertEqual(gate(line)[0], 2, line)
-        self.assertEqual(gate(["marshal", "status", "alpha", "--json"]), (0, ""))   # a verb that declares --json keeps its own
+        self.assertEqual(gate(["marshal", "status", "alpha", "--json"]), (0, ""))
 
     def test_a_copy_of_a_run_is_read_by_its_id_as_review_sh_does(self):
-        # review check resolves a directory it does not find in the registry by its basename (reg_id) and renews the lease of that run's feature: a copy of run B, elsewhere,
-        # holds B's id
+        # review check finds a run by the directory's basename (reg_id) and renews that feature's lease, so a copy must be gated too
         b = self.runs["qargi.bbbbbb"]
         for sub in ("copy1", "copy2"):
             os.makedirs(os.path.join(self.d, sub, "qargi.bbbbbb", "out"))
@@ -713,9 +714,9 @@ class ActorFeatureNarrowing(unittest.TestCase):
                 self.assertIn("based on feature/beta", err)
             self.assertEqual(gate(["review", "check", os.path.join(self.d, sub, "qargi.aaaaaa", "out")]), (0, ""))
             self.assertEqual(gate(["local", "verify", c])[0], 2)
-        self.assertEqual(gate(["review", "check", os.path.join(self.d, "loose", "out")]), (0, ""))   # a name that is no run id stays a plain output
+        self.assertEqual(gate(["review", "check", os.path.join(self.d, "loose", "out")]), (0, ""))
         os.makedirs(os.path.join(self.d, "copy3", "qargi.zzzzzz", "out"))
-        self.assertEqual(gate(["review", "check", os.path.join(self.d, "copy3", "qargi.zzzzzz", "out")]), (0, ""))   # an id the registry does not hold: no run of this lead
+        self.assertEqual(gate(["review", "check", os.path.join(self.d, "copy3", "qargi.zzzzzz", "out")]), (0, ""))
         self.assertIn(b, self.runs.values())
 
     def test_no_registry_means_no_known_run(self):
@@ -728,7 +729,6 @@ class ActorFeatureNarrowing(unittest.TestCase):
 
 
 def check(argv, label=LABEL):
-    """(exit status, standard error) of the narrowing at the point of use (help.py actor-check) with QARGI_ACTOR set to label (None: unset)."""
     import contextlib, io
     saved = os.environ.pop("QARGI_ACTOR", None)
     if label is not None:
@@ -745,7 +745,6 @@ def check(argv, label=LABEL):
 
 
 class ActorCheckAtThePointOfUse(unittest.TestCase):
-    """What the scripts ask once they have resolved their target (lib.sh actor_check): one parse, the label's feature, the same message family as the gate."""
 
     def test_unset_and_empty_go_on_whatever_the_value(self):
         for label in (None, ""):
@@ -779,7 +778,6 @@ class ActorCheckAtThePointOfUse(unittest.TestCase):
 
 
 class ActorLabelAndTheMemberGuard(unittest.TestCase):
-    """A member that sets QARGI_ACTOR gains nothing: the guard judges the command as it does without it."""
 
     def test_the_verdict_is_the_same_with_and_without_the_label(self):
         import guard

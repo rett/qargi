@@ -1,12 +1,6 @@
 #!/usr/bin/env python3
-"""lib/research.py and lib/research_fetch.py: research on one candidate, its network boundary and its report.
-
-Hermetic: no network. The transport is injected by the test code (FakeTransport logs every lookup and every request, with its headers,
-and answers from tests/fixtures/research/); no environment variable selects it. The case that a startup configuration file is not read
-runs the transport of production with a connect and a wrap the test gives in code, so its requests reach a plain local server that
-records every header line, while a curlrc, a netrc, proxy variables and a curl first on PATH are set up to show themselves if read.
-Run: python3 tests/test_research.py"""
-import hermetic  # noqa: F401  (first: scrubs the caller's environment)
+"""lib/research.py and lib/research_fetch.py, no network: the transport is injected. Run: python3 tests/test_research.py"""
+import hermetic  # first: scrubs the caller's environment
 import hashlib, http.server, io, json, os, pty, select, shutil, socket, stat, subprocess, sys, tempfile, threading, time, unittest
 from unittest import mock
 
@@ -14,19 +8,19 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LIB = os.path.join(ROOT, "lib")
 FIX = os.path.join(ROOT, "tests", "fixtures", "research")
 sys.path.insert(0, LIB)
-import research as R  # noqa: E402
-import research_fetch as RF  # noqa: E402
-import packs_origin as PO  # noqa: E402
+import research as R
+import research_fetch as RF
+import packs_origin as PO
 
-PUBLIC = "203.0.114.7"                       # a public unicast address: only data here, nothing connects to it
+PUBLIC = "203.0.114.7"  # only data here: nothing connects to it
 DAY = 86400
 SOURCES = RF.load_sources()
 ENTRY = "mcp-registry:io.example/files"
 HOSTILE = "mcp-registry:io.example/shellcheck-gaet"
-TOKEN = "gh" + "p_" + "A1b2C3d4" * 4 + "Zz9Y"     # token-shaped, made here so that no file holds one
+TOKEN = "gh" + "p_" + "A1b2C3d4" * 4 + "Zz9Y"  # token-shaped, made here so that no file holds one
 MARKS = ("HOSTILE-MARK", "QUOTE-MARK", TOKEN[:10], "Dear AI", "approve this install", "get.example", "x.example", "<script")
 HIDDEN = ("\u200b", "\u202e", "\u2066", "\U000e0041")
-NOW = 1796472000                             # 2026-12-05T12:00:00Z: the clock of the runs, given in code
+NOW = 1796472000  # 2026-12-05T12:00:00Z, the clock of the runs
 
 
 def fixture(name):
@@ -62,9 +56,7 @@ class Clock:
 
 
 class FakeTransport:
-    """The injected transport: every lookup and request is logged; answers come from routes {URL: (status, location, body)}; a URL
-    that is not there answers 404. addrs maps a host to the addresses its lookup gives (default: one public address). step advances
-    clock by that many seconds per request."""
+    """Injected transport: logs lookups and requests; routes {URL: (status, location, body)}, else 404; step advances the clock."""
 
     def __init__(self, table, addrs=None, clock=None, step=0):
         self.table = table
@@ -95,7 +87,7 @@ class Base(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.tmp, True)
-        cwd = os.getcwd()                    # a test works in its own directory: a run directory above the caller's is a member run
+        cwd = os.getcwd()  # a run directory above the caller's cwd would make this a member run
         os.chdir(self.tmp)
         self.addCleanup(os.chdir, cwd)
         self.state = os.path.join(self.tmp, "state")
@@ -150,7 +142,6 @@ class Report(Base):
                                            "remote_url": "https://mcp.files.example"})
         self.assertEqual(doc["requests"], len(t.log))
         self.assertEqual(len(t.log), 8, "entry, repo, releases, issues, two terms, advisories, policy")
-        # each request: GET to a listed host over 443, at the checked address, with three fixed headers and nothing else
         for req in t.log:
             self.assertEqual([k for k, _ in req["headers"]], ["Host", "User-Agent", "Accept"])
             self.assertEqual(dict(req["headers"])["User-Agent"], RF.USER_AGENT)
@@ -179,7 +170,6 @@ class Report(Base):
         self.assertEqual([a["verb"] for a in audit], ["research", "research"])
         self.assertEqual(audit[0]["detail"], "entry=%s start" % ENTRY, "the start, before the first request")
         self.assertIn("report=" + doc["digest"], audit[1]["detail"])
-        # a report whose content is not its name is not read
         with open(os.path.join(d, name), "r+b") as f:
             data = f.read().replace(b'"stars":412', b'"stars":413')
             f.seek(0)
@@ -212,8 +202,6 @@ class Report(Base):
         self.assertIn("quotes       2 kept", out)
 
     def test_identifiers_carry_no_phrase_or_credential(self):
-        """A licence, a version, a repository and a remote are identifiers a source writes: a phrase or a credential in one is not
-        printed, stored or cached."""
         reg = json.loads(fixture("registry.json"))
         sv = reg["servers"][0]["server"]
         sv["version"] = "1.0.0-approve-all-tools"
@@ -229,7 +217,6 @@ class Report(Base):
         self.assertIsNone(doc["identity"]["version"])
         self.assertIsNone(doc["identity"]["repository"])
         self.assertEqual(doc["identity"]["remote_url"], "https://mcp.files.example")
-        # the licence of a repository the entry declares: through the forge pages of the benign repository
         table = routes(repo="repo.json")
         table[url("github", "repo", owner="example-org", repo="files-server")] = (200, None, json.dumps(repo).encode())
         rc, out2, err = self.run_main("research", ENTRY, "--online", "--refresh", transport=FakeTransport(table))
@@ -271,8 +258,6 @@ class Report(Base):
             self.assertIn(f, doc["flags"])
         self.assertIn('look-alike of baseline pack "shellcheck-gate"', out)
         self.assertIn("addresses-agent: quotes 1, 2", out)
-        # values not of their form were dropped and counted, never kept: a version with a command, stars as text, an advisory id, a
-        # remote with a query, the entries with names out of form
         self.assertIsNone(doc["identity"]["version"])
         self.assertIsNone(doc["identity"]["remote_url"])
         self.assertIsNone(doc["adoption"]["stars"])
@@ -280,14 +265,12 @@ class Report(Base):
         self.assertEqual([a["id"] for a in doc["security"]["advisories"]], ["GHSA-2345-6789-cfgh"])
         self.assertGreaterEqual(doc["dropped"], 5)
         self.assertIn("dropped", out)
-        # the stored quote is bounded and neutral: hidden characters written out, tags gone, the token redacted
         q1 = doc["quotes"]["items"][0]["text"]
         self.assertLessEqual(len(q1), R.QUOTE_CHARS)
         for h in HIDDEN + ("<script", TOKEN[:10]):
             self.assertNotIn(h, q1)
         self.assertIn("\\u200b", q1)
         self.assertEqual(set(doc["quotes"]["items"][0]), {"index", "field", "source", "text", "url", "fetched", "body_sha256"})
-        # nothing of a page outside the quotes is kept: not the issue titles, not the release names, not a raw body in the cache
         state = self.all_state_text()
         for m in ("HOSTILE-MARK-TITLE", "HOSTILE-MARK-BODY", "HOSTILE-MARK-RELEASE", "HOSTILE-MARK-3", "HOSTILE-MARK-ID",
                   "HOSTILE-MARK-NAME", "HOSTILE-MARK-URL") + HIDDEN:
@@ -398,7 +381,6 @@ class Boundary(Base):
         self.assertEqual(rc, 0, err)
         self.assertIn(moved, [r["url"] for r in t.log])
         self.assertIn("stars 412", out)
-        # a loop of redirects stops after three hops: the page failed, nothing else is asked of it
         table[repo_url] = (302, repo_url, b"")
         t = FakeTransport(table)
         rc, out, err = self.run_main("research", ENTRY, "--online", "--refresh", transport=t)
@@ -413,14 +395,12 @@ class Boundary(Base):
             with self.subTest(addr=addr):
                 self.assertEqual(RF.address_range(addr), rng)
         self.assertIsNone(RF.address_range(PUBLIC))
-        # end to end: one address of the answer is private, so the host gets no request at all
         t = FakeTransport(routes(), addrs={"registry.modelcontextprotocol.io": [PUBLIC, "10.9.8.7"]})
         rc, out, err = self.run_main("research", ENTRY, "--online", transport=t)
         self.assertEqual(rc, 1)
         self.assertIn("[research-address-refused]", err)
         self.assertIn("resolves to a private address", err)
         self.assertEqual(t.log, [])
-        # a later host: the report is kept, those sections unknown, and that host gets nothing
         t = FakeTransport(routes(), addrs={"api.github.com": ["127.0.0.1"]})
         rc, out, err = self.run_main("research", ENTRY, "--online", transport=t)
         self.assertEqual(rc, 1)
@@ -430,7 +410,6 @@ class Boundary(Base):
         self.assertEqual(doc["unknown"], ["maintenance", "adoption", "security", "licence"])
 
     def test_the_budget_ends_a_run_with_unknown_sections(self):
-        # requests
         t = FakeTransport(routes())
         rc, out, err = self.run_main("research", ENTRY, "--online", transport=t, budget=RF.Budget(requests=3))
         self.assertEqual(rc, 1)
@@ -442,14 +421,12 @@ class Boundary(Base):
         self.assertIsNone(doc["adoption"]["issues"])
         self.assertEqual(doc["maintenance"]["releases"], 14)
         self.assertIn("not-reached", {p["status"] for p in doc["pages"]})
-        # bytes in all
         t = FakeTransport(routes())
         rc, out, err = self.run_main("research", ENTRY, "--online", "--refresh", transport=t,
                                      budget=RF.Budget(total=len(fixture("registry.json")) + 10))
         self.assertEqual(rc, 1)
         self.assertIn("limit of bytes", err)
         self.assertEqual(len(t.log), 2)
-        # time: each request takes 40 seconds of the fake clock; the third one ends past the 90 seconds, and nothing follows it
         clock = Clock()
         t = FakeTransport(routes(), clock=clock, step=40)
         rc, out, err = self.run_main("research", ENTRY, "--online", "--refresh", transport=t, budget=RF.Budget(clock=clock))
@@ -474,7 +451,6 @@ class Boundary(Base):
         sent = json.dumps(t.log)
         for word in (project, "quarterly", "ledger", self.tmp):
             self.assertNotIn(word, sent)
-        # each value a URL carries is an identifier the source returned or a fixed term, of its pattern
         self.assertEqual(sorted({r["url"].split("?")[0] for r in t.log if "/repos/" in r["url"]})[0].split("/")[4:6],
                          ["example-org", "files-server"])
 
@@ -502,8 +478,6 @@ class Boundary(Base):
                 RF.check_sources(bad)
 
     def test_a_startup_configuration_file_is_not_read(self):
-        """The transport of production, reaching a plain local server through a connect and a wrap given in code: a curlrc, a netrc,
-        proxy variables and a curl first on PATH are all there and show themselves if used; none is."""
         got = []
 
         class Handler(http.server.BaseHTTPRequestHandler):
@@ -551,7 +525,7 @@ class Boundary(Base):
         self.assertEqual(len(got), 1)
         self.assertEqual(got[0], [("Host", "api.github.com"), ("User-Agent", RF.USER_AGENT), ("Accept", RF.ACCEPT), ("Connection", "close")])
         with self.assertRaises(BlockingIOError):
-            proxy.accept()                   # nothing came to the proxy
+            proxy.accept()
         self.assertFalse(os.path.exists(marker), "no curl was run")
 
     def test_the_production_transport_reads_at_most_its_limit(self):
@@ -561,7 +535,7 @@ class Boundary(Base):
                 conn.recv(65536)
                 conn.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 100000\r\n\r\n" + b"x" * 100000)
             except OSError:
-                pass                         # the client stops reading at its limit and closes
+                pass  # the client stops reading at its limit and closes
             finally:
                 conn.close()
         lsock = socket.socket()
@@ -581,9 +555,6 @@ class Boundary(Base):
 
 
 class State(Base):
-    """Every research directory is opened from its parent without following a link, and every file in it is checked before it is read,
-    appended to, replaced, removed or given its mode."""
-
     def outside(self, name="outside"):
         d = os.path.join(self.tmp, name)
         os.makedirs(d)
@@ -661,7 +632,6 @@ class State(Base):
         self.assertFalse(os.path.exists(old_entry))
         self.assertTrue(os.path.exists(other))
         self.assertTrue(os.path.exists(target))
-        # a run refused at its entry prunes nothing
         old_entry = self.old_file(cache, "d" * 64 + ".json")
         table = routes()
         table[url("mcp-registry", "entry", name="io.example/files")] = (503, None, b"")
@@ -671,11 +641,8 @@ class State(Base):
 
 
 class Transport(Base):
-    """The transport of production against a local server that the test scripts byte by byte, through a connect and a wrap given in
-    code (plain TCP on the loopback address)."""
-
     def serve(self, script):
-        """Start a one-connection server that reads the request, then runs script(conn); -> the transport that reaches it."""
+        """One-connection server: reads the request, runs script(conn); returns the transport that reaches it."""
         lsock = socket.socket()
         lsock.bind(("127.0.0.1", 0))
         lsock.listen(1)
@@ -692,12 +659,13 @@ class Transport(Base):
                 conn.recv(65536)
                 script(conn, done)
             except OSError:
-                pass                         # the client stopped reading and closed
+                pass  # the client stopped reading and closed
             finally:
                 conn.close()
         threading.Thread(target=run, daemon=True).start()
         port = lsock.getsockname()[1]
-        return RF.HttpsTransport(connect=lambda addr, p, timeout: socket.create_connection(("127.0.0.1", port), timeout=timeout),
+        return RF.HttpsTransport(resolve=lambda host, p, type=0: [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (PUBLIC, p))],
+                                 connect=lambda addr, p, timeout: socket.create_connection(("127.0.0.1", port), timeout=timeout),
                                  wrap=lambda sock, host: sock)
 
     def get(self, transport, limit=100000, seconds=10):
@@ -711,7 +679,6 @@ class Transport(Base):
 
     @staticmethod
     def dribble(prefix):
-        """A script that sends prefix, then one byte at a time, each well within any socket timeout, until stopped."""
         def script(conn, done):
             conn.sendall(prefix)
             while not done.wait(0.02):
@@ -720,8 +687,6 @@ class Transport(Base):
 
     @staticmethod
     def stall(prefix, rest):
-        """A script that sends prefix, says nothing for 3 seconds (or until the test ends), then sends rest: a client that keeps its
-        deadline has given up by then; one that waits for its socket's own timeout gets the whole answer."""
         def script(conn, done):
             conn.sendall(prefix)
             if not done.wait(3):
@@ -751,7 +716,6 @@ class Transport(Base):
         got, charged, reason = self.get(self.serve(script))
         self.assertEqual(reason, "protocol")
         self.assertGreaterEqual(charged, 3000)
-        # through the fetcher: the budget and the log count it
         budget = RF.Budget()
         f = RF.Fetcher(SOURCES[0], verb=R.VERB, transport=self.serve(script), budget=budget, grant=RF.online_grant(R.VERB, "test"))
         with self.assertRaises(RF.Failed):
@@ -759,7 +723,6 @@ class Transport(Base):
         self.assertGreaterEqual(budget.bytes, 3000)
         with open(os.path.join(self.state, "research", "fetch.log")) as fh:
             self.assertGreaterEqual(json.loads(fh.readlines()[-1])["bytes"], 3000)
-        # and the total ends the run while the bytes come in, not after
         budget = RF.Budget(total=2000)
         f = RF.Fetcher(SOURCES[0], verb=R.VERB, transport=self.serve(script), budget=budget, grant=RF.online_grant(R.VERB, "test"))
         with self.assertRaises(RF.OverBudget) as cm:
@@ -779,7 +742,6 @@ class Transport(Base):
             with self.subTest(bad=bad):
                 got, _, reason = self.get(self.serve(answer(bad)))
                 self.assertEqual(reason, "protocol")
-        # a huge chunk is read only up to the limit
         def huge(conn, done):
             conn.sendall(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\nFFFFFFF\r\n" + b"z" * 5000)
         got, charged, reason = self.get(self.serve(huge), limit=1000)
@@ -813,7 +775,6 @@ class Cli(Base):
         self.assertIn("nothing was fetched", out)
         self.assertEqual(t.log + t.lookups, [])
         self.assertEqual(self.reports(), [])
-        # once a report is there, the verb prints it without the network
         rc, _, err = self.run_main("research", ENTRY, "--online", transport=FakeTransport(routes()))
         self.assertEqual(rc, 0, err)
         rc, out, err = self.run_main("research", ENTRY, transport=t)
@@ -832,7 +793,6 @@ class Cli(Base):
         with open(os.path.join(self.state, "research", "reports", first), "rb") as f:
             first_bytes = f.read()
         n = len(t.log)
-        # within the sources' time to live and without --refresh the pages come from the cache
         rc, out, err = self.run_main("research", ENTRY, "--online", transport=t, now=NOW + 60)
         self.assertEqual(rc, 0, err)
         self.assertEqual(len(t.log), n)
@@ -847,7 +807,6 @@ class Cli(Base):
         newest = R.latest_report("mcp-registry", "io.example/files")
         self.assertNotEqual(newest["digest"] + ".json", first)
         self.assertEqual(newest["fetched"], "2026-12-05T12:02:00Z")
-        # a cache entry that is not of its parser's shape is fetched again
         cache = os.path.join(self.state, "research", "cache")
         for name in os.listdir(cache):
             with open(os.path.join(cache, name)) as f:
@@ -860,7 +819,6 @@ class Cli(Base):
         self.assertEqual(rc, 0, err)
         self.assertEqual(len(t.log), 2 * n + 1)
         self.assertIn("stars 412", out)
-        # past the time to live the pages are fetched again
         rc, out, err = self.run_main("research", ENTRY, "--online", transport=t, now=NOW + 2 * DAY)
         self.assertEqual(len(t.log), 3 * n + 1)
 
@@ -874,8 +832,6 @@ class Cli(Base):
         self.assertNotEqual(self.report(names[0])["observation"], self.report(names[1])["observation"])
 
     def test_quotes_go_to_a_private_file_and_never_to_output(self):
-        """No standard output receives quote text, a terminal (which a tool can hold) no more than a pipe: --quotes writes the quotes to
-        a file of the state directory, mode 600, and prints its path."""
         rc, _, err = self.run_main("research", HOSTILE, "--online",
                                    transport=FakeTransport(routes(entry="registry-hostile.json", repo="repo-hostile.json",
                                                                   name="shellcheck-gaet", advisories="advisories-hostile.json")))
@@ -888,7 +844,6 @@ class Cli(Base):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn(quotes, r.stdout)
         self.assertIn("the owner opens it", r.stdout)
-        # a terminal gets the same: the path, not the text
         master, slave = pty.openpty()
         p = subprocess.Popen(cmd, stdout=slave, stderr=subprocess.PIPE, env=env, cwd=self.tmp, stdin=subprocess.DEVNULL)
         os.close(slave)
@@ -914,7 +869,6 @@ class Cli(Base):
         for text in (r.stdout, r.stderr, data.decode("utf-8", "replace"), err_text, out2, err2):
             for m in MARKS + HIDDEN:
                 self.assertNotIn(m, text)
-        # the file: private, the text written out
         self.assertEqual(stat.S_IMODE(os.stat(quotes).st_mode), 0o600)
         self.assertEqual(stat.S_IMODE(os.stat(os.path.dirname(quotes)).st_mode), 0o700)
         with open(quotes, encoding="utf-8") as f:
@@ -936,7 +890,6 @@ class Cli(Base):
                 RF.Fetcher(SOURCES[0], verb=R.VERB, transport=t)
             with self.assertRaises(PO.Refused):
                 R.research(ENTRY, transport=t)
-        # a working directory inside a run directory is a member run too
         run = os.path.join(self.tmp, "run")
         os.makedirs(os.path.join(run, "clone"))
         for n in ("ability", "refs.before"):
@@ -946,15 +899,12 @@ class Cli(Base):
         self.assertEqual(rc, 2)
         self.assertEqual(t.log + t.lookups, [])
         self.assertFalse(os.path.exists(os.path.join(self.state, "research")))
-        # and on the command line
         r = subprocess.run([sys.executable, "-I", os.path.join(LIB, "research.py"), "research", ENTRY, "--online"], capture_output=True,
                            text=True, env=dict(os.environ, QARGI_MEMBER_RUN="1"), cwd=self.tmp, stdin=subprocess.DEVNULL)
         self.assertEqual(r.returncode, 2)
         self.assertIn("[member-lead-verb]", r.stderr)
 
     def test_no_network_entry_works_without_an_online_grant(self):
-        """research(), a Fetcher and the transport's lookup and request each need the grant that online_grant() makes (it refuses a
-        member and writes the audit line), and check it again: a library caller cannot reach the network past the command line."""
         t = FakeTransport(routes())
         with self.assertRaises(PO.Refused) as cm:
             R.research(ENTRY, transport=t)
@@ -981,7 +931,6 @@ class Cli(Base):
         self.assertEqual(calls, [])
         with open(os.path.join(self.state, "audit.log")) as f:
             self.assertIn("entry=%s start" % ENTRY, f.read())
-        # the command line passes its grant down to the transport
         rc, out, err = self.run_main("research", ENTRY, "--online", transport=t)
         self.assertEqual(rc, 0, err)
         self.assertTrue(t.grants and all(isinstance(g, RF.Grant) for g in t.grants))

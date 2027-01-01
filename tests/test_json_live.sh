@@ -1,38 +1,24 @@
 #!/usr/bin/env bash
-# The live lint of the JSON kinds (lib/kinds): the real output of every pinned verb, on both backends of the marshal, is what its registry file
-# and the fixtures of tests/fixtures/json say. The static lint (tests/test_json_registry.py) compares files with files; this one runs the verbs.
-#   1. the page docs/reference/json-output.md says what each form of each verb writes, in the words of the registry files (a row for each form with
-#      its targets, and a row for each target of the vocabulary);
-#   2. the fixed scenario of tests/fixtures/json/scenario.sh (a local project, one with many features and a shared refs one, the clocks held) is run
-#      for real, and its output is what the golden files hold, byte for byte once the values of the machine are replaced (a new field in the code
-#      fails here until the registry and the golden files follow in the same change), and each output file validates against its registry file
-#      and has no field that the registry does not name;
-#   3. one world on the local backend and one on the refs backend (with the monotonic clock held): every verb of every pinned kind, with and without
-#      NAME and --no-write, prints exactly one valid document with no field the registry does not name; minutes_since_renewal is an integer;
-#      --no-write changes nothing; a refusal prints nothing on stdout and one valid qargi-refusal line whose exit is the exit status;
-#   4. with the remote of the refs backend unreachable: status exits 0 and says remote unchecked, check exits 3 with the coded line, and check
-#      --assume-unreachable-ok exits 0 and says unchecked;
-#   5. a verb whose stdout is a closed pipe exits non-zero, with no traceback.
-# check --json is called as a user calls it (no QARGI_NO_JSON_WRAP): the command table must leave it alone. A marshal verb refuses inside a run
-# directory of qargi, so this runs from the checkout, or from a copy of the tree that is not inside one.
-# Run: tests/test_json_live.sh
+# The real output of every pinned verb, on both marshal backends, against lib/kinds and the golden files of tests/fixtures/json.
+# check --json is called as a user calls it (no QARGI_NO_JSON_WRAP). Run: tests/test_json_live.sh
 set -u
 cd "$(dirname "$0")/.." || exit 1
-OUTER_TMP=${TMPDIR:-}      # the caller's: the scenario pads its scratch directory to a fixed length, so it must run under a short one
+ROOT=$PWD
+OUTER_TMP=${TMPDIR:-}      # the caller's TMPDIR: the scenario pads its scratch directory to a fixed length, so it must run under a short one
 # shellcheck source=hermetic.sh
 . tests/hermetic.sh
 T=$(mktemp -d); fail=0; DA=$PWD/bin/qargi; TOOL=$PWD
 trap 'jobs -p | xargs -r kill 2>/dev/null; rm -rf "$T" "$HERMETIC"' EXIT
 # shellcheck source=fixtures.sh
 . tests/fixtures.sh
+cd "$T" || exit 1   # not below the checkout: in a member's run directory the lead's verbs refuse
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.net GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.net
 export QARGI_PROJECT=app
 unset GIT_TERMINAL_PROMPT
 export TMPDIR=$T/tmp; mkdir -p "$TMPDIR"
 JK="python3 -I $TOOL/lib/jsonkind.py"
-KINDS=$(ls lib/kinds | sed -e '/^MANIFEST\.json$/d' -e 's/\.json$//')      # the manifest is no kind
+KINDS=$(ls "$ROOT/lib/kinds" | sed -e '/^MANIFEST\.json$/d' -e 's/\.json$//')
 
-# the field of an output that its registry file does not name (drift), one per line; the prefix of a refusal line is taken off
 cat > "$T/drift.py" <<'PY'
 import json, sys
 sys.path.insert(0, sys.argv[1] + "/lib")
@@ -67,11 +53,10 @@ walk(json.loads(text), shape, "$")
 print("\n".join(found))
 PY
 
-# kind_of FILE: the kind a raw output of the scenario is of, by its name
 kind_of() { case $(basename "$1") in status.*) echo qargi-marshal-status;; check.*) echo qargi-marshal-check;; handoff.*) echo qargi-handoff;; refusal.*) echo qargi-refusal;; esac; }
-# body_of KIND FILE: the document of a file (the contract line of a refusal without its prefix)
+
 body_of() { if [ "$1" = qargi-refusal ]; then sed 's/^qargi-refusal\/[0-9]* //' "$2"; else cat "$2"; fi; }
-# lint KIND FILE LABEL: FILE is one document of KIND, valid against the registry file, with no field the registry does not name; says why when not
+
 lint() {
   local kind=$1 f=$2 d
   [ -s "$f" ] || { echo "$3: no output"; return 1; }
@@ -83,23 +68,20 @@ lint() {
   [ -z "$d" ] || { echo "$3: fields the registry does not name: $(echo "$d" | tr '\n' ' ')"; return 1; }
 }
 
-# ================================================================ (1) the page says what each form writes, in the words of the registry
-PAGE=docs/reference/json-output.md
+PAGE="$ROOT/docs/reference/json-output.md"
 for k in $KINDS; do
   grep -qF -e "\`$k\`" "$PAGE" && ok "the page names $k" || no "the page does not name $k"
-  # a row | `KIND` | `FORM` | targets | for every form of the kind, and the registry's `forms` on the page for the kinds that have options
+  # the test wants a row | `KIND` | `FORM` | targets | per form
   while IFS=$'\t' read -r form cell; do
     grep -qxF -e "| \`$k\` | \`$form\` | $cell |" "$PAGE" && ok "the page has the row of $k: $form" || no "the page has no row '| \`$k\` | \`$form\` | $cell |'"
-  done < <(jq -r '.writes | to_entries[] | [.key, (if .value == "emitter" then "the document is printed by other verbs; what was written is theirs" elif (.value | length) == 0 then "nothing" else (.value | map("`" + .target + "`") | join(", ")) end)] | @tsv' "lib/kinds/$k.json")
+  done < <(jq -r '.writes | to_entries[] | [.key, (if .value == "emitter" then "the document is printed by other verbs; what was written is theirs" elif (.value | length) == 0 then "nothing" else (.value | map("`" + .target + "`") | join(", ")) end)] | @tsv' "$ROOT/lib/kinds/$k.json")
 done
 while IFS=$'\t' read -r target what; do
   grep -qxF -e "| \`$target\` | $what |" "$PAGE" && ok "the page has the row of the target $target" || no "the page has no row '| \`$target\` | $what |'"
-done < <(python3 -I -c 'import sys; sys.path.insert(0, "lib"); import jsonkind; print("\n".join("%s\t%s" % kv for kv in jsonkind.WRITE_TARGETS.items()))')
+done < <(TOOL=$TOOL python3 -I -c 'import sys; sys.path.insert(0, __import__("os").environ["TOOL"] + "/lib"); import jsonkind; print("\n".join("%s\t%s" % kv for kv in jsonkind.WRITE_TARGETS.items()))')
 
-# ================================================================ (2) the scenario: real output, byte for byte the golden files, and valid
-# the scratch directory of the scenario is padded to a fixed length by the test it runs in, so TMPDIR must be short enough for that
 if [ -n "$OUTER_TMP" ]; then export TMPDIR=$OUTER_TMP; else unset TMPDIR; fi
-out=$(python3 tests/test_json_registry.py --regen --check --tool "$TOOL" --keep-raw "$T/raw" 2>&1); rc=$?
+out=$(python3 "$ROOT/tests/test_json_registry.py" --regen --check --tool "$TOOL" --keep-raw "$T/raw" 2>&1); rc=$?
 export TMPDIR=$T/tmp
 [ "$rc" = 0 ] && ok "the scenario's output is what the golden files hold ($(echo "$out" | tail -1))" || no "the scenario differs from the golden files: $(echo "$out" | tail -8)"
 n=0
@@ -110,7 +92,6 @@ for f in "$T"/raw/*; do
 done
 [ "$n" = 24 ] && ok "the scenario printed the 24 documents of the four kinds" || no "the scenario printed $n files, not 24"
 
-# ================================================================ (3) the local backend
 NOW=1000000
 L0=$T/l
 mkdir -p "$L0/home" "$L0/c/projects" "$L0/s/features"
@@ -118,11 +99,11 @@ R=$L0/app; make_repo "$R"
 for n in f1 f2 f3; do git -C "$R" branch "feature/$n" develop; done
 git -C "$R" checkout -q -b parked
 jq -n --arg p "$R" '{schema:1, project:"app", methodology:"gitflow", repo:{url:"https://github.com/acme/app", path:$p, long_lived:["master","develop"]}, models:{provider:{local:"claude-code",cloud:"claude-platform"}}, test_command:"true"}' > "$L0/c/projects/app.json"
-# L ARGS...: qargi on the local project at the clock $NOW; stdout and stderr in $T/o and $T/e, the exit status kept in RC
+
 L() { env HOME="$L0/home" QARGI_CONF="$L0/c" QARGI_STATE="$L0/s" QARGI_MARSHAL_NOW="$NOW" QARGI_LEAD=op "$DA" "$@" >"$T/o" 2>"$T/e"; RC=$?; }
-# XE ARGS...: the same on machine a of the refs backend, with the monotonic clock $MONO
+
 XE() { env HOME="$T/m/a/home" QARGI_CONF="$T/m/a/c" QARGI_STATE="$T/m/a/s" QARGI_MARSHAL_NOW="$NOW" QARGI_MARSHAL_MONO="${MONO:-1000}" QARGI_REMOTE_TIMEOUT=2 QARGI_LEAD=op "$DA" "$@" >"$T/o" 2>"$T/e"; RC=$?; }
-# refusal CODE EXIT: the last call exited EXIT, wrote nothing to stdout, and has one valid contract line of CODE on stderr whose exit is the exit status
+# refusal CODE EXIT: nothing on stdout, one contract line of CODE on stderr whose exit is the exit status
 refusal() {
   local line
   [ "$RC" = "$2" ] || { echo "exit $RC, not $2"; return 1; }
@@ -134,7 +115,7 @@ refusal() {
   [ "$(jq -r '[.code, .exit] | @tsv' <<<"$line")" = "$(printf '%s\t%s' "$1" "$2")" ] || { echo "not code $1 exit $2: $line"; return 1; }
   ! grep -q '^Traceback' "$T/e" || { echo "a traceback"; return 1; }
 }
-# doc KIND LABEL: the last call exited 0 and its standard output is one valid document of KIND
+
 doc() { [ "$RC" = 0 ] || { echo "$2: exit $RC: $(head -c 300 "$T/e")"; return 1; }; lint "$1" "$T/o" "$2"; }
 
 L marshal claim f1 --as alice --goal "the goal" && [ "$RC" = 0 ] || no "setup: claim f1 ($RC): $(cat "$T/e")"
@@ -156,7 +137,6 @@ msg=$(doc qargi-handoff "handoff --json") && jq -e '.backend == "local" and .rem
 L marshal handoff f1 --json
 msg=$(doc qargi-handoff "handoff f1 --json") && ok "local: handoff NAME --json is valid" || no "local handoff f1: $msg"
 
-# --no-write: valid documents, remote not-asked on a backend that has a remote, and nothing in the state changes
 cp -a "$L0/s" "$T/s.before"
 for a in "status --all --json --no-write" "status f1 --json --no-write" "check f1 --as alice --json --no-write" "check --json --no-write"; do
   # shellcheck disable=SC2086  # the words of the call
@@ -165,7 +145,6 @@ for a in "status --all --json --no-write" "status f1 --json --no-write" "check f
 done
 diff -r "$T/s.before" "$L0/s" >/dev/null && ok "local: --no-write changed nothing in the state" || no "local: --no-write changed the state: $(diff -r "$T/s.before" "$L0/s" | head -5)"
 
-# refusals: a feature another live lead holds, and one that does not exist
 NOW=$((NOW + 10))
 L marshal check f1 --as bob --json
 msg=$(refusal marshal-feature-held 1) && ok "local: check --json on a feature another live lead holds is a refusal (marshal-feature-held, exit 1, no document)" || no "local held: $msg"
@@ -176,14 +155,12 @@ msg=$(refusal marshal-feature-unknown 1) && ok "local: status --json for a featu
 L marshal handoff nosuch --json
 msg=$(refusal marshal-feature-unknown 1) && ok "local: handoff --json for a feature that does not exist is marshal-feature-unknown, exit 1" || no "local handoff unknown: $msg"
 
-# a closed pipe
 for a in "status --all --json" "check --json" "handoff --json"; do
   # shellcheck disable=SC2086
   env HOME="$L0/home" QARGI_CONF="$L0/c" QARGI_STATE="$L0/s" QARGI_MARSHAL_NOW="$NOW" QARGI_LEAD=op "$DA" marshal $a >&- 2>"$T/e"; RC=$?
   [ "$RC" != 0 ] && ! grep -q '^Traceback' "$T/e" && ok "local: $a with stdout closed exits non-zero ($RC), no traceback" || no "local $a closed stdout: rc=$RC $(head -c 300 "$T/e")"
 done
 
-# ================================================================ (3b) the refs backend, the monotonic clock held
 ORIGIN=$T/origin.git
 make_origin "$ORIGIN"
 make_machine a
@@ -228,8 +205,6 @@ for a in "status --all --json" "check --json" "handoff --json"; do
   [ "$RC" != 0 ] && ! grep -q '^Traceback' "$T/e" && ok "refs: $a with stdout closed exits non-zero ($RC), no traceback" || no "refs $a closed stdout: rc=$RC $(head -c 300 "$T/e")"
 done
 
-# a machine that has enabled the shared records and not fetched since: a read that fetches nothing is refused with its own code (exit 1, not the exit 3 of
-# a fetch that failed), the contract line is the only output, and one fetching read answers
 make_machine b
 jq '.models = {provider: {local: "claude-code", cloud: "claude-platform"}}' "$T/m/b/c/projects/app.json" > "$T/p.tmp" && cp "$T/p.tmp" "$T/m/b/c/projects/app.json"
 XB() { env HOME="$T/m/b/home" QARGI_CONF="$T/m/b/c" QARGI_STATE="$T/m/b/s" QARGI_MARSHAL_NOW="$NOW" QARGI_MARSHAL_MONO=1600 QARGI_REMOTE_TIMEOUT=2 QARGI_LEAD=op "$DA" "$@" >"$T/o" 2>"$T/e"; RC=$?; }
@@ -245,7 +220,6 @@ msg=$(doc qargi-marshal-status "status --all --json (b, fetching)") \
   && jq -e '.remote == "checked" and .instance_state == "ok" and (.instance as $i | .features[] | select(.feature == "r1") | .lead.instance != $i)' "$T/o" >/dev/null \
   && ok "unfetched: a status that fetches answers (remote checked); the lead of r1 is of another instance than machine b" || no "unfetched, fetching status: ${msg:-$(head -c 300 "$T/o")}"
 
-# ================================================================ (4) the remote of the shared records cannot be reached
 mv "$ORIGIN" "$ORIGIN.gone"
 XE marshal status r1 --json
 msg=$(doc qargi-marshal-status "status r1 --json") && jq -e '.remote == "unchecked" and .backend == "refs"' "$T/o" >/dev/null \

@@ -1,8 +1,5 @@
 #!/usr/bin/env bash
-# How qargi degrades on a provider that cannot do something: a surface with no read-only barrier refuses read-only roles until
-# the project records `qargi provider accept`; a provider with no effort control drops effort; one that cannot override the model
-# per dispatch refuses a profile whose model is not the member's. Hermetic: a copy of the tool in a temporary root holds the
-# fake providers (the families nobarrier and nomodel), so the shipped descriptors are never changed. Offline. Run: tests/test_provider_degrade.sh
+# How qargi degrades on a provider that cannot do something: no read-only barrier, no effort control, no model override per dispatch.
 set -u
 cd "$(dirname "$0")/.." || exit 1
 # shellcheck source=hermetic.sh
@@ -16,17 +13,18 @@ unset QARGI_PROJECT
 mkdir -p "$HOME" "$T/c/projects" "$T/s" "$T/bin" "$FAKE"
 trap 'rm -rf "$T" "$HERMETIC"' EXIT
 
-# the tool, copied: the fake providers live in the copy only
+# the fake providers live in the copy only
 TOOL=$T/tool; mkdir -p "$TOOL"
-copy_tool "$SRC" "$TOOL"
+copy_tool "$SRC" "$TOOL"; no_managed_settings "$TOOL"
 DA=$TOOL/bin/qargi
-# nobarrier: no read-only barrier on either surface, no effort control. nomodel: claude, but the model cannot be set per dispatch on local.
-# Each is a family of two runtimes (NAME-local, NAME-cloud) built from the shipped claude-code and claude-platform (tests/fakeprov.sh).
+# nobarrier: no read-only barrier on either surface, no effort control. nomodel: the model cannot be set per dispatch on local. Each is a family of two
+# runtimes built from the shipped ones
 # shellcheck source=fakeprov.sh
 . tests/fakeprov.sh
+cd "$T" || exit 1   # not below the checkout: when that is a member's run directory, the verbs that are the lead's refuse
 NB='.capabilities.read_only_barrier |= (.value = "no" | .note = "nothing stops a write")'
-fake_family "$SRC" "$TOOL" nobarrier '.effort |= map_values(null)' "$NB" "$NB"
-fake_family "$SRC" "$TOOL" nomodel . '.capabilities.per_dispatch_model_override |= (.value = "no" | .note = "one model per agent")'
+fake_family "$TOOL" "$TOOL" nobarrier '.effort |= map_values(null)' "$NB" "$NB"
+fake_family "$TOOL" "$TOOL" nomodel . '.capabilities.per_dispatch_model_override |= (.value = "no" | .note = "one model per agent")'
 fam() { jq -nc --arg f "$1" '{local: ($f + "-local"), cloud: ($f + "-cloud")}'; }
 CLAUDE='{"local":"claude-code","cloud":"claude-platform"}'
 for r in nobarrier-local nobarrier-cloud nomodel-local; do python3 -I "$TOOL/lib/provider.py" check "$r" >/dev/null 2>&1 || bad=$r; done
@@ -66,7 +64,7 @@ tok=$(sed -n 's/^plan token: \([0-9a-f]*\).*/\1/p' <<<"$out")
 [ "$(acc)" = '{}' ] && ok "a refused apply records nothing" || no "recorded after a refusal: $(acc)"
 "${ACCEPT[@]}" --plan "$tok" --approved "go" >/dev/null 2>&1 && no "accepted without --asked" || ok "--asked is required"
 "$DA" provider accept nobarrier-cloud --surface cloud --project alpha --asked x >/dev/null 2>&1 && no "accepted without --no-barrier" || ok "--no-barrier is required"
-# a missing flag is a usage error: exit 2, as the manual page promises (it was 1)
+# a missing flag is a usage error: exit 2, as the manual page promises
 "${ACCEPT[@]}" --plan "$tok" --approved "go" >/dev/null 2>&1; rc=$?
 [ "$rc" = 2 ] && ok "a missing --asked exits 2" || no "missing --asked: rc=$rc"
 "$DA" provider accept nobarrier-cloud --surface cloud --project alpha --asked x >/dev/null 2>&1; rc=$?
@@ -95,11 +93,11 @@ out=$(rb claude-code local 2>&1); rc=$?
 { [ "$rc" = 0 ] && [ "$(grep -c 'partial read-only barrier' <<<"$out")" = 1 ]; } && ok "a partial barrier passes and prints its note once" || no "partial: rc=$rc $out"
 [ -z "$(rb claude-platform cloud --project gamma 2>&1)" ] && no "claude cloud passed with nothing accepted" || ok "claude on cloud is refused until accepted"
 
-# --- the four enforcement points: refused until accepted, each surface on its own
+# --- the enforcement points: refused until accepted, each surface on its own
 refused() { # name rc output: the exit was 2 and the message carries the accept command for the surface
   [ "$2" = 2 ] && grep -q "qargi provider accept $4 --surface $5 --no-barrier --project $6 --asked" <<<"$3" && ok "$1" || no "$1 (rc=$2: $3)"
 }
-# 1. qargi agent add: a member that only reviews is read-only, on the local surface
+# qargi agent add: a member that only reviews is read-only, on the local surface
 out=$("$DA" agent add judge --roles review --project alpha 2>&1); rc=$?
 refused "agent add: a reviewing member is refused where local has no barrier" "$rc" "$out" nobarrier-local local alpha
 { [ "$(jq '[(.projects // {})[] | keys[]] | index("judge") != null' "$T/c/agents.json")" = false ] && [ ! -e "$T/repo-alpha/.claude/agents/judge.md" ]; } && ok "and nothing was made" || no "judge was made"
@@ -134,7 +132,7 @@ mkdir -p "$T/scr"
 out=$("$DA" local prepare --repo "$T/repo-alpha" --base main --slug rv1 --scratch "$T/scr" --role review 2>&1); rc=$?
 refused "local prepare: a read-only role is refused where local has no barrier" "$rc" "$out" nobarrier-local local alpha
 [ -z "$(ls "$T/scr")" ] && ok "and no run directory was made" || no "run dir made: $(ls "$T/scr")"
-"$DA" local prepare --repo "$T/repo-alpha" --base main --slug b1 --scratch "$T/scr" --role build >/dev/null 2>&1 && ok "a write role prepares as before" || no "build prepare refused"
+"$DA" local prepare --done true --repo "$T/repo-alpha" --base main --slug b1 --scratch "$T/scr" --role build >/dev/null 2>&1 && ok "a write role prepares as before" || no "build prepare refused"
 out=$("$DA" local prepare --repo "$T/repo-gamma" --base main --slug rv2 --scratch "$T/scr" --role review 2>&1); rc=$?
 { [ "$rc" = 0 ] && grep -q 'partial read-only barrier on local' <<<"$out"; } && ok "claude local: prepare passes with the note" || no "claude prepare: rc=$rc $out"
 
@@ -156,10 +154,9 @@ out=$("$DA" local prepare --repo "$T/repo-alpha" --base main --slug rv3 --scratc
 { [ "$rc" = 0 ] && grep -q '^CLASS=read-only' <<<"$out"; } && ok "local accepted: prepare makes the read-only run" || no "prepare after accept: rc=$rc $out"
 [ "$(audit)" = 3 ] && ok "each acceptance left its audit line (the first section made one)" || no "audit count $(audit)"
 
-# --- the backstop: a read-only run's product is a report, never patches
-# (gamma is on claude: a partial local barrier passes, so a read-only run can be made; alpha accepted local above)
+# --- a read-only run's product is a report, never patches (gamma's partial local barrier passes, so a read-only run can be made)
 out=$("$DA" local prepare --repo "$T/repo-gamma" --base main --slug rep --scratch "$T/scr" --role review 2>/dev/null); RO=$(sed -n 's/^RUN=//p' <<<"$out")
-out=$("$DA" local prepare --repo "$T/repo-gamma" --base main --slug wr --scratch "$T/scr" --role build 2>/dev/null); WR=$(sed -n 's/^RUN=//p' <<<"$out")
+out=$("$DA" local prepare --done true --repo "$T/repo-gamma" --base main --slug wr --scratch "$T/scr" --role build 2>/dev/null); WR=$(sed -n 's/^RUN=//p' <<<"$out")
 printf '# Review\n\n## Findings\n\nnone\n' > "$RO/out/report.md"
 "$DA" local verify "$RO" >/dev/null 2>&1 && ok "verify passes a read-only run that returned a report" || no "verify of a report-only run"
 mkdir -p "$RO/out/patches" "$WR/out/patches"

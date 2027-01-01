@@ -1,0 +1,57 @@
+{
+  "schema": 1,
+  "version": 1,
+  "folder": "r",
+  "request_max": 4096,
+  "review_max": 65536,
+  "answer_max": 65536,
+  "answer_depth": 16,
+  "members_max": 2,
+  "name_max": 63,
+  "defaults": {"branch": "push/requests", "next": "push/develop-next", "result": "result", "owner_first": ["/.github/"]},
+  "requests": {
+    "feature": {"kind": "push-feature", "keys": ["version", "nonce", "kind", "branch", "old", "new"], "optional": []},
+    "develop": {"kind": "push-develop", "keys": ["version", "nonce", "kind", "branch", "old", "new", "head", "feature"], "optional": ["members"]}
+  },
+  "message": "Merge branch '%s' into develop",
+  "evidence": {"verb": "feature:finish-next"},
+  "answer_keys": ["v", "nonce", "project", "role", "request", "word", "detail", "branch", "new", "origin", "runs", "failed", "develop", "develop_read_at", "at"],
+  "states": {
+    "done": {"exit": 0, "is": "done"},
+    "refused": {"exit": 1, "is": "not done"},
+    "wait": {"exit": 3, "is": "not settled yet"},
+    "look": {"exit": 4, "is": "a person has to look first"}
+  },
+  "words": {
+    "pushed": {"finish": "land", "state": "done", "proves": "push", "repeat": "same", "meaning": "origin holds the commit", "next": "for a feature wait for run-passed (ask again with qargi push-request answer) before it is finished; for develop run qargi feature finish NAME, which brings develop here forward to the commit"},
+    "branch-deleted": {"state": "note", "meaning": "the merged feature branch was deleted at origin", "next": "nothing"},
+    "branch-kept": {"state": "note", "meaning": "the merged feature branch stays at origin", "next": "read the detail; the lead deletes nothing there"},
+    "run-started": {"state": "wait", "proves": "open", "repeat": "same", "meaning": "the run of the commit has begun", "next": "ask again later; never ask for a run"},
+    "run-passed": {"state": "done", "proves": "pass", "repeat": "same", "meaning": "the run of the commit passed", "next": "for a feature run qargi feature finish NAME, which makes the merge and requests it; for develop nothing is left"},
+    "malformed": {"finish": "anew", "state": "refused", "repeat": "new", "meaning": "the request does not have the form", "next": "tell the person who looks after the pushing program: the form and lib/push-request.json differ; when they agree, the same verb makes a new request"},
+    "not-supported": {"finish": "stuck", "state": "refused", "repeat": "never", "meaning": "the program does not take a request of this kind or version", "next": "tell the person who looks after the pushing program; this commit is not requested again"},
+    "tip-moved": {"finish": "anew", "state": "refused", "repeat": "new", "meaning": "the branch did not stand at the commit when it was collected", "next": "see that the ref the program collects stands at the commit to push, then the same verb makes a new request"},
+    "shape": {"finish": "drop", "state": "refused", "repeat": "new", "meaning": "the commits do not have the shape that the kind asks for", "next": "read the detail and mend the branch; a new commit is verified first, then the same verb makes a new request"},
+    "not-forward": {"finish": "drop", "state": "refused", "repeat": "new", "meaning": "the push would not only move the branch forward", "next": "bring what origin holds into the branch and verify it, never rewrite it; when only the old commit of the request was wrong, the same verb makes a new request"},
+    "scan": {"state": "refused", "repeat": "same", "meaning": "the scan of the commits did not pass", "next": "read the detail; when its cause is gone, send the same request again with the same verb", "details": {"secret-found": {"finish": "drop", "repeat": "new", "next": "take what was found out of the commits, on this branch only, and replace a secret that was real; verify and request the new commit"}, "name-found": {"finish": "drop", "repeat": "new", "next": "take the name that was found out of the commits, on this branch only; verify and request the new commit"}, "encoding": {"finish": "drop", "repeat": "new", "next": "mend the text that the detail speaks of; verify and request the new commit"}}},
+    "origin-moved": {"finish": "moved", "state": "refused", "repeat": "new", "meaning": "origin does not hold the old commit of the request", "next": "bring what origin holds into the repository; a branch that already contains it is requested again with the same verb, which makes a new request, any other is synced and verified first", "there": {"finish": "land", "state": "done", "proves": "push", "repeat": "new", "meaning": "origin holds the commit already, which counts as pushed", "next": "for develop bring develop here forward to the commit, nothing is left to send; for a feature the same verb makes a new request, whose answers say how the run of the commit went"}},
+    "owner-first": {"state": "refused", "repeat": "same", "meaning": "the commits change something that the owner has to send or allow first", "next": "tell the owner what the detail names; when they have sent or allowed it, send the same request again with the same verb"},
+    "no-run": {"state": "refused", "repeat": "same", "meaning": "no run of the commit was found", "next": "tell the person who looks after the pushing program, never ask for a run; then send the same request again with the same verb"},
+    "run-failed": {"finish": "look", "state": "refused", "proves": "failure", "repeat": "never", "meaning": "the run of the commit failed", "next": "find the failure, mend it on the feature, verify it and request the new commit; this commit stays failed, under every branch name",
+      "develop": "this merge stays failed and is not requested again: bring in what origin holds, so that refs/remotes/origin/develop shows whether it is there. If it is, mend the failure on a feature that contains it. If it is not, make the merge anew from a mended head; a feature that holds this one is made anew without it"},
+    "run-broken": {"state": "refused", "proves": "open", "repeat": "same", "meaning": "the run ended without a result of the tests", "next": "tell the person who looks after the pushing program, it says nothing about the commit; then send the same request again with the same verb"},
+    "run-waits": {"state": "wait", "proves": "open", "repeat": "same", "meaning": "the run of the commit has not ended", "next": "ask again later"},
+    "review-open": {"state": "wait", "repeat": "same", "meaning": "a review on the other side has not ended", "next": "ask again later; the lead has nothing to do for it"},
+    "develop-open": {"state": "wait", "repeat": "same", "meaning": "an earlier push of develop is not settled", "next": "wait until it is, then send the same request again"},
+    "unclear": {"state": "look", "repeat": "same", "meaning": "the program cannot tell whether origin took the commit", "next": "do not send it again: a person looks at origin first, then qargi push-request looked"},
+    "not-read": {"state": "wait", "repeat": "same", "meaning": "the program could not read something that it needs", "next": "send the same request again later, and tell the person who looks after the program when it stays so"},
+    "stopped": {"state": "wait", "repeat": "same", "meaning": "the program is stopped", "next": "tell the person who looks after it; send the same request again when it runs"}
+  },
+  "screen": {
+    "commits_max": 2000,
+    "file_max": 4194304,
+    "names": [".credentials.json", "active_config", ".git"],
+    "modes": {"120000": "a symbolic link", "160000": "a submodule"},
+    "text": [["sk-ant-", "api"], ["sk-ant-", "admin"], ["sk-ant-", "oat"], ["sk-ant-", "ort"], ["sk-ant-", "sid"], ["claudeAi", "Oauth"]]
+  }
+}

@@ -1,10 +1,8 @@
 #!/usr/bin/env bash
-# A member's draft taken into the library from its run: qargi skill|tool import --from-run RUN --path .qargi-drafts/..., and qargi tool lint [--draft].
-# Each run is prepared for real (qargi local prepare with a task block and its SCOPE), its clone commits the draft, its OUT holds the series, and the
-# lead's qargi review apply verifies and applies it: the lead's private state (the registry, the lifecycle, the apply record) is what the import reads.
-# Run: tests/test_run_draft.sh
+# qargi skill|tool import --from-run of a member's draft, and the draft lints, on really prepared runs. Run: tests/test_run_draft.sh
 set -u
 cd "$(dirname "$0")/.." || exit 1
+ROOT=$PWD
 # shellcheck source=hermetic.sh
 . tests/hermetic.sh
 # Lead-state fixtures use private modes and their own configured Git identities.
@@ -13,10 +11,11 @@ unset GIT_AUTHOR_NAME GIT_AUTHOR_EMAIL GIT_COMMITTER_NAME GIT_COMMITTER_EMAIL GI
 T=$(mktemp -d); trap 'rm -rf "$T" "$HERMETIC"' EXIT; fail=0; DA=$PWD/bin/qargi
 # shellcheck source=fixtures.sh
 . tests/fixtures.sh
+cd "$T" || exit 1   # not below the checkout: in a member's run directory the lead's verbs refuse
 export HOME=$T/home QARGI_CONF=$T/c QARGI_STATE=$T/s QARGI_RUN_TMP=$T/shm QARGI_PROJECT=app
 mkdir -p "$HOME" "$T/c/projects" "$T/shm" "$T/scr"
 A=$T/app; git init -q -b master "$A"; git -C "$A" config user.name lead; git -C "$A" config user.email lead@example.net
-# the base holds a draft of an earlier task (.qargi-drafts/skills/other): it is in the tip of every run, and outside the SCOPE of each
+
 mkdir -p "$A/src" "$A/.qargi-drafts/skills/other"; echo a > "$A/src/a.txt"
 printf -- '---\nname: other\ndescription: Use when a test needs a draft that lies outside the scope of a run.\n---\n\n# other\n\nNothing.\n' > "$A/.qargi-drafts/skills/other/SKILL.md"
 git -C "$A" add -A; git -C "$A" commit -q -m base; git -C "$A" branch develop; git -C "$A" checkout -q -b parked
@@ -27,7 +26,6 @@ SKILL_MD='---\nname: demo\ndescription: Use when a test needs a small skill draf
 TOOL_JSON='{"name":"probe","url":"https://mcp.example.net/probe","tools":{"read_item":"always_ask","list_items":"always_ask"}}'
 LISTING='{"tools":[{"name":"read_item","annotations":{"readOnlyHint":true}},{"name":"list_items","annotations":{"readOnlyHint":true}}]}'
 
-# prep SLUG SCOPE... -> the run directory of a prepared run whose task block records SCOPE
 prep() {
   local slug=$1 out; shift
   local -a sc=(); local s
@@ -35,13 +33,13 @@ prep() {
   out=$($DA local prepare --repo "$A" --base develop --slug "$slug" --scratch "$T/scr" --task-file "$T/task.txt" --done true "${sc[@]}" 2>&1) || { echo "prepare: $out" >&2; return 1; }
   sed -n 's/^RUN=//p' <<<"$out"
 }
-# draft RUN: commit what the clone holds as the member's one commit, and put the series and a manifest into OUT
+
 draft() {
   local r=$1 c=$1/clone b
   b=$(git -C "$c" rev-parse HEAD)
   ( cd "$c" || exit 1; export GIT_AUTHOR_NAME=agent GIT_AUTHOR_EMAIL=agent@example.invalid GIT_COMMITTER_NAME=agent GIT_COMMITTER_EMAIL=agent@example.invalid
     git add -A && git commit -q -m "Draft the pack" -m "The draft the task asked for, under .qargi-drafts/." \
-    && mkdir -p "$r/out/patches" && git format-patch -q --binary -o "$r/out/patches" "$b..HEAD" \
+    && mkdir -p "$r/out/patches" && git format-patch -q --binary --ignore-submodules=none -o "$r/out/patches" "$b..HEAD" \
     && git log --reverse --format='%H%x09%s' "$b..HEAD" | jq -R -s -c '[split("\n")[] | select(length>0) | split("\t") | {sha:.[0], subject:.[1]}] as $c
          | {status:"DONE", done:{command:"true", exit_code:0}, commits:$c, gates:[{name:"secret-scan", command:"qargi secret-scan --project PROJECT --range BASE_SHA..HEAD", result:"pass", exit_code:0, verdict_line:"secret-scan pass 1 commits, 0 allowed"}], commit_advice:($c|map(. + {why_separate:"x", depends_on:[], builds_alone:true})), patch_groups:[{name:"draft", why:"one", commits:($c|map(.sha))}]}' > "$r/out/manifest.json" \
     && echo "# series" > "$r/out/series.md" )
@@ -55,7 +53,6 @@ recof() { jq -r "$2" "$T/c/packs/$1" 2>/dev/null; }
 plans() { find "$T/s/plans" -name '*.json' 2>/dev/null | wc -l; }
 IMP() { $DA "$1" import --from-run "$2" --path "$3" --compatible any "${@:4}"; }
 
-# --- qargi tool lint FILE [--draft]: read only, open to a member
 mkdir -p "$T/lint"
 printf '%s\n' "$TOOL_JSON" > "$T/lint/probe.tool.json"
 jq '. + {vault_ids:["vlt_abc"]}' "$T/lint/probe.tool.json" > "$T/lint/bind.tool.json"
@@ -82,7 +79,6 @@ out=$(QARGI_MEMBER_RUN=1 QARGI_STATE=$T/member-state QARGI_CONF=$T/member-conf $
 $DA tool lint "$T/lint/probe.tool.json" "$T/lint/bind.tool.json" >/dev/null 2>&1; [ $? = 2 ] && ok "tool lint takes one FILE" || no "lint two files"
 $DA skill seal x --draft >/dev/null 2>&1; [ $? = 2 ] && ok "--draft goes with tool lint only" || no "--draft elsewhere"
 
-# --- qargi skill lint DIR [--name NAME]: the strict reader and the review, read only, open to a member
 mkdir -p "$T/lint/skills/good" "$T/lint/skills/typed" "$T/lint/skills/secret"
 printf -- '---\nname: good\ndescription: Use when a test checks a skill draft with the lint.\n---\n\n# good\n\nSteps.\n' > "$T/lint/skills/good/SKILL.md"
 printf -- '---\nname: typed\ndescription: Use when a test checks a skill draft with the lint.\nlicense: yes\n---\n\n# typed\n' > "$T/lint/skills/typed/SKILL.md"
@@ -106,14 +102,13 @@ out=$($DA skill lint "$T/lint/skills/link" --name good 2>&1); rc=$?
 out=$(QARGI_MEMBER_RUN=1 QARGI_STATE=$T/member-state QARGI_CONF=$T/member-conf $DA skill lint "$T/lint/skills/good" 2>&1); rc=$?
 [ $rc = 0 ] && [ ! -e "$T/member-state" ] && [ ! -e "$T/member-conf" ] && ok "a member may run skill lint, and it makes no state or library directory" || no "member skill lint: rc=$rc $out"
 $DA skill lint "$T/lint/skills/good" "$T/lint/skills/typed" >/dev/null 2>&1; [ $? = 2 ] && ok "skill lint takes one DIR" || no "skill lint two dirs"
-# both lint verbs only read: a coordinator may run them
+
 for c in "skill lint $T/lint/skills/good" "tool lint $T/lint/probe.tool.json --draft"; do
   read -ra a <<<"$c"
   out=$(QARGI_ACTOR=lead-1:coord:alpha:1 $DA "${a[@]}" 2>&1); rc=$?
   [ $rc = 0 ] && ok "a coordinator may run ${a[0]} lint" || no "coordinator ${a[0]} lint: rc=$rc $out"
 done
 
-# --- the runs: R1 a skill draft, R2 a tool draft with its listing, R3 three tool drafts that break a draft rule each, R4 hostile entries
 R1=$(prep sk '.qargi-drafts/skills/demo/**') || exit 1
 mkdir -p "$R1/clone/.qargi-drafts/skills/demo/scripts"; printf '%b' "$SKILL_MD" > "$R1/clone/.qargi-drafts/skills/demo/SKILL.md"
 printf '#!/bin/sh\necho step\n' > "$R1/clone/.qargi-drafts/skills/demo/scripts/step.sh"; chmod 755 "$R1/clone/.qargi-drafts/skills/demo/scripts/step.sh"
@@ -125,21 +120,20 @@ R3=$(prep bad '.qargi-drafts/tools/**') || exit 1
 mkdir -p "$R3/clone/.qargi-drafts/tools"
 for b in bind wok pol; do jq --arg n "$b" '.name = $n' "$T/lint/$b.tool.json" > "$R3/clone/.qargi-drafts/tools/$b.tool.json"; done
 draft "$R3" && apply "$R3" || no "setup: the run of the bad tool drafts was not applied"
-# R4: a symbolic link inside a draft, and a file that is a second name (a hard link) of a file outside the clone
+
 R4=$(prep hostile '.qargi-drafts/skills/**') || exit 1
 mkdir -p "$R4/clone/.qargi-drafts/skills/linked" "$R4/clone/.qargi-drafts/skills/hard"
 printf '%b' "${SKILL_MD//demo/linked}" > "$R4/clone/.qargi-drafts/skills/linked/SKILL.md"; ln -s SKILL.md "$R4/clone/.qargi-drafts/skills/linked/also.md"
 printf '%b' "${SKILL_MD//demo/hard}" > "$R4/clone/.qargi-drafts/skills/hard/SKILL.md"
 echo "committed text" > "$T/outside.txt"; ln "$T/outside.txt" "$R4/clone/.qargi-drafts/skills/hard/notes.md"
-# and a draft directory that holds two names of one file of its own, before the commit
+
 mkdir -p "$R4/clone/.qargi-drafts/skills/twin"; printf '%b' "${SKILL_MD//demo/twin}" > "$R4/clone/.qargi-drafts/skills/twin/SKILL.md"
 echo "twin text" > "$R4/clone/.qargi-drafts/skills/twin/notes.md"; ln "$R4/clone/.qargi-drafts/skills/twin/notes.md" "$R4/clone/.qargi-drafts/skills/twin/copy.md"
 draft "$R4" && apply "$R4" || no "setup: the hostile run was not applied"
 
-# --- refusals before anything is read
 out=$(QARGI_MEMBER_RUN=1 IMP skill "$R1" .qargi-drafts/skills/demo 2>&1); rc=$?
 [ $rc != 0 ] && grep -q '\[member-lead-verb\]' <<<"$out" && [ "$(plans)" = 0 ] && ok "a member's run is refused before any plan or read" || no "member: rc=$rc $out"
-out=$(QARGI_MEMBER_RUN=1 python3 -I lib/packs_run_draft.py import skill --from-run "$R1" --path .qargi-drafts/skills/demo --compat '["any"]' --packs "$T/c/packs" --state "$T/s" 2>&1); rc=$?
+out=$(QARGI_MEMBER_RUN=1 python3 -I "$ROOT/lib/packs_run_draft.py" import skill --from-run "$R1" --path .qargi-drafts/skills/demo --compat '["any"]' --packs "$T/c/packs" --state "$T/s" 2>&1); rc=$?
 [ $rc != 0 ] && grep -q '\[member-lead-verb\]' <<<"$out" && ok "the module run directly refuses a member's run too" || no "member module: rc=$rc $out"
 for p in "skills/demo:outside-drafts" ".qargi-drafts/skills/../../src:parent" "/etc/passwd:absolute" ".qargi-drafts/skills/demo/SKILL.md:outside-drafts" ".qargi-drafts/tools/probe.json:outside-drafts"; do
   out=$(IMP skill "$T/no-such-run" "${p%:*}" 2>&1); rc=$?
@@ -153,8 +147,6 @@ $DA skill import "$R1" --from-run "$R1" --path .qargi-drafts/skills/demo --compa
 $DA skill import --from-run "$R1" --path .qargi-drafts/skills/demo --compatible any --name x >/dev/null 2>&1; [ $? = 2 ] && ok "--from-run takes no --name" || no "from-run with --name"
 $DA skill seal demo --from-run "$R1" >/dev/null 2>&1; [ $? = 2 ] && ok "--from-run goes with import only" || no "--from-run on seal"
 
-# --- an ordinary import never reads a member's draft from a working copy: refused draft-live-source, naming --from-run, before anything is read
-# (the rule: a SOURCE or --path with a .qargi-drafts component, or a local SOURCE in or at a run directory of the lead's registry, a link to one too)
 mkdir -p "$R1/clone/notes" "$T/own/.qargi-drafts/skills/demo"; printf '%b' "$SKILL_MD" > "$R1/clone/notes/SKILL.md"; printf '%b' "$SKILL_MD" > "$T/own/.qargi-drafts/skills/demo/SKILL.md"
 ln -s "$R1/clone/notes" "$T/notes-link"
 for c in "skill|$R1/clone/.qargi-drafts/skills/demo||drafts-path" "skill|$R1/clone|.qargi-drafts/skills/demo|drafts-path" "skill|$T/own/.qargi-drafts/skills/demo||drafts-path" \
@@ -167,13 +159,12 @@ for c in "skill|$R1/clone/.qargi-drafts/skills/demo||drafts-path" "skill|$R1/clo
 done
 rm -rf "$R1/clone/notes" "$T/notes-link"
 
-# --- the state of the run: unverified, unapplied, started, built
 R0=$(prep raw '.qargi-drafts/skills/demo/**') || exit 1
 out=$(IMP skill "$R0" .qargi-drafts/skills/demo 2>&1); rc=$?
 [ $rc = 1 ] && grep -q '\[draft-run-unverified\].*(unverified)' <<<"$out" && ok "a run with no verified generation is refused (unverified)" || no "unverified: rc=$rc $out"
 mkdir -p "$R0/clone/.qargi-drafts/skills/demo"; printf '%b' "$SKILL_MD" > "$R0/clone/.qargi-drafts/skills/demo/SKILL.md"; draft "$R0"
 $DA local verify "$R0" >/dev/null 2>&1 || no "setup: verify of the unapplied run"
-printf '%s %s now\n' agent/raw "$(git -C "$A" rev-parse develop)" > "$R0/applied"   # the run's own mirror: a member could write it, it proves nothing
+printf '%s %s now\n' agent/raw "$(git -C "$A" rev-parse develop)" > "$R0/applied"  # a member could write this file: it proves nothing
 out=$(IMP skill "$R0" .qargi-drafts/skills/demo 2>&1); rc=$?
 [ $rc = 1 ] && grep -q '\[draft-run-unverified\].*(unapplied)' <<<"$out" && ok "a verified run with no apply record is refused (unapplied), whatever its own applied file says" || no "unapplied: rc=$rc $out"
 cp "$(arec "$R1")" "$T/arec.keep"
@@ -189,7 +180,6 @@ out=$(IMP skill "$R1" .qargi-drafts/skills/demo 2>&1); rc=$?
 [[ $(jq -r .series "$T/arec.keep") =~ ^[0-9a-f]{64}$ ]] && ok "review apply records the digest of the series it applied" || no "apply record series: $(cat "$T/arec.keep")"
 cat "$T/arec.keep" > "$(arec "$R1")"
 
-# --- the generation and the branch
 sv=$T/s/runs/$(rid "$R1")/out/patches; p1=$(ls "$sv"/*.patch | head -1); cp "$p1" "$T/patch.keep"
 sed -i 's/^+Follow the steps\.$/+Follow other steps./' "$p1"
 out=$(IMP skill "$R1" .qargi-drafts/skills/demo 2>&1); rc=$?
@@ -204,7 +194,6 @@ out=$(IMP skill "$R1" .qargi-drafts/skills/demo 2>&1); rc=$?
 [ $rc = 1 ] && grep -q '\[draft-run-unverified\].*(moved)' <<<"$out" && ok "a branch that is gone is refused (moved)" || no "gone: rc=$rc $out"
 git -C "$A" branch "$br1" "$tip1"
 
-# --- the SCOPE of the run
 out=$(IMP skill "$R1" .qargi-drafts/skills/other 2>&1); rc=$?
 [ $rc = 1 ] && grep -q '\[import-path-form\].*(outside-scope)' <<<"$out" && grep -q 'outside the SCOPE of run' <<<"$out" && [ ! -e "$(lib_skill other)" ] \
   && ok "a draft at the tip outside the run's SCOPE is refused (outside-scope)" || no "outside scope: rc=$rc $out"
@@ -215,8 +204,15 @@ out=$(IMP skill "$R5" .qargi-drafts/skills/demo 2>&1); rc=$?
 [ $rc = 1 ] && grep -q '\[import-path-form\].*(outside-scope)' <<<"$out" && grep -q 'records no SCOPE' <<<"$out" && [ "$(plans)" = 0 ] \
   && ok "a run whose task block records no SCOPE has no draft inside one (outside-scope)" || no "no scope: rc=$rc $out"
 
-# --- a verified series whose bytes differ from the applied one only in whitespace (the same stable patch ids) is another generation: the
-# saved copy stands for the generation a later attempt of the run verifies (the lifecycle refuses a changed OUT of the same attempt)
+R6=$(prep hidden '.qargi-drafts/skills/demo/**' .gitmodules vendor/lib) || exit 1
+mkdir -p "$R6/clone/.qargi-drafts/skills/demo" "$R6/clone/vendor/lib"; printf '%b' "$SKILL_MD" > "$R6/clone/.qargi-drafts/skills/demo/SKILL.md"
+printf '[submodule "lib"]\n\tpath = vendor/lib\n\turl = https://example.invalid/lib\n\tignore = all\n' > "$R6/clone/.gitmodules"
+git -C "$R6/clone" update-index --add --cacheinfo "160000,$(git -C "$A" rev-parse develop),vendor/lib"
+draft "$R6" && apply "$R6" || no "setup: the run with the hidden submodule was not applied"
+grep -q '^new file mode 160000' "$R6"/out/patches/*.patch || no "setup: the series does not hold the submodule"
+cp "$R6/clone/.gitmodules" "$A/.gitmodules"; out=$(IMP skill "$R6" .qargi-drafts/skills/demo 2>&1); rc=$?; rm "$A/.gitmodules"
+[ $rc = 0 ] && [ -n "$(tok <<<"$out")" ] && ok "a run whose series holds a submodule that .gitmodules hides is of the generation its apply built" || no "hidden submodule: rc=$rc $out"
+
 sed -i 's/^+Follow the steps\.$/+Follow  the   steps./' "$p1"
 ! cmp -s "$p1" "$T/patch.keep" && [ "$(git patch-id --stable < "$p1" | cut -d' ' -f1)" = "$(git patch-id --stable < "$T/patch.keep" | cut -d' ' -f1)" ] \
   || no "setup: the whitespace edit of the saved patch changed no byte, or its stable patch id"
@@ -226,7 +222,6 @@ out=$(IMP skill "$R1" .qargi-drafts/skills/demo 2>&1); rc=$?
   || no "whitespace generation: rc=$rc $out"
 cat "$T/patch.keep" > "$p1"
 
-# --- a valid skill draft, read from the recorded tip; a re-verify of the same series is the same draft
 $DA local verify "$R1" >/dev/null 2>&1 || no "setup: re-verify of the applied run"
 printf 'changed in the clone\n' > "$R1/clone/.qargi-drafts/skills/demo/SKILL.md"; git -C "$R1/clone" -c user.name=a -c user.email=a@example.invalid commit -q -am later
 out=$(IMP skill "$R1" .qargi-drafts/skills/demo 2>&1); rc=$?; t=$(tok <<<"$out")
@@ -247,8 +242,6 @@ prof=$(jq -r --arg r "$R1" 'select(.run == $r) | .profile' "$T/s/local-runs.json
   && ok "requested ($prof) and observed (unknown) identity are recorded apart, unknown kept" || no "identity: $(recof skills/demo/.pack.json .origin)"
 grep -q "skill-import.*demo from run $(rid "$R1")" "$T/s/audit.log" && ok "the store writes its audit line" || no "audit: $(tail -2 "$T/s/audit.log" 2>&1)"
 
-# --- the research report a capability records is of the registry candidate it was interpreted with, never of a member's draft: --capability
-# alone is refused (research-entry-mismatch) before the review and the plan, until the lead names a report with --research DIGEST or none
 mkdir -m 700 "$T/s/capabilities"
 REP=$(printf '%064d' 7 | tr 0 b)
 jq -nc --arg r "$REP" '{ev: "need", id: "cap-0000aaaa", need: "a probe", roles: ["write"]},
@@ -265,7 +258,6 @@ out=$(IMP tool "$R2" .qargi-drafts/tools/probe.tool.json --capability cap-0000cc
 { [ $rc = 0 ] && [ -n "$(tok <<<"$out")" ] && grep -q '^research: none (capability cap-0000cccc records no research report)' <<<"$out"; } \
   && ok "a capability that records no report selects none and the draft goes on" || no "capability without research: rc=$rc $out"
 
-# --- a valid tool draft with its listing
 mkdir -m 700 "$T/po"
 out=$(IMP tool "$R2" .qargi-drafts/tools/probe.tool.json --plan-out "$T/po/plan.json" 2>&1); rc=$?; t=$(tok <<<"$out")
 [ $rc = 0 ] && [ -n "$t" ] && grep -q '^tool listing: recorded' <<<"$out" && ok "a tool draft plans with the listing the draft carries" || no "tool plan: rc=$rc $out"
@@ -274,27 +266,20 @@ out=$(IMP tool "$R2" .qargi-drafts/tools/probe.tool.json --plan "$t" --approved 
 { [ $rc = 0 ] && [ "$(recof tools/probe.pack.json .origin.type)" = authored ] && [ "$(recof tools/probe.pack.json '.tool_list.tools.read_item')" = read-only ] \
   && [ "$(jq -c . "$(lib_tool probe)")" = "$(jq -c . <<<"$TOOL_JSON")" ]; } && ok "a valid tool draft is stored, with its listing" || no "tool store: rc=$rc $out"
 
-# --- tool drafts that break a draft rule
 for c in bind:draft-binding wok:draft-write-ok pol:draft-policy; do
   out=$(IMP tool "$R3" ".qargi-drafts/tools/${c%%:*}.tool.json" 2>&1); rc=$?
   [ $rc = 1 ] && grep -q "refused \[${c#*:}\] tool import: the tool draft ${c%%:*}" <<<"$out" && ! grep -q '^plan token' <<<"$out" && [ ! -e "$(lib_tool "${c%%:*}")" ] \
     && ok "a tool draft that breaks ${c#*:} is refused before any plan" || no "tool ${c%%:*}: rc=$rc $out"
 done
 
-# --- hostile entries
 out=$(IMP skill "$R4" .qargi-drafts/skills/linked 2>&1); rc=$?
 [ $rc = 1 ] && grep -q '\[import-tree-entry\].*symbolic-link' <<<"$out" && [ ! -e "$(lib_skill linked)" ] && ok "a symbolic link inside a draft refuses it, nothing read" || no "symlink: rc=$rc $out"
-echo "changed after the run" > "$T/outside.txt"   # the clone's second name of it changes too
+echo "changed after the run" > "$T/outside.txt"
 out=$(IMP skill "$R4" .qargi-drafts/skills/hard 2>&1); rc=$?; t=$(tok <<<"$out")
 IMP skill "$R4" .qargi-drafts/skills/hard --plan "$t" --approved go >/dev/null 2>&1
 [ "$(cat "$(lib_skill hard)/notes.md" 2>&1)" = "committed text" ] \
   && ok "a file that was a hard link in the clone is the committed blob: no second name is followed, the outside file is not read" || no "hard link: $(cat "$(lib_skill hard)/notes.md" 2>&1)"
-# What is refused and what is not. A hard link on the producer's side is NOT refused: the import reads the committed tree, and a git tree cannot hold a
-# hard link (it records each name as an entry of its own, with the blob's mode), so by the time the draft is read the second name is gone. The two
-# cases here, a name that was linked to a file outside the clone (above) and two names of one file inside the draft directory (below), are taken in as
-# regular files with the committed text, each with one link, and nothing outside is read or written. What IS refused is what a tree can hold that
-# reads another file: a symbolic link, a gitlink or any entry that is not a regular file or a directory (import-tree-entry, the case above); and a
-# pack in the library that gains a second name for a file is refused by the seal (tests/test_packs.sh), so the library never keeps one.
+# A hard link is not refused: a git tree cannot hold one, so it arrives as a regular file. Symlinks, gitlinks and other non-files are refused.
 out=$(IMP skill "$R4" .qargi-drafts/skills/twin 2>&1); rc=$?; t=$(tok <<<"$out")
 IMP skill "$R4" .qargi-drafts/skills/twin --plan "$t" --approved go >/dev/null 2>&1; d=$(lib_skill twin)
 { [ $rc = 0 ] && [ -n "$t" ] && [ "$(cat "$d/notes.md" 2>&1)" = "twin text" ] && [ "$(cat "$d/copy.md" 2>&1)" = "twin text" ] \

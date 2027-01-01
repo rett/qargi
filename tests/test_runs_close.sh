@@ -8,6 +8,7 @@
 # Run: tests/test_runs_close.sh
 set -u
 cd "$(dirname "$0")/.." || exit 1
+ROOT=$PWD
 # shellcheck source=hermetic.sh
 . tests/hermetic.sh
 # Lead-state fixtures use private modes and their own configured Git identities.
@@ -16,6 +17,7 @@ unset GIT_AUTHOR_NAME GIT_AUTHOR_EMAIL GIT_COMMITTER_NAME GIT_COMMITTER_EMAIL GI
 T=$(mktemp -d); fail=0; DA=$PWD/bin/qargi
 # shellcheck source=fixtures.sh
 . tests/fixtures.sh
+cd "$T" || exit 1   # not below the checkout: when that is a member's run directory, the verbs that are the lead's refuse
 export QARGI_LEAD=lead HOME=$T/home QARGI_CONF=$T/c QARGI_STATE=$T/s QARGI_RUN_TMP=$T/shm QARGI_PROJECT=app
 export GIT_AUTHOR_NAME=lead GIT_AUTHOR_EMAIL=lead@example.net GIT_COMMITTER_NAME=lead GIT_COMMITTER_EMAIL=lead@example.net
 mkdir -p "$HOME" "$T/c/projects" "$T/shm" "$T/scr"
@@ -26,7 +28,9 @@ git -C "$A" add -A && git -C "$A" commit -q -m base && git -C "$A" branch develo
 git -C "$A" checkout -q -b parked
 jq -n --arg p "$A" '{schema:1, project:"app", methodology:"gitflow", repo:{url:"https://github.com/acme/app", path:$p, long_lived:["master","develop"]}, models:{provider:{local:"claude-code", cloud:"claude-platform"}}, test_command:"true"}' > "$T/c/projects/app.json"
 F="$DA feature"
-mkrun() { $DA local prepare --repo "$A" --base "${2:-develop}" --slug "$1" --scratch "$T/scr" ${3:+--role "$3"} | sed -n 's/^RUN=//p'; }
+# only for a run a case starts from, never for a case about prepare (tests/prepared_run.py)
+prepared() { python3 "$ROOT/tests/prepared_run.py" "$T/.prepared" "$@"; }
+mkrun() { done_arg "${3:-}"; prepared $DA local prepare ${DONE_ARG[@]+"${DONE_ARG[@]}"} --repo "$A" --base "${2:-develop}" --slug "$1" --scratch "$T/scr" ${3:+--role "$3"} | sed -n 's/^RUN=//p'; }
 verify() { $DA local verify "$1" 2>&1; }
 hand() { git -C "$A" commit-tree -p "$1" -m "by hand" "$1^{tree}"; }
 mk() { GIT_AUTHOR_DATE="2026-10-27T10:00:00" GIT_COMMITTER_DATE="2026-10-27T10:00:00" git commit -q -m "$1" -m "$2"; }
@@ -267,7 +271,7 @@ git -C "$A" update-ref refs/heads/rt-base "$dv"
 out=$(verify "$R"); [ $? = 0 ] || no "(setup) base restored: $out"
 # the match itself refuses the git-flow branches, the tags and the harness's bridge branches, whatever pattern a hand-edited answer holds
 echo '{"runs":{"owned_refs":["refs/heads/rel*/0*","refs/heads/age*t/foo-*","refs/tags/v0.*","refs/heads/worktree-*","refs/heads/foo-*"]}}' > "$T/own.json"
-OM="python3 -I $PWD/lib/owned_refs.py match $T/own.json"
+OM="python3 -I $ROOT/lib/owned_refs.py match $T/own.json"
 for n in refs/heads/release/0.2 refs/heads/agent/foo-x refs/tags/v0.2 refs/heads/worktree-bridge-cse_1; do
   $OM "$n" >/dev/null 2>&1 && no "match accepted $n" || ok "match refuses $n whatever the answer holds"
 done
@@ -308,6 +312,8 @@ git -C "$A" branch -D rogue-after-verify >/dev/null
 out=$($DA local close "$R" --applied-by-am 2>&1); rc=$?
 [ $rc = 0 ] && grep -q "closed $R" <<<"$out" && [ -d "$R/clone" ] && [ -d "$R/out" ] && ok "close marks the run and keeps its files" || no "close: rc=$rc $out"
 reg=$T/s/local-runs.jsonl
+[ "$(jq -r --arg r "$R" 'select(.run == $r) | .applied_tip | [.branch, .tip] | join(" ")' "$reg")" = "feature/cl $(git -C "$A" rev-parse feature/cl)" ] && grep -q "applied at feature/cl" <<<"$out" \
+  && ok "and where its patches ended, found by the content of the last one" || no "applied_tip: $out $(tail -1 "$reg")"
 jq -e --arg r "$R" 'select(.run == $r and .closed_by == "applied-by-am" and (.closed | length) > 0)' "$reg" >/dev/null && ok "the lead's registry records it (closed, closed_by)" || no "registry: $(tail -1 "$reg")"
 out=$($DA local close "$R" --applied-by-am 2>&1); rc=$?
 [ $rc = 1 ] && grep -q "closed already" <<<"$out" && ok "a run is closed once" || no "close twice: rc=$rc $out"
@@ -320,25 +326,37 @@ out=$($DA marshal status cl 2>&1)
 grep -q "closed (applied by hand): closed-run" <<<"$out" && ! grep -q "$R  closed-run" <<<"$out" && ok "marshal status lists it as closed, not as a task" || no "marshal status: $out"
 out=$($DA review apply "$R" 2>&1); rc=$?
 [ $rc = 3 ] && grep -q "lifecycle run is closed or cleaned" <<<"$out" && [ -z "$(git -C "$A" branch --list agent/closed-run)" ] && ok "review apply refuses a closed run: its patches are not applied a second time" || no "apply closed: rc=$rc $out"
+# an agent of the lead's session is tied to the run (lib/run_owner.py), and clean forgets it
+OWNERS=$T/s/run-owners
+python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import run_owner; run_owner.claim("a1", sys.argv[2]); run_owner.claim("a2", "/other")' "$ROOT/lib" "$R" || no "(setup) claim"
 out=$($DA local clean "$R" 2>&1); rc=$?
+[ "$(find "$OWNERS" -type f | wc -l)" = 2 ] && grep -rqF '"a2"' "$OWNERS" && ! grep -rqF '"a1"' "$OWNERS" && ok "clean forgets the agent of the run and no other" || no "owners after clean: $(grep -r . "$OWNERS")"
 [ $rc = 0 ] && grep -q "cleaned $R" <<<"$out" && ok "clean removes a closed run without asking for an applied tip" || no "clean closed: rc=$rc $out"
 # a read-only run is not closed this way, and a discarded or cleaned run does not block finish
 R2=$(mkrun ro-run feature/cl review); echo "# report" > "$R2/out/report.md"
 out=$($DA local close "$R2" --applied-by-am 2>&1); rc=$?
 [ $rc = 1 ] && grep -q "read-only run" <<<"$out" && ok "close refuses a read-only run" || no "close read-only: rc=$rc $out"
-$DA local clean "$R2" --discard >/dev/null 2>&1
+# clean stops while it cannot forget the agent of the run, and the next one finishes
+python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import run_owner; run_owner.claim("a3", sys.argv[2])' "$ROOT/lib" "$R2" || no "(setup) claim"
+chmod g+w "$OWNERS"
+out=$($DA local clean "$R2" --discard 2>&1); rc=$?
+[ $rc = 1 ] && grep -q "is no directory that only its owner writes" <<<"$out" && grep -q "could not commit cleanup in the registry" <<<"$out" && grep -rqF '"a3"' "$OWNERS" \
+  && ok "clean stops when it cannot forget the agent" || no "clean with an unusable record: rc=$rc $out"
+chmod g-w "$OWNERS"
+out=$($DA local clean "$R2" --discard 2>&1); rc=$?
+[ $rc = 0 ] && ! grep -rqF '"a3"' "$OWNERS" && ok "the next clean forgets it" || no "the clean after it: rc=$rc $out"
 
 # --- 3b. a read-only run (a report, no patches) closes with a plain clean
 $F start ro >/dev/null 2>&1
 R=$(mkrun ro-ok feature/ro review); echo "# report" > "$R/out/report.md"
 out=$($DA lead compact-check --project app 2>&1); rc=$?
 [ $rc = 1 ] && grep -q "a read-only local run is open: $R" <<<"$out" && grep -q "close it: qargi local clean $R\$" <<<"$out" && ok "compact-check names an open read-only run and its closing command" || no "compact-check read-only: rc=$rc $out"
-out=$($F finish ro 2>&1); rc=$?
+out=$($F finish --without-review ro 2>&1); rc=$?
 [ $rc = 1 ] && grep -q "feature ro has 1 open run(s)" <<<"$out" && grep -q "$R (review ro-ok): prepared, not verified" <<<"$out" && grep -q "close it: qargi local clean $R\$" <<<"$out" \
   && ok "feature finish names the open read-only run and the exact command that closes it" || no "finish read-only: rc=$rc $out"
 out=$($DA local clean "$R" 2>&1); rc=$?
 [ $rc = 0 ] && grep -q "cleaned $R" <<<"$out" && [ ! -e "$R" ] && ok "a read-only run with a report and unchanged refs closes with a plain clean (no manifest, no --discard)" || no "clean read-only: rc=$rc $out"
-out=$($F finish ro 2>&1); grep -q "open run" <<<"$out" && no "a cleaned read-only run still blocks finish: $out" || ok "and no longer blocks feature finish"
+out=$($F finish --without-review ro 2>&1); grep -q "open run" <<<"$out" && no "a cleaned read-only run still blocks finish: $out" || ok "and no longer blocks feature finish"
 R=$(mkrun ro-noreport feature/ro review)
 out=$($DA local clean "$R" 2>&1); rc=$?
 [ $rc = 1 ] && grep -q "holds no manifest" <<<"$out" && grep -q "report.md" <<<"$out" && [ -d "$R" ] && ok "a read-only run with no report is still refused, and the message says what closes it" || no "read-only no report: rc=$rc $out"
@@ -383,7 +401,7 @@ $DA local clean "$R" --discard >/dev/null 2>&1
 # The class must be supported registry metadata; a member's class file cannot supply it.
 R=$(mkrun ro-patch-evidence feature/ro review); echo '# report' > "$R/out/report.md"
 mkdir -p "$R/out/patches"; echo 'unexpected product' > "$R/out/patches/0001-evidence.patch"
-nc=$(python3 -I -c 'import sys; sys.path.insert(0, "lib"); from local_run import clone_commits; print(clone_commits(sys.argv[1]))' "$R/clone")
+nc=$(python3 -I -c 'import sys; sys.path.insert(0, sys.argv[2]); from local_run import clone_commits; print(clone_commits(sys.argv[1]))' "$R/clone" "$ROOT/lib")
 [ "$nc" = 0 ] && ok "read-only product regression has zero extra commits" || no "read-only product setup: $nc"
 out=$($DA local clean "$R" 2>&1); rc=$?
 { [ "$rc" = 1 ] && grep -q "read-only run's product is a report, never patches" <<<"$out" && [ -f "$R/out/patches/0001-evidence.patch" ]; } \
@@ -396,7 +414,7 @@ out=$($DA local clean "$R" --discard 2>&1); rc=$?
   && ok "invalid read-only product: explicit discard still reports actual refs" || no "read-only product discard: rc=$rc $out"
 R=$(mkrun oldrec feature/ro); echo "# report" > "$R/out/report.md"; rm -f "$R/class"
 echo read-only > "$R/class"
-python3 tests/class_cases.py "$R" "$T/s/local-runs.jsonl" "$DA" && ok "exact registry classes: PASS" || no "exact registry classes"
+(cd "$ROOT" && python3 tests/class_cases.py "$R" "$T/s/local-runs.jsonl" "$DA") && ok "exact registry classes: PASS" || no "exact registry classes"
 # Structural checks in the real member HOME have no lead registry and write no trusted state.
 printf '# Findings\n\nNone.\n\n# Checked\n\nStructural check.\n\nverdict: accept\n' > "$R/out/report.md"
 printf '{"status":"DONE","commits":[],"artifacts":[{"path":"report.md","kind":"report"}]}\n' > "$R/out/manifest.json"
@@ -414,7 +432,7 @@ out=$(env -u QARGI_CONF -u QARGI_STATE -u QARGI_HOME HOME="$R/home" QARGI_MEMBER
 { [ "$rc" = 3 ] && grep -q 'member marker does not match the inspected run' <<<"$out" && ! grep -q 'OK report-only run' <<<"$out" \
   && [ ! -e "$R/home/.qargi" ] && [ ! -e "$R/verified" ]; } \
   && ok "mismatched member marker refuses without borrowing lead state" || no "mismatched marker: rc=$rc $out"
-out=$(QARGI_MEMBER_RUN="$R-other" python3 -I lib/review_check.py "$R/out" 2>&1); rc=$?
+out=$(QARGI_MEMBER_RUN="$R-other" python3 -I "$ROOT/lib/review_check.py" "$R/out" 2>&1); rc=$?
 [ "$rc" = 3 ] && grep -q 'member marker does not match' <<<"$out" && ok "direct structural reader also rejects mismatched marker" || no "direct mismatched marker: rc=$rc $out"
 # Explicit discard can close only a KNOWN legacy record and intentionally drops its evidence.
 for form in existing changed gone; do
@@ -466,7 +484,7 @@ rtmp=$(cat "$R/tmpdir"); echo temporary-evidence > "$rtmp/keep"
 mkdir -p "$T/s/scrub_ok"
 echo scrub-evidence > "$T/s/scrub_ok/${R##*/}"
 printf 'corrupt-index-fixture\n' > "$R/clone/.git/index"
-nc=$(python3 -I -c 'import sys; sys.path.insert(0, "lib"); import local_run as L; print(L.clone_commits(sys.argv[1]))' "$R/clone")
+nc=$(python3 -I -c 'import sys; sys.path.insert(0, sys.argv[2]); import local_run as L; print(L.clone_commits(sys.argv[1]))' "$R/clone" "$ROOT/lib")
 [ "$nc" = 0 ] && ok "unknown worktree regression has known zero commits" || no "unknown worktree setup: $nc"
 artifacts_before=$(find "$R" "$T/s" "$rtmp" -type f -exec sha256sum {} + | sort)
 out=$($DA local clean "$R" 2>&1); rc=$?
@@ -497,50 +515,50 @@ out=$($DA local clean "$R" 2>&1); rc=$?
 # --- 4. feature finish is refused while a run of the feature is open
 $F start fn >/dev/null 2>&1
 R=$(mkrun fin-run feature/fn); commits "$R" c1.go; collect "$R"
-out=$($F finish fn 2>&1); rc=$?
+out=$($F finish --without-review fn 2>&1); rc=$?
 [ $rc = 1 ] && grep -q "feature fn has 1 open run(s)" <<<"$out" && grep -q "$R (build fin-run): prepared, not verified" <<<"$out" && ok "a prepared run is open: feature finish is refused" || no "prepared open: rc=$rc $out"
 verify "$R" >/dev/null
-out=$($F finish fn 2>&1); rc=$?
+out=$($F finish --without-review fn 2>&1); rc=$?
 [ $rc = 1 ] && grep -q "feature fn has 1 open run(s)" <<<"$out" && grep -q "$R (build fin-run): verified, not applied" <<<"$out" && grep -q "qargi local close RUN --applied-by-am" <<<"$out" && grep -q "qargi local clean RUN" <<<"$out" && grep -q "Nothing was changed" <<<"$out" \
   && ok "feature finish is refused, with the open run listed and the way to close it" || no "finish with open run: rc=$rc $out"
 $F start ot >/dev/null 2>&1
-out=$($F finish ot 2>&1); grep -q "open run" <<<"$out" && no "a run of feature/fn blocks another feature: $out" || ok "an open run of one feature does not block another"
+out=$($F finish --without-review ot 2>&1); grep -q "open run" <<<"$out" && no "a run of feature/fn blocks another feature: $out" || ok "an open run of one feature does not block another"
 w=$(mktemp -d "$T/w.XXXXXX"); git -C "$A" worktree add -q --detach "$w" feature/fn
 git -C "$w" am -q "$R"/out/patches/*.patch && git -C "$A" update-ref refs/heads/feature/fn "$(git -C "$w" rev-parse HEAD)"; git -C "$A" worktree remove --force "$w"
 $DA local close "$R" --applied-by-am >/dev/null 2>&1
-out=$($F finish fn 2>&1)
+out=$($F finish --without-review fn 2>&1)
 grep -q "open run" <<<"$out" && no "a closed run still blocks finish: $out" || ok "a run closed with --applied-by-am does not block finish"
 R2=$(mkrun disc-run feature/fn)
-out=$($F finish fn 2>&1); rc=$?
+out=$($F finish --without-review fn 2>&1); rc=$?
 [ $rc = 1 ] && grep -q "1 open run(s)" <<<"$out" || no "(setup) a new run is open: rc=$rc $out"
 $DA local clean "$R2" --discard >/dev/null 2>&1
-out=$($F finish fn 2>&1)
+out=$($F finish --without-review fn 2>&1)
 grep -q "open run" <<<"$out" && no "a discarded run still blocks finish: $out" || ok "a discarded run does not block finish"
 own '["refs/heads/rt-*"]'
 R3=$(mkrun applied-run feature/fn); commits "$R3" c2.go; collect "$R3"; verify "$R3" >/dev/null
 $DA review apply "$R3" >/dev/null 2>&1
-out=$($F finish fn 2>&1); rc=$?
+out=$($F finish --without-review fn 2>&1); rc=$?
 [ $rc = 1 ] && grep -q "applied, not merged" <<<"$out" && ok "an applied run whose branch is not merged is open" || no "applied not merged: rc=$rc $out"
 # a branch a member can make at the applied tip settles nothing: a worktree-bridge-* branch, a branch the run's answers declare owned
 R3T=$(git -C "$A" rev-parse agent/applied-run)
 git -C "$A" branch worktree-bridge-settle "$R3T"; git -C "$A" branch rt-settle "$R3T"
-out=$($F finish fn 2>&1); rc=$?
+out=$($F finish --without-review fn 2>&1); rc=$?
 [ $rc = 1 ] && grep -q "applied, not merged" <<<"$out" && ok "a bridge branch and an owned-ref branch at the applied tip do not settle the run as merged" || no "settled by bridge/owned: rc=$rc $out"
 out=$($DA local list --scratch "$T/scr" 2>&1)
 grep -E "applied-run +[0-9a-z?]+ +yes +no +[a-z]+ +$R3" <<<"$out" >/dev/null && ok "local list agrees (merged: no)" || no "list merged: $out"
 git -C "$A" branch -D worktree-bridge-settle rt-settle >/dev/null
 # RUN/applied is a member's to write: a forged tip that is on develop does not settle it, the lead's journal says what review apply made
 printf 'agent/applied-run %s now\n' "$(git -C "$A" rev-parse develop)" > "$R3/applied"
-out=$($F finish fn 2>&1); rc=$?
+out=$($F finish --without-review fn 2>&1); rc=$?
 [ $rc = 1 ] && grep -q "applied, not merged" <<<"$out" && ok "a tip forged into RUN/applied is not believed: the tip of the journaled review:apply is tested" || no "forged applied: rc=$rc $out"
 printf 'agent/applied-run %s now\n' "$R3T" > "$R3/applied"
 $F merge fn agent/applied-run >/dev/null 2>&1
-out=$($F finish fn 2>&1)
+out=$($F finish --without-review fn 2>&1)
 grep -q "open run" <<<"$out" && no "an applied and merged run blocks finish: $out" || ok "an applied and merged run does not block finish"
 $DA local clean "$R3" >/dev/null 2>&1
 jq 'del(.runs)' "$T/c/projects/app.json" > "$T/app.new" && mv "$T/app.new" "$T/c/projects/app.json"
 out=$($DA local clean "$R" 2>&1)
-$F verify fn >/dev/null 2>&1; out=$($F finish fn 2>&1)
+$F verify fn >/dev/null 2>&1; out=$($F finish --without-review fn 2>&1)
 grep -q "^plan token:" <<<"$out" && ok "with no run open, feature finish goes on to its plan" || no "finish plan: $out"
 
 

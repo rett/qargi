@@ -1,49 +1,9 @@
 #!/usr/bin/env python3
-"""Store dedicated gated answers for member skills and provider settings.
-
-The member-skills path is boolean and stores only through its dedicated packs
-gate. Project validation is shared; ordinary project writes cannot bypass it.
-The provider answers are models.extensions (what a project adds to its runtime), models.extra_runtimes.local (the other runtimes of the local
-surface it may start members on), models.run_options.local.RUNTIME (the options of its runtime's definition that a profile of the project may select: a
-tool that runs outside the member's sandbox, say) and models.accept_no_barrier.SURFACE (the owner's acceptance of a provider surface with no read-only
-barrier) and models.reads_ack.local.RUNTIME (the owner's acknowledgement that a command runtime whose sandbox does not confine reads exposes what the account
-can read: {by, at}). These change what an agent may run on or accept, so each has its own verb with a plan token and an approval (`qargi provider enable|disable`, with
-`--runtime` for the second, `--runtime NAME --option OPT` for the third, `qargi provider accept` with --no-barrier for the fourth and --reads for the fifth, which
-the enable of an extra runtime that does not confine reads stores too), and those verbs
-store through here, after their gate, and nowhere else: `qargi project set` and `qargi project init` refuse the keys always, and nothing a
-caller can set (no environment variable, no option) opens them there.
-
-The owner's models.accept_no_sandbox.local.RUNTIME permits only the write class to run without the member sandbox (provider accept --no-sandbox).
-The owner's models.runtime_exec.local.RUNTIME pins the program a member of RUNTIME is started with on the local surface (provider accept --executable PATH
-[--script PATH [--flag -X]...]; --clear removes it): {program, sha256, script?: {path, sha256, flags?}, by, at}. program and script.path are absolute, normal
-paths, each pinned by the sha256 of its content; flags are at most four words like -E, put before the script. When it is present the launch takes that
-program and never falls back to PATH, so a drift of either file is refused there (lib/runtime_exec.py); runtime_exec_answers() validates the shape.
-
-  gated_answers.py store PROJECT PATH JSON [--conf DIR]     check_path lists the dedicated paths
-  gated_answers.py remove PROJECT PATH [--conf DIR]         remove the answer at a dedicated path (an object left empty above it goes too)
-
-A module for lib/conformance/library.py (store()) and the script lib/provider.sh calls. The script has no gate of its own, as lib/project_link.py
-has none: the verb that calls it has passed its plan token first. The guard therefore refuses any use of the script to a member (lib/guard.py),
-like the other helpers behind a refused verb, and store() and remove() themselves also refuse packs.member_skills, models.accept_no_sandbox, models.reads_ack and models.runtime_exec (the owner's own answers,
-and any path under them) in a member run, whatever calls it. It stores nothing the answers' own validation (project.sh validate) would not accept.
-
-The owner answers are gated too, but not stored here: they say who the owner is to qargi and what the owner's keys sign, so every change of what
-they mean takes a plan token and the owner's words in qargi project set and unset (lib/project.sh owner_answer_gate), a member run never changes
-them, and a whole answers file (project init, new, attach) must hold them as stored (owner_refuse). The one list of them, OWNER_ANSWERS:
-  owner.principal          the principal of the owner's lines in the owner signers file (lib/owner_sig.py reads the file; its place is fixed)
-  owner.application        the application of the owner's release credential (ssh:..., made with verify-required: tags, release files, bootstrap)
-  owner.grant_application  the application of the owner's grant credential (ssh:..., touch only: root grants); not the same as owner.application
-  owner.signing            request: no key signs on this host for the project (release sign-tag --key and release sign with release.sign.key are refused,
-                           sign-on-host-off; --request and --signature FILE work); the only value; absent: a key signs here too
-  release.tag_sign         true: a release tag is signed by the owner's key (needs owner.principal and owner.application); absent is false
-  grants.enabled           true: grants are honoured (needs owner.principal and owner.grant_application); absent is false
-  grants.epoch             a whole number from 0; a grant of another epoch is dead, so a raise ends every grant of the project; absent is 0
-What is compared is the effective value (owner_policy): an absent answer counts as its default, so setting release.tag_sign false where it is
-absent changes nothing, and turning it off, removing it or removing the object that holds it (owner, release, grants) is a change. A set of a
-leaf, of its parent object and a whole file are compared the same way.
-
-  gated_answers.py owner-policy FILE              the effective owner answers of the answers FILE as one line of JSON (the basis of a plan token)
-  gated_answers.py owner-changed NEWFILE [STORED]  the owner answers NEWFILE changes against STORED (absent or empty: none stored), one per line"""
+"""The answers that need a plan token and the owner's words, and what counts as a change of one. store and remove write the dedicated ones
+(check_path); they have no gate of their own, so only a verb that has passed its plan token may call them, and the guard refuses the script to a
+member. For the owner, push, attribution and check answers it only compares (owner-policy, owner-changed, push-*, trailer-changed, check-*,
+sandbox-*): lib/project.sh gates them. What is compared is the effective value: an absent answer counts as its default, and a holder that is
+not an object keeps its own name, so it never equals a valid one. A file that cannot be read exits 2."""
 import json
 import os
 import re
@@ -54,8 +14,8 @@ import tempfile
 HERE = os.path.dirname(os.path.realpath(__file__))
 if HERE not in sys.path:
     sys.path.insert(0, HERE)
-import paths  # noqa: E402
-import answers_lock  # noqa: E402
+import paths
+import answers_lock
 
 SURFACES = ("local", "cloud")
 
@@ -70,11 +30,11 @@ EPOCH_MAX = 2 ** 31 - 1
 
 
 class Refused(Exception):
-    """The value is not stored; the message says why."""
+    pass
 
 
 def _get(doc, path):
-    """(present, value) of the dotted PATH in DOC; not present when a step is missing or not an object."""
+    """Not present when a step is missing or not an object."""
     node = doc
     for k in path.split("."):
         if not isinstance(node, dict) or k not in node:
@@ -84,8 +44,6 @@ def _get(doc, path):
 
 
 def owner_policy(doc):
-    """The effective owner answers of the answers DOC: {path: value}, an absent answer as its default. A holder that is not an object (owner,
-    grants or release given as a string, say) is kept as it is under its own name, so it never compares equal to a valid one."""
     out = {}
     doc = doc if isinstance(doc, dict) else {}
     for root in ("owner", "grants", "release"):
@@ -98,13 +56,207 @@ def owner_policy(doc):
 
 
 def owner_changed(new, old):
-    """The owner answers whose effective value differs between the answers NEW and OLD (OLD None: nothing stored), in a fixed order."""
     a, b = owner_policy(new), owner_policy(old or {})
     return [p for p in sorted(set(a) | set(b)) if a.get(p, OWNER_ANSWERS.get(p)) != b.get(p, OWNER_ANSWERS.get(p))]
 
 
+# path -> (default, order from the narrowest to the widest, what it is about, what each value grants). An order of None: push_kind has the rule of the
+# branch pattern. The texts are printed by push_text and push_flow.
+_RELEASE_UNREAD = "nothing reads this answer yet: no lead gets a release tool, and each release takes its own approval"
+PUSH_ANSWERS = {"lead.push.local": (False, (False, True), "the session leading", (
+                    "asks before every push it makes by hand",
+                    "may push the branches of lead.push.branch_pattern and open pull requests without asking; each merge and each release still needs the owner's word "
+                    "(the pattern is an instruction: only branch protection on origin enforces it)")),
+                "lead.push.cloud": ("none", ("none", "branches"), "the cloud lead", (
+                    "never pushes",
+                    "may push the branches of lead.push.branch_pattern and open pull requests without asking; its token can write to every branch that origin does not protect")),
+                "lead.push.branch_pattern": ("agent/*", None, "the branches a lead with a grant is told to push",
+                                             "the ones this pattern matches (an instruction: only branch protection on origin enforces it)"),
+                "lead.push.merge": ("ask", ("never", "ask"), "the cloud lead's merge tool", (
+                    "not given to it",
+                    "given to it, and the owner is asked for each merge")),
+                "lead.push.release": ("ask", ("never", "ask"), "releases by a lead", (_RELEASE_UNREAD, _RELEASE_UNREAD)),
+                "branches.push_features": ("never", ("never", "when-shared", "always"), "feature branches", (
+                    "not pushed by start, merge and sync",
+                    "pushed by start, merge and sync when origin already has the branch",
+                    "pushed by start, merge and sync")),
+                "branches.push_develop": (True, (False, True), "develop", (
+                    "not pushed by feature finish",
+                    "pushed by feature finish, under its plan and your rules for a finish (qargi help approvals)")),
+                "branches.develop_deploys": (None, (True, None, False), "a push of develop", (
+                    "deploys or publishes something, so every feature finish asks you",
+                    "is not known to deploy or publish nothing, so every feature finish asks you",
+                    "deploys and publishes nothing, so feature finish pushes develop without asking you while its other conditions hold"))}
+PUSH_HOLDERS = ("lead", "lead.push", "branches")
+WIDEST_PATTERN = "agent/*"
+PATTERN_RE = re.compile(r"agent/[A-Za-z0-9._*-]*")     # what project validate takes for lead.push.branch_pattern
+
+
+def _json(value):
+    """Two values are compared by it, so that true and 1, or 1 and 1.0, never count as equal."""
+    return json.dumps(value, sort_keys=True, separators=(",", ":"))
+
+
+def push_policy(doc):
+    out = {}
+    doc = doc if isinstance(doc, dict) else {}
+    for holder in PUSH_HOLDERS:
+        parent, _, key = holder.rpartition(".")
+        held, node = _get(doc, parent) if parent else (True, doc)
+        if held and isinstance(node, dict) and key in node and not isinstance(node[key], dict):
+            out[holder] = node[key]
+    for path, (default, *_) in PUSH_ANSWERS.items():
+        held, value = _get(doc, path)
+        out[path] = value if held else default
+    return out
+
+
+def _rank(value, order):
+    for n, v in enumerate(order):
+        if _json(v) == _json(value):
+            return n
+    return None
+
+
+def push_kind(path, old, new):
+    """A value outside the order counts as a widening. Two branch patterns cannot be compared: away from agent/*, the widest one validate allows,
+    is a narrowing, every other change a widening."""
+    if _json(old) == _json(new):
+        return "unchanged"
+    order = PUSH_ANSWERS[path][1]
+    if order is None:
+        narrower = _json(old) == _json(WIDEST_PATTERN) and isinstance(new, str) and PATTERN_RE.fullmatch(new)
+        return "narrowed" if narrower else "widened"
+    a, b = _rank(old, order), _rank(new, order)
+    if a is None or b is None or b > a:
+        return "widened"
+    return "narrowed"
+
+
+def push_changed(new, old):
+    a, b = push_policy(new), push_policy(old or {})
+    return [(p, b[p], a[p], push_kind(p, b[p], a[p])) for p in PUSH_ANSWERS]
+
+
+def push_meaning(path, value):
+    _, order, about, grants = PUSH_ANSWERS[path]
+    if order is None:
+        return "%s: %s" % (about, grants)
+    n = _rank(value, order)
+    return "%s: %s" % (about, "a value qargi does not know" if n is None else grants[n])
+
+
+def push_text(lines):
+    """The token of a plan covers the rows and never this text. ValueError when LINES are not those rows."""
+    rows = [line.split("\t") for line in lines]
+    if [r[0] for r in rows] != list(PUSH_ANSWERS) or any(len(r) != 4 or r[3] not in ("widened", "narrowed", "unchanged") for r in rows):
+        raise ValueError("the eight rows of push-changed are expected")
+    out = []
+    for path, old, new, kind in rows:
+        if kind == "unchanged":
+            out.append("  %s: %s (unchanged)" % (path, new))
+        else:
+            out += ["  %s: %s -> %s (%s)" % (path, old, new, kind), "      " + push_meaning(path, json.loads(new))]
+    return out
+
+
+def push_flow(doc):
+    """Read as lib/gitflow.sh reads it: any value of branches.push_features but when-shared and always pushes nothing, and only false keeps feature
+    finish from pushing develop."""
+    branches = doc.get("branches") if isinstance(doc, dict) and isinstance(doc.get("branches"), dict) else {}
+    features = branches.get("push_features")
+    features = "never" if features is None or features is False else features
+    known = features if features in ("when-shared", "always") else "never"
+    develop = branches.get("push_develop") is not False
+    return "%s (branches.push_features %s); %s%s" % (push_meaning("branches.push_features", known), features if isinstance(features, str) else _json(features),
+                                                     push_meaning("branches.push_develop", develop), "" if develop else " (branches.push_develop false)")
+
+
+# the answers the attribution rule is read from (lib/gitflow.sh trailer_load), in the order a plan shows them
+TRAILER_ANSWERS = ("review.trailer_policy", "review.reject_trailers", "repo.long_lived", "upstream.into")
+
+
+# release.test_command stands in for test_command in release verify
+CHECK_ANSWERS = ("test_command", "gates", "release.test_command", "task_check")
+
+
+def sandbox_spec(value):
+    value = value if isinstance(value, dict) else {"sandbox": value} if value else {}
+    return "%s%s" % (value.get("sandbox") or "", "@%s" % value["sandbox_sha256"] if value.get("sandbox_sha256") else "")
+
+
+def sandbox_no_looser(new, old):
+    """False when one cannot be read or is not the approved one."""
+    import task_check
+    try:
+        box, was = (task_check.Box(sandbox_spec(v)) for v in (new, old))
+        profile, before = box.profile, was.profile
+    except task_check.NoVerdict:
+        return False
+    return box.name in task_check.BUILT_IN and set(profile["unshare"]) >= set(before["unshare"]) and ("terminal" in before or "terminal" not in profile)
+
+
+def check_changed(new, old):
+    """kind: changed, unchanged or free (no weaker)."""
+    def held(doc, path):
+        present, v = _get(doc or {}, path)
+        return v if present and v not in (None, "", [], {}) else None
+    def kind(path, a, b):
+        if _json(a) == _json(b):
+            return "unchanged"
+        return "free" if path == "task_check" and sandbox_no_looser(b, a) else "changed"
+    return [(p, held(old, p), held(new, p), kind(p, held(old, p), held(new, p))) for p in CHECK_ANSWERS]
+
+
+def trailer_policy(doc):
+    """As lib/gitflow.sh trailer_load reads them: null and false count as absent."""
+    doc = doc if isinstance(doc, dict) else {}
+    review = doc.get("review") if isinstance(doc.get("review"), dict) else {}
+    repo = doc.get("repo") if isinstance(doc.get("repo"), dict) else {}
+    up = doc.get("upstream") if isinstance(doc.get("upstream"), dict) else {}
+
+    def held(node, key, default):
+        value = node.get(key)
+        return default if value is None or value is False else value
+
+    return {"review.trailer_policy": held(review, "trailer_policy", "none"),
+            "review.reject_trailers": held(review, "reject_trailers", []),
+            "repo.long_lived": held(repo, "long_lived", ["master", "develop"]),
+            "upstream.into": held(up, "into", "upstream") if up else None}
+
+
+def trailer_on(doc):
+    """Only the value reject switches it on."""
+    return trailer_policy(doc)["review.trailer_policy"] == "reject"
+
+
+def _trailer_unread(policy):
+    long_lived = policy["repo.long_lived"]
+    return {b for b in (long_lived if isinstance(long_lived, list) else []) + [policy["upstream.into"]] if isinstance(b, str)}
+
+
+def _trailer_covers(wide, key):
+    """* stands for letters, digits and hyphens; letter case does not count."""
+    return re.fullmatch("[a-z0-9*-]*".join(re.escape(p) for p in wide.lower().split("*")), key.lower()) is not None
+
+
+def trailer_changed(new, old):
+    """Nothing is weakened while the rule of OLD is off."""
+    a, b = trailer_policy(new), trailer_policy(old or {})
+    on = b["review.trailer_policy"] == "reject"
+    keys, had = a["review.reject_trailers"], b["review.reject_trailers"]
+    lists = all(isinstance(v, list) and all(isinstance(k, str) for k in v) for v in (keys, had))
+    read_until_now = {"repo.long_lived": _trailer_unread(dict(a, **{"upstream.into": None})) - _trailer_unread(b),
+                      "upstream.into": _trailer_unread(dict(a, **{"repo.long_lived": []})) - _trailer_unread(b)}
+    weaker = {"review.trailer_policy": a["review.trailer_policy"] != "reject",
+              "review.reject_trailers": not lists or any(not any(_trailer_covers(k, h) for k in keys) for h in had),  # not comparable: fail closed
+              "repo.long_lived": bool(read_until_now["repo.long_lived"]),
+              "upstream.into": bool(read_until_now["upstream.into"])}
+    return [(p, b[p], a[p], "unchanged" if _json(a[p]) == _json(b[p]) else "weakened" if on and weaker[p] else "changed") for p in TRAILER_ANSWERS]
+
+
 def sandbox_acceptances(doc):
-    """Validated local runtime records for the write class only. No record may extend its scope to review."""
+    """For the write class only: no record may extend its scope to review."""
     present, answer = _get(doc, "models.accept_no_sandbox")
     if not present:
         return {}
@@ -132,13 +284,11 @@ UTC_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
 
 
 def normal_path(p):
-    """Is p an absolute, normal path: one leading slash, no empty, . or .. segment, no trailing slash, no control character, at most 4096 bytes?"""
     return (isinstance(p, str) and p.startswith("/") and not p.startswith("//") and os.path.normpath(p) == p and p != "/"
             and len(p.encode("utf-8", "surrogateescape")) <= 4096 and not any(ord(c) < 32 or ord(c) == 127 for c in p))
 
 
 def flags_problem(flags, where):
-    """Why the interpreter flags FLAGS are not taken (one to four words, each a dash and one letter), or None."""
     if not isinstance(flags, list) or not flags or len(flags) > FLAGS_MAX:
         return "%s: a list of one to %d flags, each a dash and one letter (-E)" % (where, FLAGS_MAX)
     for f in flags:
@@ -148,7 +298,7 @@ def flags_problem(flags, where):
 
 
 def runtime_exec_record_problems(rec, path):
-    """The problems of one record of models.runtime_exec.local.RUNTIME, as lines (none: it is valid)."""
+    """No lines: it is valid."""
     if not isinstance(rec, dict) or not {"program", "sha256", "by", "at"} <= set(rec) or set(rec) - {"program", "sha256", "script", "by", "at"}:
         return ["%s: exactly {program, sha256, by, at} and an optional script" % path]
     out = []
@@ -177,8 +327,7 @@ def runtime_exec_record_problems(rec, path):
 
 
 def runtime_exec_answers(doc):
-    """The validated records of models.runtime_exec.local, {RUNTIME: {program, sha256, script?, by, at}} ({} when absent); Refused with the
-    first problem otherwise. Only the local surface has one."""
+    """Refused with the first problem. Only the local surface has one."""
     present, answer = _get(doc, "models.runtime_exec")
     if not present:
         return {}
@@ -195,8 +344,7 @@ def runtime_exec_answers(doc):
 
 
 def owner_problems(doc):
-    """The problems of the owner answers of the answers DOC (owner.*, grants.*; release.tag_sign's type is release_sign.problems'), as lines."""
-    import owner_sig      # lib/owner_sig.py: the one place owner keys are read; its principal grammar is the answer's
+    import owner_sig  # the one place owner keys are read; its principal grammar is the answer's
     out = []
     if not isinstance(doc, dict):
         return out
@@ -256,7 +404,6 @@ def owner_problems(doc):
 
 
 def check_path(path):
-    """Only the exact dedicated gated paths may be stored here."""
     if path in ("models.extensions", "models.extra_runtimes.local", "packs.member_skills"):
         return
     m = re.fullmatch(r"models\.accept_no_barrier\.([a-z]+)", path or "")
@@ -277,8 +424,7 @@ OWNER_ONLY = ("packs.member_skills", "models.reads_ack", "models.accept_no_sandb
 
 
 def _owner_only(path):
-    """Refused in a member run for a path at or under the owner's own answers (OWNER_ONLY); checked before the path check, so that no such path
-    gets further there."""
+    """Checked before the path check, so that no such path gets further in a member run."""
     for own in OWNER_ONLY:
         if path == own or (path or '').startswith(own + '.'):
             import marshal_refs
@@ -287,8 +433,7 @@ def _owner_only(path):
 
 
 def store(project, path, value, conf=None, *, remove=False):
-    """Set the answer at path (JSON value) in the stored answers of project, after the validation of project.sh; nothing changes when it fails.
-    With remove, take the answer at path out instead (value is not read), and every object above it, below the root, that is left empty."""
+    """Nothing changes when the validation of project.sh fails. remove: the objects above that are left empty go too."""
     _owner_only(path)
     check_path(path)
     conf = conf or paths.conf()
@@ -297,9 +442,9 @@ def store(project, path, value, conf=None, *, remove=False):
     pdir = os.path.join(conf, "projects")
     target = os.path.join(pdir, project + ".json")
     if not os.path.isfile(target):
-        raise Refused("no readable stored answers for project %s" % project)      # before the lock: no lock file is made for a name that has no answers
+        raise Refused("no readable stored answers for project %s" % project)  # before the lock: no lock file is made for a name that has no answers
     try:
-        # the lock of the answers (lib/answers_lock.py), from the read to the write: the whole file is written back, so an id made meanwhile must not be lost
+        # from the read to the write: the whole file is written back, so an id made meanwhile must not be lost
         with answers_lock.held(conf, project):
             _store(project, path, value, conf, pdir, target, remove)
     except answers_lock.LockError as e:
@@ -307,12 +452,10 @@ def store(project, path, value, conf=None, *, remove=False):
 
 
 def remove(project, path, conf=None):
-    """Remove the answer at a dedicated path (store(remove=True)); Refused when it is not stored, and nothing changes."""
     store(project, path, None, conf, remove=True)
 
 
 def _store(project, path, value, conf, pdir, target, remove=False):
-    """The read, the change, the validation and the write of store(), under the lock."""
     try:
         with open(target) as f:
             doc = json.load(f)
@@ -341,7 +484,7 @@ def _store(project, path, value, conf, pdir, target, remove=False):
         raise Refused("%s is not set for project %s" % (path, project))
     else:
         del node[key[-1]]
-        for n in range(len(key) - 1, 0, -1):          # an object left empty above it goes too, up to the one under the root
+        for n in range(len(key) - 1, 0, -1):
             if chain[n]:
                 break
             del chain[n - 1][key[n - 1]]
@@ -366,7 +509,7 @@ def _store(project, path, value, conf, pdir, target, remove=False):
 
 
 def _read_answers(path, empty_ok):
-    """The answers in the file PATH; {} for an empty or missing file when EMPTY_OK (nothing stored). ValueError when they cannot be read."""
+    """{} for an empty or missing file when EMPTY_OK; ValueError when it cannot be read."""
     try:
         with open(path, "rb") as f:
             data = f.read()
@@ -385,7 +528,6 @@ def _read_answers(path, empty_ok):
 
 
 def owner_main(argv):
-    """The verbs owner-policy and owner-changed (the module's header)."""
     try:
         if argv[0] == "owner-policy" and len(argv) == 2:
             print(json.dumps(owner_policy(_read_answers(argv[1], False)), sort_keys=True, separators=(",", ":")))
@@ -401,9 +543,162 @@ def owner_main(argv):
     return 2
 
 
+def push_main(argv):
+    try:
+        if argv[0] == "push-text" and len(argv) == 1:
+            print("\n".join(push_text(sys.stdin.read().splitlines())))
+            return 0
+        if argv[0] == "push-flow" and len(argv) == 2:
+            print(push_flow(_read_answers(argv[1], False)))
+            return 0
+        if argv[0] == "push-policy" and len(argv) == 2:
+            print(_json(push_policy(_read_answers(argv[1], False))))
+            return 0
+        if argv[0] == "push-changed" and len(argv) in (2, 3):
+            rows = push_changed(_read_answers(argv[1], False), _read_answers(argv[2], True) if len(argv) == 3 else {})
+            for path, old, new, kind in rows:
+                print("%s\t%s\t%s\t%s" % (path, _json(old), _json(new), kind))
+            return 0
+    except ValueError as e:
+        print("qargi: the push answers cannot be read: %s" % e, file=sys.stderr)
+        return 2
+    print("usage: gated_answers.py push-policy FILE | push-changed NEWFILE [STOREDFILE] | push-text < ROWS | push-flow FILE", file=sys.stderr)
+    return 2
+
+
+def trailer_main(argv):
+    if len(argv) not in (2, 3):
+        print("usage: gated_answers.py trailer-changed NEWFILE [STOREDFILE]", file=sys.stderr)
+        return 2
+    try:
+        rows = trailer_changed(_read_answers(argv[1], False), _read_answers(argv[2], True) if len(argv) == 3 else {})
+    except ValueError as e:
+        print("qargi: the answers of the attribution rule cannot be read: %s" % e, file=sys.stderr)
+        return 2
+    for path, old, new, kind in rows:
+        print("%s\t%s\t%s\t%s" % (path, _json(old), _json(new), kind))
+    return 0
+
+
+def check_main(argv):
+    if len(argv) not in (2, 3):
+        print("usage: gated_answers.py check-changed NEWFILE [STOREDFILE]", file=sys.stderr)
+        return 2
+    try:
+        rows = check_changed(_read_answers(argv[1], False), _read_answers(argv[2], True) if len(argv) == 3 else {})
+    except ValueError as e:
+        print("qargi: the checks of the project cannot be read: %s" % e, file=sys.stderr)
+        return 2
+    for path, old, new, kind in rows:
+        print("%s\t%s\t%s\t%s" % (path, _json(old), _json(new), kind))
+    return 0
+
+
+def pin_main(argv):
+    import task_check
+    try:
+        value = _get(_read_answers(argv[1], False), "task_check")[1]
+        name = value.get("sandbox") if isinstance(value, dict) else None
+        if isinstance(name, str) and name and name not in task_check.BUILT_IN:
+            print(task_check.load_profile(name)[1])
+    except (IndexError, ValueError, task_check.NoVerdict) as e:
+        print("qargi: %s" % e, file=sys.stderr)
+        return 2
+    return 0
+
+
+def _printable(text):
+    return "".join(c if " " <= c <= "~" else "?" for c in text)
+
+
+def _path(path):
+    """The sandbox binds what a link leads to, and the sha256 of the profile does not cover that."""
+    real = os.path.realpath(path)
+    return _printable(path) + ("" if real == path else " (a link: a check gets %s now, and later what it leads to then)" % _printable(real))
+
+
+def sandbox_lines(value):
+    """What the sandbox profile of the answer VALUE (task_check) gives a check, for the plan the owner approves. Raises task_check.NoVerdict when the file is not
+    the one whose sha256 VALUE holds, so what is shown is what the token covers."""
+    import task_check
+    box = task_check.Box(sandbox_spec(value))
+    profile, env = box.profile, box.profile["env"]
+    origin = "built into qargi" if box.name in task_check.BUILT_IN else os.path.join(task_check.profiles_dir(), box.name + ".json")
+    modes = {"ro": "read-only", "overlay": "writable, and what is written is thrown away"}
+    return (["the sandbox profile %s (%s) gives a check, beside the programs of the system:" % (_printable(box.name), _printable(origin))]
+            + (["  folder, %s: %s" % (modes[b["mode"]], _path(b["path"])) for b in profile["binds"]] or ["  folder: none"])
+            + ["  path under a hidden directory, read-only: %s" % _path(p) for p in profile.get("expose", [])]
+            + (["  variable: %s=%s" % (_printable(e["name"]), _printable(json.dumps(e["value"]))) for e in env["set"]]
+               + ["  variable: %s, as it is in your environment" % _printable(n) for n in env["pass"]] or ["  variable: none"])
+            + ["  terminal: %s" % ("pseudo-terminals of its own" if "terminal" in profile else "none"),
+               "  namespaces of its own: %s" % ", ".join(profile["unshare"])])
+
+
+def shown_main(argv):
+    import task_check
+    try:
+        lines = sandbox_lines(_get(_read_answers(argv[1], False), "task_check")[1])
+    except (IndexError, ValueError, task_check.NoVerdict) as e:
+        print("qargi: %s" % e, file=sys.stderr)
+        return 2
+    print("\n".join(lines))
+    return 0
+
+
+def check_peers(name, new, old):
+    """The other projects of the same git common directory that check otherwise. A path that is no repository yet is compared as a path."""
+    import prefs
+    def held(path):
+        got = prefs.git_dir(path) if path and os.path.isdir(path) else None
+        if path and not got and os.path.lexists(os.path.join(path, ".git")):
+            raise ValueError("%s: git does not say what repository it is of" % path)
+        return got or path
+    here = held(prefs._repo(new))
+    if not here or here == held(prefs._repo(old or {})):
+        return []
+    rows = []
+    for peer, (doc, path) in prefs.stored().items():
+        if peer == name:
+            continue
+        if not isinstance(doc, dict):
+            import help
+            where = next((f for f in help.project_files() if os.path.basename(f) == peer + ".json"), peer + ".json")
+            raise ValueError("the stored answers of %s cannot be read, so whether it holds this repository is not known: %s. Correct that file (qargi project validate "
+                             "FILE says what is wrong with it), then run this again" % (peer, where))
+        if held(path) == here:
+            rows += [(peer, p, theirs, mine) for p, theirs, mine, kind in check_changed(new, doc) if kind == "changed"]
+    return rows
+
+
+def peers_main(argv):
+    if len(argv) not in (3, 4):
+        print("usage: gated_answers.py check-peers NAME NEWFILE [STOREDFILE]", file=sys.stderr)
+        return 2
+    try:
+        rows = check_peers(argv[1], _read_answers(argv[2], False), _read_answers(argv[3], True) if len(argv) == 4 else {})
+    except (OSError, ValueError, RecursionError) as e:
+        print("qargi: the checks of the projects that hold the repository cannot be compared: %s" % e, file=sys.stderr)
+        return 1
+    for peer, path, theirs, mine in rows:
+        print("%s\t%s\t%s\t%s" % (peer, path, _json(theirs), _json(mine)))
+    return 0
+
+
 def main(argv):
+    if argv and argv[0] == "check-peers":
+        return peers_main(argv)
+    if argv and argv[0] == "check-changed":
+        return check_main(argv)
+    if argv and argv[0] == "sandbox-pin":
+        return pin_main(argv)
+    if argv and argv[0] == "sandbox-shown":
+        return shown_main(argv)
+    if argv and argv[0] == "trailer-changed":
+        return trailer_main(argv)
     if argv and argv[0] in ("owner-policy", "owner-changed"):
         return owner_main(argv)
+    if argv and argv[0] in ("push-policy", "push-changed", "push-text", "push-flow"):
+        return push_main(argv)
     conf = None
     if "--conf" in argv:
         k = argv.index("--conf")

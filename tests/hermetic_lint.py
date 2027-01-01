@@ -1,35 +1,6 @@
 #!/usr/bin/env python3
-"""Static lint over the tests: what makes a test unsafe to run next to other tests, or next to another whole suite.
-Run by tests/test_hermetic.sh. Usage: hermetic_lint.py [TESTS_DIR]; prints one `FILE:LINE: RULE: text` per finding, exits 1 on any.
-
-The rules (each test file: tests/test_*.sh, tests/test_*.py, tests/conformance.sh, tests/role_seed_sim.py):
-  source  the file does not source tests/hermetic.sh (shell) or import hermetic (python): a caller's variables, HOME, config and the
-          real ant, claude and codex reach the test.
-  tmp     a literal /tmp, /dev/shm or /run path in code: the test works in a place that every other run shares. Make a directory with
-          mktemp (it follows TMPDIR) and work under it.
-  pgrep   pkill, killall, or pgrep with -f (a pattern over every process's command line): it finds, and kills, the processes of other
-          runs. Keep the pid of what the test started (spawn_bg and kill_bg of tests/hermetic.sh), or kill the child's process group.
-  sleep   a `sleep N` (N under 10) that is a command of its own and not inside a for/while/until loop that is still open there (a loop
-          that an earlier `done` closed, on the same line or above, does not count; the body of a here-document and the inner lines
-          of a quoted string of several lines are text, not code, and a `do` with no `done` counts for MAX_LOOP_LINES lines at most): a
-          fixed wait, too short on a slow host and too long on a fast one. Poll for the condition with a deadline. A sleep inside a
-          quoted command (the work of a fake) or `exec sleep` is not a wait of the test, and a sleep of 10 seconds or more is a
-          simulated hang that a deadline kills.
-  rm      rm -r of a directory the test did not make: "$TMPDIR", "$HOME" (alone), "~", a literal absolute path.
-  port    a fixed TCP port (a host:NNNN address, --port NNNN, a bind to a number): two runs at once collide. Bind port 0 and read the
-          port back.
-  lock    a lock or socket path outside the test's directory (/var/lock, /var/run, $XDG_RUNTIME_DIR, flock or bind on an absolute path).
-  clock   a difference of two readings of the wall clock ($SECONDS, date +%s, time.time()) compared with a constant: it fails on a slow
-          host. Wait for a condition with a deadline, or use the deadline hook of the code under test.
-  absent  a grep used as an absence assertion (`! grep`, `grep ... && no`, `[ "$(grep -c ...)" = 0 ]`, `[ -z "$(... | grep ...)" ]`) whose
-          literal pattern is shorter than six characters and has nothing that makes it distinctive. The output searched usually
-          holds a random temporary path (mktemp makes letters and digits), and any short token can occur in it: the test then fails
-          now and then, and only when it should pass. Distinctive: six or more characters, -w or -x, an anchor (^ or $), a character
-          that a path does not hold (a space, a colon, a quote, a bracket, an equals sign), or a hyphen or underscore in four or more
-          characters. Otherwise assert on a longer value, with -w, or on the structure (jq, a field).
-A justified case is allowed with a comment on the line or the line above: `hermetic: allow RULE[,RULE] (the reason)`; a whole file with
-`hermetic: allow-file RULE[,RULE] (the reason)` in its first 40 lines (for data that only looks like a path, such as the commands a
-guard test judges)."""
+"""Static lint of what makes a test unsafe beside another: `hermetic_lint.py [TESTS_DIR]` prints `FILE:LINE: RULE: text`, exit 1 on any.
+Allow with `hermetic: allow RULE[,RULE] (reason)` on the line or above; `allow-file` in the first 40 lines."""
 import os
 import re
 import sys
@@ -67,27 +38,21 @@ def in_loop_py(lines, i):
     return False
 
 
-# the words that open and close a loop, as shell reads them: at the head of a command (line start, or after ; & | ( { ) }), in a script or in the text of
-# a fake that a test writes (a sleep in that text is a wait of the fake, not of the test, when a loop encloses it there)
+# shell loop words at a command head, also in the text of a fake a test writes (its sleep is the fake's wait)
 LOOP_WORD = re.compile(r"(?:^|[;&|({)}])\s*(for|while|until|done|do)\b(?![-\w./])")
 
 
 HEREDOC = re.compile(r"<<(-?)[ \t]*")
-# the characters that end a shell word when no quote is open
+# what ends a shell word outside quotes
 WORD_END = " \t\n;&|()<>"
-# a `do` that opened this many lines back or more and has no `done` yet counts for nothing: the longest loop of the tests is under forty lines, and
-# a `do` that the reader took for a loop but is not (a word in text it did not understand) must not open one for the rest of the file
+# a `do` this many lines back with no `done` is ignored: a misread word must not open a loop for the rest of the file
 MAX_LOOP_LINES = 100
-# a quoted string of several lines that is not closed within this many lines is not followed (the longest of the tests is far shorter): a quote that the reader
-# paired wrongly cannot swallow the rest of the file
+# a quoted string not closed within this many lines is not followed: a wrong pairing cannot swallow the file
 MAX_STRING_LINES = 100
 
 
 def heredoc_word(text, k):
-    """The delimiter word of a here-document that begins at column k of text, as (word, end): the whole shell word, up to a space or one of ; & | ( ) < >, with
-    its quotes and backslashes removed as the shell removes them (`true-data` is one word, `"a b"` and `a\\ b` are the word `a b`, `'x'y` is `xy`); end is the column after
-    it. None when the line does not say what the word is (no word, a quote that does not close on the line, a backslash at the end of the line, a `$'` or `$"`
-    quote, a backtick): the line is then read without a here-document, as before."""
+    """(word, end) of the here-document delimiter at column k, quotes removed; None when the line does not say what it is."""
     word, i, quoted = [], k, False
     while i < len(text) and text[i] not in WORD_END:
         c = text[i]
@@ -120,19 +85,16 @@ def heredoc_word(text, k):
     return ("".join(word), i) if i > k and (word or quoted) else None
 
 
+# characters that scan_line takes as they are: outside a single-quoted string, and in one
+PLAIN = re.compile(r"""[^\\'"$`()#<]+""")
+PLAIN_SINGLE = re.compile(r"[^\\']+")
+
+
 def scan_line(text, q=""):
-    """Reads one shell line, from inside the quotes q when the line goes on with a string of an earlier line (q is a stack of what is open, one character each:
-    ' or " a quote, $ an ANSI-C quote `$'it\\'s'`, ( a command substitution `$( )` or a group, ` a backtick one, a an arithmetic `$(( ))` or `(( ))`: a quote inside a `$( )` that is inside
-    a string is a quote of its own, which `"$D/$(printf 'q"uote')"` shows, and only the outermost quote ends the string). Returns (code, tail, q, qcol, closed,
-    heredocs): code is the code of the line (a trailing unquoted `# ...` comment cut off, the text of each quoted string that closes blanked, so a `do`,
-    `done` or `for` in a comment (`start_it   # it starts the job; do not wait here`) or in a message (`no "the step failed (do it again)"`) opens and
-    closes nothing); tail is the text of the quote still open at the end, q the stack that is still open there (empty when no quote is), qcol the column of
-    the quote that opened it (-1 when it opened on an earlier line); closed is whether the quote that was open at the start closes on this line; heredocs
-    the (strip tabs, word, inner, fold) of each here-document the line starts (not inside arithmetic or directly inside a quote: one in a `$( )` that is in a string is one,
-    and has inner true, its body begins on the next line, where the others' begins after the line the command ends on, see deferred;
-    the word is the whole delimiter word, see heredoc_word, and a here-document whose word cannot be read is none; fold is true when no part of the word is quoted, see
-    heredoc_bodies); cont whether the line ends with a backslash
-    that continues the command on the next line (not one in a comment or in single quotes)."""
+    """Returns (code, tail, q, qcol, closed, heredocs, cont) for one line, read from the open quote stack q.
+q has one character per open thing: ' " quotes, $ for $'...', ( for $( ) or a group, ` a backtick, a arithmetic. heredocs holds (strip tabs, word,
+inner: started inside a string, fold: no part of the word quoted); cont: a backslash continues the command.
+A quote inside `$( )` inside a string is its own quote; comments and closed strings are blanked out of code."""
     out, buf, docs, st = [], [], [], q
     closed = opened = cont = False
     qcol, k = -1, 0
@@ -150,6 +112,11 @@ def scan_line(text, q=""):
     while k < len(text):
         c = text[k]
         top = st[-1] if st else ""
+        m = (PLAIN_SINGLE if top and top in "'$" else PLAIN).match(text, k)
+        if m:
+            put(m.group())
+            k = m.end()
+            continue
         if top in ("'", "$"):
             if top == "$" and c == "\\" and k + 1 < len(text):
                 buf.append(text[k:k + 2])
@@ -236,18 +203,13 @@ def scan_line(text, q=""):
 
 
 def code_text(text):
-    """The code of a shell line as scan_line reads it, and the text of a quote that is still open at its end, kept as it is (a space before it): it is the text of
-    a fake that a test writes, where a loop encloses a wait."""
+    """The code of a line, with the text of a quote still open at its end kept: the text of a fake the test writes."""
     code, tail, q, _, _, _, _ = scan_line(text)
     return code + (" " + tail if q else "")
 
 
 def heredoc_bodies(lines, j, docs):
-    """The here-documents that a line starts, the bodies from line j on: ([(first, end)], next) with the body of each the lines first to end - 1 (end is the first
-    physical line of its closing line) and next the line after the last closing line; a here-document with no closing line is no here-document. Bash folds a backslash
-    at the end of a line of an unquoted body (fold true) with the line that follows before it compares the line with the delimiter (the lines `tr\\` and `ue` close
-    `<<true`; two backslashes at the end fold nothing), so the closing line of such a body may be several physical lines, and next is the one after the last of
-    them. With <<-, the tabs at the start of the folded line are stripped, not those of the lines that went on."""
+    """([(first, end)], next) of the here-documents started on a line; an unquoted body folds a trailing backslash before the delimiter compare."""
     found = []
     for strip, word, _, fold in docs:
         end, k = None, j
@@ -267,16 +229,12 @@ def heredoc_bodies(lines, j, docs):
 
 
 def deferred(q, docs, cont):
-    """True when the bodies of the here-documents docs, started on lines up to the one that ends with the quote stack q open, do not begin on the next line: the
-    command goes on with it, because the line ends with a backslash (cont), or because a quote that the command opened outside any string is still open (a newline in
-    a quote does not end a command). A here-document that is itself inside a string (`"$(cat <<EOF`) is not deferred by the string it is in."""
+    """True when the here-document bodies do not begin on the next line because the command goes on with it. The string a here-document is itself in does not defer it."""
     return cont or bool(q) and any(not inner for _, _, inner, _ in docs)
 
 
 def string_closes(lines, j, q, docs, cont):
-    """True when the quote stack q, open at the end of line j (which starts the here-documents docs; cont is whether the command goes on with line j + 1), is closed by a line within MAX_STRING_LINES lines. The lines are read one after the other,
-    from the stack the one before left, with the bodies of the here-documents skipped, as layout() reads them: a line read alone can seem to close
-    what the lines in between leave open."""
+    """True when a later line closes the quote; lines are read in order: one read alone can seem to close what stays open."""
     k, last, pending = j + 1, min(len(lines), j + 1 + MAX_STRING_LINES), list(docs)
     while True:
         if not deferred(q, pending, cont):
@@ -290,12 +248,7 @@ def string_closes(lines, j, q, docs, cont):
 
 
 def layout(lines):
-    """Reads the structure of a shell file: (main, region, qstate). main[j] is what line j holds of the code of the script itself: the body of a
-    here-document (<<WORD, <<-WORD, <<'WORD', <<"WORD"; one with no closing line is not read as one) and the inner lines of a quoted string of several lines
-    are not, because a `do` or `done` there is text, not a loop of the script. region[j] is None for a line of the script, ("h", first) for a line of the body of a
-    here-document that begins at line first, ("s", line, col) for a line that goes on with a quoted string that opened at that line and column; qstate[j] is the
-    quote that is open where line j starts. A quote that no line closes within MAX_STRING_LINES lines is the old reading: its text stays on its line, which is
-    the code; and a string is never followed further than that."""
+    """(main, region, qstate) of a shell file: main[j] is the script's own code; region[j] is None, ("h", first) or ("s", line, col)."""
     n = len(lines)
     main, region, qstate = [""] * n, [None] * n, [""] * n
     j, q, qs, pending = 0, "", None, []
@@ -329,8 +282,7 @@ def layout(lines):
 
 
 def open_loops(texts, i):
-    """The number of loops still open after the lines texts, a list of (line number, text): the `do` with no `done` for it, not counting one that opened
-    MAX_LOOP_LINES lines or more before line i; and whether a for/while/until on line i has not met its `do` yet (a wait in the condition)."""
+    """(loops still open, whether a for/while/until on line i has not met its `do` yet)."""
     stack, header = [], False
     for j, text in texts:
         for m in LOOP_WORD.finditer(text):
@@ -347,15 +299,7 @@ def open_loops(texts, i):
 
 
 def in_loop_sh(lines, i, upto, lay=None):
-    """True when a loop is still open where the command at column upto of line i begins: a `do` with no `done` for it before that point, or a
-    for/while/until on this line whose `do` has not come yet (a wait in the condition: `until [ -e f ] || sleep 1; do :; done`).
-    A loop already closed (`... ; done` on this line or on an earlier one) does not enclose the command, however close it is. A for/while/until
-    is read on this line only: on an earlier line the `do` of its own decides, so a word of a message that begins like a loop opens nothing. Comments,
-    the text of closed quoted strings, the bodies of here-documents and the inner lines of strings of several lines are not read of the script (layout),
-    so a `do` at the head of a line of such text opens no loop that never closes, and a `do` that never meets a `done` counts only MAX_LOOP_LINES lines
-    on. A wait that is itself in a here-document or a string of several lines (the work of a fake) is read in that text, from where it begins, as well,
-    with the comments and closed strings of its inner lines stripped as in the script (the text that follows the quote on the line it opens on is kept as it is: it is
-    the text of a fake, like the text of a quote that opens and stays open on the line of the wait)."""
+    """True when a loop is still open where the command at column upto of line i begins."""
     main, region, qstate = lay or layout(lines)
     code, tail, qe, _, _, _, _ = scan_line(lines[i][:upto], qstate[i])
     texts = [(j, main[j]) for j in range(i)]
@@ -471,6 +415,10 @@ def tmp_hit(line):
     return False
 
 
+# every rule of lint but absent needs one of these in the line
+HINT = re.compile(r"/tmp|/var/lock|/dev/shm|/run|port|127\.|localhost|0\.0\.0\.0|::1|bind|XDG_RUNTIME_DIR|flock|SECONDS|date|time\.|assert(?:Less|Greater)|pkill|pgrep|killall|rm|sleep")
+
+
 def lint(path):
     name = os.path.basename(path)
     py = name.endswith(".py")
@@ -502,7 +450,7 @@ def lint(path):
     if not has and "source" not in file_allow:
         out.append("%s:1: source: does not %s" % (name, "import hermetic" if py else "source tests/hermetic.sh"))
     for i, line in enumerate(lines):
-        if comment(line):
+        if not HINT.search(line) and "grep" not in line or comment(line):
             continue
         if tmp_hit(line):
             add(i, "tmp", "a literal /tmp, /dev/shm or /run path: " + line.strip()[:100])

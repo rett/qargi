@@ -29,11 +29,41 @@ case $area in
   __complete) exec python3 -I -c "$PYMOD_SRC" "$lib" help complete "$@";;
   version|--version) printf '%s\nsource: %s\n' "$(cat "$root/VERSION")" "$root"; exit 0;;
 esac
+# Words of the owner that show nothing are none: --approved with only blanks or invisible characters reaches every verb as the empty text, which each of them takes for no words.
+# Decided here, once. Of the letters of Unicode, the Hangul fillers and the empty Braille cell show nothing.
+_words() { # TEXT -> 0 when it has a visible character
+  local LC_ALL=C
+  case $1 in *[[:graph:]]*) return 0;; *[![:space:][:cntrl:]]*) ;; *) return 1;; esac
+  python3 -I -c 'import os, sys, unicodedata as u
+t = os.fsencode(sys.argv[1]).decode("utf-8", "ignore")
+sys.exit(not any(u.category(c)[0] not in "CZM" and c not in "\u115f\u1160\u3164\uffa0\u2800" for c in t))' "$1"
+}
+case " $* " in *" --approved"*)
+  _args=() _prev='' _rest=''
+  for _a in "$@"; do
+    if [ -z "$_rest" ]; then
+      case $_a in --) _rest=1;; --approved=*) _words "${_a#*=}" || _a=--approved=;; *) [ "$_prev" != --approved ] || _words "$_a" || _a='';; esac
+    fi
+    _args+=("$_a") _prev=$_a
+  done
+  set -- "${_args[@]}";;
+esac
 # The coordinator label (QARGI_ACTOR; qargi help coordinator): a session that carries one is narrowed to a coordinator's verbs, and a value that is not a label
 # is a usage error, whatever the verb. Decided here, once, from the verb table (lib/help.py actor_gate), before any route below, so a refused verb has changed
 # nothing. Unset or empty costs nothing: no process is started.
 if [ -n "${QARGI_ACTOR:-}" ]; then
   python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import help; sys.exit(help.main(["actor-gate"] + sys.argv[2:]))' "$lib" "$area" "$@" || exit $?
+fi
+# The owner's rule always_ask (qargi help prefs): a verb on that list that would run without the owner's words is refused without them. Decided here, once, for every
+# verb and before any route below (lib/always_ask.py), and only when a rules file holds the key or cannot be read as one that does not: else one jq is all it costs, or nothing.
+_rules=()
+for _d in ${QARGI_CONF:+"$QARGI_CONF"} ${QARGI_HOME:+"$QARGI_HOME/config"} "$root/.qargi/config" ${HOME:+"$HOME/.qargi/config"}; do
+  for _f in "$_d/preferences/person.json" "$_d"/preferences/projects/*.json; do if [ -e "$_f" ] || [ -L "$_f" ]; then _rules+=("$_f"); fi; done
+done
+if [ "${#_rules[@]}" != 0 ] && ! jq -es --argjson n "${#_rules[@]}" 'length == $n and all(.[]; type == "object" and (.values | type) == "object" and (.values | has("always_ask") | not))' "${_rules[@]}" >/dev/null 2>&1; then
+  mapfile -d '' -t _pre < <(python3 -I -c "$PYMOD_SRC" "$lib" always_ask "$area" "$@" && printf 'go on\0')   # nothing after a refusal, whose text is on stderr
+  if [ "${#_pre[@]}" -lt 2 ] || [ "${_pre[-1]}" != "go on" ]; then exit 1; fi
+  set -- "${_pre[@]:1:${#_pre[@]}-2}"
 fi
 # Campaign documents have native reports and a pure supplied-file check, and so has a run plan (flow). Route
 # before even the JSON wrapper imports metadata, and before project/cloud setup.
@@ -96,6 +126,18 @@ case $area in
       case $_a in -h|--help) exec python3 -I -c "$PYMOD_SRC" "$lib" help show history;; esac
     done
     exec python3 -B -I "$lib/history.py" "$@";;
+  report) # approvals prints its own --json document, so it goes before the JSON wrapper
+    if [ "${1:-}" = approvals ]; then
+      for _a in "$@"; do
+        case $_a in -h|--help) exec python3 -I -c "$PYMOD_SRC" "$lib" help show report;; esac
+      done
+      exec python3 -B -I "$lib/approvals_report.py" "$@"
+    fi;;
+  try) # The first task with the prepared stand-in (qargi try: lib/first_task.py). It works in a data directory of its own, so no project or state setup, and it has no --json.
+    for _a in "$@"; do
+      case $_a in -h|--help) exec python3 -I -c "$PYMOD_SRC" "$lib" help show try;; esac
+    done
+    exec python3 -I -c "$PYMOD_SRC" "$lib" first_task "$@";;
   suite) # The queue of the whole-suite runs (qargi suite run -- COMMAND, qargi suite status): it names the project itself and prints its own --json document. What follows -- is the command's own
          # (its --json or --help included), so this is before the JSON wrapper and the help forms below; only a -h or --help before the -- is the help of the verb.
     _v=${1:-}; case $_v in -h|--help) _v='';; esac
@@ -139,9 +181,10 @@ fi
 case $area in
   cloud) exec python3 -I "$lib/cloud.py" "$@";;
   project) exec "$lib/project.sh" "$@";;
+  setup) exec python3 -I -c "$PYMOD_SRC" "$lib" setup_project "$@";;
   instances) exec "$lib/registry.sh" "$@";;
   provision) exec "$lib/provision.sh" "$@";;
-  review) case ${1:-} in check|apply|save|widen) exec "$lib/review.sh" "$@";; *) usage;; esac;;
+  review) case ${1:-} in check|apply|done|save|widen) exec "$lib/review.sh" "$@";; merge) shift; exec "$lib/feature.sh" review-merge "$@";; *) usage;; esac;;
   skill|tool) exec "$lib/packs.sh" "$area" "$@";;
   packs) exec "$lib/packs.sh" packs "$@";;
   credential) exec "$lib/cred.sh" "$@";;
@@ -158,6 +201,7 @@ case $area in
   upstream) exec "$lib/upstream.sh" "$@";;
   backlog) exec "$lib/backlog.sh" "$@";;
   ref) exec "$lib/ref.sh" "$@";;
+  push-request) exec "$lib/push_request.sh" "$@";;
   methodology) exec python3 -I "$lib/methodology.py" "$@";;
   canon) exec "$lib/canon.sh" "$@";;
   memory) exec "$lib/memory.sh" "$@";;
@@ -165,6 +209,7 @@ case $area in
   report) exec python3 -I "$lib/report.py" "$@";;
   noticed) exec python3 -I "$lib/noticed.py" "$@";;
   provider) exec python3 -I -c "$PYMOD_SRC" "$lib" provider "$@";;
+  prefs) exec python3 -I -c "$PYMOD_SRC" "$lib" prefs "$@";;
   env) exec python3 -I "$lib/env.py" "$@";;
   doctor) exec python3 -I "$lib/doctor.py" "$@";;
   paths) exec python3 -I "$lib/paths_doc.py" "$@";;
@@ -178,5 +223,5 @@ case $area in
   discover) exec python3 -I "$lib/discover.py" "$@";;
   capability) exec python3 -I "$lib/capability.py" "$@";;
   export|import) exec python3 -I "$lib/transfer.py" "$area" "$@";;
-  *) echo "qargi: unknown command '$area'. Try: qargi help" >&2; exit 2;;
+  *) echo "qargi: unknown command '$area'. Try: qargi help all" >&2; exit 2;;
 esac

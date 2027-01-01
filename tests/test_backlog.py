@@ -1,14 +1,17 @@
 #!/usr/bin/env python3
 """lib/backlog.py: how a markdown file is read as items, which ids it takes, what `named` finds and how an item is removed."""
-import hermetic  # noqa: F401  (first: scrubs the caller's environment)
+import hermetic
+import contextlib
 import io
 import os
+import shutil
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "lib"))
-import backlog as B  # noqa: E402
+import backlog as B
 
 
 def items(text):
@@ -21,7 +24,7 @@ class Parse(unittest.TestCase):
         self.assertEqual([i["id"] for i in got], ["fix-names", "two-2", None, None, None, None, None])
         self.assertEqual(got[0]["text"], "Rename it")
         self.assertEqual(got[3]["text"], "[x] box")
-        self.assertEqual(got[6]["full"], ["- [ok-id]", "  more"])   # an id with no text is no id: the whole line is the text
+        self.assertEqual(got[6]["full"], ["- [ok-id]", "  more"])
 
     def test_continuation_lines_and_blank_lines(self):
         got = items("- [aa] one\n  second\n\n  third after a blank\n\n- [bb] two\n\nplain paragraph\n- [cc] three\n\t- tabbed\n")
@@ -45,8 +48,8 @@ class Section(unittest.TestCase):
 
     def test_only_the_list_under_the_heading_holds_items(self):
         got = B.parse(self.TEXT.split("\n"), "Now")
-        self.assertEqual([i["id"] for i in got], ["aa", "bb", "cc"])   # a deeper heading and a fenced line belong to it, ## Later ends it
-        self.assertEqual([i["id"] for i in B.parse(self.TEXT.split("\n"), "## Later")], ["dd"])   # the name may carry its #s
+        self.assertEqual([i["id"] for i in got], ["aa", "bb", "cc"])
+        self.assertEqual([i["id"] for i in B.parse(self.TEXT.split("\n"), "## Later")], ["dd"])
         self.assertEqual([i["id"] for i in B.parse(self.TEXT.split("\n"))], ["top", "aa", "bb", "cc", "dd", "ee"])
 
     def test_a_higher_heading_ends_it_and_a_missing_heading_is_an_error(self):
@@ -54,7 +57,7 @@ class Section(unittest.TestCase):
         with self.assertRaises(B.BacklogError):
             B.parse(self.TEXT.split("\n"), "Absent")
         with self.assertRaises(B.BacklogError):
-            B.parse(self.TEXT.split("\n"), "Not a heading")   # inside a code fence
+            B.parse(self.TEXT.split("\n"), "Not a heading")
 
     def test_the_archive_option(self):
         os.environ["QARGI_NOW"] = "2026-11-08"
@@ -132,7 +135,7 @@ class Add(unittest.TestCase):
                                 ("dup-id", "again", {}), ("aa", "x", {"section": "Absent"})):
             with self.assertRaises(B.BacklogError, msg=(ident, line, kw)):
                 self.add("- [dup-id] there\n## Now\n", ident, line, **kw)
-        with self.assertRaises(B.BacklogError):    # the id is taken in another section: still refused
+        with self.assertRaises(B.BacklogError):
             self.add("## Now\n\n- [aa] one\n\n## Later\n\n- [bb] two\n", "bb", "again", section="Now")
 
 
@@ -181,6 +184,81 @@ class Batch(unittest.TestCase):
             with open(path) as f:
                 self.assertEqual(f.read(), text)
             self.assertEqual(os.listdir(d), ["backlog.md"])
+
+
+class Failure(unittest.TestCase):
+    """The backlog file cannot be written after the archive was."""
+    TEXT = "- [aa] one\n- [bb] two\n"
+
+    def fail(self, archived, truncate=None):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        path, arch = os.path.join(d, "backlog.md"), os.path.join(d, "backlog-archive-2026-11.md")
+        for p, text in ((path, self.TEXT), (arch, archived)):
+            if text is not None:
+                with open(p, "w") as f:
+                    f.write(text)
+        err = io.StringIO()
+        with mock.patch.dict(os.environ, QARGI_NOW="2026-11-08"), mock.patch.object(B.os, "replace", side_effect=OSError(28, "No space left on device")), \
+                mock.patch.object(B.os, "truncate", side_effect=truncate or os.truncate), contextlib.redirect_stderr(err):
+            self.assertEqual(B.main(["apply", path, "aa", "done"]), 1)
+        got = []
+        for p in (path, arch):
+            if os.path.exists(p):
+                with open(p) as f:
+                    got.append(f.read())
+            else:
+                got.append(None)
+        self.assertEqual(got[0], self.TEXT)
+        return got[1], err.getvalue()
+
+    def test_the_archive_is_as_it_was(self):
+        for archived in (None, "", "# T\n\nan entry"):
+            with self.subTest(archived=archived):
+                got, err = self.fail(archived)
+                self.assertEqual(got, archived)
+                self.assertIn("No space left", err)
+
+    def test_an_archive_that_keeps_the_entry_is_named(self):
+        got, err = self.fail("# T\n", truncate=OSError(5, "Input/output error"))
+        self.assertIn("2026-11-08: aa", got)
+        self.assertRegex(err, r"No space left.*backlog-archive-2026-11\.md.*still open.*Input/output error")
+
+    def test_an_entry_of_another_run_is_not_cut_off(self):
+        for archived in (None, "# T\n"):
+            with self.subTest(archived=archived):
+                real = B.write_atomic
+
+                def late(path, text):
+                    with open(os.path.join(os.path.dirname(path), "backlog-archive-2026-11.md"), "a") as f:
+                        f.write("another entry\n")
+                    real(path, text)
+                with mock.patch.object(B, "write_atomic", late):
+                    got, err = self.fail(archived)
+                self.assertTrue(got.endswith("another entry\n"))
+                self.assertRegex(err, r"No space left.*backlog-archive-2026-11\.md may keep the entry.*something else was written")
+
+    def test_an_archive_that_is_a_dangling_link_is_refused_before_a_write(self):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        path, arch = os.path.join(d, "backlog.md"), os.path.join(d, "backlog-archive-2026-11.md")
+        with open(path, "w") as f:
+            f.write(self.TEXT)
+        os.symlink(os.path.join(d, "gone.md"), arch)
+        for verb in ("plan", "token", "apply"):
+            err = io.StringIO()
+            with mock.patch.dict(os.environ, QARGI_NOW="2026-11-08"), contextlib.redirect_stderr(err):
+                self.assertEqual(B.main([verb, path, "aa", "done"]), 1)
+            self.assertIn("the archive %s is a link to %s, which is not there; nothing was changed" % (arch, os.path.join(d, "gone.md")), err.getvalue())
+        self.assertEqual(sorted(os.listdir(d)), ["backlog-archive-2026-11.md", "backlog.md"])
+        self.assertTrue(os.path.islink(arch))
+        with open(path) as f:
+            self.assertEqual(f.read(), self.TEXT)
+
+    def test_an_unknown_call_exits_2_and_the_text_says_so(self):
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(B.main(["nosuch"]), 2)
+        self.assertIn("An unknown call prints this text and exits 2", " ".join(B.__doc__.split()))
 
 
 class Named(unittest.TestCase):

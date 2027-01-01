@@ -1,0 +1,400 @@
+# The files whose comments are over the caps of tests/comment_lint.py, with the most each may have. Numbers only shrink.
+# A branch that cuts comments leaves this file alone; after the merges the lead runs `python3 tests/comment_lint.py --lower`.
+# A file that is not here keeps the caps.
+# share: percent of the file that is comment. header: characters of the file header. long: characters beyond the cap, summed over the
+# other comments. history: words that tell history.
+.github/carry.py share=35 header=3696
+.github/proof.py share=36 header=3970
+.github/scripts/owner-trust.sh share=51 header=3834 long=481
+.github/scripts/verify-owner-bootstrap.sh share=41 header=2529
+.github/scripts/verify-owner-tag.sh share=40 header=2201
+bin/qargi share=43 long=274
+install.sh share=43 header=4799 long=433
+lib/agent.sh share=21 header=4479 long=260
+lib/agent_copies.py share=27 header=1224
+lib/always_ask.py share=30
+lib/answers_lock.py share=61 header=1820
+lib/approvals.py share=24
+lib/approvals_report.py share=11 header=846
+lib/approved_store.py share=41
+lib/artifact.py share=21 header=2973 long=34
+lib/attach.py share=21 header=1946 long=283
+lib/attempts.py share=26 header=15062 long=3740
+lib/backlog.py share=12
+lib/backlog.sh share=47 header=2213
+lib/branch.sh share=38 header=3105 long=1
+lib/campaign_doc.py share=16 header=2339
+lib/campaign_store.py share=19 header=4044
+lib/canon.py share=12
+lib/canon.sh share=19
+lib/capability.py share=25 header=5484 long=796
+lib/changelog.sh share=48 header=899
+lib/changelog_numbers.py share=41 header=1971 long=151
+lib/changelog_section.sh share=44
+lib/check_record.py share=28 header=11879 long=551
+lib/checkout_exclude.py share=37 header=5194
+lib/cloud.py share=24 header=1404
+lib/codex_version.py share=45
+lib/collect.sh share=34
+lib/commands.py long=1148
+lib/conformance/cases.py share=19 header=3372
+lib/conformance/command_stub.py share=52 header=1943
+lib/conformance/hermetic.sh share=51 header=914
+lib/conformance/library.py share=15 header=2601
+lib/conformance/review.py share=28 header=4325 long=68
+lib/conformance/run.sh share=27 header=9163 long=821
+lib/cred.sh share=24 header=1016 long=542
+lib/discover.py share=26 header=3912 long=1009
+lib/doctor.py share=28 header=13097 long=254
+lib/done_words.py share=29 header=1296
+lib/env.py share=20 header=2196
+lib/env_apply.py share=22 header=2936
+lib/env_check.py share=25 header=2794
+lib/feature.sh share=36 header=8767 long=7986
+lib/feature_purpose.py share=61 header=1446
+lib/feature_review.sh share=27 header=1619
+lib/finish_auto.py share=20
+lib/gate.py share=28 header=4792 long=863
+lib/gate_merge.py share=35 header=3995
+lib/gate_refs.py share=42 header=7749
+lib/gate_sandbox.py share=29 header=8958 long=654
+lib/gated_answers.py share=38 header=11100 history=1
+lib/gates.py share=23 long=194
+lib/generator.py share=20 header=3613 long=151
+lib/gitflow.sh share=45 long=22424
+lib/guard.py share=43 header=68142 long=52890
+lib/help.py share=21 header=1492 long=1023
+lib/history.py share=27 header=4102 long=419
+lib/history_write.py share=35 header=1753
+lib/hook.sh share=46 header=3166
+lib/install_record.py share=26 header=4428 long=20
+lib/instance_id.py share=37 header=2295
+lib/journal_keys.py share=57 header=2334 long=360
+lib/jsonkind.py share=18 header=4200
+lib/jsonplan.py share=50 header=3079
+lib/keep_files.py share=36 header=4550
+lib/lane.py share=38 header=1807 long=401
+lib/lead.sh share=23 header=1908 long=347
+lib/lead_state.py share=22 header=8566 long=1836
+lib/lead_usage.py share=27 header=3755 long=72
+lib/legacy_runs.py share=30 header=2481 long=61
+lib/lib.sh share=51 long=10428
+lib/linker.py share=27 header=7710 long=362
+lib/local.sh share=37 header=10603 long=20829
+lib/local_list.py share=35 header=2077
+lib/local_run.py share=32 header=27044 long=9388
+lib/marshal.sh share=38 header=9249
+lib/marshal_handoff.py share=31 header=6075 long=1800
+lib/marshal_refs.py share=38 header=3698 long=1258
+lib/marshal_sign.py share=35 header=4942 long=42
+lib/marshal_store.py share=31 header=9600 long=511
+lib/medium.py share=19 header=4207 long=742
+lib/medium_judge.py share=22 header=3471
+lib/medium_task.py share=28 header=3791 long=12
+lib/membackend.py share=22 header=868 long=204
+lib/member_sandbox.py share=19
+lib/member_skills.py share=22 long=2311
+lib/memory.sh share=12 header=824
+lib/memplan.py share=36 header=3079 long=302
+lib/merged.py share=37 header=2296
+lib/methodology.py share=28 header=3770
+lib/noticed.py share=18 header=1158
+lib/orphans.sh share=32 header=908
+lib/owned_approval.py share=42 header=3505 long=52
+lib/owned_refs.py share=39 header=2511
+lib/owner_sig.py share=33 header=22250 long=589
+lib/packs.sh share=33 header=8406 long=802
+lib/packs_audit.py share=28 header=7596 long=201
+lib/packs_check.py share=37 header=6321 long=2534
+lib/packs_compat.py share=33 header=2022
+lib/packs_link.py share=30 header=2570
+lib/packs_manifest.py share=34 header=4742 long=424
+lib/packs_mcp.py share=42 header=2216
+lib/packs_origin.py share=34 header=6758 long=25
+lib/packs_render.py share=26 header=3862 long=746
+lib/packs_run_draft.py share=35 header=5437 long=243
+lib/packs_txn.py share=19 long=1960
+lib/paths.py share=47 header=1407
+lib/paths_doc.py share=18 header=2863
+lib/plan.py share=49 header=1529
+lib/prefs.py share=20 header=1639 long=148
+lib/prepared_request.py share=27 long=807
+lib/procenv.py share=48 header=1895
+lib/project.sh share=27 header=13219 long=3210 history=1
+lib/project_link.py share=29 header=2779
+lib/project_profile.py share=34 header=3073
+lib/project_remove.py share=36 header=4587
+lib/provider.py share=32 header=20335 long=9570
+lib/provider.sh share=27 header=2892 long=452
+lib/providers/claude-code/adapter share=26 header=1765
+lib/providers/claude-platform/adapter share=26 header=2153
+lib/provision.sh share=19 header=1717
+lib/ref.sh share=35 header=3706
+lib/refusal.py share=23 header=2988 long=212
+lib/registry.sh header=1477
+lib/release.sh share=35 header=26189 long=19488
+lib/release_layout.py share=30 long=1562
+lib/release_notes.py share=38 header=2538
+lib/release_pr.py share=20
+lib/release_sign.py share=20 long=1973
+lib/release_site.py share=32 header=1692
+lib/render.py share=17 header=2808 long=1718
+lib/render_adapter.py share=29 header=2182
+lib/render_codec.py share=38 header=2175 long=1962
+lib/render_gate.py share=31 header=3730 long=6491
+lib/render_verbs.py share=15 header=3275 long=84
+lib/report.py share=11 header=847
+lib/report_scan.py share=11
+lib/research.py share=26 header=5399 long=740
+lib/research_fetch.py share=38 header=5418 long=240
+lib/review.sh share=38 header=2456 long=4839
+lib/review_check.py share=34 header=3648 long=3838
+lib/role.py share=23 header=1062
+lib/rolecard.py share=33 header=3836
+lib/run_archive.py share=31 header=3282 long=1
+lib/run_evidence.py share=36 header=13424 long=382
+lib/run_plan.py share=21 header=1655
+lib/runtime_exec.py share=32 header=2852 history=1
+lib/scope_match.py share=41
+lib/secret_scan.py share=34 header=9480 long=207
+lib/session.sh share=20 header=905
+lib/signoff.py share=27 header=4193 long=721
+lib/site.py long=12
+lib/site_md.py share=14 header=1640
+lib/skill_lint.py share=38 header=1593
+lib/skill_meta.py share=20 header=2397
+lib/suite.sh share=42 header=3462 long=26
+lib/suite_env.py share=24 header=4058
+lib/suite_on.sh share=22 header=949
+lib/suite_queue.py share=41 header=11137 long=216
+lib/suite_queue.sh share=54 header=2938 long=224
+lib/suite_remote.py share=23 header=3964
+lib/suite_serve.sh share=36 header=2212
+lib/supervise.py share=13 header=2164
+lib/supervise.sh share=39 header=1006
+lib/team.sh share=21
+lib/tiercontext.py share=14 header=1344
+lib/tierplan.py share=17 header=1782
+lib/tiers.py share=15 header=1108
+lib/tierwrite.sh share=29 header=882
+lib/tool_lint.py share=42 header=1316
+lib/tools.py share=24 header=2381
+lib/transfer.py share=27 long=4056
+lib/upgrade.sh share=33 header=3195 long=345
+lib/upstream.sh share=21 header=1821
+lib/watch.sh share=33
+tests/attempt_fixture.py share=23 long=208
+tests/bytecode.py share=40 header=1613
+tests/conformance/check-record/golden/build-pass-record.sh share=54 header=1895
+tests/conformance/check-record/groups/c.sh share=33
+tests/conformance/check-record/groups/d.sh share=15
+tests/conformance/check-record/groups/g.sh share=38 header=1257
+tests/conformance/check-record/groups/k.sh share=14
+tests/conformance/check-record/groups/l.sh share=26 header=856
+tests/conformance/check-record/groups/m.sh share=39 header=2010
+tests/conformance/check-record/groups/n.sh share=33
+tests/conformance/check-record/groups/o.sh share=34 header=2223 long=150
+tests/conformance/check-record/groups/p.sh share=44 header=958
+tests/conformance/check-record/groups/perm.py share=28
+tests/conformance/check-record/groups/q.sh share=36
+tests/conformance/check-record/groups/r.sh share=29 header=1754
+tests/conformance/check-record/groups/s.sh share=18
+tests/conformance/check-record/groups/t.sh share=33 long=29
+tests/conformance/check-record/groups/v.sh share=37
+tests/conformance/check-record/groups/w.sh share=47 header=1190
+tests/conformance/check-record/groups/x.sh share=19
+tests/conformance/check-record/groups/y.sh share=35 header=1706 history=1
+tests/conformance/check-record/groups/z.sh share=36 header=894 long=104
+tests/conformance/check-record/lib.sh share=39 long=1419
+tests/conformance/check-record/mergers/common.sh share=36 header=1342
+tests/conformance/check-record/run.sh share=12 header=2077
+tests/conformance/check-record/skforge.py share=29 header=2324
+tests/conformance/check-record/verify-record.py share=17 header=5943 long=464
+tests/fakeprov.sh share=47 header=2872 long=648
+tests/feature_review_setup.sh share=20
+tests/finish_auto_setup.sh share=22
+tests/fixtures.sh share=54 header=1088 long=149
+tests/fixtures/fake-systemd-run share=39 header=1043
+tests/fixtures/json/scenario.sh share=28 header=1228
+tests/fixtures/render-broker-fake/fake_broker.py share=25 header=2575
+tests/hermetic.py share=45 header=1630 long=920
+tests/hermetic.sh share=63 header=3847 long=1545
+tests/hermetic_lint.py share=43 header=3413 long=2824
+tests/live/claude_addir_smoke.sh share=25
+tests/live/codex_qualify.py share=29 header=13883 long=1164 history=3
+tests/live/codex_qualify.sh share=87 header=2657
+tests/owner_sig_harness.py share=34 header=3177
+tests/providers/broken/lib/providers/broken-local/adapter share=21 header=1636
+tests/providers/lib/stub.py share=52 header=1565
+tests/run.sh share=38 header=5927 long=1274
+tests/sk_forge.py share=20 header=2311
+tests/test_agent_cloud.sh share=13 history=1
+tests/test_artifact.sh header=1199
+tests/test_attempt_integration.py header=988 history=1
+tests/test_audit_lock.sh share=24 header=888
+tests/test_bytecode.py share=14 header=1122
+tests/test_canon_reach.sh share=17
+tests/test_changelog_renumber.sh share=12 history=1
+tests/test_changelog_section.sh share=13
+tests/test_check_answers.py share=12 header=1301
+tests/test_check_record.py share=11 header=1066
+tests/test_check_record_conformance.sh share=45 header=1447
+tests/test_check_record_verifier.py share=12 header=1007
+tests/test_checkout_exclude.py header=916
+tests/test_ci.py share=11 long=447
+tests/test_ci_carry.py share=12
+tests/test_clean_refs.sh share=11 header=842
+tests/test_codex_qualify_names.py share=32 header=1699
+tests/test_conformance_selftest.sh share=25 long=263
+tests/test_discover.py share=11
+tests/test_docs_links.py share=13
+tests/test_dry_run.sh share=17 header=1059 long=320
+tests/test_expect_tree.sh share=15 header=958
+tests/test_feature_review.sh share=13 header=845
+tests/test_feature_review_session.sh share=11
+tests/test_finish_auto_begun.sh share=12
+tests/test_finish_auto_origin.sh share=15
+tests/test_finish_proof.sh share=17
+tests/test_finish_secret_scan.sh share=21 header=1021
+tests/test_finish_trailers.sh share=13 header=2836
+tests/test_fverify.sh share=12 long=95
+tests/test_gate.sh share=17 header=1598
+tests/test_gate_refs.py share=18 header=1151
+tests/test_gates.py share=12 long=121
+tests/test_gates.sh share=17 long=53
+tests/test_generator.sh header=1486
+tests/test_gitflow_detached.sh share=11
+tests/test_guard.py share=16 long=11007 history=17
+tests/test_guard_grant.py share=11 header=1497
+tests/test_help.py share=11 long=1046
+tests/test_hermetic.sh share=22 header=1518 long=1332
+tests/test_install.sh share=14 long=210
+tests/test_install_record.py header=819
+tests/test_install_runtimes.sh share=17 header=1318
+tests/test_instruction_budget.sh share=15 header=805
+tests/test_join.sh share=14 header=1400
+tests/test_journal.sh share=15 long=476
+tests/test_journal_keys.sh share=15 header=905
+tests/test_journal_steps.sh share=15 header=867
+tests/test_json_live.sh share=21 header=1936
+tests/test_json_registry.py share=18 header=3200
+tests/test_keep_inventory.sh share=18
+tests/test_kinds.py header=2183
+tests/test_kinds_writes.sh share=19 header=1952
+tests/test_lead_state.sh share=14 header=5726 long=67
+tests/test_lead_usage.py long=19
+tests/test_leadcred.sh share=14
+tests/test_live_harness.sh share=20 header=5414
+tests/test_local.sh share=13 long=463
+tests/test_local_bulk.sh share=13
+tests/test_local_concurrency.sh share=20 header=869
+tests/test_local_report.sh share=13
+tests/test_local_run.sh share=14 long=968
+tests/test_marshal_batch.py share=11
+tests/test_marshal_batch.sh share=23 header=814
+tests/test_marshal_flow.sh share=13
+tests/test_marshal_forget.sh share=20 header=1020
+tests/test_marshal_handoff.sh header=1161
+tests/test_marshal_hook.sh share=13
+tests/test_marshal_json.sh share=13 long=204
+tests/test_marshal_lease.sh share=14
+tests/test_marshal_refs.sh share=15 header=2107
+tests/test_marshal_remote.sh share=14
+tests/test_marshal_shape.sh share=13
+tests/test_marshal_sign.sh share=18 header=4350 long=141
+tests/test_marshal_sign_unit.py long=151
+tests/test_marshal_startup.py share=21
+tests/test_marshal_suite_signers.sh share=16
+tests/test_medium.sh share=12 header=963 long=18
+tests/test_member_skills.py long=231
+tests/test_nested_plan.sh share=17 header=896
+tests/test_neutral.sh share=31 header=1842
+tests/test_no_default_provider.sh share=12 header=1166 history=1
+tests/test_open_providers.sh share=13 header=1085
+tests/test_owner_answers.py header=1594
+tests/test_owner_object.py share=11 header=3012 history=1
+tests/test_owner_sig.py share=11 header=2387
+tests/test_owner_sign.py share=12 header=3187
+tests/test_owner_signers_status.py share=11 header=1485
+tests/test_packs.sh share=11 history=1
+tests/test_packs_check.py share=11 header=1725 long=254
+tests/test_packs_claude_hostile.sh header=1188
+tests/test_packs_manifest.sh share=12
+tests/test_packs_mcp.py share=14
+tests/test_packs_origin.py share=11
+tests/test_packs_render.sh share=13 history=1
+tests/test_packs_seed.sh share=14
+tests/test_packs_update.sh share=12 header=1014
+tests/test_paths_json.py header=1670
+tests/test_plain.sh share=11
+tests/test_plan_record.py long=149
+tests/test_plan_record.sh share=21 header=806
+tests/test_plan_record_sites.sh share=20 header=2061 long=69
+tests/test_project.sh share=12 long=27
+tests/test_project_profile.sh share=11
+tests/test_project_remove.sh share=14 header=988 history=1
+tests/test_prompt.sh share=16
+tests/test_prompts.sh share=15
+tests/test_prose_lint.py share=19
+tests/test_provider.py long=108 history=2
+tests/test_provider_degrade.sh share=12
+tests/test_provider_notes.sh share=16 header=1390 long=389
+tests/test_push_answers.py header=2280
+tests/test_push_secret_scan.sh share=21 header=1089
+tests/test_readonly_init.sh share=32 header=1188
+tests/test_registry_entry.sh share=16 header=1181
+tests/test_release_assets.sh share=12 long=127
+tests/test_release_ci_owner.sh share=15 header=3741
+tests/test_release_cut.sh share=11
+tests/test_release_gh.sh share=17 long=482
+tests/test_release_local_pass.sh share=22
+tests/test_release_master_merge.sh share=15
+tests/test_release_notes.py share=13
+tests/test_release_publish.sh share=11 long=343
+tests/test_release_push_dest.sh share=15
+tests/test_release_site.sh share=15 long=379
+tests/test_release_snapshot_cycle.sh share=17
+tests/test_release_tag_sign.sh header=2373
+tests/test_release_unrelated.sh share=14
+tests/test_render_cmd.py header=1005
+tests/test_render_gate.py share=11 header=3430
+tests/test_render_verbs.py share=35
+tests/test_resume.sh share=18 header=857 long=117
+tests/test_resume_push.sh share=14
+tests/test_review.sh share=17 long=1287 history=2
+tests/test_review_check_red.py share=13 header=1462 long=38
+tests/test_run_draft.sh share=13 long=398
+tests/test_run_evidence.py share=14 header=863 long=71 history=5
+tests/test_run_options.py share=15 header=877
+tests/test_run_options.sh share=11 header=841
+tests/test_runner_skips.sh share=16
+tests/test_runtime_resolve.sh share=16 header=887
+tests/test_runtime_run.sh share=23 header=1006
+tests/test_seat_contract.py share=18 header=3313
+tests/test_secret_scan.py share=20 header=989 long=820 history=1
+tests/test_session_profiles.sh header=934 history=1
+tests/test_sign_check.py share=11 header=3573
+tests/test_signin_copy.sh share=13
+tests/test_skill_budget.sh share=30 header=3477
+tests/test_skill_frontmatter.py share=24
+tests/test_skip_report.sh share=13
+tests/test_startup.py share=18 header=1532 long=56
+tests/test_startup_modules.py share=16
+tests/test_suite_check.sh share=17
+tests/test_suite_env.py long=392
+tests/test_suite_env_flow.sh share=14 long=701 history=1
+tests/test_suite_on.sh share=12 header=1021
+tests/test_suite_queue.py share=11 long=56 history=1
+tests/test_suite_quiet.sh share=17 header=995
+tests/test_suite_serve.sh share=11
+tests/test_taskblock.sh share=17 long=269
+tests/test_team.sh share=11
+tests/test_tier_hook.sh share=11
+tests/test_tier_packet.sh share=13
+tests/test_tool_copy.sh share=24
+tests/test_trailer_rule.py share=11 header=1554 history=1
+tests/test_transfer.py share=13 long=359
+tests/test_upstream.sh share=11
+tests/test_usage_exit.py share=14
+tests/test_valued_opts.sh share=25
+tests/test_verify_ready.sh share=13

@@ -13,6 +13,17 @@
 ok() { echo "ok   $1"; }
 # shellcheck disable=SC2034  # the test reads fail
 no() { echo "FAIL $1"; fail=1; }
+# owner_tools CASES: may the cases that need the owner's signature tools run? Else a skip line with the reason (owner_sig_harness.py unusable()).
+# ROOT: the repository, for a test that has left it.
+owner_tools() {
+  local why rc=0
+  why=$(python3 "${ROOT:-$PWD}/tests/owner_sig_harness.py" 2>&1) || rc=$?
+  case $rc:$why in
+    0:"skip: "*) echo "$why: $1"; return 1;;
+    1:) ;;
+    *) no "owner_tools: $why";;
+  esac
+}
 # out: what the last XE printed, output then error (the test keeps them in $T/o and $T/e)
 out() { cat "$T/o" "$T/e"; }
 # tokof [TEXT]: the plan token of a plan printed by an owner verb, from TEXT or else from the last output ($T/o)
@@ -33,6 +44,26 @@ wait_until() {
     [ $(( ${EPOCHREALTIME/./} / 1000 )) -lt "$end" ] || return 1
     sleep 0.05
   done
+}
+
+# --- the task check
+# task_pass REPO BRANCH...: records a pass of the task check for the tree at the tip of each BRANCH, in $QARGI_STATE, with no run and no sandbox: for a test
+# that merges task branches made by hand and is about something else. A commit with other content needs another call.
+task_pass() {
+  PYTHONPATH=${DA%/bin/qargi}/lib python3 -B - "$@" <<'EOF' || no "task_pass $*"
+import os, sys
+import task_check as T
+box, repo = T.Box(""), T.GA.Repo(sys.argv[1])
+for branch in sys.argv[2:]:
+    commit = repo.commit(branch)
+    tree = repo.subject(commit)[1]
+    if T.stored(tree, "true", box):
+        continue
+    base = T.record_base(tree, "true", box.sha)
+    os.makedirs(os.path.dirname(base), mode=0o700, exist_ok=True)
+    T.store({"schema": T.SCHEMA, "result": "pass", "exit": 0, "tree": tree, "commit": commit, "branch": branch, "run": "", "done": "true", "done_sha256": T.sha("true"),
+             "done_from": "registry", "profile": {"id": box.name, "sha256": box.sha}, "log": {"path": base + ".log", "sha256": ""}})
+EOF
 }
 
 # --- repositories
@@ -82,6 +113,24 @@ make_machine() {
 clone_machine() {
   cp -a "$T/m/$1" "$T/m/$2" \
     && { grep -rIlF --exclude-dir=objects -e "$T/m/$1" "$T/m/$2" || true; } | while IFS= read -r f; do sed -i "s|$T/m/$1|$T/m/$2|g" "$f"; done
+}
+
+# world_save NAME DIR... keeps a copy of the absolute DIRs; world_restore NAME puts them back at the same paths, so a case never sees what another left.
+# Both end the test when a copy fails.
+world_save() {
+  local w=$T/.world/$1 d n=0; shift
+  rm -rf "$w" && mkdir -p "$w" || { echo "world_save: cannot make $w" >&2; exit 1; }
+  for d in "$@"; do
+    case $d in /?*) ;; *) echo "world_save: not an absolute directory: $d" >&2; exit 1;; esac
+    n=$((n + 1)); cp -a "$d" "$w/$n" && printf '%s\0' "$d" >> "$w/dirs" || { echo "world_save: could not copy $d" >&2; exit 1; }
+  done
+}
+world_restore() {
+  local w=$T/.world/$1 d n=0
+  [ -s "$w/dirs" ] || { echo "world_restore: no saved world $1" >&2; exit 1; }
+  while IFS= read -r -d '' d; do
+    n=$((n + 1)); rm -rf "$d" && cp -a "$w/$n" "$d" || { echo "world_restore: could not put back $d" >&2; exit 1; }
+  done < "$w/dirs"
 }
 
 # --- shims first on PATH

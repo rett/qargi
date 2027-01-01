@@ -9,7 +9,7 @@
    "name": "unknown command",
    "rc": 2,
    "setup": "none",
-   "stderr": "qargi: unknown command 'nosuch'. Try: qargi help\n",
+   "stderr": "qargi: unknown command 'nosuch'. Try: qargi help all\n",
    "stdout": ""
   },
   {

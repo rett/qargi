@@ -1,11 +1,7 @@
+# Fixture library of the check-record/1 conformance suite (README.md), sourced by run.sh and groups/*.sh. A fixture fx_<ID> ends by returning 0 (ok),
+# or with fail, skip or unscored. It runs in a fresh bash with set -u and no set -e, so each step needs its own `|| fail`.
+# The group files read the variables set here, so SC2034 is off for the whole file.
 # shellcheck shell=bash disable=SC2034
-# Fixture library of the check-record/1 conformance suite (see README.md). Sourced by run.sh (in the process that runs one fixture) and by
-# the groups/*.sh files; it has no side effect when sourced, only functions and constants. The variables it sets (REPO, L, KEY, B0, S1,
-# RC, OUT, WORD ...) are the interface of the group files, so SC2034 (assigned but unused) is off for the whole file.
-#
-# A fixture is a function fx_<ID> in groups/<letter>.sh. It runs in its own scratch directory in a fresh bash (set -u, no set -e), with
-# the isolation of fixtures-plan section 1, and ends in one of four ways: it returns 0 (ok), calls fail WHY (not ok), skip WHY, or
-# unscored WHY. A non-zero return status counts as not ok.
 
 : "${CR_DIR:=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)}"
 : "${CR_KEYS:=$CR_DIR/keys}"
@@ -15,47 +11,40 @@
 : "${FX_NOHOOK:=}"
 : "${FX_TRUST:=}"
 
-# The built-in profiles of spec 6.4 and the harness profile fix (fixtures-plan section 1).
+# the built-in profiles of spec 6.4
 SHA_NONE=e0f4ffffdc359d08112fb67a09518d70567589025308356e9b83ab89fbc5c9fe
 SHA_DEFAULT=aa0e0418cd815b7c944d3867bbac32955381b8f62da30f0f14046e976fc8afac
 SHA_FIX=569d11e4ea606c12f78748ccbcaf9352c45a6117594cdbc477d2d0b42c8674a3
 FIX_NAMES=(FIX_CACHE FIX_GID FIX_GONE FIX_HARNESS_PID FIX_HOME FIX_KEY FIX_LEDGER FIX_PORT FIX_PROFILES FIX_REPO FIX_SECRET FIX_SOCK FIX_T1 FIX_T2 FIX_T3 FIX_UID)
 
-# ---- the end of a fixture ---------------------------------------------------------------------------------------------------------
-
-# fx_result STATE KIND TEXT: the first call wins (the file is created exclusively), so a fail inside $(...) still counts.
+# STATE KIND TEXT: the first call wins (the file is created exclusively), so a fail inside $(...) still counts
 fx_result() {
   [ -n "${CR_RESFILE:-}" ] || return 0
   local text=${3:-}
   text=${text//$'\t'/ }; text=${text//$'\n'/; }
   ( set -o noclobber; printf '%s\t%s\t%s\n' "$1" "$2" "$text" > "$CR_RESFILE" ) 2>/dev/null || :
 }
-# fx_die: end the fixture at once, also when called inside a subshell (the main shell has a TERM trap that exits).
+# also from a subshell: the main shell has a TERM trap that exits
 fx_die() { kill -TERM "${FX_PID:-$$}" 2>/dev/null || :; exit 1; }
 fail() { fx_result notok - "$*"; fx_die; }
-# skip WHY: a precondition of the fixture is missing (a tool, a uid). Counts toward "conformant without sandbox" in groups Z and T and in
-# every fixture that uses a sandbox profile (the R1 erratum, ERRATA.md), unless the fixture called fx_unsandboxed first or is C02 or T24.
+# a missing tool or uid; counts toward "conformant without sandbox" in groups Z and T and wherever a sandbox profile is used
 skip() { if [ "${FX_SANDBOXED:-1}" = 1 ]; then fx_result skip plain "$*"; else fx_result skip plain0 "$*"; fi; fx_die; }
-# skip_cap WHY: the sandbox capability is missing (namespaces, an overlay bind). Always counts toward "conformant without sandbox".
+# the sandbox capability is missing: always counts toward "conformant without sandbox"
 skip_cap() { fx_result skip cap "$*"; fx_die; }
-# skip_na WHY: not applicable on this host by design (uid 0 for a fixture that needs a normal user, and the reverse). Never counts.
+# not applicable on this host by design: never counts
 skip_na() { fx_result skip na "$*"; fx_die; }
-# unscored WHY: the observation of a fixture that is not scored (P04, T19, X05). It ends the fixture as ok whatever it saw.
+# ends the fixture as ok whatever it saw
 unscored() { fx_result ok - "not scored: $*"; fx_die; }
-# fx_unsandboxed: this fixture never runs a step under a sandbox profile (every call is --sandbox none, or it makes no run).
+# for a fixture that runs no step under a sandbox profile, so that its skips do not count as sandbox skips
 fx_unsandboxed() { FX_SANDBOXED=0; }
-# nohook [all|key|audit]: the fixture plants or damages records on purpose; skip the post-fixture hook of that kind.
+# [all|key|audit]: for a fixture that damages records on purpose
 nohook() { FX_NOHOOK=${1:-all}; }
 note() { printf 'note: %s\n' "$*" >&2; }
 need_cmds() { local c; for c in "$@"; do command -v "$c" >/dev/null 2>&1 || skip "$c is not installed"; done; }
 is_root() { [ "$(id -u)" = 0 ]; }
 
-# ---- probes -------------------------------------------------------------------------------------------------------------------------
-
 cr_first_line() { local s=${1%%$'\n'*}; printf '%s' "${s:0:160}"; }
-# cr_probe: sets and exports CR_NS_OK and CR_OVL_OK (1 or 0) with CR_NS_WHY and CR_OVL_WHY (the first line of the probe's stderr).
-# The namespace probe is a real bwrap run (or, with no bwrap, a real unshare); the overlay probe is a real overlay bind under bwrap
-# (R1 erratum: never a version string). CR_FORCE_NS and CR_FORCE_OVERLAY (0 or 1) override a probe, for testing the skip path.
+# Real runs, never a version string: a new enough bwrap can still fail here. CR_FORCE_NS and CR_FORCE_OVERLAY (0 or 1) override a probe.
 cr_probe() {
   [ -n "${CR_NS_OK:-}" ] && [ -n "${CR_OVL_OK:-}" ] && return 0
   local t err rc
@@ -85,25 +74,22 @@ cr_probe() {
   fi
   export CR_NS_OK CR_NS_WHY CR_OVL_OK CR_OVL_WHY
 }
-# need_ns: skip (as a capability skip) when user, mount, pid and network namespaces cannot be made.
+
 need_ns() {
   cr_probe
   [ "$CR_NS_OK" = 1 ] || skip_cap "no user, mount, pid and net namespaces (probe: $CR_NS_WHY)"
 }
-# need_overlay: skip when a real overlay bind under bwrap fails (R1 erratum, condition 1; the line names the probe's reason).
+
 need_overlay() {
   need_ns
   [ "$CR_OVL_OK" = 1 ] || skip_cap "bwrap cannot overlay (probe: $CR_OVL_WHY)"
 }
 
-# ---- hashes, files, JSON ------------------------------------------------------------------------------------------------------------
-
 sha256_file() { sha256sum "$1" | cut -d' ' -f1; }
 sha256_str() { printf '%s' "$1" | sha256sum | cut -d' ' -f1; }
-# mkchecks CONTENT [FILE]: write a checks file (CONTENT goes through printf %b) to FILE (default $W/checks) and set CHECKS to it.
+# CONTENT goes through printf %b
 mkchecks() { CHECKS=${2:-$W/checks}; printf '%b' "$1" > "$CHECKS"; }
-# jget FILE POINTER: one field of a JSON file by RFC 6901 pointer ("" is the whole document): a string raw, numbers and booleans
-# as JSON, null as "null", a container as canonical JSON. Exit 1 when the pointer names nothing.
+# FILE POINTER (RFC 6901): a string raw, everything else as canonical JSON. Exit 1 when the pointer names nothing.
 jget() {
   python3 -I -c '
 import json, sys
@@ -123,7 +109,7 @@ else:
     sys.stdout.write(json.dumps(cur, sort_keys=True, separators=(",", ":"), ensure_ascii=True))
 ' "$1" "$2"
 }
-# is_canonical FILE: the bytes are the canonical JSON of their own parse (spec section 7).
+
 is_canonical() {
   python3 -I -c '
 import json, sys
@@ -131,21 +117,23 @@ data = open(sys.argv[1], "rb").read()
 sys.exit(0 if json.dumps(json.loads(data.decode("ascii")), sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode("ascii") == data else 1)
 ' "$1" 2>/dev/null
 }
-# cr_tail FILE: the last lines of a file on one line, for a failure message.
+
 cr_tail() { [ -s "$1" ] && tail -n 4 "$1" | tr '\n' '|' | cut -c1-300; return 0; }
-# wait_for PATH [SECONDS]: poll until the path exists (default 20 s); 1 on timeout.
+
 wait_for() {
   local n=$(( ${2:-20} * 20 ))
   while [ "$n" -gt 0 ]; do [ -e "$1" ] && return 0; sleep 0.05; n=$((n - 1)); done
   return 1
 }
-# wait_until SECONDS CMD...: poll until the command succeeds.
+
 wait_until() {
   local n=$(( $1 * 20 )); shift
   while [ "$n" -gt 0 ]; do "$@" && return 0; sleep 0.05; n=$((n - 1)); done
   return 1
 }
-# alive STRING: a process whose command line holds STRING is running (a scan of /proc, no pgrep; this call's own process is not counted).
+# a duration that no other process on this host has in its command line, so that `alive` finds only this fixture's step
+cr_dur() { printf '%s.%07d%05d' "$1" "$$" "$RANDOM"; }
+# a scan of /proc, not pgrep; this call's own process is not counted
 alive() {
   python3 -I -c '
 import os, sys
@@ -161,7 +149,7 @@ for pid in os.listdir("/proc"):
 sys.exit(1)
 ' "$1"
 }
-# cr_kill_session SID: SIGKILL every process of the session (the fixture's shell is the session leader and its id is its pid).
+# the fixture's shell is the session leader, so its pid is the session id
 cr_kill_session() {
   python3 -I -c '
 import os, signal, sys
@@ -176,13 +164,10 @@ for pid in os.listdir("/proc"):
             continue
 ' "$1" 2>/dev/null || :
 }
-# fx_track PATH: remove this path (outside the scratch directory) when the fixture is over.
+# remove PATH, outside the scratch directory, when the fixture is over
 fx_track() { printf '%s\n' "$1" >> "$FX/.cleanup"; }
 
-# ---- listeners (a fake agent socket, a host port) ------------------------------------------------------------------------------------
-
-# listener_start NAME tcp|unix ADDRESS: accept connections on 127.0.0.1:PORT (ADDRESS host:port) or on a unix socket, count them and
-# close them. listener_count NAME prints the count, listener_stop NAME ends it. It is started in the fixture's session and dies with it.
+# NAME tcp|unix ADDRESS: counts the connections and closes them; it dies with the fixture's session
 listener_start() {
   local name=$1 kind=$2 addr=$3
   cat > "$FX/listener.py" <<'PY'
@@ -213,25 +198,20 @@ PY
 listener_count() { wc -l < "$FX/listener.$1.count" | tr -d ' '; }
 listener_stop() { kill "$(cat "$FX/listener.$1.pid")" 2>/dev/null || :; }
 
-# ---- git: deterministic repositories --------------------------------------------------------------------------------------------------
-
-# cr_git ARGS: git with fixed identities and dates (2026-01-01T00:00:00Z) and no host configuration, so oids are stable. Use it, not
-# plain git, for every commit whose oid matters.
+# fixed identities and dates and no host configuration, so that oids are stable: use it for every commit whose oid matters
 cr_git() {
   env GIT_AUTHOR_NAME='Fixture Author' GIT_AUTHOR_EMAIL=author@example.invalid GIT_AUTHOR_DATE=2026-01-01T00:00:00Z \
       GIT_COMMITTER_NAME='Fixture Committer' GIT_COMMITTER_EMAIL=committer@example.invalid GIT_COMMITTER_DATE=2026-01-01T00:00:00Z \
       GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 git -c commit.gpgsign=false -c core.autocrlf=false "$@"
 }
-# mkct REPO TREE MESSAGE [PARENT...]: a commit with the given tree and parents; prints the oid.
+# REPO TREE MESSAGE [PARENT...]
 mkct() {
   local repo=$1 tree=$2 msg=$3 p; shift 3
   local -a pa=()
   for p in "$@"; do pa+=(-p "$p"); done
   cr_git -C "$repo" commit-tree "$tree" "${pa[@]}" -m "$msg"
 }
-# mkc REPO PARENT|- MESSAGE [PATH=CONTENT]...: a commit on PARENT's tree (or an empty one for "-") with the files set; CONTENT goes
-# through printf %b, PATH=- removes the file. Touches no ref, index or working tree of REPO; prints the oid. With no files it makes a
-# commit with the same tree as its parent (another message, same tree).
+# REPO PARENT|- MESSAGE [PATH=CONTENT]...: CONTENT goes through printf %b, PATH=- removes the file. Touches no ref, index or working tree.
 mkc() {
   local repo=$1 parent=$2 msg=$3 idx spec path content blob tree; shift 3
   idx=$repo/.git/crmk-index.$$.$RANDOM
@@ -250,19 +230,15 @@ mkc() {
   rm -f "$idx"
   if [ "$parent" = - ]; then mkct "$repo" "$tree" "$msg"; else mkct "$repo" "$tree" "$msg" "$parent"; fi
 }
-# treeof REV [REPO]: the tree oid of a commit.
+
 treeof() { cr_git -C "${2:-$REPO}" rev-parse "$1^{tree}"; }
-# cr_signers_line KEYNAME: the allowed_signers line of a test key, from keys/KEYNAME.pub.
+
 cr_signers_line() {
   local typ key comment
   read -r typ key comment < "$CR_KEYS/$1.pub" || return 1
   printf '%s namespaces="check-record/1" %s %s' "$comment" "$typ" "$key"
 }
-# mkrepo DIR [sha1|sha256]: a repository whose main is S1 with the working tree checked out; objects are loose. Sets and returns
-# REPO=DIR, B0 (the base: .gitignore, tracked.txt and the trust set), S1 (a child of B0 adding s1.txt), TREE_B0 and TREE_S1.
-#   .gitignore            build/, out.txt, *.tmp
-#   .check-record/        allowed_signers (k-good), sandbox_profiles (none, default, fix), envs (none, abc123def456)
-# The oids are the same on every run and machine for one git object format (the selftest checks it).
+# DIR [sha1|sha256]: B0 is the base with the trust set, S1 its child. The oids are the same on every host for one object format.
 mkrepo() {
   local dir=$1 fmt=${2:-sha1}
   [ -f "$CR_KEYS/k-good.pub" ] || return 1
@@ -280,17 +256,13 @@ mkrepo() {
   REPO=$dir
   TREE_B0=$(treeof "$B0" "$dir"); TREE_S1=$(treeof "$S1" "$dir")
 }
-# mkbk: the second principal. BK is a child of B0 whose allowed_signers lists k-good and k-other; SK is a child of BK (adds sk.txt).
+# BK is a child of B0 whose trust set also lists k-other; SK is a child of BK
 mkbk() {
   BK=$(mkc "$REPO" "$B0" 'base with a second principal' ".check-record/allowed_signers=$(cr_signers_line k-good)\n$(cr_signers_line k-other)\n") || return 1
   SK=$(mkc "$REPO" "$BK" 'subject with a second principal' 'sk.txt=subject k\n') || return 1
 }
-# mkz: the scratch-path profiles of group Z. Writes tool, cache-ro, cache-ov, net-host, envp, path and gone to $P and builds BZ (a
-# child of B0 whose sandbox_profiles also lists them) and SZ (a child of BZ). Their oids depend on the scratch paths, so no golden
-# file may hold them. Since rev 3 D1 every sandboxed step runs in a private network namespace and a profile that asks for the host
-# network is refused: net-host (network host, unshare ipc and pid) exists only for Z15, which expects that refusal. Also makes
-# $HOME/tool/t.sh (exit 0) for the profile tool. envp passes Y, Z and 14 FIX_* names (not FIX_T2 and FIX_T3): a profile may pass 16
-# names at most (spec 6.4), so Y and Z do not fit beside all 16.
+# The profiles of group Z. The oids of BZ and SZ depend on the scratch paths, so no golden file may hold them.
+# net-host exists only for Z15, which expects its refusal. envp passes Y, Z and all FIX_* but FIX_T2 and FIX_T3: 16 names at most (spec 6.4).
 mkz() {
   local lines sha name n
   local -a envp_pass=(--pass Y --pass Z)
@@ -310,7 +282,7 @@ mkz() {
   BZ=$(mkc "$REPO" "$B0" 'base with scratch profiles' ".check-record/sandbox_profiles=none $SHA_NONE\ndefault $SHA_DEFAULT\nfix $SHA_FIX\n$lines") || return 1
   SZ=$(mkc "$REPO" "$BZ" 'subject z' 'sz.txt=subject z\n') || return 1
 }
-# mkremote: REM, a bare repository holding refs/heads/main (at S1) and the tag t0 (at B0), as fixture group O wants it.
+
 mkremote() {
   local fmt
   fmt=$(cr_git -C "$REPO" rev-parse --show-object-format) || return 1
@@ -320,30 +292,27 @@ mkremote() {
   cr_git -C "$REM" update-ref refs/tags/t0 "$B0"
 }
 
-# ---- helpers of the spec ------------------------------------------------------------------------------------------------------------
-
-# keydir TREE BASE DIGEST ENV [LEDGER]: the key directory of spec 9.1 (BASE is an oid or "root").
+# TREE BASE DIGEST ENV [LEDGER]; BASE is an oid or "root"
 keydir() { printf '%s/check-record-1/%s/%s/%s/%s' "${5:-$L}" "$1" "$2" "$3" "$4"; }
-# digest CHECKS [PIN...]: the checks digest of spec section 5, computed by digest.py.
+
 digest() {
   local f=$1 p; shift
   local -a a=("$f")
   for p in "$@"; do a+=(--pin "$p"); done
   python3 -I "$CR_DIR/digest.py" "${a[@]}"
 }
-# profile ID [OPTIONS]: write a canonical profile file to $P (or where --dir or --out say) and print its sha256; see profile.py.
+
 profile() {
   local id=$1; shift
   case " $* " in *" --dir "*|*" --out "*) python3 -I "$CR_DIR/profile.py" write "$id" "$@";; *) python3 -I "$CR_DIR/profile.py" write "$id" --dir "$P" "$@";; esac
 }
-# ledger_files [LEDGER]: the record files under the ledger, by path relative to check-record-1/, ignoring lock, *.log, append.lock,
-# HEAD and dotfiles (fixtures-plan section 1, item 3).
+
 ledger_files() {
   local d=${1:-$L}/check-record-1
   [ -d "$d" ] || return 0
   find "$d" -type f ! -name lock ! -name '*.log' ! -name append.lock ! -name HEAD ! -name '.*' -printf '%P\n' | LC_ALL=C sort
 }
-# snap_ledger [LEDGER]: remember every entry of the ledger; expect_ledger_unchanged compares ("no ledger change", also when absent).
+
 snap_ledger() { SNAP=$(cr_ledger_entries "${1:-$L}"); }
 cr_ledger_entries() { if [ -e "$1" ]; then (cd "$1" && find . -mindepth 1 | LC_ALL=C sort); else echo '<absent>'; fi; }
 expect_ledger_unchanged() {
@@ -351,9 +320,35 @@ expect_ledger_unchanged() {
   [ "$now" = "$SNAP" ] || fail "the ledger changed: was [$(printf '%s' "$SNAP" | tr '\n' ' ')], now [$(printf '%s' "$now" | tr '\n' ' ')]"
 }
 
-# ---- the implementation under test --------------------------------------------------------------------------------------------------
+# TREE KEYDIR PREFIX KEYFILE CODE: the pending and the pass record of KEYDIR, changed by the python CODE (the record is r), signed again and planted as
+# the first commit of the record ref: what a signer that breaks the rules can write
+plant_forged() {
+  local tree=$1 k=$2 prefix=$3 key=$4 code=$5 n t c dir=$FX/forged
+  rm -rf "$dir" "$FX/forged-index"; mkdir -p "$dir" || fail "cannot make $dir"
+  python3 -I -c '
+import hashlib, json, os, sys
+src, dst, code = sys.argv[1:4]
+old = new = None
+for name in ("0000.pending.json", "0001.pass.json"):
+    data = open(os.path.join(src, name), "rb").read()
+    r = json.loads(data)
+    r = {k: new if old is not None and v == old else v for k, v in r.items()}
+    exec(code, {"r": r})
+    out = json.dumps(r, sort_keys=True, separators=(",", ":")).encode("ascii")
+    open(os.path.join(dst, name), "wb").write(out)
+    old, new = hashlib.sha256(data).hexdigest(), hashlib.sha256(out).hexdigest()
+' "$k" "$dir" "$code" 2>"$FX/forged.err" || fail "cannot rewrite the records: $(cr_tail "$FX/forged.err")"
+  GIT_INDEX_FILE=$FX/forged-index cr_git -C "$REM" read-tree --empty || fail "cannot make an index"
+  for n in 0000.pending.json 0001.pass.json; do
+    env -u SSH_AUTH_SOCK ssh-keygen -Y sign -n check-record/1 -f "$key" "$dir/$n" >/dev/null 2>"$FX/forged.err" || fail "cannot sign $n: $(cr_tail "$FX/forged.err")"
+    for t in "$n" "$n.sig"; do
+      GIT_INDEX_FILE=$FX/forged-index cr_git -C "$REM" update-index --add --cacheinfo "100644,$(cr_git -C "$REM" hash-object -w "$dir/$t"),$prefix/$t" || fail "cannot plant $t"
+    done
+  done
+  t=$(GIT_INDEX_FILE=$FX/forged-index cr_git -C "$REM" write-tree) && c=$(cr_git -C "$REM" commit-tree "$t" -m "check-record/1 $tree") &&
+    cr_git -C "$REM" update-ref "refs/check-record/1/$tree" "$c" || fail "cannot plant the record ref"
+}
 
-# cr_has_opt OPTION ARGS...: ARGS (up to a "--") name OPTION.
 cr_has_opt() {
   local o=$1 a; shift
   for a in "$@"; do
@@ -362,8 +357,7 @@ cr_has_opt() {
   done
   return 1
 }
-# cr_build_args VERB ARGS...: GA = VERB, then the standard options of the fixture (--repo, --ledger, --key, --profiles, --private-root,
-# and --sandbox fix) for each that ARGS does not name, then ARGS.
+# the standard options of the fixture for each that ARGS does not name
 cr_build_args() {
   local verb=$1 i opt val; shift
   local -a want=()
@@ -381,7 +375,7 @@ cr_build_args() {
   done
   GA+=("$@")
 }
-# cr_sandbox_of ARGS...: the value of the last --sandbox before a "--" (empty when none).
+
 cr_sandbox_of() {
   local a prev='' v=''
   for a in "$@"; do
@@ -409,19 +403,16 @@ cr_impl_env() {
   [ -n "${GATE_IMPL:-}" ] || fail "GATE_IMPL is not set"
   read -r -a IMPL <<<"$GATE_IMPL"
 }
-# gate_raw ARGS...: call the implementation with exactly ARGS (GATE_SECOND_IMPL and the setup-only GIT_CONFIG_* variables are removed,
-# stdin is /dev/null). Sets RC, OUT and ERR (files), STATUS (the last line of stdout) and WORD, ST_TREE, ST_BASE, ST_DIGEST, ST_ENV
-# (its fields), GC_REMOVED and GC_KEPT; returns RC.
+# Sets RC, OUT and ERR (files), STATUS (the last line of stdout), WORD, ST_* (its fields), GC_REMOVED and GC_KEPT; returns RC.
 gate_raw() {
   cr_impl_env
   CALLN=$((CALLN + 1)); OUT=$FX/out.$CALLN; ERR=$FX/err.$CALLN
-  env -u GIT_CONFIG_GLOBAL -u GIT_CONFIG_NOSYSTEM -u GATE_SECOND_IMPL -u GATE_IMPL "${IMPL[@]}" "$@" >"$OUT" 2>"$ERR" </dev/null
+  env -u GIT_CONFIG_GLOBAL -u GIT_CONFIG_NOSYSTEM -u GATE_OTHER_IMPL -u GATE_IMPL "${IMPL[@]}" "$@" >"$OUT" 2>"$ERR" </dev/null
   RC=$?
   cr_status
   return "$RC"
 }
-# gate VERB ARGS...: gate_raw with the standard options of the fixture added (see cr_build_args). A run or merge under a sandboxed
-# profile skips the fixture (as a capability skip) on a host without namespaces.
+# skips the fixture for a sandboxed profile on a host without namespaces
 gate() {
   cr_build_args "$@"
   if [ "$1" = run ] || [ "$1" = merge ]; then
@@ -430,8 +421,7 @@ gate() {
   fi
   gate_raw "${GA[@]}"
 }
-# gate_bg NAME VERB ARGS...: start gate in the background; gate_wait NAME waits for it and loads RC, OUT, ERR and the status fields.
-# BG_PID is the process of the last gate_bg (the one to kill for "kill -9 the gate only"). Call both from the fixture's own shell.
+# Call both from the fixture's own shell. BG_PID is the gate itself, the one to kill.
 gate_bg() {
   local name=$1; shift
   cr_build_args "$@"
@@ -440,7 +430,7 @@ gate_bg() {
     [ "$sb" = none ] || need_ns
   fi
   cr_impl_env
-  ( exec env -u GIT_CONFIG_GLOBAL -u GIT_CONFIG_NOSYSTEM -u GATE_SECOND_IMPL -u GATE_IMPL "${IMPL[@]}" "${GA[@]}" >"$FX/bg.$name.out" 2>"$FX/bg.$name.err" </dev/null ) &
+  ( exec env -u GIT_CONFIG_GLOBAL -u GIT_CONFIG_NOSYSTEM -u GATE_OTHER_IMPL -u GATE_IMPL "${IMPL[@]}" "${GA[@]}" >"$FX/bg.$name.out" 2>"$FX/bg.$name.err" </dev/null ) &
   BG_PID=$!
   echo "$BG_PID" > "$FX/bg.$name.pid"
 }
@@ -452,10 +442,10 @@ gate_wait() {
   cr_status
   return "$RC"
 }
-# Assertions: each calls fail with a message that names the stderr of the last call.
+
 expect_rc() { [ "$RC" = "$1" ] || fail "exit $RC, wanted $1 (status: ${STATUS:--}; stderr: $(cr_tail "$ERR"))"; }
 expect_word() { [ "$WORD" = "$1" ] || fail "status word '${WORD:--}', wanted $1 (exit $RC; status: ${STATUS:--}; stderr: $(cr_tail "$ERR"))"; }
-# expect_status EXIT WORD: the exit code and the status word; WORD "-" means no status line at all (exit 2).
+# WORD "-" means no status line at all (exit 2)
 expect_status() {
   expect_rc "$1"
   if [ "$2" = - ]; then [ -z "$WORD" ] || fail "a status line '$STATUS' was printed, wanted none"; else expect_word "$2"; fi
@@ -464,29 +454,14 @@ expect_eq() { [ "$1" = "$2" ] || fail "${3:-value}: '$1', wanted '$2'"; }
 expect_file() { [ -e "$1" ] || fail "${2:-$1}: missing"; }
 expect_no_file() { [ ! -e "$1" ] || fail "${2:-$1}: exists, wanted absent"; }
 
-# ---- the reference verifier hooks -----------------------------------------------------------------------------------------------------
+# The hooks run the reference verifier over the ledgers after a fixture that returned ok. An invalid record fails it, and so does a verifier that cannot check.
 
-# The hooks run after a fixture that returned ok. They call the reference verifier (verify-record.py, the file CR_VERIFY names) with
-# the command line below, written in one place:
-#   verify-record.py key --ledger DIR --tree T --base B|root --digest D --env E --repo DIR [--trust DIR]
-#       checks every record of the key directory LEDGER/check-record-1/T/B/D/E (spec 11.1) and prints one line per record
-#       (`ok NAME` or `invalid NAME: why`), one per unexpected name or repeated seq, then `verdict WORD` with WORD of spec 11.2
-#       (pass, fail, none, busy or invalid). The trust set is read from commit B of --repo, or from --trust (a root key needs it).
-#       Exit 0: the directory holds no invalid record, unexpected name or repeated seq (whatever the verdict); 1: it does;
-#       2: usage, or a trust set that is missing or invalid.
-#   verify-record.py audit DIR
-#       the ledger audit of spec 11.5: prints `audit intact N` and exits 0, or prints `broken: why` lines and `audit broken N` and
-#       exits 1 (2: usage).
-# A hook fails the fixture when the verifier exits 2 (loudly: the hook could not check, which is not a pass), when no `verdict WORD`
-# line is printed, when the verdict is invalid, and when the exit is not 0. A missing verify-record.py skips the hooks (a note on
-# stderr). The hooks do not run for group V (it damages records on purpose).
-# cr_verify ARGS...: runs the reference verifier; sets CR_VOUT (stdout and stderr) and CR_VRC (the exit status).
 cr_verify() {
   CR_VOUT=$(python3 -I "$CR_VERIFY" "$@" 2>&1 </dev/null); CR_VRC=$?
 }
-# cr_vtail: the last three lines of CR_VOUT that are not an `ok NAME` line, on one line.
+
 cr_vtail() { printf '%s\n' "$CR_VOUT" | grep -v '^ok ' | tail -n 3 | tr '\n' '|'; }
-# cr_vword: the verdict word of CR_VOUT (the last `verdict WORD` line with a word of spec 11.2); empty when there is none.
+
 cr_vword() { printf '%s\n' "$CR_VOUT" | sed -n 's/^verdict \(pass\|fail\|none\|busy\|invalid\)$/\1/p' | tail -n 1; }
 cr_hook_keys() {
   local led=$1 root kd rel t b d e w
@@ -527,13 +502,8 @@ fx_hooks() {
   return 0
 }
 
-# ---- the scratch environment of one fixture -----------------------------------------------------------------------------------------
+# Sets FX, W (entered), REPO, L, L2 (ledgers, not created), P (profiles), PR (private root), KEYDIR, KEY (k-good), KEY2 (k-other) and REM.
 
-# fx_init SCRATCH: the isolation of fixtures-plan section 1 for the fixture that is about to run, in this shell. Sets and exports HOME
-# (a scratch home with secret.txt), TMPDIR (the scratch directory), XDG_RUNTIME_DIR (mode 0700), GIT_CONFIG_GLOBAL (user.name and
-# user.email only) and GIT_CONFIG_NOSYSTEM, and the 16 FIX_* variables. Sets (not exported): FX, W (the working directory, which this
-# function enters), REPO, L, L2 (ledgers, not created), P (the profiles directory, holding fix.json), PR (the private root, empty),
-# KEYDIR, KEY (k-good), KEY2 (k-other), REM. Copies the test keys to mode 0600.
 fx_init() {
   FX=$1
   W=$FX/w; L=$FX/L; L2=$FX/L2; P=$FX/P; PR=$FX/pr; REPO=$FX/r; REM=$FX/rem.git; KEYDIR=$FX/keys
@@ -560,5 +530,9 @@ fx_init() {
   python3 -I "$CR_DIR/profile.py" builtin fix --dir "$P" >/dev/null || fail "cannot write the fix profile"
   cd "$W" || fail "cannot enter the working directory"
 }
-# mkfixrepo [sha1|sha256]: mkrepo "$REPO" with the check that it worked.
-mkfixrepo() { mkrepo "$REPO" "${1:-sha1}" || fail "mkrepo failed"; }
+
+mkfixrepo() {
+  mkrepo "$REPO" "${1:-sha1}" || fail "mkrepo failed"
+  # without an identity merge is a usage error, which would hide the reason a fixture looks for
+  cr_git -C "$REPO" config user.name 'Merge Caller' && cr_git -C "$REPO" config user.email merge-caller@example.invalid || fail "cannot set the identity"
+}

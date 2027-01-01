@@ -20,7 +20,7 @@ def main(argv):
     while True:
         try:
             data = os.read(fd, 65536)
-        except OSError:               # EIO: the child closed its side
+        except OSError:  # EIO: the child closed its side
             break
         if not data:
             break

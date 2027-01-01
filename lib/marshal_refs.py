@@ -1,51 +1,15 @@
 #!/usr/bin/env python3
-"""The shared refs backend of the marshal: git plumbing for refs/qargi/ on the project's remote.
+"""The shared refs backend of the marshal: git plumbing for refs/qargi/r2/ on the project's remote; it never touches the working tree or the index.
 
-One commit per update, on refs/qargi/r2/features/<name>; its tree holds the single file record.json. A finished feature moves to
-refs/qargi/r2/done/<name> in the same atomic push that deletes features/<name>. The records of 0.3.11 live under refs/qargi/r2/ and
-nothing of the namespace before (refs/qargi/features/ and done/) is read, written or pushed: a machine on 0.3.10 lists only the old one, so it
-can neither read nor renew nor overwrite a record of this release (old_refs only names what is left there, to warn). The repository's own
-refs/qargi/* is the cache of the remote's (fetched with +refs/qargi/*:refs/qargi/* --prune; a plain git fetch never brings it). Nothing here
-touches the working tree or the index: only objects and refs under refs/qargi/ are written.
-
-  refresh(repo, remote)        fetch the cache -> (ok, why)
-  read(repo, check, verify)    the valid records of the cache -> (features, done, ignored); a ref or record that is not
-                               valid (bad name, not a commit, other files in the tree, not a regular file, over 64 KiB, not a
-                               JSON object, control characters, `feature` other than the ref name) is ignored and listed in
-                               `ignored` as (ref, why): data from a remote is never trusted and never crashes a reader. verify
-                               is called for each record that passed with the commit's real parents and message (the signature
-                               is in the message) and may ignore it too
-  write(repo, rec, parent, ..., sign) a commit holding rec as record.json -> its oid; with sign (a Signer) the record carries
-                               sig_v and signer and the armored signature of lib/marshal_sign.py is the body of the commit message
-  marshal_push(repo, remote, updates, atomic) the ONLY pusher: refs under refs/qargi/r2/features|done only, always with a
-                               --force-with-lease=REF:EXPECT (40 zeros: the ref must not exist), GIT_TERMINAL_PROMPT=0 and a
-                               timeout -> ("ok" | "rejected" | "unreachable", detail)
-  finish(repo, remote, name, rec, features_oid, done_oid) the ONE atomic push that deletes features/<name> and creates
-                               done/<name>
-  observed(state, project, current) how long each oid has been unchanged on THIS machine's monotonic clock; a lead's wall
-                               clock is never compared with another machine's
-
-Environment: QARGI_REMOTE_TIMEOUT seconds for a fetch or push (default 10); QARGI_MARSHAL_MONO the monotonic clock in seconds
-(tests inject it).
-
-Command line (marshal.sh and the tests; python3 -I, standard library only):
-  push-check REF               exit 0 when marshal_push may push REF, 2 otherwise; runs no git
-  member-check VERB            exit 2 (and say so) inside a member run, else 0
-  switch-write --state S --project P --remote R --words W [--integrity off|advisory|strict]   write $S/marshal/P.enabled
-                               ({"switch": 2, backend, remote, enabled_at, words[, integrity]}); without --integrity the mode the
-                               switch already has is kept
-  switch-remove --state S --project P                       remove it
-
-The remote stamp $S/marshal/P.remote {"remote": R, "fetched_at": ISO or null} is local, written by enable and by every successful
-fetch, and kept by disable: it says which remote this machine's cache of the shared records came from and whether it was fetched
-from it since the marshal was enabled (stamp_load, stamp_write, reset_cache)."""
+Data from a remote is never trusted and never crashes a reader: what is not valid is ignored and listed with the reason. marshal_push is the ONLY
+pusher. Command line: push-check REF | member-check VERB (exit 0, or 2 for no) | switch-write | switch-remove."""
 import argparse, fcntl, json, os, re, signal, subprocess, sys, time
 
 ZERO = "0" * 40
 PUSH_RE = re.compile(r"refs/qargi/r2/(features|done)/[a-z0-9]+(-[a-z0-9]+)*")
-FEATURES = "refs/qargi/r2/features/"      # the records of the open features (this release's shape); done/ holds the finished ones
+FEATURES = "refs/qargi/r2/features/"      # the open features; done/ holds the finished ones
 DONE = "refs/qargi/r2/done/"
-OLD_FEATURES = "refs/qargi/features/"     # the namespace before 0.3.11: only named, to warn that a machine on 0.3.10 may lead there
+OLD_FEATURES = "refs/qargi/features/"     # the namespace of older releases: only named, to warn that such a machine may lead there
 NAME_RE = re.compile(r"[a-z0-9]+(-[a-z0-9]+)*")
 OID_RE = re.compile(r"[0-9a-f]{40}([0-9a-f]{24})?")
 REMOTE_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
@@ -55,7 +19,6 @@ FETCH_SPEC = "+refs/qargi/*:refs/qargi/*"
 
 
 def ref_ok(ref):
-    """True for a ref marshal_push may push: refs/qargi/r2/features/NAME or refs/qargi/r2/done/NAME, nothing else."""
     return isinstance(ref, str) and len(ref) < 200 and PUSH_RE.fullmatch(ref) is not None
 
 
@@ -68,7 +31,6 @@ def remote_ok(remote):
 
 
 def remote_exists(repo, remote):
-    """Does the repository have a remote of this name (git remote get-url)? Nothing is contacted."""
     return remote_ok(remote) and bool(repo) and run_git(repo, ["remote", "get-url", remote], 30)[0] == 0
 
 
@@ -85,9 +47,7 @@ def timeout_secs():
 
 
 def in_member_run(path=None):
-    """True when path (default: the current directory) is at or below a directory `qargi local prepare` made (it holds the
-    files ability and refs.before): that is a member's run. Same rule as lib/guard.py run_dir. Without a path the environment counts too: the variable
-    QARGI_MEMBER_RUN (put there when the member is started, and kept by the guard from being set or unset) marks a member that has changed to another directory."""
+    """The rule of lib/guard.py run_dir. QARGI_MEMBER_RUN marks a member that has changed to another directory; it counts only when no path is given."""
     if path is None and os.environ.get("QARGI_MEMBER_RUN"):
         return True
     p = os.path.realpath(path or os.getcwd())
@@ -98,11 +58,8 @@ def in_member_run(path=None):
     return False
 
 
-# ---- git -----------------------------------------------------------------------------------------------------------
-
 def run_git(repo, args, timeout=None, data=None, extra_env=None):
-    """git -C repo ARGS -> (returncode, stdout bytes, stderr text, timed_out). No terminal prompt; a timeout kills the whole
-    process group (ssh and the helpers git starts)."""
+    """(returncode, stdout bytes, stderr text, timed_out). A timeout kills the whole process group: ssh and the helpers git starts."""
     env = dict(os.environ)
     env["GIT_TERMINAL_PROMPT"] = "0"
     env.update(extra_env or {})
@@ -140,9 +97,7 @@ def first_line(s):
 
 
 def refresh(repo, remote):
-    """Fetch the remote's refs/qargi/ into the repository's own (and drop the ones the remote no longer has).
-    -> (True, "") or (False, why): the remote was not checked. FETCH_HEAD of the repository is left alone (a lead's own pull or merge
-    reads it)."""
+    """(True, "") or (False, why): the remote was not checked. FETCH_HEAD is left alone, a lead's own pull or merge reads it."""
     if not remote_ok(remote):
         return False, "%r is not a remote name" % remote
     rc, _, err, _ = run_git(repo, ["fetch", '--prune', '--no-tags', '--quiet', '--no-write-fetch-head', '--no-recurse-submodules', remote, FETCH_SPEC], timeout_secs())
@@ -150,16 +105,13 @@ def refresh(repo, remote):
 
 
 def update_cache(repo, ref, oid):
-    """Set (oid) or delete (None) one cache ref after our own successful push."""
+    """After our own successful push only."""
     if not ref_ok(ref):
         return
     run_git(repo, ["update-ref", "-d", ref] if oid is None else ["update-ref", ref, oid], 30)
 
 
-# ---- reading -------------------------------------------------------------------------------------------------------
-
 def walk_ok(v, depth=0):
-    """No control character in any string or key, and not nested deeper than 20 levels."""
     if depth > 20:
         return False
     if isinstance(v, str):
@@ -172,7 +124,7 @@ def walk_ok(v, depth=0):
 
 
 def read_one(repo, oid, name):
-    """-> (record dict, "") or (None, why)."""
+    """(record dict, "") or (None, why)"""
     rc, out, _, _ = run_git(repo, ["ls-tree", "-l", "-z", oid], 30)
     if rc != 0:
         return None, "its tree cannot be read"
@@ -194,8 +146,7 @@ def read_one(repo, oid, name):
 
 
 def record_of(data, name):
-    """The record in the bytes of a record.json -> (record dict, "") or (None, why): valid JSON, an object, `feature` is the ref's name,
-    no control character (the rules read_one and the batch read of read() share)."""
+    """(record dict, "") or (None, why); the rules read_one and the batch read of read() share."""
     try:
         rec = json.loads(data.decode("utf-8"))
     except (ValueError, RecursionError):
@@ -210,7 +161,7 @@ def record_of(data, name):
 
 
 def commit_info(repo, oid):
-    """The parents and the message of a commit -> ([parent oid, ...], message text) or None when it cannot be read."""
+    """([parent oid, ...], message text), None when it cannot be read."""
     rc, out, _, _ = run_git(repo, ["cat-file", "commit", oid], 30)
     if rc != 0:
         return None
@@ -218,22 +169,19 @@ def commit_info(repo, oid):
 
 
 def commit_parts(out):
-    """The parents and the message of the bytes of a commit object."""
     head, _, body = out.partition(b"\n\n")
     parents = [ln[7:].decode("ascii", "replace") for ln in head.split(b"\n") if ln.startswith(b"parent ")]
     return parents, body.decode("utf-8", "replace")
 
 
 def is_ancestor(repo, old, new):
-    """True when commit `old` is `new` or one of its ancestors."""
     if not (OID_RE.fullmatch(old or "") and OID_RE.fullmatch(new or "")):
         return False
     return run_git(repo, ["merge-base", '--is-ancestor', old, new], 30)[0] == 0
 
 
 def chain(repo, oid, limit):
-    """The first-parent chain from commit `oid` down: [(oid, first parent oid or None), ...], at most `limit` commits, [] when the commit
-    cannot be walked. A commit's history is what its oid commits to, so what lies under a commit that is trusted is as trustworthy as it."""
+    """First parents, [(oid, parent or None), ...], [] when it cannot be walked. What lies under a trusted commit is as trustworthy as it: its oid commits to it."""
     if not OID_RE.fullmatch(oid or "") or limit < 1:
         return []
     rc, out, _, _ = run_git(repo, ["rev-list", '--first-parent', '--parents', "-n", str(int(limit)), oid], 60)
@@ -248,8 +196,7 @@ def chain(repo, oid, limit):
 
 
 def batch_lines(repo, mode, specs):
-    """One `git cat-file MODE` (--batch or --batch-check) over specs, an object name each -> a list in the order of specs: (type, the
-    object's bytes | its size) or None for an object that is not there; None when git failed or its answer is not what the format says."""
+    """In the order of specs: (type, bytes or size), None for an object that is not there; None for all when git failed."""
     rc, out, _, _ = run_git(repo, ["cat-file", mode], 60, "".join(sp + "\n" for sp in specs).encode())
     if rc != 0:
         return None
@@ -276,8 +223,7 @@ def batch_lines(repo, mode, specs):
 
 
 def tree_record(tree, hlen):
-    """The raw bytes of a tree object -> "" when it holds record.json as a regular file and nothing else, else why not (read_one's rules;
-    hlen is the length of an object id in bytes)."""
+    """"" when it is valid, else why not (read_one's rules); hlen is the length of an object id in bytes."""
     names, pos = [], 0
     while pos < len(tree):
         sp = tree.find(b" ", pos)
@@ -294,10 +240,8 @@ def tree_record(tree, hlen):
 
 
 def batch_records(repo, oids):
-    """The record.json bytes and the commit of every commit in oids, from two cat-file processes however many there are (the sizes of the
-    record.json files first, so that one over MAX_RECORD is never read; then the commits, trees and record.json files)
-    -> {oid: (record.json bytes or None, why it is none, (parents, message) or None)}, or None when git could not answer (the caller
-    reads one commit at a time). The reasons are the ones read_one gives."""
+    """{oid: (bytes or None, why it is none, (parents, message) or None)}, or None when git could not answer. The sizes are read first, so a file over
+    MAX_RECORD never is."""
     oids = list(dict.fromkeys(oids))
     if not oids:
         return {}
@@ -325,20 +269,14 @@ def batch_records(repo, oids):
 
 
 class CacheUnreadable(Exception):
-    """git could not list the refs of the cache: read() and old_refs() raise it, so that a failure is never read as an empty store."""
+    """git could not list the refs of the cache: a failure is never read as an empty store."""
 
 
 def read(repo, check=None, verify=None, heads=None, prefetch=None):
-    """The valid records of the cache -> (features {name: (oid, rec)}, done {name: (oid, rec)}, ignored [(ref, why)]).
-    check(rec) -> a reason or None adds the caller's own rules (status values, the shape of the lead).
-    verify(kind, name, oid, rec, parents, message) -> a reason or None adds the signature rules (kind is features or done).
-    heads, when given, is filled with {ref: oid} for every ref of the cache, valid or not.
-    prefetch(items), when given, is called once before the first verify with [(kind, name, oid, rec, parents, message)] for the records
-    verify is going to be called with (the ones that passed check), so that the work verify does can be done for all of them at once;
-    verify is still called for each, and decides.
-    The refs are listed with one for-each-ref and the objects of all of them read with two cat-file processes (batch_records), so the time
-    does not grow with the processes per ref; verify is still called for every record, on every read.
-    A git that fails to list the refs raises CacheUnreadable: an empty store is only a store with no refs."""
+    """(features {name: (oid, rec)}, done {name: (oid, rec)}, ignored [(ref, why)]); raises CacheUnreadable.
+
+    check(rec) and verify(kind, name, oid, rec, parents, message) return a reason or None. heads is filled with {ref: oid} of every ref, valid or not.
+    prefetch gets all of verify's items once, before the first; verify still decides for each."""
     feats, done, ignored = {}, {}, []
     rc, out, err, _ = run_git(repo, ["for-each-ref", "--format=%(objectname) %(objecttype) %(refname)", "refs/qargi/r2/features", "refs/qargi/r2/done"], 30)
     if rc != 0:
@@ -388,10 +326,8 @@ def read(repo, check=None, verify=None, heads=None, prefetch=None):
     return feats, done, ignored
 
 
-# ---- writing -------------------------------------------------------------------------------------------------------
-
 def sign_mod():
-    """lib/marshal_sign.py, loaded by path (python -I does not put this directory on sys.path)."""
+    """Loaded by path: python -I does not put this directory on sys.path."""
     global SIGN_MOD
     if SIGN_MOD is None:
         import importlib.util
@@ -408,12 +344,11 @@ KEY_FILE = "marshal_ed25519"
 
 
 def key_path(conf):
-    """Where the private signing key of this machine is (its public half is beside it)."""
     return os.path.join(conf, "credentials", KEY_FILE)
 
 
 class Signer:
-    """Signs a record on its way into a commit: sign(rec, parent, kind) -> (rec with sig_v and signer, armored signature)."""
+    """sign(rec, parent, kind) -> (rec with sig_v and signer, armored signature)"""
 
     def __init__(self, project, keyfile, principal):
         self.project, self.keyfile, self.principal = project, keyfile, principal
@@ -423,7 +358,7 @@ class Signer:
         rec = dict(rec, sig_v=1, signer=self.principal)
         lead = rec.get("lead")
         if kind == "done":
-            parent = rec.get("features_oid")      # a done commit is a root: the features record it ends is named in the record and signed as the parent
+            parent = rec.get("features_oid")      # a done commit is a root: the features record it ends is signed as the parent
         try:
             payload = S.signed_payload(self.project, rec.get("feature"), kind, rec.get("rev"), parent, lead.get("id") if isinstance(lead, dict) else None, rec)
             return rec, S.sign(payload, self.keyfile)
@@ -432,9 +367,8 @@ class Signer:
 
 
 def signer_for(conf, project):
-    """The Signer of this machine, or None when it has no key (a record is then written unsigned). The principal is the comment of the
-    public key beside the private one (key init puts it there) when that is a valid principal, else the one 0.3.10 gave a key made without
-    one (marshal_sign.old_default_principal): no other is substituted, and the store refuses to sign with that one (marshal-key-old)."""
+    """None when this machine has no key: a record is then written unsigned. The old default principal is returned as it is, and the store refuses to
+    sign with it (marshal-key-old)."""
     keyfile = key_path(conf) if conf else ""
     if not keyfile or not os.path.lexists(keyfile):
         return None
@@ -450,8 +384,7 @@ def signer_for(conf, project):
 
 
 def write(repo, rec, parent, message, sign=None, kind="features"):
-    """A commit whose tree holds rec as record.json, child of parent (an oid or None) -> its oid, or raises OSError. With sign (a
-    Signer) the record gets sig_v and signer and the signature of its payload, which names parent and kind, goes below the message."""
+    """The new commit's oid, or raises OSError. The signature names parent and kind."""
     if sign is not None:
         rec, armor = sign(rec, parent, kind)
         message = "%s\n\n%s" % (message, armor)
@@ -474,7 +407,7 @@ def write(repo, rec, parent, message, sign=None, kind="features"):
 
 def marshal_push(repo, remote, updates, atomic=False):
     """updates: [(new oid or "" to delete, ref, expected oid)], expected = ZERO when the ref must not exist yet.
-    -> ("ok", "") | ("rejected", why): the remote has another value or refused | ("unreachable", why): remote not checked."""
+    Returns ("ok", ""), ("rejected", why): the remote has another value or refused, or ("unreachable", why): remote not checked."""
     if not remote_ok(remote) or not updates:
         return "unreachable", "no valid remote"
     leases, specs = [], []
@@ -483,7 +416,7 @@ def marshal_push(repo, remote, updates, atomic=False):
             return "unreachable", "refused to push %r" % clean(str(ref))
         leases.append("--force-with-lease=%s:%s" % (ref, expect))
         specs.append("%s:%s" % (new, ref))
-    args = ["push", '--porcelain', '--no-verify'] + (['--atomic'] if atomic else []) + leases + [remote] + specs
+    args = ["push", '--porcelain', '--no-verify', '--no-follow-tags', '--recurse-submodules=no'] + (['--atomic'] if atomic else []) + leases + [remote] + specs
     rc, out, err, timed_out = run_git(repo, args, timeout_secs())
     if rc == 0:
         return "ok", ""
@@ -496,12 +429,8 @@ def marshal_push(repo, remote, updates, atomic=False):
 
 
 def finish(repo, remote, name, rec, features_oid, done_oid, sign=None, parent=None):
-    """Move a feature to done: one commit (child of the last feature commit, or of `parent` when that is not the ref's head), pushed with
-    ONE atomic push that creates done/<name> and deletes features/<name>, each under its own lease. -> (status, why, new oid).
-    A signed done commit is a root: the commits below it were signed as kind features, and a done record is checked on its own. Its record
-    carries features_oid, the last features record (the one it builds on, else the head it replaces; null when there was none), and the
-    signature covers that oid as the parent of the payload, so a reader can tell which feature record this done ended and an old done
-    cannot be replayed for a feature that was claimed again."""
+    """(status, why, new oid). ONE atomic push, each ref under its own lease. A signed done commit is a root, checked on its own: it signs features_oid as its
+    parent, so an old done cannot be replayed for a feature that was claimed again."""
     if sign is not None:
         rec = dict(rec, features_oid=parent or features_oid or None)
     commit = write(repo, rec, None if sign is not None else (parent or features_oid), "marshal: finish %s" % name, sign, "done")
@@ -514,8 +443,6 @@ def finish(repo, remote, name, rec, features_oid, done_oid, sign=None, parent=No
         update_cache(repo, DONE + name, commit)
     return st, why, commit
 
-
-# ---- the clock: how long has this oid been unchanged, as THIS machine sees it ----------------------------------------
 
 def mono():
     v = os.environ.get("QARGI_MARSHAL_MONO")
@@ -560,11 +487,8 @@ def save_observed(state, project, cache):
 
 
 def observed(state, project, current, persist=True, used=None):
-    """current {name: oid} of every valid record in the cache -> {name: seconds this oid has been unchanged on this machine's
-    monotonic clock}. The cache {name: [oid, first_seen_mono, boot_id]} in $STATE/features/.observed-<project>.json starts a
-    timer when an oid is first seen and restarts it when the oid changes, when the boot id changed (the clock restarted) or when
-    the clock went backwards: a timer is never made longer than the time really observed. persist=False (a member's read)
-    computes without writing. used, when given, is filled with the cache as it was used (the `new` dict below), which the snapshot of a status or a check digests."""
+    """{name: seconds unchanged on this machine's monotonic clock}; a lead's wall clock is never compared with another machine's. A timer restarts when the
+    boot id changed or the clock went backwards, so it is never longer than the time observed. persist=False: a member's read. used is filled for a digest."""
     now, boot = mono(), boot_id()
     cache = load_observed(state, project)
     new, ages = {}, {}
@@ -584,7 +508,7 @@ def observed(state, project, current, persist=True, used=None):
 
 
 def observe_own(state, project, name, oid):
-    """Our own push: the new oid is first seen now (None: the feature is finished, forget it)."""
+    """None: the feature is finished, forget it."""
     cache = load_observed(state, project)
     if oid is None:
         cache.pop(name, None)
@@ -593,18 +517,16 @@ def observe_own(state, project, name, oid):
     save_observed(state, project, cache)
 
 
-# ---- the switch ----------------------------------------------------------------------------------------------------
-
 def switch_path(state, project):
     return os.path.join(state, "marshal", "%s.enabled" % project)
 
 
 MODES = ("off", "advisory", "strict")
-SWITCH_V = 2          # the shape of the switch file; one without "switch": 2 was written before 0.3.11 and is refused until enable is run again
+SWITCH_V = 2          # the shape of the switch file; any other is refused until enable is run again
 
 
 def switch_load(state, project):
-    """The switch file as a dict, {} when there is none or it is unusable."""
+    """{} when there is none or it is unusable."""
     try:
         with open(switch_path(state, project)) as f:
             sw = json.load(f)
@@ -614,7 +536,7 @@ def switch_load(state, project):
 
 
 def switch_write(state, project, remote, words, integrity=None):
-    """integrity None keeps the mode a switch already has, of any shape (enabling again never lowers it); the mode is never kept in refs."""
+    """integrity None keeps the mode a switch already has, of any shape: enabling again never lowers it."""
     p = switch_path(state, project)
     old = switch_load(state, project)
     sw = {"switch": SWITCH_V, "backend": "refs", "remote": remote, "enabled_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "words": words}
@@ -631,14 +553,12 @@ def switch_write(state, project, remote, words, integrity=None):
     os.replace(tmp, p)
 
 
-# ---- the remote stamp ----------------------------------------------------------------------------------------------
-
 def stamp_path(state, project):
     return os.path.join(state, "marshal", "%s.remote" % project)
 
 
 def stamp_load(state, project):
-    """The stamp {remote, fetched_at} as a dict, None when there is none or it is not usable (a stamp that cannot be read says nothing was fetched)."""
+    """None when there is none or it is not usable: a stamp that cannot be read says nothing was fetched."""
     try:
         with open(stamp_path(state, project)) as f:
             st = json.load(f)
@@ -650,7 +570,6 @@ def stamp_load(state, project):
 
 
 def write_json_atomic(path, doc):
-    """A new file of mode 600 renamed over the name, in a directory of mode 700 (made when missing)."""
     os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
     tmp = "%s.tmp.%d" % (path, os.getpid())
     with open(tmp, "w") as f:
@@ -665,14 +584,13 @@ def stamp_write(state, project, remote, fetched_at=None):
 
 
 def stamp_fetched(state, project, remote):
-    """Has this machine fetched the shared records from `remote` since the marshal was enabled on it (the stamp names it and has a time)?"""
+    """Since the marshal was enabled on that remote."""
     st = stamp_load(state, project)
     return bool(st) and st["remote"] == remote and st.get("fetched_at") is not None
 
 
 def old_refs(repo):
-    """The names under refs/qargi/features/ in the cache (the records of the shape before 0.3.11, which 0.3.10 machines still lead), sorted; nothing of them is read: no
-    object, no oid, no record. [] when there are none; a git that fails raises CacheUnreadable (an empty list is never read from a failure)."""
+    """Names only, for the warning: nothing of them is read. A git that fails raises CacheUnreadable, never an empty list."""
     rc, out, err, _ = run_git(repo, ["for-each-ref", "--format=%(refname)", "refs/qargi/features"], 30)
     if rc != 0:
         raise CacheUnreadable("git for-each-ref failed (exit %s): %s" % (rc, clean(err).strip()[:200]))
@@ -681,24 +599,21 @@ def old_refs(repo):
 
 
 def marks_path(state, project):
-    """The acceptance marks of this release's records, {name: [rev, oid]}: a file of their own, since a chain of r2 records starts at rev 1 and a mark of the old chain at a higher rev
-    would read it as a rollback (0.3.11 never reads or writes .accepted-P.json)."""
+    """A file of its own: a chain of r2 records starts at rev 1, and a mark of the old chain at a higher rev would read it as a rollback."""
     return os.path.join(state, "features", ".accepted-r2-%s.json" % project)
 
 
 def cache_refs(repo):
-    """Every ref of the repository's own refs/qargi/ (the cache of the shared records, and anything else a tool put there), [] when none or git failed."""
+    """[] when none or git failed."""
     rc, out, _, _ = run_git(repo, ["for-each-ref", "--format=%(refname)", "refs/qargi"], 30)
     return [r for r in out.decode("utf-8", "replace").splitlines() if r.startswith("refs/qargi/")] if rc == 0 else []
 
 
-MIRROR_KEY = "mirrored"      # the mark the refs backend writes into a local copy of a shared record (marshal_store.RefsBackend.mirror); the local backend drops it on a rewrite
+MIRROR_KEY = "mirrored"      # the refs backend writes it into a local copy of a shared record; the local backend drops it on a rewrite
 
 
 def mirror_files(state, project):
-    """The local copies of the shared records of this project that a claim, a take or a settling of the refs backend wrote under features/ (P-NAME.json of this release's shape
-    with "mirrored": true, and not a provisional claim, which is this machine's own and is claimed again). They show what the remote of the stamp held: another remote's are
-    not read. A file the local backend wrote (while the marshal was disabled) has no mark and stays, and so does a copy written before 0.3.12, which had none."""
+    """A provisional claim is this machine's own and is not listed; a file without the mark stays."""
     out, prefix, d = [], project + "-", os.path.join(state, "features")
     try:
         entries = sorted(os.listdir(d))
@@ -718,17 +633,14 @@ def mirror_files(state, project):
 
 
 def cache_files(state, project, moved=False):
-    """The local files that belong to the cache of one remote's records and that a change of remote empties: the observation cache and the r2 acceptance marks (those that exist),
-    and, when the remote changes (`moved`: a stamp names another one), the local copies of its records (those the refs backend marked)."""
+    """moved: the stamp names another remote, so the local copies of its records go too."""
     files = [p for p in (observed_path(state, project), marks_path(state, project)) if os.path.lexists(p)]
     return files + (mirror_files(state, project) if moved else [])
 
 
 def reset_cache(repo, state, project, remote):
-    """The reset of an enable that changes the remote of the shared records (or the first one of this release): every local ref under refs/qargi/ is deleted (local
-    only; nothing is pushed), then the observation cache and the r2 acceptance marks, and, when the stamp named another remote, the local copies of that remote's records
-    (the files marked "mirrored"; a handoff that cannot read the new remote shows the local files, and must not show those), then the stamp is written naming `remote` with no fetch yet, so this
-    machine trusts the first signed records it sees there. Held under the lock of the cache. -> (refs deleted, files deleted)."""
+    """(refs deleted, files deleted). Local only, nothing is pushed. The stamp is written with no fetch yet, so this machine trusts the first signed
+    records it sees there. Holds the lock of the cache."""
     os.makedirs(os.path.join(state, "features"), mode=0o700, exist_ok=True)
     with open(os.path.join(state, "features", ".refs-%s.lock" % project), "a") as lk:
         fcntl.flock(lk, fcntl.LOCK_EX)

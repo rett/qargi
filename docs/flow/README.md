@@ -2,6 +2,7 @@
 
 How the work is named, who does it, how a project is developed and released, and how several sessions share the lead.
 
+- [One feature, start to finish](#one-feature-start-to-finish): the commands of the feature loop
 - [Naming convention](#naming-convention)
 - [Roles and members](#roles-and-members)
 - [Methodologies](#methodologies)
@@ -9,9 +10,28 @@ How the work is named, who does it, how a project is developed and released, and
 - [The plain methodology](plain.md): a project whose output is documents, with one branch and no releases
 - [Git-flow](git-flow.md): features, tasks, releases, hotfixes, detached branches, feature branches on origin, pruning, following an upstream repository, the worktree root, the parking branch
 - [Feature marshal](marshal.md): who leads which open feature, the lead's context, sharing the records, signing
+- [The owner's rules](owner-rules.md): `qargi prefs`, the rules that last: the keys, which change asks less and who may store it, how a session gets them
 - [Owner keys](owner-keys.md): the owner's hardware and software keys, the root-owned signers file, the principal and application, the signing of a release tag by request on the owner's laptop, or with a key on the host, the `OWNER_SIGNERS` variable the workflows need, the drill for losing both keys and the limits; [the first sitting with the keys](owner-keys-sitting.md) is its checklist, and [signing on the owner's laptop](owner-signing-laptop.md) is the laptop's side: prerequisites, the checker that tests a request against the public remote, the same check by hand and the notes per system
 - [Moving the lead's state](lead-state.md): `qargi lead move-check`, the bundle `qargi.lead-state/1` that `qargi lead state export` writes (its roots, what is never copied) and how `qargi lead state import` verifies it and takes it in step by step
-- [The exact-tree gate](gate.md): `qargi gate`, the checks of one exact tree run in a sandbox with a signed record that a fail never leaves, the trust set, the sandbox profiles, the ledger and its record refs, `gate merge`, and how a second implementation runs the conformance suite
+- [Push requests](push-requests.md): for a lead that cannot write to origin: `qargi push-request`, the form of a request, the checks before it, the words of the answers and what each asks for
+- [The task check](task-check.md): the check of a task (`--done`) run by qargi on the commit to be merged, in a sandbox; the profile that shows a project's tools, the record
+- [The exact-tree gate](gate.md): `qargi gate`, the checks of one exact tree run in a sandbox with a signed record that a fail never leaves, the trust set, the sandbox profiles, the ledger and its record refs, `gate merge`, and how another implementation runs the conformance suite
+
+## One feature, start to finish
+
+The lead drives the feature loop from an agent session in the repository:
+
+```sh
+qargi feature start dots --purpose "..."
+/qargi-task "<task>" --done "<check>" --base feature/dots
+qargi review apply RUN
+qargi feature merge dots agent/<slug>
+qargi feature verify dots
+qargi feature finish dots
+qargi backlog list
+```
+
+Start cuts `feature/dots` from develop; the member works in its own clone and returns patches, and review apply puts the checked patches on `agent/<slug>` and runs the task's check on them, in a sandbox ([the task check](task-check.md)); without a pass nothing is merged. Verify runs the whole suite once (`test_command`, or the declared gates of tier feature). Finish is the only merge into develop and names the open backlog items its commits mention. Backlog list shows the open items of the backlog file (the answer `backlog.file`).
 
 ## Naming convention
 
@@ -96,10 +116,26 @@ merge. Until the verbs read the branch roles from the file, `gitflow` is the onl
 the `feature`, `release`, `branch prune`, `upstream` and `changelog renumber` verbs refuse (`methodology-no-flow`, exit 2, nothing changed), and
 the `local`, `review` and `backlog` verbs work with `--base` set to its branch.
 
+**The templates of a scaffold.** `{{name}}` stands for the parameter of that name; a `required` parameter without a value is an error, and an optional one gives its default or nothing. A name is lower-case letters and `_`; one that is not declared is refused, and other double braces, such as `${{ x.y }}`, are left alone. A parameter may have a `pattern`, a regular expression its whole value must match. The gates of the project have markers of their own, each block marker alone on its line:
+
+| Marker | Gives |
+|---|---|
+| `{{#gates}}` ... `{{/gates}}` | the lines between, when the project declares gates |
+| `{{^gates}}` ... `{{/gates}}` | the lines between, when it declares none |
+| `{{#gate}}` ... `{{/gate}}` | the lines between, once for each gate, the feature tier first |
+| `{{gate_id}}`, `{{gate_name}}`, `{{gate_tier}}`, `{{gate_command}}` | inside the loop: `gate1` and so on, and the gate's own texts |
+| `{{gate_name_quoted}}` | the name as a quoted YAML text |
+| `{{gate_name_code}}`, `{{gate_command_code}}` | the text as inline code of Markdown |
+| `{{gate_names_json}}` | anywhere: the names of all gates as one line of JSON |
+
+An entry of the scaffold may say `"env": "section"` (the file holds the Development environment section) or `"env": "targets"` (it holds the bootstrap and doctor targets). `project attach` and `project adopt` then count the entry as present when the repository has that part elsewhere: such a section in `AGENTS.md` or `README.md`, or any task runner file (targets that it lacks are shown as gaps).
+
 - `qargi project new NAME [--dir DIR] [--param test_command='make test'] [--url URL]` starts a new
   project on the methodology's branches with its generic files.
 - `qargi project attach [DIR]` reads an existing repository, shows the answers it would store and the
-  gaps against the methodology, and changes nothing in the repository.
+  gaps against the methodology, and changes nothing in the repository. A repository without an `origin` remote is stored with an empty
+  `repo.url`: a project of this machine only. It cannot name a cloud runtime, and the verbs that need the URL (`provision`, `start`,
+  `send`, `credential`, `lead grant`, `release publish`) refuse it (`project-no-url`) until `qargi project set PROJECT repo.url URL`.
 - `qargi project adopt PROJECT` closes the safe gaps of an attached repository: it creates the missing long-lived
   branches locally and writes the missing methodology files as one commit on `agent/adopt-<methodology>` for you to review.
   It never overwrites a file or pushes; changelog format, tag format and CI content stay yours. What the project
@@ -124,8 +160,8 @@ the `local`, `review` and `backlog` verbs work with `--base` set to its branch.
 
 - `qargi project remove NAME` retires a project: it removes the stored answers, the project's members (what
   `qargi agent remove` takes away for each: the member file, the copy of its render in the configuration directory and its entry
-  in `agents.json`) and the approved `verify.environment` declaration the state keeps for it, so that a project made later under
-  the same name is not compared with it. The plan lists exactly those files and a token; the apply needs `--plan TOKEN --approved
+  in `agents.json`), the approved `verify.environment` declaration the state keeps for it, so that a project made later under
+  the same name is not compared with it, and the signers the owner accepted for its whole-suite runs on another host (`qargi marshal signers add --suite`), so that the acceptance does not pass to such a project. The plan lists exactly those files and a token; the apply needs `--plan TOKEN --approved
   "<the owner's words>"`; it reads what could hold the removal back once more and the approved declarations, writes the audit line `project:remove` with the
   words before the first removal (`begun`) and a last one when it is done (`removed`), and touches the repository only through the member files the plan lists: no branch,
   no checkout, no git operation that changes anything. The marshal records, the audit log, the project's memory, the rendered
@@ -134,7 +170,7 @@ the `local`, `review` and `backlog` verbs work with `--base` set to its branch.
   removed removed and the stored answers in place, writes an audit line that says after how many members it stopped, and exits 1; a new
   plan lists what is left, and the apply of it finishes. A hold that appears between the plan and the apply refuses the apply as it
   refuses the plan. The token covers the project, the hash of the answers
-  file, the approved declaration, the hash of the project's raw record in `agents.json` and each member, and nothing that could hold the removal back, so it stays good after a
+  file, the approved declaration, the hash of the project's raw record in `agents.json`, the hash of the suite signers file and each member, and nothing that could hold the removal back, so it stays good after a
   refusal. It is refused (exit 2, nothing changed, with the plan as with the apply) when something still names the project, each
   refusal naming the one command that clears it:
 
@@ -154,9 +190,10 @@ the `local`, `review` and `backlog` verbs work with `--base` set to its branch.
   it, and so does the verb in a member's run directory), and a coordinator session (`QARGI_ACTOR`) may not.
 
 Each prints a plan and a token; they write only when you apply it with `--plan TOKEN --approved "<your
-words>"` (`qargi help approvals`). With `--json` on any of these (or any other gated verb) the plan comes as one JSON object,
+words>"` (`qargi help approvals`, which also lists what is asked each time and why, from `lib/approvals.json`). With `--json` on any of these (or any other gated verb) the plan comes as one JSON object,
 `{"verb", "plan", "token", "apply", "exit"}`, so a lead reads the token and the command that applies it instead of scraping the text; `apply`
-holds the call without `--json` plus `--plan TOKEN --approved "<the user's go-ahead>"`, and the words are the person's to fill in. A call with
+holds the call without `--json` plus `--plan TOKEN --approved "<the user's go-ahead>"`, and the words are the person's to fill in (a plan of `qargi upgrade` that needs no words has
+no `--approved` there). A call with
 no plan token (it ran, or refused) gives `plan` and `token` as `null` and the text in `output`; the exit status is the verb's. `--json` never
 supplies `--plan` or `--approved`.
 

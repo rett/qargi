@@ -11,6 +11,7 @@ T=$(mktemp -d); fail=0; DA=$PWD/bin/qargi
 . tests/fixtures.sh
 # shellcheck source=fakeprov.sh
 . tests/fakeprov.sh
+cd "$T" || exit 1   # not below the checkout: when that is a member's run directory, the verbs that are the lead's refuse
 export QARGI_LEAD=lead HOME=$T/home QARGI_CONF=$T/c QARGI_STATE=$T/s QARGI_RUN_TMP=$T/shm QARGI_PROJECT=app
 export GIT_AUTHOR_NAME=lead GIT_AUTHOR_EMAIL=lead@example.net GIT_COMMITTER_NAME=lead GIT_COMMITTER_EMAIL=lead@example.net
 mkdir -p "$HOME" "$T/c/projects" "$T/shm" "$T/scr" "$T/bin"
@@ -31,10 +32,17 @@ jn() { if [ -f "$J" ]; then wc -l < "$J"; else echo 0; fi; }
 # jhas REF-SUFFIX OLD NEW: the journal holds a line for that ref (a branch name ending as given) going from OLD to NEW (a line that is not JSON is
 # skipped, as the readers of qargi skip it: a test puts one in the journal)
 jhas() { [ -f "$J" ] && jq -Rc --arg r "$1" --arg o "$2" --arg n "$3" 'fromjson? | select((.ref | endswith($r)) and .old == $o and .new == $n)' "$J" | grep -q .; }
-mkrun() { $DA local prepare --repo "$A" --base "${2:-develop}" --slug "$1" --scratch "$T/scr" | sed -n 's/^RUN=//p'; }
+mkrun() { $DA local prepare --done true --repo "$A" --base "${2:-develop}" --slug "$1" --scratch "$T/scr" | sed -n 's/^RUN=//p'; }
 verify() { $DA local verify "$1" 2>&1; }
 # a hand-made commit on top of a branch (nothing moves)
 hand() { git -C "$A" commit-tree -p "$1" -m "by hand" "$1^{tree}"; }
+# hands BRANCH N: N commits by hand on top of a branch, each with the tree of its parent
+hands() {
+  local i t; t="$GIT_COMMITTER_NAME <$GIT_COMMITTER_EMAIL> $(date +%s) +0000"
+  for ((i = 0; i < $2; i++)); do
+    printf 'commit refs/heads/%s\ncommitter %s\ndata 17\none more by hand\n' "$1" "$t"; [ "$i" != 0 ] || printf 'from refs/heads/%s^0\n' "$1"; echo
+  done | git -C "$A" fast-import --quiet
+}
 mk() { GIT_AUTHOR_DATE="2026-10-27T10:00:00" GIT_COMMITTER_DATE="2026-10-27T10:00:00" git commit -q -m "$1" -m "$2"; }
 manifest() { # dir: a manifest for the commits BASE..HEAD of the current directory
   git log --reverse --format='%H%x09%s' "$BASE..HEAD" | jq -R -s -c '
@@ -51,7 +59,7 @@ seriesrun() { # slug file base -> RUN prepared on base, with a one-commit series
 }
 task() { # branch file text: a task branch of one commit cut from develop (as an applied, verified series would be)
   local w; git -C "$A" branch "$1" develop; w=$(mktemp -d "$T/w.XXXXXX"); git -C "$A" worktree add -q "$w" "$1"
-  echo "$3" > "$w/$2"; git -C "$w" add -A; git -C "$w" commit -q -m "task $1"; git -C "$A" worktree remove --force "$w"
+  echo "$3" > "$w/$2"; git -C "$w" add -A; git -C "$w" commit -q -m "task $1"; git -C "$A" worktree remove --force "$w"; task_pass "$A" "$1"
 }
 # refused RUN NAME: verify exits non-zero and names the journal
 refused() { local out rc; out=$(verify "$1"); rc=$?; if [ $rc != 0 ] && grep -qi journal <<<"$out"; then ok "verify refuses $2 and names the journal"; else no "$2: rc=$rc $out"; fi; }
@@ -158,12 +166,12 @@ git -C "$A" branch -D agent/pv >/dev/null
 # --- finish journals develop's move and the branch deletion
 $F start fin >/dev/null 2>&1; task agent/t1 t1.txt t1; $F merge fin agent/t1 >/dev/null 2>&1
 $F verify fin >/dev/null 2>&1
-d0=$(sha develop); fin=$(sha feature/fin); t=$($F finish fin 2>&1 | tok); n=$(jn)
+d0=$(sha develop); fin=$(sha feature/fin); t=$($F finish --without-review fin 2>&1 | tok); n=$(jn)
 RF=$(fresh r-finish)                                     # strict: no passing verify yet
 RF3=$(fresh r-finish3)                                   # strict too: cleaned without a verify of its own after the finish
 RF2=$(mkrun r-finish2); $DA local verify "$RF2" >/dev/null 2>&1 || no "(setup) r-finish2 does not verify"   # after a passing verify
 rd0=$(git --git-dir="$T/origin.git" rev-parse develop)
-$F finish fin --plan "$t" --approved go >/dev/null 2>&1; rc=$?
+$F finish --without-review fin --plan "$t" --approved go >/dev/null 2>&1; rc=$?
 d1=$(sha develop)
 [ $rc = 0 ] && [ "$d1" != "$d0" ] && jhas develop "$d0" "$d1" && ok "feature finish journals develop's move" || no "finish: rc=$rc, journal $(tail -n +"$((n + 1))" "$J" 2>&1)"
 jhas feature/fin "$fin" "$Z" && ok "and the deletion of the feature branch" || no "finish left no deletion line"
@@ -501,8 +509,8 @@ gone_flow() {
   byhand "release/$v" fix2.txt "$org"; byhand feature/gf lead.txt "$org"; byhand agent/gz two.txt "$org"
   r2=$(sha "release/$v"); f1=$(sha feature/gf); z1=$(sha agent/gz)
   [ -n "$org" ] || $REL verify "$v" >/dev/null 2>&1
-  $F merge gf agent/gz >/dev/null 2>&1 && $F verify gf >/dev/null 2>&1 || no "(setup) $lbl: merge and verify the feature"
-  out=$(approve $F finish gf) || no "(setup) $lbl: feature finish: $out"; said=$out; pf=$(planned)
+  task_pass "$A" agent/gz; $F merge gf agent/gz >/dev/null 2>&1 && $F verify gf >/dev/null 2>&1 || no "(setup) $lbl: merge and verify the feature"
+  out=$(approve $F finish --without-review gf) || no "(setup) $lbl: feature finish: $out"; said=$out; pf=$(planned)
   out=$(approve $REL finish "$v") || no "(setup) $lbl: release finish: $out"; said+=$'\n'$out; pr=$(planned)
   out=$(approve $DA branch prune ${org:+--remote}) || no "(setup) $lbl: branch prune: $out"; said+=$'\n'$out; pp=$(planned)
   # each plan says how many commits made with git the deletion takes into the journal, and from which commit to which
@@ -576,9 +584,9 @@ $DA ref note agent/ot agent/far >/dev/null 2>&1 || no "(setup) note agent/ot and
 RN=$(mkrun gone-hand); hd0=$(sha feature/hd); ot0=$(sha agent/ot); far0=$(sha agent/far); un0=$(sha agent/un)
 git -C "$A" branch -D feature/hd >/dev/null
 ot1=$(git -C "$A" commit-tree -p develop -m "rewritten by hand" "agent/ot^{tree}"); git -C "$A" branch -f agent/ot "$ot1" >/dev/null
-far1=$far0; for _ in $(seq 1 501); do far1=$(git -C "$A" commit-tree -p "$far1" -m "one more by hand" "$far0^{tree}"); done; git -C "$A" branch -f agent/far "$far1" >/dev/null
+hands agent/far 501; far1=$(sha agent/far)
 byhand agent/un un2.txt; un1=$(sha agent/un)
-$F merge ot agent/ot >/dev/null 2>&1 && $F merge ot agent/far >/dev/null 2>&1 && $F merge ot agent/un >/dev/null 2>&1 || no "(setup) merge the rewritten agent/ot, the long agent/far and the unnoted agent/un"
+for b in ot far un; do task_pass "$A" agent/$b; done; $F merge ot agent/ot >/dev/null 2>&1 && $F merge ot agent/far >/dev/null 2>&1 && $F merge ot agent/un >/dev/null 2>&1 || no "(setup) merge the rewritten agent/ot, the long agent/far and the unnoted agent/un"
 n=$(jn); out=$(approve $DA branch prune) || no "(setup) prune agent/ot, agent/far and agent/un: $out"
 [ "$(sha agent/ot)" = "$Z" ] && jhas agent/ot "$ot1" "$Z" && [ "$(sha agent/far)" = "$Z" ] && jhas agent/far "$far1" "$Z" && [ "$(sha agent/un)" = "$Z" ] && jhas agent/un "$un1" "$Z" && [ "$un1" != "$un0" ] && [ "$(jn)" = $((n + 3)) ] \
   && ok "branch prune of a branch rewritten by hand, of one 501 commits past what the journal has and of one the journal never had journals each deletion at the tip it deleted and no step" || no "prune of the rewritten, the long and the unnoted branch: $(tail -n +"$((n + 1))" "$J" | head -n 6)"
@@ -615,10 +623,10 @@ $F start rs >/dev/null 2>&1; rsa=$(sha feature/rs); RSA=$(mkrun gone-reset-a)
 $F merge rs agent/rs1 >/dev/null 2>&1 || no "(setup) merge agent/rs1 into feature/rs"
 rsb=$(sha feature/rs); RSB=$(mkrun gone-reset-b)
 git -C "$A" branch -f feature/rs "$rsa" >/dev/null; byhand feature/rs reset.txt; rsc=$(sha feature/rs)
-$F verify rs >/dev/null 2>&1; n=$(jn); out=$($F finish rs 2>&1)
+$F verify rs >/dev/null 2>&1; n=$(jn); out=$($F finish --without-review rs 2>&1)
 grep -qxF "$(takes 1 feature/rs "$rsa" "$rsc")" <<<"$out" && [ "$(jn)" = "$n" ] && [ "$(sha feature/rs)" = "$rsc" ] \
   && ok "the plan of the finish lists that step as one commit made with git, from the commit the journal has to the new one, and writes nothing" || no "plan of the finish after the reset: lines $n -> $(jn): $out"
-out=$(approve $F finish rs) || no "(setup) finish of the feature put back and committed on: $out"
+out=$(approve $F finish --without-review rs) || no "(setup) finish of the feature put back and committed on: $out"
 { [ "$rsb" != "$rsa" ] && [ "$rsc" != "$rsb" ] && [ "$(git -C "$A" rev-parse "$rsc~1")" = "$rsa" ] && jhas feature/rs "$rsa" "$rsb" && [ "$(sha feature/rs)" = "$Z" ]; } \
   || no "(setup) feature/rs was not merged into (A -> B, journaled), put back at A, committed on (C) and finished"
 reach feature/rs "$rsa" "$rsc" feature:finish && jhas feature/rs "$rsc" "$Z" \
@@ -632,7 +640,7 @@ out=$(verify "$RSB"); rc=$?
 # A branch the lead notes with the very reason those steps carry is a note all the same: its line is the lead's text and is not counted as a commit a verb took.
 task agent/at at.txt one; $DA ref note agent/at >/dev/null 2>&1 || no "(setup) note agent/at"
 RB=$(mkrun gone-bound); at0=$(sha agent/at)
-at1=$at0; for _ in $(seq 1 500); do at1=$(git -C "$A" commit-tree -p "$at1" -m "one more by hand" "$at0^{tree}"); done; git -C "$A" branch -f agent/at "$at1" >/dev/null
+hands agent/at 500; at1=$(sha agent/at)
 git -C "$A" branch agent/nt develop; $DA ref note agent/nt --why "a commit made on the branch with git; the verb took the branch with it" >/dev/null 2>&1 || no "(setup) note agent/nt with the reason of a step"
 $F merge ot agent/at >/dev/null 2>&1 || no "(setup) merge the branch 500 commits past the journal"
 n=$(jn); out=$(approve $DA branch prune) || no "(setup) prune agent/at: $out"
@@ -649,7 +657,7 @@ grep -q "agent/nt created by qargi ref note\$" <<<"$out" && ok "a branch noted w
 use app
 # on origin too: a branch pushed by hand and never noted, then deleted there by branch prune --remote, gets the note with origin's name of it
 $F start po >/dev/null 2>&1; task agent/po po.txt one; git -C "$A" push -q origin agent/po; byhand agent/po po2.txt push; po1=$(sha agent/po)
-$F merge po agent/po >/dev/null 2>&1 || no "(setup) merge agent/po"
+task_pass "$A" agent/po; $F merge po agent/po >/dev/null 2>&1 || no "(setup) merge agent/po"
 out=$(approve $DA branch prune --remote) || no "(setup) prune agent/po here and on origin: $out"
 [ "$(sha agent/po)" = "$Z" ] && [ -z "$(git -C "$A" ls-remote origin refs/heads/agent/po)" ] \
   && grep -q "^note: the journal does not lead to ${po1:0:7}, where origin/agent/po was deleted (the journal has no line of it: it was pushed by hand, or by an agent, and not noted with qargi ref note): $will, while origin/agent/po was at another commit\$" <<<"$out" \
@@ -740,7 +748,7 @@ out=$($DA ref note agent/cj 2>&1)
 [ "$(sha agent/cj)" = "$y0" ] && grep -q "^noted agent/cj: ${x0:0:12} to ${y0:0:12} (after your earlier note)" <<<"$out" && [ "$(grep -c "of the ref journal .* is not JSON" <<<"$out")" = 1 ] \
   && ok "ref note finds its own earlier note past the damaged line (it continues from it) and says so once" || no "ref note with a damaged line: $out"
 byhand agent/cj z.txt; z0=$(sha agent/cj)
-$F merge cj agent/cj >/dev/null 2>&1 || no "(setup) merge agent/cj again"
+task_pass "$A" agent/cj; $F merge cj agent/cj >/dev/null 2>&1 || no "(setup) merge agent/cj again"
 jc=$(jn); out=$(approve $DA branch prune) || no "(setup) prune agent/cj: $out"
 # the steps of a deleting verb fail closed: the skipped line may be the creation or the deletion that bounds the branch's life, so with a line
 # that cannot be read no step is written (the deletion itself goes on, from the tip, as it does for a branch the journal never had)
@@ -886,13 +894,18 @@ for candidate in "$run" "$linked_run"; do
   fi
 done
 
+# A line of another repository explains nothing, in either form of the key; a line of this one's checkout path (the older form, lib/journal_keys.py) does.
 run=$(fresh r-key)
 git -C "$A" branch agent/key develop
-jl "$A" refs/heads/agent/key '' "$(sha develop)" review:apply '' '' strict || no "(setup) journal agent/key"
-tamper '.repo |= rtrimstr("/.git")'
-refused "$run" "a move journaled under the old checkout path"
 jl "$T/solo" refs/heads/agent/key '' "$(sha develop)" review:apply '' '' strict || no "(setup) journal agent/key"
 refused "$run" "the same move journaled in an unrelated repository"
+tamper '.repo |= rtrimstr("/.git")'
+refused "$run" "the same move journaled under the checkout path of an unrelated repository"
+jl "$A" refs/heads/agent/key '' "$(sha develop)" review:apply '' '' strict || no "(setup) journal agent/key"
+tamper '.repo |= rtrimstr("/.git")'
+out=$(verify "$run"); rc=$?
+[ "$rc" = 0 ] && grep -qF "agent/key created by qargi review apply" <<<"$out" \
+  && ok "a move journaled under the checkout path, the older form of the key, is accepted: the path is a work tree of this repository" || no "old checkout path: rc=$rc $out"
 
 ln -s "$T/origin.git" "$T/bare-link"
 jl "$T/bare-link" refs/heads/agent/shared "$old" "$new" feature:finish ''
@@ -909,7 +922,7 @@ jq -es --arg run "$RG" 'last | .run == $run and .in_session_runtime == "claude-c
 cd "$RG/clone" || exit 1
 guard_check() { # expected decision, tool, JSON input
   local expected=$1 tool=$2 input=$3 msg rc
-  msg=$(jq -nc --arg t "$tool" --argjson i "$input" --arg c "$RG/clone" '{tool_name:$t, tool_input:$i, cwd:$c}' |
+  msg=$(jq -nc --arg t "$tool" --argjson i "$input" --arg c "$RG/clone" '{tool_name:$t, tool_input:$i, cwd:$c, agent_id:"a1"}' |
     "$DA" __guard --project app --roles build 2>&1); rc=$?
   case $expected in
     allow) [[ $rc = 0 && -z $msg ]] ;;
@@ -954,6 +967,5 @@ for cmd in "cat $J" "grep -c agent $J" "jq . $J > $RG/out/copy.json"; do
   boxed_check allow "$cmd"
   QARGI_CONF=$unboxed shell_check allow "$cmd"
 done
-cd "$OLDPWD" || exit 1
 rm -rf "$T"
 exit $fail

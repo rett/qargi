@@ -1,27 +1,8 @@
 #!/usr/bin/env python3
-"""Which providers may use a pack: the compatible_providers a skill or tool pack declares, and whether a project's provider is one.
+"""Which providers may use a pack: its compatible_providers (runtime names, family names, or "any") against the runtime a project uses.
 
-Every pack declares it (in its record, .pack.json, and the pack's content hash covers it): a list of runtime names, family names, or the
-single word "any". A pack renders for a project only when the declaration matches the runtime the project uses on the surface being
-rendered; otherwise it is skipped, with a note that says why, and never attached silently.
-
-Matching is by name: a runtime name matches that runtime, a family name matches every runtime of the family (provider.definition(R).family),
-and a name that provider.resolve_runtime() turns into the runtime matches it too. The names need not exist (a pack may name a provider
-that is not installed yet); one that matches nothing only skips the pack.
-
-As a library (import packs_compat, found beside this file):
-  problem(declared)                         None when DECLARED is a valid declaration, else a sentence saying what is wrong
-  evaluate(declared, answers, project, surfaces)
-                                            (True, "") or (False, why): is the project's provider one of DECLARED on at least one of
-                                            SURFACES (local, cloud)? "any" needs no provider; any other declaration needs the project to
-                                            name one
-  matches(declared, project, answers, surfaces)   the same, as a bool
-
-Usage: packs_compat.py valid JSON                          exit 0, or 2 and the problem on stdout
-       packs_compat.py check PROJECT SURFACES JSON [--conf DIR]
-                                                           SURFACES: local, cloud or local,cloud. Exit 0 when compatible; 1 with the
-                                                           reason on stdout (the pack is to be skipped); 2 when JSON is not a valid
-                                                           declaration (the pack is not usable at all: its review fails)"""
+packs_compat.py valid JSON: exit 0, or 2 and the problem. packs_compat.py check PROJECT SURFACES JSON [--conf DIR]: exit 0 compatible, 1 with the reason
+(the pack is skipped), 2 no valid declaration, or usage. A name need not exist: one that matches nothing only skips the pack."""
 import json
 import os
 import re
@@ -34,7 +15,7 @@ ANY = "any"
 
 
 def problem(declared):
-    """None when DECLARED is a valid compatible_providers, else what is wrong with it."""
+    """None when DECLARED is valid, else what is wrong with it."""
     if declared is None:
         return "not declared; every pack declares the providers that can use it (a list of runtime or family names, or [\"any\"])"
     if not isinstance(declared, list) or not declared:
@@ -56,7 +37,7 @@ def _provider():
 
 
 def _runtime(P, answers, project, surface):
-    """(runtime or None, why-not): the runtime the project's answers name for one surface."""
+    """(runtime or None, why-not)"""
     try:
         return P.resolve_project(answers, surface, project)[0], None
     except P.NoProvider:
@@ -73,7 +54,6 @@ def _family(P, runtime, surface):
 
 
 def _names(P, declared, runtime, surface):
-    """True when one of the declared names stands for RUNTIME on the surface."""
     fam = _family(P, runtime, surface)
     if runtime in declared or (fam and fam in declared):
         return True
@@ -125,7 +105,7 @@ def main(argv):
             kept = []
             for pack in inp["packs"]:
                 declared = pack.get("compatible_providers")
-                # Missing, malformed and drifted packs must fail review, rather than disappear as incompatible.
+                # Missing, malformed and drifted packs must fail review, not disappear as incompatible.
                 if pack["exists"] and problem(declared) is None and not (pack["approved"] and pack["approved"] != pack["sha256"]):
                     ok, why = evaluate(declared, None, inp["project"], ["local"], runtime=inp["provider"])
                     if not ok:

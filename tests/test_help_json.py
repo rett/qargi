@@ -1,10 +1,6 @@
 #!/usr/bin/env python3
-"""`qargi help json [KIND] [--json]` (lib/help.py) against the registry files of lib/kinds/: the list names every kind with its schema, one
-kind prints every field path with its type, required or optional and its sentence, --json prints the registry file byte for byte, and an
-unknown kind or option exits 2 with a plain line. lib/help.py is called directly (the verb is not in the command table yet, so
-tests/test_help.py does not know it); bin/qargi is called once for the route. Offline; no repository state.
-Run: python3 tests/test_help_json.py"""
-import hermetic  # noqa: F401  (first: scrubs the caller's environment)
+"""`qargi help json` against the registry files of lib/kinds/."""
+import hermetic
 import glob, json, os, re, subprocess, sys, unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -20,7 +16,7 @@ def run(cmd, *args):
 
 
 def kind_files():
-    return sorted(p for p in glob.glob(os.path.join(glob.escape(KINDS), "*.json")) if os.path.basename(p) != "MANIFEST.json")      # the manifest is no registry file
+    return sorted(p for p in glob.glob(os.path.join(glob.escape(KINDS), "*.json")) if os.path.basename(p) != "MANIFEST.json")
 
 
 def registry(path):
@@ -29,7 +25,6 @@ def registry(path):
 
 
 def expected_fields(shape, defs, prefix=""):
-    """{path: required} for every field of a shape, written apart from lib/help.py: refs are followed, arrays add [], maps add .*"""
     out = {}
     stack = [(shape, prefix, ())]
     while stack:
@@ -51,7 +46,6 @@ def expected_fields(shape, defs, prefix=""):
 
 
 def rows(text):
-    """{path: (type text, 'required'|'optional')} from the field table of `help json KIND`"""
     out = {}
     for line in text.splitlines():
         m = re.match(r"^  (\S+)  (.+), (required|optional)$", line)

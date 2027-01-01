@@ -1,10 +1,9 @@
 #!/usr/bin/env bash
-# A link of dispatch.home.link that is private (the sign-in is a JSON file the runtime refreshes in place): each run gets a copy of its own with a
-# placeholder in place of the refresh token, so the runs that share the source overlap and take no lock; a run that would outlive the access token is
-# refused before it starts; the source is never written. A fake CLI stands in for the runtime, and every token here is a dummy built by this test
-# (nothing real, nothing sent anywhere). Run: tests/test_signin_copy.sh
+# A private link of dispatch.home.link: each run gets a copy of its own with a placeholder in place of the refresh token, so runs that share the source
+# overlap and take no lock. A fake runtime; the tokens are dummies.
 set -u
 cd "$(dirname "$0")/.." || exit 1
+ROOT=$PWD; export CHECKOUT=$ROOT   # for the python of the cases, which run in $T
 # shellcheck source=hermetic.sh
 . tests/hermetic.sh
 umask 077
@@ -14,22 +13,23 @@ export QARGI_CONF=$T/c QARGI_STATE=$T/s QARGI_RUN_TMP=$T TMPDIR=$T/tmp
 mkdir -p "$T/tmp" "$T/bin" "$T/c/projects"
 # shellcheck source=fixtures.sh
 . tests/fixtures.sh
-copy_tool . "$T/tool"
+cd "$T" || exit 1   # not below the checkout: when that is a member's run directory, the verbs that are the lead's refuse
+copy_tool "$ROOT" "$T/tool"
 DA=$T/tool/bin/qargi
 LC="git -c user.name=t -c user.email=t@example.net"
 git init -q -b main "$T/r" && $LC -C "$T/r" commit -q --allow-empty -m one
 proj() { jq -n --arg n "$1" --arg p "$2" --arg v "$3" '{schema:1,project:$n,repo:{url:("https://github.com/example/" + $n),path:$p,long_lived:["main"]},roles:{build:{base:"main",push:{mode:"none"}}},models:{provider:$v},memory:{},budget_cents:500}' > "$T/c/projects/$1.json"; }
 prep() { # slug -> exports RUN CLONE OUT
-  eval "$($DA local prepare --repo "$T/r" --base main --slug "$1" --scratch "$T" | sed '/^$/,$d' | sed 's/^/export /')"; }
+  eval "$($DA local prepare --done true --repo "$T/r" --base main --slug "$1" --scratch "$T" | sed '/^$/,$d' | sed 's/^/export /')"; }
 task() { printf 'TASK: change the thing\nDONE: it is changed\n' > "$RUN/task.md"; }
 
-# the dummy sign-in: a JWT-shaped access token whose payload says when it ends, and two more dummy tokens; nothing of it is a credential
+# nothing of the dummy sign-in is a credential
 b64() { python3 -c 'import base64,sys; print(base64.urlsafe_b64encode(sys.stdin.buffer.read()).decode().rstrip("="))'; }
 jwt() { # SECONDS-FROM-NOW -> a JWT-shaped dummy that ends then
   local h p; h=$(printf '{"alg":"none"}' | b64); p=$(printf '{"exp":%d,"sub":"dummy"}' $(( $(date +%s) + $1 )) | b64); printf '%s.%s.dummy-signature-%s' "$h" "$p" "$RANDOM"; }
 MEM=$HOME/.fakesi-members; mkdir -p "$MEM"; chmod 700 "$MEM"; SRC=$MEM/auth.json
 REFR=dummy-refresh-$RANDOM$RANDOM; IDT=dummy-id-$RANDOM$RANDOM
-signin() { # SECONDS-FROM-NOW -> the source, with an access token that ends then (the token is kept in $T/want-access for the fake to compare)
+signin() {   # SECONDS-FROM-NOW -> the source, with an access token that ends then (kept in $T/want-access for the fake to compare)
   ACC=$(jwt "$1"); printf '%s' "$ACC" > "$T/want-access"
   jq -n --arg a "$ACC" --arg i "$IDT" --arg r "$REFR" '{auth_mode:"chatgpt",OPENAI_API_KEY:null,last_refresh:"2026-11-20T10:00:00Z",tokens:{access_token:$a,id_token:$i,refresh_token:$r,account_id:"dummy-account"}}' > "$SRC"; chmod 600 "$SRC"; }
 sum() { sha256sum < "$1" | cut -c1-64; }
@@ -38,7 +38,7 @@ notokens() { # FILE...: none of the dummy tokens is in any of the files
 notext() { # TEXT: none of the dummy tokens is in the text
   ! grep -qF -e "$ACC" -e "$IDT" -e "$REFR" -e dummy-signature <<<"$1"; }
 
-# the fake runtime: it says what it finds at $FAKESI_HOME/auth.json without printing a token, then does what $T/mode says
+# the fake runtime says what it finds at $FAKESI_HOME/auth.json without printing a token, then does what $T/mode says
 cat > "$T/bin/fakesi" <<SH
 #!/usr/bin/env bash
 a=\$FAKESI_HOME/auth.json
@@ -88,7 +88,7 @@ SH
 chmod 755 "$T/bin/fakesi"; export PATH=$T/bin:$PATH
 
 LIB=$T/c/packs/providers
-mk() { mkdir -p "$LIB/$1"; printf '%s\n' "$2" > "$LIB/$1/definition.json"; python3 -I tests/handseal.py "$LIB/$1"; }
+mk() { mkdir -p "$LIB/$1"; printf '%s\n' "$2" > "$LIB/$1/definition.json"; python3 -I "$ROOT/tests/handseal.py" "$LIB/$1"; }
 M='{"pattern":"^fake-.+$","tiers":{"*":{"model":"fake-m-1","alias":null,"verified_on":null,"source":"test"}},"effort":{"low":"l","medium":"m","high":"h","xhigh":null,"max":null}}'
 PRIV='{"set":{"tokens.refresh_token":"qargi-no-refresh"},"expiry":{"path":"tokens.access_token","encoding":"jwt-exp"}}'
 def() { # NAME LINKS-JSON -> a sealed library runtime whose run home links the given entries
@@ -100,17 +100,17 @@ def fakeall "$(jq -n --argjson p "$PRIV" '[{from:"~/.fakesi-members/auth.json",t
 def fakemix "$(jq -n --argjson p "$PRIV" '[{from:"~/.fakesi-members/auth.json",to:"auth.json",private:$p},{from:"~/.fakesi-members/settings.json",to:"settings.json"}]')"
 def fakemarg "$(jq -n '[{from:"~/.fakesi-members/auth.json",to:"auth.json",private:{set:{"tokens.refresh_token":"qargi-no-refresh"},expiry:{path:"tokens.access_token",encoding:"jwt-exp",margin_seconds:0}}}]')"
 def fakeplain '[{"from":"~/.fakesi-members/auth.json","to":"auth.json"}]'
-# private.refresh: the command that makes the runtime refresh the real sign-in (here the fake itself, told by --refresh); {scratch} and {model} are filled by qargi
+# private.refresh: the command that makes the runtime refresh the real sign-in (here the fake itself); qargi fills {scratch} and {model}
 refr() { # TIMEOUT-SECONDS -> the private object with a refresh
   jq -n --argjson p "$PRIV" --argjson t "$1" '$p + {refresh: {argv: ["fakesi", "--refresh", "{scratch}", "{model}"], prompt: "ok", min_remaining_seconds: 0, timeout_seconds: $t}}'; }
 def fakeref "$(jq -n --argjson p "$(refr 20)" '[{from:"~/.fakesi-members/auth.json",to:"auth.json",private:$p}]')"
 def fakereft "$(jq -n --argjson p "$(refr 2)" '[{from:"~/.fakesi-members/auth.json",to:"auth.json",private:$p}]')"
 def fakemixr "$(jq -n --argjson p "$(refr 20)" '[{from:"~/.fakesi-members/auth.json",to:"auth.json",private:$p},{from:"~/.fakesi-members/settings.json",to:"settings.json"}]')"
 # shellcheck source=fakeprov.sh
-. tests/fakeprov.sh
+. "$ROOT/tests/fakeprov.sh"
 native_copy "$T/pin/bash"
-setprov() { # RUNTIME: the project rproj of RUNTIME. A run passes over a script on PATH, so the owner's pin starts the fake's command (fakesi) with a native
-  # bash, the sign-in refresh too; the fakes declare no member sandbox, so the owner accepts unboxed writes for RUNTIME
+setprov() {   # the project rproj of RUNTIME. A run passes over a script on PATH: the owner's pin starts fakesi with a native
+  # bash; the fakes declare no member sandbox, so the owner accepts unboxed writes for RUNTIME
   proj rproj "$T/r" "$1"
   pin_program "$T/c/projects/rproj.json" "$1" "$T/pin/bash" "$T/bin/fakesi"
   jq --arg n "$1" '.models.accept_no_sandbox.local[$n] = {by: "fixture", at: "2026-12-15T00:00:00Z", reason: "offline test"}' "$T/c/projects/rproj.json" > "$T/p.tmp" \
@@ -119,7 +119,7 @@ setprov() { # RUNTIME: the project rproj of RUNTIME. A run passes over a script 
 LOCKF=$MEM/.qargi-run.lock; LDECL=\~/.fakesi-members/.qargi-run.lock; DECL=\~/.fakesi-members/auth.json   # the source as the definition declares it: what a message names
 printf '{"k": 1}\n' > "$MEM/settings.json"
 
-# --- the dry run and prepare ------------------------------------------------------------------------------------------------------------
+# --- the dry run and prepare
 signin 259200; setprov fakeall; prep dry1; task
 out=$($DA local run "$RUN" --dry-run 2>&1); rc=$?
 { [ "$rc" = 0 ] && grep -qxF "HOME_COPIES=auth.json<-$(realpath "$SRC")" <<<"$out" && ! grep -q '^HOME_LINKS=' <<<"$out" && notext "$out" \
@@ -130,12 +130,12 @@ out=$($DA local run "$RUN" --dry-run 2>&1); rc=$?
 { [ "$rc" = 0 ] && grep -qxF "HOME_COPIES=auth.json<-$(realpath "$SRC")" <<<"$out" && grep -qxF "HOME_LINKS=settings.json<-$(realpath "$MEM/settings.json")" <<<"$out"; } \
   && ok "a home with a private and a plain link prints both lines" || no "dry run mixed: rc=$rc $out"
 rm -f "$SRC"
-out=$($DA local prepare --repo "$T/r" --base main --slug nopre --scratch "$T" 2>&1); rc=$?
+out=$($DA local prepare --done true --repo "$T/r" --base main --slug nopre --scratch "$T" 2>&1); rc=$?
 { [ "$rc" = 2 ] && grep -qF "$DECL" <<<"$out" && grep -qF 'does not exist' <<<"$out"; } \
   && ok "prepare applies the source rule to a private link too: a source that does not exist is refused (exit 2), naming the declared path" || no "prepare no source: rc=$rc $out"
 signin 259200
 
-# --- two runs at once overlap, with no lock; each has a private copy -----------------------------------------------------------------------
+# --- two runs at once overlap, with no lock; each has a private copy
 setprov fakeall; echo pair > "$T/mode"; rm -f "$T"/in.*
 prep ov1; R1=$RUN; task; prep ov2; R2=$RUN; task; BEFORE=$(sum "$SRC")
 ( $DA local run "$R1" > "$T/p1.out" 2>&1; echo $? > "$T/p1.rc" ) &
@@ -159,7 +159,7 @@ got=$(jq -c '.home.private | map(.expires_in_seconds |= (if . > 259000 and . <= 
   && ok "dispatch.json records home.private: the name, the paths set, the seconds left at the start, whether the run refreshed the real sign-in (no), the sha256 of the copy as written, and no link" || no "record: $got $(jq -c .home "$R1/dispatch.json")"
 rm -f "$T/mode" "$T"/in.*
 
-# --- what the member does to its copy stays in the run home and is removed: nothing is written to the source ------------------------------
+# --- what the member does to its copy stays in the run home and is removed: nothing is written to the source
 for mode in rewrite replace delete move; do
   echo "$mode" > "$T/mode"; prep "cp-$mode"; task
   out=$($DA local run "$RUN" 2>&1); rc=$?
@@ -174,7 +174,7 @@ for mode in rewrite replace delete move; do
 done
 rm -f "$T/mode"
 
-# --- a run that would outlive the access token is refused before anything is made or recorded ---------------------------------------------
+# --- a run that would outlive the access token is refused before anything is made or recorded
 signin 1100; prep ex1; task
 out=$($DA local run "$RUN" --timeout 300 2>&1); rc=$?
 { [ "$rc" = 1 ] && grep -qF '[runtime-signin-expiring]' <<<"$out" \
@@ -203,7 +203,7 @@ prep mg2; task; out=$($DA local run "$RUN" --timeout 1200 2>&1); rc=$?
 { [ "$rc" = 1 ] && grep -qF "plus a margin of 0 s (bound-exceeds)" <<<"$out"; } && ok "and with that margin a bound beyond the time left is still refused" || no "margin 0 refuse: rc=$rc $out"
 setprov fakeall; signin 259200
 
-# --- a source that is not what a private copy needs ------------------------------------------------------------------------------------------
+# --- a source that is not what a private copy needs
 cp "$SRC" "$T/good.json"
 bad() { # LABEL EXPECTED-TEXT: the source (set by the caller) is refused (exit 2) and nothing is made
   prep "bad-$1"; task; out=$($DA local run "$RUN" 2>&1); rc=$?
@@ -219,7 +219,7 @@ jq '.tokens.access_token = "a.e30.c"' "$T/good.json" > "$SRC"; bad noexp 'has no
 head -c 40 "$T/good.json" > "$SRC"; bad half 'is not a JSON object'
 cp "$T/good.json" "$SRC"
 
-# --- the real path is checked again, and a source inside the user's own runtime directory stays refused -----------------------------------------
+# --- the real path is checked again, and a source inside the user's own runtime directory stays refused
 mkdir -p "$HOME/.codex"; printf '{"tokens":{"access_token":"%s"}}\n' "$(jwt 259200)" > "$HOME/.codex/auth.json"; OWN=$(sum "$HOME/.codex/auth.json")
 prep sw1; task; mv "$SRC" "$T/auth.real"; ln -s "$HOME/.codex/auth.json" "$SRC"
 out=$($DA local run "$RUN" 2>&1); rc=$?
@@ -228,7 +228,7 @@ out=$($DA local run "$RUN" 2>&1); rc=$?
 rm -f "$SRC"; mv "$T/auth.real" "$SRC"; rm -rf "$HOME/.codex"
 BEFORE=$(sum "$SRC")
 
-# --- a plain link still takes the lock, as before; all private links take none -------------------------------------------------------------
+# --- a plain link takes the lock; private links take none
 setprov fakeplain; echo hold > "$T/mode"; rm -f "$T/hold-ready" "$T/hold-go"
 prep pl1; task; P1=$RUN; prep pl2; task; P2=$RUN
 ( $DA local run "$P1" > "$T/l1.out" 2>&1; echo $? > "$T/l1.rc" ) &
@@ -254,7 +254,7 @@ grep -qF 'another fakemix member run holds the lock ~/.fakesi-members/.qargi-run
 : > "$T/hold-go"; wait_until '[ -s "$T/m1.rc" ] && [ -s "$T/m2.rc" ]' 30
 { [ "$(cat "$T/m1.rc")" = 0 ] && [ "$(cat "$T/m2.rc")" = 0 ] && [ "$(sum "$SRC")" = "$BEFORE" ]; } && ok "both end ok, and the source is as it was" || no "mixed end: $(cat "$T/m1.rc" "$T/m2.rc")"
 rm -f "$T/mode" "$T/hold-ready" "$T/hold-go" "$LOCKF"
-# the token is checked again once the locks are held: a run that waited while the sign-in was replaced by one that ends too soon is refused when it holds them
+# the token is checked again once the locks are held: the sign-in can be replaced during the wait
 echo hold > "$T/mode"; prep lw1; task; W1=$RUN; prep lw2; task; W2=$RUN
 ( $DA local run "$W1" > "$T/w1.out" 2>&1; echo $? > "$T/w1.rc" ) &
 wait_until '[ -e "$T/hold-ready" ]' 30
@@ -267,10 +267,8 @@ signin 400
   && ok "after a wait for the plain link's lock the token is checked again: the run that waited is refused (exit 1) with nothing started, the one that held the lock ended ok" || no "late expiry: $(cat "$T/w1.rc" "$T/w2.rc") $(cat "$T/w2.out")"
 rm -f "$T/mode" "$T/hold-ready" "$T/hold-go" "$LOCKF"; signin 259200; BEFORE=$(sum "$SRC")
 
-# --- however a run ends, the copy is gone ---------------------------------------------------------------------------------------------------
-# a runner that fails in a way nothing planned for, after the member started: the member is stopped and the copy removed (clear_home, the end of
-# run_started), the exception is not swallowed
-stop_member() { # stop the process group of the fake member the pid file names: only a non-empty file that names a live process is acted on, never a guess (kill -- -0 is the caller's own group)
+# --- however a run ends, the copy is gone
+stop_member() {   # only a non-empty file that names a live process is acted on (kill -- -0 is the caller's own group)
   local p; p=$(cat "$T/member.pid" 2>/dev/null) || return 0
   [[ $p =~ ^[1-9][0-9]*$ ]] && kill -0 "$p" 2>/dev/null && kill -TERM -- "-$p" 2>/dev/null
   return 0; }
@@ -279,7 +277,7 @@ got=$(python3 -I - "$T/tool/lib" "$RUN" <<'PY' 2>&1
 import json, os, sys
 sys.path.insert(0, sys.argv[1])
 import local_run as L
-sys.path.insert(0, os.path.join(os.getcwd(), "tests"))
+sys.path.insert(0, os.path.join(os.environ["CHECKOUT"], "tests"))
 from attempt_fixture import as_run, wire
 wire(L)
 as_run(L.PR)   # the prepared request is checked as local run checks it in its own process (this one is python3 -I -)
@@ -310,13 +308,12 @@ stop_member; rm -f "$T/mode" "$T/hold-ready" "$T/hold-go" "$T/member.pid"
 echo hold > "$T/mode"; rm -f "$T/hold-ready" "$T/hold-go"; prep sig1; task; S1=$RUN
 ( $DA local run "$S1" > "$T/s.out" 2>&1; echo $? > "$T/s.rc" ) &
 wait_until '[ -e "$T/hold-ready" ] && [ -f "$S1/home/.fk/auth.json" ]' 30
-kill -TERM "$(jq -r .runner "$S1/dispatch.json")"; wait_until '[ -s "$T/s.rc" ]' 45  # allow both watches (5 + 30 seconds) and cleanup
+kill -TERM "$(jq -r .runner "$S1/dispatch.json")"; wait_until '[ -s "$T/s.rc" ]' 45   # both watches (5 + 30 seconds) and cleanup
 { [ "$(cat "$T/s.rc")" = 143 ] && grep -q '^OUTCOME=interrupted' "$T/s.out" && [ ! -e "$S1/home/.fk/auth.json" ] && [ "$(sum "$SRC")" = "$BEFORE" ]; } \
   && ok "SIGTERM to the runner: the member is stopped (interrupted) and the copy is removed" || no "sigterm: rc=$(cat "$T/s.rc") $(cat "$T/s.out") $(ls -lA "$S1/home/.fk")"
 rm -f "$T/mode" "$T/hold-ready" "$T/hold-go"
 
-# SIGKILL: the runner cannot clean up. The copy is residue the lead's verbs name (local list, local verify) and that local run --again replaces and
-# local clean removes with the run: the sweep is home_residue of lib/local.sh, which reads home.private of the start record
+# SIGKILL: the runner cannot clean up, so the copy is residue that local list and verify name, run --again replaces and local clean removes
 echo hold > "$T/mode"; rm -f "$T/hold-ready" "$T/hold-go" "$T/member.pid"; prep kill1; task; K1=$RUN; COPY=$K1/home/.fk/auth.json
 ( $DA local run "$K1" > "$T/k.out" 2>&1; echo $? > "$T/k.rc" ) &
 wait_until '[ -e "$T/hold-ready" ] && [ -s "$T/member.pid" ] && [ -f "$COPY" ] && [ -n "$(jq -r ".member // empty" "$K1/dispatch.json")" ]' 30   # the record names the member: the runner has recorded it
@@ -344,7 +341,7 @@ out=$($DA local clean "$K2" --discard 2>&1); rc=$?
 { [ "$rc" = 0 ] && [ ! -e "$K2" ] && grep -qF "removed with the run what its run home held: $COPY (a private copy of a sign-in that a start" <<<"$out" && [ "$(sum "$SRC")" = "$BEFORE" ]; } \
   && ok "local clean --discard removes a SIGKILLed run with its copy, says so, and the source is untouched" || no "clean: rc=$rc $out"
 rm -f "$T/mode" "$T/hold-ready" "$T/hold-go" "$T/member.pid"
-# a member that renamed its copy inside the run home and whose runner was killed: local list finds the file by the sha256 the start record names
+# a member renamed its copy and its runner was killed: local list finds the file by the sha256 the start record names
 echo holdmove > "$T/mode"; prep kill3; task; K3=$RUN; MOVED=$K3/home/.fk/renamed.bak
 ( $DA local run "$K3" > "$T/k.out" 2>&1; echo $? > "$T/k.rc" ) &
 wait_until '[ -e "$T/hold-ready" ] && [ -s "$T/member.pid" ] && [ -f "$MOVED" ] && [ -n "$(jq -r ".member // empty" "$K3/dispatch.json")" ]' 30
@@ -358,8 +355,8 @@ out=$($DA local clean "$K3" --discard 2>&1); rc=$?
 { [ "$rc" = 0 ] && [ ! -e "$K3" ]; } && ok "and local clean --discard removes that run with the moved copy" || no "clean moved: rc=$rc $out"
 rm -f "$T/mode" "$T/hold-ready" "$T/hold-go" "$T/member.pid"
 
-# --- the automatic refresh of the real sign-in (private.refresh) ---------------------------------------------------------------------------------
-export FAKESI_LEAK=yes                      # a variable of the caller that the refresh command must not see (dispatch.env_pass names none)
+# --- the automatic refresh of the real sign-in (private.refresh)
+export FAKESI_LEAK=yes   # the refresh command must not see it (dispatch.env_pass names none)
 setprov fakeref; echo quick > "$T/mode"; echo ok > "$T/refmode"; rm -f "$T/refresh.log" "$T/refresh.count" "$T/refresh-gate" "$T/refresh-go"; rm -f "$LOCKF"
 signin 259200; prep rn1; task
 out=$($DA local run "$RUN" 2>&1); rc=$?
@@ -370,7 +367,7 @@ out=$($DA local run "$R" --dry-run 2>&1); rc=$?
 { [ "$rc" = 0 ] && grep -qF 'HOME_REFRESH=auth.json: when the sign-in would not last the run' <<<"$out" && grep -qF '["fakesi","--refresh","{scratch}","fake-m-1"]' <<<"$out" \
   && grep -qF 'a dry run refreshes nothing' <<<"$out" && [ ! -e "$T/refresh.count" ] && [ ! -e "$LOCKF" ] && [ "$(sum "$SRC")" = "$BEFORE" ] && notext "$out"; } \
   && ok "a dry run prints what it would do (HOME_REFRESH=) and refreshes nothing: no command, no lock file, the source as it was" || no "dry refresh: rc=$rc $out"
-out=$($DA local prepare --repo "$T/r" --base main --slug rnprep --scratch "$T" 2>&1); rc=$?
+out=$($DA local prepare --done true --repo "$T/r" --base main --slug rnprep --scratch "$T" 2>&1); rc=$?
 { [ "$rc" = 0 ] && [ ! -e "$T/refresh.count" ] && [ "$(sum "$SRC")" = "$BEFORE" ]; } && ok "local prepare never refreshes" || no "prepare refresh: rc=$rc $out"
 out=$($DA local run "$R" 2>&1); rc=$?
 NEWACC=$(jq -r .tokens.access_token "$SRC")
@@ -389,8 +386,8 @@ PID=$(sed -n 's/^PID=//p' "$T/refresh.log")
 { ! grep -qF -e "$OLDACC" -e "$NEWACC" -e "$IDT" -e "$REFR" -e dummy-signature "$R/dispatch.json" "$R/out/transcript" "$R/out/transcript.err" && ! grep -qF -e "$OLDACC" -e "$NEWACC" -e "$IDT" -e "$REFR" -e dummy-signature <<<"$out"; } \
   && ok "no token text is in dispatch.json, the transcripts or the output of a run that refreshed" || no "refresh leaked: $out"
 
-# a command that fails, one that changes nothing, one that leaves a token that still does not last, and one that does not end: refused, no second try
-refuse_case() { # LABEL MODE DEF TEXT: signin 500, the refresh in MODE is refused (exit 1, cause refresh-failed), nothing is recorded, the command ran once
+# a refresh that fails is refused, with no second try
+refuse_case() {   # LABEL MODE DEF TEXT: signin 500, the refresh in MODE is refused (exit 1, cause refresh-failed), nothing is recorded, the command ran once
   signin 500; echo "$2" > "$T/refmode"; rm -f "$T/refresh.count" "$T/refresh.log"; setprov "$3"; prep "rf-$2"; task; B=$(sum "$SRC")
   out=$($DA local run "$RUN" 2>&1); rc=$?
   { [ "$rc" = 1 ] && grep -qF '[runtime-signin-expiring]' <<<"$out" && grep -qF '(refresh-failed)' <<<"$out" && grep -qF "$4" <<<"$out" && grep -qF 'FAKESI_HOME=~/.fakesi-members fakesi login' <<<"$out" \
@@ -421,7 +418,7 @@ wait_until 'grep -q "waiting for it to end" "$T/t2.out"' 30
   && ok "two runs started together refresh once and both finish: the one that waited printed the wait note and the holder line, read the source again, found it refreshed and went on" || no "two runs: $(cat "$T"/t?.rc) $(cat "$T/t1.out" "$T/t2.out") $(cat "$T/refresh.count")"
 rm -f "$T/refresh-gate" "$T/refresh-go" "$T/mode"
 
-# a runner killed with SIGKILL while its refresh command runs: the refresh got the lock descriptor, so the lane stays held until the command ends, and the lane record names it
+# the refresh got the lock descriptor, so the lane stays held until the command ends even when the runner is killed
 setprov fakeref; echo ok > "$T/refmode"; echo quick > "$T/mode"; signin 500; rm -f "$T/refresh.count" "$T/refresh.log" "$T/refresh-go" "$LOCKF"; : > "$T/refresh-gate"
 KREC=$MEM/.qargi-lane.json; prep rk1; RK1=$RUN; task
 ( $DA local run "$RK1" > "$T/k1.out" 2>&1; echo $? > "$T/k1.rc" ) &
@@ -434,8 +431,7 @@ out=$($DA local list --lanes 2>&1)
   && ok "SIGKILL of the runner during a refresh: the lane stays held while the refresh command lives (it holds the lock descriptor), and the lane record and local list --lanes name it" || no "lane after SIGKILL in a refresh: runner $KRUN refresh $KPID $(cat "$KREC" 2>&1) $out"
 : > "$T/refresh-go"; wait_until '! kill -0 "$KPID" 2>/dev/null && flock -n "$LOCKF" true' 30 && ok "when the refresh command ends the lane is free" || no "lane after the refresh: $(ls -lA "$MEM")"
 rm -f "$T/refresh-gate" "$T/refresh-go" "$T/mode" "$KREC" "$T/k1.rc"
-# a refresh command that leaves a process of its group that cannot be stopped (the stop is faked to report it): the refresh failed, its result is not read, and the lane stays held (the
-# descendant has the descriptor) with its record
+# a process of the refresh that cannot be stopped (faked) has the descriptor: the lane stays held with its record
 got=$(python3 -I - "$T/tool/lib" "$T" <<'PY' 2>&1
 import fcntl, os, sys, tempfile
 sys.path.insert(0, sys.argv[1])
@@ -475,7 +471,7 @@ PY
 { grep -qx 'refused:refresh-failed' <<<"$got" && grep -qx 'LOCK-HELD' <<<"$got" && grep -qx 'RECORD member=True reads=1' <<<"$got" && grep -qF 'could not be stopped' <<<"$got"; } \
   && ok "a refresh command that leaves a process that cannot be stopped is a refresh-failed: the result is not read, and the lane stays held with its record while the process lives" || no "refresh survivors: $got"
 
-# --wait bounds the wait for the lock of a refresh too, while the run is not recorded: lane-busy, with no record and no refresh
+# --wait bounds the wait for the lock of a refresh too, while the run is not recorded
 setprov fakeref; echo ok > "$T/refmode"; signin 500; rm -f "$T/refresh.count" "$T/refresh.log" "$T/lk-held" "$T/lk-release" "$LOCKF"; prep rw1; task; W1=$RUN
 spawn_bg bash -c 'flock 9; : > "$1/lk-held"; for _ in $(seq 600); do [ -e "$1/lk-release" ] && break; sleep 0.1; done' _ "$T" 9> "$LOCKF"; LKP=$SPAWNED_PID
 wait_until '[ -e "$T/lk-held" ]' 30
@@ -483,7 +479,7 @@ out=$($DA local run "$W1" --wait 1 2>&1); rc=$?
 { [ "$rc" = 1 ] && grep -qF '[lane-busy]' <<<"$out" && grep -qF 'the wait of 1 s ended' <<<"$out" && grep -qF 'no attempt is recorded' <<<"$out" && [ ! -e "$W1/dispatch.json" ] && [ ! -e "$T/refresh.count" ]; } \
   && ok "--wait bounds the wait for the lock of a refresh: refused as lane-busy before anything is recorded, and the refresh does not run" || no "wait for a refresh lock: rc=$rc $out"
 : > "$T/lk-release"; wait "$LKP" 2>/dev/null; rm -f "$T/lk-held" "$T/lk-release" "$LOCKF"
-# once the run is recorded (home["recorded"]) the wait for the lock of a refresh has no bound, so lane-busy is never raised for a run that has a record (a fake clock)
+# once the run is recorded the wait for the lock of a refresh has no bound: lane-busy is never raised for a run that has a record (a fake clock)
 got=$(python3 -I - "$T/tool/lib" "$T" <<'PY' 2>&1
 import fcntl, os, sys, tempfile, time, types
 sys.path.insert(0, sys.argv[1])
@@ -516,7 +512,7 @@ PY
 { grep -qx 'before the record: refused code=1' <<<"$got" && grep -qx 'after the record: took it at 5.00' <<<"$got"; } \
   && ok "a refresh that is needed only once the run is recorded waits for its lock without a bound (--wait 0 does not refuse it), so lane-busy never says nothing was recorded of a recorded run" || no "recorded refresh lock: $got"
 
-# a home with a plain link beside the private one holds the lock for the whole run: a refresh that is needed after the wait takes no second lock (no deadlock) and goes on
+# a home with a plain link beside the private one holds the lock for the whole run: a refresh takes no second lock (no deadlock)
 setprov fakemixr; echo hold > "$T/mode"; echo ok > "$T/refmode"; signin 259200; rm -f "$T/hold-ready" "$T/hold-go" "$T/refresh.count" "$T/refresh.log" "$LOCKF"
 prep mr1; M1=$RUN; task; prep mr2; M2=$RUN; task
 ( $DA local run "$M1" > "$T/r1.out" 2>&1; echo $? > "$T/r1.rc" ) &
@@ -530,8 +526,7 @@ signin 400
   && ok "a refresh needed once the lock of a plain link is held runs under that lock, takes no second one, and the run goes on" || no "refresh under held lock: $(cat "$T/r1.rc" "$T/r2.rc") $(cat "$T/r2.out")"
 rm -f "$T/mode" "$T/hold-ready" "$T/hold-go" "$LOCKF" "$T/refmode" "$T/refresh.log" "$T/refresh.count"; unset FAKESI_LEAK; signin 259200; setprov fakeall
 
-# --- the lane lock of a plain link: it outlives a killed runner, and a lock file replaced under a waiting run is noticed ------------------------------------
-# SIGKILL of the runner: the member got the lock descriptor, so the lane stays held until the member's group ends, and a second run waits
+# --- the lane lock of a plain link: the member got the lock descriptor, so it outlives a killed runner
 setprov fakeplain; echo hold > "$T/mode"; rm -f "$T/hold-ready" "$T/hold-go" "$T/member.pid" "$LOCKF"
 prep ln1; task; N1=$RUN; prep ln2; task; N2=$RUN
 ( $DA local run "$N1" > "$T/n1.out" 2>&1; echo $? > "$T/n1.rc" ) &
@@ -548,7 +543,7 @@ wait_until 'grep -q "waiting for it to end" "$T/n2.out"' 30
 { [ "$(cat "$T/n2.rc")" = 0 ] && grep -qF 'is free; the run starts' "$T/n2.out" && flock -n "$LOCKF" true; } \
   && ok "when the member ends the lane is free: the second run starts, ends ok, and the lock is free again" || no "after the member: rc=$(cat "$T/n2.rc") $(cat "$T/n2.out")"
 rm -f "$T/mode" "$T/hold-ready" "$T/hold-go" "$T/member.pid" "$T/n1.rc" "$T/n2.rc" "$LOCKF"
-# a lock file removed and made anew while a run waits on the old one: when the old one is let go the run notices that it holds a file that is no longer the lock, and takes the new one
+# when the old lock file is let go the waiting run notices that it is no longer the lock, and takes the new one
 echo hold > "$T/mode"; prep rp1; task; Q1=$RUN; prep rp2; task; Q2=$RUN
 ( $DA local run "$Q1" > "$T/q1.out" 2>&1; echo $? > "$T/q1.rc" ) &
 wait_until '[ -e "$T/hold-ready" ]' 30
@@ -560,8 +555,7 @@ rm -f "$LOCKF"; : > "$LOCKF"; chmod 600 "$LOCKF"
   && grep -qF 'is free; the run starts' "$T/q2.out" && [ -s "$Q2/out/transcript" ] && flock -n "$LOCKF" true; } \
   && ok "a lock file replaced under a waiting run is noticed (the descriptor is not the file at the path): the run retries onto the new file, then runs" || no "replaced lock file: $(cat "$T/q1.rc" "$T/q2.rc") $(cat "$T/q2.out")"
 rm -f "$T/mode" "$T/hold-ready" "$T/hold-go" "$LOCKF"
-# a lock file replaced while a run HOLDS it is a new file nobody holds: a run that starts then gets its flock, but the lane record beside the lock names the live holder, so it waits (and --wait refuses it
-# as lane-busy) and never runs beside it
+# a lock file replaced while a run holds it gives another run its flock: the lane record beside it names the live holder, so that run waits
 echo hold > "$T/mode"; prep rh1; task; H1=$RUN; prep rh2; task; H2=$RUN; prep rh3; task; H3=$RUN
 ( $DA local run "$H1" > "$T/h1.out" 2>&1; echo $? > "$T/h1.rc" ) &
 wait_until '[ -e "$T/hold-ready" ]' 30
@@ -596,7 +590,7 @@ PY
 { grep -q '^STOP code=2 tries=6 True$' <<<"$got" && [ "$(grep -c 'was replaced or removed' <<<"$got")" = 6 ] && flock -n "$LOCKF" true; } \
   && ok "a lock file that is replaced every time is tried six times, then the run is refused (exit 2), and no descriptor is left holding the lock" || no "replace bound: $got"
 rm -f "$LOCKF"
-# a bounded wait is counted once: a file replaced one second into a wait of two seconds does not start the two seconds again (a fake clock, advanced by the polling)
+# a bounded wait is counted once: a replaced file does not start it again (a fake clock, advanced by the polling)
 got=$(python3 -I - "$T/tool/lib" "$T" <<'PY' 2>&1
 import fcntl, os, sys, tempfile, time, types
 sys.path.insert(0, sys.argv[1])
@@ -622,9 +616,7 @@ PY
 )
 { grep -q '^STOP code=1 at=2.00 replaced=True True$' <<<"$got" && grep -c 'was replaced or removed' <<<"$got" | grep -qx 1; } \
   && ok "a bounded wait is counted once: a lock file replaced during it does not start the wait again (refused as lane-busy at the second second)" || no "wait deadline: $got"
-# the end of a bound tries the lock a few more times (the last poll may have met a probe of `local list --lanes`): a lock let go during those tries is taken, one that stays
-# held is refused as lane-busy after exactly RETRIES more tries (the first try of the run made RETRIES of its own before, so the pauses are counted from the start);
-# no real sleep (the clock and the pauses of both modules are the test's own), --wait 0 tries once
+# the last poll may have met a probe of `local list --lanes`, so the end of a bound tries the lock RETRIES more times
 got=$(python3 -I - "$T/tool/lib" "$T" <<'PY' 2>&1
 import fcntl, os, sys, tempfile, time, types
 sys.path.insert(0, sys.argv[1])
@@ -651,15 +643,14 @@ def case(release_at, wait=2):
 print(case(5))
 print(case(None))
 print(case(1, wait=0))
+print(case(None, wait=0))
 PY
 )
-got=$(grep -v '^qargi: note:' <<<"$got")                  # the notes of the waiting run are not the result
-{ [ "$(sed -n 1p <<<"$got")" = "TAKEN pauses=5" ] && [ "$(sed -n 2p <<<"$got")" = "STOP code=1 pauses=6 at=2.0" ] && [ "$(sed -n 3p <<<"$got")" = "STOP code=1 pauses=0 at=0.0" ]; } \
-  && ok "the end of a --wait bound tries the lock three more times (taken when it is let go meanwhile, lane-busy when it is not); --wait 0 tries once" || no "retry at the bound: $got"
+got=$(grep -v '^qargi: note:' <<<"$got")   # the notes of the waiting run are not the result
+{ [ "$(sed -n 1p <<<"$got")" = "TAKEN pauses=5" ] && [ "$(sed -n 2p <<<"$got")" = "STOP code=1 pauses=6 at=2.0" ] && [ "$(sed -n 3p <<<"$got")" = "TAKEN pauses=1" ] && [ "$(sed -n 4p <<<"$got")" = "STOP code=1 pauses=3 at=0.0" ]; } \
+  && ok "the end of a --wait bound tries the lock three more times (taken when it is let go meanwhile, lane-busy when it is not); --wait 0 makes the same tries and no wait" || no "retry at the bound: $got"
 
-# the first try of a run that has not waited yet is repeated as the end of a bound is: a probe of `local list --lanes` that holds the lock at that moment is let go within
-# the retries, and the run takes the lock without the note that it waits for a holder, a waiter file or the waiting state (the same fake clock and pauses); a lock that stays
-# held is waited for as before, with the note; --wait 0 still tries once
+# the first try is repeated in the same way: a probe that holds the lock at that moment is let go within the retries
 got=$(python3 -I - "$T/tool/lib" "$T" <<'PY' 2>&1
 import fcntl, os, sys, tempfile, time, types
 sys.path.insert(0, sys.argv[1])
@@ -692,11 +683,11 @@ print("C " + case(None, None))
 print("D " + case(1, 0))
 PY
 )
-{ grep -qx 'A TAKEN pauses=1 waiting=\[\] waiters=\[\]' <<<"$got" && grep -qx 'B TAKEN pauses=3 waiting=\[\] waiters=\[\]' <<<"$got" && grep -qx 'D STOP code=1 pauses=0' <<<"$got" \
+{ grep -qx 'A TAKEN pauses=1 waiting=\[\] waiters=\[\]' <<<"$got" && grep -qx 'B TAKEN pauses=3 waiting=\[\] waiters=\[\]' <<<"$got" && grep -qx 'D TAKEN pauses=1 waiting=\[\] waiters=\[\]' <<<"$got" \
   && grep -q '^C TAKEN pauses=3 waiting=\[' <<<"$got" && [ "$(grep -c 'holds the lock' <<<"$got")" = 1 ]; } \
-  && ok "a probe that holds the lock at the first try is let go within the retries: no waiting note, no waiter, no waiting state; a lock that stays held is still waited for (with its note), and --wait 0 tries once" || no "first try: $got"
+  && ok "a probe that holds the lock at the first try is let go within the retries: no waiting note, no waiter, no waiting state; a lock that stays held is still waited for (with its note), and --wait 0 is not refused by a probe" || no "first try: $got"
 
-# the reader of /proc/locks (synthetic text): the device is compared with stat's as well as the inode; what cannot be compared is unknown, never held
+# /proc/locks (synthetic text): what cannot be compared is unknown, never held
 got=$(python3 -I - "$T/tool/lib" <<'PY' 2>&1
 import os, sys
 sys.path.insert(0, sys.argv[1])
@@ -731,8 +722,7 @@ no device for stat: unknown
 held beside an unknown: True
 two other devices: False'
 [ "$got" = "$want" ] && ok "the reader of /proc/locks compares the device with stat's as well as the inode: another device's lock is not held, and what cannot be compared is unknown, never held" || no "match_flock: $got"
-# held() where /proc/locks cannot decide (synthetic text with a device that cannot be compared): a lock file that a child process really holds is held, one nobody holds is free,
-# and the probe leaves the lock file unlocked; a lock file that cannot be opened stays unknown
+# where /proc/locks cannot decide, the lock file is probed, and the probe leaves it unlocked
 got=$(python3 -I - "$T/tool/lib" "$T" <<'PY' 2>&1
 import fcntl, os, subprocess, sys
 sys.path.insert(0, sys.argv[1])
@@ -768,7 +758,7 @@ a child holds it: True
 the child has ended: False, unlocked after: True
 a file that is not there: False'
 [ "$got" = "$want" ] && ok "held() probes the lock file where /proc/locks cannot compare the device: held when a process holds the flock, free when nobody does, and the probe leaves it unlocked" || no "held probe: $got"
-# the order of the queue: only the first of the live waiters polls the flock, a run that has not waited yet goes ahead only when nobody waits, and a waiter of a process that is gone does not count
+# only the first of the live waiters polls the flock, and a run that has not waited yet goes ahead only when nobody waits
 got=$(python3 -I - "$T/tool/lib" "$T" <<'PY' 2>&1
 import json, os, sys, tempfile
 sys.path.insert(0, sys.argv[1])
@@ -799,13 +789,12 @@ PY
   && grep -qx 'first in the queue: True' <<<"$got" && grep -qx 'a ghost ahead is ignored: True' <<<"$got"; } \
   && ok "the queue: a run polls the flock only as the first of the live waiters, a newcomer goes ahead only when nobody waits, a ghost waiter is ignored" || no "queue turn: $got"
 
-# --- coordination: the lane record, the holder line and the queue, --wait, local list --lanes ------------------------------------------------------
+# --- the lane record, the holder line and the queue, --wait, local list --lanes
 export QARGI_LEAD=lead-one
 LREC=$MEM/.qargi-lane.json
 setprov fakeplain; echo hold > "$T/mode"; rm -f "$T/hold-ready" "$T/hold-go" "$T/member.pid" "$LOCKF" "$LREC"
 prep ca; task; CA=$RUN; prep cb; task; CB=$RUN; prep cc; task; CC=$RUN; prep cd; task; CD=$RUN; prep ce; task; CE=$RUN
-# the holder holds the lane through every step up to the queue end below, which a loaded host can stretch past the definition's bound (timeout_s 60):
-# a generous bound of its own, so it is never ended by its timeout while the steps between run
+# a loaded host can stretch the steps below past the definition's bound (timeout_s 60): the holder gets a generous one
 ( $DA local run "$CA" --timeout 1800 > "$T/ca.out" 2>&1; echo $? > "$T/ca.rc" ) &
 wait_until '[ -e "$T/hold-ready" ] && [ -s "$T/member.pid" ] && [ -n "$(jq -r ".member // empty" "$CA/dispatch.json")" ]' 30
 { [ "$(stat -c %a "$LREC")" = 600 ] && [ "$(jq -r .lead "$LREC")" = lead-one ] && [ "$(jq -r .run "$LREC")" = ca ] && [ "$(jq -r .kind "$LREC")" = run ] \
@@ -819,7 +808,7 @@ wait_until 'grep -q "holder is" "$T/cb.out"' 30
 wait_until 'grep -q "holder is" "$T/cc.out"' 30
 { grep -qE '^qargi: note: holder is lead lead-one, run ca, holding it for [0-9]+s$' "$T/cb.out" && grep -qE '^qargi: note: holder is lead lead-one, run ca, holding it for [0-9]+s; you are number 2 of 2 waiting$' "$T/cc.out"; } \
   && ok "a waiting run prints one line naming the holder (lead, run, how long) and, when several wait, its place among them" || no "holder line: $(cat "$T/cb.out" "$T/cc.out")"
-# the record of a waiting run and the STATE column: the holder runs (its member started), the waiters wait (waiting_since, UTC, in their records), CD is only prepared
+# the holder runs, the waiters wait, CD is only prepared
 lstate() { awk -v d="$1" 'index($0, d) {print $6}' <<<"$LISTED"; }
 LISTED=$($DA local list 2>&1)
 { [ "$(lstate "$CA")" = running ] && [ "$(lstate "$CB")" = waiting ] && [ "$(lstate "$CC")" = waiting ] && [ "$(lstate "$CD")" = prepared ] \
@@ -848,25 +837,24 @@ out=$($DA local run "$CE" --wait 0 2>&1); rc=$?
 out=$($DA local run "$CE" --wait abc 2>&1); rc=$?
 { [ "$rc" = 1 ] && grep -qF -e '--wait: a whole number of seconds' <<<"$out"; } && ok "--wait takes a whole number of seconds" || no "wait abc: rc=$rc $out"
 bad=''
-for v in '²' '٣' '1_0' ' 5' '+5' '1234567890'; do   # a digit that is not 0-9 (superscript, Arabic-Indic), an underscore, a sign, ten digits: a usage refusal, never a traceback
+for v in '²' '٣' '1_0' ' 5' '+5' '1234567890'; do   # superscript and Arabic-Indic digits, an underscore, a sign, ten digits: a usage refusal, never a traceback
   for f in --wait --timeout; do
     out=$($DA local run "$CE" "$f" "$v" 2>&1); rc=$?
     { [ "$rc" = 1 ] && grep -qF -e "$f: a whole number of seconds" <<<"$out" && ! grep -q Traceback <<<"$out"; } || bad="$bad [$f '$v' rc=$rc $out]"
   done
 done
 [ -z "$bad" ] && ok "--wait and --timeout take ASCII digits only (at most nine): another digit, a sign, an underscore or ten digits is a usage refusal (exit 1), not a traceback" || no "wait and timeout digits: $bad"
-# the queue end: the holder's state is polled until its run has ended (its exit status written, its record no longer running), then the waiters', each
-# with a generous bound, so a loaded host that is slow to end a run and hand the lane on fails nothing here
+# each state is polled with a generous bound: a loaded host is slow to end a run and hand the lane on
 : > "$T/hold-go"
 wait_until '[ -s "$T/ca.rc" ] && [ "$(jq -r .outcome "$CA/dispatch.json" 2>/dev/null)" != running ]' 600
 wait_until '[ -s "$T/cb.rc" ] && [ -s "$T/cc.rc" ]' 600
 { [ "$(cat "$T/ca.rc")" = 0 ] && [ "$(cat "$T/cb.rc")" = 0 ] && [ "$(cat "$T/cc.rc")" = 0 ] && [ ! -e "$LREC" ] && [ -z "$(find "$MEM" -maxdepth 1 -name '.qargi-lane-wait.*')" ] && flock -n "$LOCKF" true; } \
   && ok "the holder and both waiters end ok; the record and the waiters' files are gone and the lane is free" || no "queue end: $(cat "$T"/c?.rc) $(ls -lA "$MEM")"
-# the wait is recorded and is not the run's own time: lock_wait_s of the runs that waited, no waiting_since once they ran, seconds without the wait; the list says ended
+# the wait is recorded, and is not the run's own time
 LISTED=$($DA local list 2>&1); $DA local list --json > "$T/ls.json" 2>&1
 { [ "$(jq -r '.lock_wait_s > 0 and (has("waiting_since") | not) and (.seconds < .lock_wait_s) and .outcome == "ok"' "$CB/dispatch.json")" = true ] && [ "$(jq -r '.lock_wait_s > 0' "$CC/dispatch.json")" = true ] \
   && [ "$(jq -r '.lock_wait_s == 0' "$CA/dispatch.json")" = true ] && [ "$(lstate "$CA")" = ended ] && [ "$(lstate "$CB")" = ended ] \
-  && python3 -I lib/jsonkind.py validate qargi-local-list "$T/ls.json" && [ "$(jq -r --arg d "$CB" '.runs[] | select(.run == $d) | (.lock_wait_s > 0 and .state == "ended")' "$T/ls.json")" = true ] \
+  && python3 -I "$ROOT/lib/jsonkind.py" validate qargi-local-list "$T/ls.json" && [ "$(jq -r --arg d "$CB" '.runs[] | select(.run == $d) | (.lock_wait_s > 0 and .state == "ended")' "$T/ls.json")" = true ] \
   && [ "$(jq -r --arg d "$CD" '.runs[] | select(.run == $d) | .state' "$T/ls.json")" = prepared ] && [ "$(lstate "$CD")" = prepared ]; } \
   && ok "a run that waited for the lane records lock_wait_s (more than 0, and more than its own seconds), has no waiting_since once it runs, and the list says ended (--json too: lock_wait_s, state)" || no "wait record: $(cat "$CB/dispatch.json") $(grep -e "$CA" -e "$CB" <<<"$LISTED")"
 rm -f "$T/ls.json"
@@ -888,7 +876,7 @@ wait_until 'grep -q "holder is" "$T/cg.out"' 30
 { [ "$(cat "$T/cf.rc")" = 0 ] && [ "$(cat "$T/cg.rc")" = 0 ] && grep -qF 'is free; the run starts' "$T/cg.out"; } \
   && ok "--wait 60: the run queues behind the holder and starts when it ends" || no "wait long: $(cat "$T/cf.rc" "$T/cg.rc") $(cat "$T/cg.out")"
 rm -f "$T/mode" "$T/hold-ready" "$T/hold-go" "$T/member.pid" "$T"/c?.rc "$LOCKF"
-# a killed runner: the member keeps the lane and the record says so, local list --lanes too; once the member ends the stale record is not a holder
+# once the member of a killed runner ends, the stale record is not a holder
 echo hold > "$T/mode"; prep cs1; task; CS1=$RUN
 ( $DA local run "$CS1" > "$T/cs1.out" 2>&1; echo $? > "$T/cs1.rc" ) &
 wait_until '[ -e "$T/hold-ready" ] && [ -s "$T/member.pid" ] && [ -n "$(jq -r ".member // empty" "$CS1/dispatch.json")" ]' 30
@@ -905,12 +893,12 @@ grep -qE '^qargi: note: holder is lead lead-one, run cs1, holding it for [0-9]+s
 [ "$(cat "$T/cs2.rc")" = 0 ] && ok "when the member ends the waiting run starts and ends ok" || no "after the killed runner's member: $(cat "$T/cs2.out")"
 rm -f "$T/mode" "$T/hold-ready" "$T/hold-go" "$T/member.pid" "$LOCKF" "$LREC"; unset QARGI_LEAD
 
-# --- the shipped runtime that declares it ------------------------------------------------------------------------------------------------------
-{ [ "$(jq -c '.dispatch.home.link[0].private | del(.refresh)' lib/providers/codex.json)" = '{"set":{"tokens.refresh_token":"qargi-no-refresh"},"expiry":{"path":"tokens.access_token","encoding":"jwt-exp"}}' ] \
-  && [ "$(jq -r '.dispatch.home.link[0].from' lib/providers/codex.json)" = \~/.codex-members/auth.json ] && [ "$(jq '.dispatch.home.link | length' lib/providers/codex.json)" = 1 ]; } \
-  && ok "codex declares its members' sign-in as a private copy with the placeholder and the access token's expiry (the default margin)" || no "codex descriptor: $(jq -c .dispatch.home lib/providers/codex.json)"
-{ [ "$(jq -r '.dispatch.home.link[0].private.refresh | .argv[0] == "codex" and .argv[1] == "exec" and (.argv | index("{scratch}")) != null and (.argv | index("{model}")) != null and (.argv | index("read-only")) != null and (.prompt | length) > 0 and .timeout_seconds == 120' lib/providers/codex.json)" = true ] \
-  && [ "$(jq -r '.dispatch.argv[0]' lib/providers/codex.json)" = codex ] && ! jq -e '.dispatch.home.link[0].private.refresh | tostring | test("token|secret|key"; "i")' lib/providers/codex.json >/dev/null; } \
-  && ok "and its refresh: the runtime's own read-only exec in a scratch directory with the default model, a short prompt, 120 s, no secret in it" || no "codex refresh: $(jq -c .dispatch.home.link[0].private.refresh lib/providers/codex.json)"
+# --- the shipped runtime that declares it
+{ [ "$(jq -c '.dispatch.home.link[0].private | del(.refresh)' "$ROOT/lib/providers/codex.json")" = '{"set":{"tokens.refresh_token":"qargi-no-refresh"},"expiry":{"path":"tokens.access_token","encoding":"jwt-exp"}}' ] \
+  && [ "$(jq -r '.dispatch.home.link[0].from' "$ROOT/lib/providers/codex.json")" = \~/.codex-members/auth.json ] && [ "$(jq '.dispatch.home.link | length' "$ROOT/lib/providers/codex.json")" = 1 ]; } \
+  && ok "codex declares its members' sign-in as a private copy with the placeholder and the access token's expiry (the default margin)" || no "codex descriptor: $(jq -c .dispatch.home "$ROOT/lib/providers/codex.json")"
+{ [ "$(jq -r '.dispatch.home.link[0].private.refresh | .argv[0] == "codex" and .argv[1] == "exec" and (.argv | index("{scratch}")) != null and (.argv | index("{model}")) != null and (.argv | index("read-only")) != null and (.prompt | length) > 0 and .timeout_seconds == 120' "$ROOT/lib/providers/codex.json")" = true ] \
+  && [ "$(jq -r '.dispatch.argv[0]' "$ROOT/lib/providers/codex.json")" = codex ] && ! jq -e '.dispatch.home.link[0].private.refresh | tostring | test("token|secret|key"; "i")' "$ROOT/lib/providers/codex.json" >/dev/null; } \
+  && ok "and its refresh: the runtime's own read-only exec in a scratch directory with the default model, a short prompt, 120 s, no secret in it" || no "codex refresh: $(jq -c .dispatch.home.link[0].private.refresh "$ROOT/lib/providers/codex.json")"
 rm -rf "$T"
 exit $fail

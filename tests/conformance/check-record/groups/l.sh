@@ -1,21 +1,12 @@
 # shellcheck shell=bash source=../lib.sh
-# Group L of the check-record/1 conformance suite: the per-key lock, pending, aborted and interrupted records (spec 6.7, 6.8, 6.9;
-# fixtures-plan section 9). The l_* functions are helpers of these fixtures; nothing runs when the file is sourced.
-#
-# Timing. A fixture that needs a step to be running while it acts finds the step's process by its command line: the step sleeps for
-# a duration whose text is unique to the fixture (l_dur), and `alive` scans /proc for it, so no fixed sleep decides an order. Where
-# the order still depends on the host's speed (a second call must end while the first run's step still sleeps), the fixture checks
-# afterwards that the step was still running; when it was not, the round proves nothing and the fixture tries once more with a
-# longer step (a new key, since the checks file differs), and fails when no round held.
+# Group L of the check-record/1 suite: the per-key lock, pending, aborted and interrupted records (spec 6.7 to 6.9).
+# A step's process is found by a duration unique to the fixture, so no fixed sleep decides an order; a round whose step had ended is retried longer.
 
-# l_dur SECONDS: a sleep duration of about SECONDS whose text is unique to this fixture.
-l_dur() { printf '%s.%07d%05d' "$1" "$$" "$RANDOM"; }
-# l_running PID: the process exists and is not a zombie.
 l_running() { local s; s=$(cat "/proc/$1/stat" 2>/dev/null) || return 1; s=${s##*) }; [ "${s%% *}" != Z ]; }
 l_ended() { ! l_running "$1"; }
-# l_gone PATTERN: no process has PATTERN in its command line.
+
 l_gone() { ! alive "$1"; }
-# l_wait PID SECONDS CMD...: poll CMD until it succeeds while the process PID runs; 1 on timeout, or when PID ended and CMD still fails.
+# l_wait PID SECONDS CMD...: 1 on timeout, or when PID ended and CMD still fails.
 l_wait() {
   local pid=$1 n=$(( $2 * 20 )); shift 2
   while [ "$n" -gt 0 ]; do
@@ -25,18 +16,18 @@ l_wait() {
   done
   return 1
 }
-# l_key CHECKS [ENV]: K, the key directory of S1 on B0 with these checks.
+
 l_key() { K=$(keydir "$TREE_S1" "$B0" "$(digest "$1")" "${2:-none}") || fail "cannot compute the key directory"; }
-# l_records_are NAME...: the record and signature files of K are exactly NAMES (lock, logs and dotfiles aside).
+
 l_records_are() {
   local want have
   want=$(printf '%s\n' "$@" | LC_ALL=C sort)
   have=$( [ -d "$K" ] && find "$K" -maxdepth 1 -type f ! -name lock ! -name '*.log' ! -name '.*' -printf '%f\n' | LC_ALL=C sort)
   [ "$have" = "$want" ] || fail "the key directory holds [$(printf '%s' "$have" | tr '\n' ' ')], wanted [$(printf '%s' "$want" | tr '\n' ' ')]"
 }
-# l_jtrue FILE EXPR: the Python expression EXPR holds for the record r parsed from FILE.
+
 l_jtrue() { python3 -I -c 'import json, sys; r = json.load(open(sys.argv[1], "rb")); sys.exit(0 if eval(sys.argv[2]) else 1)' "$1" "$2"; }
-# l_start DUR: start run A on S1 with the step "a sleep DUR" and return once the step runs and the pending record exists.
+
 l_start() {
   mkchecks "a sleep $1\n"
   l_key "$CHECKS"
@@ -47,20 +38,16 @@ l_start() {
   fi
   expect_file "$K/0000.pending.json" "the pending record of run A while its step runs"
 }
-# l_dead: the setup of L04: run A with "a sleep 30", killed with SIGKILL (the gate process only) while its step runs. Then no
-# process of the step may be alive within 5 s (spec 6.4: the sandbox is bound to the gate's life). Sets K and CHECKS.
+
 l_dead() {
-  local dur; dur=$(l_dur 30)
+  local dur; dur=$(cr_dur 30)
   mkfixrepo
   l_start "$dur"
   kill -9 "$BG_PID" 2>/dev/null
   gate_wait A
   wait_until 5 l_gone "sleep $dur" || fail "5 s after the gate was killed a process of step a is alive (spec 6.4: the sandbox dies with the gate)"
 }
-# l_forge: writes $FX/forge.py, which plants a valid signed interrupted fail record after the last pending record of a key
-# directory, the way another writer of the ledger would: under the append lock, with ledger_seq, ledger_prev and tree_prev
-# (spec 9.2, 9.4), the .sig in place before the .json, HEAD updated. Exit 3 when that seq is already taken (nothing written).
-#   forge.py interrupt LEDGER KEYFILE KEYDIR
+# l_forge: $FX/forge.py plants a signed interrupted fail under the append lock (.sig before .json); exit 3 when that seq is taken.
 l_forge() {
   cat > "$FX/forge.py" <<'PY'
 import fcntl, hashlib, json, os, re, subprocess, sys, time
@@ -163,14 +150,12 @@ append(ledger, keyfile, rec)
 PY
 }
 
-# ---- the fixtures -------------------------------------------------------------------------------------------------------------
 
-# L01 busy: a second run on a key whose lock is held reports busy, exit 1, and writes nothing; the first run ends with a pass.
 fx_L01() {
   local round dur
   mkfixrepo
   for round in 5 15; do
-    dur=$(l_dur "$round")
+    dur=$(cr_dur "$round")
     l_start "$dur"
     snap_ledger
     gate run --commit "$S1" --checks "$CHECKS"
@@ -188,13 +173,11 @@ fx_L01() {
   fail "in every round step a ended before run B did, so the lock was never seen held"
 }
 
-# L02 check while busy: check reports busy and creates nothing; the lock file's mtime is unchanged (check tests the lock without
-# creating or touching it, spec 11.2).
 fx_L02() {
   local round dur mt
   mkfixrepo
   for round in 5 15; do
-    dur=$(l_dur "$round")
+    dur=$(cr_dur "$round")
     l_start "$dur"
     snap_ledger
     mt=$(stat -c %y "$K/lock" 2>/dev/null)
@@ -213,13 +196,11 @@ fx_L02() {
   fail "in every round step a ended before the check did, so the lock was never seen held"
 }
 
-# L03 pending written first: while step a runs, K/0000.pending.json and its .sig exist and verify, and no final record exists yet.
-# The pair is copied the moment it is seen, and the copy is verified (the .sig is put in place before its .json, spec 9.1).
 fx_L03() {
   local round dur snap rel
   mkfixrepo
   for round in 2 10; do
-    dur=$(l_dur "$round")
+    dur=$(cr_dur "$round")
     l_start "$dur"
     snap=$FX/snap.$round
     rel=${K#"$L"/}
@@ -241,7 +222,6 @@ fx_L03() {
   fail "in every round step a ended before the pending record could be checked"
 }
 
-# L04 dead pending is a fail: after the gate is killed with SIGKILL, check gives fail and the key holds the pending record only.
 fx_L04() {
   l_dead
   gate check --commit "$S1" --checks "$CHECKS"
@@ -249,7 +229,6 @@ fx_L04() {
   l_records_are 0000.pending.json 0000.pending.json.sig
 }
 
-# L05 dead pending, run: the next run writes an interrupted fail chained to the dead pending record (spec 6.8).
 fx_L05() {
   local f p
   l_dead
@@ -267,7 +246,6 @@ fx_L05() {
   l_jtrue "$f" 'all(s["result"] == "not-run" for s in r["steps"])' || fail "a step of the interrupted fail is not not-run: $(jget "$f" /steps)"
 }
 
-# L06 lock released on death: the lock dies with its holder, so the next run is not busy.
 fx_L06() {
   l_dead
   gate run --commit "$S1" --checks "$CHECKS"
@@ -275,11 +253,9 @@ fx_L06() {
   expect_status 1 fail
 }
 
-# L07 SIGTERM is a fail: the pending record is kept, nothing else is written, check gives fail, and the next run writes the
-# interrupted fail of L05 (spec 14: a killed gate leaves an interrupted fail).
 fx_L07() {
   local dur f p
-  dur=$(l_dur 30)
+  dur=$(cr_dur 30)
   mkfixrepo
   l_start "$dur"
   kill -TERM "$BG_PID" 2>/dev/null
@@ -300,7 +276,6 @@ fx_L07() {
   expect_eq "$(jget "$f" /prev)" "$(sha256_file "$p")" "/prev"
 }
 
-# L08 no rerun after fail: after R01's fail, a run of the same key exits 1 with fail and changes nothing in the ledger.
 fx_L08() {
   mkfixrepo
   mkchecks 'a false\nb echo ran-b\n'
@@ -315,7 +290,6 @@ fx_L08() {
   l_records_are 0000.pending.json 0000.pending.json.sig 0001.fail.json 0001.fail.json.sig
 }
 
-# L09 no rerun after pass: after K01's pass, a run of the same key exits 0 with pass, writes no record and no log (the step did not run).
 fx_L09() {
   local lg
   mkfixrepo
@@ -332,8 +306,6 @@ fx_L09() {
   l_records_are 0000.pending.json 0000.pending.json.sig 0001.pass.json 0001.pass.json.sig
 }
 
-# L10 pending cannot be written: with L/check-record-1/ read-only the run is an infrastructure error with nothing written (spec 6.9);
-# with the directory writable again the same run passes.
 fx_L10() {
   local n
   mkfixrepo
@@ -349,10 +321,6 @@ fx_L10() {
   expect_status 0 pass
 }
 
-# L11 an error after the first step started is a fail: under none, a step that makes the clone's hooks directory unreadable leaves a
-# fail record with reason repo-changed or error, never no record and never an aborted record (spec 6.9). Under a sandbox profile the
-# clone's .git is read-only, so the same step fails by its exit status (spec 6.6). That run uses the env abc123def456 (listed in B0)
-# to get a key of its own, since the key does not depend on the profile.
 fx_L11() {
   local f r
   mkfixrepo
@@ -367,6 +335,7 @@ fx_L11() {
   r=$(jget "$f" /reason)
   case $r in repo-changed|error) ;; *) fail "/reason is '$r', wanted repo-changed or error" ;; esac
   expect_eq "$(jget "$f" /failed_step)" a "/failed_step"
+  # an env of its own gives a new key: the key does not depend on the profile
   l_key "$CHECKS" abc123def456
   gate run --commit "$S1" --checks "$CHECKS" --env abc123def456
   chmod -R u+rwX "$PR" 2>/dev/null
@@ -377,14 +346,12 @@ fx_L11() {
   expect_eq "$(jget "$f" /failed_step)" a "/failed_step under the sandbox profile"
 }
 
-# L12 a record that appears during a run: while run A's step runs, the harness plants a valid signed fail record of the same key as
-# K/0001.fail.json; A then writes no pass and exits 1 with fail (spec 6.1 step 11; a valid fail decides, spec 11.2).
 fx_L12() {
   local round dur rc
   mkfixrepo
   l_forge
   for round in 3 10; do
-    dur=$(l_dur "$round")
+    dur=$(cr_dur "$round")
     l_start "$dur"
     python3 -I "$FX/forge.py" interrupt "$L" "$KEY" "$K"; rc=$?
     case $rc in 0|3) ;; *) fail "the harness could not plant the fail record (forge.py exit $rc)" ;; esac
@@ -399,4 +366,26 @@ fx_L12() {
     gate_wait A
   done
   fail "in every round step a ended before the fail record was planted"
+}
+
+fx_L13() {
+  # only the signer of a dead pending record writes its interrupted fail (spec 6.8)
+  local dur; dur=$(cr_dur 30)
+  mkfixrepo
+  mkbk || fail "mkbk failed"
+  mkchecks "a sleep $dur\n"
+  K=$(keydir "$(treeof "$SK")" "$BK" "$(digest "$CHECKS")" none) || fail "cannot compute the key directory"
+  gate_bg A run --commit "$SK" --checks "$CHECKS"
+  l_wait "$BG_PID" 30 alive "sleep $dur" || { gate_wait A; fail "step a of run A never ran (exit $RC; stderr: $(cr_tail "$ERR"))"; }
+  kill -9 "$BG_PID" 2>/dev/null
+  gate_wait A
+  wait_until 5 l_gone "sleep $dur" || fail "5 s after the gate was killed a process of step a is alive"
+  gate run --commit "$SK" --checks "$CHECKS" --key "$KEY2"
+  expect_status 1 fail
+  l_records_are 0000.pending.json 0000.pending.json.sig
+  gate run --commit "$SK" --checks "$CHECKS"
+  expect_status 1 fail
+  l_records_are 0000.pending.json 0000.pending.json.sig 0001.fail.json 0001.fail.json.sig
+  expect_eq "$(jget "$K/0001.fail.json" /reason)" interrupted "/reason"
+  expect_eq "$(jget "$K/0001.fail.json" /runner/signer)" "$(jget "$K/0000.pending.json" /runner/signer)" "/runner/signer of the interrupted fail"
 }

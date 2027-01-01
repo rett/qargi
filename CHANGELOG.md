@@ -6,6 +6,82 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.3.25] - 2026-12-31
+
+### Upgrade notes
+- **Action for every project:** the definitions of Claude Code and Codex changed. Refresh members that show as `STALE` (`qargi agent refresh NAME --project P`), apply packs again (`qargi packs apply --target RUNTIME PROJECT`), check or attest extensions again (`qargi provider check`, `attest`), and prepare waiting Codex runs again.
+- **Action for every project with tasks:** qargi now runs the check of a task itself, in a sandbox, before the task can be merged. The machine needs `bubblewrap` and must let it work: see the row `task-check` of `qargi doctor PROJECT`. The check sees only the committed files, an empty home directory and no network. If yours needs more, such as a toolchain in your home directory, set `task_check.sandbox` before the first task, because a failure is final for that content (`docs/flow/task-check.md`, The sandbox).
+- **Action for runs prepared before the upgrade:** name their check with `qargi review done RUN --done COMMAND`. Work without a passing check cannot be merged, or cleaned after a merge by hand.
+- **Action for scripts that hand out or merge tasks:** `qargi local prepare` needs `--done COMMAND` for roles that write. `qargi review apply` exits 0, 1 or 3: the check passed, failed or gave no verdict. A branch `agent/SLUG` without a run needs `qargi review done --branch agent/SLUG --done COMMAND`. `qargi local clean --discard` refuses a run it cannot archive (over 512 MiB, for example) until you approve its plan. Run `local clean` and `feature finish` outside of a run directory; inside one they are refused.
+- **Action for every feature:** `qargi feature finish` needs a review of the exact head, also with your words: run `qargi feature review NAME`, or approve a finish with `--without-review`. `qargi feature verify` refuses a feature that could not be finished yet, unless you add `--checkpoint`.
+- **Action for scripts that pass `--plan TOKEN` without `--approved`:** this now applies the plan instead of printing it again, for `upgrade`, `feature finish`, `branch prune`, `upstream sync`, `backlog done`, `feature merge` into a detached branch, and `local clean` with `--orphans` or `--applied --legacy`. Blank words count as no approval.
+- **Action for scripts that change project answers:** changing the test command or gates, widening a push permission and weakening the attribution rule need a plan token and your words; changing `repo.path` or `repo` can too. An import does not change them for a stored project and never brings push permissions: grant those again on a new machine. A new project on a repository that has one must have the same checks.
+- **Action for projects with `runs.owned_refs`:** set it once more with `qargi project set`, so that `local clean` uses it, and again after an import that changes it. A project without an `id` needs `qargi project id PROJECT` first.
+- **Action for projects with `review.trailer_policy reject`:** attribution lines in your own new commits and merges are now refused too. Reword them; commits already on a long-lived branch are not read.
+- **Action for every machine:** install `gitleaks` 8.27.0 or newer and `cmp` (diffutils). With an older gitleaks the secret scan fails.
+- **Action for addresses with a sign-in:** a repository address that holds a password or token can no longer be stored. Use the plain address, without `?` or `#` for `local prepare --repo-url`.
+- **Action for members inside the lead's session:** give each run an agent of its own; an agent is refused in a second run until the first is cleaned. A session started as an agent is refused. `qargi local reassign RUN` frees a run whose agent is gone.
+- **Action for callers of `qargi gate merge`:** set `user.name` and `user.email` in git. Your merger must take `{expect-commit}` and `{expect-base}` and only move the branch (`git update-ref refs/heads/INTO {expect-commit} {expect-base}`). `{expect-tree}` is gone (exit 2).
+- **Action for callers of `qargi gate` with `--remote`:** `gate merge` refuses the sandbox profile `none`. With `--trust`, the base commit's trust set must also list the signer, env and profile. A commit made again with the same content and parent is refused when the first has a record.
+- **Action for the `PATH` of `qargi gate` and task checks:** remove entries that are empty, relative, below `/proc`, or inside the repository or its worktrees (`node_modules/.bin`, `.venv/bin`). A sandbox profile may not bind another worktree.
+- **Action for trust sets that list only the profile `none`:** add a line for `default` and gate that commit with `--trust DIR`. A set without a signer or env is refused too.
+- **Action for callers of `verify-record.py`:** `ci` needs `--target` and `--require-objects`, `bootstrap` needs `--target` (else exit 2), and `GitRepo.ci()` needs the target. Give `ci` `--checks` and `--pin`, not `--digest`. Record refs with a merge commit or a misplaced file are rejected, and so is a repository with a graft file.
+- **Action for repository profiles (`profiles/NAME.md`):** NAME now comes from the directory in `repo.path`, then `repo.url`, then the project. `qargi local prepare` prints the file it used; `qargi export` follows the same name.
+- **Action for scripts that read output:** the full command list is `qargi help all`. The doctor row `codex-version` is now `client-version`, and `qargi doctor --strict` can fail on new rows. `SANDBOX=unknown` is a new value. `qargi watch` goes on while a session is rescheduling. `qargi lead status`, `lead revoke` and `marshal signers remove` exit 1 in more cases.
+- **Action before going back to an older qargi:** uninstall a `--copy` install first.
+
+### Added
+- `qargi try` shows a first task from start to end, without an account or a network: a broken patch is stopped and a good one is merged.
+- `qargi setup` sets qargi up for your own repository with one plan and one approval.
+- The task check: qargi itself runs the `--done` command of a task, in a sandbox without network, before the work can be merged (`docs/flow/task-check.md`).
+- `qargi review merge` merges a checked task in a project without features.
+- `qargi feature review NAME` gets an independent review of a feature.
+- `qargi feature finish NAME --plan TOKEN` finishes without your words when all conditions hold (`docs/flow/git-flow.md`, Without your words). You must first store that a push to develop deploys nothing (`branches.develop_deploys` is `false`).
+- `qargi prefs` keeps your lasting rules: what qargi asks, and how. `finish=ask` and `upgrade=ask` make it ask each time. Loosening a rule takes a yes at your own terminal (`docs/flow/owner-rules.md`).
+- `qargi help approvals` lists what is asked.
+- Two reviewed features can share one suite run and one finish.
+- `qargi feature verify NAME --on HOST` runs the suite on another host. Such a pass does not count for a release.
+- `qargi suite run --at REV -- COMMAND` tests one exact commit, `qargi suite quiet` waits for a less busy machine, and `qargi history stats` shows what runs cost.
+- A test suite can report the cases it skipped (`SUITE_SKIPS`).
+- `qargi push-request` lets a lead that cannot write to origin ask an outside program to push.
+- `qargi doctor` checks answers, members and cloud instances, with `--stored` for every project. `qargi __guard --managed` is for machines that run only the administrator's hooks.
+- `./install.sh --user --dry-run` lists every path it would write or remove.
+- `SECURITY.md` says how to report a security problem.
+
+### Changed
+- `qargi help` is one short screen, and the README a short front page.
+- `qargi upgrade --plan TOKEN` goes without your words when its conditions hold, and ends with a check of all stored projects. The rule `upgrade_signed=required` allows only signed tags.
+- `qargi gate merge` lands exactly the commit it tested.
+- In qargi's own repository, `qargi feature finish` asks about a file that decides what qargi asks only when a review says that qargi would ask less (`looser`) or is not clear. No later commit or review takes a `looser` back.
+- The installer picks the agent programs on `PATH`, names missing tools, and stops before writing when it needs one itself or when the state or configuration directory lies inside something it replaces.
+- The installer, `qargi setup` and `qargi try` say in plain words when the system does not let qargi set up its sandbox, and what to do. On Ubuntu 24.04 that takes three commands.
+- `qargi project attach` accepts a repository without a remote, and takes `--test COMMAND`.
+- Discarded runs and removed worktrees, skills and tools are first saved in `runs-archive` in the state directory, which takes disk space.
+- `qargi local run` shows the client version and the model that was reported. Codex is qualified at 0.179.0.
+
+### Fixed
+- Release notes too long for GitHub are shortened, with required actions first.
+- A dry run that reaches a command it must not run always exits 70, without a token.
+- `feature finish` no longer pushes tags along.
+- `local verify` and `local clean` accept runs prepared before the ref journal changed its form.
+- Two hosts that push gate records at once no longer lose some, and a merge that removes a submodule passes.
+- Cloud commands and `qargi import` no longer take a failed read for an empty list.
+- Commands no longer report success when the configuration could not be written.
+- The installer keeps or saves files you edited in a `--copy` install.
+- `install.sh --uninstall --user` removes the compiled Python files the installer wrote, and says what it keeps.
+- `qargi local clean` removes runs that hold read-only directories.
+
+### Security
+- A project's checks, push permissions and attribution rule can no longer be loosened by a plain `project set`, an import or a member.
+- The member guard now protects run records, approvals, the audit log, `qargi prefs`, the cloud push grant and other members' runs.
+- `qargi lead grant` records your own words as the approval.
+- The CI check of records no longer accepts a signer brought in by the same push, or a failure hidden by moved records or merged history.
+- In `qargi gate`, the tested tree can no longer supply the shell or tools through `PATH`, and a step can no longer erase its log.
+- Submodules hidden by `.gitmodules` now show in merge plans, push requests, the owner's check and the clean-up of runs.
+- `qargi setup` and `project attach` start no program that the repository's configuration names.
+- `qargi marshal signers add` takes only plain ASCII comments, so a line cannot hide a second signer.
+- `local prepare`, `verify` and `clean` no longer follow `GIT_DIR` to another repository.
+
 ## [0.3.24] - 2026-12-23
 
 ### Added

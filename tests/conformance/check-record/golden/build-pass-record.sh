@@ -1,28 +1,6 @@
 #!/usr/bin/env bash
-# Builder of golden/pass-record.json, the golden file of fixture D10 (fixtures-plan section 3).
-#
-#   bash golden/build-pass-record.sh > golden/pass-record.json
-#
-# It is independent of every implementation of check-record/1: it takes the object ids from the harness's own deterministic
-# repository (lib.sh, mkrepo), the checks digest from digest.py, and the field set, types and values from spec section 8 (revision 2)
-# and the profile of section 6.4. It never reads a record that an implementation wrote.
-#
-# The record is the final pass record (seq 1) of the run D10 makes: the checks file `a true`, the subject S1 of mkrepo (sha1), the
-# base B0, the env none, the profile `default`, the key k-good, in a fresh ledger. The fields that vary from run to run, or depend on
-# the bytes of another record, are replaced by fixed values, and fixture D10 replaces the same fields in the record it reads:
-#
-#   field                       fixed value                       what D10 asserts before it replaces the field
-#   /started, /ended            2026-01-01T00:00:00Z              both are YYYY-MM-DDTHH:MM:SSZ
-#   /steps/N/seconds            0                                 a non-negative integer
-#   /runner/tool                fixture/0                         NAME/VERSION
-#   /runner/host                fixture-host                      a non-empty printable string
-#   /log                        {"bytes":0,"sha256":<64 zeros>}   an object holding a hex64 and an integer
-#   /prev, /ledger_prev,        <64 zeros>                        each is the sha256 of the exact bytes of the pending record
-#   /tree_prev
-#   /run_id                     <32 zeros>                        32 lowercase hex, equal to the pending record's
-#
-# Everything else is compared as it is: the key, the subject, the checks, the step, the runner (its signer, shell and sandbox), the
-# sequence numbers and the result.
+# bash golden/build-pass-record.sh > golden/pass-record.json, the golden file of fixture D10. It never reads a record that an implementation wrote.
+# What varies from run to run has fixed values here (times, seconds, tool, host, log, prev, ledger_prev, tree_prev, run_id); D10 replaces the same fields.
 set -eu
 CR_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 export CR_DIR

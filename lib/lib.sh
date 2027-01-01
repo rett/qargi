@@ -43,14 +43,24 @@ if [ -z "${DA_NOSETUP:-}" ]; then
   for _d in "${_da_dirs[@]}"; do
     [ -d "$_d" ] || mkdir -p "$_d" || continue
     _m=$(stat -L -c %a -- "$_d") || _m=777  # -L: the mode of what a link points to; an unknown mode gets the chmod (and a failing chmod says so)
-    if (( 8#$_m & 8#077 )); then chmod 700 "$_d"; fi
+    if (( 8#$_m & 8#077 )) && ! _why=$(chmod 700 "$_d" 2>&1) && [[ " ${DA_MODE_SAID:-} " != *" $_d "* ]]; then
+      echo "qargi: note: $_d has the mode $_m, open to other users of this host, and it could not be changed to 700 (${_why##*: })" >&2
+      export DA_MODE_SAID="${DA_MODE_SAID:-} $_d"   # once for a command, whatever scripts it runs
+    fi
   done
-  for f in "$REG" "$TRK"; do
-    [ -f "$f" ] || { echo '{}' > "$f" && chmod 600 "$f"; }
-  done
-  [ -f "$MEMBERS_FILE" ] || { echo '{"schema":2,"projects":{}}' > "$MEMBERS_FILE" && chmod 600 "$MEMBERS_FILE"; }
-  unset _da_dirs _d _m
+  # whole or not at all: a file cut short on a full disk would be taken for one that is there
+  _da_make() { # FILE TEXT
+    [ ! -f "$1" ] || return 0
+    _why=$( { ( umask 077; printf '%s\n' "$2" > "$1.new.$$" ) && mv -n -- "$1.new.$$" "$1"; } 2>&1 ) || [ -f "$1" ] || echo "qargi: $1: ${_why##*: }; the file is missing and could not be made" >&2
+    [ ! -e "$1.new.$$" ] || rm -f -- "$1.new.$$"
+  }
+  _da_make "$REG" '{}'; _da_make "$TRK" '{}'; _da_make "$MEMBERS_FILE" '{"schema":2,"projects":{}}'
+  unset -f _da_make; unset _da_dirs _d _m _why
 fi
+members_shape_say() { # what to do about an agents.json that members_shape_ok refuses
+  if [ -e "$MEMBERS_FILE" ]; then echo "qargi: agents.json is not in the current shape: move it aside and add the members again (qargi agent add NAME --project P)" >&2
+  else echo "qargi: $MEMBERS_FILE is missing, so the members are not known: qargi makes it once it can write to $DA_CONF" >&2; fi
+}
 members_shape_ok() { # -> 0 when agents.json is in the current shape: {} or {"schema": 2, "projects": {P: {NAME: record}}} (qargi agent and qargi upgrade ask)
   jq -e 'type == "object" and (length == 0 or (.schema == 2 and ((keys - ["schema", "projects"]) | length) == 0 and (.projects | type) == "object"
     and (.projects | all(.[]; type == "object" and all(.[]; type == "object")))))' "$MEMBERS_FILE" >/dev/null 2>&1
@@ -620,6 +630,10 @@ reg_edit() {
   # Resolving a replacement symlink here could edit a different run's row too.
   if [ "${3:-}" = exact ]; then rr=$1
   else rr=$(readlink -m -- "$1" 2>/dev/null) || return 1; fi
+  # Which agent worked in the run: gone before the line says cleaned, so a clean that stops here is repeated and forgets it again.
+  if [ -e "$DA_STATE/run-owners" ] || [ -L "$DA_STATE/run-owners" ]; then
+    QARGI_STATE=$DA_STATE python3 -I "$QARGI_TOOL/lib/run_owner.py" forget "$rr" || return 1
+  fi
   reg_rewrite _reg_edit_line "$rr" "$2" "${3:-}" "$(now)"
 }
 # a line is the run's when its run, resolved as far as it exists (as it is written: exact), is the same path; any other line, a malformed one too, is kept as it is
@@ -817,6 +831,27 @@ die() { echo "qargi: $*" >&2; exit 1; }
 # fail MESSAGE...: a failure that is not a rule (a tool that did not run, a file that cannot be written): the output and the exit status of die. tests/refusal-sites.txt
 # counts the die calls that are not yet either this or a refusal, and the count may only go down.
 fail() { echo "qargi: $*" >&2; exit 1; }
+url_signed_in() { # URL
+  local rc=0
+  printf '%s' "$1" | python3 -I "$(dirname "$0")/attach.py" holds-sign-in || rc=$?
+  case $rc in 0) return 0;; 3) return 1;; *) fail "whether the address of the repository holds a sign-in could not be told; nothing was done";; esac
+}
+# no_commit_why GIT OID -> for a caller that could not get the commit OID leads to (GIT is its function that runs git in the repository): `points at no commit`
+# only when git reads every object on the way and the last one, a tree or a blob; else `cannot be read: REASON`, git's own reason in printable ASCII. An object that is
+# corrupt or missing is thus never said to be of another kind, or a tag that is not there
+no_commit_why() {
+  local run=$1 oid=$2 end='' t='' why=''
+  if end=$("$run" rev-parse -q --verify "$oid^{}" 2>/dev/null) && [ -n "$end" ]; then
+    t=$("$run" cat-file -t "$end" 2>/dev/null) || t=''
+    case $t in tree|blob) if "$run" cat-file "$t" "$end" >/dev/null 2>&1; then echo "points at no commit"; return 0; fi;; esac
+    why=$(LC_ALL=C "$run" cat-file -p "$end" 2>&1 >/dev/null) || :
+  fi
+  [ -n "$why" ] || why=$(LC_ALL=C "$run" rev-parse -q --verify "$oid^{}" 2>&1 >/dev/null) || :
+  [ -n "$why" ] || why=$(LC_ALL=C "$run" cat-file -p "$oid" 2>&1 >/dev/null) || :
+  printf 'cannot be read: %s\n' "$(git_why "${why:-git gives no reason}")"
+}
+# git_why TEXT -> the last line of what git said, without its prefix, in printable ASCII and at most 300 characters (the reason comes last)
+git_why() { printf '%s\n' "$1" | LC_ALL=C tr -c ' -~\n' '?' | sed -n '/[^ ]/h; ${g;s/^\(fatal\|error\|warning\): //;p;}' | cut -c1-300; }
 # refuse CODE key=value...: a rule refused the verb. lib/refusals.json holds the rule, why it exists and the next step; lib/refusal.py prints the contract line
 # (qargi-refusal/1 and a JSON object) and the human lines on standard error, and answers with the code's exit status (70 for a caller that is wrong: an unknown
 # code or field, a value of the wrong type, a code that is not live). The verb, the project and the role of the line are the script's `verb` (or QARGI_VERB),
@@ -832,8 +867,17 @@ _refusal() { # refuse|notice CODE key=value...
 # dry_stop HELPER: a dry run (QARGI_DRY=1, as `--dry-run` sets it; unset, empty and 0 are a normal run) changes nothing, so a helper that writes calls this first: reached in a dry run it is a
 # defect of the verb, not a refusal, and exits 70 naming the helper, before it takes a lock or makes a file. Outside a dry run it returns at once.
 dry_stop() {
-  [ "${QARGI_DRY:-}" != 1 ] || { echo "qargi: defect: $1 was reached in a dry run (QARGI_DRY is set): a dry run changes nothing, so this path must not write" >&2; exit 70; }
+  [ "${QARGI_DRY:-}" != 1 ] || { echo "qargi: defect: $1 was reached in a dry run (QARGI_DRY is set): a dry run changes nothing, so this path must not write" >&2; dry_void "$1"; }
 }
+# dry_void WHAT -> ends the dry run of a verb with 70. In a subshell exit ends only that: USR1 ends the verb, and where the caller blocks or ignores it (bash cannot undo that) the
+# mark does, which g, ghq, the printers of a token and the exit trap read (dry_go). A missing mark voids the run too. It is not exported: a dry run inside this one has its own.
+DRY_MARK='' DRY_TRAP=''
+dry_void() {
+  [ -z "$DRY_MARK" ] || { printf '%s\n' "$1" >> "$DRY_MARK" || rm -f -- "$DRY_MARK"; } 2>/dev/null
+  [ -z "$DRY_TRAP" ] || [ "$BASHPID" = "$$" ] || kill -USR1 "$$" 2>/dev/null
+  exit 70
+}
+dry_go() { [ -z "$DRY_MARK" ] || { [ -f "$DRY_MARK" ] && [ ! -s "$DRY_MARK" ]; } || exit 70; }
 usage_die() { echo "qargi: $*" >&2; exit 2; }   # a usage error (unknown option, missing argument, a usage line): exit 2, as the manual page promises
 need_val() { # OPTION "$#" -> exit 2 when a valued option is the last word: call it first in each valued branch of an option loop
   [ "$2" -ge 2 ] || { echo "qargi: $1 needs a value" >&2; exit 2; }
@@ -841,6 +885,37 @@ need_val() { # OPTION "$#" -> exit 2 when a valued option is the last word: call
 run_clean() { # DIR COMMAND...: runs a command in DIR without the project's cloud binding: a suite, a release check or a scrub must not see it
   local dir=$1; shift
   (cd "$dir" && env -u ANTHROPIC_PROFILE -u QARGI_CLOUD_WORKSPACE -u QARGI_CLOUD_PROJECT "$@") 7>&-
+}
+# The one matcher of attribution lines: qargi review check (scrub_in, lib/review.sh) reads a member's series with it and the finishing verbs (trailer_scan, lib/gitflow.sh)
+# the commits no long-lived branch holds, under review.trailer_policy reject; both set SCRUB_EXTRA, the keys of review.reject_trailers, before the call.
+# scrub_trailer_hit FILE -> prints "LINE:TEXT<TAB>WHY" for the first line of the commit message in FILE that the trailer policy rejects (the built-in two: a
+# co-author and a generated-with trailer; then each key of review.reject_trailers, a trailer key of letters, digits and hyphens where * stands for any run of them),
+# the line counted from the first line of the message; prints nothing when none is. A key that is no such thing is not guessed at: it is a hit that says so.
+# Returns 1 when the message cannot be read, 2 when the keys cannot be read: grep reads the file (a here-string longer than a pipe goes through a temporary file,
+# whose write can fail), its status 1 alone is "no match" and any other is a read that failed; jq reads the keys from a pipe, its status checked, and they are
+# split in memory. A read that failed never means no trailer.
+scrub_trailer_hit() {
+  local hit k ere keys grc
+  local -a kl=()
+  [ -f "$1" ] && [ -r "$1" ] || return 1
+  grc=0; hit=$(grep -inE -m1 '^[^[:alnum:]]*(co-authored-by[[:space:]]*:|generated[ -](with|by)([^[:alnum:]]|$))' -- "$1") || grc=$?
+  case $grc in 0) printf '%s\treview.trailer_policy is reject\n' "$hit"; return 0;; 1) ;; *) return 1;; esac
+  keys=$(set -o pipefail; printf '%s\n' "$SCRUB_EXTRA" | jq -r '.[]? | tostring' 2>/dev/null) || return 2
+  local IFS=$'\n' -
+  set -f
+  # shellcheck disable=SC2206  # the split is the point: a line break is the only separator (IFS) and no pattern is expanded (set -f)
+  kl=($keys)
+  for k in ${kl[@]+"${kl[@]}"}; do
+    if ! [[ $k =~ ^[A-Za-z0-9*-]+$ ]]; then printf '1:%s\treview.reject_trailers has an entry that is no trailer key\n' "$k"; return 0; fi
+    ere=${k//\*/[A-Za-z0-9-]*}
+    grc=0; hit=$(grep -inE -m1 "^[^[:alnum:]]*($ere)[[:space:]]*:" -- "$1") || grc=$?
+    case $grc in 0) printf '%s\treview.reject_trailers names %s\n' "$hit" "$k"; return 0;; 1) ;; *) return 1;; esac
+  done
+  return 0
+}
+# scrub_first_lines TEXT -> the first three non-empty lines of TEXT on one line, joined with ' | ', control characters dropped, at most 300 characters
+scrub_first_lines() {
+  printf '%s\n' "$1" | LC_ALL=C tr -d '\000-\010\013-\037\177' | sed -e '/^[[:space:]]*$/d' | head -n 3 | awk 'NR > 1 {printf " | "} {printf "%s", $0}' | cut -c1-300
 }
 
 # Cloud verbs that create or drive a session need --asked "<what the user
@@ -875,9 +950,10 @@ audit_log() { # verb [detail]
 # acts on (a feature, a version, a branch): the call site says both, nothing is read off the command line. The token is the same with or without --basis, and it is always printed:
 # a failure to keep the record (no temporary file, a copy that cannot be written, a target the record refuses) is a note on standard error, never a missing or a different token. A call missing its labels, --verb or --target is a usage error (exit 2, no token): every site gives them.
 plan_token() {
-  [ "${1:-}" = --basis ] || { sha256sum | cut -c1-12; return; }
+  local tok
+  [ "${1:-}" = --basis ] || { tok=$(sha256sum | cut -c1-12); dry_go; printf '%s\n' "$tok"; return; }
   [ $# -ge 2 ] || usage_die "plan_token --basis needs the labels: one word for each line of the plan"
-  local labels=$2 pverb='' ptarget='' plan tok rc=0
+  local labels=$2 pverb='' ptarget='' plan rc=0
   shift 2
   while [ $# -gt 0 ]; do
     case $1 in
@@ -889,7 +965,7 @@ plan_token() {
   [ -n "$pverb" ] && [ -n "$ptarget" ] || usage_die "plan_token --basis needs --verb VERB and --target PROJECT:OBJECT: the record says what the plan is for"
   if ! plan=$(mktemp 2>/dev/null); then   # the token never depends on the record: with no file to keep it in, the token of the input is still printed
     echo "qargi: note: no temporary file could be made, so the plan is not kept and a stale token will not say what moved" >&2
-    sha256sum | cut -c1-12
+    tok=$(sha256sum | cut -c1-12); dry_go; printf '%s\n' "$tok"
     return 0
   fi
   tok=$(tee "$plan" | sha256sum | cut -c1-12)   # the token is of the input itself: a copy that cannot be written (a full TMPDIR) loses the record, never the token (basis store refuses a file that does not hash to it)
@@ -902,6 +978,7 @@ plan_token() {
     esac
   fi
   rm -f "$plan"
+  dry_go
   printf '%s\n' "$tok"
 }
 need_plan() { # expected-token; the caller's --plan value is $PLAN_ARG; always checked, whatever the environment holds
@@ -913,6 +990,55 @@ need_plan() { # expected-token; the caller's --plan value is $PLAN_ARG; always c
   # the labels whose lines differ between the plan that was shown and this one, when both were planned with plan_token --basis
   moved=$(QARGI_STATE=$DA_STATE python3 -I "$QARGI_TOOL/lib/refusal.py" basis moved "$PLAN_ARG" "$1" 2>/dev/null) && [ -n "$moved" ] || moved=unrecorded
   refuse plan-stale "moved=$moved" ${tokarg[@]+"${tokarg[@]}"}
+}
+# member_call -> 0 when this call is a member's, 1 when it is the lead's, 2 when that cannot be told. A member started by `qargi local run` carries QARGI_MEMBER_RUN;
+# one that works in the lead's own session (no local run) does not, so the call also counts as a member's when its current directory is in a run `qargi local prepare`
+# made (the clone, OUT or the run directory: marshal_refs.in_member_run) or in the TMP the lead's registry names for a run. A test that cannot be made (a read of the
+# registry, a TMP that cannot be resolved, a test that does not run) is 2, which the caller refuses (member_call_refuse): never the lead's on a doubt, and never a
+# member's check passed on a read that failed. The in-run test answers "not in a run" with its own status, 10: python's own failures (an import or runtime
+# error exits 1) are never read as that answer.
+member_call() {
+  local mrc=0 here t tmps
+  local -a tl=()
+  [ -z "${QARGI_MEMBER_RUN:-}" ] || return 0
+  python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import marshal_refs; sys.exit(0 if marshal_refs.in_member_run() else 10)' "$QARGI_TOOL/lib" 2>/dev/null || mrc=$?
+  case $mrc in 0) return 0;; 10) ;; *) return 2;; esac
+  here=$(pwd -P 2>/dev/null) || return 2
+  [ -f "$DA_STATE/local-runs.jsonl" ] || return 1
+  # the TMPs of the registry, read whole first and split in memory (a here-string longer than a pipe goes through a temporary file, whose write can fail and
+  # leave no TMP to compare): a read that fails is a test that cannot be made, never a registry with no TMP in it
+  tmps=$(jq -Rr 'fromjson? | select(type == "object") | .tmpdir | strings | select(startswith("/"))' "$DA_STATE/local-runs.jsonl" 2>/dev/null) || return 2
+  local IFS=$'\n' -
+  set -f
+  # shellcheck disable=SC2206  # the split is the point: a line break is the only separator (IFS) and no pattern is expanded (set -f)
+  tl=($tmps)
+  for t in ${tl[@]+"${tl[@]}"}; do
+    t=$(readlink -m -- "$t" 2>/dev/null) && [ -n "$t" ] || return 2
+    case $here in "$t"|"$t"/*) return 0;; esac
+  done
+  return 1
+}
+# member_call_refuse VERB: the refusal of a call member_call cannot classify (status 2); nothing was done
+member_call_refuse() { fail "$1: cannot tell whether this call is a member's or the lead's (the lead's registry of runs or its TMP directories cannot be read): nothing was done"; }
+# lead_apply VERB: an apply that no owner's words stand before is the lead's: a member's call is refused (member-lead-verb, exit 2), and so is one that cannot be told from a
+# member's. The guard of a runtime refuses these verbs too, but not every member has one.
+lead_apply() {
+  local mc=0
+  member_call || mc=$?
+  case $mc in 1) return 0;; 0) QARGI_VERB=$1; echo "qargi: $1 is the lead's, and this is a member run; nothing was changed" >&2; refuse member-lead-verb;; *) member_call_refuse "qargi $1";; esac
+}
+# need_go_plan TOKEN VERB: the check of an apply of class go (lib/approvals.json): the token of the plan, as need_plan checks it, and no words of the owner. Words that are given
+# are taken and go into the audit line; without them the line has none.
+need_go_plan() {
+  lead_apply "$2"
+  need_plan "$1"
+}
+# push_answer_token NAME PATH VERB: the plan token of a widening of the push answers of the project NAME (lib/gated_answers.py PUSH_ANSWERS) by qargi project
+# VERB of PATH. Standard input holds the eight rows of `gated_answers.py push-changed` (PATH<TAB>OLD<TAB>NEW<TAB>KIND); the token covers the project, the path
+# and, of each row, the answer and its old and new value: the rows the plan shows. Another value, a narrowing moved in or a stored value changed meanwhile
+# give other rows and another token
+push_answer_token() {
+  { printf '%s\n%s\n' "$1" "$2"; cut -f1-3; } | plan_token --basis "project:name path:name push-answers:name" --verb "project $3" --target "$1:$2"
 }
 phrase_in() { # PHRASE WORDS: succeeds when WORDS carry PHRASE as words, in any letter case and with any blanks between them; a hyphen and an underscore are part of a word, so
   # "xphrase", "phrase-x" and "x-phrase" do not carry "phrase" (the phrase of a run option, the reads phrase of a runtime)
@@ -1048,6 +1174,12 @@ except OSError as e:
 
 now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
 
+# need_repo_url PROJECT VERB: for a verb that hands the repository to a cloud agent or asks its host about it, before it calls either. A name with no stored
+# answers passes: the verb says that itself.
+need_repo_url() {
+  if jq -e '.repo.url == ""' "$DA_CONF/projects/$1.json" >/dev/null 2>&1; then refuse project-no-url verb="$2" project="$1"; fi
+}
+
 # A cloud call that fails on an expired login should say so.
 ant_ok() {
   ant auth status >/dev/null 2>&1 || die "ant is not logged in (run: ant auth login${QARGI_CLOUD_PROJECT:+, or: qargi cloud login $QARGI_CLOUD_PROJECT})"
@@ -1076,14 +1208,28 @@ idle_stop() { # sid
 
 # Refresh one tracker row from the API. stop_reason is the type of the last session.status_idle event while the
 # session is idle (end_turn, requires_action, retries_exhausted, budget_reached) and empty otherwise; stop_event_ids
-# are the events a requires_action waits on. An interrupt (qargi stop) also ends with end_turn: see interrupt_sent_at.
+# are the events a requires_action waits on. qargi stop also ends with end_turn: see interrupt_sent_at.
+# TRK_STOP: that type, written or not.
+# Status 1: the session could not be read; 2: the row could not be written, and json_update said why.
+# shellcheck disable=SC2034  # read by watch.sh
 trk_refresh() {
   local sid=$1 s stop=''
+  TRK_STOP=''
   s=$(ant beta:sessions retrieve --session-id "$sid" 2>/dev/null) || return 1
   [ "$(jq -r .status <<<"$s")" != idle ] || stop=$(idle_stop "$sid")
+  TRK_STOP=$(jq -r --argjson stop "${stop:-null}" '$stop.type // .stop_reason.type // empty' <<<"$s")
   json_update "$TRK" '.[$s] += {status: $st.status, stop_reason: ($stop.type // $st.stop_reason.type // null), stop_event_ids: ($stop.event_ids // null),
       last_seen: $t, last_processed_at: ($st.updated_at // null), list_cost: ($st.usage.list_cost.amount // null)}' \
-    --arg s "$sid" --arg t "$(now)" --argjson st "$s" --argjson stop "${stop:-null}"
+    --arg s "$sid" --arg t "$(now)" --argjson st "$s" --argjson stop "${stop:-null}" || return 2
+}
+trk_need() { # SID: trk_refresh, and the verb ends here when the row is not current
+  local rc=0
+  trk_refresh "$1" || rc=$?
+  case $rc in
+    0) ;;
+    2) fail "the state of session $1 could not be stored in $TRK, so nothing more was done";;
+    *) fail "cannot read session $1";;
+  esac
 }
 
 cred_file() { # project -> expanded credential file path, or empty
@@ -1103,6 +1249,19 @@ git_common() {
   [ -n "$1" ] && c=$(git -C "$1" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || return 1
   readlink -f -- "$c"
 }
+# journal_old_keys DIR -> a JSON array (for jq --argjson rs) of the keys of the older form that belong to the repository of DIR: the resolved paths of its
+# work trees, each proven one of this repository now, which the writers wrote as repo before the journal was keyed by
+# git_common; [] when there is none, and when DIR's common directory cannot be resolved (1). lib/journal_keys.py decides; every reader of the journal
+# passes the array with the common directory to JOURNAL_REPO_JQ. A path that is gone or cannot be proven a work tree of this repository is not in it.
+journal_old_keys() {
+  local k
+  [ -n "${1:-}" ] && k=$(python3 -I "$QARGI_TOOL/lib/journal_keys.py" old "$1" 2>/dev/null) && [ -n "$k" ] || { echo '[]'; return 1; }
+  printf '%s\n' "$k"
+}
+# the jq function every reader of the ref journal tests a line with: repo_here($r; $rs) holds when the line's repo is $r, the common directory (git_common,
+# "" for none: then no line holds), or one of $rs, the keys of the older form (journal_old_keys)
+# shellcheck disable=SC2034  # read by the scripts that source this file (local.sh, gitflow.sh, ref.sh)
+JOURNAL_REPO_JQ='def repo_here($r; $rs): .repo as $x | $r != "" and ($x == $r or any($rs[]; . == $x));'
 # url_key URL -> the one spelling of a repository URL that the ref journal records and `local verify` compares: https://HOST/PATH with
 # no user or password, no trailing / and no .git (git@HOST:PATH and ssh://git@HOST/PATH give the same); a local path stays a path
 url_key() {
@@ -1190,9 +1349,10 @@ prompt_stamp() { # role project
   jq -nc --arg s "$sha" --arg k "$k" '{sha: $s, skill: $k}'
 }
 
-# prompt_state INSTANCE: current | stale skill | stale prompt | unknown | none. Compares the prompt rendered now with the
-# hash recorded when the agent was provisioned or last refreshed. A registry entry with no hash is
-# unknown, never stale; a local instance has no cloud prompt (none).
+# prompt_state INSTANCE: current | stale skill | stale prompt | unknown | unrendered | none. Compares the prompt rendered now with the
+# hash recorded when the agent was provisioned or last refreshed. A registry entry with no hash is unknown, never stale; one whose prompt
+# cannot be rendered now (stored answers that cannot be read) is unrendered; a local instance has no cloud prompt, and a name whose role is
+# gone has none to render (none).
 prompt_state() {
   local n=$1 rec old oldk cur
   rec=$(jq -c --arg n "$n" '.[$n] // empty' "$REG" 2>/dev/null)
@@ -1200,7 +1360,7 @@ prompt_state() {
   valid_project "${n%%-*}" && valid_role "${n#*-}" || { echo none; return 0; }
   old=$(jq -r '.prompt.sha // empty' <<<"$rec"); oldk=$(jq -r '.prompt.skill // empty' <<<"$rec")
   [ -n "$old" ] || { echo unknown; return 0; }
-  cur=$(prompt_stamp "${n#*-}" "${n%%-*}") || { echo unknown; return 0; }
+  cur=$(prompt_stamp "${n#*-}" "${n%%-*}") || { echo unrendered; return 0; }
   if [ "$(jq -r .sha <<<"$cur")" = "$old" ]; then echo current
   elif [ -n "$oldk" ] && [ "$(jq -r .skill <<<"$cur")" != "$oldk" ]; then echo "stale skill"
   else echo "stale prompt"; fi
@@ -1210,6 +1370,54 @@ prompt_state() {
 prompt_record() {
   local n=$1 st
   st=$(prompt_stamp "${n#*-}" "${n%%-*}") || return 0
+  ! jq -e --arg n "$n" --argjson p "$st" 'has($n) and (.[$n].prompt | type == "object" and del(.at) == $p)' "$REG" >/dev/null 2>&1 || return 0
   json_update "$REG" 'if has($n) then .[$n].prompt = ($p + {at: $t}) else . end' --arg n "$n" --argjson p "$st" --arg t "$(now)"
 }
 
+# applied_line RUN BRANCH BASE TIP (a reg_rewrite FN): the run's line gets applied_tip. The gate of the merges reads it: this line outlives `local clean`.
+applied_line() {
+  local r
+  case $line in *"${1##*/}"*) ;; *) return 0;; esac
+  r=$(_reg_run_of)
+  [ -n "$r" ] && [ "$(readlink -m -- "$r" 2>/dev/null)" = "$1" ] || return 0
+  line=$(jq -c --arg b "$2" --arg f "$3" --arg t "$4" '.applied_tip = {branch: $b, base: $f, tip: $t}' <<<"$line") && hit=1
+}
+# done_check DONE REPO BASE [SCOPE...]: refuses a DONE that is no command line with real command words (the rules: taskblock_check in local.sh)
+done_check() {
+  local done=$1 repo=$2 base=$3 s p ok w0 tw first; shift 3
+  [ -n "$done" ] || usage_die "the task needs --done COMMAND: the check that says the task is done, as a command (make test, bash tests/x.sh)"
+  case $done in *$'\n'*) usage_die "--done is one command line, not several lines: put them in a script and give its path";; esac
+  bash -n -c "$done" >/dev/null 2>&1 || usage_die "--done '$done' is not a command line: bash cannot parse it (it reads as prose)"
+  tw=$(python3 -I "$(dirname "$0")/done_words.py" "$done" 2>/dev/null) || fail "could not read the --done line: python3 is needed to check it"
+  [ -n "$tw" ] || usage_die "--done '$done' is not a command: it has no command word"
+  first=1
+  while IFS= read -r w0; do
+    case $w0 in
+      *'$'*|*'`'*) ;;   # a variable or a substitution as the command word: there is nothing to look up
+      */*)
+        if [ -n "$first" ]; then   # a later command may follow a cd, so only the first one is looked up
+          p=${w0#./}; ok=''
+          case $w0 in
+            /*) [ -f "$w0" ] && ok=1;;
+            *) if [ -z "$repo" ]; then ok=1
+               else
+                 git -C "$repo" cat-file -e "refs/heads/$base:$p" 2>/dev/null && ok=1
+                 for s in "$@"; do
+                   s=${s#./}; s=${s%/}
+                   # shellcheck disable=SC2053  # a --scope path may be a glob
+                   if [ "$p" = "$s" ] || [[ $p == "$s"/* ]] || [[ $p == $s ]]; then ok=1; fi
+                 done
+               fi;;
+          esac
+          [ -n "$ok" ] || usage_die "--done '$done' is not a command: $w0 is not an existing script (it is not a file of $base, nor under a --scope path)"
+        fi;;
+      *) type -P -- "$w0" >/dev/null || compgen -b -- "$w0" | grep -qxF -- "$w0" || compgen -k -- "$w0" | grep -qxF -- "$w0" \
+           || usage_die "--done '$done' is not a command: $w0 is not an executable, a shell builtin or an existing script (it reads as prose)";;
+    esac
+    first=''
+  done <<<"$tw"
+  ! python3 -I "$(dirname "$0")/done_words.py" --joined "$done" \
+    || echo "qargi: note: the --done line joins commands with ';': only the last one's exit status counts. Join them with && or start with set -e;" >&2
+  ! python3 -I "$(dirname "$0")/done_words.py" --piped "$done" \
+    || echo "qargi: note: the --done line has a pipe: only the exit status of its last command counts. Start with set -o pipefail;" >&2
+}

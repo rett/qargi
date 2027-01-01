@@ -1,28 +1,24 @@
-"""Authority fixture for injected runner failures (not a production launch path).
-
-These unit cases assume unchanged refs; public Git comparison is exercised by
-test_attempt_integration. They still take the real lock and bind pending plans
-to the owning process, rather than bypassing lifecycle checks for tests.
-
-The outcome receipt fixtures below describe a run with every recorded fact,
-and plant the material a receipt must never copy: a token-like environment
-variable, a credential path, task text and report text.
-"""
+"""Fixture for injected runner failures: assumes unchanged refs, still takes the real lock; plants material a receipt must never copy."""
 import contextlib
 import ctypes
 import fcntl
+import hashlib
 import json
 import os
 import re
 import select
+import shutil
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
 import time
 
-RECEIPT_KEYS = frozenset("version run slug role class base final_commit requested observed attempts attempt_count "
-                         "verification apply done skips deviations disposition".split())
+RECEIPT_KEYS = frozenset("version run slug role class project profile runtime mode asked_model asked_effort prepared repo_profile medium base final_commit "
+                         "requested observed attempts attempt_count verification apply done skips deviations disposition".split())
+RECEIPT_ATTEMPT_KEYS = frozenset("n outcome started ended seconds launched usage".split())
+PERSON = {"lead": "lead-person@example.invalid", "actor": "actor-person", "feature": "person-feature"}
 SECRET_ENV = {"EXAMPLE_SERVICE_" + "TOKEN": "tok-fixture-" + "9f3c1d7a5b2e4680"}
 SECRET_NAME = re.compile(r"token|secret|passw|cred|key|auth|cookie|env", re.I)
 TASK_TEXT = "TASK TEXT: rotate the example deployment"
@@ -30,20 +26,17 @@ REPORT_TEXT = "REPORT TEXT: what the member found"
 
 
 def dispatch(outcome, started, ended):
-    """An ended dispatch with fixed process identities; nothing probes them once it has ended."""
     return dict(started=started, runner=dict(pid=1, token="1"), member=dict(pid=2, token="2"),
                 ended=ended, outcome=outcome)
 
 
 def request(bindings):
-    """A prepared command request whose model alias differs from its model id."""
     return dict(schema=1, project="demo", runtime="fake", mode="command", role="build", **{"class": "write"},
                 selector=None, profile="build", base="worker", model="fake-alias", model_id="fake-model-1",
                 effort="high", binding={key: "a" * 64 for key in bindings})
 
 
 def manifest(secret=""):
-    """A member's manifest: DONE with exit status 0, one gate not run, two deviations, and text around them."""
     return dict(status="DONE", blocked_reason="", task=TASK_TEXT + " " + secret,
                 done=dict(command="check --token " + secret, exit_code=0, output_tail=REPORT_TEXT + " " + secret),
                 gates=[dict(name="lint", command="lint", result="pass", exit_code=0, verdict_line="0 problems " + secret),
@@ -52,13 +45,11 @@ def manifest(secret=""):
 
 
 def applied(run, secret=""):
-    """The lead's private record of a finished apply."""
     return dict(schema=1, run=run, src=run, branch="agent/example-change", base="a" * 40, status="done", steps=[],
                 tip="b" * 40, auth_line="applied by " + secret, npatch=1)
 
 
 def strings(value):
-    """("key"|"value", text) for every key and every string value of a decoded document."""
     if isinstance(value, dict):
         for key, item in value.items():
             yield "key", key
@@ -71,17 +62,12 @@ def strings(value):
 
 
 def looks_secret(text, planted=()):
-    """A value that names a secret, is a path or an address, or holds planted material."""
     return bool(SECRET_NAME.search(text) or text.startswith("/") or "://" in text
                 or any(item in text for item in planted))
 
 
 class ForkAfterEnumeration:
-    """Fork only after the caller captures /proc, then reap the listed leader.
-
-    All handshakes and child waits are bounded. The fixture temporarily becomes
-    a subreaper so cleanup does not depend on the host's orphan reaper.
-    """
+    """Fork only after the caller captured /proc, then reap the listed leader; subreaper for the duration, all waits bounded."""
     CODE = """import os, select, sys
 print('ready', flush=True)
 if not select.select([0], [], [], 10)[0] or not os.read(0, 1):
@@ -110,8 +96,7 @@ os._exit(0)
                                            stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                            bufsize=0, start_new_session=True, pass_fds=(gate,))
             self.pgid = self.leader.pid
-            # Lifecycle fixtures reserve descriptors 7 and 8; keep handshakes
-            # above them even while the caller acquires or releases its lock.
+            # Lifecycle fixtures reserve descriptors 7 and 8: keep handshakes above them.
             for name, mode in (('stdin', 'wb'), ('stdout', 'rb')):
                 stream = getattr(self.leader, name)
                 fd = fcntl.fcntl(stream.fileno(), fcntl.F_DUPFD_CLOEXEC, 20)
@@ -217,8 +202,6 @@ def wire(runtime):
 
 
 class _LookupAsRun:
-    """subprocess for lib/prepared_request.py, whose agent for lookups answer as they do in a run (as_run)."""
-
     def __getattr__(self, name):
         return getattr(subprocess, name)
 
@@ -232,9 +215,117 @@ class _LookupAsRun:
 
 
 def as_run(prepared_request):
-    """In a run, lib/prepared_request.py asks agent for from lib/local_run.py or lib/prepared_request.py, and agent for leaves the member box to
-    the verb that asks (request_lookup of lib/agent.sh): its answer has no `sandbox` key. A test that calls the module in its own process (python3
-    -I -c, a test file) is not one of those programs, so agent for probes the box and answers with the key, and the selection digest of the
-    request it makes or checks is not the one a run makes or checks. as_run(module) makes the module's lookups answer as they do in a run: the
-    box is still probed (a box that cannot hold the member still refuses), and the key is dropped from the answer."""
+    """In a test's own process the `agent for` answer has a `sandbox` key that a real run's does not, which changes the selection digest.
+as_run(module) probes the box as before and drops the key."""
     prepared_request.subprocess = _LookupAsRun()
+
+
+class Setups:
+    """Directories with the same names for every test, and setup steps kept per input. step(name, env, make) runs make() once for one environment and one state
+    of the directories, and writes its changes again later, with the new inodes in work.json. A name a former test's process still uses is not reused."""
+
+    INODES = re.compile(rb"\[(\d+),(\d+)\]")
+    PATHS = re.compile(rb'"path":"([^"]+)"')
+    BIRTH = re.compile(rb"(?<=,)\d+(?=\])")
+
+    def __init__(self, parent):
+        self.parent, self.kept, self.names = parent, {}, {}
+
+    def directories(self, *prefixes):
+        self.dirs = []
+        for prefix in prefixes:
+            if prefix in self.names:
+                os.mkdir(self.names[prefix], 0o700)
+            else:
+                self.names[prefix] = tempfile.mkdtemp(dir=self.parent, prefix=prefix or None)
+            self.dirs.append(self.names[prefix])
+        return self.dirs
+
+    def remove(self):
+        used = [d.encode() for d in self.dirs]
+        for d in self.dirs:
+            shutil.rmtree(d, ignore_errors=True)
+        if any(map(os.path.lexists, self.dirs)):
+            self.names = {}
+        for pid in filter(str.isdigit, os.listdir("/proc")):
+            if int(pid) == os.getpid():
+                continue
+            with contextlib.suppress(OSError):
+                said = os.fsencode(os.readlink("/proc/%s/cwd" % pid))
+                for part in ("cmdline", "environ"):
+                    with open("/proc/%s/%s" % (pid, part), "rb") as f:
+                        said += b"\0" + f.read()
+                if any(d in said for d in used):
+                    self.names = {}
+                    return
+
+    def tree(self):
+        """{path: (type and mode, content or link target)}; in a work.json a path stands for each inode number and creation time."""
+        found, inodes, works = {}, {}, []
+        todo = list(self.dirs)
+        for path in todo:
+            st = os.lstat(path)
+            inodes[st.st_dev, st.st_ino] = os.fsencode(path)
+            data = None
+            if stat.S_ISDIR(st.st_mode):
+                todo.extend(sorted(e.path for e in os.scandir(path)))
+            elif stat.S_ISLNK(st.st_mode):
+                data = os.readlink(path)
+            elif stat.S_ISREG(st.st_mode):
+                with open(path, "rb") as f:
+                    data = f.read()
+                if path.endswith("/work.json"):
+                    works.append(path)
+            else:
+                data = (st.st_ino, st.st_ctime_ns)  # a FIFO or a socket is never the same input
+            found[path] = (st.st_mode, data)
+        for path in works:
+            mode, data = found[path]
+            data = self.INODES.sub(lambda m: b"<%s>" % inodes[int(m[1]), int(m[2])] if (int(m[1]), int(m[2])) in inodes else m[0], data)
+            born = {b"%d" % self.born(p): p for p in self.PATHS.findall(data) if os.path.isdir(p)}
+            found[path] = (mode, self.BIRTH.sub(lambda m: b"<born:%s>" % born[m[0]] if m[0] in born else m[0], data))
+        return found
+
+    @staticmethod
+    def born(path):
+        import attempts as A
+        return A.Store._dir_fs(os.fsdecode(path))[2] or 0
+
+    def renumber(self, m):
+        if m[1]:
+            return b"%d" % self.born(m[2])
+        st = os.lstat(m[2])
+        return b"[%d,%d]" % (st.st_dev, st.st_ino)
+
+    def step(self, name, env, make):
+        before = self.tree()
+        key = hashlib.sha256(repr((name, sorted(env.items()), sorted(before.items()))).encode()).digest()
+        if key not in self.kept:
+            result = make()
+            after = self.tree()
+            new = [(p, *after[p]) for p in after if after[p] != before.get(p)]
+            gone = [p for p in before if p not in after]
+            if all(stat.S_IFMT(mode) in (stat.S_IFREG, stat.S_IFDIR, stat.S_IFLNK) for _, mode, _ in new):
+                times = {p: os.lstat(p).st_mtime_ns for p in after if not stat.S_ISLNK(after[p][0])}
+                self.kept[key] = result, new, gone, times
+            return result
+        result, new, gone, times = self.kept[key]
+        for path in reversed(gone):
+            (os.rmdir if stat.S_ISDIR(before[path][0]) else os.unlink)(path)
+        for path, mode, data in new:
+            if path in before and (not stat.S_ISDIR(mode) or not stat.S_ISDIR(before[path][0])):
+                os.unlink(path)
+            if stat.S_ISLNK(mode):
+                os.symlink(data, path)
+                continue
+            if stat.S_ISREG(mode):
+                if path.endswith("/work.json"):
+                    data = re.sub(rb"<(born:)?([^<>]+)>", self.renumber, data)
+                with open(path, "xb") as f:
+                    f.write(data)
+            elif path not in before:
+                os.mkdir(path)
+            os.chmod(path, stat.S_IMODE(mode))
+        for path in reversed(times):
+            os.utime(path, ns=(times[path], times[path]))
+        return result

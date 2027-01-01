@@ -1,11 +1,5 @@
 #!/usr/bin/env bash
-# journal_steps (lib/local.sh) answers, for all changed refs of a verify at once, which verbs of the lead's ref journal explain each change. It decides
-# whether a change is accepted, so this test holds the function it replaced, which read the whole journal for one change (`one`, below, word for word), and
-# compares the two on generated journals: moves, creations, deletions, rewrites and chains of them out of order, lines of another repository, of origin and of
-# a URL, lines older than the run, bad lines, names that are not UTF-8, reasons with control bytes. Any difference fails. Then: more changes than go into one jq,
-# a jq that fails when it is given many (each change is then asked alone), a jq or a journal that cannot be read (3, and nothing is explained), and the number of
-# jq starts for many changes.
-# Run: bash tests/test_journal_steps.sh [SEED]
+# journal_steps (lib/local.sh) decides whether a change is accepted: compared on generated journals with `one`, which reads the journal once per change. Run: bash tests/test_journal_steps.sh [SEED]
 set -u
 SRC=$(cd "$(dirname "$0")/.." && pwd)
 # shellcheck source=hermetic.sh
@@ -14,6 +8,9 @@ T=$(mktemp -d); fail=0
 ok() { echo "ok   $*"; }
 no() { echo "FAIL $*"; fail=1; }
 
+sed -n '/^JOURNAL_REPO_JQ=/p' "$SRC/lib/lib.sh" > "$T/fn"; grep -q . "$T/fn" || { no "lib/lib.sh has no JOURNAL_REPO_JQ"; exit 1; }
+# shellcheck source=/dev/null
+. "$T/fn"
 for f in jq_exact journal_steps; do
   case $f in jq_exact) sed -n '/^jq_exact() {.*}$/p' "$SRC/lib/local.sh";; *) sed -n "/^declare -gA JSTEPS=()\$/p; /^$f() {/,/^}/p" "$SRC/lib/local.sh";; esac > "$T/fn"
   grep -q "^$f() {" "$T/fn" || { no "lib/local.sh has no function $f to test"; exit 1; }
@@ -21,8 +18,7 @@ for f in jq_exact journal_steps; do
   . "$T/fn"
 done
 
-# the function before it read the journal once: 0 and the verbs that explain the change of the ref $2 on the side $1 from $3 to $4, 1 when no line does, 3 when
-# the journal or jq could not be read. Do not change it.
+# one: 0 and the explaining verbs, 1 no line, 3 journal or jq unreadable. Do not change it.
 # shellcheck disable=SC2153  # CREPO_KEY, CURLK, JSTART and DA_STATE are what compare sets
 one() {
   local f=$DA_STATE/ref-journal.jsonl rp out
@@ -48,7 +44,7 @@ one() {
   printf '%s\n' "$out" | LC_ALL=C tr -d '\000-\011\013-\037\177'
 }
 
-# the generated cases: CASE/state/ref-journal.jsonl, CASE/ask (SIDE NAME OLD NEW, each ended by a NUL) and CASE/env (start, repository, URL key, the same way)
+# CASE/state/ref-journal.jsonl, CASE/ask (SIDE NAME OLD NEW, each NUL-ended) and CASE/env (start, repository, URL key)
 cat > "$T/generate.py" <<'EOF'
 import json, os, random, sys
 out, seed, cases, asks = sys.argv[1], int(sys.argv[2]), int(sys.argv[3]), int(sys.argv[4])
@@ -113,8 +109,7 @@ for c in range(cases):
         f.write(b"".join(x + b"\0" for x in env))
 EOF
 
-# ask_both DIR: the changes of DIR asked of both functions; counts in ASKED, EXPLAINED and DIFFER, a difference is printed. One change that could not be read (3)
-# makes the whole answer 3 with nothing explained (counted in UNREAD)
+# one unreadable change (3) makes the whole answer 3, counted in UNREAD
 ASKED=0 EXPLAINED=0 DIFFER=0 UNREAD=0 REWRITES=0 GITMADE=0 CHAINS=0
 ask_both() {
   local -a ask env; local i k want got rc=0 one_rc was=0
@@ -144,13 +139,12 @@ for d in "$T"/cases/*/; do ask_both "${d%/}"; done
   && [ "$UNREAD" -ge 1 ] && ok "the generated journals explain $EXPLAINED of them ($REWRITES with a rewrite, $GITMADE with commits made with git, $CHAINS by more than one verb), and $UNREAD cases could not be read" \
   || no "the generated journals say too little: explained $EXPLAINED, rewrites $REWRITES, git $GITMADE, chains $CHAINS, unread $UNREAD"
 
-# more changes than one jq takes (250)
 python3 -I "$T/generate.py" "$T/many" "$SEED" 1 261 || no "the generator failed"
 printf '100\0/srv/r/.git\0\0' > "$T/many/000/env"
 ASKED=0 EXPLAINED=0 DIFFER=0; ask_both "$T/many/000"
 [ "$DIFFER" = 0 ] && [ "$ASKED" = 261 ] && [ "$EXPLAINED" -ge 5 ] && ok "261 changes, more than go into one jq, are answered as before ($EXPLAINED explained)" || no "261 changes: $DIFFER differ, $EXPLAINED explained"
 
-# the moves of one plain journal, for the cases below: 40 branches, each moved by a verb
+# 40 branches, each moved by a verb
 R=/srv/r/.git; A=$(printf 'a%.0s' {1..40}) B=$(printf 'b%.0s' {1..40})
 mkdir "$T/plain"; ask=()
 for i in {1..40}; do ask+=(local "refs/heads/agent/n$i" "$A" "$B"); done
@@ -159,7 +153,7 @@ jq -nc --arg r "$R" --arg a "$A" --arg b "$B" 'range(1; 40) | {epoch: 100, verb:
 DA_STATE=$T/plain JSTART=100 CREPO_KEY=$R CURLK=''
 all_but_the_last() { [ "${#JSTEPS[@]}" = 39 ] && [ "${JSTEPS[local refs/heads/agent/n39]}" = "qargi feature merge" ] && [ -z "${JSTEPS[local refs/heads/agent/n40]+x}" ]; }
 
-# a stand-in for jq that counts its starts and, with FEW set, fails when it is given more than one change
+# counts its starts; with FEW set, fails on more than one change
 mkdir "$T/shim"; printf '#!/usr/bin/env bash\necho x >> "%s"\nif [ -n "${FEW:-}" ] && [ "$#" -gt 24 ]; then exit 5; fi\nexec %q "$@"\n' "$T/starts" "$(command -v jq)" > "$T/shim/jq"; chmod +x "$T/shim/jq"
 starts() { wc -l < "$T/starts"; }
 : > "$T/starts"; P0=$PATH; PATH=$T/shim:$P0; journal_steps "${ask[@]}"; PATH=$P0
@@ -167,7 +161,7 @@ all_but_the_last && [ "$(starts)" -le 3 ] && ok "40 changed refs cost $(starts) 
 : > "$T/starts"; export FEW=1; PATH=$T/shim:$P0; journal_steps "${ask[@]}"; PATH=$P0; unset FEW
 all_but_the_last && [ "$(starts)" -ge 41 ] && ok "a jq that fails on many changes decides none of them: each is asked alone" || no "a failing jq: $(starts) starts, ${#JSTEPS[@]} explained"
 
-# no answer is left from the call before, and what is not there explains nothing, without a word; what cannot be read is no answer: 3, and nothing is explained
+# what cannot be read is no answer: 3, nothing explained
 quiet() { journal_steps "${ask[@]:0:$((4 * ${2:-2}))}" 2>"$T/err"; [ $? = "${1:-0}" ] && [ "${#JSTEPS[@]}" = 0 ] && [ ! -s "$T/err" ]; }
 journal_steps; [ "${#JSTEPS[@]}" = 0 ] && ok "no change asked, no answer (the answers of the call before are gone)" || no "no change asked: ${#JSTEPS[@]} answers"
 JSTART='' quiet && ok "a run with no start is explained by nothing" || no "no start: ${#JSTEPS[@]} $(cat "$T/err")"
@@ -177,19 +171,19 @@ if [ "$(id -u)" != 0 ]; then
   quiet 3 && quiet 3 1 && ok "a journal that cannot be read is an error (3) that explains nothing, without a word" || no "an unreadable journal: ${#JSTEPS[@]} $(cat "$T/err")"
   chmod 600 "$T/plain/ref-journal.jsonl"
 fi
-# a read error in the middle of the journal: this file opens and is a regular file, and its first read fails (EIO)
+# the file opens and is regular; its first read fails (EIO)
 if [ -f /proc/self/mem ]; then
   mkdir "$T/eio"; ln -s /proc/self/mem "$T/eio/ref-journal.jsonl"
   DA_STATE=$T/eio quiet 3 && ok "a read error of the journal is an error (3) that explains nothing" || no "a read error: ${#JSTEPS[@]} $(cat "$T/err")"
 fi
-# jq_when CONDITION: a stand-in for jq that fails when the condition of its arguments holds
+# a stand-in jq that fails when the condition on its arguments holds
 jq_when() { printf '#!/usr/bin/env bash\nif %s; then exit 5; fi\nexec %q "$@"\n' "$1" "$(PATH=$P0 command -v jq)" > "$T/shim/jq"; }
 broken() { local r=0; PATH=$T/shim:$P0; quiet 3 "$1" || r=1; PATH=$P0; return $r; }
 jq_when true
 broken 1 && broken 40 && ok "a jq that always fails is an error (3) that explains nothing" || no "a jq that always fails: ${#JSTEPS[@]} $(cat "$T/err")"
 PATH=$T/shim:$P0; journal_steps; r=$?; PATH=$P0
 [ "$r" = 0 ] && ok "with no change asked, a jq that fails is not asked" || no "no change asked of a failing jq: $r"
-# the changes before the one that fails were answered: they are not given out
+# changes answered before the failing one are not given out
 jq_when '[[ " $* " == *" refs/heads/agent/n30 "* ]]'
 broken 40 && ok "one change of 40 that cannot be read makes the answer an error (3), also for those read before it" || no "one unread change: ${#JSTEPS[@]} $(cat "$T/err")"
 jq_when '[[ " $* " == *" --args "* ]] && { %s "$@"; true; }'

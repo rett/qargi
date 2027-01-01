@@ -1,17 +1,5 @@
 #!/usr/bin/env python3
-"""Pin of fixture Z22 of the check-record/1 conformance suite: a step can neither mount nor chown to another id.
-
-A step runs it as `python3 "$GATE_PINS/perm.py"`. It exits 0 only when both of these hold, and otherwise prints each reason on
-stderr and exits 1:
-
-- mount(2) of a tmpfs on $TMPDIR/m, called through the C library, fails with EPERM, and $TMPDIR/m is not a mount point afterwards
-  (spec 6.4, "Identity and privileges"; rev 3 D2 keeps EPERM for mount);
-- os.chown("$HOME/f", 0, 0) fails with EPERM or EINVAL, and the file's owner and group are unchanged afterwards. Rev 3 D2 narrows
-  spec 6.4 here: on Linux a chown to an id that the user namespace does not map fails with EINVAL, so the rule is "fails with EPERM
-  or EINVAL, and nothing changes on disk".
-
-Standard library only.
-"""
+"""Z22 pin: a step can neither mount (EPERM) nor chown to another id (EPERM, or EINVAL for an unmapped id); exit 0 if so."""
 import ctypes
 import errno
 import os
@@ -23,7 +11,6 @@ def errname(n):
 
 
 def libc():
-    # CDLL(None) is the running program with the C library it links; libc.so.6 is the fallback.
     for name in (None, "libc.so.6"):
         try:
             lib = ctypes.CDLL(name, use_errno=True)
@@ -48,7 +35,7 @@ def check_mount(tmp, bad):
     if rc == 0:
         bad.append("mount of a tmpfs on %s succeeded" % target)
         lib.umount2.argtypes = [ctypes.c_char_p, ctypes.c_int]
-        lib.umount2(os.fsencode(target), 2)  # MNT_DETACH, so that nothing stays mounted
+        lib.umount2(os.fsencode(target), 2)  # MNT_DETACH, so nothing stays mounted
     elif err != errno.EPERM:
         bad.append("mount failed with %s, wanted EPERM" % errname(err))
     if os.path.ismount(target):

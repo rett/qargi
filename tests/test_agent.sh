@@ -2,13 +2,16 @@
 # Members: qargi agent add | list | for | rename | remove, in a throwaway home. Run: tests/test_agent.sh
 set -u
 cd "$(dirname "$0")/.." || exit 1
+ROOT=$PWD; export CHECKOUT=$ROOT   # CHECKOUT: for the python of the cases, which run in $T
 # shellcheck source=hermetic.sh
 . tests/hermetic.sh
-T=$(mktemp -d); fail=0; DA=$PWD/bin/qargi
+T=$(mktemp -d); fail=0; DA=$T/tool/bin/qargi
+copy_tool "$PWD" "$T/tool"; no_managed_settings "$T/tool"
 # shellcheck source=fixtures.sh
 . tests/fixtures.sh
 # shellcheck source=fakeprov.sh
 . tests/fakeprov.sh
+cd "$T" || exit 1   # not below the checkout: when that is a member's run directory, the verbs that are the lead's refuse
 export HOME=$T/home QARGI_CONF=$T/c QARGI_STATE=$T/s
 # `agent for` answers only where a member sandbox holds the member (lib/rolecard.py dispatch_sandbox): it probes the box of the runtime's
 # dispatch shape. A stand-in bwrap (tests/fakeprov.sh) answers the probe, so the answers do not depend on the host's namespaces and every answer
@@ -48,16 +51,16 @@ hooks:
 ---
 
 EOS
-sed 's|{skills_dir}|.claude/skills|' agents/member.body.md; } > "$T/forge.golden"
+sed 's|{skills_dir}|.claude/skills|' "$ROOT/agents/member.body.md"; } > "$T/forge.golden"
 cmp -s "$T/forge.golden" "$A/forge.md" && ok "the member file is the golden text, byte for byte" || no "golden: $(diff "$T/forge.golden" "$A/forge.md" | head -5)"
 # the canonical copy of the render lives in the configuration directory (agents/PROJECT/PATH, beside agents.json), outside every repository
 C=$T/c/agents/pbase
 cmp -s "$T/forge.golden" "$C/forge.md" && ok "the copy in config is the same text" || no "copy: $(ls -R "$T/c/agents" 2>&1)"
-! grep -qi 'claude' agents/member.json agents/member.body.md && ok "the neutral definition names no runtime" || no "the neutral definition names a runtime"
+! grep -qi 'claude' "$ROOT/agents/member.json" "$ROOT/agents/member.body.md" && ok "the neutral definition names no runtime" || no "the neutral definition names a runtime"
 # the same member as the adapter's template renders it (the form before renderers) for the same project: equal once the optional quotes of a value
 # are set aside, the hook command with its project and roles included
 norm() { sed -E 's/^( *(- )?[A-Za-z]+: )"(.*)"$/\1\3/'; }
-old=$(jq -nc '{member:"forge",abilities:["build","test"],class:"write",model:"claude-sonnet-5-6",effort:"high",project:"pbase"}' | "$PWD/lib/providers/claude-code/adapter" dispatch-local | jq -j .definition.text)
+old=$(jq -nc '{member:"forge",abilities:["build","test"],class:"write",model:"claude-sonnet-5-6",effort:"high",project:"pbase"}' | "$ROOT/lib/providers/claude-code/adapter" dispatch-local | jq -j .definition.text)
 cmp -s <(norm <<<"$old") <(norm < "$A/forge.md") && ok "and it says what the file of the earlier form said (only the quoting of values differs)" \
   || no "old vs new: $(diff <(norm <<<"$old") <(norm < "$A/forge.md") | head -5)"
 h=$(sha256sum < "$A/forge.md" | cut -d' ' -f1)
@@ -109,6 +112,18 @@ out=$($DA agent add held --roles build --project alpha 2>&1); rc=$?
   && [ ! -e "$T/repo/.claude/agents/held.md" ] && [ ! -e "$T/c/agents/alpha/held.md" ] && cmp -s "$T/x0" "$T/repo/.git/info/exclude" && ! has_member held; } \
   && ok "add over a tracked path is refused with checkout-tracked-conflict and writes nothing" || no "add tracked (rc=$rc): $out"
 git -C "$T/repo" rm -q --cached .claude/agents/held.md; $G -C "$T/repo" commit -q -m unheld
+# an exclude file that cannot be written (a read-only .git/info): the add goes on when its line is there, and is refused naming the line when it is not
+if [ "$(id -u)" != 0 ]; then
+  printf '/.claude/agents/there.md\n' >> "$T/repo/.git/info/exclude"; cp "$T/repo/.git/info/exclude" "$T/x1"
+  chmod 444 "$T/repo/.git/info/exclude"; chmod 555 "$T/repo/.git/info"
+  out=$($DA agent add there --roles build --project alpha 2>&1); rc=$?
+  { [ $rc = 0 ] && [ -f "$T/repo/.claude/agents/there.md" ] && cmp -s "$T/x1" "$T/repo/.git/info/exclude"; } \
+    && ok "add needs no write access to an exclude file that has its line" || no "add, read-only exclude file with the line (rc=$rc): $out"
+  out=$($DA agent add absent --roles build --project alpha 2>&1); rc=$?
+  { [ $rc = 1 ] && grep -q 'it lacks these lines, to be added where it can be written: /.claude/agents/absent.md; nothing was written$' <<<"$out" && [ ! -e "$T/repo/.claude/agents/absent.md" ] && ! has_member absent; } \
+    && ok "without the line the add is refused, names it and writes no member" || no "add, read-only exclude file without the line (rc=$rc): $out"
+  chmod 755 "$T/repo/.git/info"; chmod 644 "$T/repo/.git/info/exclude"; $DA agent remove there --project alpha >/dev/null 2>&1; cp "$T/x0" "$T/repo/.git/info/exclude"
+else skip "an exclude file that cannot be written: root writes anyway"; fi
 # refresh would write the file again: a file the repository has started to track is refused the same way, and stays as it is
 git -C "$T/repo" add -f .claude/agents/smith.md; $G -C "$T/repo" commit -q -m smith; echo "# by hand" >> "$T/repo/.claude/agents/smith.md"; cp "$T/repo/.claude/agents/smith.md" "$T/smith.keep"
 out=$($DA agent refresh smith --project alpha 2>&1); rc=$?
@@ -192,7 +207,7 @@ jq -n '{schema:2, kind:"provider", provider:"faketoml", family:null, surface:"lo
     {from:"tools", to:"tools", tool_map:{shell:"sh", read:"cat", edit:"ed", write:"tee"}}, {from:"class", to:"mode"},
     {from:"body", to:"prompt"}]}},
   dispatch:{mode:"in-session"}, barrier:{kind:"none"}}' > "$LIB/definition.json"
-python3 -I tests/handseal.py "$LIB"                             # a library pack counts only once sealed
+python3 -I "$ROOT/tests/handseal.py" "$LIB"                             # a library pack counts only once sealed
 git init -q "$T/repo-t"
 jq -n --arg p "$T/repo-t" '{schema:1,project:"tomlp",repo:{url:"https://github.com/example/tomlp",path:$p,long_lived:["main"]},
   roles:{build:{base:"main",push:{mode:"none"}}},models:{provider:"faketoml"},memory:{},budget_cents:500}' > "$T/c/projects/tomlp.json"
@@ -211,7 +226,7 @@ printf '# hand\n' >> "$F"
 $DA agent list | grep -q "tomler .*tomler.toml (DRIFT: qargi agent refresh tomler --project tomlp)$" && ok "faketoml: a hand edit is DRIFT" || no "faketoml drift: $($DA agent list | grep tomler)"
 $DA agent refresh tomler --project tomlp >/dev/null 2>&1; $DA agent list | grep 'tomler ' | grep -qw 'DRIFT' && no "refresh kept DRIFT" || ok "faketoml: refresh clears it"
 jq '.renderers.agent.fields += [{from:"abilities", to:"serves", transform:[{join:" "}]}]' "$LIB/definition.json" > "$T/d.json" && mv "$T/d.json" "$LIB/definition.json"
-python3 -I tests/handseal.py "$LIB"                             # and the edit is sealed again: a changed definition, not a changed pack
+python3 -I "$ROOT/tests/handseal.py" "$LIB"                             # and the edit is sealed again: a changed definition, not a changed pack
 $DA agent list | grep -q "tomler .*tomler.toml (STALE: qargi agent refresh tomler --project tomlp)$" && ok "faketoml: a changed definition makes the member STALE" || no "faketoml stale: $($DA agent list | grep tomler)"
 $DA agent models --project tomlp --json | jq -e '[.members[] | select(.state == ["STALE"] and (.name | startswith("tomler")))] | length == 2' >/dev/null && ok "models: and so are the other members of that runtime" || no "models stale count"
 $DA agent refresh tomler --project tomlp >/dev/null 2>&1; [ "$(toml "$F" | jq -r .serves)" = "build test" ] && ok "faketoml: refresh renders the new definition" || no "faketoml refresh: $(toml "$F")"
@@ -232,9 +247,9 @@ $DA agent add toml-judge --roles review --project tomlp >/dev/null 2>&1; [ $? = 
 # a runtime that claims read_only_barrier, attested, with barrier kind none and no read-only arguments has no barrier either: a reviewing member is refused
 LIBC=$T/c/packs/providers/claimtoml; mkdir -p "$LIBC"
 jq '.provider = "claimtoml" | .capabilities = {read_only_barrier: {value:"yes", verified_on:"2026-11-02", source:"test", note:"claim"}}' "$LIB/definition.json" > "$LIBC/definition.json"
-python3 -I tests/handseal.py "$LIBC"
+python3 -I "$ROOT/tests/handseal.py" "$LIBC"
 python3 -I - <<'PY'
-import sys; sys.path.insert(0, "lib")
+import sys; sys.path.insert(0, __import__("os").environ["CHECKOUT"] + "/lib")
 import provider as P
 P.record_verification("claimtoml", {"read_only_barrier": {"hash": P.definition_hash("claimtoml"), "by": "attest", "at": "2026-11-02", "note": "test"}})
 PY
@@ -249,14 +264,14 @@ out=$($DA agent add claim-builder --roles build --project claimp 2>&1); rc=$?
 # a library runtime with no renderer and no adapter cannot serve members
 LIB2=$T/c/packs/providers/norender; mkdir -p "$LIB2"
 jq '.provider = "norender" | del(.renderers)' "$LIB/definition.json" > "$LIB2/definition.json"
-python3 -I tests/handseal.py "$LIB2"
+python3 -I "$ROOT/tests/handseal.py" "$LIB2"
 jq '.models.provider = "norender"' "$T/c/projects/tomlp.json" > "$T/a.json" && mv "$T/a.json" "$T/c/projects/tomlp.json"
 out=$($DA agent add nope1 --roles build --project tomlp 2>&1); rc=$?
 { [ $rc != 0 ] && grep -q "norender" <<<"$out" && grep -q "renderers.agent" <<<"$out" && [ ! -e "$T/repo-t/.fake/agents/nope1.toml" ]; } && ok "a runtime with no member renderer is refused, naming it, and nothing is made" || no "norender: rc=$rc $out"
 # the providers named in a refusal come from the loader: the library's too, and none of the schema files
 LIB3=$T/c/packs/providers/badcat; mkdir -p "$LIB3"
 jq '.provider = "badcat" | .models = {catalog: "nocat", use: "id"}' "$LIB/definition.json" > "$LIB3/definition.json"
-python3 -I tests/handseal.py "$LIB3"
+python3 -I "$ROOT/tests/handseal.py" "$LIB3"
 jq '.models.provider = "badcat"' "$T/c/projects/tomlp.json" > "$T/a.json" && mv "$T/a.json" "$T/c/projects/tomlp.json"
 out=$($DA agent add nope3 --roles build --project tomlp 2>&1); rc=$?
 { [ $rc != 0 ] && grep -q "no catalog 'nocat'" <<<"$out" && grep -q 'available: badcat, claimtoml, claude-code, claude-platform, codex, faketoml, norender$' <<<"$out"; } && ok "a definition that cannot be loaded is refused with the reason and the providers there are (the library's too, no schema file)" || no "available: rc=$rc $out"
@@ -336,7 +351,7 @@ cp "$T/agents.keep" "$T/c/agents.json"
 # the members of a project go to the runtime's member render when its definition links the project's agents (entry-symlinks here)
 LIB4=$T/c/packs/providers/fakelink; mkdir -p "$LIB4"
 jq '.provider = "fakelink" | .resources.agents.link = {project: "entry-symlinks", user: "none"}' "$LIB/definition.json" > "$LIB4/definition.json"
-python3 -I tests/handseal.py "$LIB4"
+python3 -I "$ROOT/tests/handseal.py" "$LIB4"
 git init -q "$T/repo-l"
 jq -n --arg p "$T/repo-l" '{schema:1,project:"linkp",repo:{url:"https://github.com/example/linkp",path:$p,long_lived:["main"]},
   roles:{build:{base:"main",push:{mode:"none"}}},models:{provider:"fakelink"},memory:{},budget_cents:500}' > "$T/c/projects/linkp.json"
@@ -447,12 +462,12 @@ imp() { local t; t=$($DA provider import "$1" | sed -n 's/^plan token: \([0-9a-f
 # locov: a runtime that cannot set the model per dispatch; ovl, an extension, provides the capability and counts once it is verified for locov
 LIBV=$T/c/packs/providers/locov; mkdir -p "$LIBV"
 # Keep the synthetic models and TOML output, but dispatch through the shipped guard and its matching tool map.
-jq --slurpfile guarded lib/providers/claude-code.json '
+jq --slurpfile guarded "$T/tool/lib/providers/claude-code.json" '
   .provider = "locov" | .models.tiers = {fast: {model: "fake-s", alias: "swift", verified_on: null, source: "test"}, "*": {model: "fake-m", alias: null, verified_on: null, source: "test"}}
   | .barrier = $guarded[0].barrier | .resources.mcp = $guarded[0].resources.mcp
   | .renderers.agent.fields |= (map(select(.to != "tools")) + [$guarded[0].renderers.agent.fields[] | select(.to == "tools" or .to == "hooks")])
 ' "$LIB/definition.json" > "$LIBV/definition.json"
-python3 -I tests/handseal.py "$LIBV"
+python3 -I "$ROOT/tests/handseal.py" "$LIBV"
 OVL=$T/ext/ovl; mkdir -p "$OVL"
 jq -n '{schema:2,kind:"extension",extension:"ovl",description:"per-dispatch model override of locov",extends:"locov",provides:["per_dispatch_model_override"],
   adds:{capabilities:{per_dispatch_model_override:{value:"yes",note:"n"}}}}' > "$OVL/definition.json"
@@ -464,7 +479,7 @@ $DA agent add worker --roles build --project locp >/dev/null 2>&1 || no "add wor
 e=$($DA agent for build --profile quick --project locp 2>&1); rc=$?
 { [ $rc = 2 ] && grep -q "per_dispatch_model_override is not supported on local" <<<"$e"; } && ok "extension enabled but unverified: the member keeps its own model; another profile's model is refused (exit 2)" || no "ext unverified: rc=$rc $e"
 python3 -I - <<'PY'
-import sys; sys.path.insert(0, "lib")
+import sys; sys.path.insert(0, __import__("os").environ["CHECKOUT"] + "/lib")
 import provider as P
 P.record_verification("ovl", {"per_dispatch_model_override": {"hash": P.extension_hash("ovl", "locov", "local"), "by": "attest", "at": "2026-11-02", "note": "test"}})
 PY
@@ -485,7 +500,7 @@ for mode in dir-symlink copy; do
   mkdir -p "$pack" "$repo/.fake"
   git init -q "$repo"
   jq --arg rt "$rt" --arg mode "$mode" '.provider = $rt | .resources.agents.link = {project:$mode,user:"none"}' "$LIBV/definition.json" > "$pack/definition.json"
-  python3 -I tests/handseal.py "$pack"
+  python3 -I "$ROOT/tests/handseal.py" "$pack"
   jq --arg rt "$rt" --arg repo "$repo" '.project = $rt | .models = {provider:$rt} | .repo.path = $repo' "$T/c/projects/locp.json" > "$T/c/projects/$rt.json"
   $DA agent add worker --roles build --project "$rt" >/dev/null 2>&1 || no "$mode worker"
   render=$T/s/render/$rt/$rt.agents
@@ -505,7 +520,7 @@ done
 # rnl has no member renderer; rnext gives it one. The members of a project that enabled it are rendered from the composed definition
 LIBR=$T/c/packs/providers/rnl; mkdir -p "$LIBR"
 jq '.provider = "rnl" | del(.renderers) | .resources.agents.link = {project:"entry-symlinks",user:"none"}' "$LIBV/definition.json" > "$LIBR/definition.json"
-python3 -I tests/handseal.py "$LIBR"
+python3 -I "$ROOT/tests/handseal.py" "$LIBR"
 RNX=$T/ext/rnext; mkdir -p "$RNX"
 jq -n --slurpfile d "$LIBV/definition.json" '{schema:2,kind:"extension",extension:"rnext",description:"a member renderer for rnl",extends:"rnl",provides:["agent_definitions"],
   adds:{capabilities:{agent_definitions:{value:"yes",note:"n"}},renderers:{agent:$d[0].renderers.agent}}}' > "$RNX/definition.json"
@@ -616,7 +631,7 @@ mkcmd() { # name pattern fast-id other-id effort-json [sandbox-json] -> a librar
     | .models = {pattern: $pat, tiers: {fast: {model: $s, alias: null, verified_on: null, source: "test"}, "*": {model: $m, alias: null, verified_on: null, source: "test"}}, effort: $e}
     | .dispatch = {mode: "command", argv: ["fakecmd", "--model", "{model}", {"if": "effort_native", "then": ["--effort", "{effort_native}"]}], prompt: {via: "stdin"}}
     | if $box == null then . else .dispatch.sandbox = $box end' "$LIB/definition.json" > "$d/definition.json"
-  python3 -I tests/handseal.py "$d"
+  python3 -I "$ROOT/tests/handseal.py" "$d"
 }
 mkcmd cmda '^cmda-[a-z0-9.-]+$' cmda-s cmda-m '{"low":"l","medium":"m","high":"h","xhigh":null,"max":null}'
 mkcmd cmdb '^cmdb-[a-z0-9.-]+$' cmdb-y cmdb-x '{"low":"1","medium":"2","high":"3","xhigh":"4","max":"5"}'
@@ -640,12 +655,12 @@ jq -n '{schema:2,kind:"catalog",family:"cmdcat",version:"2026-11-13",pattern:"^c
     deep:{model:"cmdk-d-1",alias:"",verified_on:null,source:"test"},
     frontier:{model:"cmdk-f-1",alias:null,verified_on:null,source:"test"},
     "*":{model:"cmdk-m-1",alias:"cmdk-m",verified_on:null,source:"test"}},effort:null}' > "$T/c/packs/providers/cmdcat/definition.json"
-python3 -I tests/handseal.py "$T/c/packs/providers/cmdcat"
+python3 -I "$ROOT/tests/handseal.py" "$T/c/packs/providers/cmdcat"
 for use in inline alias id; do
   rt=cmd$use; d=$T/c/packs/providers/$rt; mkdir -p "$d"
   jq --arg n "$rt" --arg u "$use" --slurpfile c "$T/c/packs/providers/cmdcat/definition.json" '.provider = $n
     | .models = (if $u == "inline" then ($c[0] | {pattern,tiers,effort}) else {catalog:"cmdcat",use:$u} end)' "$T/c/packs/providers/cmda/definition.json" > "$d/definition.json"
-  python3 -I tests/handseal.py "$d"
+  python3 -I "$ROOT/tests/handseal.py" "$d"
   mkproj "${rt}p" "$rt"
   jq '.profiles += {byalias:{base:"worker",model:"cmdk-s"},byid:{base:"worker",model:"cmdk-s-1"}}' "$T/c/projects/${rt}p.json" > "$T/a.json" && mv "$T/a.json" "$T/c/projects/${rt}p.json"
 done
@@ -653,7 +668,7 @@ python3 -I - "$T/c/packs/providers" <<'PY'
 import json
 from pathlib import Path
 import sys
-sys.path.insert(0, "lib")
+sys.path.insert(0, __import__("os").environ["CHECKOUT"] + "/lib")
 import provider as P
 for name in ("cmdcat", "cmdinline", "cmdalias", "cmdid"):
     doc = json.loads((Path(sys.argv[1]) / name / "definition.json").read_text())
@@ -733,7 +748,7 @@ fcj build --project cmdcp | jq -e '.effort == "high"' >/dev/null && ok "no nativ
 # Cross-check both output forms against the model selector used by command dispatch, including a tier without an alias.
 mf() { python3 -I - "$1" "$2" <<'PY'
 import sys
-sys.path.insert(0, "lib")
+sys.path.insert(0, __import__("os").environ["CHECKOUT"] + "/lib")
 import provider as P
 print(P.model_for(P.models_of(sys.argv[1], "local"), sys.argv[2]))
 PY

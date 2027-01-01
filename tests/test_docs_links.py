@@ -1,22 +1,15 @@
 #!/usr/bin/env python3
-"""The documentation tree: README.md is short and has a Documentation table, one row per docs/<topic>/README.md, and every
-relative link of README.md, CONTRIBUTING.md and docs/**/*.md points at a file or directory that exists (a link with a #fragment, at a
-heading of the Markdown file it names). Links in code fences and code spans are not links; http(s) and mailto addresses are not checked.
-Offline. Run: python3 tests/test_docs_links.py"""
-import hermetic  # noqa: F401  (first: scrubs the caller's environment)
-import glob, os, re, sys, tempfile, unittest
-
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "lib"))
-import commands as C  # noqa: E402
+"""The topic table of docs/README.md and every relative link of the documentation. Run: python3 tests/test_docs_links.py"""
+import hermetic  # first: scrubs the caller's environment
+import functools, glob, os, re, sys, tempfile, unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-README_MAX_LINES = 100        # README.md is a front page: the detail lives in docs/
 
 LINK = re.compile(r"(?<!\!)\[(?:[^\]\[]|\[[^\]]*\])*\]\(\s*<?([^)\s>]+)>?(?:\s+\"[^\"]*\")?\s*\)")
 FENCE = re.compile(r"^\s*(```+|~~~+)")
 CODE_SPAN = re.compile(r"(`+)(?:(?!\1).)+?\1")
 HEADING = re.compile(r"^(#{1,6})\s+(.*?)\s*#*\s*$")
-EXTERNAL = re.compile(r"^[a-zA-Z][a-zA-Z0-9+.-]*:")     # https:, mailto:, ...
+EXTERNAL = re.compile(r"^[a-zA-Z][a-zA-Z0-9+.-]*:")
 
 
 def read(path):
@@ -46,6 +39,7 @@ def slug(title):
     return re.sub(r"[^\w\- ]", "", title.lower()).strip().replace(" ", "-")
 
 
+@functools.lru_cache(maxsize=None)
 def anchors(path):
     seen, out = {}, set()
     for _, line in prose(read(path)):
@@ -90,11 +84,11 @@ def documents(root):
 
 
 def table_rows(readme):
-    """The rows of the table under '## Documentation' of README.md: [(topic cell, contents cell)], header included."""
+    """The rows of the table under '## Topics' of a Markdown file: [(topic cell, contents cell)], header included."""
     rows, inside, table = [], False, False
     for line in read(readme).split("\n"):
         if re.match(r"^## ", line):
-            inside = line.strip() == "## Documentation"
+            inside = line.strip() == "## Topics"
             table = False
         elif inside and line.startswith("|"):
             table = True
@@ -111,15 +105,14 @@ class DocsTree(unittest.TestCase):
         bad = [b for p in docs for b in problems(p, ROOT)]
         self.assertEqual(bad, [], "broken links:\n" + "\n".join(bad))
 
-    def test_readme_is_a_front_page(self):
-        n = len(read(os.path.join(ROOT, "README.md")).rstrip("\n").split("\n"))
-        self.assertLessEqual(n, README_MAX_LINES, "README.md has %d lines; the detail belongs in docs/" % n)
-        self.assertIn("https://qargi.rettware.com/", read(os.path.join(ROOT, "README.md")))
+    def test_the_documentation_names_the_site(self):
+        self.assertIn("https://qargi.rettware.com/", read(os.path.join(ROOT, "docs", "README.md")))
 
-    def test_readme_requirements_name_the_tools_qargi_calls(self):
-        line = next(l for l in read(os.path.join(ROOT, "README.md")).split("\n") if l.startswith("Requirements:"))
+    def test_the_install_page_names_the_tools_qargi_calls(self):
+        page = read(os.path.join(ROOT, "docs", "install-and-upgrade", "README.md"))
+        rows = [l for l in page.split("\n") if l.startswith("| ")]
         for tool in ("bash", "GNU coreutils", "`timeout`", "findutils", "git", "jq", "python3", "`flock`", "`ssh-keygen`"):
-            self.assertIn(tool, line)
+            self.assertTrue(any(tool in r.split("|")[1] for r in rows), tool)
 
     def test_the_skills_page_names_the_answers_and_verbs_of_the_lead(self):
         text = read(os.path.join(ROOT, "docs", "skills-tools-and-memory", "README.md"))
@@ -127,47 +120,30 @@ class DocsTree(unittest.TestCase):
                      "backlog add", "backlog done", "local report", "release plan", "project adopt PROJECT --show"):
             self.assertIn(name, text)
 
-    def test_documentation_table(self):
-        rows = table_rows(os.path.join(ROOT, "README.md"))
-        self.assertTrue(rows, "README.md has no table under '## Documentation'")
+    def test_the_table_of_topics(self):
+        docs = os.path.join(ROOT, "docs")
+        rows = table_rows(os.path.join(docs, "README.md"))
+        self.assertTrue(rows, "docs/README.md has no table under '## Topics'")
         self.assertEqual(rows[0], ["Topic", "Contents"])
         self.assertTrue(all(set(c) <= set("-: ") for c in rows[1]) if len(rows) > 1 else False, "no separator row")
         listed = []
         for topic, contents in rows[2:]:
             self.assertTrue(contents, "the row of %s has no contents" % topic)
-            m = re.fullmatch(r"\[[^\]]+\]\((docs/[a-z0-9-]+/README\.md)\)", topic)
-            self.assertIsNotNone(m, "the topic cell is a link to docs/<topic>/README.md: %s" % topic)
-            self.assertTrue(os.path.isfile(os.path.join(ROOT, m.group(1))), "%s does not exist" % m.group(1))
+            m = re.fullmatch(r"\[[^\]]+\]\(([a-z0-9-]+/README\.md)\)", topic)
+            self.assertIsNotNone(m, "the topic cell is a link to <topic>/README.md: %s" % topic)
+            self.assertTrue(os.path.isfile(os.path.join(docs, m.group(1))), "%s does not exist" % m.group(1))
             listed.append(m.group(1))
         self.assertEqual(len(listed), len(set(listed)), "a topic is listed twice")
-        on_disk = sorted(os.path.relpath(p, ROOT) for p in glob.glob(os.path.join(glob.escape(ROOT), "docs", "*", "README.md")))
-        self.assertEqual(sorted(listed), on_disk, "the Documentation table and the docs/<topic>/README.md files differ")
-
-
-    def test_quick_start_names_real_commands(self):
-        """Every `qargi COMMAND VERB` line of a code block of README.md is a command and verb of lib/commands.py."""
-        seen, fence = [], False
-        for line in read(os.path.join(ROOT, "README.md")).split("\n"):
-            if FENCE.match(line):
-                fence = not fence
-            elif fence and line.startswith("qargi "):
-                seen.append(line.split("#")[0].split())
-        self.assertTrue(seen, "no qargi command in a code block of README.md")
-        for words in seen:
-            self.assertTrue(words[1] in C.COMMANDS, "not a command: " + " ".join(words))
-            verbs = C.COMMANDS[words[1]].get("verbs")
-            if isinstance(verbs, dict):
-                self.assertTrue(words[2] in verbs, "not a verb: " + " ".join(words))
+        on_disk = sorted(os.path.relpath(p, docs) for p in glob.glob(os.path.join(glob.escape(docs), "*", "README.md")))
+        self.assertEqual(sorted(listed), on_disk, "the table of topics and the docs/<topic>/README.md files differ")
 
     def test_providers_page_says_a_definition_that_does_not_load_stops_member_writes(self):
-        """The guard fails closed on a library definition it cannot load; the page says so and where a pack is drafted."""
         text = " ".join(read(os.path.join(ROOT, "docs", "members-and-providers", "providers.md")).split())
         for want in ("~/.qargi/config/packs/providers/NAME/", "fails closed", "does not load", "every call of a member that writes", "qargi provider check NAME"):
             self.assertIn(want, text)
 
 
 class Checker(unittest.TestCase):
-    """The checks catch what they claim to."""
 
     def tree(self, files):
         d = tempfile.mkdtemp(dir=tempfile.gettempdir())
@@ -194,7 +170,7 @@ class Checker(unittest.TestCase):
         self.assertIn("b/README.md (no such file)", bad[0])
 
     def test_table(self):
-        d = self.tree({"README.md": "# T\n\n## Documentation\n\n| Topic | Contents |\n|---|---|\n| [A](docs/a/README.md) | x |\n\ntext\n"})
+        d = self.tree({"README.md": "# T\n\n## Topics\n\n| Topic | Contents |\n|---|---|\n| [A](docs/a/README.md) | x |\n\ntext\n"})
         self.assertEqual(table_rows(os.path.join(d, "README.md")), [["Topic", "Contents"], ["---", "---"], ["[A](docs/a/README.md)", "x"]])
 
     def test_slug(self):

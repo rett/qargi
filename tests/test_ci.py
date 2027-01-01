@@ -1,19 +1,13 @@
 #!/usr/bin/env python3
-"""The CI workflow (.github/workflows/test.yml) and the durations file it shards by: the workflow parses, its triggers have no
-schedule, every action is pinned to a full commit SHA with a version comment and checks out without credentials, the concurrency
-keys are as intended, each job's timeout is not below what the manifest's budgets ask for (the arithmetic in the workflow's comment,
-recomputed here), and tests/durations.txt balances five shards (the slowest shard plans at most 1.3 times the fastest). The shellcheck
-steps of tests/suite.txt (rows whose command runs shellcheck, read as the runner reads them) lint exactly the shell files of the project, and the
-runner keeps a step's options and fails an operand that names no file.
-Run: python3 tests/test_ci.py"""
-import hermetic  # noqa: F401  (first: scrubs the caller's environment)
+"""The CI workflow, tests/durations.txt and the shellcheck steps of tests/suite.txt. Run: python3 tests/test_ci.py"""
+import hermetic  # first: scrubs the caller's environment
 import ast, glob, math, os, re, shutil, subprocess, tempfile, unittest
 import unittest.mock
 from functools import cache
 
 try:
     import yaml
-except ImportError:   # the parsing tests are skipped, the text tests still run (outside CI: see need_yaml)
+except ImportError:   # the text tests still run without yaml (outside CI: need_yaml)
     yaml = None
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -21,15 +15,14 @@ WF = os.path.join(ROOT, ".github", "workflows", "test.yml")
 ACTIONS = [WF, os.path.join(ROOT, ".github", "actions", "tools", "action.yml")]
 SLOW = 1.5      # the runner reports a step over 1.5 x its budget
 SETUP = 600     # seconds for checkout, packages and the git identity
-SHARDS = 5
+SHARDS = 6
 PROVIDER_PARTS = ("CasesPackHook", "CasesShippedHook", "CasesSealedAdapter", "ExceptCases")
 SANDBOX_TESTS = ["python3 tests/test_member_sandbox.py", "python3 tests/test_member_box.py",
                  "python3 tests/test_escape_corpus.py", "bash tests/test_local_run.sh fake"]
 
 
 def need_yaml(have=None, ci=None):
-    """The parsing tests need PyYAML. Where it is absent they skip on a developer's machine, and fail in CI (CI=true, or GITHUB_ACTIONS=true, as the runner sets it):
-    CI installs it in the tools action, so a run that cannot parse the workflow must never pass without saying so."""
+    """Without PyYAML the parsing tests skip on a developer's machine and fail in CI."""
     have = yaml if have is None else have
     ci = (os.environ.get("CI") == "true" or os.environ.get("GITHUB_ACTIONS") == "true") if ci is None else ci
     if have:
@@ -49,7 +42,7 @@ def plan(*args, root=ROOT):
 
 
 def shard_totals(*extra):
-    """The planned seconds of each of the five shards, as the runner prints its plan."""
+    """The planned seconds of each of the six shards, as the runner prints its plan."""
     head, _ = plan("--shard", "1/%d" % SHARDS, *extra)
     return [int(x) for x in re.findall(r"=(\d+)s\(", head)]
 
@@ -78,7 +71,7 @@ def case_classes(source):
     def base_names(name):
         return [b.id if isinstance(b, ast.Name) else b.attr if isinstance(b, ast.Attribute) else "" for b in classes[name].bases]
 
-    def lineage(name, seen=()):   # the class and the classes of the file it extends
+    def lineage(name, seen=()):
         if name not in classes or name in seen:
             return []
         return [name] + [a for b in base_names(name) for a in lineage(b, seen + (name,))]
@@ -93,8 +86,7 @@ def case_classes(source):
 
 
 def shell_parts(source):
-    """The part names a shell test selects code by, outside comments: `part NAME` after if, elif, !, && or || or at the start of a
-    command (the part() helper), `"$PART" = NAME` and `"$PART" != NAME`, and the patterns of `case $PART in A|B)`; all is left out."""
+    """The part names a shell test selects code by, outside comments; `all` is left out."""
     used = set()
     for line in source.splitlines():
         if line.lstrip().startswith("#"):
@@ -107,14 +99,13 @@ def shell_parts(source):
     return used
 
 
+def shell_sections(source):
+    """The names a shell test asks its function sec for, in the order of the file."""
+    return re.findall(r"^\s*if sec ([a-z0-9]+);", source, re.M)
+
+
 def split_problems(manifest, read):
-    """What is wrong with the test files tests/suite.txt runs in parts. A file is run in parts when the manifest names it only with
-    arguments, never alone: a python unittest file with the names of TestCase classes (or the provider selectors), a shell file with
-    one part name (each step one part). Every class of the file that has tests, or every part its `PARTS="..."` line declares, is named by
-    exactly one step, and a step names nothing else, so a class or a part added to the file cannot be left out of the suite silently. The
-    part names a shell file selects code by (shell_parts) are the parts PARTS declares, so a block under a misspelt or undeclared name,
-    which would run in no step, and a declared part that selects nothing are both reported.
-    manifest: the text of tests/suite.txt; read: a function from a tests/ path to the file's text. Returns a list of messages."""
+    """Messages for test files run in parts: every class, declared part or section is named by exactly one step, and a step names nothing else."""
     alone, parts = set(), {}
     for line in manifest.splitlines():
         if not line.strip() or line.lstrip().startswith("#"):
@@ -129,15 +120,31 @@ def split_problems(manifest, read):
     problems = []
     for path, steps in sorted(parts.items()):
         if path in alone:
-            continue   # the whole file is a step: a step with arguments runs a selection of it again (as the fast tier's does)
+            continue   # a step with arguments runs a selection of the file again
         named = [w for s in steps for w in s]
         if path == "tests/test_provider.py":
-            # Suite factories. Check the individual IDs in Manifest below.
             want, what = PROVIDER_PARTS, "selector"
         elif path.endswith(".py"):
             want, what = case_classes(read(path)), "class"
         else:
             m = re.search(r'^PARTS="([^"]*)"', read(path), re.M)
+            sections = shell_sections(read(path))
+            if sections:   # comma lists: the only argument, or the second one, of the one part that has the sections
+                lists = [s[-1].split(",") for s in steps if len(s) == (2 if m else 1)]
+                held = sorted({s[0] for s in steps if m and len(s) == 2})
+                if m and len(held) != 1:
+                    problems.append("%s: sections are named for %d parts, not one" % (path, len(held)))
+                steps = [s for s in steps if m and len(s) != 2] + [[h] for h in held] + [s for s in steps if not m and len(s) != 1]
+                given = [n for l in lists for n in l]
+                for n in sorted(set(sections) | set(given)):
+                    if n not in sections:
+                        problems.append("%s: a step names %s, which is no section of the file" % (path, n))
+                    elif given.count(n) != 1 or sections.count(n) != 1:
+                        problems.append("%s: the section %s is named by %d steps, not exactly one" % (path, n, given.count(n)))
+                if not m:
+                    problems += ["%s: a step names %s, not one list of sections" % (path, " ".join(s)) for s in steps]
+                    continue
+                named = [w for s in steps for w in s]
             if not m:
                 problems.append('%s is run in parts but declares no PARTS="..." line' % path)
                 continue
@@ -223,7 +230,7 @@ class Workflow(unittest.TestCase):
         contents = 'run-name: ' + self.doc["run-name"] + '\n# qargi-release-checks: ["build"]'
         source = dict(type="file", path=path, encoding="base64", content=base64.b64encode(contents.encode()).decode())
 
-        # Exercise the same three inputs as github_run_proven, including the second read of checks.
+        # the same three inputs as github_run_proven, the second read of checks included
         def probe(args, documents, keys):
             responses = list(map(json.dumps, documents))
             cmd = ["bash", "-c", 'exec python3 -I "${@:3}" 3<<<"$1" 4<<<"$2"', "_"]
@@ -257,12 +264,13 @@ class Workflow(unittest.TestCase):
     def test_release_decoder_requires_the_shards_and_result_in_one_attempt(self):
         import base64
         import importlib.util
+        import json
         spec = importlib.util.spec_from_file_location("release_pr", os.path.join(ROOT, "lib", "release_pr.py"))
         decoder = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(decoder)
         path = os.path.relpath(WF, ROOT)
         source = dict(type="file", path=path, encoding="base64", content=base64.encodebytes(text(WF).encode()).decode())
-        names = [f"shard {i} of 5" for i in range(1, 6)] + ["result"]
+        names = [f"shard {i} of {SHARDS}" for i in range(1, SHARDS + 1)] + ["result"]
         repo, head = "github.com/acme/sample", "d" * 40
         jobs = [dict(name=n, id=i, run_id=9, run_attempt=1, head_sha=head, status="completed", conclusion="success",
                      html_url=f"https://{repo}/actions/runs/9/job/{i}")
@@ -281,6 +289,18 @@ class Workflow(unittest.TestCase):
         for i, name in enumerate(names):
             with self.subTest(missing=name), self.assertRaises(ValueError):
                 verify(jobs[:i] + jobs[i+1:])
+        # a run split into another number of shards proves nothing for the release commit
+        for here, there in ((SHARDS, SHARDS - 1), (SHARDS - 1, SHARDS)):
+            def split(n):
+                run = [dict(jobs[0], name=f"shard {i} of {n}", id=i, html_url=f"https://{repo}/actions/runs/9/job/{i}") for i in range(1, n + 1)]
+                run.append(dict(jobs[-1], id=n + 1, html_url=f"https://{repo}/actions/runs/9/job/{n + 1}"))
+                return run, [dict(name=j["name"], link=j["html_url"], bucket="pass") for j in run]
+            declared = json.dumps([j["name"] for j in split(here)[0]])
+            contents = re.sub(r"(?m)^# qargi-release-checks: .*", "# qargi-release-checks: " + declared, text(WF))
+            flow = dict(source, content=base64.b64encode(contents.encode()).decode())
+            verify(split(here)[0], checks=split(here)[1], workflow=flow)
+            with self.subTest(tree=here, run=there), self.assertRaises(ValueError):
+                verify(split(there)[0], checks=split(there)[1], workflow=flow)
         with self.assertRaises(ValueError):
             verify(jobs + jobs[:1])
         with self.assertRaises(ValueError):
@@ -320,8 +340,8 @@ class Workflow(unittest.TestCase):
 
     def test_concurrency(self):
         c = self.doc["concurrency"]
-        self.assertIn("github.sha", c["group"])      # a push to develop has its commit as its key: no run replaces another
-        self.assertIn("github.ref", c["group"])      # a pull request has its ref: a newer run replaces an older one
+        self.assertIn("github.sha", c["group"])      # a push: no run replaces another
+        self.assertIn("github.ref", c["group"])      # a pull request: a newer run replaces an older one
         self.assertEqual(c["cancel-in-progress"], "${{ github.event_name == 'pull_request' }}")
 
     def test_the_pull_request_job_runs_the_fast_tier_and_the_changed_areas(self):
@@ -333,7 +353,7 @@ class Workflow(unittest.TestCase):
         self.assertEqual(len(run), 1)
         self.assertRegex(run[0], r"tests/run\.sh --tier fast --changed-from ")
 
-    def test_the_suite_job_runs_five_shards_with_the_durations(self):
+    def test_the_suite_job_runs_six_shards_with_the_durations(self):
         job = self.doc["jobs"]["suite"]
         self.assertEqual(job["strategy"]["matrix"]["shard"], list(range(1, SHARDS + 1)))
         self.assertIs(job["strategy"]["fail-fast"], False)
@@ -382,11 +402,10 @@ class Workflow(unittest.TestCase):
         self.assertEqual(sorted(job["needs"]), ["carry", "member-sandbox", "pr", "smoke", "suite"])
         self.assertEqual(job["if"], "always()")
 
-    # ---- the carried verdict: the `carry` job, the shards skipped only when it carried, the `smoke` job, the `result` line
     def test_the_carry_job_runs_on_push_only_with_a_timeout_and_the_two_read_permissions(self):
         job = self.doc["jobs"]["carry"]
         self.assertEqual(job["if"], "github.event_name == 'push'")
-        # the proof side is taken from the complete output of the proof step only (the tree, the reason ok, the flag the step writes last)
+        # only the proof step's complete output counts
         complete = ("steps.proof.outputs.proof == 'true' && steps.proof.outputs.proof_reason == 'ok' "
                     "&& steps.proof.outputs.proof_tree != '' && steps.proof.outputs.proof_tree != 'none'")
         self.assertIsInstance(job["timeout-minutes"], int)
@@ -402,7 +421,6 @@ class Workflow(unittest.TestCase):
 
     def test_a_decision_cut_short_never_selects_the_fast_tier(self):
         fast = self.doc["jobs"]["carry"]["outputs"]["fast"][len("${{ "):-len(" }}")]
-        # steps.carry.outputs.carried_from becomes the name carried_from, steps.carry.outputs.carried the name carried
         py = fast.replace("steps.carry.outputs.carried", "carried").replace("steps.proof.outputs.proof_reason", "reason") \
                  .replace("steps.proof.outputs.proof_tree", "tree").replace("steps.proof.outputs.proof", "flag").replace("&&", " and ").replace("||", " or ")
         src = "https://example.invalid/runs/9"
@@ -410,7 +428,7 @@ class Workflow(unittest.TestCase):
                 ("true", "ok", "ab" * 20, "", "", True), ("true", "", "ab" * 20, "", "", False), ("true", "ok", "", "", "", False),
                 ("true", "ok", "none", "", "", False), ("true", "", "", "", "", False), ("false", "stale", "none", "", "", False),
                 ("", "", "", "", "", False), ("true", "", "", "true", src, True), ("", "", "", "true", src, True),
-                # carried=true with no source (a write of the carry step cut short, or a hand-made output) never selects the fast tier by itself
+                # carried=true with no source never selects the fast tier
                 ("", "", "", "true", "", False), ("true", "", "", "true", "", False), ("true", "ok", "ab" * 20, "true", "", True),
                 ("", "", "", "false", src, False)):
             with self.subTest(flag=flag, reason=reason, tree=tree, carried=carried, source=source):
@@ -422,8 +440,8 @@ class Workflow(unittest.TestCase):
         self.assertEqual(len(uses), 1)
         self.assertRegex(uses[0], r"^actions/checkout@[0-9a-f]{40}$")
         pinned = [s["uses"] for s in self.doc["jobs"]["pr"]["steps"] if str(s.get("uses", "")).startswith("actions/checkout@")]
-        self.assertEqual(uses, pinned)                                   # the same pinned checkout as every other job
-        self.assertEqual(steps[0]["with"], {"persist-credentials": False, "fetch-depth": 0})      # no credentials, the whole history
+        self.assertEqual(uses, pinned)
+        self.assertEqual(steps[0]["with"], {"persist-credentials": False, "fetch-depth": 0})
         run = [s for s in steps if "run" in s]
         self.assertEqual([s["run"] for s in run], ["python3 -I .github/proof.py", "python3 -I .github/carry.py"])
         self.assertEqual([s["id"] for s in run], ["proof", "carry"])
@@ -438,19 +456,19 @@ class Workflow(unittest.TestCase):
         self.assertEqual(proof["name"], "Read the proof line of feature finish")
         self.assertEqual(proof["env"], {"PROOF_MAX_AGE_DAYS": "7"})
         self.assertEqual(proof["run"], "python3 -I .github/proof.py")
-        for s in steps[:2]:                                  # the checkout and the reader never see the token
+        for s in steps[:2]:
             self.assertNotIn("GITHUB_TOKEN", s.get("env", {}))
             self.assertNotIn("token", "".join(str(v) for v in s.get("with", {}).values()).lower())
         self.assertEqual([i for i, s in enumerate(steps) if "GITHUB_TOKEN" in s.get("env", {})], [2])
-        self.assertNotIn("secrets.", text(WF))                # no secret anywhere in the workflow
-        self.assertEqual(text(WF).count("github.token"), 1)    # and the token is named once
+        self.assertNotIn("secrets.", text(WF))
+        self.assertEqual(text(WF).count("github.token"), 1)
 
     def test_no_job_but_carry_has_a_permission_and_the_workflow_reads_only_the_contents(self):
         self.assertEqual(self.doc["permissions"], {"contents": "read"})
         for name, job in self.doc["jobs"].items():
             if name != "carry":
                 self.assertNotIn("permissions", job, name)
-                for s in job["steps"]:                                   # and no other job is handed the token by hand
+                for s in job["steps"]:
                     self.assertNotIn("GITHUB_TOKEN", s.get("env", {}), name)
 
     @staticmethod
@@ -469,11 +487,11 @@ class Workflow(unittest.TestCase):
 
     def test_the_shards_are_skipped_only_when_the_carry_job_succeeded_and_said_fast(self):
         suite, smoke, pr = (self.doc["jobs"][n]["if"] for n in ("suite", "smoke", "pr"))
-        cases = [  # event, base_ref, labels, result of carry, its output fast: does the suite run, does the smoke run, does the pr job run
-            ("push", "", (), "success", "true", False, True, False),         # a carried verdict, or an accepted proof line
+        cases = [
+            ("push", "", (), "success", "true", False, True, False),
             ("push", "", (), "success", "false", True, False, False),
             ("push", "", (), "success", "", True, False, False),
-            ("push", "", (), "failure", "true", True, False, False),         # carry failed after the proof step wrote its output: the shards
+            ("push", "", (), "failure", "true", True, False, False),         # carry failed after the proof step wrote its output
             ("push", "", (), "failure", "", True, False, False),
             ("push", "", (), "skipped", "", True, False, False),
             ("workflow_dispatch", "", (), "skipped", "", True, False, False),     # a manual run never takes the fast tier alone
@@ -497,7 +515,7 @@ class Workflow(unittest.TestCase):
 
     def test_every_run_with_a_whole_suite_names_the_tree_it_tested(self):
         tree, tested = self.doc["jobs"]["tree"], self.doc["jobs"]["tested"]
-        # the name, evaluated for each event, is what .github/carry.py parses: the tree, and what started the run
+        # the name is what .github/carry.py parses
         import importlib.util
         spec = importlib.util.spec_from_file_location("carry", os.path.join(ROOT, ".github", "carry.py"))
         carry = importlib.util.module_from_spec(spec)
@@ -517,16 +535,15 @@ class Workflow(unittest.TestCase):
                 self.assertEqual(name, "tested tree %s %s" % (fake, want))
                 m = carry.NAMED.fullmatch(name)
                 self.assertEqual((m.group(1), m.group(2)), (fake, want))
-        self.assertEqual(carry.SOURCES, {"push": "push", "pull_request": "pull_request into master"})   # only these two are sources
+        self.assertEqual(carry.SOURCES, {"push": "push", "pull_request": "pull_request into master"})
         self.assertEqual(tested["needs"], "tree")
         self.assertEqual(tree["outputs"], {"tree": "${{ steps.tree.outputs.tree }}"})
-        with open(os.path.join(ROOT, ".github", "carry.py")) as f:               # the script looks for the name the workflow gives
+        with open(os.path.join(ROOT, ".github", "carry.py")) as f:
             self.assertIn('TESTED = "tested tree "', f.read())
-        # the checkout is the one the shards get (no ref: the merge ref of a pull request, the commit of a push), without credentials
         self.assertEqual([s for s in tree["steps"] if "uses" in s][0]["with"], {"persist-credentials": False, "fetch-depth": 1})
         self.assertEqual([s for s in tree["steps"] if "uses" in s][0]["uses"], [s for s in self.doc["jobs"]["suite"]["steps"] if "uses" in s][0]["uses"])
         self.assertNotIn("ref", [s for s in tree["steps"] if "uses" in s][0]["with"])
-        # they hold no permission and nothing else in the workflow waits for them: no shard can be skipped through them
+        # no permission and nothing waits for them: no shard can be skipped through them
         for name in ("tree", "tested"):
             self.assertNotIn("permissions", self.doc["jobs"][name])
         for name, job in self.doc["jobs"].items():
@@ -558,11 +575,10 @@ class Workflow(unittest.TestCase):
             with open(env["GITHUB_OUTPUT"]) as f:
                 self.assertEqual(f.read(), "tree=%s\n" % want)
             self.assertRegex(want, r"^[0-9a-f]{40}$")
-            p = subprocess.run(["bash", "-c", script[0]], cwd=d, env=env, capture_output=True, text=True)      # not a repository
+            p = subprocess.run(["bash", "-c", script[0]], cwd=d, env=env, capture_output=True, text=True)
             self.assertNotEqual(p.returncode, 0)
 
     def test_a_pull_request_run_and_a_manual_run_have_no_carry_output_to_follow(self):
-        # the carry job exists only for a push, so a pull request or a manual run has no output and runs its own parts
         self.assertEqual(self.doc["jobs"]["carry"]["if"], "github.event_name == 'push'")
         self.assertNotIn("carry", self.doc["jobs"]["pr"].get("needs", []))
 
@@ -572,7 +588,7 @@ class Workflow(unittest.TestCase):
         self.assertEqual(run, ["bash tests/run.sh --tier fast"])
         self.assertNotIn("strategy", smoke)
         setup = lambda job: [{k: v for k, v in s.items() if k != "run" or "tests/run.sh" not in v} for s in job["steps"][:-1]]
-        self.assertEqual(setup(smoke), setup(suite))                  # the same checkout, packages and git identity
+        self.assertEqual(setup(smoke), setup(suite))
         self.assertEqual(smoke["runs-on"], suite["runs-on"])
         self.assertNotIn("permissions", smoke)
 
@@ -595,7 +611,7 @@ class Workflow(unittest.TestCase):
                                "CARRIED": "${{ needs.carry.outputs.carried == 'true' && needs.carry.outputs.carried_from != '' }}", "SOURCE": "${{ needs.carry.outputs.carried_from }}",
                                "PROOF": "${{ needs.carry.outputs.proof }}", "PROOF_TREE": "${{ needs.carry.outputs.proof_tree }}"})
         script = job["steps"][0]["run"]
-        self.assertNotIn("${{", script)                                 # nothing is interpolated into the shell text
+        self.assertNotIn("${{", script)
         self.assertEqual(sorted(self.RESULT_ENV), sorted(env))
 
     def test_the_result_job_by_each_set_of_parts(self):
@@ -604,7 +620,7 @@ class Workflow(unittest.TestCase):
                  "lead's machine; not a CI run; the release pull request schedules the whole suite" % tree)
         carried = "the whole suite is carried from %s (the same tree); the fast tier passed on this commit" % src
         proof_env = dict(PROOF="true", PROOF_TREE=tree)
-        cases = [  # name, env, exit status, lines that must be in the output, lines that must not
+        cases = [
             ("proof only", dict(SMOKE="success", FAST="true", **proof_env), 0, [claim], ["carried from"]),
             ("carry only", dict(SMOKE="success", FAST="true", CARRIED="true", SOURCE=src), 0, [carried], ["fast tier only"]),
             ("both", dict(SMOKE="success", FAST="true", CARRIED="true", SOURCE=src, **proof_env), 0, [carried, claim], []),
@@ -657,26 +673,24 @@ class Workflow(unittest.TestCase):
             self.assertTrue(any("git config --global user.email" in s.get("run", "") for s in self.doc["jobs"][name]["steps"]), name)
 
     def test_every_job_has_a_timeout_not_below_the_budgets(self):
-        # the arithmetic of the comment in the workflow: the heaviest shard's budgets x 1.5 + the setup, in minutes, to the next 5
+        # the arithmetic of the comment in the workflow
         totals = shard_totals()
         need = math.ceil((SLOW * max(totals) + SETUP) / 60)
         for name in ("pr", "suite"):
             self.assertGreaterEqual(self.doc["jobs"][name]["timeout-minutes"], need, "%s: the budgets ask for %d min" % (name, need))
-        said = int(re.search(r"plans (\d+) s of budgets", text(WF)).group(1))   # the comment keeps up with the manifest, within 5 %
+        said = int(re.search(r"plans (\d+) s of budgets", text(WF)).group(1))   # the comment keeps up with the manifest within 5 %
         self.assertLessEqual(abs(said - max(totals)), max(totals) * 0.05, "the comment says %d s, the manifest plans %d s" % (said, max(totals)))
-        total = sum(totals)                  # the other figure of the comment: all the budgets, one after the other
+        total = sum(totals)
         said_all = int(re.search(r"\(now (\d+) s x 1\.5 = \d+ min", text(WF)).group(1))
         self.assertLessEqual(abs(said_all - total), total * 0.05, "the comment says %d s in all, the manifest plans %d s" % (said_all, total))
         for name, job in self.doc["jobs"].items():
             self.assertIsInstance(job.get("timeout-minutes"), int, name)
-        # the smoke job runs the fast tier alone: its budgets one after the other at the slow limit, plus the setup
         _, steps = plan("--tier", "fast")
         fast = sum(w for w, _ in steps)
         need_smoke = math.ceil((SLOW * fast + SETUP) / 60)
         self.assertGreaterEqual(self.doc["jobs"]["smoke"]["timeout-minutes"], need_smoke, "the fast tier asks for %d min" % need_smoke)
         said_fast = int(re.search(r"fast tier's budgets add up to\n# (\d+) s,", text(WF)).group(1))
         self.assertLessEqual(abs(said_fast - fast), fast * 0.05, "the comment says %d s, the fast tier plans %d s" % (said_fast, fast))
-        # The member sandbox runs its four commands one after the other on every event.
         budgets = {command: weight for weight, command in plan()[1]}
         sandbox = sum(budgets[command] for command in SANDBOX_TESTS)
         need_sandbox = math.ceil((SLOW * sandbox + SETUP) / 60)
@@ -713,7 +727,7 @@ class Pins(unittest.TestCase):
         apt, release = [s for s in steps if s.get("uses", "").startswith("actions/cache@")]
         self.assertEqual(apt["uses"], release["uses"])
         self.assertEqual(apt["with"]["key"], "apt-ubuntu-24.04-${{ inputs.packages }}-v1")
-        self.assertEqual(sorted(a["inputs"]["packages"]["default"].split()), ["bubblewrap", "jq", "python3-yaml", "shellcheck"])   # python3-yaml: the tests that parse the workflow fail in CI without it
+        self.assertEqual(sorted(a["inputs"]["packages"]["default"].split()), ["bubblewrap", "jq", "python3-yaml", "shellcheck"])   # the tests that parse the workflow fail in CI without python3-yaml
         install, = [s for s in steps if "apt-get install" in s.get("run", "")]
         self.assertEqual(install["env"]["PACKAGES"], "${{ inputs.packages }}")
         self.assertNotIn("gitleaks", install["run"])
@@ -746,10 +760,11 @@ class Pins(unittest.TestCase):
         need_yaml()
         steps = yaml.safe_load(text(ACTIONS[1]))["runs"]["steps"]
         release, = [s for s in steps if s.get("id") == "release"]
-        scan = text(os.path.join(ROOT, "lib", "secret_scan.py"))
+        scan = text(os.path.join(ROOT, "lib", "gitleaks.py"))
         required, = re.findall(r'^GITLEAKS_VERSION\s*=\s*"([^"]+)"', scan, re.M)
         self.assertEqual(release["env"]["GITLEAKS_VERSION"], required)
-        self.assertRegex(release["env"]["GITLEAKS_SHA256"], r"^[0-9a-f]{64}$")
+        sha, = re.findall(r'^    "x64": "([0-9a-f]{64})",$', scan, re.M)
+        self.assertEqual(release["env"]["GITLEAKS_SHA256"], sha)
 
     def test_gitleaks_tarball_is_verified_even_on_a_cache_hit(self):
         need_yaml()
@@ -828,7 +843,6 @@ class Manifest(unittest.TestCase):
         provider = {"python3 tests/test_provider.py " + name for name in PROVIDER_PARTS}
         adapter, startup = ("python3 tests/test_%s.py" % name for name in ("provider_adapter", "startup"))
         manifest = text(os.path.join(ROOT, "tests/suite.txt"))
-        # the full tier's part of the guard's classes: the fast tier's part runs whatever changed
         guard, = [row.split("|")[4].strip() for row in manifest.splitlines() if re.match(r"full \|.*\| python3 tests/test_guard\.py( |$)", row)]
         policy = provider | {adapter, startup, guard}
         cases = {
@@ -868,7 +882,7 @@ class Manifest(unittest.TestCase):
                     self.assertFalse(expected.difference(c for _, c in steps))
 
     def test_a_change_of_the_member_sandbox_selects_every_attempt_group(self):
-        """lib/attempts.py asks the sandbox for the allocation of a TMP, and the tests take a lock fixture from the sandbox's. Most groups are full tier."""
+        """lib/attempts.py asks the sandbox for the allocation of a TMP."""
         rows = [row for row in text(os.path.join(ROOT, "tests/suite.txt")).splitlines()
                 if row.count("|") >= 4 and row.split("|")[4].strip().startswith("python3 tests/test_attempts.py ")]
         commands = {row.split("|")[4].strip() for row in rows}
@@ -921,10 +935,7 @@ class Manifest(unittest.TestCase):
         fields = [field.strip() for field in row.split("|")]
         self.assertEqual(fields[:2], ["fast", "par"])
         self.assertEqual(fields[4], command)
-        # A full-tier copy makes selection depend on coverage.
         with tempfile.TemporaryDirectory() as scratch:
-            # Plan mode checks inventory before selection. Keep that inventory small
-            # while exercising the current runner and the actual coverage row.
             os.mkdir(os.path.join(scratch, "tests"))
             for name in ("run.sh", "test_skill_budget.sh"):
                 shutil.copyfile(os.path.join(ROOT, "tests", name), os.path.join(scratch, "tests", name))
@@ -973,12 +984,10 @@ class Manifest(unittest.TestCase):
         self.assertIn("python3 tests/test_site.py", [c for _, c in whole])
 
     def test_a_change_of_release_layout_selects_the_steps_whose_tests_run_it(self):
-        """lib/release_layout.py (the changelog and manual-page layout, the fence reading and the whole writer with keep_metadata) is run by the release verbs
-        that read or rewrite the changelog (start, finish and its resume, the whole flow and the journal of a release), changelog renumber, attach, the checked writer of the packs scripts (packs_render,
-        which discover install uses) and test_help.py, which imports it: each of those steps is selected by a change of that file alone, whatever its tier."""
         manifest = text(os.path.join(ROOT, "tests", "suite.txt"))
         commands = ["bash tests/test_changelog_renumber.sh", "bash tests/test_attach.sh", "python3 tests/test_help.py", "python3 tests/test_discover.py",
-                    "bash tests/test_packs_render.sh", "bash tests/test_dry_run.sh", "bash tests/test_plan_record.sh", "bash tests/test_plan_record_sites.sh",
+                    "bash tests/test_packs_render.sh claude", "bash tests/test_packs_render.sh fake", "bash tests/test_packs_render.sh codex",
+                    "bash tests/test_dry_run.sh", "bash tests/test_plan_record.sh", "bash tests/test_plan_record_sites.sh",
                     "bash tests/test_resume.sh", "bash tests/test_resume_push.sh", "bash tests/test_backlog.sh", "bash tests/test_flow.sh",
                     "bash tests/test_journal.sh"]
         rows = [next(l for l in manifest.splitlines() if l.count("|") >= 4 and l.split("|")[4].strip() == c) for c in commands]
@@ -1025,7 +1034,7 @@ class Manifest(unittest.TestCase):
         self.assertEqual(split_problems(text(os.path.join(ROOT, "tests", "suite.txt")), lambda p: text(os.path.join(ROOT, p))), [])
 
     def test_release_parts_reject_uppercase(self):
-        # Both scripts cd before setup. Stop there if an invalid selector gets through.
+        # both scripts cd before setup: stop there if an invalid selector gets through
         probe = 'cd() { exit 99; }; source "$0"'
         for script, part in (("tests/test_release_ci.sh", "PR"), ("tests/test_release_tag_sign.sh", "RECOVERY")):
             for options in ([], ["-O", "nocasematch"]):
@@ -1042,15 +1051,16 @@ class Manifest(unittest.TestCase):
                                "class Three(One):\n    pass\n",
             "tests/test_s.sh": 'PARTS="a b"\nPART=${1:-all}\n# if part c is a comment\nif part a; then :; fi\n[ x ] && part b && :\n',
             "tests/test_n.sh": 'PART=${1:-all}\n',
-            # a typo in a block's name (it would run in no step) and a declared part no block selects (its step would test nothing)
+            # a typo in a block name or a declared part no block selects
             "tests/test_t.sh": 'PARTS="a b"\nif part a; then :; fi\nif part bb; then :; fi\n',
-            # the shape of test_marshal_sign.sh: case patterns and comparisons with $PART
             "tests/test_m.sh": 'PARTS="main x-a x-b"\ncase $PART in all|x-a) f;; esac\nif [ "$PART" != main ]; then :; fi\n'
                                'if [ "$PART" = x-b ]; then :; fi\n',
+            "tests/test_l.sh": 'if sec 1; then :; fi\nif sec 2; then :; fi\nif sec 3; then :; fi\n',
+            "tests/test_pl.sh": 'PARTS="x y"\nif part x; then :; fi\nif part y; then\n  if sec a; then :; fi\n  if sec b; then :; fi\nfi\n',
         }
         row = "full | par | 60 | 1 | %s\n"
         check = lambda *cmds: split_problems("".join(row % c for c in cmds), files.__getitem__)
-        self.assertEqual(case_classes(files["tests/test_u.py"]), ["One", "Three", "Two"])   # Fixture has no test; Three inherits One's
+        self.assertEqual(case_classes(files["tests/test_u.py"]), ["One", "Three", "Two"])
         self.assertEqual(check("python3 tests/test_u.py One Three", "python3 tests/test_u.py Two", "bash tests/test_s.sh a",
                                "bash tests/test_s.sh b"), [])
         self.assertEqual(check("python3 tests/test_u.py One Two"), ["tests/test_u.py: the class Three is named by 0 steps, not exactly one"])
@@ -1065,12 +1075,21 @@ class Manifest(unittest.TestCase):
                          ["tests/test_t.sh: the file selects the part bb, which PARTS does not declare (it runs in no step)",
                           "tests/test_t.sh: PARTS declares b, which the file never selects (its step would test nothing)"])
         self.assertEqual(check("bash tests/test_m.sh main", "bash tests/test_m.sh x-a", "bash tests/test_m.sh x-b"), [])
-        # a file that is also a step of its own is not run in parts: a step with arguments repeats a selection of it
+        self.assertEqual(check("bash tests/test_l.sh 1,3", "bash tests/test_l.sh 2"), [])
+        self.assertEqual(check("bash tests/test_l.sh 1,2", "bash tests/test_l.sh 2,4"),
+                         ["tests/test_l.sh: the section 2 is named by 2 steps, not exactly one",
+                          "tests/test_l.sh: the section 3 is named by 0 steps, not exactly one", "tests/test_l.sh: a step names 4, which is no section of the file"])
+        self.assertEqual(check("bash tests/test_l.sh 1,2,3", "bash tests/test_l.sh 1 2"), ["tests/test_l.sh: a step names 1 2, not one list of sections"])
+        self.assertEqual(check("bash tests/test_pl.sh x", "bash tests/test_pl.sh y a", "bash tests/test_pl.sh y b"), [])
+        self.assertEqual(check("bash tests/test_pl.sh y a"), ["tests/test_pl.sh: the section b is named by 0 steps, not exactly one",
+                                                              "tests/test_pl.sh: the part x is named by 0 steps, not exactly one"])
+        self.assertEqual(check("bash tests/test_pl.sh x a", "bash tests/test_pl.sh y b"), ["tests/test_pl.sh: sections are named for 2 parts, not one"])
+        # a step with arguments repeats a selection of the file
         self.assertEqual(check("python3 tests/test_u.py", "python3 tests/test_u.py One", "bash tests/test_s.sh", "bash tests/test_s.sh a"), [])
 
 
 SC = "shellcheck -x -S warning "
-LINTED = ("lib/*.sh", "lib/conformance/*.sh", "bin/qargi", "install.sh", "tests/*.sh")   # the shell files of the project, which the shellcheck steps lint
+LINTED = ("lib/*.sh", "lib/conformance/*.sh", "bin/qargi", "install.sh", "tests/*.sh")
 
 
 def run_sh_functions(*names):
@@ -1080,10 +1099,7 @@ def run_sh_functions(*names):
 
 
 def shellcheck_coverage(manifest, root):
-    """What is wrong with the shellcheck steps of a manifest (the text of tests/suite.txt) in the tree at root. A step is a row whose command (the
-    fifth field) runs shellcheck; its files are what sc_parse of tests/run.sh, the runner's own reading, expands its operands to. The problems:
-    an operand that names no file (sc_parse's message), and the files that the union of the steps' files leaves out of, or adds to, the files
-    LINTED names. Returns a list of messages."""
+    """Messages for the shellcheck steps of a manifest: an operand that names no file, and where their files together differ from LINTED."""
     problems, linted = [], set()
     fn = run_sh_functions("sc_parse")
     for l in manifest.splitlines():
@@ -1108,8 +1124,6 @@ class Lint(unittest.TestCase):
         self.assertEqual(shellcheck_coverage(text(os.path.join(ROOT, "tests", "suite.txt")), ROOT), [])
 
     def test_the_coverage_check_reads_the_steps_as_the_runner_does(self):
-        """Fixture rows of its own: a covers field after the command, a POSIX class, `--`, options in another order, five steps; a file no
-        step lints, a file outside the set, a word that names nothing."""
         rows = ["full | par | 10 | 1 | shellcheck -x -S warning lib/[[:alpha:]]*.sh lib/conformance/*.sh | lib/*.sh",
                 "full | par | 10 | 1 | shellcheck -x -S warning bin/qargi",
                 "full | par | 10 | 1 | shellcheck -x -S warning -- install.sh",
@@ -1135,7 +1149,7 @@ class Lint(unittest.TestCase):
         """run_shellcheck of tests/run.sh, as the runner calls it for a step, in cwd: (exit status, output)."""
         fn = run_sh_functions("sc_parse", "run_shellcheck")
         p = subprocess.run(["bash", "-c", fn + '\nrun_shellcheck "$1"', "_", step], cwd=cwd, capture_output=True, text=True,
-                           env=dict(os.environ, SC_JOBS="2", SC_DIR=tempfile.mkdtemp(dir=cwd)))   # a directory of its own per call, as per step in the runner
+                           env=dict(os.environ, SC_JOBS="2", SC_DIR=tempfile.mkdtemp(dir=cwd)))
         return p.returncode, p.stdout + p.stderr
 
     @unittest.skipUnless(shutil.which("shellcheck"), "shellcheck is not installed")
@@ -1157,12 +1171,12 @@ class Lint(unittest.TestCase):
             with open(os.path.join(t, "lib", "a.sh"), "w") as f:
                 f.write("#!/bin/sh\necho a\n")
             with open(os.path.join(t, "install.sh"), "w") as f:
-                f.write("#!/bin/sh\nunused=1\n")   # SC2034, a warning
+                f.write("#!/bin/sh\nunused=1\n")
             self.assertEqual(self.run_shellcheck(t, SC + "-- lib/*.sh"), (0, ""))
             self.assertEqual(self.run_shellcheck(t, "shellcheck -x -S warning -- install.sh")[0], 1)
-            self.assertEqual(self.run_shellcheck(t, "shellcheck -x -S warning -e SC2034 -- install.sh"), (0, ""))   # the option reaches shellcheck
+            self.assertEqual(self.run_shellcheck(t, "shellcheck -x -S warning -e SC2034 -- install.sh"), (0, ""))
             self.assertEqual(self.run_shellcheck(t, "shellcheck -x -S error install.sh lib/a.sh"), (0, ""))
-            rc, out = self.run_shellcheck(t, SC + "-- lib/*.sh -x")   # after -- a word is an operand
+            rc, out = self.run_shellcheck(t, SC + "-- lib/*.sh -x")
             self.assertEqual(rc, 1, out)
             self.assertIn("shellcheck: -x names no file", out)
 
@@ -1176,7 +1190,7 @@ class Durations(unittest.TestCase):
         self.assertEqual(len(lines), len(set(l.split(" ", 1)[1] for l in lines)), "a command twice")
 
     def test_every_step_of_the_suite_has_a_row_and_every_row_a_step(self):
-        # a step with no row counts as its budget in the shard plan, which unbalances the shards of the CI run
+        # a step with no row counts as its budget, which unbalances the CI shards
         steps = set()
         for l in text(os.path.join(ROOT, "tests", "suite.txt")).splitlines():
             l = l.strip()
@@ -1186,12 +1200,12 @@ class Durations(unittest.TestCase):
         self.assertEqual(sorted(steps - rows), [], "steps of tests/suite.txt with no row in tests/durations.txt")
         self.assertEqual(sorted(rows - steps), [], "rows of tests/durations.txt with no step in tests/suite.txt")
 
-    def test_five_shards_by_the_durations_are_balanced_within_1_3(self):
+    def test_the_shards_by_the_durations_are_balanced_within_1_3(self):
         t = shard_totals("--durations", "tests/durations.txt")
         self.assertTrue(all(t), t)
         self.assertLessEqual(max(t) / min(t), 1.3, "planned seconds per shard: %s" % t)
 
-    def test_five_shards_by_the_budgets_are_balanced_within_1_3(self):
+    def test_the_shards_by_the_budgets_are_balanced_within_1_3(self):
         t = shard_totals()
         self.assertLessEqual(max(t) / min(t), 1.3, "planned seconds per shard: %s" % t)
 

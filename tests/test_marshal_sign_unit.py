@@ -1,17 +1,15 @@
 #!/usr/bin/env python3
-"""lib/marshal_sign.py: the signed payload, the signature round trip with the real OpenSSH key tool, hostile armor, the signers
-file and the accepted high-water mark. Offline. Skips (with a message) when the key tool is not installed.
-Run: python3 tests/test_marshal_sign_unit.py"""
-import hermetic  # noqa: F401  (first: scrubs the caller's environment)
+"""lib/marshal_sign.py with the real OpenSSH key tool, offline; skips without it. Run: python3 tests/test_marshal_sign_unit.py"""
+import hermetic  # first: scrubs the caller's environment
 import base64, contextlib, json, os, shutil, stat, subprocess, sys, tempfile, unittest
 from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 LIB = os.path.join(HERE, '..', 'lib')
 sys.path.insert(0, LIB)
-import marshal_sign as M  # noqa: E402
-import owner_sig_harness as H  # noqa: E402
-import release_layout  # noqa: E402
+import marshal_sign as M
+import owner_sig_harness as H
+import release_layout
 
 REAL = shutil.which('ssh-keygen')
 OID1 = 'a' * 40
@@ -263,7 +261,6 @@ class Timeout(Base):
         junk = self.fake('cat >/dev/null\necho Good signature for anyone\nexit 0\n')
         arm = M.sign(self.payload, self.key)
         with env(QARGI_MARSHAL_KEYGEN=junk):
-            # find-principals prints nothing the signer matches
             self.assertFalse(M.verify(self.payload, arm, self.signers, 'alice@laptop')[0])
             with self.assertRaises(M.SignError):
                 M.sign(self.payload, self.key)
@@ -281,7 +278,7 @@ class Argv(Base):
             self.assertTrue(M.verify(self.payload, arm, self.signers, 'alice@laptop')[0])
         with open(log) as f:
             logged = f.read()
-        self.assertIn(os.path.abspath(self.key), logged)  # the path is passed, never the contents
+        self.assertIn(os.path.abspath(self.key), logged)
         for piece in secret:
             self.assertNotIn(piece, logged)
         self.assertNotIn(self.payload.decode(), logged)
@@ -299,7 +296,7 @@ class Signers(Base):
         self.assertFalse(M.signers_remove(self.signers, 'alice@laptop'))
         self.assertEqual([p for p, _, _ in M.signers_list(self.signers)], ['bob@desk'])
         self.assertEqual(M.signers_list(os.path.join(self.tmp, 'absent')), [])
-        self.assertEqual(os.listdir(os.path.dirname(self.signers)), ['proj.signers'])  # no temp file left behind
+        self.assertEqual(os.listdir(os.path.dirname(self.signers)), ['proj.signers'])
 
     def test_add_refuses_what_is_not_a_signer_line(self):
         key = M.signers_list(self.signers)[0][2]
@@ -311,7 +308,7 @@ class Signers(Base):
             with self.assertRaises(M.SignError, msg=repr(b)):
                 M.signers_add(self.signers, b)
         with self.assertRaises(M.SignError):
-            M.signers_add(self.signers, self.line)  # the principal is already there: remove it first
+            M.signers_add(self.signers, self.line)
         self.assertEqual(len(M.signers_list(self.signers)), 1)
 
     def test_remove_keeps_every_other_line(self):
@@ -321,6 +318,42 @@ class Signers(Base):
         M.signers_remove(self.signers, 'bob@desk')
         with open(self.signers) as f:
             self.assertEqual(f.read(), self.line + '\n# kept comment\n')
+
+    HIDDEN = ('\u2028', '\u2029', '\x85', '\x0b', '\x0c', '\x1c', '\x1d', '\x1e', '\r', '\n', '\t', '\x00', '\x7f', '\u202e', '\u00e9', "'")
+
+    def test_add_refuses_a_comment_that_can_hide_something(self):
+        for ns in (M.NS, 'qargi-suite-run/1'):
+            f = os.path.join(self.tmp, 'state', 'marshal', ns.replace('/', '-'))
+            k1, k2 = (M.keygen(os.path.join(self.tmp, n + ns.replace('/', '-')), n).split()[-1] for n in ('one', 'two'))
+            line, evil = ('%s namespaces="%s" ssh-ed25519 %s' % (p, ns, k) for p, k in (('hostb', k1), ('evil', k2)))
+            for c in self.HIDDEN:
+                for bad in (line + ' note' + c + evil, line + c + evil, line + ' note' + c, line + c, c + line):
+                    with self.assertRaises(M.SignError, msg=repr((ns, bad))):
+                        M.signers_add(f, bad, ns)
+            self.assertFalse(os.path.exists(f))
+            M.signers_add(f, line + ' the "second" host, room 4', ns)
+            self.assertEqual(M.signers_list(f, ns), [('hostb', 'ssh-ed25519', k1)])
+
+    def test_only_a_line_feed_ends_a_line_of_the_file(self):
+        ns = 'qargi-suite-run/1'
+        hidden = os.path.join(self.tmp, 'hidden')
+        k2 = M.keygen(hidden, 'evil').split()[-1]
+        k1 = M.signers_list(self.signers)[0][2]
+        for c in self.HIDDEN:
+            if c in '\n\x00':
+                continue
+            f = os.path.join(self.tmp, 'by-hand')
+            first = 'hostb namespaces="%s" ssh-ed25519 %s note%sevil namespaces="%s" ssh-ed25519 %s' % (ns, k1, c, ns, k2)
+            with open(f, 'w', encoding='utf-8', newline='') as fh:
+                fh.write(first + '\n')
+            self.assertEqual([p for p, _, _ in M.signers_list(f, ns)], ['hostb'], repr(c))
+            M.signers_add(f, 'hostc namespaces="%s" ssh-ed25519 %s' % (ns, k1), ns)
+            with open(f, encoding='utf-8', newline='') as fh:
+                self.assertEqual(fh.read().split('\n')[0], first, repr(c))
+            self.assertFalse(M.verify(self.payload, M.sign(self.payload, hidden, ns), f, 'evil', ns)[0], repr(c))
+            self.assertTrue(M.signers_remove(f, 'hostb', ns), repr(c))
+            with open(f, encoding='utf-8') as fh:
+                self.assertNotIn(k2, fh.read(), repr(c))
 
     def test_symlinked_signers_file_is_refused(self):
         link = os.path.join(self.tmp, 'link.signers')
@@ -347,10 +380,8 @@ BAD_NS = ('', '/', 'check-record//1', '/check-record/1', 'check-record/1/', 'Che
           'a' * 65, 'a/' * 32 + 'b', None, b'check-record/1', ['check-record/1'], 1)
 
 
+# spec check-record/1 sections 10 and 10.1, fixtures S04 and V13
 class CheckRecordNamespace(Base):
-    """The namespace check-record/1 (spec check-record/1, section 10): a '/' in a namespace, its own allowed signers lines, a payload cap of
-    1 MiB that is its alone, and signatures that never cross between it and qargi-marshal (fixtures S04 and V13)."""
-
     def setUp(self):
         super().setUp()
         self.crline = self.line.replace('namespaces="qargi-marshal"', 'namespaces="check-record/1"')
@@ -406,12 +437,10 @@ class CheckRecordNamespace(Base):
         check = M.sign(rec, self.key, CR)
         self.assertTrue(M.verify(rec, marshal, self.signers, 'alice@laptop')[0])
         self.assertTrue(M.verify(rec, check, self.crsigners, 'alice@laptop', CR)[0])
-        # each signers file names the key for its own namespace only (spec 10.1)
-        self.assertFalse(M.verify(rec, marshal, self.crsigners, 'alice@laptop', CR)[0])           # V13
+        self.assertFalse(M.verify(rec, marshal, self.crsigners, 'alice@laptop', CR)[0])
         self.assertFalse(M.verify(rec, check, self.signers, 'alice@laptop')[0])
         self.assertFalse(M.verify(rec, marshal, self.signers, 'alice@laptop', CR)[0])
         self.assertFalse(M.verify(rec, check, self.crsigners, 'alice@laptop')[0])
-        # the key listed for both namespaces: the signature's own namespace still decides
         both = os.path.join(self.tmp, 'both.signers')
         with open(both, 'w') as f:
             f.write(self.line.replace('namespaces="qargi-marshal"', 'namespaces="qargi-marshal,check-record/1"') + '\n')
@@ -471,15 +500,15 @@ class CheckRecordNamespace(Base):
     def test_signers_lines_are_per_namespace(self):
         mixed = os.path.join(self.tmp, 'mixed.signers')
         M.signers_add(mixed, self.line)
-        M.signers_add(mixed, self.crline, CR)   # the same principal, another namespace: not a duplicate
+        M.signers_add(mixed, self.crline, CR)
         self.assertEqual([p for p, _, _ in M.signers_list(mixed)], ['alice@laptop'])
         self.assertEqual([p for p, _, _ in M.signers_list(mixed, CR)], ['alice@laptop'])
         with self.assertRaises(M.SignError):
             M.signers_add(mixed, self.crline, CR)
         with self.assertRaises(M.SignError):
-            M.signers_add(self.crsigners, self.line, CR)     # a marshal line is not a check-record line
+            M.signers_add(self.crsigners, self.line, CR)
         with self.assertRaises(M.SignError):
-            M.signers_add(self.signers, self.crline)         # and the reverse
+            M.signers_add(self.signers, self.crline)
         for bad in (self.crline.replace('check-record/1', 'check-record/1,qargi-marshal'), self.crline.replace('check-record/1', 'check-record/*'),
                     self.crline.replace('check-record/1', 'check-record/1x'), self.crline.replace('"check-record/1"', 'check-record/1'),
                     self.crline.replace('ssh-ed25519', 'ssh-rsa'), self.crline + '\n' + self.crline):
@@ -489,6 +518,19 @@ class CheckRecordNamespace(Base):
         with open(mixed) as f:
             self.assertEqual(f.read(), self.line + '\n')
         self.assertFalse(M.signers_remove(mixed, 'alice@laptop', CR))
+
+    def test_lines_that_cannot_be_read_are_named(self):
+        key = self.line.split()[-1]
+        f = os.path.join(self.tmp, 'by-hand.signers')
+        bad = ['bob namespaces="qargi-marshal" ssh-ed25519 %s\tnote' % key, ' bob namespaces="qargi-marshal" ssh-ed25519 %s' % key, 'bob ssh-ed25519 %s' % key,
+               '* namespaces="qargi-marshal,check-record/1" ssh-ed25519 %s' % key, 'bob namespaces="qargi-marshal" ssh-ed25519 %s\x0b\u2028x' % key]
+        with open(f, 'w', encoding='utf-8') as h:
+            h.write('\n'.join([self.line, '', '  # note', self.crline] + bad) + '\n')
+        got = M.signers_unread(f)
+        self.assertEqual([n for n, _ in got], [5, 6, 7, 8, 9])
+        self.assertEqual(got[4][1], 'bob namespaces="qargi-marshal" ssh-ed25519 %s??x' % key)
+        self.assertEqual(M.signers_unread(self.signers), [])
+        self.assertEqual(M.signers_unread(os.path.join(self.tmp, 'absent')), [])
 
     def test_the_key_tool_gets_no_agent_and_no_caller_environment(self):
         log = os.path.join(self.tmp, 'env.log')
@@ -501,7 +543,7 @@ class CheckRecordNamespace(Base):
             self.assertTrue(M.verify(rec, arm, self.crsigners, 'alice@laptop', CR)[0])
         self.assertNotIn('SSH_AUTH_SOCK', names)
         self.assertNotIn('SSH_AGENT_PID', names)
-        self.assertTrue(set(names) <= {'PATH', 'LANG', 'LC_ALL', 'PWD', 'SHLVL', '_', 'OLDPWD'}, names)  # what sh adds of its own
+        self.assertTrue(set(names) <= {'PATH', 'LANG', 'LC_ALL', 'PWD', 'SHLVL', '_', 'OLDPWD'}, names)
 
 
 SKFORGE = os.path.join(HERE, 'conformance', 'check-record', 'skforge.py')
@@ -515,19 +557,15 @@ def slurp(path):
 
 
 def forge_pub(kind):
-    """The test-only sk public key of the conformance forger as a signers line takes it: TYPE-NAME BASE64."""
     return subprocess.run([sys.executable, '-I', SKFORGE, 'pub', kind, APP], capture_output=True, check=True, timeout=60).stdout.decode().strip()
 
 
 def forge_sig(kind, ns, flags, payload):
-    """The armored SSH signature of `payload` that a security key of that kind would make, with the flags it reports (not made by marshal_sign)."""
     return subprocess.run([sys.executable, '-I', SKFORGE, 'sign', kind, APP, ns, str(flags), '7'], input=payload, capture_output=True, check=True,
                           timeout=60).stdout.decode()
 
 
 def sk_key_file(directory, name, kind, publine):
-    """An OpenSSH private key file of the sk key PUBLINE (of SK_TYPES KIND), as ssh-keygen -t ed25519-sk writes one: the harness of the owner-signature
-    tests makes it (tests/owner_sig_harness.py sk_stub); no device can use it."""
     os.makedirs(directory, exist_ok=True)
     return H.sk_stub(directory, name, {'type': dict(SK_TYPES)[kind], 'public': publine, 'application': APP})
 
@@ -538,11 +576,6 @@ def armored(raw):
 
 
 class SecurityKeys(Base):
-    """The automated signer is a software ssh-ed25519 key and nothing else: a security-key (sk) line is no signers line, a signature that names an sk key or
-    algorithm is never good (also when OpenSSH says it is and the signers file lists the key), a key file that is an sk key is never handed to the key tool,
-    and the key tool is never trusted to have made an ed25519 key or signature. A touch cannot be given on every record: only the owner's keys are sk keys
-    (lib/owner_sig.py), and those never reach this module. The sk keys here are the conformance suite's test-only ones (tests/conformance/check-record/skforge.py)."""
-
     def setUp(self):
         super().setUp()
         self.skpub = {kind: forge_pub(kind) for kind, _ in SK_TYPES}
@@ -627,7 +660,7 @@ class SecurityKeys(Base):
             with open(path, 'rb') as f:
                 text = f.read()
             self.assertEqual(M.private_key_type(text), name)
-        lines = text.split(b'\n')                                                    # the sk stub of the last kind, changed
+        lines = text.split(b'\n')
         for junk in (b'', b'junk', text.replace(b'OPENSSH', b'RSA'), b'\n'.join([lines[0], b'!!!!'] + lines[-2:]), b'\n'.join([lines[0], b'AAAA'] + lines[-2:]),
                      b'\n'.join(lines[:2] + lines[-2:]), b'\n'.join(lines[:-2]), text.replace(lines[1][:8], b'')):
             self.assertIsNone(M.private_key_type(junk), junk)
@@ -698,13 +731,11 @@ class SecurityKeys(Base):
 
 
 class HighWater(unittest.TestCase):
-    """The accepted high-water mark: {name: [rev, oid]}. Ancestry is the caller's git question, injected here."""
-
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix='hwm.')
         self.addCleanup(shutil.rmtree, self.tmp, True)
         self.path = os.path.join(self.tmp, 'features', '.accepted-proj.json')
-        self.edges = {(OID1, OID2), (OID2, OID3), (OID1, OID3)}  # ancestor -> descendant
+        self.edges = {(OID1, OID2), (OID2, OID3), (OID1, OID3)}
 
     def anc(self, a, b):
         return (a, b) in self.edges
@@ -726,9 +757,9 @@ class HighWater(unittest.TestCase):
 
     def test_fine_path(self):
         M.hw_record(self.path, 'feat', 2, OID2)
-        self.assertEqual(self.check(2, OID2), (True, ''))   # the same record again
-        self.assertEqual(self.check(3, OID3), (True, ''))   # a later rev on top of it
-        self.assertEqual(self.check(5, OID3), (True, ''))   # skipped revs are fine: the lead was away
+        self.assertEqual(self.check(2, OID2), (True, ''))
+        self.assertEqual(self.check(3, OID3), (True, ''))
+        self.assertEqual(self.check(5, OID3), (True, ''))
 
     def test_lower_rev_is_a_rollback(self):
         M.hw_record(self.path, 'feat', 4, OID3)
@@ -824,9 +855,6 @@ class HighWater(unittest.TestCase):
 
 
 class Writer(unittest.TestCase):
-    """The writer of the signers file and the marks: a temporary file .qargi-*.tmp in the file's directory, and the owner, group, mode and
-    access ACL of the file it replaces kept (release_layout.keep_metadata); one it cannot keep refuses the write before anything is replaced."""
-
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix='wr.')
         self.addCleanup(shutil.rmtree, self.tmp, True)
@@ -868,8 +896,6 @@ class Writer(unittest.TestCase):
 
 
 class Cli(unittest.TestCase):
-    """python3 -I lib/marshal_sign.py ...: what the shell calls."""
-
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix='signcli.')
         self.addCleanup(shutil.rmtree, self.tmp, True)
@@ -917,7 +943,7 @@ class Cli(unittest.TestCase):
         crline = out.decode().strip().replace('namespaces="qargi-marshal"', 'namespaces="check-record/1"')
         trust = os.path.join(self.tmp, 'allowed_signers')
         self.assertEqual(self.run_cli('signers', 'add', '--file', trust, '--line', crline, '--ns', CR)[:3:2], (0, ''))
-        self.assertEqual(self.run_cli('signers', 'add', '--file', trust, '--line', crline)[0], 2)   # not a qargi-marshal line
+        self.assertEqual(self.run_cli('signers', 'add', '--file', trust, '--line', crline)[0], 2)
         self.assertEqual(self.run_cli('signers', 'list', '--file', trust)[1], b'')
         rc, out, _ = self.run_cli('signers', 'list', '--file', trust, '--ns', CR)
         self.assertEqual((rc, out.decode().split()[0]), (0, 'alice@laptop'))
@@ -928,7 +954,7 @@ class Cli(unittest.TestCase):
         sig = os.path.join(self.tmp, 'sig')
         with open(sig, 'wb') as f:
             f.write(arm)
-        self.assertEqual(M.verify(rec, arm, trust, 'alice@laptop', CR), (True, ''))   # the whole record was signed, not a cut of it
+        self.assertEqual(M.verify(rec, arm, trust, 'alice@laptop', CR), (True, ''))
         self.assertEqual(self.run_cli('verify', '--signers', trust, '--principal', 'alice@laptop', '--sig', sig, '--ns', CR, stdin=rec)[:3:2], (0, ''))
         self.assertEqual(self.run_cli('verify', '--signers', trust, '--principal', 'alice@laptop', '--sig', sig, stdin=rec)[0], 1)
         self.assertEqual(self.run_cli('verify', '--signers', trust, '--principal', 'alice@laptop', '--sig', sig, '--ns', CR, stdin=rec + b' ')[0], 1)

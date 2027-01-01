@@ -1,53 +1,7 @@
 #!/usr/bin/env python3
-"""The exclude line of each file qargi writes in a checkout. Standard library only.
-
-Every qargi writer of a file or link in a checkout (the link engine, lib/linker.py, for packs link and project link; agent add, rename,
-refresh and remove in lib/agent.sh; install.sh --project) hides it from git with its own line of the repository's exclude file, and
-takes that line out again when it removes the file. This module is the one place that line is made, written and removed:
-
-  the file   the one git reads for the checkout, info/exclude in the repository's common git directory, so a linked worktree writes
-             the file of its repository (the one every worktree reads), not a file of its own. The common directory is taken only once
-             the work tree's own registration confirms it (see locate), info/ is opened from it without following a link, and the file
-             is read, written and renamed relative to that directory's descriptor: a link at info/ or at the file is refused
-  the line   the path relative to the top of the checkout, anchored with a leading / and escaped: \\, *, ? and [ get a backslash, and so
-             do the trailing spaces git would otherwise drop, so the line matches that one path and no other. A path with a control
-             character, an empty, . or .. part, or a first part .git has no line (a caller defect, ValueError). With core.ignoreCase
-             true git matches the line regardless of case: a line is then refused (a failure, nothing written) while another case
-             variant of the path, or of a directory on its way, exists in the work tree, as it would hide that one too. A .gitignore
-             of the work tree that negates the line still shows the path: git reads those after the exclude file
-  add        the missing lines are appended; every other line of the file stays as it is, byte for byte, and a line already there is
-             not written twice (a second add changes nothing, not even the file's time)
-  remove     every line equal to one of the paths' lines goes, unless the path is there in another work tree of the repository (all
-             of them read the one file: a link another worktree still has keeps the line it needs); the rest stays as it is. The
-             decision is made under the file's lock, from the worktree list git keeps
-  restore    a writer whose act failed with nothing changed puts the file back to the exact bytes it had before its edit (order,
-             duplicates, a missing last newline), when no one else wrote the file since; otherwise it takes out only the lines it added
-  tracked    a path the repository tracks (the path itself, or a file below it) cannot be hidden: add refuses it with
-             checkout-tracked-conflict (exit 1) before anything is written, and so does check, which a writer calls before it writes
-             the file itself
-
-The file is locked while it is read and rewritten: an exclusive flock on the open file, taken again when another writer replaced the
-file while this one waited, and the new text goes to a temporary file beside it that is renamed over it, so a reader sees the old file
-or the new one, never half of it. The file is never opened through a symbolic link, and one that is not a regular file is refused.
-
-Not a repository and a failure are told apart: a directory git confirms is in no work tree has no exclude file (check, add and remove do
-nothing there), while a work tree whose git directory cannot be resolved or confirmed, or whose info/ or exclude file is unsafe, is a
-failure (exit 1) and nothing is written.
-
-  checkout_exclude.py line REL...                                 the line of each path, one per line
-  checkout_exclude.py file CHECKOUT                               the exclude file git reads for CHECKOUT, once its git directory is
-                                                                  confirmed and info/ and the file are safe to write (nothing is
-                                                                  written); exit 3 when CHECKOUT is in no git work tree, 1 on a failure
-  checkout_exclude.py check [--verb V] [--project P] CHECKOUT REL...   refuses (exit 1) when the repository tracks one of the paths
-  checkout_exclude.py add [--verb V] [--project P] CHECKOUT REL...     the same check, then the missing lines
-  checkout_exclude.py remove [--if-gone] CHECKOUT REL...          the lines of the paths go; with --if-gone only those of paths that are
-                                                                  not there (a writer that removed its files first)
-
-CHECKOUT is a directory of a work tree (its top, or a directory below it) and each REL a path relative to it; the line is anchored at
-the top, so it carries the directory's own path below the top (`line` takes REL relative to the top). Outside a git work tree check, add
-and remove do nothing (exit 0): there is no repository to keep the file out of. A failure (a file that cannot be read or written, a lock
-another writer holds for longer than LOCK_WAIT seconds) is exit 1 with the reason and nothing written; a usage error exit 2. Library use:
-has_line, line_of, locate, exclude_file, lines_of, tracked, check, add, remove and edit."""
+"""The exclude line of each file qargi writes in a checkout: the one place it is made, written and removed.
+checkout_exclude.py line REL... | file CHECKOUT | check|add [--verb V] [--project P] CHECKOUT REL... | remove [--if-gone] CHECKOUT REL...
+Outside a git work tree check, add and remove do nothing (exit 0) and file exits 3; a failure is exit 1 with nothing written, a usage error 2."""
 import errno
 import fcntl
 import os
@@ -58,16 +12,20 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import refusal  # noqa: E402
+import refusal
 
-LOCK_WAIT = 10                      # seconds a writer waits for another one to finish with the file
-MAX_BYTES = 4 << 20                 # an exclude file is read up to this size
+LOCK_WAIT = 10                      # seconds a writer waits for another one
+MAX_BYTES = 4 << 20
 CTRL_RE = re.compile(r"[\x00-\x1f\x7f]")
-SPECIAL = "\\*?["                   # the characters of a pattern that a backslash makes literal
+SPECIAL = "\\*?["
 
 
 class Failure(Exception):
-    """The file could not be read, locked or written: nothing was written."""
+    """No line was written. `readonly`: the file or its directory cannot be written here."""
+
+    def __init__(self, text, readonly=False):
+        super().__init__(text)
+        self.readonly = readonly
 
 
 def _env():
@@ -79,7 +37,6 @@ def _env():
 
 
 def run(checkout, *args):
-    """(exit status, stdout bytes, stderr bytes) of a git command in checkout, with no repository override from the environment."""
     try:
         r = subprocess.run(["git", "-c", "core.fsmonitor=false", "-C", checkout] + list(args), capture_output=True,
                            stdin=subprocess.DEVNULL, env=_env())
@@ -89,13 +46,12 @@ def run(checkout, *args):
 
 
 def git(checkout, *args):
-    """(exit status, stdout bytes) of a git command in checkout."""
     rc, out, _ = run(checkout, *args)
     return rc, out
 
 
 def parts_of(rel):
-    """The parts of rel, a path relative to the top of a checkout; ValueError for a path that has no line."""
+    """ValueError for a path that has no line."""
     if not isinstance(rel, str) or not rel or rel.startswith("/") or CTRL_RE.search(rel):
         raise ValueError("not a path relative to the checkout: %r" % (rel,))
     parts = rel.split("/")
@@ -105,8 +61,6 @@ def parts_of(rel):
 
 
 def has_line(rel):
-    """True when rel is a path that has a line (see parts_of): a writer hides only those, and a name with a control character in it
-    (a stale link a caller removes, say) is left out."""
     try:
         parts_of(rel)
     except ValueError:
@@ -115,7 +69,6 @@ def has_line(rel):
 
 
 def line_of(rel):
-    """The anchored, escaped line that matches the path rel and nothing else."""
     parts_of(rel)
     body = "".join("\\" + c if c in SPECIAL else c for c in rel)
     tail = len(body) - len(body.rstrip(" "))
@@ -125,8 +78,7 @@ def line_of(rel):
 
 
 class Where(str):
-    """The exclude file of a work tree: its path (a str, for messages) with what opening it safely needs: the top of the work tree, the
-    confirmed common git directory and the path of the caller's directory below the top ("" at the top, else ending in /)."""
+    """The path of the exclude file (a str) with what opening it safely needs; prefix is the caller's directory below the top, "" or ending in /."""
 
     def __new__(cls, path, top, common, prefix):
         w = str.__new__(cls, path)
@@ -135,8 +87,7 @@ class Where(str):
 
 
 def _one_path(checkout, what, *args):
-    """The one path a git query prints, read whole: a path with a newline or a NUL in it cannot be told from git's own separators, so it
-    is a failure, never cut (splitting on line breaks would also cut at the other line separators a file name may hold)."""
+    """Read whole, never split: a newline in a path cannot be told from git's own separators, so it is a Failure."""
     rc, out, err = run(checkout, *args)
     if rc != 0:
         raise Failure("git cannot tell the %s of %s: %s" % (what, checkout, os.fsdecode(err).strip().splitlines()[-1:] or "no reason given"))
@@ -151,9 +102,7 @@ def _read_small(path):
 
 
 def _confirm(top, gitdir, common):
-    """Refuse (Failure) a git directory the work tree at top does not own: top/.git is the directory itself (the main work tree), or a
-    file naming gitdir, which then either is a worktree its common directory registers (common/worktrees/NAME, whose gitdir file names
-    top/.git back) or records top as its core.worktree. A link at top/.git is refused."""
+    """Refuse (Failure) a git directory that the work tree at top does not own: its own .git, a worktree registered both ways, or a core.worktree that names top."""
     dotgit = os.path.join(top, ".git")
     try:
         st = os.lstat(dotgit)
@@ -187,9 +136,7 @@ def _confirm(top, gitdir, common):
 
 
 def locate(checkout):
-    """The Where of the work tree checkout is in, or None when git confirms checkout is in no work tree. Any other doubt is a Failure: git
-    cannot be asked, checkout is inside a git directory, a reported path cannot be read whole, or the work tree's registration does not
-    confirm the git directory (_confirm)."""
+    """None only when git confirms that checkout is in no work tree; any other doubt is a Failure."""
     rc, out, err = run(checkout, "rev-parse", "--is-inside-work-tree")
     if rc != 0:
         if b"not a git repository" in err:
@@ -209,7 +156,6 @@ def locate(checkout):
 
 
 def exclude_file(checkout):
-    """The absolute path of the exclude file git reads for checkout, or None when checkout is in no git work tree."""
     return locate(checkout)
 
 
@@ -217,7 +163,7 @@ DIRFLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
 
 
 def _walk(path):
-    """A descriptor of the directory path (absolute, already free of links), opened one component at a time without following one."""
+    """One component at a time, so that no link is followed."""
     fd = os.open("/", DIRFLAGS)
     try:
         for part in [p for p in path.split("/") if p]:
@@ -231,7 +177,7 @@ def _walk(path):
 
 
 def _info(where, create):
-    """A descriptor of info/ in the common git directory, opened without following a link (made when create), or None when it is absent."""
+    """None when it is absent and not create. No link is followed."""
     try:
         cfd = _walk(where.common)
     except OSError as e:
@@ -253,8 +199,7 @@ def _info(where, create):
 
 
 def preflight(where):
-    """Refuse (Failure) an exclude file that could not be written safely, writing nothing: info/ or the file is a link or of the wrong
-    type. Absent ones are fine (add makes them)."""
+    """Refuse (Failure) an exclude file that could not be written safely, writing nothing. Absent is fine."""
     try:
         dfd = _info(where, create=False)
     except OSError as e:
@@ -274,9 +219,7 @@ def preflight(where):
 
 
 def tracked(checkout, rels):
-    """The paths of rels (relative to checkout) the repository tracks, the path itself or a file below it, in the order given. A path is
-    any relative one without a NUL, .. or an empty part, control characters allowed: git is asked whether it tracks it, whether or not
-    the path has a line."""
+    """The paths of rels that the repository tracks, themselves or a file below them; control characters are allowed."""
     if not rels:
         return []
     for r in rels:
@@ -290,7 +233,6 @@ def tracked(checkout, rels):
 
 
 def refuse_tracked(path, verb=None, project=None):
-    """Print checkout-tracked-conflict for path and exit with its status."""
     pairs = [("path", path)]
     if verb and refusal.VERB_RE.fullmatch(verb) and len(verb) <= 80:
         pairs.insert(0, ("verb", verb))
@@ -298,8 +240,7 @@ def refuse_tracked(path, verb=None, project=None):
 
 
 def check(checkout, rels, verb=None, project=None):
-    """Refuse (exit) when the repository tracks one of rels, whatever their names (a name with no line is asked about too); nothing is
-    written either way."""
+    """A name that has no line is asked about too."""
     rels = list(rels)
     if not rels or locate(checkout) is None:
         return
@@ -309,8 +250,7 @@ def check(checkout, rels, verb=None, project=None):
 
 
 def _open_locked(dfd, label, create):
-    """A descriptor of the file exclude in the directory dfd, open and locked, or None when it is absent and create is false. Taken again
-    when the file was replaced while this writer waited for the lock (a rename by another writer)."""
+    """None when it is absent and create is false. Taken again when another writer renamed a new file into place during the wait."""
     deadline = time.monotonic() + LOCK_WAIT
     flags = os.O_RDWR | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK | (os.O_CREAT if create else 0)
     while True:
@@ -361,7 +301,6 @@ def _read(fd, label):
 
 
 def _replace(dfd, fd, data):
-    """Write data to a temporary file beside the exclude file (in the directory dfd) and rename it over it; the mode of the file stays."""
     mode = stat.S_IMODE(os.fstat(fd).st_mode)
     tmp = ".exclude.qargi-tmp.%d" % os.getpid()
     tfd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, mode, dir_fd=dfd)
@@ -384,7 +323,7 @@ def _replace(dfd, fd, data):
 
 
 def path_of(line):
-    """The path, relative to the top of the work tree, that a line made by line_of matches: the inverse of line_of."""
+    """The inverse of line_of."""
     out, i, body = [], 0, line[1:] if line.startswith("/") else line
     while i < len(body):
         if body[i] == "\\" and i + 1 < len(body):
@@ -395,7 +334,6 @@ def path_of(line):
 
 
 def other_trees(where):
-    """The tops of the other work trees of where's repository (git worktree list), read whole."""
     rc, out, _ = run(where.top, "worktree", "list", "--porcelain", "-z")
     if rc != 0:
         raise Failure("git cannot list the work trees of %s" % where.top)
@@ -404,14 +342,14 @@ def other_trees(where):
 
 
 class Change:
-    """What one edit did: the lines added and removed, and the file's bytes before and after (None: the file was not there)."""
+    """data before and after; None: no file was read or made. A file that the edit made counts as empty before."""
 
     def __init__(self, added=(), removed=(), before=None, after=None):
         self.added, self.removed, self.before, self.after = list(added), list(removed), before, after
 
 
 def _locked(where, create, act):
-    """Run act(dfd, fd, data) under the exclude file's lock; None when the file (or info/) is absent and create is false."""
+    """None when the file (or info/) is absent and create is false."""
     try:
         dfd = _info(where, create=create)
         if dfd is None:
@@ -427,18 +365,35 @@ def _locked(where, create, act):
         finally:
             os.close(dfd)
     except OSError as e:
-        raise Failure("cannot change %s: %s" % (where, e.strerror or e))
+        raise Failure("cannot change %s: %s" % (where, e.strerror or e), e.errno in (errno.EROFS, errno.EACCES, errno.EPERM))
+
+
+def _peek(where):
+    """Without the lock: a writer renames a whole file into place. None when absent or unreadable this way; the locked edit then says why."""
+    fd = None
+    try:
+        dfd = _info(where, create=False)
+        if dfd is None:
+            return None
+        try:
+            fd = os.open("exclude", os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK, dir_fd=dfd)
+        finally:
+            os.close(dfd)
+        return _read(fd, where) if stat.S_ISREG(os.fstat(fd).st_mode) else None
+    except OSError:
+        return None
+    finally:
+        if fd is not None:
+            os.close(fd)
 
 
 def ignore_case(where):
-    """True when git matches the work tree's ignore rules regardless of case (core.ignoreCase)."""
     rc, out, _ = run(where.top, "config", "--type=bool", "--get", "core.ignorecase")
     return rc == 0 and out.strip() == b"true"
 
 
 def case_check(where, lines):
-    """Refuse (Failure) a line that would hide another case variant of its path: with core.ignoreCase true, a name at any level of the
-    path that differs from the path's own name by case only."""
+    """Refuse (Failure) a line that, with core.ignoreCase true, would hide another case variant of its path."""
     if not lines or not ignore_case(where):
         return
     for line in lines:
@@ -455,10 +410,9 @@ def case_check(where, lines):
             d = os.path.join(d, part)
 
 
-def edit_tx(where, add=(), remove=()):
-    """Append the lines of add that are missing and drop every line equal to one of remove, in the exclude file of where (a Where), under
-    its lock; a line whose path is there in another work tree of the repository is not dropped. The Change, with the bytes before and
-    after; the file is rewritten only when it changes."""
+def edit_tx(where, add=(), remove=(), passing=()):
+    """A line whose path is there in another work tree of the repository is not dropped: they share the file.
+`passing`: lines of add for names that live only while the caller runs, done without where the file cannot be written."""
     add = [a for a in dict.fromkeys(add) if a not in set(remove)]
     if not add and not remove:
         return Change()
@@ -484,19 +438,29 @@ def edit_tx(where, add=(), remove=()):
         _replace(dfd, fd, text)
         return Change(new, list(dict.fromkeys(gone)), data, text)
 
-    return _locked(where, bool(add), act) or Change()
+    seen = _peek(where)
+    have = set((seen or b"").split(b"\n"))
+    missing = [a for a in add if os.fsencode(a) not in have]
+    if seen is not None and not missing and not any(os.fsencode(r) in have for r in remove):
+        return Change(before=seen, after=seen)
+    try:
+        return _locked(where, bool(add), act) or Change()
+    except Failure as e:
+        lasting = [a for a in missing if a not in set(passing)]
+        if e.readonly and lasting:
+            raise Failure("%s; it lacks these lines, to be added where it can be written: %s" % (e, ", ".join(lasting)), True)
+        if e.readonly and missing and not remove:
+            return Change(before=seen, after=seen)
+        raise
 
 
 def edit(where, add=(), remove=()):
-    """edit_tx as (added, removed)."""
     c = edit_tx(where, add, remove)
     return c.added, c.removed
 
 
 def restore(where, change):
-    """Undo change, under the lock: the exact bytes from before it when the file still holds what change wrote (True); otherwise, as
-    someone else wrote it since, only the lines change added come out (False). An exclude file change made was absent before is left
-    empty rather than removed."""
+    """True: the exact bytes from before. False: someone else wrote the file since, so only the lines change added come out."""
     if not change.added and not change.removed:
         return True
 
@@ -515,8 +479,7 @@ def restore(where, change):
 
 
 def lines_of(checkout, rels):
-    """(exclude file, [the line of each path]) for paths relative to checkout, or (None, []) when checkout is not in a git work tree. The
-    lines are anchored at the top of the work tree, so a path below a subdirectory of it carries that subdirectory."""
+    """(None, []) outside a git work tree. The lines are anchored at the top, so they carry the path of checkout below it."""
     rels = list(rels)
     for r in rels:
         parts_of(r)
@@ -527,8 +490,7 @@ def lines_of(checkout, rels):
 
 
 def add(checkout, rels, verb=None, project=None):
-    """Refuse a path the repository tracks (exit), then append the missing lines. (exclude file, lines added); (None, []) outside a
-    work tree."""
+    """(exclude file, lines added), or (None, []) outside a work tree; exits for a tracked path."""
     rels = list(rels)
     path, lines = lines_of(checkout, rels)
     if path is None:
@@ -540,8 +502,7 @@ def add(checkout, rels, verb=None, project=None):
 
 
 def remove(checkout, rels, if_gone=False):
-    """Drop the lines of rels; with if_gone only of those that are not there in checkout. (exclude file, lines removed); (None, [])
-    outside a work tree."""
+    """(exclude file, lines removed), or (None, []) outside a work tree; if_gone: only of paths that are not there."""
     rels = list(rels)
     if if_gone:
         rels = [r for r in rels if not os.path.lexists(os.path.join(checkout, r))]

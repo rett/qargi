@@ -19,7 +19,7 @@ qargi: refused [plan-stale] ...
 lines only; in `detail` it is a digest of 12 hex digits. A list prints three items and `+N`. The line stays under 4 KiB. The object names
 its document with `schema` (an integer, 1; equal to the number in the prefix) and `kind` (`qargi-refusal`), its last two keys; a new field
 after them keeps the integer. `exit` is the exit status of the process: 1 for a refusal, 2 for a guard's deny, a verb that does not
-apply or an owner signature asked outside the owner's own session (the class `owner-context`), 3 for a remote of the shared records that
+apply, an owner signature asked outside the owner's own session (the class `owner-context`) or a PATH that reaches the files of a task (the class `path-lookup`), 3 for a remote of the shared records that
 could not be asked (the class `marshal-remote`), for a push request whose remote the relay could not ask (the class `seat-push`)
 and for a local run that finds no native program to start for a runtime's command (the class `runtime-lookup`),
 77 for a refusal of the lead seat. `notice`
@@ -54,8 +54,14 @@ compares them with that page.
 | [`import-path-form`](#import-path-form) | acquisition | 1 | live | The path of a pack in its source is relative and stays inside the source |
 | [`import-tree-entry`](#import-tree-entry) | acquisition | 1 | live | A source holds only regular files and directories |
 | [`import-too-large`](#import-too-large) | acquisition | 1 | live | A source stays within the limits of a pack |
-| [`approval-missing`](#approval-missing) | approval | 1 | planned | An apply that the owner must approve is given the owner's own words with --approved |
+| [`always-ask`](#always-ask) | approval | 1 | live | A verb of the owner's rule always_ask runs only with the owner's words |
+| [`approval-missing`](#approval-missing) | approval | 1 | live | An apply that the owner must approve is given the owner's own words with --approved |
 | [`approval-inside-run`](#approval-inside-run) | approval | 1 | planned | A member run, or a verb called inside an approved apply, never gives --approved |
+| [`finish-needs-review`](#finish-needs-review) | approval | 1 | live | feature finish needs a sign-off of exactly the head it merges, or the owner's words for a finish without a review |
+| [`finish-needs-words`](#finish-needs-words) | approval | 1 | live | feature finish goes without the owner's words only when all of its conditions hold |
+| [`upgrade-needs-words`](#upgrade-needs-words) | approval | 1 | live | An upgrade goes without the owner's words only when all of its conditions hold |
+| [`upgrade-rules-unread`](#upgrade-rules-unread) | approval | 1 | live | While the owner's rules are not understood as a whole, qargi is upgraded only to a signed tag |
+| [`upgrade-unsigned`](#upgrade-unsigned) | approval | 1 | live | With the owner's rule upgrade_signed set to required, qargi is upgraded only to a signed tag |
 | [`capability-unknown`](#capability-unknown) | capability | 1 | live | A capability verb names a capability that the records of its project hold |
 | [`capability-state`](#capability-state) | capability | 1 | live | A capability verb runs only in the states it applies to |
 | [`capability-action`](#capability-action) | capability | 1 | live | A capability decision takes an action its candidate allows, and a brief follows a decision to author |
@@ -72,7 +78,19 @@ compares them with that page.
 | [`draft-policy`](#draft-policy) | draft | 1 | live | Every policy of a tool draft is always_ask |
 | [`draft-not-mergeable`](#draft-not-mergeable) | draft | 1 | live | A branch that adds a path under .qargi-drafts/ is not merged |
 | [`feature-runs-open`](#feature-runs-open) | feature | 1 | live | A feature is finished when none of its runs is open |
+| [`join-too-many`](#join-too-many) | feature | 1 | live | A join feature holds two features at most |
+| [`join-member-moved`](#join-member-moved) | feature | 1 | live | A join is finished only while the head of each member feature is inside it |
+| [`join-other-feature`](#join-other-feature) | feature | 1 | live | A join holds the work of its members and of no other feature, and no member is a join itself |
+| [`signoff-behind-develop`](#signoff-behind-develop) | feature | 1 | live | A feature is reviewed when it holds develop |
+| [`signoff-revised`](#signoff-revised) | feature | 1 | live | A review that says revise stands for its head |
+| [`signoff-disputed`](#signoff-disputed) | feature | 1 | live | An accept does not outweigh a review of the same head that says revise or may say it |
+| [`signoff-history-damaged`](#signoff-history-damaged) | feature | 1 | live | A sign-off counts only beside a history that can be read whole |
+| [`signoff-not-taken`](#signoff-not-taken) | feature | 1 | live | A sign-off is written only for a whole review of exactly this head |
 | [`feature-merge-unverified`](#feature-merge-unverified) | feature | 1 | live | A task branch is merged into a feature only when each of its runs passed local verify |
+| [`task-check-missing`](#task-check-missing) | feature | 1 | live | The work of a task is merged only after its task check passed on it |
+| [`task-check-failed`](#task-check-failed) | feature | 1 | live | The work of a task whose check failed is not merged |
+| [`task-check-kept`](#task-check-kept) | feature | 1 | live | A task check that failed is not replaced by another one for the same content |
+| [`review-merge-behind`](#review-merge-behind) | feature | 1 | live | A task is merged into the one branch of a plain project only while that branch stands where the checked work begins |
 | [`merge-tree-unexpected`](#merge-tree-unexpected) | feature | 1 | live | A merge given --expect-tree moves a ref only when the merge has that tree |
 | [`finish-tree-unverified`](#finish-tree-unverified) | feature | 1 | live | feature finish moves develop only to a merge whose tree is the tree the whole suite passed on |
 | [`finish-suite-unproven`](#finish-suite-unproven) | feature | 1 | live | feature finish takes its steps only on one whole-suite record that is a pass at the feature head it merges |
@@ -80,8 +98,37 @@ compares them with that page.
 | [`finish-head-replaced`](#finish-head-replaced) | feature | 1 | live | feature finish takes its steps only for a feature head that has no replace ref |
 | [`finish-graft-file`](#finish-graft-file) | feature | 1 | live | feature finish takes its steps only in a repository that has no graft file |
 | [`finish-secret-scan`](#finish-secret-scan) | feature | 1 | live | feature finish and release finish push or move a branch only when the secret scan of exactly the commits they put on it passes |
-| [`push-secret-scan`](#push-secret-scan) | feature | 1 | live | a verb that pushes commits to origin outside a finish (release push and release fix --push, release site, and feature start, merge and sync under branches.push_features) pushes only when the secret scan of what the push sends passes |
-| [`verify-tree-unknown`](#verify-tree-unknown) | feature | 1 | live | feature verify and release verify run the suite and record a result only on a checkout whose tree they established |
+| [`finish-trailer-rejected`](#finish-trailer-rejected) | feature | 1 | live | With review.trailer_policy reject, a commit that carries a refused attribution line does not reach a long-lived branch through a finish |
+| [`push-secret-scan`](#push-secret-scan) | feature | 1 | live | a verb that pushes commits to origin outside a finish (release push and release fix --push, release site, and feature start, merge and sync under branches.push_features) or writes a request for such a push (push-request feature and develop) goes on only when the secret scan of what the push sends passes |
+| [`verify-tree-unknown`](#verify-tree-unknown) | feature | 1 | live | feature verify, release verify and suite run --at run their command and record its result (a record of the branch, a line of the history) only on a checkout whose tree they established |
+| [`verify-not-finishable`](#verify-not-finishable) | feature | 1 | live | feature verify starts a whole-suite run only on a head that feature finish would take today, apart from what the run itself decides, unless the run is a deliberate checkpoint (--checkpoint) |
+| [`remote-verify-unreachable`](#remote-verify-unreachable) | feature | 1 | live | feature verify --on DEST goes on only with an answer of qargi suite serve on the other host |
+| [`remote-verify-refused`](#remote-verify-refused) | feature | 1 | live | feature verify --on DEST takes no result from a host that refused the request |
+| [`remote-verify-host-unknown`](#remote-verify-host-unknown) | feature | 1 | live | A whole-suite run is asked only of a host whose answer names a key the owner accepted; that it holds the key shows in the signature of the result |
+| [`remote-verify-differs`](#remote-verify-differs) | feature | 1 | live | A whole-suite run on another host counts only when that host has the same project, test command, verify.environment, qargi and doctor lines as this one |
+| [`remote-verify-no-reference`](#remote-verify-no-reference) | feature | 1 | live | A pass from another host is taken only when this host knows, from a whole-suite pass of its own on develop, which lines it leaves out itself |
+| [`remote-verify-skips`](#remote-verify-skips) | feature | 1 | live | A pass from another host counts only when it left out nothing that this host runs, and says so in a complete list |
+| [`remote-verdict-invalid`](#remote-verdict-invalid) | feature | 1 | live | A result from another host is taken only when it is the signed result of exactly the commit, tree, command and verify.environment that this host asked for |
+| [`finish-remote-unproven`](#finish-remote-unproven) | feature | 1 | live | feature finish takes a pass from another host only while its record says what was signed there and the owner still accepts the key |
+| [`push-request-unset`](#push-request-unset) | feature | 1 | live | a push request needs the project answer push_request, with mailbox, project and role |
+| [`push-request-shape`](#push-request-shape) | feature | 1 | live | a push request is written only for commits that the program outside takes by the form |
+| [`push-request-no-finish`](#push-request-no-finish) | feature | 1 | live | a push of develop is requested only for a merge that feature finish put on the ref of the merges on their way |
+| [`push-request-final`](#push-request-final) | feature | 1 | live | a commit whose answer cannot change is not requested again |
+| [`push-request-suite`](#push-request-suite) | feature | 1 | live | a push request needs the whole-suite result that feature finish needs |
+| [`push-request-open`](#push-request-open) | feature | 1 | live | one push request is open at a time |
+| [`push-request-unclear`](#push-request-unclear) | feature | 1 | live | after an unclear answer nothing is sent, of whatever branch, before a person has looked |
+| [`push-request-branch`](#push-request-branch) | feature | 1 | live | the request branch holds requests only and is never checked out |
+| [`push-request-mailbox`](#push-request-mailbox) | feature | 1 | live | a push request is sent only when the answers can be read |
+| [`push-request-record`](#push-request-record) | feature | 1 | live | a kept push request is sent again byte for byte |
+| [`push-request-none`](#push-request-none) | feature | 1 | live | qargi push-request answer and looked are about a request that was made here |
+| [`finish-request-record`](#finish-request-record) | feature | 1 | live | a finish that waits for origin is gone on with from its record, or not at all |
+| [`finish-request-base`](#finish-request-base) | feature | 1 | live | a finish for a push request starts from the commit that origin's develop is known to have |
+| [`finish-request-setting`](#finish-request-setting) | feature | 1 | live | no other project setting contradicts push_request |
+| [`develop-next-busy`](#develop-next-busy) | feature | 1 | live | one merge into develop waits for origin at a time |
+| [`develop-next-unknown`](#develop-next-unknown) | feature | 1 | live | only feature finish moves the branch where a merge waits for origin |
+| [`develop-next-moved`](#develop-next-moved) | feature | 1 | live | develop here goes forward to the merge that origin took, and is never reset |
+| [`finish-request-waits`](#finish-request-waits) | feature | 1 | live | while a finish waits for origin, its record stays where it is, under a version that can read it |
+| [`develop-run-failed`](#develop-run-failed) | feature | 1 | live | while the run of a merge that origin holds has failed, only the feature that mends develop is finished |
 | [`ro-write-outside`](#ro-write-outside) | guard | 2 | live | A read-only run writes only OUT and TMP |
 | [`ro-second-tree`](#ro-second-tree) | guard | 2 | live | A read-only run makes no second tree of the clone inside the clone |
 | [`ro-env-restricted`](#ro-env-restricted) | guard | 2 | live | A read-only run does not assign the variables that decide what runs |
@@ -92,6 +139,14 @@ compares them with that page.
 | [`member-box-run`](#member-box-run) | guard | 2 | live | A member works only in an open run of its own project and role |
 | [`member-box-path`](#member-box-path) | guard | 2 | live | Under the member sandbox a file tool reaches only what the box of the member's run shows |
 | [`member-hook-stale`](#member-hook-stale) | guard | 2 | live | A member's hook command names its project and roles |
+| [`member-run-owner`](#member-run-owner) | guard | 2 | live | One agent works in one run, and one run has one agent |
+| [`member-run-owner-record`](#member-run-owner-record) | guard | 2 | live | The record of the agents and their runs is readable and writable, and by its owner alone |
+| [`member-agent-id`](#member-agent-id) | guard | 2 | live | The hook's input names the agent that makes the call |
+| [`member-managed`](#member-managed) | guard | 2 | live | Under a managed hook every call is tied to one registered member, or refused |
+| [`member-managed-shared`](#member-managed-shared) | guard | 2 | live | Under a managed hook the directory of the session belongs to one project |
+| [`member-managed-record`](#member-managed-record) | guard | 2 | live | Under a managed hook the records that say what a member may do are readable and valid |
+| [`member-managed-hook`](#member-managed-hook) | guard | 2 | live | A managed hook hands over what the guard finds the member by |
+| [`member-managed-variable`](#member-managed-variable) | guard | 2 | live | Under a managed hook a command outside the envelope expands no variable the hook does not see |
 | [`lead-state-member-run`](#lead-state-member-run) | lead-state | 1 | live | The lead's state is exported and imported by the lead, never in a member's run |
 | [`lead-state-out-invalid`](#lead-state-out-invalid) | lead-state | 1 | live | A bundle of the lead's state is written only into a new or empty directory outside every repository and the qargi directories |
 | [`lead-state-unportable`](#lead-state-unportable) | lead-state | 1 | live | The answers a bundle carries name no absolute path outside QARGI_HOME, the repository and the work tree |
@@ -121,6 +176,7 @@ compares them with that page.
 | [`marshal-remote-unfetched`](#marshal-remote-unfetched) | marshal | 1 | live | A verb that fetches nothing answers only from records this machine has fetched from the switch's remote |
 | [`marshal-remote-unreachable`](#marshal-remote-unreachable) | marshal-remote | 3 | live | A verb that needs the answer of the shared records does not go on from a cache without being told to |
 | [`methodology-no-flow`](#methodology-no-flow) | methodology | 2 | live | A verb of the git-flow shape runs only on a project whose methodology has that flow |
+| [`prefs-terminal`](#prefs-terminal) | owner-context | 2 | live | A rule that makes qargi ask less is stored at the owner's own terminal |
 | [`sign-context`](#sign-context) | owner-context | 2 | live | The owner signs at their own terminal, never in a member run, a nested call or a coordinator session |
 | [`signers-missing`](#signers-missing) | owner-signature | 1 | live | The owner signers file exists at one of its two fixed places |
 | [`signers-unsafe`](#signers-unsafe) | owner-signature | 1 | live | The owner signers file and every directory above it are owned by root or this user and cannot be written by group or others |
@@ -177,6 +233,7 @@ compares them with that page.
 | [`medium-role`](#medium-role) | packs | 1 | live | A medium is produced only by the roles its pack names |
 | [`medium-mode`](#medium-mode) | packs | 1 | live | A task takes a medium only by a mode this build has |
 | [`tool-unlisted-unattended`](#tool-unlisted-unattended) | packs | 1 | live | A tool of a pack the owner did not create has a recorded listing before its policy is always_allow or auto |
+| [`task-check-path`](#task-check-path) | path-lookup | 2 | live | A task check is run with a PATH that names no directory of the task |
 | [`plan-missing`](#plan-missing) | plan | 1 | live | A token covers the plan the person saw |
 | [`plan-stale`](#plan-stale) | plan | 1 | live | A token covers the plan the person saw |
 | [`plan-unknown`](#plan-unknown) | plan | 1 | live | qargi plan show answers for a plan that this build kept a record of |
@@ -204,7 +261,14 @@ compares them with that page.
 | [`runtime-hidden-path`](#runtime-hidden-path) | project-rule | 1 | planned | A member sees its clone, contract and OUT |
 | [`member-skills-name-collision`](#member-skills-name-collision) | project-rule | 1 | live | A run's managed member skills share no name with a skill its checkout commits |
 | [`owner-answer-unapproved`](#owner-answer-unapproved) | project-rule | 1 | live | A change of an owner answer takes a plan token and the owner's words |
+| [`repo-path-unapproved`](#repo-path-unapproved) | project-rule | 1 | live | A change of the repository of a project whose rules ask more takes a plan token and the owner's words |
+| [`push-answer-unapproved`](#push-answer-unapproved) | project-rule | 1 | live | A widening of a push answer takes a plan token and the owner's words |
+| [`check-answer-unapproved`](#check-answer-unapproved) | project-rule | 1 | live | Changing the checks of a project takes a plan token and the owner's words |
+| [`trailer-rule-unapproved`](#trailer-rule-unapproved) | project-rule | 1 | live | Weakening the attribution rule takes a plan token and the owner's words |
+| [`repo-url-sign-in`](#repo-url-sign-in) | project-rule | 1 | live | The stored address of a repository holds no sign-in |
+| [`project-no-url`](#project-no-url) | project-rule | 1 | live | A verb that needs the repository's address on a host runs only on a project that has one |
 | [`release-notes-empty`](#release-notes-empty) | release | 1 | live | A release has notes |
+| [`release-notes-too-long`](#release-notes-too-long) | release | 1 | live | Notes the lead wrote for a release fit the page they are sent to |
 | [`release-fragments-unfolded`](#release-fragments-unfolded) | release | 1 | live | A release branch holds no unfolded changelog fragment when it is pushed or finished |
 | [`release-pr-identity`](#release-pr-identity) | release | 1 | live | The release branch and pull request must match the expected repository, target, head and pull request number |
 | [`release-pr-checks`](#release-pr-checks) | release | 1 | live | Release finish requires passing checks for the confirmed pull request. Only checks that cannot be read, and checks that all passed on a head without a workflow, can be passed over, in the owner's words and with a recorded pass of the whole suite at the released head |
@@ -260,9 +324,12 @@ compares them with that page.
 | [`widen-lead-only`](#widen-lead-only) | state | 1 | live | Only the lead widens the SCOPE of a run |
 | [`widen-refused`](#widen-refused) | state | 1 | live | A widened SCOPE adds plain paths, with a reason, to a run that is not taken in yet |
 | [`clean-report-patches`](#clean-report-patches) | state | 1 | live | A read-only run returns a report |
+| [`clean-review-open`](#clean-review-open) | state | 1 | live | An open review of a feature is ended by feature review |
 | [`clean-report-missing`](#clean-report-missing) | state | 1 | live | A read-only run needs a usable report |
 | [`clean-report-invalid`](#clean-report-invalid) | state | 1 | live | The report and its paired manifest must be unambiguous |
 | [`clean-manifest-missing`](#clean-manifest-missing) | state | 1 | live | A write run needs a manifest before ordinary cleanup |
+| [`clean-archive-stale`](#clean-archive-stale) | state | 1 | live | What changed after its archive was made is not removed |
+| [`clean-archive-failed`](#clean-archive-failed) | state | 1 | live | A discarded run is archived before it is removed |
 | [`clean-output-link`](#clean-output-link) | state | 1 | live | Cleanup requires the run's own output directory |
 | [`clean-saved-report`](#clean-saved-report) | state | 1 | live | A saved report survives loss of its run directory |
 | [`clean-merge-repo`](#clean-merge-repo) | state | 1 | live | The merge check needs a local repository |
@@ -297,9 +364,15 @@ compares them with that page.
 | [`apply-checkout-dirty`](#apply-checkout-dirty) | state | 1 | live | Only a proven clean interrupted checkout may be removed |
 | [`apply-branch-raced`](#apply-branch-raced) | state | 1 | live | The branch must still match its base at deletion |
 | [`apply-branch-absence`](#apply-branch-absence) | state | 1 | live | A missing branch must have no remaining checkout registration |
+| [`apply-lead-only`](#apply-lead-only) | state | 1 | live | Only the lead applies the patches of a run |
 | [`apply-not-done`](#apply-not-done) | state | 1 | live | review apply applies only a series whose verified manifest says status DONE |
 | [`prepare-tmp-replaced`](#prepare-tmp-replaced) | state | 1 | live | A run is recorded with the TMP that prepare made for it |
+| [`prepare-no-done`](#prepare-no-done) | state | 1 | live | a run of a role that writes has a DONE from the start |
+| [`task-block-changed`](#task-block-changed) | state | 1 | live | the task block of a run stays as prepare wrote it |
 | [`suite-queue-busy`](#suite-queue-busy) | suite-queue | 1 | live | A whole-suite run that was given a bound on its wait for the suite queue is refused when the bound runs out |
+| [`suite-check-refused`](#suite-check-refused) | suite-queue | 1 | live | qargi suite run --at runs a command only on a commit of the repository of a stored project, in the environment the official run gets |
+| [`suite-host-busy`](#suite-host-busy) | suite-queue | 1 | live | With the quiet start of this host set (qargi suite quiet), a whole-suite run that has the slot starts only on a host whose load per CPU fell to the bound within the wait, and whose scratch filesystem has the free space named |
+| [`suite-serve-refused`](#suite-serve-refused) | suite-serve | 1 | live | A host makes a whole-suite run for another host only for a request it can check whole: the same project, command, environment and qargi, the exact commit with its tree and refs, and a key that signs |
 | [`verify-env-invalid`](#verify-env-invalid) | verify-environment | 1 | live | The verify.environment answer is a valid declaration |
 | [`verify-env-change-unapproved`](#verify-env-change-unapproved) | verify-environment | 1 | live | A change of verify.environment that loosens it takes the owner's approval, and the suite runs only under the declaration qargi last accepted |
 | [`verify-env-cpu-no-systemd-run`](#verify-env-cpu-no-systemd-run) | verify-environment | 1 | live | With the cpu part on, the suite runs in a scope made by systemd-run |
@@ -359,11 +432,20 @@ compares them with that page.
 
 ## Class approval
 
+### always-ask
+
+- Rule: A verb of the owner's rule always_ask runs only with the owner's words.
+- Why: the owner put it on the list of what is asked in addition; the start of a session says so, and the verb keeps to it whoever runs it.
+- Exit 1, live.
+- Fields: `verb` (verb).
+- Message: `the owner's rule always_ask names {verb}, and this call has no words of the owner; nothing was run`
+- Next, for a lead: say to the owner what the call would do and run it again with --approved and the owner's own words; with a plan give --plan TOKEN too. Only the owner takes a verb off the list, in their own terminal (qargi prefs set --person always_ask-=VERB, or --project NAME)
+
 ### approval-missing
 
 - Rule: An apply that the owner must approve is given the owner's own words with --approved.
 - Why: the owner's words are the approval: a verb that needs them cannot be told they were given.
-- Exit 1, planned.
+- Exit 1, live.
 - Fields: `verb` (verb), `token` (token).
 - Message: `{verb} needs --approved with the owner's own words`
 - Next, for a lead: show the plan to the owner, wait for the answer, then apply with --plan {token} --approved and the owner's words
@@ -376,6 +458,51 @@ compares them with that page.
 - Fields: `verb` (verb).
 - Message: `{verb} was given --approved inside a member run or a nested call`
 - Next, for a lead: report the refusal and the plan token in your report; the lead applies the plan after the owner approves it
+
+### finish-needs-review
+
+- Rule: feature finish needs a sign-off of exactly the head it merges, or the owner's words for a finish without a review.
+- Why: somebody else has read the change before others get it: an accept of another head, of another review, or one beside a review that says revise is none. A missing review is something to get and not something to ask the owner for, and an approval of the finish in general does not replace it.
+- Exit 1, live.
+- Fields: `branch` (ref), `head` (sha).
+- Message: `{branch} has no sign-off at its head {head} that counts, and nobody has asked the owner for a finish without a review`
+- Next, for a lead: get the review, which is no question to the owner: qargi feature review NAME. On accept run the finish again with the same --plan TOKEN; on revise fix it, verify and review the new head. What the lines below name beside the review is for the owner. Only when the owner said exactly that, a finish without a review: qargi feature finish NAME --without-review shows the plan to ask with, and applies with --plan TOKEN --approved WORDS
+
+### finish-needs-words
+
+- Rule: feature finish goes without the owner's words only when all of its conditions hold.
+- Why: a finish moves the development branch that others use: without words it only goes where the review and the checks are what decides, and the owner kept no question.
+- Exit 1, live.
+- Fields: `branch` (ref), `conditions` (label-list).
+- Message: `the finish of {branch} has no words of the owner, and not every condition of one without them holds ({conditions})`
+- Next, for a lead: show the owner the plan of qargi feature finish NAME with the reasons below, and apply it with --plan TOKEN --approved and the owner's own words. For deploy ask that one question and store the answer (qargi project set PROJECT branches.develop_deploys). For data and tool call the installed qargi with your own HOME and with no QARGI_HOME, QARGI_STATE, QARGI_CONF or GIT_DIR
+
+### upgrade-needs-words
+
+- Rule: An upgrade goes without the owner's words only when all of its conditions hold.
+- Why: an upgrade puts changed rules into force for every project of this machine: without words it only goes forward on what the install follows, disturbs no suite and no member, and takes no question away.
+- Exit 1, live.
+- Fields: `conditions` (label-list).
+- Message: `this upgrade has no words of the owner, and not every condition of one without them holds ({conditions}); nothing was changed`
+- Next, for a lead: qargi upgrade with the same --branch or --tag and without --plan shows the plan and these conditions. Get the condition and apply with --plan TOKEN alone: for suite and member wait for the end, for followed and forward take the followed branch or a release tag that contains the installed commit, for tool and data call the installed qargi with your own HOME and with no QARGI_HOME, QARGI_STATE or QARGI_CONF. What the target asks less (table) and the owner's own rule (rule) are for the owner: show the plan and apply it with --approved and the owner's own words
+
+### upgrade-rules-unread
+
+- Rule: While the owner's rules are not understood as a whole, qargi is upgraded only to a signed tag.
+- Why: an entry this version does not know could be one that asks more, so every rule that can ask reads as asking, upgrade_signed too; storing that rule again changes nothing while the entry is there.
+- Exit 1, live.
+- Fields: none.
+- Message: `the target carries no valid signature of a key in use on this host, and the owner's rules are not understood as a whole, so upgrade_signed reads as required; nothing was changed`
+- Next, for a lead: correct what the lines below name: the owner runs the command in a terminal that no session started (qargi prefs show lists what is stored), then plan again; or upgrade to a tag that is signed with a key of the owner signers file (qargi owner signers status lists the keys)
+
+### upgrade-unsigned
+
+- Rule: With the owner's rule upgrade_signed set to required, qargi is upgraded only to a signed tag.
+- Why: the owner asked that nothing runs as the installed tool that no accepted key has signed; words at the upgrade do not replace the signature, so the way out is the rule.
+- Exit 1, live.
+- Fields: none.
+- Message: `the target carries no valid signature of a key in use on this host, and the owner's rule upgrade_signed asks for one; nothing was changed`
+- Next, for a lead: upgrade to a tag that is signed with a key of the owner signers file (qargi owner signers status lists the keys), or the owner takes the rule back in a terminal that no session started: qargi prefs set --person upgrade_signed=any (qargi prefs show says where the rule comes from)
 
 ## Class capability
 
@@ -542,6 +669,78 @@ compares them with that page.
 - Message: `{count} run(s) of this feature are still open: {runs}`
 - Next, for a lead: follow the advice for each run. If inspection failed, preserve that run and its output and inspect the private attempt and apply records
 
+### join-too-many
+
+- Rule: A join feature holds two features at most.
+- Why: two reviewed features may share one whole-suite run, one finish and one approval, and never more than two: with more, one failure in any of them throws away the run of all, and one approval covers more heads than the owner can weigh at once.
+- Exit 1, live.
+- Fields: `verb` (verb), `branch` (ref), `count` (count).
+- Message: `{verb}: {branch} would join {count} features, and a join takes two at most; nothing was changed`
+- Next, for a lead: finish the other features on runs of their own; to take a feature out of a join, rebuild the join branch without its merge
+
+### join-member-moved
+
+- Rule: A join is finished only while the head of each member feature is inside it.
+- Why: the run of the join saw each member as it was merged; a commit made on a member afterwards was never run, reviewed or approved with the join, and the finish would land the member without it.
+- Exit 1, live.
+- Fields: `verb` (verb), `branch` (ref), `member` (ref), `head` (sha).
+- Message: `{verb}: the member {member} of {branch} is at {head}, which the join does not hold; nothing was changed`
+- Next, for a lead: merge the member into the join again (qargi feature merge JOIN MEMBER), sync, verify, then finish
+
+### join-other-feature
+
+- Rule: A join holds the work of its members and of no other feature, and no member is a join itself.
+- Why: finish checks the lead, the open runs and the head of each member, and lands each member, only for the features merged into the join as members: the work of another feature, carried in by a member that is a join itself, by a task branch based on it or by a merge of another subject, would land on the one run and the one approval unchecked, and its branch and lease would stay as if nothing had landed.
+- Exit 1, live.
+- Fields: `verb` (verb), `branch` (ref), `feature` (ref).
+- Message: `{verb}: {branch} would hold the work of {feature}, which is a join itself or not a member of the join; nothing was changed`
+- Next, for a lead: merge each member straight into the join with qargi feature merge JOIN feature/NAME, never a join into a join; finish another feature on a run of its own, and rebuild the join without its work
+
+### signoff-behind-develop
+
+- Rule: A feature is reviewed when it holds develop.
+- Why: finish refuses a feature behind develop, and the sync makes another head: the review would be spent on a head that cannot be merged.
+- Exit 1, live.
+- Fields: `verb` (verb), `branch` (ref).
+- Message: `{verb}: {branch} does not hold develop; no review was started`
+- Next, for a lead: qargi feature sync NAME, run the covering checks of the merged head, then review it
+
+### signoff-revised
+
+- Rule: A review that says revise stands for its head.
+- Why: no later accept of the same head outweighs it: asking again until a reviewer accepts would hide what the first one found.
+- Exit 1, live.
+- Fields: `verb` (verb), `branch` (ref), `head` (sha).
+- Message: `{verb}: a review of {branch} at {head} says revise; no other was started`
+- Next, for a lead: settle the finding in a new commit (a fix, or a text that says why it is none), run the covering checks and review the new head; --again does not ask for another review of this head
+
+### signoff-disputed
+
+- Rule: An accept does not outweigh a review of the same head that says revise or may say it.
+- Why: asking again until a reviewer accepts would hide what the first one found, so a head with both has no sign-off; a kept report whose verdict cannot be read may be such a review.
+- Exit 1, live.
+- Fields: `verb` (verb), `branch` (ref), `head` (sha).
+- Message: `{verb}: a review of {branch} at {head} says revise, or its verdict cannot be read, so an accept of that head is no sign-off`
+- Next, for a lead: read the reports that the more lines name, settle the finding in a new commit (a fix, or a text that says why it is none), run the covering checks and review the new head
+
+### signoff-history-damaged
+
+- Rule: A sign-off counts only beside a history that can be read whole.
+- Why: a line that cannot be read may be the review that says revise.
+- Exit 1, live.
+- Fields: `verb` (verb), `branch` (ref), `head` (sha).
+- Message: `{verb}: whether {branch} at {head} has a sign-off cannot be told: a part of the review history cannot be read`
+- Next, for a lead: look at what the more lines name, then qargi history repair, which moves it to a file that is kept; the sign-offs of before it count no more, so review the head again
+
+### signoff-not-taken
+
+- Rule: A sign-off is written only for a whole review of exactly this head.
+- Why: a review that did not run to its end, was of another commit, or left a changed CI definition out has not judged what would be merged.
+- Exit 1, live.
+- Fields: `verb` (verb), `branch` (ref), `head` (sha), `why` (enum:prepare,reviewer,run,report,ci-definitions,head-moved,entry).
+- Message: `{verb}: {branch} at {head} has no sign-off ({why})`
+- Next, for a lead: clear what the more lines name, then run the same command again; --again closes the open review, keeps what it says and asks a new reviewer, unless it says revise, or its reviewer ended without a verdict that can be read and did not fail: the head needs a new commit then
+
 ### feature-merge-unverified
 
 - Rule: A task branch is merged into a feature only when each of its runs passed local verify.
@@ -550,6 +749,42 @@ compares them with that page.
 - Fields: `verb` (verb), `branch` (ref), `count` (count), `runs` (name-list).
 - Message: `{count} run(s) of {branch} have no passing verify: {runs}`
 - Next, for a lead: run qargi local verify RUN for each run named (or qargi local clean RUN --discard for a run you dropped, which cannot pass verify), then run {verb} again; nothing was merged or changed
+
+### task-check-missing
+
+- Rule: The work of a task is merged only after its task check passed on it.
+- Why: the member's own report of its check is a claim; the verdict that counts is the one qargi got on the commit that would be merged, in a sandbox.
+- Exit 1, live.
+- Fields: `verb` (verb), `branch` (ref), `count` (count), `runs` (name-list).
+- Message: `{verb}: {count} task(s) in {branch} have no task check for the work as it stands: {runs}`
+- Next, for a lead: run the command that the line of each task above names (qargi review done), then {verb} again; nothing was merged or changed, and no option passes this
+
+### task-check-failed
+
+- Rule: The work of a task whose check failed is not merged.
+- Why: the member's own report of its check is a claim; the verdict that counts is the one qargi got on the commit that would be merged, in a sandbox.
+- Exit 1, live.
+- Fields: `verb` (verb), `branch` (ref), `count` (count), `runs` (name-list).
+- Message: `{verb}: the task check of the work in {branch} failed ({count} task(s) without a pass): {runs}`
+- Next, for a lead: read the log named above; send the task back, or commit a fix, then run the qargi review done that the line above names, and {verb} again: with --at BRANCH the check of the run is run where the fix is, and with --done and --why behind it a command that is itself wrong is replaced there. When the check cannot run in the sandbox, docs/flow/task-check.md says how it is made to; nothing was merged or changed, and no option passes this
+
+### task-check-kept
+
+- Rule: A task check that failed is not replaced by another one for the same content.
+- Why: a check that says no would otherwise be answered with an easier one; the lead may correct a check, and then the work it judges is a commit with other content.
+- Exit 1, live.
+- Fields: `branch` (ref), `commit` (sha).
+- Message: `review done: a task check of {branch} failed at {commit}, so no other check stands in for it there; nothing was changed or run`
+- Next, for a lead: read the log named above; send the task back, or commit a fix on the task branch and run the same command again: it counts for the new content. When the work was reworked on another branch, --at BRANCH replaces the check there
+
+### review-merge-behind
+
+- Rule: A task is merged into the one branch of a plain project only while that branch stands where the checked work begins.
+- Why: no whole-suite run follows the merge in such a project, so the tree that is merged has to be the tree the task check passed on.
+- Exit 1, live.
+- Fields: `branch` (ref), `into` (ref).
+- Message: `review merge: {into} has moved on since {branch} was cut from it; nothing was merged`
+- Next, for a lead: merge {into} into the task branch by hand (git worktree add DIR {branch}, then git -C DIR merge {into}), run qargi review done, whose check is due for the new content, and this command again; or discard the run and apply the work on the new {into}
 
 ### merge-tree-unexpected
 
@@ -614,9 +849,18 @@ compares them with that page.
 - Message: `{verb}: the secret scan of the commits for {branch} ({base}..{tip}) did not pass: {verdict}; nothing was pushed, tagged or moved`
 - Next, for a lead: with findings, take each secret out of those commits before anything is pushed (rewrite them, and rotate a secret that was real); a value that only looks like a secret is reworded, never added to the allowlist; when the scan did not run, install gitleaks (qargi doctor names it) or mend what the verdict names; then run {verb} again. qargi secret-scan --project PROJECT --range BASE..TIP, in the repository, repeats the scan
 
+### finish-trailer-rejected
+
+- Rule: With review.trailer_policy reject, a commit that carries a refused attribution line does not reach a long-lived branch through a finish.
+- Why: the project refuses such lines in the work members return, and the lead's own commits and merges reach develop and master through the same finish; once a commit is on a long-lived branch its message cannot be changed without rewriting pushed history, so the branch is stopped while only a short-lived branch holds it.
+- Exit 1, live.
+- Fields: `verb` (verb), `branch` (ref), `count` (count), `commits` (sha-list).
+- Message: `{verb}: {count} commit(s) of {branch} carry an attribution line the project refuses (review.trailer_policy reject): {commits}; nothing was run, merged, moved or pushed`
+- Next, for a lead: reword each commit named, on {branch} only (no long-lived branch holds it), verify the new head, then run {verb} again; the line under more names the commands
+
 ### push-secret-scan
 
-- Rule: a verb that pushes commits to origin outside a finish (release push and release fix --push, release site, and feature start, merge and sync under branches.push_features) pushes only when the secret scan of what the push sends passes.
+- Rule: a verb that pushes commits to origin outside a finish (release push and release fix --push, release site, and feature start, merge and sync under branches.push_features) or writes a request for such a push (push-request feature and develop) goes on only when the secret scan of what the push sends passes.
 - Why: a secret that reaches origin is exposed whatever is done after it, and a missing or skipped secret scan is a failed check, never a pass: right before the push the scan (qargi secret-scan, over gitleaks, with the project's allowlist kept outside the repository) covers every commit the push can send, up to the head pushed: from the tip of the branch where the push goes, asked live (at every push address when origin pushes elsewhere than it fetches: a pushurl, a pushInsteadOf or a second url), else from the tip there of the branch it was cut from (develop, or master for a release or a hotfix), else the whole history of the head; gitleaks not on PATH, a scan that errs or a finding the allowlist does not allow refuses before the push.
 - Exit 1, live.
 - Fields: `verb` (verb), `branch` (ref), `base` (sha), `tip` (sha), `outcome` (enum:findings,not-run), `not_allowed` (count), `verdict` (name).
@@ -625,12 +869,264 @@ compares them with that page.
 
 ### verify-tree-unknown
 
-- Rule: feature verify and release verify run the suite and record a result only on a checkout whose tree they established.
-- Why: a pass counts only for the exact tree it ran on: a checkout that a hook changed, or whose cleanliness git could not report, is not the tree of the head, and a pass recorded for it would stand for a tree the suite never ran on (feature finish would merge it, a release would be cut from it).
+- Rule: feature verify, release verify and suite run --at run their command and record its result (a record of the branch, a line of the history) only on a checkout whose tree they established.
+- Why: a pass counts only for the exact tree it ran on: a checkout that a hook changed, or whose cleanliness git could not report, is not the tree of the head, and a pass recorded for it would stand for a tree the suite never ran on (feature finish would merge it, a release would be cut from it); a check of suite run --at is evidence for the tree of its commit and is held to it the same way.
 - Exit 1, live.
 - Fields: `verb` (verb), `branch` (ref), `cause` (enum:checkout-changed,status-failed,tree-unread).
-- Message: `{verb}: the tree of the checkout of {branch} could not be established ({cause}); the suite was not run and nothing was recorded`
-- Next, for a lead: remove the cause (a post-checkout hook that changes tracked files, an index git cannot read), then run {verb} again; an earlier record of the branch is left as it was
+- Message: `{verb}: the tree of the checkout of {branch} could not be established ({cause}); the suite, or the command of a check of suite run --at, was not run and nothing was recorded`
+- Next, for a lead: remove the cause (a post-checkout hook that changes tracked files, an index git cannot read), then run {verb} again (a check: suite run with the same --at); an earlier record of the branch is left as it was
+
+### verify-not-finishable
+
+- Rule: feature verify starts a whole-suite run only on a head that feature finish would take today, apart from what the run itself decides, unless the run is a deliberate checkpoint (--checkpoint).
+- Why: a pass counts only for the exact commit it ran on, so a run on a head that finish would refuse for an open run, a develop it does not hold, a graft file, a replace ref, a draft or duplicate changelog numbers ends in a pass nobody can finish on: the fix is a new commit or a step outside the feature, and the hours of the run are lost; the checks are the ones finish makes before it reads the record, made earlier and nothing more.
+- Exit 1, live.
+- Fields: `verb` (verb), `branch` (ref), `checks` (label-list).
+- Message: `{verb}: feature finish would refuse {branch} today ({checks})`
+- Next, for a lead: clear each check as its line under more says (the command is named there), then run {verb} again; with --checkpoint the run is a deliberate checkpoint instead: it runs, its pass is an ordinary pass, and feature finish makes these checks again
+
+### remote-verify-unreachable
+
+- Rule: feature verify --on DEST goes on only with an answer of qargi suite serve on the other host.
+- Why: without an answer nothing is known of that host, and a guess (that nothing runs there, that it is set up the same) would cost a run of an hour or more or show a result nobody signed.
+- Exit 1, live.
+- Fields: `host` (name), `cause` (enum:timeout,no-connection,no-qargi,no-answer).
+- Message: `feature verify --on {host}: no usable answer came from there ({cause}); nothing is recorded here`
+- Next, for a lead: try the same call by hand, ssh DEST qargi suite serve </dev/null (it says that the request is invalid when all is well): ssh must reach the host without a question (BatchMode), qargi must be on the PATH of a shell that is not a login shell, and be of the same version; then run the same command again, or verify here with qargi feature verify NAME
+
+### remote-verify-refused
+
+- Rule: feature verify --on DEST takes no result from a host that refused the request.
+- Why: the other host checks the request whole and refuses what it cannot run or sign, so there is no run whose result could count.
+- Exit 1, live.
+- Fields: `host` (name), `cause` (label).
+- Message: `feature verify --on {host}: that host refused the request ({cause}); nothing is recorded here`
+- Next, for a lead: correct there what its text names (its signing key, the repository it can read, room in its state directory), then run the same command again, or verify here with qargi feature verify NAME
+
+### remote-verify-host-unknown
+
+- Rule: A whole-suite run is asked only of a host whose answer names a key the owner accepted; that it holds the key shows in the signature of the result.
+- Why: the pass that comes back counts for a finish on that signature alone, so whose key it is was decided by the owner before the run, never by the answer itself.
+- Exit 1, live.
+- Fields: `host` (name), `cause` (enum:no-key,unknown,key-differs).
+- Message: `feature verify --on {host}: its answer names no key that the owner accepted for the whole-suite runs of the project ({cause}); no commit was sent there and nothing is recorded`
+- Next, for a lead: the text above names the command for the owner (qargi marshal signers add --suite, or qargi marshal key init on that host when it has no key); compare the key with the file on that host first; then run the same command again, or verify here with qargi feature verify NAME
+
+### remote-verify-differs
+
+- Rule: A whole-suite run on another host counts only when that host has the same project, test command, verify.environment, qargi and doctor lines as this one.
+- Why: a pass under another command, with other tools or by other code of qargi says something about another setup and not about the one this host would have used.
+- Exit 1, live.
+- Fields: `host` (name), `what` (enum:doctor,doctor-missing,qargi,project,command,environment,identity).
+- Message: `feature verify --on {host}: the two hosts are not the same ({what}); nothing is recorded here`
+- Next, for a lead: make equal what the text names: install the same version of the tool or of qargi on both hosts, or store the same answer on both (qargi project set PROJECT); a doctor whose lines hold a path, a time or a name of the host prints stable lines instead; then run the same command again (with --again when a result is stored there), or verify here with qargi feature verify NAME
+
+### remote-verify-no-reference
+
+- Rule: A pass from another host is taken only when this host knows, from a whole-suite pass of its own on develop, which lines it leaves out itself.
+- Why: a suite that skips a case still passes; only the list of this host tells a case that never runs here either from one that was skipped there and hides a failure.
+- Exit 1, live.
+- Fields: `project` (name), `cause` (enum:none,not-in-history).
+- Message: `feature verify --on: {project} has no list of the lines not run here that the feature can be compared with ({cause}); nothing was sent or run`
+- Next, for a lead: a local whole-suite pass that lands on develop makes the list, when the suite reports what it did not run (docs/reference/skip-report.md): verify this feature here and finish it on the owner's words (qargi feature verify NAME; a list with lines in it is made or gets more of them in no other way); for a list that is not in the history of the feature, qargi feature sync NAME; then run the same command again
+
+### remote-verify-skips
+
+- Rule: A pass from another host counts only when it left out nothing that this host runs, and says so in a complete list.
+- Why: a case that was skipped there was not tested anywhere, and a list that is missing or lost its lines cannot show it: such a pass would stand for more than was run.
+- Exit 1, live.
+- Fields: `host` (name), `what` (enum:missing,empty,short,extra).
+- Message: `feature verify --on {host}: the lines that were not run there do not allow the pass to count here ({what}); nothing is recorded`
+- Next, for a lead: install there what the lines name, and let the doctor command of the project name that tool too, then run the same command with --again; when the feature itself adds a line that is not run, or for a list that the suite did not write, verify here with qargi feature verify NAME
+
+### remote-verdict-invalid
+
+- Rule: A result from another host is taken only when it is the signed result of exactly the commit, tree, command and verify.environment that this host asked for.
+- Why: a pass counts for the exact commit it was made on; one of another commit, one that the accepted key did not sign or one with a waived part of verify.environment proves nothing about the head that a finish would merge.
+- Exit 1, live.
+- Fields: `host` (name), `cause` (enum:document,project,commit,tree,command,environment,time,signature,waived).
+- Message: `feature verify --on {host}: the result that came from there cannot be taken ({cause}); nothing is recorded`
+- Next, for a lead: for time, set the clocks of the two hosts; for signature, look whether the key of that host was replaced or its result file changed; then run the same command with --again for a new run, or verify here with qargi feature verify NAME
+
+### finish-remote-unproven
+
+- Rule: feature finish takes a pass from another host only while its record says what was signed there and the owner still accepts the key.
+- Why: the record is a file of this host; what makes the pass of another host count is the signed text in it, so an edited record or a key that the owner took back leaves no pass at that head.
+- Exit 1, live.
+- Fields: `verb` (verb), `branch` (ref), `head` (sha).
+- Message: `{verb}: the recorded whole-suite pass at the head {head} of {branch} was made on another host and does not count; this run moved nothing`
+- Next, for a lead: run the whole suite of that head again, here with qargi feature verify NAME or there with qargi feature verify NAME --on DEST, then run {verb} again; when the key was taken back by mistake the owner accepts it again (qargi marshal signers add --suite)
+
+### push-request-unset
+
+- Rule: a push request needs the project answer push_request, with mailbox, project and role.
+- Why: without it nothing says where the answers arrive and which of them are for this lead, and a request whose answer cannot be read must not be sent.
+- Exit 1, live.
+- Fields: none.
+- Message: `the project answer push_request is missing or incomplete, so there is no way out for a request; nothing was sent`
+- Next, for a lead: where the lead cannot push and a program outside does it, store where that program puts its answers: qargi project set PROJECT push_request '{"mailbox": "/path/mailbox", "project": "NAME", "role": "ROLE"}', with the project and the role as that program writes them in its answers (docs/flow/push-requests.md). Where the lead can push, use qargi feature finish
+
+### push-request-shape
+
+- Rule: a push request is written only for commits that the program outside takes by the form.
+- Why: what is refused there comes back late and without the session's context, so everything that can be checked here is checked before anything is written; a check that fails or cannot be made refuses, and nothing waives it.
+- Exit 1, live.
+- Fields: `verb` (verb), `cause` (enum:name,tip,not-full,not-here,nothing,not-forward,develop-not-contained,develop-unpushed,owner-first,origin-unknown,parents,message,head-differs,feature-not-passed,members,request-path,screen,review,size).
+- Message: `{verb}: the commits do not fit a push request ({cause}); nothing was sent`
+- Next, for a lead: mend what the line above names, verify the feature again when its commits changed, and run {verb} again
+
+### push-request-no-finish
+
+- Rule: a push of develop is requested only for a merge that feature finish put on the ref of the merges on their way.
+- Why: the finish checks the review, the owner's rules and the plan, and its line in the ref journal is the only proof of that; a merge made by hand has none.
+- Exit 1, live.
+- Fields: none.
+- Message: `only feature finish sends this merge, and nothing shows that it did all of its checks for this request; nothing was sent`
+- Next, for a lead: run qargi feature finish NAME: it makes the merge with its line in the journal, and sends the request itself. Do not make the merge or the journal line by hand
+
+### push-request-final
+
+- Rule: a commit whose answer cannot change is not requested again.
+- Why: a commit whose run failed stays failed under every branch name and with every new request, and a request that the program does not support stays unsupported.
+- Exit 1, live.
+- Fields: `branch` (ref), `word` (enum:run-failed,not-supported,ended).
+- Message: `{branch}: no further request can change what became of this commit ({word}); nothing was sent`
+- Next, for a lead: do what the line under more says; a new commit is verified and requested
+
+### push-request-suite
+
+- Rule: a push request needs the whole-suite result that feature finish needs.
+- Why: a pass counts only for the tree it ran on, with the tests and the environment as they are now.
+- Exit 1, live.
+- Fields: `branch` (ref), `head` (sha).
+- Message: `the whole suite has no pass of {branch} at {head} that counts; nothing was sent`
+- Next, for a lead: run qargi feature verify NAME at that head and let it pass, then request again
+
+### push-request-open
+
+- Rule: one push request is open at a time.
+- Why: the program outside reads only the newest commit of the request branch, so a second request could hide one that it has not read.
+- Exit 1, live.
+- Fields: `branch` (ref).
+- Message: `the request of {branch} has no answer yet; nothing was sent`
+- Next, for a lead: read the answers (qargi push-request answer); when none came for long, send the open request again as the line above says. When the person says that none will come, they close it with qargi push-request looked
+
+### push-request-unclear
+
+- Rule: after an unclear answer nothing is sent, of whatever branch, before a person has looked.
+- Why: nobody knows whether origin took the commit; a word that this version does not know and an answer that cannot be read are no better.
+- Exit 1, live.
+- Fields: `branch` (ref).
+- Message: `the last answer about {branch} needs a person; nothing was sent`
+- Next, for a lead: show the person qargi push-request answer. They look at origin; then qargi push-request looked prints a plan, and with --plan TOKEN --approved and their words the same request may be sent again
+
+### push-request-branch
+
+- Rule: the request branch holds requests only and is never checked out.
+- Why: a commit on it with other files is refused outside, and work done on it would be lost or merged by mistake.
+- Exit 1, live.
+- Fields: `branch` (ref).
+- Message: `{branch} cannot take a request; nothing was sent`
+- Next, for a lead: leave the branch in the work tree that holds it (git switch), or name another one: qargi project set PROJECT push_request.branch NAME
+
+### push-request-mailbox
+
+- Rule: a push request is sent only when the answers can be read.
+- Why: the answers say whether a request may be sent again.
+- Exit 1, live.
+- Fields: none.
+- Message: `the mailbox of the answers cannot be read; nothing was sent`
+- Next, for a lead: see that the directory of the answer push_request.mailbox exists here, is no link and can be read; when the program outside makes it, tell the person who looks after it. While a finish waits, the answer push_request cannot be changed: put a directory that was moved back at its path, with its files. When it is gone for good, its answers are lost: make an empty one there, and before any other call a person looks at origin and ends the finish with qargi feature finish NAME --origin-has or --origin-lacks
+
+### push-request-record
+
+- Rule: a kept push request is sent again byte for byte.
+- Why: the program outside knows a request by its bytes and its nonce, so a changed one is another request.
+- Exit 1, live.
+- Fields: none.
+- Message: `a kept push request is damaged; nothing was sent`
+- Next, for a lead: tell the person, who looks at origin: what is kept can no longer show what was sent. Move the files of that request out of STATE/push-requests/PROJECT once they know what origin holds
+
+### push-request-none
+
+- Rule: qargi push-request answer and looked are about a request that was made here.
+- Why: an answer without its request says nothing.
+- Exit 1, live.
+- Fields: none.
+- Message: `no push request here fits the call`
+- Next, for a lead: qargi push-request answer without a branch shows the newest request; qargi push-request feature NAME makes one
+
+### finish-request-record
+
+- Rule: a finish that waits for origin is gone on with from its record, or not at all.
+- Why: the record says which merge was sent to origin; one that is damaged or of another version must not be taken for none, or a second merge would be made.
+- Exit 1, live.
+- Fields: none.
+- Message: `the record of this finish cannot be used; nothing was changed`
+- Next, for a lead: use the version of qargi that wrote it. When the record is damaged, show the person the line above: they look at what origin's develop holds before anybody removes the file
+
+### finish-request-base
+
+- Rule: a finish for a push request starts from the commit that origin's develop is known to have.
+- Why: the push then holds the reviewed feature and its merge and nothing else; origin cannot be asked from here, so what an answer said or refs/remotes/origin/develop shows is what counts.
+- Exit 1, live.
+- Fields: `cause` (enum:unknown,differs).
+- Message: `develop here is not known to be where origin's develop is ({cause}); nothing was changed`
+- Next, for a lead: bring in what origin holds, so that refs/remotes/origin/develop stands there, and develop here to the same commit; then qargi feature sync NAME, verify and request it again
+
+### finish-request-setting
+
+- Rule: no other project setting contradicts push_request.
+- Why: with branches.push_develop false nobody meant develop to reach origin, and a request would send it there; the shared marshal writes to origin on nearly every action, which this seat cannot.
+- Exit 1, live.
+- Fields: `cause` (enum:push-develop,marshal).
+- Message: `a setting of the project contradicts push_request ({cause}); nothing was changed`
+- Next, for a lead: ask the owner which of the two holds. For push-develop: qargi project unset PROJECT push_request, or qargi project set PROJECT branches.push_develop true (feature finish still pushes nothing itself while push_request is set). For marshal: qargi marshal disable
+
+### develop-next-busy
+
+- Rule: one merge into develop waits for origin at a time.
+- Why: the second would need the first as its parent, and nobody knows yet whether origin takes that one.
+- Exit 1, live.
+- Fields: `branch` (ref).
+- Message: `the finish of {branch} waits for origin; nothing was changed`
+- Next, for a lead: go on with the finish that waits (qargi feature finish with its name). After it has landed, sync this feature, verify and request it, then finish it
+
+### develop-next-unknown
+
+- Rule: only feature finish moves the branch where a merge waits for origin.
+- Why: a commit there that no finish explains is somebody's work, or a merge that passed no check: it is neither sent nor overwritten.
+- Exit 1, live.
+- Fields: `commit` (sha).
+- Message: `the branch of the waiting merge stands at {commit}, which no finish here explains; nothing was changed`
+- Next, for a lead: see with qargi feature list that no finish waits: while one does, that branch is its merge and stays. Else find out who put that commit there, keep it on a branch of its own if it is wanted, remove the branch of the waiting merge, and run the finish again
+
+### develop-next-moved
+
+- Rule: develop here goes forward to the merge that origin took, and is never reset.
+- Why: commits that develop here gained meanwhile would be lost, and origin does not have them.
+- Exit 1, live.
+- Fields: `branch` (ref).
+- Message: `origin took the merge of {branch}, and develop here has other commits since; develop was not moved`
+- Next, for a lead: show the owner the commits named above. Put them on a branch of their own and develop back to where the finish began, on the owner's word; then run the same finish again
+
+### finish-request-waits
+
+- Rule: while a finish waits for origin, its record stays where it is, under a version that can read it.
+- Why: the record alone says which merge was sent; elsewhere, or under a version without this finish, the merge would land on origin and nobody here would know it.
+- Exit 1, live.
+- Fields: none.
+- Message: `a finish waits for origin; nothing was changed`
+- Next, for a lead: end the finish that the line above names first: qargi feature finish with its name reads the answer; qargi feature list shows every one that waits
+
+### develop-run-failed
+
+- Rule: while the run of a merge that origin holds has failed, only the feature that mends develop is finished.
+- Why: another merge on top hides which change broke develop.
+- Exit 1, live.
+- Fields: `commit` (sha).
+- Message: `the run of develop failed at {commit}; nothing was changed`
+- Next, for a lead: mend it on a feature that contains that commit, with the usual review, verify and request, and finish that one with --fixes-develop; no question to the owner, who gets a report
 
 ## Class guard
 
@@ -712,7 +1208,7 @@ compares them with that page.
 - Fields: none.
 - Message: `a member may not work in this run`
 - Next, for a lead: name your own run in the envelope, as the RUN of your task block gives it, and work in its clone, OUT and TMP
-- Printed at 2 sites; `qargi help guard` says what a member's guard refuses.
+- Printed at 3 sites; `qargi help guard` says what a member's guard refuses.
 
 ### member-box-path
 
@@ -733,6 +1229,86 @@ compares them with that page.
 - Message: `a hook command that names no project may not run in a member's run`
 - Next, for a lead: report it in your task output; the lead refreshes the member (qargi agent refresh NAME --project P)
 - Printed at 1 site; `qargi help guard` says what a member's guard refuses.
+
+### member-run-owner
+
+- Rule: One agent works in one run, and one run has one agent.
+- Why: members of a session all start in the project's directory, so the run is known only by the path a call names; the first call that names a run ties the agent to it, and without that a member could reach the run of another one of its role.
+- Exit 2, live.
+- Fields: none.
+- Message: `the run is another agent's, or the agent has another run`
+- Next, for a lead: work in your own run only, the RUN of your task block, or stop and report it: when you were sent into a second run, the lead starts a new agent for that one (a reassign does not help); when another agent holds your run, the lead frees it with qargi local reassign RUN
+- Printed at 5 sites; `qargi help guard` says what a member's guard refuses.
+
+### member-run-owner-record
+
+- Rule: The record of the agents and their runs is readable and writable, and by its owner alone.
+- Why: a call that cannot be tied to one agent and one run could be a call in another member's run.
+- Exit 2, live.
+- Fields: none.
+- Message: `the record of the agents and their runs cannot be used`
+- Next, for a lead: report it in your task output; the lead looks at the file the text names, and starts a new agent for the run after qargi local reassign RUN
+- Printed at 6 sites; `qargi help guard` says what a member's guard refuses.
+
+### member-agent-id
+
+- Rule: The hook's input names the agent that makes the call.
+- Why: two agents of one member differ in nothing else, so without the id nothing keeps them apart; a session that was itself started as an agent has the member's name and no id.
+- Exit 2, live.
+- Fields: none.
+- Message: `the hook's input names no agent`
+- Next, for a lead: report it in your task output; the administrator corrects the managed hook or the runtime's definition, a client too old to name the agent in the hook's input is updated, and a member is started as an agent of a session, not as the session itself
+- Printed at 3 sites; `qargi help guard` says what a member's guard refuses.
+
+### member-managed
+
+- Rule: Under a managed hook every call is tied to one registered member, or refused.
+- Why: where managed settings let only the administrator's hooks run, the member's own hook command, which names its project, roles and class, does not run; the managed hook knows the member by name and by the directory of its session, and members of several projects have the same name.
+- Exit 2, live.
+- Fields: none.
+- Message: `a managed hook's call cannot be tied to one registered member`
+- Next, for a lead: report it in your task output; the lead dispatches a member that qargi agent list names, from a session started in the repository of its project
+- Printed at 3 sites; `qargi help guard` says what a member's guard refuses.
+
+### member-managed-shared
+
+- Rule: Under a managed hook the directory of the session belongs to one project.
+- Why: two projects registered on one repository both claim a session started there, and the member of one of them could be judged by the rules of the other.
+- Exit 2, live.
+- Fields: none.
+- Message: `the session's directory belongs to more than one project`
+- Next, for a lead: report it in your task output; the lead starts the session in a worktree that qargi makes for the project (qargi feature start NAME --project P --worktree), or gives each project a checkout of its own (qargi project set P repo.path DIR)
+- Printed at 1 site; `qargi help guard` says what a member's guard refuses.
+
+### member-managed-record
+
+- Rule: Under a managed hook the records that say what a member may do are readable and valid.
+- Why: the project, the roles and the class of a call come from the registry of members, the answers of the projects and the roles; with one of them unreadable the call could be judged more loosely than the member's own hook would.
+- Exit 2, live.
+- Fields: none.
+- Message: `a record a managed hook's call is judged by cannot be used`
+- Next, for a lead: report it in your task output; the lead repairs the record the text names (a role: qargi role check; a member: qargi agent add NAME --project P --roles R)
+- Printed at 6 sites; `qargi help guard` says what a member's guard refuses.
+
+### member-managed-hook
+
+- Rule: A managed hook hands over what the guard finds the member by.
+- Why: the guard takes the member's name from the hook's input and the directory of the session from the hook's environment; without them nothing reliable says whose the call is.
+- Exit 2, live.
+- Fields: none.
+- Message: `the managed hook does not give the guard what it needs`
+- Next, for a lead: report it in your task output; the administrator corrects the managed hook or the runtime's definition (qargi doctor, row managed-hooks)
+- Printed at 5 sites; `qargi help guard` says what a member's guard refuses.
+
+### member-managed-variable
+
+- Rule: Under a managed hook a command outside the envelope expands no variable the hook does not see.
+- Why: the managed hook may run without the environment of the member's shell, so a variable that names a key or a record of the lead would pass where the member's own hook refuses it.
+- Exit 2, live.
+- Fields: none.
+- Message: `the command expands a variable the managed hook does not see`
+- Next, for a lead: write the value out, or set the variable in the same command, on a path that surely runs, before its first use (after a read from a file, which may fail, write || exit); put a test or a print of it in a call of its own; text that only holds a $NAME goes to a file with your file tool
+- Printed at 2 sites; `qargi help guard` says what a member's guard refuses.
 
 ## Class lead-state
 
@@ -1009,9 +1585,19 @@ compares them with that page.
 - Exit 2, live.
 - Fields: `verb` (verb), `methodology` (label).
 - Message: `{verb} is refused: the project follows the {methodology} methodology, which has no feature, release or hotfix flow (its flow is plain, or cannot be read: qargi methodology check)`
-- Next, for a lead: work goes on a branch cut from the project's one long-lived branch: qargi local prepare, run and verify with --base BRANCH, qargi review check, save and apply, qargi local close and clean, and qargi backlog; the feature, release and hotfix verbs belong to a methodology of the git-flow shape
+- Next, for a lead: work goes on a branch cut from the project's one long-lived branch: qargi local prepare, run and verify with --base BRANCH, qargi review check, save, apply, done and merge, qargi local close and clean, and qargi backlog; the feature, release and hotfix verbs belong to a methodology of the git-flow shape
 
 ## Class owner-context
+
+### prefs-terminal
+
+- Rule: A rule that makes qargi ask less is stored at the owner's own terminal.
+- Why: a session that could store it would decide itself what it is asked for; qargi prefs looks for a terminal and for a session among the processes above it, and what it cannot tell counts as a session.
+- Exit 2, live.
+- Fields: `cause` (enum:no-terminal,session,unknown).
+- Message: `this change can make qargi ask less, or puts questions to the owner, and this is not the owner's own terminal ({cause})`
+- Next, for a lead: the owner runs the command below in a terminal that no session started; a change that asks more, or is about style, needs none
+- Printed at 1 site; the catalogue lists them.
 
 ### sign-context
 
@@ -1577,6 +2163,17 @@ compares them with that page.
 - Next, for a lead: record the listing with qargi tool seal {name} --tool-list FILE (its review shows the tools), or set the policy to always_ask
 - Printed at 1 site; the catalogue lists them.
 
+## Class path-lookup
+
+### task-check-path
+
+- Rule: A task check is run with a PATH that names no directory of the task.
+- Why: an executable of the task with the name of the shell or of a tool would be run in its place and could give the verdict.
+- Exit 2, live.
+- Fields: `verb` (verb).
+- Message: `{verb}: PATH has an entry in which a file of the task could be found as a command; nothing was changed or run`
+- Next, for a lead: call it with a PATH of absolute directories outside the repository, the runs and /proc, for example PATH=/usr/bin:/bin, or set PATH in the sandbox profile of the project (docs/flow/task-check.md)
+
 ## Class plan
 
 ### plan-missing
@@ -1835,6 +2432,64 @@ compares them with that page.
 - Next, for a lead: show the plan to the owner, then apply with qargi project set PROJECT PATH VALUE --plan TOKEN --approved and the owner's own words; a whole answers file (project init, new, attach) must hold the owner answers as stored
 - Printed at 2 sites; the catalogue lists them.
 
+### repo-path-unapproved
+
+- Rule: A change of the repository of a project whose rules ask more takes a plan token and the owner's words.
+- Why: a session reads the owner's rules of the projects that hold its repository (qargi prefs): with another repo.path the sessions in the old repository no longer read the ones that ask more.
+- Exit 1, live.
+- Fields: none.
+- Message: `the change of repo.path takes rules of the owner that ask more from a repository and has no plan token and owner's words that cover it`
+- Next, for a lead: show the plan to the owner, then apply with qargi project set PROJECT repo.path DIR --plan TOKEN --approved and the owner's own words; a whole answers file (project init) keeps repo.path as stored
+- Printed at 2 sites; the catalogue lists them.
+
+### push-answer-unapproved
+
+- Rule: A widening of a push answer takes a plan token and the owner's words.
+- Why: lead.push.local, lead.push.cloud, lead.push.branch_pattern, lead.push.merge, lead.push.release, branches.push_features, branches.push_develop and branches.develop_deploys say what is pushed to origin without the owner being asked each time: a wider one is the owner's to give.
+- Exit 1, live.
+- Fields: none.
+- Message: `the widening of a push answer has no plan token and owner's words that cover it`
+- Next, for a lead: show the plan of the eight push answers to the owner, then apply with qargi project set|unset PROJECT PATH --plan TOKEN --approved and the owner's own words; a narrowing takes neither; a whole answers file (project init, new, attach) holds the push answers as stored or narrower
+- Printed at 2 sites; the catalogue lists them.
+
+### check-answer-unapproved
+
+- Rule: Changing the checks of a project takes a plan token and the owner's words.
+- Why: test_command, gates and release.test_command are what a pass of the whole suite means and task_check.sandbox what the task check can see, and every step that runs by itself rests on them; no rule can tell a weaker command from a stronger one, so every change is asked, but for a sandbox profile built into qargi that is no looser than the stored one; a second project on the same repository with other checks would go round them, so bringing one there is asked too.
+- Exit 1, live.
+- Fields: none.
+- Message: `the change of the checks has no plan token and owner's words that cover it`
+- Next, for a lead: show the plan of the four answers to the owner, then apply with qargi project set|unset PROJECT PATH --plan TOKEN --approved and the owner's own words; a whole answers file (project init --force) holds them as they are stored; the first set-up of a project stores them under its own approval, with the checks of the projects that hold the repository already
+- Printed at 4 sites; the catalogue lists them.
+
+### trailer-rule-unapproved
+
+- Rule: Weakening the attribution rule takes a plan token and the owner's words.
+- Why: review.trailer_policy reject stops a finish that would carry an attribution line, and a check has no override: switching it off, taking a key out of review.reject_trailers, or adding a branch whose commits are never read (repo.long_lived, upstream.into) lets such a commit through.
+- Exit 1, live.
+- Fields: none.
+- Message: `the weakening of the attribution rule has no plan token and owner's words that cover it`
+- Next, for a lead: show the plan of the four answers of the rule to the owner, then apply with qargi project set|unset PROJECT PATH --plan TOKEN --approved and the owner's own words; switching the rule on or making it stricter takes neither; a whole answers file (project init, new, attach) holds the rule as stored or stricter
+- Printed at 2 sites; the catalogue lists them.
+
+### repo-url-sign-in
+
+- Rule: The stored address of a repository holds no sign-in.
+- Why: the answers are printed, logged and handed on, and what stands before the @ of an address, or in its query, is often a token or a password.
+- Exit 1, live.
+- Fields: `verb` (verb), `from` (enum:origin,option,answers,value,stored,archive).
+- Message: `{verb}: the address of the repository ({from}) holds a sign-in; it is not shown, and nothing was stored`
+- Next, for a lead: run it again with the plain address, https://HOST/OWNER/REPO, as --url, in the answers file or as the value of repo.url. For one in the stored answers, first: qargi project set NAME repo.url https://HOST/OWNER/REPO. For one in an archive: that same command where the archive was made, then a new export, or an import that names the other projects with --project. A sign-in belongs in a credential helper of git
+
+### project-no-url
+
+- Rule: A verb that needs the repository's address on a host runs only on a project that has one.
+- Why: a cloud agent clones the repository from its URL and a release is published at it; a project whose repo.url is empty is on this machine only.
+- Exit 1, live.
+- Fields: `verb` (verb), `project` (label).
+- Message: `{verb} needs the URL of the repository, and {project} has none stored (repo.url is empty)`
+- Next, for a lead: give it one, then run the verb again: qargi project set {project} repo.url URL (the https address of the repository on its host)
+
 ## Class release
 
 ### release-notes-empty
@@ -1845,6 +2500,15 @@ compares them with that page.
 - Fields: `verb` (verb).
 - Message: `the unreleased section of the changelog is empty, and no changelog fragment stands in for notes`
 - Next, for a lead: write the notes, pass --allow-empty-notes, or set the answer release.changelog.fragments so that the fragments count as notes
+
+### release-notes-too-long
+
+- Rule: Notes the lead wrote for a release fit the page they are sent to.
+- Why: GitHub.com refuses a release body over 125000 characters, and notes a lead wrote are sent as written: only the changelog section is shortened, by a rule that says so in the notes.
+- Exit 1, live.
+- Fields: `verb` (verb), `chars` (count), `limit` (count).
+- Message: `the notes file has {chars} characters, more than the {limit} a release page holds; it is not shortened`
+- Next, for a lead: shorten the notes file, or publish the changelog section instead (leave out --notes-file and the answer release.notes_file), then run {verb} again; nothing was changed
 
 ### release-fragments-unfolded
 
@@ -2359,6 +3023,15 @@ compares them with that page.
 - Message: `{run} is a read-only run and its output holds patches. A read-only run's product is a report, never patches. Nothing was removed`
 - Next, for a lead: preserve the patches outside the run and inspect the report before cleaning
 
+### clean-review-open
+
+- Rule: An open review of a feature is ended by feature review.
+- Why: its verdict is nowhere else yet: a revise that went with its run would leave the head open to a kinder review.
+- Exit 1, live.
+- Fields: `run` (path), `name` (name).
+- Message: `{run} is an open review of feature/{name} that is not taken in yet. The run is kept`
+- Next, for a lead: qargi feature review NAME takes the report in and closes the run (--again drops it and keeps what it says); qargi local clean RUN --discard keeps the report and removes the run
+
 ### clean-report-missing
 
 - Rule: A read-only run needs a usable report.
@@ -2385,6 +3058,24 @@ compares them with that page.
 - Fields: `out` (path).
 - Message: `{out} holds no manifest`
 - Next, for a lead: collect the work first, or use --discard to drop a run that produced none
+
+### clean-archive-stale
+
+- Rule: What changed after its archive was made is not removed.
+- Why: what was written while or after the archive was made is not in it, and the removal would drop it.
+- Exit 1, live.
+- Fields: `run` (path).
+- Message: `{run} changed while it was archived, so nothing was removed: something still writes to it`
+- Next, for a lead: find and end what still writes to the run, then run the same command again: it makes another archive
+
+### clean-archive-failed
+
+- Rule: A discarded run is archived before it is removed.
+- Why: a discard drops work that was never merged, and the archive is the only copy of it.
+- Exit 1, live.
+- Fields: `run` (path), `token` (token).
+- Message: `no archive of {run} could be made, so nothing was removed (the lines above say why)`
+- Next, for a lead: make room in the state directory, or move what is large out of the run, and run the discard again; else show the plan to the owner, and with the owner's words run qargi local clean {run} --discard --plan {token} --approved WORDS
 
 ### clean-output-link
 
@@ -2692,6 +3383,15 @@ compares them with that page.
 - Message: `cannot establish that the interrupted branch is absent`
 - Next, for a lead: preserve {branch}, its worktree and {record}. Check for active Git children and inspect the branch before manual recovery
 
+### apply-lead-only
+
+- Rule: Only the lead applies the patches of a run.
+- Why: review apply has local verify record the refs and the output the run is held to from then on; a member that could start it would set the record its own work is compared with.
+- Exit 1, live.
+- Fields: `verb` (verb).
+- Message: `qargi review apply is the lead's, and this call carries the member mark (QARGI_MEMBER_RUN); nothing was applied`
+- Next, for a lead: run it from a shell of your own, without QARGI_MEMBER_RUN; a member reports its output and the lead applies it
+
 ### apply-not-done
 
 - Rule: review apply applies only a series whose verified manifest says status DONE.
@@ -2710,6 +3410,24 @@ compares them with that page.
 - Message: `the directory at the run's TMP {path} is not the one prepare made for it before it cloned the repository: the run is not recorded, prepare removed what it made, and the directory there is left as it is`
 - Next, for a lead: find what put a directory at {path} (it is the lead's own: another process of yours under /dev/shm, QARGI_RUN_TMP or the scratch directory), then run qargi local prepare again
 
+### prepare-no-done
+
+- Rule: a run of a role that writes has a DONE from the start.
+- Why: qargi runs the DONE on the task branch before the task can be merged, and takes it from what prepare recorded; a run without one could never be merged.
+- Exit 1, live.
+- Fields: `role` (label).
+- Message: `role {role} writes, and --done names no check; no run was made`
+- Next, for a lead: give the command that says the task is done with --done COMMAND (make test, bash tests/x.sh), with or without --task-file; it runs in a sandbox without network, on a bare checkout of the commit
+
+### task-block-changed
+
+- Rule: the task block of a run stays as prepare wrote it.
+- Why: the block says which check and which paths the lead set; a block that says something else would have the returned work compared with a member's own terms.
+- Exit 1, live.
+- Fields: `run` (path), `part` (enum:missing,done,scope).
+- Message: `the task block task.md of {run} is not the one that prepare wrote ({part}); nothing was taken in`
+- Next, for a lead: do not trust the results of the run: look at what changed the file (the member, or an edit by hand), then prepare the task again; the DONE and the SCOPE of the run stand in the lead's registry
+
 ## Class suite-queue
 
 ### suite-queue-busy
@@ -2720,6 +3438,35 @@ compares them with that page.
 - Fields: `verb` (verb), `holder` (name), `waited` (count).
 - Message: `the suite queue is busy: {holder} holds the slot, and the wait of {waited} s reached --queue-wait`
 - Next, for a lead: qargi suite status shows the holder and the waiters; run {verb} again when the holder has ended, or without --queue-wait to wait for the slot; nothing was run, recorded or counted as an attempt
+
+### suite-check-refused
+
+- Rule: qargi suite run --at runs a command only on a commit of the repository of a stored project, in the environment the official run gets.
+- Why: a check is evidence about one exact commit, run as feature verify runs its suite: a check of no commit, of a repository qargi has no answers for, or under a verify.environment the launcher cannot apply would be evidence about nothing; a check takes no waiver, because a waiver is the owner's, for one official run.
+- Exit 1, live.
+- Fields: `cause` (enum:no-project,rev-unknown,environment,launcher).
+- Message: `suite run --at was refused ({cause}); the command did not run to a result and no line was written to the history`
+- Next, for a lead: the line after this one says what is wrong: run the check in the repository of a stored project or set QARGI_PROJECT, name a commit of that repository, or correct verify.environment (docs/reference/verify-environment.md), which refuses feature verify at that head the same way
+
+### suite-host-busy
+
+- Rule: With the quiet start of this host set (qargi suite quiet), a whole-suite run that has the slot starts only on a host whose load per CPU fell to the bound within the wait, and whose scratch filesystem has the free space named.
+- Why: a whole run on a host that other work keeps busy, or whose scratch filesystem is nearly full, fails for the host and not for the change, and costs the hours of a run that proves nothing; the bound is the host's and decides only when a run may start, never what a pass is.
+- Exit 1, live.
+- Fields: `verb` (verb), `cause` (enum:load,free-space), `waited` (count).
+- Message: `{verb} did not start its suite: this host is busy ({cause}) by the quiet start of qargi suite quiet, and the slot was given back`
+- Next, for a lead: the more line says what was found and the bound; run {verb} again once the work beside it has ended or the scratch filesystem has room, or change the setting of this host (qargi suite quiet shows it, qargi suite quiet --off removes it); nothing was run, recorded or counted as an attempt, and no waiver was spent
+
+## Class suite-serve
+
+### suite-serve-refused
+
+- Rule: A host makes a whole-suite run for another host only for a request it can check whole: the same project, command, environment and qargi, the exact commit with its tree and refs, and a key that signs.
+- Why: the result of the run is signed here and counts on the asking host for exactly what was asked; a run of another commit, under another command or by other code, or one whose result cannot be signed, would cost an hour or more and count for nothing, or for something nobody asked.
+- Exit 1, live.
+- Fields: `cause` (enum:request-invalid,project,identity-differs,qargi-differs,bundle-incomplete,bundle-digest,bundle-invalid,key,clone,object-missing,tree-differs,refs,start,failed).
+- Message: `the request for a whole-suite run was refused here ({cause}); nothing was run`
+- Next, for a lead: on the asking host: correct what the cause and the text name (the project, its test command, verify.environment and qargi must be equal on both hosts; this host needs its signing key, qargi marshal key init, and for the clone a repository it can read and room in its state directory) and send the request again, or verify there; nothing was run here
 
 ## Class verify-environment
 

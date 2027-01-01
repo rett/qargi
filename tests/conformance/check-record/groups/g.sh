@@ -1,19 +1,6 @@
+# Group G: the snapshot of the clone (spec 6.6). G01 to G12 run under the profile none, where the clone's .git is writable, so only the snapshot
+# catches the step. A step makes the directory it needs first: git's templates may lack it, and the step would fail for that.
 # shellcheck shell=bash source=../lib.sh
-# Group G of the check-record/1 conformance suite: the snapshot (spec 6.6; fixtures-plan section 8, 13 fixtures).
-#
-# The snapshot covers the clone's config, info/, hooks/ and objects/info/ (every file and symlink, by content) and every ref of the
-# clone. G01 to G12 run under the profile none, where the clone's .git is writable, so the snapshot is what catches the step; under a
-# sandboxed profile the same steps fail with `exit` (Z08). G13 runs under the harness profile fix: a change to the real repository
-# during the run is not a change of the snapshot, which covers the clone only. Rev3 delta (D1 to D8): no change to this group.
-#
-# Where a step needs a directory the clone may not have (hooks/, info/) the step makes it first, so that the step does not fail with
-# `exit` on a missing directory whatever git's templates held. Where it needs a committer (G08) the step gives one with -c. The plan's
-# steps leave both out.
-#
-# The helper names start with "g_":
-#   g_run LINE...        make the repository and the checks file (one LINE per line), run S1 under none; sets D, K and KR
-#   g_jeq FILE PTR WANT  one field of a record file against its wanted value
-#   g_repo_changed       the call ended in a fail record for step a with reason repo-changed
 
 g_run() {
   fx_unsandboxed
@@ -34,79 +21,69 @@ g_repo_changed() {
   g_jeq "$K/0001.fail.json" /reason repo-changed
 }
 
-# config
 fx_G01() {
   g_run 'a git config --local x.y 1'
   g_repo_changed
 }
 
-# hooks
 fx_G02() {
   g_run 'a mkdir -p "$(git rev-parse --git-common-dir)/hooks" && touch "$(git rev-parse --git-common-dir)/hooks/pre-push"'
   g_repo_changed
 }
 
-# info/exclude
 fx_G03() {
   g_run 'a mkdir -p "$(git rev-parse --git-common-dir)/info" && echo z >> "$(git rev-parse --git-common-dir)/info/exclude"'
   g_repo_changed
 }
 
-# a new branch
 fx_G04() {
   g_run 'a git branch evil'
   g_repo_changed
 }
 
-# a moved branch
 fx_G05() {
   g_run 'a git update-ref refs/heads/main HEAD^'
   g_repo_changed
 }
 
-# a new tag
 fx_G06() {
   g_run 'a git tag t1'
   g_repo_changed
 }
 
-# a symlink in hooks/ (a link is a line of the snapshot with the digest of its target text)
+# a link is a line of the snapshot with the digest of its target text
 fx_G07() {
   g_run 'a mkdir -p "$(git rev-parse --git-common-dir)/hooks" && ln -s /bin/true "$(git rev-parse --git-common-dir)/hooks/x"'
   g_repo_changed
 }
 
-# the notes ref: every ref is covered, whatever its namespace (rev 1 let this pass)
+# every ref is covered, whatever its namespace
 fx_G08() {
   g_run 'a git -c user.name=Step -c user.email=step@example.invalid notes add -m n HEAD'
   g_repo_changed
 }
 
-# a remote-tracking ref
 fx_G09() {
   g_run 'a git update-ref refs/remotes/origin/x HEAD'
   g_repo_changed
 }
 
-# another namespace of refs
 fx_G10() {
   g_run 'a git update-ref refs/qargi/x HEAD'
   g_repo_changed
 }
 
-# the clone's subject ref, deleted: it is covered like every ref
 fx_G11() {
   g_run 'a git update-ref -d refs/check-record/subject'
   g_repo_changed
 }
 
-# the alternates file in objects/info/
 fx_G12() {
   g_run 'a mkdir -p "$(git rev-parse --git-common-dir)/objects/info" && echo /x >> "$(git rev-parse --git-common-dir)/objects/info/alternates"'
   g_repo_changed
 }
 
-# The real repository is not snapshotted: a branch and a tag made there during the run, and a move of main, are no repo-changed.
+# the real repository is not snapshotted: changes there during the run are no repo-changed
 fx_G13() {
   local d
   mkfixrepo

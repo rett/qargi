@@ -22,6 +22,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "lib"))
 import attempts as A
+import handseal
 import local_run as R
 from attempt_fixture import as_run
 
@@ -136,8 +137,7 @@ class PreparedRequests(unittest.TestCase):
         path = self.lib / name
         path.mkdir(parents=True, exist_ok=True)
         (path / "definition.json").write_text(json.dumps(doc))
-        p = subprocess.run([sys.executable, "-I", str(ROOT / "tests/handseal.py"), str(path)], env=self.env, capture_output=True, text=True, timeout=10)
-        self.assertEqual(p.returncode, 0, p.stderr)
+        handseal.seal(str(path))
         if verify and doc["kind"] == "provider":
             P = R.P
             P.record_verification(name, {k: {"hash": P.definition_hash(name), "by": "attest", "at": "2026-11-02", "note": "fixture"}
@@ -151,8 +151,9 @@ class PreparedRequests(unittest.TestCase):
 
     def prepare(self, *args):
         self.sequence += 1
+        done = [] if {"review", "--done"} & set(args) else ["--done", "true"]
         out = self.cmd("local", "prepare", "--repo", self.repo, "--base", "main", "--slug", "fixture-" + str(self.sequence),
-                       "--scratch", self.root, *args)
+                       "--scratch", self.root, *done, *args)
         self.run = Path(next(l[4:] for l in out.splitlines() if l.startswith("RUN=")))
         (self.run / "task.md").write_text("TASK: offline argv\nDONE: true\n")
         self.store = A.Store(self.run)
@@ -197,12 +198,12 @@ class PreparedRequests(unittest.TestCase):
         role.mkdir(parents=True)
         (role / "role.json").write_text('{"class":"write","description":"fixture"}')
         (role / "ROLE.md").write_text("Fixture checker.\n")
-        self.prepare("--role", "checker")
+        self.prepare("--role", "checker", "--done", "true")
         self.assertEqual(self.request()["profile"], "build")
         self.assertEqual(self.argv()[2:], ["--model", "fake-balanced", "--effort", "much"])
         self.answers["profiles"] = {"checker": {"base": "worker", "tier": "deep", "effort": "low"}}
         self.save_answers()
-        self.prepare("--role", "checker")
+        self.prepare("--role", "checker", "--done", "true")
         self.assertEqual(self.request()["profile"], "checker")
         self.assertEqual(self.argv()[2:], ["--model", "fake-deep", "--effort", "little"])
 
@@ -377,12 +378,27 @@ class PreparedRequests(unittest.TestCase):
                                                       "--scratch", self.root, "--role", "review", code=2))
         self.assertEqual(set(self.root.glob("qargi.*")), before)
 
+    def test_a_wrong_seal_of_the_fixture_is_refused(self):
+        """The product still refuses a record of other bytes, before and after prepare, and takes the one handseal.seal wrote."""
+        prepare = ("local", "prepare", "--repo", self.repo, "--base", "main", "--slug", "sealed", "--scratch", self.root,
+                   "--done", "true")
+        self.prepare()
+        with mock.patch.object(handseal.P, "tree_hash", return_value="0" * 64):
+            handseal.seal(str(self.lib / "cmdone"))
+        self.assertIn("changed since it was sealed", self.cmd("local", "run", self.run, code=2))
+        before = set(self.root.glob("qargi.*"))
+        self.assertIn("changed since it was sealed", self.cmd(*prepare, code=1))
+        self.assertEqual(set(self.root.glob("qargi.*")), before)
+        handseal.seal(str(self.lib / "cmdone"))
+        self.cmd(*prepare)
+
     def test_malformed_profiles_and_private_requests_refuse_without_adoption(self):
         for entry in (None, [], {"effort": None}, {"tier": "unknown"}, {"base": "reviewer"}):
             self.answers["profiles"] = {"build": entry}
             self.save_answers()
             before = set(self.root.glob("qargi.*"))
-            self.cmd("local", "prepare", "--repo", self.repo, "--base", "main", "--slug", "invalid", "--scratch", self.root, code=2)
+            self.cmd("local", "prepare", "--repo", self.repo, "--base", "main", "--slug", "invalid", "--scratch", self.root,
+                     "--done", "true", code=2)
             self.assertEqual(set(self.root.glob("qargi.*")), before)
         self.answers.pop("profiles")
         self.save_answers()

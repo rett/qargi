@@ -1,15 +1,6 @@
 #!/usr/bin/env python3
-"""`qargi review check` takes no red check of the member's own for a finished task: a manifest whose status is not BLOCKED and whose done.exit_code is
-present and not exactly the number 0 or the string "0" fails (1, "1", 0.5, true, "00 "; an unknown status too), and so does one with a gates[] entry that
-is not an object whose result is exactly `pass` or `not run` and whose exit_code, when given, is exactly 0 (`failed`, `error`, a pass with exit code 1, no
-result), and one whose done or gates is of the wrong type, each with its own reason line. A green manifest passes, a DONE of a role that commits
-with no done.command or no done.exit_code fails (DoneProof), and a BLOCKED manifest may report a red or malformed check, with a NOTE that review apply refuses its patches (a status that is no known one: a
-WARN). A missing or skipped secret scan is a failed check: a secret-scan gate that is no pass of `qargi secret-scan` fails (`not run`, a skip, an
-error, a pass whose verdict line is no pass), in any non-BLOCKED run, and a write run whose manifest has no secret-scan gate at all fails.
-A read-only run may omit the gate but cannot return patches, even when BLOCKED. The gate is a claim: the check applies the series on BASE_SHA of the task block and runs the
-secret scan itself (SeriesRescan), and a scan that fails or cannot run fails the check whatever the manifest says. Offline (gitleaks runs locally).
-Run: python3 tests/test_review_check_red.py"""
-import hermetic  # noqa: F401  (first: scrubs the caller's environment)
+"""`qargi review check` accepts no red, missing or skipped check as a finished task. Offline. Run: python3 tests/test_review_check_red.py"""
+import hermetic  # first: scrubs the caller's environment
 import json, os, shutil, subprocess, sys, tempfile, unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -24,8 +15,7 @@ def git(cwd, *args):
 
 
 def place(run, repo, base, task=None):
-    """The files of a run that the checker reads beside OUT: the task block (RUN/task.md, with BASE_SHA and the DONE the manifests report, or task as
-    given) and RUN/repo.path, the repository whose commit base the series is applied on."""
+    """Writes RUN/task.md (or `task`) and RUN/repo.path, which the checker reads beside OUT."""
     os.makedirs(run, exist_ok=True)
     with open(os.path.join(run, "task.md"), "w") as f:
         f.write(task if task is not None else "BASE: main\nBASE_SHA: %s\nSCOPE: none\n\nTASK:\nx\nDONE: true\n" % base)
@@ -102,7 +92,7 @@ class RedCheck(unittest.TestCase):
         self.assertNotIn("done.exit_code", out)
 
     def test_gate_that_is_not_exactly_green_is_red(self):
-        # contract/write.md: result pass|fail|not run. Any other word, a pass with a red exit code, no result, or an entry that is no object proves no green gate
+        # contract/write.md: result pass|fail|not run; anything else proves no green gate
         for gate in ({"name": "g", "result": "failed", "exit_code": 1}, {"name": "g", "result": "error", "exit_code": 0},
                      {"name": "g", "result": "pass", "exit_code": 1}, {"name": "g", "exit_code": 2}, {"name": "g", "result": "PASS", "exit_code": 0},
                      {"name": "g", "result": " pass", "exit_code": 0}, {"name": "g", "result": "skipped"}, {"name": "g", "result": "pass", "exit_code": 0.0},
@@ -148,7 +138,7 @@ class RedCheck(unittest.TestCase):
                 rc, out = self.check(man)
                 self.assertEqual(rc, 1, out)
                 self.assertEqual(len([l for l in out.splitlines() if l.startswith("FAIL ") and "its gates is %s, not a list" % json.dumps(gates) in l]), 1, out)
-        # no gates, or none: a write run (no class file) then has no secret-scan gate, which is the one reason it fails
+        # a write run (no class file) then has no secret-scan gate, the one reason it fails
         man = self.manifest()
         del man["gates"]
         for gates in (None, []):
@@ -179,7 +169,7 @@ class RedCheck(unittest.TestCase):
         self.assertEqual(len([l for l in out.splitlines() if l.startswith("FAIL ")]), 2, out)
 
     def test_exit_code_that_is_not_exactly_zero_is_red(self):
-        # a value that only reads as 0 after a conversion (int(0.5) is 0, true is 1, "00 " strips and converts to 0) proves no green DONE
+        # a value that reads as 0 only after conversion (0.5, true, "00 ") proves no green DONE
         for code in (1, "1", 0.5, 0.0, True, False, "00 ", " 0", "0 ", "", "zero", [], {}, [0]):
             with self.subTest(code=code):
                 man = self.manifest()
@@ -199,7 +189,7 @@ class RedCheck(unittest.TestCase):
                 self.assertNotIn("FAIL", out)
 
     def test_red_exit_code_fails_under_any_status_but_blocked(self):
-        # the check is not limited to DONE: an unknown status (or none) with a red DONE is no finished task either
+        # an unknown or missing status with a red DONE is not a finished task either
         for status in ("unknown", "done", "Done ", "PASS", "", None):
             with self.subTest(status=status):
                 man = self.manifest()
@@ -215,6 +205,7 @@ class RedCheck(unittest.TestCase):
         self.assertEqual(rc, 1, out)
         self.assertIn("reports status (none), but its done.exit_code is 1", out)
 
+    # a BLOCKED manifest passes as the record of a failed task; review apply refuses its patches
     def test_blocked_manifest_may_report_a_red_check(self):
         man = self.manifest()
         man["status"] = "BLOCKED"
@@ -223,7 +214,6 @@ class RedCheck(unittest.TestCase):
         rc, out = self.check(man)
         self.assertEqual(rc, 0, out)
         self.assertNotIn("FAIL", out)
-        # it passes as the record of a failed task, and the check says that review apply refuses its patch (tests/test_review.sh applies it)
         notes = [l for l in out.splitlines() if l.startswith("NOTE the manifest says status BLOCKED, not DONE") and "review apply refuses to apply its 1 patch(es)" in l]
         self.assertEqual(len(notes), 1, out)
         self.assertNotIn("WARN the manifest says status", out)
@@ -243,8 +233,6 @@ class RedCheck(unittest.TestCase):
 
 
 class SecretScanGate(unittest.TestCase):
-    """A missing or skipped secret scan is a failed check, never a pass or a skip: a secret-scan gate that is no pass of `qargi secret-scan` fails whatever the
-    run's class (RUN/class); a BLOCKED manifest may report it."""
     PASS = {"name": "secret-scan", "command": "qargi secret-scan --range BASE..HEAD", "result": "pass", "exit_code": 0,
             "verdict_line": "secret-scan pass 1 commits, 0 allowed"}
 
@@ -308,12 +296,12 @@ class SecretScanGate(unittest.TestCase):
                     rc, out = self.check_run(self.scanned(gate), report_only=markers in self.READ_ONLY, **markers)
                     self.assertEqual(rc, 1, out)
                     lines = [l for l in out.splitlines() if l.startswith("FAIL ")]
-                    self.assertEqual(len(lines), 1, out)       # one line for the gate: its own reason, never also the generic one
+                    self.assertEqual(len(lines), 1, out)
                     self.assertIn("the secret-scan gate `secret-scan` is no pass of qargi secret-scan", lines[0])
                     self.assertIn("qargi secret-scan --project PROJECT --range BASE_SHA..HEAD", lines[0])
 
     def test_a_check_only_named_like_the_scanner_is_read_as_any_other_gate(self):
-        # a test of the scanner is no scan: its verdict line need not be the scanner's, and its red result is the generic gate reason
+        # a test of the scanner is no scan
         for name in ("python3 tests/test_secret_scan.py", "lint lib/secret_scan.py"):
             with self.subTest(name=name):
                 rc, out = self.check_run(self.scanned(dict(self.PASS, name=name, verdict_line="OK")), "write")
@@ -338,7 +326,7 @@ class SecretScanGate(unittest.TestCase):
         return man
 
     def test_a_write_run_with_no_secret_scan_gate_fails(self):
-        # a run that commits (RUN/class write, or no class file) and reports no secret scan at all: a missing scan is a failed check, under any status but BLOCKED
+        # a missing scan fails under any status but BLOCKED
         for cls in (None, "write", "", "unknown"):
             for status in ("DONE", "finished", None):
                 with self.subTest(cls=cls, status=status):
@@ -351,7 +339,6 @@ class SecretScanGate(unittest.TestCase):
                     self.assertIn("the manifest of a write run reports status", lines[0])
                     self.assertIn("with no secret-scan gate in gates[]", lines[0])
                     self.assertIn("qargi secret-scan --project PROJECT --range BASE_SHA..HEAD", lines[0])
-        # a check only named like the scanner is no scan
         man = self.unscanned()
         man["gates"].append(dict(self.PASS, name="python3 tests/test_secret_scan.py", verdict_line="OK"))
         rc, out = self.check_run(man, "write")
@@ -465,9 +452,6 @@ class SecretScanGate(unittest.TestCase):
 
 
 class DoneProof(unittest.TestCase):
-    """A manifest of a role that commits that says status DONE needs a done.command and a done.exit_code of 0: a DONE without its proof fails, for a series and
-    for a run with no commits, beside a task block or in a directory of `qargi collect`. A BLOCKED manifest, a report-only run and a prepared run whose lead
-    recorded no DONE (no task block) are left as they were."""
     setUpClass = classmethod(RedCheck.setUpClass.__func__)
     tearDownClass = classmethod(RedCheck.tearDownClass.__func__)
     manifest = RedCheck.manifest
@@ -477,8 +461,7 @@ class DoneProof(unittest.TestCase):
                (CODE, {"command": "true"}), (CODE, {"command": "true", "exit_code": None}), (BOTH, {}), (BOTH, None), (BOTH, "absent"))
 
     def check(self, done, status="DONE", kind="prepared", commits=True, report=False, cls=None, registered=None, empty=None):
-        """(exit status, output) of the checker. kind: `prepared` a run with its task block, `no-block` a prepared run without one, `collected` a directory
-        with neither (qargi collect). cls is the class in the run directory, registered the one in the lead's registry; empty gives --allow-empty."""
+        """(status, output). kind: `prepared`, `no-block` or `collected`; cls is the run directory's class, registered the lead's registry's; empty gives --allow-empty."""
         type(self).n += 1
         run = os.path.join(self.tmp, "proof%d" % self.n)
         out = os.path.join(run, "out")
@@ -517,7 +500,7 @@ class DoneProof(unittest.TestCase):
     def refused(self, rc, out, what):
         self.assertEqual(rc, 1, out)
         lines = [l for l in out.splitlines() if l.startswith("FAIL ")]
-        self.assertEqual(len(lines), 1, out)            # one reason, and no warning that says the same
+        self.assertEqual(len(lines), 1, out)
         self.assertIn("the manifest reports status DONE with no %s: a DONE without its proof is no finished task" % what, lines[0])
         self.assertIn("report BLOCKED instead of DONE", lines[0])
         self.assertNotIn("WARN manifest has no done.command", out)
@@ -537,7 +520,6 @@ class DoneProof(unittest.TestCase):
         self.assertEqual(rc, 0, out)
 
     def test_a_collected_directory_is_held_to_it_without_a_task_block(self):
-        # a cloud member writes its manifest under the same contract; the lead has no task block beside it to compare the command with
         for commits in (True, False):
             with self.subTest(commits=commits):
                 rc, out = self.check("absent", kind="collected", commits=commits)
@@ -552,7 +534,7 @@ class DoneProof(unittest.TestCase):
                     rc, out = self.check(done, kind="no-block", commits=commits)
                     self.assertEqual(rc, 0, out)
                     self.assertNotIn("FAIL", out)
-        rc, out = self.check({"command": "true", "exit_code": 1}, kind="no-block")      # a red one is red there too
+        rc, out = self.check({"command": "true", "exit_code": 1}, kind="no-block")
         self.assertEqual(rc, 1, out)
 
     def test_a_blocked_run_needs_no_proof(self):
@@ -564,7 +546,7 @@ class DoneProof(unittest.TestCase):
                     self.assertNotIn("FAIL", out)
 
     def test_a_report_only_run_needs_no_proof(self):
-        for done in ("absent", {"command": "", "exit_code": None, "output_tail": ""}):     # the second is what the lead writes for a review (lib/reports.py)
+        for done in ("absent", {"command": "", "exit_code": None, "output_tail": ""}):
             for kind in ("prepared", "collected"):
                 with self.subTest(done=done, kind=kind):
                     rc, out = self.check(done, kind=kind, commits=False, report=True, cls="read-only")
@@ -572,7 +554,7 @@ class DoneProof(unittest.TestCase):
                     self.assertIn("OK report-only run", out)
 
     def test_a_report_does_not_make_a_write_run_report_only(self):
-        # The member decides whether OUT holds a report, so the file must not choose the checks of a run whose class the lead recorded.
+        # the member writes OUT, so it must not choose the checks of a run whose class the lead recorded
         complete, blocked = {"command": "true", "exit_code": 0}, dict(status="BLOCKED", commits=False, report=True)
         for registered in (False, True):
             how = dict(cls=None if registered else "write", registered="write" if registered else None)
@@ -591,7 +573,7 @@ class DoneProof(unittest.TestCase):
                 rc, out = self.check("absent", **blocked, **how)
                 self.assertEqual(rc, 0, out)
                 self.assertIn("OK no commits (status BLOCKED)", out)
-        # The registry decides over the file in the run directory, both ways.
+        # the registry overrides the file in the run directory
         rc, out = self.check("absent", commits=False, report=True, cls="read-only", registered="write")
         self.assertEqual(rc, 1, out)
         rc, out = self.check("absent", commits=False, report=True, cls="write", registered="read-only")
@@ -606,10 +588,7 @@ class DoneProof(unittest.TestCase):
 
 
 class SeriesRescan(unittest.TestCase):
-    """The member's secret-scan gate is a claim: review check applies the series (OUT/patches) on BASE_SHA of the task block in a throw-away clone of the run's
-    repository and scans the commits it makes itself. A scan that finds a secret fails the check with its verdict line (rule, file, line; never the value),
-    whatever the manifest's gate says; so does a scan that cannot run (no BASE_SHA, a patch that does not apply, gitleaks missing). A BLOCKED series, which
-    review apply never applies, is not scanned."""
+    """The member's gate is a claim: the check applies the series on BASE_SHA and scans it itself; a BLOCKED series is not scanned."""
 
     @classmethod
     def setUpClass(cls):
@@ -622,7 +601,7 @@ class SeriesRescan(unittest.TestCase):
         git(repo, "add", "-A")
         git(repo, "commit", "-q", "-m", "base")
         cls.base = git(repo, "rev-parse", "HEAD")
-        # a series that adds a private key made now (this file holds none), and a clean one
+        # the key is made now: this file holds none
         k = os.path.join(cls.tmp, "k")
         subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "test", "-f", k], check=True, stdin=subprocess.DEVNULL)
         with open(k) as f:
@@ -640,7 +619,6 @@ class SeriesRescan(unittest.TestCase):
         cls.clean = os.path.join(cls.tmp, "clean")
         git(repo, "format-patch", "-q", "-o", cls.clean, cls.base + "..HEAD")
         cls.clean_commit = {"sha": git(repo, "rev-parse", "HEAD"), "subject": "a: add a line"}
-        # a base on which the clean patch does not apply: a.txt says something else there
         git(repo, "checkout", "-q", "-b", "other", cls.base)
         with open(os.path.join(repo, "a.txt"), "w") as f:
             f.write("z\n")
@@ -653,8 +631,7 @@ class SeriesRescan(unittest.TestCase):
         shutil.rmtree(cls.tmp, True)
 
     def check(self, patches, commit, status="DONE", task=None, base=None, env=None, refs=None):
-        """(exit status, output) of the checker on RUN/out holding patches, a manifest of commit whose gates claim a passing scan, and the run's files
-        (RUN/refs.before holding refs when it is given)."""
+        """(status, output) on RUN/out with patches and a manifest claiming a passing scan; refs fills RUN/refs.before."""
         type(self).n += 1
         run = os.path.join(self.tmp, "run%d" % self.n)
         out = os.path.join(run, "out")
@@ -713,19 +690,16 @@ class SeriesRescan(unittest.TestCase):
         self.assertNotIn("FAIL", out)
 
     def test_a_scan_that_cannot_run_fails(self):
-        # no BASE_SHA in the task block
         rc, out = self.check(self.clean, self.clean_commit, task="BASE: main\nSCOPE: none\n\nTASK:\nx\nDONE: true\n")
         self.assertEqual(rc, 1, out)
         self.assertIn("the secret scan this check runs on the returned series cannot run: the run gives no base commit", out)
-        # a patch that does not apply on the base
         rc, out = self.check(self.clean, self.clean_commit, base=self.other)
         self.assertEqual(rc, 1, out)
         self.assertIn("cannot run: 0001-a-add-a-line.patch does not apply on %s" % self.other[:12], out)
-        # a base that no repository of the run holds
         rc, out = self.check(self.clean, self.clean_commit, base="1" * 40)
         self.assertEqual(rc, 1, out)
         self.assertIn("cannot run: no repository of the run", out)
-        # gitleaks missing: a PATH with git and nothing else
+        # a PATH with git and nothing else
         b = tempfile.mkdtemp(dir=self.tmp)
         os.symlink(shutil.which("git"), os.path.join(b, "git"))
         rc, out = self.check(self.clean, self.clean_commit, env=dict(os.environ, PATH=b))

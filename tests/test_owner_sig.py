@@ -20,13 +20,14 @@
   keygen         the key tool's minimal environment and arguments
   catalogue      every code the module raises is in the header's list of codes and in the catalogue of refusals (lib/refusals.json)
 Offline; needs the real ssh-keygen (a bootstrap tool). Run: python3 tests/test_owner_sig.py"""
-import hermetic  # noqa: F401  (first: scrubs the caller's environment)
+import hermetic  # first: scrubs the caller's environment
 import ast, base64, datetime, hashlib, json, os, re, shutil, stat, subprocess, sys, tempfile, unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 LIB = os.path.join(HERE, "..", "lib")
 sys.path.insert(0, LIB)
-import owner_sig as O  # noqa: E402
+import owner_sig as O
+import owner_sig_harness as H
 
 with open(os.path.join(HERE, "fixtures", "owner-sig", "vectors.json")) as _f:
     VEC = json.load(_f)
@@ -57,7 +58,7 @@ def standard_lines():
     return [line(k) for k in sorted(KEYS)]
 
 
-# ---- an independent SSH wire reader and writer (the tests' own, not the module's) -----------------------------------
+# the tests' own SSH wire reader and writer, independent of the module's
 
 def sstr(b):
     return len(b).to_bytes(4, "big") + b
@@ -165,7 +166,6 @@ class Base(unittest.TestCase):
         return str(cm.exception)
 
 
-# ---- the fixed vectors --------------------------------------------------------------------------------------------
 
 class Vectors(Base):
     def test_the_vector_file_is_complete(self):
@@ -184,6 +184,7 @@ class Vectors(Base):
         with open(os.path.join(HERE, "fixtures", "owner-sig", "vectors.json")) as f:
             self.assertNotIn("PRIVATE", f.read())
 
+    @H.needs_owner_tools
     def test_every_vector_gives_its_recorded_outcome(self):
         s = self.signers()
         for name, v in sorted(V.items()):
@@ -195,6 +196,7 @@ class Vectors(Base):
                 else:
                     self.refused(v["expect"], self.verify, name, signers=s)
 
+    @H.needs_owner_tools
     def test_each_missing_flag_per_namespace(self):
         s = self.signers()
         for kind in ("ske", "skp"):
@@ -203,6 +205,7 @@ class Vectors(Base):
                     msg = self.refused("sig-flags", self.verify, kind + name, signers=s)
                     self.assertIn("lack", msg)
 
+    @H.needs_owner_tools
     def test_the_receipt(self):
         s = self.signers()
         d = tempfile.mkdtemp(dir=self.root)
@@ -231,6 +234,7 @@ class Vectors(Base):
                 self.assertEqual((r["flags"], r["software_key"]), (v["flags"], False))
                 self.assertEqual(r["flags_required"], 0x05 if v["namespace"] != O.NS_GRANT else 0x01)
 
+    @H.needs_owner_tools
     def test_flags_and_counter_are_authenticated(self):
         """Raising the flags of an authentic signature (or changing its counter) breaks it: ssh-keygen refuses it."""
         s = self.signers()
@@ -243,6 +247,7 @@ class Vectors(Base):
                 counter = sstr(alg) + sstr(data) + trailer[:1] + (int.from_bytes(trailer[1:], "big") + 1).to_bytes(4, "big")
                 self.refused("sig-invalid", self.verify, build(k, ns, res, h, counter), signers=s, namespace=V[name]["namespace"])
 
+    @H.needs_owner_tools
     def test_another_message_is_refused(self):
         s = self.signers()
         for name in ("ske-owner-file-05", "skp-owner-file-05", "ed-owner-file"):
@@ -250,12 +255,12 @@ class Vectors(Base):
                 self.refused("sig-invalid", O.verify, MESSAGE + b"x", V[name]["armored"], signers=s, principal=PRINCIPAL,
                              namespace=O.NS_FILE, application=APP["owner"], now=NOW)
 
+    @H.needs_owner_tools
     def test_a_rewrapped_armour_is_the_same_signature(self):
         text = armor(unarmor(V["skp-owner-file-05"]["armored"]), width=64)
         self.assertEqual(self.verify(text, namespace=O.NS_FILE)["flags"], 5)
 
 
-# ---- the namespace policy and the line checks -----------------------------------------------------------------------
 
 class Policy(Base):
     def test_the_table(self):
@@ -266,6 +271,7 @@ class Policy(Base):
         self.assertEqual(set(O.POLICY[O.NS_GIT]["types"]), {O.ED, O.SK_ED, O.SK_EC})
         self.assertEqual(set(O.POLICY), {"git", "qargi-release-file/1", "qargi-grant/1"})
 
+    @H.needs_owner_tools
     def test_require_uv_only_raises(self):
         s = self.signers()
         self.refused("sig-flags", self.verify, "ske-grant-grant-01", signers=s, require_uv=True)
@@ -276,12 +282,14 @@ class Policy(Base):
         self.refused("usage", self.verify, "ske-owner-file-05", signers=s, require_uv="no")
         self.refused("usage", self.verify, "ske-owner-file-05", signers=s, require_uv=0)
 
+    @H.needs_owner_tools
     def test_git_is_reserved_for_the_object_verifiers(self):
         s = self.signers()
         self.refused("sig-reserved", self.verify, "ske-owner-git-05", signers=s, git_object=False)
         self.refused("sig-reserved", self.verify, "ed-owner-git", signers=s, git_object=1)
         self.assertEqual(self.verify("ske-owner-git-05", signers=s)["namespace"], "git")
 
+    @H.needs_owner_tools
     def test_namespace_mismatch(self):
         s = self.signers()
         self.refused("sig-namespace", self.verify, "ske-owner-git-05", signers=s, namespace=O.NS_FILE)
@@ -291,6 +299,7 @@ class Policy(Base):
         msg = self.refused("sig-namespace", self.verify, "ske-owner-file-05", signers=only_git)
         self.assertIn("not listed", msg)
 
+    @H.needs_owner_tools
     def test_principal_mismatch(self):
         s = self.signers()
         self.refused("sig-principal", self.verify, "ske-owner-file-05", signers=s, principal="other@test.invalid")
@@ -299,6 +308,7 @@ class Policy(Base):
         for bad in ("*", "owner*", "!owner@test.invalid", "a,b", "", None):
             self.refused("usage", self.verify, "ske-owner-file-05", signers=s, principal=bad)
 
+    @H.needs_owner_tools
     def test_key_mismatch(self):
         s = self.signers([line("skp-owner"), line("ske-grant")])
         msg = self.refused("sig-key", self.verify, "ske-owner-file-05", signers=s)
@@ -306,6 +316,7 @@ class Policy(Base):
         under_other = self.signers([line("skp-owner"), line("ske-owner", principal="other@test.invalid")])
         self.refused("sig-key", self.verify, "ske-owner-file-05", signers=under_other)
 
+    @H.needs_owner_tools
     def test_application_mismatch(self):
         s = self.signers()
         self.refused("sig-application", self.verify, "ske-owner-file-05", signers=s, application="ssh:qargi-other")
@@ -313,6 +324,7 @@ class Policy(Base):
         self.refused("sig-application", self.verify, "skp-grant-grant-01", signers=s, application=APP["owner"])
         self.assertTrue(self.verify("ed-owner-file", signers=s, application=None)["software_key"])
 
+    @H.needs_owner_tools
     def test_valid_before_is_utc_and_ends_at_midnight(self):
         s = self.signers([line("ske-owner", extra=',valid-before="20261213"')])
         just_before = datetime.datetime(2026, 12, 12, 23, 59, 59, tzinfo=UTC)
@@ -324,25 +336,28 @@ class Policy(Base):
                      datetime.timedelta(hours=1))
         self.assertTrue(self.verify("ske-owner-file-05", signers=s, now=datetime.datetime(2026, 12, 13, 4, 59, 59, tzinfo=east)))
         self.refused("usage", self.verify, "ske-owner-file-05", signers=s, now=datetime.datetime(2026, 12, 12))
-        # ssh-keygen reads the same snapshot at the same time as UTC too (TZ=UTC in its environment); a local reading would move the end by hours
+        # ssh-keygen reads it as UTC too (TZ=UTC); a local reading would move the end by hours
         sig = O._rearmor(O.parse_signature(V["ske-owner-file-05"]["armored"]))
         rc, out = O._keygen_verify(O.KEYGEN, s, sig, MESSAGE, PRINCIPAL, O.NS_FILE, just_before)
         self.assertEqual(rc, 0, out)
         rc, out = O._keygen_verify(O.KEYGEN, s, sig, MESSAGE, PRINCIPAL, O.NS_FILE, midnight + datetime.timedelta(seconds=1))
-        self.assertNotEqual(rc, 0, out)                     # OpenSSH ends the line one second after qargi does: the stricter reading holds
+        self.assertNotEqual(rc, 0, out)                     # OpenSSH ends the line a second after qargi: the stricter reading holds
 
+    @H.needs_owner_tools
     def test_an_expired_line_beside_a_live_one(self):
         s = self.signers([line("ske-owner", ns="qargi-release-file/1", extra=',valid-before="20200101"'),
                           line("skp-owner", ns="qargi-release-file/1")])
         self.refused("sig-expired", self.verify, "ske-owner-file-05", signers=s)
         self.assertTrue(self.verify("skp-owner-file-05", signers=s))
 
+    @H.needs_owner_tools
     def test_the_default_time_is_now(self):
         s = self.signers()
         r = O.verify(MESSAGE, V["ed-owner-file"]["armored"], signers=s, principal=PRINCIPAL, namespace=O.NS_FILE)
         t = datetime.datetime.strptime(r["verified_at"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC)
         self.assertLess(abs((datetime.datetime.now(UTC) - t).total_seconds()), 120)
 
+    @H.needs_owner_tools
     def test_usage(self):
         s = self.signers()
         self.refused("usage", O.verify, MESSAGE, V["ed-owner-file"]["armored"], signers=s.data, principal=PRINCIPAL, namespace=O.NS_FILE)
@@ -352,7 +367,6 @@ class Policy(Base):
         self.assertTrue(os.path.isabs(O.KEYGEN))
 
 
-# ---- the wire parser ----------------------------------------------------------------------------------------------
 
 POSITIVE = ("ske-owner-file-05", "skp-owner-file-05", "ed-owner-file", "skp-owner-file-05-r-short", "skp-owner-file-05-s-short")
 
@@ -552,16 +566,14 @@ class Wire(Base):
                                 "only blank lines": "\r\n \r\n", "empty": b"", "not text": 42}.items():
                 with self.subTest(name=name, label=label):
                     self.refused("sig-armor", O.canonical_armor, text)
-            # the bound is on what came, before anything is removed: exactly MAX_ARMOR bytes is taken in
+            # the bound is on what came, before anything is removed
             self.assertEqual(O.canonical_armor(want + b"\r\n" * ((O.MAX_ARMOR - len(want)) // 2)), want)
         msg = self.refused("sig-armor", O.canonical_armor, V["ed-owner-file"]["armored"] * 2)
         self.assertIn("2 armours", msg)
-        # the wire contract still holds after the armour is normalised
         self.refused("sig-malformed", O.canonical_armor, build(b"x", b"git", b"", b"sha512", b"y"))
         self.refused("sig-kind", O.canonical_armor, with_parts(V["ske-owner-file-05"]["armored"], key=sstr(b"ssh-rsa") + sstr(b"x")))
 
 
-# ---- the grammar of the signers file ---------------------------------------------------------------------------------
 
 class Grammar(Base):
     def bad(self, text, needle=None):
@@ -589,6 +601,7 @@ class Grammar(Base):
         self.bad('%s namespaces="git" cert-authority %s' % (PRINCIPAL, KEYS["ske-owner"]["public"]), "comma-separated")
         self.bad('%s namespaces="git", valid-before="20991231" %s' % (PRINCIPAL, KEYS["ske-owner"]["public"]))
 
+    @H.needs_owner_tools
     def test_openssh_agrees_with_the_comma_form(self):
         """The comma-separated line verifies through ssh-keygen; the same options separated by a space do not (OpenSSH refuses them too)."""
         good = line("ske-owner", ns="qargi-release-file/1", extra=',valid-before="20991231"')
@@ -660,7 +673,6 @@ class Grammar(Base):
         self.refused("usage", O.parse_signers, "text")
 
 
-# ---- where the file is and how it is read ----------------------------------------------------------------------------
 
 class Location(Base):
     def read(self, **kv):
@@ -703,7 +715,7 @@ class Location(Base):
 
     def test_the_home_walk_requires_root_or_this_user(self):
         self.write_home(standard_lines())
-        self.assertTrue(self.read(root_uid=UID + 1).unprotected)            # the home tree is this user's: accepted
+        self.assertTrue(self.read(root_uid=UID + 1).unprotected)
         os.chmod(self.home, 0o775)
         self.assertIn(self.home, self.refused("signers-unsafe", self.read))
         os.chmod(self.home, 0o755)
@@ -721,14 +733,13 @@ class Location(Base):
         os.link(real, other)
         self.assertIn("2 links", self.refused("signers-unsafe", self.read))
         os.unlink(other)
-        # a directory of the path that is a link
         moved = os.path.join(self.root, "home", "u", "real-qargi")
         os.rename(self.home, moved)
         os.symlink(moved, self.home)
         self.assertIn("a link or not a directory", self.refused("signers-unsafe", self.read))
         os.unlink(self.home)
         os.rename(moved, self.home)
-        # the system directory as a link: it exists, so it is refused, not passed over
+        # the system directory as a link exists, so it is refused, not passed over
         os.makedirs(os.path.join(self.root, "etc"))
         target = os.path.join(self.root, "fake-etc-qargi")
         os.makedirs(target)
@@ -751,7 +762,7 @@ class Location(Base):
             f.write("a file where a directory belongs\n")
         os.chmod(sysdir, 0o644)
         self.write_home(standard_lines())
-        self.assertTrue(self.read().unprotected)                           # /etc/qargi/owner_signers does not exist below a file
+        self.assertTrue(self.read().unprotected)
 
     def test_missing(self):
         msg = self.refused("signers-missing", self.read)
@@ -767,16 +778,17 @@ class Location(Base):
         self.refused("usage", self.read, root="relative")
         self.refused("usage", self.read, root=self.root + "/")
         with self.assertRaises(TypeError):
-            O.read_signers(root=self.root, home=self.home, root_uid=UID)       # the automated keys are never left out by accident
+            O.read_signers(root=self.root, home=self.home, root_uid=UID)
         with open(O.__file__) as f:
             src = f.read()
-        self.assertNotIn("os.environ", src)                                     # no variable relocates or changes anything
+        self.assertNotIn("os.environ", src)
         self.assertNotIn("getenv", src)
 
     def test_an_oversize_file(self):
         self.write_home(b"#" * (O.MAX_SIGNERS + 10))
         self.assertIn("over", self.refused("signers-grammar", self.read))
 
+    @H.needs_owner_tools
     def test_one_snapshot(self):
         """What was read is what is verified: changing the file afterwards changes nothing for that snapshot."""
         p = self.write_home(standard_lines())
@@ -794,7 +806,6 @@ class Location(Base):
         self.assertIn("line %d" % (len(KEYS) + 1), self.refused("signers-grammar", self.read))
 
 
-# ---- owner keys and automated keys --------------------------------------------------------------------------------
 
 class Distinct(Base):
     def test_an_automated_key_refuses_the_file(self):
@@ -827,6 +838,7 @@ class Distinct(Base):
         ed = KEYS["ed-owner"]["public"]
         sources = {os.path.join(cdir, "marshal_ed25519.pub"): ed + " marshal\n",
                    os.path.join(mdir, "proj.signers"): 'lead-1 namespaces="qargi-marshal" %s\n' % ed,
+                   os.path.join(mdir, "proj.suite-signers"): 'hostb namespaces="qargi-suite-run/1" %s\n' % ed,
                    os.path.join(gdir, "allowed_signers"): 'gate namespaces="check-record/1" %s\n' % ed}
         self.write_home(standard_lines())
         for path, text in sources.items():
@@ -842,7 +854,6 @@ class Distinct(Base):
         self.assertEqual(O.automated_keys(conf=os.path.join(self.root, "none"), state=os.path.join(self.root, "none")), [])
 
 
-# ---- the key tool ---------------------------------------------------------------------------------------------------
 
 class Keygen(Base):
     def test_minimal_environment_and_arguments(self):
@@ -889,7 +900,7 @@ class Keygen(Base):
         self.assertTrue(self.verify("ske-owner-file-05", signers=s, keygen=fake))
 
     def test_a_good_line_that_names_another_key_than_the_signature_carries_is_refused(self):
-        # the tool names another listed key of the same principal (skp-owner) for a signature by ske-owner: the receipt would name a key that did not sign
+        # the tool names another listed key of the same principal: the receipt would name a key that did not sign
         other = O.fingerprint(base64.b64decode(KEYS["skp-owner"]["public"].split()[1]))
         own = O.fingerprint(base64.b64decode(KEYS["ske-owner"]["public"].split()[1]))
         self.assertNotEqual(other, own)
@@ -923,7 +934,7 @@ class Catalogue(unittest.TestCase):
             tree = ast.parse(f.read())
         doc = ast.get_docstring(tree)
         cls.listed = set(doc.split("Refusal codes (OwnerSigError.code):")[1].split())
-        # every string constant of the module that has the shape of one of its codes (a code is passed to OwnerSigError, _object_error, _root_owned and _system_tool)
+        # codes are recognised by shape among the module's string constants
         cls.raised = {n.value for n in ast.walk(tree) if isinstance(n, ast.Constant) and isinstance(n.value, str) and cls.CODE.fullmatch(n.value)}
         with open(os.path.join(LIB, "release_sign.py"), encoding="utf-8") as f:
             calls = [n for n in ast.walk(ast.parse(f.read())) if isinstance(n, ast.Call) and getattr(n.func, "attr", None) == "OwnerSigError"]
@@ -933,7 +944,7 @@ class Catalogue(unittest.TestCase):
             cls.catalogue = json.load(f)["codes"]
 
     def test_the_module_header_lists_every_code_the_module_raises(self):
-        # usage is a caller's mistake in the call (a code of one word, not a refusal of the catalogue)
+        # usage (a one-word code) is a caller's mistake, not a catalogue refusal
         self.assertEqual(sorted(self.raised), sorted(self.listed - {"usage"}))
 
     def test_every_code_the_module_raises_is_a_live_code_of_the_catalogue_that_lists_where_it_prints(self):
@@ -944,8 +955,7 @@ class Catalogue(unittest.TestCase):
                 e = self.catalogue[code]
                 self.assertEqual(e["status"], "live")
                 self.assertTrue(e["sites"] and all(s["verbs"] for s in e["sites"]), "a code that no refuse call raises lists the verbs that print it")
-                # sign-context exits 2 in a class of its own (a member run, a nested call or a coordinator session cannot sign; the signing
-                # verb refuses it, not a member's guard, so it is not of class guard); every other one exits 1
+                # sign-context exits 2 in a class of its own, not guard; every other one exits 1
                 self.assertEqual((e["class"], e["exit"]), ("owner-context", 2) if code == "sign-context" else ("owner-signature", 1))
 
     def test_the_codes_of_release_sign_are_of_the_class_and_list_where_they_print(self):
@@ -962,7 +972,7 @@ class Catalogue(unittest.TestCase):
     def test_the_class_holds_the_codes_of_the_module_and_no_other(self):
         self.assertEqual(sorted(c for c, e in self.catalogue.items() if e["class"] == "owner-signature"),
                          sorted((self.raised | self.elsewhere) - {"sign-context"}))
-        self.assertEqual(sorted(c for c, e in self.catalogue.items() if e["class"] == "owner-context"), ["sign-context"])
+        self.assertEqual(sorted(c for c, e in self.catalogue.items() if e["class"] == "owner-context"), ["prefs-terminal", "sign-context"])
 
 
 if __name__ == "__main__":

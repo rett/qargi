@@ -1,12 +1,6 @@
 #!/usr/bin/env python3
-"""lib/checkout_exclude.py, the exclude line of each file qargi writes in a checkout: the exact anchored, escaped line, which hides that
-one path and no other; the owner's lines kept byte for byte; a second add or remove changes nothing; the line removed again; a linked
-worktree writes the file git resolves for it (its repository's); a tracked path refused with checkout-tracked-conflict and nothing
-written; the file locked against writers at the same time; no write through a symbolic link. And the writer the link engine
-(lib/linker.py, behind packs link and project link) is, in each of its modes: the plan shows the lines, link adds them first and a failed
-link that put everything back takes them out again, the lines of removed entries and of an unlink go, a tracked path is refused in the
-plan, and scope user writes none. Offline, temporary directories only. Run: python3 tests/test_checkout_exclude.py"""
-import hermetic  # noqa: F401  (first: scrubs the caller's environment)
+"""lib/checkout_exclude.py and the link engine that writes through it. Offline. Run: python3 tests/test_checkout_exclude.py"""
+import hermetic  # first: scrubs the caller's environment
 import fcntl
 import os
 import subprocess
@@ -18,8 +12,8 @@ from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "lib"))
-import checkout_exclude as CE  # noqa: E402
-import linker  # noqa: E402
+import checkout_exclude as CE
+import linker
 
 TOOL = os.path.join(ROOT, "lib", "checkout_exclude.py")
 
@@ -383,6 +377,57 @@ class Safety(Base):
         r = cli("remove", self.repo, "one")
         self.assertEqual(r.returncode, 1, r.stderr)
 
+    def read_only(self):
+        """info/ and the file without write permission, as a read-only mount shows them to a writer."""
+        if os.getuid() == 0:
+            self.skipTest("root writes anyway")
+        os.chmod(self.x, 0o444)
+        os.chmod(os.path.dirname(self.x), 0o555)
+        self.addCleanup(lambda: os.path.isdir(os.path.dirname(self.x)) and os.chmod(os.path.dirname(self.x), 0o755))
+
+    def test_lines_that_are_there_need_no_write(self):
+        with open(self.x, "wb") as f:
+            f.write(b"theirs\n/one\n/d/two\n")
+        self.read_only()
+        before = os.stat(self.x)
+        r = cli("add", self.repo, "one", "d/two")
+        self.assertEqual((r.returncode, r.stderr), (0, ""))
+        self.assertEqual(cli("remove", self.repo, "other").returncode, 0)
+        after = os.stat(self.x)
+        self.assertEqual((before.st_ino, before.st_mtime_ns), (after.st_ino, after.st_mtime_ns))
+
+    def test_with_nothing_to_change_the_file_is_never_opened_for_writing(self):
+        with open(self.x, "wb") as f:
+            f.write(b"/one\n")
+        where = CE.locate(self.repo)
+        with mock.patch.object(CE, "_locked", side_effect=AssertionError("the file was opened for writing")):
+            self.assertEqual(CE.edit(where, add=["/one"], remove=["/none"]), ([], []))
+
+    def test_a_missing_line_of_a_read_only_file_is_refused_and_named(self):
+        with open(self.x, "wb") as f:
+            f.write(b"theirs\n/one\n")
+        self.read_only()
+        r = cli("add", self.repo, "one", "two", "d/t*ree")
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertEqual(r.stderr.count("\n"), 1)
+        self.assertRegex(r.stderr, r"cannot change .*: Permission denied; it lacks these lines, to be added where it can be written: /two, /d/t\\\*ree; nothing was written")
+        self.assertEqual(raw(self.x), b"theirs\n/one\n")
+        r = cli("remove", self.repo, "one")
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertNotIn("lacks", r.stderr)
+
+    def test_a_line_that_only_passes_is_done_without_in_a_read_only_file(self):
+        with open(self.x, "wb") as f:
+            f.write(b"/one\n")
+        where = CE.locate(self.repo)
+        self.assertEqual(CE.edit_tx(where, add=["/one", "/.tmp"], passing=["/.tmp"]).added, ["/.tmp"], "a file that can be written gets it")
+        self.assertEqual(CE.edit_tx(where, remove=["/.tmp"]).removed, ["/.tmp"])
+        self.read_only()
+        self.assertEqual(CE.edit_tx(where, add=["/one", "/.tmp"], passing=["/.tmp"]).added, [])
+        with self.assertRaisesRegex(CE.Failure, "written: /two$"):
+            CE.edit_tx(where, add=["/one", "/two", "/.tmp"], passing=["/.tmp"])
+        self.assertEqual(raw(self.x), b"/one\n")
+
     def test_a_held_lock_stops_the_writer_and_nothing_is_written(self):
         with open(self.x, "wb") as f:
             f.write(b"build/\n")
@@ -433,7 +478,7 @@ class Safety(Base):
             tmp = self.x + ".new"
             with open(tmp, "wb") as f:
                 f.write(b"# mine\n/early\n")
-            os.rename(tmp, self.x)                      # another writer replaced the file while p waited on the old one
+            os.rename(tmp, self.x)
         finally:
             os.close(old)
         self.assertEqual(p.wait(timeout=30), 0, p.stderr.read())
@@ -456,7 +501,7 @@ class Engine(Base):
         for n in ("a.md", "b.md", "c*d.md"):
             touch(os.path.join(self.src, n))
         self.here = os.getcwd()
-        os.chdir(self.t)                    # the engine refuses to apply in a member run, which the working directory may be
+        os.chdir(self.t)                    # the engine refuses to apply in a member run, which the cwd may be
         self.env = mock.patch.dict(os.environ, {"QARGI_TEST_FAULT": ""})
         self.env.start()
 
@@ -529,7 +574,7 @@ class Engine(Base):
         self.assertEqual(untracked(self.repo), [".rt/agents/mine.md"], "the leftover name does not show; the restored directory does")
 
     def test_entries_each_link_has_its_line_and_the_owners_stay(self):
-        touch(os.path.join(self.repo, ".rt", "agents", "axd.md"))          # the user's own file beside the links
+        touch(os.path.join(self.repo, ".rt", "agents", "axd.md"))
         rc, out, err = self.go("link", self.link("entry-symlinks"))
         self.assertEqual(rc, 0, err)
         want = ["/.rt/agents/a.md", "/.rt/agents/b.md", "/.rt/agents/c\\*d.md"]
@@ -603,14 +648,14 @@ class Engine(Base):
         rc, out, err = self.go("link", self.link("entry-symlinks"))
         self.assertEqual(rc, 0, err)
         esc = "\x1b[31mred.md"
-        os.symlink(os.path.join(self.src, esc), os.path.join(self.repo, ".rt", "agents", esc))   # a link of ours whose entry is gone
+        os.symlink(os.path.join(self.src, esc), os.path.join(self.repo, ".rt", "agents", esc))
         rc, out, err = self.go("link", self.link("entry-symlinks"))
         self.assertEqual(rc, 0, err)
         self.assertFalse(os.path.lexists(os.path.join(self.repo, ".rt", "agents", esc)))
         self.assertEqual(self.lines(), ["# mine", "build/", "/.rt/agents/a.md", "/.rt/agents/b.md", "/.rt/agents/c\\*d.md"])
 
     def test_a_failed_link_that_changed_nothing_gives_back_the_exact_bytes(self):
-        mine = b"/.rt/agents/a.md\n!/.rt/agents/a.md\n# owner\n/x\n/x\nbuild/"   # a negation after the line, a duplicate, no last newline
+        mine = b"/.rt/agents/a.md\n!/.rt/agents/a.md\n# owner\n/x\n/x\nbuild/"
         with open(self.x, "wb") as f:
             f.write(mine)
         os.environ["QARGI_TEST_FAULT"] = "after-entry-2"
@@ -709,8 +754,7 @@ class Refusal(unittest.TestCase):
             self.assertIn('refusal.refuse("checkout-tracked-conflict"', f.read())
 
     def test_the_sites_name_every_verb_that_raises_it(self):
-        # the removals refuse a tracked member file (lib/agent.sh refuse_if_tracked, lib/project.sh remove_refuse_tracked) and the unlinks a
-        # tracked link or backup (lib/linker.py refuse_tracked), as the adds and links do
+        # removals refuse tracked files and links, as adds and links do
         import json
         with open(os.path.join(ROOT, "lib", "refusals.json"), encoding="utf-8") as f:
             sites = json.load(f)["codes"]["checkout-tracked-conflict"]["sites"]

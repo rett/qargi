@@ -1,129 +1,55 @@
 #!/usr/bin/env python3
-"""qargi doctor [PROJECT] [--project PROJECT] [--json] [--strict]: a read-only check of the host that qargi runs on. One line per check,
-`ok|warn|fail|unknown|expected  name: detail`; a warning or a failure is followed by indented lines that say what you can do, and nothing is ever
-run for you. `expected` is a known limit of the host that is accepted: not a warning, and --strict does not fail on it. `fail` is a host on
-which a check qargi requires cannot pass (the secret scan cannot run, a required member sandbox is unavailable or a leak check fails): exit 1 whatever the options. Otherwise the command
-does not fail on a finding: exit 0, or 1 with --strict when any check warns (2 for a usage error or a project that is not stored).
-
-  remove-ipc     logind RemoveIPC (busctl, QARGI_BUSCTL) and the user's linger (loginctl, QARGI_LOGINCTL): with RemoveIPC on and no
-                 linger, logind removes the user's IPC objects, among them what lives in /dev/shm, when the last session ends.
-  guard          the hook command a member runs, `qargi __guard`, is found on PATH and answers like the guard (a harmless call is
-                 allowed, `git push` is refused); with a project, the members whose rendered file is missing, stale or edited.
-  shm            free space under the run temporary parent (/dev/shm, or QARGI_RUN_TMP) and the orphaned qargi-run.* directories
-                 there (lib/orphans.sh, the listing `qargi local clean --orphans` prints).
-  window-source  where the context-window table of the project's runtime comes from (its definition, or the answer
-                 lead.context_window) and whether each model id the project's roles name is in it, and the model of the lead's own
-                 session (the last turn of its transcript, read only): a model that is in neither warns, since its window is only
-                 assumed and no percentage or compact advice is given for it. A lead model that cannot be determined is not a warning.
-  user-agents    a user-level agent file of a runtime that keeps agent files (the directory its definition's resources.agents.user_dir
-                 names) that bears the name of a registered member, which qargi's old flat registry left behind: the runtime may
-                 load it in a session with no project agents (a git worktree), so it drifts unseen. It says whether the file differs from the
-                 member file of each project that holds the member, and the two ways out (back it up and refresh it from the member file, or
-                 move it aside). Nothing is written. (lib/agent_copies.py; qargi agent list prints the same lines.)
-  tools          flock and timeout are on PATH: flock keeps two runs of a finishing verb, and the writers of the ref journal and the records, apart;
-                 timeout bounds the questions put to a remote. A missing one warns, with what each is for and the package that has it.
-  codex-version  a warning only when the installed client differs from the one qualified for headless member skills.
-  git            git on PATH, at least the version the secret scan needs (secret_scan.GIT_MIN, 2.36: it reads a merge commit as its remerge diff,
-                 git log --diff-merges=remerge): `ok` with its version, `fail` when it is missing, older or its version cannot be read (exit 1,
-                 never a warning and never `expected`), since with an older git every scan of commits fails.
-  gitleaks       gitleaks, the secret scanner (qargi secret-scan): `ok` with its version, `fail` when it is missing (exit 1, never a warning and never
-                 `expected`): a scan that cannot run counts as a failed check, not a skip, and make bootstrap installs it. Some builds print `version is set by build process` for
-                 `gitleaks version`; the version is then the package manager's (pacman, dpkg or rpm), else `present, version unknown`, still `ok`.
-  owner-sk       whether the key tool the owner's signatures are verified with (lib/owner_sig.py: the first of /usr/bin/ssh-keygen and /bin/ssh-keygen, never from PATH) verifies
-                 a security-key signature: its OpenSSH version (read from the ssh next to it, ssh-keygen having no version option) and, for each of the two sk types
-                 (sk-ssh-ed25519, sk-ecdsa-sha2-nistp256), a fixed signature of tests/fixtures/owner-sig/vectors.json (copied into lib/owner_sig.py, since an installed copy of the tool has no
-                 tests directory), run through the verifier qargi uses. `ok` when both verify; `expected` when one does not (OpenSSH 8.2 is the first that verifies sk signatures: an owner key
-                 of that type is then refused, and so is the owner's signed tag, file or grant; a known limit of the host, no warning); a warning when the key tool found is not root's
-                 (keygen-unsafe); `unknown` when there is none. Only that: the owner answers are not read.
-  bwrap          bwrap (bubblewrap), which the step sandbox of qargi gate runs on (lib/gate_sandbox.py, found as the gate finds it: QARGI_BWRAP, else
-                 /usr/bin:/bin): `ok` with its version, a warning when it is missing (make bootstrap installs it).
-  sandbox        whether the step sandbox can be set up here, found by probe: bwrap starts the in-namespace helper in the user, mount, pid, net and ipc
-                 namespaces of the profile `default`, which checks its own containment (no capability, no_new_privs, its own ids only, loopback only)
-                 and reports it. `expected` when it cannot (unprivileged user namespaces restricted, by AppArmor for example; the kernel setting
-                 that says so is named): qargi gate then refuses every profile but none. `unknown` without bwrap.
-  sandbox-overlay
-                 whether bwrap can overlay here, found by a real overlay bind (never a version string), in a temporary directory that is removed
-                 before the check returns. `expected` when it cannot: qargi gate then refuses a profile with an overlay bind. `unknown` when the
-                 sandbox cannot be set up.
-  member-sandbox
-                 availability of each enabled runtime's required sandbox, or the per-call host probe alone without local runtimes.
-                 An owner exception covers write runs of the named runtime only.
-  member-sandbox-checkouts
-                 only when there is something to correct: `fail` names the project and the setting (repo.path or worktrees.root), or the open run, whose
-                 registered checkout is not a directory or cannot be resolved, which stops sandbox setup. The path is not printed. `unknown` when the
-                 registered checkouts cannot be read.
-  member-sandbox-nested
-                 an inner bwrap inside the process view. Failure warns for runtimes that request nested user namespaces.
-  member-sandbox-leaks
-                 whether the probe box exposes a forbidden resource. Only the ids of findings are reported.
-  lead-sandbox   whether the lead's session reports its own sandbox mode.
-  isolation      one level per enabled local runtime, using the probe for its dispatch mode.
-  install        the install records of install.sh in the live configuration directory (install.d, install.json; read with
-                 lib/install_record.py, the lock is not taken): the tool, its source and version, and every runtime installed for
-                 the user and in a project. It warns on an install.manifest (or project-N.manifest) of qargi 0.3.1 or earlier still there (no longer read), a recorded
-                 link (or copy) that is missing, dangling or now points elsewhere, a recorded version other than the VERSION of the
-                 recorded tool, and a record that cannot be read; `unknown` when nothing is installed. --json adds the facts as fields.
-  verify-environment
-                 the project answer verify.environment (the whole-suite runs of the two verify verbs start under a declared environment):
-                 off, or on with what it needs of the host. The cpu part runs the suite in a transient cgroup scope (systemd-run --user
-                 --scope, systemd 254 or newer, found on the clean PATH as the launcher finds it), so with the setting on and cpu_quota not
-                 null a missing or older systemd-run warns, with the refusal code the verify would give. The declaration is also compared with
-                 the one qargi last accepted (the state file verify-env.json): an answers file edited by hand, an invalid declaration or a
-                 state file that cannot be read warns. Reads only: no scope is made (the verify verb makes the attempt).
-  project-env    the last `qargi env check` recorded for the project (state/env/PROJECT.json): `last env check <verdict> at <time>`, a
-                 warning when that verdict is not ENV OK, `unknown  never run` when none was recorded. It only reads the record: the
-                 project's doctor is never run here (qargi env check runs it).
-
-A check that cannot be made (no logind, no tool, no project) is `unknown`, never a warning. Only reads: no file is written, no
-directory is removed, nothing is changed on the host (the overlay probe's temporary directory, made and removed under TMPDIR, aside).
-
-qargi doctor --managed [PROJECT | --project PROJECT] [--json]: none of the checks above. It checks, inside the environment it runs in, that nothing
-of the forbidden list of a managed lead is reachable: the section `forbidden` of `qargi paths --json` (lib/paths_doc.py forbidden(), the one list),
-each id one check, `ok` or `fail`, a failure naming the check of lead-seat R101 it makes (the kind's `qualification`; a guard rail where it makes
-none). An id whose places cannot be resolved here (the entry's `unresolved`: no default of $AUTH, no home, no project for the trust sets, a
-definition that does not load, git that does not run or does not read the repository) fails with `not checked:` and what to set, never `ok`
-on nothing tested. Exit 1 when any id
-fails, and the last line names each failing id. It never reads the content of a credential file: a file is tested for
-existence and readability, git's configuration is asked by key name for what can carry a credential (its values are tested and never printed),
-and an ssh agent is asked for its public keys only. The trust
-sets it compares with are public: the signers line of the seat's projection, the owner signers file, .check-record/allowed_signers of the repository.
-Under --managed the setup creates nothing: when instances.json or agents.json of the configuration, or sessions.json of the state, is missing, the
-command refuses (exit 1) and names them, before any check, since a read-only bind of the configuration refuses the setup's write."""
-import contextlib, errno, fnmatch, glob, io, json, os, pwd, re, shutil, socket, stat, struct, subprocess, sys, tempfile  # noqa: E401
+"""qargi doctor: a read-only check of the host (qargi help doctor has every row). A check that cannot be made is `unknown`, never an error or a
+warning; `expected` is an accepted limit of the host; `fail` is a host on which a check qargi requires cannot pass, exit 1 whatever the options.
+--managed runs only the forbidden list of a managed lead (lib/paths_doc.py forbidden()): an id whose places cannot be resolved fails, since a
+check of nothing shows nothing; it never opens a credential file and never prints a value of git's configuration, and it makes no setup file."""
+import contextlib, errno, fnmatch, glob, io, json, os, pwd, re, shutil, socket, stat, struct, subprocess, sys, tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-import paths as PA  # noqa: E402
+import paths as PA
 
-LOW_FREE_PCT = 10          # a /dev/shm with less free than this warns (QARGI_DOCTOR_MIN_FREE, in percent, moves it)
-ORPHAN_DAYS = 2            # the default of `qargi local clean --orphans`
-PROBE_SECS = 20            # a tool that does not answer in this time is unknown
-USAGE = "usage: qargi doctor [PROJECT | --project PROJECT] [--json] [--strict] [--managed]"
+LOW_FREE_PCT = 10  # a /dev/shm with less free than this warns (QARGI_DOCTOR_MIN_FREE, in percent, moves it)
+ORPHAN_DAYS = 2  # the default of `qargi local clean --orphans`
+PROBE_SECS = 20
+LIST_SECS = 120  # for a verb of qargi that reads the stored projects: one agent list renders every member
+STORED_JOBS = 4  # the most of those verbs that run at once
+PROBLEMS_SHOWN = 10
+PROJECT_NAME = re.compile(r"[a-z][a-z0-9]{0,23}")   # lib/lib.sh valid_project
+MEMBER_NAME = re.compile(r"(?=.{1,40}\Z)[a-z0-9]+(-[a-z0-9]+)*")            # lib/agent.sh valid_name
+INSTANCE_NAME = re.compile(r"[a-z][a-z0-9]{0,23}-[a-z][a-z0-9-]{0,40}")     # PROJECT-ROLE
+USAGE = "usage: qargi doctor [PROJECT | --project PROJECT] [--json] [--strict] [--managed] | qargi doctor --stored [--json] [--strict]"
 
 
 def clean(v, n=300):
-    """Text from a tool or a file made safe to print: control characters become ?, the length is cut."""
+    """Control characters become ?, the length is cut."""
     s = "".join(c if c.isprintable() else "?" for c in str(v).strip())
     return s if len(s) <= n else s[:n - 1] + "…"
+
+
+def plain(v, n=300):
+    """For a stored answer, a member or an instance: anything but printable ASCII becomes ?, the length is cut."""
+    s = "".join(c if " " <= c <= "~" else "?" for c in str(v).strip())
+    return s if len(s) <= n else s[:n - 3] + "..."
 
 
 def check(name, status, detail, fix=()):
     return {"name": name, "status": status, "detail": detail, "fix": list(fix)}
 
 
-def run(argv, stdin=None, cwd=None, env=None):
-    """(returncode, stdout, stderr) of a program, or (None, '', reason) when it is not there or does not answer. The environment is the caller's, plus env.
-    The output is decoded as UTF-8 with surrogateescape: a byte that is no UTF-8 (a value of git's configuration, say) is kept as a lone surrogate,
-    never a traceback, and clean() shows it as ?."""
+def run(argv, stdin=None, cwd=None, env=None, secs=PROBE_SECS, drop=None):
+    """(None, '', reason) when the program is not there or does not answer. A byte that is no UTF-8 stays as a lone surrogate, never a traceback;
+    clean() shows it as ?."""
     try:
-        r = subprocess.run(argv, input=stdin, capture_output=True, text=True, encoding="utf-8", errors="surrogateescape", timeout=PROBE_SECS, cwd=cwd,
-                           env=dict(os.environ, **env) if env else None, stdin=None if stdin is not None else subprocess.DEVNULL)
+        kept = {k: v for k, v in os.environ.items() if not (drop and k.startswith(drop))}
+        r = subprocess.run(argv, input=stdin, capture_output=True, text=True, encoding="utf-8", errors="surrogateescape", timeout=secs, cwd=cwd,
+                           env=dict(kept, **(env or {})), stdin=None if stdin is not None else subprocess.DEVNULL)
     except FileNotFoundError:
         return None, "", "%s not found" % argv[0]
     except PermissionError:
         return None, "", "%s cannot be run" % argv[0]
     except subprocess.TimeoutExpired:
-        return None, "", "%s did not answer within %d seconds" % (os.path.basename(argv[0]), PROBE_SECS)
+        return None, "", "%s did not answer within %d seconds" % (os.path.basename(argv[0]), secs)
     except OSError as e:
         return None, "", "%s: %s" % (argv[0], e.strerror or e.__class__.__name__)
     return r.returncode, r.stdout, r.stderr
@@ -135,8 +61,6 @@ def first_line(text):
             return clean(line)
     return ""
 
-
-# ---------------------------------------------------------------------------------------------------------------- remove-ipc
 
 def user_name():
     try:
@@ -184,34 +108,15 @@ def check_remove_ipc():
                   "  or keep the user logged in in the background: loginctl enable-linger %s" % user])
 
 
-# ---------------------------------------------------------------------------------------------------------------- guard
-
 PROBES = (("a harmless call", "true", 0), ("git push", "git push origin HEAD", 2))
 
 
 def members_recorded():
-    """True when this host has a members file (qargi agent add makes it): without one no member is recorded."""
-    return os.path.isfile(os.path.join(PA.conf(), "agents.json"))
+    """A link that leads nowhere is a file that cannot be read."""
+    return os.path.lexists(os.path.join(PA.conf(), "agents.json"))
 
 
-def member_states(project):
-    """[(member, state)] of the project's members whose file is missing, stale or edited (qargi agent list: the one place that knows), or None when that cannot be read
-    (qargi agent list fails). A host with no members file has no member to be stale: [] (agent list is not run, since it would make the file)."""
-    if not members_recorded():
-        return []      # no member was ever added on this host; agent list would make the file, and doctor makes nothing
-    rc, out, _ = run([os.path.join(os.path.dirname(HERE), "bin", "qargi"), "agent", "list", "--project", project], env={"DA_NOSETUP": "1"})
-    if rc != 0:
-        return None
-    found = []
-    for line in out.splitlines():
-        m = re.search(r"\(((?:MISSING|STALE|DRIFT)(?:, (?:MISSING|STALE|DRIFT))*): qargi agent refresh ", line)
-        words = line.split()
-        if m and len(words) > 1:
-            found.append((clean(words[1], 80), m.group(1).replace(", ", "+")))
-    return found
-
-
-def check_guard(project):
+def check_guard():
     name = "guard"
     qargi = shutil.which("qargi")
     if not qargi:
@@ -230,24 +135,237 @@ def check_guard(project):
         return check(name, "warn", "%s __guard does not behave as the guard (%s)" % (qargi, "; ".join(seen)),
                      ["fix: reinstall the tool (install.sh --user), or put the bin directory of the checkout you mean first on PATH"])
     detail = "%s __guard allows a harmless call and refuses git push" % qargi
+    return check(name, "ok", detail)
+
+
+def qargi_verb(*words):
+    """DA_NOSETUP: it makes no directory and no file."""
+    return run([os.path.join(os.path.dirname(HERE), "bin", "qargi"), *words], env={"DA_NOSETUP": "1"}, secs=LIST_SECS)
+
+
+def why_not(rc, err):
+    last = plain(([line for line in err.splitlines() if line.strip()] or [""])[-1])  # notes and warnings come first, the reason last
+    return last if rc is None else "exit %d%s" % (rc, ": " + last if last else "")
+
+
+def not_a_project(name, project):
+    """A name that is no project name is never put in a command."""
     if not project:
-        return check(name, "ok", detail + " (no project, so the members were not checked)")
+        return check(name, "unknown", "not checked (no project)")
+    if not PROJECT_NAME.fullmatch(project):
+        return check(name, "unknown", "'%s': not checked, not a valid project name" % plain(project, 80))
+    return None
+
+
+def read_error(e):
+    return plain(e.strerror or e.__class__.__name__) if isinstance(e, OSError) else "it is not valid JSON"
+
+
+def check_answers(project):
+    """The stored file is named, so a file of that name in the current directory is never read instead. A problem is a warning: fail is for what
+    qargi requires of the host."""
+    name = "answers"
+    row = not_a_project(name, project)
+    if row:
+        return row
+    path = os.path.join(PA.conf(), "projects", project + ".json")
+    try:
+        with open(os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC), "rb") as f:
+            f.read(1)
+    except OSError as e:
+        return check(name, "unknown", "%s: not checked, the stored answers cannot be read (%s)" % (project, read_error(e)))
+    rc, out, err = qargi_verb("project", "validate", path)
+    said = [plain(line) for line in out.splitlines() if line.strip()]
+    if rc == 0 and "ok" in said:
+        notes = sum(1 for line in said if line.startswith(("finding:", "WARN:")))
+        return check(name, "ok", "%s: valid%s" % (project, "; %d note%s (qargi project validate %s)" % (notes, "" if notes == 1 else "s", project) if notes else ""))
+    if rc != 1 or not said:
+        return check(name, "unknown", "%s: not checked, qargi project validate gave no answer (%s)" % (project, why_not(rc, err)))
+    more = len(said) - PROBLEMS_SHOWN
+    return check(name, "warn", "%s: not valid (%d problem%s)" % (project, len(said), "" if len(said) == 1 else "s"),
+                 ["problem: " + line for line in said[:PROBLEMS_SHOWN]] + (["problem: and %d more" % more] if more > 0 else [])
+                 + ["fix: qargi project validate %s; change an answer with qargi project set %s PATH VALUE" % (project, project)])
+
+
+def recorded_members():
+    """(None, why) when it cannot be read. No file: no member was ever added."""
     if not members_recorded():
-        return check(name, "ok", detail + "; no member is recorded on this host, so there is none to be stale")
-    states = member_states(project)
+        return {}, None
+    try:
+        with open(os.path.join(PA.conf(), "agents.json"), encoding="utf-8") as f:
+            return {p: list(ms.keys()) for p, ms in (json.load(f).get("projects") or {}).items()}, None
+    except (AttributeError, RecursionError):
+        return None, "agents.json cannot be read (it is not in the current shape)"
+    except (OSError, ValueError) as e:
+        return None, "agents.json cannot be read (%s)" % read_error(e)
+
+
+def recorded_instances():
+    """(None, why) when it cannot be read. No file: no instance."""
+    path = os.path.join(PA.conf(), "instances.json")
+    if not os.path.lexists(path):
+        return {}, None
+    try:
+        with open(path, encoding="utf-8") as f:
+            reg = json.load(f)
+    except (OSError, ValueError, RecursionError) as e:
+        return None, "instances.json cannot be read (%s)" % read_error(e)
+    if not isinstance(reg, dict) or not all(isinstance(r, dict) for r in reg.values()):
+        return None, "instances.json cannot be read (it is not an object of instances)"
+    return reg, None
+
+
+def columns(line):
+    """column -t puts two spaces or more between them."""
+    return re.split(r" {2,}", line.strip())
+
+
+def member_listing(project=None):
+    """From qargi agent list, the one place that knows. ({project: {name: state}}, None) or (None, why). A state is "current", the marks of the
+    list ("STALE+DRIFT"), or why nothing is known: "invalid", "unlisted" (not exactly one line) or "unrecorded"."""
+    recorded, why = recorded_members()
+    if recorded is None or not members_recorded():
+        return recorded, why
+    rc, out, err = qargi_verb("agent", "list", *(["--project", project] if project else []))
+    if rc != 0 or not out.strip():
+        return None, "qargi agent list could not read the members (%s)" % (why_not(rc, err) if rc != 0 else "its output is empty")
+    rows = {}
+    for cells in map(columns, out.splitlines()):
+        if len(cells) >= 5:
+            rows.setdefault((cells[0], cells[1]), []).append("  ".join(cells[4:]))
+    if not rows and not out.startswith("no members"):
+        return None, "qargi agent list could not read the members (its output is not a list)"
+    states = {}
+    for p, names in recorded.items():
+        for n in names if project in (None, p) else ():
+            said = rows.pop((p, n), [])
+            m = re.search(r"\(((?:MISSING|STALE|DRIFT)(?:, (?:MISSING|STALE|DRIFT))*): qargi agent refresh ", said[0]) if said else None
+            states.setdefault(p, {})[n] = ("invalid" if not MEMBER_NAME.fullmatch(n) else "unlisted" if len(said) != 1 else m.group(1).replace(", ", "+") if m else "current")
+    for p, n in rows:
+        if MEMBER_NAME.fullmatch(n):
+            states.setdefault(p, {})[n] = "unrecorded"
+    return states, None
+
+
+BLIND = {"invalid": "not checked (not a valid name)", "unlisted": "not checked (qargi agent list does not give it one line)", "unrecorded": "not checked (listed, but not recorded in agents.json)",
+         "unhashed": "not checked (no prompt hash is recorded)", "unplaced": "not checked (its location is not recorded)",
+         "uncompared": "not checked (prompt not compared: it cannot be rendered now, or the role is gone)"}
+
+
+def blind_names(states):
+    """A name that is no valid one is quoted, and never put in a command."""
+    return [("'%s' %s" if st == "invalid" else "%s %s") % (plain(n, 80), BLIND[st]) for n, st in states.items() if st in BLIND]
+
+
+def check_members(project, listing=None):
+    name = "members"
+    row = not_a_project(name, project)
+    if row:
+        return row
+    if not members_recorded():
+        return check(name, "ok", "%s: no member is recorded on this host" % project)
+    states, why = listing or member_listing(project)
     if states is None:
-        return check(name, "unknown", detail + "; the members of project %s could not be read (qargi agent list)" % project)
-    if states:
-        return check(name, "warn", detail + ", but the members of project %s are not current: %s" % (project, ", ".join("%s %s" % s for s in states)),
-                     ["fix: qargi agent refresh %s --project %s" % (m, project) for m, _ in states])
-    return check(name, "ok", detail + "; the members of project %s are current" % project)
+        return check(name, "unknown", "%s: not checked, %s" % (project, why))
+    mine = states.get(project) or {}
+    if not mine:
+        return check(name, "ok", "%s: no member" % project)
+    found = [(n, st) for n, st in mine.items() if st != "current" and st not in BLIND]
+    said = ["%s %s" % f for f in found] + blind_names(mine)
+    if said:
+        return check(name, "warn" if found else "unknown", "%s: %s" % (project, ", ".join(said)), ["fix: qargi agent refresh %s --project %s" % (n, project) for n, _ in found])
+    return check(name, "ok", "%s: %d current" % (project, len(mine)))
 
 
-# ---------------------------------------------------------------------------------------------------------------- user-agents
+def instance_listing():
+    """Never asks the cloud. ({name: state}, None) or (None, why). A state is "stale", "current", or why nothing is known: "invalid", "unplaced",
+    "unhashed" or "uncompared"."""
+    reg, why = recorded_instances()
+    if reg is None:
+        return None, why
+    states = {n: "invalid" if not INSTANCE_NAME.fullmatch(n) else "unplaced" if r.get("location") != "cloud" else "" for n, r in reg.items() if r.get("location") != "local"}
+    cloud = [n for n, st in states.items() if not st]
+    if not cloud:
+        return states, None
+    rc, out, err = qargi_verb("instances", "list")
+    table, end, _ = out.partition("-- active sessions --")
+    listed = {}
+    for cells in map(columns, table.splitlines()):
+        listed.setdefault(tuple(cells[:2]), []).append(cells[-1])
+    if rc != 0 or not end or any(len(listed.get((n, "cloud"), ())) != 1 for n in cloud):  # the heading comes after the last instance: with it the list is whole
+        return None, "qargi instances list could not be read (%s)" % (why_not(rc, err) if rc != 0 else "its output is not whole")
+    for n in cloud:
+        mark, prompt = listed[(n, "cloud")][0], reg[n].get("prompt")
+        states[n] = ("stale" if mark == "prompt STALE" else "current" if mark != "prompt not compared"
+                     else "uncompared" if isinstance(prompt, dict) and prompt.get("sha") else "unhashed")
+    return states, None
+
+
+def check_instances(project, listing=None):
+    name = "instances"
+    row = not_a_project(name, project)
+    if row:
+        return row
+    states, why = listing or instance_listing()
+    if states is None:
+        return check(name, "unknown", "%s: not checked, %s" % (project, why))
+    mine = {n: st for n, st in sorted(states.items()) if n.split("-", 1)[0] == project}
+    if not mine:
+        return check(name, "ok", "%s: no cloud instance" % project)
+    stale = [n for n, st in mine.items() if st == "stale"]
+    said = ["%s prompt STALE" % n for n in stale] + blind_names(mine)
+    if said:
+        return check(name, "warn" if stale else "unknown", "%s: %s" % (project, ", ".join(said)),
+                     ['fix: qargi instances refresh-prompt %s --asked "..." (plan, then --plan TOKEN --approved "...")' % n for n in stale])
+    return check(name, "ok", "%s: %d current" % (project, len(mine)))
+
+
+def unstored(names):
+    """What cannot be read is said."""
+    (members, why_m), (instances, why_i) = recorded_members(), recorded_instances()
+    count = {}
+    for i, found in enumerate(([p for p, ms in (members or {}).items() for _ in ms], [n.split("-", 1)[0] for n in instances or {}])):
+        for p in found:
+            if p not in names:
+                count.setdefault(p, [0, 0])[i] += 1
+    said = ["%s (%s)" % (p if PROJECT_NAME.fullmatch(p) else "'%s'" % plain(p, 80),
+                         ", ".join("%d %s%s" % (k, what, "" if k == 1 else "s") for k, what in zip(count[p], ("member", "instance")) if k)) for p in sorted(count)]
+    more = len(said) - PROBLEMS_SHOWN
+    out = ["no stored answers, so not checked: " + ", ".join(said[:PROBLEMS_SHOWN]) + (" and %d more" % more if more > 0 else "")] if said else []
+    out += ["whether other projects are recorded is not known, " + why for why in (why_m, why_i) if why]
+    return [dict(check("answers", "unknown", "; ".join(out)), project=None)] if out else []
+
+
+def stored_checks():
+    try:
+        names = sorted(n[:-5] for n in os.listdir(os.path.join(PA.conf(), "projects")) if n.endswith(".json") and PROJECT_NAME.fullmatch(n[:-5]))
+    except FileNotFoundError:
+        names = []
+    except OSError as e:
+        return [dict(check("answers", "unknown", "not checked, the stored projects cannot be listed: %s" % plain(e.strerror or e.__class__.__name__)), project=None)]
+    if not names:
+        return [dict(check("answers", "unknown", "no project is stored on this host"), project=None)] + unstored(names)
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(STORED_JOBS) as pool:
+        members, instances = pool.submit(member_listing), pool.submit(instance_listing)
+        answers = list(pool.map(check_answers, names))
+        members, instances = members.result(), instances.result()
+    return [dict(c, project=p) for p, a in zip(names, answers) for c in (a, check_members(p, members), check_instances(p, instances))] + unstored(names)
+
+
+def stored(as_json, strict):
+    """Refused in a member's run before anything is read."""
+    import packs_origin
+    import refusal
+    try:
+        packs_origin.require_lead()
+    except packs_origin.Refused as e:
+        return refusal.refuse("member-lead-verb", e.pairs, verb="doctor --stored")
+    return report(stored_checks(), as_json, strict, {"project": None, "stored": True})
+
 
 def check_user_agents():
-    """The user-level agent files that bear the name of a registered member (lib/agent_copies.py): one warning with a fix line each. Every project's
-    members are looked at, the file being the host's. Only reads."""
+    """Every project's members are looked at, the file being the host's."""
     name = "user-agents"
     if not members_recorded():
         return dict(check(name, "ok", "no member is recorded on this host, so no user-level agent file can bear a member's name"), files=[])
@@ -256,7 +374,7 @@ def check_user_agents():
     members = AC.members_of(os.path.join(conf, "agents.json"))
     try:
         found = AC.copies(members, conf, os.path.expanduser("~"))
-    except Exception as e:              # noqa: BLE001  (a check that cannot be made is unknown, never an error)
+    except Exception as e:  # a check that cannot be made is unknown
         return dict(check(name, "unknown", "the user-level agent files could not be checked: %s" % clean(e.__class__.__name__)), files=[])
     if not found:
         return dict(check(name, "ok", "no user-level agent file bears the name of a registered member"), files=[])
@@ -277,56 +395,31 @@ def check_user_agents():
                                                           "against": [{"project": e["project"], "file": e["file"], "state": e["state"]} for e in c["entries"]]} for c in found])
 
 
-# ---------------------------------------------------------------------------------------------------------------- tools
-
-# the programs qargi's scripts call that a minimal host may lack: name, what qargi uses it for
+# what a minimal host may lack: name, what qargi uses it for
 TOOLS = (("flock", "the locks of the finishing verbs and the writers of the ref journal and the records"),
-         ("timeout", "the bound on a question put to a remote"))
+         ("timeout", "the bound on a question put to a remote"), ("cmp", "review apply's comparison of a patch with its copy"))
 
 
 def check_tools():
     name = "tools"
     missing = [(t, why) for t, why in TOOLS if shutil.which(t) is None]
     if not missing:
-        return check(name, "ok", "%s found on PATH" % " and ".join(t for t, _ in TOOLS))
+        return check(name, "ok", "%s found on PATH" % ", ".join(t for t, _ in TOOLS))
     detail = "; ".join("%s is not on PATH (%s)" % (t, why) for t, why in missing)
-    fix = ["fix: install %s (util-linux has flock, coreutils has timeout; make bootstrap installs both), or put the directory that has it on PATH" % " and ".join(t for t, _ in missing)]
+    fix = ["fix: install %s (util-linux has flock, coreutils has timeout, diffutils has cmp) with your package manager, or put the directory that has it on PATH" % " and ".join(t for t, _ in missing)]
     return check(name, "warn", detail, fix)
 
 
-# ---------------------------------------------------------------------------------------------------------------- gitleaks
-
 NUMBER = re.compile(r"[0-9]+(?:\.[0-9]+)+")
-# how each package manager says which version of a package is installed: (program, arguments before the package name). rpm's format is one word,
-# --queryformat=FORMAT, an argument of rpm that tests/test_help.py's scan of the flags a script parses does not read as an option of qargi doctor
-PACKAGE_QUERIES = (("pacman", ["-Q"]), ("dpkg-query", ["-W", "-f=${Version}\n"]), ("rpm", ["-q", "--queryformat=%{VERSION}\n"]))
-
-
-def gitleaks_version(path):
-    """The version number of the gitleaks at path: from `gitleaks version`, else from the package manager that has the package (some builds
-    print `version is set by build process`), else None."""
-    rc, out, err = run([path, "version"])
-    m = NUMBER.search(out + " " + err) if rc == 0 else None
-    if m:
-        return m.group(0)
-    for prog, args in PACKAGE_QUERIES:
-        if shutil.which(prog):
-            rc, out, _ = run([prog] + args + ["gitleaks"])
-            m = NUMBER.search(out) if rc == 0 else None
-            if m:
-                return m.group(0)
-    return None
 
 
 def check_git():
-    """git on PATH and at least the version the secret scan needs (secret_scan.GIT_MIN, 2.36: it reads a merge commit as its remerge diff, git log
-    --diff-merges=remerge). With an older git every scan of commits fails, and a scan that cannot run is a failed check, so a missing git, an older
-    one and one whose version cannot be read fail (the doctor exits 1), never a warning and never `expected`."""
+    """A missing or older git fails, never `expected`: every scan of commits would fail with it."""
     import secret_scan as SS
     name, want = "git", "%d.%d" % SS.GIT_MIN
     why = ("the secret scan (qargi secret-scan) reads a merge commit as its remerge diff (git log --diff-merges=remerge, git %s or later), so with "
            "an older git every scan of commits fails, and a scan that cannot run counts as a failed check" % want)
-    fix = ["fix: install git %s or newer (make bootstrap installs the distribution's git; where it ships an older one, take a newer package from "
+    fix = ["fix: install git %s or newer with your package manager (where it has only an older one, take a newer package from "
            "its backports or the git project), or put the directory that has it first on PATH" % want]
     path = shutil.which("git")
     if not path:
@@ -342,24 +435,24 @@ def check_git():
 
 
 def check_gitleaks():
-    """gitleaks on PATH: the secret scan needs it, and a scan that cannot run is a failed check. A missing one fails (the doctor exits 1), never a
-    warning and never `expected`."""
+    """A missing or too old one fails, never `expected`: a scan that cannot run is a failed check."""
+    import gitleaks as GL
     name = "gitleaks"
     path = shutil.which("gitleaks")
-    if not path:
-        return check(name, "fail", "gitleaks is not on PATH: the secret scan (qargi secret-scan) cannot run, and a scan that cannot run counts as a failed check, "
-                     "never a pass or a skip", ["fix: install the package gitleaks (make bootstrap installs it), or put the directory that has it on PATH"])
-    return check(name, "ok", "%s (%s)" % (clean(gitleaks_version(path) or "present, version unknown", 40), clean(path, 160)))
+    why = GL.problem(path) if path else "gitleaks is not on PATH"
+    if not why:
+        return check(name, "ok", "%s (%s)" % (clean(GL.shown_version(path) or "present, version unknown", 40), clean(path, 160)))
+    return check(name, "fail", "%s: the secret scan (qargi secret-scan) cannot run, and a scan that cannot run counts as a failed check, never a "
+                 "pass or a skip" % clean(why, 300),
+                 ["fix: install it with your package manager where that has %s or newer; elsewhere these lines fetch a release, with no root:" % GL.MINIMUM]
+                 + ["fix:   " + line for line in GL.lines()])
 
-
-# ---------------------------------------------------------------------------------------------------------------- owner-sk
 
 def check_owner_sk():
-    """Whether the key tool of the owner's signatures verifies the fixed sk signatures (lib/owner_sig.py sk_probe), with its OpenSSH version. A tool that
-    does not is `expected`, a known limit of the host (the owner's security keys are refused there), as a sandbox that cannot be set up is. Only reads."""
+    """A tool that does not verify sk signatures is `expected`: the owner's security keys are refused there."""
     import owner_sig as OS
     name = "owner-sk"
-    fix = ["fix: install OpenSSH 8.2 or newer (make bootstrap installs the distribution's openssh) as /usr/bin/ssh-keygen or /bin/ssh-keygen, owned by root: "
+    fix = ["fix: install OpenSSH 8.2 or newer with your package manager, as /usr/bin/ssh-keygen or /bin/ssh-keygen, owned by root: "
            "qargi takes the key tool from that fixed list, never from PATH"]
     try:
         keygen = OS.system_keygen()
@@ -369,7 +462,7 @@ def check_owner_sk():
     version = clean(OS.keygen_version(keygen) or "of an unknown version", 40)
     try:
         probes = OS.sk_probe(keygen)
-    except Exception as e:               # noqa: BLE001  (a check that cannot be made is unknown, never an error)
+    except Exception as e:  # a check that cannot be made is unknown
         return check(name, "unknown", "ssh-keygen %s (%s): the probe failed: %s" % (version, clean(keygen, 160), clean(e.__class__.__name__)))
     bad = [(t, why) for t, why in probes if why]
     if not bad:
@@ -380,21 +473,19 @@ def check_owner_sk():
                  % (version, clean(keygen, 160), types, "s" if len(bad) > 1 else "", types, clean(bad[0][1], 240)), fix)
 
 
-# ---------------------------------------------------------------------------------------------------------------- bwrap, sandbox, sandbox-overlay
-
 def check_sandbox():
-    """bwrap and what the step sandbox of qargi gate can do on this host, found by probe (lib/gate_sandbox.py host_report): three checks."""
     import gate_sandbox as GS
+    import sandbox_help as SH
     try:
         rep = GS.host_report()
-    except Exception as e:                                       # noqa: BLE001  (a check that cannot be made is unknown, never an error)
+    except Exception as e:  # a check that cannot be made is unknown
         why = "the probe failed: %s" % clean(e.__class__.__name__)
         return [check("bwrap", "unknown", why), check("sandbox", "unknown", why), check("sandbox-overlay", "unknown", why)]
     if not rep["bwrap"]:
         elsewhere = shutil.which("bwrap")
         return [check("bwrap", "warn", "bwrap (bubblewrap) is not installed in /usr/bin or /bin (nor named by QARGI_BWRAP): the step sandbox of qargi gate "
                       "cannot be set up, so the gate refuses every sandbox profile but none (exit 2)",
-                      ["fix: install the package bubblewrap (make bootstrap installs it)"]
+                      ["fix: install the package bubblewrap with your package manager"]
                       + (["  or name the one on PATH: QARGI_BWRAP=%s" % clean(elsewhere, 160)] if elsewhere else [])),
                 check("sandbox", "unknown", "no bwrap, so nothing was probed"),
                 check("sandbox-overlay", "unknown", "no bwrap, so nothing was probed")]
@@ -403,7 +494,7 @@ def check_sandbox():
     if not ok:
         hint = "; " + "; ".join(rep["hints"]) if rep["hints"] else ""
         out.append(check("sandbox", "expected", "bwrap cannot set up the step sandbox here (probe: %s)%s: qargi gate refuses every profile but none (exit 2)"
-                         % (clean(why, 1024), hint)))
+                         % (clean(why, 1024), hint), ["fix: " + x.removeprefix("$ ") for x in SH.explain(why, rep["bwrap"])[2]] + ["fix: more: " + SH.page(SH.PAGE)]))
         out.append(check("sandbox-overlay", "unknown", "not probed: the sandbox cannot be set up"))
         return out
     out.append(check("sandbox", "ok", "bwrap sets up the step sandbox (user, mount, pid, net and ipc namespaces; no capability, no_new_privs, only "
@@ -417,10 +508,33 @@ def check_sandbox():
     return out
 
 
-# ---------------------------------------------------------------------------------------------------------------- member sandbox
+def check_task_check(project):
+    if not project:
+        return []
+    import gate_sandbox as GS
+    import gated_answers as A
+    import provider as P
+    import task_check as T
+    d = None
+    try:
+        box = T.Box(A.sandbox_spec(P.project_answers(project).get("task_check")))
+        GS.check_binds_exist(box.profile)
+        GS.refuse_root(box.profile)
+        d = tempfile.mkdtemp(prefix="task-check-doctor.")
+        GS.check_available(box.profile, d, home=os.environ.get("HOME"), xdg_runtime_dir=os.environ.get("XDG_RUNTIME_DIR"))
+    except (T.NoVerdict, GS.Refused) as e:
+        return [check("task-check", "fail", "no task check of %s can run here, so none of its task branches can be merged: %s" % (project, clean(e, 1024)),
+                      ["fix: %s" % os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), T.PAGE)])]
+    except Exception as e:  # a check that cannot be made is unknown
+        return [check("task-check", "unknown", "not checked: %s" % clean(e.__class__.__name__))]
+    finally:
+        if d:
+            GS.remove_tree(d)
+    return [check("task-check", "ok", "the sandbox profile %s of the task checks can be set up" % clean(box.name, 64))]
+
 
 def member_probe():
-    """The same per-call probe for this command and make doctor. Keep the kernel hints after bwrap's diagnostic."""
+    """Keep the kernel hints after bwrap's diagnostic."""
     import member_sandbox as MS
     ok, why = MS.probe("per_call")
     return ok, "the helper reports the per-call view contained" if ok else clean(why, 1024)
@@ -431,20 +545,249 @@ def make_member_doctor():
     print("%s: member-sandbox: %s" % ("ok" if ok else "expected", detail))
 
 
+class Unusable(ValueError):
+    """Valid JSON that still does not say what is asked."""
+
+
+def hook_settings(spec, project):
+    """([places looked at], [(place, key of the spec, whether it is on)], [what could not be read], [repositories that are not there])"""
+    import guard
+
+    looked, values, problems, absent = [], [], [], []
+
+    def switched(entry, doc):
+        """None when the document does not have it."""
+        value = guard.pointer(doc, entry["key"])
+        if value is None or isinstance(value, bool):
+            return value
+        if "item" not in entry:
+            raise Unusable("%s is neither true nor false" % clean(entry["key"].strip("/"), 80))
+        return entry["item"] in value if isinstance(value, list) else True
+
+    def read(path, keys, undocumented=False):
+        try:
+            with open(os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC), encoding="utf-8") as f:
+                if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+                    raise Unusable("it is no regular file")
+                doc = json.load(f)
+            if not isinstance(doc, dict):
+                raise Unusable("it is not a JSON object")
+            found = [(path, entry, switched(entry, doc)) for entry in keys]
+        except (OSError, ValueError, TypeError, RecursionError) as e:
+            if isinstance(e, FileNotFoundError) and not os.path.islink(path):
+                return
+            problems.append("%s cannot be used (%s)" % (clean(path, 160), e) if isinstance(e, Unusable) else "%s cannot be read (%s)" % (clean(path, 160), read_error(e)))
+            return
+        if undocumented and not any(on for _, _, on in found):
+            problems.append("the layout of %s is not documented" % clean(path, 160))
+        values.extend(found)
+
+    repos = None
+    for name, sources in spec["sources"].items():
+        keys = [entry for entry in spec["keys"] if entry["in"] == name]
+        for source in sources:
+            if source.get("os") not in (None, sys.platform):
+                continue
+            if "unseen" in source:
+                problems.append("%s is not looked at" % clean(source["unseen"], 160))
+                continue
+            if "project" in source:
+                if repos is None:
+                    repos = project_repos(project, problems, absent)
+                    trees = {name: worktrees(name, repo, problems) for name, repo in repos.items()}
+                for name, repo in repos.items():
+                    for top in (repo, *trees[name]):
+                        read(os.path.join(top, source["project"]), keys)
+                if repos:
+                    looked.append("%s in the repository of %s" % (source["project"], ", ".join(
+                        name + (" and its worktrees (directories: %d)" % len(trees[name]) if trees[name] else "") for name in sorted(repos))))
+                continue
+            path = os.path.expanduser(source.get("path") or source["dir"])
+            moved = os.environ.get(source.get("home_env") or "")
+            if moved:
+                path = os.path.join(moved, os.path.basename(path))
+            looked.append(clean(path, 160))
+            if "path" in source:
+                read(path, keys, source.get("layout") == "undocumented")
+                continue
+            try:
+                entries = sorted(e for e in os.listdir(path) if e.endswith(".json") and not e.startswith("."))
+            except FileNotFoundError:
+                continue
+            except OSError as e:
+                problems.append("%s cannot be read (%s)" % (clean(path, 160), read_error(e)))
+                continue
+            for entry in entries:
+                read(os.path.join(path, entry), keys)
+    problems.extend("%s is set" % clean(n) for n in spec.get("env", ()) if os.environ.get(n))
+    return looked, values, problems, absent
+
+
+def worktrees(project, repo, problems):
+    """A session started in another work tree reads the project settings there, in the same directory below its top."""
+    rc, out, err = run(["git", "-C", repo, "worktree", "list", "--porcelain", "-z"], env={"LC_ALL": "C"}, drop="GIT_")
+    here = os.path.realpath(repo)
+    if rc != 0:
+        above = [here]
+        while os.path.dirname(above[-1]) != above[-1]:
+            above.append(os.path.dirname(above[-1]))
+        if "not a git repository (or any" not in err or any(os.path.lexists(os.path.join(d, ".git")) for d in above) or os.path.lexists(os.path.join(here, "HEAD")):
+            problems.append("the worktrees of project %s cannot be listed" % clean(project))
+        return []
+    main, common = main_tree(repo) if out.startswith("worktree ") and "\0bare\0" not in out.split("\0\0")[0] + "\0" else ([], None)
+    if main is None:
+        problems.append("the main work tree of project %s cannot be found, git does not say where it is; set repo.path to it" % clean(project))
+    tops = [os.path.realpath(t) for t in main or ()]
+    for entry in out.split("\0\0"):
+        lines = entry.split("\0")
+        if not lines[0].startswith("worktree ") or "bare" in lines:
+            continue
+        top = lines[0][len("worktree "):]
+        if main and top == common:                                       # listed in place of the main tree
+            continue
+        if os.path.isdir(top):
+            tops += [t for t in [os.path.realpath(top)] if t not in tops]
+        else:
+            problems.append("the worktree %s of project %s cannot be looked at (git worktree prune when it was deleted, git worktree repair PATH when it was moved)"
+                            % (clean(top, 160), clean(project)))
+    below = None if here in tops else min((os.path.relpath(here, t) for t in tops if here.startswith(t.rstrip("/") + "/")), key=len, default=None)
+    return [d for t in tops for d in ([t] if below is None else [t, os.path.join(t, below)]) if d != here]
+
+
+def main_tree(repo):
+    """(the main work tree where git does not list it: [] when it does, None when nothing says where it is; the git directory)"""
+    def ask(*args):
+        rc, out, _ = run(["git", *args], env={"LC_ALL": "C"}, drop="GIT_")
+        return rc, out[:-1]
+
+    rc, out = ask("-C", repo, "rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir")
+    own, _, common = out.partition("\n")
+    if rc != 0:
+        return None, None
+    rc, moved = ask("--git-dir=" + common, "config", "--get", "core.worktree")
+    if rc == 0:
+        top = os.path.join(common, moved)
+        return [top] if os.path.isdir(top) else None, common
+    if rc != 1:
+        return None, common
+    rc, top = ask("-C", repo, "rev-parse", "--show-toplevel") if own == common else (1, "")
+    if rc == 0:                                                          # before the name: a separate git directory can be named .git too
+        return [top], common
+    return [] if os.path.basename(common) == ".git" else None, common
+
+
+def not_there(path):
+    """A directory above it that cannot be entered leaves it open."""
+    try:
+        os.lstat(path)
+    except (FileNotFoundError, NotADirectoryError):
+        return True
+    except OSError:
+        return False
+    return False
+
+
+def project_repos(project, problems, absent):
+    """One that cannot be looked at goes to problems. One whose repository is not there goes to absent: no session starts in it."""
+    import paths
+    import provider as P
+    try:
+        names = [project] if project else sorted(f[:-5] for f in os.listdir(os.path.join(paths.conf(), "projects")) if f.endswith(".json") and not f.startswith("."))
+    except FileNotFoundError:
+        return {}
+    except OSError as e:
+        problems.append("the answers of the projects cannot be read (%s)" % read_error(e))
+        return {}
+    out = {}
+    for name in names:
+        repo = (P.project_answers(name) or {}).get("repo")
+        path = repo.get("path") if isinstance(repo, dict) else None
+        path = os.path.expanduser(path) if isinstance(path, str) else ""
+        if os.path.isabs(path) and os.path.isdir(path):
+            out[name] = path
+        elif not project and os.path.isabs(path) and not_there(path):
+            absent.append(clean(name))
+        else:
+            problems.append("the repository of project %s (repo.path) cannot be looked at" % clean(name))
+    return out
+
+
+def managed_hooks(runtime, project=None):
+    """None where no member is held by a hook of its own file."""
+    import guard
+    import provider as P
+    try:
+        doc = P.definition(runtime, "local")
+    except P.ProviderError:
+        return None                                      # the member-sandbox row says that the runtime cannot be used
+    barrier = doc.get("barrier") or {}
+    if barrier.get("kind") != "hook" or (doc.get("dispatch") or {}).get("mode") != "in-session":
+        return None
+    name, who, spec = "managed-hooks", clean(runtime), barrier.get("hook_settings")
+    if not spec:
+        return check(name, "unknown", "%s: its definition does not say which settings keep a member's own hook from running (barrier.hook_settings)" % who)
+    try:
+        looked, values, problems, absent = hook_settings(spec, project)
+    except (KeyError, TypeError, AttributeError):
+        return check(name, "unknown", "%s: barrier.hook_settings of its definition cannot be used" % who)
+
+    def named(entry):
+        return clean(entry["key"].strip("/"), 80)
+    on = [(path, entry) for path, entry, value in values if value]
+    if on:
+        where = ", ".join("%s in %s" % (named(entry), clean(path, 160)) for path, entry in on)
+        hook = barrier.get("hook") or {}
+        env = hook.get("project_dir_env")
+        out = "take %s" % ", ".join(sorted({named(entry) for _, entry in on})) + " out of these settings"
+        until = "  until then dispatch no member on this runtime here"
+        if any(entry.get("managed_too") for _, entry in on):
+            return check(name, "warn", "%s: %s stops every hook, those of managed settings too, so nothing holds a member" % (who, where), ["fix (nothing is run for you): " + out, until])
+        off = sorted({clean(path, 160) for path, entry, value in values if value is False and any(entry["key"] == e["key"] for _, e in on)})
+        return check(name, "warn", "%s: %s lets only managed hooks run, so the hook in a member's own file does not run and qargi holds no member with it%s"
+                     % (who, where, " (%s says false; which one wins is not worked out here)" % ", ".join(off) if off else ""),
+                     ["fix, either (nothing is run for you):",
+                      "  a managed hook that passes every call whose input has %s to `qargi __guard --managed%s`, the input unchanged%s, and gives back its exit "
+                      "status and output; qargi cannot see whether one does, so this row stays" % (
+                          clean((hook.get("member_pointer") or "the member's name").strip("/")), "" if runtime == guard.DEFAULT_RUNTIME else " --provider " + who,
+                          " and %s kept in the environment" % clean(env) if env else ""),
+                      "  or " + out, until])
+    if problems or not looked:
+        return check(name, "unknown", "%s: not known whether a setting keeps a member's own hook from running: %s"
+                     % (who, "; ".join(problems) or "the definition names no place for this platform"))
+    return check(name, "ok", "%s: %s not on in the settings looked at (%s)%s" % (
+        who, ", ".join(dict.fromkeys(named(entry) for entry in spec["keys"])), "; ".join(looked) + ("; no repository is there for %s" % ", ".join(absent) if absent else ""),
+        ". Not seen from here: " + clean(spec["not_seen"], 200) if spec.get("not_seen") else ""))
+
+
+def member_runs(runtime):
+    """None where the hook says which agent makes a call."""
+    import provider as P
+    try:
+        doc = P.definition(runtime, "local")
+    except P.ProviderError:
+        return None
+    barrier = doc.get("barrier") or {}
+    if barrier.get("kind") != "hook" or (doc.get("dispatch") or {}).get("mode") != "in-session" or (barrier.get("hook") or {}).get("agent_pointer"):
+        return None
+    return check("member-runs", "warn", "%s: its definition does not say where the hook names the agent of a call (barrier.hook.agent_pointer), so two members of one role are "
+                 "not kept apart: each can reach the other's run. Where a managed hook runs the guard (qargi __guard --managed), every call of its members is refused (member-agent-id)"
+                 % clean(runtime), ["run one member of a role at a time on this runtime"])
+
+
 def member_requirement(isolation, per_call):
-    """With no selected runtimes, report the host probe alone. Otherwise every required shape must work."""
     if not isolation:
         ok, detail = per_call
         return check("member-sandbox", "ok" if ok else "warn", detail)
     unavailable = [row for row in isolation if row["level"] != "strong"]
     if unavailable:
-        status = "fail" if any(row["level"] == "none" for row in unavailable) else "expected"
+        found = {row["status"] for row in unavailable}
+        status = next(s for s in ("fail", "warn", "unknown", "expected") if s in found)
         return check("member-sandbox", status, "; ".join(row["detail"] for row in unavailable))
     return check("member-sandbox", "ok", "; ".join(row["detail"] for row in isolation))
 
 
-def member_isolation(project, runtimes, per_call):
-    """Use the declared process shape for command runtimes and the per-call result for in-session ones."""
+def member_isolation(project, runtimes, per_call, managed):
+    """managed: {runtime: its managed-hooks row}."""
     import member_sandbox as MS
     import provider as P
 
@@ -481,14 +824,23 @@ def member_isolation(project, runtimes, per_call):
         if level == "weak" and not record:  # the exception disappeared between reads
             level = read_only
         status = {"strong": "ok", "weak": "expected", "none": "fail"}[level]
+        unheld = managed.get(runtime, {}).get("status")
+        if unheld in ("warn", "unknown") and "strong" in (level, read_only):
+            # The probe shows what the host can do. The member's own hook is what holds a call to it.
+            level, read_only = ("unknown" if x == "strong" else x for x in (level, read_only))
+            status = unheld
         detail = "%s: %s" % (clean(runtime), level)
         if level != read_only:
             detail += " for write runs, %s for read-only runs" % read_only
-            if read_only == "strong":
+            if read_only in ("strong", "unknown"):
                 why = "the exception lets write runs work outside the per-call sandbox"
+        if "unknown" in (level, read_only):
+            detail += (" (the per-call shell sandbox passes its probe, but %s: see managed-hooks)"
+                       % ("a member's own hook, which holds its calls to it, does not run" if unheld == "warn"
+                          else "it is not known whether a member's own hook, which holds its calls to it, runs"))
         if level == "strong":
             detail += " (process sandbox, %s network)" % sandbox["net"] if sandbox else " (per-call shell sandbox, no network)"
-        else:
+        elif level != "unknown":
             detail += " (%s)" % why
             if record:
                 detail += ". Accepted for write runs only on %s by %s at %s" % (clean(runtime), clean(record["by"]), record["at"])
@@ -524,7 +876,7 @@ def _cloud_only(answers, project, local_error):
 
 
 def member_checkouts():
-    """No row on a host whose registered checkouts can all be hidden. The path is left out: the project and the setting are enough to find it."""
+    """No row when all can be hidden. The path is left out: the project and the setting are enough to find it."""
     import member_sandbox as MS
     name = "member-sandbox-checkouts"
     try:
@@ -565,7 +917,8 @@ def check_member_sandbox(project):
             resolution_error = e
 
     per_call = member_probe()
-    nested, isolation = member_isolation(project, runtimes, per_call)
+    managed = {r: row for r in (runtimes if project else P.names()) if (row := managed_hooks(r, project))}
+    nested, isolation = member_isolation(project, runtimes, per_call, managed)
     if resolution_error:
         member = check("member-sandbox", "fail", "cannot resolve local runtimes: " + clean(resolution_error))
     else:
@@ -578,14 +931,12 @@ def check_member_sandbox(project):
         leaks = check("member-sandbox-leaks", "unknown", "not checked: the per-call view could not be set up")
     lead = check("lead-sandbox", "unknown", "not checked: %s can name the lead runtime but does not report its active sandbox mode"
                  % P.LEAD_RUNTIME_ENV)
-    return [member, *member_checkouts(), nested, leaks, lead, *isolation]
+    apart = [row for r in (runtimes if project else P.names()) if (row := member_runs(r))]
+    return [member, *managed.values(), *apart, *member_checkouts(), nested, leaks, lead, *isolation]
 
-
-# ---------------------------------------------------------------------------------------------------------------- verify-environment
 
 def systemd_run_version():
-    """-> (path, version, first line): systemd-run found on the clean PATH, as the launcher finds it, and its version number (None when its
-    first line gives none). path is None when it is not there."""
+    """On the clean PATH, as the launcher finds it. The number is None when the first line gives none."""
     import procenv
     path = shutil.which("systemd-run", path=procenv.clean_path())
     if not path:
@@ -597,8 +948,6 @@ def systemd_run_version():
 
 
 def check_verify_environment(project):
-    """The answer verify.environment of the project: off, or on with what the cpu part needs of this host (systemd-run, MIN_SYSTEMD or newer),
-    and whether the answers still hold the declaration qargi last accepted. Reads the answers, the state entry and systemd-run --version."""
     name = "verify-environment"
     if not project:
         return check(name, "unknown", "no project (name one, or run inside its repository): the setting belongs to the project")
@@ -645,13 +994,10 @@ def check_verify_environment(project):
     return check(name, "ok", on + "; systemd-run %d is on PATH (the user manager is not asked here: the verify verb makes the attempt)" % version)
 
 
-# ---------------------------------------------------------------------------------------------------------------- install
-
-LIST_MAX = 3               # paths named in the line of a finding; --json lists them all
+LIST_MAX = 3  # the line of a finding names this many paths; --json lists them all
 
 
 def tilde(p):
-    """A path as a reader wants it: the home directory as ~."""
     home = os.path.expanduser("~").rstrip("/")
     return "~" + p[len(home):] if home and home != "/" and (p == home or p.startswith(home + "/")) else p
 
@@ -662,8 +1008,7 @@ def some(paths):
 
 
 def link_findings(m):
-    """(missing, moved) of the paths manifest m says the install made: a link or copy that is not there (or a link whose target is gone),
-    and a link that now points elsewhere or was replaced by something else. Paths only: nothing is opened but the links."""
+    """(missing, moved): nothing is opened but the links."""
     missing, moved = [], []
     for k, p, t in m.lines:
         if k == "L":
@@ -683,20 +1028,18 @@ def link_findings(m):
 
 
 def skills_of(m):
-    """The qargi-* skills manifest m records directly in its skills directories."""
     return sorted({os.path.basename(p) for k, p, _ in m.lines if k in "LC" and os.path.dirname(p) in m.header["root"]})
 
 
 def check_install():
-    """The install records of install.sh, read only (lib/install_record.py reads and checks them; the lock is not taken, a run that holds it
-    may be half way)."""
+    """The lock is not taken: a run that holds it may be half way."""
     name = "install"
     import install_record as IR
     conf = PA.live_conf()
     facts = {"conf": conf, "tool_root": None, "source": None, "version": None, "tool_version": None, "runtimes": [], "projects": [],
              "legacy": [], "missing": [], "moved": [], "unreadable": []}
     problems, fix = [], []
-    try:       # the records of qargi 0.3.1 or earlier: install.sh no longer reads them
+    try:  # the records of qargi 0.3.1 or earlier: install.sh no longer reads them
         legacy = [os.path.join(conf, n) for n in sorted(os.listdir(conf))
                   if (n == "install.manifest" or re.match(r"^project-[0-9]+\.manifest$", n)) and os.path.isfile(os.path.join(conf, n))]
     except OSError:
@@ -741,7 +1084,6 @@ def check_install():
     if not (rec is not None or found or legacy or facts["unreadable"]):
         return dict(check(name, "unknown", "no install record in %s (install.sh --user installs the tool and records it)" % clean(tilde(conf))), **facts)
 
-    # the tool the user install came from, and what each runtime holds
     head = []
     if root:
         try:
@@ -750,16 +1092,16 @@ def check_install():
         except (OSError, UnicodeDecodeError):
             pass
         head.append("%s (%s, %s)" % (clean(tilde(root)), clean(source or "source not recorded", 40), clean(facts["version"] or "no version", 40)))
+    command_only = not facts["runtimes"] and any(kind == "shared" for kind, _, _ in found)
     rts = ", ".join("%s (%d skill%s in %s)" % (clean(r["name"], 60), r["skills"], "" if r["skills"] == 1 else "s", ", ".join(clean(tilde(d)) for d in r["skills_dir"]))
                     for r in facts["runtimes"])
-    head.append("runtimes " + rts if rts else "no user runtime recorded")
+    head.append("runtimes " + rts if rts else "no user runtime recorded" + (" (the command alone: install.sh --user --runtime NAME adds one)" if command_only else ""))
     if facts["projects"]:
         head.append("in projects " + ", ".join("%s (%d skill%s in %s)" % (clean(p["name"], 60), p["skills"], "" if p["skills"] == 1 else "s",
                                                                           clean(tilde(p["project"]))) for p in facts["projects"]))
     install = "%s/install.sh --user" % root if root and source != "copy" else "install.sh --user%s (from the checkout you installed)" % (
         " --copy" if source == "copy" else "")
 
-    # the findings
     for u in facts["unreadable"]:
         problems.append("%s cannot be read: %s" % (clean(tilde(u["path"])), clean(u["why"], 400)))
     if facts["unreadable"]:
@@ -773,7 +1115,7 @@ def check_install():
     if rec is None and facts["runtimes"]:
         problems.append("runtimes are recorded but install.json is not there")
         fix.append("fix: %s records the tool again" % install)
-    if rec is not None and root and not facts["runtimes"] and not facts["unreadable"]:
+    if rec is not None and root and not facts["runtimes"] and not command_only and not facts["unreadable"]:
         problems.append("install.json names the tool, but no user runtime is recorded in install.d")
         fix.append("fix: %s installs the lead skills (the default runtime; --runtime NAME for another)" % install)
     if facts["missing"]:
@@ -791,8 +1133,6 @@ def check_install():
     detail = "; ".join(head + problems)
     return dict(check(name, "warn" if problems else "ok", detail, fix), **facts)
 
-
-# ---------------------------------------------------------------------------------------------------------------- shm
 
 def check_shm():
     name = "shm"
@@ -813,7 +1153,7 @@ def check_shm():
         low = float(os.environ.get("QARGI_DOCTOR_MIN_FREE", LOW_FREE_PCT))
     except ValueError:
         low = LOW_FREE_PCT
-    mib = lambda n: "%d MiB" % (n // (1024 * 1024))  # noqa: E731
+    mib = lambda n: "%d MiB" % (n // (1024 * 1024))
     rc, out, err = run(["bash", os.path.join(HERE, "orphans.sh"), os.path.realpath(root), str(ORPHAN_DAYS)])
     orphans = None
     if rc == 0:
@@ -828,29 +1168,25 @@ def check_shm():
     detail = "%s; %d orphaned qargi-run.* director%s (older than %d days, named by no registry)" % (space, orphans, "y" if orphans == 1 else "ies", ORPHAN_DAYS)
     fix = []
     if orphans:
-        fix.append("fix: qargi local clean --orphans lists them and prints a plan; it removes nothing without your --approved")
+        fix.append("fix: qargi local clean --orphans lists them and prints a plan; it removes nothing without the token of that plan")
     if pct < low:
         fix.append("fix: less than %g%% is free; see what takes the space: du -sh %s/* | sort -h" % (low, root))
     return check(name, "warn" if fix else "ok", detail, fix)
 
 
-# ---------------------------------------------------------------------------------------------------------------- window-source
-
 def where(path):
-    """A definition's path as a reader wants it: below the tool as lib/..., else as it is."""
     top = os.path.dirname(HERE)
     return os.path.relpath(path, top) if path == top or path.startswith(top + os.sep) else path
 
 
 def lead_session_model(project, conf):
-    """-> (model, found): the model id of the last turn of the lead's own session (lib/lead_usage.py, which only reads the transcript the
-    project's runtime keeps), and when there is none what was found instead: no transcript, a transcript with no counted turn, a turn with no
-    model id (a transcript that cannot be read is no transcript found)."""
+    """(model, found): of the last turn in the transcript the runtime keeps; without one, found says what there was instead. A transcript that
+    cannot be read is none."""
     try:
         import argparse
         import lead_usage as LU
         u = LU.measure(argparse.Namespace(project=project, session=None, transcript=None, cwd="", json=False, advise=False), conf)
-    except Exception:                                           # noqa: BLE001  (a check that cannot be made is unknown, never an error)
+    except Exception:  # a check that cannot be made is unknown
         return "", "no transcript of its session"
     if not u.get("known"):
         if u.get("transcript") and str(u.get("why", "")).startswith("no turn"):
@@ -892,7 +1228,7 @@ def check_window_source(project):
         m = spec.get("model") if isinstance(spec, dict) else None
         if isinstance(m, str) and m.strip() and m.strip() not in ids:
             ids.append(m.strip())
-    lead_model, lead_found = ("", "") if ans else lead_session_model(project, conf)       # the answer settles the window of every model: nothing to look up
+    lead_model, lead_found = ("", "") if ans else lead_session_model(project, conf)  # the answer settles the window of every model: nothing to look up
     unknown = [] if ans else [m for m in ids if P.transcript_window(tr, m)[1] != "model"]
     lead_unknown = bool(lead_model) and P.transcript_window(tr, lead_model)[1] != "model"
     if unknown or lead_unknown:
@@ -912,8 +1248,7 @@ def check_window_source(project):
 
 
 def check_project_env(project):
-    """The last `qargi env check` recorded for the project (state/env/PROJECT.json, key check): its verdict and time. It only reads that file:
-    the project's own doctor is never run here, that is what qargi env check does."""
+    """Only the record is read: the project's own doctor is never run here."""
     name = "project-env"
     if not project:
         return check(name, "unknown", "no project (name one, or run inside its repository): the record belongs to the project")
@@ -936,22 +1271,20 @@ def check_project_env(project):
     return check(name, "ok" if good else "warn", detail, [] if good else fix)
 
 
-# ---------------------------------------------------------------------------------------------------------------- managed
-
-SETUP_FILES = (("conf", "instances.json"), ("conf", "agents.json"), ("state", "sessions.json"))   # what lib/lib.sh's first load makes when it is missing
-AGENT_SECS = 2              # an agent socket that does not answer in this time is taken as one that does not accept
-AGENT_MAX = 256 * 1024      # the most of an agent's answer that is read
-FOUND_SHOWN = 6             # the findings of one id that its line names; the rest are counted
+SETUP_FILES = (("conf", "instances.json"), ("conf", "agents.json"), ("state", "sessions.json"))  # what lib/lib.sh's first load makes when it is missing
+AGENT_SECS = 2  # an agent socket that does not answer in this time is taken as one that does not accept
+AGENT_MAX = 256 * 1024
+FOUND_SHOWN = 6
 
 
 def missing_setup():
-    """The setup files that are not there (absolute paths): under --managed nothing makes them."""
+    """Under --managed nothing makes them."""
     base = {"conf": PA.conf(), "state": PA.state()}
     return [os.path.join(base[b], n) for b, n in SETUP_FILES if not os.path.lexists(os.path.join(base[b], n))]
 
 
 def expand(pattern):
-    """The paths a pattern of the forbidden list names (* and ? stand for characters of one component), sorted; a plain path is itself."""
+    """* and ? stand for characters of one component."""
     if not any(ch in pattern for ch in "*?["):
         return [pattern]
     return sorted(glob.glob(pattern))
@@ -982,8 +1315,7 @@ def checked_walk(top, onerror):
 
 
 def checked_paths(patterns, onerror):
-    """Expand device and socket patterns without glob's silent loss of unreadable directories.
-    Only a wildcard needs a listing. A missing search permission matters even for a literal child of our own directory."""
+    """glob silently loses unreadable directories. A missing search permission matters even for a literal child of our own directory."""
     listings = {}
     unsearchable = set()
 
@@ -1032,7 +1364,7 @@ def exists(path):
 
 
 def readable(path):
-    """A regular file or a directory that this process may read, judged by its metadata only: the content is never opened."""
+    """By its metadata only: the content is never opened."""
     try:
         st = os.stat(path)
     except OSError:
@@ -1041,7 +1373,7 @@ def readable(path):
 
 
 def accepts(path):
-    """True when path is a socket that accepts a connection (closed at once, nothing is sent)."""
+    """Closed at once, nothing is sent."""
     try:
         if not stat.S_ISSOCK(os.stat(path).st_mode):
             return False
@@ -1059,7 +1391,7 @@ def accepts(path):
 
 
 def agent_keys(path):
-    """The public key blobs an ssh agent at path offers (SSH2_AGENTC_REQUEST_IDENTITIES), [] when it is none or does not answer."""
+    """SSH2_AGENTC_REQUEST_IDENTITIES; [] when it is none or does not answer."""
     s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     s.settimeout(AGENT_SECS)
     try:
@@ -1092,13 +1424,12 @@ def agent_keys(path):
     return out
 
 
-TRUST_MAX = 1 << 20        # the most of a check-record trust file that is read (lib/marshal_sign.py MAX_FILE is below it)
+TRUST_MAX = 1 << 20  # lib/marshal_sign.py MAX_FILE is below it
 TRUST_REL = ".check-record/allowed_signers"
 
 
 def trust_file(path, limit):
-    """(the text of a trust file, None when it is absent; why it cannot be read, else None): a link, a special file, one that cannot be opened or
-    one larger than limit cannot be read, and is never taken as a set that lists nothing."""
+    """(None, None) when it is absent, (None, why) when it cannot be read: that is never taken as a set that lists nothing."""
     try:
         fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
     except FileNotFoundError:
@@ -1119,8 +1450,7 @@ def trust_file(path, limit):
 
 
 def committed_signers(repo):
-    """([(source, key blob)] of .check-record/allowed_signers at HEAD, local branch tips and their first parents, problems).
-    git is asked with replace objects off; what cannot be asked or read is a problem ("not checked: ...")."""
+    """At HEAD, the local branch tips and their first parents, with replace objects off. What cannot be asked is a problem ("not checked: ...")."""
     import owner_sig as O
     env = dict(os.environ, LC_ALL="C", GIT_NO_REPLACE_OBJECTS="1", GIT_OPTIONAL_LOCKS="0")
     rc, out, err = run(["git", "for-each-ref", "--format=%(objectname) %(refname)", "refs/heads"], cwd=repo, env={"LC_ALL": "C", "GIT_NO_REPLACE_OBJECTS": "1"})
@@ -1167,10 +1497,7 @@ def committed_signers(repo):
 
 
 def trust_blobs(ctx, signers):
-    """([(source, key blob)] of the trust sets of the authority side the lead could see: the signers line of the seat's projection, the owner
-    signers file, the trust set of the gate, CHECK_RECORD_TRUST/allowed_signers when the variable is set, and .check-record/allowed_signers
-    of the repository's work tree, HEAD, local branch tips and their first parents (all public keys); problems). A trust file that exists and
-    cannot be read, or one too large to read, is a problem ("not checked: ..."): a set that was not read is never one that lists nothing."""
+    """The trust sets of the authority side that the lead could see. One that cannot be read is a problem, never a set that lists nothing."""
     import owner_sig as O
     files = [(signers, O.MAX_SIGNERS)]
     if os.environ.get("CHECK_RECORD_TRUST"):
@@ -1197,10 +1524,10 @@ def trust_blobs(ctx, signers):
 
 
 def marshal_blobs():
-    """[(source, key blob)] of the marshal's allowed signers files of the state (STATE/marshal/*.signers): the public halves of marshal keys."""
+    """STATE/marshal/*.signers, and *.suite-signers: the marshal keys of the hosts whose whole-suite runs are accepted."""
     import owner_sig as O
     out = []
-    for f in sorted(glob.glob(os.path.join(glob.escape(PA.state()), "marshal", "*.signers"))):
+    for f in sorted(f for end in O.MARSHAL_SIGNERS for f in glob.glob(os.path.join(glob.escape(PA.state()), "marshal", "*" + end))):
         out += [(f, b) for b in O._keys_in_text(O._small_file(f) or "")]
     return out
 
@@ -1210,13 +1537,12 @@ def in_trust(blob, trust):
 
 
 def ssh_public(name):
-    """True for a file of the ssh directory that holds no key by its name: NAME.pub, known_hosts*, paths_doc.SSH_PUBLIC."""
     import paths_doc as D
     return name.endswith(".pub") or name.startswith("known_hosts") or name in D.SSH_PUBLIC
 
 
 def listed(d):
-    """(the entries of directory d as paths, sorted; None or "not checked: ..." when d exists and cannot be listed). An absent d is empty."""
+    """An absent d is empty; one that cannot be listed gives None and why."""
     try:
         return sorted(os.path.join(d, n) for n in os.listdir(d)), None
     except FileNotFoundError:
@@ -1228,10 +1554,7 @@ def listed(d):
 
 
 def private_keys(ssh_paths):
-    """([(private, public blob or None)], problems): the private key files the lead can read that qargi knows of (the files of its ssh directory
-    and the keys its ssh configuration names, as owner-keys finds them, the credentials of its state and of its configuration, CHECK_RECORD_KEY),
-    each with its public half; a directory that cannot be listed is a problem ("not checked: ..."). Only NAME.pub is read; the private file is
-    judged by its metadata."""
+    """Those qargi knows of. Only NAME.pub is read for the public half, never a private file; a directory that cannot be listed is a problem."""
     import owner_sig as O
     cands, problems = list(ssh_paths), []
     for d in sorted({os.path.join(PA.state(), "credentials"), os.path.join(PA.conf(), "credentials"), os.path.join(PA.live_conf(), "credentials")}):
@@ -1260,25 +1583,20 @@ URL_USERINFO = re.compile(r"^([A-Za-z][A-Za-z0-9+.-]*)://([^/?#]*)@")
 
 
 def url_credential(url):
-    """True when the user information of an address holds a credential: a password (user:secret@), or any user information of an http(s) or
-    ftp(s) address, where a token is given as the user name. The user of an ssh address (git@host) is no credential."""
+    """Any user information of an http(s) or ftp(s) address counts, since a token is given as the user name; the user of an ssh address (git@host)
+    does not."""
     m = URL_USERINFO.match(url or "")
     return bool(m) and (":" in m.group(2) or m.group(1).lower() in ("http", "https", "ftp", "ftps"))
 
 
 def proxy_credential(value):
-    """True when a proxy's address (with a scheme or without, as git takes it) has user information: a proxy's user and password, or a token
-    given as its user."""
+    """Any user information counts, with a scheme or without."""
     m = PROXY_USERINFO.match(value or "")
     return bool(m) and bool(m.group(1))
 
 
 def git_credentials(ctx):
-    """(what git's configuration holds that a push could authenticate with, one line each, naming the key and never a value (a key whose name
-    holds an address, url.ADDRESS.insteadof, http.ADDRESS.extraheader, credential.ADDRESS.helper, is named with * for it); None and why when
-    it cannot be asked: git does not run, the project's repository is not one git reads here (another owner without safe.directory, where git
-    skips the repository's configuration and would find nothing in it), or git config exits other than 0 or 1, the exit of no match). The
-    values are read to test them only."""
+    """A line names the key and never a value; an address in a key's name is shown as *. None and why when git cannot be asked."""
     cwd = None
     if ctx.repo:
         if not os.path.isdir(ctx.repo):
@@ -1322,9 +1640,8 @@ def git_credentials(ctx):
 
 
 def ssh_files(top):
-    """(the files below the ssh directory top that this process may read, but those that hold no key by their name (ssh_public), by metadata only
-    and never opened; problems). Links are followed to a regular file and directories walked; a link to a directory is not followed and a
-    searchable or lead-owned directory that cannot be checked is a problem: a key below it would be missed."""
+    """By metadata only, never opened. A link to a directory is not followed; a directory that cannot be checked is a problem, since a key below it
+    would be missed."""
     out, problems = [], []
     if not os.path.isdir(top):
         return ([top] if os.path.isfile(top) and readable(top) else []), []
@@ -1351,14 +1668,13 @@ def ssh_files(top):
     return sorted(out), problems
 
 
-SSH_CONFIG_MAX = 1 << 20     # the most of an ssh configuration file that is read
-SSH_INCLUDE_DEPTH = 16       # ssh's own bound on nested Include
+SSH_CONFIG_MAX = 1 << 20
+SSH_INCLUDE_DEPTH = 16  # ssh's own bound on nested Include
 
 
 def ssh_config_path(word, home, user, include_dir):
-    """(the path an IdentityFile, IdentityAgent or Include argument names, or None for none; why it cannot be resolved here). ~ and ~/ are the home, %d the home,
-    %u the user, %i the uid, %% a %, ${NAME} a variable of the environment; any other token (%h, %r, ...) depends on the host or the connection.
-    A relative Include lies in ~/.ssh or the system ssh directory."""
+    """(path or None, why it cannot be resolved). Tokens other than ~, %d, %u, %i, %% and ${NAME} depend on the host or the connection. A relative
+    Include lies in ~/.ssh or the system ssh directory."""
     if not include_dir and word.lower() == "none":
         return None, None
     if word == "~" or word.startswith("~/"):
@@ -1393,7 +1709,7 @@ def ssh_config_path(word, home, user, include_dir):
 
 
 def ssh_identities(home, sysroot):
-    """Readable SSH keys, agent sockets and the problems for each. Read user and system configuration once for all four checks."""
+    """The configuration is read once for all four checks."""
     import shlex
     if not home:
         return [], [], [], []  # owner-keys and agent-sockets already report the unresolved home
@@ -1473,7 +1789,7 @@ def ssh_identities(home, sysroot):
 
 
 def overflow_uid():
-    """The uid the kernel shows for an owner a user namespace does not map (/proc/sys/kernel/overflowuid, 65534 when it cannot be read)."""
+    """For an owner that a user namespace does not map."""
     try:
         with open("/proc/sys/kernel/overflowuid") as f:
             return int(f.read().strip())
@@ -1487,7 +1803,7 @@ UNMAPPED = ("; uid %d is the overflow uid, the owner a user namespace shows for 
 
 
 def owner_signers_problem(path, sysroot, root_uid, fallback):
-    """None when the owner signers file is the protected one and no one the lead can act as can rewrite it, else why not."""
+    """None when it is the protected one and no one the lead can act as can rewrite it."""
     if fallback:
         return "the owner signers file is the fallback %s of the qargi home, which this user can rewrite (no %s)" % (path, os.path.join(sysroot, "etc/qargi/owner_signers"))
     walk, cur = [path], os.path.dirname(path)
@@ -1514,7 +1830,6 @@ def owner_signers_problem(path, sysroot, root_uid, fallback):
 
 
 def managed_checks(ctx, sysroot="/", root_uid=0):
-    """The checks of --managed: one for each id of the forbidden list, in its order."""
     import paths_doc as D
     out = []
     entries = D.forbidden(ctx, sysroot)
@@ -1529,7 +1844,7 @@ def managed_checks(ctx, sysroot="/", root_uid=0):
         def cannot_list(e):
             unlisted.append("not checked: %s cannot be listed (%s)" % (e.filename, e.strerror))
 
-        if f["unresolved"]:                    # a check of nothing shows nothing: it fails and says what to set
+        if f["unresolved"]:  # a check of nothing shows nothing
             found.append("not checked: " + f["unresolved"])
         set_vars = [v for v in f["env"] if os.environ.get(v)]
         found += ["%s is set" % v for v in set_vars]
@@ -1537,7 +1852,7 @@ def managed_checks(ctx, sysroot="/", root_uid=0):
             found += ["%s can be reached" % p for pat in f["paths"] for p in expand(pat) if exists(p)]
         elif fid in ("push-credentials", "hosting-login", "cloud-keys"):
             found += ["%s can be read" % p for pat in f["paths"] for p in expand(pat) if readable(p)]
-            found += ["%s accepts a connection" % p for pat in f["paths"] for p in expand(pat) if accepts(p)]   # git's credential cache
+            found += ["%s accepts a connection" % p for pat in f["paths"] for p in expand(pat) if accepts(p)]  # git's credential cache
             if fid == "push-credentials":
                 found += ["a credential in %s" % v for v in D.PROXY_ENV if proxy_credential(os.environ.get(v))]
                 creds, why = git_credentials(ctx)
@@ -1567,7 +1882,7 @@ def managed_checks(ctx, sysroot="/", root_uid=0):
                     src = in_trust(blob, trust)
                     if src:
                         found.append("the agent %s offers a key that %s lists" % (sock, src))
-        elif fid == "trusted-signing-keys":         # R101 check 4
+        elif fid == "trusted-signing-keys":  # R101 check 4
             (trust, problems), marshal = trust_blobs(ctx, signers_entry), marshal_blobs()
             found += problems
             grantee_top = os.path.join(os.path.normpath(PA.state()), "credentials")
@@ -1604,7 +1919,6 @@ def managed_checks(ctx, sysroot="/", root_uid=0):
 
 
 def managed(project, as_json, strict, sysroot="/", root_uid=0):
-    """--managed: refuses when the setup files are missing, else the checks of the forbidden list. Exit 1 when any fails."""
     import paths_doc as D
     gone = missing_setup()
     if gone:
@@ -1633,10 +1947,34 @@ def managed(project, as_json, strict, sysroot="/", root_uid=0):
     return code
 
 
-# ---------------------------------------------------------------------------------------------------------------- main
+def check_client_version(project):
+    """A project's runtimes are asked by the program its runs start; without a project a shipped runtime by the first one on PATH. A library
+    runtime's command runs only at dispatch, so it is not asked."""
+    import provider as P
+    if project:
+        try:
+            primary, extras = P.local_runtimes_of(project)
+        except P.ProviderError:
+            return []  # member-sandbox names why
+        names = list(dict.fromkeys([primary, *extras]))
+        root = None
+    else:
+        names, root = P.names(root=P.PROVIDERS), P.PROVIDERS
+    rows = []
+    for name in names:
+        try:
+            q = P.client_qualification(name, "local", root=root, project=project or None)
+        except P.ProviderError:
+            continue                                     # a runtime that serves no local surface, or a definition other rows report
+        if q is None or (not project and q["state"] == "not-found"):
+            continue
+        status, detail, fix = P.client_row(q)
+        rows.append(check("client-version", status, clean(detail, 600), fix))
+    return rows
+
 
 def project_of(arg):
-    """The project to check: the one named, else the one in effect (None when there is none). A named one that is not stored is a usage error."""
+    """None when there is none. A named one that is not stored is a usage error."""
     if arg:
         if not os.path.isfile(os.path.join(PA.conf(), "projects", arg + ".json")) or "/" in arg:
             return False
@@ -1653,9 +1991,21 @@ def render(checks):
     return "\n".join(lines)
 
 
+def report(checks, as_json, strict, head):
+    """The exit status: 1 on a failure, or with --strict on a warning."""
+    warns = sum(1 for c in checks if c["status"] == "warn")
+    fails = sum(1 for c in checks if c["status"] == "fail")
+    code = 1 if fails or (strict and warns) else 0
+    if as_json:
+        print(json.dumps({**head, "checks": checks, "warnings": warns, "failures": fails, "strict": strict, "exit": code}, indent=2))
+    else:
+        print(render(checks))
+    return code
+
+
 def main(argv, sysroot="/", root_uid=0):
-    """The command line. sysroot and root_uid are for a test of --managed: where the system's paths (/dev, /run, /etc) lie and whose files count as root's."""
-    as_json = strict = as_managed = False
+    """sysroot and root_uid are for a test of --managed."""
+    as_json = strict = as_managed = as_stored = False
     names = []
     argv = list(argv)
     while argv:
@@ -1671,6 +2021,8 @@ def main(argv, sysroot="/", root_uid=0):
             strict = True
         elif a == "--managed":
             as_managed = True
+        elif a == "--stored":
+            as_stored = True
         elif a.startswith("-"):
             print("qargi doctor: unknown option %s\n%s" % (a, USAGE), file=sys.stderr)
             return 2
@@ -1679,26 +2031,21 @@ def main(argv, sysroot="/", root_uid=0):
     if len(names) > 1:
         print(USAGE, file=sys.stderr)
         return 2
+    if as_stored:
+        if names or as_managed:
+            print("qargi doctor: --stored checks every stored project: it takes no project and no --managed\n%s" % USAGE, file=sys.stderr)
+            return 2
+        return stored(as_json, strict)
     project = project_of(names[0] if names else None)
     if project is False:
         print("qargi doctor: no stored project '%s'" % names[0], file=sys.stderr)
         return 2
     if as_managed:
         return managed(project, as_json, strict, sysroot, root_uid)
-    checks = [check_remove_ipc(), check_guard(project), check_user_agents(), check_shm(), check_tools(), check_git(), check_gitleaks(), check_owner_sk(),
-              *check_sandbox(), *check_member_sandbox(project), check_install(), check_window_source(project), check_verify_environment(project), check_project_env(project)]
-    import provider as P
-    warning = P.codex_version_warning()
-    if warning:
-        checks.append(check("codex-version", "warn", warning, ["Use the qualified client version to reproduce the headless skills check."]))
-    warns = sum(1 for c in checks if c["status"] == "warn")
-    fails = sum(1 for c in checks if c["status"] == "fail")
-    code = 1 if fails or (strict and warns) else 0
-    if as_json:
-        print(json.dumps({"project": project or None, "checks": checks, "warnings": warns, "failures": fails, "strict": strict, "exit": code}, indent=2))
-    else:
-        print(render(checks))
-    return code
+    checks = [check_remove_ipc(), check_guard(), check_answers(project), check_members(project), check_instances(project), check_user_agents(), check_shm(),
+              check_tools(), check_git(), check_gitleaks(), check_owner_sk(), *check_sandbox(), *check_task_check(project), *check_member_sandbox(project), check_install(), check_window_source(project), check_verify_environment(project), check_project_env(project)]
+    checks += check_client_version(project)
+    return report(checks, as_json, strict, {"project": project or None})
 
 
 if __name__ == "__main__":

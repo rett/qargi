@@ -10,7 +10,8 @@
                                         an empty value, "", means none)
         --bind ro:PATH | overlay:PATH   repeatable
         --expose PATH                   repeatable; a path under /run, /var/run, /tmp or $XDG_RUNTIME_DIR that the step sees read-only
-                                        (rev 3 D1); the field "expose" is left out of the bytes when there is none
+                                        the field "expose" is left out of the bytes when there is none
+        --terminal                      the step can make pseudo-terminals ("terminal":"private"); left out of the bytes otherwise
         --pass NAME                     repeatable; --pass-fix adds the 16 FIX_* names of the harness
         --set NAME=VALUE                repeatable
     profile.py sha256 FILE              print the sha256 of a file's bytes
@@ -33,14 +34,14 @@ FIX_NAMES = [
 
 
 def canonical(obj):
-    """The canonical bytes of a profile object (spec section 7, rev 3 D1): "expose" is left out when it is empty, so a profile that
+    """The canonical bytes of a profile object (spec section 7): "expose" is left out when it is empty, so a profile that
     exposes nothing keeps its bytes and sha256, and a file holding "expose":[] is not canonical."""
     if isinstance(obj, dict) and obj.get("expose") == [] and "expose" in obj:
         obj = {k: v for k, v in obj.items() if k != "expose"}
     return json.dumps(obj, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode("ascii")
 
 
-def build(pid, network="loopback", unshare=None, binds=(), passes=(), sets=(), expose=()):
+def build(pid, network="loopback", unshare=None, binds=(), passes=(), sets=(), expose=(), terminal=False):
     if unshare is None:
         unshare = ["ipc", "net", "pid"] if network == "loopback" else ["ipc", "pid"]
     profile = {
@@ -56,6 +57,8 @@ def build(pid, network="loopback", unshare=None, binds=(), passes=(), sets=(), e
     }
     if expose:
         profile["expose"] = sorted(expose, key=lambda p: p.encode("ascii"))
+    if terminal:
+        profile["terminal"] = "private"
     return profile
 
 
@@ -115,11 +118,16 @@ def main(argv):
             pid, opts = rest[0], rest[1:]
             network, unshare, binds, passes, sets, expose = "loopback", None, [], [], [], []
             dest_dir = dest_file = None
+            terminal = False
             i = 0
             while i < len(opts):
                 o = opts[i]
                 if o == "--pass-fix":
                     passes.extend(FIX_NAMES)
+                    i += 1
+                    continue
+                if o == "--terminal":
+                    terminal = True
                     i += 1
                     continue
                 if i + 1 >= len(opts):
@@ -150,7 +158,7 @@ def main(argv):
                     sets.append((name, val))
                 else:
                     return usage()
-            return emit(build(pid, network, unshare, binds, passes, sets, expose), dest_dir, dest_file)
+            return emit(build(pid, network, unshare, binds, passes, sets, expose, terminal), dest_dir, dest_file)
     except (OSError, ValueError) as e:
         print("profile.py: %s" % e, file=sys.stderr)
         return 2

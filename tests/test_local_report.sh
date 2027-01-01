@@ -1,8 +1,5 @@
 #!/usr/bin/env bash
 # `qargi local report RUN [--findings] [--from FILE] [--force]`: the member's own way to put its report into OUT when its file tool is refused.
-# Standard input (or a file under OUT) becomes OUT/report.md (--findings: OUT/findings.md) and a minimal manifest.json when OUT has none; paths stay inside
-# OUT; it is no lead-only verb (the guard lets a read-only member run it), and it refuses a build run, a run the lead's registry does not name and the
-# run of another member. Run: tests/test_local_report.sh
 set -u
 cd "$(dirname "$0")/.." || exit 1
 # shellcheck source=hermetic.sh
@@ -12,9 +9,11 @@ T=$(mktemp -d); trap 'rm -rf "$T" "$HERMETIC"' EXIT; fail=0; DA=$PWD/bin/qargi
 . tests/fixtures.sh
 # shellcheck source=fakeprov.sh
 . tests/fakeprov.sh
+# a checkout inside a run directory (the clone of a member) would make every check here a member's, which leaves no history entry
+cd "$T" || exit 1
 export HOME=$T/home QARGI_CONF=$T/c QARGI_STATE=$T/s QARGI_RUN_TMP=$T/shm QARGI_PROJECT=app
 mkdir -p "$HOME" "$T/c/projects" "$T/shm" "$T/scr"
-# Prepare probes the sandbox even though these runs only exercise reporting and the guard.
+# prepare probes the sandbox even though these runs only exercise reporting and the guard
 fake_process_bwrap "$T/bwrap" || exit 1
 export QARGI_BWRAP=$T/bwrap
 A=$T/app; git init -q -b master "$A"; git -C "$A" config user.name lead; git -C "$A" config user.email lead@example.net
@@ -22,7 +21,8 @@ echo a > "$A/a.txt"; git -C "$A" add -A; git -C "$A" commit -q -m base; git -C "
 jq -n --arg p "$A" '{schema:1, project:"app", methodology:"gitflow", repo:{url:"https://github.com/acme/app", path:$p, long_lived:["master","develop"]}, models:{provider:{local:"claude-code", cloud:"claude-platform"}}, test_command:"true"}' > "$T/c/projects/app.json"
 prep() {
   local output run
-  output=$("$DA" local prepare --repo "$A" --base develop --slug "$1" --scratch "$T/scr" --role "${2:-review}") \
+  done_arg "${2:-review}"
+  output=$("$DA" local prepare ${DONE_ARG[@]+"${DONE_ARG[@]}"} --repo "$A" --base develop --slug "$1" --scratch "$T/scr" --role "${2:-review}") \
     || { no "(setup) prepare $1 failed: $output" >&2; return 1; }
   run=$(sed -n 's/^RUN=//p' <<<"$output")
   [[ -n $run && -d $run/clone && -d $run/out ]] || { no "(setup) prepare $1 returned no usable run: $output" >&2; return 1; }
@@ -39,8 +39,7 @@ grep -qx "next: qargi review check $R1/out --lead" <<<"$out" && ok "and its hint
   && jq -e '.artifacts == [{"path":"report.md","kind":"report"}]' "$R1/out/manifest.json" >/dev/null; } && ok "and a minimal manifest.json that names the report" || no "manifest: $(cat "$R1/out/manifest.json" 2>&1)"
 out=$($DA review check "$R1/out" 2>&1); rc=$?
 { [ $rc = 0 ] && grep -q "report-only run" <<<"$out"; } && ok "review check accepts what local report wrote" || no "check: rc=$rc $out"
-# the lead's check of a registered report-only run leaves one entry in the history of the project (lib/history.py): the verdict word, the hash of the report and what the
-# registry records of the run, never the text of the report
+# the entry holds the verdict word, the hash of the report and what the registry records of the run, never the text
 HF=$T/s/history/app.jsonl
 jq -e --arg id "${R1##*/}" --arg h "$(sha256sum "$R1/out/report.md" | cut -d' ' -f1)" --arg b "$(git -C "$A" rev-parse develop)" \
   'select(.entry_kind == "review") | .kind == "qargi-history-entry" and .schema == 1 and .project == "app" and .run == $id and .slug == "rep1" and .verdict == "accept" and .report_sha256 == $h
@@ -52,8 +51,7 @@ $DA review check "$R1/out" >/dev/null 2>&1; rc=$?; $DA review check "$R1/out" --
 { [ $rc = 1 ] && [ $rc2 = 0 ] && [ "$(jq -rs 'map(.verdict) | join(",")' "$HF")" = accept,revise,revise ]; } && ok "a revise verdict is recorded each time it is checked (exit 1 without --lead, 0 with it)" || no "revise entries: rc=$rc rc2=$rc2 $(jq -c .verdict "$HF")"
 printf '# Findings\n\nsecond\n' | $DA local report "$R1" --force >/dev/null 2>&1; $DA review check "$R1/out" >/dev/null 2>&1
 [ "$(wc -l < "$HF")" = 3 ] && ok "a report with no verdict line fails the check and leaves no entry" || no "an entry for a failed check: $(wc -l < "$HF")"
-# a member that works in the lead's own session has no QARGI_MEMBER_RUN: its check from the run's clone (or from its TMP) is a member's, so no entry is left;
-# the same check from outside, the lead's, leaves one
+# a member that works in the lead's own session has no QARGI_MEMBER_RUN: its check from the run's clone or TMP is a member's all the same
 unset QARGI_MEMBER_RUN
 printf '# Findings\n\nnone\n\nverdict: accept\n' | $DA local report "$R1" --force >/dev/null 2>&1
 out=$(cd "$R1/clone" && $DA review check ../out --lead 2>&1); rc=$?
@@ -120,10 +118,10 @@ out=$(QARGI_MEMBER_RUN=$R6 $DA local report "$R7" < "$MSG" 2>&1); rc=$?
 
 # --- the guard: a read-only member may run it, the lead's report verb stays the lead's
 guard() {
-  jq -n --arg c "$1" --arg d "$R7/clone" '{tool_name:"Bash", tool_input:{command:$c}, cwd:$d}' |
+  jq -n --arg c "$1" --arg d "$R7/clone" '{tool_name:"Bash", tool_input:{command:$c}, cwd:$d, agent_id:"a1"}' |
     "$DA" __guard --project app --roles review --class read-only
 }
-# Send the envelope as hook input only. The guard judges its body in R7's clone.
+# the envelope is hook input only: the guard judges its body in R7's clone
 boxed() {
   guard "$DA __box $R7 <<'QARGI_BOX'
 $1

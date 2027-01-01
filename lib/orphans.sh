@@ -1,11 +1,7 @@
 #!/usr/bin/env bash
-# The qargi-run.XXXXXX directories under the run temporary parent (/dev/shm, or QARGI_RUN_TMP) that no run of the lead's registry names: the one scan that
-# `qargi local clean --orphans` and `qargi doctor` both read. It only reads; nothing is removed here (clean removes, behind a plan token and the lead's words).
-#
-#   orphan_scan ROOT DAYS    ROOT is the parent, already checked to be a real directory and made absolute; DAYS a whole number, at least 1.
-#                            Prints one line per entry (kept ... or orphan ...) and sets ORPH_LIST (the orphans, each "PATH MTIME"), ORPH_KEPT and ORPH_TOTAL.
-#   orphans.sh ROOT DAYS     the same from the command line: the lines, then "total N orphan M kept K"; exit 2 when ROOT is no directory.
-# Run as a program (qargi doctor does) it only reads: lib.sh is loaded without its setup, so a host that never ran qargi gets no directory or file from it.
+# The qargi-run.XXXXXX directories that no run of the lead's registry names; it only reads (`qargi local clean --orphans`, `qargi doctor`).
+# orphan_scan ROOT DAYS sets ORPH_LIST ("PATH MTIME" each), ORPH_KEPT and ORPH_TOTAL. As a program (ROOT DAYS) it exits 2 when ROOT is no directory,
+# and loads lib.sh without its setup, so that `qargi doctor` creates nothing.
 type reg_load >/dev/null 2>&1 || DA_NOSETUP=1 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 orphan_scan() {

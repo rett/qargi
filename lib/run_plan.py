@@ -1,20 +1,6 @@
 #!/usr/bin/env python3
-"""Run plan check v1, the static checker behind `qargi flow plan check FILE [--json]`. See docs/reference/run-plan.md.
-
-A run plan is one JSON file (kind qargi-run-plan, lib/kinds/qargi-run-plan.json): one feature and the task nodes that merge into it, each with its
-role, the paths it may change (scope), its DONE command and the nodes it comes after. The checker says whether the file is valid and in which order
-the nodes can run, in waves. It reads the file, the list of roles qargi knows and the files of the current directory a DONE command names, and
-nothing else: no state, no token, no network, nothing written. It plans nothing and starts nothing.
-
-The validation and the ordering are those of lib/backlog_graph.py (its Invalid and require, the JSON reader that refuses constants and duplicate
-keys, the deterministic order of nodes, the strongly connected components); the DONE rule is the one `qargi local prepare` applies (the scanner of
-lib/done_words.py); two scopes are compared with the matcher `qargi review check` applies to a member's paths (lib/scope_match.py).
-Traversals use explicit queues and stacks, never Python recursion. A report is deterministic for a fixed byte stream, the roles and the files a DONE
-names.
-
-Exit status: 0 the plan is valid (notes are allowed), 1 it is not (a finding of severity error; with --json the document is printed all the same,
-its `valid` says which), 2 a wrong call or a file that cannot be read, 70 the document of --json failed the check of its own registry file (a defect
-of qargi, no document is printed). Run as python3 -I lib/run_plan.py plan check FILE [--json]. Standard library only."""
+"""`qargi flow plan check FILE [--json]`, the static checker of a run plan (docs/reference/run-plan.md): run_plan.py plan check FILE [--json]. It writes and starts nothing.
+Exit status: 0 valid (notes allowed), 1 not valid (with --json the document is printed all the same), 2 a wrong call or an unreadable file, 70 a defect of the document."""
 import argparse
 from collections import defaultdict, deque
 import fnmatch
@@ -26,13 +12,13 @@ import shutil
 import subprocess
 import sys
 
-# -I does not put the script's directory on sys.path.
+# -I does not put the script's directory on sys.path
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import backlog_graph as G  # noqa: E402
-import done_words as D  # noqa: E402
-import jsonkind as K  # noqa: E402
-import role as R  # noqa: E402
-import scope_match as S  # noqa: E402
+import backlog_graph as G
+import done_words as D
+import jsonkind as K
+import role as R
+import scope_match as S
 
 PLAN_KIND = "qargi-run-plan"
 CHECK_KIND = "qargi-run-plan-check"
@@ -42,14 +28,13 @@ TOP_KEYS = ("kind", "schema", "project", "target_feature", "nodes")
 NODE_REQUIRED = ("id", "task", "role", "scope", "done", "review_kind")
 NODE_OPTIONAL = ("after", "profile", "runtime")
 REVIEW_KINDS = ("none", "review", "advisor")
-PROJECT_NAME = re.compile(r"[a-z][a-z0-9]{0,23}")        # lib/refusal.py PROJECT_RE: the name of a stored project
-WORD = re.compile(r"[a-z][a-z0-9-]{0,39}")               # a profile or a runtime: lower case words with hyphens
+PROJECT_NAME = re.compile(r"[a-z][a-z0-9]{0,23}")        # lib/refusal.py PROJECT_RE
+WORD = re.compile(r"[a-z][a-z0-9-]{0,39}")
 MAX_BYTES = 1 << 20
 MAX_NODES = 500
-MAX_SCOPE = 100                                          # entries in the scope of one node
+MAX_SCOPE = 100
 MAX_ID = 40                                              # as a feature name (lib/backlog_graph.py typed_ref)
-# Files that almost every task changes. A node that lists one in its scope overlaps every other unordered node that lists it; a node that does not
-# list it is not assumed to write it: declare these in the scope of a task that changes them.
+# files that almost every task changes: two unordered nodes that list one overlap
 SHARED = ("CHANGELOG.md", "man/qargi.1", "docs/reference/refusals.md", "tests/suite.txt", "tests/durations.txt")
 
 
@@ -58,15 +43,12 @@ def slug(value, limit=MAX_ID):
 
 
 def feature_name(value):
-    """A feature slug as feature.sh takes it: single hyphens, at most 40, never a long-lived branch."""
+    """As feature.sh takes it: at most 40, never a long-lived branch."""
     return slug(value) and value not in ("master", "develop")
 
 
-# ---- findings ------------------------------------------------------------------------------------------------------------------------
-
 class Findings:
-    """The findings of one check. A check is a function that calls G.require; guard() turns what it raises into a finding, so that one bad field
-    does not hide the others."""
+    """guard() turns what a check raises into a finding, so that one bad field does not hide the others."""
     def __init__(self):
         self.items = []
 
@@ -98,10 +80,8 @@ class _Guard:
         return False
 
 
-# ---- the scope of a node -------------------------------------------------------------------------------------------------------------
-
 def scope_entry(text):
-    """The segments of a scope entry (a path or a glob below the repository root), or Invalid. A directory names itself and everything beneath it."""
+    """A directory names itself and everything beneath it; Invalid when it is no entry."""
     G.require(type(text) is str and text != "", "bad-scope", "a scope entry must be non-empty text")
     G.require(text.isprintable(), "bad-scope", "scope entry %s holds a control character" % ascii(text))
     G.require(not text.startswith("/"), "bad-scope", "scope entry %s is absolute: use a path below the repository root" % text)
@@ -119,18 +99,16 @@ def scope_entry(text):
 
 
 def scopes_overlap(parts_a, parts_b):
-    """Whether one path can be accepted through both entries, with the meaning of the matcher that later takes or refuses the change of a member
-    (lib/scope_match.py). An entry that names the root itself (`.`) overlaps every other."""
+    """With the matcher that later takes or refuses a member's change (lib/scope_match.py). `.` overlaps every other."""
     return not parts_a or not parts_b or S.can_meet("/".join(parts_a), "/".join(parts_b))
 
 
 def normal(text):
-    """A valid scope entry as one path: without a leading ./ or a trailing /."""
     return "/".join(scope_entry(text))
 
 
 def in_scope(path, scope):
-    """Whether the path of a script is covered by a scope entry of the node (a path, a directory or a glob), as `local prepare` reads --scope."""
+    """As `local prepare` reads --scope."""
     for entry in scope:
         entry = (entry[2:] if entry.startswith("./") else entry).rstrip("/")
         if path == entry or path.startswith(entry + "/") or fnmatch.fnmatchcase(path, entry):
@@ -138,11 +116,8 @@ def in_scope(path, scope):
     return False
 
 
-# ---- the DONE command ----------------------------------------------------------------------------------------------------------------
-
 @functools.lru_cache(maxsize=1)
 def shell_words():
-    """The builtins and the keywords of bash: a command word that is one of them needs no file."""
     try:
         out = subprocess.run(["bash", "-c", "compgen -b; compgen -k"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                              stdin=subprocess.DEVNULL, universal_newlines=True, timeout=20).stdout
@@ -161,9 +136,7 @@ def parses(line):
 
 
 def check_done(line, scope):
-    """The rule of `qargi local prepare --done`: one line that bash parses, whose command words are real. A word with a slash is looked up for the first
-    command only: a file below the current directory, a file under a scope path of the node (the task may create it) or an absolute file. A word
-    with $ or a backquote has nothing to look up. Any other word is an executable on PATH, a shell builtin or a keyword; the arguments are never read."""
+    """The rule of `qargi local prepare --done`: one line that bash parses, whose command words are real. The arguments are never read."""
     G.require(type(line) is str and line.strip() != "", "bad-done", "done must be a command line: the check that says the task is done")
     G.require(not re.search(r"[\n\r\0]", line), "bad-done", "done must be one command line, not several: put the lines in a script and give its path")
     ok = parses(line)
@@ -187,15 +160,12 @@ def check_done(line, scope):
                       "done %s is not a command: %s is not an executable, a shell builtin or an existing script (it reads as prose)" % (ascii(line), ascii(word)))
 
 
-# ---- the plan ------------------------------------------------------------------------------------------------------------------------
-
 def known_roles():
-    """The roles `qargi role list` prints."""
     return [r for r in R.role_names() if R.role_dir(r) is not None]
 
 
 def examine_node(i, node, col, roles):
-    """The checks of one node. -> {id, after, scope, review} with None for what is not usable."""
+    """{id, after, scope, review}, None for what is not usable"""
     path = "$.nodes[%d]" % i
     info = dict(index=i, id=None, after=None, scope=None, review=None)
     if type(node) is not dict:
@@ -263,8 +233,7 @@ def examine_node(i, node, col, roles):
 
 
 def find_cycle(nodes, after):
-    """One cycle among nodes (ids) given each node's `after`: the shortest one through the smallest node that lies on a cycle, as [a, b, ...] where
-    every node comes after the next and the last comes after the first. Explicit queue."""
+    """The shortest one through the smallest node on a cycle: every node comes after the next, the last after the first."""
     groups = [g for g in G.components(nodes, [{"from": n, "to": d} for n in nodes for d in after[n]]) if len(g) > 1]
     group = min(groups)
     inside = set(group)
@@ -298,7 +267,7 @@ def waves_of(order, after):
 
 
 def ancestors(order, after):
-    """Every node a node comes after, directly or through others (the order lists prerequisites first)."""
+    """The order lists prerequisites first."""
     anc = {}
     for node in order:
         mine = set()
@@ -393,7 +362,6 @@ def examine(doc, col, report, roles):
 
 
 def check_bytes(raw, roles=None):
-    """The report of the bytes of a plan: a dict of the kind qargi-run-plan-check."""
     report = dict(schema=SCHEMA, kind=CHECK_KIND, valid=False, digest=G.digest(raw), project=None, target_feature=None, nodes=0, waves=[], findings=[])
     col = Findings()
     try:
@@ -407,8 +375,6 @@ def check_bytes(raw, roles=None):
     report["valid"] = not col.errors()
     return report
 
-
-# ---- output --------------------------------------------------------------------------------------------------------------------------
 
 def text_report(report):
     lines = ["run plan check: %s" % ("valid" if report["valid"] else "invalid")]
@@ -424,7 +390,7 @@ def text_report(report):
 
 
 def json_document(report):
-    """The text of the document, checked against the registry file of its kind before anything is printed. -> (text, None) or (None, why)."""
+    """(text, None) or (None, why), checked against its registry file before anything is printed."""
     try:
         text = json.dumps(report, sort_keys=True, ensure_ascii=True, indent=1, allow_nan=False) + "\n"
     except (ValueError, TypeError) as e:

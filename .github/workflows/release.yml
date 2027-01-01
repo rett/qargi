@@ -14,7 +14,10 @@
 # that the tag is unsigned and was not verified (docs/flow/owner-keys.md). A signed tag fails there: nothing can verify it. In both cases the
 # tag's commit must be on master's history. `publish` (contents: write, the only job that writes) takes the ids `verify` pinned:
 # it checks out that commit, builds the notes and the archive from it, and creates the release only while the tag at this
-# repository is still that tag object, checked again after the release is made.
+# repository is still that tag object, checked again after the release is made. The notes are the tag's changelog section; one over
+# the 125000 characters a release on GitHub.com holds is shortened by lib/release_notes.py of the workflow's own revision
+# (github.workflow_sha, checked out apart and never part of the archive): the tag's commit on a push, the branch's head on a manual
+# run, so a manual run from develop publishes an older tag whose tree lacks that file. The shortened notes say so and link the section.
 #
 # The check is advisory: once the owner has a key, it stops an unsigned tag, a tag signed by another key and a moved tag from being published; it does not
 # stop someone who can already write a tag (or this workflow, which a tag push reads from the tagged commit). The tag ruleset of
@@ -102,6 +105,13 @@ jobs:
           ref: ${{ needs.verify.outputs.commit }}
           persist-credentials: false
           fetch-depth: 1
+      - name: The workflow's own revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .release-workflow
+          persist-credentials: false
+          fetch-depth: 1
       - name: Notes and files
         shell: bash
         run: |
@@ -109,7 +119,9 @@ jobs:
           [[ "$TAG_OBJECT" =~ ^[0-9a-f]{40}([0-9a-f]{24})?$ && "$COMMIT" =~ ^[0-9a-f]{40}([0-9a-f]{24})?$ ]] || { echo "the verify job pinned no tag object and commit"; exit 1; }
           [ "$(git rev-parse --verify HEAD)" = "$COMMIT" ] || { echo "the checkout is not the verified commit $COMMIT"; exit 1; }
           mkdir -p dist
-          bash lib/changelog_section.sh "$TAG" > dist/notes.md
+          bash lib/changelog_section.sh "$TAG" > dist/section.md
+          # a section over the 125000 characters of a release page is shortened by the rule of the workflow's own revision, which an older tag lacks
+          python3 -I .release-workflow/lib/release_notes.py fit dist/section.md dist/notes.md --version "$TAG" --tag "$TAG" --repo-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
           git archive --format=tar.gz --prefix="qargi-$TAG/" -o "dist/qargi-$TAG.tar.gz" "$COMMIT"
           (cd dist && sha256sum "qargi-$TAG.tar.gz" > "qargi-$TAG.tar.gz.sha256")
       - name: Publish

@@ -1,131 +1,13 @@
 #!/usr/bin/env python3
-"""check-record/1, the library of the exact-tree gate: the checks file (spec section 4), the private copies and the checks digest (5),
-canonical JSON (7), the record and its consistency rules (8), the ledger and its chain (9.1, 9.2), the tree chain (9.4), the trust set
-(10.3), verification and the verdict of a key (11.1, 11.2), the any-digest refusal (11.3), the mirror verdict and CI acceptance (11.4),
-the ledger audit (11.5) and the ending record that gc-subjects looks for (13.1).
-
-The spec is check-record/1 revision 2 with the agreed changes of revision 3. Where it leaves a choice to the verifier, this library reads
-it as the reference verifier (tests/conformance/check-record/verify-record.py) does: a record must also agree with its own definitions
-(its digest is the spec 5 digest of its checks, key.base is the subject's first parent, runner.shell is one of the two strings of 4.3,
-each step's fields match its result, a pass lists no ignored entry outside the declared paths); a mirror path outside the layout of 9.3
-rejects CI; a record whose signer differs from its mirror principal directory is invalid; a lone .sig without its .json is ignored; CI
-always checks the subject commits as present. It is never more lenient than that verifier.
-
-Signing goes through marshal_sign.sign and marshal_sign.verify under the namespace check-record/1 (marshal_sign.CHECK_RECORD_NS, whose
-payload cap is 1 MiB); canonical JSON is marshal_sign.canonical_json. Standard library, plus git (GitRepo reads objects and trees, it
-never writes a ref) and the OpenSSH key tool (through marshal_sign). No command line, no step is run and no ref is written here: the gate
-(run, check, merge, gc-subjects) and the record refs build on this module.
-
-Errors
-  UsageError                  the spec's exit 2: the call or its configuration is invalid, nothing is written
-  TrustError(UsageError)      a trust set file that is missing or invalid, or an id or key it does not list
-  LedgerError                 the ledger refuses an append (HEAD names no record, a record name is taken): `invalid`, exit 1
-  LockTimeout(LedgerError)    the append lock was not taken within its bound (60 s at most)
-  marshal_sign.SignError      a record could not be signed (raised by Signer.sign and Ledger.append)
-
-The checks file and the digest (spec 4, 5)
-  parse_checks(data) -> Checks(steps=[(name, command)], ignored=[path])
-                              every refusal of 4.1 and 4.2 that the bytes decide is a UsageError
-  read_checks_file(path) -> bytes            missing, unreadable, not a regular file after symlinks, empty or over 65536 bytes: UsageError;
-                                             a FIFO is refused without being opened for a blocking read
-  private_root(arg, environ) -> path         --private-root, else CHECK_RECORD_TMP, else TMPDIR, else /tmp
-  check_private_root(root, forbidden)        UsageError unless root is an existing directory that is not, and is not inside, any of the
-                                             forbidden directories (the ledger, the working tree, the common git directory)
-  make_private(root, checks_path, pin_paths) -> Private
-                                             spec 5 steps 1 to 5: a new directory of mode 0700 in root, the checks copy, the pins copied to
-                                             pins/NAME and made read-only; the copies are then read, validated and hashed, never the originals.
-                                             .dir .checks_path .pins_dir .data .checks .file_sha256 .pins [(name, sha256)] .digest;
-                                             .checks_object() is the record's `checks`. On a refusal the directory is removed again.
-  remove_private(path)                       removes a private directory, read-only parts included
-  checks_digest(file_sha256, pins) -> hex64  and digest_bytes(...) -> the canonical bytes it is the sha256 of
-  covered(entry, declared) -> bool           spec 6.5 item 4
-
-Canonical JSON (spec 7)
-  canonical(obj) -> bytes                    marshal_sign.canonical_json
-  strict_load(data) -> obj                   ASCII, no repeated key, integers only (ValueError)
-  is_canonical(data) -> bool
-
-Records (spec 8)
-  Key(tree, base, digest, env)               base is None for a root commit; check_key(key) refuses a malformed one (UsageError);
-                                             key_relpath(key) is <tree>/<base or root>/<digest>/<env>
-  subject_object(commit, parents, object_format), runner_object(host, sandbox_id, sandbox_sha256, shell, signer, tool),
-  step_entry(name, command, result='not-run', exit=None, seconds=None, reason=None)
-  pending_record(seq, prev, run_id, key, subject, checks, steps, runner, started)
-                                             steps are [(name, command)] (every one not-run); prev is None for seq 0, else the sha256 of
-                                             the aborted record it follows
-  final_record(pending, pending_sha, result, steps, ended, log, ignored=(), failed_step=None, reason=None)
-                                             a pass or a fail chained to `pending`; steps are step_entry dicts in file order
-  aborted_record(pending, pending_sha, ended, log=None)
-  interrupted_record(pending, pending_sha, ended, host=None, tool=None)   the fail a later run writes for a dead pending record
-                                             Each builder leaves ledger_seq, ledger_prev and tree_prev for Ledger.append to fill in.
-  record_problems(obj, sha=None) -> [why]    the fields, types and rules of one record (section 8, and the self-consistency above)
-  stamp(t=None) -> YYYY-MM-DDTHH:MM:SSZ, new_run_id() -> 32 hex, SHELLS, NONE_SHA, DEFAULT_SHA, NONE_PROFILE, DEFAULT_PROFILE,
-  profile_sha256(obj)
-
-The key and the signers (spec 10.1, 10.3)
-  key_path(arg, environ, default=None)       --key, else CHECK_RECORD_KEY, else default; UsageError when none
-  Signer(keyfile)                            the key checked (a regular file, not a symlink, no group or other bits, KEY.pub an
-                                             ssh-ed25519 key whose comment is the principal) -> .principal .pubkey .sign(data) .probe()
-  trust_dir(arg, environ) -> path or None    --trust, else CHECK_RECORD_TRUST
-  Trust(files) / Trust.from_dir(d) / GitRepo.trust(rev)
-                                             the three files of the trust set parsed (TrustError when one is missing or invalid);
-                                             .envs .profiles {(id, sha256)} .signer_lines; require_env(env), require_profile(id, sha256),
-                                             require_signer(signer) raise TrustError; verify_sig(principal, sig, data) -> None or why.
-                                             Use it as a context manager, or call close(): it keeps the signers file in a private directory.
-
-The ledger (spec 9.1, 9.2, 9.4)
-  Ledger(root)                               root holds check-record-1/; .base .keydir(key) .log_path(key, seq) .head()
-  Ledger.walk(tree=None) -> [LedgerFile(tree, base, digest, env, name, path)]
-                                             the record files named NNNN.RESULT.json in the key directories of the layout (of one tree when
-                                             given), in path order; only real directories named as the layout names them are entered, and
-                                             nothing is read (the record refs build their mirror on it)
-  Ledger.append(key, obj, signer, known=(), lock_timeout=60) -> (relpath, data, sha256)
-                                             under the append lock (bounded wait): reads HEAD (with the one repair of 9.2), fills in
-                                             ledger_seq, ledger_prev and tree_prev (the latest tip of the local records of the tree and of
-                                             `known`, the record bytes of the last fetched mirror), checks the record and its chain, signs it,
-                                             writes the .sig and then the .json (temporary name starting with '.', fsync, rename; a record is
-                                             never overwritten), then replaces HEAD. The caller holds the per-key lock.
-  try_key_lock(keydir) -> fd or None         the per-key lock of 6.7 (created; None when it is held: busy); release with os.close
-  lock_held(keydir) -> bool                  tested without waiting and without creating the lock file
-  tree_tips(records), latest_known(tree, records) -> sha256 or None     spec 9.4 over record bytes
-
-Verification (spec 11)
-  Ctx(trust, key, objects=None, require_objects=False, checks=None, lock='free', principal=None, keydir=None, late=None)
-                                             objects(commit) -> None or (object_format, tree, parents) (GitRepo.subject); checks is a
-                                             Private or (file_sha256, pins, steps, ignored_paths) for item 10; lock is 'held' or 'free'
-  verify_keydir(entries, ctx) -> KeyResult   items 1 to 10 for every record, the chain, then the verdict of 11.2 in table order;
-                                             .records [Rec(name, seq, result, valid, problems, obj, sha, data)] .unexpected .repeated .verdict
-                                             .last .well_formed() .pending_of(rec)
-  disk_entries(keydir) -> {name: Entry}      and mirror entries through Mirror
-  verify_key(ledger, key, trust, objects=None, require_objects=False, checks=None, lock=None) -> KeyResult
-                                             the verdict `check` reports; an env the trust set does not list is a TrustError (exit 2)
-  any_digest(ledger, tree, base, env, trust, objects=None, lock=None) -> (word, digest) or (None, None)
-                                             spec 11.3 over every checks digest of (tree, base, env): fail, else invalid, else busy
-  audit(ledger_root) -> (broken [why], records)                       spec 11.5
-  Mirror(files)                              files {path: bytes, or None for an entry that is not a regular blob}; .keys .records .stray
-  first_root(history, load=None) -> sha256 or None                    history: the record files {path: token} of each commit of the
-                                             record ref's first-parent history, oldest first; load(token) -> bytes (default: token is bytes)
-  late_check(mirror, first) -> fn(sha) -> why or None
-  mirror_key_verdict(mirror, tree, (base, digest, env), trust, objects, late=None) -> (word, {principal: KeyResult})
-  ci_accept(tree, parents, target, trust, digest, env, mirror, first, objects) -> CiResult(accepted, verdict, reasons, notes, warnings)
-                                             spec 11.4 items 1 to 8; trust is a Trust or the TrustError of the trusted revision; mirror is
-                                             None when there is no record ref; the subject commits must be present (rev 3 D4)
-  ending_record(ledger_root, tree, run_id, commit) -> relpath or None  spec 13.1 step 2
-  status_line(word, key=None) -> the last line of a verb (spec 13)
-
-Git (read only)
-  GitRepo(path)                              every call with -c core.hooksPath=/dev/null, no GIT_* variable of the caller (spec 6.2)
-                                             and --no-replace-objects (the objects as stored: no replace ref is followed);
-                                             .object_format() .commit(rev) .subject(commit) .trust(rev) .tree_files(rev)
-                                             .first_root(rev) .mirror(rev) .ci(commit, digest, env, target=None, ref=None)
-                                             .graft_file() (a graft file that is not empty, which ci refuses)
-                                             .gitlinks(rev) (the submodule entries of a tree, which the gate refuses)"""
-import base64, binascii, collections, datetime, errno, fcntl, hashlib, json, os, re, secrets, shutil, stat, subprocess, sys, tempfile, time  # noqa: E401
+"""check-record/1, the library of the exact-tree gate: checks file, digest, records, ledger, trust set, verdicts and CI acceptance.
+docs/flow/gate.md, the conformance suite and its ERRATA.md describe the rules; the numbers in comments are sections of that specification.
+It is never more lenient than the reference verifier (tests/conformance/check-record/verify-record.py). It runs no step and writes no ref."""
+import base64, binascii, collections, datetime, errno, fcntl, hashlib, json, os, re, secrets, shutil, stat, subprocess, sys, tempfile, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 if HERE not in sys.path:
     sys.path.insert(0, HERE)
-import marshal_sign as MS  # noqa: E402
+import marshal_sign as MS
 
 SCHEMA = 'check-record/1'
 NS = MS.CHECK_RECORD_NS
@@ -134,6 +16,8 @@ MAX_RECORD = 1048576
 MAX_SIG = 2048
 MAX_LOCK_WAIT = 60
 TRUST_FILES = ('allowed_signers', 'sandbox_profiles', 'envs')
+TRUST_NEEDS = {'allowed_signers': 'signer', 'sandbox_profiles': 'profile other than none', 'envs': 'env'}
+PRIVATE_PREFIX = 'check-record.'
 RESULTS = ('pending', 'pass', 'fail', 'aborted')
 STEP_REASONS = ('no-containment', 'exit', 'left-processes', 'worktree-changed', 'ignored-outside', 'ignored-special', 'repo-changed',
                 'error')
@@ -154,7 +38,7 @@ DEFAULT_SHA = 'aa0e0418cd815b7c944d3867bbac32955381b8f62da30f0f14046e976fc8afac'
 HEX64_RE = re.compile(r'[0-9a-f]{64}')
 OID_RE = re.compile(r'[0-9a-f]{40}|[0-9a-f]{64}')
 RUN_ID_RE = re.compile(r'[0-9a-f]{32}')
-ENV_RE = re.compile(r'none|[A-Za-z0-9._-]{1,64}')
+ENV_RE = re.compile(r'(?!\.\.?\Z)[A-Za-z0-9._-]{1,64}')  # not `.` or `..`: an env id is a directory name
 PROFILE_ID_RE = re.compile(r'[A-Za-z0-9._-]{1,64}')
 PIN_NAME_RE = re.compile(r'[A-Za-z0-9._-]{1,128}')
 STEP_NAME_RE = re.compile(r'[A-Za-z0-9._-]{1,64}')
@@ -175,19 +59,19 @@ ED25519_PREFIX = b'\0\0\0\x0bssh-ed25519\0\0\0\x20'
 
 
 class UsageError(Exception):
-    """The spec's exit 2: the call or its configuration is invalid; nothing is written."""
+    """Exit 2: the call or its configuration is invalid, and nothing is written."""
 
 
 class TrustError(UsageError):
-    """A trust set file that is missing or invalid, or an id or a key the trust set does not list."""
+    pass
 
 
 class LedgerError(Exception):
-    """The ledger refuses an append: HEAD is broken, or the record's name is taken."""
+    pass
 
 
 class LockTimeout(LedgerError):
-    """The append lock was not taken within its bound."""
+    pass
 
 
 def sha256(data):
@@ -214,8 +98,6 @@ def is_oid(v, width=None):
     return _match(OID_RE, v) and (width is None or len(v) == width)
 
 
-# ---- canonical JSON (spec 7) ---------------------------------------------------------------------------------------------------------
-
 canonical = MS.canonical_json
 
 
@@ -233,7 +115,7 @@ def _no_float(s):
 
 
 def strict_load(data):
-    """The parse of a file that should be canonical JSON: ASCII only, no repeated key, integers only. ValueError otherwise."""
+    """ASCII only, no repeated key, integers only. ValueError otherwise."""
     try:
         text = bytes(data).decode('ascii')
     except UnicodeDecodeError:
@@ -242,7 +124,6 @@ def strict_load(data):
 
 
 def is_canonical(data):
-    """Are `data` the canonical JSON of their own parse?"""
     try:
         return canonical(strict_load(data)) == bytes(data)
     except (ValueError, RecursionError):
@@ -250,12 +131,10 @@ def is_canonical(data):
 
 
 def profile_sha256(obj):
-    """The sha256 of a sandbox profile's canonical bytes (spec 6.4): the value runner.sandbox and the trusted allowlist carry."""
     return sha256(canonical(obj))
 
 
 def stamp(t=None):
-    """A UTC time as the records write it: YYYY-MM-DDTHH:MM:SSZ."""
     return time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(time.time() if t is None else t))
 
 
@@ -270,25 +149,18 @@ def _stamp_ok(v):
 
 
 def new_run_id():
-    """32 lowercase hex characters drawn at random (spec 6.2)."""
     return secrets.token_hex(16)
 
-
-# ---- the checks file (spec 4) --------------------------------------------------------------------------------------------------------
 
 Checks = collections.namedtuple('Checks', 'steps ignored')
 
 
 def ignored_path_ok(p):
-    """The path of an `!ignored` line (spec 4.2)."""
     return (_match(IGNORED_PATH_RE, p) and not p.startswith('/') and '..' not in p and '//' not in p
             and not any(c in p for c in '*?[\\') and p != '.' and not p.startswith('./'))
 
 
 def parse_checks(data):
-    """The steps and the declared paths of a checks file -> Checks([(name, command)], [path]). Every refusal of spec 4.1 and 4.2 that
-    the bytes decide raises UsageError (empty, over 65536 bytes, a byte outside LF and 0x20-0x7E, no step, a line no rule matches,
-    a repeated step name)."""
     data = bytes(data)
     if not data:
         raise UsageError('the checks file is empty')
@@ -325,8 +197,7 @@ def parse_checks(data):
 
 
 def _open_regular(path, what):
-    """A read-only descriptor of a regular file (symlinks followed), checked before and after the open; a FIFO or a device is refused
-    without a blocking open. UsageError otherwise."""
+    """Checked before and after the open; a FIFO or a device is refused without a blocking open."""
     try:
         st = os.stat(path)
     except FileNotFoundError:
@@ -359,8 +230,6 @@ def _read_fd(fd, limit=None):
 
 
 def read_checks_file(path):
-    """The bytes of a checks file, refused (UsageError) when it is missing, unreadable, not a regular file after symlinks, empty or
-    larger than 65536 bytes (spec 4.1)."""
     fd = _open_regular(path, 'checks file')
     try:
         data = _read_fd(fd, MAX_CHECKS)
@@ -376,7 +245,7 @@ def read_checks_file(path):
 
 
 def digest_bytes(file_sha256, pins):
-    """The canonical bytes the checks digest is the sha256 of (spec 5); pins are (name, sha256) pairs, in any order."""
+    """pins are (name, sha256) pairs, in any order."""
     plist = sorted(({'name': n, 'sha256': s} for n, s in pins), key=lambda p: p['name'].encode('ascii'))
     return canonical({'file_sha256': file_sha256, 'pins': plist, 'schema': SCHEMA})
 
@@ -386,7 +255,6 @@ def checks_digest(file_sha256, pins):
 
 
 def covered(entry, declared):
-    """Is an ignored entry covered by a declared path (spec 6.5 item 4)?"""
     for d in declared:
         d = d.rstrip('/')
         if entry == d or entry.startswith(d + '/'):
@@ -395,7 +263,6 @@ def covered(entry, declared):
 
 
 def private_root(arg=None, environ=None):
-    """The private root (spec 5 step 1): --private-root, else CHECK_RECORD_TMP, else TMPDIR, else /tmp."""
     env = os.environ if environ is None else environ
     return arg or env.get('CHECK_RECORD_TMP') or env.get('TMPDIR') or '/tmp'
 
@@ -405,8 +272,7 @@ def _inside(child, parent):
 
 
 def check_private_root(root, forbidden=()):
-    """UsageError unless `root` is an existing directory that is not, and does not lie inside, a forbidden directory (the ledger, the
-    real repository's working tree and its common git directory), each compared with symlinks resolved."""
+    """UsageError unless ROOT is a directory that lies outside every forbidden one, with symlinks resolved."""
     if not root or not os.path.isdir(root):
         raise UsageError('the private root %s is not an existing directory' % root)
     real = os.path.realpath(root)
@@ -417,8 +283,6 @@ def check_private_root(root, forbidden=()):
 
 
 class Private:
-    """The private copies of one run (spec 5); see make_private."""
-
     def __init__(self, d, checks_path, pins_dir, data, checks, pins):
         self.dir, self.checks_path, self.pins_dir, self.data, self.checks = d, checks_path, pins_dir, data, checks
         self.file_sha256 = sha256(data)
@@ -426,7 +290,6 @@ class Private:
         self.digest = checks_digest(self.file_sha256, self.pins)
 
     def checks_object(self):
-        """The record's `checks` field."""
         return checks_object(self.file_sha256, self.pins, self.checks.ignored)
 
     def as_item10(self):
@@ -440,7 +303,7 @@ def checks_object(file_sha256, pins, ignored_paths):
 
 
 def remove_private(path):
-    """Remove a private directory, its read-only parts included."""
+    """Its read-only parts included."""
     if not path or not os.path.lexists(path):
         return
     for dirpath, dirnames, _ in os.walk(path):
@@ -459,9 +322,7 @@ def remove_private(path):
 
 
 def make_private(root, checks_path, pin_paths=()):
-    """Spec 5 steps 1 to 5: a new private directory (mode 0700) in `root` (checked by the caller with check_private_root) holding the
-    copy of the checks file and the pins under pins/NAME, read-only. The copies are then read, validated and hashed; the originals are
-    read once, to copy them. -> Private. UsageError on any refusal of spec 4 or 5 (the directory is removed again)."""
+    """The originals are read once, to copy them; what is validated and hashed is the copy. The caller checks ROOT with check_private_root."""
     names = []
     for p in pin_paths:
         name = os.path.basename(p)
@@ -470,7 +331,7 @@ def make_private(root, checks_path, pin_paths=()):
         if name in names:
             raise UsageError('two pins are named %s' % name)
         names.append(name)
-    d = tempfile.mkdtemp(prefix='check-record.', dir=root)
+    d = tempfile.mkdtemp(prefix=PRIVATE_PREFIX, dir=root)
     try:
         os.chmod(d, 0o700)
         copy = os.path.join(d, 'checks')
@@ -514,21 +375,17 @@ def _write_new(path, data, mode):
     os.chmod(path, mode)
 
 
-# ---- the key and the record (spec 3, 8) ----------------------------------------------------------------------------------------------
-
 Key = collections.namedtuple('Key', 'tree base digest env')
 
 
 def check_key(key):
-    """A Key whose parts are well formed; UsageError otherwise. The env ids `.` and `..` are refused too: they would name another
-    directory of the ledger."""
     try:
         tree, base, digest, env = key
     except (TypeError, ValueError):
         raise UsageError('a key is (tree, base, checks digest, env)')
     if not is_oid(tree) or not (base is None or is_oid(base, len(tree))) or not is_hex64(digest):
         raise UsageError('the key %r is not (oid, oid or none, hex64, env)' % (tuple(key),))
-    if not _match(ENV_RE, env) or env in ('.', '..'):
+    if not _match(ENV_RE, env):
         raise UsageError('%r is not an env id' % (env,))
     return Key(tree, base, digest, env)
 
@@ -560,7 +417,7 @@ def key_of(obj):
 
 
 def pending_record(seq, prev, run_id, key, subject, checks, steps, runner, started):
-    """A pending record (seq 0 with prev None, or the pending record that follows an aborted one)."""
+    """PREV is None for seq 0, else the sha256 of the aborted record before."""
     key = check_key(key)
     return {'schema': SCHEMA, 'seq': seq, 'prev': prev, 'ledger_seq': None, 'ledger_prev': None, 'tree_prev': None,
             'run_id': run_id, 'result': 'pending', 'key': _key_object(key), 'subject': _copy(subject), 'checks': _copy(checks),
@@ -579,7 +436,7 @@ def _after(pending, pending_sha, result):
 
 
 def final_record(pending, pending_sha, result, steps, ended, log, ignored=(), failed_step=None, reason=None):
-    """The pass or fail record of a run, chained to its pending record. steps: step_entry dicts in file order; log: {sha256, bytes}."""
+    """steps: step_entry dicts in file order; log: {sha256, bytes}."""
     if result not in ('pass', 'fail'):
         raise ValueError('a final record is a pass or a fail')
     obj = _after(pending, pending_sha, result)
@@ -589,15 +446,13 @@ def final_record(pending, pending_sha, result, steps, ended, log, ignored=(), fa
 
 
 def aborted_record(pending, pending_sha, ended, log=None):
-    """The aborted record of an infrastructure error before the first step (spec 6.9)."""
     obj = _after(pending, pending_sha, 'aborted')
     obj.update(reason='infrastructure', ended=ended, log=log)
     return obj
 
 
 def interrupted_record(pending, pending_sha, ended, host=None, tool=None):
-    """The fail a later run writes for a dead pending record (spec 6.8): the dead run's run_id, sandbox and signer, every step
-    not-run, no log. host and tool may name the run that writes it."""
+    """The fail for a dead pending record, with the dead run's run_id, sandbox and signer. host and tool may name the run that writes it."""
     obj = _after(pending, pending_sha, 'fail')
     obj.update(reason='interrupted', ended=ended, log=None)
     if host is not None:
@@ -612,9 +467,7 @@ def _exact(obj, keys):
 
 
 def record_problems(rec, sha=None):
-    """The problems of one record on its own (spec 8 and the self-consistency of the reference verifier) -> [why]; [] when there is
-    none. `sha` is the sha256 of the record's bytes, when known (a tree_prev never names its own record). The chain is checked with
-    the key directory."""
+    """-> [why] for one record on its own. sha: of its bytes, when known, since a tree_prev never names its own record."""
     p = []
     if not _exact(rec, FIELDS):
         if not isinstance(rec, dict):
@@ -811,8 +664,6 @@ def record_problems(rec, sha=None):
 
 
 def chain_problems(rec, before):
-    """The rules between a record of seq > 0 and the valid record `before` that its prev names (spec 8: chain shape and the fields
-    a final or aborted record shares with its pending record) -> [why]."""
     p = []
     if rec['result'] == 'pending':
         if before['result'] != 'aborted':
@@ -829,10 +680,7 @@ def chain_problems(rec, before):
     return p
 
 
-# ---- the signing key (spec 10.1) -----------------------------------------------------------------------------------------------------
-
 def key_path(arg=None, environ=None, default=None):
-    """The signing key: --key, else CHECK_RECORD_KEY, else `default` (qargi's marshal key); UsageError when there is none."""
     env = os.environ if environ is None else environ
     p = arg or env.get('CHECK_RECORD_KEY') or default
     if not p:
@@ -841,8 +689,7 @@ def key_path(arg=None, environ=None, default=None):
 
 
 class Signer:
-    """The signing key of spec 10.1: an ed25519 OpenSSH private key in a regular file that is not a symlink, with no group or other
-    permission bits, and KEY.pub beside it, whose comment is the principal. UsageError when it is not usable."""
+    """UsageError for a key that is a symlink, open to group or others, not ed25519, or without KEY.pub, whose comment is the principal."""
 
     def __init__(self, keyfile):
         self.keyfile = os.path.abspath(keyfile)
@@ -866,11 +713,10 @@ class Signer:
         self.pubkey, self.principal = parts[1], parts[2]
 
     def sign(self, data):
-        """The armored signature of `data` in the namespace check-record/1 (marshal_sign.SignError when it cannot sign)."""
         return MS.sign(bytes(data), self.keyfile, NS)
 
     def probe(self):
-        """Sign a few bytes, so that a key that cannot sign (a passphrase, a broken file) is found before anything is written."""
+        """A key that cannot sign (a passphrase, a broken file) is found before anything is written."""
         try:
             self.sign(b'check-record/1 probe\n')
         except MS.SignError as e:
@@ -888,10 +734,7 @@ def _ed25519_ok(b64):
     return len(blob) == 51 and blob[:19] == ED25519_PREFIX
 
 
-# ---- the trust set (spec 10.3) -------------------------------------------------------------------------------------------------------
-
 def trust_dir(arg=None, environ=None):
-    """--trust, else CHECK_RECORD_TRUST, else None (the trust set is then read from the trusted revision)."""
     env = os.environ if environ is None else environ
     return arg or env.get('CHECK_RECORD_TRUST') or None
 
@@ -910,7 +753,7 @@ def _trust_lines(name, data):
 
 
 class Trust:
-    """The trust set of spec 10.3, from {name: bytes or None} of its three files. TrustError when a file is missing or invalid."""
+    """TrustError also for a set with no signer, no env or no profile but none: no commit could be gated under it, nor another set put in its place."""
 
     def __init__(self, files):
         for name in TRUST_FILES:
@@ -939,11 +782,13 @@ class Trust:
             if not ENV_RE.fullmatch(line):
                 raise TrustError('.check-record/envs: %r is not an env id' % line)
             self.envs.add(line)
+        for name, listed in (('allowed_signers', self.signers), ('sandbox_profiles', {i for i, _ in self.profiles} - {'none'}), ('envs', self.envs)):
+            if not listed:
+                raise TrustError('.check-record/%s lists no %s' % (name, TRUST_NEEDS[name]))
         self._dir = None
 
     @classmethod
     def from_dir(cls, d):
-        """The trust set of an override directory (--trust DIR): the three files under the same names, regular files."""
         files = {}
         for name in TRUST_FILES:
             p = os.path.join(d, name)
@@ -978,7 +823,7 @@ class Trust:
             raise TrustError('the key of %s is not listed for it in the trusted .check-record/allowed_signers' % signer.principal)
 
     def signers_file(self):
-        """The trusted allowed signers as a file the key tool reads, in a private directory this object removes on close()."""
+        """In a private directory that close() removes."""
         if self._dir is None:
             self._dir = tempfile.mkdtemp(prefix='check-record-trust.')
             os.chmod(self._dir, 0o700)
@@ -987,15 +832,12 @@ class Trust:
         return os.path.join(self._dir, 'allowed_signers')
 
     def verify_sig(self, principal, sig, data):
-        """None when `sig` (one armored SSH SIGNATURE block of at most 2048 bytes) is a signature of `data` by `principal` under
-        the trusted allowed signers, in the namespace check-record/1 (spec 10.2); else why not."""
+        """-> None when SIG is a signature of DATA by PRINCIPAL in the namespace check-record/1, else why not."""
         sig = bytes(sig)
         if len(sig) > MAX_SIG:
             return 'the signature is larger than %d bytes' % MAX_SIG
         if not SIG_ARMOR_RE.fullmatch(sig):
             return 'the signature is not one armored SSH SIGNATURE block'
-        if not self.signer_lines:
-            return 'the trusted allowed signers list no key'
         ok, why = MS.verify(bytes(data), sig, self.signers_file(), principal, NS)
         return None if ok else why
 
@@ -1017,11 +859,7 @@ class Trust:
             pass
 
 
-# ---- verification of a key directory (spec 11.1, 11.2) -------------------------------------------------------------------------------
-
 class Entry:
-    """One name of a key directory: `regular` says whether it is a regular file; read() gives its bytes (at most 1 MiB + 1)."""
-
     def __init__(self, name, regular, reader):
         self.name, self.regular, self._reader = name, regular, reader
 
@@ -1030,7 +868,6 @@ class Entry:
 
 
 def disk_entries(keydir):
-    """{name: Entry} of a key directory on disk; {} when it does not exist."""
     out = {}
     try:
         names = os.listdir(keydir)
@@ -1054,7 +891,7 @@ def disk_entries(keydir):
 
 
 def lock_held(keydir):
-    """Does another open file hold KEYDIR/lock? Tested without waiting and without creating the file (spec 11.2)."""
+    """Tested without waiting and without creating the file."""
     try:
         fd = os.open(os.path.join(keydir, 'lock'), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
     except OSError:
@@ -1068,12 +905,11 @@ def lock_held(keydir):
     return False
 
 
-LOCK_REOPENS = 100     # attempts to take a key lock when the directory disappears or the path changes
+LOCK_REOPENS = 100  # when the directory disappears or the path changes
 
 
 def _locked_is_path(fd, path):
-    """True when the path still names the file the descriptor holds (device and inode): a lock file unlinked, or replaced, after it was opened
-    and before its flock was taken (lead state import empties a ledger directory that holds locks only) locks nothing anyone else sees."""
+    """A lock file that was unlinked or replaced between its open and its flock locks nothing that anyone else sees (an import empties such directories)."""
     try:
         st, have = os.lstat(path), os.fstat(fd)
     except OSError:
@@ -1082,7 +918,7 @@ def _locked_is_path(fd, path):
 
 
 def _open_lock(path):
-    """An import can remove a parent during directory creation or before open. Let the caller bound the retries."""
+    """An import can remove a parent during directory creation or before the open. The caller bounds the retries."""
     try:
         os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
         return os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
@@ -1091,9 +927,7 @@ def _open_lock(path):
 
 
 def try_key_lock(keydir):
-    """The per-key lock of spec 6.7: an exclusive non-blocking flock on KEYDIR/lock (the directory and the file are created) -> the
-    descriptor that holds it (os.close releases it; the system releases it when the holder dies), or None when it is held. A flock taken
-    on a file the path no longer names is released and the lock taken again (_locked_is_path)."""
+    """-> a descriptor that holds the lock until os.close or the end of the process, or None when it is held. LedgerError after LOCK_REOPENS tries."""
     path = os.path.join(keydir, 'lock')
     for _ in range(LOCK_REOPENS):
         fd = _open_lock(path)
@@ -1113,7 +947,7 @@ def try_key_lock(keydir):
 
 
 def log_problem(keydir, name, log):
-    """None when the log file NAME of KEYDIR is absent or equals LOG ({sha256, bytes}), else why not (spec 11.1)."""
+    """-> None when the log is absent or equals LOG, else why not."""
     try:
         fd = os.open(os.path.join(keydir, name), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
     except FileNotFoundError:
@@ -1138,11 +972,9 @@ def log_problem(keydir, name, log):
 
 
 class Ctx:
-    """How one key directory is verified. trust: the Trust; key: the Key asked about; objects: commit -> None or (object_format,
-    tree, parents) for item 9, or None; require_objects: a missing subject commit is invalid; checks: a Private, or (file_sha256,
-    [(name, sha256)], [(step, command)], [ignored path]), for item 10, or None; lock: 'held' or 'free'; principal: the mirror
-    principal directory, or None for a ledger; keydir: the directory whose logs are checked, or None; late: sha256 -> why for a pass
-    that descends from a late root (spec 11.4 item 8), or None."""
+    """objects: commit -> None or (object_format, tree, parents); require_objects: a missing subject commit is invalid.
+    checks: a Private, or (file_sha256, [(name, sha256)], [(step, command)], [ignored path]); lock: 'held' or 'free'.
+    principal: the mirror directory that the signer has to match; late: sha256 -> why a pass descends from no first root."""
 
     def __init__(self, trust, key, objects=None, require_objects=False, checks=None, lock='free', principal=None, keydir=None,
                  late=None):
@@ -1162,24 +994,22 @@ class Rec:
 
 class KeyResult:
     def __init__(self):
-        self.records = []      # [Rec], by name
-        self.unexpected = []   # names that are neither ignored nor a record nor a record's signature
-        self.repeated = []     # seq values that more than one record holds
+        self.records = []
+        self.unexpected = []  # names that are neither ignored nor a record nor a record's signature
+        self.repeated = []  # seq values that more than one record holds
         self.verdict = None
-        self.last = None       # the record with the highest seq
+        self.last = None
 
     def well_formed(self):
         return not self.unexpected and not self.repeated and all(r.valid for r in self.records)
 
     def pending_of(self, rec):
-        """The valid record that `rec` follows, or None."""
         for r in self.records:
             if r.seq == rec.seq - 1 and r.valid and r.sha == rec.obj['prev']:
                 return r
         return None
 
     def lines(self):
-        """`ok NAME` / `invalid NAME: why` per record, `unexpected NAME`, `repeated seq NNNN`, then `verdict WORD`."""
         out = ['ok %s' % r.name if r.valid else 'invalid %s: %s' % (r.name, '; '.join(r.problems)) for r in self.records]
         out += ['unexpected %s' % n for n in self.unexpected] + ['repeated seq %04d' % s for s in self.repeated]
         return out + ['verdict %s' % self.verdict]
@@ -1207,7 +1037,6 @@ def _subject_problems(ctx, subject, key):
 
 
 def _standalone(entries, rec, ctx):
-    """Items 1 to 6 and 8 to 10 of spec 11.1 for one record file."""
     e = entries[rec.name]
     if not e.regular:
         return ['not a regular file']
@@ -1268,7 +1097,6 @@ def _standalone(entries, rec, ctx):
 
 
 def verify_keydir(entries, ctx):
-    """Spec 11.1 for every record of a key directory ({name: Entry}), then its verdict (11.2) -> KeyResult."""
     res = KeyResult()
     for name in sorted(entries):
         if name == 'lock' or name.endswith('.log') or name.startswith('.'):
@@ -1284,7 +1112,7 @@ def verify_keydir(entries, ctx):
     for rec in res.records:
         by_seq.setdefault(rec.seq, []).append(rec)
     res.repeated = sorted(s for s, rs in by_seq.items() if len(rs) > 1)
-    for seq in sorted(by_seq):   # item 7: a record is valid only when the record it follows is
+    for seq in sorted(by_seq):  # a record is valid only when the record it follows is, so the lower ones come first
         for rec in by_seq[seq]:
             if rec.problems:
                 rec.valid = False
@@ -1315,7 +1143,7 @@ def verify_keydir(entries, ctx):
 
 
 def verdict(res, ctx):
-    """Spec 11.2: the first row that holds."""
+    """The order of the tests is the rule (spec 11.2): a fail wins over everything."""
     if any(r.valid and r.result == 'fail' for r in res.records):
         return 'fail'
     if not res.well_formed():
@@ -1327,12 +1155,11 @@ def verdict(res, ctx):
         return 'busy' if ctx.lock == 'held' else 'fail'
     if res.last.result == 'pass':
         return 'pass'
-    return 'none'   # an aborted record ends the chain
+    return 'none'  # an aborted record ends the chain
 
 
 def verify_key(ledger, key, trust, objects=None, require_objects=False, checks=None, lock=None):
-    """The verdict of one key of a ledger (what `check` reports) -> KeyResult. lock None tests the key lock (busy); a run that holds
-    the lock itself passes 'free'. An env id the trust set does not list is a TrustError (exit 2, spec 10.3)."""
+    """lock None tests the key lock; a run that holds the lock itself passes 'free'."""
     key = check_key(key)
     trust.require_env(key.env)
     keydir = ledger.keydir(key)
@@ -1342,18 +1169,64 @@ def verify_key(ledger, key, trust, objects=None, require_objects=False, checks=N
     return verify_keydir(disk_entries(keydir), ctx)
 
 
-def any_digest(ledger, tree, base, env, trust, objects=None, lock=None):
-    """Spec 11.3: the verdicts of every checks digest of (tree, base, env) in the ledger -> ('fail', digest) when any is fail, else
-    ('invalid', digest), else ('busy', digest), else (None, None). The digest named is the one that decided."""
+def _digests(ledger, tree, base, env):
     parent = os.path.join(ledger.base, tree, base or 'root')
     try:
-        digests = sorted(d for d in os.listdir(parent) if HEX64_RE.fullmatch(d))
+        return sorted(d for d in os.listdir(parent) if HEX64_RE.fullmatch(d) and os.path.isdir(os.path.join(parent, d, env)))
     except (FileNotFoundError, NotADirectoryError):
-        digests = []
+        return []
+
+
+def _subject_of(entry, where, todo):
+    try:
+        commit = strict_load(entry.read())['subject']['commit']
+    except (KeyError, TypeError):
+        commit = None
+    except (ValueError, RecursionError) as e:
+        raise ValueError('%s cannot be read (%s): %s' % (where, ascii(str(e))[1:-1], todo)) from e  # the error can quote the file
+    if not is_oid(commit):
+        raise ValueError('%s names no subject commit: %s' % (where, todo))
+    return commit
+
+
+def subject_commits(ledger, tree, base, env, skip=False):
+    """{subject commit: checks digests}. No signature is checked. ValueError or OSError for an unreadable record; with SKIP it is left out."""
+    out = {}
+    for d in _digests(ledger, tree, base, env):
+        keydir = ledger.keydir(Key(tree, base, d, env))
+        for name, entry in sorted(disk_entries(keydir).items()):
+            if REC_NAME_RE.fullmatch(name):
+                try:
+                    commit = _subject_of(entry, 'the record %s of the ledger' % os.path.join(keydir, name),
+                                         'a person has to look at the file, the gate never changes or removes a record')
+                except (OSError, ValueError):
+                    if skip:
+                        continue
+                    raise
+                out.setdefault(commit, set()).add(d)
+    return out
+
+
+def mirror_subject_commits(mirror, base, env, where, skip=False):
+    out = {}
+    for (b, d, e), principals in sorted(mirror.keys.items()):
+        for principal, entries in sorted(principals.items()) if (b, e) == (base or 'root', env) else ():
+            for name in sorted(filter(REC_NAME_RE.fullmatch, entries)):
+                try:
+                    commit = _subject_of(entries[name], 'the file %s of %s' % ('/'.join((b, d, e, principal, name)), where),
+                                         'CI refuses the tree while it is there, so a person has to take it out (Stated limits in docs/flow/gate.md)')
+                except ValueError:
+                    if skip:
+                        continue
+                    raise
+                out.setdefault(commit, set()).add(d)
+    return out
+
+
+def any_digest(ledger, tree, base, env, trust, objects=None, lock=None):
+    """-> (word, the digest that decided) or (None, None): fail before invalid before busy."""
     found = {}
-    for d in digests:
-        if not os.path.isdir(os.path.join(parent, d, env)):
-            continue
+    for d in _digests(ledger, tree, base, env):
         r = verify_key(ledger, Key(tree, base, d, env), trust, objects=objects, lock=lock)
         found.setdefault(r.verdict, d)
     for w in ('fail', 'invalid', 'busy'):
@@ -1361,8 +1234,6 @@ def any_digest(ledger, tree, base, env, trust, objects=None, lock=None):
             return w, found[w]
     return None, None
 
-
-# ---- the ledger (spec 9.1, 9.2, 9.4) -------------------------------------------------------------------------------------------------
 
 def _fsync_dir(d):
     try:
@@ -1378,7 +1249,6 @@ def _fsync_dir(d):
 
 
 def _temp_write(d, prefix, data):
-    """A new file `.PREFIX.*` in d holding data, synced -> its path."""
     fd, tmp = tempfile.mkstemp(prefix='.' + prefix + '.', dir=d)
     try:
         with os.fdopen(fd, 'wb') as f:
@@ -1395,7 +1265,7 @@ def _temp_write(d, prefix, data):
 
 
 def _place_new(tmp, path):
-    """Rename tmp to path, never over an existing file (a record is never overwritten). LedgerError when path exists."""
+    """Never over an existing file: a record is never overwritten."""
     try:
         os.link(tmp, path)
     except FileExistsError:
@@ -1405,7 +1275,7 @@ def _place_new(tmp, path):
         if e.errno not in (errno.EPERM, errno.EOPNOTSUPP, errno.EXDEV, errno.EMLINK):
             os.unlink(tmp)
             raise
-        if os.path.lexists(path):     # no hard links here: both locks are held, so no conforming writer races this check
+        if os.path.lexists(path):  # no hard links here: both locks are held, so no conforming writer races this check
             os.unlink(tmp)
             raise LedgerError('%s exists: a record is never overwritten' % path)
         os.rename(tmp, path)
@@ -1414,8 +1284,7 @@ def _place_new(tmp, path):
 
 
 def _record_files(base, depth=4):
-    """(relpath, path) of every record file `depth` directories below base: under <tree>/<base>/<digest>/<env>/ of a ledger's
-    check-record-1/ (4), or under <base>/<digest>/<env>/ of the directory of one tree (3)."""
+    """depth: 4 below a ledger's check-record-1/, 3 below the directory of one tree."""
     out = []
     for dirpath, dirnames, filenames in os.walk(base):
         rel = os.path.relpath(dirpath, base)
@@ -1439,7 +1308,6 @@ def _read_record_file(path):
 
 
 def _ledger_fields(data):
-    """(ledger_seq, ledger_prev) of record bytes; ValueError when they cannot be read."""
     obj = strict_load(data)
     ls, lp = obj['ledger_seq'], obj['ledger_prev']
     if not _is_int(ls) or ls < 0 or (lp is not None and not is_hex64(lp)):
@@ -1448,8 +1316,7 @@ def _ledger_fields(data):
 
 
 def tree_tips(records):
-    """Spec 9.4: the tips of a set of known records (bytes) -> {sha256: obj}: the records no other known record names in tree_prev.
-    Bytes that are not a record with a readable tree_prev and started are left out."""
+    """{sha256: obj} of the records that no other known record names in tree_prev. Unreadable bytes are left out."""
     known = {}
     for data in records:
         try:
@@ -1467,8 +1334,7 @@ def tree_tips(records):
 
 
 def latest_known(tree, records):
-    """Spec 9.4: the tree_prev of a new record of `tree`: the tip with the greatest `started`, between equal values the one whose
-    sha256 is greatest; None when no record of the tree is known. Records of another tree are left out."""
+    """The tree_prev of a new record: the tip with the greatest `started`, then the greatest sha256; None when no record of the tree is known."""
     mine = []
     for data in records:
         try:
@@ -1488,7 +1354,7 @@ LedgerFile = collections.namedtuple('LedgerFile', 'tree base digest env name pat
 
 
 def _layout_dirs(d, ok):
-    """The entries of directory d that are directories, not links, and whose names `ok` accepts, sorted by name; [] when d is absent."""
+    """Links are left out."""
     try:
         with os.scandir(d) as it:
             entries = sorted(it, key=lambda e: e.name)
@@ -1498,8 +1364,6 @@ def _layout_dirs(d, ok):
 
 
 class Ledger:
-    """The ledger of spec 9: ROOT/check-record-1/<tree>/<base or root>/<digest>/<env>/, with HEAD and append.lock."""
-
     def __init__(self, root):
         self.root = os.path.abspath(root)
         self.base = os.path.join(self.root, 'check-record-1')
@@ -1508,15 +1372,10 @@ class Ledger:
         return os.path.join(self.base, key_relpath(key))
 
     def log_path(self, key, seq):
-        """The log of the run that pending record `seq` started."""
         return os.path.join(self.keydir(key), '%04d.log' % seq)
 
     def walk(self, tree=None):
-        """The record files of the layout of spec 9.1, in path order -> [LedgerFile(tree, base, digest, env, name, path)]: every name
-        NNNN.RESULT.json in a key directory <tree>/<base or root>/<digest>/<env>/ of check-record-1/, of `tree` only when it is given
-        (ValueError unless it is an oid). Only real directories whose names fit the layout are entered: a link, or a directory named
-        outside the layout, is skipped, and so is every other file name (a log, the lock, HEAD, a dotfile, a .sig). The files are named,
-        not read: one that is not a regular file is the reader's to refuse. OSError when a directory cannot be listed."""
+        """A link, or a directory named outside the layout, is never entered. Files are not read: the reader refuses one that is not regular."""
         if tree is not None and not _match(OID_RE, tree):
             raise ValueError('%r is not a tree id' % (tree,))
         trees = [tree] if tree is not None else [e.name for e in _layout_dirs(self.base, lambda n: OID_RE.fullmatch(n) is not None)]
@@ -1524,13 +1383,12 @@ class Ledger:
         for t in trees:
             for b in _layout_dirs(os.path.join(self.base, t), lambda n: n == 'root' or OID_RE.fullmatch(n) is not None):
                 for d in _layout_dirs(b.path, lambda n: HEX64_RE.fullmatch(n) is not None):
-                    for e in _layout_dirs(d.path, lambda n: ENV_RE.fullmatch(n) is not None and n not in ('.', '..')):
+                    for e in _layout_dirs(d.path, lambda n: ENV_RE.fullmatch(n) is not None):
                         out += [LedgerFile(t, b.name, d.name, e.name, name, os.path.join(e.path, name))
                                 for name in sorted(os.listdir(e.path)) if REC_NAME_RE.fullmatch(name)]
         return out
 
     def tree_records(self, tree):
-        """The bytes of every record of `tree` in this ledger, under every key."""
         out = []
         for _, path in _record_files(os.path.join(self.base, tree), 3):
             try:
@@ -1540,7 +1398,6 @@ class Ledger:
         return out
 
     def head(self):
-        """(ledger_seq, sha256, relpath) of HEAD, or None when it is absent. LedgerError when it is malformed."""
         try:
             with open(os.path.join(self.base, 'HEAD'), 'rb') as f:
                 raw = f.read(4096)
@@ -1560,10 +1417,8 @@ class Ledger:
         _fsync_dir(self.base)
 
     def _chain_head(self):
-        """Steps 1 and 2 of spec 9.2, under the append lock -> (ledger_seq, sha256) of the last record, or (None, None) for an empty
-        ledger. LedgerError (`invalid`) when HEAD names no present record or is absent while records exist. The one repair: a
-        record written after HEAD's (a write interrupted between its rename and the update of HEAD) moves HEAD to it first. Any
-        other record above HEAD is refused as well."""
+        """-> (ledger_seq, sha256), or (None, None) for an empty ledger; under the append lock. The one repair: a record written after HEAD's, from a
+        write that was interrupted before HEAD moved, becomes HEAD. Anything else that does not fit is a LedgerError."""
         recs = []
         for rel, path in _record_files(self.base):
             try:
@@ -1589,7 +1444,6 @@ class Ledger:
         return hseq, hsha
 
     def append_lock(self, timeout=MAX_LOCK_WAIT):
-        """The ledger-wide append lock (spec 9.2), taken within `timeout` seconds (at most 60) -> a descriptor; LockTimeout."""
         timeout = min(float(timeout), MAX_LOCK_WAIT)
         path = os.path.join(self.base, 'append.lock')
         deadline = time.monotonic() + timeout
@@ -1616,11 +1470,9 @@ class Ledger:
             time.sleep(0.05)
 
     def append(self, key, obj, signer, known=(), lock_timeout=MAX_LOCK_WAIT):
-        """Write one record (spec 9.2): under the append lock, fill in ledger_seq, ledger_prev and tree_prev, check the record and
-        its chain, sign it with `signer` (a Signer: its principal must be runner.signer), put the .sig and then the .json in place
-        and move HEAD to it. known: the bytes of the records of the last fetched mirror of the tree (spec 9.4). The caller holds the
-        per-key lock. -> (relpath, data, sha256). LedgerError, LockTimeout, marshal_sign.SignError, ValueError (a record that
-        would not be valid)."""
+        """The caller holds the per-key lock; this takes the append lock. The .sig is in place before the .json, and HEAD moves last.
+        known: the bytes of the records of the last fetched mirror of the tree.
+        Raises LedgerError, LockTimeout, marshal_sign.SignError, or ValueError for a record that would not be valid."""
         key = check_key(key)
         if key_of(obj) != key:
             raise ValueError('the record is not of the key %s' % (tuple(key),))
@@ -1647,14 +1499,14 @@ class Ledger:
                 problems = self._chain_check(keydir, obj)
             if problems:
                 raise ValueError('the record would not be valid: %s' % '; '.join(problems))
-            for result in RESULTS:   # the seq is free only when no record of any result holds it
+            for result in RESULTS:  # the seq is free only when no record of any result holds it
                 taken = os.path.join(keydir, '%04d.%s.json' % (obj['seq'], result))
                 if os.path.lexists(taken):
                     raise LedgerError('%s exists: the seq %04d is taken, and a record is never overwritten'
                                       % (os.path.basename(taken), obj['seq']))
             sig = signer.sign(data).encode('ascii')
             tmp = _temp_write(keydir, name + '.sig', sig)
-            os.replace(tmp, path + '.sig')   # only a lone .sig of an interrupted write can be here; the record does not exist
+            os.replace(tmp, path + '.sig')  # only a lone .sig of an interrupted write can be here; the record does not exist
             _place_new(_temp_write(keydir, name, data), path)
             _fsync_dir(keydir)
             self._write_head(obj['ledger_seq'], sha, relpath)
@@ -1682,15 +1534,11 @@ def _safe_relpath(rel):
     parts = rel.split('/')
     return (len(parts) == 5 and OID_RE.fullmatch(parts[0]) is not None and (parts[1] == 'root' or OID_RE.fullmatch(parts[1]))
             and HEX64_RE.fullmatch(parts[2]) is not None and ENV_RE.fullmatch(parts[3]) is not None
-            and parts[3] not in ('.', '..') and REC_NAME_RE.fullmatch(parts[4]) is not None)
+            and REC_NAME_RE.fullmatch(parts[4]) is not None)
 
-
-# ---- the ledger audit (spec 11.5) ----------------------------------------------------------------------------------------------------
 
 def audit(ledger_root):
-    """The ledger chain of the ledger at ledger_root (the directory holding check-record-1/) -> ([why] of every break, the number of
-    records). Every ledger_seq is unique and they run from 0 to HEAD's with no gap; every ledger_prev names the record one lower;
-    HEAD names the record with the highest ledger_seq, with its sha256."""
+    """-> ([why] of every break, the number of records)."""
     base = os.path.join(ledger_root, 'check-record-1')
     if not os.path.isdir(base):
         return [], 0
@@ -1744,11 +1592,8 @@ def audit(ledger_root):
     return broken, len(recs)
 
 
-# ---- the mirror and CI acceptance (spec 11.4) ----------------------------------------------------------------------------------------
-
 class Mirror:
-    """The tree of a record ref commit (spec 9.3), from {path: bytes, or None for an entry that is not a regular blob}:
-    .keys {(base, digest, env): {principal: {name: Entry}}}, .records {sha256: bytes} and .stray, the paths outside the layout."""
+    """.keys {(base, digest, env): {principal: {name: Entry}}}, .records {sha256: bytes}, .stray: the paths outside the layout."""
 
     def __init__(self, files):
         self.keys, self.records, self.stray = {}, {}, []
@@ -1766,6 +1611,45 @@ class Mirror:
                 self.records[sha256(data)] = data
 
 
+PLACE = ('the tree', 'the base', 'the checks digest', 'the env', 'the signer', 'the seq', 'the result')
+
+
+def _misplaced_record(data, place):
+    if len(data) > MAX_RECORD:
+        return 'it is larger than %d bytes' % MAX_RECORD
+    try:
+        obj = strict_load(data)
+        if canonical(obj) != data:
+            return 'it is not the canonical JSON of its own parse'
+    except (ValueError, RecursionError) as e:
+        return 'it is not canonical JSON (%s)' % e
+    problems = record_problems(obj, sha256(data))
+    if problems:
+        return '; '.join(problems)
+    key = obj['key']
+    says = (key['tree'], key['base'] or 'root', key['checks_digest'], key['env'], obj['runner']['signer'], obj['seq'], obj['result'])
+    wrong = ['%s %s, not %s' % (what, a, b) for what, a, b in zip(PLACE, says, place) if a != b]
+    return 'it says ' + ', '.join(wrong) if wrong else None
+
+
+def misplaced(mirror, tree):
+    """No signature is looked at: tree_prev fixes the bytes of a record, so one that was moved out of sight still says where it belongs."""
+    out = []
+    for (base, digest, env), principals in sorted(mirror.keys.items()):
+        for principal, entries in sorted(principals.items()):
+            for name in sorted(entries):
+                m = REC_NAME_RE.fullmatch(name)
+                if m:
+                    why = _misplaced_record(entries[name].read(), (tree, base, digest, env, principal, int(m.group(1)), m.group(2)))
+                elif not SIG_NAME_RE.fullmatch(name):
+                    why = 'its name is not that of a record or of a signature'
+                else:
+                    why = None if name[:-len('.sig')] in entries else 'the record it signs is not beside it'
+                if why:
+                    out.append(('/'.join((base, digest, env, principal, name)), why))
+    return out
+
+
 def _tree_prev(data):
     try:
         tp = strict_load(data)['tree_prev']
@@ -1775,15 +1659,16 @@ def _tree_prev(data):
 
 
 def first_root(history, load=None):
-    """Spec 11.4 item 8: the first root of a record ref -> its sha256, or None when there is none. history: for each commit of the
-    ref's first-parent history, oldest first, {path: token} of its record files; load(token) -> bytes (default: the token is the
-    bytes). The first commit that adds any record decides: the one root it adds, or no first root when it adds none or several."""
+    """history: for each commit, oldest first, {path: token} of its record files, None for a blob that cannot exist; load(token) -> bytes.
+    The first commit that adds any record decides, and there is no first root unless it adds exactly one."""
     load = load or (lambda t: t)
     prev = set()
     for files in history:
         cur = set(files.items())
         added = cur - prev
         if added:
+            if any(token is None for _, token in added):
+                return None
             roots = []
             for _, token in added:
                 data = load(token)
@@ -1795,7 +1680,6 @@ def first_root(history, load=None):
 
 
 def late_check(mirror, first):
-    """sha256 -> why, for a pass whose tree_prev chain (followed until a root) does not end at the first root."""
     def late(sha):
         seen, cur = set(), sha
         while True:
@@ -1814,14 +1698,13 @@ def late_check(mirror, first):
     return late
 
 
-def mirror_key_verdict(mirror, tree, mkey, trust, objects, late=None, require_objects=True):
-    """Spec 11.4: the mirror verdict of one key path (base or 'root', digest, env) -> (word, {principal: KeyResult}): fail if any
-    principal's verdict is fail, else invalid, else pass, else none. No lock: an unfinished pending record is a dead run."""
+def mirror_key_verdict(mirror, tree, mkey, trust, objects, late=None, require_objects=True, checks=None):
+    """No lock: an unfinished pending record is a dead run, so a fail."""
     base, digest, env = mkey
     key = Key(tree, None if base == 'root' else base, digest, env)
     results = {}
     for principal, entries in sorted(mirror.keys.get(tuple(mkey), {}).items()):
-        ctx = Ctx(trust, key, objects=objects, require_objects=require_objects, lock='free', principal=principal, late=late)
+        ctx = Ctx(trust, key, objects=objects, require_objects=require_objects, checks=checks, lock='free', principal=principal, late=late)
         results[principal] = verify_keydir(entries, ctx)
     words = {r.verdict for r in results.values()}
     for w in ('fail', 'invalid', 'pass'):
@@ -1831,17 +1714,14 @@ def mirror_key_verdict(mirror, tree, mkey, trust, objects, late=None, require_ob
 
 
 def principal_audit(mirror):
-    """The audit CI SHOULD run per principal over the records it fetched: two records of one principal with one ledger_seq, or a
-    record whose ledger_prev is not the one record of the same principal one lower. Warnings only: records of other trees live under
-    other refs, so gaps are expected."""
+    """Warnings only: records of other trees lie under other refs, so gaps are expected."""
     warn, by = [], {}
     for sha, data in mirror.records.items():
         try:
             obj = strict_load(data)
-            ls = obj['ledger_seq']
-            if not _is_int(ls):
-                continue
-            by.setdefault(obj['runner']['signer'], {}).setdefault(ls, []).append((obj['ledger_prev'], sha))
+            ls, signer = obj['ledger_seq'], obj['runner']['signer']
+            if _is_int(ls) and _match(PRINCIPAL_RE, signer):  # misplaced() rejects the others
+                by.setdefault(signer, {}).setdefault(ls, []).append((obj['ledger_prev'], sha))
         except (ValueError, RecursionError, KeyError, TypeError):
             continue
     for principal, seqs in sorted(by.items()):
@@ -1856,8 +1736,11 @@ def principal_audit(mirror):
 
 
 class CiResult:
-    def __init__(self, verdict, reasons, notes=(), warnings=()):
+    """.evidence: a reason is a fail, or a record that is missing from the ref: what a pusher must not keep to itself."""
+
+    def __init__(self, verdict, reasons, notes=(), warnings=(), evidence=False):
         self.verdict, self.reasons, self.notes, self.warnings = verdict, list(reasons), list(notes), list(warnings)
+        self.evidence = evidence
         self.accepted = not self.reasons
 
     def lines(self, tree, base, digest, env):
@@ -1866,20 +1749,20 @@ class CiResult:
                                                                              tree, base or 'root', digest, env)]
 
 
-def ci_accept(tree, parents, target, trust, digest, env, mirror, first, objects):
-    """Spec 11.4 items 1 to 8 for a commit of tree `tree` and parents `parents`: target is the trusted revision (the target head
-    before the push, or the base of the pull request; None for a root commit), trust the Trust read from it or the TrustError it gave,
-    mirror the Mirror of the record ref (None when there is none), first its first root (first_root), objects the subject lookup (the
-    subjects must be present: rev 3 D4). -> CiResult."""
+def ci_accept(tree, parents, target, trust, digest, env, mirror, first, objects, *, broken, merges, checks=None):
+    """target: the trusted revision; trust: its Trust or the TrustError it gave; first: the first root of the ref; a subject that objects cannot find is invalid.
+    checks: as Ctx takes it; the digest alone does not fix the steps that a record names."""
     if objects is None:
-        raise UsageError('CI checks the subject commits: it needs the objects (spec 11.4, rev 3 D4)')
+        raise UsageError('CI checks the subject commits: it needs the objects (spec 11.4)')
     reasons, notes = [], []
     first_parent = parents[0] if parents else None
     base = first_parent or 'root'
     if target is None:
-        return CiResult('none', ['a root commit has no trusted revision, and CI uses no override (spec 10.3)'])
+        return CiResult('none', ['there is no trusted revision, and CI uses no override (spec 10.3)'])
+    if broken:
+        reasons.append("the commit's own tree has a .check-record entry and no valid trust set (%s): no commit on it could be gated" % broken)
     if not isinstance(trust, Trust):
-        return CiResult('none', ['item 1: the trusted revision %s holds no valid trust set (%s); only the bootstrap rule can accept'
+        return CiResult('none', reasons + ['item 1: the trusted revision %s holds no valid trust set (%s); only the bootstrap rule can accept'
                                  % (target, trust)])
     if first_parent != target:
         reasons.append("item 2: the commit's first parent %s is not the target %s" % (first_parent, target))
@@ -1887,19 +1770,30 @@ def ci_accept(tree, parents, target, trust, digest, env, mirror, first, objects)
         reasons.append('item 3: the env %s is not in the trusted envs' % env)
     if mirror is None:
         return CiResult('none', reasons + ['item 4: there is no record ref for the tree %s' % tree])
-    if mirror.stray:
-        reasons.append('the mirror holds paths outside the layout of spec 9.3: %s' % ', '.join(mirror.stray[:5]))
+    if mirror.stray:  # a path is the pusher's data: ascii() keeps a newline in it from starting a line of the output
+        reasons.append('the mirror holds paths outside the layout of spec 9.3, or that are no ordinary file: %s' % ', '.join(ascii(p) for p in mirror.stray[:5]))
+    astray = misplaced(mirror, tree)
+    reasons += ['the mirror file %s does not belong at its place: %s' % (ascii(p), why) for p, why in astray[:5]]
+    if len(astray) > 5:
+        reasons.append('%d more mirror files do not belong at their place' % (len(astray) - 5))
+    if merges:
+        reasons.append('the history of the record ref holds a commit with more than one parent: %s' % ', '.join(merges[:5]))
+    if mirror.records and first is None:
+        reasons.append('item 8: the record ref has no first root, so no pass of it counts: the first commit of its history that adds a '
+                       'record adds no root, several, or an entry that cannot be read, or a commit of the history holds a directory '
+                       'with the all-zero id')
     late = late_check(mirror, first)
-    word, results = mirror_key_verdict(mirror, tree, (base, digest, env), trust, objects, late)
+    word, results = mirror_key_verdict(mirror, tree, (base, digest, env), trust, objects, late, checks=checks)
     for principal, res in sorted(results.items()):
         for r in res.records:
             if not r.valid:
                 notes.append('%s/%s: %s' % (principal, r.name, '; '.join(r.problems)))
+    evidence = word == 'fail'
     if word != 'pass':
         reasons.append('item 4: the mirror verdict of the key is %s' % word)
     else:
         deciding = []
-        for principal, res in sorted(results.items()):   # item 5, rev 3 D5: one principal's pass and its own pending record
+        for principal, res in sorted(results.items()):
             if res.verdict != 'pass':
                 continue
             pend = res.pending_of(res.last)
@@ -1908,23 +1802,21 @@ def ci_accept(tree, parents, target, trust, digest, env, mirror, first, objects)
                 deciding.append(principal)
         if not deciding:
             reasons.append('item 5: no principal has a deciding pass and pending record under a sandbox profile other than none')
-    for (b, d, e) in sorted(mirror.keys):   # item 6, the any-digest refusal on the mirror
+    for (b, d, e) in sorted(mirror.keys):
         if b == base and e == env and d != digest:
             w, _ = mirror_key_verdict(mirror, tree, (b, d, e), trust, objects, late)
             if w in ('fail', 'invalid'):
+                evidence = evidence or w == 'fail'
                 reasons.append('item 6: the checks digest %s of the same tree, base and env has the mirror verdict %s' % (d, w))
-    for sha, data in sorted(mirror.records.items()):   # item 7, tree chain presence
+    for sha, data in sorted(mirror.records.items()):
         tp = _tree_prev(data)
         if tp not in (None, 'bad') and tp not in mirror.records:
+            evidence = True
             reasons.append('item 7: the record %s names in tree_prev the record %s, which is not in the mirror' % (sha, tp))
-    return CiResult(word, reasons, notes, principal_audit(mirror))
+    return CiResult(word, reasons, notes, principal_audit(mirror), evidence)
 
-
-# ---- gc-subjects (spec 13.1) ---------------------------------------------------------------------------------------------------------
 
 def ending_record(ledger_root, tree, run_id, commit):
-    """Spec 13.1 step 2: the relpath of a record of `tree`, under any key, whose run_id is run_id, whose subject.commit is commit and
-    whose result is pass, fail or aborted, and whose bytes are canonical JSON with the fields of spec 8; None when there is none."""
     if not _match(OID_RE, tree) or not _match(RUN_ID_RE, run_id):
         return None
     base = os.path.join(ledger_root, 'check-record-1')
@@ -1945,21 +1837,13 @@ def ending_record(ledger_root, tree, run_id, commit):
 
 
 def status_line(word, key=None):
-    """The last line of run, check and merge (spec 13); the key fields read `-` before a key is known."""
     if key is None:
         return 'check-record/1 %s tree=- base=- digest=- env=-' % word
     return 'check-record/1 %s tree=%s base=%s digest=%s env=%s' % (word, key[0], key[1] or 'root', key[2], key[3])
 
 
-# ---- git, read only ------------------------------------------------------------------------------------------------------------------
-
 class GitRepo:
-    """Read-only access to a repository's objects: every call has -c core.hooksPath=/dev/null and runs with every GIT_* variable
-    removed (spec 6.2), with an argument list and a timeout. Every call has --no-replace-objects (whatever the caller's environment
-    held, as GIT_NO_REPLACE_OBJECTS is one of the variables removed): a replace ref refs/replace/C never makes git read another
-    commit, tree or blob for C, and a key, a subject, a trust set and a mirror are always read from the objects as stored. A graft
-    file changes the parents git reads for a commit whatever that setting says; graft_file() finds one, and the gate (lib/gate.py)
-    and ci() refuse a repository that has one."""
+    """Read-only. Every GIT_* variable is removed and every call has --no-replace-objects, so no replace ref stands in for a stored object."""
 
     TIMEOUT = 60
 
@@ -1979,8 +1863,7 @@ class GitRepo:
         return p.returncode, p.stdout, p.stderr
 
     def graft_file(self):
-        """The repository's graft file (git rev-parse --git-path info/grafts: the common git directory's, as no GIT_GRAFT_FILE reaches
-        git) when it is there and is not an empty regular file, else None. UsageError when its place cannot be read."""
+        """A graft changes the parents that git reads, whatever --no-replace-objects says."""
         rc, out, err = self.run('rev-parse', '--path-format=absolute', '--git-path', 'info/grafts')
         path = out.decode('utf-8', 'surrogateescape').strip()
         if rc != 0 or not path:
@@ -1995,8 +1878,6 @@ class GitRepo:
         return None if stat.S_ISREG(st.st_mode) and st.st_size == 0 else path
 
     def gitlinks(self, rev):
-        """The paths of the gitlinks (mode 160000: a submodule's commit) in the whole tree of REV (a commit or a tree), in tree order.
-        UsageError when the tree cannot be listed."""
         return [path for mode, typ, oid, path in self._ls_tree(rev) if mode == '160000']
 
     def object_format(self):
@@ -2006,12 +1887,10 @@ class GitRepo:
         return self._fmt
 
     def commit(self, rev):
-        """The commit oid REV names, or None."""
         rc, out, _ = self.run('rev-parse', '--verify', '--quiet', '--end-of-options', rev + '^{commit}')
         return out.decode().strip() if rc == 0 else None
 
     def subject(self, commit):
-        """(object_format, tree, parents) of a commit object, or None when there is no such commit (the `objects` of Ctx)."""
         if not _match(OID_RE, commit):
             return None
         rc, out, _ = self.run('cat-file', 'commit', commit)
@@ -2022,8 +1901,8 @@ class GitRepo:
         parents = [ln[7:] for ln in head if ln.startswith('parent ')]
         return self.object_format(), tree, parents
 
-    def _ls_tree(self, rev, *paths):
-        args = ['ls-tree', '-r', '-z', '--full-tree', rev] + (['--'] + list(paths) if paths else [])
+    def _ls_tree(self, rev, *paths, recursive=True):
+        args = ['ls-tree'] + (['-r'] if recursive else []) + ['-z', '--full-tree', rev] + (['--'] + list(paths) if paths else [])
         rc, out, err = self.run(*args)
         if rc != 0:
             raise UsageError('cannot list the tree of %s: %s' % (rev, err.decode(errors='replace').strip()))
@@ -2035,8 +1914,22 @@ class GitRepo:
                 items.append((mode, typ, oid, path.decode('utf-8', 'surrogateescape')))
         return items
 
+    def _record_tree(self, rev):
+        """git lists nothing at all when a directory has the all-zero id; here such a directory is an entry of type tree."""
+        try:
+            return self._ls_tree(rev)
+        except UsageError:
+            items, todo = [], [(rev, '')]
+            while todo:
+                oid, at = todo.pop()
+                for mode, typ, o, path in self._ls_tree(oid, recursive=False):
+                    if typ == 'tree' and o.strip('0'):
+                        todo.append((o, at + path + '/'))
+                    else:
+                        items.append((mode, typ, o, at + path))
+            return items
+
     def _blobs(self, oids):
-        """{oid: bytes} through one `git cat-file --batch`."""
         oids = sorted(set(oids))
         if not oids:
             return {}
@@ -2055,7 +1948,6 @@ class GitRepo:
         return res
 
     def trust(self, rev):
-        """The trust set of REV's tree (spec 10.3); a link or a non-blob entry is refused. TrustError."""
         if self.commit(rev) is None:
             raise TrustError('the trusted revision %s is not a commit' % rev)
         files = {name: None for name in TRUST_FILES}
@@ -2069,26 +1961,44 @@ class GitRepo:
         return Trust(files)
 
     def tree_files(self, rev):
-        """{path: bytes, or None for an entry that is not a regular blob} of REV's whole tree."""
-        items = self._ls_tree(rev)
-        blobs = self._blobs(oid for mode, typ, oid, _ in items if typ == 'blob' and mode in ('100644', '100755'))
-        return {path: (blobs[oid] if typ == 'blob' and mode in ('100644', '100755') else None) for mode, typ, oid, path in items}
+        """None for an entry that is no regular blob or has the all-zero id, which names no object."""
+        items = [(path, oid if typ == 'blob' and mode in ('100644', '100755') and oid.strip('0') else None)
+                 for mode, typ, oid, path in self._record_tree(rev)]
+        blobs = self._blobs(oid for _, oid in items if oid)
+        return {path: blobs[oid] if oid else None for path, oid in items}
 
     def mirror(self, rev):
         return Mirror(self.tree_files(rev))
 
-    def first_root(self, rev):
-        """The first root of the record ref REV (spec 11.4 item 8), from its whole first-parent history."""
+    def broken_trust(self, rev):
+        if not self._ls_tree(rev, '.check-record', recursive=False):
+            return None
+        try:
+            self.trust(rev).close()
+        except TrustError as e:
+            return str(e)
+        return None
+
+    def record_history(self, rev):
+        """Oldest first; UsageError when it is cut: a late root could look like the first."""
         rc, out, err = self.run('rev-list', '--first-parent', '--reverse', rev)
         if rc != 0:
             raise UsageError('cannot read the history of %s: %s' % (rev, err.decode(errors='replace').strip()))
         commits = out.decode().split()
         if commits and self.subject(commits[0])[2]:
             raise UsageError('the history of %s is incomplete (a shallow fetch): its oldest commit names a parent' % rev)
-        history = []
-        for c in commits:
-            history.append({path: oid for mode, typ, oid, path in self._ls_tree(c)
-                            if typ == 'blob' and len(path.split('/')) == 5 and REC_NAME_RE.fullmatch(path.rsplit('/', 1)[1])})
+        return commits
+
+    def record_merges(self, rev):
+        """With none of them, the first-parent history is the whole one."""
+        return [c for c in self.record_history(rev) if len(self.subject(c)[2]) > 1]
+
+    def first_root(self, rev):
+        trees = [self._record_tree(c) for c in self.record_history(rev)]
+        if any(typ == 'tree' for items in trees for _, typ, _, _ in items):  # what such a commit added cannot be known
+            return None
+        history = [{path: oid if oid.strip('0') else None for mode, typ, oid, path in items
+                    if typ == 'blob' and len(path.split('/')) == 5 and REC_NAME_RE.fullmatch(path.rsplit('/', 1)[1])} for items in trees]
         cache = {}
 
         def load(oid):
@@ -2097,9 +2007,10 @@ class GitRepo:
             return cache[oid]
         return first_root(history, load)
 
-    def ci(self, commit, digest, env, target=None, ref=None):
-        """CI acceptance (spec 11.4) of COMMIT against the record ref (default refs/check-record/1/<tree>) as this repository holds
-        it -> (CiResult, tree, base). The trust set is read from target, else the commit's first parent; never an override."""
+    def ci(self, commit, digest, env, target, ref=None, checks=None):
+        """-> (CiResult, tree, base). The trust set is read from TARGET, never from the commit's own parent: a push of two commits could bring its own signer."""
+        if not target:
+            raise UsageError('CI needs the target: the trust set is read there, not from the parent of the commit it judges')
         g = self.graft_file()
         if g:
             raise UsageError('%s has a graft file that is not empty (%s): a graft changes the parents git reads for a commit, so no '
@@ -2111,20 +2022,19 @@ class GitRepo:
             raise UsageError('a CI key needs a hex64 digest and an env id')
         _, tree, parents = self.subject(c)
         first_parent = parents[0] if parents else None
-        tgt = self.commit(target) if target else first_parent
-        if target and tgt is None:
+        tgt = self.commit(target)
+        if tgt is None:
             raise UsageError('the target %s is not a commit' % target)
-        trust = None
-        if tgt is not None:
-            try:
-                trust = self.trust(tgt)
-            except TrustError as e:
-                trust = e
+        try:
+            trust = self.trust(tgt)
+        except TrustError as e:
+            trust = e
         tip = self.commit(ref or 'refs/check-record/1/%s' % tree)
         mirror = self.mirror(tip) if tip else None
         first = self.first_root(tip) if tip else None
         try:
-            return ci_accept(tree, parents, tgt, trust, digest, env, mirror, first, self.subject), tree, first_parent
+            return ci_accept(tree, parents, tgt, trust, digest, env, mirror, first, self.subject, broken=self.broken_trust(c),
+                             merges=self.record_merges(tip) if tip else [], checks=checks), tree, first_parent
         finally:
             if isinstance(trust, Trust):
                 trust.close()

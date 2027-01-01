@@ -1,8 +1,5 @@
 #!/usr/bin/env bash
-# qargi canon check|plan|apply when a store cannot be listed: an unreachable store is reported as "unreachable: <reason>" and is never
-# taken for an empty one (nothing is advised, planned or written from it); a project with no store recorded checks clean; a reachable
-# empty store is still an empty store. Hermetic, offline: a fake `ant` whose list fails or succeeds as FAKE/mode says.
-# Run: tests/test_canon_reach.sh
+# qargi canon check|plan|apply when a store cannot be listed: "unreachable", never empty. Offline, fake ant. Run: tests/test_canon_reach.sh
 set -u
 cd "$(dirname "$0")/.." || exit 1
 # shellcheck source=hermetic.sh
@@ -58,24 +55,20 @@ out=$(bin/qargi canon seed-role alpha --role build --approved go 2>&1); rc=$?
 [ "$rc" != 0 ] && grep -q 'unreachable' <<<"$out" && ! grep -qE 'memories (create|update)' "$FAKE/calls" \
   && ok "seed-role: refuses and writes nothing" || no "seed-role (rc=$rc): $out"
 
-# a list that fails with no error text is still unreachable, and the reason is the status in generic words (no vendor tool is named there)
 echo silent > "$FAKE/mode"
 out=$(bin/qargi canon check alpha --kind memory 2>&1); rc=$?
 [ "$rc" = 1 ] && [ "$(grep -c '^unreachable: the store list failed (status 3)$' <<<"$out")" = 1 ] \
   && ok "check: a silent failure is 'unreachable: the store list failed (status 3)'" || no "silent (rc=$rc): $out"
 
-# a project with no store recorded checks clean (nothing to reach)
 out=$(bin/qargi canon check solo 2>&1); rc=$?
 [ "$rc" = 0 ] && grep -qF 'memory: no store recorded' <<<"$out" && ! grep -q unreachable <<<"$out" \
   && ok "a local-only project checks clean" || no "solo (rc=$rc): $out"
 
-# a store that lists fine and is empty is an empty store: the plan is advised
 echo ok > "$FAKE/mode"
 out=$(bin/qargi canon check alpha --kind memory 2>&1); rc=$?
 [ "$rc" = 1 ] && grep -q 'canon plan' <<<"$out" && ! grep -q unreachable <<<"$out" \
   && ok "a reachable empty store still reports the plan" || no "empty (rc=$rc): $out"
 
-# no temporary directory is left behind: plan, apply and a failing plan each leave TMPDIR as they found it
 mkdir -p "$T/tmp"
 left() { find "$T/tmp" -mindepth 1 | sort | head -5 | tr '\n' ' '; }
 out=$(TMPDIR=$T/tmp bin/qargi canon plan alpha 2>&1); rc=$?
@@ -91,8 +84,7 @@ echo ok > "$FAKE/mode"
 out=$(TMPDIR=$T/tmp bin/qargi canon plan solo 2>&1); rc=$?
 [ -z "$(left)" ] && ok "a project with no store: nothing left in TMPDIR" || no "solo tmp (rc=$rc, left: $(left)): $out"
 
-# a project with no store recorded: plan and apply stop with the reason and print no token, no jq error
-# (jq starts each of its errors with `jq:`; the bare name could sit in a random temporary path in the output)
+# jq starts its errors with `jq:`; the bare name could sit in a random temporary path
 for v in "plan solo" "apply solo --plan x --approved go"; do
   out=$(bin/qargi canon $v 2>&1); rc=$?
   [ "$rc" != 0 ] && grep -qF 'no memory store recorded' <<<"$out" && ! grep -qiE 'plan token|jq:|Could not open' <<<"$out" \
@@ -102,7 +94,6 @@ out=$(bin/qargi canon plan solo --kind reference 2>&1); rc=$?
 [ "$rc" != 0 ] && grep -qF 'no reference store recorded' <<<"$out" && ! grep -q 'plan token' <<<"$out" \
   && ok "plan --kind reference: the same" || no "solo reference (rc=$rc): $out"
 
-# each store is read once per plan, and its plan is built once (one list call per kind and probe)
 echo ok > "$FAKE/mode"; : > "$FAKE/calls"
 bin/qargi canon plan alpha >/dev/null 2>&1
 n=$(grep -c 'memories list' "$FAKE/calls")

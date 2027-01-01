@@ -1,27 +1,7 @@
 #!/usr/bin/env bash
-# The owner's signature on a release tag, for the release workflow (.github/workflows/release.yml).
-#
-#   verify-owner-tag.sh --tag V --repo DIR --verifier TRUSTED [--output FILE]
-#
-# Resolves refs/tags/V of the repository DIR once, to the id of its tag object, and verifies that exact object with lib/owner_sig.py
-# of TRUSTED (the checkout of a trusted revision, master in the workflow; never the tagged commit's own code): an annotated tag named
-# V, pointing at a commit, signed in the namespace git by a key that OWNER_SIGNERS lists for the fixed owner principal (owner-trust.sh),
-# under the owner policy (sk keys with touch and PIN, flags & 0x05 == 0x05, and the owner's application; or a software ssh-ed25519
-# key, reported as such). Objects are read with replacement objects off and their ids recomputed, so a replace ref or a changed
-# configuration cannot substitute another tag or another commit.
-#
-# A project with no owner key yet (ot_no_owner_key of owner-trust.sh: OWNER_SIGNERS and OWNER_BOOTSTRAP blank, no .check-record entry in the history of the tag
-# or in the trusted checkout, no signed release tag in the repository, V included) has unsigned release tags. V is then accepted without
-# a signature, and the script says that it is unsigned and was not verified. It must still be an annotated tag named V that points at a
-# commit. In every other case an unsigned tag is refused, and so is any tag while OWNER_SIGNERS is blank.
-#
-# With --output (the step's GITHUB_OUTPUT), it appends `tag-object=ID` and `commit=ID`: the ids a later job publishes, checked against
-# the tag at the publication repository before and after the release is made, so what is published is the object this script read.
-#
-# Environment: OWNER_SIGNERS (the repository variable, data only; see owner-trust.sh), OWNER_BOOTSTRAP (read only to see whether it is
-# blank: a pin shows an owner key in use), RUNNER_TEMP (a directory for the file written
-# from it). Exit 0 verified (or unsigned, no owner key yet), 1 refused (signers-check, no such tag, not an annotated tag, a signature that does not verify), 2 usage.
-# Advisory: the tag ruleset of the repository is the control over who writes a tag (owner-trust.sh).
+# verify-owner-tag.sh --tag V --repo DIR --verifier TRUSTED [--output FILE]: the owner's signature on release tag V, checked with TRUSTED's code, never the
+# tagged commit's own. --output gets tag-object=ID and commit=ID, the object that was read: what is published must be that one.
+# Exit 0 verified (or unsigned while the project has no owner key), 1 refused, 2 usage.
 set -u
 OT_NAME=verify-owner-tag
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P) || exit 2
@@ -49,7 +29,6 @@ type=$(ot_git cat-file -t "$oid") || ot_die 1 "cannot read the object $oid of ta
 [ "$type" = tag ] || ot_die 1 "tag $tag is a $type, not an annotated tag object: a release tag is the owner's signed tag"
 commit=$(ot_git rev-parse --verify --quiet --end-of-options "$oid^{commit}") || ot_die 1 "tag $tag ($oid) does not point at a commit"
 
-# pin: the ids of the tag object and its commit, for the publishing job
 pin() {
   [ -z "$output" ] || printf 'tag-object=%s\ncommit=%s\n' "$oid" "$commit" >> "$output" || ot_die 2 "cannot write $output"
 }
@@ -70,7 +49,7 @@ ot_signers
 python3 -I - "$OT_VERIFIER/lib" "$OT_SIGNERS" "$git_dir" "$oid" "$tag" "$commit" "$OWNER_PRINCIPAL" "$OWNER_APPLICATION" <<'PY' || exit 1
 import sys
 lib, signers_path, git_dir, oid, tag, commit, principal, application = sys.argv[1:9]
-sys.path.insert(0, lib)
+sys.path.append(lib)
 import owner_sig as O
 with open(signers_path, "rb") as f:
     data = f.read(O.MAX_SIGNERS + 1)

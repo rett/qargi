@@ -3,14 +3,16 @@
 # Offline (fake ant). Run: tests/test_packs.sh
 set -u
 cd "$(dirname "$0")/.." || exit 1
+ROOT=$PWD
 # shellcheck source=hermetic.sh
 . tests/hermetic.sh
 T=$(mktemp -d); trap 'rm -rf "$T" "$HERMETIC"' EXIT; fail=0
 # shellcheck source=fixtures.sh
 . tests/fixtures.sh
+cd "$T" || exit 1   # not below the checkout: when that is a member's run directory, the verbs that are the lead's refuse
 export QARGI_CONF=$T/c QARGI_STATE=$T/s; mkdir -p "$T/c/projects" "$T/s" "$T/bin"
 printf '#!/usr/bin/env bash\ncase "$1" in auth) exit 0;; *) echo "{}";; esac\n' > "$T/bin/ant"; chmod 755 "$T/bin/ant"; export PATH=$T/bin:$PATH
-DA=./bin/qargi
+DA="$ROOT/bin/qargi"
 proj() { jq -n --arg p "$1" '{schema:1,project:$p,repo:{url:"https://github.com/example/x",path:"",long_lived:["main"]},
   roles:{build:{base:"@dispatcher",push:{mode:"none"},model:"claude-sonnet-5-5",effort:"high",apt:[],skills:[]},
          write:{base:"gh-pages",push:{mode:"none"},model:"claude-opus-5-5",effort:"medium",apt:[],skills:["pdf"]}},
@@ -237,7 +239,7 @@ $DA skill enable gamma build loadme >/dev/null
 echo tampered >> "$T/c/packs/skills/loadme/SKILL.md"
 $DA packs load loadme --project gamma --role build >/dev/null 2>&1 && no "a drifted pack was loaded" || ok "load refuses a pack that changed since it was approved"
 $DA packs load --project gamma >/dev/null 2>&1 && no "load without a role" || ok "load needs a role"
-# --- compatible_providers: every pack declares which providers can use it; the declaration is approved with the content
+
 rec() { jq -c ".$2" "$(if [ "$1" = tool ]; then echo "$T/c/packs/tools/$3.pack.json"; else echo "$T/c/packs/skills/$3/.pack.json"; fi)"; }
 mkp() { # name compat: a sealed skill pack (the hash and record as `skill new` and seal write them)
   $DA skill new "$1" --compatible "$2" >/dev/null && sed -i "s/^description: .*/description: Use for $1./" "$T/c/packs/skills/$1/SKILL.md" && seal "$1"; }
@@ -250,7 +252,7 @@ done
 [ ! -e "$T/c/packs/skills/badc" ] && ok "a refused declaration creates nothing" || no "badc created"
 # a trailing newline is not part of a name: "any\n" is not "any", and "a" and "a\n" are not one name written twice to slip past the duplicate check
 for bad in '["any\n"]' '["a\n"]' '["a","a\n"]' '["a\n","a"]' '["any","any\n"]'; do
-  python3 -I lib/packs_compat.py valid "$bad" >/dev/null 2>&1 && no "packs_compat valid took $bad" || ok "packs_compat valid refuses $bad"
+  python3 -I "$ROOT/lib/packs_compat.py" valid "$bad" >/dev/null 2>&1 && no "packs_compat valid took $bad" || ok "packs_compat valid refuses $bad"
 done
 for bad in $'any\n' $'a,a\n' $'a\n,b' '["any\n"]' '["a","a\n"]'; do
   $DA skill new badc --compatible "$bad" >/dev/null 2>&1 && no "compatible_providers ${bad@Q} accepted" || ok "compatible_providers ${bad@Q} is refused"
@@ -304,7 +306,7 @@ tok=$($DA tool import "$T/ct.json" --compatible fam --tool-list "$T/ctl.json" | 
 for rt in "famcli:local" "famhost:cloud"; do n=${rt%%:*}; s=${rt##*:}; mkdir -p "$T/c/packs/providers/$n"
   jq -n --arg n "$n" --arg s "$s" '{schema:2,kind:"provider",provider:$n,family:"fam",surface:$s,models:{pattern:"^.+$",tiers:{"*":{model:"m",alias:"m",verified_on:"2026-11-02",source:"test"}},effort:null},
     dispatch:{mode:"command",argv:[$n,"run"],prompt:{via:"stdin"},cwd:"{clone}",output:{format:"text"}},agents:null,resources:{},barrier:{kind:"none"}}' > "$T/c/packs/providers/$n/definition.json"
-  python3 -I tests/handseal.py "$T/c/packs/providers/$n"; done                  # a library pack counts only once sealed
+  python3 -I "$ROOT/tests/handseal.py" "$T/c/packs/providers/$n"; done                  # a library pack counts only once sealed
 $DA skill unlink style --scope user >/dev/null; $DA skill unlink build-only --scope user-role --role build >/dev/null
 mkp m-any any; mkp m-fam fam; mkp m-cli famcli; mkp m-host famhost; mkp m-other elsewhere; mkp m-two "elsewhere,fam"
 jq -n '{schema:1,project:"mp",repo:{url:"https://github.com/example/x",path:"",long_lived:["main"]},
@@ -345,7 +347,7 @@ out=$($DA skill import "$T/src/cpy2" --name cpy2 --compatible any 2>&1); rc=$?
 { [ $rc = 0 ] && grep -q "^note: the source's top-level .pack.json is qargi's own record" <<<"$out" && grep -q "^plan token" <<<"$out"; } && ok "importing a pack copied out of the library says that its record is ignored" || no "copy import review (rc=$rc): $out"
 ctok=$(sed -n 's/^plan token: \([0-9a-f]*\).*/\1/p' <<<"$out")
 $DA skill import "$T/src/cpy2" --name cpy2 --compatible any --plan "$ctok" --approved x >/dev/null 2>&1 && ok "and it is stored under the new name" || no "copy import under a new name"
-[ ! -e "$T/c/packs/skills/cpy2/refs/.pack.json" ] && [ "$(rec skill source cpy2)" = "\"$T/src/cpy2\"" ] && [ "$(rec skill sha256 cpy2)" = "\"$(python3 -I lib/packs_check.py hash "$T/c/packs/skills/cpy2")\"" ] && ok "the new pack has a record of its own (this source, the hash of its content)" || no "cpy2 record: $(cat "$T/c/packs/skills/cpy2/.pack.json")"
+[ ! -e "$T/c/packs/skills/cpy2/refs/.pack.json" ] && [ "$(rec skill source cpy2)" = "\"$T/src/cpy2\"" ] && [ "$(rec skill sha256 cpy2)" = "\"$(python3 -I "$ROOT/lib/packs_check.py" hash "$T/c/packs/skills/cpy2")\"" ] && ok "the new pack has a record of its own (this source, the hash of its content)" || no "cpy2 record: $(cat "$T/c/packs/skills/cpy2/.pack.json")"
 [ -z "$(find "$T/c/packs/skills/cpy2" -mindepth 2 -name .pack.json)" ] && ok "no .pack.json is copied below the top level" || no "nested record in cpy2"
 $DA skill link cpy2 --scope project --project cpj >/dev/null && $DA skill check cpj build 2>&1 | grep -q "^ok   skill:cpy2" && ok "the imported copy passes check (review and drift agree with the hash)" || no "cpy2 check: $($DA skill check cpj build 2>&1)"
 $DA packs render cpj build "$T/ocp" >/dev/null 2>&1 && [ -z "$(find "$T/ocp" -name .pack.json)" ] && ok "the render of both copies holds no .pack.json" || no "render of the copies"

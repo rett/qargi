@@ -126,6 +126,101 @@ directories the runtimes declare, outside its clone (for Claude Code `~/.claude/
 `~/.claude/agents` and `~/.claude/plugins`); the `skills/` and `.claude/skills` directories of the repository in
 the member's clone stay writable, since they are the work product.
 
+## Where only managed hooks run
+
+Some settings let only the hooks of managed settings run. For Claude Code these are `allowManagedHooksOnly` and `strictPluginOnlyCustomization`
+(`true`, or a list with `hooks`) in the managed settings, and `disableAllHooks` in the user's, the project's or the local settings. The hook in a member's own
+file then does not run, and nothing in the session says so: the member can run a bare shell command, outside the sandbox. `qargi doctor` shows
+this as a warning in its row `managed-hooks`. `disableAllHooks` in the managed settings stops the managed hooks as well, so nothing holds a member there.
+The row counts a setting that is on in any of the places, the worktrees of a project's repository included. A main work tree that git does not name (a separate git directory) makes the row `unknown`; so does a worktree that git lists and doctor cannot look at: `git worktree prune` when it was deleted, `git worktree repair PATH` when it was moved. It cannot see a start with `--settings`, `--safe-mode` or `--bare`, nor a folder that is not trusted, where a project member's hook does not run either.
+
+On such a host a managed hook has to pass the members' calls on. Match every tool, and for each call whose input has `agent_type`:
+
+1. run `qargi __guard --managed` by the absolute path of the installed qargi, for another runtime than Claude Code with `--provider NAME`; no other option is taken;
+2. give it the hook's input unchanged on standard input, and an environment the hook makes itself (below);
+3. return its exit status and its output, and treat every status but 0, and any failure to run it, as a refusal. The hook needs `onFailure: "block"` and a timeout of at least 20 seconds: the guard may take 5 seconds to judge the call and 5 more to read its variables, besides the start of python. A hook stopped at its timeout refuses the call too, but the member then sees a timeout in place of the reason.
+
+A settings file can put variables into the environment of the hook, so the hook starts from an empty one. The guard reads these for its decision:
+
+| Variable | What the guard takes from it | What the hook does |
+|---|---|---|
+| `CLAUDE_PROJECT_DIR` | the directory the session was started in, which decides the project | passes on what the client gave it |
+| `HOME`, and `QARGI_HOME`, `QARGI_CONF`, `QARGI_STATE` where set | where the registry, the answers and the runs are | sets them itself; refuses when the client's differ |
+| `CLAUDE_CONFIG_DIR`, `XDG_CONFIG_HOME` | files of the lead that a member may not write | sets them itself; refuses when the client's differ |
+| `PATH` | the `python3` that runs the guard | sets it itself |
+| `BASH_ENV`, `CLAUDE_ENV_FILE` | a file the shell reads before each command, which a member may not write | refuses when one is set, or passes it on |
+| `CDPATH` | that a `cd` can lead elsewhere than its text says | refuses when it is set, or passes it on |
+| `QARGI_MEMBER_RUN` | the one run the call may be made in | refuses when it is set, or passes it on |
+| `CHECK_RECORD_KEY`, `GATE_LEDGER`, `QARGI_AUTH`, `CODEX_HOME` | places of the lead's keys, records and logins outside the default ones, which no member may see | refuses when one is set, or passes it on |
+| `XDG_RUNTIME_DIR` | the directory of the login's sockets, which no member may see | passes it on; it is set in every login, so refusing would stop every call |
+
+A runtime pack in the library can name more variables of this kind in its definition (`home_env`, `user_dir_env`, `file_env`); treat those as `CODEX_HOME`.
+
+A variable of the member's shell that the guard does not see could name a key or a record of the lead. Under `--managed` a command outside the envelope that expands such a variable is
+therefore refused (`member-managed-variable`), unless the command surely gives it a value before: an assignment, `export NAME=VALUE`, `read`, `for` and the like, on a path that is always run or in the
+same `&&` chain. A mention is not enough, nor is an assignment in a subshell, a pipeline or one branch of an `if`, nor a command that may fail and leave the old value: write `read -r A B < FILE || exit`.
+A variable that the line only prints (`echo`, `test`, a commit message), and text that the shell does not expand (`awk '{print $NF}'`, a quoted heredoc), is free on a line that cannot pick it up again. That is a
+line whose every command is one of a short list that neither runs nor opens what it is given: `echo`, `printf`, `test`, `:`, `true`, `false`, `cat`, `tee`, `nl`, `grep` (`egrep`, `fgrep`), `head`, `tail`, `cut`, `tr`, `sort`, `uniq`, `wc`,
+`ls`, `cd`, `pwd`, `exit`, `mkdir`, `basename`, `dirname`, `seq`, `jq`, `rg`, `awk` (`gawk`, `mawk`) without `system`, `getline`, a pipe or a file of its own, `sed` with commands that print, delete and replace, and `git add`, `commit`, `tag`, `status`, `log`, `show` and `diff`, each
+without an option that runs or reads a program or a list of files. The line may write one file, with its last command. `$_`, `${X@P}`, a name in arithmetic, a function, or any other command on the line, and the variable counts as used.
+So does a printed variable on a line that uses the output of a substitution as anything but printed text (`echo $K | cat "$(cat)"`, `X=$(...)`): the value could come back as a word. Text that only holds a
+`$NAME` is not expanded again, so it stays free there. Where a line needs both, put the test or the print in a call of its own: `[ -n "$CI" ]`, then the command.
+`$TMPDIR`, `$USER` or `$OUT` in a path stays refused, since only the member's shell knows what they hold.
+
+Otherwise the call is judged as the member's own hook command judges it. The project, the roles and the class come from the registry of members (`qargi agent list`), never from the hook:
+
+- The name must be a registered member. The runtime's own agent types (`Explore`, `general-purpose`) are none, and nothing would confine them, so a session on such a host cannot use them.
+- The input must also give the id of the agent (`agent_id`, refused as `member-agent-id`). The calls of an agent of the session carry it, those of the session itself do not; a session started as an agent (`claude --agent NAME`) carries the name without the id and is refused. The id ties the agent to [one run](#one-agent-one-run).
+- The directory in `CLAUDE_PROJECT_DIR` must lie in the project of that member: in its `repo.path`, or in the directory qargi makes its worktrees in (`worktrees.root`). Of all registered projects
+  the one that lies nearest around the directory counts, so of two nested repositories the inner one. This holds for a name that only one project has too: a session of another project may still run a member of that name after it was renamed or removed there.
+  The runtime sets the variable for its hooks and a member's `cd` does not change it, while the `cwd` of a call follows the member. A session started anywhere else, for example in a worktree made by hand, is refused: start it in the repository.
+- The records that decide this must be readable: the registry, the answers of every project and the roles of the member.
+- A call made in a run of another project, of a role the member does not have or, for a read-only member, of the write class is refused as `member-box-run`.
+
+A refusal has the code [`member-managed`](../reference/refusals.md#member-managed) for the name and the directory, `member-managed-shared` when two projects are registered on one repository, `member-managed-record` for a record and `member-managed-hook` for what the managed hook did not hand over.
+Under `--managed` a member may also not change what decides: the files `agents.json`, `projects/` and `roles/` of the
+configuration directory, `qargi agent add` and `rename`, `qargi project attach` and `adopt`, and the answers `repo.path` and `worktrees`.
+An archive or a patch unpacked into a directory above one of those files (`tar -C`, `unzip -d`, `patch -d`) is refused, and so is a copy of a directory's content over one (`cp -r x/. DIR`,
+`rsync -a x/ DIR`) when the content holds such a name or cannot be read yet. Unpack into a new directory and copy from there by name.
+
+Two projects registered on one repository: a session started in that repository belongs to both, so every member of both is refused there. Start the session in a worktree that qargi makes for the project
+(`qargi feature start NAME --project P --worktree`), or give each project a checkout of its own (`qargi project set P repo.path DIR`).
+
+Known limits:
+
+- A role or a member that the lead changes from read-only to write in the registry gets the write class in sessions that already run, whose own hook command still says `--class read-only`.
+- A member the owner's exception leaves outside the sandbox is held by the text of its commands alone. What the text does not show can pass, as it can with the member's own hook: a verb whose name the command builds, a list handed to `xargs`, a script or a build, a script of qargi run by its path, `find DIR -exec sed -i`, `sponge`, the output file of a database shell, `chmod -R` on the directory, `git -C DIR init`, an unpacker other than `tar`, `unzip` and `patch` (`git apply` too), the names in an archive that leave its directory, `TAR_OPTIONS`, an unpack directory that a substitution, `read`, `printf -v` or an array gives, a source directory the same command changes before it copies it, and a variable read without its `$` (`printenv`, `envsubst`, `env.K` in `jq`, `declare -n`, a name in arithmetic such as `$((K))`, `$_` after a command that names the file, the environment as `awk` or `python3` reads it), and an assignment that fails or reads another name without the text saying so (`readonly "K"` or `x=K; readonly $x` before `K=b`, `declare -aA K=b`, `declare -i K=J` after `K=b`, `eval break` in the condition of a loop, `true && K=b & cat $K`). Only a place that the agent's user cannot write keeps these files from such a member for certain.
+- `qargi doctor` does not see the settings in the main work tree when `repo.path` is a linked worktree of a repository whose separate git directory is itself named `.git` (`git clone --separate-git-dir DIR/.git`). Git names `DIR` as the main work tree there, so the row `managed-hooks` can say `ok`. Set `repo.path` to the main work tree.
+
+The definition of a runtime says all of this as data: `barrier.hook.member_pointer`, `barrier.hook.agent_pointer` and `barrier.hook.project_dir_env` for the call, `barrier.hook_settings` for doctor.
+
+## One agent, one run
+
+The members of a session all start in the directory of the project, so a call does not show which run is the member's: the run is the one its path or its envelope names.
+The guard therefore ties the agent to the run by the id in the hook's input (`barrier.hook.agent_pointer` of the runtime's definition, `agent_id` for Claude Code):
+
+- The first call that names a run and passes every other rule ties the two to each other. From then on that agent reaches no other run, and no other agent reaches that run (`member-run-owner`). A call that is refused ties nothing.
+- `QARGI_MEMBER_RUN` and a directory inside a run come first: a call made in a run is a call in that run. When the agent is tied to another one it is refused.
+- The record lies in `run-owners/` of the state directory. Only the hook, `qargi local reassign` and `qargi local clean` write it. The guard refuses a member what would change it, `lib/run_owner.py` and `qargi __guard` run by hand too, and no box shows it. A record that cannot be read or written refuses the call (`member-run-owner-record`).
+- An agent that is resumed keeps its id, and so its run. When it is gone for good, `qargi local reassign RUN` frees the run for a new agent; the old one gets no run until this one is cleaned, though a command it already started goes on. `qargi local clean` forgets who worked in the run.
+- Give every run an agent of its own. An agent that is sent into a second run is refused until the first is cleaned; `qargi local reassign` does not help it, a new agent does.
+- A search counts for every run inside its path that is not cleaned, a closed one too, a glob for those below the directory its fixed part names: one above the runs is refused when it would reach another run than the agent's.
+- A call without an id is refused when it names a run, and under `--managed` always (`member-agent-id`). A client too old to send the id has every such call of its members refused: update it.
+
+The rule holds for the envelope, for the file tools and for every tool called from a directory in a run. A writer whom the owner's exception leaves outside the sandbox is held to it only there: a bare shell command
+made outside a run can still read, write, change and remove the files of another run (its clone, `OUT` and `TMP`). On a runtime whose definition names no `agent_pointer` members are not kept apart, and `qargi doctor`
+says so in the row `member-runs`; where a managed hook runs the guard, every call of such members is refused instead (`member-agent-id`).
+
+Known limits:
+
+- A run that no agent has begun can be taken by the first call of the wrong member. The rightful one is then refused at its first call, so it shows; `qargi local reassign` frees the run.
+- A call that an agent makes while `qargi local clean` removes its run can leave the agent tied to the cleaned run. It gets no other run; start a new agent.
+- A `qargi local reassign` at the moment of a new agent's first call can leave the run held by an agent that was released already. The next agent is refused; run `qargi local reassign` once more and start a new agent.
+- A hook that is stopped between the two files of its agent's first call leaves the agent tied and the run free. The agent's next call in that run finishes the tie. When another agent takes the run before that, the first one is refused there and in every other run. Start a new agent in its place, for a run of its own; `qargi local reassign` of the taken run would let go of both.
+- An agent whose file in `run-owners/agents/` is damaged is refused in every run. `qargi local reassign` and `qargi local clean` settle it when the file of the run still names the agent, unless a directory lies in its place. That directory and any other damaged file are named by `qargi local reassign` and stay: remove them by hand once the agent has ended.
+- The record needs hard links. On a state directory whose file system has none, every call in a run is refused (`member-run-owner-record`).
+- An id that came back in a later session would still be tied to its old run until `qargi local clean` removes that run. Start another agent then.
+
 ## What the guard is
 
 The guard refuses a call
@@ -133,6 +228,8 @@ it cannot read or decide (an internal error, input that is not JSON). The Claude
 Code 2.1.295 or later) so that a hook that cannot start, for example because `qargi` is not on `PATH`,
 blocks the call; on a runtime that does not enforce it such a call goes through. Frontmatter
 hooks of a project-level agent run only once you trust the workspace.
+
+It reads the text of a command, so it does not see a script written earlier and then run, code that opens a file itself, or a path or verb whose name the command builds in a way it does not refuse. In a clone of qargi the clone's own `install.sh` is the member's file and is not refused: run with the account's home it would move the installed copy to the clone. The member sandbox bounds what they reach, and your review of the patches has to find them.
 
 The guard is a second barrier beside the credential-free git
 wrapper. Its command and path checks are best effort. The [member sandbox](member-sandbox.md) isolates each in-session shell script or the command runtime process. File tools in the lead session rely on guard path checks. `qargi local verify` and `qargi review check` inspect the result.

@@ -5,8 +5,9 @@
 # a jq filter. Needs jq. SRC is the checkout, TOOL a copy of it (TOOL/lib/providers is written).
 #
 #   fake_runtime SRC TOOL NAME SURFACE [FILTER]
-#       TOOL/lib/providers/NAME.json: the shipped runtime of SURFACE named NAME, in no family, then FILTER (jq, run on the whole
-#       definition). The adapter directory is copied under the new name (the adapter finds its definition by its directory name); a
+#       TOOL/lib/providers/NAME.json: the shipped runtime of SURFACE named NAME, in no family and without its lead_session (the start
+#       hook names the settings files and the shell variable of the shipped runtime, which a fake may change; a FILTER may set it), then
+#       FILTER (jq, run on the whole definition). The adapter directory is copied under the new name (the adapter finds its definition by its directory name); a
 #       FILTER that sets .adapter to null leaves it out, and the adapter_verbs with it.
 #   fake_catalog SRC TOOL NAME [FILTER]
 #       TOOL/lib/providers/catalogs/NAME.json: the claude catalog under the family name NAME, then FILTER.
@@ -27,9 +28,7 @@
 #   The host's clients are out of reach without anything here: tests/hermetic.sh puts a native stop of each runtime's client first on PATH,
 #   which the ladder of a local run finds before a host client further down PATH (a plain launcher of the real codex).
 
-# Stand-in for the process-box launcher. Record the public prefix, the command
-# and its argv (never the environment). A marker beside it can suppress the probe
-# or launch report.
+# stand-in process-box launcher: records prefix and argv, never the environment; a marker beside it suppresses the probe or launch report
 fake_process_bwrap() {
   cat > "$1" <<'PY'
 #!/usr/bin/python3 -I
@@ -56,7 +55,7 @@ PY
 fake_runtime() {
   local src=$1 tool=$2 name=$3 surface=$4 filter=${5:-.} base
   case $surface in local) base=claude-code;; cloud) base=claude-platform;; *) echo "fake_runtime: surface local or cloud" >&2; return 2;; esac
-  jq --arg n "$name" ".provider = \$n | .family = null | ($filter) | if .adapter == null then del(.adapter_verbs) else . end" \
+  jq --arg n "$name" ".provider = \$n | .family = null | del(.lead_session) | ($filter) | if .adapter == null then del(.adapter_verbs) else . end" \
     "$src/lib/providers/$base.json" > "$tool/lib/providers/$name.json.new" || { rm -f "$tool/lib/providers/$name.json.new"; return 1; }
   mv "$tool/lib/providers/$name.json.new" "$tool/lib/providers/$name.json"
   rm -rf "${tool:?}/lib/providers/$name"
@@ -117,7 +116,7 @@ STUB
   chmod +x "$tool/stubs/$name"
 }
 
-native_copy() { # DEST [bash|python3]: a copy of a native program of the host
+native_copy() {
   local src
   case ${2:-bash} in
     bash) src=$(type -P bash);;
@@ -127,7 +126,7 @@ native_copy() { # DEST [bash|python3]: a copy of a native program of the host
   src=$(readlink -f "$src") && mkdir -p "$(dirname "$1")" && cp "$src" "$1" && chmod 755 "$1"
 }
 
-pin_program() { # ANSWERS RUNTIME PROGRAM [SCRIPT]: the owner's pin of RUNTIME, as a fixture of a scratch project
+pin_program() { # ANSWERS RUNTIME PROGRAM [SCRIPT]
   local rec
   rec=$(jq -n --arg p "$3" --arg h "$(sha256sum < "$3" | cut -c1-64)" '{program: $p, sha256: $h, by: "fixture", at: "2026-12-15T00:00:00Z"}') || return 1
   if [ -n "${4:-}" ]; then
@@ -136,7 +135,7 @@ pin_program() { # ANSWERS RUNTIME PROGRAM [SCRIPT]: the owner's pin of RUNTIME, 
   jq --arg r "$2" --argjson rec "$rec" '.models.runtime_exec.local[$r] = $rec' "$1" > "$1.pin" && mv "$1.pin" "$1"
 }
 
-pin_stubs() { # TOOL ANSWERS [NAME...]: the fake command runtimes of TOOL/stubs pinned in ANSWERS to a native bash and their stubs
+pin_stubs() {
   local tool=$1 answers=$2 n
   shift 2
   [ $# -gt 0 ] || { for n in "$tool"/stubs/*; do [ -f "$n" ] && set -- "$@" "${n##*/}"; done; }
@@ -144,7 +143,7 @@ pin_stubs() { # TOOL ANSWERS [NAME...]: the fake command runtimes of TOOL/stubs 
   for n; do pin_program "$answers" "$n" "$tool/native/bash" "$tool/stubs/$n" || return 1; done
 }
 
-unpin_program() { # ANSWERS RUNTIME
+unpin_program() {
   jq --arg r "$2" 'del(.models.runtime_exec.local[$r]) | if .models.runtime_exec.local == {} then del(.models.runtime_exec) else . end' "$1" > "$1.pin" \
     && mv "$1.pin" "$1"
 }

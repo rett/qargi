@@ -1,10 +1,5 @@
 #!/usr/bin/env bash
-# The finishing verbs are resumable. `feature finish` and `release finish` push origin first and move the local branches after it; a death between
-# the two (simulated here by a git shim that kills the verb right after its atomic push) used to leave origin finished and the local refs not,
-# and the next run died at "behind or differs from origin" / "the tag exists already". The verbs now write an intent record under the state
-# before they tag or push (gitflow.sh, intent_*): a re-run that finds it asks origin, and completes the local steps when origin holds exactly what
-# the record intended, starts again when origin holds the old values (the push never happened), and refuses, naming the ref, when it holds
-# anything else. `review apply` is in tests/test_review.sh. Offline: a bare repository is the origin, gh is a fake. Run: tests/test_resume.sh
+# A finish cut off after its atomic push (a git shim kills the verb) is resumed from the intent record. Offline. Run: tests/test_resume.sh
 set -u
 cd "$(dirname "$0")/.." || exit 1
 # shellcheck source=hermetic.sh
@@ -17,10 +12,14 @@ export HOME=$T/home QARGI_CONF=$T/c QARGI_STATE=$T/s GIT_AUTHOR_NAME=t GIT_AUTHO
 export QARGI_PROJECT=app
 mkdir -p "$HOME" "$T/c/projects" "$T/bin"
 cp "${DA%/bin/qargi}/tests/fixtures/release/gh" "$T/bin/gh"
-# a git that kills its parent (the verb's shell) right after the real git ran, once, when the call contains $DIE_AFTER and $DIE_FLAG is not there yet
+# a git that kills the verb right after a call holding $DIE_AFTER, once (it makes $DIE_FLAG); with TORN a worktree removal deletes VERSION in it and kills the verb
 REALGIT=$(command -v git); export REALGIT
 cat > "$T/bin/git" <<'S'
 #!/usr/bin/env bash
+case "${TORN:-}: $* " in ?*:*" worktree remove "*/worktrees/app/*)
+  p=$PPID; while read -r _ _ _ up _ < "/proc/$p/stat" && grep -qz 'lib/release\.sh$' "/proc/$up/cmdline"; do p=$up; done
+  rm -f "${!#}/VERSION"; kill -9 "$p"; exit 1;;
+esac
 "$REALGIT" "$@"; rc=$?
 if [ -n "${DIE_AFTER:-}" ] && [ ! -e "${DIE_FLAG:-/nonexistent}" ]; then
   case " $* " in *"$DIE_AFTER"*) : > "$DIE_FLAG"; kill -9 "$PPID";; esac
@@ -35,32 +34,31 @@ git -C "$R" checkout -q -b parked
 jq -n --arg p "$R" '{schema:1, project:"app", methodology:"gitflow", repo:{url:"https://github.com/acme/app", path:$p, long_lived:["master","develop"]}, test_command:"true"}' > "$T/c/projects/app.json"
 F="$DA feature"; REL="$DA release"
 rev() { git -C "$1" rev-parse -q --verify "$2" 2>/dev/null || echo none; }
-commit_on() { # BRANCH FILE: one commit on BRANCH, made in a temporary worktree
+commit_on() {
   local w; w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R" worktree add -q "$w" "$1"; echo "$2" > "$w/$2"; git -C "$w" add -A; git -C "$w" commit -q -m "add $2"; git -C "$R" worktree remove --force "$w"
 }
 INTENT=$T/s/finish-intent
-# takes NAME OLD NEW: the line of a finish plan that says the deletion of NAME takes one commit made with git, from OLD to NEW, into the ref journal
+# NAME OLD NEW: the plan line saying the deletion of NAME takes a commit made with git into the ref journal
 takes() { echo "  journal: takes 1 commit made with git on $1 (${2:0:7}..${3:0:7}): journaled with the deletion, so a run prepared before it still verifies"; }
-# stepped NAME OLD NEW VERB: how many lines of the ref journal say VERB took the commit OLD -> NEW that git made on the branch NAME of the repository
+# NAME OLD NEW VERB: count of journal lines saying VERB took it
 stepped() {
   jq -rs --arg r "refs/heads/$1" --arg o "$2" --arg n "$3" --arg v "$4" \
     '[.[] | select(.ref == $r and .old == $o and .new == $n and .verb == $v and (has("remote") | not) and ((.why // "") | test("with git")))] | length' "$T/s/ref-journal.jsonl"
 }
 
-# --- feature finish, cut off after the push
 $F start search >/dev/null 2>&1; commit_on feature/search s1.txt; $F verify search >/dev/null 2>&1
-t=$($F finish search | tok); d0=$(rev "$R" develop); s1=$(rev "$R" feature/search)
-DIE_AFTER="push --porcelain --no-progress --atomic" DIE_FLAG=$T/die-f $F finish search --plan "$t" --approved go >/dev/null 2>&1; rc=$?
+t=$($F finish --without-review search | tok); d0=$(rev "$R" develop); s1=$(rev "$R" feature/search)
+DIE_AFTER="push --porcelain --no-progress --atomic" DIE_FLAG=$T/die-f $F finish --without-review search --plan "$t" --approved go >/dev/null 2>&1; rc=$?
 [ $rc != 0 ] && [ -e "$T/die-f" ] && [ "$(rev "$O" develop)" != "$d0" ] && [ "$(rev "$R" develop)" = "$d0" ] && [ -f "$INTENT/app-feature-search.json" ] \
   && ok "(setup) the finish died after the push: origin has the merge, develop here does not, the intent record is there" || no "setup feature: rc=$rc origin=$(rev "$O" develop) local=$(rev "$R" develop) $(ls "$INTENT" 2>&1)"
-out=$($F finish search 2>&1); rc=$?; t2=$(tok <<<"$out")
+out=$($F finish --without-review search 2>&1); rc=$?; t2=$(tok <<<"$out")
 [ $rc = 0 ] && [ -n "$t2" ] && grep -q "was cut off" <<<"$out" && [ "$(rev "$R" develop)" = "$d0" ] && ok "a re-run says the finish was cut off, prints a plan token and changes nothing" || no "feature resume plan: rc=$rc $out"
 grep -q "^  merge into: develop; push: yes, to origin/develop (origin holds the merge already)$" <<<"$out" && ok "the plan of a cut-off feature finish names the merge destination and the push" || no "feature resume plan facts: $out"
-# the feature's commit was made with git (commit_on), so no journal line moved the branch from where feature start made it: the deletion still to come takes it
+# no journal line moved the branch for that commit, so the deletion still to come takes it
 grep -qxF "$(takes feature/search "$d0" "$s1")" <<<"$out" && ok "its plan lists the commit made with git on the feature branch, which the deletion still to come takes into the journal" || no "feature resume plan, journal line: $out"
-out=$($F finish search --plan 000000000000 --approved go 2>&1); rc=$?
+out=$($F finish --without-review search --plan 000000000000 --approved go 2>&1); rc=$?
 [ $rc != 0 ] && grep -q "the plan changed or --plan is missing" <<<"$out" && [ "$(rev "$R" develop)" = "$d0" ] && ok "a wrong token completes nothing" || no "feature resume wrong token: rc=$rc $out"
-out=$($F finish search --plan "$t2" --approved "go on" 2>&1); rc=$?
+out=$($F finish --without-review search --plan "$t2" --approved "go on" 2>&1); rc=$?
 [ $rc = 0 ] && [ "$(rev "$R" develop)" = "$(rev "$O" develop)" ] && [ "$(rev "$R" feature/search)" = none ] && [ ! -e "$INTENT/app-feature-search.json" ] \
   && ok "applying the plan moves develop to what origin has, deletes the feature branch and removes the record" || no "feature resume apply: rc=$rc $out"
 [ "$(jq -rs '[.[] | select(.verb == "feature:finish")] | length' "$T/s/audit.log")" = 1 ] && ok "and the audit line is written once" || no "audit: $(cat "$T/s/audit.log")"
@@ -70,11 +68,10 @@ out=$($F finish search --plan "$t2" --approved "go on" 2>&1); rc=$?
   && ok "the ref journal has the local move, and no line for the push, whose report the finish cut off before it kept (it says so)" || no "journal: $out"
 [ "$(stepped feature/search "$d0" "$s1" feature:finish)" = 1 ] && ok "and the commit made with git on the feature branch, taken by the finish, once" || no "journal step of feature/search: $(grep feature/search "$T/s/ref-journal.jsonl")"
 
-# --- release finish, cut off after the push
 commit_on develop late.txt
 $REL verify 0.2.0 >/dev/null 2>&1
 p=$($REL start 0.2.0 --date 2026-01-02 2>&1); t=$(tok <<<"$p"); $REL start 0.2.0 --date 2026-01-02 --plan "$t" --approved go >/dev/null 2>&1
-rb0=$(rev "$R" release/0.2.0); commit_on release/0.2.0 relfix.txt; rb1=$(rev "$R" release/0.2.0)   # a fix the lead commits with git; release push takes it to origin
+rb0=$(rev "$R" release/0.2.0); commit_on release/0.2.0 relfix.txt; rb1=$(rev "$R" release/0.2.0)
 t=$($REL push 0.2.0 | tok); $REL push 0.2.0 --plan "$t" --approved go >/dev/null 2>&1
 t=$($REL finish 0.2.0 | tok); m0=$(rev "$R" master)
 DIE_AFTER="push --porcelain --no-progress --atomic" DIE_FLAG=$T/die-r $REL finish 0.2.0 --plan "$t" --approved go >/dev/null 2>&1; rc=$?
@@ -98,8 +95,7 @@ nm=$(rev "$O" refs/heads/master)
 [ "$(stepped release/0.2.0 "$rb0" "$rb1" release:fix)" = 1 ] && [ "$(stepped release/0.2.0 "$rb0" "$rb1" release:finish)" = 0 ] \
   && ok "and the fix committed with git on the release branch, taken by release push as release:fix, once, and not again by the finish" || no "journal step of release/0.2.0: $(grep release/0.2.0 "$T/s/ref-journal.jsonl")"
 
-# --- origin holds something else than the record intended: refused, and what differs is named
-commit_on develop late2.txt   # the changelog has nothing under Unreleased now: the start is told so (--allow-empty-notes)
+commit_on develop late2.txt
 $REL verify 0.3.0 >/dev/null 2>&1
 p=$($REL start 0.3.0 --date 2026-01-03 --allow-empty-notes 2>&1); t=$(tok <<<"$p"); $REL start 0.3.0 --date 2026-01-03 --allow-empty-notes --plan "$t" --approved go >/dev/null 2>&1
 t=$($REL push 0.3.0 | tok); $REL push 0.3.0 --plan "$t" --approved go >/dev/null 2>&1
@@ -112,7 +108,7 @@ out=$($REL finish 0.3.0 2>&1); rc=$?
   && ok "when origin holds another master the finish is refused, the ref is named and nothing changes" || no "differs: rc=$rc $out"
 grep -qF "rm $INTENT/app-release-0.3.0.json" <<<"$out" && grep -qF "git -C $R tag -d 0.3.0" <<<"$out" && [ "$(rev "$R" refs/tags/0.3.0)" != none ] \
   && ok "and the advice to give the record up names both commands: remove the record and the dead run's local tag" || no "advice: $out"
-# --- origin at the old values: the push never happened, the record and the tag are dropped and the finish starts again
+
 git -C "$O" update-ref refs/heads/master "$rm0"; git -C "$O" update-ref refs/heads/develop "$rd0"; git -C "$O" tag -d 0.3.0 >/dev/null
 out=$($REL finish 0.3.0 2>&1); rc=$?; t=$(tok <<<"$out")
 oldtag=$(rev "$R" refs/tags/0.3.0)
@@ -124,20 +120,27 @@ out=$($REL finish 0.3.0 --plan 000000000000 --approved go 2>&1); rc=$?
 $REL finish 0.3.0 --plan "$t" --approved go >/dev/null 2>&1
 [ "$(rev "$R" master)" = "$(rev "$O" refs/heads/master)" ] && [ "$(rev "$R" master)" != "$m0" ] && [ "$(rev "$O" refs/tags/0.3.0)" != none ] && [ ! -e "$INTENT/app-release-0.3.0.json" ] \
   && ok "and the apply drops them and that finish goes through" || no "stale then finish: master=$(rev "$R" master) origin=$(rev "$O" refs/heads/master)"
-# --- a finish that is running is not mistaken for one that was cut off: its lock names a live process, a dead one is taken over
+# the completion keeps a half-deleted worktree with its branch
+commit_on develop late3.txt; $REL verify 0.4.0 >/dev/null 2>&1
+p=$($REL start 0.4.0 --date 2026-01-04 --allow-empty-notes 2>&1); t=$(tok <<<"$p"); $REL start 0.4.0 --date 2026-01-04 --allow-empty-notes --plan "$t" --approved go >/dev/null 2>&1
+W=$T/s/worktrees/app/release/0.4.0; git -C "$R" worktree add -q "$W" release/0.4.0; rb0=$(rev "$R" release/0.4.0)
+t=$($REL push 0.4.0 | tok); $REL push 0.4.0 --plan "$t" --approved go >/dev/null 2>&1
+t=$($REL finish 0.4.0 | tok); TORN=1 $REL finish 0.4.0 --plan "$t" --approved go >/dev/null 2>&1; rc=$?
+[ $rc = 137 ] && [ ! -e "$W/VERSION" ] && [ "$(rev "$R" master)" = "$(rev "$O" refs/heads/master)" ] && [ -f "$INTENT/app-release-0.4.0.json" ] && ok "(setup) the release finish died while git deleted its worktree" || no "setup torn release: rc=$rc"
+t=$($REL finish 0.4.0 | tok); out=$($REL finish 0.4.0 --plan "$t" --approved "go on" 2>&1); rc=$?
+[ $rc = 0 ] && [ "$(rev "$R" release/0.4.0)" = "$rb0" ] && [ "$(git -C "$W" symbolic-ref --short HEAD)" = release/0.4.0 ] && [ ! -e "$INTENT/app-release-0.4.0.json" ] && grep -q "kept release/0.4.0 and its worktree $W: git did not remove it" <<<"$out" \
+  && ok "its completion ends the release and keeps the worktree and the branch, with the reason" || no "completion of a torn release: rc=$rc $out"
+git -C "$R" worktree remove --force "$W"
+# a lock naming a live process is a running finish; a dead one is taken over
 $F start busy >/dev/null 2>&1
 sleep 60 & sp=$!
 mkdir -p "$INTENT/app-feature-busy.json.run"; echo "$sp" > "$INTENT/app-feature-busy.json.run/pid"
-out=$($F finish busy 2>&1); rc=$?
+out=$($F finish --without-review busy 2>&1); rc=$?
 [ $rc != 0 ] && grep -q "another finish of feature-busy is running" <<<"$out" && ok "a second finish of a name whose lock names a live process is refused" || no "lock live: rc=$rc $out"
 kill "$sp"; wait "$sp" 2>/dev/null
-out=$($F finish busy 2>&1); rc=$?
+out=$($F finish --without-review busy 2>&1); rc=$?
 [ $rc != 0 ] && ! grep -q "another finish" <<<"$out" && [ ! -d "$INTENT/app-feature-busy.json.run" ] && ok "and once that process is gone the lock is taken over and removed at exit" || no "lock dead: rc=$rc $out"
-# --- two takers of a stale lock cannot both get it: twelve verbs find a lock whose process is gone, at the same moment; one holds it (the others find its live
-# pid and stop, or, started late, find the lock freed and take it in their turn), and none enters while another holds it. The functions are the ones of
-# lib/gitflow.sh (from intent_file to intent_unlock), run as they are; the racer only wraps proc_alive (renamed real_proc_alive in its copy) to record
-# which racer found the dead pid, and exactly one must.
-# with the opening and the checks of a lock (lib/lib.sh), which pid_lock calls
+# twelve racers on a stale lock: the lock functions run as they are; only proc_alive is wrapped, to record who found the dead pid
 { sed -n '/^intent_file()/,/^intent_unlock()/p' lib/gitflow.sh | sed 's/^proc_alive()/real_proc_alive()/'
   sed -n '/^lock_check()/,/^}/p; /^lock_held()/p; /^lock_ok()/,/^}/p; /^lock_open()/,/^}/p; /^lock_open9()/p' lib/lib.sh; } > "$T/lockfns.sh"
 cat > "$T/racer.sh" <<'R'
@@ -155,19 +158,19 @@ echo "in $$" >> "$4"; sleep 0.5; echo out >> "$4"; intent_unlock
 R
 RL=$T/race/finish-intent/app-race-key.json.run; mkdir -p "$RL"; true & dead=$!; wait "$dead"; echo "$dead" > "$RL/pid"
 for _ in $(seq 12); do bash "$T/racer.sh" "$T/race" "$T/lockfns.sh" "$T/race.gate" "$T/race.log" "$dead" "$T/race.stale" 2>/dev/null & done
-# all twelve racers are up and spinning on the gate before it opens (a deadline of 60 s)
+
 end=$((SECONDS + 60))
 until [ "$(find "$T" -maxdepth 1 -name 'race.gate.up.*' | wc -l)" -ge 12 ] || [ "$SECONDS" -ge "$end" ]; do sleep 0.05; done
 nup=$(find "$T" -maxdepth 1 -name 'race.gate.up.*' | wc -l)
-# the gate opens in any case (the racers that are up spin on it until it does), but a case that did not have all twelve up fails
+
 [ "$nup" -ge 12 ] || no "not all twelve racers came up ($nup of 12)"
 : > "$T/race.gate"; wait
 nin=$(grep -c '^in ' "$T/race.log" 2>/dev/null); nin=${nin:-0}
 nout=$(grep -c '^out' "$T/race.log" 2>/dev/null); nout=${nout:-0}
-# no overlap: the log alternates in, out, in, out (never two ins before an out); a racer that started late may find the lock freed and take it normally
+# a late racer may take the freed lock; never two ins before an out
 alt=$(awk 'BEGIN { ok = 1; held = 0 } /^in / { if (held) ok = 0; held = 1; next } /^out/ { if (!held) ok = 0; held = 0 } END { print (ok && !held) ? "ok" : "bad" }' "$T/race.log" 2>/dev/null)
 [ "$nin" -ge 1 ] && [ "$nin" = "$nout" ] && [ "$alt" = ok ] && ok "of twelve verbs that find the same stale lock none enters while another holds it" || no "stale lock race: $(tr '\n' ' ' < "$T/race.log")"
-# exactly one racer found the dead pid in the lock and took it over, and that racer is one that entered
+
 nstale=$(grep -c . "$T/race.stale" 2>/dev/null); nstale=${nstale:-0}
 [ "$nstale" = 1 ] && grep -qx "in $(cat "$T/race.stale")" "$T/race.log" && ok "and exactly one of them takes over the stale lock" || no "stale lock race: $nstale racers found the dead pid ($(tr '\n' ' ' < "$T/race.stale" 2>/dev/null)); log: $(tr '\n' ' ' < "$T/race.log")"
 [ ! -d "$RL" ] || no "its lock is left behind"

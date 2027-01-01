@@ -1,23 +1,13 @@
 #!/usr/bin/env python3
-"""qargi owner signers status and the probe of this host's key tool (lib/owner_sig.py signers_status, status_text, main, sk_probe, keygen_version).
-
-  status     the location and whether it is protected, the sha256 of the bytes read, and for each line its principal, key type, namespaces,
-             valid-before and whether it would be accepted for git, qargi-release-file/1 and grants, with the reason when it is not: the namespace
-             is not listed, the key type does not sign it, valid-before has passed, and with a project's owner answers the principal or the
-             application is not the project's; the text and the JSON document say the same
-  command    qargi owner signers status ... (main): exit 0 with the status, 1 with the refusal of an unsafe or missing file and nothing on
-             standard output, 2 for a wrong call or a project that is not stored; it writes nothing; bin/qargi serves it and its help
-  probe      the two fixed vectors the doctor uses are the ones of tests/fixtures/owner-sig/vectors.json; the real key tool verifies both; a key
-             tool that does not is reported per type; the version is read from the ssh next to the key tool
-The signers files are snapshots made in scratch directories (the harness), or built in memory; the real /etc/qargi and the real home are
-never read: main is driven with read_signers replaced by a snapshot. Offline; needs the real ssh-keygen. Run: python3 tests/test_owner_signers_status.py"""
-import hermetic  # noqa: F401  (first: scrubs the caller's environment)
+"""qargi owner signers status and the key-tool probe (lib/owner_sig.py), offline; the real /etc/qargi and home are never read.
+Run: python3 tests/test_owner_signers_status.py"""
+import hermetic  # first: scrubs the caller's environment
 import base64, contextlib, datetime, io, json, os, shutil, stat, subprocess, sys, tempfile, unittest
 from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-import owner_sig_harness as H  # noqa: E402
+import owner_sig_harness as H
 
 O = H.O
 ROOT = H.REPO
@@ -39,7 +29,7 @@ def line(key, ns=None, principal=PRINCIPAL, extra=""):
 
 
 def snapshot(lines, path="/etc/qargi/owner_signers", unprotected=False):
-    """A signers snapshot built in memory (no file is read): what read_signers() would give for LINES at PATH."""
+    """The snapshot read_signers() would give for LINES at PATH, without reading a file."""
     data = ("\n".join(lines) + "\n").encode("ascii")
     return O.Signers(path, unprotected, data, O.parse_signers(data))
 
@@ -109,7 +99,7 @@ class Status(unittest.TestCase):
         self.assertTrue(self.ok(4, "grants"))
 
     def test_the_reasons_a_line_is_not_accepted(self):
-        self.assertIn("does not list the namespace qargi-grant/1", self.why(3, "grants"))      # a software key is not listed for grants
+        self.assertIn("does not list the namespace qargi-grant/1", self.why(3, "grants"))
         self.assertIn("valid-before 20260101 has passed", self.why(2, "git"))
         self.assertIn("valid-before 20260101 has passed", self.why(2, "grants"))
         self.assertIn("does not list the namespace git", self.why(4, "git"))
@@ -117,7 +107,7 @@ class Status(unittest.TestCase):
 
     def test_a_software_key_never_signs_a_grant_even_where_a_line_were_to_list_it(self):
         entry = snapshot([line("ed-owner")]).entries[0]
-        entry.namespaces = (O.NS_GRANT,)                       # a line the grammar refuses: the verdict still says no
+        entry.namespaces = (O.NS_GRANT,)
         ok, why = O._accepted(entry, O.NS_GRANT, NOW, None)
         self.assertFalse(ok)
         self.assertIn("a ssh-ed25519 key does not sign qargi-grant/1", why)
@@ -136,10 +126,10 @@ class Status(unittest.TestCase):
         self.assertEqual((d["project"], d["answers_checked"]), ("acme", True))
         by = {ln["line"]: ln["accepted"] for ln in d["lines"]}
         self.assertTrue(by[1]["git"]["accepted"] and by[1]["qargi-release-file/1"]["accepted"])
-        self.assertFalse(by[1]["grants"]["accepted"])                                       # the owner credential is not the grant application
+        self.assertFalse(by[1]["grants"]["accepted"])
         self.assertIn("the application %s is not owner.grant_application (%s)" % (APP["owner"], APP["grant"]), by[1]["grants"]["why"])
-        self.assertTrue(by[3]["git"]["accepted"])                                           # a software key has no application
-        self.assertTrue(by[4]["grants"]["accepted"])                                        # the grant credential of the owner principal
+        self.assertTrue(by[3]["git"]["accepted"])
+        self.assertTrue(by[4]["grants"]["accepted"])
         self.assertFalse(by[4]["git"]["accepted"])
         self.assertIn("the principal is not owner.principal (%s)" % PRINCIPAL, by[5]["grants"]["why"])
         none = O.signers_status(snapshot(self.lines), now=NOW, answers={"principal": None, "application": None, "grant_application": None}, project="bare")
@@ -176,8 +166,6 @@ class Status(unittest.TestCase):
 
 
 class Command(unittest.TestCase):
-    """O.main(argv) with the signers read replaced by a snapshot, and bin/qargi for the routing."""
-
     def setUp(self):
         self.t = tempfile.mkdtemp(prefix="owner-status.")
         self.addCleanup(shutil.rmtree, self.t, True)
@@ -203,7 +191,7 @@ class Command(unittest.TestCase):
         self.assertIn("sha256: " + self.snap.sha256, out)
         self.assertIn("accepted for qargi-release-file/1: yes", out)
         self.assertEqual(fake.call_count, 1)
-        self.assertEqual(list(fake.call_args.kwargs), ["automated"])                      # the live location: no root, no home, no uid is passed
+        self.assertEqual(list(fake.call_args.kwargs), ["automated"])
 
     def test_json(self):
         rc, out, err, _ = self.main("signers", "status", "--json")
@@ -295,6 +283,7 @@ class Probe(unittest.TestCase):
         self.assertEqual(O.PROBE_MESSAGE, VEC["message"].encode("ascii"))
         self.assertEqual((O.PROBE_PRINCIPAL, O.PROBE_APPLICATION), (VEC["principal"], APP["owner"]))
 
+    @H.needs_owner_tools
     def test_the_real_key_tool_verifies_both(self):
         self.assertEqual(O.sk_probe(H.REAL_KEYGEN), [(O.SK_ED, None), (O.SK_EC, None)])
         self.assertEqual(O.sk_probe(), [(O.SK_ED, None), (O.SK_EC, None)])
@@ -307,25 +296,24 @@ class Probe(unittest.TestCase):
             self.assertTrue(why.startswith("sig-invalid: ssh-keygen does not verify the signature (status 1)"), why)
 
     def test_a_key_tool_that_verifies_one_type_only(self):
-        # accepts a signature of sk-ssh-ed25519 and refuses the other, by what it was asked: its input is the signature file given with -s
         text = ("#!/bin/sh\nwhile [ $# -gt 0 ]; do case \"$1\" in -s) sig=$2;; -I) who=$2;; -n) ns=$2;; esac; shift; done\n"
                 "if grep -q 'c2stc3NoLWVkMjU1MTlAb3BlbnNzaC5jb20' \"$sig\"; then echo \"Good \\\"$ns\\\" signature for $who with ED25519-SK key %s\"; exit 0; fi\n"
-                "exit 255\n") % O.fingerprint(base64.b64decode(O.SK_PROBES[0][1].split()[1]))   # the key the probe's signature carries
+                "exit 255\n") % O.fingerprint(base64.b64decode(O.SK_PROBES[0][1].split()[1]))  # the key the probe's signature carries
         got = dict(O.sk_probe(script(os.path.join(self.t, "ssh-keygen"), text)))
-        self.assertIsNone(got[O.SK_ED], got)                       # the stand-in says Good, and qargi read the flags from the signature itself
+        self.assertIsNone(got[O.SK_ED], got)
         self.assertIn("sig-invalid", got[O.SK_EC])
 
     def test_no_usable_key_tool_is_a_refusal(self):
         with mock.patch.object(O, "system_keygen", side_effect=O.OwnerSigError("keygen-missing", "none")):
             with self.assertRaises(O.OwnerSigError) as c:
-                O.sk_probe()                                       # no key tool is given and none is found: nothing is verified
+                O.sk_probe()
         self.assertEqual(c.exception.code, "keygen-missing")
 
     def test_the_version_is_read_from_the_ssh_next_to_the_key_tool(self):
         d = os.path.join(self.t, "bin")
         os.makedirs(d)
         keygen = script(os.path.join(d, "ssh-keygen"), "#!/bin/sh\nexit 0\n")
-        self.assertIsNone(O.keygen_version(keygen))                                         # no ssh next to it
+        self.assertIsNone(O.keygen_version(keygen))
         script(os.path.join(d, "ssh"), "#!/bin/sh\necho 'OpenSSH_9.9p1 Debian-3, OpenSSL 3.0.15 3 Sep 2024' >&2\n")
         self.assertEqual(O.keygen_version(keygen), "9.9p1")
         script(os.path.join(d, "ssh"), "#!/bin/sh\necho 'OpenSSH_10.6p2, OpenSSL 4.1.1 1 Dec 2026' >&2\n")
@@ -347,6 +335,7 @@ class Probe(unittest.TestCase):
             names = sorted(l.split("=", 1)[0] for l in f.read().splitlines() if "=" in l)
         self.assertEqual([n for n in names if n not in ("PWD", "SHLVL", "_", "OLDPWD")], ["LANG", "LC_ALL", "PATH"])
 
+    @H.needs_owner_tools
     def test_the_make_doctor_line(self):
         r = subprocess.run([sys.executable, "-I", os.path.join(ROOT, "lib", "owner_sig.py"), "sk-probe"], capture_output=True, text=True, stdin=subprocess.DEVNULL)
         self.assertEqual(r.returncode, 0, r.stderr)

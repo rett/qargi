@@ -63,8 +63,7 @@ bash $S 1.2.0 "$T/c.md" "$H" >/dev/null 2>&1; [ $? = 1 ] && ok "a heading the te
 out=$(bash $S 1.2.0 "$T/c.md" '## [{version}] - {date}'); [ "$(tail -1 <<<"$out")" = "- the old thing" ] && ok "the Keep a Changelog template reads a Keep a Changelog file" || no "kac template: $out"
 out=$(bash $S 1.2.0 "$T/t.md" '# {version} ({date})' 2>&1); [ $? = 1 ] && ok "a template of another level does not match" || no "level: $out"
 grep -q "tags:" .github/workflows/release.yml && grep -q "verify-tag" .github/workflows/release.yml && grep -q "is-ancestor" .github/workflows/release.yml && ok "the workflow runs on tags, verifies the tag and checks master" || no "workflow shape"
-# lib/release_layout.py merged-section, the check of release finish: on master the released section of the merge is the tag's byte for byte, blank lines included;
-# on develop the entries the merge adds are moved, with the blank lines inside them and beside them, when what is left is the tag's section exactly
+# release_layout merged-section: master's released section equals the tag's byte for byte; develop's added entries are moved
 L=lib/release_layout.py; echo '{}' > "$T/af.json"
 cat > "$T/tag.md" <<'MD'
 # Changelog
@@ -109,15 +108,14 @@ out=$(ms "$T/both.md" move); rc=$?
 awk '{ print } $0 == "- a thing" { print "" }' "$T/tag.md" > "$T/extrablank.md"
 out=$(ms "$T/extrablank.md" move); rc=$?
 [ $rc = 1 ] && [ ! -e "$T/new.md" ] && ok "merged-section move: a blank line added with no entry is refused" || no "added blank line: rc=$rc $out"
-# a tagged changelog with no released section of the version holds the merge to nothing: exit 4 and a why line, in either mode, and nothing is written
+# no released section in the tag: exit 4 with a why line, nothing written
 sed '/^## \[0\.2\.0\]/d' "$T/tag.md" > "$T/nosection.md"
 for mode in refuse move; do
   rm -f "$T/new.md"; out=$(python3 -I "$L" merged-section "$T/nosection.md" "$T/same.md" 0.2.0 "$T/af.json" "$T/new.md" $mode); rc=$?
   [ $rc = 4 ] && grep -q "^why	the tagged changelog has no released section of 0.2.0$" <<<"$out" && [ ! -e "$T/new.md" ] \
     && ok "merged-section $mode: a tagged changelog without the released section exits 4 (nothing to hold the merge to)" || no "tag without the section, $mode: rc=$rc $out"
 done
-# a heading inside a fenced code block is an example, not a heading: the released section goes on past it, so an entry after the example that the merge drops is
-# missing (it was not seen); and a version heading that is only in an example is no released section (has-section 1, section-empty 2)
+# a heading inside a fenced code block is no heading
 printf '# Changelog\n\n## [Unreleased]\n\n## [0.2.0] - 2026-03-04\n\n### Added\n- a thing, with an example:\n\n```\n## Example\n```\n\n- Fixed data loss\n\n## [0.1.0] - 2026-01-01\n- first\n' > "$T/fenced.md"
 grep -vx -- '- Fixed data loss' "$T/fenced.md" > "$T/fenced-lost.md"
 rm -f "$T/new.md"; out=$(python3 -I "$L" merged-section "$T/fenced.md" "$T/fenced-lost.md" 0.2.0 "$T/af.json" "$T/new.md" refuse); rc=$?
@@ -127,8 +125,7 @@ python3 -I "$L" has-section "$T/fenced-only.md" 0.2.0 "$T/af.json"; rc1=$?
 python3 -I "$L" section-empty "$T/fenced-only.md" 0.2.0 "$T/af.json"; rc2=$?
 python3 -I "$L" has-section "$T/fenced.md" 0.2.0 "$T/af.json"; rc3=$?
 [ $rc1 = 1 ] && [ $rc2 = 2 ] && [ $rc3 = 0 ] && ok "has-section and section-empty: a version heading only in a fenced example is no released section" || no "fenced-only heading: has-section $rc1 section-empty $rc2 (real section $rc3)"
-# fences as CommonMark reads them: a tilde fence, and a fence of four backticks that holds a line of three (which does not close it), hide the heading of an example,
-# so an entry after it that the merge drops is refused; a line of three backticks indented four spaces is indented code, no fence, and hides nothing
+# CommonMark fences: tilde, four backticks holding three; three backticks indented four spaces are no fence
 for kind in tilde four; do
   if [ $kind = tilde ]; then body='~~~\n## Example\n~~~'; else body='````\n```\n## Example\n```\n````'; fi
   printf "# Changelog\n\n## [Unreleased]\n\n## [0.2.0] - 2026-03-04\n\n### Fixed\n- a fix, with an example:\n\n$body\n\n- Fixed data loss\n\n## [0.1.0] - 2026-01-01\n- first\n" > "$T/f-$kind.md"
@@ -147,8 +144,7 @@ from release_layout import headings_of_level as h
 t = "## a\n~~~\n## b\n~~~\n````\n```\n## c\n```\n````\n    ```\n## d\n"
 sys.exit(0 if [x[1] for x in h(t, 2)] == ["## a", "## d"] and h(t, 2)[1][0] == t.index("## d") else 1)
 P
-# a fence opened on a list-item or block-quote line belongs to that container: its closer, indented to the item's content, closes it and opens nothing, so the dated
-# heading after it is found (the closer was read as an opener that hid the rest of the file); a line that leaves the container ends the fence with it
+# a fence opened on a list-item or block-quote line ends with that container
 python3 -I - "$PWD/lib" <<'P' && ok "released_span: a fence on a list-item or block-quote line is closed in its container, and the dated heading after it is found at its own offset" || no "released_span with fences in containers"
 import sys
 sys.path.insert(0, sys.argv[1])
@@ -183,8 +179,7 @@ printf '# Changelog\n\n## [Unreleased]\n\n- an entry with an example:\n\n- ~~~sh
 python3 -I "$L" has-section "$T/f-listfence.md" 0.2.0 "$T/af.json"; rc1=$?
 python3 -I "$L" section-empty "$T/f-listfence.md" 0.2.0 "$T/af.json"; rc2=$?
 [ $rc1 = 0 ] && [ $rc2 = 0 ] && ok "has-section and section-empty: the closer of a fence in a list item opens nothing, and the dated heading after it is found" || no "list-item fence: has-section $rc1 section-empty $rc2"
-# a section that ends the file with no line ending, and an entry appended after its last line: the line ending that line gains is the separator of the entry and
-# goes with it; a line ending gained with no entry after it is a change of the section
+# the line ending a last line gains for an appended entry belongs to the entry
 python3 -I - "$PWD/lib" <<'P' && ok "gives_back: the line ending an unterminated last line gains goes with the entry appended after it, and only with one" || no "gives_back at an unterminated end"
 import sys
 sys.path.insert(0, sys.argv[1])
@@ -198,7 +193,7 @@ sys.exit(0 if g(["- existing"], ["- existing\n", "- new entry\n"], {1}) and g(["
          and not g(["- existing"], ["- existing\n"], set()) and not g(["- existing"], ["- existing\n", "- new entry\n"], set())
          and not g(["- existing"], ["- existing \n", "- new entry\n"], {1}) else 1)
 P
-sed '/^## \[0\.1\.0\]/,$d' "$T/tag.md" > "$T/eof.md"; printf '%s' "$(cat "$T/eof.md")" > "$T/tageof.md"   # 0.2.0 ends the file, its last line with no line ending
+sed '/^## \[0\.1\.0\]/,$d' "$T/tag.md" > "$T/eof.md"; printf '%s' "$(cat "$T/eof.md")" > "$T/tageof.md"
 cp "$T/tageof.md" "$T/eofadd.md"; printf '\n- a develop fix\n' >> "$T/eofadd.md"
 mse() { rm -f "$T/new.md"; python3 -I "$L" merged-section "$T/tageof.md" "$1" 0.2.0 "$T/af.json" "$T/new.md" "$2"; }
 out=$(mse "$T/eofadd.md" move); rc=$?
@@ -221,8 +216,7 @@ cp "$T/heading-only.md" "$T/heading-entry.md"; printf '%s\n' '- appended' >> "$T
 out=$(mse "$T/heading-entry.md" move); rc=$?
 [ "$rc" = 3 ] && [ "$out" = "$(printf 'moved\t### Added\t- appended')" ] && cmp -s <(sed -n '/^## \[0\.2\.0\]/,$p' "$T/new.md") <(sed -n '/^## \[0\.2\.0\]/,$p' "$T/tageof.md") \
   && ok "a trailing category with an entry moves that entry and preserves the dated section" || no "appended entry under a new heading: rc=$rc $out"
-# the unreleased heading is looked for outside fenced code, as the released one is: an `## [Unreleased]` in a fenced example above the real heading is not the one
-# the release renames, and the example is left as it is
+# an `## [Unreleased]` in a fenced example is not the one the release renames
 cat > "$T/fenced-unrel.md" <<'MD'
 # Changelog
 
@@ -254,9 +248,7 @@ t = open(sys.argv[2], encoding="utf-8").read()
 m = R.find_unreleased(t, R.DEFAULT_UNRELEASED)
 sys.exit(0 if m and m.start() == t.index("\n## [Unreleased]\n\n### Added\n- the real") + 1 and m.group(0) == "## [Unreleased]\n" else 1)
 P
-# a list item goes on past its first line (a line indented to its text, a blank line, a lazy line of its paragraph), and a fence opened on such a line is the
-# item's: its closer is read inside the item, so one indented a space more than the opener (CommonMark allows it) closes it and the heading after it is found; a
-# line that leaves the item (a heading, a line at the margin after a blank line) ends the item, and a fence there is the top level's again
+# a fence opened on a list item's continuation line is the item's: its closer is read inside the item
 python3 -IB - "$PWD/lib" <<'P' && ok "find_unreleased: a fence on a continuation line of a list item is read inside the item, and the heading after it is found at its own offset" || no "find_unreleased with fences on continuation lines"
 import re, sys; sys.path.insert(0, sys.argv[1]); import release_layout as R
 text = "1. Example\n\n   ```text\n   sample\n    ```\n\n## [Unreleased]\n\n- Entry\n"
@@ -287,8 +279,7 @@ for t, s in bad:
     print("  wrong heading %r for %r" % (s, t))
 sys.exit(1 if bad else 0)
 P
-# a rewrite in place is whole or not at all: under a file size limit (RLIMIT_FSIZE, ulimit -f 1: 1 KiB) that the new text passes, the changelog of a release, the
-# heading a hotfix adds and the .TH line of a manual page leave the file as it was, byte for byte, exit non-zero and leave no temporary file beside it
+# a rewrite in place is whole or not at all, shown under a file size limit
 F=$T/fsz; mkdir -p "$F"
 { cat "$T/fenced-unrel.md"; for i in $(seq 1 120); do echo "- an older entry, number $i"; done; } > "$F/big.md"
 { echo '# Changes'; echo; echo '## 0.1.0 (2026-01-01)'; for i in $(seq 1 120); do echo "- an older entry, number $i"; done; } > "$F/hot.md"
@@ -306,8 +297,7 @@ out=$(fsz manpage "$F/page.1" page.1 0.2.0 2026-03-04 0.1.0); rc=$?
 [ "$(find "$F" -mindepth 1 | wc -l)" = 4 ] && ok "no temporary file is left beside a rewrite that failed" || no "left in $F: $(ls -A "$F")"
 python3 -IB "$L" manpage "$F/page.1" page.1 0.2.0 2026-03-04 0.1.0 && [ "$(head -1 "$F/page.1")" = '.TH QARGI 1 "2026-03-04" "qargi 0.2.0" "User Commands"' ] && [ "$(stat -c %a "$F/page.1")" = 640 ] \
   && [ "$(find "$F" -mindepth 1 | wc -l)" = 4 ] && ok "without the limit the rewrite is made, keeps the file's mode and leaves no temporary file" || no "manpage rewrite: $(head -1 "$F/page.1") mode $(stat -c %a "$F/page.1"); $(ls -A "$F")"
-# a file the user may not write is refused as open(path, "w") refused it, though its directory is writable (a rename into it would replace the file): a read-only
-# changelog, and a link to one, are left as they were, and nothing is left beside them
+# a file the user may not write is refused though its directory is writable (a rename would replace it)
 RO=$T/ro; mkdir -p "$RO"; cp "$T/fenced-unrel.md" "$RO/target.md"; chmod 444 "$RO/target.md"; ln -s target.md "$RO/CHANGELOG.md"
 for f in target.md CHANGELOG.md; do
   if [ "$(id -u)" = 0 ]; then ok "read-only $f: not run as root (root writes a mode 444 file)"; continue; fi
@@ -315,21 +305,19 @@ for f in target.md CHANGELOG.md; do
   [ $rc != 0 ] && cmp -s "$RO/target.md" "$T/fenced-unrel.md" && [ "$(stat -c %a "$RO/target.md")" = 444 ] && [ -L "$RO/CHANGELOG.md" ] && [ "$(find "$RO" -mindepth 1 | wc -l)" = 2 ] \
     && grep -q "could not write .*$f" <<<"$out" && ok "changelog: a read-only $f is refused and left as it was" || no "read-only $f: rc=$rc $out; mode $(stat -c %a "$RO/target.md"); $(ls -A "$RO")"
 done
-# the temporary name does not grow with the file's: a manual page whose name is 250 bytes long (the file system allows 255) is rewritten, and nothing is left
+# the temporary name must not grow with the file's (a 250-byte name)
 LN=$T/longname; mkdir -p "$LN"; LP=$LN/$(printf 'p%.0s' {1..248}).1
 echo '.TH QARGI 1 "2026-01-01" "qargi 0.1.0" "User Commands"' > "$LP"
 out=$(python3 -IB "$L" manpage "$LP" "${LP##*/}" 0.2.0 2026-03-04 0.1.0 2>&1); rc=$?
 [ $rc = 0 ] && [ "$(head -1 "$LP")" = '.TH QARGI 1 "2026-03-04" "qargi 0.2.0" "User Commands"' ] && [ "$(find "$LN" -mindepth 1 | wc -l)" = 1 ] \
   && ok "manpage: a page with a 250-byte name is rewritten, the temporary name is bounded" || no "250-byte page name: rc=$rc $out; $(ls -A "$LN")"
-# the rewrite keeps what a write in place kept: the group of the page, its access ACL (a named user may write it and its group may not; the mask, rw, is what the
-# group bits show, and copying the bits alone gave the whole group write), and no ACL that the new file inherits from a default ACL of the directory; an owner or
-# an ACL that the replacement cannot give is refused before anything is replaced
+# the rewrite keeps the group and access ACL and takes no default ACL; what it cannot give is refused before replacing
 K=$T/keep; mkdir -p "$K"; KP=$K/page.1
 page() { rm -f "$KP"; echo '.TH QARGI 1 "2026-01-01" "qargi 0.1.0" "User Commands"' > "$KP"; cp "$KP" "$T/page.before"; }
 meta() { getfacl -cpn "$1" 2>&1; stat -c '%a %u %g' "$1"; }
 rewritten() { [ "$(head -1 "$KP")" = '.TH QARGI 1 "2026-03-04" "qargi 0.2.0" "User Commands"' ] && meta "$KP" | cmp -s - "$T/meta.before" && [ "$(find "$K" -mindepth 1 | wc -l)" = 1 ]; }
 kept() { cmp -s "$KP" "$T/page.before" && meta "$KP" | cmp -s - "$T/meta.before" && [ "$(find "$K" -mindepth 1 | wc -l)" = 1 ]; }
-mocked() {   # the manpage verb with one function of os replaced: $1 the replacement's body (its arguments are a and k)
+mocked() {   # one function of os replaced: $1 is the replacement's body (arguments a and k)
   python3 -IB -c '
 import errno, os, sys
 sys.path.insert(0, sys.argv[1])
@@ -340,7 +328,7 @@ def mock(*a, **k):
 os.'"$2"' = mock
 sys.exit(RL.main(["manpage", sys.argv[2], "page.1", "0.2.0", "2026-03-04", "0.1.0"]))' "$PWD/lib" "$KP" 2>&1
 }
-og=$(id -G | tr ' ' '\n' | grep -vx "$(id -g)" | head -1)
+og=$(other_group)
 if [ -n "$og" ]; then
   page; chgrp "$og" "$KP"; meta "$KP" > "$T/meta.before"
   out=$(python3 -IB "$L" manpage "$KP" page.1 0.2.0 2026-03-04 0.1.0 2>&1); rc=$?
@@ -365,8 +353,7 @@ if command -v setfacl >/dev/null && page && setfacl -m u:65534:rw,g::---,m::rw "
   out=$(python3 -IB "$L" manpage "$KP" page.1 0.2.0 2026-03-04 0.1.0 2>&1); rc=$?; setfacl -k "$K"
   [ $rc = 0 ] && rewritten && ok "manpage: a page without an ACL gets none from the default ACL of its directory" || no "inherited ACL: rc=$rc $out; $(meta "$KP")"
 else ok "(setfacl is missing, or the file system has no ACLs: the ACL cases are skipped)"; fi
-# the Unreleased section of a changelog: a blank line stands before a header, never before an entry, between a heading and its first entry or
-# between two headings; a category heading and an entry line each stand once (what a damaged merge produced twice in 0.3.21). One line per fault: LINE: why
+# the Unreleased section's layout; one line per fault, "LINE: why"
 unreleased_faults() {
   awk '/^## /{u = ($0 ~ /^## \[Unreleased\]/); prev = ""; last = ""; split("", heads); split("", entries); next}
        u && /^### /{ if (prev == "" && last ~ /^### /) print NR ": a blank line between two category headings"
@@ -401,7 +388,7 @@ cat > "$T/u-good.md" <<'MD'
 - three
 MD
 [ -z "$(unreleased_faults "$T/u-good.md")" ] && ok "a well-formed Unreleased section (its entries repeated in a released one) has no fault" || no "good Unreleased: $(unreleased_faults "$T/u-good.md")"
-# each damage of a merge, made from the good file, is named: damage NAME AFTER-LINE TEXT puts TEXT after the first line AFTER-LINE of the Unreleased section
+# damage NAME AFTER-LINE TEXT puts TEXT after the first AFTER-LINE of the Unreleased section
 damage() {
   awk -v find="$2" -v text="$3" '/^## /{u = ($0 ~ /^## \[Unreleased\]/)} {print} u && !done && $0 == find {printf "%s", text; done = 1}' "$T/u-good.md" > "$T/u-$1.md"
 }

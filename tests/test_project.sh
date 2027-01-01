@@ -1,19 +1,53 @@
 #!/usr/bin/env bash
 # Table tests for `qargi project validate|set` (no API). Run: tests/test_project.sh
 set -u
+# PART (tests/suite.txt names each): validate; set, with gated keys, unset and init; env, with the project id and the writer's locks; link, with remove and a
+# repository without a remote; without it, all.
+PARTS="validate set env link"
+PART=${1:-all}
+[[ $PART =~ ^[a-z0-9-]+$ && " all $PARTS " == *" $PART "* ]] || { echo "usage: tests/test_project.sh [all|${PARTS// /|}]" >&2; exit 2; }
+part() { [[ " $PARTS " == *" $1 "* ]] || { echo "unknown part $1 (PARTS: $PARTS)" >&2; exit 2; }; [ "$PART" = all ] || [ "$PART" = "$1" ]; }
 cd "$(dirname "$0")/.." || exit 1
+export ROOT=$PWD   # exported: a few cases source lib/lib.sh in a child shell
 # shellcheck source=hermetic.sh
 . tests/hermetic.sh
 T=$(mktemp -d); mkdir -p "$T/h"; export HOME=$T/h QARGI_CONF=$T/c QARGI_STATE=$T/s
-DA=./bin/qargi; fail=0; HANDSEAL=$PWD/tests/handseal.py
+cd "$T" || exit 1   # not below the checkout: when that is a member's run directory, the verbs that are the lead's refuse
+DA="$ROOT/bin/qargi"; fail=0; HANDSEAL=$ROOT/tests/handseal.py
 base=$($DA project template demo | jq '.repo.url="https://github.com/example/demo"')
 chk() { # name expected(0|1) jq-filter
   local f=$T/a.json; jq "$3" <<<"$base" > "$f"
   $DA project validate "$f" >/dev/null 2>&1; local rc=$?
   if [ "$rc" = "$2" ]; then echo "ok   $1"; else echo "FAIL $1 (exit $rc, wanted $2)"; fail=1; fi
 }
+PROJECT_TOOL=$ROOT/bin/qargi
+project_unset() { (cd "$T" && "$PROJECT_TOOL" project unset "$@"); }
+vok() { echo "ok   $1"; }
+vno() { echo "FAIL $1${2:+: $2}"; fail=1; }
+VST=$T/s/verify-env.json; VAL=$T/s/audit.log
+vsnap() { sha256sum "$T/c/projects/$1.json" "$VST" 2>/dev/null | cut -d' ' -f1 | paste -sd' '; }
+vans() { jq -cS 'if (.verify | type) == "object" then .verify.environment else "no verify" end' "$T/c/projects/$1.json"; }       # the answers' declaration
+vent() { jq -c --arg n "$1" '.projects[$n] | if . == null then "no entry" else .declared end' "$VST" 2>/dev/null || echo "no state"; }                                  # the approved declaration
+vtok() { sed -n 's/^plan token: \([0-9a-f]*\).*/\1/p'; }
+# from $T: a member run refuses set of verify.environment and unset, and this test may run in a member's clone
+vset() { (cd "$T" && "$PROJECT_TOOL" project set "$@"); }
+# a member's run directory, and a lib/ whose marshal_refs.py cannot be imported
+mkdir -p "$T/mrun/clone"; : > "$T/mrun/ability"; : > "$T/mrun/refs.before"
+cp -r "$ROOT/lib" "$T/lib2"; printf 'raise RuntimeError("broken")\n' > "$T/lib2/marshal_refs.py"
+VR=$T/vattrepo; git init -q -b main "$VR"; echo x > "$VR/README"; git -C "$VR" add -A; git -C "$VR" -c user.name=t -c user.email=t@example.net commit -q -m one
+if part validate; then
 chk "valid template"                0 '.'
 chk "placeholder repo url"          1 '.repo.url="https://github.com/OWNER/REPO"'
+L='.repo.path="/srv/demo" | .repo.url=""'
+chk "no repo url: a local repository"         0 "$L"
+chk "no repo url: a local runtime only"       0 "$L"' | .models.provider={local:"claude-code"}'
+chk "no repo url: a name that serves local only" 0 "$L"' | .models.provider="claude-code"'
+chk "no repo url: a cloud runtime"            1 "$L"' | .models.provider={local:"claude-code",cloud:"claude-platform"}'
+chk "no repo url: a family that serves cloud" 1 "$L"' | .models.provider="claude"'
+chk "no repo url: a provider that is not known" 1 "$L"' | .models.provider="nosuch"'
+chk "no repo url: and no repo.path"           1 "$L"' | .repo.path=""'
+chk "repo.url: null"                          1 "$L"' | .repo.url=null'
+chk "repo.url: absent"                        1 "$L"' | del(.repo.url)'
 chk "no long-lived branches"        1 '.repo.long_lived=[]'
 chk "repo.detached: a branch name"  0 '.repo.detached=["docs-site","site/pages"]'
 chk "repo.detached: not a list"     1 '.repo.detached="docs-site"'
@@ -33,6 +67,8 @@ chk "branches.push_develop: false"  0 '.branches={push_develop:false}'
 chk "branches.push_develop: true"   0 '.branches={push_develop:true}'
 chk "branches.push_develop: string" 1 '.branches={push_develop:"false"}'
 chk "branches.push_develop: null"   1 '.branches={push_develop:null}'
+chk "branches.develop_deploys: true"   0 '.branches={develop_deploys:true}'
+chk "branches.develop_deploys: string" 1 '.branches={develop_deploys:"no"}'
 chk "branches: unknown key"         1 '.branches={keep:true}'
 chk "branches: not an object"       1 '.branches="local"'
 chk "git.author: Name <email>"      0 '.git={author:"Example Author <author@example.com>"}'
@@ -219,6 +255,8 @@ chk "upstream.overlay_check: text"  1 '.upstream={remote:"upstream",branch:"main
 chk "upstream.overlay_check: empty word" 1 '.upstream={remote:"upstream",branch:"main",overlay_check:["make",""]}'
 chk "bad memory.tiers key"        1 '.memory.tiers={bogus:{path:"/x"}}'
 chk "absolute repo tier path"       1 '.memory.tiers={repo:{path:"/abs/mem"}}'
+fi
+if part set; then
 # profiles: each bad shape is refused with its own message
 chkm() { # name jq-filter expected-message-prefix
   local f=$T/a.json out; jq "$2" <<<"$base" > "$f"
@@ -265,14 +303,14 @@ chkm "env command not a string"     '.env={doctor_command:["make"]}' 'env.doctor
 chkm "env command with a newline"   '.env={bootstrap_command:"a\nb"}' 'env.bootstrap_command: '
 chkm "env known_failures not a list" '.env={known_failures:"x"}' 'env.known_failures: '
 # models.accept_no_barrier: what `qargi provider accept` records, exactly {by, at, reason} per surface
-ACC='{by:"rett",at:"2026-10-31T12:00:00Z",reason:"review on cloud, no barrier, my call"}'
+ACC='{by:"owner",at:"2026-10-31T12:00:00Z",reason:"review on cloud, no barrier, my call"}'
 chk  "accept_no_barrier recorded"   0 ".models.accept_no_barrier.cloud=$ACC"
 chk  "accept_no_barrier, both"      0 ".models.accept_no_barrier={cloud:$ACC,local:$ACC}"
 chk  "models.provider alone is fine" 0 '.models.provider={local:"claude-code",cloud:"claude-platform"}'
 chkm "accept_no_barrier not an object" '.models.accept_no_barrier="yes"' 'models.accept_no_barrier: '
 chkm "accept_no_barrier unknown surface" ".models.accept_no_barrier.moon=$ACC" 'models.accept_no_barrier.moon: '
 chkm "accept_no_barrier record is a string" '.models.accept_no_barrier.cloud="yes"' 'models.accept_no_barrier.cloud: '
-chkm "accept_no_barrier missing reason" '.models.accept_no_barrier.cloud={by:"rett",at:"2026-10-31T12:00:00Z"}' 'models.accept_no_barrier.cloud: '
+chkm "accept_no_barrier missing reason" '.models.accept_no_barrier.cloud={by:"owner",at:"2026-10-31T12:00:00Z"}' 'models.accept_no_barrier.cloud: '
 chkm "accept_no_barrier extra field" ".models.accept_no_barrier.cloud=($ACC + {extra:1})" 'models.accept_no_barrier.cloud: '
 chkm "accept_no_barrier empty by"   ".models.accept_no_barrier.cloud=($ACC | .by=\"\")" 'models.accept_no_barrier.cloud.by: '
 chkm "accept_no_barrier bad time"   ".models.accept_no_barrier.cloud=($ACC | .at=\"yesterday\")" 'models.accept_no_barrier.cloud.at: '
@@ -304,7 +342,7 @@ chkm "runtime_exec script no sha"   "$REXE_KEY | $RX.script={path:\"/opt/fake/li
 chkm "runtime_exec five flags"      "$REXE_KEY | $RX.script={path:\"/opt/fake/lib/cli.js\",sha256:\"$XSHA\",flags:[\"-a\",\"-b\",\"-c\",\"-d\",\"-e\"]}" 'models.runtime_exec.local.codex.script.flags: '
 chkm "runtime_exec a long flag"     "$REXE_KEY | $RX.script={path:\"/opt/fake/lib/cli.js\",sha256:\"$XSHA\",flags:[\"--eval\"]}" 'models.runtime_exec.local.codex.script.flags: '
 # models.reads_ack.local.RUNTIME: the owner's acknowledgement of read exposure, exactly {by, at}, local only (written by the accept --reads and the extra-runtime enable)
-RACK='{by:"rett",at:"2026-12-12T12:00:00Z"}'
+RACK='{by:"owner",at:"2026-12-12T12:00:00Z"}'
 chk  "reads_ack recorded"           0 ".models.reads_ack.local.codex=$RACK"
 chk  "reads_ack, two runtimes"      0 ".models.reads_ack.local={codex:$RACK,\"other-cx\":$RACK}"
 chkm "reads_ack not an object"      '.models.reads_ack="yes"' 'models.reads_ack: '
@@ -368,7 +406,7 @@ $DA project set demo budget_cents 2500 >/dev/null 2>&1 && [ "$(jq .budget_cents 
 # the message follows the key: the provision note belongs to the answers a provision reads (provision_reads in lib/project.sh) and to no
 # other; `deployment` (a methodology option, or the id of a cloud deployment) is read by no provision
 pnote() { # KEY VALUE: ok when `project set` shows the provision note, FAIL when it should not have
-  local msg; msg=$($DA project set demo "$1" "$2" 2>&1)
+  local msg da; da=$(realpath "$DA"); msg=$(cd / && "$da" project set demo "$1" "$2" 2>&1)   # from outside a run: some answers are refused in a member's directory, and a member runs these tests in its clone
   case $msg in *"applies to the next provision"*) [ "$3" = note ] && echo "ok   set $1 (a provision reads it) shows the provision note" || { echo "FAIL set $1 shows the provision note: $msg"; fail=1; };;
     "demo: $1 = "*) [ "$3" = quiet ] && echo "ok   set $1 (no provision reads it) says only what was set" || { echo "FAIL set $1 has no provision note: $msg"; fail=1; };;
     *) echo "FAIL set $1: $msg"; fail=1;; esac
@@ -383,7 +421,7 @@ pnote lead.context_window 200000 quiet
 pnote runs.owned_refs '["refs/heads/foo-*"]' quiet
 pnote release.after_steps '["publish"]' quiet
 pnote review.scrub scripts/scrub quiet
-pnote test_command true quiet
+pnote lint_command true quiet
 # repo.detached and site.* are read where they are used (the branch guards, the release), not by a provision: no provision note
 msg=$($DA project set demo repo.detached '["gh-pages"]' 2>&1); msg=${msg%%$'\n'*}; [ "$msg" = 'demo: repo.detached = ["gh-pages"]' ] && echo "ok   set repo.detached says only what was set" || { echo "FAIL set repo.detached: $msg"; fail=1; }
 msg=$($DA project set demo site.enabled true 2>&1); msg=${msg%%$'\n'*}; [ "$msg" = 'demo: site.enabled = true' ] && echo "ok   set site.enabled says only what was set" || { echo "FAIL set site.enabled: $msg"; fail=1; }
@@ -445,7 +483,7 @@ $DA project set demo models.provider "$(jq -c '.provider | del(.cloud)' <<<"$pla
   && jq -e --arg rt "$runtime" --argjson pin "$REXE" '.models.provider == {local:$rt} and .models.runtime_exec.local[$rt] == $pin' "$T/c/projects/demo.json" >/dev/null \
   && echo "ok   set models.provider keeps the pin" || { echo "FAIL set models.provider with pin"; fail=1; }
 rtok() { sed -n 's/^plan token: \([0-9a-f]*\).*/\1/p'; }
-clear_pin() { local tool=$PWD/bin/qargi; (cd "$T" && "$tool" provider accept "$runtime" --surface local --project demo --clear "$@"); }
+clear_pin() { local tool=$ROOT/bin/qargi; (cd "$T" && "$tool" provider accept "$runtime" --surface local --project demo --clear "$@"); }
 cp "$T/c/projects/demo.json" "$T/pinned.json"
 msg=$(clear_pin 2>&1); rc=$?
 tok=$(rtok <<<"$msg")
@@ -461,7 +499,7 @@ ssh-keygen -q -t ed25519 -N '' -C owner -f "$T/rk-owner" && ssh-keygen -q -t ed2
 rown=$(jq -nc --arg f "$(ssh-keygen -lf "$T/rk-owner.pub" | awk '{print $2}')" '{principal: "owner@example.org", fingerprint: $f}')
 rbrk=$(jq -nc --arg k "$(cat "$T/rk-broker.pub")" '{key: $k, command: ["/usr/bin/true"]}')
 # the callers of set belong to the scratch fixture even when this test runs from an active member clone (as vset below: a member run is refused)
-rset() { local tool=$PWD/bin/qargi; (cd "$T" && "$tool" project set "$@"); }
+rset() { local tool=$ROOT/bin/qargi; (cd "$T" && "$tool" project set "$@"); }
 cp $T/c/projects/demo.json $T/before.json
 for kv in "render.owner|$rown" "render.broker|$rbrk" "render|{\"owner\":$rown}"; do
   IFS='|' read -r k v <<<"$kv"
@@ -493,7 +531,7 @@ rset demo render.broker "$rbrk" --plan "$t" --approved "the owner agreed" >/dev/
   && echo "ok   set render.broker with its own token and the owner's words stores it" || { echo "FAIL render.broker approved"; fail=1; }
 # init stores a whole answers file, so it is a route to the same two answers: a file that changes either (or has either when none is stored) is refused
 # with the code of set and nothing is stored; one that keeps them as stored is plain
-rinit() { local tool=$PWD/bin/qargi; (cd "$T" && "$tool" project init "$@"); }
+rinit() { local tool=$ROOT/bin/qargi; (cd "$T" && "$tool" project init "$@"); }
 ssh-keygen -q -t ed25519 -N '' -C other -f "$T/rk-other" || { echo "FAIL (setup) ssh-keygen other"; fail=1; }
 roth=$(jq -nc --arg f "$(ssh-keygen -lf "$T/rk-other.pub" | awk '{print $2}')" '{principal: "other@example.org", fingerprint: $f}')
 cp $T/c/projects/demo.json $T/before.json
@@ -519,7 +557,7 @@ cp $T/c/projects/demo.json $T/before.json
 for k in models.extensions models.accept_no_barrier.local; do
   v='["x"]'; [ "$k" = models.accept_no_barrier.local ] && v='{"by":"a","at":"2026-11-02T00:00:00Z","reason":"r"}'
   for how in qargi script; do
-    if [ $how = qargi ]; then msg=$(QARGI_GATED_STORE=1 $DA project set demo "$k" "$v" 2>&1); else msg=$(QARGI_GATED_STORE=1 lib/project.sh set demo "$k" "$v" 2>&1); fi; rc=$?
+    if [ $how = qargi ]; then msg=$(QARGI_GATED_STORE=1 $DA project set demo "$k" "$v" 2>&1); else msg=$(QARGI_GATED_STORE=1 "$ROOT/lib/project.sh" set demo "$k" "$v" 2>&1); fi; rc=$?
     { [ $rc != 0 ] && cmp -s $T/before.json $T/c/projects/demo.json; } && echo "ok   QARGI_GATED_STORE=1 opens nothing: $how project set $k is refused" || { echo "FAIL QARGI_GATED_STORE=1 $how project set $k (rc=$rc): $msg"; fail=1; }
   done
 done
@@ -533,8 +571,6 @@ msg=$($DA project set demo backlog.file /srv/b.md 2>&1); grep -qx 'was: (not set
 # Ordinary unset callers belong to the scratch fixture, even when this test
 # runs from an active member clone. Explicit member-refusal cases below retain
 # their member directory/mark; the production check is never bypassed.
-PROJECT_TOOL=$PWD/bin/qargi
-project_unset() { (cd "$T" && "$PROJECT_TOOL" project unset "$@"); }
 rm -f "$AL"
 msg=$(project_unset demo backlog.file 2>&1); rc=$?
 { [ $rc = 0 ] && grep -qx 'demo: backlog.file removed' <<<"$msg" && grep -qx 'was: "/srv/b.md"' <<<"$msg" && ! jq -e '.backlog | has("file")' $T/c/projects/demo.json >/dev/null \
@@ -573,19 +609,17 @@ done
 cp $T/before.json $T/c/projects/demo.json
 # a member never runs it: from a member's run directory, or with the member mark in the environment
 $DA project set demo backlog.file /srv/b.md >/dev/null 2>&1; cp $T/c/projects/demo.json $T/before.json
-mkdir -p "$T/mrun/clone"; : > "$T/mrun/ability"; : > "$T/mrun/refs.before"; ROOT=$PWD
 msg=$(cd "$T/mrun/clone" && "$ROOT/bin/qargi" project unset demo backlog.file 2>&1); rc=$?
 { [ $rc = 2 ] && grep -q 'not available in a member run' <<<"$msg" && cmp -s $T/before.json $T/c/projects/demo.json; } && echo "ok   unset is refused in a member's run directory" || { echo "FAIL unset in a run dir (rc=$rc): $msg"; fail=1; }
 msg=$(env "QARGI_MEMBER_""RUN=1" $DA project unset demo backlog.file 2>&1); rc=$?
 { [ $rc = 2 ] && grep -q 'not available in a member run' <<<"$msg" && cmp -s $T/before.json $T/c/projects/demo.json; } && echo "ok   unset is refused with the member mark in the environment" || { echo "FAIL unset with the mark (rc=$rc): $msg"; fail=1; }
 # a check that cannot answer is a refusal, not "not a member": the same script from a copy of lib/ whose marshal_refs.py cannot be imported (python's message stays on stderr)
-cp -r lib "$T/lib2"; printf 'raise RuntimeError("broken")\n' > "$T/lib2/marshal_refs.py"
 msg=$(cd "$T" && "$T/lib2/project.sh" unset demo backlog.file 2>&1); rc=$?
 { [ $rc = 2 ] && grep -q 'could not tell whether this is a member run' <<<"$msg" && grep -q 'broken' <<<"$msg" && cmp -s $T/before.json $T/c/projects/demo.json; } && echo "ok   unset is refused when the member check fails (fail closed)" || { echo "FAIL unset with a failing check (rc=$rc): $msg"; fail=1; }
 project_unset demo backlog.file >/dev/null 2>&1; cp $T/before.json $T/c/projects/demo.json
 # the store the gated verbs use (provider enable|disable|accept) takes only those two keys, and only what the answers' own validation accepts
 # (run from the scratch fixture: the store refuses the owner's answers in a member run, and a member's clone is one even when this test is the work)
-ga() { local py=$PWD/lib/gated_answers.py; (cd "$T" && python3 -I "$py" "$@"); }
+ga() { local py=$ROOT/lib/gated_answers.py; (cd "$T" && python3 -I "$py" "$@"); }
 GA=ga; cp $T/c/projects/demo.json $T/before.json
 for kv in 'budget_cents|5' 'models.provider.local|"claude"' 'models|{}' 'roles.build.effort|"low"' 'models.accept_no_barrier.moon|{"by":"a","at":"2026-11-02T00:00:00Z","reason":"r"}' \
           'models.accept_no_barrier.local|{"by":"a"}' 'models.reads_ack|{"local":{}}' 'models.reads_ack.local|{}' 'models.reads_ack.cloud.codex|{"by":"a","at":"2026-12-12T12:00:00Z"}' \
@@ -614,7 +648,7 @@ $GA store demo models.runtime_exec.local.codex "$REXE" >/dev/null 2>&1 && [ "$(j
   && echo "ok   gated_answers stores models.runtime_exec.local.RUNTIME" || { echo "FAIL gated_answers models.runtime_exec.local.codex"; fail=1; }
 $GA remove demo models.runtime_exec.local.codex >/dev/null 2>&1 && [ "$(jq -c '.models | has("runtime_exec")' $T/c/projects/demo.json)" = false ] \
   && echo "ok   gated_answers removes models.runtime_exec.local.RUNTIME and the objects left empty" || { echo "FAIL gated_answers remove models.runtime_exec.local.codex"; fail=1; }
-msg=$(cd "$T" && env "QARGI_MEMBER_""RUN=1" python3 -I "$OLDPWD/lib/gated_answers.py" store demo models.runtime_exec.local.codex "$REXE" 2>&1); rc=$?
+msg=$(cd "$T" && env "QARGI_MEMBER_""RUN=1" python3 -I "$ROOT/lib/gated_answers.py" store demo models.runtime_exec.local.codex "$REXE" 2>&1); rc=$?
 { [ $rc = 1 ] && grep -q 'models.runtime_exec is not stored in a member run' <<<"$msg" && [ "$(jq -c '.models | has("runtime_exec")' $T/c/projects/demo.json)" = false ]; } \
   && echo "ok   gated_answers refuses models.runtime_exec in a member run" || { echo "FAIL gated_answers member run (rc=$rc): $msg"; fail=1; }
 cp $T/before.json $T/c/projects/demo.json
@@ -679,10 +713,10 @@ grep -q '^finding: models.provider is not set' <<<"$out" && [ "$(jq -r '.models.
 $DA project validate provless >/dev/null 2>&1 && echo "ok   the stored answers of an attached project validate" || { echo "FAIL attached project does not validate"; fail=1; }
 # the hint about a repository's own skills names the provider's directory, and every provider's while the project has none
 TOOL=$T/tool; mkdir -p "$TOOL"
-copy_tool "$PWD" "$TOOL"
+copy_tool "$ROOT" "$TOOL"
 # shellcheck source=fakeprov.sh
-. "$PWD/tests/fakeprov.sh"
-fake_runtime "$PWD" "$TOOL" agentx local '.adapter = null | .resources.skills.project_dir = ".agent/skills" | .session.render_target = "agentx-render"'
+. "$ROOT/tests/fakeprov.sh"
+fake_runtime "$ROOT" "$TOOL" agentx local '.adapter = null | .resources.skills.project_dir = ".agent/skills" | .session.render_target = "agentx-render"'
 FX=$TOOL/bin/qargi
 HR=$T/hrepo; git init -q -b main "$HR"; echo x > "$HR/README"; git -C "$HR" -c user.name=t -c user.email=t@example.net add -A; git -C "$HR" -c user.name=t -c user.email=t@example.net commit -q -m one
 mkdir -p "$HR/.agent/skills/one" "$HR/.claude/skills/two"; echo x > "$HR/.agent/skills/one/SKILL.md"; echo x > "$HR/.claude/skills/two/SKILL.md"
@@ -694,19 +728,12 @@ out=$($FX project attach "$HR" --name hintp 2>&1)
 grep -qx "repo has its own .agent/skills (1 skill): qargi packs link hintp offers to use the library's instead and shows which are new" <<<"$out" && ! grep -q "repo has its own .claude/skills" <<<"$out" \
   && echo "ok   a project with a provider: the hint names that provider's skills directory only" || { echo "FAIL hint for the provider: $out"; fail=1; }
 
+fi
+if part env; then
+
 # --- verify.environment: validation, the gated change and the approved declaration (lib/project.sh; the declaration and the state entry are lib/suite_env.py's)
 # The answer is a declaration a whole-suite run is started under; `project set|unset` changes it (a loosening takes a plan token and the owner's words),
 # the declaration last accepted is kept in the state (STATE/verify-env.json) and every route that stores a whole answers file must leave it as it is.
-vok() { echo "ok   $1"; }
-vno() { echo "FAIL $1${2:+: $2}"; fail=1; }
-VST=$T/s/verify-env.json; VAL=$T/s/audit.log
-vsnap() { sha256sum "$T/c/projects/$1.json" "$VST" 2>/dev/null | cut -d' ' -f1 | paste -sd' '; }
-vans() { jq -cS 'if (.verify | type) == "object" then .verify.environment else "no verify" end' "$T/c/projects/$1.json"; }       # the answers' declaration
-vent() { jq -c --arg n "$1" '.projects[$n] | if . == null then "no entry" else .declared end' "$VST" 2>/dev/null || echo "no state"; }                                  # the approved declaration
-vtok() { sed -n 's/^plan token: \([0-9a-f]*\).*/\1/p'; }
-# the callers of set belong to the scratch fixture even when this test runs from an active member clone (set of verify.environment is refused in a member run,
-# as unset is); the member cases below keep their run directory and mark
-vset() { (cd "$T" && "$PROJECT_TOOL" project set "$@"); }
 vcase() { # NAME EXPECTED-EXIT 'jq filter on the template answers' [GREP]: validate
   local f=$T/v.json; jq "$3" <<<"$base" > "$f"; local out rc=0; out=$($DA project validate "$f" 2>&1) || rc=$?
   if [ "$rc" = "$2" ] && { [ -z "${4:-}" ] || grep -q -- "$4" <<<"$out"; }; then vok "$1"; else vno "$1" "exit $rc, wanted $2: $out"; fi
@@ -913,7 +940,7 @@ echo "$base" | jq '.project = "vfresh" | .verify = {environment: {fds: "ci-like"
 $DA project init vfresh --answers $T/vf.json >/dev/null 2>&1; rc=$?
 { [ $rc = 0 ] && [ "$(jq -r .projects.vfresh.by "$VST")" = init ] && [ "$(vent vfresh | jq -c .fds)" = '"ci-like"' ]; } && vok "init: a file that declares one where there is no entry is a first declaration; the entry is written after it" || vno "init first declaration (rc=$rc)"
 # new: a drafted file has no declaration, so an entry that is not off refuses it (nothing stored; the project's directory was made, which new says before)
-python3 -I lib/suite_env.py approved set vnew '{"fds":"ci-like"}' --by test --state "$T/s" >/dev/null
+python3 -I "$ROOT/lib/suite_env.py" approved set vnew '{"fds":"ci-like"}' --by test --state "$T/s" >/dev/null
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.net GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.net
 out=$($DA project new vnew --dir "$T/vnew" --url https://github.com/example/vnew 2>&1); tok=$(vtok <<<"$out")
 msg=$($DA project new vnew --dir "$T/vnew" --url https://github.com/example/vnew --plan "$tok" --approved go 2>&1); rc=$?
@@ -921,13 +948,18 @@ msg=$($DA project new vnew --dir "$T/vnew" --url https://github.com/example/vnew
 unset GIT_AUTHOR_NAME GIT_AUTHOR_EMAIL GIT_COMMITTER_NAME GIT_COMMITTER_EMAIL
 # new with no entry stores as before and writes no state
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.net GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.net
+# a damaged store of the approved copies of runs.owned_refs stops project new before it makes anything
+AS=$T/s/approved/owned-refs.json; mkdir -p "${AS%/*}"; [ ! -e "$AS" ] || cp "$AS" "$T/as.keep"
+out=$($DA project new vnewd --dir "$T/vnewd" --url https://github.com/example/vnewd 2>&1); tok=$(vtok <<<"$out"); echo '{' > "$AS"
+msg=$($DA project new vnewd --dir "$T/vnewd" --url https://github.com/example/vnewd --plan "$tok" --approved go 2>&1); rc=$?
+[ $rc = 1 ] && grep -q "cannot be read as the approved copies of runs.owned_refs" <<<"$msg" && grep -q "cannot be read; nothing was made" <<<"$msg" && [ ! -e "$T/vnewd" ] && vok "project new with a damaged store of approvals makes nothing" || vno "new with a damaged store of approvals (rc=$rc)" "$msg"
+rm -f "$AS"; [ ! -e "$T/as.keep" ] || mv "$T/as.keep" "$AS"
 out=$($DA project new vnew2 --dir "$T/vnew2" --url https://github.com/example/vnew2 2>&1); tok=$(vtok <<<"$out")
 $DA project new vnew2 --dir "$T/vnew2" --url https://github.com/example/vnew2 --plan "$tok" --approved go >/dev/null 2>&1; rc=$?
 unset GIT_AUTHOR_NAME GIT_AUTHOR_EMAIL GIT_COMMITTER_NAME GIT_COMMITTER_EMAIL
 { [ $rc = 0 ] && [ -f "$T/c/projects/vnew2.json" ] && [ "$(vent vnew2)" = '"no entry"' ]; } && vok "new: with nothing approved the project is stored and no entry is written" || vno "new without an entry (rc=$rc)"
 # attach --force keeps the declaration (the stored answers win the merge), and refuses when the stored answers no longer match the state
 echo "$base" | jq '.project = "vatt" | .repo.path = ""' > $T/va.json
-VR=$T/vattrepo; git init -q -b main "$VR"; echo x > "$VR/README"; git -C "$VR" add -A; git -C "$VR" -c user.name=t -c user.email=t@example.net commit -q -m one
 git -C "$VR" rev-parse -q --verify HEAD >/dev/null && vok "the attach repository has its commit (the identity is given on the command line)" || vno "the attach repository has no commit"
 out=$($DA project attach "$VR" --name vatt --url https://github.com/example/vatt 2>&1); tok=$(vtok <<<"$out")
 $DA project attach "$VR" --name vatt --url https://github.com/example/vatt --plan "$tok" --approved go >/dev/null 2>&1 || vno "attach vatt"
@@ -1117,7 +1149,7 @@ msg=$(FJ_FAIL='setpath(' PATH=$T/fj:$PATH pq set wr budget_cents 613 2>&1); rc=$
 { [ $rc = 1 ] && cmp -s $T/before.json $WP/wr.json && [ -z "$(leftover "$WP")" ]; } && vok "write: set whose jq fails changes nothing and leaves no temporary file" || vno "write: set with a failing jq (rc=$rc, left: $(leftover "$WP"))" "$msg"
 # json_update (lib/lib.sh): the same writer, under its lock
 JU=$T/ju; mkdir -p $JU; echo '{"n":1}' > $JU/d.json; chmod 640 $JU/d.json
-ju() { bash -c '. lib/lib.sh; json_update "$@"' ju "$@"; }
+ju() { bash -c '. "$ROOT/lib/lib.sh"; json_update "$@"' ju "$@"; }
 msg=$(ju $JU/d.json '.n = 2' 2>&1); rc=$?
 { [ $rc = 0 ] && [ "$(jq -c . $JU/d.json)" = '{"n":2}' ] && [ "$(stat -c %a $JU/d.json)" = 640 ] && [ -z "$(leftover $JU)" ]; } && vok "write: json_update keeps the mode of the file and leaves no temporary file" \
   || vno "write: json_update (rc=$rc, mode $(stat -c %a $JU/d.json), left: $(leftover $JU))" "$msg"
@@ -1146,19 +1178,19 @@ msg=$(ju $JU/d.json '.n = 5' 2>&1); rc=$?
 # the other locks of lib/lib.sh are opened the same way: the audit log's and the registry of runs' (reg_rewrite). A lock that is a hard link of another
 # file is refused, that file keeps its bytes and nothing is written; a symbolic link is refused too
 LK=$T/lk; mkdir -p $LK; echo keep > $LK/other; ln -f $LK/other $LK/audit.log.lock
-msg=$(QARGI_STATE=$LK bash -c '. lib/lib.sh; audit_log test:verb detail' 2>&1); rc=$?
+msg=$(QARGI_STATE=$LK bash -c '. "$ROOT/lib/lib.sh"; audit_log test:verb detail' 2>&1); rc=$?
 { [ $rc = 1 ] && grep -q "the lock $LK/audit.log.lock is not a regular file of this user with one name" <<<"$msg" && [ "$(cat $LK/other)" = keep ] && [ ! -e $LK/audit.log ]; } \
   && vok "write: audit_log refuses a lock that is a hard link of another file, truncates neither and writes no line" || vno "write: audit_log hard-linked lock (rc=$rc, other: $(cat $LK/other))" "$msg"
 rm -f $LK/audit.log.lock; ln -s $LK/other $LK/audit.log.lock
-msg=$(QARGI_STATE=$LK bash -c '. lib/lib.sh; audit_log test:verb detail' 2>&1); rc=$?
+msg=$(QARGI_STATE=$LK bash -c '. "$ROOT/lib/lib.sh"; audit_log test:verb detail' 2>&1); rc=$?
 { [ $rc = 1 ] && grep -q "the lock $LK/audit.log.lock is a symbolic link" <<<"$msg" && [ "$(cat $LK/other)" = keep ] && [ ! -e $LK/audit.log ]; } \
   && vok "write: audit_log refuses a lock that is a symbolic link" || vno "write: audit_log symlinked lock (rc=$rc)" "$msg"
 rm -f $LK/audit.log.lock; echo '{"run":"/r/a"}' > $LK/local-runs.jsonl; cp $LK/local-runs.jsonl $T/lk.before; ln -f $LK/other $LK/local-runs.jsonl.lock
-msg=$(QARGI_STATE=$LK bash -c '. lib/lib.sh; drop1() { drop=1; }; reg_rewrite drop1' 2>&1); rc=$?
+msg=$(QARGI_STATE=$LK bash -c '. "$ROOT/lib/lib.sh"; drop1() { drop=1; }; reg_rewrite drop1' 2>&1); rc=$?
 { [ $rc != 0 ] && grep -q "the lock $LK/local-runs.jsonl.lock is not a regular file of this user with one name" <<<"$msg" && [ "$(cat $LK/other)" = keep ] && cmp -s $T/lk.before $LK/local-runs.jsonl; } \
   && vok "write: reg_rewrite refuses a hard-linked lock and leaves the registry as it was" || vno "write: reg_rewrite hard-linked lock (rc=$rc, other: $(cat $LK/other))" "$msg"
 rm -f $LK/local-runs.jsonl.lock
-msg=$(QARGI_STATE=$LK bash -c '. lib/lib.sh; drop1() { drop=1; }; reg_rewrite drop1 && audit_log test:verb detail' 2>&1); rc=$?
+msg=$(QARGI_STATE=$LK bash -c '. "$ROOT/lib/lib.sh"; drop1() { drop=1; }; reg_rewrite drop1 && audit_log test:verb detail' 2>&1); rc=$?
 { [ $rc = 0 ] && [ ! -s $LK/local-runs.jsonl ] && [ "$(jq -r .verb $LK/audit.log)" = test:verb ] && [ "$(stat -c %a $LK/audit.log.lock)" = 600 ]; } \
   && vok "write: with ordinary locks reg_rewrite and audit_log write as before" || vno "write: ordinary locks (rc=$rc)" "$msg"
 # the opening of a lock (lock_open, lib/lib.sh) follows no link and never blocks: a FIFO, a symbolic link (to a file, or to nothing), a second name of another
@@ -1166,7 +1198,7 @@ msg=$(QARGI_STATE=$LK bash -c '. lib/lib.sh; drop1() { drop=1; }; reg_rewrite dr
 # alone (a locale that names the file type in another language does not matter), and again once flock holds it: a lock renamed over after it was opened is
 # refused before anything is written
 LO=$T/lo; mkdir -p $LO; echo keep > $LO/other; echo '{"n":1}' > $LO/d.json; cp $LO/d.json $T/lo.before
-held9() { timeout 20 bash -c '. lib/lib.sh; ( lock_open9 "$1"; flock 9 || exit 4; lock_ok 9 "$1"; echo "the lock was taken" )' held9 "$1" 2>&1; }
+held9() { timeout 20 bash -c '. "$ROOT/lib/lib.sh"; ( lock_open9 "$1"; flock 9 || exit 4; lock_ok 9 "$1"; echo "the lock was taken" )' held9 "$1" 2>&1; }
 for kind in fifo link dangling hardlink dir; do
   rm -rf $LO/k.lock $LO/nowhere
   case $kind in fifo) mkfifo $LO/k.lock;; link) ln -s $LO/other $LO/k.lock;; dangling) ln -s $LO/nowhere $LO/k.lock;; hardlink) ln $LO/other $LO/k.lock;; dir) mkdir $LO/k.lock;; esac
@@ -1176,20 +1208,20 @@ for kind in fifo link dangling hardlink dir; do
     && vok "write: lock_open refuses a lock that is a $kind at once, and writes or makes nothing through it" || vno "write: lock_open $kind (rc=$rc)" "$msg"
 done
 rm -rf $LO/k.lock; mkfifo $LO/d.json.lock
-msg=$(timeout 20 bash -c '. lib/lib.sh; json_update "$1" ".n = 2"' ju $LO/d.json 2>&1); rc=$?
+msg=$(timeout 20 bash -c '. "$ROOT/lib/lib.sh"; json_update "$1" ".n = 2"' ju $LO/d.json 2>&1); rc=$?
 { [ $rc = 1 ] && grep -q "the lock $LO/d.json.lock is not a regular file of this user with one name" <<<"$msg" && cmp -s $T/lo.before $LO/d.json && [ -p $LO/d.json.lock ]; } \
   && vok "write: json_update refuses a lock that is a FIFO at once, without waiting for a reader, and leaves the file as it was" || vno "write: json_update FIFO lock (rc=$rc)" "$msg"
 rm -f $LO/d.json.lock; mkfifo $LO/audit.log.lock
-msg=$(QARGI_STATE=$LO timeout 20 bash -c '. lib/lib.sh; audit_log test:verb detail' 2>&1); rc=$?
+msg=$(QARGI_STATE=$LO timeout 20 bash -c '. "$ROOT/lib/lib.sh"; audit_log test:verb detail' 2>&1); rc=$?
 { [ $rc = 1 ] && grep -q "the lock $LO/audit.log.lock is not a regular file of this user with one name" <<<"$msg" && [ ! -e $LO/audit.log ]; } \
   && vok "write: audit_log refuses a lock that is a FIFO at once and writes no line" || vno "write: audit_log FIFO lock (rc=$rc)" "$msg"
 rm -f $LO/audit.log.lock
 # a flock that runs after something renamed another file over the lock it was given: the descriptor holds the old file, the name the new one
 mkdir -p $T/flk; printf '#!/bin/sh\necho swapped > "$LOCKSWAP.new" && mv -f "$LOCKSWAP.new" "$LOCKSWAP"\nexec %s "$@"\n' "$(command -v flock)" > $T/flk/flock; chmod +x $T/flk/flock
-msg=$(LOCKSWAP=$LO/d.json.lock PATH=$T/flk:$PATH timeout 20 bash -c '. lib/lib.sh; json_update "$1" ".n = 2"' ju $LO/d.json 2>&1); rc=$?
+msg=$(LOCKSWAP=$LO/d.json.lock PATH=$T/flk:$PATH timeout 20 bash -c '. "$ROOT/lib/lib.sh"; json_update "$1" ".n = 2"' ju $LO/d.json 2>&1); rc=$?
 { [ $rc = 1 ] && grep -q "the lock $LO/d.json.lock was replaced or removed after it was opened" <<<"$msg" && cmp -s $T/lo.before $LO/d.json; } \
   && vok "write: json_update refuses a lock whose name was replaced after it was opened, and leaves the file as it was" || vno "write: json_update replaced lock (rc=$rc)" "$msg"
-msg=$(QARGI_STATE=$LO LOCKSWAP=$LO/audit.log.lock PATH=$T/flk:$PATH timeout 20 bash -c '. lib/lib.sh; audit_log test:verb detail' 2>&1); rc=$?
+msg=$(QARGI_STATE=$LO LOCKSWAP=$LO/audit.log.lock PATH=$T/flk:$PATH timeout 20 bash -c '. "$ROOT/lib/lib.sh"; audit_log test:verb detail' 2>&1); rc=$?
 { [ $rc = 1 ] && grep -q "the lock $LO/audit.log.lock was replaced or removed after it was opened" <<<"$msg" && [ ! -e $LO/audit.log ]; } \
   && vok "write: audit_log refuses a lock whose name was replaced after it was opened and writes no line" || vno "write: audit_log replaced lock (rc=$rc)" "$msg"
 rm -f $LO/d.json.lock $LO/audit.log.lock
@@ -1199,9 +1231,9 @@ else
   mkdir -p $T/lstat; printf '#!/usr/bin/env bash\nset -o pipefail\n%s "$@" | sed "s/regular empty file/leere reguläre Datei/; s/regular file/reguläre Datei/"\n' "$(command -v stat)" > $T/lstat/stat; chmod +x $T/lstat/stat
   loc=(env "PATH=$T/lstat:$PATH"); where="a stat that names the file type in German"
 fi
-msg=$("${loc[@]}" bash -c '. lib/lib.sh; json_update "$1" ".n = 3"' ju $LO/d.json 2>&1); rc=$?
+msg=$("${loc[@]}" bash -c '. "$ROOT/lib/lib.sh"; json_update "$1" ".n = 3"' ju $LO/d.json 2>&1); rc=$?
 { [ $rc = 0 ] && [ "$(jq .n $LO/d.json)" = 3 ]; } && vok "write: json_update takes a valid lock under $where" || vno "write: json_update under $where (rc=$rc)" "$msg"
-msg=$(QARGI_STATE=$LO "${loc[@]}" bash -c '. lib/lib.sh; audit_log test:verb detail' 2>&1); rc=$?
+msg=$(QARGI_STATE=$LO "${loc[@]}" bash -c '. "$ROOT/lib/lib.sh"; audit_log test:verb detail' 2>&1); rc=$?
 { [ $rc = 0 ] && [ "$(jq -r .verb $LO/audit.log)" = test:verb ]; } && vok "write: audit_log takes a valid lock under $where" || vno "write: audit_log under $where (rc=$rc)" "$msg"
 # a file that is a symbolic link (answers kept as a template elsewhere): the write replaces the link itself, the named entry, as the rename always did, and
 # the file it pointed at stays byte for byte
@@ -1245,11 +1277,11 @@ chmod 600 $T/c/instances.json
 # a launcher upgrade is no change: the entry holds the hash of the declaration alone, so a raised LAUNCHER_VERSION refuses nothing. The hash stored (written
 # under version 1) must equal the hash the raised launcher computes for that declaration, while the id, which does carry the version, differs: so the case
 # fails if the hash ever takes the version in, which the comparison of the answers alone (it recomputes the stored side) would not show
-rm -rf "$T/lib3"; cp -r lib "$T/lib3"; sed -i 's/^LAUNCHER_VERSION = 1 /LAUNCHER_VERSION = 7 /' "$T/lib3/suite_env.py"
+rm -rf "$T/lib3"; cp -r "$ROOT/lib" "$T/lib3"; sed -i 's/^LAUNCHER_VERSION = 1 /LAUNCHER_VERSION = 7 /' "$T/lib3/suite_env.py"
 grep -q '^LAUNCHER_VERSION = 7 ' "$T/lib3/suite_env.py" || vno "could not raise LAUNCHER_VERSION in the copy"
 vd=$(jq -c .projects.vdemo.declared "$VST"); [ -n "$vd" ] && [ "$vd" != null ] || vno "no entry of vdemo to compare" "$vd"
-{ [ "$(jq -r .projects.vdemo.decl "$VST")" = "$(python3 -I "$T/lib3/suite_env.py" hash "$vd")" ] && [ "$(python3 -I lib/suite_env.py hash "$vd")" = "$(python3 -I "$T/lib3/suite_env.py" hash "$vd")" ] \
-  && [ "$(python3 -I lib/suite_env.py id "$vd")" != "$(python3 -I "$T/lib3/suite_env.py" id "$vd")" ]; } \
+{ [ "$(jq -r .projects.vdemo.decl "$VST")" = "$(python3 -I "$T/lib3/suite_env.py" hash "$vd")" ] && [ "$(python3 -I "$ROOT/lib/suite_env.py" hash "$vd")" = "$(python3 -I "$T/lib3/suite_env.py" hash "$vd")" ] \
+  && [ "$(python3 -I "$ROOT/lib/suite_env.py" id "$vd")" != "$(python3 -I "$T/lib3/suite_env.py" id "$vd")" ]; } \
   && vok "the stored hash is the one a raised LAUNCHER_VERSION computes, and the id is not" || vno "the hash depends on LAUNCHER_VERSION (stored $(jq -r .projects.vdemo.decl "$VST"))"
 cp "$T/c/projects/vdemo.json" $T/before.json
 msg=$(cd "$T" && "$T/lib3/project.sh" init vdemo --answers $T/g.json --force 2>&1); rc=$?
@@ -1319,12 +1351,16 @@ msg=$(timeout 60 $DA project init vlock2 --answers $T/vlock2.json 2>&1); rc=$?
 : > "$T/lk.release"; wait "$hp"; rc=0; wait "$ip" || rc=$?
 { [ $rc = 0 ] && [ "$(vent vlock | jq -r .fds)" = ci-like ]; } && vok "and the waiting init goes through once the lock is free" || vno "init after the lock was free (rc=$rc)" "$(cat "$T/lk.out")"
 
+fi
+if part link; then
+mkdir -p "$T/c/projects"
+
 # --- project link | unlink: skills, agents and memory, linked from ~/.qargi into the checkout and the runtime's memory directory
 # One plan and one token for the lot; a worktree gets its links by running the verb inside it; nothing records the worktrees. A member's run
 # never applies, so work from the temporary directory (this test may itself run in one).
-DA=$PWD/bin/qargi
+DA=$ROOT/bin/qargi
 # shellcheck source=fixtures.sh
-. tests/fixtures.sh
+. "$ROOT/tests/fixtures.sh"
 cd "$T" || exit 1
 G="git -c user.name=t -c user.email=t@example.net"
 snap() { find "$@" \( -type l -printf 'L %p -> %l\n' \) -o \( -type f -printf 'F %p\n' \) -o \( -type d -printf 'D %p\n' \) 2>/dev/null | sort | sha256sum
@@ -1495,4 +1531,39 @@ out=$(BASH_ENV=$T/reap.sh $DA project remove rmw --plan "$tok" --approved "retir
   && [ -z "$(find "$T/c" -maxdepth 1 -name 'agents.json.tmp*')" ]; } \
   && ok "project remove: a shell that has lost the status of a reader that ended early still removes the members' entries, every other line of agents.json written back byte for byte" \
   || no "project remove, reaped reader: rc=$rc $out; $(cmp "$T/agents.without" "$T/c/agents.json" 2>&1)"
+
+# --- a repository without a remote: stored without --url, and refused by what needs a URL before anything outside is asked
+NR=$T/norem; git init -q -b main "$NR"; $G -C "$NR" commit -q --allow-empty -m one
+tok=$($DA project attach "$NR" --name norem --methodology plain --provider-local fakelink | tokp)
+out=$($DA project attach "$NR" --name norem --methodology plain --provider-local fakelink --plan "$tok" --approved test 2>&1); rc=$?
+{ [ $rc = 0 ] && [ "$(jq -c .repo.url "$T/c/projects/norem.json")" = '""' ] && $DA project validate norem >/dev/null 2>&1; } \
+  && ok "attach stores a repository that has no origin without --url, and the project is valid" || no "attach without origin: rc=$rc $out"
+mkdir -p "$T/noant"; printf '#!/bin/sh\necho called >> %q\nexit 1\n' "$T/ant.called" > "$T/noant/ant"; cp "$T/noant/ant" "$T/noant/gh"; chmod 755 "$T/noant/ant" "$T/noant/gh"
+nourl() { # VERB ARG...
+  local v=$1 out rc; shift
+  out=$(cd "$T" && PATH=$T/noant:$PATH $DA "$@" 2>&1); rc=$?
+  { [ $rc = 1 ] && grep -qF "[project-no-url]" <<<"$out" && grep -qF "$v needs the URL" <<<"$out" && grep -qF "qargi project set norem repo.url URL" <<<"$out" && [ ! -e "$T/ant.called" ]; } \
+    && ok "without a URL $v is refused, and names the answer to set" || no "no url, $v: rc=$rc $out"
+}
+nourl "provision plan" provision plan norem-build
+nourl "provision apply" provision apply norem-build --asked "use norem-build" --plan x --approved test
+nourl send send norem-build "do it" --label one --asked "use norem-build"
+nourl start start norem-build --asked "use norem-build"
+nourl "credential check" credential check norem
+echo y > "$T/tty.in"; : > "$T/tty.out"
+QARGI_TTY_IN=$T/tty.in QARGI_TTY_OUT=$T/tty.out nourl "lead grant" lead grant norem
+[ ! -s "$T/tty.out" ] && ok "and lead grant put no question first" || no "lead grant asked: $(cat "$T/tty.out")"
+# instances init learns the project from the deployment's name, so it reads that one record first: the stub answers it, and records every call
+mkdir -p "$T/depant"; printf '#!/bin/sh\necho "$*" >> %q\ncase $* in "auth status") ;; *"deployments retrieve"*) echo %q;; *) exit 1;; esac\n' "$T/dep.log" '{"id": "depl_x", "name": "norem-build", "archived_at": null}' > "$T/depant/ant"; chmod 755 "$T/depant/ant"
+cp "$T/c/instances.json" "$T/inst.before"
+out=$(cd "$T" && PATH=$T/depant:$PATH $DA instances init --location cloud --deployment depl_x --asked "use norem-build" 2>&1); rc=$?
+{ [ $rc = 1 ] && grep -qF "[project-no-url]" <<<"$out" && grep -qF "instances init needs the URL" <<<"$out" && [ "$(grep -vc 'auth status\|deployments retrieve' "$T/dep.log")" = 0 ] && cmp -s "$T/inst.before" "$T/c/instances.json"; } \
+  && ok "instances init is refused after the read of the deployment: nothing registered, nothing else called" || no "instances init: rc=$rc $out; $(cat "$T/dep.log")"
+out=$($DA project set norem models.provider.cloud claude-platform 2>&1); rc=$?
+{ [ $rc != 0 ] && grep -q "repo.url is required while the project has a cloud runtime (claude-platform)" <<<"$out" && ! jq -e .models.provider.cloud "$T/c/projects/norem.json" >/dev/null; } \
+  && ok "a cloud runtime cannot be set while the project has no URL" || no "cloud without url: rc=$rc $out"
+$DA project set norem repo.url https://github.com/example/norem >/dev/null 2>&1 && $DA project set norem models.provider.cloud claude-platform >/dev/null 2>&1 || no "setup: a URL, then the cloud runtime"
+out=$($DA project set norem repo.url '""' 2>&1); rc=$?
+{ [ $rc != 0 ] && [ "$(jq -r .repo.url "$T/c/projects/norem.json")" = https://github.com/example/norem ]; } && ok "nor can the URL be taken away while it has one" || no "url taken away: rc=$rc $out"
+fi
 exit $fail

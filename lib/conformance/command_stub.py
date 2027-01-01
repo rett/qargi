@@ -1,29 +1,13 @@
 #!/usr/bin/env python3
-"""The command the conformance suite (lib/conformance/run.sh, cases 12 to 15) has a run of a command runtime start in place of its client.
+"""The command the conformance suite (lib/conformance/run.sh) has a run of a command runtime start in place of its client; it reaches no vendor.
 
-A run starts a native program only (lib/runtime_exec.py), so the suite's scratch project pins the real python3 as the runtime's program and a
-copy of this file as its script (models.runtime_exec.local.RUNTIME: program, script and the flag -I), as qargi provider accept RUNTIME --surface
-local --executable PATH --script PATH --flag -I stores it. The run starts `python3 -I COPY ARGS...` in the member box, where the suite's
-directory is hidden: the copy, command.json beside it and the stub directory it names lie in a directory the project lists in
-sandbox.member.binds (read only in the box), and what this file records goes to the run's TMP (TMPDIR, read and write in the box), in
-TMPDIR/conformance/, where the suite reads it back after the run:
-  cmd.env     the environment the command got, one NAME=VALUE line each
-  cmd.home    the names of the links of the run home (the directory the variable command.json names as "home_env" holds), one a line
-  cmd.copies  the names of the regular files there that are no links, one a line
-  cmd.sent    for each private link of the definition (command.json "private": [[NAME, [PATH...]]]), NAME ok, NAME leak (a path the definition
-              sets still holds the sentinel: no placeholder was put in) or NAME unreadable, appended at each start (a run that asks the
-              client its version first starts it twice)
-  cmd.cfg     a copy of the run's configuration file as the command finds it in its run home (command.json "config"), when it is there
-  cmd.log     the stub's own log of its calls (QARGI_STUB_LOG, see tests/providers/lib/stub.py)
-Then it runs the stub (command.json "stub") with the same arguments, standard input and output; the stub replays the fixtures beside it.
-Stdlib only; run isolated (python3 -I). It reaches no vendor."""
+It runs in the member box as `python3 -I COPY ARGS...`: it records what it got in TMPDIR/conformance/cmd.*, then runs the stub that command.json names."""
 import json
 import os
 import sys
 
 
 def check_private(path, sent, sets):
-    """ok, leak or unreadable: does a path of the JSON object at path, of the dotted paths sets, still hold sent?"""
     try:
         with open(path, encoding="utf-8") as f:
             doc = json.load(f)

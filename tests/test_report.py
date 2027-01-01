@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 """qargi report: the figures from a fixture tracker and fixture local run directories. Offline; no cloud, no real state.
 Run: python3 tests/test_report.py"""
-import hermetic  # noqa: F401  (first: scrubs the caller's environment)
+import hermetic  # first: scrubs the caller's environment
 import json, os, subprocess, sys, tempfile, unittest
 from datetime import datetime, timedelta, timezone
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BIN = os.path.join(ROOT, "bin", "qargi")
 sys.path.insert(0, os.path.join(ROOT, "lib"))
-import report as R  # noqa: E402
+import report as R
 
 NOW = datetime(2026, 10, 30, 12, 0, 0, tzinfo=timezone.utc)
 SECRET = "SECRET-NOTE-AND-REQUEST"
@@ -78,7 +78,7 @@ class Pure(unittest.TestCase):
 
     def test_an_interrupted_session_is_not_counted_as_finished(self):
         t = tracker()
-        t["s5"]["interrupt_sent_at"] = ts(15)       # fresh-review ended with end_turn, but after a qargi stop
+        t["s5"]["interrupt_sent_at"] = ts(15)  # fresh-review ended with end_turn, but after a qargi stop
         rep = R.summarize(t, NOW)
         i = rep["total"]["idle"]
         self.assertEqual((i["finished"], i["stopped_by_qargi"]), (1, 1))
@@ -205,7 +205,7 @@ class Local(unittest.TestCase):
         busy = make_run(self.root, "qargi.busy", 2, None, "l", "from-registry")
         self.register(busy, "from-registry", 10)
         self.register(os.path.join(self.root, "qargi.gone"), "gone-job", 500)
-        out = self.report().stdout      # no --runs-root: only the registry
+        out = self.report().stdout  # no --runs-root: only the registry
         self.assertIn("from-registry", out)
         self.assertIn("directory gone 1", out)
         self.assertIn("started 10m ago", out)
@@ -273,7 +273,7 @@ class Local(unittest.TestCase):
         repo = os.path.join(self.t, "repo")
         subprocess.run(["git", "init", "-q", "-b", "main", repo], check=True)
         subprocess.run(["git", "-C", repo, "-c", "user.name=t", "-c", "user.email=t@example.net", "commit", "-q", "--allow-empty", "-m", "one"], check=True)
-        p = subprocess.run([BIN, "local", "prepare", "--repo", repo, "--base", "main", "--slug", "live-job", "--scratch", self.root],
+        p = subprocess.run([BIN, "local", "prepare", "--done", "true", "--repo", repo, "--base", "main", "--slug", "live-job", "--scratch", self.root],
                            capture_output=True, text=True, env=self.env, stdin=subprocess.DEVNULL)
         self.assertEqual(p.returncode, 0, p.stderr)
         out = self.report().stdout

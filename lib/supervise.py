@@ -1,42 +1,22 @@
 #!/usr/bin/env python3
-"""qargi supervise: find stalled agent runs and say so. Hooks only record; one idempotent tick is the only actor.
-
-  supervise.py hook-event VERB        a Claude Code hook (stdin: its JSON): append one small line to
-                                      $QARGI_STATE/run-events/<agent_id>.jsonl. No content is read or stored (ids,
-                                      timestamps, the tool NAME and a hash of its input; never a command, a message
-                                      or an error text). Always exits 0, quickly, even on malformed input.
-  supervise.py tick [--now ISO] [--json]
-  supervise.py status [--now ISO] [--json]
-  supervise.py delivered KEY [--now ISO]            the coordinating session delivered the prepared nudge of a local run
-  supervise.py nudge-check SID [--now ISO]          caps for a cloud nudge (prints JSON; sends nothing)
-  supervise.py nudge-record SID [--now ISO]         count a cloud nudge that supervise.sh sent
-  supervise.py hooks [--qargi COMMAND]              print the settings.json hook snippet (never writes a file)
-
-The tick folds the per-run event files and the tracker (sessions.json) and the local-run registry (local-runs.jsonl)
-into runs.json (the only writer, under a lock), classifies every unfinished run, and acts ONLY by printing
-`QARGI SUPERVISE <class> <run> <next-action>` lines, appending to supervisor.log and audit.log (origin supervisor), and
-PREPARING a nudge in nudges.jsonl (the exact fixed template and the target). It never sends anything. A nudge counts
-once it is delivered: the coordinating session delivers a local one (`delivered`), the owner sends a cloud one with
-`qargi supervise nudge SID --asked ...`. The numbers are data in supervise-defaults.json; the safety caps are also
-enforced here (at most 2 nudges, cooldown of at least 10 minutes), so the data cannot loosen them.
-
-Standing permission (extension point, default off): `standing_permission` in the defaults file is read by
-standing_permission() below and is False for every key today. A future owner decision can let the tick send a cloud
-nudge itself by checking it in tick_nudge(); nothing sends automatically now."""
+"""qargi supervise: find stalled agent runs and say so. Hooks only record; one idempotent tick is the only actor, and it prepares a nudge but never sends one.
+supervise.py hook-event VERB (stdin: the hook's JSON; always exit 0; ids, times and a hash, never content) | tick | status [--now ISO] [--json] |
+delivered KEY | nudge-check SID | nudge-record SID [--now ISO] | hooks [--qargi COMMAND]
+The numbers are in supervise-defaults.json; the safety caps are enforced here, so the data cannot loosen them."""
 import fcntl, hashlib, json, os, re, signal, sys, time
 from datetime import datetime, timezone, timedelta
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-import paths as P  # noqa: E402  where the data lives
-import procenv as PE  # noqa: E402  the audit line
+import paths as P
+import procenv as PE
 STATE = P.state()
 DEFAULTS = os.environ.get("QARGI_SUPERVISE_DEFAULTS") or os.path.join(HERE, "supervise-defaults.json")
 
 EVENTS = {"subagent-start": "start", "subagent-stop": "stop", "tool-use": "tool", "tool-failure": "fail",
           "notification": "notify", "stop-failure": "stopfail", "pre-compact": "compact"}
-HARD_MAX_NUDGES = 2          # the design's cap; the data may lower it, never raise it
-HARD_COOLDOWN = 600          # seconds; at least 10 minutes between two nudges
+HARD_MAX_NUDGES = 2          # the data may lower it, never raise it
+HARD_COOLDOWN = 600          # seconds between two nudges
 ALERT = {"waiting", "stop_failure", "ended_no_manifest", "interim_overdue", "looping", "suspected_dead",
          "requires_action", "budget_reached", "stale_running", "idle_awaiting_review", "terminated"}
 NUDGEABLE = {"interim_overdue", "looping", "suspected_dead", "stale_running"}
@@ -75,7 +55,7 @@ def load_defaults():
 
 
 def cfg(d, ability, section, key):
-    """A threshold: the defaults, then per_ability overrides, then the floors the code insists on."""
+    """The defaults, then per_ability overrides, then the floors the code insists on."""
     v = ((d.get("per_ability") or {}).get(ability or "", {}).get(section) or {}).get(key)
     if v is None:
         v = d[section][key]
@@ -88,11 +68,9 @@ def cfg(d, ability, section, key):
 
 
 def standing_permission(d, key):
-    """Extension point: may the tick itself send a nudge to this run? Always False now (default off)."""
+    """Extension point: always False now, so the tick never sends anything itself."""
     return False
 
-
-# ---------------------------------------------------------------- hooks
 
 def run_dir(path):
     p = os.path.realpath(path) if isinstance(path, str) and path else ""
@@ -104,7 +82,7 @@ def run_dir(path):
 
 
 def hook_event(verb):
-    """Never raises, never blocks, always returns normally (the caller exits 0)."""
+    """Never raises, never blocks: the caller exits 0."""
     try:
         signal.signal(signal.SIGALRM, lambda *a: os._exit(0))
         signal.alarm(4)
@@ -157,8 +135,6 @@ def hook_event(verb):
     except BaseException:
         pass
 
-
-# ---------------------------------------------------------------- files
 
 def read_json(path, default):
     try:
@@ -224,7 +200,7 @@ def fold_event(r, e, wait_types):
             r["last_tool_digest"], r["repeat_count"] = e.get("dg"), 1
         if k == "fail":
             r["failures"] += 1
-        # a tool call after a wait, a stop failure or a stop: the ask was answered, the run went on
+        # a tool call after a wait or a stop: the ask was answered, the run went on
         if r["waiting_on"] and t > (r["waiting_since"] or ""):
             r["waiting_on"] = r["waiting_since"] = None
         if r["stop_failure"] and t > (r["stop_failure_at"] or ""):
@@ -246,7 +222,7 @@ def fold_event(r, e, wait_types):
 
 
 def fold_files(st, rows, wait_types):
-    """Fold the new complete lines of every per-run file; st['offsets'] remembers how far each file was read."""
+    """st['offsets'] remembers how far each file was read."""
     d = os.path.join(STATE, "run-events")
     try:
         names = sorted(os.listdir(d), key=lambda n: (n.startswith("run-"), n))   # agent files first
@@ -284,7 +260,7 @@ def fold_files(st, rows, wait_types):
                     rows[key]["agent_id"] = key
                     rows[key]["run_id"] = os.path.basename(e["run"]) if e.get("run") else key
                 fold_event(rows[key], e, wait_types)
-            else:   # an event of the run's own session: apply it to the newest unfinished agent of that run
+            else:   # an event of the run's own session: apply it to the agent of that run that started last
                 cand = [k for k, r in rows.items() if r["kind"] == "local" and r["run"] == e.get("run") and r["agent_id"]]
                 if cand:
                     key = max(cand, key=lambda k: rows[k]["started_at"] or "")
@@ -297,8 +273,7 @@ def fold_files(st, rows, wait_types):
 
 
 def join_local(rows, now, d):
-    """Join local-runs.jsonl (from local prepare) by run directory; a registered run no agent reported on gets a row of
-    its own (key local-<dir>), dropped once a real agent row appears for the same directory."""
+    """By run directory. A run no agent reported on gets a row of its own (key local-<dir>), dropped once an agent row appears for the directory."""
     window = timedelta(days=int(d["registry_window_days"]))
     reg = {}
     for e in read_json_lines(os.path.join(STATE, "local-runs.jsonl")):
@@ -379,8 +354,6 @@ def refresh_local(r):
         r["end_kind"] = None
 
 
-# ---------------------------------------------------------------- classification
-
 def classify_local(r, now, d):
     ab = r["ability"]
     if r["manifest_present"]:
@@ -448,10 +421,8 @@ def next_action(cls, detail, kind):
             "stale_running": "refresh-then-nudge", "idle_awaiting_review": "collect-and-review", "terminated": "collect-what-exists"}.get(cls, "none")
 
 
-# ---------------------------------------------------------------- nudges
-
 def nudge_state(key, lines=None):
-    """From nudges.jsonl (the source of truth): delivered count, last delivery, the outstanding prepared nudge."""
+    """nudges.jsonl is the source of truth."""
     lines = read_lines(os.path.join(STATE, "nudges.jsonl")) if lines is None else lines
     prepared, closed, delivered = {}, set(), []
     for e in lines:
@@ -469,7 +440,7 @@ def nudge_state(key, lines=None):
 
 
 def gate(ns, now, d, ability, waiting, budget_block=None):
-    """Why a nudge is not allowed now (a string), or None."""
+    """The reason, or None."""
     if waiting:
         return "the run waits on an approval or an answer; a nudge is never an approval and never interrupts one"
     if budget_block:
@@ -503,8 +474,6 @@ def cloud_instruction(sid, ns, d, text):
             "    qargi supervise nudge %s --asked \"<your words>\"" % sid,
             "    " + text]
 
-
-# ---------------------------------------------------------------- tick
 
 class Lock:
     def __init__(self, path):
@@ -587,8 +556,7 @@ def tick(now, d):
 
 
 def tick_nudge(key, r, cls, ns, now, nowi, d, t, out, prepared):
-    """Prepare (never send) the next nudge of a stalled run, or cancel one that is no longer needed; after the nudges
-    are used up and the run is still stalled, say once that it is time to salvage."""
+    """Prepares, never sends; cancels one that is no longer needed. When the nudges are used up it says once that it is time to salvage."""
     path = os.path.join(STATE, "nudges.jsonl")
     ab = r["ability"]
     if cls not in NUDGEABLE:
@@ -615,7 +583,7 @@ def tick_nudge(key, r, cls, ns, now, nowi, d, t, out, prepared):
             r["salvage_announced"] = True
         return
     if standing_permission(d, key):
-        pass            # extension point: a future standing permission may send a cloud nudge here; off today
+        pass            # extension point: a standing permission may send a cloud nudge here
     text = template(d)
     n = ns["delivered"] + 1
     entry = {"type": "prepared", "id": "%s#%d" % (key, n), "key": key, "kind": r["kind"], "class": cls, "target": key,
@@ -628,8 +596,6 @@ def tick_nudge(key, r, cls, ns, now, nowi, d, t, out, prepared):
     append_line(os.path.join(STATE, "supervisor.log"), "%s %s (%s nudge %d)" % (nowi, line, r["kind"], n))
     prepared.append(entry)
 
-
-# ---------------------------------------------------------------- verbs
 
 def parse_args(argv, flags):
     """flags: {name: takes_value}. Returns (positional, {name: value})."""
@@ -772,11 +738,16 @@ def cmd_nudge_record(argv):
     return 0
 
 
+HOOKS_RUNTIME = "claude-code"
+
+
 def hooks_snippet(qargi="qargi"):
-    spec = [("SubagentStart", "subagent-start"), ("SubagentStop", "subagent-stop"), ("PostToolUse", "tool-use"),
-            ("PostToolUseFailure", "tool-failure"), ("Notification", "notification"), ("StopFailure", "stop-failure"),
-            ("PreCompact", "pre-compact")]
-    return {"hooks": {ev: [{"hooks": [{"type": "command", "command": "%s hook %s" % (qargi, verb), "timeout": 5}]}] for ev, verb in spec}}
+    import provider
+    try:
+        events = provider.lead_session_of(HOOKS_RUNTIME)["run_events"]
+    except (provider.ProviderError, KeyError) as e:
+        raise ValueError("the run events of %s cannot be read from its definition: %s" % (HOOKS_RUNTIME, e))
+    return {"hooks": {e["event"]: [{"hooks": [{"type": "command", "command": "%s hook %s" % (qargi, e["verb"]), "timeout": e["timeout"]}]}] for e in events}}
 
 
 def cmd_hooks(argv):

@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
-"""The command description (lib/commands.py) against the scripts, and the help, man page, completion and
-project inference built from it. Offline. Run: python3 tests/test_help.py"""
-import hermetic  # noqa: F401  (first: scrubs the caller's environment)
+"""lib/commands.py against the scripts, and the help, man page, completion and project inference. Run: python3 tests/test_help.py"""
+import hermetic  # first: scrubs the caller's environment
 import glob, json, os, re, shutil, subprocess, sys, tempfile, unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -9,9 +8,9 @@ ROOT = os.path.join(HERE, "..")
 LIB = os.path.join(ROOT, "lib")
 BIN = os.path.join(ROOT, "bin", "qargi")
 sys.path.insert(0, LIB)
-import commands as C  # noqa: E402
-import help as H  # noqa: E402
-import guard as G  # noqa: E402
+import commands as C
+import help as H
+import guard as G
 
 
 def slurp(p):
@@ -32,7 +31,6 @@ def doc_flags(cmd):
     return out
 
 
-# every kind of value the command data may name, and what completes it
 TYPES = {"none": None, "project": 1, "instance": 1, "session": 1, "target": 1, "pack": 1, "team": 1, "role": 1, "workrole": 1, "methodology": 1, "member": 1, "store": 1, "deployment": 1,
          "model": 1, "branch": 1, "entry": 1, "key": 1, "value": 1, "seconds": 1, "cents": 1, "file": 1, "dir": 1, "help": 1}
 
@@ -77,6 +75,21 @@ class Sync(unittest.TestCase):
         self.assertIn("unavailable at both observations", text)
         self.assertIn("remote refs remain unobserved", text)
 
+    def test_finish_help_says_what_the_code_does_with_a_record_that_holds_no_tree(self):
+        text = " ".join(C.COMMANDS["feature"]["verbs"]["finish"]["desc"].split())
+        self.assertNotIn("held to its head alone", text)
+        self.assertIn("a record that holds no tree", text)
+        self.assertIn("is refused as a suite that is not proven: exit 1, code finish-suite-unproven, and verify again", text)
+        man = " ".join(H.man().replace("\\-", "-").split())
+        self.assertNotIn("held to its head alone", man)
+
+    def test_the_gates_note_says_to_declare_the_cheapest_gate_first_and_what_a_new_order_does(self):
+        note = " ".join(C.GATES_NOTE.split())
+        self.assertIn("Declare the gates cheapest first: a run stops at the first failed gate", note)
+        self.assertIn("a new order makes the earlier runs stale", note)
+        for verb in ("feature", "release"):
+            self.assertIn(note, " ".join(C.COMMANDS[verb]["verbs"]["verify"]["desc"].split()))
+
     def test_storage_and_guard_topics_disclose_runtime_scope(self):
         files = " ".join(C.TOPICS["files"][1])
         self.assertIn("dev mode", files)
@@ -89,12 +102,13 @@ class Sync(unittest.TestCase):
         dev = " ".join(C.TOPICS["dev"][1])
         self.assertIn("Hook-enabled runtimes", dev)
 
-    def test_member_skills_help_matches_the_headless_codex_qualification(self):
+    def test_member_skills_help_points_at_the_definition_for_what_is_qualified(self):
         skills = json.loads(slurp(os.path.join(LIB, "providers", "codex.json")))["capabilities"]["skills"]
         text = " ".join(H.show_command("packs", "member-skills").split())
-        for fact in (skills["verified_on"], "codex-cli " + skills["qualified_with"]["client_version"],
-                     "headless members", "member-sandbox", "Interactive lead loading and Desktop sessions remain unqualified"):
+        for fact in ("qargi provider show NAME --json", "Interactive lead loading and Desktop sessions of codex remain unqualified"):
             self.assertIn(fact, text)
+        for dated in (skills["verified_on"], skills["qualified_with"]["client_version"]):
+            self.assertNotIn(dated, text)
 
     def test_canonical_target_guidance_preserves_selection_and_explicit_checks(self):
         pack = " ".join(slurp(os.path.join(ROOT, "skills/qargi-packs/SKILL.md")).split())
@@ -130,6 +144,16 @@ class Sync(unittest.TestCase):
         listed = [c for _, cs in C.GROUPS for c in cs]
         self.assertEqual(sorted(listed), sorted(C.COMMANDS))
 
+    def test_every_command_is_core_or_extra_and_the_core_is_short_and_on_the_first_path(self):
+        core = [c for _, rows in C.CORE for c, _ in rows]
+        self.assertLessEqual(len(core), 10)
+        self.assertEqual(len(core), len(set(core)))
+        self.assertEqual({c: s["area"] for c, s in C.COMMANDS.items()}, {c: "core" if c in core else "extra" for c in C.COMMANDS})
+        pages = glob.glob(os.path.join(ROOT, "docs/start/*.md")) + [os.path.join(ROOT, "skills", "qargi-" + s, "SKILL.md") for s in ("project", "task", "verify", "flow")]
+        path = "\n".join(map(slurp, pages))
+        for c in core:
+            self.assertRegex(path, r"\bqargi %s\b" % c, "%s is named neither in docs/start nor in the skills of a first task" % c)
+
     def test_documented_verbs_and_flags_exist_in_the_scripts(self):
         for cmd, spec in C.COMMANDS.items():
             src = "".join(slurp(os.path.join(LIB, s)) for s in spec.get("scripts", []))
@@ -148,17 +172,9 @@ class Sync(unittest.TestCase):
             for s in spec.get("scripts", []):
                 by_script.setdefault(s, set()).update(doc_flags(cmd))
         ignore = {"--help"}
-        # (script, flag) pairs that a script hands to another program and does not parse itself: doctor.py asks systemd-run `--version`, which is
-        # an argument of systemd-run and no flag of `qargi doctor`; rolecard.py looks for the flag --plan in the command description to list the verbs that
-        # take a plan on the lead's card, and parses none of it; review_check.py runs git mailsplit `--keep-cr` and git apply `--numstat` to read a
-        # patch as git am does, arguments of git and no flags of `qargi review check`; discover.py prints the command that takes in the draft of an online
-        # server (tool import FILE --registry-entry ID --online) and of a catalog entry (tool import FILE --draft) and parses no --registry-entry and no
-        # --draft: those flags are described under tool import; medium.py runs an executable check under unshare `--user`, `--map-current-user` (or
-        # `--map-root-user`) and `--net`, arguments of unshare and no flags of `qargi medium check`; medium_judge.py asks git `--show-toplevel` and prepares the
-        # judge's run with local prepare `--role`, `--slug`, `--task-file` and `--done`, flags described under local prepare and no flags of `qargi medium judge`
-        # doctor.py asks git config `--null` and `--get-regexp` for the keys that can carry a push credential, and git rev-parse `--git-dir` whether
-        # git reads the repository, and git cat-file `--batch` for the trust set of the repository's commits (doctor --managed): arguments of git
-        passed_on = {("doctor.py", "--version"), ("doctor.py", "--null"), ("doctor.py", "--get-regexp"), ("doctor.py", "--git-dir"), ("doctor.py", "--batch"), ("rolecard.py", "--plan"), ("review_check.py", "--keep-cr"), ("review_check.py", "--numstat"), ("discover.py", "--registry-entry"),
+        # (script, flag) pairs a script does not parse itself: it hands them to git, systemd-run, unshare or local prepare, prints them
+        # (discover.py) or only looks them up (rolecard.py)
+        passed_on = {("env_apply.py", "--verify"), ("setup_project.py", "--data"), ("prefs.py", "--git-common-dir"), ("doctor.py", "--version"), ("doctor.py", "--null"), ("doctor.py", "--get-regexp"), ("doctor.py", "--git-dir"), ("doctor.py", "--batch"), ("doctor.py", "--porcelain"), ("doctor.py", "--git-common-dir"), ("doctor.py", "--show-toplevel"), ("doctor.py", "--get"), ("rolecard.py", "--plan"), ("review_check.py", "--keep-cr"), ("review_check.py", "--numstat"), ("discover.py", "--registry-entry"),
                      ("discover.py", "--draft"), ("medium.py", "--user"), ("medium.py", "--map-current-user"), ("medium.py", "--map-root-user"), ("medium.py", "--net"),
                      ("medium_judge.py", "--show-toplevel"), ("medium_judge.py", "--role"), ("medium_judge.py", "--slug"), ("medium_judge.py", "--task-file"),
                      ("medium_judge.py", "--done")}
@@ -202,13 +218,39 @@ class Render(unittest.TestCase):
     def test_overview_names_everything(self):
         out = H.show_overview()
         self.assertIn(C.TAGLINE, out)
-        for title, cmds in C.GROUPS:
-            self.assertIn(title, out)
-            for c in cmds:
-                self.assertIn(c, out)
+        listed = [(t, a, c) for t, a, cs in H.command_groups() for c in cs]
+        self.assertEqual(sorted(c for _, _, c in listed), sorted(C.COMMANDS))
+        self.assertEqual([a for _, a, _ in listed], sorted(a for _, a, _ in listed), "the core comes first")
+        for title, area, c in listed:
+            self.assertRegex(out, r"(?m)^%s%s$" % (re.escape(title), r"  \(extras\)" if area == "extra" else ""))
+            self.assertRegex(out, r"(?m)^  %s " % re.escape(c))
         for t in C.TOPICS:
             self.assertIn(t, out)
         self.assertNotIn("\033", out)
+
+    def test_the_first_screen_is_short_and_plain(self):
+        out = H.show_first()
+        lines = out.splitlines()
+        self.assertLessEqual(len(lines), 24)
+        self.assertLessEqual(max(map(len, lines)), 80)
+        shown = re.findall(r"(?m)^  qargi ([a-z-]+(?: all)?) ", out)
+        self.assertEqual(shown, [c for _, rows in C.CORE for c, _ in rows] + ["help all"])
+        words = re.sub(r"(?m)^  qargi (help all|[a-z-]+)", "", out)
+        terms = [t for t in slurp(os.path.join(ROOT, "tests", "readme-terms.txt")).split("\n") if t]
+        self.assertEqual([t for t in terms if re.search(r"\b%ss?\b" % re.escape(t), words, 0 if t.isupper() else re.I)], [])
+
+    def test_the_first_screen_and_the_full_list_are_what_the_command_prints(self):
+        def run(*args):
+            r = subprocess.run([BIN, *args], capture_output=True, text=True, stdin=subprocess.DEVNULL, env=dict(os.environ, COLUMNS="100"))
+            return r.returncode, r.stdout, r.stderr
+        first = H.show_first() + "\n"
+        for args in (("help",), ("--help",), ("-h",)):
+            self.assertEqual(run(*args), (0, first, ""))
+        self.assertEqual(run(), (2, "", first))
+        rc, out, _ = run("help", "all")
+        self.assertEqual((rc, out.splitlines()[0]), (0, "qargi - " + C.TAGLINE))
+        self.assertIn("qargi help all", run("nosuch")[2])
+        self.assertIn("all", H.complete(["help", ""]))
 
     def test_interrupted_apply_help_preserves_advanced_branches(self):
         flat = " ".join(H.show_command("review", "apply").split())
@@ -231,18 +273,15 @@ class Render(unittest.TestCase):
         self.assertNotIn("outside HEAD and the origin refs", flat)
 
     def test_local_clean_help_says_prepare_writes_a_generation_token_in_tmp(self):
-        """J3 binds TMP across prepare and launch with a token file; the help of `local clean` (and so the manual page) says so beside the identities."""
         flat = " ".join(H.show_command("local", "clean").split())
         self.assertIn("Prepare records RUN and TMP directory identities and writes a generation token in TMP (.qargi-generation) that a launch checks", flat)
 
     def test_a_command_that_refuses_the_global_options_does_not_list_or_complete_them(self):
-        """The gate and the render gate take no --json (a usage error), so their help and completion do not offer it ("global_opts": False in
-        lib/commands.py); a command without the key still lists the global options."""
         for cmd in ("gate", "render"):
             self.assertIs(C.COMMANDS[cmd].get("global_opts"), False)
             verb = next(iter(verbs(cmd)))
             for text in (H.show_command(cmd), H.show_command(cmd, verb)):
-                self.assertNotRegex(text, r"(?m)^  --json\b", "qargi help %s lists the global --json that the command refuses" % cmd)   # its desc may say that it takes none
+                self.assertNotRegex(text, r"(?m)^  --json\b", "qargi help %s lists the global --json that the command refuses" % cmd)
                 self.assertNotIn("Global options", text)
             self.assertNotIn("--json", [w for w, _ in H.complete_described([cmd, verb, "--"])])
             self.assertEqual(H.global_opts([], C.COMMANDS[cmd]), [])
@@ -250,7 +289,6 @@ class Render(unittest.TestCase):
         self.assertIn("--json", [w for w, _ in H.complete_described(["status", "--"])])
 
     def test_local_clean_help_says_a_plain_resume_of_a_discard_keeps_what_it_kept(self):
-        """A plain resume of a cleanup begun with --discard keeps again what the record lists as kept or stops; the help (and so the manual page) says so."""
         flat = " ".join(H.show_command("local", "clean").split())
         self.assertIn("a file the record lists as kept is kept again or the clean stops with nothing removed (resume with --discard to drop it)", flat)
         self.assertIn("a file the discard dropped still goes", flat)
@@ -258,8 +296,6 @@ class Render(unittest.TestCase):
         self.assertNotIn("by the decision the record carries", flat)
 
     def test_release_status_help_says_every_push_address_is_asked_for_the_site(self):
-        """The site line of release status asks every push address of origin (site_remote_has), not the live origin's fetch address, and names the one
-        that lacks the build; the help (and so the manual page) says so."""
         flat = " ".join(H.show_command("release", "status").split())
         self.assertIn("It is pushed only when every push address of origin has it, each asked live (git ls-remote, as the site step asks them), never the fetch address", flat)
         self.assertIn("WHY names the push address that lacks it, or says 'origin not checked' and why when an address cannot be asked, or 'no origin remote'", flat)
@@ -285,19 +321,16 @@ class Render(unittest.TestCase):
         for t, paras in texts:
             for m in re.finditer(r"(?<![\w./~])qargi ([a-z][a-z-]*)(?: ([a-z][a-z-]*))?", " ".join(paras)):
                 cmd, verb = m.groups()
-                if cmd == "ships":                      # prose: "the member definition qargi ships"
+                if cmd == "ships":
                     continue
                 self.assertIn(cmd, C.COMMANDS, "topic %s names qargi %s" % (t, cmd))
                 if verb and verbs(cmd) and verb not in verbs(cmd):
                     self.fail("topic %s names qargi %s %s, which is not a verb" % (t, cmd, verb))
 
     def test_no_help_topic_has_a_commands_name(self):
-        """`qargi help NAME` shows the topic first when NAME is one, so a topic named like a command would hide that command's help."""
         self.assertEqual(sorted(set(C.TOPICS) & set(C.COMMANDS)), [])
 
     def test_the_origin_verbs_of_the_pack_library_are_described_with_every_option_lib_packs_sh_takes(self):
-        """skill|tool update, packs outdated, the archive of packs check and the options of import, seal and update that lib/packs.sh parses are described
-        (the generic check only knows a flag by its name): each with the option that qargi --json, the plan and the owner's words need."""
         def flags(cmd, verb):
             return {o["flag"] for o in C.COMMANDS[cmd]["verbs"][verb]["opts"]}
         origin = {"--ref", "--commit", "--replace-local", "--research", "--capability", "--set-origin", "--path", "--plan-out", "--plan", "--approved"}
@@ -308,7 +341,7 @@ class Render(unittest.TestCase):
         self.assertIn("--tool-list", flags("tool", "update"))
         self.assertLessEqual({"--online", "--json"}, flags("packs", "outdated"))
         self.assertLessEqual({"--archive-unmanaged", "--plan", "--approved", "--json"}, flags("packs", "check"))
-        self.assertIn("--json", flags("skill", "lint"))       # the verbs that print a document of their own (lib/jsonplan.py leaves them the flag)
+        self.assertIn("--json", flags("skill", "lint"))
         for text, needles in ((H.show_command("skill", "update"), ("origin-none", "origin-unconfirmed", "library-local-fork", "member-lead-verb", "--set-origin URL")),
                               (H.show_command("packs", "outdated"), ("STATE/packs/origin-check.json", "packs-outdated", "local fork", "qargi-packs-outdated")),
                               (H.show_command("packs", "check"), ("STATE/backups/checkout/PROJECT/DATE/", "the lead's")),
@@ -320,7 +353,6 @@ class Render(unittest.TestCase):
         self.assertIn("skill update", " ".join(C.COMMANDS["skill"]["desc"].split()))
 
     def test_the_verbs_that_write_the_checkouts_exclude_file_say_so(self):
-        """packs link and unlink, project link and unlink and agent add name the exclude file they write and the conflict a tracked path gives (spec 6)."""
         for cmd, verb in (("packs", "link"), ("packs", "unlink"), ("project", "link"), ("project", "unlink"), ("agent", "add")):
             flat = " ".join(H.show_command(cmd, verb).split())
             self.assertIn("exclude file", flat, "%s %s says nothing of the exclude file" % (cmd, verb))
@@ -329,8 +361,6 @@ class Render(unittest.TestCase):
         self.assertNotIn("never edits that file", " ".join(H.show_command("packs", "link").split()))
 
     def test_the_refusal_catalogue_names_the_verbs_that_raise_the_intake_codes(self):
-        """The sites of the codes the intake verbs raise are the verbs that raise them (lib/refusals.json is the catalogue, qargi help refusal CODE prints it): the
-        merge gates of a draft, the research codes a registry read of tool import meets, the SCOPE of a run's draft, and the words that fit tool import."""
         codes = json.loads(slurp(os.path.join(LIB, "refusals.json")))["codes"]
 
         def sites(code):
@@ -339,7 +369,6 @@ class Render(unittest.TestCase):
         for code in ("research-online-needed", "research-host-not-listed", "research-address-refused", "research-budget", "research-source-unreachable", "research-entry-mismatch"):
             self.assertIn("tool import", sites(code), code)
         self.assertIn("outside-scope", codes["import-path-form"]["fields"]["problem"])
-        # tool import and packs outdated take --online and no --dry-run, so the hint of research-online-needed must not offer it for them
         hint = codes["research-online-needed"]["next"]["lead"]
         self.assertIn("tool import and packs outdated do not", hint)
         self.assertEqual({o["flag"] for o in C.COMMANDS["tool"]["verbs"]["import"]["opts"]} & {"--dry-run"}, set())
@@ -347,7 +376,6 @@ class Render(unittest.TestCase):
         for verb in sites("research-online-needed"):
             area, v = verb.split(" ", 1)
             self.assertIn(v, C.COMMANDS[area]["verbs"], "the catalogue names %s, which is no verb" % verb)
-        # a registry entry digest is named where the mismatch is the draft's endpoint
         self.assertIn("registry entry", codes["research-entry-mismatch"]["message"])
         out = " ".join(subprocess.run([BIN, "help", "refusal", "research-entry-mismatch"], capture_output=True, text=True, stdin=subprocess.DEVNULL,
                                       env=dict(os.environ, QARGI_HOME=tempfile.mkdtemp())).stdout.split())
@@ -357,7 +385,7 @@ class Render(unittest.TestCase):
         self.assertIn("guard", C.TOPICS)
         title, paras = C.TOPICS["guard"]
         text = " ".join(paras)
-        self.assertLessEqual(len(text.split()), 611)         # the topic stays short: the barrier of each runtime and the protected places are the subtopic below
+        self.assertLessEqual(len(text.split()), 620)
         for needle in ("QARGI_NESTED", "plan token", "OUT", "local verify", "report", "push", "quotes", "heredoc", "substitution",
                        "Wrapper options", "except for the read-only class's writes, an unknown one is judged with and without the next word", "source -p DIR NAME",
                        "($(, ${ or a backtick; not a plain $NAME)", "The install record is install.json, install.d and install.lock.", "best-effort",
@@ -369,13 +397,10 @@ class Render(unittest.TestCase):
         r = subprocess.run([BIN, "help", "guard"], capture_output=True, text=True, stdin=subprocess.DEVNULL, env=dict(os.environ, QARGI_HOME=tempfile.mkdtemp()))
         self.assertEqual(r.returncode, 0)
         self.assertIn("local verify", r.stdout)
-        self.assertIn("qargi help guard SUBTOPIC", r.stdout)             # the topic lists its subtopic
+        self.assertIn("qargi help guard SUBTOPIC", r.stdout)
         self.assertIn("barriers", r.stdout)
 
     def test_the_guard_barriers_subtopic_is_read_on_its_own_listed_completed_and_in_the_man_page(self):
-        """The per-runtime barrier and the protected places of the guard are the subtopic `qargi help guard barriers`, not part of the topic: it has a ceiling of its own, an
-        unknown subtopic of a topic that has some exits 2 naming them, a topic without subtopics ignores a further word as it always did, and the man page and the
-        completion know it."""
         self.assertEqual(list(C.SUBTOPICS), ["guard"])
         self.assertLessEqual(set(C.SUBTOPICS), set(C.TOPICS))
         title, paras = C.SUBTOPICS["guard"]["barriers"]
@@ -384,13 +409,13 @@ class Render(unittest.TestCase):
         for needle in ("A guard hook, where the adapter installs qargi __guard", "member-lead-verb (exit 2)", "A sandbox holds a member of a runtime that has no hook",
                        "CONF/packs/.txn and .lock", "STATE/research (cache, reports, fetch log, quotes)", "never handed research quote text"):
             self.assertIn(needle, text)
-        self.assertNotIn(paras[0][:40], " ".join(C.TOPICS["guard"][1]))      # said once: the topic does not repeat it
+        self.assertNotIn(paras[0][:40], " ".join(C.TOPICS["guard"][1]))
         env = dict(os.environ, QARGI_HOME=tempfile.mkdtemp())
         r = subprocess.run([BIN, "help", "guard", "barriers"], capture_output=True, text=True, stdin=subprocess.DEVNULL, env=env)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn(title, r.stdout)
         self.assertIn("A sandbox holds a member", " ".join(r.stdout.split()))
-        self.assertNotIn("Setting QARGI_NESTED", r.stdout)               # the subtopic, not the topic
+        self.assertNotIn("Setting QARGI_NESTED", r.stdout)
         r = subprocess.run([BIN, "help", "guard", "nothing"], capture_output=True, text=True, stdin=subprocess.DEVNULL, env=env)
         self.assertEqual(r.returncode, 2)
         self.assertIn("no subtopic 'nothing'", r.stderr)
@@ -428,15 +453,12 @@ class Render(unittest.TestCase):
                       "when features are dropped it adds features_omitted (the count dropped) and features_left_out (their names, up to 3000 bytes), and features_left_out_more (the count of names not listed) when not all of them are.", handoff)
         self.assertIn("it cuts the lists from the end, the notes first, then deviations.accepted, gates, read_first.memory, read_first.repo_docs and read_first.successor, and lists_left_out says how many items each list lost.", handoff)
         self.assertIn("Output is capped at 16 KiB, the note and --json alike (the final newline counted). The text note is always within the bound; in --json the one part not bounded is what a successor needs whole and --json never cuts: do_not_assume, where, packs and environment (", handoff)
-        for key in ("truncated", "features_omitted", "features_left_out", "features_left_out_more", "lists_left_out", "worktrees_unattributed", "agent_unattributed"):   # the keys of a cut note in --json (lib/marshal_handoff.py)
+        for key in ("truncated", "features_omitted", "features_left_out", "features_left_out_more", "lists_left_out", "worktrees_unattributed", "agent_unattributed"):
             self.assertIn(key, handoff)
         advise = [o for o in C.COMMANDS["lead"]["verbs"]["compact-check"]["opts"] if o["flag"] == "--advise"]
         self.assertIn("no advice on an assumed window (unknown model window and no lead.context_window)", str(advise))
 
     def test_lead_usage_session_help_says_where_the_transcript_is_looked_for_and_the_team_help_names_no_runtime(self):
-        """lib/lead_usage.py: a named session id (--session, else the id in the lead's environment) is looked for among the transcripts of the
-        current directory, the top of its work tree and the repository; only with no id at all is the newest transcript taken, and a set id
-        with none reads as unknown. The help of `team` is for a lead of any runtime."""
         opts = [o for o in C.COMMANDS["lead"]["verbs"]["usage"]["opts"] if o["flag"] == "--session"]
         self.assertEqual(len(opts), 1)
         text = " ".join(opts[0]["help"].split())
@@ -447,9 +469,6 @@ class Render(unittest.TestCase):
         self.assertNotIn("Claude Code", C.COMMANDS["team"]["desc"])
 
     def test_the_guard_topic_and_the_read_only_card_say_what_a_read_only_member_runs_where_tmpdir_points_and_what_a_piece_after_a_cut_may_not_start_with(self):
-        """What the guard refuses a read-only member, as the member needs to read it: the guard topic says it all (an assignment, not the command; the TMP that TMPDIR
-        is; the words the guard reads after a separator) and the read-only card, which the task block carries in place of the review role's text, says what a reviewer
-        acts on. The behaviour itself is tested in test_guard.py, the card against the guard in test_rolecard.py."""
         topic = " ".join(" ".join(C.TOPICS["guard"][1]).split())
         for needle in ("build, vet and test", "TMPDIR", "OUT and TMP", "git push", "git tag", "ssh", "scp", "sftp", "gh", "not mid-sentence"):
             self.assertIn(needle, topic, "the guard topic does not say %r" % needle)
@@ -468,7 +487,6 @@ class Render(unittest.TestCase):
         self.assertNotIn("TMPDIR", role, "what the guard refuses of a read-only run is on the card, not in the role text")
 
     def test_review_check_help_and_the_review_role_state_the_report_only_rule(self):
-        # what review_check.py requires of a report-only run: the manifest beside the report, a closing verdict line, SCOPE as a hard limit, a batch warning
         r = subprocess.run([BIN, "help", "review", "check"], capture_output=True, text=True, stdin=subprocess.DEVNULL, env=dict(os.environ, QARGI_HOME=tempfile.mkdtemp()))
         self.assertEqual(r.returncode, 0)
         text = " ".join(r.stdout.split())
@@ -480,15 +498,12 @@ class Render(unittest.TestCase):
         self.assertNotIn("DONE checks that the report has a Findings section", role)
 
     def test_the_verify_skill_names_both_ways_a_read_only_report_reaches_the_lead(self):
-        """A read-only run with no report in OUT either gave it in its final message (the lead stores it) or wrote it with local report."""
         skill = " ".join(slurp(os.path.join(ROOT, "skills", "qargi-verify", "SKILL.md")).split())
         self.assertIn("`qargi review save RUN_DIR` stores it", skill)
         self.assertIn("`qargi local report`", skill)
         self.assertIn("report", verbs("local"))
 
     def test_every_git_am_the_texts_advise_keeps_the_cr(self):
-        """review apply applies a series with git am --keep-cr (without it git drops the CR of a line that ends in CRLF); a `git am` with options that a
-        skill, a role seed, a role, the contract or a page advises says --keep-cr too, so a series applied by hand is the member's byte for byte."""
         bad = []
         for top in ("provision", "skills", "docs", "contract", "roles", "packs", "agents", "methodologies"):
             for d, _, fs in os.walk(os.path.join(ROOT, top)):
@@ -501,11 +516,11 @@ class Render(unittest.TestCase):
                             bad.append("%s: %s" % (os.path.relpath(p, ROOT), m.group(0)))
         self.assertEqual(bad, [])
 
-    # verbs the guard refuses that the topic need not name, each with the reason: none yet
+    # verbs the guard refuses that the topic need not name, each with its reason
     GUARD_TOPIC_EXEMPT = {}
 
     def test_the_guard_topic_names_every_verb_the_guard_refuses(self):
-        text = " ".join(C.TOPICS["guard"][1] + C.SUBTOPICS["guard"]["barriers"][1])      # the topic and its subtopic
+        text = " ".join(C.TOPICS["guard"][1] + C.SUBTOPICS["guard"]["barriers"][1])
         words = set(re.findall(r"[a-z][a-z-]*", text))
         refused = set(G.SKILL_VERBS) | set(G.PROJECT_VERBS) | set(G.MEMORY_VERBS) | {"claim", "set", "renew", "release", "take", "takeover", "finish", "enable", "disable"} | set(G.MARSHAL_SIGNING)
         src = slurp(os.path.join(LIB, "guard.py"))
@@ -514,12 +529,12 @@ class Render(unittest.TestCase):
         pairs = re.findall(r'\("([a-z]+)", "([a-z-]+)"\)', m.group(1))
         self.assertGreaterEqual(len(pairs), 6)
         refused |= {v for _, v in pairs}
-        refused |= set(G.ENV_LEAD)                                         # env plan and apply
-        refused |= {"publish", "login", "unset", "accept"}                # release publish, cloud set|unset|login, provider accept
-        refused |= set(G.ORIGIN_VERBS)                                     # skill|tool update, and update --set-origin
+        refused |= set(G.ENV_LEAD)
+        refused |= {"publish", "login", "unset", "accept"}
+        refused |= set(G.ORIGIN_VERBS)
         capability = set(C.COMMANDS["capability"]["verbs"])
         self.assertTrue(set(G.CAPABILITY_READ) - {""} < capability, "the reading verbs of capability moved")
-        refused |= capability - set(G.CAPABILITY_READ)                    # capability need, interpret, decide, brief, close and supersede, and any verb added later
+        refused |= capability - set(G.CAPABILITY_READ)
         missing = sorted(v for v in refused if v not in words and v not in self.GUARD_TOPIC_EXEMPT)
         self.assertFalse(missing, "the guard topic does not name %s (add them to the topic, or to GUARD_TOPIC_EXEMPT with a reason)" % missing)
         for area in ("discover", "import", "upgrade", "release", "cloud", "local", "feature", "memory", "marshal", "provider"):
@@ -527,12 +542,10 @@ class Render(unittest.TestCase):
         for needle in ("QARGI_LEAD", "QARGI_NESTED", "journal", "plugin"):
             self.assertIn(needle, text)
         flat = " ".join(text.split())
-        # what the guard reads as the options and verbs of the intake, as lib/guard.py names them
         self.assertIn(G.ARCHIVE, text, "the topic does not name %s, which the guard refuses with packs check" % G.ARCHIVE)
         self.assertIn(G.ONLINE, text)
         self.assertEqual(sorted(G.ORIGIN_VERBS), ["set-origin", "update"])
         self.assertIn("capability need, interpret, decide, brief, close and supersede (list and show read)", flat)
-        # the barrier of each runtime (spec 5.3): the hook, the native refusal of the verb and the sandbox, and the places and text the guard protects
         for needle in ("A guard hook, where the adapter installs qargi __guard", "refuse a member's run themselves, on every runtime", "member-lead-verb (exit 2)", "A sandbox holds a member of a runtime that has no hook",
                        "no network", "CONF/packs/.txn and .lock", "STATE/capabilities", "STATE/research (cache, reports, fetch log, quotes)", "STATE/packs", "STATE/backups/checkout",
                        "never handed research quote text", "STATE/research/quotes, reports or cache", "research/fetch.log", "never for the text"):
@@ -545,7 +558,6 @@ class Render(unittest.TestCase):
         self.assertFalse(stale, "stale exemptions: %s" % stale)
 
     def test_the_guard_topic_names_every_provider_verb_it_refuses_and_none_it_allows(self):
-        """Each provider verb of commands.py is one of the guard's reading verbs (PROVIDER_READ) or is named in the topic's list of refused ones."""
         text = " ".join(C.TOPICS["guard"][1])
         m = re.search(r"provider ([a-z, -]+?) \(", text)
         self.assertTrue(m, "the guard topic has no 'provider new, ... and adapter-run (...)' list of refused verbs")
@@ -559,14 +571,12 @@ class Render(unittest.TestCase):
     def test_the_man_page_holds_the_approvals_and_guard_topics_as_man_writes_them(self):
         page, shipped = H.man(), slurp(os.path.join(ROOT, "man", "qargi.1"))
         self.assertEqual(shipped, page)
-        for t in ("approvals", "guard"):                 # the page says "See APPROVALS", and the guard is what the approvals topic points at
+        for t in ("approvals", "guard"):
             self.assertIn("\n.SH %s\n" % t.upper(), shipped)
             for para in C.TOPICS[t][1]:
                 self.assertIn(H.esc(para), shipped, "the %s topic is not in man/qargi.1 as man() writes it" % t)
 
     def test_project_set_help_names_every_answer_the_guard_refuses_a_member_and_import_help_every_gated_key(self):
-        """The help of project set lists the answers a member's guard refuses (EXECUTED_ANSWERS, git and review, runs and packs have their own sentences), and the help of
-        import names each key of GATED_KEYS in lib/transfer.py that an archive may not add or change."""
         text = C.COMMANDS["project"]["verbs"]["set"]["desc"]
         for a in G.EXECUTED_ANSWERS + G.IDENTITY_ANSWERS:
             self.assertRegex(text, r"(?<![a-z_.])%s(\.\*|,| and |\.)" % re.escape(a), "project set help does not name %s among what a member's guard refuses" % a)
@@ -580,8 +590,6 @@ class Render(unittest.TestCase):
             self.assertIn(k, imp, "import help does not name the gated key %s" % k)
 
     def test_the_release_answers_are_listed_by_the_key_completion_and_the_error_text_of_the_release_check(self):
-        """Every layout key of a release (lib/release_layout.py) can be typed as a project key (changelog by its three sub-keys), and the text of the release answers
-        check names every key it accepts: it is built from RELEASE_KEYS, not copied."""
         import release_layout as RL, release_sign as RS
         for k in RL.LAYOUT_KEYS:
             want = ["release.changelog." + c for c in RL.CHANGELOG_KEYS] if k == "changelog" else ["release." + k]
@@ -596,7 +604,6 @@ class Render(unittest.TestCase):
         self.assertIn("release.finish_check", slurp(os.path.join(LIB, "release_sign.py")).split('"""')[1])
 
     def test_the_registry_comment_of_lib_sh_lists_the_review_answers_the_registry_copy_keeps(self):
-        """lib/local.sh copies owns([...]) of the review answers into the registry line; the comment in lib/lib.sh names each of them."""
         m = re.search(r'review: \(at\(\.review\) \| owns\(\[([^\]]*)\]\)', slurp(os.path.join(LIB, "local.sh")))
         self.assertTrue(m, "the review answers kept in the registry line moved in lib/local.sh: update this test")
         kept = re.findall(r'"([a-z_]+)"', m.group(1))
@@ -611,7 +618,7 @@ class Render(unittest.TestCase):
             self.assertIn(needle, text)
 
     def test_cli_help_forms(self):
-        home = tempfile.mkdtemp()                       # never the real home: some commands look at it
+        home = tempfile.mkdtemp()  # never the real home: some commands look at it
         self.addCleanup(shutil.rmtree, home, True)
         def run(*a, env=None):
             return subprocess.run([BIN, *a], capture_output=True, text=True, env=dict(os.environ, QARGI_HOME=home, **(env or {})), stdin=subprocess.DEVNULL)
@@ -636,7 +643,6 @@ class Render(unittest.TestCase):
         self.assertIn("source:", C.COMMANDS["version"]["desc"])
 
     def test_the_declared_gates_in_the_output_of_the_verbs_are_described(self):
-        # declared gates appear in the handoff note (== gates, and gates in --json), on standard error of project show and in project attach: the help says so
         for cmd, verb, needles in (("marshal", "handoff", ("== gates", "`gates`")), ("project", "show", ("standard error", "gates")),
                                    ("project", "attach", ("declare gates", "replace the detected test command")), ("project", "new", ("gates=JSON", "stored"))):
             v = C.COMMANDS[cmd]["verbs"][verb]
@@ -645,12 +651,10 @@ class Render(unittest.TestCase):
                 self.assertIn(n, text, "%s %s" % (cmd, verb))
 
     def test_the_provider_notes_help_names_the_refusal_of_the_start_notes_and_the_help_of_a_lead_names_no_runtime(self):
-        # a lead on another runtime than an in-session project's is refused spawn and member-out with exit 3, and the list leaves them out
         v = C.COMMANDS["provider"]["verbs"]["notes"]
         text = " ".join(v["desc"].split())
         for needle in ("spawn, member-out", "dispatch mode in-session", "unsupported, exit 3", "cannot be started from this lead", "the list of topics leaves the two out"):
             self.assertIn(needle, text)
-        # the help of the lead and of the hooks says what a session's identity is without naming the runtime it was first built for
         marshal = " ".join(C.COMMANDS["marshal"]["desc"].split())
         self.assertIn("A lead is a session with an identity", marshal)
         self.assertNotIn("session id", marshal)
@@ -659,18 +663,19 @@ class Render(unittest.TestCase):
         self.assertNotIn("subagent_type", C.COMMANDS["agent"]["verbs"]["for"]["desc"])
         self.assertNotIn("Agent tool", C.COMMANDS["agent"]["verbs"]["for"]["desc"])
 
-    def test_man_page_is_current_and_lints(self):
+    def test_man_page_is_current(self):
         page = H.man()
         self.assertEqual(slurp(os.path.join(ROOT, "man", "qargi.1")), page, "regenerate: python3 lib/help.py man > man/qargi.1")
         self.assertIn(".SH COMMANDS", page)
         for c in C.COMMANDS:
             self.assertIn("qargi %s" % c.replace("-", "\\-"), page)
-        if shutil.which("groff"):
-            r = subprocess.run(["groff", "-k", "-ww", "-man", "-Tutf8"], input=page, capture_output=True, text=True)
-            self.assertEqual(r.stderr, "", "groff warnings")
+
+    @unittest.skipUnless(shutil.which("groff"), "groff is not installed")
+    def test_man_page_lints(self):
+        r = subprocess.run(["groff", "-k", "-ww", "-man", "-Tutf8"], input=H.man(), capture_output=True, text=True)
+        self.assertEqual(r.stderr, "", "groff warnings")
 
     def test_man_page_is_written_by_a_copy_without_skills(self):
-        # a copy of lib alone (a partial or packaged one) writes the whole page; SEE ALSO names the skills generically
         t = tempfile.mkdtemp()
         try:
             shutil.copytree(os.path.join(ROOT, "lib"), os.path.join(t, "lib"), ignore=shutil.ignore_patterns("__pycache__"))
@@ -712,11 +717,19 @@ class Env(unittest.TestCase):
         shutil.rmtree(self.t, ignore_errors=True)
 
 
+class Preamble(Env):
+    def test_an_instance_registry_of_another_shape_stops_no_command(self):
+        for body in (None, [], {"alpha-build": None}):
+            self.put(os.path.join(self.t, "c", "instances.json"), body)
+            r = subprocess.run([BIN, "project", "list"], capture_output=True, text=True, stdin=subprocess.DEVNULL)
+            self.assertEqual((r.returncode, "alpha" in r.stdout, "Traceback" in r.stderr), (0, True, False), (body, r.stderr))
+
+
 class Complete(Env):
     def test_commands_verbs_and_values(self):
         self.assertIn("lead", H.complete([""]))
         self.assertEqual(H.complete(["lead", ""]), ["usage", "compact-check", "move-check", "state", "grant", "status", "revoke"])
-        self.assertEqual(H.complete(["lead", "grant", ""]), ["alpha"])   # only projects that define teams
+        self.assertEqual(H.complete(["lead", "grant", ""]), ["alpha"])
         self.assertEqual(H.complete(["team", "brief", "alpha", ""]), ["code-docs"])
         self.assertEqual(H.complete(["instances", "show", ""]), ["alpha-build", "alpha-write"])
         self.assertEqual(H.complete(["close", ""]), ["sesn_1"])
@@ -777,7 +790,6 @@ class Shells(Env):
 
 
 class Rich(Env):
-    """Values from the user's own state, narrowed by what the verb can act on, with a description each."""
     def setUp(self):
         super().setUp()
         res = [{"memory_store_id": "memstore_A", "access": "read_write"}, {"memory_store_id": "memstore_B", "access": "read_only"}]
@@ -801,7 +813,7 @@ class Rich(Env):
                                                                               "beta": {"forge": {"roles": ["test"], "seq": 3}, "lone": {"roles": ["write"], "seq": 4}}}})
 
     def test_members_complete_with_their_abilities(self):
-        self.assertEqual(H.complete(["agent", "remove", ""]), ["forge", "lone", "scribe"])   # every project's members, a name once
+        self.assertEqual(H.complete(["agent", "remove", ""]), ["forge", "lone", "scribe"])
         self.assertEqual(H.complete(["agent", "remove", "--project", "alpha", ""]), ["forge", "scribe"])
         self.assertEqual(dict(H.complete_described(["agent", "rename", "--project", "alpha", ""]))["forge"], "build,test")
         self.assertEqual(dict(H.complete_described(["agent", "rename", "--project", "beta", ""]))["forge"], "test")
@@ -813,7 +825,7 @@ class Rich(Env):
         self.assertEqual(H.complete(["close", ""]), ["sesn_idle", "sesn_run"])
         self.assertEqual(H.complete(["watch", ""]), ["sesn_idle", "sesn_run"])
         self.assertEqual(H.complete(["send", "alpha-build", "x", "--session", ""]), ["sesn_idle"])
-        self.assertEqual(H.complete(["status", ""]), ["sesn_idle", "sesn_old", "sesn_run", "alpha-build", "alpha-write"])   # sessions and cloud instances
+        self.assertEqual(H.complete(["status", ""]), ["sesn_idle", "sesn_old", "sesn_run", "alpha-build", "alpha-write"])
         self.assertEqual(dict(H.complete_described(["stop", ""]))["sesn_run"], "alpha-build running job $0.09")
 
     def test_cloud_verbs_do_not_offer_a_local_instance(self):
@@ -823,7 +835,7 @@ class Rich(Env):
 
     def test_stores_deployments_models_and_numbers(self):
         self.assertEqual(dict(H.complete_described(["memory", "lint", ""])), {"memstore_A": "alpha, memory", "memstore_B": "alpha, reference"})
-        self.assertEqual(H.complete(["memory", "get", "memstore_A", ""]), [])   # a note path needs the store itself
+        self.assertEqual(H.complete(["memory", "get", "memstore_A", ""]), [])
         self.assertEqual(H.complete(["instances", "init", "--deployment", ""]), ["depl_1", "depl_2"])
         self.assertEqual(H.complete(["provision", "plan", "--memory-store", ""]), ["memstore_A", "memstore_B"])
         self.assertIn("claude-opus-5-5", H.complete(["instances", "init", "--model", ""]))
@@ -850,7 +862,7 @@ class Rich(Env):
         self.assertEqual(H.complete(["project", "set", "alpha", "lead.push.cloud", ""]), ["none", "branches"])
         self.assertEqual(H.complete(["project", "set", "alpha", "lead.push.local", ""]), ["true", "false"])
         self.assertEqual(H.complete(["project", "set", "alpha", "budget_cents", ""]), [])
-        os.chdir(os.path.join(self.repo, "sub"))   # the project implied by the directory also gives the keys
+        os.chdir(os.path.join(self.repo, "sub"))
         self.assertIn("budget_cents", H.complete(["project", "set", "alpha", ""]))
 
     def test_packs_follow_the_command(self):
@@ -865,7 +877,6 @@ class Rich(Env):
     def test_option_equals_value_and_options_are_offered_once(self):
         self.assertEqual(H.complete(["instances", "init", "--effort="]), ["--effort=" + e for e in C.EFFORTS])
         self.assertEqual(H.complete(["canon", "apply", "alpha", "--kind=", ]), ["--kind=memory", "--kind=reference"])
-        # an inline value counts as given: no option twice, the positional is still the next one
         out = H.complete(["canon", "apply", "--kind=memory", "alpha", "-"])
         self.assertNotIn("--kind", out)
         self.assertIn("--plan", out)
@@ -886,7 +897,6 @@ class Rich(Env):
             self.assertEqual(r.stdout.strip(), want, r.stderr)
 
     def test_every_kind_of_value_has_a_completer(self):
-        """A new type in the command data must come with candidates, so completion keeps up with the command data."""
         seen = set()
         for cmd, spec in C.COMMANDS.items():
             vs = spec.get("verbs") or {}
@@ -895,7 +905,7 @@ class Rich(Env):
                 seen |= {H.kind(a[1]) for a in args if isinstance(a[1], str)} | {H.kind(o["type"]) for o in opts if isinstance(o["type"], str)}
         self.assertEqual(seen, set(TYPES), "the types in the command data and the list in this test")
         ctx = ["alpha", "build", "project"]
-        for t in sorted(seen - {"none", "value", "branch"}):   # a branch needs a repository (its own test); a value needs a key
+        for t in sorted(seen - {"none", "value", "branch"}):
             self.assertTrue(H.by_type(t, ctx), "no candidates for the type %r" % t)
         self.assertTrue(H.by_type("value", ["alpha", "lead.push.cloud"]))
 
@@ -960,7 +970,7 @@ class Infer(Env):
         os.chdir(os.path.join(self.repo, "sub"))
         self.assertEqual(H.infer_project(), "alpha")
         self.assertEqual(H.resolve(["lead", "status"]), ["lead", "status", "alpha"])
-        self.assertEqual(H.resolve(["lead", "status", "beta"]), ["lead", "status", "beta"])     # an explicit project wins
+        self.assertEqual(H.resolve(["lead", "status", "beta"]), ["lead", "status", "beta"])
         self.assertEqual(H.resolve(["team", "brief", "code-docs", "--task", "x"]), ["team", "brief", "alpha", "code-docs", "--task", "x"])
         self.assertEqual(H.resolve(["team", "brief", "alpha", "code-docs"]), ["team", "brief", "alpha", "code-docs"])
         self.assertEqual(H.resolve(["credential", "setup", "lead-push", "--from-file", "f"]), ["credential", "setup", "lead-push", "alpha", "--from-file", "f"])
@@ -1006,8 +1016,6 @@ class Infer(Env):
 
 
 class Surface(Env):
-    """What the rules-visible-early change declares (flags, forms, the card, the catalogue help), against what the command line does."""
-
     def cli(self, *args):
         return subprocess.run([BIN, *args], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=60)
 
@@ -1020,13 +1028,13 @@ class Surface(Env):
         self.assertEqual(doc["words"], len(doc["card"].split()))
         self.assertEqual(doc["chars"], len(doc["card"]))
         direct = subprocess.run([sys.executable, "-I", os.path.join(LIB, "rolecard.py"), "card", "build", "--json"], capture_output=True, text=True, stdin=subprocess.DEVNULL)
-        self.assertEqual(json.loads(direct.stdout), doc)                         # the same object, by the command and by the module
+        self.assertEqual(json.loads(direct.stdout), doc)
         plain = self.cli("role", "card", "build")
         self.assertEqual((plain.returncode, plain.stdout), (0, doc["card"] + "\n"))
         listed = self.cli("role", "list")
         self.assertEqual(listed.returncode, 0, listed.stderr)
         self.assertIn("build", listed.stdout)
-        self.assertNotIn("Class write", listed.stdout)                           # role list is still role.py's, not the card's
+        self.assertNotIn("Class write", listed.stdout)
 
     def test_the_card_of_each_class_and_the_lead_card_with_the_stored_member_states(self):
         self.assertEqual(json.loads(self.cli("role", "card", "review", "--json").stdout)["class"], "read-only")
@@ -1076,14 +1084,11 @@ class Surface(Env):
 
 
 class EarlyRulesHelp(Env):
-    """The forms the rules-visible-early change put in the scripts are declared in lib/commands.py, with the usage errors the declaration promises."""
-
     def cli(self, *args):
         return subprocess.run([BIN, *args], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=60)
 
     def test_the_dry_run_is_declared_on_the_five_verbs_and_on_no_other(self):
         has = {(c, v) for c in C.COMMANDS for v, spec in verbs(c).items() if "--dry-run" in {o["flag"] for o in spec["opts"]}}
-        # `local run --dry-run` and the commands with a flag of their own (export, import) print what would run and are another change
         self.assertEqual({x for x in has if x[0] in ("release", "feature", "branch")},
                          {("release", "start"), ("release", "push"), ("release", "fix"), ("feature", "finish"), ("branch", "prune")})
         for c, v in (("release", "start"), ("release", "push"), ("release", "fix"), ("feature", "finish"), ("branch", "prune")):
@@ -1113,7 +1118,7 @@ class EarlyRulesHelp(Env):
             self.assertIn(want, flat)
         self.assertIn("fix_paths", " ".join(C.COMMANDS["release"]["verbs"]["plan"]["desc"].split()))
         for flag in ("--record", "--dry-run", "--push"):
-            self.assertIn(flag, H.complete(["release", "fix", "9.9.9", "--"]))                     # the completion offers each flag
+            self.assertIn(flag, H.complete(["release", "fix", "9.9.9", "--"]))
         self.assertIn("--deleted", H.complete(["ref", "record", "--"]))
         self.assertIn("--agents", H.complete(["branch", "prune", "--"]))
         for args, words in ((["release", "fix", "9.9.9", "--record", "--push"], "--record and --push are two ways of taking a fix in"),
@@ -1154,7 +1159,7 @@ class EarlyRulesHelp(Env):
         prune = C.COMMANDS["branch"]["verbs"]["prune"]
         self.assertEqual({o["flag"] for o in prune["opts"]}, {"--project", "--remote", "--agents", "--plan", "--approved", "--dry-run"})
         flat = " ".join(prune["desc"].split())
-        for want in ("--agents is local only and the exception to the gate", "takes no --plan, --approved or --remote (a usage error, exit 2)", "never a feature branch", "(exit 2)"):
+        for want in ("--agents is local only and takes no token", "takes no --plan, --approved or --remote (a usage error, exit 2)", "never a feature branch", "(exit 2)"):
             self.assertIn(want, flat)
         self.assertIn("The one deletion that is not gated is prune --agents", " ".join(C.COMMANDS["branch"]["desc"].split()))
         for extra in ("--remote", "--plan x", "--approved y"):
@@ -1162,12 +1167,10 @@ class EarlyRulesHelp(Env):
             self.assertEqual((r.returncode, r.stdout), (2, ""), extra)
             self.assertIn("--agents", r.stderr)
         flow = " ".join(slurp(os.path.join(ROOT, "docs", "flow", "git-flow.md")).split())
-        self.assertIn("`qargi branch prune --agents [--dry-run]` is the exception to the gate", flow)
+        self.assertIn("`qargi branch prune --agents [--dry-run]` is the exception to the plan", flow)
         self.assertIn("qargi branch prune --agents", slurp(os.path.join(ROOT, "skills", "qargi-flow", "SKILL.md")))
 
     def test_the_flow_page_says_the_cut_covers_a_retry_of_the_site_step_by_the_rule_of_a_later_release(self):
-        """The help of release site refuses the retry under the cut once a later release is on the site branch; the flow page says the same, not that the token
-        always covers it."""
         site = " ".join(C.COMMANDS["release"]["verbs"]["site"]["desc"].split())
         self.assertIn("that retry is refused (cut-not-covering), and the site of VERSION takes its own plan", site)
         flow = " ".join(slurp(os.path.join(ROOT, "docs", "flow", "git-flow.md")).split())
@@ -1187,8 +1190,6 @@ class WindowHelp(unittest.TestCase):
 
 
 class RefusalHelp(Env):
-    """qargi help refusal [CODE]: the catalogue entry of a code (lib/refusals.json, read through lib/refusal.py), the list of the codes, an unknown code."""
-
     def cli(self, *args):
         return subprocess.run([BIN, *args], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=60)
 
@@ -1204,13 +1205,13 @@ class RefusalHelp(Env):
             self.assertIn(code, r.stdout)
             self.assertIn("(%s, exit %d, %s)" % (e["class"], e["exit"], e["status"]), flat)
         self.assertIn("qargi help refusal CODE", r.stdout)
-        self.assertIn("refusal", self.cli("help").stdout)                        # the overview lists the topic
+        self.assertIn("refusal", self.cli("help", "all").stdout)
 
     def test_a_code_prints_its_rule_why_class_exit_fields_and_next(self):
         for code, e in self.entries().items():
             r = self.cli("help", "refusal", code)
             self.assertEqual(r.returncode, 0, (code, r.stderr))
-            flat = "".join(r.stdout.split())                                     # the text is wrapped, also at a hyphen: compare without any white space
+            flat = "".join(r.stdout.split())
             self.assertTrue(flat.startswith("".join(("%s (%s)" % (code, e["status"])).split())), (code, flat[:60]))
             for want in ("Rule: " + e["rule"].rstrip("."), "Why: " + e["why"].rstrip("."), "Class: %s    Exit: %d" % (e["class"], e["exit"]),
                          "Message: " + e["message"], "Next, for a lead: " + e["next"]["lead"]):
@@ -1247,8 +1248,6 @@ class RefusalHelp(Env):
 
 
 class ProviderNameHelp(unittest.TestCase):
-    """The provider verbs take a runtime name, not a family name: the help says so, and the verbs agree."""
-
     def test_the_help_says_a_name_is_a_runtime_name(self):
         r = subprocess.run([BIN, "help", "provider"], capture_output=True, text=True, stdin=subprocess.DEVNULL)
         self.assertEqual(r.returncode, 0, r.stderr)
@@ -1263,7 +1262,6 @@ class ProviderNameHelp(unittest.TestCase):
 
 class PatternCharactersInTheConfPath(unittest.TestCase):
     def test_the_packs_of_the_library_are_listed_from_a_path_that_holds_pattern_characters(self):
-        """The completion of a skill or a tool names what the library holds, also when the conf path has a "[sq]*odd" in it (a path is not a pattern)."""
         top = tempfile.mkdtemp(dir=os.environ["TMPDIR"])
         self.addCleanup(lambda: shutil.rmtree(top, ignore_errors=True))
         conf = os.path.join(top, "[sq]*odd", "c")

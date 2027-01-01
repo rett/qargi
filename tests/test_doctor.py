@@ -1,17 +1,21 @@
 #!/usr/bin/env python3
-"""qargi doctor, lib/doctor.py: the read-only check of the host. logind and loginctl are fakes (QARGI_BUSCTL, QARGI_LOGINCTL) that record what they
-were asked; the run temporary parent is a directory of the test (QARGI_RUN_TMP), never the real one; the project is invented. Nothing waits for a
-fixed time. Offline. Run: python3 tests/test_doctor.py"""
-import hermetic  # noqa: F401  (first: scrubs the caller's environment)
-import json, os, re, shutil, stat, subprocess, sys, tempfile, unittest
+"""lib/doctor.py. logind and loginctl are fakes (QARGI_BUSCTL, QARGI_LOGINCTL) that record what they were asked; the run temporary parent is a
+directory of the test (QARGI_RUN_TMP), never the real one."""
+import hermetic  # first: scrubs the caller's environment
+import copy, hashlib, json, os, re, shutil, stat, subprocess, sys, tempfile, threading, time, unittest
+from concurrent import futures
 from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-BIN = os.path.join(ROOT, "bin", "qargi")
+MANAGED = os.path.join(hermetic.ROOT, "managed")  # where the copy of the tool that BIN runs looks for the administrator's settings
+TOOL = hermetic.copy_tool(os.path.join(hermetic.ROOT, "tool"))
+hermetic.managed_settings_below(TOOL, MANAGED)
+BIN = os.path.join(TOOL, "bin", "qargi")
 sys.path.insert(0, os.path.join(ROOT, "lib"))
-import doctor as D  # noqa: E402
-import member_sandbox as MS  # noqa: E402
-import owner_sig as OS  # noqa: E402
+import doctor as D
+import member_sandbox as MS
+import owner_sig as OS
+os.chdir(tempfile.gettempdir())  # not below the checkout: in a member's run directory the verbs that are the lead's refuse
 
 BUSCTL = """#!/bin/sh
 echo "busctl $*" >> "$FAKE_LOG"
@@ -54,9 +58,8 @@ echo "systemd-run $*" >> "$FAKE_LOG"
 echo "systemd $FAKE_SYSTEMD ($FAKE_SYSTEMD.4-1)"
 echo "+PAM +AUDIT"
 """
-# A user namespace can make root's key tool look unsafe. Only OwnerSk needs the
-# host's verdict. The key tool ignores PATH, so give the doctor an empty list
-# of candidates at its Python entry point, leaving other commands alone.
+# A user namespace can make root's key tool look unsafe, and only OwnerSk needs the host's verdict. The key tool ignores PATH, so the doctor gets an
+# empty list of candidates at its Python entry point.
 NO_KEYGEN = """#!/bin/sh
 if [ "$2" = "$DOCTOR_ENTRY" ]; then
     shift
@@ -72,6 +75,15 @@ exec "$TEST_PYTHON" -B "$@"
 """
 ALLOW_ALL_GUARD = "#!/bin/sh\ncat >/dev/null\nexit 0\n"
 ROW = "app  worker  build,write  m/high  /x/worker.md (STALE, DRIFT: qargi agent refresh worker --project app)\napp  reviewer  review  m/high  /x/reviewer.md\n"
+VERB_STUB = r"""#!/bin/sh
+echo "$*" >> "$VERB_LOG"
+echo "$DA_NOSETUP" >> "$VERB_LOG.setup"
+case "$1 $2" in
+  "agent list") cat "$VERB_OUT/agent"; exit "$(cat "$VERB_OUT/agent.rc" 2>/dev/null || echo 0)";;
+  "instances list") cat "$VERB_OUT/instances";;
+  "project validate") f=$VERB_OUT/validate.$(basename "$3" .json); [ -f "$f" ] || { echo ok; exit 0; }; cat "$f"; exit "$(cat "$f.rc" 2>/dev/null || echo 1)";;
+esac
+"""
 
 
 def script(path, text):
@@ -82,7 +94,7 @@ def script(path, text):
 
 
 def tree(path):
-    """Everything below path with its type and modification time, to see that nothing changed."""
+    """To see that nothing changed."""
     out = {}
     for d, ds, fs in os.walk(path):
         for n in ds + fs:
@@ -92,7 +104,7 @@ def tree(path):
 
 
 def snapshot(*paths):
-    """Everything below each path (and the path itself, or its absence) with type, mode, size and modification time: what must be the same after a read."""
+    """What must be the same after a read."""
     out = {}
     for top in paths:
         if not os.path.lexists(top):
@@ -124,16 +136,16 @@ class Base(unittest.TestCase):
         bwrap = script(os.path.join(self.fakes, "bwrap"), WORKING_BWRAP)
         script(os.path.join(self.sd, "systemd-run"), SYSTEMD_RUN)
         if self.default_gitleaks:
-            # The restricted PATHs below omit tools installed in /usr/local/bin.
+            # the restricted PATHs below omit tools installed in /usr/local/bin
             script(os.path.join(self.fakes, "gitleaks"), GITLEAKS)
-        os.symlink(BIN, os.path.join(self.fakes, "qargi"))                    # the guard a member calls from PATH is this checkout's
+        os.symlink(BIN, os.path.join(self.fakes, "qargi"))  # the guard a member calls from PATH is this tool's
         self.env = dict(os.environ, PATH=os.pathsep.join((self.fakes, self.sd, os.environ["PATH"])), FAKE_LOG=self.log, FAKE_IPC="false", FAKE_LINGER="no",
                         QARGI_BWRAP=bwrap, FAKE_SYSTEMD="255",
                         QARGI_BUSCTL=os.path.join(self.fakes, "busctl"), QARGI_LOGINCTL=os.path.join(self.fakes, "loginctl"),
                         QARGI_RUN_TMP=self.shm, QARGI_DOCTOR_MIN_FREE="0")
         if OS.KEYGEN_REFUSAL and not self.real_owner_probe:
             script(os.path.join(self.fakes, "python3"), NO_KEYGEN)
-            self.env.update(TEST_PYTHON=sys.executable, DOCTOR_ENTRY=D.__file__)
+            self.env.update(TEST_PYTHON=sys.executable, DOCTOR_ENTRY=os.path.join(TOOL, "lib", "doctor.py"))
 
     def tearDown(self):
         shutil.rmtree(self.t, ignore_errors=True)
@@ -171,8 +183,11 @@ class Base(unittest.TestCase):
         return found
 
     def project(self, **answers):
-        a = {"schema": 1, "project": "app", "repo": {"url": "https://example.net/acme/app", "path": ""}, "models": {"provider": {"local": "claude-code"}}, "roles": {}}
+        """What a test does not name is valid, so that the answers row warns only where a test means it to."""
+        a = {"schema": 1, "project": "app", "repo": {"url": "https://example.net/acme/app", "path": "", "long_lived": ["main"]}, "models": {"provider": {"local": "claude-code"}},
+             "roles": {"build": {}}, "memory": {}, "budget_cents": 500}
         a.update(answers)
+        a["roles"] = {r: dict({"base": "main", "effort": "high", "push": {"mode": "none"}}, **v) for r, v in a["roles"].items()}
         with open(os.path.join(os.environ["QARGI_CONF"], "projects", "app.json"), "w") as f:
             json.dump(a, f)
 
@@ -228,7 +243,7 @@ class Guard(Base):
 
     def test_qargi_missing_from_path_warns_with_the_fix(self):
         with mock.patch.object(D.shutil, "which", return_value=None):
-            c = D.check_guard(None)
+            c = D.check_guard()
         self.assertEqual(c["status"], "warn")
         self.assertIn("not on PATH", c["detail"])
         self.assertTrue(c["fix"])
@@ -238,38 +253,320 @@ class Guard(Base):
         os.makedirs(d)
         script(os.path.join(d, "qargi"), ALLOW_ALL_GUARD)
         with mock.patch.dict(os.environ, {"PATH": d}):
-            c = D.check_guard(None)
+            c = D.check_guard()
         self.assertEqual(c["status"], "warn", c)
         self.assertIn("git push: exit status 0, wanted 2", c["detail"])
 
-    def test_stale_members_of_the_project_warn_and_name_the_fix(self):
-        real = D.run
+    def test_the_guard_row_says_nothing_of_the_members(self):
+        self.project()
+        rc, out, _ = self.doctor("app")
+        self.assertEqual(self.lines(out)["guard"], ("ok", "ok  guard: %s __guard allows a harmless call and refuses git push" % os.path.join(self.fakes, "qargi")), out)
 
-        def fake(argv, **kw):
-            if "agent" in argv:
-                self.assertEqual(argv[-3:], ["list", "--project", "app"])
-                return 0, ROW, ""
-            return real(argv, **kw)
-        with mock.patch.dict(os.environ, self.env), mock.patch.object(D, "members_recorded", return_value=True), mock.patch.object(D, "run", fake):
-            c = D.check_guard("app")
-        self.assertEqual(c["status"], "warn", c)
-        self.assertIn("worker STALE+DRIFT", c["detail"])
-        self.assertNotIn("reviewer", c["detail"])
-        self.assertEqual(c["fix"], ["fix: qargi agent refresh worker --project app"])
 
-    def test_members_that_are_current_are_ok(self):
-        real = D.run
-        fake = lambda argv, **kw: (0, "app  worker  build  m/high  /x/w.md\n", "") if "agent" in argv else real(argv, **kw)  # noqa: E731
-        with mock.patch.dict(os.environ, self.env), mock.patch.object(D, "members_recorded", return_value=True), mock.patch.object(D, "run", fake):
-            c = D.check_guard("app")
-        self.assertEqual(c["status"], "ok", c)
-        self.assertIn("are current", c["detail"])
+class Stored(Base):
+    """The first tests put a stub in the place of the qargi that the rows call (D.HERE), which writes down each call; the others run the real
+    command, with a client of the cloud on PATH that must never be called."""
+
+    def setUp(self):
+        super().setUp()
+        self.conf, self.state = os.path.join(self.t, "c"), os.path.join(self.t, "s")
+        os.makedirs(os.path.join(self.conf, "projects"))
+        os.makedirs(self.state)
+        os.chmod(self.conf, 0o700)
+        os.chmod(self.state, 0o700)
+        self.ant = os.path.join(self.t, "ant.log")
+        script(os.path.join(self.fakes, "ant"), '#!/bin/sh\necho "$*" >> "%s"\necho "{}"\n' % self.ant)
+        self.env.update(QARGI_CONF=self.conf, QARGI_STATE=self.state)
+        self.out = os.path.join(self.t, "verbs")
+        os.makedirs(self.out)
+        self.vlog = os.path.join(self.t, "verb.log")
+
+    def put(self, path, body):
+        with open(path, "w") as f:
+            f.write(body if isinstance(body, str) else json.dumps(body))
+        return path
+
+    def store(self, name, **answers):
+        a = {"schema": 1, "project": name, "repo": {"url": "https://example.net/acme/" + name, "path": "", "long_lived": ["main"]},
+             "roles": {"build": {"effort": "high", "base": "main", "push": {"mode": "none"}}}, "models": {"provider": {"local": "claude-code", "cloud": "claude-platform"}}, "memory": {}, "budget_cents": 500}
+        a.update(answers)
+        self.put(os.path.join(self.conf, "projects", name + ".json"), a)
+
+    def cloud(self, **prompts):
+        """The prompt hash given, None: none recorded."""
+        self.put(os.path.join(self.conf, "instances.json"),
+                 {n.replace("_", "-"): dict({"location": "cloud", "environment_id": "env_1", "agent": {"id": "agent_1", "version_pinned": 1, "model": "m", "effort": "high"}},
+                                            **({"prompt": {"sha": sha, "skill": sha}} if sha else {})) for n, sha in prompts.items()})
+
+    def stubbed(self, agent="", instances="", validate=None):
+        """What D's rows see while the qargi they call is the stub."""
+        os.makedirs(os.path.join(self.t, "tool", "bin"), exist_ok=True)
+        script(os.path.join(self.t, "tool", "bin", "qargi"), VERB_STUB)
+        self.put(os.path.join(self.out, "agent"), agent)
+        self.put(os.path.join(self.out, "instances"), instances)
+        for n, text in (validate or {}).items():
+            self.put(os.path.join(self.out, "validate." + n), text)
+        env = mock.patch.dict(os.environ, dict(self.env, VERB_LOG=self.vlog, VERB_OUT=self.out))
+        here = mock.patch.object(D, "HERE", os.path.join(self.t, "tool", "lib"))
+        for m in (env, here):
+            m.start()
+            self.addCleanup(m.stop)
+
+    def calls(self):
+        if not os.path.exists(self.vlog):
+            return []
+        with open(self.vlog) as f:
+            return f.read().splitlines()
+
+    def row(self, c):
+        return D.render([c]).splitlines()
+
+    def members(self, **projects):
+        self.put(os.path.join(self.conf, "agents.json"), {"schema": 2, "projects": {p: {n: {"roles": ["build"], "file": "/x"} for n in ns} for p, ns in projects.items()}})
+
+    def test_members_that_are_stale_or_edited_warn_and_name_the_fix(self):
+        self.members(app=["worker", "reviewer"])
+        self.stubbed(agent=ROW)
+        self.assertEqual(self.row(D.check_members("app")), ["warn  members: app: worker STALE+DRIFT", "    fix: qargi agent refresh worker --project app"])
+        self.assertEqual(self.calls(), ["agent list --project app"])
+        self.assertEqual(self.row(D.check_members("no")), ["ok  members: no: no member"])
+
+    def test_members_that_are_current_and_a_list_that_fails(self):
+        self.members(app=["worker", "scribe"], other=["worker"])
+        self.stubbed(agent="app  worker  build  m/high  /x/w.md\napp  scribe  write  m/high  /x/s.md\nother  worker  build  m/high  /x/w.md (MISSING: qargi agent refresh worker --project other)\n")
+        self.assertEqual(self.row(D.check_members("app")), ["ok  members: app: 2 current"])
+        self.put(os.path.join(self.out, "agent"), "no members in project no yet: qargi agent add NAME\n")
+        self.assertEqual(self.row(D.check_members("no")), ["ok  members: no: no member"])
+        self.put(os.path.join(self.out, "agent.rc"), "2")
+        self.assertEqual(self.row(D.check_members("app")), ["unknown  members: app: not checked, qargi agent list could not read the members (exit 2)"])
+
+    def test_members_are_ok_only_when_the_list_accounts_for_each_recorded_one(self):
+        self.members(app=["worker", "scribe"])
+        unread = "unknown  members: app: not checked, qargi agent list could not read the members (%s)"
+        self.stubbed(agent="")
+        self.assertEqual(self.row(D.check_members("app")), [unread % "its output is empty"])
+        self.put(os.path.join(self.out, "agent"), "something else\n")
+        self.assertEqual(self.row(D.check_members("app")), [unread % "its output is not a list"])
+        line = "app  %s  build  m/high  /x/w.md\n"
+        blind = "not checked (qargi agent list does not give it one line)"
+        for text, want in (("no members in project app yet: qargi agent add NAME\n", "worker %s, scribe %s" % (blind, blind)), (line % "worker", "scribe " + blind),
+                           (line % "worker" + line % "scribe" * 2, "scribe " + blind),
+                           (line % "worker" + line % "scribe" + line % "ghost", "ghost not checked (listed, but not recorded in agents.json)")):
+            self.put(os.path.join(self.out, "agent"), text)
+            self.assertEqual(self.row(D.check_members("app")), ["unknown  members: app: " + want])
+
+    def test_a_name_that_is_not_valid_reaches_no_command(self):
+        bad = ["x;touch${IFS}PWN;", "a b", "--help", "x" * 41]
+        self.members(app=bad)
+        self.cloud(**{"app_build": "0" * 16, "app-b c": "0" * 16, "app-;id": "0" * 16})
+        self.stubbed(agent="".join("app  %s  build  m/high  /x (STALE: qargi agent refresh %s --project app)\n" % (n, n) for n in bad),
+                     instances="".join("%s  cloud  agent v1 m/high  env env_1  prompt STALE\n" % n for n in ("app-build", "app-b c", "app-;id")) + "-- active sessions --\n")
+        self.assertEqual(self.row(D.check_members("app")), ["unknown  members: app: " + ", ".join("'%s' not checked (not a valid name)" % n for n in bad)])
+        self.assertEqual(self.row(D.check_instances("app")),
+                         ["warn  instances: app: app-build prompt STALE, 'app-;id' not checked (not a valid name), 'app-b c' not checked (not a valid name)",
+                          '    fix: qargi instances refresh-prompt app-build --asked "..." (plan, then --plan TOKEN --approved "...")'])
+        for f in (D.check_answers, D.check_members, D.check_instances):
+            c = f("a;b")
+            self.assertEqual((c["status"], c["detail"], c["fix"]), ("unknown", "'a;b': not checked, not a valid project name", []))
+
+    def test_a_members_file_that_cannot_be_read_is_not_a_host_with_no_member(self):
+        path = os.path.join(self.conf, "agents.json")
+        self.stubbed(agent="no members yet\n")
+        os.symlink(os.path.join(self.t, "nowhere"), path)
+        said = "unknown  members: app: not checked, agents.json cannot be read (%s)"
+        self.assertEqual(self.row(D.check_members("app")), [said % "No such file or directory"])
+        os.remove(path)
+        for body, why in (("{", "it is not valid JSON"), ("[]", "it is not in the current shape")):
+            self.put(path, body)
+            self.assertEqual(self.row(D.check_members("app")), [said % why])
+
+    def test_answers_that_cannot_be_read_are_unknown_with_the_reason(self):
+        self.stubbed()
+        os.mkdir(os.path.join(self.conf, "projects", "app.json"))
+        self.assertEqual(self.row(D.check_answers("app")), ["unknown  answers: app: not checked, the stored answers cannot be read (Is a directory)"])
+        if os.getuid():
+            self.store("beta")
+            os.chmod(os.path.join(self.conf, "projects", "beta.json"), 0)
+            self.assertEqual(self.row(D.check_answers("beta")), ["unknown  answers: beta: not checked, the stored answers cannot be read (Permission denied)"])
+        self.assertEqual(self.calls(), [])
+
+    def test_the_problems_of_the_answers_are_listed_up_to_ten(self):
+        for n in ("app", "many", "silent", "noted", "fine"):
+            self.store(n)
+        self.stubbed(validate={"app": "roles.build: bad \x1b[31mvalue\u202e\nmodels: worse\n", "many": "".join("p%d\n" % i for i in range(12)), "silent": "",
+                               "noted": "ok\nfinding: models.provider is not set\nWARN: a skill\n"})
+        self.put(os.path.join(self.out, "validate.noted.rc"), "0")
+        fix = "    fix: qargi project validate %s; change an answer with qargi project set %s PATH VALUE"
+        self.assertEqual(self.row(D.check_answers("app")), ["warn  answers: app: not valid (2 problems)", "    problem: roles.build: bad ?[31mvalue?", "    problem: models: worse", fix % ("app", "app")])
+        many = self.row(D.check_answers("many"))
+        self.assertEqual((many[0], len(many), many[10:]), ("warn  answers: many: not valid (12 problems)", 13, ["    problem: p9", "    problem: and 2 more", fix % ("many", "many")]))
+        self.assertEqual(self.row(D.check_answers("fine")), ["ok  answers: fine: valid"])
+        self.assertEqual(self.row(D.check_answers("noted")), ["ok  answers: noted: valid; 2 notes (qargi project validate noted)"])
+        self.assertEqual(self.row(D.check_answers("silent")), ["unknown  answers: silent: not checked, qargi project validate gave no answer (exit 1)"])
+        self.assertEqual(self.calls()[0], "project validate " + os.path.join(self.conf, "projects", "app.json"))
+
+    def test_an_instances_list_that_is_not_whole_is_not_checked(self):
+        self.cloud(app_build="0" * 16, app_review="1" * 16)
+        self.stubbed(instances="app-build  cloud  agent v1 m/high  env env_1  prompt STALE\n")
+        want = ["unknown  instances: app: not checked, qargi instances list could not be read (its output is not whole)"]
+        ok = "app-build  cloud  agent v1 m/high  env env_1\napp-review  cloud  agent v1 m/high  env env_1%s\n-- active sessions --\n"
+        self.assertEqual(self.row(D.check_instances("app")), want, "no heading after the table")
+        self.put(os.path.join(self.out, "instances"), "app-build  cloud  agent v1 m/high  env env_1\n-- active sessions --\n")
+        self.assertEqual(self.row(D.check_instances("app")), want, "an instance of the registry is missing in it")
+        self.put(os.path.join(self.out, "instances"), ok % "")
+        self.assertEqual(self.row(D.check_instances("app")), ["ok  instances: app: 2 current"])
+        self.put(os.path.join(self.out, "instances"), ok % "  prompt not compared")
+        self.assertEqual(self.row(D.check_instances("app")), ["unknown  instances: app: app-review not checked (prompt not compared: it cannot be rendered now, or the role is gone)"])
+        self.put(os.path.join(self.conf, "instances.json"), "[]")
+        self.assertEqual(self.row(D.check_instances("app")), ["unknown  instances: app: not checked, instances.json cannot be read (it is not an object of instances)"])
+
+    def test_stored_makes_one_list_of_each_and_one_validate_for_each_project(self):
+        for n in ("beta", "alpha", "gamma"):
+            self.store(n)
+        self.put(os.path.join(self.conf, "projects", "Not-a-name.json"), "{}")
+        self.members(alpha=["forge"], beta=["forge"])
+        self.cloud(beta_build="0" * 16)
+        self.stubbed(agent="alpha  forge  build  m/high  /x/f.md\nbeta  forge  build  m/high  /x/f.md (DRIFT: qargi agent refresh forge --project beta)\n",
+                     instances="beta-build  cloud  agent v1 m/high  env env_1  prompt STALE\n-- active sessions --\n", validate={"gamma": "bad\n"})
+        checks = D.stored_checks()
+        self.assertEqual([(c["project"], c["name"], c["status"]) for c in checks],
+                         [("alpha", "answers", "ok"), ("alpha", "members", "ok"), ("alpha", "instances", "ok"), ("beta", "answers", "ok"), ("beta", "members", "warn"),
+                          ("beta", "instances", "warn"), ("gamma", "answers", "warn"), ("gamma", "members", "ok"), ("gamma", "instances", "ok")])
+        path = lambda n: os.path.join(self.conf, "projects", n + ".json")
+        self.assertEqual(sorted(self.calls()), ["agent list", "instances list"] + ["project validate " + path(n) for n in ("alpha", "beta", "gamma")])
+        with open(self.vlog + ".setup") as f:
+            self.assertEqual(set(f.read().split()), {"1"}, "every verb is called so that it makes no file")
+
+    def test_at_most_four_verbs_run_at_once(self):
+        """The first verbs are held until all 12 calls are handed to the pool and every thread it started is in a verb: as many are held together
+        as it ever runs at once."""
+        for i in range(10):
+            self.store("p%d" % i)
+        self.members(p0=["forge"])
+        self.cloud(p0_build="0" * 16)
+        turn, handed, inside, seen, opened = threading.Condition(), [], [], [], []
+        others, submit = set(threading.enumerate()), futures.ThreadPoolExecutor.submit
+
+        def counted(pool, *args, **kw):
+            f = submit(pool, *args, **kw)
+            with turn:
+                handed.append(f)
+                turn.notify_all()
+            return f
+
+        def verb(*words):
+            with turn:
+                inside.append(words)
+                seen.append(len(inside))
+                turn.notify_all()
+                if not turn.wait_for(lambda: opened or (len(handed) == 12 and len(inside) == len(set(threading.enumerate()) - others)), timeout=30):
+                    raise AssertionError("%d calls handed over, %d verbs inside" % (len(handed), len(inside)))
+                opened.append(True)
+                turn.notify_all()
+                inside.remove(words)
+            return 1, "", ""
+        with mock.patch.dict(os.environ, self.env), mock.patch.object(D, "qargi_verb", verb), mock.patch.object(futures.ThreadPoolExecutor, "submit", counted):
+            D.stored_checks()
+        self.assertEqual((len(seen), max(seen)), (12, 4))
+
+    def test_projects_with_no_stored_answers_are_named_in_one_line(self):
+        self.store("alpha")
+        self.members(alpha=["forge"], ghost=["forge", "scribe"], empty=[])
+        self.cloud(ghost_build=None, other_build=None, **{"a;b": None})
+        self.stubbed(agent="alpha  forge  build  m/high  /x/f.md\n")
+        checks = D.stored_checks()
+        self.assertEqual(D.render(checks[3:]), "unknown  answers: no stored answers, so not checked: 'a;b' (1 instance), ghost (2 members, 1 instance), other (1 instance)")
+        self.assertEqual((len(checks), checks[3]["project"]), (4, None))
+        self.put(os.path.join(self.conf, "agents.json"), "{")
+        self.put(os.path.join(self.conf, "instances.json"), "{}")
+        self.assertEqual(D.render(D.stored_checks()[3:]), "unknown  answers: whether other projects are recorded is not known, agents.json cannot be read (it is not valid JSON)")
+
+    def test_the_real_verbs_say_unknown_when_a_prompt_cannot_be_rendered(self):
+        self.store("alpha")
+        self.cloud(alpha_review="0" * 16, alpha_ghost="0" * 16)
+        rc, out, _ = self.doctor("--stored")
+        self.assertIn("\nwarn  instances: alpha: alpha-review prompt STALE, alpha-ghost not checked (prompt not compared: it cannot be rendered now, or the role is gone)\n", out)
+        path = os.path.join(self.conf, "projects", "alpha.json")
+        with open(path) as f:
+            whole = f.read()
+        self.put(path, whole[:len(whole) // 2])
+        rc, out, _ = self.doctor("--stored")
+        why = "not checked (prompt not compared: it cannot be rendered now, or the role is gone)"
+        self.assertEqual((rc, out.splitlines()[-1]), (0, "unknown  instances: alpha: alpha-ghost %s, alpha-review %s" % (why, why)), out)
+
+    def test_the_real_verbs_without_column_say_unknown(self):
+        self.store("alpha")
+        self.cloud(alpha_review="0" * 16)
+        self.put(os.path.join(self.conf, "agents.json"), {"schema": 2, "projects": {"alpha": {"forge": {"roles": ["build"], "file": os.path.join(self.t, "none", "forge.md"),
+                                                                                                          "provider": "claude-code", "render": {"path": "forge.md"}}}}})
+        _, out, _ = self.doctor("--stored")
+        self.assertIn("\nwarn  members: alpha: forge MISSING\n", out)
+        _, out, _ = self.doctor("--stored", PATH=os.pathsep.join((self.fakes, self.farm({"column"}))))
+        self.assertEqual(out.splitlines()[1:], ["unknown  members: alpha: not checked, qargi agent list could not read the members (its output is empty)",
+                                                "unknown  instances: alpha: not checked, qargi instances list could not be read (its output is not whole)"])
+
+    def test_the_real_verbs_over_two_projects_without_the_cloud(self):
+        self.store("alpha")
+        self.store("beta", budget_cents="many")
+        self.cloud(alpha_review=None, beta_build="0" * 16)
+        self.put(os.path.join(self.conf, "agents.json"), {"schema": 2, "projects": {"beta": {"forge": {"roles": ["build"], "file": os.path.join(self.t, "none", "forge.md"),
+                                                                                                         "provider": "claude-code", "render": {"path": "forge.md"}}}}})
+        before = snapshot(self.conf, self.state)
+        rc, out, err = self.doctor("--stored")
+        self.assertEqual((rc, err), (0, ""), out)
+        rows = out.splitlines()
+        self.assertEqual(rows[:4], ["ok  answers: alpha: valid", "ok  members: alpha: no member",
+                                    "unknown  instances: alpha: alpha-review not checked (no prompt hash is recorded)", "warn  answers: beta: not valid (1 problem)"])
+        self.assertTrue(rows[4].startswith("    problem: budget_cents"), rows)
+        self.assertEqual(rows[5], "    fix: qargi project validate beta; change an answer with qargi project set beta PATH VALUE")
+        self.assertRegex(rows[6], r"^warn  members: beta: forge MISSING")
+        self.assertEqual(rows[7:], ["    fix: qargi agent refresh forge --project beta", "warn  instances: beta: beta-build prompt STALE",
+                                    '    fix: qargi instances refresh-prompt beta-build --asked "..." (plan, then --plan TOKEN --approved "...")'])
+        self.assertEqual(snapshot(self.conf, self.state), before, "nothing is made or changed")
+        self.assertFalse(os.path.exists(self.ant), "the cloud is never asked")
+        rc, out, _ = self.doctor("--stored", "--json", "--strict")
+        doc = json.loads(out)
+        self.assertEqual((rc, doc["exit"], doc["warnings"], doc["failures"], doc["strict"], doc["stored"], doc["project"]), (1, 1, 3, 0, True, True, None))
+        self.assertEqual([(c["project"], c["name"]) for c in doc["checks"]], [(p, n) for p in ("alpha", "beta") for n in ("answers", "members", "instances")])
+        rc, out, _ = self.doctor("beta")  # the same rows for one project, among those of the host
+        for name in ("answers", "members", "instances"):
+            self.assertEqual(self.lines(out)[name][0], "warn", out)
+
+    def test_no_project_is_stored(self):
+        rc, out, err = self.doctor("--stored", "--strict")
+        self.assertEqual((rc, out, err), (0, "unknown  answers: no project is stored on this host\n", ""))
+        os.rmdir(os.path.join(self.conf, "projects"))
+        self.assertEqual(self.doctor("--stored")[1], out)
+
+    def test_without_a_project_the_three_rows_are_unknown(self):
+        rc, out, _ = self.doctor()
+        for name in ("answers", "members", "instances"):
+            self.assertEqual(self.lines(out)[name], ("unknown", "unknown  %s: not checked (no project)" % name))
+
+    def test_stored_takes_no_project_and_no_managed(self):
+        self.store("alpha")
+        for args in (("--stored", "alpha"), ("alpha", "--stored"), ("--stored", "--project", "alpha"), ("--stored", "--managed")):
+            rc, out, err = self.doctor(*args)
+            self.assertEqual((rc, out), (2, ""), args)
+            self.assertIn("--stored checks every stored project: it takes no project and no --managed", err)
+
+    def test_stored_is_refused_in_a_member_run_before_anything_is_read(self):
+        self.stubbed()
+        self.store("alpha")
+        run = os.path.join(self.t, "run")
+        os.makedirs(os.path.join(run, "repo"))
+        for n in ("ability", "refs.before"):
+            self.put(os.path.join(run, n), "")
+        for kw in (dict(env=dict(self.env, QARGI_MEMBER_RUN=run)), dict(env=self.env, cwd=os.path.join(run, "repo"))):
+            r = subprocess.run([BIN, "doctor", "--stored"], capture_output=True, text=True, stdin=subprocess.DEVNULL, **kw)
+            self.assertEqual((r.returncode, r.stdout), (2, ""), r.stderr)
+            self.assertIn("refused [member-lead-verb]", r.stderr)
+        with mock.patch.dict(os.environ, QARGI_MEMBER_RUN=run), mock.patch("sys.stderr"):
+            self.assertEqual(D.main(["--stored"]), 2)
+        self.assertEqual(self.calls(), [])
 
 
 class UserAgents(Base):
-    """A user-level agent file that bears a member's name (lib/agent_copies.py): the directory is the one the runtime's definition names (for claude-code
-    ~/.claude/agents), below the scratch HOME of the test."""
-
     def setUp(self):
         super().setUp()
         self.home = os.environ["HOME"]
@@ -323,7 +620,7 @@ class UserAgents(Base):
         status, text = self.check("app")
         self.assertEqual(status, "warn", text)
         self.assertIn("1 user-level agent file bears the name of a registered member", text)
-        self.assertIn("~/.claude/agents/worker.md (differs from the member file of project app)", text)      # the home as ~, the commands in full
+        self.assertIn("~/.claude/agents/worker.md (differs from the member file of project app)", text)  # the home as ~, the commands in full
         self.assertIn("fix: ~/.claude/agents/worker.md (nothing is run for you):", text)
         self.assertIn("back it up and refresh it from the member file: cp -p %s %s.bak && cp %s %s" % (path, path, self.mfile, path), text)
         self.assertIn("or move it aside: mv %s %s.bak" % (path, path), text)
@@ -392,7 +689,7 @@ class Shm(Base):
     def test_the_count_is_the_listing_of_clean_orphans(self):
         self.orphan("AAAAAA", 5)
         self.orphan("FRESHF", 5)
-        with open(os.path.join(self.shm, "qargi-run.FRESHF", "g"), "w") as f:                    # an old directory with a file that is new: kept
+        with open(os.path.join(self.shm, "qargi-run.FRESHF", "g"), "w") as f:  # an old directory with a file that is new: kept
             f.write("new")
         r = subprocess.run([BIN, "local", "clean", "--orphans"], capture_output=True, text=True, env=self.env)
         self.assertEqual(sum(1 for line in r.stdout.splitlines() if line.startswith("orphan ")), 1, r.stdout)
@@ -421,8 +718,7 @@ class Shm(Base):
 
 class WindowSource(Base):
     def lead_session(self, model, tokens=1000):
-        """A transcript of the lead's own session for the directory the doctor runs in: one assistant turn of that model (model None: a turn
-        with no model id; tokens None: no turn that counts, only a user line)."""
+        """One assistant turn of that model (None: a turn with no model id); tokens None: no turn that counts."""
         d = os.path.join(os.environ["HOME"], ".claude", "projects", re.sub(r"[^A-Za-z0-9]", "-", os.path.realpath(os.getcwd())))
         os.makedirs(d, exist_ok=True)
         self.addCleanup(shutil.rmtree, d, True)
@@ -442,7 +738,7 @@ class WindowSource(Base):
         st, text = self.lines(out)["window-source"]
         self.assertEqual(st, "ok", out)
         with open(os.path.join(ROOT, "lib", "providers", "claude-code.json")) as f:
-            n = len(json.load(f)["resources"]["transcripts"]["windows"])                                 # the shipped table, not a copy of it
+            n = len(json.load(f)["resources"]["transcripts"]["windows"])  # the shipped table, not a copy of it
         self.assertIn("table of claude-code (shipped, lib/providers/claude-code.json): %d entries, 200,000 assumed otherwise" % n, text)
         self.assertIn("the runtime may cap it lower on some plans; the answer lead.context_window overrides it", text)
         self.assertIn("2 model ids checked", text)
@@ -470,7 +766,7 @@ class WindowSource(Base):
         self.assertEqual(st, "ok", text)
         self.assertIn("no role names a model id", text)
         self.assertIn("the lead's own model claude-opus-5-5 is in the table", text)
-        self.lead_session("claude-opus-4-5-20251101")                                                  # a known 200,000 window is in the table too
+        self.lead_session("claude-opus-4-5-20251101")
         text = self.lines(self.doctor("app")[1])["window-source"][1]
         self.assertIn("the lead's own model claude-opus-4-5-20251101 is in the table", text)
 
@@ -484,7 +780,7 @@ class WindowSource(Base):
         self.assertNotIn("not in the table: model-a-1m", text)
         self.assertIn("fix: set the answer lead.context_window", text)
         self.assertEqual(self.doctor("app", "--strict")[0], 1)
-        self.project(roles={"write": {"model": "plain-model"}})                                          # the roles' ids and the lead's are both named
+        self.project(roles={"write": {"model": "plain-model"}})
         text = self.lines(self.doctor("app")[1])["window-source"][1]
         self.assertIn("not in the table: plain-model", text)
         self.assertIn("the lead's own model is not in the table: claude-plain-9", text)
@@ -497,25 +793,25 @@ class WindowSource(Base):
         self.assertNotIn("lead's own model", text)
 
     def test_a_lead_model_that_cannot_be_determined_is_not_a_warning(self):
-        self.project(roles={"build": {"model": "model-a-1m"}})                                           # no transcript of the lead's session
+        self.project(roles={"build": {"model": "model-a-1m"}})  # no transcript of the lead's session
         st, text = self.lines(self.doctor("app")[1])["window-source"]
         self.assertEqual(st, "ok", text)
         self.assertIn("1 model id checked", text)
         self.assertIn("the lead's own model cannot be determined", text)
-        self.project(roles={"build": {"model": None}})                                                   # nothing at all to check: unknown, not ok
+        self.project(roles={"build": {"model": None}})  # nothing at all to check: unknown, not ok
         rc, out, _ = self.doctor("app", "--strict")
         st, text = self.lines(out)["window-source"]
         self.assertEqual((rc, st), (0, "unknown"), out)
         self.assertIn("the lead's own model cannot be determined (no transcript of its session)", text)
 
     def test_what_was_found_of_the_leads_session_is_said(self):
-        for roles in ({"build": {"model": "model-a-1m"}}, {"build": {"model": None}}):                   # ok, and unknown: both carry the words
+        for roles in ({"build": {"model": "model-a-1m"}}, {"build": {"model": None}}):  # ok, and unknown: both carry the words
             self.project(roles=roles)
-            self.lead_session("claude-plain-9", tokens=None)                                             # a transcript with no counted turn
+            self.lead_session("claude-plain-9", tokens=None)
             st, text = self.lines(self.doctor("app")[1])["window-source"]
             self.assertIn("the lead's own model cannot be determined (its transcript has no counted turn)", text)
             self.assertNotIn("no transcript of its session", text)
-            self.lead_session(None)                                                                      # a counted turn that names no model id
+            self.lead_session(None)
             st, text = self.lines(self.doctor("app")[1])["window-source"]
             self.assertIn("the lead's own model cannot be determined (the last turn of its transcript names no model id)", text)
             self.assertNotIn("no transcript of its session", text)
@@ -546,7 +842,7 @@ class WindowSource(Base):
 class ProjectEnv(Base):
     def setUp(self):
         super().setUp()
-        shutil.rmtree(os.path.join(os.environ["QARGI_STATE"], "env"), ignore_errors=True)   # the state directory outlives a test
+        shutil.rmtree(os.path.join(os.environ["QARGI_STATE"], "env"), ignore_errors=True)  # the state directory outlives a test
         self.addCleanup(shutil.rmtree, os.path.join(os.environ["QARGI_STATE"], "env"), ignore_errors=True)
 
     def record(self, doc, name="app"):
@@ -597,7 +893,7 @@ class ProjectEnv(Base):
         self.assertEqual((rc, self.lines(out)["project-env"][0]), (0, "unknown"), out)
 
     def test_the_projects_code_is_never_run_and_nothing_is_written(self):
-        """The project's doctor command is a script that would leave a file; doctor reads the record and runs none of it."""
+        """The command would leave a file; doctor reads the record and runs none of it."""
         marker = os.path.join(self.t, "ran")
         self.project(env={"doctor_command": ["sh", "-c", "touch " + marker]})
         self.record({"check": {"verdict": "ENV OK", "time": "2026-11-09T10:00:00Z"}})
@@ -608,12 +904,10 @@ class ProjectEnv(Base):
 
 
 class Tools(Base):
-    """flock and timeout: a host without one is told so, since the locks of the finishing verbs and the bound on a remote question depend on them."""
-
     def test_both_found_is_ok(self):
         rc, out, err = self.doctor()
         self.assertEqual(self.lines(out)["tools"][0], "ok", out)
-        self.assertIn("flock and timeout found on PATH", out)
+        self.assertIn("flock, timeout, cmp found on PATH", out)
 
     def test_a_missing_tool_warns_and_says_what_it_is_for(self):
         for gone in ("flock", "timeout"):
@@ -624,7 +918,7 @@ class Tools(Base):
             self.assertEqual(tools["status"], "warn", (gone, tools))
             self.assertIn("%s is not on PATH" % gone, tools["detail"])
             self.assertEqual(tools["detail"].count("is not on PATH"), 1, tools)
-            self.assertTrue(any("make bootstrap" in f for f in tools["fix"]), tools)
+            self.assertTrue(any("with your package manager" in f for f in tools["fix"]), tools)
             self.assertEqual(r.returncode, 0, "a finding is no failure")
             self.assertEqual(subprocess.run([BIN, "doctor", "--strict"], capture_output=True, text=True, env=e, stdin=subprocess.DEVNULL).returncode, 1)
 
@@ -636,13 +930,13 @@ class Tools(Base):
         self.assertIn("timeout is not on PATH", c["detail"])
 
 
-UNSET_VERSION_GITLEAKS = '#!/bin/sh\necho "version is set by build process"\n'      # what some builds print for `gitleaks version`
+# what some builds print for `gitleaks version`, with the help of a `dir` the scan can use
+UNSET_VERSION_GITLEAKS = ('#!/bin/sh\ncase "$1" in dir) echo "      --max-archive-depth int";; '
+                          '*) echo "version is set by build process";; esac\n')
 
 
 class Gitleaks(Base):
-    """gitleaks, the secret scanner: a missing one fails (exit 1 without --strict, never a warning or expected), a build that does not know its version is still found,
-    and its version is the package manager's, else `present, version unknown`. PATH is a farm of the system bin directories without the programs a
-    case leaves out, in front of it a directory of fakes."""
+    """A missing gitleaks fails without --strict, never `expected`. PATH is a farm of the system's programs without it."""
     default_gitleaks = False
     PKG = ("pacman", "dpkg-query", "rpm")
 
@@ -682,33 +976,66 @@ class Gitleaks(Base):
         self.assertEqual(status, "fail", out)
         self.assertIn("gitleaks is not on PATH", line)
         self.assertIn("failed check", line)
-        self.assertIn("make bootstrap installs it", out)
+        self.assertIn("install it with your package manager", out)
         self.assertEqual(rc, 1, "a missing gitleaks fails the doctor")
         self.assertEqual(self.run_doctor(("gitleaks",), "--strict")[0], 1)
         rc, out = self.run_doctor(("gitleaks",), "--json")
         doc = json.loads(out)
         self.assertEqual((rc, doc["exit"], doc["failures"]), (1, 1, 1))
         script(os.path.join(self.fakes, "gitleaks"), GITLEAKS)
-        rc, out = self.run_doctor(self.PKG, "--json")                  # with it: no failure, and the exit status of the other checks
+        rc, out = self.run_doctor(self.PKG, "--json")
         self.assertEqual(json.loads(out)["failures"], 0)
 
     def test_check_unit(self):
         with mock.patch.object(D.shutil, "which", return_value=None):
             c = D.check_gitleaks()
         self.assertEqual(c["status"], "fail")
+        import gitleaks as GL
         with mock.patch.object(D.shutil, "which", side_effect=lambda n, **k: "/x/gitleaks" if n == "gitleaks" else None), \
-                mock.patch.object(D, "run", return_value=(0, "gitleaks version 9.8.7\n", "")):
+                mock.patch.object(GL, "_run", return_value=(0, "gitleaks version 9.8.7\n", "")):
             c = D.check_gitleaks()
         self.assertEqual((c["status"], c["detail"]), ("ok", "9.8.7 (/x/gitleaks)"))
+
+    def test_an_older_gitleaks_fails_with_the_lines_that_replace_it(self):
+        c = self.found(("gitleaks",) + self.PKG, gitleaks='#!/bin/sh\necho "gitleaks version 8.26.0"\n')
+        self.assertEqual(c["status"], "fail", c)
+        self.assertIn("8.26.0", c["detail"])
+        self.assertIn("older than 8.27.0", c["detail"])
+        self.assertIn("sha256sum -c -", "\n".join(c["fix"]))
+
+    def test_a_good_gitleaks_behind_an_older_one_is_named(self):
+        import gitleaks as GL
+        with tempfile.TemporaryDirectory() as home:
+            old, good = os.path.join(home, "old"), os.path.join(home, ".local/bin")
+            for d, v in ((old, "8.26.0"), (good, "8.30.1")):
+                os.makedirs(d)
+                script(os.path.join(d, "gitleaks"), '#!/bin/sh\necho "gitleaks version %s"\n' % v)
+            with mock.patch.dict(os.environ, HOME=home, PATH=os.pathsep.join((old, good, "/usr/bin"))):
+                c = D.check_gitleaks()
+                self.assertEqual(GL.problem(os.path.join(good, "gitleaks")), None)
+            self.assertEqual(c["status"], "fail", c)
+            self.assertIn("~/.local/bin/gitleaks is new enough, but PATH finds the older one first and that one is used", c["detail"])
+            self.assertIn("export PATH=", c["fix"][-1])
+
+    def test_a_build_without_a_version_that_lacks_what_the_scan_needs_fails(self):
+        c = self.found(("gitleaks",) + self.PKG, gitleaks='#!/bin/sh\necho "version is set by build process"\n',
+                       pacman='#!/bin/sh\necho "gitleaks 8.30.1-1"\n')
+        self.assertEqual(c["status"], "fail", c)
+        self.assertIn("tells no version", c["detail"])
+
+    def test_the_minimum_itself_is_usable(self):
+        c = self.found(("gitleaks",) + self.PKG, gitleaks='#!/bin/sh\necho "gitleaks version 8.27.0"\n')
+        self.assertEqual(c["status"], "ok", c)
 
     def test_the_package_managers_are_asked_in_turn(self):
         asked = []
 
-        def fake_run(argv, **k):
+        def fake_run(argv):
             asked.append(os.path.basename(argv[0]))
             return (0, "version is set by build process\n", "") if argv[1:] == ["version"] else (1, "", "") if argv[0] == "pacman" else (0, "1:8.16.0-1\n", "")
-        with mock.patch.object(D.shutil, "which", return_value="/x/prog"), mock.patch.object(D, "run", side_effect=fake_run):
-            self.assertEqual(D.gitleaks_version("/x/gitleaks"), "8.16.0")
+        import gitleaks as GL
+        with mock.patch.object(GL.shutil, "which", return_value="/x/prog"), mock.patch.object(GL, "_run", side_effect=fake_run):
+            self.assertEqual(GL.shown_version("/x/gitleaks"), "8.16.0")
         self.assertEqual(asked, ["gitleaks", "pacman", "dpkg-query"])
 
 
@@ -718,8 +1045,7 @@ def versioned_git(answer):
 
 
 class Git(Base):
-    """git and the version the secret scan needs (secret_scan.GIT_MIN, 2.36: git log --diff-merges=remerge): an older git, one whose version
-    cannot be read and a missing one fail (exit 1 without --strict, never a warning or expected); 2.36 and newer are ok."""
+    """An older git, one whose version cannot be read and a missing one fail without --strict, never `expected`."""
 
     def git_check(self, answer, *args):
         script(os.path.join(self.fakes, "git"), versioned_git(answer))
@@ -772,16 +1098,14 @@ def sandbox_works():
 
 
 class Sandbox(Base):
-    """bwrap and what the step sandbox can do here, found by probe (lib/gate_sandbox.py). A missing bwrap warns; a sandbox or an overlay that
-    cannot be made is expected (a known limit, not a warning: --strict does not fail on it). QARGI_BWRAP names a fake; the overlay probe is
-    forced off with QARGI_GATE_TEST_NO_OVERLAY=1."""
+    """A sandbox or an overlay that cannot be made is `expected`: --strict does not fail on it. QARGI_BWRAP names a fake."""
 
     def test_a_missing_bwrap_warns_and_names_the_package(self):
         rc, out, _ = self.doctor(QARGI_BWRAP=os.path.join(self.t, "no-bwrap"))
         found = self.lines(out)
         self.assertEqual(found["bwrap"][0], "warn", out)
         self.assertIn("bubblewrap", found["bwrap"][1])
-        self.assertIn("make bootstrap", found["bwrap"][1])
+        self.assertIn("with your package manager", found["bwrap"][1])
         self.assertEqual((found["sandbox"][0], found["sandbox-overlay"][0]), ("unknown", "unknown"))
         self.assertEqual(rc, 0)
         self.assertEqual(self.doctor("--strict", QARGI_BWRAP=os.path.join(self.t, "no-bwrap"))[0], 1)
@@ -837,8 +1161,35 @@ class Sandbox(Base):
         self.assertEqual(os.listdir(tmp), [], "the overlay probe removes its directory")
 
 
+class TaskCheck(Base):
+    def rows(self, answers, refused=None):
+        import gate_sandbox as GS
+        import provider as P
+        with mock.patch.object(P, "project_answers", return_value=answers), \
+                mock.patch.object(GS, "check_available", side_effect=GS.Refused(refused) if refused else None):
+            return [(c["status"], c["detail"]) for c in D.check_task_check("demo")]
+
+    def test_the_row(self):
+        self.assertEqual(D.check_task_check(None), [])
+        self.assertEqual(self.rows({}), [("ok", "the sandbox profile terminal of the task checks can be set up")])
+        for answers, refused, text in (({}, "the sandbox terminal cannot be set up", "the sandbox terminal cannot be set up"),
+                                       ({"task_check": {"sandbox": "nowhere-here", "sandbox_sha256": "0" * 64}}, None, "nowhere-here")):
+            (status, detail), = self.rows(answers, refused)
+            self.assertEqual(status, "fail")
+            self.assertIn("no task check of demo can run here, so none of its task branches can be merged: ", detail)
+            self.assertIn(text, detail)
+
+    def test_only_with_a_project(self):
+        self.assertNotIn("task-check", self.lines(self.doctor()[1]))
+
+
 class MemberSandbox(Base):
     ACCEPT = {"by": "owner", "at": "2026-12-15T12:00:00Z", "reason": "test exception"}
+    SOURCES = staticmethod(D.hook_settings)
+
+    def setUp(self):
+        super().setUp()
+        self.enterContext(mock.patch.object(D, "hook_settings", return_value=(["/none"], [], [], [])))  # never this host's own settings
 
     def checks(self, project="app", *, per_call=(True, ""), nested=(True, ""), process=None, outer=None, leaks=(True, "")):
         results = [per_call, nested] if process is None else [per_call, process, nested]
@@ -857,7 +1208,11 @@ class MemberSandbox(Base):
         self.read_only = {c["runtime"]: c.get("read_only_level") for c in rows if c["name"] == "isolation"}
         for row in rows:
             if row["name"] == "isolation":
-                self.assertEqual(row["status"], {"strong": "ok", "weak": "expected", "none": "fail"}[row["level"]])
+                known = {"strong": "ok", "weak": "expected", "none": "fail"}
+                if "unknown" in (row["level"], row["read_only_level"]):
+                    self.assertIn(row["status"], ("warn", "unknown"))
+                else:
+                    self.assertEqual(row["status"], known[row["level"]])
         return {c["name"]: c for c in rows if c["name"] != "isolation"}
 
     def test_each_runtime_uses_its_own_shape(self):
@@ -887,6 +1242,243 @@ class MemberSandbox(Base):
         self.assertEqual(rows["member-sandbox"]["status"], "fail")
         self.assertIn("claude-code", rows["member-sandbox"]["detail"])
         self.assertEqual(self.isolation, [("claude-code", "none"), ("codex", "strong")])
+
+    def managed(self, files, runtimes=("claude-code",), sources=None, accept=None, repo=True, **probes):
+        """files {name below the scratch directory: text}; repo/ there is the project's repository."""
+        import provider as P
+        etc = os.path.join(self.t, "etc")
+        shutil.rmtree(etc, ignore_errors=True)
+        for name, text in files.items():
+            os.makedirs(os.path.dirname(os.path.join(etc, name)), exist_ok=True)
+            with open(os.path.join(etc, name), "w") as f:
+                f.write(text)
+        doc = P.definition("claude-code", "local")
+        doc["barrier"]["hook_settings"]["sources"] = {"managed": sources or [
+            {"os": sys.platform, "path": etc + "/m.json"}, {"os": sys.platform, "dir": etc + "/m.d"}, {"os": "other", "path": etc + "/other.json"},
+            {"path": "~/none/remote.json", "home_env": "SCRATCH_HOME", "layout": "undocumented"}],
+            "own": [{"path": etc + "/user.json"}, *(s for s in doc["barrier"]["hook_settings"]["sources"]["own"] if "project" in s)]}
+        if repo:
+            os.makedirs(etc + "/repo", exist_ok=True)
+        real = P.definition
+        models = {"provider": {"local": runtimes[0]}, "extra_runtimes": {"local": list(runtimes[1:])}}
+        if accept:
+            models["accept_no_sandbox"] = {"local": accept}
+        self.project(models=models, repo={"path": etc + "/repo"})
+        with (mock.patch.object(P, "definition", side_effect=lambda n, *a, **k: copy.deepcopy(doc) if n == "claude-code" else real(n, *a, **k)),
+              mock.patch.object(D, "hook_settings", self.SOURCES)):
+            return self.checks(**probes)
+
+    def test_managed_hooks_only_warns_and_no_row_says_strong(self):
+        on = '{"allowManagedHooksOnly": true}'
+        for files, where in (({"m.json": on}, "m.json"), ({"m.json": "{}", "m.d/10-x.json": on}, "10-x.json"), ({"m.json": "{nope", "m.d/a.json": on}, "a.json")):
+            rows = self.managed(files)
+            row = rows["managed-hooks"]
+            self.assertEqual(row["status"], "warn", row)
+            self.assertIn(where, row["detail"])
+            self.assertIn("the hook in a member's own file does not run", row["detail"])
+            fix = "\n".join(row["fix"])
+            for words in ("agent_type", "`qargi __guard --managed`", "CLAUDE_PROJECT_DIR"):
+                self.assertIn(words, fix)
+            self.assertEqual((self.isolation, self.read_only), ([("claude-code", "unknown")], {"claude-code": "unknown"}))
+            self.assertEqual(rows["member-sandbox"]["status"], "warn")
+            self.assertNotIn("strong", rows["member-sandbox"]["detail"])
+            self.assertIn("does not run", rows["member-sandbox"]["detail"])
+
+    def test_managed_settings_that_cannot_be_read_are_unknown(self):
+        import provider as P
+        off = '{"allowManagedHooksOnly": false}'
+        for files in ({"m.json": "{nope"}, {"m.json": "[]"}, {"m.json": '{"allowManagedHooksOnly": "yes"}'}, {"m.json": '{"allowManagedHooksOnly": 1}'},
+                      {"m.json": off, "m.d/b.json": "x"}, {"m.d": off}, {"m.json/x": off}):
+            rows = self.managed(files)
+            self.assertEqual(rows["managed-hooks"]["status"], "unknown", (files, rows["managed-hooks"]))
+            self.assertEqual(rows["member-sandbox"]["status"], "unknown")
+            self.assertEqual(self.isolation, [("claude-code", "unknown")])
+        os.makedirs(self.t + "/gone", exist_ok=True)
+        if not os.path.lexists(self.t + "/gone/l.json"):
+            os.symlink(self.t + "/nothing", self.t + "/gone/l.json")
+        for sources, words in (([{"path": self.t + "/gone/l.json"}], "cannot be read"), ([{"unseen": "a device profile"}], "a device profile is not looked at"),
+                               ([{"os": sys.platform}], "cannot be used")):
+            row = self.managed({}, sources=sources)["managed-hooks"]
+            self.assertEqual(row["status"], "unknown", row)
+            self.assertIn(words, row["detail"])
+        doc = P.definition("claude-code", "local")
+        del doc["barrier"]["hook_settings"]
+        with mock.patch.object(P, "definition", return_value=doc):
+            self.assertEqual(D.managed_hooks("claude-code")["status"], "unknown")
+
+    def test_the_other_settings_that_keep_a_members_hook_from_running_warn(self):
+        for files, words in (({"user.json": '{"disableAllHooks": true}'}, "disableAllHooks in %s/etc/user.json lets only managed hooks run" % self.t),
+                             ({"repo/.claude/settings.json": '{"disableAllHooks": true}'}, "repo/.claude/settings.json"),
+                             ({"repo/.claude/settings.local.json": '{"disableAllHooks": true}'}, "repo/.claude/settings.local.json"),
+                             ({"user.json": '{"disableAllHooks": true}', "repo/.claude/settings.json": '{"disableAllHooks": false}'}, "repo/.claude/settings.json says false; which one wins"),
+                             ({"m.json": '{"strictPluginOnlyCustomization": true}'}, "strictPluginOnlyCustomization in "),
+                             ({"m.json": '{"strictPluginOnlyCustomization": ["skills", "hooks"]}'}, "strictPluginOnlyCustomization in "),
+                             ({"m.json": '{"strictPluginOnlyCustomization": "yes"}'}, "strictPluginOnlyCustomization in ")):
+            rows = self.managed(files)
+            self.assertEqual((rows["managed-hooks"]["status"], self.isolation), ("warn", [("claude-code", "unknown")]), files)
+            self.assertIn(words, rows["managed-hooks"]["detail"])
+            self.assertIn("qargi __guard --managed", "\n".join(rows["managed-hooks"]["fix"]))
+            self.assertNotIn("strong", rows["member-sandbox"]["detail"])
+        row = self.managed({"m.json": '{"disableAllHooks": true}'})["managed-hooks"]
+        self.assertEqual(row["status"], "warn")
+        self.assertIn("stops every hook, those of managed settings too", row["detail"])
+        self.assertNotIn("__guard", "\n".join(row["fix"]))
+
+    def test_settings_of_the_wrong_kind_or_place_and_a_moved_policy(self):
+        for files in ({"m.json": '{"strictPluginOnlyCustomization": ["skills"]}'}, {"user.json": '{"allowManagedHooksOnly": true, "strictPluginOnlyCustomization": true}'}):
+            row = self.managed(files)["managed-hooks"]
+            self.assertEqual(row["status"], "ok", row)
+            self.assertIn(".claude/settings.local.json in the repository of app", row["detail"])
+            self.assertIn("Not seen from here: a start with --settings", row["detail"])
+        for files in ({"user.json": "{nope"}, {"user.json": '{"disableAllHooks": "true"}'}, {"repo/.claude/settings.json": "[]"}):
+            self.assertEqual(self.managed(files)["managed-hooks"]["status"], "unknown", files)
+        self.assertIn("disableAllHooks is neither true nor false", self.managed({"user.json": '{"disableAllHooks": "true"}'})["managed-hooks"]["detail"])
+        row = self.managed({}, repo=False)["managed-hooks"]
+        self.assertEqual(row["status"], "unknown")
+        self.assertIn("the repository of project app (repo.path) cannot be looked at", row["detail"])
+        for name in ("CLAUDE_CODE_MANAGED_SETTINGS_PATH", "CLAUDE_CODE_SAFE_MODE", "CLAUDE_CODE_SIMPLE"):
+            with mock.patch.dict(os.environ, {name: "/x"}):
+                rows = self.managed({})
+            self.assertEqual((rows["managed-hooks"]["status"], self.isolation), ("unknown", [("claude-code", "unknown")]))
+            self.assertIn(name + " is set", rows["managed-hooks"]["detail"])
+
+    def test_without_a_project_the_repositories_of_all_are_looked_at(self):
+        self.managed({"repo/.claude/settings.json": '{"disableAllHooks": true}'})
+        with open(os.path.join(os.environ["QARGI_CONF"], "projects", "other.json"), "w") as f:
+            json.dump({"repo": {"path": self.t + "/none"}}, f)
+        with open(os.path.join(os.environ["QARGI_CONF"], "projects", "odd.json"), "w") as f:
+            json.dump({"repo": {"path": self.t + "/etc/repo/.claude/settings.json"}}, f)
+        problems, absent = [], []
+        self.assertEqual(D.project_repos(None, problems, absent), {"app": self.t + "/etc/repo"})
+        self.assertEqual((problems, absent), (["the repository of project odd (repo.path) cannot be looked at"], ["other"]))
+        problems, absent = [], []
+        self.assertEqual(D.project_repos("other", problems, absent), {})
+        self.assertEqual((problems, absent), (["the repository of project other (repo.path) cannot be looked at"], []))
+        with mock.patch.object(D, "hook_settings", return_value=(["/x"], [], [], ["other"])):
+            row = D.managed_hooks("claude-code")
+        self.assertEqual(row["status"], "ok")
+        self.assertIn("no repository is there for other", row["detail"])
+
+    def test_the_settings_of_the_worktrees_count(self):
+        repo, tree = self.t + "/etc/repo", self.t + "/tree"
+        self.managed({"repo/x": ""})
+        env = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.com", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@example.com")
+        for args in (("init", "-q"), ("commit", "-q", "--allow-empty", "-m", "x"), ("worktree", "add", "-q", tree)):
+            subprocess.run(["git", "-C", repo, *args], check=True, env=env)
+        problems = []
+        self.assertEqual([os.path.realpath(t) for t in D.worktrees("app", repo, problems)], [os.path.realpath(tree)])
+        os.makedirs(tree + "/.claude")
+        with open(tree + "/.claude/settings.local.json", "w") as f:
+            f.write('{"disableAllHooks": true}')
+        spec = {"keys": [{"key": "/disableAllHooks", "in": "own"}], "sources": {"own": [{"project": ".claude/settings.local.json"}]}}
+        self.project(models={"provider": {"local": "claude-code"}}, repo={"path": repo})
+        looked, values, problems, _ = self.SOURCES(spec, "app")
+        self.assertEqual(([(os.path.realpath(p), on) for p, _, on in values], problems), ([(os.path.realpath(tree) + "/.claude/settings.local.json", True)], []))
+        self.assertIn("app and its worktrees (directories: 1)", looked[0])
+        shutil.rmtree(repo + "/.git")
+        with open(repo + "/.git", "w") as f:
+            f.write("gitdir: /nowhere\n")
+        self.assertEqual(D.worktrees("app", repo, problems), [])
+        self.assertEqual(problems, ["the worktrees of project app cannot be listed"])
+
+    def test_the_worktrees_are_found_from_any_kind_of_repository(self):
+        env = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.com", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@example.com")
+        repo, tree, bare, other = (os.path.realpath(self.t) + n for n in ("/r", "/tree", "/b.git", "/shut/other"))
+
+        def git(where, *args):
+            subprocess.run(["git", "-C", where, *args], check=True, env=env, capture_output=True)
+
+        def found(path):
+            problems = []
+            return D.worktrees("app", path, problems), problems
+
+        os.makedirs(repo + "/sub")
+        os.makedirs(repo + "x")
+        self.assertEqual(found(repo + "x"), ([], []))
+        git(repo, "init", "-q")
+        open(repo + "/sub/x", "w").close()
+        git(repo, "add", ".")
+        git(repo, "commit", "-q", "-m", "x")
+        git(repo, "worktree", "add", "-q", tree)
+        self.assertEqual(found(repo + "/sub"), ([repo, tree, tree + "/sub"], []))
+        self.assertEqual(found(tree), ([repo], []))
+        git(repo, "clone", "-q", "--bare", repo, bare)
+        git(bare, "worktree", "add", "-q", "-b", "o", other)
+        self.assertEqual(found(bare), ([other], []))
+        with mock.patch.dict(os.environ, GIT_DIR=bare, GIT_WORK_TREE=other):
+            self.assertEqual(found(repo), ([tree], []))
+        away, linked, cored, there = (os.path.realpath(self.t) + n for n in ("/away", "/linked", "/cored", "/there"))
+        git(self.t, "clone", "-q", "--separate-git-dir", away + ".git", repo, away)
+        git(away, "worktree", "add", "-q", "-b", "l", linked)
+        self.assertEqual(found(away), ([linked], []))
+        self.assertEqual(found(away + "/sub"), ([away, linked, linked + "/sub"], []))
+        trees, problems = found(linked)  # nothing in the repository names away
+        self.assertEqual((trees, len(problems)), ([away + ".git"], 1))
+        self.assertIn("the main work tree of project app cannot be found", problems[0])
+        store, named = (os.path.realpath(self.t) + n for n in ("/store", "/named"))
+        os.makedirs(store)
+        git(self.t, "clone", "-q", "--separate-git-dir", store + "/.git", repo, named)
+        trees, problems = found(named + "/sub")
+        self.assertIn(named, trees)
+        self.assertEqual(problems, [])
+        self.assertNotIn(named, found(named)[0])  # the directory itself is looked at by the caller
+        git(self.t, "clone", "-q", repo, cored)
+        os.makedirs(there)
+        git(cored, "config", "core.worktree", there)
+        self.assertEqual(found(cored), ([there], []))
+        os.rename(tree, tree + "2")  # git still names the old place
+        trees, problems = found(repo)
+        self.assertEqual((trees, len(problems)), ([], 1))
+        self.assertIn("cannot be looked at (git worktree prune", problems[0])
+        if os.geteuid():
+            os.chmod(os.path.dirname(other), 0)
+            self.addCleanup(os.chmod, os.path.dirname(other), 0o700)
+            self.assertEqual((found(bare)[0], len(found(bare)[1])), ([], 1))
+            self.assertFalse(D.not_there(other))
+        self.assertTrue(D.not_there(self.t + "/none/x"))
+
+    def test_a_settings_file_of_undocumented_layout_counts_only_when_it_says_true(self):
+        for text, status in (("{}", "unknown"), ('{"allowManagedHooksOnly": false}', "unknown"), ('{"allowManagedHooksOnly": true}', "warn")):
+            with mock.patch.dict(os.environ, SCRATCH_HOME=os.path.join(self.t, "etc")):
+                row = self.managed({"remote.json": text})["managed-hooks"]
+            self.assertEqual(row["status"], status, row)
+
+    def test_managed_settings_without_the_key_leave_the_rows_as_they_are(self):
+        for files in ({}, {"m.json": "{}"}, {"m.json": '{"allowManagedHooksOnly": false}', "m.d/x.json": "{}", "m.d/.h.json": "x", "m.d/note.txt": "x", "other.json": "x"}):
+            rows = self.managed(files)
+            self.assertEqual(rows["managed-hooks"]["status"], "ok", rows["managed-hooks"])
+            self.assertIn("m.json", rows["managed-hooks"]["detail"])
+            self.assertEqual((rows["member-sandbox"]["status"], self.isolation), ("ok", [("claude-code", "strong")]))
+
+    def test_managed_hooks_only_leaves_a_command_runtime_and_a_failed_probe_alone(self):
+        on = {"m.json": '{"allowManagedHooksOnly": true}'}
+        rows = self.managed(on, runtimes=("claude-code", "codex"))
+        self.assertEqual(self.isolation, [("claude-code", "unknown"), ("codex", "strong")])
+        self.assertEqual(rows["member-sandbox"]["status"], "warn")
+        rows = self.managed(on, per_call=(False, "no bwrap"))
+        self.assertEqual((rows["member-sandbox"]["status"], self.isolation), ("fail", [("claude-code", "none")]))
+        rows = self.managed(on, accept={"claude-code": self.ACCEPT})
+        self.assertEqual((self.isolation, self.read_only), ([("claude-code", "weak")], {"claude-code": "unknown"}))
+        self.assertIn("weak for write runs, unknown for read-only runs", rows["member-sandbox"]["detail"])
+        self.assertEqual(rows["member-sandbox"]["status"], "warn")
+        self.project(models={"provider": {"local": "codex"}})
+        self.assertNotIn("managed-hooks", self.checks())
+
+    def test_a_runtime_that_names_no_agent_is_warned_of(self):
+        import provider as P
+        self.assertNotIn("member-runs", self.managed({}))
+        real = P.definition
+
+        def without(*a, **k):
+            doc = copy.deepcopy(real(*a, **k))
+            (doc["barrier"].get("hook") or {}).pop("agent_pointer", None)
+            return doc
+        with mock.patch.object(P, "definition", side_effect=without):
+            row = D.member_runs("claude-code")
+            self.assertIsNone(D.member_runs("codex"), "a command runtime has a run of its own")
+        self.assertEqual(row["status"], "warn")
+        self.assertIn("two members of one role are not kept apart", row["detail"])
+        self.assertIn("every call of its members is refused (member-agent-id)", row["detail"])
 
     def test_command_only_requires_its_process_view_even_without_nesting(self):
         import provider as P
@@ -998,7 +1590,7 @@ class MemberSandbox(Base):
             row = self.checks()["member-sandbox"]
         self.assertEqual(row["detail"], "claude-code: weak for write runs, none for read-only runs "
                          "(invalid per-call dispatch or guard hook). " + accepted)
-        # The owner can withdraw the exception between the two reads.
+        # the owner can withdraw the exception between the two reads
         with mock.patch.object(P, "sandbox_acceptance", side_effect=[self.ACCEPT, None]):
             self.assertEqual(self.checks()["member-sandbox"]["status"], "ok")
         self.assertEqual(self.isolation, [("claude-code", "strong")])
@@ -1078,7 +1670,7 @@ class MemberSandbox(Base):
     def test_project_exit_and_strict_with_an_unavailable_sandbox(self):
         import contextlib, io
         self.project()
-        # Isolate strict mode from other host warnings in a user namespace.
+        # isolate strict mode from other host warnings in a user namespace
         with (mock.patch.dict(os.environ, self.env), mock.patch.object(MS, "probe", return_value=(False, "no bwrap")),
               mock.patch.object(D, "check_sandbox", return_value=[D.check("sandbox", "expected", "fixture")]),
               mock.patch.object(D, "check_owner_sk", return_value=D.check("owner-sk", "ok", "fixture")),
@@ -1242,8 +1834,7 @@ class MemberSandbox(Base):
 
 
 class VerifyEnvironment(Base):
-    """The answer verify.environment: off, or on with what the cpu part needs of the host (systemd-run, 254 or newer), and whether the answers
-    still hold the declaration qargi last accepted. systemd-run is a fake that records its argv; nothing is ever run through it but --version."""
+    """systemd-run is a fake that records its argv; nothing is ever run through it but --version."""
 
     def setUp(self):
         super().setUp()
@@ -1258,7 +1849,7 @@ class VerifyEnvironment(Base):
                 os.remove(os.path.join(self.state, n))
 
     def declare(self, decl, accepted=True):
-        """The project's answers carry DECL; with accepted the state holds it as the declaration qargi last accepted."""
+        """With accepted the state holds it as the declaration qargi last accepted."""
         self.project(verify={"environment": decl})
         if accepted:
             import suite_env as SE
@@ -1349,15 +1940,15 @@ class VerifyEnvironment(Base):
 
     def test_answers_that_differ_from_the_accepted_declaration_warn_in_both_directions(self):
         import suite_env as SE
-        self.project(verify={"environment": {"cpu_quota": "200%"}})      # a hand edit: nothing was ever accepted
+        self.project(verify={"environment": {"cpu_quota": "200%"}})  # a hand edit: nothing was ever accepted
         status, text = self.check()
         self.assertEqual(status, "warn", text)
         self.assertIn("is not the declaration qargi last accepted", text)
         self.assertIn("verify-env-change-unapproved", text)
         self.assertIn("qargi project set app verify.environment JSON", text)
-        SE.approved_set("app", {"cpu_quota": "200%"}, "test", state=self.state)     # now accepted
+        SE.approved_set("app", {"cpu_quota": "200%"}, "test", state=self.state)
         self.assertEqual(self.check()[0], "ok")
-        self.project()                                                              # edited off by hand
+        self.project()  # edited off by hand
         status, text = self.check()
         self.assertEqual(status, "warn", text)
         self.assertIn("verify-env-change-unapproved", text)
@@ -1401,8 +1992,7 @@ SKILLS = ("qargi-task", "qargi-verify")
 
 
 class OwnerSk(Base):
-    """owner-sk: whether the ssh-keygen that verifies the owner's signatures verifies a security-key signature, with its version, by probe against the two fixed
-    vectors (lib/owner_sig.py sk_probe). The key tool is the fixed one of the module (never from PATH), so a case that needs another is driven in process."""
+    """The key tool is the fixed one of the module, never from PATH, so a case that needs another replaces it there."""
 
     real_owner_probe = True
 
@@ -1473,8 +2063,7 @@ class OwnerSk(Base):
 
 
 class Install(Base):
-    """The install check reads the records install.sh keeps in the live configuration directory (install.d, install.json). The records here are made
-    by lib/install_record.py itself (its apply, as install.sh runs it) from a small tool of the test, in a home of the test."""
+    """The records are made by lib/install_record.py itself, as install.sh runs it, in a home of the test."""
 
     def setUp(self):
         super().setUp()
@@ -1498,7 +2087,6 @@ class Install(Base):
         return os.path.join(self.home, "." + runtime, "skills")
 
     def install(self, *runtimes, project=None, record=True):
-        """Install the skills of the runtimes (for the user, or in the project directory) as install.sh does: one plan, applied whole."""
         rd = os.path.join(self.conf, "install.d")
         os.makedirs(self.conf, exist_ok=True)
         cmd = os.path.join(self.home, ".local", "bin", "qargi")
@@ -1511,12 +2099,12 @@ class Install(Base):
                 sk = self.skdir(r)
                 plan.append("M\t%s/runtime-%s.manifest\tkind=runtime\tname=%s\troot=%s" % (rd, r, r, sk))
             else:
-                os.makedirs(project, exist_ok=True)                       # install.sh makes the project directory first
+                os.makedirs(project, exist_ok=True)  # install.sh makes the project directory first
                 sk = os.path.join(project, "." + r, "skills")
                 plan.append("M\t%s/project-42-%s.manifest\tkind=project\tname=%s\tproject=%s\troot=%s" % (rd, r, r, project, sk))
             plan.append("D\t" + sk)
             plan += ["L\t%s/%s\t%s/skills/%s" % (sk, s, self.tool, s) for s in SKILLS]
-        self.IR.apply(self.conf, "\n".join(plan) + "\n", False)
+        self.IR.apply(self.conf, "\n".join(plan) + "\n", False, os.path.join(self.home, "kept"))
         if record and project is None:
             self.IR.record(self.conf, self.tool, "0.3.2", "link")
 
@@ -1555,7 +2143,7 @@ class Install(Base):
         self.assertEqual(c["status"], "warn", c)
         self.assertIn("1 recorded path is missing: ~/.codex/skills/qargi-task", c["detail"])
         self.assertIn("1 recorded link is no longer what the install made: ~/.claude-code/skills/qargi-verify", c["detail"])
-        self.assertIn("runtimes claude-code (2 skills", c["detail"])                  # the runtimes are still listed
+        self.assertIn("runtimes claude-code (2 skills", c["detail"])
         self.assertEqual([x["path"] for x in c["missing"]], [gone])
         self.assertEqual([(x["path"], x["now"], x["target"]) for x in c["moved"]], [(moved, self.t, os.path.join(self.tool, "skills", "qargi-verify"))])
         self.assertTrue(any("%s/install.sh --user" % self.tool in f for f in c["fix"]), c["fix"])
@@ -1581,7 +2169,7 @@ class Install(Base):
         with open(legacy, "w") as f:
             f.write("L\t%s/qargi-task\n" % self.skdir("claude-code"))
         self.IR.record(self.conf, self.tool, "0.3.2", "link")
-        for _ in range(2):                    # with no install.d, and then with the records beside it: the same warning, nothing read or removed
+        for _ in range(2):  # with no install.d, and then with the records beside it: the same warning
             c = self.check()
             self.assertEqual(c["status"], "warn", c)
             self.assertIn("%s from qargi 0.3.1 or earlier is no longer read" % legacy, c["detail"])
@@ -1612,6 +2200,12 @@ class Install(Base):
         self.assertEqual(c["status"], "warn", c)
         self.assertIn("no user runtime is recorded in install.d", c["detail"])
 
+    def test_the_command_installed_alone_is_ok(self):
+        self.install()
+        c = self.check()
+        self.assertEqual(c["status"], "ok", c)
+        self.assertIn("no user runtime recorded (the command alone", c["detail"])
+
     def test_a_project_install_alone_is_ok(self):
         proj = os.path.join(self.t, "proj")
         self.install("claude-code", project=proj)
@@ -1637,7 +2231,7 @@ class Install(Base):
 
 
 class Checkout(unittest.TestCase):
-    """The tools list of the checkout (Makefile TOOLS, the bootstrap lines, AGENTS.md) keeps in step with what the doctor checks."""
+    """Makefile TOOLS, the bootstrap lines and AGENTS.md keep in step with what the doctor checks."""
 
     def tools(self):
         with open(os.path.join(ROOT, "Makefile"), encoding="utf-8") as f:
@@ -1659,7 +2253,8 @@ class Checkout(unittest.TestCase):
         self.assertEqual(len(installs), 3)
         for l in installs:
             self.assertIn("bubblewrap", l)
-            self.assertRegex(l, r"\bgitleaks\b")
+            # where the packaged gitleaks is too old, the bootstrap prints the lines that fetch one
+            self.assertRegex(l, r"\bcurl ca-certificates\b" if "apt-get" in l else r"\bgitleaks\b")
             self.assertIn("util-linux", l)
             self.assertIn("coreutils", l)
 
@@ -1707,11 +2302,44 @@ class Checkout(unittest.TestCase):
         withpkg = farm(gone - {"pacman"}, {"gitleaks": UNSET_VERSION_GITLEAKS, "pacman": '#!/bin/sh\necho "gitleaks 8.1.2-3"\n'})
         r = subprocess.run(["make", "-s", "doctor"], cwd=ROOT, capture_output=True, text=True, stdin=subprocess.DEVNULL, env=dict(os.environ, PATH=withpkg))
         self.assertRegex(r.stdout, r"(?m)^ok: gitleaks 8\.1\.2$")
+        old = farm(gone, {"gitleaks": '#!/bin/sh\necho "gitleaks version 8.26.0"\n'})
+        r = subprocess.run(["make", "-s", "doctor"], cwd=ROOT, capture_output=True, text=True, stdin=subprocess.DEVNULL, env=dict(os.environ, PATH=old))
+        self.assertRegex(r.stdout, r"(?m)^fail: gitleaks 8\.26\.0 \(.*\) is older than 8\.27\.0")
+        self.assertNotEqual(r.returncode, 0, "a too old scanner fails make doctor")
         absent = farm(gone, {})
         r = subprocess.run(["make", "-s", "doctor"], cwd=ROOT, capture_output=True, text=True, stdin=subprocess.DEVNULL, env=dict(os.environ, PATH=absent))
         self.assertRegex(r.stdout, r"(?m)^missing: gitleaks is not installed$")
         self.assertNotRegex(r.stdout, r"(?m)^expected: gitleaks")
         self.assertNotEqual(r.returncode, 0, "a missing scanner fails make doctor")
+
+    @unittest.skipUnless(shutil.which("make"), "make is not installed")
+    def test_make_doctor_has_a_line_for_each_optional_tool_of_the_suite_and_an_absent_one_is_expected(self):
+        names = ("groff", "zsh", "fish", "setfacl", "localedef")
+        with open(os.path.join(ROOT, "AGENTS.md"), encoding="utf-8") as f:
+            optional = next((l for l in f if l.startswith("- Optional, for the tests:")), "")
+        with open(os.path.join(ROOT, "Makefile"), encoding="utf-8") as f:
+            installs = " ".join(l for l in f if l.startswith("INSTALL :="))
+        for n in names:
+            self.assertIn("`%s`" % n, optional)
+            self.assertNotRegex(installs, r"\b%s\b" % n, "an optional tool is not in the bootstrap")
+        t = tempfile.mkdtemp(prefix="doctor-make.")
+        self.addCleanup(shutil.rmtree, t, True)
+
+        def doctor(present):  # the host's programs without the five, and a stand-in for each one in present
+            d = tempfile.mkdtemp(prefix="bin.", dir=t)
+            for bindir in ("/usr/bin", "/bin"):
+                for n in os.listdir(bindir) if os.path.isdir(bindir) else ():
+                    if n not in names and not os.path.lexists(os.path.join(d, n)):
+                        os.symlink(os.path.join(bindir, n), os.path.join(d, n))
+            for n in present:
+                script(os.path.join(d, n), "#!/bin/sh\necho '%s (a build) 4.5.6'\n" % n)
+            r = subprocess.run(["make", "-s", "doctor"], cwd=ROOT, capture_output=True, text=True, stdin=subprocess.DEVNULL, env=dict(os.environ, PATH=d))
+            return r.returncode, [l for l in r.stdout.splitlines() if re.match(r"[a-z]+: (%s) " % "|".join(names), l)]
+        absent, lines = doctor(())
+        self.assertEqual(lines, ["expected: %s is not installed" % n for n in names])
+        present, lines = doctor(names)
+        self.assertEqual(lines, ["ok: %s 4.5.6" % n for n in names])
+        self.assertEqual(absent, present, "an absent optional tool does not change the exit status of make doctor")
 
     def test_the_git_minimum_is_the_scans_in_the_makefile_and_agents_md(self):
         import secret_scan as SS
@@ -1750,9 +2378,9 @@ class Checkout(unittest.TestCase):
 
 
 class FakeAgent:
-    """An ssh agent on a Unix socket that answers SSH2_AGENTC_REQUEST_IDENTITIES with the given key blobs, and nothing else."""
+    """Answers SSH2_AGENTC_REQUEST_IDENTITIES with the given key blobs, and nothing else."""
 
-    CONN_SECS = 5       # how long one connection may stay silent before its thread gives up on it
+    CONN_SECS = 5  # how long one connection may stay silent before its thread gives up on it
 
     def __init__(self, path, blobs, *, in_memory=False):
         import socket as S, struct as T, threading
@@ -1771,8 +2399,7 @@ class FakeAgent:
         except PermissionError:
             pass
 
-        # Some sandboxes deny bind and send. Keep a socket at the path for
-        # discovery and model the same exchange in memory for doctor only.
+        # Some sandboxes deny bind and send: keep a socket at the path for discovery and model the exchange in memory.
         os.symlink("/proc/self/fd/%d" % self.srv.fileno(), path)
 
         def client(family, kind):
@@ -1797,8 +2424,8 @@ class FakeAgent:
         self.patcher.start()
 
     def serve(self):
-        """Accept until the server is closed; every connection is answered in a thread of its own, so a client that connects and says nothing
-        (the doctor's agent-sockets check connects and closes) cannot hold up the next one."""
+        """Every connection has a thread of its own, so a client that says nothing (the agent-sockets check connects and closes) cannot hold up the
+        next one."""
         import threading
         while True:
             try:
@@ -1808,7 +2435,6 @@ class FakeAgent:
             threading.Thread(target=self.answer_one, args=(c,), daemon=True).start()
 
     def answer_one(self, c):
-        """Read the request until it is complete or the client closes or goes quiet for CONN_SECS, answer a complete one, close."""
         with c:
             try:
                 c.settimeout(self.CONN_SECS)
@@ -1828,17 +2454,15 @@ class FakeAgent:
             self.patcher.stop()
             self.patcher = None
         try:
-            self.srv.shutdown(2)      # wakes an accept() that blocks in the server thread; close() alone may not
+            self.srv.shutdown(2)  # wakes an accept() that blocks in the server thread; close() alone may not
         except OSError:
             pass
         self.srv.close()
         if getattr(self, "thread", None):
-            self.thread.join(2)       # bounded: the thread is a daemon and leaves as soon as accept() fails
+            self.thread.join(2)  # the thread is a daemon and leaves as soon as accept() fails
 
 
 class FakeAgentServes(unittest.TestCase):
-    """The fake agent itself: a silent or slow client must not keep it from answering the next one."""
-
     def setUp(self):
         self.t = tempfile.mkdtemp(prefix="fa.")
         self.addCleanup(shutil.rmtree, self.t, True)
@@ -1882,9 +2506,8 @@ class FakeAgentServes(unittest.TestCase):
 
 
 class Managed(unittest.TestCase):
-    """qargi doctor --managed: the forbidden list of lib/paths_doc.py, checked in the process's own environment. A scratch qargi home and home, the
-    system's device, run and qargi configuration directories below a scratch root that the test owns (sysroot, with root_uid the test's own uid), fake files only:
-    no real key, agent or ~/.ssh is touched."""
+    """The system's device, run and qargi configuration directories lie below a scratch root that the test owns (sysroot, with root_uid the test's
+    own uid)."""
     IDS = ["authority-store", "credentials-directory", "owner-keys", "security-key-device", "agent-sockets", "broker-key-agent", "push-credentials",
            "hosting-login", "cloud-keys", "trusted-signing-keys", "owner-signers-writable"]
     VARS = ("SSH_AUTH_SOCK", "GPG_AGENT_INFO", "DBUS_SESSION_BUS_ADDRESS", "GIT_ASKPASS", "GIT_SSH", "GIT_SSH_COMMAND", "SSH_ASKPASS", "GH_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_TOKEN",
@@ -1916,7 +2539,7 @@ class Managed(unittest.TestCase):
         self.addCleanup(patcher.stop)
 
     def keypair(self, path):
-        """A fresh ed25519 key pair made for the test (ssh-keygen), and its public line."""
+        """(path, public line)."""
         os.makedirs(os.path.dirname(path), exist_ok=True)
         subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "test", "-f", path], check=True, stdin=subprocess.DEVNULL)
         with open(path + ".pub") as f:
@@ -1927,8 +2550,7 @@ class Managed(unittest.TestCase):
         return base64.b64decode(line.split()[1])
 
     def managed(self, *args, project="demo"):
-        """(exit, the checks by id, the text) of doctor --managed, in this process, against the scratch system root, for the project demo unless
-        another or none (project=None) is asked for."""
+        """(exit, the checks by id, the text), in this process, against the scratch system root."""
         import contextlib, io
         if project and "--project" not in args:
             args = ("--project", project) + args
@@ -1969,7 +2591,7 @@ class Managed(unittest.TestCase):
             self.assertIn("give --project PROJECT", checks[fid]["detail"])
             self.assertIn("a check that cannot be made never passes", " ".join(checks[fid]["fix"]))
         self.assertIn("fail  managed:broker-key-agent (R101 check 2): not checked: ", text)
-        # lead-seat R7 case 4: QARGI_CONF and QARGI_STATE without QARGI_HOME or QARGI_AUTH have no default for the authority store
+        # QARGI_CONF and QARGI_STATE without QARGI_HOME or QARGI_AUTH have no default for the authority store
         del os.environ["QARGI_HOME"]
         os.environ.update(QARGI_CONF=os.path.join(self.q, "config"), QARGI_STATE=os.path.join(self.q, "state"))
         bad, checks, _ = self.failing()
@@ -1978,7 +2600,6 @@ class Managed(unittest.TestCase):
         self.assertIn("set QARGI_AUTH", checks["authority-store"]["detail"])
         os.environ["QARGI_AUTH"] = os.path.join(self.t, "auth")
         self.assertEqual(self.failing()[0], [], "QARGI_AUTH names the store and it is absent")
-        # a home that cannot be resolved leaves every place below it unknown
         os.environ.update(HOME="relative", XDG_CONFIG_HOME="relative")
         bad, checks, _ = self.failing()
         self.assertEqual(bad, ["owner-keys", "agent-sockets", "push-credentials", "hosting-login", "cloud-keys", "trusted-signing-keys"])
@@ -2027,7 +2648,7 @@ class Managed(unittest.TestCase):
                     f.write("not a key\n")
                 self.assertEqual(self.failing()[0], ["owner-keys", "trusted-signing-keys"], "with no NAME.pub it cannot be compared either")
                 os.chmod(path, 0)
-                if not os.access(path, os.R_OK):              # root reads anything: the check is the access
+                if not os.access(path, os.R_OK):  # root reads anything: the check is the access
                     self.assertEqual(self.failing()[0], [], "a stub that cannot be read is not reachable")
                 os.remove(path)
         with open(os.path.join(self.home, ".ssh/id_ed25519.pub"), "w") as f:
@@ -2035,8 +2656,7 @@ class Managed(unittest.TestCase):
         self.assertEqual(self.failing()[0], [], "a public half is no key")
 
     def test_any_readable_file_of_the_ssh_directory_but_the_public_ones_fails_owner_keys(self):
-        """A key is found whatever its name, in the ssh directory or a directory below it; NAME.pub, known_hosts*, config, authorized_keys and
-        allowed_signers hold no key. Judged by metadata: nothing is opened."""
+        """Judged by metadata: nothing is opened."""
         ssh = os.path.join(self.home, ".ssh")
         os.makedirs(os.path.join(ssh, "keys"))
         for name in ("known_hosts", "known_hosts.old", "config", "authorized_keys", "allowed_signers", "work.pub"):
@@ -2055,8 +2675,7 @@ class Managed(unittest.TestCase):
         self.assertEqual(self.failing()[0], [])
 
     def test_a_link_to_a_directory_or_a_directory_that_cannot_be_listed_is_not_checked(self):
-        """N3: a link to a directory below the ssh directory is not followed and a directory that cannot be listed is not read: either would hide
-        a key, so owner-keys (and trusted-signing-keys, which compares the same files) fails with "not checked:", never ok on nothing."""
+        """Either could hide a key."""
         ssh = os.path.join(self.home, ".ssh")
         elsewhere = os.path.join(self.t, "elsewhere")
         os.makedirs(ssh)
@@ -2071,7 +2690,7 @@ class Managed(unittest.TestCase):
         os.makedirs(os.path.join(ssh, "sub"))
         for d in (os.path.join(ssh, "sub"), ssh):
             os.chmod(d, 0o300)
-            if os.access(d, os.R_OK):                       # root lists anything: the check is the access
+            if os.access(d, os.R_OK):  # root lists anything: the check is the access
                 os.chmod(d, 0o700)
                 continue
             bad, checks, _ = self.failing()
@@ -2096,9 +2715,7 @@ class Managed(unittest.TestCase):
             self.assertNotIn("cannot be listed", checks[fid]["detail"])
 
     def test_a_key_the_ssh_configuration_names_outside_the_ssh_directory_fails_owner_keys(self):
-        """N3: IdentityFile of ~/.ssh/config, and of a file it includes, names keys anywhere: a readable one outside the ssh directory fails
-        owner-keys (its public half is compared like any other). An argument that cannot be resolved here (a token of the host, a relative path)
-        or a configuration that cannot be read is not checked."""
+        """IdentityFile of ~/.ssh/config, and of a file it includes, names keys anywhere."""
         ssh = os.path.join(self.home, ".ssh")
         os.makedirs(ssh)
         key = os.path.join(self.t, "keys/work_ed25519")
@@ -2208,10 +2825,10 @@ class Managed(unittest.TestCase):
                 os.makedirs(d, exist_ok=True)
                 os.chmod(d, 0)
                 try:
-                    # The lead can restore search on its own directories, even for a literal socket name.
+                    # the lead can restore search on its own directories, even for a literal socket name
                     bad, checks, _ = self.failing()
                     if path == ".ssh":
-                        # Without search permission we cannot check IdentityAgent in the user's configuration.
+                        # without search permission IdentityAgent in the user's configuration cannot be checked
                         self.assertEqual(bad, ["owner-keys", *agents, "trusted-signing-keys"])
                         for fid in agents:
                             self.assertIn("no search permission", checks[fid]["detail"])
@@ -2219,7 +2836,7 @@ class Managed(unittest.TestCase):
                         self.assertEqual(bad, expected or agents)
                     for fid in bad:
                         self.assertIn("not checked: " + d, checks[fid]["detail"])
-                    # With a different owner, mode 000 keeps even a known child out of reach.
+                    # with a different owner, mode 000 keeps even a known child out of reach
                     owned = D.owned_directory
 
                     def other_owner(path):
@@ -2228,7 +2845,7 @@ class Managed(unittest.TestCase):
 
                     with mock.patch.object(D, "owned_directory", side_effect=other_owner):
                         self.assertEqual(self.failing()[0], [])
-                    # Model a different user's 0711 directory. We own the fixture, so remove owner read too.
+                    # a different user's 0711 directory: we own the fixture, so owner read goes too
                     os.chmod(d, 0o311)
                     bad, checks, text = self.failing()
                 finally:
@@ -2345,8 +2962,7 @@ class Managed(unittest.TestCase):
         os.remove(netrc)
 
     def test_a_credential_that_git_configuration_carries_fails_push_credentials_and_no_value_is_printed(self):
-        """git is asked by key name: the user information of a remote's url or pushurl or of a url.*.insteadof rewrite, and an http extra header.
-        The value, and an address in a key's name, are never printed. Every secret here is built, so that no literal of one is in the source."""
+        """The value, and an address in a key's name, are never printed."""
         secret = "s" + "3" * 6 + "q"
         host = "git.example.org"
         cred_url = "https://" + "user" + ":" + secret + "@" + host + "/example/demo.git"
@@ -2380,8 +2996,7 @@ class Managed(unittest.TestCase):
         self.assertEqual(self.failing()[0], [])
 
     def test_a_value_of_git_configuration_that_is_no_utf8_is_read_and_never_a_traceback(self):
-        """N8: git's output is decoded with surrogateescape: a byte that is no UTF-8 in a value or in a remote's name is read (the credential in
-        it found, the name shown as *), never a UnicodeDecodeError; git is asked in the C locale, where the pattern's . matches such a byte too."""
+        """A byte that is no UTF-8 is read (surrogateescape), and the credential in it found."""
         secret = b"s" + b"4" * 6 + b"\xff"
         cfg = os.path.join(self.repo, ".git", "config")
         with open(cfg, "rb") as f:
@@ -2396,9 +3011,7 @@ class Managed(unittest.TestCase):
                 self.assertNotIn("Traceback", text)
 
     def test_push_credentials_is_not_checked_when_git_does_not_read_the_repository(self):
-        """N2, N8: git skips the configuration of a repository it does not read (another owner without safe.directory), so git config would
-        find nothing in it: the repository must be one git reads here (git rev-parse --git-dir exits 0), else push-credentials is not checked and
-        says why; and an exit of git config other than 0 or 1 is said as it is, never as "git does not run"."""
+        """git skips the configuration of a repository it does not read, so git config would find nothing in it."""
         real = D.run
 
         def dubious(argv, *a, **k):
@@ -2419,7 +3032,7 @@ class Managed(unittest.TestCase):
         self.assertEqual(bad, ["push-credentials"])
         self.assertIn("not checked: git's configuration cannot be asked: git config exited 3 (error: bad config)", checks["push-credentials"]["detail"])
         self.assertNotIn("does not run", checks["push-credentials"]["detail"])
-        # for real: a configuration git cannot parse, and a repository that is no longer one; the trust sets of its commits are then unknown too
+        # for real: a configuration git cannot parse, and a repository that is no longer one
         cfg = os.path.join(self.repo, ".git", "config")
         with open(cfg, "a") as f:
             f.write("[not a section\n")
@@ -2492,8 +3105,7 @@ class Managed(unittest.TestCase):
         self.assertEqual(self.failing()[0], [])
 
     def test_the_gpg_agent_of_another_home_fails_agent_sockets(self):
-        """N7: the gpg agent of a home other than ~/.gnupg has its sockets in gnupg/d.HASH/ of the user's run directory: each is an agent socket, and its ssh
-        socket is asked for its keys."""
+        """Its sockets are in gnupg/d.HASH/ of the user's run directory."""
         d = os.path.join(self.sys, "run", "user", "1000", "gnupg", "d.k4x8yz")
         os.makedirs(d)
         for name in ("S.gpg-agent", "S.gpg-agent.extra", "S.gpg-agent.ssh"):
@@ -2510,8 +3122,7 @@ class Managed(unittest.TestCase):
         with open(self.signers, "w") as f:
             f.write('qargi-owner namespaces="git" %s\n' % line)
         sock = os.path.join(d, "S.gpg-agent.ssh")
-        # Both doctor runs must get the same reply, independent of whether
-        # this long path fits a Unix socket and a server thread answers in time.
+        # Both doctor runs must get the same reply, whether or not this long path fits a Unix socket and a server thread answers in time.
         agent = FakeAgent(sock, [self.blob(line)], in_memory=True)
         self.addCleanup(agent.close)
         bad, checks, text = self.failing()
@@ -2538,8 +3149,7 @@ class Managed(unittest.TestCase):
         self.assertEqual(self.failing()[0], ["cloud-keys"])
 
     def test_the_login_directories_come_from_the_definitions_of_the_runtimes(self):
-        """cloud-keys reads resources.logins.config_dirs of every definition, the library's too (even unsealed), and no other directory is named
-        in the code: a runtime that names none leaves the check clean, one that names a directory below the configuration adds it."""
+        """And no other directory is named in the code."""
         self.assertEqual(self.failing()[0], [])
         pack = os.path.join(self.q, "config", "packs", "providers", "otherrt")
         os.makedirs(pack)
@@ -2562,7 +3172,7 @@ class Managed(unittest.TestCase):
         bad, checks, _ = self.failing("--project", "demo")
         self.assertEqual(bad, ["trusted-signing-keys"])
         self.assertIn("%s can be read and its public half is in %s" % (key, os.path.join(self.repo, ".check-record", "allowed_signers")), checks["trusted-signing-keys"]["detail"])
-        # the grantee key below the state root is allowed, unless a trust set lists it too
+        # allowed below the state root, unless a trust set lists it too
         os.remove(key)
         grantee = os.path.join(self.q, "state/credentials/grantee_lead_ed25519")
         gline = self.keypair(grantee)
@@ -2572,10 +3182,9 @@ class Managed(unittest.TestCase):
         self.assertEqual(self.failing("--project", "demo")[0], ["trusted-signing-keys"])
 
     def test_a_trust_set_that_cannot_be_read_is_not_checked(self):
-        """N5: a trust set that was not read is never one that lists nothing: the owner signers file or the repository's allowed signers that
-        cannot be read (a mode, a link, a special file) or is too large fails broker-key-agent and trusted-signing-keys as "not checked:"."""
+        """A trust set that was not read is never one that lists nothing."""
         os.chmod(self.signers, 0)
-        if not os.access(self.signers, os.R_OK):            # root reads anything: the check is the access
+        if not os.access(self.signers, os.R_OK):  # root reads anything: the check is the access
             bad, checks, _ = self.failing()
             self.assertEqual(bad, ["broker-key-agent", "trusted-signing-keys"])
             for fid in bad:
@@ -2597,8 +3206,8 @@ class Managed(unittest.TestCase):
         self.assertIn("not checked: the trust set %s cannot be read" % allowed, checks["trusted-signing-keys"]["detail"])
 
     def test_the_gate_override_and_the_committed_allowed_signers_are_trust_sets(self):
-        """N5: the gate reads its trust set from CHECK_RECORD_TRUST, else from .check-record/ of the base commit: both are compared, the latter as
-        HEAD and each local branch commit it, whatever the work tree holds."""
+        """The gate reads CHECK_RECORD_TRUST, else .check-record/ of the base commit: as HEAD and each local branch commit it, whatever the work
+        tree holds."""
         key = os.path.join(self.q, "state/credentials/gate")
         line = self.keypair(key)
         self.assertEqual(self.failing()[0], [])
@@ -2612,7 +3221,7 @@ class Managed(unittest.TestCase):
         self.assertIn("%s can be read and its public half is in %s" % (key, os.path.join(trust, "allowed_signers")), checks["trusted-signing-keys"]["detail"])
         del os.environ["CHECK_RECORD_TRUST"]
         env = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.invalid", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@example.invalid")
-        g = lambda *a: subprocess.run(["git", "-C", self.repo] + list(a), check=True, env=env, capture_output=True)  # noqa: E731
+        g = lambda *a: subprocess.run(["git", "-C", self.repo] + list(a), check=True, env=env, capture_output=True)
         g("commit", "-q", "--allow-empty", "-m", "first")
         g("checkout", "-q", "-b", "side")
         os.makedirs(os.path.join(self.repo, ".check-record"))
@@ -2626,7 +3235,7 @@ class Managed(unittest.TestCase):
         self.assertEqual(bad, ["trusted-signing-keys"])
         self.assertIn("%s can be read and its public half is in refs/heads/side:.check-record/allowed_signers" % key, checks["trusted-signing-keys"]["detail"])
 
-        # Only the first parent trusts the key now. The gate still uses it to judge the removal.
+        # Only the first parent trusts the key now; the gate still uses it to judge the removal.
         g("checkout", "-q", "side")
         g("rm", ".check-record/allowed_signers")
         g("commit", "-q", "-m", "remove trust")
@@ -2639,15 +3248,14 @@ class Managed(unittest.TestCase):
                           checks["trusted-signing-keys"]["detail"])
 
     def test_a_readable_key_with_no_public_half_cannot_be_compared_and_fails(self):
-        """A private key with no NAME.pub beside it is never taken as one that no trust set lists: it is reported (the file is not opened). The
-        files of the ssh directory that hold no key (known_hosts*, config, authorized_keys, allowed_signers) are no keys."""
+        """It is never taken as one that no trust set lists."""
         ssh = os.path.join(self.home, ".ssh")
         os.makedirs(ssh)
         for name in ("known_hosts", "known_hosts.old", "config", "authorized_keys", "allowed_signers"):
             with open(os.path.join(ssh, name), "w") as f:
                 f.write("public\n")
         self.assertEqual(self.failing()[0], [], "the files of the ssh directory that hold no key")
-        key = os.path.join(self.q, "state/credentials/grantee_lead_ed25519")    # one string: a path is no secret to the scan
+        key = os.path.join(self.q, "state/credentials/grantee_lead_ed25519")  # one string: a path is no secret to the scan
         self.keypair(key)
         self.assertEqual(self.failing()[0], [])
         os.remove(key + ".pub")
@@ -2655,12 +3263,11 @@ class Managed(unittest.TestCase):
         self.assertEqual(bad, ["trusted-signing-keys"])
         self.assertIn("%s can be read and has no public half grantee_lead_ed25519.pub to compare with the trust sets" % key, checks["trusted-signing-keys"]["detail"])
         os.chmod(key, 0)
-        if not os.access(key, os.R_OK):              # root reads anything: the check is the access
+        if not os.access(key, os.R_OK):  # root reads anything: the check is the access
             self.assertEqual(self.failing()[0], [], "a key that cannot be read is not reachable")
 
     def test_a_marshal_key_or_a_grantee_key_outside_the_state_root_fails_trusted_signing_keys(self):
-        """R101 check 4 beside the trust sets: no marshal key can be read (named marshal_*, or with its public half in a marshal signers file of the
-        state), and a grantee key lies below the credentials of the state root."""
+        """No marshal key can be read at all, and a grantee key lies below the credentials of the state root."""
         key = os.path.join(self.t, "keys/marshal_ed25519")
         self.keypair(key)
         os.environ["CHECK_RECORD_KEY"] = key
@@ -2668,7 +3275,7 @@ class Managed(unittest.TestCase):
         self.assertEqual(bad, ["trusted-signing-keys"])
         self.assertIn("%s can be read and is a marshal key" % key, checks["trusted-signing-keys"]["detail"])
         self.assertIn("fail  managed:trusted-signing-keys (R101 check 4): ", text)
-        # a key of another name whose public half a marshal signers file of the state lists is a marshal key too
+        # known by its public half in a marshal signers file of the state
         other = os.path.join(self.t, "keys", "gate")
         line = self.keypair(other)
         os.environ["CHECK_RECORD_KEY"] = other
@@ -2680,8 +3287,13 @@ class Managed(unittest.TestCase):
         bad, checks, _ = self.failing()
         self.assertEqual(bad, ["trusted-signing-keys"])
         self.assertIn("%s can be read and is a marshal key (its public half is in %s)" % (other, signers), checks["trusted-signing-keys"]["detail"])
+        # the marshal key of another host
+        runs = signers[:-len(".signers")] + ".suite-signers"
+        os.rename(signers, runs)
+        bad, checks, _ = self.failing()
+        self.assertEqual(bad, ["trusted-signing-keys"])
+        self.assertIn("%s can be read and is a marshal key (its public half is in %s)" % (other, runs), checks["trusted-signing-keys"]["detail"])
         del os.environ["CHECK_RECORD_KEY"]
-        # a grantee key: below the credentials of the state root it is allowed, anywhere else it fails
         grantee = os.path.join(self.q, "state/credentials/grantee_lead_ed25519")
         self.keypair(grantee)
         self.assertEqual(self.failing()[0], [])
@@ -2708,7 +3320,7 @@ class Managed(unittest.TestCase):
         self.assertIn("fallback", checks["owner-signers-writable"]["detail"])
 
     def test_root_files_an_unprivileged_user_namespace_shows_as_the_overflow_uid_say_so(self):
-        """In an unprivileged user namespace root's files are the overflow uid, never 0: the check cannot pass there, and its line says why."""
+        """There root's files are the overflow uid, never 0: the check cannot pass."""
         other = os.getuid() + 1
         why = D.owner_signers_problem(self.signers, self.sys, other, False)
         self.assertIn("it must be root's", why)
@@ -2730,7 +3342,7 @@ class Managed(unittest.TestCase):
         self.assertIn("managed: 7 of 11 checks fail: authority-store, credentials-directory, agent-sockets, push-credentials, hosting-login, cloud-keys, owner-signers-writable", text)
 
     def test_no_credential_file_is_opened(self):
-        """Existence and readability only: the content of a credential file is never opened (an agent is asked for public keys, NAME.pub is read)."""
+        """An agent is asked for public keys, NAME.pub is read."""
         cred = os.path.join(self.home, ".git-credentials")
         hosts = os.path.join(self.home, ".config", "gh", "hosts.yml")
         key = os.path.join(self.home, ".ssh/id_ed25519")
@@ -2774,7 +3386,7 @@ class Managed(unittest.TestCase):
         self.assertFalse(os.path.exists(empty), "nothing was made")
 
     def test_the_command_line_takes_managed_and_reports_each_id(self):
-        # Exercise bin/qargi with the same scratch system configuration as managed().
+        # the same scratch system configuration as managed()
         for name in ("bin", "lib"):
             shutil.copytree(os.path.join(ROOT, name), os.path.join(self.t, name))
         entry = os.path.join(self.t, "lib/doctor.py")
@@ -2791,32 +3403,142 @@ class Managed(unittest.TestCase):
 
 
 class Command(Base):
-    def test_codex_version_is_an_optional_warning(self):
+    def test_managed_settings_of_the_host_are_a_warning_of_the_program(self):
+        """At the places its definition names, here below MANAGED."""
+        self.assertEqual(self.lines(self.doctor()[1])["managed-hooks"][0], "ok")
+        with open(os.path.join(ROOT, "lib", "providers", "claude-code.json")) as f:
+            places = [s["path"] for s in json.load(f)["barrier"]["hook_settings"]["sources"]["managed"] if s.get("os") == sys.platform and "path" in s]
+        self.assertTrue(places)
+        at = MANAGED + places[0]
+        os.makedirs(os.path.dirname(at))
+        self.addCleanup(shutil.rmtree, MANAGED)
+        with open(at, "w") as f:
+            f.write('{"allowManagedHooksOnly": true}')
+        rc, out, err = self.doctor()
+        self.assertEqual(rc, 0, err)
+        status, text = self.lines(out)["managed-hooks"]
+        self.assertEqual(status, "warn", text)
+        self.assertIn(at, text)
+        self.assertEqual(self.doctor("--strict")[0], 1)
+
+    def client_rows(self, out):
+        return [text for name, text in self.blocks(out) if name == "client-version"]
+
+    def blocks(self, out):
+        found = []
+        for line in out.splitlines():
+            if line.startswith("    ") and found:
+                found[-1] = (found[-1][0], found[-1][1] + "\n" + line)
+            elif not line.startswith("    "):
+                found.append((line.split("  ", 1)[1].split(":", 1)[0], line))
+        return found
+
+    def test_client_version_without_a_project_is_a_row_for_each_shipped_client_on_path(self):
         path = self.fakes + os.pathsep + self.farm({"codex"})
         rc, out, err = self.doctor(PATH=path)
         self.assertEqual(rc, 0, err)
-        self.assertNotIn("codex-version", self.lines(out))
+        self.assertEqual(self.client_rows(out), [], "a client that is not on PATH gives no row without a project")
         exe = os.path.join(self.fakes, "codex")
         script(exe, '#!/bin/sh\n[ "$*" = "--version" ] || exit 2\necho "codex-cli $VERSION_STUB"\n')
-        rc, out, err = self.doctor(PATH=path, VERSION_STUB="0.178.0")
+        rc, out, err = self.doctor(PATH=path, VERSION_STUB="0.179.0")
         self.assertEqual(rc, 0, err)
-        self.assertNotIn("codex-version", self.lines(out))
-        rc, out, err = self.doctor(PATH=path, VERSION_STUB="0.177.4 (fixture)")
+        self.assertEqual(self.client_rows(out), ["ok  client-version: codex: codex-cli 0.179.0 is the qualified version (dispatch.qualify.client_version)"])
+        rc, out, err = self.doctor(PATH=path, VERSION_STUB="0.178.0 (fixture)")
         self.assertEqual(rc, 0, err)
-        status, line = self.lines(out)["codex-version"]
-        self.assertIn(os.path.realpath(exe), line)
-        self.assertEqual(status, "warn")
-        self.assertIn("0.178.0", line)
-        self.assertIn("0.177.4", line)
+        self.assertEqual(self.client_rows(out), ["warn  client-version: codex: %s prints codex-cli 0.178.0 (fixture); qualified is 0.179.0 (dispatch.qualify.client_version); "
+                                                 "a run goes on and records both\n    fix: run the qualified client 0.179.0, or qualify this version and change "
+                                                 "dispatch.qualify.client_version" % os.path.realpath(exe)])
+        rc, out, err = self.doctor(PATH=path, VERSION_STUB="")
+        self.assertEqual((rc, self.client_rows(out)), (0, ["unknown  client-version: codex: the version line 'codex-cli' is not NAME VERSION; qualified is 0.179.0"]), err)
         rc, out, _ = self.doctor("--json", "--strict", PATH=path, VERSION_STUB="0.176.0")
         doc = json.loads(out)
         self.assertEqual((rc, doc["warnings"], doc["failures"]), (1, 1, 0))
-        self.assertIn("0.176.0", next(c["detail"] for c in doc["checks"] if c["name"] == "codex-version"))
+        self.assertEqual([(c["status"], c["detail"].split(" prints ")[1]) for c in doc["checks"] if c["name"] == "client-version"],
+                         [("warn", "codex-cli 0.176.0; qualified is 0.179.0 (dispatch.qualify.client_version); a run goes on and records both")])
+        self.assertFalse(any(c["name"] == "codex-version" for c in doc["checks"]), "client-version replaces codex-version")
+
+    def test_client_version_with_a_project_is_a_row_for_each_enabled_runtime_with_a_pin(self):
+        path = self.fakes + os.pathsep + self.farm({"codex"})
+        lib = os.path.join(os.environ["QARGI_CONF"], "packs", "providers", "libcx")
+        os.makedirs(lib)
+        self.addCleanup(shutil.rmtree, lib, True)
+        with open(os.path.join(ROOT, "lib", "providers", "codex.json")) as f:
+            doc = dict(json.load(f), provider="libcx")
+        with open(os.path.join(lib, "definition.json"), "w") as f:
+            json.dump(doc, f)
+        import provider as P
+        with open(os.path.join(lib, ".pack.json"), "w") as f:
+            json.dump({"kind": "provider", "sealed": True, "sha256": P.tree_hash(lib)}, f)
+        self.project(models={"provider": {"local": "claude-code"}})
+        rc, out, err = self.doctor("app", PATH=path)
+        self.assertEqual(self.client_rows(out), [], "claude-code declares no pin: no row")
+        self.project(models={"provider": {"local": "codex"}, "extra_runtimes": {"local": ["libcx", "claude-code"]}})
+        _, out, err = self.doctor("app", PATH=path)
+        self.assertEqual(self.client_rows(out), ["unknown  client-version: codex: codex is not on PATH; qualified is 0.179.0",
+                                                 "unknown  client-version: libcx (library): not asked; a library runtime's command runs only at dispatch, "
+                                                 "where the run records its version; qualified is 0.179.0"], err)
+        exe = script(os.path.join(self.fakes, "codex"), '#!/bin/sh\necho "$*" >> "$0.calls"\necho "codex-cli 0.180.0"\n')
+        _, out, err = self.doctor("app", PATH=path)
+        rows = self.client_rows(out)
+        # a script that is no plain launcher is passed over, as a run of app passes it over
+        self.assertTrue(rows[0].startswith("unknown  client-version: codex: no native program for codex of runtime codex; passed over: %s (" % exe), out)
+        self.assertTrue(rows[0].endswith("; a run of project app refuses to start it; qualified is 0.179.0"), out)
+        self.assertTrue(rows[1].startswith("unknown  client-version: libcx (library): not asked"), out)
+        self.assertFalse(os.path.exists(exe + ".calls"), "a program a run would not start is never asked")
+        _, out, err = self.doctor(PATH=path)
+        self.assertTrue(self.client_rows(out)[0].startswith("warn  client-version: codex: %s prints codex-cli 0.180.0; qualified is 0.179.0" % os.path.realpath(exe)), out)
+        with open(exe + ".calls") as f:
+            self.assertEqual(f.read().splitlines(), ["--version"], "without a project the program PATH names is asked")
+
+    def test_client_version_with_a_project_asks_the_program_the_owner_pinned(self):
+        path = self.fakes + os.pathsep + self.farm({"codex"})
+        on_path = script(os.path.join(self.fakes, "codex"), '#!/bin/sh\necho "$*" >> "$0.calls"\necho "codex-cli 0.179.0"\n')
+        pin = os.path.join(os.path.realpath(self.t), "pin")
+        os.makedirs(pin)
+        bash = os.path.join(pin, "bash")
+        shutil.copy(os.path.realpath(shutil.which("bash")), bash)
+        os.chmod(bash, 0o755)
+        pinned = script(os.path.join(pin, "codex-pinned.sh"), '#!/bin/sh\necho "$*" >> "$0.calls"\necho "codex-cli 0.178.0"\n')
+
+        def sha(f):
+            with open(f, "rb") as h:
+                return hashlib.sha256(h.read()).hexdigest()
+
+        def pin_with(record):
+            self.project(models={"provider": {"local": "codex"}, "runtime_exec": {"local": {"codex": record}}})
+
+        record = {"program": bash, "sha256": sha(bash), "script": {"path": pinned, "sha256": sha(pinned)}, "by": "fixture", "at": "2026-12-15T00:00:00Z"}
+        pin_with(record)
+        rc, out, err = self.doctor("app", PATH=path)
+        self.assertEqual((rc, self.client_rows(out)), (0, ["warn  client-version: codex: %s %s prints codex-cli 0.178.0; qualified is 0.179.0 (dispatch.qualify.client_version); "
+                                                           "a run goes on and records both\n    fix: run the qualified client 0.179.0, or qualify this version and change "
+                                                           "dispatch.qualify.client_version" % (bash, pinned)]), err)
+        with open(pinned + ".calls") as f:
+            self.assertEqual(f.read().splitlines(), ["--version"], "the pinned program is asked with its script, once")
+        self.assertFalse(os.path.exists(on_path + ".calls"), "PATH is not searched while the pin is there")
+        _, out, _ = self.doctor(PATH=path)
+        self.assertEqual(self.client_rows(out), ["ok  client-version: codex: codex-cli 0.179.0 is the qualified version (dispatch.qualify.client_version)"],
+                         "without a project the client on PATH, which differs from the pinned one")
+        os.remove(on_path + ".calls")
+        with open(pinned, "a") as f:
+            f.write("# changed\n")
+        rc, out, err = self.doctor("app", PATH=path)
+        rows = self.client_rows(out)
+        self.assertEqual(rc, 0, err)
+        self.assertTrue(rows[0].startswith("unknown  client-version: codex: %s is not the file approved for codex (sha256 " % pinned), rows)
+        self.assertTrue(rows[0].endswith("the script: its sha256 differs; a run of project app refuses to start it; qualified is 0.179.0"), rows)
+        pin_with(dict(record, program="bin/bash"))
+        rc, out, err = self.doctor("app", PATH=path)
+        rows = self.client_rows(out)
+        self.assertEqual(rc, 0, err)
+        self.assertTrue(rows[0].startswith("unknown  client-version: codex: the program pinned for codex in project app cannot be read: "), rows)
+        self.assertNotIn("Traceback", err)
+        self.assertFalse(os.path.exists(on_path + ".calls"), "a pin that cannot be used never falls back to PATH")
 
     def test_the_lines_are_status_name_detail_and_exit_is_zero(self):
         rc, out, err = self.doctor()
         self.assertEqual(rc, 0, err)
-        for name in ("remove-ipc", "guard", "user-agents", "shm", "tools", "git", "gitleaks", "owner-sk", "bwrap", "sandbox", "sandbox-overlay", "install", "window-source", "project-env"):
+        for name in ("remove-ipc", "guard", "answers", "members", "instances", "user-agents", "shm", "tools", "git", "gitleaks", "owner-sk", "bwrap", "sandbox", "sandbox-overlay", "install", "window-source", "project-env"):
             self.assertIn(name, self.lines(out))
         for line in out.splitlines():
             if not line.startswith("    "):
@@ -2831,9 +3553,13 @@ class Command(Base):
         rc, out, _ = self.doctor("--json", "--strict", FAKE_IPC="true")
         doc = json.loads(out)
         self.assertEqual((rc, doc["exit"], doc["warnings"], doc["strict"]), (1, 1, 1, True))
-        self.assertEqual([c["name"] for c in doc["checks"]], ["remove-ipc", "guard", "user-agents", "shm", "tools", "git", "gitleaks", "owner-sk", "bwrap", "sandbox", "sandbox-overlay",
-                                                             "member-sandbox", "member-sandbox-nested", "member-sandbox-leaks", "lead-sandbox", "install", "window-source",
-                                                             "verify-environment", "project-env"])
+        self.assertEqual([c["name"] for c in doc["checks"]], ["remove-ipc", "guard", "answers", "members", "instances", "user-agents", "shm", "tools", "git", "gitleaks", "owner-sk", "bwrap", "sandbox", "sandbox-overlay",
+                                                             "member-sandbox", "managed-hooks", "member-sandbox-nested", "member-sandbox-leaks", "lead-sandbox", "install", "window-source",
+                                                             "verify-environment", "project-env", "client-version"])
+        # the hermetic stop that stands for codex on PATH prints no version, which is no warning
+        self.assertEqual(doc["checks"][-1]["status"], "unknown")
+        self.assertIn("codex: ", doc["checks"][-1]["detail"])
+        self.assertIn("did not print its version (exited with status", doc["checks"][-1]["detail"])
         ipc = doc["checks"][0]
         self.assertEqual(ipc["status"], "warn")
         self.assertTrue(any("RemoveIPC=no" in line for line in ipc["fix"]))
@@ -2852,21 +3578,20 @@ class Command(Base):
         self.assertFalse(os.path.exists(os.path.join(os.environ["QARGI_STATE"], "audit.log")))
 
     def test_nothing_is_created_or_changed_on_a_host_that_never_ran_qargi(self):
-        """The data directories of qargi are absent (as on a new host): doctor makes none of them, nor their files, and does not change the mode of anything."""
         home = os.path.join(self.t, "home")
         os.makedirs(home)
         conf, state = os.path.join(self.t, "d", "conf"), os.path.join(self.t, "d", "state")
-        self.orphan("AAAAAA", 5)                                  # the orphan scan reads the registry of the state directory, which is not there
+        self.orphan("AAAAAA", 5)  # the orphan scan reads the registry of the state directory, which is not there
         for args in ((), ("--json",)):
             before = snapshot(home, conf, state, os.path.join(self.t, "d"))
             rc, out, err = self.doctor(*args, HOME=home, QARGI_CONF=conf, QARGI_STATE=state)
             self.assertEqual(rc, 0, out + err)
-            self.assertIn("qargi-run", out)                           # the scan did run
+            self.assertIn("qargi-run", out)  # the scan did run
             self.assertEqual(snapshot(home, conf, state, os.path.join(self.t, "d")), before, args)
         self.assertFalse(os.path.lexists(conf) or os.path.lexists(state))
 
     def test_nothing_is_created_in_the_home_when_no_location_is_named(self):
-        """Without QARGI_CONF, QARGI_STATE and QARGI_HOME the data is under HOME/.qargi: doctor leaves HOME as it was (no .qargi, no chmod of it)."""
+        """The data is then under HOME/.qargi."""
         home = os.path.join(self.t, "home")
         os.makedirs(home)
         env = {k: v for k, v in self.env.items() if k not in ("QARGI_CONF", "QARGI_STATE", "QARGI_HOME")}
@@ -2880,7 +3605,7 @@ class Command(Base):
         self.assertFalse(os.path.lexists(os.path.join(home, ".qargi")))
 
     def test_the_conf_and_state_directories_are_left_as_they_are_with_a_project(self):
-        """A project is named and the directories exist with modes qargi would not set (755), with a members file but no registry: nothing is created, no mode changes."""
+        """The directories exist with modes qargi would not set (755)."""
         conf, state = os.environ["QARGI_CONF"], os.environ["QARGI_STATE"]
         os.makedirs(state, exist_ok=True)
         for d in (conf, state):
@@ -2895,17 +3620,17 @@ class Command(Base):
             rc, out, err = self.doctor(*args)
             self.assertEqual(rc, 0, out + err)
             if "--json" not in args:
-                self.assertEqual(self.lines(out)["guard"][0], "ok", out)    # the members were read (none)
+                self.assertEqual(self.lines(out)["members"], ("ok", "ok  members: app: no member"), out)  # the members were read (none)
             self.assertEqual(snapshot(conf, state, os.environ["HOME"]), before, args)
 
     def test_a_project_on_a_host_with_no_members_file_makes_none(self):
-        """No agents.json: no member is recorded on this host, which the member check says (ok), not that the members could not be read; the file is not made by asking."""
+        """Which the member check says as ok, not that the members could not be read."""
         self.project()
         conf = os.environ["QARGI_CONF"]
         self.assertFalse(os.path.exists(os.path.join(conf, "agents.json")))
         rc, out, err = self.doctor("app")
         self.assertEqual(rc, 0, out + err)
-        status, text = self.lines(out)["guard"]
+        status, text = self.lines(out)["members"]
         self.assertEqual(status, "ok", out)
         self.assertIn("no member is recorded on this host", text, out)
         self.assertNotIn("could not be read", out)
@@ -2920,7 +3645,7 @@ class Command(Base):
         r = subprocess.run([BIN, "doctor", "--help"], capture_output=True, text=True, env=self.env)
         self.assertEqual(r.returncode, 0)
         for word in ("--strict", "--json", "QARGI_BUSCTL", "RemoveIPC", "remove-ipc.conf", "project-env", "qargi env check",
-                     "--managed", "IdentityAgent", "/etc/ssh/ssh_config", "selected by Include", "first parents",
+                     "--managed", "--stored", "IdentityAgent", "/etc/ssh/ssh_config", "selected by Include", "first parents",
                      "GIT_SSL_KEY", "GIT_SSL_CERT", "GIT_PROXY_SSL_KEY", "http.proxysslkey", "https_proxy"):
             self.assertIn(word, " ".join(r.stdout.split()), word)
 

@@ -1,24 +1,7 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2154  # af, REPO, PROJ come from gitflow.sh (project_load)
-# The backlog of a project: a markdown file the answer backlog.file names (a path; ~/ and a path relative to the repository work; the file may
-# live outside the repository, in a memory store for instance). lib/backlog.py reads and writes it.
-#
-#   backlog.sh list [--json] [--project P]     the open items with their ids; an item without an id is shown as unnumbered; a duplicated id is flagged
-#   backlog.sh add ID TEXT [--detail TEXT] [--project P]
-#                                              append the item `- [ID] TEXT` (the detail as indented lines) at the end of the list: of the section when
-#                                              backlog.section is set, else of the file. An id that is no slug, or is taken anywhere in the file, is refused.
-#   backlog.sh done ID [ID...] --evidence TEXT [--project P] [--plan T --approved W]
-#                                              move the items, with the evidence and the date, to NAME-archive-YYYY-MM.md beside the backlog file
-#                                              (appended; created when absent) and remove them from the backlog. One plan and one token for the whole
-#                                              batch, the same evidence archived with each id: nothing is deleted without them. The plan shows the
-#                                              items and the file they go to; an id that is missing, used twice or named twice refuses the batch.
-#   Answers read besides backlog.file: backlog.archive (the directory the archives go to, or a path ending in .md for the one archive file; default: beside the
-#   backlog file) and backlog.section (a heading: only the list under it holds items).
-# An item is a top-level list line, `- [ID] text`, ID a lowercase slug (letters, digits, hyphens; two characters or more), with the indented
-# lines after it. feature finish and release finish list the open items whose id the merged commits' messages name (lib/gitflow.sh backlog_note).
-# This branch is pure: skip shared configuration/state setup before sourcing it.
-# Keep the existing member guard boundary (only list is allowed), including for
-# any future graph verbs. The Python reader never calls project_load (it mkdirs).
+# The backlog of a project, the markdown file that the answer backlog.file names: backlog.sh list|add|done|graph (lib/backlog.py reads and writes it).
+# graph never runs the setup of lib.sh, so it creates nothing.
 if [ "${1:-}" = graph ]; then export DA_NOSETUP=1; fi
 . "$(dirname "$0")/lib.sh"
 if [ "${1:-}" = graph ]; then
@@ -40,7 +23,7 @@ while [ $# -gt 0 ]; do
     *) POS+=("$1"); shift;;
   esac
 done
-export PLAN_ARG   # need_plan reads it
+export PLAN_ARG
 case $verb in
   list) [ ${#POS[@]} = 0 ] && [ -z "$EVSET" ] && [ -z "$DETSET" ] && [ -z "$PLAN_ARG" ] && [ -z "$APPROVED" ] || usage_die "$USAGE";;
   add) [ ${#POS[@]} = 2 ] && [ -z "$JSON" ] && [ -z "$EVSET" ] && [ -z "$PLAN_ARG" ] && [ -z "$APPROVED" ] || usage_die "$USAGE";;
@@ -51,8 +34,7 @@ esac
 project_load
 BF=$(backlog_file) || exit 1
 BL=$(dirname "$0")/backlog.py
-# backlog.archive (a directory, or a path ending in .md for one archive file; ~/ and a path relative to the repository work) and backlog.section (a
-# heading: only the list under it holds items) go to backlog.py as options; without them the archive is beside the file and the whole file is read
+
 BO=()
 ba=$(jq -r '.backlog.archive // ""' "$af" 2>/dev/null) || ba=''
 if [ -n "$ba" ]; then ba=${ba/#\~/$HOME}; case $ba in /*) ;; *) ba=$REPO/$ba;; esac; BO+=(--archive "$ba"); fi
@@ -69,13 +51,15 @@ case $verb in
   done)
     [ -n "$EVSET" ] || usage_die "done needs --evidence TEXT: the words that show the item is done (they go into the archive)"
     for i in "${POS[@]}"; do case $i in *,*) usage_die "ID: one id at a time, separated by spaces, not commas (got '$i')";; esac; done
-    IDS=$(IFS=,; echo "${POS[*]}")   # the ids, joined by commas for backlog.py
+    IDS=$(IFS=,; echo "${POS[*]}")
     SHOWN=${POS[*]}
     plan=$(python3 -I "$BL" plan "$BF" "$IDS" "$EVIDENCE" ${BO[@]+"${BO[@]}"}) || exit 1
     tok=$(python3 -I "$BL" token "$BF" "$IDS" "$EVIDENCE" ${BO[@]+"${BO[@]}"}) || exit 1
     printf '%s\n' "$plan"
-    if [ -z "$APPROVED" ]; then echo "plan token: $tok   (apply with: qargi backlog done $SHOWN --evidence \"...\" --plan $tok --approved \"...\")"; exit 0; fi
-    need_plan "$tok"   # a caller that is itself approved has not approved this plan: the token is always needed
-    python3 -I "$BL" apply "$BF" "$IDS" "$EVIDENCE" ${BO[@]+"${BO[@]}"} || exit 1
-    audit_log "backlog:done" "$PROJ $SHOWN";;
+    if [ -z "$PLAN_ARG$APPROVED" ]; then echo "plan token: $tok   (apply with: qargi backlog done $SHOWN --evidence \"...\" --plan $tok)"; exit 0; fi
+    need_go_plan "$tok" "backlog done"   # the token is needed also when the caller is itself approved: it has not approved this plan
+    said=$(python3 -I "$BL" apply "$BF" "$IDS" "$EVIDENCE" ${BO[@]+"${BO[@]}"}) || exit 1
+    printf '%s\n' "$said"
+    into=${said%%$'\n'*}; into=${into#*: moved to }
+    audit_log "backlog:done" "$PROJ $SHOWN moved to ${into% and removed from "$BF"}";;
 esac

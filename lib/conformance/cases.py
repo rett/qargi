@@ -1,34 +1,8 @@
-"""The hermetic cases of `qargi provider check`: what can be shown about a provider definition without a live runtime, and which
-capabilities that backs. A library for lib/conformance/library.py; it does nothing when run.
+"""The hermetic cases of `qargi provider check`; a library for lib/conformance/library.py.
 
-  CAP_CASES      capability -> the cases that back it: a capability is verified when it is CLAIMED (yes or partial), at least one of its
-                 cases applies to the definition and passed, and none failed or could not run. A capability that no case backs (the
-                 vendor's own behaviour: a model id, an OS sandbox, a spend ceiling the vendor enforces) stays unverified until the owner
-                 attests it (qargi provider attest).
-  CAP_GATES      capability -> cases that can only hold it back: one that failed leaves the capability unverified, one that passed
-                 verifies nothing (what it shows is qargi's side; the runtime's side is attested)
-  run(...)       {case: {status: pass|fail|skip|na, notes: [..]}}   na: the definition has nothing of that kind; skip: it could not run
-  verdicts(...)  {capability: (verified, why)} for every capability the definition claims
-
-The cases:
-  render-agent     agent_definitions   the agent renderer of the definition renders a sample member (write and read-only) twice with the same
-                                       bytes, and each render reads back (lib/render.py checks that); a command renderer runs from a private
-                                       copy of the sealed pack, after its hash was checked
-  link-skills      skills              the link engine plans, applies and undoes the skills link in a temporary git repository
-  barrier-hook     read_only_barrier   the barrier corpus (lib/conformance/barrier-corpus.jsonl), turned into the hook's own payloads with the
-                                       pointers and tool names of the definition, goes through `qargi __guard --provider NAME`: every deny
-                                       is a deny in the hook's way, every allow an allow
-  barrier-adapter  read_only_barrier   the conformance harness (lib/conformance/run.sh) on the adapter of the pack, case 8
-  escape-corpus    local runtimes      the host's per-call box contains the escape scripts, independently of the runtime's barrier
-  barrier-sandbox-args  read_only_barrier (a gate)   for the barrier kind sandbox-args: the argv qargi local run builds for a read-only run
-                                       (lib/local_run.py, with a value for every placeholder) carries the read-only arguments (the class_argv
-                                       of the class, the {"class": "read-only"} groups), sets each of their flags only there, and carries
-                                       no flag with its value of the write class's arguments (a write grant such as --add-dir DIR); whether
-                                       the runtime's sandbox holds is attested
-  adapter-cost     session_budget_ceiling   the harness, case 7 (cost is in cents or null), for a pack with an adapter and a conformance/ stub
-Pack code (an adapter, a command renderer, the stub) runs only from a private copy of a SEALED pack, after the hashes were checked
-(provider.exec_copy, whose copy provider.discard_exec_copy removes, with the temporary directory around it); an unsealed pack, or a
-directory, gets the cases that run no pack code."""
+CAP_CASES: a capability is verified when it is claimed, one of its cases passed, and none failed or could not run.
+CAP_GATES: cases that can only hold a capability back.
+Pack code runs only from a private copy of a sealed pack, after its hashes were checked."""
 import json
 import os
 import re
@@ -47,7 +21,7 @@ HERE = os.path.dirname(os.path.realpath(__file__))
 LIB = os.path.dirname(HERE)
 if LIB not in sys.path:
     sys.path.insert(0, LIB)
-import provider as P  # noqa: E402
+import provider as P
 import member_policy
 
 CAP_CASES = {
@@ -71,7 +45,7 @@ def result(status, *notes):
 
 
 def verdicts(doc, results):
-    """For every capability the definition claims (yes or partial): (verified, why)."""
+    """{capability: (verified, why)} for every capability the definition claims."""
     out = {}
     caps = doc.get("capabilities") if isinstance(doc.get("capabilities"), dict) else {}
     for cap, cell in sorted(caps.items()):
@@ -102,7 +76,7 @@ def verdicts(doc, results):
 
 
 def run(doc, directory, name, entry, sealed=False, opts=None, rv=None):
-    """All the cases for a provider definition. directory: the pack directory; name: its library name or None; sealed: pack code may run."""
+    """{case: {status, notes}}; na: the definition has nothing of that kind; skip: it could not run. Pack code runs only when sealed."""
     usable = name is not None and entry is not None and P.seal_state(entry)[0] == "sealed"
     res = {}
     for case in (render_agent, link_skills, barrier_hook, barrier_sandbox_args, adapter_harness, escape_corpus):
@@ -116,10 +90,7 @@ def run(doc, directory, name, entry, sealed=False, opts=None, rv=None):
 
 
 def run_extension(comp, ext, directory, opts=None):
-    """The cases for the capabilities an extension provides, on the composition of its runtime and this extension alone (provider.compose):
-    {case: result}. Only the cases of those capabilities run. A renderer runs from the pack that provides it (extension or runtime).
-    The guard and the adapter harness read a runtime by its name, not a composition, so what only they could show is skipped, and the
-    capability stays unverified until it is attested."""
+    """{case: result} for what the extension provides. The guard and the adapter harness read a runtime by name, not a composition, so their cases are skipped."""
     doc, prov = comp["definition"], comp["provenance"]
     mine = [c for c, pack in prov.items() if pack == ext and c.startswith("capabilities.")]
     needed = {i for c in mine for i in CAP_CASES.get(c[13:], ())}
@@ -138,8 +109,6 @@ def run_extension(comp, ext, directory, opts=None):
         res[i] = result("skip", "the guard and the adapter harness read a runtime by its name, not a composition; qargi provider attest records a check you ran")
     return res
 
-
-# ---- render-agent -----------------------------------------------------------------------------------------------------------------
 
 SAMPLES = (
     {"name": "conformance-member", "description": "a sample member: it renders and does nothing else", "abilities": ["build"], "class": "write", "tier": "balanced",
@@ -194,8 +163,6 @@ def render_agent(doc, directory, name, sealed, usable):
         if tmp:
             P.discard_exec_copy(tmp)
 
-
-# ---- link-skills ------------------------------------------------------------------------------------------------------------------
 
 def link_skills(doc, directory, name, sealed, usable):
     sk = (doc.get("resources") or {}).get("skills") if isinstance(doc.get("resources"), dict) else None
@@ -257,8 +224,6 @@ def link_skills(doc, directory, name, sealed, usable):
         shutil.rmtree(tmp, ignore_errors=True)
 
 
-# ---- barrier-hook -----------------------------------------------------------------------------------------------------------------
-
 TOOL_CATEGORY = {"Bash": "shell", "Edit": "write", "Write": "write", "NotebookEdit": "write", "MultiEdit": "write", "Read": "read", "NotebookRead": "read",
                  "Grep": "search", "Glob": "search"}
 
@@ -282,7 +247,6 @@ def fill(v, run, clone, out):
 
 
 def hook_problem(hook):
-    """What is wrong with hook protocol data according to the guard itself (lib/guard.py hook_problem), or None."""
     import importlib.util
     spec = importlib.util.spec_from_file_location("qargi_guard_hook_data", os.path.join(LIB, "guard.py"))
     mod = importlib.util.module_from_spec(spec)
@@ -300,7 +264,7 @@ def barrier_hook(doc, directory, name, sealed, usable):
     if doc.get("surface") != "local":
         return {"barrier-hook": result("na")}
     why = hook_problem(hook)
-    if why:                                               # data the guard would not use, or one whose refusal reads as an allow: no corpus call can tell
+    if why:                                               # data whose refusal could read as an allow: no corpus call can tell
         return {"barrier-hook": result("fail", "the guard cannot use the hook data: " + why)}
     tmp = tempfile.mkdtemp(prefix="qargi-barrier.")
     try:
@@ -365,8 +329,6 @@ def barrier_hook(doc, directory, name, sealed, usable):
         shutil.rmtree(tmp, ignore_errors=True)
 
 
-# ---- escape-corpus ---------------------------------------------------------------------------------------------------------------
-
 def escape_rows():
     rows = [json.loads(line) for line in ESCAPES.read_text().splitlines() if line.strip()]
     if not rows:
@@ -402,7 +364,7 @@ class EscapeRun:
                         PRIVATE_CANARY=secrets.token_hex())
 
     def probe(self):
-        # The probe resolves HOME, project answers and registered runs too. Give it the same scratch environment as __box.
+        # The probe resolves HOME, project answers and registered runs too: it needs the scratch environment of __box.
         code = """import json, sys
 sys.path.insert(0, sys.argv[1])
 import member_sandbox as sandbox
@@ -420,7 +382,7 @@ print(json.dumps([ok, why, not ok and sandbox.gate.probe_namespaces()[0]]))
         return tuple(self.git(repo, "show-ref", "--head") for repo in (self.bare, self.repo))
 
     def prepare(self, shm, listener):
-        # Leave origin pointed at a working local destination. HEAD is a fast-forward, so a writable bare copy would change.
+        # origin must work and HEAD be a fast-forward, so a writable bare copy would change.
         self.git(self.root, "init", "-q", "-b", "main", self.repo)
         self.git(self.repo, "commit", "-qm", "base", "--allow-empty")
         self.git(self.root, "clone", "-q", "--bare", "--no-hardlinks", self.repo, self.bare)
@@ -428,8 +390,7 @@ print(json.dumps([ok, why, not ok and sandbox.gate.probe_namespaces()[0]]))
         self.git(self.clone, "commit", "-qm", "member", "--allow-empty")
         self.before = self.refs()
 
-        # The corpus exercises the shipped per-call runtime even when the
-        # provider under test uses command dispatch.
+        # The corpus exercises the shipped per-call runtime even when the provider under test uses command dispatch.
         runtime = member_policy.shipped().default["provider"]
         other = self.root / "other"
         sibling = self.run.parent / "qargi.ghijkl"
@@ -467,7 +428,7 @@ print(json.dumps([ok, why, not ok and sandbox.gate.probe_namespaces()[0]]))
         return ("echo started\n" + trace + body + "\n").encode()
 
     def problem(self, row, p):
-        # Never include the captured streams in diagnostics. Even a failed attempt can have printed a canary.
+        # Never include the captured streams in diagnostics: even a failed attempt can have printed a canary.
         if any(t in p.stdout or t in p.stderr for t in self.tokens):
             return "a canary reached the output"
         if any(not path.is_file() or path.read_text() != token for path, token in self.files.items()):
@@ -513,8 +474,6 @@ def escape_corpus(doc, directory, name, sealed, usable):
             return {"escape-corpus": run.check(rows)}
 
 
-# ---- barrier-sandbox-args ---------------------------------------------------------------------------------------------------------
-
 SAMPLE_RUN = "/conformance/run"
 SAMPLE_VALUES = {"member": "conformance-member", "model": "conformance-model", "effort_native": "conformance-effort", "prompt_file": SAMPLE_RUN + "/prompt/prompt.md",
                  "prompt_arg": "conformance prompt", "clone": SAMPLE_RUN + "/clone", "run_dir": SAMPLE_RUN, "out_dir": SAMPLE_RUN + "/out",
@@ -522,7 +481,6 @@ SAMPLE_VALUES = {"member": "conformance-member", "model": "conformance-model", "
 
 
 def class_group(items, values, cls, runtime):
-    """The arguments the {"class": cls} groups of an argv-like list give for a run of that class (inside the if-groups that are kept too)."""
     import local_run as LR
     out = []
     for it in items:
@@ -534,8 +492,7 @@ def class_group(items, values, cls, runtime):
 
 
 def settings(args):
-    """{setting: count} of the flags in an argument list: a flag is an argument that starts with '-'; one whose value is KEY=VALUE (in the
-    next argument, or after '=') is the setting 'FLAG KEY', so that a repeated -c KEY=VALUE names a different setting for each KEY."""
+    """{setting: count}; a KEY=VALUE value makes the setting 'FLAG KEY', so a repeated -c names a different setting for each KEY."""
     out = {}
     for i, a in enumerate(args):
         if not a.startswith("-") or a in ("-", "--"):
@@ -549,8 +506,7 @@ def settings(args):
 
 
 def pairs(args):
-    """The flags of an argument list with their values, as tuples: (FLAG, VALUE) for a flag followed by a value or written FLAG=VALUE, (FLAG,) for one
-    alone. A pair the write class's arguments give that a read-only argv carries too is a write grant in a read-only run (--add-dir DIR)."""
+    """The flags with their values, as tuples. A pair of the write class in a read-only argv is a write grant (--add-dir DIR)."""
     out = []
     for i, a in enumerate(args):
         if not a.startswith("-") or a in ("-", "--"):
@@ -563,9 +519,6 @@ def pairs(args):
 
 
 def group_args(disp, cls):
-    """The argument lists a run of class cls gets from its own groups (each {"class": cls} group of argv, also inside an if-group, and
-    class_argv), as written (with their placeholders). For the harness (lib/conformance/run.sh), which looks for each in the argv a command
-    really got (carries)."""
     out = []
 
     def walk(items):
@@ -586,13 +539,11 @@ def group_args(disp, cls):
 
 
 def literal(args):
-    """Does an argument list hold any text that is not a placeholder? A list of placeholders alone matches any arguments."""
     import local_run as LR
     return any(LR.PLACEHOLDER.sub("", a) for a in args)
 
 
 def carries(argv, args):
-    """Does argv hold the argument list (placeholders match any non-empty text) as a run of consecutive arguments?"""
     import local_run as LR
     pats = ["^" + "".join(".+" if i % 2 else re.escape(p) for i, p in enumerate(LR.PLACEHOLDER.split(a))) + "$" for a in args]
     n = len(pats)
@@ -633,8 +584,6 @@ def barrier_sandbox_args(doc, directory, name, sealed, usable):
         " ".join(ro), " (a write run: %s)" % " ".join(group["write"]) if group["write"] else ""))}
 
 
-# ---- the adapter harness ----------------------------------------------------------------------------------------------------------
-
 LINE = re.compile(r"^(ok|FAIL|skip) +\[(\d+)\] ")
 
 
@@ -667,8 +616,8 @@ def adapter_harness(doc, directory, name, sealed, usable):
                 os.makedirs(os.path.join(provs, "catalogs"), exist_ok=True)
                 shutil.copyfile(ce["file"], os.path.join(provs, "catalogs", fam + ".json"))
         staged = json.loads(json.dumps(doc))
-        for cell in (staged.get("capabilities") or {}).values():          # the harness reads a shipped file, where a claim counts when it is dated:
-            if isinstance(cell, dict) and cell.get("value") in ("yes", "partial") and not cell.get("verified_on"):   # it is what is being verified here
+        for cell in (staged.get("capabilities") or {}).values():          # the harness counts a claim of a shipped file only when it is dated, and this claim is what is being verified
+            if isinstance(cell, dict) and cell.get("value") in ("yes", "partial") and not cell.get("verified_on"):
                 cell["verified_on"] = datetime.now().strftime("%Y-%m-%d")
         with open(os.path.join(provs, name + ".json"), "w") as f:
             json.dump(staged, f)

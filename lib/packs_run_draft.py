@@ -1,56 +1,9 @@
 #!/usr/bin/env python3
-"""The take-in of a member's draft: `qargi skill|tool import --from-run RUN --path .qargi-drafts/... --compatible LIST [--capability CAP]`.
+"""The take-in of a member's draft: `qargi skill|tool import --from-run RUN --path .qargi-drafts/...`, then the library transaction of lib/packs_txn.py.
 
-A member writes a skill or a tool draft in its clone, under .qargi-drafts/ (a skill: .qargi-drafts/skills/NAME/, a tool:
-.qargi-drafts/tools/NAME.tool.json with, optionally, the server's tool listing beside it as NAME.tools-list.json), and returns it as patches like
-any other work. The lead takes the run in as usual (qargi local verify, qargi review apply). This verb then reads the draft and hands it to the
-library transaction of lib/packs_txn.py: the one canonical review, a plan with its token, and with --plan TOKEN --approved WORDS the store.
-
-What is read, and from where:
-
-- Who may: a member's run is refused (member-lead-verb) before anything is read or planned, with the test `packs member-skills` uses.
-- The path is judged first (import-path-form): relative, no `..`, no leading `-`, no control character (lib/packs_origin.py check_path), and of
-  the one form of its kind, under .qargi-drafts/ (problem outside-drafts otherwise).
-- The run is resolved through the lead's private state only (lib/attempts.py, under the run's lifecycle lock): the registered run, its current
-  verified generation (the saved copy the lifecycle accepted) and the lead's apply record of the run, which must say `done`. A run that is not in
-  the registry, not verified, not applied, or whose apply is `started` or `built` is refused (draft-run-unverified, naming the state). The run's own
-  `applied` file is a mirror a member can write: it is never read.
-- The generation the apply built is the current one: the series of the current verified saved copy is, byte for byte, the series the apply
-  applied (the digest lib/review.sh records in the apply record, the sha256 of the patches' own sha256 in order; a record without that digest
-  names no generation and is refused too), the patch ids of that series are those of the commits of the apply record's base..tip, in order
-  (stale-generation otherwise), and the branch the apply made is still at the recorded tip (moved otherwise, also when it is gone). A stable
-  patch id alone ignores whitespace: a re-verified series whose bytes differ only there is another generation, never the applied one.
-- The draft is read from the RECORDED TIP in the lead's repository, never from a branch name or from the member's clone, with the confinement of
-  lib/packs_origin.py: every git is the trusted git with an environment built from nothing and the hardening configuration; the listing of the
-  path at the tip is judged before any content is read (only modes 100644 and 100755: a symbolic link, a gitlink or any other entry is refused;
-  the names; at most 100 files and 2 MB by the listed sizes); only then are the blobs written to a private stage, the executable bit from the
-  tree mode. A git tree has no hard links: a file that was a second name of another in the member's clone is the blob that was committed, and
-  nothing outside the tip is read.
-- Every file read lies inside the run's SCOPE: the SCOPE line of the task block in the verified saved copy (the lead's state) with the paths
-  qargi review widen added (the lead's registry line). A path outside it is refused (import-path-form, problem outside-scope), and so is
-  a task block with no SCOPE.
-- A tool draft starts with no vault binding, no write_ok and every policy always_ask (lib/tool_lint.py draft_problems): draft-binding,
-  draft-write-ok, draft-policy otherwise, before any plan. A skill draft is checked by the canonical review (the strict reader, lib/skill_meta.py,
-  with NAME as the pack's name).
-
-The record gets origin {type: authored, run, generation, tip, branch, path, requested: {member, runtime, model}, observed: {member, runtime,
-model}, fetched, baseline}: requested is what the lead's registry line and the run's prepared request asked for (the member's profile, the runtime,
-the model id), observed what a lead-owned record shows the runtime was; no such record exists yet, so every observed value is `unknown`, and an
-unknown requested value stays `unknown` too, never guessed. The plan binds run, generation and tip besides the lines of every import plan. The
-scratch branch of the run is printed: a draft is never merged (qargi feature merge refuses a branch that adds .qargi-drafts/), the branch is
-deleted once the draft is imported.
-
-With --capability CAP and no --research, a research report the capability records is of the registry or index candidate its interpretation
-named, never of the draft, which has no registry entry: it is refused (research-entry-mismatch, differs: entry) before the run is read, until
-the lead names --research DIGEST, held to the draft as any import holds it, or --research none.
-
-  packs_run_draft.py import KIND --from-run RUN --path PATH --compat JSON [--capability CAP] [--research DIGEST|none] OPTIONS
-
-The same registry decides what an ordinary import (lib/packs_txn.py cmd_import) refuses as a member's draft read from a working copy
-(draft-live-source, live_source): a SOURCE or --path with a .qargi-drafts component, or a local SOURCE in or at a run directory it names.
-
-RUN is the run directory or its id (qargi.XXXXXX); OPTIONS are those of lib/packs_txn.py (--packs --state --conf --plan --approved --asked
---plan-out). Called by lib/packs.sh with descriptor 7 closed: the run's lifecycle lock is taken on it."""
+packs_run_draft.py import KIND --from-run RUN --path PATH --compat JSON [--capability CAP] [--research DIGEST|none] OPTIONS (those of lib/packs_txn.py)
+Called by lib/packs.sh with descriptor 7 closed: the run's lifecycle lock is taken on it. Only the lead's private state is believed, and the draft is read
+from the recorded tip in the lead's repository, never from a branch name, the member's clone or the run's own `applied` file, which a member can write."""
 import fcntl
 import hashlib
 import json
@@ -62,9 +15,9 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-import packs_txn as T  # noqa: E402
-import refusal  # noqa: E402
-from scope_match import in_scope  # noqa: E402
+import packs_txn as T
+import refusal
+from scope_match import in_scope
 
 DRAFTS = ".qargi-drafts"
 PACK_NAME = r"[a-z0-9][a-z0-9-]{0,40}"
@@ -80,10 +33,7 @@ LOCK_FD = 7
 USAGE = "usage: packs_run_draft.py import skill|tool --from-run RUN --path PATH --compat JSON [--capability CAP] [--research DIGEST|none] [OPTIONS]"
 
 
-# ------------------------------------------------------------------------------------------------------------------------------ refusals
-
 def unverified(verb, run, state):
-    """draft-run-unverified: the run gives no draft to import, nothing was read."""
     sys.stdout.flush()
     raise T.Stop(refusal.refuse("draft-run-unverified", [("verb", verb), ("run", run), ("state", state)]))
 
@@ -96,7 +46,7 @@ def path_refused(verb, problem, why=None):
 
 
 def draft_refused(verb, code, tool):
-    """The first draft rule the tool draft breaks; a literal refusal.refuse("CODE", ...) for each code (the lint of lib/refusal.py reads them)."""
+    """A literal refusal.refuse("CODE", ...) for each code: the lint of lib/refusal.py reads them."""
     sys.stdout.flush()
     pairs = [("verb", verb), ("tool", tool)]
     if code == "draft-binding":
@@ -107,17 +57,13 @@ def draft_refused(verb, code, tool):
 
 
 def origin_refused(e):
-    """A refusal of lib/packs_origin.py (the path, a tree entry, a limit) ends the verb."""
     import packs_origin as PO
     sys.stdout.flush()
     raise T.Stop(PO._refuse(e))
 
 
-# ------------------------------------------------------------------------------------------------------------------------------ the path
-
 def draft_path(kind, path, verb):
-    """(the normalised path, the pack's name) of the draft: .qargi-drafts/skills/NAME for a skill, .qargi-drafts/tools/NAME.tool.json for a tool.
-    Refused import-path-form otherwise, before the run is looked at."""
+    """(the normalised path, the pack's name); refused import-path-form otherwise, before the run is looked at."""
     import packs_origin as PO
     try:
         sub = PO.check_path(path, verb)
@@ -130,16 +76,13 @@ def draft_path(kind, path, verb):
     return sub, m.group(1)
 
 
-# ------------------------------------------------------------------------------------------------------------------------------ the run
-
 def shown_run(arg):
-    """The run as a refusal names it: its id, or `?` for what is not one."""
     base = os.path.basename(os.path.normpath(arg)) if isinstance(arg, str) else ""
     return base if RUN_ID.match(base) else "?"
 
 
 def registry_runs(state, rid):
-    """The run paths the lead's registry names for the id rid (read only to find the path of an id; lib/attempts.py reads it again, under its lock)."""
+    """Only to find the path of an id: lib/attempts.py reads the registry again, under its lock."""
     try:
         fd = os.open(os.path.join(state, "local-runs.jsonl"), os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK)
     except OSError:
@@ -163,7 +106,7 @@ def registry_runs(state, rid):
 
 
 def run_of(arg, verb):
-    """The run directory as the registry names it (its real path), for a run directory or an id; refused unregistered otherwise."""
+    """The run's real path as the registry names it; refused unregistered otherwise."""
     import paths
     if RUN_ID.match(arg):
         found = registry_runs(paths.state(), arg)
@@ -177,8 +120,7 @@ def run_of(arg, verb):
 
 
 def take_lock(store, verb, rid):
-    """The run's lifecycle lock, exclusive, on descriptor 7 (the descriptor lib/attempts.py checks): held until the verb ends, so no verify, apply or
-    clean of the run changes what is read meanwhile. A run whose lock another verb holds is not waited for."""
+    """On descriptor 7, which lib/attempts.py checks, and held until the verb ends. A lock another verb holds is not waited for."""
     try:
         os.fstat(LOCK_FD)
     except OSError:
@@ -202,8 +144,7 @@ def ident(v):
 
 
 def resolve(arg, verb):
-    """What the lead's private state says of the run: {run, id, row, record, saved, applied, generation, repo}; refused
-    draft-run-unverified naming the state the run is in otherwise. Nothing of the run directory is read."""
+    """{run, id, row, record, saved, applied, generation, repo}, or draft-run-unverified. Nothing of the run directory is read."""
     import attempts as A
     run = run_of(arg, verb)
     rid = os.path.basename(run)
@@ -233,7 +174,7 @@ def resolve(arg, verb):
     if applied is None:
         unverified(verb, rid, "unapplied")
     if applied["status"] != "done":
-        unverified(verb, rid, applied["status"])     # started or built
+        unverified(verb, rid, applied["status"])
     if not (isinstance(applied.get("base"), str) and re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", applied["base"])):
         unverified(verb, rid, "unapplied")
     a = record["attempts"][-1]
@@ -245,7 +186,7 @@ def resolve(arg, verb):
 
 
 def repo_of(row):
-    """The lead's repository the run was applied in: the registry's real path of it, else (a run made from a URL) the stored project's repo.path."""
+    """The registry's real path, else (a run made from a URL) the stored project's repo.path."""
     rep = row.get("repo")
     if isinstance(rep, str) and os.path.isabs(rep):
         return os.path.realpath(rep)
@@ -263,7 +204,6 @@ def repo_of(row):
 
 
 def requested_of(rs):
-    """The identity the lead asked for: the member's profile, the runtime and the model id of the registry line and the prepared request."""
     row = rs["row"]
     req = rs["record"]["prepared"].get("request") or {}
     return {"member": ident(row.get("profile") or req.get("profile")), "runtime": ident(row.get("runtime") or req.get("runtime")),
@@ -271,16 +211,12 @@ def requested_of(rs):
 
 
 def observed_of(rs):
-    """The identity a lead-owned record shows the runtime was. The outcome receipt keeps that field reserved and no record carries it yet, so every
-    value is unknown: a member's own claim (its manifest, its transcript) is not an observation."""
+    """No lead-owned record carries it yet, so every value is unknown: a member's own claim is not an observation."""
     return {"member": "unknown", "runtime": "unknown", "model": "unknown"}
 
 
-# ------------------------------------------------------------------------------------------------------------------------------ a live draft
-
 def registered_runs(state, verb):
-    """The real paths of every run directory the lead's registry of runs names (its `run` field, a cleaned or closed run included: its path
-    may hold a copy of the clone). A registry that is there but cannot be read ends the verb: then it is not known which directory is a run."""
+    """Cleaned and closed runs count: their path may hold a copy of the clone. A registry that cannot be read ends the verb."""
     path = os.path.join(state, "local-runs.jsonl")
     try:
         fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK)
@@ -310,10 +246,7 @@ def registered_runs(state, verb):
 
 
 def live_source(src, sub, state, verb):
-    """The recognition rule of a member's draft that an ordinary import (lib/packs_txn.py cmd_import) refuses (draft-live-source), decided before
-    anything of the source is read: `drafts-path` when --path SUB or the local SOURCE (as given, and as its real path, with SUB) has a path
-    component .qargi-drafts; `run-directory` when the local SOURCE, or SOURCE/SUB, lies in or at a run directory that the lead's registry of runs
-    names (as given, or by its real path: a link into a run counts). None otherwise. src is None for a URL source (only SUB is judged)."""
+    """`drafts-path`, `run-directory` or None, decided before anything of the source is read. src is None for a URL source; a link into a run counts."""
     def parts(p):
         return [x for x in p.replace(os.sep, "/").split("/") if x]
     if sub is not None and DRAFTS in parts(sub):
@@ -333,11 +266,8 @@ def live_source(src, sub, state, verb):
     return None
 
 
-# ------------------------------------------------------------------------------------------------------------------------------ git
-
 class Git:
-    """git in the lead's repository with the confinement of lib/packs_origin.py: the trusted git, an environment built from nothing, the hardening
-    configuration on its command line, its own process group and a time limit; its output goes to a file in the private work directory."""
+    """git in the lead's repository with the confinement of lib/packs_origin.py; its output goes to a file in the private work directory."""
 
     def __init__(self, repo, work):
         import packs_origin as PO
@@ -349,7 +279,7 @@ class Git:
         self.env = PO.git_env(home, os.path.dirname(repo.rstrip("/")) or "/")
 
     def __call__(self, args, stdin=None):
-        """(exit status, path of the standard output, standard error text)."""
+        """(exit status, path of the standard output, standard error text)"""
         self.n += 1
         out = os.path.join(self.work, "out.%d" % self.n)
         err = os.path.join(self.work, "err.%d" % self.n)
@@ -376,7 +306,6 @@ class Git:
 
 
 def patch_ids(git, f):
-    """The stable patch ids of the patches in the open file f (a patch of the series, or git's diff of the applied commits), in order."""
     rc, out, err = git(["patch-id", "--stable"], stdin=f)
     if rc != 0:
         T.fail("git patch-id could not read a patch (%s); nothing was stored" % T.esc(err.strip()[:200]))
@@ -385,9 +314,7 @@ def patch_ids(git, f):
 
 
 def saved_series(saved, git, verb, rid):
-    """(the patch ids, the series digest) of the series of the verified saved copy (out/patches/*.patch, the regular files, in the order of their
-    names: what review apply applied), read through descriptors that follow no link. The digest is the one lib/review.sh records in the apply
-    record: the sha256 of the lines "SHA256 of a patch" in that order, so it changes with any byte of any patch, whitespace included."""
+    """(patch ids, series digest), read without following a link. The digest is the one lib/review.sh records in the apply record."""
     try:
         dfd = os.open(os.path.join(saved, "out", "patches"), T.NOFOLLOW_DIR)
     except OSError:
@@ -418,9 +345,7 @@ def saved_series(saved, git, verb, rid):
 
 
 def check_generation(rs, git, verb):
-    """The apply record names the current generation: the series it applied is the series of the current verified saved copy byte for byte (the
-    digest the apply recorded; a record without one is of no generation this can name), the branch it made is at its tip, and the commits of
-    base..tip are that series, patch for patch. Refused stale-generation or moved otherwise."""
+    """The series must match byte for byte: a stable patch id ignores whitespace, so it alone would accept another generation. Refused stale-generation or moved."""
     ap, rid = rs["applied"], rs["id"]
     tip, base, branch = ap["tip"], ap["base"], ap["branch"]
     ids, series = saved_series(rs["saved"], git, verb, rid)
@@ -435,7 +360,7 @@ def check_generation(rs, git, verb):
     rc, _, _ = git(["merge-base", "--is-ancestor", base, tip])
     if rc != 0:
         unverified(verb, rid, "stale-generation")
-    rc, log, err = git(["log", "-p", "--reverse", "--binary", "-M", "--no-ext-diff", "--no-textconv", "--no-color", "--no-show-signature",
+    rc, log, err = git(["log", "-p", "--reverse", "--binary", "-M", "--ignore-submodules=none", "--no-ext-diff", "--no-textconv", "--no-color", "--no-show-signature",
                         "--diff-algorithm=myers", "--src-prefix=a/", "--dst-prefix=b/", "--format=commit %H", "%s..%s" % (base, tip)])
     if rc != 0 or os.path.getsize(log) > LOG_MAX:
         T.fail("%s: git could not show the commits of the apply of %s (%s); nothing was read" % (verb, rid, T.esc(err.strip()[:200])))
@@ -445,10 +370,8 @@ def check_generation(rs, git, verb):
         unverified(verb, rid, "stale-generation")
 
 
-# ------------------------------------------------------------------------------------------------------------------------------ the scope
-
 def task_scope(saved):
-    """The paths of the SCOPE line of the task block in the verified saved copy, or None (the same reading as lib/review_check.py task_scope)."""
+    """The same reading as lib/review_check.py task_scope: keep the two alike."""
     try:
         fd = os.open(os.path.join(saved, "task.md"), T.NOFOLLOW_FILE)
     except OSError:
@@ -466,7 +389,6 @@ def task_scope(saved):
 
 
 def widened(row):
-    """The paths qargi review widen added to the run's SCOPE (the lead's registry line, scope_widened)."""
     recs = row.get("scope_widened")
     out = []
     for r in recs if isinstance(recs, list) else []:
@@ -475,11 +397,8 @@ def widened(row):
     return out
 
 
-# ------------------------------------------------------------------------------------------------------------------------------ the draft
-
 def listing(git, tip, sub, verb):
-    """[(mode, type, oid, size, path in the repository)] of the entry sub of the tip and, for a tree, everything below it, judged before any content
-    is read (lib/packs_origin.py _judge_listing). [] when the tip holds no such path."""
+    """[(mode, type, oid, size, path)], judged before any content is read; [] when the tip holds no such path."""
     import packs_origin as PO
     rc, out, err = git(["ls-tree", "-l", "-z", "--full-tree", tip, "--", sub])
     if rc != 0:
@@ -508,8 +427,7 @@ def listing(git, tip, sub, verb):
 
 
 def extract(git, entries, strip, stage, verb):
-    """Write the blobs of entries to the stage (a new directory in a private one), each at its path less the prefix strip, with the mode of the tree.
-    Returns (files {path: sha256}, exec [paths])."""
+    """-> (files {path: sha256}, exec [paths]), with the modes of the tree."""
     import packs_origin as PO
     out_stage = PO._Stage(stage)
     files, execs = {}, []
@@ -531,11 +449,7 @@ def extract(git, entries, strip, stage, verb):
 
 
 def capability_research(o, verb, name):
-    """--capability CAP without --research: the report the capability records (lib/capability.py selected_research) is of the candidate its
-    interpretation named, an entry of a registry or a skills index. A draft from a run has no such entry, so that report describes another
-    candidate than the draft: it is refused (research-entry-mismatch, differs: entry) before the run is read and before the review and the
-    plan, until the lead names one, --research DIGEST (held to the draft as any import holds it) or --research none. A capability that no
-    record holds, or that records no report, selects none, and the review says so."""
+    """The report a capability records is of a registry or index candidate, never of a draft: refused (research-entry-mismatch) until the lead names --research."""
     if o.research is not None or o.capability is None or not o.state:
         return
     import capability as CAPS
@@ -556,7 +470,7 @@ def cmd_import(o, kind, run_arg, path):
     T.check_capability(o)
     sub, name = draft_path(kind, path, verb)
     capability_research(o, verb, name)          # before the run is read: the report a capability records is of another candidate
-    research = T.check_research(o, verb)        # --research DIGEST: loaded here, held to the draft by the import (research_check)
+    research = T.check_research(o, verb)        # loaded here, held to the draft by the import (research_check)
     rs = resolve(run_arg, verb)
     rid, ap = rs["id"], rs["applied"]
     work = T.private_dir("qargi-draft.")

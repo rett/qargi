@@ -1,17 +1,11 @@
 # shellcheck shell=bash source=../lib.sh
-# Group Q of the check-record/1 conformance suite: gc-subjects (spec 6.2, 13.1; fixtures-plan section 18a). The q_* functions are
-# helpers of these fixtures; nothing runs when the file is sourced.
+# Group Q of the check-record/1 conformance suite: gc-subjects (spec 6.2, 13.1).
 #
-# A step whose process the fixture must find sleeps for a duration whose text is unique to the fixture (q_dur), and `alive` scans
-# /proc for it. Q02 needs gc-subjects to end while run A's step still sleeps; it checks that afterwards, and when the step had
-# already ended the round proves nothing and it tries once more with a longer step (a new key).
+# a step to be found sleeps a duration unique to the fixture (cr_dur); Q02 retries with a longer step when the step ended before gc-subjects did
 
-# q_dur SECONDS: a sleep duration of about SECONDS whose text is unique to this fixture.
-q_dur() { printf '%s.%07d%05d' "$1" "$$" "$RANDOM"; }
-# q_running PID: the process exists and is not a zombie.
 q_running() { local s; s=$(cat "/proc/$1/stat" 2>/dev/null) || return 1; s=${s##*) }; [ "${s%% *}" != Z ]; }
 q_gone() { ! alive "$1"; }
-# q_wait PID SECONDS CMD...: poll CMD until it succeeds while the process PID runs; 1 on timeout, or when PID ended and CMD still fails.
+# 1 on timeout, or when PID ended and CMD still fails
 q_wait() {
   local pid=$1 n=$(( $2 * 20 )); shift 2
   while [ "$n" -gt 0 ]; do
@@ -21,17 +15,17 @@ q_wait() {
   done
   return 1
 }
-# q_refs [PREFIX]: the refs of the real repository under PREFIX (default the subject refs), "REFNAME OID" per line, sorted.
+# q_refs [PREFIX]: "REFNAME OID" per line, sorted
 q_refs() { cr_git -C "$REPO" for-each-ref --format='%(refname) %(objectname)' "${1:-refs/check-record/subject/}" | LC_ALL=C sort; }
 q_has_ref() { [ -n "$(q_refs refs/check-record/subject/)" ]; }
-# q_gc REMOVED KEPT: run gc-subjects; it exits 0 with the status line "check-record/1 gc-subjects removed=REMOVED kept=KEPT".
+# q_gc REMOVED KEPT
 q_gc() {
   gate gc-subjects
   expect_status 0 gc-subjects
   expect_eq "$GC_REMOVED" "$1" "removed= of gc-subjects"
   expect_eq "$GC_KEPT" "$2" "kept= of gc-subjects"
 }
-# q_start DUR: start run A on S1 with the step "a sleep DUR"; return once the step runs. Sets CHECKS and K.
+# starts run A on S1, returns once the step runs; sets CHECKS and K
 q_start() {
   mkchecks "a sleep $1\n"
   K=$(keydir "$TREE_S1" "$B0" "$(digest "$CHECKS")" none) || fail "cannot compute the key directory"
@@ -41,10 +35,9 @@ q_start() {
     fail "step a of run A never ran (exit $RC; status: ${STATUS:--}; stderr: $(cr_tail "$ERR"))"
   fi
 }
-# q_dead: L04's setup: run A, killed with SIGKILL (the gate only) while its step runs; its pending record and its subject ref are
-# left. Sets CHECKS, K, RID (the run id of the pending record) and REF (its subject ref, which must point at S1).
+# L04: run A killed with SIGKILL (the gate only) mid-step; sets CHECKS, K, RID and REF
 q_dead() {
-  local dur; dur=$(q_dur 30)
+  local dur; dur=$(cr_dur 30)
   mkfixrepo
   q_start "$dur"
   expect_file "$K/0000.pending.json" "the pending record of run A while its step runs"
@@ -55,7 +48,7 @@ q_dead() {
   REF=refs/check-record/subject/$RID
   expect_eq "$(q_refs refs/check-record/subject/)" "$REF $S1" "the subject refs left by the killed run (spec 6.2: kept until the run's last record)"
 }
-# q_interrupted: L05: the next run writes the interrupted fail of the dead run, which carries its run_id.
+# L05: the next run writes the interrupted fail of the dead run
 q_interrupted() {
   gate run --commit "$S1" --checks "$CHECKS"
   expect_status 1 fail
@@ -63,10 +56,8 @@ q_interrupted() {
   expect_eq "$(jget "$K/0001.fail.json" /run_id)" "$RID" "/run_id of the interrupted fail"
 }
 
-# ---- the fixtures -------------------------------------------------------------------------------------------------------------
 
-# Q01 interrupted run's ref removed: after L04 and L05 the dead run has an ending record (the interrupted fail with its run_id and
-# subject), so gc-subjects removes its ref.
+# Q01: the dead run has an ending record, so its ref is removed
 fx_Q01() {
   q_dead
   q_interrupted
@@ -74,13 +65,12 @@ fx_Q01() {
   expect_eq "$(q_refs refs/check-record/subject/)" "" "the subject refs after gc-subjects"
 }
 
-# Q02 live run's ref kept: while run A's step runs, its ref has only a pending record, so gc-subjects keeps it; A then passes and
-# removes its own ref.
+# Q02: a live run's ref is kept
 fx_Q02() {
   local round dur
   mkfixrepo
   for round in 5 15; do
-    dur=$(q_dur "$round")
+    dur=$(cr_dur "$round")
     q_start "$dur"
     q_wait "$BG_PID" 10 q_has_ref || fail "run A's subject ref did not appear while its step ran"
     gate gc-subjects
@@ -100,15 +90,14 @@ fx_Q02() {
   fail "in every round step a ended before gc-subjects did"
 }
 
-# Q03 unresolved dead run kept: after L04 only (a pending record, no ending record), gc-subjects keeps the ref.
+# Q03: an unresolved dead run's ref is kept
 fx_Q03() {
   q_dead
   q_gc 0 1
   expect_eq "$(q_refs refs/check-record/subject/)" "$REF $S1" "the subject refs after gc-subjects"
 }
 
-# Q04 aborted run's ref removed: after N04 (an aborted record), the harness re-creates the run's ref at S1, as a crash between the
-# aborted record and the ref's removal would leave it; gc-subjects removes it.
+# Q04: an aborted run's ref left by a crash is removed
 fx_Q04() {
   local blob k rid
   mkfixrepo
@@ -125,8 +114,7 @@ fx_Q04() {
   expect_eq "$(q_refs refs/check-record/subject/)" "" "the subject refs after gc-subjects"
 }
 
-# Q05 compare-and-swap: as Q01, but before gc-subjects the ref is moved to S1b, another commit of the same tree; the ending record
-# names S1, not S1b, so no record matches the ref's commit and the ref is kept where it is.
+# Q05: compare-and-swap; a moved ref is kept though the tree is the same
 fx_Q05() {
   local s1b
   q_dead
@@ -137,8 +125,7 @@ fx_Q05() {
   expect_eq "$(q_refs refs/check-record/subject/)" "$REF $s1b" "the subject refs after gc-subjects"
 }
 
-# Q06 ref without any record: a subject ref with a run id that no record names is kept. The ledger holds K01's records for the same
-# tree and subject (another run id), so the ref is kept for want of its own run id, not for want of a ledger.
+# Q06: kept for want of its own run id, not for want of a ledger
 fx_Q06() {
   local rid=0123456789abcdef0123456789abcdef
   mkfixrepo
@@ -150,8 +137,7 @@ fx_Q06() {
   expect_eq "$(q_refs refs/check-record/subject/)" "refs/check-record/subject/$rid $S1" "the subject refs after gc-subjects"
 }
 
-# Q07 malformed name: refs/check-record/subject/xyz is not a run id; gc-subjects keeps it and reports it (its name is on stdout or
-# stderr).
+# Q07: a malformed name is kept and reported
 fx_Q07() {
   mkfixrepo
   cr_git -C "$REPO" update-ref refs/check-record/subject/xyz "$S1" || fail "cannot make the subject ref"
@@ -160,9 +146,7 @@ fx_Q07() {
   grep -q xyz "$OUT" "$ERR" || fail "gc-subjects does not report the malformed ref (spec 13.1 step 1: keep it and report it)"
 }
 
-# Q08 touches nothing else: as Q01, with other refs beside the dead run's (a branch, a tag, gate refs of other kinds and a subject ref
-# of a run with no record); gc-subjects removes only the dead run's ref, and every other ref and every file under L/ (name, size,
-# mtime, content) is unchanged.
+# Q08: touches no other ref and no file under L/
 fx_Q08() {
   local refs_before ledger_before
   q_dead

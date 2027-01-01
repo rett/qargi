@@ -1,21 +1,17 @@
 #!/usr/bin/env python3
-"""qargi export / qargi import: move a project's qargi setup between machines, or keep a copy.
-
-  transfer.py export [--project P[,P]] [--only LIST] [--out FILE] [--no-encrypt | --password-file F]
-  transfer.py import FILE [--project P[,P]] [--only LIST] [--mode merge|overwrite|replace] [--password-file F] [--dry-run]
-
-An archive is a gzip tar holding manifest.json (what is inside, with a sha256 of every file) and one folder per
-component. With a password the whole archive is encrypted by gpg (symmetric AES-256, the passphrase goes over a pipe,
-never into an argument). Import reads the archive as untrusted data: names are checked, everything is extracted into
-memory, hashes must match, and nothing is written before the plan has been shown and you have said yes.
-"""
+"""qargi export / qargi import (qargi help export, qargi help import). Import reads the archive as untrusted data: names and hashes are checked in
+memory, and nothing is written before the plan has been shown and confirmed."""
 import contextlib, datetime, getpass, hashlib, io, json, os, re, shutil, subprocess, sys, tarfile, termios, time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import answers_lock  # noqa: E402  the lock of the stored answers of a project (the one helper of the Python writers)
-import paths as P  # noqa: E402  where the data lives
-import procenv as PE  # noqa: E402  the locked append to the audit log
-import refusal  # noqa: E402  the catalogue of refusals (lib/refusals.json): project-id-change and project-id-taken
+import gated_answers as GA
+import attach
+import answers_lock
+import prefs
+import paths as P
+import project_profile
+import procenv as PE
+import refusal
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -35,9 +31,7 @@ COMPONENTS = {
     "credentials": ("credentials", "token files (an archive that holds them must be encrypted)", False),
 }
 ORDER = list(COMPONENTS)
-# One name inside a folder of the archive. A leading dot is allowed (the library's .pack.json records and the lock files are
-# written that way), "." and ".." are not. valid_item() below is the one rule for a name: the reader applies it to what it
-# reads, and the export applies it to what it writes.
+# One name inside a folder of the archive; the export applies the same rule to what it writes.
 SAFE = re.compile(r"^(?!\.\.?$)[A-Za-z0-9_.][A-Za-z0-9._@+=-]*$")
 PROJECT = re.compile(r"^[a-z][a-z0-9]{0,23}$")
 SECRET_KEY = re.compile(r"token|secret|password|authorization|credential", re.I)
@@ -48,12 +42,12 @@ MODE_TEXT = {"merge": "add what is missing, keep everything that exists",
 
 
 def F(name):
-    """An option of an external tool (ant, gpg), spelled out here so it is not mistaken for one of qargi's own."""
+    """An option of an external tool (ant, gpg), so it is not mistaken for one of qargi's own."""
     return "--" + name
 
 
 def value_of(args, i, verb):
-    """The value of the option args[i]: a usage error (exit 2) when the option is the last word and has none."""
+    """Exits 2 when the option is the last word."""
     if i + 1 >= len(args):
         die("%s needs a value (qargi help %s)" % (args[i], verb), 2)
     return args[i + 1]
@@ -80,7 +74,6 @@ def version():
         return "0"
 
 
-# --- terminal ------------------------------------------------------------------------------------------------------
 _tin = _tout = None
 
 
@@ -139,7 +132,6 @@ def confirm(prompt):
 
 
 def pick(items, prompt, default):
-    """Ask for a comma separated list of the given names or numbers; Enter takes the default list."""
     got = ask(prompt, ",".join(default))
     chosen = []
     for w in [x.strip() for x in got.replace(" ", ",").split(",") if x.strip()]:
@@ -157,7 +149,6 @@ def audit(verb, detail, approved=""):
     PE.append_locked(os.path.join(STATE, "audit.log"), line.encode())
 
 
-# --- files and the cloud -------------------------------------------------------------------------------------------
 def read(path):
     try:
         with open(path, "rb") as f:
@@ -167,8 +158,7 @@ def read(path):
 
 
 def write_file(path, data, mode=0o600):
-    """Replace path with data whole: a temporary file beside it, written, flushed and synced, then renamed over path. A step that fails (a full disk, a
-    file size limit) removes the temporary file and raises, so path is as it was."""
+    """A step that fails raises and leaves path as it was."""
     d = os.path.dirname(path) or "."
     os.makedirs(d, mode=0o700, exist_ok=True)
     tmp = "%s.tmp%d" % (path, os.getpid())
@@ -202,7 +192,6 @@ def jdump(obj):
 
 
 def ant(args, stdin=None):
-    """Run the ant CLI; returns (returncode, stdout). stdin is None (closed) unless given."""
     try:
         r = subprocess.run(["ant"] + args, input=stdin if stdin is not None else b"", capture_output=True, timeout=300)
     except (OSError, subprocess.SubprocessError):
@@ -221,7 +210,7 @@ def ant_json(args):
 
 
 def scrub(obj, counter):
-    """Remove the values of keys that look like secrets (a name is kept, a value never)."""
+    """A name is kept, a value never."""
     if isinstance(obj, dict):
         out = {}
         for k, v in obj.items():
@@ -251,22 +240,22 @@ def stores_of(answers):
 
 
 def profile_owner(fname, projects):
+    """None when no project of the list has it."""
     stem = fname.rsplit(".", 1)[0]
     for p in projects:
-        base = os.path.basename((project_answers(p).get("repo") or {}).get("path") or "").lower()
-        if stem == p or (base and stem == base):
+        name = project_profile.repo_name(project_answers(p))
+        if name and stem == name:
             return p
     return None
 
 
-# --- what a component holds ----------------------------------------------------------------------------------------
 def store_notes(store):
-    """{path: bytes} of every note of a memory store, or None when it cannot be read."""
+    """{path: bytes}, or None when it cannot be read."""
     rc, out = ant(["beta:memory-stores:memories", "list", F("memory-store-id"), store, F("path-prefix"), "/", F("view"), "full", F("max-items"), "-1"])
     if rc != 0:
         return None
     notes, dec, i = {}, json.JSONDecoder(), 0
-    while True:   # ant prints the notes as a stream of JSON values (pretty-printed, or one per line)
+    while True:  # ant prints the notes as a stream of JSON values
         while i < len(out) and out[i] in " \t\r\n,[]":
             i += 1
         if i >= len(out):
@@ -285,9 +274,8 @@ PACK_TMP = re.compile(r"\.tmp\.[0-9]+\Z")
 
 
 def pack_internal(rel):
-    """True for a path of the pack library (relative to CONF/packs) that is the library's transaction, not a pack: the lock .lock, the journal
-    .txn/ with its intents and the generations staged in it, and a record's temporary file (NAME.tmp.PID). None of them is exported or restored:
-    a staged record carries no restored mark, and recovery on the machine that restores it could publish it as if its origin were confirmed."""
+    """The library's transaction (lock, journal, staged generations): never exported or restored, since recovery could publish a staged record of
+    an archive as if its origin were confirmed."""
     parts = rel.replace(os.sep, "/").split("/")
     return rel == ".lock" or parts[0] == ".txn" or bool(PACK_TMP.search(parts[-1]))
 
@@ -296,18 +284,14 @@ SEED_ONLY = ("media", "generators")
 
 
 def pack_seed_only(rel):
-    """True for a path of the pack library (relative to CONF/packs) under media/ or generators/. A medium or a generator enters a library only
-    through the seed of the shipped packs (docs/skills-tools-and-memory/media.md and generators.md), which approves the content qargi ships. None
-    of them is exported, restored or removed by an import: an archive's .pack.json would bring one in already approved, and a medium decides which
-    spec fields leave the machine (render.request, egress.allowed)."""
+    """A medium or a generator enters a library only through the seed of the shipped packs: an archive's record would bring one in already
+    approved, and a medium decides which spec fields leave the machine."""
     return rel.replace(os.sep, "/").split("/")[0] in SEED_ONLY
 
 
 @contextlib.contextmanager
 def library_locked(pk, lock):
-    """With lock, the pack library at pk held under its lock (lib/packs_txn.py Library.lock: the exclusive CONF/packs/.lock, then the transaction a
-    stopped verb left completed or rolled back) while the body reads it: an export takes one published generation of every pack, never a pack
-    half replaced. Without lock, or with no library, nothing is taken."""
+    """Under the lock an export takes one published generation of every pack, never a pack half replaced."""
     if not lock or not os.path.isdir(pk) or os.path.islink(pk):
         yield
         return
@@ -327,15 +311,17 @@ def library_locked(pk, lock):
 
 
 def gather_local(comp, projects, lock=False):
-    """{archive path: (bytes, project or None)} of the local items of a component for the given projects. lock (the export): the pack library is read
-    under its lock. Its transaction internals (pack_internal) and its media and generators (pack_seed_only) are never gathered; the export notes
-    the media and generators it left out."""
+    """{archive path: (bytes, project or None)}. lock: the export, which reads the pack library under its lock."""
     out, warn = {}, []
     if comp == "config":
         for p in projects:
             raw = read(os.path.join(CONF, "projects", p + ".json"))
             if raw is not None:
                 out["config/projects/%s.json" % p] = (raw, p)
+        for p in [None] + list(projects) if lock else []:  # only the export gathers the owner's rules; the import has a way of its own (RULES_PATH)
+            raw = read(prefs.file_of(p))
+            if raw is not None:
+                out["config/preferences/projects/%s.json" % p if p else "config/preferences/person.json"] = (raw, p)
         inst = jload(os.path.join(CONF, "instances.json"), {})
         for name, v in sorted(inst.items()):
             if name.split("-")[0] in projects:
@@ -347,7 +333,7 @@ def gather_local(comp, projects, lock=False):
                 out["config/profiles/" + f] = (read(os.path.join(pdir, f)), owner)
         pk = os.path.join(CONF, "packs")
         with library_locked(pk, lock):
-            seed_only = []   # the media and generators of the library, named in a note
+            seed_only = []
             for d in SEED_ONLY:
                 sub = os.path.join(pk, d)
                 if os.path.isdir(sub) and not os.path.islink(sub):
@@ -417,7 +403,6 @@ def gather_local(comp, projects, lock=False):
     return out, warn
 
 
-# --- encryption ----------------------------------------------------------------------------------------------------
 def gpg(args, data, password):
     if not shutil.which("gpg"):
         die("encryption needs gpg (install gnupg), or leave the password empty")
@@ -443,9 +428,8 @@ def is_encrypted(head):
     return not head.startswith(b"\x1f\x8b")
 
 
-# --- export --------------------------------------------------------------------------------------------------------
 def is_exec(item):
-    """True when an item (data, project[, executable]) is a file whose owner may execute it: only the library's files carry the bit."""
+    """Only the library's files carry the bit."""
     return len(item) > 2 and bool(item[2])
 
 
@@ -510,7 +494,6 @@ def cmd_export(args):
         die("say what to export: --only %s" % ",".join(ORDER))
     if not comps:
         die("nothing selected")
-    # password
     password = ""
     if pwfile:
         raw = read(pwfile)
@@ -531,7 +514,6 @@ def cmd_export(args):
             print("The two did not match.", file=sys.stderr)
     if "credentials" in comps and not password:
         die("the credentials component holds tokens: give a password (or leave the component out)")
-    # gather
     items, warns = {}, []
     for comp in comps:
         got, w = gather_local(comp, projects, lock=True)
@@ -540,7 +522,7 @@ def cmd_export(args):
     if not items:
         die("nothing to export for %s in %s" % (", ".join(projects), ", ".join(comps)))
     bad = sorted(k for k in items if not valid_item(k))
-    if bad:   # the rule the reader applies: an archive it would refuse is not written
+    if bad:  # the rule the reader applies: an archive it would refuse is not written
         die("the reader would refuse %d name(s) in this archive, e.g. %r: rename the file (a name uses letters, digits and . _ @ + = -), or leave its part out with --only" % (len(bad), bad[0][:80]))
     data, manifest = build_archive(items, comps, projects)
     if len(data) > MAX_ARCHIVE:
@@ -560,7 +542,6 @@ def cmd_export(args):
     return 0
 
 
-# --- import --------------------------------------------------------------------------------------------------------
 def load_archive(path, pwfile):
     raw = read(path)
     if raw is None:
@@ -635,6 +616,9 @@ def comp_of(path):
     return next(c for c, v in COMPONENTS.items() if v[0] == folder)
 
 
+RULES_PATH = re.compile(r"config/preferences/(?:person|projects/([a-z][a-z0-9]{0,23}))\.json")  # the owner's rules (lib/prefs.py), which no mode writes as a file
+
+
 def valid_item(path):
     rest = path.split("/", 1)[1] if "/" in path else ""
     comp = comp_of(path)
@@ -644,6 +628,7 @@ def valid_item(path):
             return False
     if comp == "config":
         if parts[0] == "projects": return len(parts) == 2 and parts[1].endswith(".json") and bool(PROJECT.match(parts[1][:-5]))
+        if parts[0] == "preferences": return bool(RULES_PATH.fullmatch(path))
         if parts[0] == "instances": return len(parts) == 2 and parts[1].endswith(".json")
         return parts[0] in ("profiles", "packs") and len(parts) >= 2
     if comp == "definitions": return len(parts) == 2 and parts[1].split(".")[0] in ("agent", "deployment", "environment")
@@ -654,9 +639,9 @@ def valid_item(path):
 
 
 def local_scope(comp, projects, archive_items):
-    """What exists locally for the same projects, to compare with and to find what 'replace' would remove."""
+    """What 'replace' would remove is found from it."""
     got, _ = gather_local(comp, projects) if comp != "definitions" else (read_definitions(projects), [])
-    if comp == "config":   # the library is global: compare only when the archive carries one
+    if comp == "config":  # the library is global: compare only when the archive carries one
         if not any(k.startswith("config/packs/") for k in archive_items):
             got = {k: v for k, v in got.items() if not k.startswith("config/packs/")}
     return got
@@ -676,10 +661,8 @@ PACK_RECORD = re.compile(r"config/packs/(?:skills/[^/]+/\.pack\.json|tools/[^/]+
 
 
 def mark_restored(archive):
-    """The archive with the origin of every pack record in it marked restored (origin.restored true, the rest kept as written): an origin that
-    came back from an archive was confirmed by nobody here, so lib/packs_txn.py takes it for restored, and `update` and `outdated --online`
-    contact nothing for it until `update --set-origin` writes a confirmed one. A record with no origin (unknown already) or one that does not
-    parse is kept as it is. Returns (archive, the record paths marked)."""
+    """(archive, the record paths marked). An origin from an archive was confirmed by nobody here: nothing contacts it until `update --set-origin`
+    writes a confirmed one."""
     out, marked = dict(archive), []
     for k, v in archive.items():
         if not PACK_RECORD.match(k):
@@ -698,9 +681,8 @@ def mark_restored(archive):
 
 
 def record_doc(path, data):
-    """The pack record PATH of the archive (its bytes DATA) as a dict. A record that is not one JSON object refuses the archive before anything
-    is written: the library reads a record with a second parser where the first fails (lib/packs_check.py approved_from asks jq), so a record this
-    reader cannot see into could still hold an approval the library would take."""
+    """Refuses a record that is not one JSON object: the library reads such a record with a second parser, so it could still hold an approval that
+    this reader cannot see."""
     try:
         d = json.loads(data.decode("utf-8"))
     except (UnicodeDecodeError, ValueError, RecursionError):
@@ -711,12 +693,8 @@ def record_doc(path, data):
 
 
 def withhold_approvals(archive):
-    """The archive with the approval taken out of every skill and tool record in it (the record's sha256, which `check`, provisioning, packs load
-    and the cloud render compare with the content), the rest kept as written. An approval in an archive was made on another machine, or by whoever
-    wrote the archive: an imported pack is unapproved here (library-unapproved) until the owner reviews it and approves it on this machine with
-    `qargi skill|tool seal NAME` (a plan token and the owner's words). The one approval kept is the one this machine holds already: the stored record
-    of the same pack carries the same sha256, so the content it covers is content approved here. A provider pack's record loses its seal the same
-    way (unseal_provider). Returns (archive, the record paths whose approval or seal was withheld)."""
+    """(archive, the record paths whose approval or seal was withheld). An approval made on another machine counts for nothing here; one is kept
+    only when this machine's record of the pack has the same sha256."""
     out, withheld = dict(archive), []
     for k, v in archive.items():
         if PROVIDER_RECORD.match(k):
@@ -741,17 +719,15 @@ def withhold_approvals(archive):
     return out, withheld
 
 
-NAMED_KINDS = {"skills": "skill", "tools": "tool", "media": "medium", "generators": "generator"}   # the library's folders whose names share one namespace
+NAMED_KINDS = {"skills": "skill", "tools": "tool", "media": "medium", "generators": "generator"}
 
 
 def library_item(sub, name):
-    """The path in this machine's library of the pack NAME of the folder SUB (lib/packs_check.py item_path): a tool is NAME.json, the others a directory."""
     return os.path.join(CONF, "packs", sub, name + ".json" if sub == "tools" else name)
 
 
 def archive_pack_names(archive):
-    """{(folder, name)} of the skills and tools the archive's config part holds: config/packs/skills/NAME/... and config/packs/tools/NAME.json or
-    NAME.pack.json (a record alone names its pack too)."""
+    """{(folder, name)}; a record alone names its pack too."""
     names = set()
     for k in archive:
         parts = k.split("/")
@@ -768,8 +744,7 @@ def archive_pack_names(archive):
 
 
 def name_clashes(archive):
-    """The clashes of the archive's skill and tool names with the other kinds (lib/packs_txn.py taken: a name is unique across skills, tools,
-    media and generators): ["the archive's skill X and the tool X of this library", ...]. A name the archive holds under two kinds clashes too."""
+    """A name is unique across skills, tools, media and generators; one the archive holds under two kinds clashes too."""
     held = archive_pack_names(archive)
     out = []
     for sub, name in sorted(held):
@@ -785,7 +760,6 @@ def name_clashes(archive):
 
 
 def refuse_clashes(archive):
-    """Stops the import, before anything is written, when the archive would put a skill or a tool in the library under a name another kind holds."""
     clashes = name_clashes(archive)
     if clashes:
         die("a pack name is unique across skills, tools, media and generators, and this archive would break that: %s%s. Nothing was imported; "
@@ -794,21 +768,16 @@ def refuse_clashes(archive):
 
 
 PROVIDER_RECORD = re.compile(r"config/packs/providers/[^/]+/\.pack\.json\Z")
-SEAL_FIELDS = ("sealed", "sha256", "approved", "executables")   # what `qargi provider seal` writes into the record of a provider, catalog or extension pack
+SEAL_FIELDS = ("sealed", "sha256", "approved", "executables")  # what `qargi provider seal` writes
 
 
 def unseal_provider(path, data):
-    """(record, changed, withheld) for the record PATH of a provider pack (a runtime, a catalog or an extension under packs/providers/NAME/) in the archive.
-    Its seal (SEAL_FIELDS: sealed, the content hash, the approval's words and the hashes of its executables) was made elsewhere: lib/provider.py
-    uses a library pack only while seal_state calls it sealed, runs its executables only from a sealed copy, and binds every verification record to
-    the sealed hash, so an imported seal would put the pack in use on arrival wherever a project names it. The record comes in unsealed (sealed
-    false, as `provider new` leaves one), and the pack is Drift (not used) until `qargi provider seal NAME` with its plan token and the owner's words.
-    The one seal kept is the one this machine holds already for the same content: the stored record is sealed with the same sha256, and its seal
-    fields, not the archive's, are kept."""
+    """(record, changed, withheld). An imported seal would put the pack in use on arrival, so the record comes in unsealed, unless this machine's
+    own record is sealed with the same sha256: then its seal fields, not the archive's, are kept."""
     d = record_doc(path, data)
     stored = jload(os.path.join(CONF, path[len("config/"):]), None)
     new = {k: v for k, v in d.items() if k not in SEAL_FIELDS}
-    sealed = d.get("sealed") is not False and isinstance(d.get("sha256"), str)     # sealed as lib/provider.py seal_state reads a record
+    sealed = d.get("sealed") is not False and isinstance(d.get("sha256"), str)  # sealed as lib/provider.py seal_state reads a record
     if (sealed and isinstance(stored, dict) and stored.get("sealed") is not False and isinstance(stored.get("sha256"), str)
             and stored["sha256"] == d["sha256"]):
         new.update({k: stored[k] for k in SEAL_FIELDS if k in stored})
@@ -817,17 +786,12 @@ def unseal_provider(path, data):
     return new, new != d, sealed
 
 
-ACCEPTED = "config/packs/accepted.json"   # the owner's acceptances of skills qargi does not manage (lib/packs_audit.py store, `qargi skill accept`)
+ACCEPTED = "config/packs/accepted.json"  # the owner's acceptances of skills qargi does not manage
 
 
 def withhold_acceptances(archive):
-    """The archive with every acceptance of its accepted.json withheld that this machine does not hold already. An acceptance (`qargi skill accept
-    PROJECT NAME`, a plan token and the owner's words) makes a skill a session loads, which qargi does not manage, count as the owner's
-    (lib/packs_audit.py: accepted, never a finding) for the content hash it records; one in an archive was made on another machine, or by whoever
-    wrote the archive. The one kept is the one this machine holds: the stored accepted.json has a record in the same table (user, or the same
-    project) under the same key, for the same resource and provider, with the same sha256; the stored record, not the archive's, is written. The
-    file is rewritten only when something is withheld or differs from the stored record; it is refused, before anything is written, when it is not
-    one JSON object whose user and projects are objects (record_doc). Returns (archive, the number of acceptances withheld)."""
+    """(archive, the number withheld). An acceptance made elsewhere is kept only when this machine holds one for the same key, resource, provider
+    and sha256; the stored record is the one written."""
     if ACCEPTED not in archive:
         return archive, 0
     v = archive[ACCEPTED]
@@ -842,7 +806,7 @@ def withhold_acceptances(archive):
         return table if isinstance(table, dict) else {}
 
     def keep(theirs, mine):
-        """(the records kept, the number withheld) of one table of the archive, against the same table of the stored file."""
+        """(the records kept, the number withheld) of one table."""
         if not isinstance(theirs, dict):
             return {}, 1
         out, n = {}, 0
@@ -876,7 +840,7 @@ def build_plan(archive, comps, projects, modes):
     plan = []
     for comp in comps:
         mine = {k: v for k, v in archive.items() if comp_of(k) == comp and (v[1] in projects or v[1] is None or comp == "config" and k.startswith("config/packs/"))}
-        if comp == "memories":   # memory notes of a project need the project's local stores
+        if comp == "memories":  # memory notes of a project need the project's local stores
             mine = {k: v for k, v in mine.items() if k.split("/")[1] in projects}
         local = local_scope(comp, projects, mine)
         for k in sorted(mine):
@@ -898,28 +862,37 @@ def build_plan(archive, comps, projects, modes):
 
 
 GATED_KEYS = ("models.extensions", "models.accept_no_barrier", "models.accept_no_sandbox", "models.extra_runtimes", "models.run_options", "models.reads_ack",   # provider answers require a plan token and approval
-              "models.runtime_exec",    # the program the owner pinned for a runtime's members (provider accept --executable|--clear): compared whole, below
-              "ci.not_gates", "methodology_accepted", "review.reject_trailers", "backlog.archive", "backlog.section",   # the lead's answers, which a member's project set is refused
-              "render",                 # render.owner (the key that signs the envelopes that authorize spend) and render.broker (the command the lead's gate runs): project set takes a plan token and the owner's words
+              "models.runtime_exec",  # compared whole, below
+              "ci.not_gates", "methodology_accepted", "review.reject_trailers", "backlog.archive", "backlog.section",  # the lead's answers, which a member's project set is refused
+              "render",  # the key that signs the envelopes that authorize spend, and the command the lead's gate runs
               "packs.member_skills",    # whether members get the role's skill snapshots: only qargi packs member-skills stores it (lib/gated_answers.py, a plan token and an approval)
-              "owner", "grants", "release.tag_sign")   # the owner answers (lib/gated_answers.py OWNER_ANSWERS): project set and unset take a plan token and the owner's words
-OWNER_HELD = ("owner", "grants", "release.tag_sign")   # the ones above held to the stored value in both directions (_held_exact): dropping release.tag_sign, or grants.epoch, is the weakening
-PIN_HELD = ("models.runtime_exec",)   # held whole the same way: without the pin a member is started with what PATH finds, which is wider than the one approved file
-HELD_WHOLE = OWNER_HELD + PIN_HELD
-PROVIDER_KEYS = tuple(k for k in GATED_KEYS if k.startswith("models."))   # only the provider verbs store these
-OWN_VERB_KEYS = {"packs.member_skills": "qargi packs member-skills PROJECT --enable|--disable"}   # the others with a verb of their own, by the verb that stores them
-# Not held, from the answers the lead's guard keeps from a member (lib/guard.py EXECUTED_ANSWERS): verify.environment is gated by its approved declaration,
-# which lies in the state (lib/suite_env.py approved, STATE/verify-env.json) and never travels, so an imported one that differs is refused by every verify
-# (lib/gitflow.sh suite_env_check, verify-env-change-unapproved); test_command, gates, release (but release.tag_sign, an owner answer, held above), env,
-# upstream and site are the project's own setup, which the lead's project set stores with no plan token and no approval (lib/project.sh set), so an archive
-# brings no approval with them that it could fake.
+              "owner", "grants", "release.tag_sign",  # the owner answers (lib/gated_answers.py OWNER_ANSWERS)
+              "lead.push", "branches.push_features", "branches.push_develop", "branches.develop_deploys",  # the push answers (lib/gated_answers.py PUSH_ANSWERS)
+              "push_request",           # REQUEST_HELD, below
+              "review.trailer_policy", "repo.long_lived", "upstream",  # with review.reject_trailers the attribution rule (TRAILER_HELD, below)
+              "test_command", "gates", "release.test_command", "task_check")  # the checks (lib/gated_answers.py CHECK_ANSWERS)
+OWNER_HELD = ("owner", "grants", "release.tag_sign")  # held in both directions: dropping release.tag_sign, or grants.epoch, is the weakening
+PIN_HELD = ("models.runtime_exec",)  # without the pin a member is started with what PATH finds, which is wider than the one approved file
+# Held in both directions, also where the archive lacks the key: an absent push_develop is true, wider than a stored false. None stored means none is
+# taken: a new machine gets no grant from an archive.
+PUSH_HELD = ("lead.push", "branches.push_features", "branches.push_develop", "branches.develop_deploys")
+# it names the directory whose files are read as the answers to a push request, and the paths that only the owner sends first
+REQUEST_HELD = ("push_request",)
+HELD_WHOLE = OWNER_HELD + PIN_HELD + PUSH_HELD + REQUEST_HELD
+# The attribution rule: while the stored rule is on, an archive never weakens it, also not by an answer that keeps commits out of a finish's reading.
+# While it is off, only review.reject_trailers is held (kept or narrowed).
+TRAILER_HELD = ("review.trailer_policy", "review.reject_trailers", "repo.long_lived", "upstream")
+# Held in both directions for a project stored here; for one that is not, the archive's are taken as its first set-up.
+CHECK_HELD = GA.CHECK_ANSWERS
+PROVIDER_KEYS = tuple(k for k in GATED_KEYS if k.startswith("models."))  # only the provider verbs store these
+OWN_VERB_KEYS = {"packs.member_skills": "qargi packs member-skills PROJECT --enable|--disable"}  # the others with a verb of their own
+# Not held: verify.environment, whose approved declaration lies in the state and never travels, so every verify refuses an imported one that differs;
+# and release, env, upstream and site, which project set stores with no approval, so an archive cannot fake one.
 
 
 def _gated_narrower(new, old):
-    """True when the imported value only keeps or drops entries of the stored one (none stored: an empty value only). An empty list or object
-    counts as absent, and so does false (packs.member_skills off, as lib/project.sh reads an absent one). An object keeps its keys with their stored value, except that a list in it (models.extra_runtimes.local) may lose entries too, and so may
-    a list in an object of objects (models.run_options.local.RUNTIME); an object of plain values (a record) is kept whole or not at all.
-    (lib/project.sh gated_keys_changed asks for the stored list as it is there.)"""
+    """True when the imported value only keeps or drops entries of the stored one. An empty list or object and false count as absent; an object of
+    plain values (a record) is kept whole or not at all."""
     new = None if new is False or new in (None, [], {}) else new
     old = None if old is False or old in (None, [], {}) else old
     if new is None:
@@ -937,9 +910,8 @@ def _gated_narrower(new, old):
 
 
 def _held_exact(doc, names, held):
-    """For a key of HELD_WHOLE (its dotted NAMES): True when the archive's answers DOC hold another value than the stored object HELD (the object that holds
-    the key in the stored answers), counting a key one side lacks as a change; DOC then gets the stored value back (an object that holds it made where the
-    archive lacks one, or replaces one that is no object) or loses the key when none is stored. Compared as canonical JSON, so true and 1 differ."""
+    """True when the archive's DOC holds another value than the stored HELD, a key that one side lacks included; DOC then gets the stored value
+    back. Compared as canonical JSON, so true and 1 differ."""
     node = doc
     for n in names[:-1]:
         node = node.get(n) if isinstance(node, dict) else None
@@ -958,15 +930,32 @@ def _held_exact(doc, names, held):
     return True
 
 
+def _trailer_hold(doc, stored):
+    """The keys of TRAILER_HELD whose stored value DOC gets back; only while the stored rule is on."""
+    weakened = {p for p, _, _, kind in GA.trailer_changed(doc, stored) if kind == "weakened"}
+    hit = []
+    for key in TRAILER_HELD:
+        if key.startswith("review.") or (key if key != "upstream" else "upstream.into") in weakened:
+            names = key.split(".")
+            held = stored if len(names) == 1 else stored.get(names[0])
+            if _held_exact(doc, names, held if isinstance(held, dict) else {}):
+                hit.append(key)
+    return hit
+
+
+REPO_PATH = "repo.path"
+
+
+def rules_hold(project, stored):
+    """True while the owner's rules of the project ask more: a session in another repository would no longer read them."""
+    got = prefs.leftover(project) if prefs.PROJECT.match(project) and isinstance(stored, dict) and isinstance(stored.get("repo"), dict) and isinstance(stored["repo"].get("path"), str) else None
+    return bool(got and got[0])
+
+
 def gate_answers(archive):
-    """The project answers in the archive may not add or change the keys of GATED_KEYS: models.extensions, models.accept_no_barrier, models.accept_no_sandbox, models.extra_runtimes, models.run_options
-    and models.reads_ack have verbs with a plan token and an approval (provider enable|disable|accept), and so has packs.member_skills (packs member-skills), the others are answers a member's project set is refused (render, the owner's key and
-    the broker the lead's render gate trusts and runs, takes a plan token and the owner's words in project set too), and an archive is untrusted data. Where the file would, the stored value stays (or the key is left out when none is stored).
-    The owner answers (OWNER_HELD: owner, grants, release.tag_sign) take a plan token and the owner's words in project set and unset, and narrowing them is no
-    safe direction (an absent release.tag_sign is an unsigned release tag): they keep the stored value whatever the archive holds, also where it lacks the key or
-    the object that holds it (_held_exact). models.runtime_exec (PIN_HELD: the program, and script, the owner pinned for a runtime's members, stored by provider
-    accept --executable or removed by --clear) is held whole the same way: a dropped pin sends the launch back to PATH, which is wider than the approved file.
-    Returns the paths changed and the keys, for a note."""
+    """An archive is untrusted data, so it neither adds nor widens an answer that takes an approval: the stored value stays, or the key is left out
+    when none is stored. The keys of HELD_WHOLE are not even narrowed, since for them an absent value can be the wider one. Returns the paths
+    changed and the keys."""
     changed = []
     for path in sorted(archive):
         m = re.fullmatch(r"config/projects/([^/]+)\.json", path)
@@ -979,15 +968,23 @@ def gate_answers(archive):
         if not isinstance(doc, dict):
             continue
         stored = project_answers(m.group(1))
-        hit = []
+        here = os.path.lexists(os.path.join(CONF, "projects", m.group(1) + ".json"))
+        rule = isinstance(stored, dict) and GA.trailer_on(stored)
+        hit = _trailer_hold(doc, stored) if rule else []
         for key in GATED_KEYS:
+            if key in TRAILER_HELD and (rule or key != "review.reject_trailers"):
+                continue
             names = key.split(".")
             node, held = doc, stored if isinstance(stored, dict) else {}
-            for n in names[:-1]:                     # the object that holds the key, in the archive and in the stored file
+            for n in names[:-1]:
                 node = node.get(n) if isinstance(node, dict) else None
                 held = held.get(n) if isinstance(held, dict) else None
             held = held if isinstance(held, dict) else {}
-            if key in HELD_WHOLE:                    # both directions, also where the archive lacks the key
+            if key in CHECK_HELD:
+                if here and _held_exact(doc, names, held):
+                    hit.append(key)
+                continue
+            if key in HELD_WHOLE:  # both directions, also where the archive lacks the key
                 if _held_exact(doc, names, held):
                     hit.append(key)
                 continue
@@ -999,6 +996,8 @@ def gate_answers(archive):
                 else:
                     del node[names[-1]]
                 hit.append(key)
+        if rules_hold(m.group(1), stored) and _held_exact(doc, ["repo", "path"], stored["repo"]):
+            hit.append(REPO_PATH)
         if hit:
             archive[path] = (jdump(doc), archive[path][1])
             changed.append((path, hit))
@@ -1006,12 +1005,60 @@ def gate_answers(archive):
 
 
 ANSWERS_PATH = re.compile(r"config/projects/([^/]+)\.json")
+
+
+def trailer_rule_on(path):
+    m = ANSWERS_PATH.fullmatch(path)
+    return m is not None and GA.trailer_on(project_answers(m.group(1)))
+
+
 _ABSENT = object()
 
 
+def owned_refs_changes(planned, plan):
+    """Lines of the plan only, nothing is held back: local clean uses the answer only while it equals the copy project set recorded, and an import
+    removes that copy (withdraw_owned_refs)."""
+    def of(doc):
+        runs = doc.get("runs") if isinstance(doc, dict) else None
+        return runs.get("owned_refs") if isinstance(runs, dict) else None
+    lines = []
+    for p, a, c in plan:
+        m = ANSWERS_PATH.fullmatch(p)
+        if c != "config" or not m or a not in ("add", "change", "delete"):
+            continue
+        try:
+            new = of(json.loads(planned[p][0])) if a != "delete" else None
+        except ValueError:
+            continue
+        old = of(project_answers(m.group(1)))
+        if (old or None) != (new or None):
+            lines.append("runs.owned_refs of project %s: %s -> %s" % (m.group(1), json.dumps(old) if old else "none", json.dumps(new) if new else "none"))
+    return lines
+
+
+def withdraw_owned_refs(applied, plan):
+    """Before the answers are stored. When a copy cannot be removed the import stops with nothing stored."""
+    import owned_approval
+    for p, a, c in plan:
+        m = ANSWERS_PATH.fullmatch(p)
+        if c != "config" or not m or a not in ("add", "change", "delete"):
+            continue
+        raw, new = read(os.path.join(CONF, "projects", m.group(1) + ".json")), None
+        try:
+            old = json.loads(raw) if raw is not None else None
+            new = json.loads(applied[p][0]) if a != "delete" else None
+        except ValueError:
+            old = None  # answers that cannot be compared: the copy goes
+        try:
+            line = owned_approval.withdraw(m.group(1), old, new, STATE)
+        except (owned_approval.approved_store.Damaged, OSError) as e:
+            die("the approved copy of runs.owned_refs of %s could not be removed (%s); nothing was imported" % (m.group(1), e))
+        if line:
+            print(line)
+
+
 def _gated_values(data):
-    """The value of each key of GATED_KEYS in the project answers DATA (bytes) as canonical JSON text (so true and 1 differ), None where the key
-    is not there; {} when DATA is not one JSON object."""
+    """As canonical JSON text (so true and 1 differ), None where the key is not there; {} when DATA is not one JSON object."""
     try:
         doc = json.loads(data)
     except ValueError:
@@ -1019,7 +1066,7 @@ def _gated_values(data):
     if not isinstance(doc, dict):
         return {}
     values = {}
-    for key in GATED_KEYS:
+    for key in GATED_KEYS + (REPO_PATH,):
         node = doc
         for n in key.split("."):
             node = node.get(n, _ABSENT) if isinstance(node, dict) else _ABSENT
@@ -1028,16 +1075,14 @@ def _gated_values(data):
 
 
 def regate_moved(raw, planned, paths):
-    """gate_answers again, on the archive's own project answers RAW ({path: item}), against the answers stored now: for each of PATHS whose gated
-    keys would now be written otherwise than in PLANNED (the archive as the plan gated it), the path and those keys, [(path, [key])]. Run under the
-    locks of the answers, before anything is written: a verb with a plan token and an approval that stored a gated answer after the plan was shown
-    (packs member-skills, provider enable|disable|accept) is not undone by an import confirmed against the older value."""
+    """gate_answers again on the archive's own answers RAW, under the locks: a gated answer that a verb stored after the plan was shown is not
+    undone by an import confirmed against the older value. Returns [(path, [key])], what would now be written otherwise than PLANNED."""
     regated = {p: raw[p] for p in paths if p in raw}
     gate_answers(regated)
     moved = []
     for p in sorted(regated):
         now, then = _gated_values(regated[p][0]), _gated_values(planned[p][0])
-        keys = [k for k in GATED_KEYS if now.get(k) != then.get(k)]
+        keys = [k for k in GATED_KEYS + (REPO_PATH,) if now.get(k) != then.get(k)]
         if keys:
             moved.append((p, keys))
     return moved
@@ -1047,12 +1092,8 @@ ID_RE = re.compile(r"[0-9a-f]{32}")
 
 
 def check_ids(archive, comps, projects):
-    """The project id of the answers an import would store (qargi project id NAME makes it, and no route changes it). Returns ({path: the entry with the
-    id the file must carry}, None), or ({}, (code, pairs, project)) for the refusal that stops the import before anything is written. For each project answers
-    file of the archive that the import takes (the config part, the selected projects):
-      - an id is stored for the project: an archive file with another is refused (project-id-change), one without takes the stored id;
-      - no id is stored (no stored project, or stored answers without one): the archive's id is kept, when it is 32 lower-case hex characters (else
-        project-id-change) and no other stored project, and no other project of the archive, holds it (else project-id-taken); a file with no id stays without."""
+    """({path: the entry with the id the file must carry}, None), or ({}, (code, pairs, project)) for the refusal. An id never changes, no two
+    projects hold the same one, and a file without one takes the stored id."""
     changed = {}
     if "config" not in comps:
         return changed, None
@@ -1092,19 +1133,36 @@ def check_ids(archive, comps, projects):
 
 
 def refuse_id(refused):
-    """Prints the refusal check_ids returned; its exit status."""
+    """Returns the exit status."""
     code, pairs, project = refused
     if code == "project-id-taken":
         return refusal.refuse("project-id-taken", pairs, verb="import", project=project)
     return refusal.refuse("project-id-change", pairs, verb="import", project=project)
 
 
+def refuse_addresses(archive, comps, projects):
+    """What project attach would refuse too. Returns the exit status, 0 when there is none."""
+    for path in sorted(archive) if "config" in comps else ():
+        m = ANSWERS_PATH.fullmatch(path)
+        if not m or not (archive[path][1] in projects or archive[path][1] is None):
+            continue
+        try:
+            url = json.loads(archive[path][0])["repo"]["url"]
+        except (ValueError, TypeError, KeyError):
+            continue
+        if not isinstance(url, str):
+            continue
+        if attach.holds_sign_in(url):
+            return refusal.refuse("repo-url-sign-in", [("verb", "import"), ("from", "archive")], verb="import", project=m.group(1))
+        if not url.isprintable():
+            die("the address of the repository in the answers of project %s holds a line break or another character that is not printable, so it is not shown and nothing was imported. "
+                "Correct it where the archive was made and export again, or name the other projects with --project" % m.group(1))
+    return 0
+
+
 def lock_answers(stack, names):
-    """Takes the machine-wide lock of an import (lib/answers_lock.py import_held), then the lock of the answers of each project (the lock of lib/project.sh
-    answers_lock) in name order, on the ExitStack stack: the locks are held until the stack is closed. The order cannot deadlock with the other writers: nothing
-    else takes the import lock, and each of them takes one answers lock (then at most the lock of verify.environment). The import lock makes the check of the
-    ids and the apply one step on the machine: two imports of one id under two names, neither stored, would each see no holder if each held only its own name.
-    A lock that cannot be taken stops the import, and the ones taken are let go."""
+    """Lock order: the import lock, then the answers of each project in name order. No deadlock: nothing else takes the import lock, and every
+    other writer takes one answers lock. The import lock keeps two imports of one id under two names from each seeing no holder."""
     try:
         stack.enter_context(answers_lock.import_held(CONF))
         for n in sorted(names):
@@ -1129,7 +1187,7 @@ def apply_plan(plan, archive, projects):
     done = {"add": 0, "change": 0, "delete": 0, "append": 0}
     inst_path = os.path.join(CONF, "instances.json")
     sess_path = os.path.join(STATE, "sessions.json")
-    cache = {}   # store id -> notes
+    cache = {}  # store id -> notes
 
     def keep(path, data):
         if data is not None:
@@ -1147,7 +1205,9 @@ def apply_plan(plan, archive, projects):
                 print("skipped %s: %s has no %s store" % (path, proj, kind), file=sys.stderr)
                 continue
             if store not in cache:
-                cache[store] = store_notes(store) or {}
+                cache[store] = store_notes(store)
+                if cache[store] is None:
+                    die("could not read the store %s, so what it holds could not be backed up; stopped (the backup is in %s)" % (store, bdir))
             ids = cache[store].get("\0id", {})
             old = cache[store].get(notepath)
             keep(path, old)
@@ -1219,24 +1279,35 @@ def cmd_import(args):
     bad = [k for k in archive if not valid_item(k)]
     if bad:
         die("the archive holds a name that is not valid for its folder (%r): refusing it" % bad[0][:80])
+    rules = {RULES_PATH.fullmatch(k).group(1): archive.pop(k)[0] for k in list(archive) if RULES_PATH.fullmatch(k)}  # project or None (the person) -> the file
     internal = sorted(k for k in archive if k.startswith("config/packs/") and pack_internal(k[len("config/packs/"):]))
-    for k in internal:   # the pack library's transaction (its lock, intents and staged generations) is never restored: only published packs, marked restored
+    for k in internal:
         del archive[k]
     if internal:
         print("note: %d file(s) of the pack library's transaction (its lock, .txn/ and staged records, such as %s) are left out: only published packs are restored"
               % (len(internal), internal[0][:80]), file=sys.stderr)
     seed_only = sorted(k for k in archive if k.startswith("config/packs/") and pack_seed_only(k[len("config/packs/"):]))
-    for k in seed_only:   # a medium or a generator enters the library only through packs seed: an archive's record would bring it in approved
+    for k in seed_only:
         del archive[k]
     if seed_only:
         print("note: %d file(s) of medium and generator packs (such as %s) are left out: a medium or a generator enters the library only through "
               "qargi packs seed, which approves the content qargi ships" % (len(seed_only), seed_only[0][:80]), file=sys.stderr)
-    raw_answers = {k: v for k, v in archive.items() if ANSWERS_PATH.fullmatch(k)}   # the archive's own project answers, gated again under the locks
+    raw_answers = {k: v for k, v in archive.items() if ANSWERS_PATH.fullmatch(k)}  # the archive's own answers, gated again under the locks
     for path, keys in gate_answers(archive):
         theirs = [k for k in keys if k in PROVIDER_KEYS and k not in PIN_HELD]
-        lead = [k for k in keys if k not in PROVIDER_KEYS and k not in OWN_VERB_KEYS and k not in OWNER_HELD]
+        lead = [k for k in keys if k != REPO_PATH and k not in PROVIDER_KEYS and k not in OWN_VERB_KEYS and k not in OWNER_HELD and k not in PUSH_HELD and k not in REQUEST_HELD and k not in CHECK_HELD and not (k in TRAILER_HELD and trailer_rule_on(path))]
         owner = [k for k in keys if k in OWNER_HELD]
         pinned = [k for k in keys if k in PIN_HELD]
+        pushed = [k for k in keys if k in PUSH_HELD]
+        asked = [k for k in keys if k in REQUEST_HELD]
+        ruled = [k for k in keys if k in TRAILER_HELD and k not in lead]
+        checks = [k for k in keys if k in CHECK_HELD]
+        if checks:
+            print("note: %s would add, change or remove %s, the checks of the project (what a whole-suite run runs), which only qargi project set and unset change (a plan "
+                  "token and the owner's words); the stored value stays, also where the archive lacks it, and none is added" % (path, ", ".join(checks)), file=sys.stderr)
+        if REPO_PATH in keys:
+            print("note: %s would change or remove repo.path, the repository whose sessions read the owner's rules of the project, which ask more: only qargi project set "
+                  "changes it then (a plan token and the owner's words); the stored value stays" % path, file=sys.stderr)
         if theirs:
             print("note: %s would add or change %s, which only qargi provider enable|disable|accept store (a plan token and an approval); the stored value stays, none is added" % (path, ", ".join(theirs)), file=sys.stderr)
         for k in (k for k in keys if k in OWN_VERB_KEYS):
@@ -1250,6 +1321,17 @@ def cmd_import(args):
             print("note: %s would add, change or remove %s, the programs the owner pinned for the members of a runtime, which only qargi provider accept "
                   "NAME --surface local --executable PATH or --clear changes (a plan token and an approval); the stored value stays, also where the archive "
                   "lacks it, and none is added" % (path, ", ".join(pinned)), file=sys.stderr)
+        if pushed:
+            print("note: %s would add, change or remove %s, the push answers (what is pushed to origin without the owner being asked each time), which only qargi "
+                  "project set and unset change, a widening with a plan token and the owner's words; the stored value stays, also where the archive lacks it, and "
+                  "none is added" % (path, ", ".join(pushed)), file=sys.stderr)
+        if asked:
+            print("note: %s would add, change or remove %s, where the push requests of this machine go and where their answers are read, which only qargi project set and unset "
+                  "change; the stored value stays, also where the archive lacks it, and none is added" % (path, ", ".join(asked)), file=sys.stderr)
+        if ruled:
+            print("note: %s would change %s, the answers of the attribution rule (which commits a finish refuses for an attribution line), which is on here: only "
+                  "qargi project set and unset change it, a weakening with a plan token and the owner's words; the stored value stays, also where the archive "
+                  "lacks it" % (path, ", ".join(ruled)), file=sys.stderr)
     out = tty()[1] or sys.stdout
     present = [c for c in ORDER if manifest["components"].get(c)]
     aprojects = manifest.get("projects") or []
@@ -1270,15 +1352,14 @@ def cmd_import(args):
         projects = aprojects
     else:
         projects = pick(aprojects, "Which projects? (%s)" % ", ".join(aprojects), aprojects)
-    # the project id is kept in every mode: an archive that carries another id than the stored one, or an id another project holds, is refused whole; a file
-    # without an id takes the stored one. Looked at again, under the locks of the answers, before anything is written
     ids, refused = check_ids(archive, comps, projects)
     if refused:
         return refuse_id(refused)
-    if "config" in comps:   # a skill or tool name another kind holds stops the import (looked at again under the library lock)
+    if refuse_addresses(archive, comps, projects):
+        return 1
+    if "config" in comps:  # looked at again under the library lock
         refuse_clashes(archive)
-    # the plan is shown for the archive with the stored ids, its pack origins marked restored and the approvals of its packs and the acceptances
-    # this machine does not hold taken out; `archive` stays as it was read, for the check under the locks
+    # `archive` stays as it was read, for the check under the locks
     planned, marked = mark_restored(archive)
     planned, withheld = withhold_approvals(planned)
     planned, unaccepted = withhold_acceptances(planned)
@@ -1310,6 +1391,10 @@ def cmd_import(args):
                 tout.write("  %d) %-9s %s\n" % (n, m, MODE_TEXT[m]))
             modes[c] = pick(list(MODES), "Mode for %s?" % c, ["merge"])[0]
     plan = build_plan(planned, comps, projects, modes)
+    kept = [p for p, a, c in plan if a == "delete" and ANSWERS_PATH.fullmatch(p) and rules_hold(ANSWERS_PATH.fullmatch(p).group(1), project_answers(ANSWERS_PATH.fullmatch(p).group(1)))]
+    plan = [x for x in plan if x[0] not in kept]
+    for p in kept:
+        print("note: %s is not in the archive and stays: the owner's rules of the project ask more, and only qargi project remove takes the project away" % p, file=sys.stderr)
     counts = {}
     for p, a, c in plan:
         counts.setdefault(c, {}).setdefault(a, []).append(p)
@@ -1325,11 +1410,30 @@ def cmd_import(args):
                 print("      %-6s %s" % (a, n))
             if len(names) > 10:
                 print("      ... and %d more %s" % (len(names) - 10, a))
+    rules = {p: d for p, d in rules.items() if "config" in comps and (p is None or p in projects)}
+    keep_rules, brought = modes.get("config") == "merge", False
+    for p, d in sorted(rules.items(), key=lambda x: x[0] or ""):
+        edits, commands, notes = prefs.incoming(p, d, keep_rules)
+        brought = brought or bool(edits)
+        for op, key, word in edits:
+            print("  rule for %s: %s%s%s" % (prefs.label(p), key, "+=" if op == "add" else "=", word))
+        for n in notes:
+            print("  note: " + n)
+        if commands:
+            print("  left out of the rules for %s, as it can make qargi ask less; to have it, run in a terminal of your own:" % prefs.label(p))
+            print("\n".join("      " + c for c in commands))
+    owned = owned_refs_changes(planned, plan)
+    if owned:
+        print("  the refs that verify and clean accept as a tool's own change:")
+        for line in owned:
+            print("      " + line)
+        print("      an import approves none, and one that changes the answer removes the approved copy: a plain local clean of a finished run uses the answer only after "
+              "qargi project set NAME runs.owned_refs")
     todo = [x for x in plan if x[1] in ("add", "change", "delete", "append")]
     if dry:
         print("\n(dry run: nothing changed)")
         return 0
-    if not todo:
+    if not todo and not brought:
         print("\nNothing to do.")
         return 0
     if any(a == "delete" for _, a, _ in plan):
@@ -1342,24 +1446,20 @@ def cmd_import(args):
         print("Nothing changed.")
         return 1
     approval = "interactive: confirmed at the terminal by %s at %s" % (getpass.getuser(), now())
-    # the answers are written under the lock of project.sh (a project id made, or a set done, since the plan was shown is not lost), and the ids are checked again under it
     names = {re.fullmatch(r"config/projects/([^/]+)\.json", p).group(1) for p, a, c in plan if c == "config" and re.fullmatch(r"config/projects/([^/]+)\.json", p) and a in ("add", "change", "delete")}
     with contextlib.ExitStack() as locks:
         lock_answers(locks, names)
-        # the check runs on the archive's own bytes: an id the first check filled in for a project stored then (and removed since) is not carried over
+        # On the archive's own bytes: an id that the first check filled in, for a project removed since, is not carried over.
         ids, refused = check_ids(archive, comps, projects)
         if refused:
             return refuse_id(refused)
-        # the gated answers were decided against the answers stored when the plan was made; a verb of theirs (packs member-skills, provider
-        # enable|disable|accept) may have stored another value since, so they are decided again against the answers stored now, under their locks
+        # a verb may have stored a gated answer since the plan was made
         moved = regate_moved(raw_answers, archive, [p for p, a, c in plan if c == "config" and a in ("add", "change") and ANSWERS_PATH.fullmatch(p)])
         if moved:
             die("the stored answers changed since the plan was shown: %s; nothing was imported: run the import again to see the plan with the stored values"
                 % "; ".join("project %s: %s" % (ANSWERS_PATH.fullmatch(p).group(1), ", ".join(keys)) for p, keys in moved))
-        # every pack record written is marked restored and has its approval taken out before it is written (mark_restored, withhold_approvals),
-        # and the library is written under its lock, after the transaction a stopped verb of this machine left is completed or rolled back: a reader
-        # or a recovery never meets a record of the archive unmarked, and the approval kept is the one the library holds under that lock. The
-        # acceptances of accepted.json are compared with the stored ones again here too (withhold_acceptances)
+        # Under the library's lock, after a stopped verb's transaction is settled: no reader and no recovery ever meets a record of the archive unmarked
+        # or still approved.
         if any(p.startswith("config/packs/") and a in ("add", "change", "delete") for p, a, c in plan):
             os.makedirs(os.path.join(CONF, "packs"), exist_ok=True)
             locks.enter_context(library_locked(os.path.join(CONF, "packs"), True))
@@ -1367,7 +1467,12 @@ def cmd_import(args):
         applied, withheld = withhold_approvals(mark_restored(archive)[0])
         applied, unaccepted = withhold_acceptances(applied)
         applied.update(ids)
+        withdraw_owned_refs(applied, plan)
         done, bdir = apply_plan(plan, applied, projects)
+        for p, d in rules.items():
+            old = prefs.take_in(p, d, keep_rules, approval)
+            if old is not None:
+                write_file(os.path.join(bdir, "config", "preferences", *(["projects", p + ".json"] if p else ["person.json"])), old)
     audit("import", "%s from %s: %d added, %d changed, %d removed, %d appended" % (",".join(comps), os.path.basename(file), done["add"], done["change"], done["delete"], done["append"]), approval)
     print("\nDone: %d added, %d changed, %d removed. Backup of what was replaced: %s" % (done["add"], done["change"], done["delete"], bdir))
     if "memories" in comps:

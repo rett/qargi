@@ -1,9 +1,5 @@
-"""The dispatcher's range verdict travels separately from member output.
-
-The private attempt owns the verdict and the two publication digests. A
-saved copy repeats those facts with the accepted marker. For a legacy run
-without attempts the registry pins the digest of the whole saved receipt.
-"""
+"""The secret-scan verdict of a member's report, which travels apart from the member's output. The lead's private attempt owns the verdict and the publication
+digests; for a run without attempts the registry pins the digest of the saved receipt."""
 import os
 import re
 import sys
@@ -102,15 +98,14 @@ def ordinary(root, pair):
 
 
 def lifecycle(record, root, *, stage=False, pair=None):
-    """Validate on staging, recovery and review. Never use a receipt in scratch."""
+    """For staging, recovery and review. Never uses a receipt in scratch."""
     a = record["attempts"][-1]
     d = a["dispatch"]
     scan = (d or {}).get("report_scan")
     if root != record["run"]:
         A.need(not os.path.lexists(os.path.join(root, "dispatch.json")), "unexpected saved dispatch.json")
     if not scan:
-        # No dispatch is the external review-save path. An unbound historical
-        # dispatch cannot establish that the scan was optional.
+        # No dispatch is the external review-save path. An unbound dispatch cannot establish that the scan was optional.
         A.need(d is None or d.get("report_scan_required") is False,
                "dispatch has no private report scan binding, re-prepare")
         if root == record["run"]:
@@ -164,7 +159,7 @@ def legacy_base(root, branch):
 
 
 def legacy_attempt(doc, man):
-    # Before numbered attempts the dispatcher and manifest shared a start timestamp.
+    # Without numbered attempts the dispatcher and the manifest share a start timestamp.
     if "report_attempt" in doc:
         attempt = doc["report_attempt"]
         A.need(A.integer(attempt), "invalid legacy report attempt")
@@ -176,7 +171,7 @@ def legacy_attempt(doc, man):
 
 
 def pinned_scan(row, root, man):
-    """Only the registry can authorize a saved legacy receipt."""
+    """Only the registry can authorize the saved receipt of a run without attempts."""
     pin = row.get("report_scan_sha256")
     A.need(isinstance(pin, str) and re.fullmatch("[0-9a-f]{64}", pin), "invalid legacy report pin")
     A.need(not os.path.islink(root) and not os.path.lexists(os.path.join(root, "dispatch.json")),
@@ -217,7 +212,6 @@ def legacy_live(row, root, selected, man, doc):
 
 
 def legacy(row, root, *, stage=False, pair=None):
-    """Check a staged or saved copy against the original dispatch or the registry pin."""
     out = os.path.join(root, "out")
     A.need(not os.path.islink(out), "linked output directory")
     run = row["run"]
@@ -228,8 +222,7 @@ def legacy(row, root, *, stage=False, pair=None):
     else:
         man = pair[1]
     if stage:
-        # A plain copy would give a multiply linked snapshot a single name.
-        # Stage exactly the bytes checked at the source, including on repeat saves.
+        # A plain copy would give a multiply linked snapshot a single name. Stage exactly the bytes checked at the source, also on repeat saves.
         refs = legacy_refs(run)
         fd = A.directory(root)
         try:
@@ -241,8 +234,7 @@ def legacy(row, root, *, stage=False, pair=None):
             ordinary(root, pair)
             return ""
         (scan, sha, attempt), receipt = legacy_live(row, root, reports.discover(out), man, doc)
-        # An interruption after the exchange must leave the registry pin valid.
-        # Reuse the bytes checked against that pin without reopening the receipt.
+        # An interruption after the exchange must leave the registry pin valid: reuse the checked bytes without reopening the receipt.
         if receipt is None:
             receipt = A.encode(dict(scan, base_sha=sha, run=os.path.basename(run),
                                     attempt=attempt, generation=uuid.uuid4().hex))
@@ -264,7 +256,7 @@ def legacy(row, root, *, stage=False, pair=None):
 
 
 def preflight(row, root):
-    """Check both sides of a legacy report replacement before publishing diagnostics."""
+    """Checks both sides of a replacement before diagnostics are published."""
     saved = os.path.join(A.paths.state(), "runs", os.path.basename(row["run"]))
     if os.path.lexists(saved) or "report_scan_sha256" in row:
         legacy(row, saved)
@@ -280,7 +272,6 @@ def preflight(row, root):
 
 
 def visible(selected, doc):
-    """The report against the verdict in dispatch.json, which its member can read as well."""
     if doc and "report_sha256" in doc:
         A.need(selected and doc["report_sha256"] == A.digest(selected[1].encode()), "report changed after dispatch")
     if selected:
@@ -290,8 +281,8 @@ def visible(selected, doc):
 
 
 def check(out, row, selected, man, *, member=False):
-    """MEMBER is the caller's word that a started member checks its own run. The member sandbox masks the lead's private record from it, so this
-    reads none and accepts nothing on the lead's behalf. A record that is missing or unreadable never selects this path: without MEMBER it is a refusal."""
+    """MEMBER: a started member checks its own run, so this reads none of the lead's private record, which the sandbox masks, and accepts nothing on the lead's
+    behalf. A missing or unreadable record never selects this path: without MEMBER it is a refusal."""
     root = os.path.dirname(os.path.abspath(out))
     saved = os.path.dirname(root) == os.path.realpath(os.path.join(A.paths.state(), "runs"))
     wants = packaged(man)

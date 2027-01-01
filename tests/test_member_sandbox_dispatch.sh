@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Dispatch is decided before prepare creates a run. Both shapes use fake helper reports.
 set -eu
 cd "$(dirname "$0")/.."
 # shellcheck source=hermetic.sh
@@ -13,6 +12,7 @@ export QARGI_RUN_TMP=$T/tmp QARGI_PROJECT=demo
 export GIT_AUTHOR_NAME=fixture GIT_AUTHOR_EMAIL=fixture@example.invalid
 export GIT_COMMITTER_NAME=$GIT_AUTHOR_NAME GIT_COMMITTER_EMAIL=$GIT_AUTHOR_EMAIL
 copy_tool . "$T/tool"
+no_managed_settings "$T/tool"
 fake_command_runtime . "$T/tool" fakecmd 'del(.dispatch.hidden_paths)'
 mkdir -p "$HOME/.fakecmd-members"
 printf '{}\n' > "$HOME/.fakecmd-members/auth.json"
@@ -89,7 +89,7 @@ prepare boxed build --profile build > "$T/o"
 # The guard lets this writer run bare commands, so a passing probe must not report strong.
 grep -Fxq "$weak" "$T/o"
 if grep -Fq SANDBOX=strong "$T/o"; then exit 1; fi
-# One per-call probe exercises the namespace helper and then the member view.
+
 test "$(wc -l < "$T/pass/calls")" = 2
 run=$(sed -n 's/^RUN=//p' "$T/o")
 jq -es 'all(.[]; .in_session_runtime == "claude-code" and .runtime == "claude-code" and (has("model_confirmed") or has("command_request") | not))' "$QARGI_STATE/local-runs.jsonl" >/dev/null
@@ -122,6 +122,20 @@ cp "$T/worker.saved" "$member"
 update_answers 'del(.models.accept_no_sandbox)'
 "$DA" agent for build > "$T/o"
 grep -Fxq SANDBOX=strong "$T/o"
+# The administrator's settings (no_managed_settings put them here) let only managed hooks run: the member's own hook may not hold it.
+mkdir -p "$HERMETIC/none/etc/claude-code"
+printf '{"allowManagedHooksOnly": true}\n' > "$HERMETIC/none/etc/claude-code/managed-settings.json"
+unknown='SANDBOX=unknown (qargi doctor, managed-hooks: .*allowManagedHooksOnly'
+"$DA" agent for build > "$T/o"
+grep -q "^$unknown" "$T/o"
+"$DA" agent for build --json > "$T/o"
+jq -e '.sandbox | test("^unknown .*allowManagedHooksOnly")' "$T/o" >/dev/null
+prepare managed build > "$T/o"
+grep -q "^$unknown" "$T/o"
+rm -r "$HERMETIC/none"
+"$DA" agent for build > "$T/o"
+grep -Fxq SANDBOX=strong "$T/o"
+ok "where only managed hooks run, both verbs go on and print the sandbox as unknown with the setting"
 rm "$T/pass/calls"
 ok "an accepted writer still needs a current member file, and is strong again without the exception"
 

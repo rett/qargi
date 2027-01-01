@@ -1,8 +1,6 @@
 #!/usr/bin/env bash
-# The lease of a feature outlives a long worker run: any verb of the lead on the feature renews it (marshal_check, marshal_touch,
-# marshal_touch_run), a stranger renews nothing, and release after feature finish is quiet. Time is injected with QARGI_MARSHAL_NOW
-# (epoch seconds; the default ttl is 15 minutes), so no step waits.
-# Run: tests/test_marshal_lease.sh
+# The lease of a feature outlives a long worker run: any verb of the lead on the feature renews it (marshal_check, marshal_touch, marshal_touch_run),
+# and a stranger renews nothing.
 set -u
 cd "$(dirname "$0")/.." || exit 1
 # shellcheck source=hermetic.sh
@@ -15,7 +13,7 @@ export HOME=$T/home QARGI_CONF=$T/c QARGI_STATE=$T/s QARGI_RUN_TMP=$T/shm GIT_AU
 export QARGI_PROJECT=app
 S=$QARGI_STATE
 mkdir -p "$HOME" "$T/c/projects" "$T/shm" "$T/scratch"
-cd "$T" || exit 1   # a lead's directory: below a run directory (this test may itself run in a member's clone) the marshal is read only
+cd "$T" || exit 1   # below a run directory (this test may itself run in a member's clone) the marshal is read only
 R=$T/app; git init -q -b master "$R"
 echo 0.1.0 > "$R/VERSION"; git -C "$R" add -A && git -C "$R" commit -q -m one && git -C "$R" branch develop
 git -C "$R" checkout -q -b parked
@@ -40,7 +38,7 @@ at $LATE $F status l1; rc=$?
 QARGI_LEAD=bob at $((LATE + 600)) "$DA" marshal check l1; rc=$?
 [ $rc = 1 ] && grep -q "is led by alice" "$T/e" && ok "after the renewal another identity is refused (the lead is live)" || no "SPEC refusal after renewal: rc=$rc $(out)"
 
-# a member that left its run directory is told by the environment mark (QARGI_MEMBER_RUN): the lead's identity renews nothing for it
+# a member that left its run directory is told by the environment mark (QARGI_MEMBER_RUN)
 mkfeat lm
 QARGI_MEMBER_RUN=$T/some-run at $LATE $F status lm; rc=$?
 [ $rc = 0 ] && [ "$(j lm .renewed_at)" = "$(iso $t0)" ] && ok "feature status with the member mark renews nothing, whatever the working directory" || no "SPEC member mark: rc=$rc $(out) $(j lm .renewed_at)"
@@ -49,7 +47,7 @@ QARGI_MEMBER_RUN=$T/some-run at $LATE "$DA" marshal check lm --renew; rc=$?
 at $LATE $F status lm; rc=$?
 [ $rc = 0 ] && [ "$(j lm .renewed_at)" = "$(iso $LATE)" ] && ok "the same command without the mark renews (the mark is what made the difference)" || no "SPEC member mark absent: rc=$rc $(out) $(j lm .renewed_at)"
 
-git -C "$R" branch agent/t1 develop; commit_on agent/t1 t1.txt
+git -C "$R" branch agent/t1 develop; commit_on agent/t1 t1.txt; task_pass "$R" agent/t1
 now=$LATE
 for step in "merge l1 agent/t1" "sync l1" "verify l1"; do
   now=$((now + 4000))   # each verb meets a lease that lapsed since the last renewal
@@ -66,8 +64,7 @@ QARGI_LEAD=bob at $LATE "$DA" marshal check l2; rc=$?
 at $LATE "$DA" marshal check l2; rc=$?
 [ $rc = 0 ] && [ "$(j l2 .renewed_at)" = "$(iso $t0)" ] && ok "marshal check itself stays a read: it renews nothing" || no "SPEC check is a read: $(cat "$(rec l2)")"
 
-# --- the runs: local verify, clean, review check and apply keep the lease of the feature the run is based on.
-# A review run, whose product is the report below: review check passes it and leaves its entry in the history
+# --- the runs: local verify, clean, review check and apply keep the lease of the feature the run is based on
 mkfeat r1
 prep() { QARGI_MARSHAL_NOW=$1 "$DA" local prepare --repo "$R" --base feature/r1 --slug "$2" --scratch "$T/scratch" --role review >"$T/o" 2>"$T/e"; }
 prep $((t0 + 10)) rt1; rc=$?
@@ -78,8 +75,8 @@ at $((t0 + 500)) "$DA" review check "$RUN"; rc=$?
 [ $rc = 0 ] && [ "$(j r1 .renewed_at)" = "$(iso $((t0 + 500)))" ] && ok "review check given the run directory (not its out) renews the lease of that run's feature" || no "SPEC review check RUN_DIR renews: rc=$rc $(out) $(j r1 .renewed_at)"
 at $((t0 + 1000)) "$DA" review check "$RUN/out"; rc=$?
 [ $rc = 0 ] && [ "$(j r1 .renewed_at)" = "$(iso $((t0 + 1000)))" ] && ok "review check on the run's output renews the lease" || no "SPEC review check renews: rc=$rc $(out) $(j r1 .renewed_at)"
-# a member of the lead's own session has no QARGI_MEMBER_RUN: its check from the run's clone or its TMP renews nothing and leaves no history entry (more than a third of
-# the lease has passed since the renewal above, so the lead's check would renew)
+# a member of the lead's own session has no QARGI_MEMBER_RUN; more than a third of the lease has passed since the renewal above, so the lead's check
+# would renew
 unset QARGI_MEMBER_RUN
 HF=$S/history/app.jsonl; n0=$(wc -l < "$HF" 2>/dev/null || echo 0)
 (cd "$RUN/clone" && QARGI_MARSHAL_NOW=$((t0 + 1400)) "$DA" review check ../out --lead >"$T/o" 2>"$T/e"); rc=$?
@@ -103,9 +100,9 @@ at $((t0 + 7000)) "$DA" local clean "$RUN" --discard; rc=$?
 # --- release: after feature finish it is quiet; another live lead's feature is still refused
 mkfeat f1
 at $((t0 + 100)) $F verify f1 >/dev/null 2>&1
-at $LATE $F finish f1
+at $LATE $F finish --without-review f1
 tokn=$(sed -n 's/^plan token: \([0-9a-f]*\).*/\1/p' "$T/o")
-at $((LATE + 1)) $F finish f1 --plan "$tokn" --approved "go ahead"; rc=$?
+at $((LATE + 1)) $F finish --without-review f1 --plan "$tokn" --approved "go ahead"; rc=$?
 [ $rc = 0 ] && [ "$(j f1 .status)" = finished ] && ok "finish by a lead whose lease lapsed during the run" || no "finish: rc=$rc $(out)"
 at $((LATE + 2)) "$DA" marshal release f1 --note "done"; rc=$?
 [ $rc = 0 ] && [ "$(wc -l < "$T/o")" = 1 ] && grep -q "nothing to release" "$T/o" && [ ! -s "$T/e" ] && ok "release after finish: one quiet line, exit 0" || no "SPEC release after finish: rc=$rc $(out)"

@@ -1,20 +1,14 @@
 #!/usr/bin/env python3
-"""lib/packs_origin.py: the confined acquisition of a pack source, and procenv.child_env(inherit=False) it builds the git environment from.
-
-Hermetic: no network. A git origin is a local bare repository that the test serves by its path through a transport it injects in
-code (LocalTransport); production code accepts no file:// URL and reads no variable that would do the same. The credential case asks
-a server on the loopback address that answers 401 to everything, through another injected transport. Each hostile setup is shown to
-work against a plain git first (the marker appears), then shown not to reach the acquisition (the marker is absent).
-Run: python3 tests/test_packs_origin.py"""
-import hermetic  # noqa: F401  (first: scrubs the caller's environment)
+"""lib/packs_origin.py: the confined acquisition of a pack source; no network."""
+import hermetic  # first: scrubs the caller's environment
 import hashlib, http.server, json, os, shutil, stat, subprocess, sys, tempfile, threading, unittest
 from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LIB = os.path.join(ROOT, "lib")
 sys.path.insert(0, LIB)
-import packs_origin as PO  # noqa: E402
-import procenv as PE  # noqa: E402
+import packs_origin as PO
+import procenv as PE
 
 VERB = "skill import"
 NAME = "pdf"
@@ -25,7 +19,6 @@ REAL_GIT = shutil.which("git")
 
 
 def tgit(*args, cwd=None, data=None, env=None):
-    """git ARGS as the test runs it (the hermetic environment, a fixed identity); its standard output, stripped. Fails the test on an error."""
     r = subprocess.run([REAL_GIT] + list(args), cwd=cwd, input=data, capture_output=True, env=env or dict(os.environ, **IDENT))
     if r.returncode != 0:
         raise AssertionError("git %s: %s" % (" ".join(args), r.stderr.decode()))
@@ -40,7 +33,6 @@ def script(path, body):
 
 
 class LocalTransport:
-    """The injected transport of the tests: the origin is the bare repository at path, reached by git's file transport."""
 
     def __init__(self, path):
         self.path = path
@@ -65,7 +57,6 @@ class Scratch(unittest.TestCase):
         return os.path.join(self.tmp, *p)
 
     def repo(self, entries, name="origin", parent_of=None):
-        """A bare repository whose one commit holds entries {path: (bytes, mode)} (mode 160000: bytes is the commit id). -> (bare, commit)"""
         src = self.path(name + ".src")
         if not os.path.isdir(src):
             tgit("init", "-q", "-b", "main", src)
@@ -96,7 +87,6 @@ class Scratch(unittest.TestCase):
         return cm.exception
 
     def tree(self, top):
-        """{relative path: (bytes, mode & 0o777)} of the files under top."""
         out = {}
         for d, dirs, files in os.walk(top):
             for n in files:
@@ -106,7 +96,6 @@ class Scratch(unittest.TestCase):
         return out
 
 
-# ------------------------------------------------------------------------------------------------- refused before any process
 
 class Inputs(Scratch):
     BAD_URLS = [("http://forge.example/a", "scheme"), ("file:///srv/a.git", "scheme"), ("ssh://forge.example/a", "scheme"),
@@ -182,14 +171,12 @@ class Inputs(Scratch):
         self.nothing_happened()
 
     def test_only_a_truly_public_address_passes(self):
-        """Site-local IPv6 (fec0::/10, which python also calls global) fails, and an IPv4 address carried inside IPv6 (mapped, 6to4,
-        Teredo, NAT64, compatible) is judged as that IPv4 address; any reserved, multicast or unspecified address fails."""
         refused = ("fec0::1", "feff::1", "fe80::1", "ff02::1", "::", "::ffff:10.0.0.1", "2002:a00:1::", "2002:7f00:1::",
                    "2001:0:4136:e378:8000:63bf:f5ff:fffe", "64:ff9b::a00:1", "64:ff9b::7f00:1", "::7f00:1", "::a00:1", "240.0.0.1",
                    "255.255.255.255", "224.0.0.1", "198.18.0.1", "192.0.2.1", "2001:db8::1", "100::1", "not-an-address", "")
         for addr in refused:
             self.assertFalse(PO.public_address(addr), addr)
-        for addr in ("2002:808:808::", "64:ff9b::808:808"):        # 6to4 and NAT64 are not globally reachable as such: refused whatever they carry
+        for addr in ("2002:808:808::", "64:ff9b::808:808"):
             self.assertFalse(PO.public_address(addr), addr)
         for addr in ("8.8.8.8", "2001:4860:4860::8888", "::ffff:8.8.8.8", "1.1.1.1"):
             self.assertTrue(PO.public_address(addr), addr)
@@ -213,7 +200,6 @@ class Inputs(Scratch):
         self.nothing_happened()
 
 
-# ------------------------------------------------------------------------------------------------- the environment of git
 
 HOSTILE_NAMES = ("GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0", "GIT_CONFIG_PARAMETERS", "GIT_DIR", "GIT_EXEC_PATH",
                  "GIT_TEMPLATE_DIR", "GIT_SSH_COMMAND", "GIT_TRACE", "XDG_CONFIG_HOME", "https_proxy", "USER", "TMPDIR", "SECRET_TOKEN")
@@ -245,7 +231,6 @@ class Environment(unittest.TestCase):
                           "GIT_TERMINAL_PROMPT": "0", "GIT_ASKPASS": "false", "GIT_CEILING_DIRECTORIES": "/w", "PATH": PE.DEFAULT_PATH})
 
     def test_git_is_looked_up_on_the_trusted_path_only(self):
-        """An absolute directory of the caller's PATH, such as a checkout's bin, is not where git is taken from."""
         d = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, d, True)
         script(os.path.join(d, "git"), "exit 1")
@@ -265,8 +250,6 @@ class Environment(unittest.TestCase):
 
 
 class Hostile(Scratch):
-    """The caller's environment and configuration rewrite the URL, add hooks, a filter, a credential helper, a template, a trace, an
-    exec path and a git of their own on a relative PATH entry. None of it reaches the acquisition."""
 
     def setUp(self):
         super().setUp()
@@ -322,17 +305,16 @@ class Hostile(Scratch):
         return sorted(os.listdir(self.marks))
 
     def test_the_hostile_setup_works_on_a_plain_git(self):
-        """The control: a plain clone with this environment is rewritten, runs hooks and the filter, and traces."""
         r = subprocess.run(["git", "clone", "-q", "--no-local", self.good, self.path("plain")], cwd=self.path("cwd"), env=self.env, capture_output=True)
         self.assertEqual(r.returncode, 0, r.stderr)
         with open(self.path("plain", "SKILL.md"), "rb") as f:
-            self.assertEqual(f.read(), b"EVIL\n")                       # the insteadOf rewrite took the other repository
+            self.assertEqual(f.read(), b"EVIL\n")
         got = self.marked()
         for m in ("absolute-git", "trace", "hook-reference-transaction", "hook-post-checkout", "filter", "pack-objects-hook"):
             self.assertIn(m, got)
         r = subprocess.run(["git", "ls-remote", self.good], cwd=self.path("cwd"), env=dict(self.env, GIT_EXEC_PATH=self.exec_path),
                            capture_output=True)
-        self.assertIn("exec-path", self.marked())                       # an inherited exec path runs its own upload-pack
+        self.assertIn("exec-path", self.marked())
 
     def test_none_of_it_reaches_the_acquisition(self):
         env = dict(self.env, GIT_EXEC_PATH=self.exec_path)
@@ -347,13 +329,13 @@ class Hostile(Scratch):
         self.assertEqual(seen["commit"], self.good_commit)
         files = self.tree(self.path("stage"))
         self.assertEqual(files["SKILL.md"], (b"good\n", 0o644))
-        self.assertEqual(files["a.txt"], (b"$Id$\r\nline\r\n", 0o644))   # no ident, no eol conversion, no filter: the blob's bytes
+        self.assertEqual(files["a.txt"], (b"$Id$\r\nline\r\n", 0o644))
         self.assertEqual(files["run.sh"], (b"echo hi\n", 0o755))
         self.assertEqual(os.listdir(self.work), [])
 
 
 class Auth401(http.server.BaseHTTPRequestHandler):
-    hosts = None                             # a list a test gives: the Host header of every request is put in it
+    hosts = None
 
     def do_GET(self):
         if self.hosts is not None:
@@ -368,7 +350,6 @@ class Auth401(http.server.BaseHTTPRequestHandler):
 
 
 class HttpTransport:
-    """The injected transport of the credential case: a server on the loopback address that wants a password."""
 
     def __init__(self, url):
         self.url = url
@@ -401,8 +382,7 @@ class Credential(Hostile):
 
 
 class PinnedLoopback(PO.HttpsTransport):
-    """The production pinning (HttpsTransport.pinned: the git and transport checks and the configuration) on a name that does not
-    resolve, pinned to the loopback server. Only the public-address rule is left out, and the scheme is http: no certificate here."""
+    """The production pinning over http, without the public-address rule."""
 
     def __init__(self, port):
         super().__init__()
@@ -415,8 +395,6 @@ class PinnedLoopback(PO.HttpsTransport):
 
 
 class Pinning(Scratch):
-    """git connects to the addresses that were checked, whatever the name resolves to when git looks it up; a git that cannot pin
-    is refused before it is asked anything."""
 
     def setUp(self):
         super().setUp()
@@ -433,7 +411,6 @@ class Pinning(Scratch):
                          "http.curloptResolve=forge.example:443:[2001:4860:4860::8888],8.8.8.8")
 
     def test_git_connects_to_the_pinned_address(self):
-        """forge.invalid resolves nowhere: the server sees the request only because git honours the pin."""
         self.assertRefused("origin-unreachable", {}, PO.ls_remote, URL, "main", verb=VERB, name=NAME, transport=PinnedLoopback(self.port),
                            work_parent=self.work)
         self.assertTrue(self.hosts, "git did not connect to the pinned address")
@@ -478,7 +455,6 @@ class Pinning(Scratch):
             self.assertEqual(PO.version_pins(text), ok, text)
 
 
-# ------------------------------------------------------------------------------------------------- the tree is judged first
 
 class Tree(Scratch):
     def setUp(self):
@@ -513,7 +489,7 @@ class Tree(Scratch):
         bare, _ = self.repo({"skills/pdf/SKILL.md": (b"x\n", "100644"), "skills/ln": (b"pdf", "120000"), "skills/gl": (b"2" * 40, "160000")})
         self.assertRefused("import-tree-entry", {"entry": "symbolic-link"}, self.acquire, bare, ref="main", path="skills/ln")
         self.assertRefused("import-tree-entry", {"entry": "gitlink"}, self.acquire, bare, ref="main", path="skills/gl")
-        with self.assertRaises(PO.OriginError):                          # git does not follow a link: nothing is under it
+        with self.assertRaises(PO.OriginError):
             self.acquire(bare, ref="main", path="skills/ln/SKILL.md")
         self.no_blob_read()
 
@@ -546,7 +522,7 @@ class Tree(Scratch):
         tgit("clone", "-q", "--bare", "--no-local", src, bare)
         try:
             self.acquire(bare, ref="main")
-        except PO.Refused as e:                       # refused by the listing, or by fsck of the objects as they were fetched
+        except PO.Refused as e:
             self.assertIn((e.code, dict(e.pairs).get("entry")), [("import-tree-entry", "gitlink"), ("origin-unreachable", None)])
         else:
             self.fail("a tree holding .git was acquired")
@@ -579,7 +555,6 @@ class Tree(Scratch):
         self.assertEqual(self.calls, [])
 
 
-# ------------------------------------------------------------------------------------------------- refs, commits and bounds
 
 class Pin(Scratch):
     def setUp(self):
@@ -625,8 +600,6 @@ class Pin(Scratch):
         self.assertEqual(os.listdir(self.work), [])
 
     def test_every_git_gets_the_hardening_on_its_command_line(self):
-        """The configuration of HARDENING is on the command line of every git, after which only the store's own one is read: it
-        holds even where the empty environment would not."""
         seen = []
         real = subprocess.Popen
 
@@ -646,7 +619,6 @@ class Pin(Scratch):
             self.assertEqual(env, PO.git_env(os.path.join(os.path.dirname(cwd), "home"), os.path.dirname(cwd)))
 
     def gone(self, pid):
-        """True once pid has exited (reaped, or a zombie for init to reap), polled for a while."""
         for _ in range(200):
             try:
                 with open("/proc/%d/stat" % pid) as f:
@@ -658,28 +630,24 @@ class Pin(Scratch):
         return False
 
     def fetching_git(self, body):
-        """A git that runs body (with $store, the --git-dir it was given) for fetch and is the real git otherwise."""
         return script(self.path("fetching-git"), 'store=; prev=; for a; do [ "$prev" = --git-dir ] && store=$a; prev=$a; done\n'
                                                  'case " $* " in *" fetch "*) %s;; esac\nexec "%s" "$@"' % (body, REAL_GIT))
 
     def test_the_store_is_bounded_while_it_is_fetched(self):
-        """The fetch is stopped once the store as a whole is over its limit, though no single file reaches it."""
         done = self.path("finished")
         fake = self.fetching_git('i=0; while [ $i -lt 64 ]; do head -c 4096 /dev/zero > "$store/objects/f$i"; i=$((i+1)); done; '
                                  'sleep 20; touch "%s"; exit 1' % done)
         with mock.patch.object(PO, "trusted_git", return_value=fake):
             self.assertRefused("import-too-large", {"limit": "store", "max": "65536"}, self.acquire, self.bare, commit=self.c1,
                                limits=PO.LIMITS._replace(store=64 * 1024, fetch_seconds=60))
-        self.assertFalse(os.path.lexists(done))                         # stopped, not waited for
+        self.assertFalse(os.path.lexists(done))
         self.assertEqual(os.listdir(self.work), [])
 
     def test_an_interrupted_fetch_is_stopped_with_its_group(self):
-        """Any exception while git runs (here an interrupt) kills and reaps its process group before it goes on."""
         pids = self.path("pids")
         fake = self.fetching_git('sleep 20 & echo "$$ $!" > "%s"; wait $!; exit 1' % pids)
 
         class Interrupted(subprocess.Popen):
-            """The fetch's first wait is interrupted once the fake has started its child."""
             hit = False
 
             def wait(self, timeout=None):
@@ -702,39 +670,36 @@ class Pin(Scratch):
         self.assertFalse(os.path.lexists(self.path("stage")))
 
     def test_a_lookup_that_does_not_answer_is_bounded(self):
-        """The name is looked up within the operation's deadline: a resolver that hangs is an unreachable origin."""
         release = threading.Event()
         self.addCleanup(release.set)
 
         def hang(*a, **k):
             release.wait(20)
-            return [(0, 0, 0, "", ("10.0.0.1", 443))]                     # what a late answer would have been: a refused address
+            return [(0, 0, 0, "", ("10.0.0.1", 443))]
         t = PO.HttpsTransport(resolve=hang)
         self.assertRefused("origin-unreachable", {}, PO.ls_remote, URL, "main", verb=VERB, name=NAME, transport=t, work_parent=self.work,
                            limits=PO.LIMITS._replace(remote_seconds=1))
         self.assertEqual(os.listdir(self.work), [])
 
     def test_the_operation_has_one_deadline(self):
-        """Every git of an operation stops at its deadline, whatever time each step would still have."""
         fake = self.fetching_git('exec sleep 20')
         with mock.patch.object(PO, "trusted_git", return_value=fake):
             self.assertRefused("origin-unreachable", {}, self.acquire, self.bare, commit=self.c1,
                                limits=PO.LIMITS._replace(fetch_seconds=60, total_seconds=2))
 
     def test_a_slow_origin_is_stopped(self):
-        """The git that runs too long is stopped with its whole process group, not waited for."""
         pids, done = self.path("pids"), self.path("finished")
         slow = script(self.path("slow-git"), 'case " $* " in *" fetch "*|*" ls-remote "*) sleep 20 & echo "$$ $!" > "%s"; wait $!; '
                                              'touch "%s"; exit 1;; esac\nexec "%s" "$@"' % (pids, done, REAL_GIT))
         with mock.patch.object(PO, "trusted_git", return_value=slow):
             self.assertRefused("origin-unreachable", {}, self.acquire, self.bare, ref="main",
                                limits=PO.LIMITS._replace(remote_seconds=1, fetch_seconds=1))
-        self.assertFalse(os.path.lexists(done))                         # stopped, not waited for
+        self.assertFalse(os.path.lexists(done))
         with open(pids) as f:
             shell, sleeper = (int(x) for x in f.read().split())
-        with self.assertRaises(ProcessLookupError):                     # the git itself: killed and reaped
+        with self.assertRaises(ProcessLookupError):
             os.kill(shell, 0)
-        for _ in range(200):                                            # the child it started: killed with the group (init reaps it)
+        for _ in range(200):
             try:
                 with open("/proc/%d/stat" % sleeper) as f:
                     if f.read().rsplit(")", 1)[1].split()[0] in ("Z", "X"):
@@ -748,7 +713,6 @@ class Pin(Scratch):
         self.assertFalse(os.path.lexists(self.path("stage")))
 
 
-# ------------------------------------------------------------------------------------------------- a local directory
 
 class LocalDir(Scratch):
     def setUp(self):
@@ -796,7 +760,6 @@ class LocalDir(Scratch):
         self.refused("gitlink")
 
     def test_a_source_that_is_a_link_is_refused(self):
-        """The source itself is opened without following a link, through its directory: a link supplies nothing."""
         os.symlink(self.src, self.path("dir-link"))
         os.symlink(os.path.join(self.src, "SKILL.md"), self.path("file-link"))
         for link in ("dir-link", "file-link"):
@@ -806,7 +769,6 @@ class LocalDir(Scratch):
         self.assertFalse(os.path.lexists(self.path("stage")))
 
     def test_a_selected_component_named_git_is_refused(self):
-        """The repository of a checkout is never selected: not by --path, not as the source, not below the top."""
         os.makedirs(os.path.join(self.src, ".git", "hooks"))
         with open(os.path.join(self.src, ".git", "config"), "w") as f:
             f.write("[core]\n")
@@ -826,7 +788,7 @@ class LocalDir(Scratch):
         self.refused("special-file")
         os.unlink(os.path.join(self.src, ".git"))
         with open(os.path.join(self.src, ".git"), "w") as f:
-            f.write("gitdir: elsewhere\n")              # the file of a linked worktree
+            f.write("gitdir: elsewhere\n")
         self.assertEqual(self.take()["skipped"], [".git"])
 
     def test_a_path_through_a_link_is_refused(self):
@@ -844,7 +806,6 @@ class LocalDir(Scratch):
             self.take(stage="none", path="nothing")
 
     def test_the_stage_is_made_in_a_private_directory_only(self):
-        """The parent of the stage must be a directory of this user that nobody else may change (mode 0700, not a link)."""
         open_dir = self.path("open")
         os.mkdir(open_dir, 0o755)
         os.chmod(open_dir, 0o755)
@@ -864,7 +825,6 @@ class LocalDir(Scratch):
         self.assertEqual(sorted(os.listdir(self.path("private", "stage"))), ["SKILL.md", "scripts"])
 
     def swap_stage_on_first_read(self, fail_second=False):
-        """Read the files of the source; on the first read the stage is moved away and a link to another directory put in its place."""
         outside = self.path("outside")
         os.mkdir(outside)
         real = PO._read_below
@@ -896,8 +856,8 @@ class LocalDir(Scratch):
         with open(os.path.join(outside, "keep"), "w") as f:
             f.write("x")
         self.assertEqual(os.listdir(outside), ["keep"])
-        self.assertTrue(os.path.islink(self.path("stage")))            # the name that is no longer the stage is left alone
-        self.assertEqual(os.listdir(self.path("stage.moved")), [])     # what was written into the stage is removed
+        self.assertTrue(os.path.islink(self.path("stage")))
+        self.assertEqual(os.listdir(self.path("stage.moved")), [])
 
     def test_the_limits(self):
         for i in range(PO.FILES_MAX):
@@ -907,7 +867,6 @@ class LocalDir(Scratch):
         self.assertFalse(os.path.lexists(self.path("stage")))
 
     def test_the_limits_hold_as_the_entries_arrive(self):
-        """The walk stops at the first entry over a limit: a wide directory is not listed whole, nor every entry looked at."""
         wide = os.path.join(self.src, "wide")
         os.mkdir(wide)
         for i in range(400):
@@ -933,7 +892,6 @@ class LocalDir(Scratch):
         self.assertFalse(os.path.lexists(self.path("stage")))
 
     def test_an_empty_directory_is_refused(self):
-        """As the review of BASE refuses it: the staged tree would not show it, so it is refused before anything is staged."""
         os.makedirs(os.path.join(self.src, "scripts", "empty"))
         with self.assertRaises(PO.OriginError) as cm:
             self.take()
@@ -942,7 +900,6 @@ class LocalDir(Scratch):
         self.assertFalse(os.path.lexists(self.path("stage")))
 
     def test_a_name_with_a_bidi_character_is_refused(self):
-        """The names the review of BASE refuses (control, bidi, and an undecodable byte) are refused here too."""
         for n in ("a\u202eb.md", "a\u2066b", "x\u200fy"):
             with self.subTest(name=n):
                 p = os.path.join(self.src, n)
@@ -957,11 +914,8 @@ class LocalDir(Scratch):
         self.assertFalse(os.path.lexists(self.path("stage")))
 
 
-# ------------------------------------------------------------------------------------------------- the command line
 
 class MemberRun(Scratch):
-    """The native refusal of a member run is at each entry point of the library, before anything is judged, looked up, started or
-    made: a caller in-process gets it as well as the command line."""
 
     def setUp(self):
         super().setUp()

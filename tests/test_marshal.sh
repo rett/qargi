@@ -1,8 +1,6 @@
 #!/usr/bin/env bash
-# qargi marshal: who leads which feature (identity, lease, status, handoff, takeover, the shell API and its renewer).
-# Written from the SPEC of the feature, not from its code. Time is injected with QARGI_MARSHAL_NOW (epoch seconds); only the
-# renewer tests run in real time (QARGI_MARSHAL_RENEW_SEC=1).
-# Run: tests/test_marshal.sh
+# qargi marshal: who leads which feature (identity, lease, status, handoff, takeover, the shell API and its renewer). Time is injected with
+# QARGI_MARSHAL_NOW (epoch seconds).
 set -u
 cd "$(dirname "$0")/.." || exit 1
 # shellcheck source=hermetic.sh
@@ -11,6 +9,7 @@ T=$(mktemp -d); fail=0; DA=$PWD/bin/qargi; TOOL=$PWD
 trap 'jobs -p | xargs -r kill 2>/dev/null; rm -rf "$T" "$HERMETIC"' EXIT
 # shellcheck source=fixtures.sh
 . tests/fixtures.sh
+cd "$T" || exit 1   # not below the checkout: when that is a member's run directory, the verbs that are the lead's refuse
 export HOME=$T/home TMPDIR=$T/tmp   # the temporary files of the verbs under test are this test's own
 export QARGI_CONF=$T/c QARGI_STATE=$T/home/.qargi/state GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.net GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.net
 export QARGI_PROJECT=app
@@ -32,11 +31,11 @@ feat ov1 shared.txt; feat ov2 shared.txt
 ttl() { jq --argjson n "$1" '.marshal.lease_minutes = $n' "$T/c/projects/app.json" > "$T/c/p.tmp" && mv "$T/c/p.tmp" "$T/c/projects/app.json"; }  # the project answer marshal.lease_minutes, minutes
 rec() { echo "$S/features/app-$1.json"; }
 j() { jq -r "$2" "$(rec "$1")"; }            # j NAME FILTER
-# M NOW ARGS...: marshal at the injected time; stdout and stderr in $T/o and $T/e, exit status returned
+# NOW ARGS...: marshal at the injected time; stdout and stderr in $T/o and $T/e, exit status returned
 M() { local now=$1; shift; QARGI_MARSHAL_NOW=$now "$DA" marshal "$@" >"$T/o" 2>"$T/e"; }
 t0=1000000; TTL=900   # the default ttl is 15 minutes
 
-# --- claim: the first marshal assertion (everything below needs it)
+# --- claim (everything below needs it)
 M $t0 claim f1 --as alice --goal "ship the thing"; rc=$?
 if [ $rc != 0 ]; then no "SPEC claim: claim of an unled feature by alice must exit 0 and make her lead (rc=$rc): $(out)"; echo "stopping: nothing else can be checked without claim"; exit 1; fi
 ok "claim: an unled feature gets its lead"
@@ -50,7 +49,7 @@ M $t0 claim nosuch --as alice; [ $? = 1 ] && ok "claim: needs the branch feature
 M $((t0 + 10)) claim f1 --as bob; rc=$?
 [ $rc = 1 ] && grep -q "is led by" <(out) && grep -q alice <(out) && ok "claim: another LIVE lead refuses, naming 'is led by' and the id" || no "SPEC live claim: rc=$rc $(out)"
 
-# --- live and stale at the ttl boundary (default 15 minutes), on a record claimed at t0
+# --- live and stale at the ttl boundary, on a record claimed at t0
 M $((t0 + TTL - 1)) check f1 --as bob; [ $? = 1 ] && ok "ttl: one second before the ttl the lead is still LIVE" || no "SPEC live: now-renewed_at < ttl means live: $(out)"
 M $((t0 + TTL)) claim f1 --as bob; rc=$?
 [ $rc = 1 ] && grep -qi "takeover" <(out) && ok "claim on a STALE lead exits 1 and mentions takeover" || no "SPEC stale claim: rc=$rc $(out)"
@@ -83,8 +82,7 @@ git -C "$R" update-ref refs/heads/agent/derivedtask "$(git -C "$R" commit-tree -
 M $t0 status f1 --as alice
 grep -q derivedtask "$T/o" && ! grep -q othertask "$T/o" && ok "status: derived tasks are the local runs whose base is feature/NAME" || no "SPEC derived tasks: $(out)"
 grep -q "agent/derivedtask" "$T/o" && ok "status: lists unmerged agent/* branches" || no "SPEC agent branches: $(out)"
-# an agent branch belongs to the feature its run was prepared against (the base the registry records): it is listed under that feature only;
-# one with no known feature base is said once, on one line after the features, never under each of them
+# an agent branch belongs to the feature its run was prepared against (the base the registry records)
 agent_from() { git -C "$R" update-ref "refs/heads/agent/$1" "$(git -C "$R" commit-tree -p "$2" -m "$1 work" "$2^{tree}")"; }   # agent/NAME: one commit on top of BRANCH
 agent_from othertask feature/f2; agent_from stray feature/f1; agent_from ondev develop
 printf '%s\n' '{"run":"r3","slug":"ondev","base":"develop"}' >> "$S/local-runs.jsonl"
@@ -103,12 +101,12 @@ M $t0 status f2 --json; jq -e '.features[0].agent_branches == ["agent/othertask"
 "$DA" feature status f2 >"$T/o" 2>"$T/e"
 grep -q "agent/othertask" "$T/o" && ! grep -q "agent/derivedtask" "$T/o" && grep -q "^unattributed agent branches .*agent/ondev" "$T/o" && ok "feature status: the same attribution and the unattributed line" || no "SPEC feature status attribution: $(out)"
 git -C "$R" update-ref -d refs/heads/agent/othertask; git -C "$R" update-ref -d refs/heads/agent/ondev
-# task lines tell the truth: the registry's marks (verified by local verify, cleaned by local clean) and the run directory decide what a task reads
+# the registry's marks (verified, cleaned) and the run directory decide what a task reads
 mkdir -p "$T/run-open" "$T/run-ver"; : > "$T/run-ver/verified"
-printf '%s\n' "{\"run\":\"$T/run-open\",\"slug\":\"opentask\",\"base\":\"feature/f5\",\"ability\":\"build\",\"started\":\"2026-01-01T00:00:00Z\"}" \
-  "{\"run\":\"$T/run-ver\",\"slug\":\"vertask\",\"base\":\"feature/f5\",\"ability\":\"build\",\"started\":\"2026-01-01T00:00:00Z\"}" \
-  "{\"run\":\"$T/run-gone\",\"slug\":\"donetask\",\"base\":\"feature/f5\",\"ability\":\"build\",\"started\":\"2026-01-01T00:00:00Z\",\"verified\":\"2026-01-01T01:00:00Z\",\"cleaned\":\"2026-01-01T02:00:00Z\"}" \
-  "{\"run\":\"$T/run-regver\",\"slug\":\"regvertask\",\"base\":\"feature/f5\",\"ability\":\"build\",\"started\":\"2026-01-01T00:00:00Z\",\"verified\":\"2026-01-01T01:00:00Z\"}" >> "$S/local-runs.jsonl"
+printf '%s\n' "{\"run\":\"$T/run-open\",\"slug\":\"opentask\",\"base\":\"feature/f5\",\"ability\":\"build\",\"done\":\"true\",\"started\":\"2026-01-01T00:00:00Z\"}" \
+  "{\"run\":\"$T/run-ver\",\"slug\":\"vertask\",\"base\":\"feature/f5\",\"ability\":\"build\",\"done\":\"true\",\"started\":\"2026-01-01T00:00:00Z\"}" \
+  "{\"run\":\"$T/run-gone\",\"slug\":\"donetask\",\"base\":\"feature/f5\",\"ability\":\"build\",\"done\":\"true\",\"started\":\"2026-01-01T00:00:00Z\",\"verified\":\"2026-01-01T01:00:00Z\",\"cleaned\":\"2026-01-01T02:00:00Z\"}" \
+  "{\"run\":\"$T/run-regver\",\"slug\":\"regvertask\",\"base\":\"feature/f5\",\"ability\":\"build\",\"done\":\"true\",\"started\":\"2026-01-01T00:00:00Z\",\"verified\":\"2026-01-01T01:00:00Z\"}" >> "$S/local-runs.jsonl"
 M $t0 status f5
 grep -q "opentask (build) started 2026-01-01T00:00:00Z, not verified$" "$T/o" && ok "status: a run with no passing verify reads not verified" || no "SPEC not verified: $(out)"
 grep -q "vertask (build) .*, verified$" "$T/o" && ok "status: RUN/verified reads verified" || no "SPEC verified file: $(out)"
@@ -116,7 +114,7 @@ grep -q "regvertask (build) .*, verified, directory gone$" "$T/o" && ok "status:
 ! grep -q "donetask (build)" "$T/o" && grep -q "^  cleaned: donetask$" "$T/o" && ok "status: a cleaned run is no open task: listed only on the cleaned line" || no "SPEC cleaned: $(out)"
 M $t0 status f5 --json; jq -e '.features[0] | [.tasks[] | select(.slug == "donetask") | .state] == ["cleaned"] and ([.tasks[] | select(.slug == "vertask") | .verified] == [true]) and ([.tasks[] | select(.slug == "opentask") | .state] == ["not verified"])' "$T/o" >/dev/null 2>&1 && ok "status --json: each task has state, verified, applied, cleaned" || no "SPEC json tasks: $(out)"
 # feature merge refuses a branch whose run exists and has no passing verify, and only that one
-agent_from opentask feature/f5; agent_from vertask feature/f5; agent_from donetask feature/f5
+agent_from opentask feature/f5; agent_from vertask feature/f5; agent_from donetask feature/f5; task_pass "$R" agent/opentask agent/vertask agent/donetask
 h5=$(git -C "$R" rev-parse feature/f5)
 "$DA" feature merge f5 agent/opentask >"$T/o" 2>"$T/e"; rc=$?
 [ $rc = 1 ] && grep -q '"code":"feature-merge-unverified","exit":1,"verb":"feature merge"' "$T/e" && grep -q "^qargi: refused \[feature-merge-unverified\] 1 run(s) of agent/opentask have no passing verify: run-open$" "$T/e" \
@@ -341,6 +339,9 @@ for _ in $(seq 1 50); do grep -q stopped "$T/holder.log" 2>/dev/null && break; s
 alive=''; for k in $kids; do kill -0 "$k" 2>/dev/null && alive="$alive $k"; done
 [ -z "$alive" ] && ok "api: marshal_hold_stop stops the renewer" || no "SPEC hold_stop: renewer still alive:$alive"
 echo fin >&9; wait $hp 2>/dev/null
+# the renewer waits without a child: a sleep started just before the stop could outlive the verb
+QARGI_MARSHAL_RENEW_SEC=600 api 'marshal_hold_start app f9; for _ in $(seq 1 30); do pgrep -x -P "$MARSHAL_HOLD_PID" sleep; sleep 0.05; done; kill -0 "$MARSHAL_HOLD_PID" && echo runs; marshal_hold_stop' >"$T/o" 2>"$T/e"
+[ "$(cat "$T/o")" = runs ] && ok "renewer: it waits without a child that a stop could leave behind" || no "renewer: a child while it waits, or it ended: $(out)"
 # a killed holder (kill -9) leaves no renewer behind
 bash "$T/holder.sh" >"$T/holder.log" 2>&1 & hp=$!
 for _ in $(seq 1 50); do grep -q ready "$T/holder.log" 2>/dev/null && break; sleep 0.1; done

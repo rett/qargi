@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """qargi help, the manual page and the completion candidates, all from lib/commands.py.
 
-  help.py show [ARGS...]      qargi help, qargi help COMMAND [VERB], qargi help TOPIC, qargi COMMAND --help
+  help.py show [ARGS...]      qargi help [all|COMMAND [VERB]|TOPIC], qargi COMMAND --help
   help.py man [--keep-date F] the manual page (roff) on stdout; its .TH date is the one in F (default man/qargi.1, else the
                               copy committed at HEAD, as `> man/qargi.1` empties the file before this runs), empty when none
   help.py complete WORDS...   completion candidates for the last word (qargi __complete, used by the bash completion)
@@ -118,11 +118,28 @@ def opts_block(opts, indent):
     return lines
 
 
+def show_first():
+    """The first screen: the core commands (C.CORE) in 80 columns and about 24 lines."""
+    w = max(len(c) for _, rows in C.CORE for c, _ in rows) + 3
+    out = [C.FIRST_SCREEN_TITLE, "New here? Run: qargi try", ""]
+    for title, rows in C.CORE:
+        out.append(b(title))
+        out += ["  qargi " + c.ljust(w) + line for c, line in rows]
+    out += ["  qargi " + "help all".ljust(w) + "List every command, the extras included, and the help topics"]
+    return "\n".join(out)
+
+
+def command_groups():
+    """[(title, area, [names])]: the groups of the first screen, then what C.GROUPS has beyond them."""
+    return ([(t, "core", [c for c, _ in rows]) for t, rows in C.CORE]
+            + [(t, "extra", x) for t, cs in C.GROUPS for x in [[c for c in cs if C.COMMANDS[c]["area"] == "extra"]] if x])
+
+
 def show_overview():
     out = [b("qargi") + " - " + C.TAGLINE, "", wrap(C.INTRO), "", "Usage: qargi COMMAND [VERB] [ARGUMENTS]     qargi help COMMAND", ""]
-    w = max(len(c) for _, cs in C.GROUPS for c in cs) + 2
-    for title, cmds in C.GROUPS:
-        out.append(b(title))
+    w = max(len(c) for c in C.COMMANDS) + 2
+    for title, area, cmds in command_groups():
+        out.append(b(title) + ("  (extras)" if area == "extra" else ""))
         for c in cmds:
             out.append(fill(C.COMMANDS[c]["summary"], width(), "  " + c.ljust(w), "  " + " " * w))
         out.append("")
@@ -431,8 +448,8 @@ def show(args):
     if args and args[0] == "--man":
         sys.stdout.write(man())
         return 0
-    if not args:
-        print(show_overview())
+    if not args or args[0] == "all":
+        print(show_overview() if args else show_first())
         return 0
     name = args[0]
     if name == "refusal":
@@ -509,9 +526,13 @@ def man(date_from=None):
     w("[\\fIverb\\fR] [\\fIarguments\\fR]")
     w(".br")
     w(".B qargi help")
-    w("[\\fIcommand\\fR|\\fItopic\\fR]")
+    w("[\\fBall\\fR|\\fIcommand\\fR|\\fItopic\\fR]")
     w(".SH DESCRIPTION")
     w(esc(C.INTRO))
+    w(".PP")
+    core = [c for _, rows in C.CORE for c, _ in rows]
+    w(esc("qargi help shows the core commands: %s and %s. Every other command is an extra: it works the same way, and qargi help all lists it."
+          % (", ".join(core[:-1]), core[-1])))
     w(".PP")
     w("Every command takes \\fB\\-\\-help\\fR. " + esc(APPROVAL_GUIDANCE))
     w(".SH GLOBAL OPTIONS")
@@ -608,10 +629,12 @@ def man(date_from=None):
 
 # ------------------------------------------------------------------ completion
 def _read(path):
+    """The JSON object in the file, or an empty one when it cannot be read or holds anything else (null, a list)."""
     try:
-        return load_json(path)
+        d = load_json(path)
     except (OSError, ValueError):
         return {}
+    return d if isinstance(d, dict) else {}
 
 
 def project_data(words):
@@ -653,6 +676,8 @@ def projects(teams_only=False):
 def instances(cloud_only=False):
     out = []
     for n, v in sorted(_read(os.path.join(conf(), "instances.json")).items()):
+        if not isinstance(v, dict):
+            continue
         loc = v.get("location", "")
         if cloud_only and loc == "local":
             continue
@@ -774,8 +799,8 @@ def field_values(name):
 # answers a project may hold that are not there yet, so a key can be typed before it exists
 EXTRA_KEYS = ("lead.model", "lead.effort", "lead.push.local", "lead.push.cloud", "lead.push.branch_pattern", "lead.push.merge",
               "lead.push.release", "lead.context_window", "lead.compact_advice_pct", "budget_cents", "test_command", "gates", "backlog.file", "release.version_file", "release.version_files", "release.changelog.unreleased", "release.changelog.released", "release.changelog.numbered", "release.changelog.fragments",
-              "review.scrub", "review.trailer_policy", "review.reject_trailers", "backlog.archive", "backlog.section", "ci.not_gates", "methodology_accepted", "release.man_pages", "release.test_command", "release.preflight", "release.hotfix_preflight", "release.finish_check", "release.assets", "release.assets_command", "release.after_steps", "release.notes_file",
-              "env.doctor_command", "env.bootstrap_command", "env.dry_run_command", "env.known_failures", "verify.environment", "models.instruction_budget", "render.owner", "render.broker") + tuple("roles.%s.%s" % (r, k) for r in C.ROLES[:-1] for k in ("model", "effort", "base", "apt", "tools", "skills", "push.mode"))
+              "review.scrub", "review.trailer_policy", "review.reject_trailers", "task_check.sandbox", "backlog.archive", "backlog.section", "ci.not_gates", "methodology_accepted", "release.man_pages", "release.test_command", "release.preflight", "release.hotfix_preflight", "release.finish_check", "release.assets", "release.assets_command", "release.after_steps", "release.notes_file",
+              "env.doctor_command", "env.bootstrap_command", "env.dry_run_command", "env.known_failures", "verify.environment", "push_request.mailbox", "push_request.project", "push_request.role", "push_request.branch", "push_request.next", "push_request.result", "push_request.owner_first", "models.instruction_budget", "render.owner", "render.broker") + tuple("roles.%s.%s" % (r, k) for r in C.ROLES[:-1] for k in ("model", "effort", "base", "apt", "tools", "skills", "push.mode"))
 
 
 def flatten(d, prefix=""):
@@ -859,7 +884,7 @@ def by_type(t, words):
         except (OSError, ValueError, KeyError):
             return []
     if base == "help":
-        return [(c, C.COMMANDS[c]["summary"]) for c in sorted(C.COMMANDS)] + [(k, v[0]) for k, v in C.TOPICS.items()]
+        return [("all", "every command, the extras included")] + [(c, C.COMMANDS[c]["summary"]) for c in sorted(C.COMMANDS)] + [(k, v[0]) for k, v in C.TOPICS.items()]
     if base == "file":
         return [("@file", "")]
     if base == "dir":
@@ -1036,7 +1061,7 @@ def cloud_binding(words):
 
 # ---- the coordinator label (QARGI_ACTOR; qargi help coordinator) ----------------------------------------------------------
 # The label is attribution: unauthenticated, no identity, no authority. It only narrows. The decision is made here, once, from the data
-# of lib/commands.py (ACTOR_VERBS, ACTOR_SUBVERBS, ACTOR_OPTS, ACTOR_ANY_OPTS), before any verb runs, so a refused verb has changed nothing.
+# of lib/commands.py (ACTOR_VERBS, ACTOR_SUBVERBS, ACTOR_WORDS, ACTOR_OPTS, ACTOR_ANY_OPTS), before any verb runs, so a refused verb has changed nothing.
 ACTOR_FORM = "<lead-id>:coord:<feature>:<n>"
 ACTOR_MAX = 128          # the marshal's cap on an identity (marshal_store.ID_RE)
 ACTOR_FEATURE_MAX = 40   # the longest feature name qargi accepts (lib/feature.sh)
@@ -1140,6 +1165,22 @@ def _run_record(reg, word, parent=False):
     return None
 
 
+def action_word(words, actions, opts=()):
+    """The first of the words that is one of the ACTIONS of its verb (lib/commands.py ACTOR_WORDS), or None: anywhere among them, before or after the options and after
+    a -- too, as the reader of such a verb takes it (argparse). The value of an option that takes one (opts, as the verb describes them) is no action."""
+    takes, after, skip = {o["flag"] for o in opts if o.get("arg")}, False, False
+    for w in words:
+        if skip:
+            skip = False
+        elif not after and w == "--":
+            after = True
+        elif not after and w in takes:
+            skip = True
+        elif w in actions:
+            return w
+    return None
+
+
 def actor_gate(argv):
     """The narrowing of a session that carries a coordinator label. argv is the command line after `qargi` (area, verb, arguments). Returns 0 to go on,
     2 with the message on standard error when the label is not valid or the command line is not a coordinator's. No label (unset or empty): 0, nothing
@@ -1172,6 +1213,10 @@ def actor_gate(argv):
     subs = C.ACTOR_SUBVERBS.get((area, verb))
     if subs is not None and body and body[0] not in subs:    # fail closed: the script dispatches on its first word, and only the listed ones are a coordinator's
         print(actor_refusal(label, "run %s %s" % (where, body[0] or '""')), file=sys.stderr)
+        return 2
+    act = action_word(body, C.ACTOR_WORDS.get((area, verb), ()), (vs[verb] if verb else C.COMMANDS[area]).get("opts", ()))
+    if act:
+        print(actor_refusal(label, "run %s %s" % (where, act)), file=sys.stderr)
         return 2
     for w in body:
         for o in C.ACTOR_ANY_OPTS:
@@ -1278,7 +1323,7 @@ def preamble(argv):
     r = resolve(argv)
     if r is None:
         return None
-    local_only = r[:2] == ["review", "apply"]
+    local_only = r[:2] in (["review", "apply"], ["review", "done"], ["review", "merge"])
     binding = cloud_binding(r) if r and r[0] not in ("cloud", "help", "version") and not local_only else ("", "", "")
     return list(binding) + r
 

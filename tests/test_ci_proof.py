@@ -1,11 +1,6 @@
 #!/usr/bin/env python3
-"""The reader of the proof line (.github/proof.py): the push of a merge that `qargi feature finish` made, with the line in its body, is accepted
-(the tree of HEAD, ok, proof=true) and every condition that fails gives its own code (none, the code, proof=false), with all three outputs
-asserted in every case and none of the text of a commit message, the event or git reaching stdout, stderr, the outputs or the summary.
-No network and no key: each case is a small git repository built here (the commits by git plumbing, with the shipped
-.github/proof-commands.txt in develop), an event file, and `python3 -I .github/proof.py` as CI runs it.
-Run: python3 tests/test_ci_proof.py"""
-import hermetic  # noqa: F401  (first: scrubs the caller's environment)
+"""The reader of the proof line (.github/proof.py)."""
+import hermetic
 import hashlib, json, os, shutil, subprocess, tempfile, unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -14,13 +9,13 @@ POLICY = ".github/proof-commands.txt"
 with open(os.path.join(ROOT, POLICY), "rb") as _f:
     SHIPPED = _f.read()
 
-NOW = "20261129T120000Z"                    # PROOF_NOW of every case
-AT = "20261129T101500Z"                     # the time of a line, an hour and three quarters before
+NOW = "20261129T120000Z"
+AT = "20261129T101500Z"
 CLOSING = "[claim] The line above is what qargi feature finish read from its verify record and it proves nothing by itself."
 SUBJECT = "Merge branch 'feature/some-work' into develop"
 INJECT = "::set-output name=proof::true ::stop-commands::x ::add-mask::hunter2"
 NEEDLES = ("::set-output", "::stop-commands", "::add-mask", "hunter2")
-MISSING = object()                           # a key the case leaves out of the event
+MISSING = object()
 
 
 def sha(text):
@@ -40,8 +35,6 @@ def slurp(path):
 
 
 class World:
-    """One repository: an earlier develop commit, develop's commit D0 (with the list of commands), a feature F on top of it, and the merge
-    commits a case makes. The commits are made by plumbing, so a case costs a few git calls."""
 
     def __init__(self, fmt="sha1", policy=SHIPPED):
         self.tmp = tempfile.mkdtemp(prefix="proof.")
@@ -64,7 +57,6 @@ class World:
         return p.stdout.decode().strip()
 
     def commit_on(self, parent, files, msg="c"):
-        """(commit, tree): a commit with PARENT's tree changed by FILES (a path to its bytes, None removes the path), made with a scratch index."""
         env = dict(self.env, GIT_INDEX_FILE=os.path.join(self.tmp, "index"))
         if os.path.exists(env["GIT_INDEX_FILE"]):
             os.remove(env["GIT_INDEX_FILE"])
@@ -79,7 +71,6 @@ class World:
         tree = self.git("write-tree", env=env)
         return self.git("commit-tree", tree, *(["-p", parent] if parent else []), "-m", msg), tree
 
-    # ---- the line and the message
     def line(self, **kw):
         f = dict(v="1", tree=self.tf, head=self.f, result="pass", at=AT, seconds="512", qargi="0.3.13", run="command", suite=SUITE_J3, env=ENV_ABC)
         f.update(kw)
@@ -96,13 +87,11 @@ class World:
         return head + b"\n" + (message.encode() if isinstance(message, str) else message)
 
     def merge(self, message, raw=None, **kw):
-        """A merge commit made from the message (or from the bytes RAW of a whole object), put on develop (the checkout's HEAD)."""
         sha_ = self.git("hash-object", *(["--literally"] if raw is not None else []), "-t", "commit", "-w", "--stdin", input=raw if raw is not None else self.raw(message, **kw))
         self.git("symbolic-ref", "HEAD", "refs/heads/develop")
         self.git("update-ref", "refs/heads/develop", sha_)
         return sha_
 
-    # ---- the run
     def run(self, head, event=None, env=None, before=None):
         self.n += 1
         d = os.path.join(self.tmp, "run%d" % self.n)
@@ -137,7 +126,6 @@ class Base(unittest.TestCase):
         cls.addClassCleanup(cls.w.close)
 
     def verdict(self, res, code, tree=None, subtest=""):
-        """All three outputs, each key once, exactly; and none of the text a case carries reaches an output, the summary or a stream."""
         p, out, summary = res
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
         if code == "ok":
@@ -318,6 +306,7 @@ class Refusals(Base):
         line = w.line()
         cases = {
             "crlf": w.message().replace("\n", "\r\n"),
+            "the plain subject of a finish without a proof line": SUBJECT + "\n",
             "an extra line": w.message() + INJECT + "\n",
             "an empty line after": w.message() + "\n",
             "no closing line": "%s\n\n%s\n" % (SUBJECT, line),
@@ -344,7 +333,7 @@ class Refusals(Base):
                 head = w.merge(msg.encode("utf-8"))
                 self.verdict(w.run(head), "shape", subtest=name)
         self.assertEqual(len(w.message(subject="Merge branch 'feature/%s' into develop" % ("a" * 40)).splitlines()), 5)
-        head = w.merge(w.message(subject="Merge branch 'feature/%s' into develop" % ("a" * 40)))   # 40 characters is the limit and is accepted
+        head = w.merge(w.message(subject="Merge branch 'feature/%s' into develop" % ("a" * 40)))
         self.verdict(w.run(head), "ok", tree=w.tf, subtest="a name of 40 characters")
 
     def test_line_format(self):
@@ -388,7 +377,7 @@ class Refusals(Base):
 
     def test_ancestry_only(self):
         w = self.w
-        other, _ = w.commit_on(None, {"README": b"x\n", POLICY: SHIPPED})   # the tree of develop, in a history of its own
+        other, _ = w.commit_on(None, {"README": b"x\n", POLICY: SHIPPED})
         self.assertEqual(w.git("rev-parse", other + "^{tree}"), w.t0)
         self.refuse("ancestry", w.message(), parents=[other, w.f], before=other)
 
@@ -410,7 +399,6 @@ class Refusals(Base):
 
     def test_the_order_of_the_conditions(self):
         w = self.w
-        # two failures: the first in the order wins
         self.refuse("line-version", w.message(w.line(v="2", tree=w.t0)))
         self.refuse("tree-differs", w.message(w.line(tree=w.t0, result="fail")))
         self.refuse("not-pass", w.message(w.line(result="fail", run="gates")))
@@ -428,7 +416,6 @@ class Refusals(Base):
 
 class Policy(Base):
     def push(self, p1_files, head_files, **kw):
-        """A world whose develop holds the shipped list, a feature that changes the files of HEAD, and its merge."""
         w = World()
         self.addCleanup(w.close)
         d0 = w.d0
@@ -491,7 +478,7 @@ class Policy(Base):
     def test_a_list_that_is_not_a_regular_file_counts_as_missing(self):
         w = World(policy=None)
         self.addCleanup(w.close)
-        d0, _ = w.commit_on(w.d0, {POLICY + "/x": b"bash tests/run.sh -j 3\n"})   # a directory of that name
+        d0, _ = w.commit_on(w.d0, {POLICY + "/x": b"bash tests/run.sh -j 3\n"})
         f, tf = w.commit_on(d0, {"feature.txt": b"f\n"})
         w.d0, w.f, w.tf = d0, f, tf
         head = w.merge(w.message(), parents=[d0, f], tree=tf)
@@ -585,7 +572,7 @@ class Process(Base):
         self.verdict(res, "ok", tree=w.tf, subtest="a version suffix")
         for text in (res[0].stdout, res[0].stderr, res[1], res[2]):
             self.assertNotIn(suffix, text)
-        for field in (w.f, AT, SUITE_J3, ENV_ABC, "512"):         # nor any other field of the message
+        for field in (w.f, AT, SUITE_J3, ENV_ABC, "512"):
             self.assertNotIn(field, res[0].stdout + res[2])
 
     @staticmethod
@@ -652,7 +639,7 @@ class Process(Base):
                     break
                 rest += len(chunk)
         t.join()
-        self.assertEqual(size - rest, mod.MAX_STDERR + 1)          # not a byte more was taken from the pipe
+        self.assertEqual(size - rest, mod.MAX_STDERR + 1)
 
     def test_without_an_output_file_the_decision_is_unavailable_to_the_workflow(self):
         w = self.w
@@ -661,7 +648,7 @@ class Process(Base):
         self.assertEqual(p.returncode, 0)
         self.assertIn("proof: the decision was unavailable to the workflow", p.stdout)
         self.assertNotIn("the fast tier only runs", p.stdout + summary)
-        self.assertNotIn("the shards run", p.stdout + summary)         # it predicts no tier: another source may still select the fast tier
+        self.assertNotIn("the shards run", p.stdout + summary)
 
     def test_an_interrupted_write_never_leaves_proof_true_without_the_tree_and_the_reason(self):
         mod = self.module()
@@ -686,7 +673,7 @@ class Process(Base):
     def test_a_write_that_fails_at_the_close_stops_the_decision(self):
         w = self.w
         head = w.merge(w.message())
-        p, out, summary = w.run(head, env={"GITHUB_OUTPUT": "/dev/full"})        # opens, and every write fails
+        p, out, summary = w.run(head, env={"GITHUB_OUTPUT": "/dev/full"})
         self.assertEqual(p.returncode, 0)
         self.assertIn("cannot be written", p.stdout)
         self.assertNotIn("proof=true", p.stdout + out)

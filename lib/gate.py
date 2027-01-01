@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""qargi gate: the reference implementation of check-record/1, the exact-tree gate (spec revision 2 with the agreed changes of revision 3).
+"""qargi gate: the reference implementation of check-record/1, the exact-tree gate. "Spec" is its unpublished
+text; docs/flow/gate.md describes the rules.
 A gate runs the declared steps of a checks file on one exact tree, in a private clone and a sandbox, and writes a signed record of the result;
 the first failed step stops the run and a fail is final. bin/qargi execs this module (no wrapper process stays between the caller and the gate,
 so a signal or a kill reaches the gate itself).
@@ -14,8 +15,8 @@ The command line of spec section 13, which the conformance suite (tests/conforma
 There is no force, skip, retry, keep-going or override option (spec 1, R4): an unknown option is a usage error.
 
 Exit 0 pass (merged for merge), 1 any other verdict (fail, busy, none, invalid, refused, error, mismatch), 2 a usage or configuration error
-with nothing written and no status line; a gate stopped by SIGTERM, SIGINT or SIGHUP exits 128 + the signal with no status line and leaves
-its pending record, which a later run of the key turns into an interrupted fail. On exit 0 or 1 the last line of standard output is
+with nothing written and no status line; a gate stopped by SIGTERM, SIGINT or SIGHUP exits 128 + the signal, with no status line but one
+printed before (it holds); a later run makes a pending record an interrupted fail. On exit 0 or 1 the last line of standard output is
 `check-record/1 WORD tree=... base=... digest=... env=...` (`check-record/1 gc-subjects removed=N kept=M` for gc-subjects).
 
 Defaults of qargi (spec 5, 6.4, 9.1, 10.1): the ledger is --ledger, else GATE_LEDGER, else $QARGI_STATE/check-records; the key is --key, else
@@ -33,14 +34,14 @@ only, never a branch, a tag or a force; its outcome is reported on stderr and ne
 merge verb is lib/gate_merge.py (spec 12), which runs its gate phase through Gate below.
 
 The order of a run is spec 6.1, steps 1 to 14 (Gate.configure for 1 to 3, Gate.execute for 4 to 14). Each git command on the private
-clone runs with every GIT_* variable removed, GIT_CONFIG_GLOBAL=/dev/null, GIT_CONFIG_NOSYSTEM=1 and the -c settings of CLONE_CONFIG; each
+clone runs with every GIT_* variable removed, GIT_CONFIG_GLOBAL=/dev/null, GIT_CONFIG_NOSYSTEM=1, GIT_ATTR_NOSYSTEM=1 and the -c settings of CLONE_CONFIG; each
 on the real repository with every GIT_* variable removed and core.hooksPath=/dev/null. Every git command of the gate, of
 lib/check_record.py and of lib/gate_refs.py also has --no-replace-objects (git passes it on to the git processes it starts): a replace ref
 never makes git read another object for a commit, so the key, the subject and the trust set are those of the objects as stored. A
 repository with a graft file that is not empty (which changes the parents git reads, replace objects off or on) is refused with exit 2
-by every verb, as `feature finish` refuses it. A fresh clone is checked with the clean check of spec 6.5, never by the exit status of git
-checkout (which can report success for a blob it could not read). bwrap is started from this process's main thread (no thread is ever
-made), since its --die-with-parent follows the thread that started it. There is no step timeout (spec 14).
+by every verb, as `feature finish` refuses it. A fresh clone is checked as spec 6.5 says, never by the exit status of git
+checkout (0 even for a blob it could not read). bwrap is started from this process's main thread (no thread is ever
+made), since its --die-with-parent follows the thread that started it. No step timeout (spec 14).
 
 Switches (tests only): QARGI_GATE_TEST_NO_OVERLAY=1 makes the overlay probe of lib/gate_sandbox.py fail, so a profile with an overlay bind
 is refused with exit 2 (no other bind is used in its place); QARGI_BWRAP names the bwrap to run."""
@@ -56,6 +57,7 @@ import gate_sandbox as GS  # noqa: E402
 TOOL = 'qargi-gate'
 SUBJECT_PREFIX = 'refs/check-record/subject/'
 CLONE_SUBJECT = 'refs/check-record/subject'
+FETCH_BASE = 'fetch the base (git fetch --unshallow, or --deepen=1)'
 REAL_CONFIG = ['-c', 'core.hooksPath=/dev/null']
 CLONE_CONFIG = ['-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false', '-c', 'core.untrackedCache=false',
                 '-c', 'core.excludesFile=/dev/null', '-c', 'core.attributesFile=/dev/null', '-c', 'advice.detachedHead=false']
@@ -66,7 +68,7 @@ OPTS = {
             "--private-root"),
     "check": ("--repo", "--commit", "--checks", "--pin", "--ledger", "--trust", "--env", "--private-root"),
     "merge": ("--repo", "--into", "--from", "--checks", "--pin", "--ledger", "--key", "--trust", "--env", "--sandbox", "--profiles",
-              "--remote", "--private-root"),
+              "--remote", "--private-root", "--message-file"),
     "gc-subjects": ("--repo", "--ledger"),
     "key": ("--key",),
 }
@@ -76,13 +78,23 @@ REPEATABLE = ("--pin",)
 USAGE = ("usage: qargi gate run --repo DIR --commit REV --checks FILE [--pin FILE]... [--ledger DIR] [--key FILE] [--trust DIR] [--env ID]\n"
          "                      [--sandbox ID] [--profiles DIR] [--remote REMOTE] [--private-root DIR]\n"
          "       qargi gate check --repo DIR --commit REV --checks FILE [--pin FILE]... [--ledger DIR] [--trust DIR] [--env ID] [--private-root DIR]\n"
-         "       qargi gate merge --repo DIR --into BRANCH --from BRANCH --checks FILE [options of run] -- MERGER...\n"
+         "       qargi gate merge --repo DIR --into BRANCH --from BRANCH --checks FILE [--message-file FILE] [options of run] -- MERGER...\n"
          "       qargi gate gc-subjects --repo DIR [--ledger DIR]\n"
          "       qargi gate key [--key FILE]")
 
 
 class Usage(Exception):
     """Exit 2: the call or its configuration is invalid; nothing is written and no status line is printed."""
+
+
+class PathRefused(Usage):
+    """The call itself is right, only a PATH is not: the refusal says what to change and does not print the usage."""
+
+    def __init__(self, fault, remedy):
+        super().__init__('the PATH entry %s: the tree under test could supply the shell or a tool; %s' % (fault, remedy))
+
+
+CALLER_PATH = 'start the gate with a PATH without it (leave the virtual environment, or `env PATH=... qargi gate ...`)'
 
 
 class Stop(Exception):
@@ -115,19 +127,23 @@ def status(word, key=None):
 
 class Signals:
     """SIGTERM, SIGINT and SIGHUP raise Terminated in the main thread, except inside held(), which defers them to its end (a record, HEAD
-    or a ref is never left half written by the gate's own hand)."""
+    or a ref is never left half written by the gate's own hand). Once one has raised it, the later ones are ignored: they would cut off the
+    clean-up and change the exit status."""
 
     def __init__(self):
-        self.depth, self.got = 0, None
+        self.depth, self.got, self.stopping = 0, None, False
 
     def install(self):
         for s in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
             signal.signal(s, self._handler)
 
     def _handler(self, signum, frame):
+        if self.stopping:
+            return
         if self.depth:
             self.got = self.got or signum
             return
+        self.stopping = True
         raise Terminated(signum)
 
     @contextlib.contextmanager
@@ -138,7 +154,7 @@ class Signals:
         finally:
             self.depth -= 1
             if not self.depth and self.got:
-                got, self.got = self.got, None
+                got, self.got, self.stopping = self.got, None, True
                 raise Terminated(got)
 
 
@@ -172,13 +188,14 @@ def kill_children():
 
 def git(cwd, *args, clone=False, data=None):
     """git with an argument list, every GIT_* variable removed and --no-replace-objects (the objects as stored); on the private
-    clone also no global or system configuration and the -c settings of spec 6.2, on the real repository core.hooksPath=/dev/null.
+    clone also no global or system configuration or attributes and the -c settings of spec 6.2, on the real repository core.hooksPath=/dev/null.
     -> (exit status, stdout bytes, stderr text)."""
     env = {k: v for k, v in os.environ.items() if not k.startswith('GIT_')}
     env['LC_ALL'] = 'C'
     if clone:
         env['GIT_CONFIG_GLOBAL'] = '/dev/null'
         env['GIT_CONFIG_NOSYSTEM'] = '1'
+        env['GIT_ATTR_NOSYSTEM'] = '1'
     argv = ['git', '-C', cwd, '--no-replace-objects'] + (CLONE_CONFIG if clone else REAL_CONFIG) + list(args)
     try:
         p = subprocess.run(argv, input=data, stdin=None if data is not None else subprocess.DEVNULL, stdout=subprocess.PIPE,
@@ -196,9 +213,8 @@ def git_ok(cwd, *args, clone=False):
 
 
 class Repo:
-    """The real repository named by --repo (spec 2): its working tree (None when bare), its main working tree (main_top: the first entry of
-    git worktree list, beside the common git directory; None when the repository is bare; another directory than top when --repo is a
-    linked worktree), its common git directory, its object directory, and a read-only GitRepo of lib/check_record.py over it. Usage
+    """The real repository named by --repo (spec 2): its working tree (None when bare), its main working tree (main_top, None when the
+    repository is bare), every entry of `git worktree list` (worktrees, the main one first), its common git directory, its object directory, and a read-only GitRepo of lib/check_record.py over it. Usage
     (exit 2, nothing written) for a repository with a graft file that is not empty: a graft changes the parents git reads for a commit
     even with replace objects off, so the base and the trust set it would give are not the stored commit's."""
 
@@ -220,7 +236,7 @@ class Repo:
         rc, out, err = git(self.path, 'rev-parse', '--path-format=absolute', '--git-path', 'objects')
         self.objects = os.path.normpath(out.decode('utf-8', 'surrogateescape').strip()) if rc == 0 and out.strip() \
             else os.path.join(self.common, 'objects')
-        self.main_top = self._main_worktree()
+        self.main_top, self.worktrees = self._worktrees()
         self.source = self.top or self.common        # what the private clone is made from
         self.gr = CR.GitRepo(self.path)
         try:
@@ -232,18 +248,26 @@ class Repo:
                         'repository cannot be gated; remove the graft file (git replace --convert-graft-file turns it into replace '
                         'refs, which the gate does not follow)' % (path, graft))
 
-    def _main_worktree(self):
-        """The main working tree, from the first entry of `git worktree list --porcelain -z` (git's own answer: the directory the common
-        git directory lies in), or None when that entry is bare. Usage when it cannot be listed: a step's view must hide it (it is a
-        protected path wherever it lies), so the gate does not run without knowing it."""
+    def _worktrees(self):
+        """(the main working tree, every directory of the list), from `git worktree list --porcelain -z`. The first is the main
+        one, None when it is bare. Usage when they cannot be listed: a step's view must hide each, wherever it lies."""
         rc, out, err = git(self.path, 'worktree', 'list', '--porcelain', '-z')
         first = out.split(b'\0\0', 1)[0].split(b'\0') if rc == 0 else []
         if not first or not first[0].startswith(b'worktree ') or len(first[0]) <= len(b'worktree '):
             why = (err or 'exit status %d' % rc) if rc else 'no main worktree in the list'
             raise Usage('the worktrees of %s cannot be listed: %s' % (self.path, why))
-        if b'bare' in first[1:]:
-            return None
-        return os.path.normpath(os.fsdecode(first[0][len(b'worktree '):]))
+        paths = [os.path.normpath(os.fsdecode(f[len(b'worktree '):])) for f in out.split(b'\0') if f.startswith(b'worktree /')]
+        return None if b'bare' in first[1:] else paths[0], paths
+
+    def refuse_path(self, value, private_root, overlays=(), remedy=CALLER_PATH):
+        """PathRefused when an entry of VALUE, a PATH, lets the tree or a step name a program (gate_sandbox.path_fault)."""
+        places = [self.top, self.common, *self.worktrees], [os.path.join(private_root, CR.PRIVATE_PREFIX)]
+        fault = GS.path_fault(value, *places)
+        if fault:
+            raise PathRefused(fault, remedy)
+        fault = GS.path_fault(value, *places, overlays)
+        if fault:
+            raise PathRefused(fault, 'bind only the part of the cache that holds no programs')
 
     def commit(self, rev):
         c = self.gr.commit(rev) if rev and not rev.startswith('-') else None
@@ -290,18 +314,49 @@ def remote_fetch(repo, remote, tree):
         raise RemoteError(str(e) or e.__class__.__name__)
 
 
-def remote_push(repo, remote, ledger, tree, report=None):
+def remote_push(repo, remote, ledger, tree, report=None, judge=None):
     """Spec 9.3: push this ledger's records of TREE (ledger: a CR.Ledger, or its root directory) to REMOTE as a fast-forward of
     refs/check-record/1/<tree>, and no other ref -> gate_refs.PushResult. Never raises: a failed fetch, a conflict, a rejection or an
-    error of the push is reported through report (default: say) and returned, and the records stand in the ledger."""
+    error of the push is reported through report (default: say) and returned, and the records stand in the ledger. judge: as
+    gate_refs.push_records takes it; what it holds back is not reported."""
     report = report or say
     if not isinstance(ledger, CR.Ledger):
         ledger = CR.Ledger(ledger)
     try:
-        return GR.push_records(repo.path, remote, ledger, tree, report=report)
+        return GR.push_records(repo.path, remote, ledger, tree, report=report, judge=judge)
     except Exception as e:                 # push_records reports its own failures; anything else is a defect, and still not the verb's result
         report('refs/check-record/1/%s not pushed to %s: %s: %s' % (tree, remote, e.__class__.__name__, e))
         return GR.PushResult('failed', detail=str(e))
+
+
+def shows_fail(new):
+    """Is one of the records NEW ({mirror path: bytes}) a fail, or a pending record with no later record of its run, which CI counts as one?"""
+    for p in new:
+        d, name = p.rsplit('/', 1)
+        if name.endswith('.fail.json') or name.endswith('.pending.json') and \
+                not any('%s/%04d.%s.json' % (d, int(name[:4]) + 1, r) in new for r in CR.RESULTS):
+            return True
+    return False
+
+
+def ends_run(new, mirror, base, env):
+    """Is one of the records NEW the missing end of a run whose pending record is the last of its chain in MIRROR, under (BASE, any digest, ENV)?"""
+    for p in new:
+        b, d, e, principal, name = p.split('/')
+        if name.endswith('.json') and (b, e) == (base or 'root', env):
+            there, n = mirror.keys.get((b, d, e), {}).get(principal, {}), int(name[:4])
+            if '%04d.pending.json' % (n - 1) in there and not any('%04d.%s.json' % (n, r) in there for r in CR.RESULTS):
+                return True
+    return False
+
+
+def held(new):
+    n = sum(p.endswith('.json') for p in new)
+    return '%d record%s of this ledger held back' % (n, '' if n == 1 else 's')
+
+
+def listed(new):
+    return ''.join('\n  ' + p for p in sorted(new) if p.endswith('.json'))
 
 
 # ---- the clean check and the snapshot (spec 6.5, 6.6) -----------------------------------------------------------------------------------
@@ -449,6 +504,18 @@ def snapshot(clone):
 
 # ---- one run of a key (spec 6.1) ---------------------------------------------------------------------------------------------------------
 
+def private_clone(source, clone, commit):
+    """CLONE, a new clone of the repository at SOURCE that shares its objects, with COMMIT checked out detached. It has none of the caller's git
+    configuration, and its hooks do not run. Raises OSError. Also the clone of a task check (lib/task_check.py)."""
+    rc, _, err = git(os.path.dirname(clone), 'clone', '-q', '--shared', '--no-checkout', source, clone, clone=True)
+    if rc != 0:
+        raise OSError('the private clone cannot be made: %s' % (err or 'exit status %d' % rc))
+    git_ok(clone, 'update-ref', CLONE_SUBJECT, commit, clone=True)
+    rc, _, err = git(clone, 'checkout', '-q', '--detach', commit, clone=True)
+    if rc != 0:
+        raise OSError('the subject cannot be checked out in the private clone: %s' % (err or 'exit status %d' % rc))
+
+
 def _version():
     try:
         with open(os.path.join(os.path.dirname(HERE), 'VERSION')) as f:
@@ -489,7 +556,7 @@ class Gate:
     """One run of one key (spec 6.1): `run`, and the gate phase of `merge` (lib/gate_merge.py). configure(commit) makes the private copies
     and checks the configuration (steps 1 to 3; Usage is exit 2 with nothing written); execute() does steps 4 to 14 and returns the status
     word; close() removes what configure made when execute did not run. configure(base=O, tree=T) checks the same configuration with no
-    subject commit, O as the trusted revision: merge's step 1 (spec 12), before its preview commit exists; such a gate is closed, never
+    subject commit, O as the trusted revision: merge's step 1 (spec 12), before its merge commit exists; such a gate is closed, never
     executed. The refs merge keeps beside the run's subject ref (its preview ref) are never touched here."""
 
     def __init__(self, o, verb='run'):
@@ -499,13 +566,18 @@ class Gate:
         self.log_fd = None
         self.subject_ref = None
         self.pending_written = False
+        self.push = None               # of the records, after the last one: None, 'begun' or 'done' (its failure is reported then)
+        self.last_written = None      # the result of the final, aborted or interrupted record that this run wrote
+        self.guard = None      # of merge: called under the lock of the key, after the fetch -> why this run must not go on, or None
+        self.judge = None      # of merge: what a push asks after _judge's own rules
+        self.other = None      # the commit for whose sake _judge held the records back
 
     # -- steps 1 to 3 -------------------------------------------------------------------------------------------------------------------
 
     def configure(self, commit=None, base=None, tree=None):
         """Steps 1 to 3 on the subject COMMIT (default: --commit), whose first parent is the base and the trusted revision; or, given
         BASE and TREE and no commit, on the key (TREE, BASE) with BASE as the trusted revision and no subject (commit, fmt and parents
-        None). A tree that holds a gitlink is refused (refuse_gitlinks). Raises Usage, check_record.UsageError or gate_sandbox.Refused
+        None). A subject whose tree holds a gitlink is refused (refuse_gitlinks). Raises Usage, check_record.UsageError or gate_sandbox.Refused
         (exit 2); call close() then."""
         o = self.o
         self.repo = Repo(o['--repo'])
@@ -516,10 +588,15 @@ class Gate:
             self.commit = commit or self.repo.commit(o['--commit'])
             self.fmt, self.tree, self.parents = self.repo.subject(self.commit)
             self.base = self.parents[0] if self.parents else None
-        refuse_gitlinks(self.repo, self.tree)
+            refuse_gitlinks(self.repo, self.tree)
+            why = self.repo.gr.broken_trust(self.commit)
+            if why:
+                raise Usage('%s has a .check-record entry and no valid trust set (%s): CI accepts no commit on it. A commit that puts a valid '
+                            'set in place is gated with --trust DIR, where DIR holds that set (docs/flow/gate.md)' % (self.commit, why))
         self.ledger_root = os.path.abspath(o.get('--ledger') or default_ledger())
         root = CR.private_root(o.get('--private-root'))
-        self.private_root = root = CR.check_private_root(root, [self.ledger_root, self.repo.top, self.repo.main_top, self.repo.common])
+        self.private_root = root = CR.check_private_root(root, [self.ledger_root, self.repo.top, self.repo.common, *self.repo.worktrees])
+        self.repo.refuse_path(os.environ.get('PATH'), root)
         self.priv = CR.make_private(root, o['--checks'], o.get('--pin', []))
         # spec 6.1 step 3: the configuration
         self.keyfile = CR.key_path(o.get('--key'), default=default_key())
@@ -531,6 +608,8 @@ class Gate:
         elif self.base is None:
             raise Usage('%s is a root commit: its trust set needs --trust DIR (or CHECK_RECORD_TRUST)' % self.commit)
         else:
+            if self.repo.gr.commit(self.base) is None:
+                raise Usage('the base %s, which holds the trust set, is not in the repository: %s' % (self.base, FETCH_BASE))
             self.trust = self.repo.gr.trust(self.base)
         self.trust.require_signer(self.signer)
         self.env = o.get('--env') or 'none'
@@ -539,9 +618,11 @@ class Gate:
         self.profiles_dir = os.path.abspath(o.get('--profiles') or default_profiles())
         self.profile, _, self.profile_sha = GS.load_profile(o.get('--sandbox') or 'default', self.profiles_dir)
         self.trust.require_profile(self.profile['id'], self.profile_sha)
+        path = next((e['value'] for e in self.profile['env']['set'] if e['name'] == 'PATH'), os.environ.get('PATH'))
+        self.repo.refuse_path(path, root, GS.overlay_binds(self.profile), 'take it out of the PATH in env.set of the profile %s' % self.profile['id'])
         self.xdg = os.environ.get('XDG_RUNTIME_DIR') or None
         self.protected = GS.protected_paths(key_file=self.keyfile, ledger=self.ledger_root, profiles_dir=self.profiles_dir,
-                                            private_dir=self.priv.dir, repo_worktree=self.repo.top, main_worktree=self.repo.main_top,
+                                            private_dir=self.priv.dir, repo_worktree=self.repo.top, worktrees=self.repo.worktrees,
                                             common_git_dir=self.repo.common, xdg_runtime_dir=self.xdg, state_dirs=GS.qargi_state_dirs())
         GS.check_bind_paths(self.profile, os.environ.get('HOME'), self.protected, self.xdg or '')
         GS.check_binds_exist(self.profile)
@@ -550,11 +631,36 @@ class Gate:
         self.remote = o.get('--remote')
         if self.remote is not None:
             GR.check_remote(self.remote)         # a remote name, URL or path; anything else is a usage error (exit 2)
+            if d and self.base is not None:
+                self._listed_at_base()
         self.host, self.tool = _instance_id(), '%s/%s' % (TOOL, _version())
-        path = next((e['value'] for e in self.profile['env']['set'] if e['name'] == 'PATH'), os.environ.get('PATH'))
         self.shell_argv, self.shell = GS.shell(path)
         self.ledger = CR.Ledger(self.ledger_root)
         self.keydir = self.ledger.keydir(self.key)
+
+    def _listed_at_base(self):
+        """With --remote and a trust set of the caller's: Usage when the base has a valid set of its own that lacks the signer, the env or the
+        profile. CI judges by that one, and a record that it cannot verify blocks the tree on the remote. A base with no valid set is no
+        reason to stop a run: CI accepts nothing on it, and this is the way a set is repaired. A merge would run every check to be refused."""
+        if self.repo.gr.commit(self.base) is None:       # as in a shallow clone; gr.trust raises the same error for it as for a set that is not valid
+            raise Usage('with --remote and a trust set of your own, the base %s has to be in the repository, since CI reads its trust set: %s'
+                        % (self.base, FETCH_BASE))
+        try:
+            at_base = self.repo.gr.trust(self.base)
+        except CR.TrustError as e:
+            if self.verb == 'merge':
+                raise Usage('with --remote, the target %s has to hold a valid trust set (%s), whatever --trust or CHECK_RECORD_TRUST says: CI reads '
+                            'that set and would refuse the merge. Repair the set first' % (self.base, e))
+            return
+        try:
+            at_base.require_signer(self.signer)
+            at_base.require_env(self.env)
+            at_base.require_profile(self.profile['id'], self.profile_sha)
+        except CR.TrustError as e:
+            raise Usage('with --remote, the trust set of the base %s has to list the signer, the env and the profile too, whatever --trust or '
+                        'CHECK_RECORD_TRUST says: CI reads that set, and records that it cannot verify block the tree. %s' % (self.base, e))
+        finally:
+            at_base.close()
 
     # -- steps 4 to 14 ------------------------------------------------------------------------------------------------------------------
 
@@ -571,14 +677,78 @@ class Gate:
                                               'run is over' if self.pending_written else ''))
             word = 'error'
         self._finish()
-        # step 14: the push, after the run's last record (final, interrupted fail or aborted); its outcome never changes the word
-        if self.remote is not None and self.pushable:
-            res = remote_push(self.repo, self.remote, self.ledger, self.tree)
-            if not res.ok:
+        # step 14: the push, after the run's last record (final, interrupted fail or aborted); its outcome never changes the word. A merge
+        # pushes its pass itself, since the landing depends on that push.
+        if self.remote is not None and self.pushable and not (self.verb == 'merge' and word == 'pass'):
+            res = self.push_records()
+            if res.status == 'held':
+                say(res.detail)
+            elif not res.ok:
                 say('the records of %s were not pushed to %s (%s); they stand in the ledger' % (self.tree, self.remote, res.status))
         return word
 
     pushable = False
+
+    def push_records(self):
+        self.push = 'begun'
+        res = remote_push(self.repo, self.remote, self.ledger, self.tree, judge=self._judge)
+        self.push = 'done'
+        return res
+
+    def _judge(self, tip, joined, new):
+        """The judge of push_records. A fail or an unfinished run goes out before anything that can raise is asked. So does the end of a run that is
+        open on the ref: until it is there CI accepts nothing under (tree, base, env), so no record beside it can spoil anything. Else the records
+        stay when the ref names another commit there by now, unless this is a run on a merge commit that contains it and CI accepts it with them."""
+        self.other = None
+        if tip is None or shows_fail(new):
+            return None
+        ref = 'the record ref refs/check-record/1/%s of %s' % (self.tree, self.remote)
+        mirror = self.repo.gr.mirror(tip)
+        if ends_run(new, mirror, self.base, self.env):
+            return None
+        others = sorted(set(CR.mirror_subject_commits(mirror, self.base, self.env, ref, skip=True)) - {self.commit})
+        if others and self._ci_judges():
+            ci = self.repo.gr.ci(self.commit, self.key.digest, self.env, self.base, ref=joined)[0]
+            part = all(self.contains(c) for c in others)
+            if not ci.evidence and not (part and ci.accepted and self.verb == 'run'):
+                self.other = others[0]
+                return '%s: %s names the commit %s by now, and records of %s beside it %s%s' % (
+                    held(new), ref, others[0], self.commit, 'would make CI refuse it alone until the merge commit is on the server'
+                    if part and self.verb == 'merge' else 'could only make CI refuse both', listed(new))
+        return self.judge and self.judge(tip, joined, new)
+
+    def contains(self, commit):
+        """Is COMMIT in this repository and an ancestor of the subject? CI has it with the subject then."""
+        return self.repo.gr.commit(commit) is not None and (
+            commit in self.parents or git(self.repo.path, 'merge-base', '--is-ancestor', commit, self.commit)[0] == 0)
+
+    def _ci_judges(self):
+        """Does the base hold a valid trust set? Without one CI accepts nothing on it, so no push can spoil anything."""
+        if self.base is None:
+            return False
+        try:
+            self.repo.gr.trust(self.base).close()
+        except CR.TrustError:
+            return False
+        return True
+
+    def _other_commit(self):
+        """Why a run with --remote must write no record: one of another commit under (tree, base, env) is in the record ref or in the
+        ledger, or None. A commit that the subject contains is no reason, as the one of a branch in its merge commit. A record that cannot be read
+        is none either: this run neither makes it worse nor can repair it."""
+        key = self.key
+        ref = 'the record ref refs/check-record/1/%s of %s' % (self.tree, self.remote)
+        for where, found in ((ref, CR.mirror_subject_commits(self.fetched.mirror, key.base, key.env, ref, skip=True)),
+                             ('the ledger', CR.subject_commits(self.ledger, key.tree, key.base, key.env, skip=True))):
+            others = sorted(c for c in set(found) - {self.commit} if not self.contains(c))
+            if others:
+                return '%s has a record of the commit %s, not of %s, for the same tree, base and env (checks digest %s). CI looks for the commit of ' \
+                       'every record, so a record of %s could make it refuse both. Nothing is run, recorded or pushed. Go on with %s, or make a ' \
+                       'commit with another tree or on another base. How to check a commit before it lands, and the other ways on, are in ' \
+                       'docs/flow/gate.md, "When the source is up to date and was gated itself"%s' \
+                       % (where, others[0], self.commit, min(found[others[0]]), self.commit, others[0], '' if self.repo.gr.commit(others[0]) else
+                          '. This repository does not have %s: when it is part of %s, fetch it and call again' % (others[0], self.commit))
+        return None
 
     def _execute(self):
         key = self.key
@@ -597,6 +767,16 @@ class Gate:
             except RemoteError as e:
                 raise Stop('error', key, 'cannot fetch refs/check-record/1/%s from %s: %s' % (self.tree, self.remote, e))
             self.known = self.fetched.records
+            try:
+                merges = self.repo.gr.record_merges(self.fetched.tip) if self.fetched.tip else []
+            except CR.UsageError:              # a history that is cut is CI's to refuse
+                merges = []
+            if merges:
+                say('refs/check-record/1/%s of %s has a commit with more than one parent in its history (%s): no pass of this tree is accepted '
+                    'by CI while the ref is there' % (self.tree, self.remote, merges[0]))
+        why = self.guard and self.guard()
+        if why:
+            raise Stop('refused', key, why)
         # step 6: the verdict of the key
         res = CR.verify_key(self.ledger, key, self.trust, objects=self.repo.gr.subject, checks=self.priv, lock='free')
         if res.verdict == 'pass':
@@ -610,6 +790,10 @@ class Gate:
             return self._interrupted(res.last)
         if res.verdict != 'none':
             raise Stop('error', key, 'unexpected verdict %s' % res.verdict)
+        if self.remote is not None and self.guard is None:
+            why = self._other_commit()
+            if why:
+                raise Stop('refused', key, why)
         last = max(res.records, key=lambda r: r.seq) if res.records else None
         seq, prev = (0, None) if last is None else (last.seq + 1, last.sha)
         self.before = {r.name for r in res.records}
@@ -661,20 +845,17 @@ class Gate:
         if self.log_fd is not None:
             try:
                 os.write(self.log_fd, ('gate: %s\n' % text).encode('ascii', 'replace'))
-            except OSError:
-                pass
+            except OSError:   # the log takes no more: a full disk
+                try:
+                    say(text.encode('ascii', 'replace').decode())
+                except OSError:   # standard error takes no more either; the run still has its result to record
+                    pass
 
     def _make_clone(self):
         d = self.priv.dir
         self.clone = os.path.join(d, 'clone')
         self.home, self.tmp = os.path.join(d, 'home'), os.path.join(d, 'tmp')
-        rc, _, err = git(d, 'clone', '-q', '--shared', '--no-checkout', self.repo.source, self.clone, clone=True)
-        if rc != 0:
-            raise OSError('the private clone cannot be made: %s' % (err or 'exit status %d' % rc))
-        git_ok(self.clone, 'update-ref', CLONE_SUBJECT, self.commit, clone=True)
-        rc, _, err = git(self.clone, 'checkout', '-q', '--detach', self.commit, clone=True)
-        if rc != 0:
-            raise OSError('the subject cannot be checked out in the private clone: %s' % (err or 'exit status %d' % rc))
+        private_clone(self.repo.source, self.clone, self.commit)
         self.declared = self.priv.checks.ignored
         c = clean_check(self.clone, self.commit, self.tree, self.declared)
         if c.reason or c.count:
@@ -786,6 +967,7 @@ class Gate:
         try:
             with SIGNALS.held():
                 self.ledger.append(key, obj, self.signer, known=self.known)
+                self.last_written = result
         except CR.LedgerError as e:
             raise Stop('invalid', key, 'the ledger refuses the %s record: %s (the pending record stays and counts as a fail)' % (result, e))
         except Exception as e:
@@ -813,6 +995,7 @@ class Gate:
         try:
             with SIGNALS.held():
                 self.ledger.append(self.key, obj, self.signer, known=self.known)
+                self.last_written = 'aborted'
         except Exception as e:
             say('the aborted record cannot be written: %s (the pending record stays and counts as a fail once this run is over)' % e)
         return 'error'
@@ -826,6 +1009,7 @@ class Gate:
         try:
             with SIGNALS.held():
                 self.ledger.append(self.key, obj, self.signer, known=self.known)
+                self.last_written = 'fail'
                 self.pushable = True
         except CR.LedgerError as e:
             raise Stop('invalid', self.key, 'the ledger refuses the interrupted fail: %s' % e)
@@ -863,11 +1047,11 @@ class Gate:
             self.lock = None
 
     def abandon(self):
-        """After Terminated: every step process killed, the private directory removed; the pending record stays (a later run writes its
-        interrupted fail) and so does the subject ref that keeps its subject (gc-subjects removes it then). A subject ref with no pending
-        record names no run and is deleted."""
+        """After Terminated: every step process killed, the private directory removed; a pending record that is the last of the run stays (a
+        later run writes its interrupted fail) and so does the subject ref that keeps its subject (gc-subjects removes it then). Any other
+        subject ref is deleted."""
         kill_children()
-        if self.subject_ref and not self.pending_written:
+        if self.subject_ref and (self.last_written or not self.pending_written):
             self.repo.delete_ref(self.subject_ref, self.commit)
         if self.log_fd is not None:
             try:
@@ -910,27 +1094,60 @@ def parse(argv):
     for r in REQUIRED[verb]:
         if r not in o:
             raise Usage('%s needs %s' % (verb, r))
-    if verb == 'merge' and '{expect-tree}' not in tail:
-        raise Usage('the merger command after -- must hold the argument {expect-tree}')
+    if verb == 'merge':
+        if '{expect-tree}' in tail:
+            raise Usage('{expect-tree} is gone: the merger builds no merge any more, it moves the target from {expect-base} to {expect-commit}, the tested commit')
+        for want in ('{expect-commit}', '{expect-base}'):
+            if want not in tail:
+                raise Usage('the merger command after -- must hold the argument %s' % want)
     return verb, o, tail
+
+
+def name_others(repo, ledger, key, commit):
+    """After a pass: a line for each other commit that a record of the same tree, base and env names. The word stays."""
+    try:
+        others = sorted(set(CR.subject_commits(ledger, key.tree, key.base, key.env)) - {commit})
+    except (OSError, ValueError) as e:
+        return say('the commits that the records of this tree name cannot be read: %s' % e)
+    for c in others:
+        if repo.gr.commit(c) is not None and git(repo.path, 'merge-base', '--is-ancestor', c, commit)[0] == 0:
+            say('a record of this tree, base and env names the commit %s, which is part of %s: CI has to have both, so its clone must not be cut above %s'
+                % (c, commit, c))
+            continue
+        say('a record of this tree, base and env names the commit %s, not %s: CI accepts neither of them unless it finds %s' % (c, commit, c))
+
+
+def unpushed(g):
+    """What a run that a signal stopped says of the push of its last record, with --remote."""
+    if g.remote is None or g.push == 'done':
+        return ''
+    return '. The records of this tree %s to %s: the next run --remote that writes a record of this tree pushes them, for example %s' \
+           % ('may not have been pushed' if g.push else 'were not pushed', g.remote,
+              'the same call again' if g.last_written == 'aborted' else 'a passing one with another checks file')
 
 
 def verb_run(o):
     SIGNALS.install()
-    g = Gate(o)
+    g, printed = Gate(o), False
     try:
         try:
             g.configure()
-        except (Usage, CR.UsageError, GS.Refused) as e:
+        except (Usage, CR.UsageError, GS.Refused):
             g.close()
-            raise Usage(str(e))
+            raise
         word = g.execute()
+        if word == 'pass':
+            name_others(g.repo, g.ledger, g.key, g.commit)
+        with SIGNALS.held():
+            status(word, g.key)
+            printed = True
     except Terminated as t:
         g.abandon()
-        say('stopped by signal %d: %s' % (t.signum, 'the pending record stays, and a later run of the key writes its interrupted fail'
-                                          if g.pending_written else 'nothing was recorded'))
+        say('stopped by signal %d: %s' % (t.signum, 'the status line was printed before, and it holds' if printed
+                                          else 'the %s record is written, and a later run of the key goes by it%s' % (g.last_written, unpushed(g)) if g.last_written
+                                          else 'the pending record stays, and a later run of the key writes its interrupted fail' if g.pending_written
+                                          else 'nothing was recorded'))
         return 128 + t.signum
-    status(word, g.key)
     return 0 if word == 'pass' else 1
 
 
@@ -940,7 +1157,8 @@ def verb_check(o):
     _, tree, parents = repo.subject(commit)
     base = parents[0] if parents else None
     ledger_root = os.path.abspath(o.get('--ledger') or default_ledger())
-    root = CR.check_private_root(CR.private_root(o.get('--private-root')), [ledger_root, repo.top, repo.main_top, repo.common])
+    root = CR.check_private_root(CR.private_root(o.get('--private-root')), [ledger_root, repo.top, repo.common, *repo.worktrees])
+    repo.refuse_path(os.environ.get('PATH'), root)
     priv = CR.make_private(root, o['--checks'], o.get('--pin', []))
     try:
         d = CR.trust_dir(o.get('--trust'))
@@ -960,6 +1178,8 @@ def verb_check(o):
         for line in res.lines():
             if not line.startswith('ok ') and not line.startswith('verdict '):
                 say(line)
+    if res.verdict == 'pass':
+        name_others(repo, CR.Ledger(ledger_root), key, commit)
     status(res.verdict, key)
     return 0 if res.verdict == 'pass' else 1
 
@@ -1020,6 +1240,9 @@ def verb_merge(o, merger):
 def main(argv):
     try:
         verb, o, tail = parse(list(argv))
+        fault = GS.path_fault(os.environ.get('PATH'))        # before the first git or ssh-keygen, which are looked up there too
+        if fault:
+            raise PathRefused(fault, CALLER_PATH)
         if verb == 'run':
             return verb_run(o)
         if verb == 'check':
@@ -1029,9 +1252,12 @@ def main(argv):
         if verb == 'key':
             return verb_key(o)
         return verb_merge(o, tail)
+    except Terminated as t:            # outside the part of a verb that cleans up: nothing is made yet, or everything is done
+        return 128 + t.signum
     except (Usage, CR.UsageError, GS.Refused) as e:
         say(str(e))
-        sys.stderr.write(USAGE + '\n')
+        if not isinstance(e, PathRefused):
+            sys.stderr.write(USAGE + '\n')
         return 2
 
 

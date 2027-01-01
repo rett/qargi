@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
-"""Where qargi keeps its data: the resolver (lib/paths.py and lib/lib.sh), installed and dev runs, and
-the install record install.sh writes. Every run uses a temporary HOME; nothing here touches the real directories."""
-import hermetic  # noqa: F401  (first: scrubs the caller's environment)
+"""Where qargi keeps its data (lib/paths.py, lib/lib.sh, install.json); temporary HOME only. Run: python3 tests/test_home.py"""
+import hermetic  # first: scrubs the caller's environment
 import json, os, shutil, stat, subprocess, sys, tempfile, unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -62,7 +61,7 @@ class Base(unittest.TestCase):
 
     def snapshot(self, path):
         return sorted(os.path.relpath(os.path.join(d, n), path) for d, ds, fs in os.walk(path) for n in ds + fs
-                      if "__pycache__" not in d and n != "__pycache__")      # bytecode is ignored by version control, and absent when the tool is read-only
+                      if "__pycache__" not in d and n != "__pycache__")      # bytecode is ignored by git, and absent when the tool is read-only
 
 
 class Resolver(Base):
@@ -109,13 +108,11 @@ class DevRun(Base):
         self.assertEqual(self.where(self.inst), (self.live + "/config", self.live + "/state", False))
         self.assertEqual(self.where(self.dev), (self.dev + "/.qargi/config", self.dev + "/.qargi/state", True))
         self.assertEqual(self.where(self.inst, QARGI_HOME=self.live), (self.live + "/config", self.live + "/state", False))
-        # a record that names the tool through a link is still the same tool
         link = os.path.join(self.t, "link-to-installed")
         os.symlink(self.inst, link)
         self.install_record(link)
         self.assertEqual(self.where(self.inst)[2], False)
         self.assertEqual(self.where(self.dev)[2], True)
-        # and so is an invocation through a link
         bin_link = os.path.join(self.t, "qargi-link")
         os.symlink(os.path.join(self.inst, "bin", "qargi"), bin_link)
         r = self.run_([bin_link, "project", "list"])
@@ -151,7 +148,7 @@ class DevRun(Base):
         r = self.q(self.dev, "project", "list")
         self.assertEqual((r.returncode, r.stderr), (0, ""))
         self.assertFalse(os.path.exists(self.dev + "/.qargi"))
-        with open(self.live + "/config/install.json", "w") as f:       # a record that cannot be read is no record
+        with open(self.live + "/config/install.json", "w") as f:
             f.write("not json")
         self.assertEqual(self.where(self.dev)[2], False)
 
@@ -169,7 +166,7 @@ class DevRun(Base):
         for argv in (("help",), ("help", "dev"), ("version",), ("__complete", "project"), ("project", "--help"), ("hook", "tool-use")):
             r = self.run_([os.path.join(self.dev, "bin", "qargi"), *argv], input="{}")
             self.assertEqual(r.returncode, 0, argv)
-            # the banner is a line of its own on stderr; the text of `help dev` quotes it inside a sentence, wrapped to the width of the terminal
+            # `help dev` quotes the banner inside a wrapped sentence
             self.assertNotIn("qargi: dev run from", r.stderr, argv)
             self.assertEqual([l for l in r.stdout.splitlines() if l.startswith("qargi: dev run from")], [], argv)
         r = self.run_([os.path.join(self.dev, "bin", "qargi"), "__guard"], input=json.dumps({"tool_name": "Bash", "tool_input": {"command": "ls"}}))
@@ -226,17 +223,17 @@ class Install(Base):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertFalse(os.path.exists(self.live + "/config/install.json"))
 
-    def test_a_project_install_writes_only_its_manifest(self):
-        # the live location gets the project's install manifest of its runtime (install.d/project-N-RUNTIME.manifest) and the lock of the
-        # records, nothing else: no install.json, so no run turns into a dev run
+    def test_a_project_install_writes_only_its_records(self):
+        # no install.json in the live location, so no run turns into a dev run
         proj = os.path.join(self.t, "proj")
         os.makedirs(proj)
         r = self.install("--project", proj)
         self.assertEqual(r.returncode, 0, r.stderr)
         written = sorted(os.path.relpath(os.path.join(d, f), self.live) for d, _, fs in os.walk(self.live) for f in fs)
-        self.assertEqual(len(written), 2, written)
-        self.assertRegex(written[0], r"^config/install\.d/project-\d+-claude-code\.manifest$")
-        self.assertEqual(written[1], "config/install.lock")
+        records = [w for w in written if w != "config/install.d/.compiled"]     # written only where the checkout had no compiled files yet
+        self.assertEqual(len(records), 2, written)
+        self.assertRegex(records[0], r"^config/install\.d/project-\d+-claude-code\.manifest$")
+        self.assertEqual(records[1], "config/install.lock")
         self.assertEqual(self.where_installed(), False)
         self.assertEqual(self.install("--project", proj, "--uninstall").returncode, 0)
         for w in written:
@@ -265,8 +262,7 @@ class Install(Base):
 
 
 class RecordedToolRoot(Base):
-    """paths.installed_tool_root reads install.json once while it is unchanged (the guard asks it dozens of times in one call) and returns
-    what it always did: the real path of the recorded tool root, or None."""
+    """paths.installed_tool_root reads an unchanged install.json once: the guard asks dozens of times in one call."""
 
     def setUp(self):
         super().setUp()
@@ -309,30 +305,30 @@ class RecordedToolRoot(Base):
     def test_it_reads_the_record_once_and_returns_the_real_path(self):
         self.write({"tool_root": self.link})
         got, opened = self.reads()
-        self.assertEqual(got, [self.tool_dir] * 5)                   # the link is resolved, as before
+        self.assertEqual(got, [self.tool_dir] * 5)
         self.assertEqual(opened, 1)
-        self.assertEqual(self.reads(3), ([self.tool_dir] * 3, 0))     # nothing changed: not read again
+        self.assertEqual(self.reads(3), ([self.tool_dir] * 3, 0))
 
     def test_a_changed_removed_or_moved_record_is_seen_at_once(self):
-        self.assertEqual(self.reads(2), ([None, None], 0))            # no record
+        self.assertEqual(self.reads(2), ([None, None], 0))
         self.write({"tool_root": self.tool_dir})
         self.assertEqual(self.reads(2)[0], [self.tool_dir] * 2)
         other = os.path.join(self.t, "other")
         os.makedirs(other)
-        self.write({"tool_root": other})                              # rewritten in place (a different size)
+        self.write({"tool_root": other})
         self.assertEqual(self.reads(2)[0], [other] * 2)
-        self.write({"tool_root": self.tool_dir})                      # rewritten with the same size is a new mtime/ctime
+        self.write({"tool_root": self.tool_dir})                      # a rewrite of the same size still has a new mtime/ctime
         self.assertEqual(self.reads(2)[0], [self.tool_dir] * 2)
         os.remove(self.rec)
         self.assertEqual(self.reads(2), ([None, None], 0))
-        self.write("{not json")                                       # unreadable: None, and read again each time (nothing is kept for it)
+        self.write("{not json")                                       # unreadable: None, and nothing is cached for it
         self.assertEqual(self.reads(2), ([None, None], 2))
         self.write({"tool_root": ""})
         self.assertEqual(self.reads(1)[0], [None])
         self.write([1])
         self.assertEqual(self.reads(1)[0], [None])
         self.write({"tool_root": self.tool_dir})
-        moved = os.path.join(self.t, "conf2")                         # another configuration directory is another record
+        moved = os.path.join(self.t, "conf2")
         os.makedirs(moved)
         os.environ["QARGI_CONF"] = moved
         self.assertEqual(self.reads(2), ([None, None], 0))
@@ -340,7 +336,6 @@ class RecordedToolRoot(Base):
         self.assertEqual(self.reads(2)[0], [self.tool_dir] * 2)
 
     def test_what_follows_from_it_is_unchanged(self):
-        """dev_run compares the record with this checkout; a record for another checkout makes this one a dev run until it changes."""
         self.write({"tool_root": os.path.join(self.t, "elsewhere")})
         os.environ.pop("QARGI_CONF")
         os.environ["HOME"] = self.home

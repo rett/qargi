@@ -10,14 +10,20 @@
 # nothing changed, every time); one skills directory holds one runtime; a project takes both runtimes;
 # entries of yours in a skills directory stay byte- and inode-identical throughout. Scratch homes only. Run: tests/test_install_runtimes.sh
 set -u
+# PART (tests/suite.txt names each) is chain, legacy or rest; without it, all.
+PARTS="chain legacy rest"
+PART=${1:-all}
+[[ $PART =~ ^[a-z0-9-]+$ && " all $PARTS " == *" $PART "* ]] || { echo "usage: tests/test_install_runtimes.sh [all|${PARTS// /|}]" >&2; exit 2; }
+part() { [[ " $PARTS " == *" $1 "* ]] || { echo "unknown part $1 (PARTS: $PARTS)" >&2; exit 2; }; [ "$PART" = all ] || [ "$PART" = "$1" ]; }
 cd "$(dirname "$0")/.." || exit 1
 # shellcheck source=hermetic.sh
 . tests/hermetic.sh
 unset XDG_DATA_HOME
 ROOT=$PWD; T=$(mktemp -d); fail=0
-trap 'kill_bg; rm -rf "$T"; rm -rf "$HERMETIC"' EXIT
+trap 'kill_bg; rm -rf "$T" "$HERMETIC"' EXIT
 # shellcheck source=fixtures.sh
 . tests/fixtures.sh
+PATH=$(python3 -I tests/hermetic.py hide "$T/nocodex" codex) || exit 1   # a first install takes claude alone
 INSTALL="$ROOT/install.sh"
 NSKILLS=$(sed -n 's/^skills="\(.*\)"$/\1/p' "$INSTALL" | wc -w)
 
@@ -38,6 +44,9 @@ mine() {
 }
 yours() { inventory "$XS/.system" "$XS/synced" "$XS/other-skill"; }
 
+# a second tool: another source
+TL=$T/tool; copy_tool "$ROOT" "$TL"; cp "$ROOT/install.sh" "$TL/"; mkdir -p "$TL/completions" "$TL/man"; cp "$ROOT"/completions/* "$TL/completions/"; cp "$ROOT/man/qargi.1" "$TL/man/"
+if part chain; then
 # --- the first install: the lead skills of Claude Code, recorded in install.d
 fresh; mine; y0=$(yours)
 out=$(inst --user 2>&1); rc=$?
@@ -45,7 +54,7 @@ out=$(inst --user 2>&1); rc=$?
   && ok "install --user installs the lead skills of Claude Code and records them in install.d" || no "first install (rc=$rc): $out"
 
 # --- side by side
-out=$(inst --user --runtime codex 2>&1); rc=$?
+out=$(inst --user --runtime codex --verbose 2>&1); rc=$?
 { [ "$rc" = 0 ] && echo "$out" | grep -q "installed runtimes: claude-code, codex"; } && ok "install --user --runtime codex beside it, and says which runtimes are installed" || no "install codex: rc=$rc $out"
 shared=0; for p in "$H/.local/bin/qargi" "$H/.local/share/man/man1/qargi.1" "$H/.local/share/bash-completion/completions/qargi" "$H/.local/share/zsh/site-functions/_qargi" "$H/.config/fish/completions/qargi.fish"; do
   [ -L "$p" ] && shared=$((shared + 1))
@@ -122,7 +131,6 @@ out=$(inst --user --runtime codex 2>&1); rc=$?
 rm "$C/install.lock"; mv "$T/lock.saved" "$C/install.lock"
 
 # --- one source: the runtimes come from one tool, linked or copied alike
-TL=$T/tool; copy_tool "$ROOT" "$TL"; cp "$ROOT/install.sh" "$TL/"; mkdir -p "$TL/completions" "$TL/man"; cp "$ROOT"/completions/* "$TL/completions/"; cp "$ROOT/man/qargi.1" "$TL/man/"
 before=$(inventory "$H"); j0=$(cat "$C/install.json")
 out=$(env -u QARGI_CONF -u QARGI_HOME HOME="$H" XDG_CONFIG_HOME="$H/.config" bash "$TL/install.sh" --user --runtime codex 2>&1); rc=$?
 { [ "$rc" = 1 ] && echo "$out" | grep -q "the installed runtimes (claude-code, codex) come from $ROOT (link)" && echo "$out" | grep -q "without --runtime to move them all" \
@@ -160,6 +168,8 @@ out=$(inst --user --uninstall 2>&1); rc=$?
 left=$(find "$H" -mindepth 1 \( -path "$XS" -o -path "$H/.qargi" \) -prune -o -print | grep -v -x -e "$H/.codex" -e "$H/precious")
 [ "$(yours)" = "$y0" ] && [ -z "$left" ] && [ -z "$(find "$C" -maxdepth 1 -name 'install*')" ] && ok "only your entries (and qargi's data in ~/.qargi, no install record) are left in the home" || no "left: $left $(ls "$C")"
 
+fi
+if part legacy; then
 # --- an install.manifest and a project-N.manifest of 0.3.1 left in the config directory are never read, changed or removed: an install, a
 # refresh and an uninstall, a user one and a project one, say and do what they do on a host without them (the same runs on two homes, the
 # legacy files planted first in one; the output and what is left on disk are compared with the home path made the same)
@@ -173,7 +183,7 @@ run_seq() {   # run_seq PLANT: the output of the runs, then the files they left;
   echo mine > "$PP/.claude/skills/qargi-task/SKILL.md"
   { inst --user 2>&1; echo "rc=$?"; inst --project "$PP" 2>&1; echo "rc=$?"; inst --project "$PP" --force 2>&1; echo "rc=$?"; inst --user 2>&1; echo "rc=$?"
     inst --project "$PP" --uninstall 2>&1; echo "rc=$?"; inst --user --uninstall 2>&1; echo "rc=$?"; inst --user --uninstall 2>&1; echo "rc=$?"
-    (cd "$H" && find . -not -path './pp/.git' -not -path './pp/.git/*' | sort | sed "s#$key#KEY#g"); } | sed "s#$H#HOME#g"
+    (cd "$H" && find . -not -path './pp/.git' -not -path './pp/.git/*' | sort | sed "s#$key#KEY#g"); } | sed "s#install-kept/[0-9TZ]*-[0-9]*#install-kept/RUN#g; s#$H#HOME#g"
 }
 without=$(run_seq 0); with=$(run_seq 1)
 diff_out=$(diff <(echo "$without") <(echo "$with"))
@@ -184,6 +194,8 @@ fresh; mkdir -p "$C"; printf 'f\t/etc/passwd\n' > "$C/install.manifest"; l0=$(ca
 out=$(inst --user --uninstall 2>&1); rc=$?
 { [ "$rc" = 1 ] && echo "$out" | grep -q "no install manifest" && [ "$(cat "$C/install.manifest")" = "$l0" ]; } && ok "an uninstall with only the legacy file has no record to remove and leaves the file" || no "uninstall beside a legacy file only (rc=$rc): $out"
 
+fi
+if part rest; then
 # --- links nobody recorded; one skills directory per runtime; a link the user retargeted
 fresh; mkdir -p "$XS" "$H/.local/bin"
 ln -s "$T/elsewhere" "$XS/qargi-flow"
@@ -234,5 +246,6 @@ out=$(inst --project "$P" --uninstall --runtime codex 2>&1); rc=$?
   && ok "removing codex from it removes its links and its exclude lines only" || no "project uninstall codex (rc=$rc): $out $(cat "$X")"
 out=$(inst --project "$P" --uninstall 2>&1); rc=$?
 { [ "$rc" = 0 ] && [ ! -e "$P/.claude" ] && ! grep -q "qargi-" "$X" && [ ! -e "$H/.qargi" ]; } && ok "and the bare uninstall removes the rest, with the config directory it made" || no "project uninstall (rc=$rc): $out"
+fi
 
 [ "$fail" = 0 ] && echo "test_install_runtimes: all passed" || { echo "test_install_runtimes: FAILED"; exit 1; }

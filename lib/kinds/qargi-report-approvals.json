@@ -1,0 +1,120 @@
+{
+  "registry": 2,
+  "kind": "qargi-report-approvals",
+  "schema": 1,
+  "status": "draft",
+  "since": "0.3.24",
+  "stream": "stdout",
+  "verbs": ["report approvals --json"],
+  "about": "The counts that `qargi report approvals --json` takes from the audit log: per verb and project the lines with the owner's words, those of them that repeat earlier words, and the lines without words, and for feature finish the finishes without and with words and the time since the passing suite run. No word of the owner is in it, nor a hash of one. The log is a record that whoever writes it can add to, so the counts are no proof of consent and no verb decides from them. The verb exits 0 after it printed a complete document, also when there is no log (every count is then 0), 1 with one line on standard error when the log cannot be read, and 70 when the document fails the check of this registry file (nothing is printed).",
+  "writes": {
+    "report approvals --json": []
+  },
+  "forms": {"ignore": ["--days", "--project"], "precedence": []},
+  "history": [{"schema": 1, "since": "0.3.24", "change": "first draft"}],
+  "document": {
+    "type": "object",
+    "required": ["schema", "kind", "days", "since", "until", "project", "log", "rows", "no_project", "second_lines", "finishes", "candidates", "not_measured"],
+    "properties": {
+      "schema": {"const": 1},
+      "kind": {"const": "qargi-report-approvals"},
+      "days": {"type": "integer"},
+      "since": {"$ref": "#/$defs/time"},
+      "until": {"$ref": "#/$defs/time"},
+      "project": {"type": ["string", "null"], "description": "The project of --project; null: every project."},
+      "log": {
+        "type": "object",
+        "required": ["link", "lines", "damaged", "damaged_at", "starts", "not_read"],
+        "properties": {
+          "link": {"type": "boolean", "description": "The audit log is a link; the file it names was read."},
+          "lines": {"type": "integer", "description": "The lines of the whole log that are not blank."},
+          "damaged": {"type": "integer", "description": "How many of them cannot be read, and are in no count."},
+          "damaged_at": {"type": "array", "items": {"type": "integer"}, "x-ordered": true, "x-bound": true, "description": "The numbers of the first 20 of those."},
+          "starts": {"type": ["string", "null"], "description": "The time of the first line that can be read; when it is later than `since`, what came before is not in the counts."},
+          "not_read": {"type": "array", "items": {"type": "string", "x-text": true}, "description": "Files beside the log that look like rotated ones; they are not read."}
+        }
+      },
+      "rows": {
+        "type": "array",
+        "x-ordered": true,
+        "description": "By verb, then project.",
+        "items": {
+          "type": "object",
+          "required": ["verb", "project", "lines", "with_words", "repeated", "without_words"],
+          "properties": {
+            "verb": {"type": "string", "description": "The verb as the audit log names it (feature:finish). A verb can write several lines in one call."},
+            "project": {"type": ["string", "null"], "description": "The project the line names; null when its verb names none."},
+            "lines": {"type": "integer"},
+            "with_words": {"type": "integer"},
+            "repeated": {"type": "integer", "description": "Of those with words: the same words are in an earlier line of the whole log, a minute or more before."},
+            "without_words": {"type": "integer"}
+          }
+        }
+      },
+      "no_project": {"type": "integer", "description": "The lines in this time that name no project."},
+      "second_lines": {"type": "integer", "description": "The second lines of upgrades that did not go through; they are in no row."},
+      "finishes": {
+        "type": "array",
+        "description": "One for each project with a feature finish in this time.",
+        "items": {
+          "type": "object",
+          "required": ["project", "with_words", "without_words", "not_completed", "timed", "median_seconds", "longest_seconds", "no_suite_run", "asked"],
+          "properties": {
+            "project": {"type": ["string", "null"]},
+            "with_words": {"type": "integer", "description": "A finish begun with words and completed without them after an interruption is one of these."},
+            "without_words": {"type": "integer"},
+            "not_completed": {"type": "integer", "description": "The features whose finish was begun and has no line of its end."},
+            "timed": {"type": "integer", "description": "The finishes for which the passing suite run is in the history."},
+            "median_seconds": {"type": ["integer", "null"], "description": "From the passing suite run to the finish: at most this long waiting, since the reviews are in it. The nearest-rank 50th percentile."},
+            "longest_seconds": {"type": ["integer", "null"]},
+            "no_suite_run": {"type": "integer", "description": "The finishes without such a run."},
+            "asked": {
+              "type": "object",
+              "description": "What the finishes with words were asked for, from their lines.",
+              "required": ["unmet", "all_met", "no_sign_off", "without_review", "sign_off_unknown", "not_said"],
+              "properties": {
+                "unmet": {
+                  "type": "array",
+                  "x-ordered": true,
+                  "description": "The conditions of a finish without words that were not met, the most frequent first.",
+                  "items": {
+                    "type": "object",
+                    "required": ["condition", "finishes"],
+                    "properties": {
+                      "condition": {"type": "string", "description": "review, suite, skips, paths, rule, seat, checks, deploy, origin, data, tool, or unchecked when none could be read."},
+                      "finishes": {"type": "integer"}
+                    }
+                  }
+                },
+                "all_met": {"type": "integer", "description": "Finishes with words that needed none."},
+                "no_sign_off": {"type": "integer", "description": "Finishes with words whose head had no sign-off."},
+                "without_review": {"type": "integer", "description": "Finishes whose line says that the words were given for a finish without a review (feature finish --without-review)."},
+                "sign_off_unknown": {"type": "integer", "description": "Finishes with words whose line says what they were asked for and not whether the head had a sign-off: the conditions could not be read."},
+                "not_said": {"type": "integer", "description": "Finishes with words whose line does not say it: an older qargi, or an interrupted finish of one."}
+              }
+            }
+          }
+        }
+      },
+      "candidates": {
+        "type": "array",
+        "description": "Verbs with at least 5 repeats that are at least half of their lines with words, and that need words: candidates for a change of class. Nothing is changed.",
+        "items": {
+          "type": "object",
+          "required": ["verb", "with_words", "repeated", "class", "always"],
+          "properties": {
+            "verb": {"type": "string"},
+            "with_words": {"type": "integer"},
+            "repeated": {"type": "integer"},
+            "class": {"type": ["string", "null"], "description": "Its class in the class table; null when no row has this name."},
+            "always": {"type": "boolean", "description": "It is on the list of what is asked each time."}
+          }
+        }
+      },
+      "not_measured": {"type": "array", "items": {"type": "string", "x-text": true}}
+    },
+    "$defs": {
+      "time": {"type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"}
+    }
+  }
+}

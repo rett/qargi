@@ -1,164 +1,16 @@
 #!/usr/bin/env python3
 """Lead-owned lifecycle authority for prepared local runs.
 
-Store(run) selects the lead's root with paths.state(), never from RUN. The exact
-registry lifecycle:1 marker authorizes reads/transitions; absent means Legacy,
-even if a state directory happens to exist. init() is the sole exception: prepare
-must call it under the lock BEFORE publishing the registry marker. closed/cleaned
-remain registry authority; apply records remain the integration caller's concern.
-
-All transitions require an already exclusively locked fd 7 for this run. Shell
-lc_lock acquires it; Python callers can open_lock(), dup2 to 7, then flock EX|NB.
-No environment variable grants entry. Lock order: lifecycle, apply pid lock,
-short leaf locks. Children that need no authority MUST use close_fds=True (shell:
-7>&-), especially members, scrub/git and marshal background hold renewers.
-
-API (snapshots are bounded bytes, never filenames supplied by the member):
-  make_tmp(parent) -> TMP made and its evidence read and stamped in one step
-  init(refs, epoch=, base=, base_sha=, tmp=) -> initial state; exclusive creation;
-                 refuses (TmpReplaced) a TMP that is not the one make_tmp made
-  show() -> validated record, including hashes of every referenced snapshot
-  gate() -> baseline name/hash, epoch and strict/after-verify comparison phase
-  gate_pending(refs, epoch=, owner_pid=None) -> bounded, state-bound plan owned
-                 by this process, or a bounded ancestor before shell exec
-  begin(pending, refs) -> commit dispatch before accepted output mutation; consumes plan once
-  member(pid) -> record a newly spawned child/session leader (pid == pgid)
-  end(outcome) -> owner records completion after its member group is gone
-  reconcile() -> refuse live/unknown dispatch, mark a dead dispatch lost, retain
-                 stale saved copies; idempotent after interrupted begin/verify
-  prepare_save() -> retain the old copy, commit and return a fresh marker
-  verified(refs) -> commit verification AFTER installing the prepared copy
-  saved_copy() -> current verified saved path with the exact attempt marker
-  drop() -> after registry cleaned/drop commit; remove state, KEEP lock inode
-
-Gate comparison belongs to local.sh: compare against the baseline
-and phase returned by gate(), and only call gate_pending with an accepted lead
-snapshot. It does not prove a git comparison. begin attaches to the first unused
-attempt, otherwise opens a strict attempt whose epoch is the accepted gate time.
-Prepared refs/epoch/base SHA never change. Pending plans are not authority files.
-
-Records commit by fsync + atomic rename, mode 600 inside mode 700 directories.
-Snapshots are immutable; verified snapshots are hash named. Failure before record replacement
-leaves no new authority. Retention commits before dispatch. A rename interrupted before its record commit
-is recovered by reconcile. Directory fsync failure after atomic replacement is
-treated as committed, though persistence across power loss is not guaranteed.
-Under the lock, reconcile first, then call prepare_save before each save. Build
-the copy in a private temporary directory on the same filesystem, write its
-returned marker as mode 600, chmod the directory 700, and rename it to runs/ID.
-Only then verify and call verified(refs). Never use a member-provided marker.
-Interrupted retention is recovered by reconcile; retry drop after interrupted
-cleanup. Post-effect directory fsync failures warn without undoing the effect.
-Retention and verification history are bounded to 32 per attempt; base names
-are bounded to 1024 UTF-8 bytes without C0 controls or DEL; caller validates Git refs.
-Never infer verification from RUN, saved output, or an orphaned snapshot.
-The integration caller clears registry/RUN verification mirrors after begin's
-commit; reg_del is a leaf operation under this lock. It must use record snapshots
-for verification, including --saved, rather than saved/member-writable refs.
-Liveness covers the recorded Linux process group only, not escaped descendants;
-missing platform evidence is an error, not proof of death.
-
-CLI: COMMAND RUN; mutations consume one bounded JSON object on stdin (refs is a
-UTF-8 string). init: refs/epoch/base/base_sha, and tmp, the evidence make-tmp
-printed (init exits 3 when TMP is no longer that directory); gate-pending:
-refs/epoch; begin: pending/refs; member: pid; end: outcome; verified: refs.
-make-tmp: {parent} (a directory, or null for RUN/tmp) makes TMP and prints its
-evidence {path, inode, parent, generation}; tmp-drop: that evidence, removes TMP
-while it is still that directory and prints true, else false. check-tmp SCRATCH
-reads the proposed parent (JSON string or null) before RUN exists.
-CLI gate-pending defaults to its parent; in a pipeline/command substitution pass
-owner_pid=$$ explicitly in the JSON so the shell can exec the Python runtime
-which imports begin/member/end. Those owner-sensitive APIs must execute in the
-runner itself, not one-shot subprocesses with different process identities.
-lock-open is a shell-only handshake: prints /proc/PID/fd/N of a safely opened
-regular lock, then waits for one input byte so bash can duplicate that inode.
-lock-match checks fd identity; lock-check proves the inherited exclusive lock.
-clean-outputs (read-only, under the lock) names every generation of the run's output that cleanup deletes and that is
-still there. The live field locates the owned RUN for clone inspection even without OUT. The generations list names
-the live RUN/out (live), the copy of
-a save of verify that was cut off while it copied (staged: the owned save.stage/out, which the gate of clean, ready-clean,
-leaves for clean to inventory and clean_begin recovers), the saved copy of verify (saved) and the retained copies of
-earlier attempts (a<n>.saved.<k>), each where cleanup has put it (with an intent, RUN only while it is the directory the
-intent owns, at its name or at its tombstone; the saved copy and the retained copies from their tombstones until
-clean_finish has removed them, in phase deleting too). local clean keeps the side
-files of all of them before it records its intent, and the intent carries what it did: clean-begin RUN --kept-stdin and
-clean-discard RUN --kept-stdin take {"kept": {label: digest}, "files": [[name, sha256], ...]} on standard input (the
-digest local.sh takes of what a generation held of the files it kept, and each name below runs-kept/ID that holds a file it
-kept with the sha256 of its bytes, or null; no input is none; without --kept-stdin nothing is read and none is recorded)
-and record them as kept and kept_files, with the decision to discard or not as discard. A clean that finds an intent
-keeps again whatever the digests do not show was kept: a plain one is never finished as a discard, and a discard is
-finished as one only when the command that resumes it says so too. When the digests show it all, a kept file that is no
-longer in runs-kept as kept_files records it is kept again, by the decision of the intent. An intent that predates these two fields has neither (discard null,
-kept null): everything is kept again, by the decision of the command that resumes it.
-Errors exit 1 with qargi: diagnostics; successful JSON goes to stdout.
-
-Directory identities: work.json, ID.clean.json and save-stage.json name a directory by device and inode, and by fs (fs_identity). btrfs gives a new
-device number at each mount, so clean_pending, clean_check, recover_stage and a launch first pass what they read through _remounted, which brings a
-proven directory to the numbers of this mount in memory; every later comparison stays strict. An older reader refuses the key fs.
-
-Outcome receipt: clean_begin, after every check and before it commits the
-cleanup intent, writes <state>/attempts/.receipts/ID.PREPARED.json (mode 600
-in a mode 700 directory), which no clean removes. PREPARED is prepared.identity
-(32 hex digits), so a run id that prepare hands out again never meets the
-receipt of its earlier use; the receipts of one run id are ID.*.json. It is
-one canonical JSON object of at most MAX_RECEIPT (16384) bytes with exactly
-these keys; a fact that is not recorded, or not of its expected form, is null,
-never guessed:
-  version       1
-  run           the run id (never its path)
-  slug, role, class  from the lead registry row (slug, ability, class)
-  base          {branch, commit}: the prepared base name and base commit
-  final_commit  tip of a built or done private apply record, else null
-  requested     {model, effort}: model_id and effort of prepared.request; a
-                per-dispatch override is not in private state and not shown
-  observed      {model, effort}: RESERVED, both null today (no caller passes
-                the runtime's observed identity to this module yet). The key
-                and its shape belong to version 1: filling it later needs no
-                version bump, and a reader takes null as "not recorded"
-  attempts     [{n, outcome, started, ended}] from each dispatch (null
-                without one); TRUNCATED to the most recent
-                MAX_RECEIPT_ATTEMPTS (64), oldest dropped, never refused
-  attempt_count the number of attempts made, including dropped ones
-  verification  {state: verified|unverified, at}: the current attempt
-  apply         done|built (private apply record), closed (registry), none
-  done          {status: DONE|BLOCKED, exit_code}, and
-  skips, deviations  gates with result "not run" and length of deviations:
-                claims of out/manifest.json in the current verified saved
-                generation only; RUN is never read
-  disposition   cleaned (ordinary clean) | discarded (explicit discard)
-Readers branch on disposition, never on the key set or on version alone:
-"cleaned" and "discarded" carry every key above; any other value (today
-"discarded, no receipt", written in the receipt's place with version and run
-only) carries just what its writer could record.
-No path, credential, environment value, task text or report text is copied.
-A document over the byte limit refuses; the attempt cap keeps it under it.
-It is written whole: a temporary name, fsync, then a hard link under the
-final name, which never replaces, and removal of the temporary name. Its
-bytes are a function of recorded state alone (no clock), so a repeated
-clean_begin finds equal bytes and writes nothing.
-The receipt is PROVISIONAL until the cleanup intent is committed and final
-from then on. clean_begin runs only under the run lock and after clean_check
-proved that no intent is pending, so a receipt it finds under this prepared
-identity was left by a clean interrupted between receipt and intent: when its
-bytes differ (the run was dispatched, verified or applied again, or the clean
-became a discard) it is replaced whole with atomic() (fsync, os.replace).
-Once the intent is committed nothing rewrites it: resumption of an
-interrupted clean starts after the intent and never calls clean_begin, and
-the state that carries this prepared identity is removed by that clean.
-What stands under the receipt's name and is not a bounded plain private file
-(a link, another mode or owner) is never replaced: that is a refusal.
-An ordinary clean that cannot write the receipt refuses before the intent,
-with nothing removed. Explicit discard goes on: it tries to record {version,
-run, disposition "discarded, no receipt"} in the receipt's place and says on
-stderr what it did. Legacy runs have no lifecycle state: their clean keeps
-its documented behaviour and gets no receipt. No command reads receipts yet
-and nothing removes them.
-"""
+Every transition needs fd 7 exclusively locked for this run (shell lc_lock; Python open_lock, dup2 to 7, flock EX|NB). Lock order: lifecycle, apply
+pid lock, short leaf locks. Children that need no authority must not inherit fd 7 (close_fds=True, 7>&-). Never trust RUN: members write it.
+CLI: COMMAND RUN, for a command with input one bounded JSON object on stdin; exit 1 refused, 2 a member's run, 3 TMP replaced (init), 4 report patches (clean)."""
 import calendar
 import contextlib
 import ctypes
 import fcntl
 import hashlib
 import json
+import math
 import os
 import re
 import secrets
@@ -179,38 +31,38 @@ import provider
 from procenv import now, clean_path
 
 MAX_RECORD = 256 * 1024
-DISPATCH_HEADROOM = 1024
+DISPATCH_HEADROOM = 2048    # what end may still add to a dispatch that begin committed
 MAX_REFS = 1024 * 1024
 MAX_REGISTRY = 8 * 1024 * 1024
 MAX_ATTEMPTS = 256
 MAX_SAVED = 32
 MAX_VERIFICATIONS = 32
 MAX_EPOCH = 253402300799
-MAX_RECEIPT = 16 * 1024
+MAX_RECEIPT = 80 * 1024    # the worst case of version 2 is 73869 bytes (48 attempts, every bound at its maximum); tests/test_attempts.py measures it
 KEPT_LABEL = re.compile(r"live|staged|saved|a[0-9]{1,3}\.saved\.[0-9]{1,3}")
 KEPT_DIGEST = re.compile(r"[0-9a-f]{64}")
-MAX_RECEIPT_ATTEMPTS = 64
+MAX_RECEIPT_ATTEMPTS = 48
 MAX_MANIFEST = 1024 * 1024
-TMP_TOKEN = ".qargi-generation"    # the file prepare leaves in the run's TMP: the generation of that directory (work.json records its value)
-RECEIPT_VERSION = 1
+TMP_TOKEN = ".qargi-generation"    # the file in the run's TMP whose value work.json records
+RECEIPT_VERSION = 2
 NO_RECEIPT = "discarded, no receipt"
 NOFOLLOW = os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK
 
 
 class Refuse(Exception):
-    """No trusted transition is possible."""
+    pass
 
 
 class Legacy(Refuse):
-    """Registry explicitly has no lifecycle marker; no automatic adoption."""
+    """The registry row has no lifecycle marker: it is never adopted."""
 
 
 class ReadOnlyPatches(Refuse):
-    """Signal clean-report-patches to local clean (internal exit 4)."""
+    """Internal exit 4, read by local clean."""
 
 
 class TmpReplaced(Refuse):
-    """The TMP at initialization is not the directory make_tmp made for the run (the CLI exits 3)."""
+    """The CLI exits 3."""
 
 
 def need(ok, message):
@@ -252,7 +104,7 @@ def decode(data):
 
 
 def validate_clean_product(product):
-    """Ordinary write cleanup can outlive both its saved marker and apply record."""
+    """The marker can be null: write cleanup can outlive both its saved marker and its apply record."""
     shape(product, "apply closed mail marker source")
     need(product["marker"] is None or (type(product["marker"]) is str and KEPT_DIGEST.fullmatch(product["marker"])),
          "invalid cleanup marker evidence")
@@ -274,7 +126,6 @@ def validate_clean_product(product):
 
 
 def kept_map(value):
-    """A record of what clean kept ({generation label: digest}), or None; anything else is refused."""
     need(value is None or (type(value) is dict and all(
         type(k) is str and KEPT_LABEL.fullmatch(k) and type(v) is str and KEPT_DIGEST.fullmatch(v) for k, v in value.items())),
         "invalid record of what was kept")
@@ -282,7 +133,6 @@ def kept_map(value):
 
 
 def kept_files(value):
-    """A record of the names below runs-kept/<run id> that hold what clean kept ([[name, sha256], ...]), or None; anything else is refused."""
     need(value is None or (type(value) is list and all(
         type(e) is list and len(e) == 2 and type(e[0]) is str and type(e[1]) is str and KEPT_DIGEST.fullmatch(e[1])
         and 0 < len(e[0]) <= 4096 and "\0" not in e[0] and not any(p in ("", ".", "..") for p in e[0].split("/")) for e in value)),
@@ -295,15 +145,105 @@ def shape(value, keys):
 
 
 def checkout_names(value):
-    """The skill names a checkout commits under .agents/skills (member_skills.checkout_skills): a sorted list of unique one-line names, bounded."""
     need(type(value) is list and 1 <= len(value) <= 4096
          and all(isinstance(n, str) and 0 < len(n.encode("utf-8", "replace")) <= 255 and not re.search(r"[\x00-\x1f\x7f,]", n) for n in value)
          and value == sorted(set(value)), "invalid checkout skill names")
 
 
+# Attempt facts: optional keys of a dispatch, written only by Store.begin and Store.end in the in-process runner, never through the CLI. Absent means not
+# recorded. The functions that make them never raise: nothing a member prints may make end refuse.
+MAX_SECONDS = 10_000_000
+MAX_EVENTS = 10 ** 9
+MAX_TOKENS = 2 ** 53 - 1
+MAX_TOKEN_FIELDS = 8
+STREAM_TEXT = re.compile(r"[\x20-\x7e]{1,80}")
+FACT_RUNTIME = re.compile(r"[a-z][a-z0-9-]{0,40}")
+FACT_EFFORT = re.compile(r"[a-z]{1,16}")
+FACT_FIELD = re.compile(r"[A-Za-z][A-Za-z0-9_.-]{0,39}")   # a definition's own field name, which the schema leaves free
+FACT_PIN = re.compile(r"[0-9][0-9A-Za-z.+-]{0,63}")      # the form of dispatch.qualify.client_version (lib/provider.py QUALIFIED_VERSION)
+USAGE_UNKNOWN = ("unreadable", "changed", "out-of-range")
+
+
+def stream_text(value):
+    """Text from a member's stream, or None when it is not 1 to 80 printable ASCII characters. Never raises."""
+    return value if type(value) is str and STREAM_TEXT.fullmatch(value) else None
+
+
+def _form(value, pattern):
+    return value if type(value) is str and pattern.fullmatch(value) else None
+
+
+def launched_fact(runtime, model, effort, usage_rule, asks_version=False, pin=None, usage_model=False):
+    """A value out of its form becomes None, so begin never refuses the runner's own fact."""
+    return {"runtime": _form(runtime, FACT_RUNTIME), "model": stream_text(model), "effort": _form(effort, FACT_EFFORT),
+            "usage_rule": usage_rule is True, "usage_model": (usage_model is True) if usage_rule is True else None,
+            "client": {"version": None, "pin": _form(pin, FACT_PIN)} if asks_version is True else None}
+
+
+def check_launched(value):
+    shape(value, "runtime model effort usage_rule usage_model client")
+    need(value["runtime"] is None or _form(value["runtime"], FACT_RUNTIME) is not None, "invalid launched runtime")
+    need(value["model"] is None or stream_text(value["model"]) is not None, "invalid launched model")
+    need(value["effort"] is None or _form(value["effort"], FACT_EFFORT) is not None, "invalid launched effort")
+    need(type(value["usage_rule"]) is bool, "invalid launched usage rule")
+    need(type(value["usage_model"]) is bool if value["usage_rule"] else value["usage_model"] is None, "invalid launched usage model")
+    client = value["client"]
+    if client is not None:
+        shape(client, "version pin")
+        need(client["version"] is None or stream_text(client["version"]) is not None, "invalid launched client version")
+        need(client["pin"] is None or _form(client["pin"], FACT_PIN) is not None, "invalid launched client pin")
+
+
+def seconds_fact(value):
+    """None for anything that is not a finite number. Never raises."""
+    if type(value) is int:
+        return min(max(value, 0), MAX_SECONDS)
+    if type(value) is float and math.isfinite(value):
+        return int(min(max(value, 0.0), float(MAX_SECONDS)))
+    return None
+
+
+def usage_fact(u, forged):
+    """The usage fact of what local_run.read_usage returned, or of anything else. Never raises, and always passes check_usage.
+forged true: the transcript no longer matches the runner's copy."""
+    try:
+        if forged is True:
+            return {"unknown": "changed"}
+        if type(u) is not dict or type(u.get("tokens")) is not dict or type(u.get("events")) is not int:
+            return {"unknown": "unreadable"}
+        if not 0 <= u["events"] <= MAX_EVENTS:
+            return {"unknown": "out-of-range"}
+        tokens, cut = {}, u.get("note") is not None
+        for name, n in u["tokens"].items():
+            if type(name) is not str or not FACT_FIELD.fullmatch(name) or type(n) is not int:
+                cut = True
+                continue
+            if not 0 <= n <= MAX_TOKENS:
+                return {"unknown": "out-of-range"}
+            if len(tokens) == MAX_TOKEN_FIELDS:
+                cut = True
+                continue
+            tokens[name] = n
+        return {"events": u["events"], "tokens": tokens, "model": stream_text(u.get("model")), "cut": cut}
+    except Exception:  # a member's output never makes the fact fail
+        return {"unknown": "unreadable"}
+
+
+def check_usage(value):
+    need(type(value) is dict, "invalid attempt usage")
+    if set(value) == {"unknown"}:
+        need(type(value["unknown"]) is str and value["unknown"] in USAGE_UNKNOWN, "invalid attempt usage")
+        return
+    shape(value, "events tokens model cut")
+    tokens = value["tokens"]
+    need(integer(value["events"], 0, MAX_EVENTS) and type(tokens) is dict and len(tokens) <= MAX_TOKEN_FIELDS
+         and all(_form(k, FACT_FIELD) is not None and integer(n, 0, MAX_TOKENS) for k, n in tokens.items())
+         and (value["model"] is None or stream_text(value["model"]) is not None) and type(value["cut"]) is bool, "invalid attempt usage")
+
+
 def stamp(value):
     need(isinstance(value, str) and re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", value, flags=re.ASCII), "invalid timestamp")
-    # strptime accepts some non-calendar values (leap seconds); schema uses UTC seconds.
+    # strptime accepts some non-calendar values (leap seconds)
     import datetime
     try:
         datetime.datetime.strptime(value, "%Y-%m-%dT%H:%M:%SZ")
@@ -323,12 +263,7 @@ PRESERVE = "preserve RUN and TMP and inspect the registry"
 
 
 def path_spellings(path, links):
-    """Reserve the registered spelling and its target, even below missing parents.
-
-    Python 3.11 lacks realpath(ALLOW_MISSING). Follow links component by
-    component so only ENOENT is tolerated, including in a link's target.
-    Keep intermediate link names too: removing one breaks the registration.
-    """
+    """Every name on the way to path, link names included: removing one breaks the registration. An early Python 3.11 lacks realpath(ALLOW_MISSING)."""
     if not isinstance(path, str) or not path.startswith("/") or re.search(r"[\x00-\x1f\x7f]", path):
         raise ValueError("invalid registered path")
     names = {os.path.normpath("/" + path.lstrip("/"))}
@@ -363,7 +298,7 @@ def path_spellings(path, links):
 
 
 def registered_paths(row):
-    """Possible removal roots, and every name another cleanup must preserve."""
+    """(removal roots, every name another cleanup must preserve)."""
     links = set()
     paths = path_spellings(row["run"], links)
     if "tmpdir" in row:
@@ -381,7 +316,7 @@ def ancestors(path):
 
 
 def removal_roots(paths):
-    """Shell cleanup may name a relative path. Resolve only its parent."""
+    """Shell cleanup may name a relative path; only its parent is resolved."""
     roots = set()
     for path in paths:
         if not os.path.isabs(path):
@@ -414,8 +349,7 @@ def check_removal(fd, roots, owner=None, *, publication=False):
             if own:
                 need(row["run"] == owner and not found, "ambiguous cleanup owner")
                 found = True
-                # Only cleanup can remove its own work. Publication must
-                # still prove ownership and protect both registered paths.
+                # only cleanup can remove its own work; publication must still protect both registered paths
                 if not publication:
                     continue
             cleaned = row.get("cleaned")
@@ -443,8 +377,7 @@ def private(st, mode):
 
 
 def subvolume(fd):
-    """(uuid, creation time in ns) of the btrfs subvolume the open directory fd is in, or None: another file system, or a kernel that does not say.
-    BTRFS_IOC_GET_SUBVOL_INFO needs no privilege. A snapshot is another subvolume, with a uuid and a creation time of its own."""
+    """None on another file system or a kernel that does not say. A snapshot has a uuid and creation time of its own."""
     try:
         info = fcntl.ioctl(fd, 0x81F8943C, bytes(504))
     except OSError:
@@ -454,14 +387,10 @@ def subvolume(fd):
 
 
 def fs_identity(fd):
-    """[file system, subvolume, birth] of the open directory fd: what a record holds beside device and inode, since btrfs gives a new device number at
-    each mount. File system: f_fsid of statvfs in hex, None for 0 (the file system has none). Subvolume: the uuid of the btrfs subvolume, None elsewhere;
-    only with one is the identity stable across mounts AND apart from every snapshot (ext4 repeats f_fsid in a volume snapshot, xfs derives it from
-    the device number, tmpfs makes a new one at each mount, overlay may pass on that of a layer), so only with one can a changed device number be
-    accepted. Birth: the creation time of the directory in ns, which no call sets, None when the file system does not say; it tells a directory from a
-    later one that was given its inode number."""
+    """[file system, subvolume, birth] of an open directory: btrfs gives a new device number at each mount, so device and inode are not enough.
+Only with a btrfs subvolume uuid is the identity stable across mounts and apart from every snapshot, so only then may a changed device number pass."""
     fsid, sub, born = os.statvfs(fd).f_fsid, subvolume(fd), None
-    with contextlib.suppress(AttributeError):            # statx: a C library without it says nothing
+    with contextlib.suppress(AttributeError):            # a C library without statx
         buf = ctypes.create_string_buffer(256)
         if ctypes.CDLL(None).statx(fd, b"", 0x1000, 0x800, buf) == 0 and struct.unpack_from("=I", buf)[0] & 0x800:   # AT_EMPTY_PATH, STATX_BTIME
             seconds, ns = struct.unpack_from("=qI", buf, 80)
@@ -470,7 +399,7 @@ def fs_identity(fd):
 
 
 def fs_record(value):
-    """Refuse a recorded fs_identity that is malformed; None (a record from before it, or nothing that could be read) is allowed."""
+    """None is allowed: a record without it, or nothing could be read."""
     need(value is None or (type(value) is list and len(value) == 3
          and all(v is None or (type(v) is str and re.fullmatch(p, v)) for v, p in zip(value, (r"[0-9a-f]{16}", r"[0-9a-f]{32}")))
          and (value[2] is None or type(value[2]) is int)), "invalid file system identity")
@@ -478,12 +407,41 @@ def fs_record(value):
 
 
 def boot_time():
-    """When this host started, in seconds; 0 when it cannot be read, so that no record counts as older than the boot."""
+    """0 when unreadable, so that no record counts as older than the boot."""
     try:
         with open("/proc/stat", "rb") as stream:
             return next((int(line.split()[1]) for line in stream if line.startswith(b"btime ")), 0)
     except (OSError, ValueError, IndexError):
         return 0
+
+
+def open_dirs(parent, name):
+    """Give their owner back the right to write in the directories of a tree that goes: rm cannot empty a read-only one. By descriptor, so that no link is
+    followed, and not into another filesystem, as rm --one-file-system. What cannot be changed is left for rm to report."""
+    def enter(at, entry, device):
+        try:
+            held = os.open(entry, os.O_PATH | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=at)
+        except OSError:
+            return
+        try:
+            st = os.fstat(held)
+            if st.st_uid != os.getuid() or (device is not None and st.st_dev != device):
+                return
+            if st.st_mode & 0o700 != 0o700:
+                os.chmod("/proc/self/fd/%d" % held, stat.S_IMODE(st.st_mode) | 0o700)
+            fd = os.open(".", os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC, dir_fd=held)
+            try:
+                with os.scandir(fd) as entries:
+                    below = [e.name for e in entries if e.is_dir(follow_symlinks=False)]
+                for n in below:
+                    enter(fd, n, st.st_dev)
+            finally:
+                os.close(fd)
+        except (OSError, RecursionError):
+            pass
+        finally:
+            os.close(held)
+    enter(parent, name, None)
 
 
 def sync_dir(fd, effect):
@@ -493,11 +451,11 @@ def sync_dir(fd, effect):
         try:
             print("qargi: lifecycle: warning: %s committed; directory fsync failed: %s" % (effect, e), file=sys.stderr)
         except OSError:
-            pass  # The filesystem effect already committed, even if stderr is broken.
+            pass  # the effect is committed, even if stderr is broken
 
 
 def directory(path, create=False, tighten=False, private_leaf=True):
-    """Anchor every component with O_NOFOLLOW; never mkdir through a symlink."""
+    """Every component is opened with O_NOFOLLOW; never mkdir through a symlink."""
     path = canonical(path)
     fd = os.open("/", os.O_RDONLY | os.O_DIRECTORY | NOFOLLOW)
     try:
@@ -539,8 +497,7 @@ def read_at(fd, name, limit, mode=None):
 
 
 def atomic(fd, name, data, tmp=None):
-    """Replace name whole. tmp names the temporary file when its owner can
-    recognise and remove what a dead writer left under that name."""
+    """tmp names the temporary file when its owner can recognise and remove what a dead writer left."""
     tmp = tmp or ".write." + uuid.uuid4().hex
     f = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | NOFOLLOW, 0o600, dir_fd=fd)
     try:
@@ -558,8 +515,7 @@ def atomic(fd, name, data, tmp=None):
 
 
 def process(pid, _again=True):
-    """Linux stat identity, ppid and pgid, or None for a proven absent pid. A stat that does not parse (a process that exits while it is read gives a short or empty
-    read) is read once more: the second read proves the pid absent, or is the answer; a second bad read is a refusal."""
+    """None only for a proven absent pid. A process that exits while its stat is read gives a short read, so a bad one is read once more."""
     need(integer(pid, 1, 2**31 - 1) and sys.platform.startswith("linux"), "unknown process liveness")
     try:
         with open("/proc/%d/stat" % pid, "rb") as stream:
@@ -603,8 +559,7 @@ def group_alive(pgid):
                     return True
     except OSError as e:
         raise Refuse("unknown process group liveness") from e
-    # A listed member may fork, then exit before its stat is read. Even a
-    # zombie-only sample cannot establish that this addressable group is empty.
+    # a listed member may fork and exit before its stat is read: even a zombie-only sample does not prove the group empty
     try:
         os.killpg(pgid, 0)
     except ProcessLookupError:
@@ -637,7 +592,7 @@ def identity(value):
 
 
 def check_allocation(scratch, parent):
-    """New allocations only. Recovery and cleanup use the recorded evidence."""
+    """New allocations only: recovery and cleanup use the recorded evidence."""
     import member_sandbox as sandbox
     canonical(scratch)
     if parent is not None:
@@ -648,11 +603,28 @@ def check_allocation(scratch, parent):
         raise Refuse(str(e)) from e
 
 
+def registry_row(data, run_id, run):
+    """The row, or None. Refuses an oversized line, an unparseable line that holds the id, a second line with it, and the id under another path."""
+    found = None
+    for line in data.splitlines():
+        need(len(line) <= MAX_RECORD, "oversized registry line")
+        try:
+            row = decode(line)
+        except Refuse:
+            need(run_id.encode() not in line, "ambiguous malformed registry line")
+            continue
+        if type(row) is not dict or not isinstance(row.get("run"), str):
+            need(run_id.encode() not in line, "ambiguous malformed registry line")
+            continue
+        if os.path.basename(row["run"]) == run_id:
+            need(row["run"] == run and found is None, "ambiguous lifecycle run id in registry")
+            found = row
+    return found
+
+
 class Store:
     def __init__(self, run, *, cleanup=False):
-        # Recovery selects private authority by the recorded name, even if that
-        # name now holds a replacement symlink. Filesystem effects still require
-        # anchored parent and object identities; normal callers reject aliases.
+        # cleanup selects authority by the recorded name, even if that name now holds a replacement symlink
         self.run = canonical(os.fspath(run), follow=not cleanup)
         self.id = os.path.basename(self.run)
         need(re.fullmatch(r"qargi\.[A-Za-z0-9]{6}", self.id), "invalid lifecycle run id")
@@ -662,10 +634,10 @@ class Store:
         self.lock_path = self.area + "/.locks/" + self.id + ".lock"
         self.clean_name = self.id + ".clean.json"
         self.receipts = self.area + "/.receipts"
-        self._unfound = []   # RUN and TMP that this cleanup counts as removed only because a reboot later they are not found (_clean_commit says so)
+        self._unfound = []   # RUN and TMP counted as removed only because they are not found after a reboot
 
     def open_lock(self):
-        """Create only private directories and a permanent, nontruncated lock."""
+        """The lock file is permanent and never truncated."""
         root = directory(self.root, True)
         os.close(root)
         area = directory(self.area, True)
@@ -700,8 +672,7 @@ class Store:
         self.lock_match()
         probe = self.open_lock()
         try:
-            # A different open description must NOT acquire even a shared lock.
-            # Then our own fd must accept EX|NB: another holder cannot pass this.
+            # another open file must not get even a shared lock, then our own fd must accept EX|NB: another holder cannot pass both
             try:
                 fcntl.flock(probe, fcntl.LOCK_SH | fcntl.LOCK_NB)
             except BlockingIOError:
@@ -740,21 +711,7 @@ class Store:
             except FileNotFoundError:
                 need(not require_file, "registry file is missing")
                 return None
-        found = None
-        for line in data.splitlines():
-            need(len(line) <= MAX_RECORD, "oversized registry line")
-            try:
-                row = decode(line)
-            except Refuse:
-                need(self.id.encode() not in line, "ambiguous malformed registry line")
-                continue
-            if type(row) is not dict or not isinstance(row.get("run"), str):
-                need(self.id.encode() not in line, "ambiguous malformed registry line")
-                continue
-            if os.path.basename(row["run"]) == self.id:
-                need(row["run"] == self.run and found is None, "ambiguous lifecycle run id in registry")
-                found = row
-        return found
+        return registry_row(data, self.id, self.run)
 
     def authority(self, active=False, *, cleanup=False):
         try:
@@ -832,7 +789,7 @@ class Store:
                     os.close(saved)
             d = a["dispatch"]
             if d is not None:
-                optional = ("report_scan", "report_scan_required")
+                optional = ("report_scan", "report_scan_required", "launched", "seconds", "usage")
                 shape(d, "started runner member ended outcome" + "".join(
                     " " + k for k in optional if type(d) is dict and k in d))
                 if "report_scan_required" in d:
@@ -857,6 +814,17 @@ class Store:
                          "ended dispatch has no member evidence")
                 else:
                     need(d["outcome"] is None, "unfinished dispatch has outcome")
+                # seconds, usage and the client's version come only from end, with a member
+                ended = d["ended"] is not None and d["member"] is not None and d["outcome"] in ("ok", "failed", "cancelled")
+                launched = d.get("launched")
+                if launched is not None or "launched" in d:
+                    check_launched(launched)
+                    need(launched["client"] is None or launched["client"]["version"] is None or ended, "launched client version before end")
+                if "seconds" in d:
+                    need(ended and integer(d["seconds"], 0, MAX_SECONDS), "invalid attempt seconds")
+                if "usage" in d:
+                    need(ended and launched is not None and launched["usage_rule"], "attempt usage without a usage rule or an ended member")
+                    check_usage(d["usage"])
             need(type(a["history"]) is list and len(a["history"]) <= MAX_VERIFICATIONS, "invalid verification history")
             for v in a["history"] + ([a["verified"]] if a["verified"] is not None else []):
                 shape(v, "at snapshot sha256 nonce")
@@ -877,7 +845,6 @@ class Store:
         return self.show_registered(self.authority())
 
     def show_registered(self, row):
-        """Read-only observation from an already loaded registry snapshot."""
         need(row.get("run") == self.run and type(row.get("lifecycle")) is int and row["lifecycle"] == 1,
              "unsupported registry lifecycle marker")
         need(not os.path.lexists(self.area + "/" + self.clean_name), "cleanup in progress; rerun local clean")
@@ -890,7 +857,7 @@ class Store:
                      and "request" in record["prepared"], "prepared command request is missing or unsupported; re-prepare")
             if "request" in record["prepared"]:
                 request = record["prepared"]["request"]
-                # the registry line names the run's runtime, which the request binds; a line without the key (none was recorded) is not compared. model and model_confirmed are display fields, not inputs to request validation.
+                # a line without the runtime key is not compared; model and model_confirmed are display fields
                 need(all(row.get(k) == request[v] for k, v in (
                     ("project", "project"), ("ability", "role"), ("class", "class"), ("profile", "profile")) + ((("runtime", "runtime"),) if "runtime" in row else ())),
                      "prepared command request disagrees with lead registry; re-prepare")
@@ -928,8 +895,7 @@ class Store:
                     gate="strict", dispatch=None, verified=None, history=[], saved=[], superseded_at=None, save_nonce=None)
 
     def _tmp_place(self, tmpdir, follow=True):
-        """Refuse a TMP path that is not one prepare makes: RUN/tmp, or a qargi-run.XXXXXX directory under /dev/shm or QARGI_RUN_TMP
-        (follow false: what is at the path now is not resolved, so a link there is left to the identity check to name)."""
+        """follow=False leaves a link at the path for the identity check to name."""
         canonical(tmpdir, follow=follow)
         parent, name = os.path.split(tmpdir)
         allowed = [os.path.realpath(p) for p in ('/dev/shm', os.environ.get('QARGI_RUN_TMP')) if p]
@@ -938,13 +904,8 @@ class Store:
              'TMP is outside prepare locations')
 
     def make_tmp(self, parent=None):
-        """Make the run's TMP and return its evidence {path, inode, parent, generation}, read in the one step that makes it: a new
-        qargi-run.XXXXXX directory in parent (/dev/shm or QARGI_RUN_TMP, resolved), or RUN/tmp when parent is None; mode 700, made
-        and opened through the descriptor of its parent without following a link, its identity read from those two descriptors, and
-        the generation token written into the directory just opened. init compares the directory it finds with this evidence, so a
-        directory put in TMP's place between the two is refused rather than adopted. On a failure nothing made here is left.
-        prepare hands the evidence on through jq, which may hold a number as a double (jq before 1.7, or built without decNumber) and then
-        rounds an integer above 2^53: a creation time in ns does not survive that, so fs is not in the evidence and init reads it itself."""
+        """Make the run's TMP and return its evidence, read from the descriptors that made it; init refuses another directory put in its place.
+fs is not in the evidence: jq may round an integer above 2^53, and a creation time in ns does not survive that."""
         excluded, historical = check_allocation(os.path.dirname(self.run), parent)
         need(not any(paths_doc.below(p, self.run) for p in historical),
              "new RUN contains a historical scratch parent")
@@ -978,7 +939,7 @@ class Store:
                 fd = os.open(name, os.O_RDONLY | os.O_DIRECTORY | NOFOLLOW, dir_fd=pfd)
                 st = os.fstat(fd)
                 need(stat.S_ISDIR(st.st_mode) and st.st_uid == os.geteuid(), 'TMP is not lead-owned')
-                os.fchmod(fd, 0o700)                     # what mktemp -d and mkdir -m 700 made, whatever the umask
+                os.fchmod(fd, 0o700)                     # whatever the umask
                 need(not os.listdir(fd), 'TMP was not empty when it was made')
                 token = self._stamp_generation(fd)
                 return dict(path=parent + '/' + name, inode=[st.st_dev, st.st_ino], parent=[pst.st_dev, pst.st_ino], generation=token)
@@ -996,7 +957,6 @@ class Store:
             os.close(pfd)
 
     def _tmp_evidence(self, tmp):
-        """Refuse evidence of make_tmp that is malformed or names a path prepare does not make."""
         shape(tmp, 'path inode parent generation')
         self._tmp_place(tmp['path'], follow=False)
         canonical(os.path.dirname(tmp['path']))
@@ -1006,9 +966,7 @@ class Store:
         need(type(tmp['generation']) is str and re.fullmatch(r'[0-9a-f]{32}', tmp['generation']), 'invalid TMP generation')
 
     def _tmp_unchanged(self, tmp):
-        """Refuse (TmpReplaced) when the directory at TMP's path is not the one make_tmp made: the same device and inode in the same
-        parent, lead-owned with mode 700, holding the token it wrote. Returns the fs_identity of that directory, read from the descriptor
-        these checks were made on."""
+        """Refuse (TmpReplaced) unless TMP is still the directory make_tmp made. Returns its fs_identity, read from the descriptor the checks used."""
         path = tmp['path']
         try:
             fd, now_ = self.open_work(path)
@@ -1031,9 +989,7 @@ class Store:
             os.close(fd)
 
     def drop_tmp(self, tmp):
-        """Remove the TMP make_tmp made when prepare cannot record the run, only while it is still that directory: its token, then the
-        directory itself, which rmdir removes only when empty. True when it is gone, False when it is left (it is another directory, a
-        link, or holds more than the token)."""
+        """Only while it is still make_tmp's directory. False when it is left."""
         self._tmp_evidence(tmp)
         try:
             self._tmp_unchanged(tmp)
@@ -1063,9 +1019,7 @@ class Store:
             os.close(pfd)
 
     def init(self, refs, *, epoch, base, base_sha, tmp=None, request=None, skills_digest=None, checkout_skills=None):
-        """SKILLS_DIGEST is the digest of the managed-skill selection prepare wrote the task block from (member_skills.prepared), None when it
-        selected none: the freeze refuses another. CHECKOUT_SKILLS are the skill names the clone commits under .agents/skills at the base,
-        recorded when there are any (dispatch.json repeats them)."""
+        """skills_digest: the selection prepare wrote the task block from, None for none; the freeze refuses another."""
         self.require_lock()
         need(skills_digest is None or (request is not None and isinstance(skills_digest, str) and re.fullmatch(r"[0-9a-f]{64}", skills_digest)),
              "invalid member skill selection digest")
@@ -1077,7 +1031,7 @@ class Store:
              and not os.path.lexists(self.path + ".clean"), "leftover cleanup ownership exists")
         area = directory(self.area)
         try:
-            os.mkdir(self.id, 0o700, dir_fd=area)  # exclusive; never take over an orphan
+            os.mkdir(self.id, 0o700, dir_fd=area)  # exclusive: never take over an orphan
             try:
                 sha = self._refs("prepared.refs", refs)
                 record = dict(schema=1, run=self.run, prepared=dict(epoch=epoch, at=now(), base=base,
@@ -1097,7 +1051,7 @@ class Store:
                 work = dict(run=self._work_identity(self.run), tmp=None)
                 work['run']['fs'] = self._dir_fs(self.run)
                 if tmp is not None:
-                    # the evidence make_tmp read when it made TMP: the directory there now must be that one, never adopted as found
+                    # never adopt the directory as found
                     self._tmp_evidence(tmp)
                     fs = self._tmp_unchanged(tmp)
                     work['tmp'] = dict({k: tmp[k] for k in ('path', 'inode', 'parent', 'generation')}, fs=fs)
@@ -1115,7 +1069,7 @@ class Store:
             os.close(area)
 
     def gate_pending(self, refs, *, epoch, owner_pid=None):
-        """Read-only plan; caller must first accept refs using its git gate."""
+        """Read-only; the caller must first accept refs with its git gate."""
         self.require_lock()
         self.authority(True)
         record = self.show()
@@ -1126,12 +1080,7 @@ class Store:
                     refs_sha256=digest(refs), current=record["current"])
 
     def gate(self, *, closed=False):
-        """Use only under lock; read named bytes from this lead-owned store.
-
-        Integration must use the verified snapshot for after-verify comparisons,
-        and the original attempt baseline for strict comparisons. New attempts
-        always return to strict. This method performs no git operation.
-        """
+        """Read-only, under the lock. Compare after-verify against the verified snapshot, strict against the attempt baseline; no git comparison is made here."""
         self.require_lock()
         self.authority(not closed)
         record = self.show()
@@ -1141,10 +1090,11 @@ class Store:
         return dict(baseline=v["snapshot"] if v else a["baseline"],
                     sha256=v["sha256"] if v else a["baseline_sha256"], epoch=a["epoch"],
                     phase="after-verify" if v else "strict",
+                    member_ended=a["dispatch"] is not None and a["dispatch"]["ended"] is not None,   # also False when no dispatch was recorded
                     opens_new=v is not None or a["dispatch"] is not None)
 
-    def begin(self, pending, refs, *, report_scan_required=None):
-        """Commit before any accepted output mutation, including report rotation."""
+    def begin(self, pending, refs, *, report_scan_required=None, launched=None):
+        """Commits the dispatch: call it before any accepted output is changed, report rotation included. launched: from the in-process runner only."""
         self.require_lock()
         self.authority(True)
         record = self.show()
@@ -1152,6 +1102,10 @@ class Store:
         identity(pending["owner"])
         need(integer(pending["current"]), "invalid pending attempt")
         need(type(refs) is bytes and len(refs) <= MAX_REFS, "invalid begin snapshot")
+        if launched is not None:
+            check_launched(launched)
+            need(launched["client"] is None or launched["client"]["version"] is None, "launched client version before end")
+            launched = json.loads(json.dumps(launched))
         need(pending == self.gate_pending(refs, epoch=pending["epoch"]), "stale or wrong-owner lifecycle pending plan")
         self._recover_retained(record)
         self._retain(record, force=True)
@@ -1169,6 +1123,8 @@ class Store:
         a["dispatch"] = dict(started=now(), runner=owner(), member=None, ended=None, outcome=None)
         if report_scan_required is not None:
             a["dispatch"]["report_scan_required"] = report_scan_required
+        if launched is not None:
+            a["dispatch"]["launched"] = launched
         a["save_nonce"] = None
         need(len(encode(record)) + DISPATCH_HEADROOM <= MAX_RECORD, "lifecycle record has insufficient dispatch headroom")
         self._commit(record)
@@ -1191,7 +1147,8 @@ class Store:
         self._commit(record)
         return record
 
-    def end(self, outcome, scan=None):
+    def end(self, outcome, scan=None, facts=None):
+        """facts: from the in-process runner only; they never make end refuse (it commits without them instead)."""
         self.require_lock()
         self.authority(True)
         record = self.show()
@@ -1204,8 +1161,42 @@ class Store:
         if scan is not None:
             d["report_scan"] = scan
         d.update(ended=now(), outcome=outcome)
-        self._commit(record)
+        added = d["member"] is not None and self._add_facts(d, facts)
+        try:
+            self._commit(record)
+        except Refuse:
+            if not added:
+                raise
+            self._drop_facts(d)
+            self._commit(record)
         return record
+
+    @staticmethod
+    def _add_facts(d, facts):
+        """True when anything was added. Never raises."""
+        if type(facts) is not dict:
+            return False
+        try:
+            launched, added = d.get("launched"), False
+            seconds = seconds_fact(facts.get("seconds"))
+            if seconds is not None:
+                d["seconds"], added = seconds, True
+            if launched is not None and launched["usage_rule"] and "usage" in facts:
+                d["usage"], added = usage_fact(facts["usage"], facts.get("forged")), True
+            if launched is not None and launched["client"] is not None:
+                launched["client"]["version"] = stream_text(facts.get("client_version"))
+                added = added or launched["client"]["version"] is not None
+            return added
+        except Exception:  # a fact never makes end refuse
+            Store._drop_facts(d)
+            return False
+
+    @staticmethod
+    def _drop_facts(d):
+        d.pop("seconds", None)
+        d.pop("usage", None)
+        if d.get("launched") is not None and d["launched"]["client"] is not None:
+            d["launched"]["client"]["version"] = None
 
     @staticmethod
     def _quiescent(attempt):
@@ -1281,8 +1272,7 @@ class Store:
         self._commit(record)
 
     def reconcile(self, stage=True):
-        """stage=False leaves an interrupted save's staging (save.stage) where it is: clean inventories what it holds first, and clean_begin
-        recovers it."""
+        """stage=False leaves an interrupted save's staging for clean to inventory before clean_begin recovers it."""
         self.require_lock()
         self.authority(True)
         record = self.show()
@@ -1301,7 +1291,7 @@ class Store:
         return record
 
     def recover_stage(self, *, cleanup=None):
-        """Only the locked Python owner writes staging; it has no copy child."""
+        """Staging has no other writer than the locked Python owner."""
         self.require_lock()
         record = self.show()
         with self._removal_guard(*cleanup) if cleanup else contextlib.nullcontext():
@@ -1324,7 +1314,7 @@ class Store:
             try:
                 child = directory(self.path + "/save.stage")
             except FileNotFoundError:
-                child = None  # Already published, or a completed interrupted deletion.
+                child = None  # already published, or a completed interrupted deletion
             if child is not None:
                 try:
                     st = os.fstat(child)
@@ -1355,12 +1345,7 @@ class Store:
         return self.path + "/save.stage"
 
     def prepare_save(self):
-        """Retain any installed copy and issue a fresh, lead-owned marker.
-
-        Call under fd 7 after reconcile and before creating the replacement.
-        The returned ASCII string is the complete marker file content. A failed
-        save or verification cannot make the previous verification authorize it.
-        """
+        """Retain any installed copy and return the content of a fresh marker file. Call after reconcile and before creating the replacement."""
         self.require_lock()
         self.authority(True)
         record = self.show()
@@ -1428,12 +1413,8 @@ class Store:
             os.close(fd)
 
     def _remounted(self, item, tomb, recorded, born_by, devices, proof, lost=None):
-        """Bring the identity ITEM (path, inode, perhaps parent, fs, phase) to the device numbers of this mount, in memory, when the directory at its
-        path (or at TOMB, where cleanup put it) is shown to be the recorded one though its file system was mounted again. Without a remount nothing
-        changes and the strict comparisons that follow decide as ever; they decide after a remount too, now with the numbers of this mount. Anything
-        less than all of the evidence is a refusal that says what differs. RECORDED (seconds) is when the record was made, BORN_BY (ns) the
-        latest creation time it allows, DEVICES the old and new numbers of the record so far, PROOF(fd, in_place) says what in the
-        directory disagrees with the lead's private state (only asked for a record without fs), LOST why that state proves nothing at all."""
+        """Bring item to the device numbers of this mount, in memory, when its directory is proven to be the recorded one after a remount; less than all of the
+evidence is a refusal. recorded is in seconds, born_by in ns; proof is asked only for a record without fs; lost: why the private state proves nothing."""
         parent, name = os.path.split(item['path'])
         try:
             pfd = directory(parent, private_leaf=False)
@@ -1447,18 +1428,18 @@ class Store:
             staged = tomb is not None and self._work_entry(pfd, tomb) is not None
             if not staged and (item.get('phase', 'source') != 'source' or self._work_entry(pfd, name) is None):
                 if before and 'phase' in item and pst.st_ino == item['parent'][1]:
-                    item['phase'] = 'removed'            # a cleanup the reboot cut off, and neither name is there (TMP on a tmpfs): nothing is left to delete
+                    item['phase'] = 'removed'            # a cleanup the reboot cut off, with neither name there (TMP on a tmpfs)
                     self._unfound.append(item['path'])
                 return
-            with contextlib.suppress(OSError):           # a link or a file: never the recorded directory
+            with contextlib.suppress(OSError):           # a link or a file is never the recorded directory
                 fd = os.open(tomb if staged else name, os.O_RDONLY | os.O_DIRECTORY | NOFOLLOW, dir_fd=pfd)
             st = os.fstat(pfd if fd is None else fd)
             was, live, olds = item.get('fs'), fs_identity(pfd if fd is None else fd), [item[k] for k in ('inode', 'parent') if k in item]
             same = all(old[0] == now_.st_dev for old, now_ in zip(olds, (st, pst)))
             found = fd is not None and all(old[1] == now_.st_ino for old, now_ in zip(olds, (st, pst)))
             late = found and live[2] is not None and live[2] > born_by
-            # with every number the same, a part of fs that one side has not (another kernel or C library, an ioctl a sandbox denies) is no difference;
-            # with a changed device number every part must be there and equal
+            # with every number the same, a part of fs that one side lacks (another kernel, an ioctl a sandbox denies) is no difference; with a changed device
+            # number every part must be there and equal
             differs = [w != v and None not in (w, v) for w, v in zip(was or (), live)]
             if same and (not found or (not any(differs) if was else not before or (live[1] is None and not late))):
                 return
@@ -1503,14 +1484,12 @@ class Store:
         return calendar.timegm(time.strptime(prepared['at'], '%Y-%m-%dT%H:%M:%SZ'))
 
     def work_remounted(self, work, prepared, recorded=None, devices=None):
-        """_remounted for RUN and TMP of work.json or of a cleanup record (which passes when it was made). PREPARED is the prepared part of the
-        run's private state, or what _row_remounted puts in its place when there is none: then lost says why."""
+        """recorded: when a cleanup record was made, if work is one."""
         made = self._prepared_at(prepared)
         recorded, devices = made if recorded is None else recorded, {} if devices is None else devices
 
         def run_proof(fd, in_place):
-            """RUN holds what prepare wrote there, as the private state has it (a tombstone is named by the private identity). clone, out and tmp
-            are a member's to write and are not asked."""
+            """clone, out and tmp are a member's to write, so they are not asked."""
             if not in_place:
                 return None
             applied = applied_record(self)
@@ -1544,7 +1523,6 @@ class Store:
                                 (made + 1) * 10**9, devices, proof, prepared.get('lost'))
 
     def _stage_remounted(self, fd, stage):
-        """_remounted for the staging of a save, whose record is in the state directory fd and names the prepared identity."""
         fs_record(stage.get('fs'))
         made = os.stat('save-stage.json', dir_fd=fd, follow_symlinks=False).st_mtime
         item = dict(path=self.path + '/save.stage', inode=[stage['device'], stage['inode']], fs=stage.get('fs'))
@@ -1552,7 +1530,6 @@ class Store:
         stage['device'] = item['inode'][0]
 
     def _row_remounted(self, row, recorded):
-        """_remounted for every directory a cleanup record names: RUN and TMP, the lifecycle state and the saved copy."""
         devices = {}
         try:
             fd = directory(self.path if os.path.lexists(self.path) else self.path + '.clean')
@@ -1565,7 +1542,7 @@ class Store:
                 prepared = state['prepared']
             finally:
                 os.close(fd)
-        except (OSError, Refuse) as e:                   # without the state, no record from before fs passes after a reboot
+        except (OSError, Refuse) as e:                   # without the state, no record without fs passes after a reboot
             prepared = dict(identity=row['identity'], at='1970-01-01T00:00:00Z', lost="the state.json of the run's private state " + (
                 'is missing' if isinstance(e, FileNotFoundError) else 'proves nothing: ' + str(e)[:200]))
         self.work_remounted(row['work'], prepared, recorded, devices)
@@ -1638,7 +1615,7 @@ class Store:
                       'removed and deletes nothing for it; if it was moved or renamed, it is still there' % path, file=sys.stderr)
 
     def clean_check(self, discard=False, *, product=None):
-        """Read-only authorization before shell inspection can write into RUN."""
+        """Read-only authorization, before shell inspection can write into RUN."""
         self.require_lock()
         need(self.clean_pending() is None, "cleanup already in progress")
         record = self.show()
@@ -1651,9 +1628,7 @@ class Store:
         need(discard or self.authority().get("closed") or (applied and applied["status"] == "done")
              or not any(a["saved"] for a in record["attempts"]),
              "retained lifecycle evidence requires explicit discard")
-        # Read prepare-time evidence before staging or deleting anything. A path
-        # supplied by RUN/tmpdir, or a directory found during recovery, grants no
-        # ownership. Missing evidence refuses rather than adopting it.
+        # read the prepare-time evidence before anything is staged or deleted: a path from RUN, or a directory found in recovery, grants no ownership
         fd = directory(self.path)
         try:
             try:
@@ -1678,22 +1653,16 @@ class Store:
                     item['fs'] = self._dir_fs(item['path'])
         if not discard:
             self.clean_product(None, product=product)
-        # Refs-only verification may publish diagnostics in RUN. This
-        # preflight expires immediately. Recheck under lock at every effect.
+        # this preflight expires at once: recheck under the lock at every effect
         with self._removal_guard(work, record["prepared"]["identity"]):
             pass
-        # After clean_product, which reads clean_pending again and so empties the list.
+        # after clean_product, which reads clean_pending again and so empties the list
         if self._prepared_at(record['prepared']) < boot_time():
             self._unfound.extend(item['path'] for item in work.values() if item is not None and item['phase'] == 'removed')
         return record, work
 
     def legacy_check(self):
-        """Permit only unmarked recovery with no private lifecycle remnants.
-
-        The stable lock exists for legacy inspections too; it grants no ownership.
-        State, cleanup tombstones and saved lifecycle markers cannot be discarded
-        through this weaker route even if the registry marker was stripped.
-        """
+        """Refuse when any private lifecycle remnant exists, even if the registry marker was stripped. The lock file grants no ownership."""
         self.require_lock()
         try:
             self.authority(cleanup=True)
@@ -1744,8 +1713,7 @@ class Store:
         item = row["work"]["run"]
         if item["phase"] == "removed":
             return None
-        # A crash may leave the tombstone before the phase change. Never
-        # inspect a replacement at the old name or treat a read error as gone.
+        # a crash may leave the tombstone before the phase change; never inspect a replacement at the old name or treat a read error as gone
         paths = [self._work_tomb(item, row["identity"])]
         if item["phase"] == "source":
             paths.append(self.run)  # after staging even the same inode could be a replacement
@@ -1761,22 +1729,8 @@ class Store:
         return None
 
     def output_generations(self, row, live):
-        """[(label, OUT directory)] of every generation of the run's output that cleanup deletes and that is still there.
-
-        The live RUN/out (label live), the copy of a save of verify that was cut off while it copied (staged: the owned
-        save.stage/out of the state, which clean_begin removes when it recovers the staging), the saved copy that verify
-        made (saved) and the copies of earlier attempts that were retained (a<n>.saved.<k>), in that order, each where
-        cleanup has put it. With a recorded intent there is no staging (clean_begin recovered it), the saved copy and the
-        state may have moved to their tombstones, and RUN is the directory the intent owns, where cleanup has put it: RUN
-        itself while it is the recorded directory, or its tombstone once clean_work has moved it there; a replacement at
-        either name is no generation (clean_work never deletes it). Once the saved copy and the state are being deleted
-        (phase deleting) they are listed from their tombstones while those are there and are the directories the intent
-        owns: clean_finish removes them only after it committed that phase, so a clean stopped there leaves them. A path
-        that is a link is no generation. What is not owned is not listed, and clean_begin, clean_work and clean_finish
-        refuse or preserve it. A tombstone of phase deleting, or the staging, that is there but cannot be examined (its
-        identity or its record cannot be read) is an error, as a state directory that cannot be listed is: clean stops
-        before it deletes what it has not seen.
-        """
+        """[(label, OUT directory)] of every output generation that cleanup deletes and that is still there: live, staged, saved, a<n>.saved.<k>, in that order.
+What is a link or not owned is not listed. A tombstone or staging that cannot be examined is an error: clean must not delete what it has not seen."""
         gens = []
 
         def add(label, path):
@@ -1792,7 +1746,7 @@ class Store:
         if row is None:
             self._staged_generation(add)
         if row is not None and row["phase"] == "deleting":
-            # the tombstones that clean_finish has yet to remove, when they are still the directories the intent owns
+            # clean_finish removes them only after it committed this phase, so a clean stopped there leaves them
             saved_tomb, state_tomb = self.root + "/runs/.clean." + self.id, self.path + ".clean"
             if row["saved"] is not None and os.path.lexists(saved_tomb) and not os.path.islink(saved_tomb) \
                     and self._dir_identity(saved_tomb) == row["saved"]:
@@ -1814,16 +1768,14 @@ class Store:
 
     @staticmethod
     def _retained_generations(base, add):
-        """add(label, out) for each retained copy a<n>.saved.<k> in the state directory base, in the order of their attempts and copies."""
+        """In numeric order of attempts and copies."""
         found = [(int(m[1]), int(m[2]), name) for name in os.listdir(base)
                  if (m := re.fullmatch(r"a([0-9]{1,3})\.saved\.([0-9]{1,3})", name))]
         for _, _, name in sorted(found):
             add(name, base + "/" + name + "/out")
 
     def _staged_generation(self, add):
-        """add("staged", save.stage/out) when the state holds the staging of a save that was cut off and save-stage.json shows it is this
-        run's own (the prepared identity, the device and inode of the directory): what recover_stage would remove. Staging that is not
-        owned is not listed: recover_stage refuses it, with nothing removed."""
+        """Only staging that save-stage.json proves this run's own: recover_stage refuses any other."""
         try:
             fd = directory(self.path)
         except FileNotFoundError:
@@ -1847,7 +1799,6 @@ class Store:
             os.close(fd)
 
     def legacy_snapshot(self, row):
-        """Read-only identity check shared by advice and locked cleanup."""
         need(row.get("run") == self.run and "lifecycle" not in row, "not the registered legacy run")
         saved = self.root + "/runs/" + self.id
         fd = directory(saved)
@@ -1862,11 +1813,8 @@ class Store:
         return refs
 
     def clean_history(self, *, product=False):
-        """Private roots and accepted generation for the clone still owned by clean.
-
-        On resume either rename may have committed without its phase change.
-        Resolve the recorded directories only, never a new RUN or a new save.
-        """
+        """Private roots and accepted generation for the clone clean still owns. On resume either rename may have committed without its phase change, so only the
+recorded directories are resolved, never a new RUN or save."""
         self.require_lock()
         row = self.registry()
         need(row is not None, "missing cleanup registry row")
@@ -1891,7 +1839,7 @@ class Store:
         try:
             if pending:
                 record = decode(read_at(fd, "state.json", MAX_RECORD, 0o600))
-                # Validation of the private skills manifest also uses path.
+                # validation of the private skills manifest also uses path
                 owner = Store(self.run, cleanup=True)
                 owner.path = state
                 owner._validate(record, fd)
@@ -1912,14 +1860,12 @@ class Store:
                 os.close(fd)
         else:
             saved = None
-        # Discard can bypass the merge check. Its plain resume has no
-        # authority over positive history, even with a verified generation.
+        # discard can bypass the merge check; its plain resume has no authority over positive history, even with a verified generation
         if pending and pending.get("discard") is not False and not product:
             saved = None
         return row, refs, record["prepared"]["base_sha"], saved
 
     def clean_product(self, pending, *, product=None):
-        """Check the registered product before and during ordinary removal."""
         cls = self.authority().get("class")
         if cls == "write" or (pending and "product" in pending):
             from local_run import lifecycle_product
@@ -1928,7 +1874,7 @@ class Store:
             self.check_report_mail(pending)
 
     def check_report_mail(self, pending):
-        """Inspect every surviving OUT, including copies without a surviving report."""
+        """Every surviving OUT, copies without a report included."""
         from local_run import out_has_patches, patch_series
         for label, out in self.output_generations(pending, self._cleanup_run(pending)):
             try:
@@ -1943,20 +1889,13 @@ class Store:
                 raise ReadOnlyPatches("unexpected read-only patches in " + label + "; preserve the run")
 
     def clean_outputs(self):
-        """Read-only: what local clean needs to keep the side files of what cleanup deletes and is still to delete.
-
-        The generations of the run's output that are still there, whether an intent is recorded (pending), the decision it
-        was recorded with (discard: true, false, or null for an intent that predates it) and what it records as kept (a
-        {label: digest}, or null).
-        """
+        """Read-only. discard and kept are null for an intent that does not record them."""
         self.require_lock()
         row = self.clean_pending()
         live = self._cleanup_run(row)
-        # Only a committed RUN staging phase permits partial recursive deletion.
-        # Even with clone gone, live/out can still hold files we must keep.
+        # only a committed RUN staging phase permits partial recursive deletion; live/out can still hold files to keep when the clone is gone
         inspect = live
-        # A replacement at RUN must never supply the class or the report.
-        # Once recursive removal began, OUT itself may already be gone.
+        # a replacement at RUN must never supply the class or the report
         report = live + "/out" if live and row and self.authority().get("class") == "read-only" else None
         if live is not None and row is not None and row["work"]["run"]["phase"] == "staged":
             try:
@@ -1974,8 +1913,6 @@ class Store:
                     generations=[dict(label=label, out=out) for label, out in self.output_generations(row, live)])
 
     def clean_begin(self, discard=False, kept=None, files=None):
-        """Record the intent to clean, with the decision to discard or not, what local clean kept of each generation (kept_map) and the names
-        below runs-kept that hold it (kept_files)."""
         kept = kept_map(kept)
         files = kept_files(files)
         product = {}
@@ -2004,18 +1941,13 @@ class Store:
             validate_clean_product(product)
             row["product"] = product
             need(len(encode(row)) + 1024 <= MAX_REGISTRY, "cleanup patch evidence too large; preserve the run")
-        # Last step before the intent: a refusal here leaves the run untouched,
-        # and a resumed clean starts after the intent, so it never comes back.
+        # the last step before the intent: a refusal here leaves the run untouched, and a resumed clean starts after the intent
         self._receipt(record, discard)
         self._clean_commit(row)
         return row
 
     def _claims(self, record):
-        """Member claims in the current verified saved generation, else unknown.
-
-        Only the lead's saved copy is read, never RUN. The manifest is the
-        member's: these are counts and enumerated values, never its text.
-        """
+        """Member claims from the lead's verified saved copy, never RUN: only counts and enumerated values, never the member's text."""
         claims = dict(status=None, exit_code=None, skips=None, deviations=None)
         a = record["attempts"][-1]
         v = a["verified"]
@@ -2043,15 +1975,12 @@ class Store:
         return claims
 
     def receipt_name(self, record):
-        """ID.PREPARED.json: a run id used again has another prepared identity."""
+        """A run id used again has another prepared identity."""
         return "%s.%s.json" % (self.id, record["prepared"]["identity"])
 
     def _receipt_put(self, name, data):
-        """Whole, before the intent. True when written, False when equal bytes exist.
-
-        Only clean_begin calls this: the run lock is held and clean_check found
-        no pending intent, so a receipt under this name is provisional.
-        """
+        """True when written, False when equal bytes exist. Only clean_begin comes here, through _receipt: with
+        the lock held and no intent pending, a receipt here is provisional."""
         need(len(data) <= MAX_RECEIPT, "it exceeds the limit of %d bytes" % MAX_RECEIPT)
         made = not os.path.lexists(self.receipts)
         fd = directory(self.receipts, True)
@@ -2062,22 +1991,19 @@ class Store:
                     sync_dir(area, "outcome receipt directory")
                 finally:
                     os.close(area)
-            # This run's lock is held, so a leftover temporary name belongs to
-            # a dead writer; removing it also returns a published receipt to
-            # one link after a crash between link and unlink.
+            # this run's lock is held, so a leftover temporary name is a dead writer's; removing it also returns a published receipt to one link
             tmp = "." + name + ".new"
             with contextlib.suppress(FileNotFoundError):
                 os.unlink(tmp, dir_fd=fd)
             try:
-                # Anything but a bounded plain private file refuses here.
+                # anything but a bounded plain private file refuses
                 existing = read_at(fd, name, MAX_RECEIPT, 0o600)
             except FileNotFoundError:
                 existing = None
             if existing == data:
                 return False
             if existing is not None:
-                # No intent was committed for this prepared identity: the
-                # facts moved on since an interrupted clean wrote this.
+                # no intent was committed for this identity, so the facts may have moved on
                 atomic(fd, name, data, tmp)
                 return True
             f = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | NOFOLLOW, 0o600, dir_fd=fd)
@@ -2086,7 +2012,7 @@ class Store:
                     stream.write(data)
                     stream.flush()
                     os.fsync(stream.fileno())
-                # link(2) fails when the name exists: a rename that cannot replace.
+                # link(2) fails when the name exists: a rename that cannot replace
                 os.link(tmp, name, src_dir_fd=fd, dst_dir_fd=fd, follow_symlinks=False)
             finally:
                 with contextlib.suppress(FileNotFoundError):
@@ -2097,7 +2023,7 @@ class Store:
             os.close(fd)
 
     def _receipt(self, record, discard):
-        """Write the outcome receipt, or refuse; explicit discard goes on."""
+        """A failure refuses an ordinary clean; an explicit discard goes on."""
         name = self.receipt_name(record)
         where = self.receipts + "/" + name
         failures = (Refuse, OSError, ValueError, TypeError, LookupError, RecursionError)
@@ -2119,7 +2045,7 @@ class Store:
             print("qargi: lifecycle: warning: outcome receipt %s was not written (%s); discard goes on: %s"
                   % (where, cause, noted), file=sys.stderr)
         except OSError:
-            pass  # The discard was asked for explicitly, even if stderr is broken.
+            pass  # the discard was asked for explicitly, even if stderr is broken
 
     def _clean_paths(self, row):
         return [(self.root + "/runs", self.id, ".clean." + self.id, row["saved"]),
@@ -2127,16 +2053,13 @@ class Store:
 
     @contextlib.contextmanager
     def _removal_guard(self, work, identity):
-        # All roots are canonical, anchored names. Do not follow a replacement
-        # at the original RUN on retry. A pre-rename registration can still
-        # name the source even when its files now live under the tombstone.
+        # a registration from before the rename can still name the source when its files live under the tombstone; follow no replacement at RUN
         roots = {self.path, self.path + ".clean", self.root + "/runs/" + self.id,
                  self.root + "/runs/.clean." + self.id}
         for item in work.values():
             if item and item["phase"] != "removed":
                 roots.update((item["path"], self._work_tomb(item, identity)))
-        # The caller already holds the run lock. No authority queries or
-        # product verification inside this leaf lock (registration takes EX).
+        # the caller holds the run lock; no authority query or product verification inside this leaf lock (registration takes EX)
         with self._registry_lock(fcntl.LOCK_EX) as (fd, lock):
             check_removal(fd, roots, self.run)
             yield lock
@@ -2173,7 +2096,7 @@ class Store:
         self.clean_forget()
 
     def clean_remove(self):
-        """Remove owned tombstones, leaving the intent until shell bookkeeping has finished."""
+        """The intent stays until shell bookkeeping has finished."""
         row = self.clean_pending()
         need(bool(self.authority().get("cleaned")), "registry must commit cleaned before lifecycle cleanup")
         need(row is not None and row["phase"] in ("staged", "deleting"), "cleanup was not staged")
@@ -2237,9 +2160,7 @@ class Store:
 
     @staticmethod
     def open_work(path, private_leaf=True):
-        """(descriptor, identity) of the directory at path, opened without following a link (lead-owned with mode 700 unless private_leaf is
-        false): the identity (path, device and inode of the directory, of its parent) is read from the two descriptors, so what is read through
-        the returned one is the directory it names."""
+        """(descriptor, identity), both read without following a link, so what is read through the descriptor is the directory the identity names."""
         parent = directory(os.path.dirname(path), private_leaf=False)
         try:
             st = os.fstat(parent)
@@ -2257,10 +2178,7 @@ class Store:
 
     @staticmethod
     def _stamp_generation(fd):
-        """Write a new random generation token in the directory make_tmp just made for TMP and holds open as fd (mode 600, exclusively
-        created, never through a link) and return it: work.json records the value, and a launch reads the file back from the directory it
-        opened (tmp_generation). The identity of a directory (device and inode) can be met again by another directory once the first is
-        removed; the token cannot."""
+        """Write and return a random token: device and inode can be met again by another directory once the first is removed, the token cannot."""
         token = uuid.uuid4().hex
         f = os.open(TMP_TOKEN, os.O_WRONLY | os.O_CREAT | os.O_EXCL | NOFOLLOW, 0o600, dir_fd=fd)
         with os.fdopen(f, 'wb') as stream:
@@ -2271,9 +2189,7 @@ class Store:
 
     @staticmethod
     def tmp_generation(fd):
-        """The generation token read from the TMP directory held open as fd. The directory is a member's to write: the file is opened without
-        following a link or waiting for a writer and must be a plain file of the lead's, mode 600, with no other name; anything else is a
-        refusal. A member that changes or removes it can only make a launch of its own run refuse."""
+        """The directory is a member's to write, so only a plain, private file of the lead's with no second name passes."""
         data = read_at(fd, TMP_TOKEN, 64, 0o600)
         need(re.fullmatch(rb'[0-9a-f]{32}\n', data), 'the generation token of TMP is malformed')
         return data[:-1].decode()
@@ -2284,13 +2200,13 @@ class Store:
         for key, item in work.items():
             if key == 'tmp' and item is None:
                 continue
-            # the generation token of TMP is in the record of a run prepared since it exists; cleanup needs none, so a record without one is cleaned as well
+            # cleanup needs no token, so a record without one is cleaned as well
             shape(item, ('path inode parent phase' if cleaning else 'path inode parent') + (' fs' if type(item) is dict and 'fs' in item else '')
                   + (' generation' if key == 'tmp' and type(item) is dict and 'generation' in item else ''))
             need(key != 'tmp' or 'generation' not in item
                  or (type(item['generation']) is str and re.fullmatch(r'[0-9a-f]{32}', item['generation'])), 'invalid TMP generation')
             fs_record(item.get('fs'))
-            # A cleanup record names the original object, not today's path target.
+            # a cleanup record names the original object, not today's target of the path
             canonical(item['path'], follow=not cleaning)
             need(item['path'] == self.run if key == 'run' else
                  item['path'] == self.run + '/tmp' or
@@ -2322,7 +2238,7 @@ class Store:
             return None
 
     def _work_probe(self, item, parent, tomb):
-        """Inspect only entries in the anchored original parent, never replacements."""
+        """Only entries of the anchored original parent, never replacements."""
         st = os.fstat(parent)
         need([st.st_dev, st.st_ino] == item['parent'], 'work cleanup parent ownership mismatch')
         staged = self._work_entry(parent, tomb)
@@ -2339,14 +2255,8 @@ class Store:
         return source is not None, staged is not None
 
     def clean_work(self):
-        """Delete original owned tombstones, preserving recreated source entries.
-
-        An owned tombstone also proves staging after a crash before phase commit.
-        Internal TMP is visited only through the still-owned original RUN; once
-        RUN has moved, its recorded TMP completion is authoritative. rm keeps the
-        one-filesystem rule. Pass the registry lock with the parent so even
-        an interrupted caller bars registration until its rm has stopped.
-        """
+        """Delete the owned tombstones, never recreated source entries. rm inherits the registry lock and the parent, so an interrupted caller bars registration
+until its rm has stopped."""
         row = self.clean_pending()
         need(row is not None and row['phase'] in ('staged', 'deleting'), 'cleanup was not staged')
         for parent, src, dst, expected in self._clean_paths(row):
@@ -2360,7 +2270,7 @@ class Store:
         with contextlib.ExitStack() as stack:
             parents, tombs, present = {}, {}, {}
             run = row['work']['run']
-            # Validate RUN first so internal TMP never resolves through a new RUN.
+            # RUN first, so that internal TMP never resolves through a new RUN
             for key in ('run', 'tmp'):
                 item = row['work'][key]
                 if item is None:
@@ -2369,8 +2279,7 @@ class Store:
                 internal = key == 'tmp' and item['path'] == self.run + '/tmp'
                 if item['phase'] == 'removed':
                     present[key] = (False, False)
-                    # Only observe external paths through the original parent. A
-                    # removed internal TMP must never open a replacement RUN.
+                    # a removed internal TMP must never open a replacement RUN
                     if not internal:
                         try:
                             parent = directory(os.path.dirname(item['path']), private_leaf=False)
@@ -2387,7 +2296,7 @@ class Store:
                         need(item['phase'] == 'removed', 'internal TMP completion missing before RUN staging')
                         continue
                     if not source:
-                        # The original RUN is absent, so its internal TMP is too.
+                        # the original RUN is absent, so its internal TMP is too
                         continue
                     parent = os.open(os.path.basename(self.run), os.O_RDONLY | os.O_DIRECTORY | NOFOLLOW,
                                      dir_fd=parents['run'])
@@ -2404,7 +2313,7 @@ class Store:
                 parents[key] = parent
                 present[key] = self._work_probe(item, parent, tombs[key])
 
-            # All remaining original sources/tombstones passed before any deletion.
+            # everything passed before any deletion
             lock = stack.enter_context(self._removal_guard(row["work"], row["identity"]))
             for key in ('tmp', 'run'):
                 item = row['work'][key]
@@ -2436,6 +2345,7 @@ class Store:
                     item['phase'] = 'staged'
                     self._clean_commit(row)
                     if staged:
+                        open_dirs(parent, tomb)
                         subprocess.run(['rm', '-rf', '--one-file-system', '--',
                                         '/proc/self/fd/%d/%s' % (parent, tomb)],
                                        env={'PATH': clean_path()}, close_fds=True, pass_fds=(parent, lock), check=True)
@@ -2450,7 +2360,7 @@ class Store:
 
 
 def ready(store, *, closed=False):
-    """Shared entry gate. Legacy inspection is explicit; runtime never adopts it."""
+    """False for a legacy run, which is inspected and never adopted."""
     store.require_lock()
     try:
         row = store.authority(cleanup=closed)
@@ -2464,18 +2374,71 @@ def ready(store, *, closed=False):
     if closed and (row.get("closed") or row.get("cleaned")):
         store._quiescent(store.show()["attempts"][-1])
     else:
-        # the gate of clean (and close) leaves an interrupted save's staging for clean to inventory before clean_begin recovers it
+        # clean inventories an interrupted save's staging before clean_begin recovers it
         store.reconcile(stage=not closed)
     return True
 
 
-def outcome(run_id, record, row, applied, claims, disposition):
-    """The outcome receipt's facts from validated lead-owned records.
+RECEIPT_PROJECT = re.compile(r"[a-z][a-z0-9]{0,23}")
+RECEIPT_PROFILE = re.compile(r"[a-z][a-z0-9-]{0,63}")
+RECEIPT_MODEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:@/-]{0,79}")
+PROFILE_FILE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}\.md")
+PROFILE_WHY = re.compile(r"[a-z][a-z0-9-]{0,39}")
+MEDIUM_NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,40}")       # lib/medium.py SLUG
+MEDIUM_CONTENT = re.compile(r"[0-9a-f]{16}")              # lib/packs_check.py content_hash
+SHA256 = re.compile(r"[0-9a-f]{64}")
 
-    record is a validated lifecycle record, row the registry row, applied the
-    private apply record or None, claims the result of Store._claims. Registry
-    values are copied only in their expected form; anything else is null.
-    """
+
+def _admitted(check, value):
+    """Never raises."""
+    try:
+        check(value)
+    except Refuse:
+        return None
+    return json.loads(json.dumps(value))
+
+
+def receipt_time(value):
+    """Never raises."""
+    try:
+        stamp(value)
+    except Refuse:
+        return None
+    return value
+
+
+def receipt_repo_profile(value):
+    """file null with a sha256 means a profile whose name is not kept. Never raises."""
+    if type(value) is not dict or "file" not in value or not set(value) <= {"file", "sha256", "why"}:
+        return None
+    name = value["file"]
+    if name is not None and type(name) is not str:
+        return None
+    out = {"file": _form(name, PROFILE_FILE)}
+    for key, pattern in (("sha256", SHA256), ("why", PROFILE_WHY)):
+        item = value.get(key)
+        if item is not None and _form(item, pattern) is None:
+            return None
+        out[key] = item
+    return out
+
+
+def receipt_medium(row):
+    """Never raises."""
+    name, content = _form(row.get("medium"), MEDIUM_NAME), _form(row.get("medium_content"), MEDIUM_CONTENT)
+    return {"name": name, "content": content} if name is not None and content is not None else None
+
+
+def receipt_mode(row):
+    """None when the row has neither key: a runtime without command dispatch, whose mode is not recorded."""
+    if "in_session_runtime" in row:
+        return "in-session" if _form(row["in_session_runtime"], FACT_RUNTIME) else None
+    request = row.get("command_request")
+    return "command" if type(request) is int and request == 1 and _form(row.get("runtime"), FACT_RUNTIME) else None
+
+
+def outcome(run_id, record, row, applied, claims, disposition):
+    """The receipt's facts. A fact out of its form is null, never guessed; the row's lead, actor and feature are never copied. A new key needs a new version."""
     def text(value, pattern):
         return value if isinstance(value, str) and re.fullmatch(pattern, value, flags=re.ASCII) else None
     prepared = record["prepared"]
@@ -2485,18 +2448,31 @@ def outcome(run_id, record, row, applied, claims, disposition):
     attempts = []
     for a in record["attempts"][-MAX_RECEIPT_ATTEMPTS:]:
         d = a["dispatch"] or {}
-        attempts.append(dict(n=a["n"], outcome=d.get("outcome"), started=d.get("started"), ended=d.get("ended")))
+        attempts.append(dict(n=a["n"], outcome=d.get("outcome"), started=d.get("started"), ended=d.get("ended"),
+                             seconds=d["seconds"] if integer(d.get("seconds"), 0, MAX_SECONDS) else None,
+                             launched=_admitted(check_launched, d["launched"]) if "launched" in d else None,
+                             usage=_admitted(check_usage, d["usage"]) if "usage" in d else None))
+    usage = attempts[-1]["usage"] if attempts else None
     return {
         "version": RECEIPT_VERSION,
         "run": run_id,
         "slug": text(row.get("slug"), r"[a-z0-9][a-z0-9-]{0,40}"),
         "role": text(row.get("ability"), r"[a-z][a-z0-9-]{0,63}"),
         "class": row.get("class") if row.get("class") in ("write", "read-only") else None,
+        "project": _form(row.get("project"), RECEIPT_PROJECT),
+        "profile": _form(row.get("profile"), RECEIPT_PROFILE),
+        "runtime": _form(row.get("runtime"), FACT_RUNTIME),
+        "mode": receipt_mode(row),
+        "asked_model": _form(row.get("model"), RECEIPT_MODEL),
+        "asked_effort": _form(row.get("effort"), FACT_EFFORT),
+        "prepared": receipt_time(row.get("started")),
+        "repo_profile": receipt_repo_profile(row.get("repo_profile")),
+        "medium": receipt_medium(row),
         "base": dict(branch=prepared["base"], commit=prepared["base_sha"]),
         "final_commit": applied["tip"] if status else None,
         "requested": dict(model=request["model_id"] if request else None,
                           effort=request["effort"] if request else None),
-        "observed": dict(model=None, effort=None),
+        "observed": dict(model=usage.get("model") if usage else None, effort=None),
         "attempts": attempts,
         "attempt_count": len(record["attempts"]),
         "verification": dict(state="verified" if verified else "unverified",
@@ -2510,7 +2486,7 @@ def outcome(run_id, record, row, applied, claims, disposition):
 
 
 def applied_record(store):
-    """A private apply record, never RUN/applied. Invalid records fail closed."""
+    """The private apply record, never RUN/applied. An invalid one refuses."""
     path = store.root + "/apply"
     if not os.path.lexists(path):
         return None
@@ -2536,9 +2512,9 @@ def applied_record(store):
 
 
 def observe_apply(state, row, *, listing=False):
-    """Read the run's own apply evidence for list and feature gates. Never infer a private tip from a branch."""
+    """Never infer a private tip from a branch."""
     if "lifecycle" not in row and not re.fullmatch(r"qargi\.[A-Za-z0-9]{6}", os.path.basename(row["run"])):
-        return None, None  # Legacy paths without a lifecycle id.
+        return None, None
     store = Store(row["run"])
     need(store.root == os.path.realpath(state), "state root mismatch")
     if "lifecycle" in row:
@@ -2556,7 +2532,7 @@ def observe_apply(state, row, *, listing=False):
 
 
 def current_verified(store):
-    """Read-only observation: a failed save is not a current verified product."""
+    """A failed save is not a current verified product."""
     record = store.show()
     a = record["attempts"][-1]
     store._quiescent(a)
@@ -2565,7 +2541,7 @@ def current_verified(store):
 
 
 def product_tree(path):
-    """Compare product bytes and names, never follow links or open special files."""
+    """Never follow links or open special files."""
     result = {}
     def visit(fd, prefix):
         for name in sorted(os.listdir(fd)):
@@ -2623,7 +2599,7 @@ def product_matches(store):
 
 
 def copy_product(src, dst):
-    """Copy through no-follow descriptors in the owner, with no surviving child."""
+    """In this process, so that no child survives it."""
     source = os.open(src, os.O_RDONLY | os.O_DIRECTORY | NOFOLLOW)
     try:
         os.mkdir(dst, 0o700)
@@ -2665,11 +2641,7 @@ def copy_product(src, dst):
 
 
 def save_product(store, refs, source_head=None):
-    """Publish a generation, then commit acceptance without intervening reconcile.
-
-    Repeated observation reuses the accepted product. A different OUT requires a
-    new dispatch (or explicit recovery after an interrupted save).
-    """
+    """Publish a generation, then commit acceptance with no reconcile between. A different OUT requires a new dispatch."""
     store.require_lock()
     record = store.show()
     prepared = record["prepared"]
@@ -2687,7 +2659,7 @@ def save_product(store, refs, source_head=None):
         saved = store.saved_copy()
         store.verified(refs)
         return saved
-    marker = store.prepare_save()  # Keep its newline; no shell decoding.
+    marker = store.prepare_save()  # keep its newline: no shell decoding
     runs = store.root + "/runs"
     os.close(directory(runs, True, tighten=True))
     tmp = store.stage_product()
@@ -2716,8 +2688,7 @@ def save_product(store, refs, source_head=None):
             atomic(fd, "started", str(record["prepared"]["epoch"]).encode() + b"\n")
             atomic(fd, "record.json", encode(store.authority()))
             if "request" in record["prepared"]:
-                # Evidence mirror only; recovery and dispatch still require the
-                # original private lifecycle authority, never this saved file.
+                # a mirror only: recovery and dispatch require the private state, never this file
                 atomic(fd, "request.json", encode(record["prepared"]["request"]))
             if 'skills' in record['prepared']:
                 import member_skills as MS
@@ -2746,10 +2717,33 @@ def save_product(store, refs, source_head=None):
         store.recover_stage()
 
 
-def main(argv=None):
-    argv = sys.argv[1:] if argv is None else argv
+# the commands that change nothing of a run: every other one is refused in a member's run and by its guard (lib/guard.py ATTEMPTS_READ, the same names).
+# ready and ready-clean end a dead dispatch and lock-open holds the lock, so they are not here
+READ_COMMANDS = ("check-tmp", "lock-match", "lock-check", "base-sha", "applied", "current", "clean-legacy-report", "clean-product", "product-matches", "verify-product",
+                 "clean-check", "clean-check-discard", "clean-pending", "clean-outputs", "legacy-check", "saved-copy", "compare-input", "show", "gate")
+
+
+def member_call(script):
+    """True in a member's run. script: also by current directory, since a member of the lead's own session has no mark; an unreadable directory counts as one."""
+    if os.environ.get("QARGI_MEMBER_RUN"):
+        return True
+    if not script:
+        return False
+    import marshal_refs
     try:
-        # clean-begin and clean-discard read what local clean kept from standard input only when --kept-stdin asks them to: a call without it never waits on a terminal
+        return marshal_refs.in_member_run()
+    except OSError:
+        return True
+
+
+def main(argv=None, script=False):
+    argv = sys.argv[1:] if argv is None else argv
+    if len(argv) > 1 and argv[0] not in READ_COMMANDS and member_call(script):
+        print("qargi: lifecycle: %s is not available in a member run: it changes the lead's record of a run; report in your task output what you need"
+              % "".join(c if c.isprintable() else "?" for c in argv[0][:40]), file=sys.stderr)
+        return 2
+    try:
+        # clean-begin and clean-discard read stdin only with --kept-stdin: without it they never wait on a terminal
         need(len(argv) == 2 or (len(argv) == 3 and argv[0] in ("clean-begin", "clean-discard") and argv[2] == "--kept-stdin"),
              "attempts requires COMMAND RUN")
         cmd, run = argv[:2]
@@ -2795,8 +2789,7 @@ def main(argv=None):
             need(row.get("class") in ("write", "read-only"), "invalid cleanup run class")
             result = store.clean_product(pending)
             if result:
-                # A replacement symlink at RUN cannot select a different
-                # registry row for the merge check.
+                # a replacement symlink at RUN must not select another registry row for the merge check
                 result = dict(branch=result["branch"], tip=result["tip"],
                               repo=row.get("repo"), answers=row.get("answers"))
         elif cmd in ("product-matches", "verify-product"):
@@ -2846,6 +2839,10 @@ def main(argv=None):
             need(cmd in ("init", "gate-pending", "begin", "member", "end", "verified", "save-product", "make-tmp", "tmp-drop"), "unknown lifecycle command")
             if cmd == "end":
                 shape(args, "outcome")
+            if cmd == "begin":                       # the launch fact is the in-process runner's alone
+                need({"pending", "refs"} <= set(args) <= {"pending", "refs", "report_scan_required"}
+                     and (args.get("report_scan_required") is None or type(args["report_scan_required"]) is bool),
+                     "begin takes {pending, refs, report_scan_required}")
             if cmd == "gate-pending":
                 args.setdefault("owner_pid", os.getppid())
             if cmd == "make-tmp":
@@ -2870,6 +2867,6 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
-    # Helpers importing attempts must share this module's Refuse type.
+    # modules that import attempts must share this module's Refuse
     sys.modules["attempts"] = sys.modules[__name__]
-    sys.exit(main())
+    sys.exit(main(script=True))

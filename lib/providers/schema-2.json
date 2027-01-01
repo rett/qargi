@@ -255,8 +255,55 @@
         },
         "barrier": {
           "type": ["object", "null"],
-          "properties": {"kind": {"enum": ["hook", "sandbox-args", "adapter", "none"]}},
-          "description": "how a read-only member is held (built later); absent or kind none: nothing holds it"
+          "properties": {
+            "kind": {"enum": ["hook", "sandbox-args", "adapter", "none"]},
+            "hook_settings": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["keys", "sources"],
+              "properties": {
+                "keys": {
+                  "type": "array",
+                  "minItems": 1,
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["key", "in"],
+                    "properties": {
+                      "key": {"type": "string", "pattern": "^/", "description": "JSON pointer to a setting that, when true, keeps the hook in a member's own file from running"},
+                      "in": {"type": "string", "description": "the name in sources of the places where it counts"},
+                      "item": {"type": "string", "description": "the setting may also be a list, and is on when the list holds this; any other value counts as true"},
+                      "managed_too": {"type": "boolean", "description": "it stops the hooks of managed settings as well"}
+                    }
+                  }
+                },
+                "sources": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "array",
+                    "minItems": 1,
+                    "items": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "os": {"type": "string", "description": "the platform it is for (linux, darwin); absent: every one"},
+                        "path": {"type": "string", "description": "a JSON settings file (absolute, or ~/...)"},
+                        "dir": {"type": "string", "description": "a directory of such files (*.json, no hidden one)"},
+                        "project": {"type": "string", "description": "such a file, relative to the repository of the project (repo.path)"},
+                        "unseen": {"type": "string", "description": "a source that is no file, so doctor names it as not looked at"},
+                        "home_env": {"type": "string", "description": "the variable that moves the directory of path"},
+                        "layout": {"enum": ["undocumented"], "description": "the file is there but its layout is not documented: a setting that is on counts, anything else says nothing"}
+                      }
+                    }
+                  }
+                },
+                "env": {"type": "array", "items": {"type": "string"}, "description": "variables that change which hooks run or which settings are read: with one of them set doctor says unknown"},
+                "not_seen": {"type": "string", "description": "what can keep the hook from running and doctor cannot see, named in the row that says ok"}
+              },
+              "description": "where a setting can keep a member's own hook from running, read by the managed-hooks check of qargi doctor"
+            }
+          },
+          "description": "how a read-only member is held (built later); absent or kind none: nothing holds it. In hook, member_pointer is the JSON pointer to the name of the member that makes a call and project_dir_env the variable with the directory the session was started in: qargi __guard --managed finds the member by them. agent_pointer is the JSON pointer to the id of the running agent, which differs between two agents of one member: the guard ties each to one run by it, and without it members of this runtime are not kept apart"
         },
         "session": {
           "type": ["object", "null"],
@@ -277,6 +324,7 @@
           "uniqueItems": true,
           "items": {"type": "string"}
         },
+        "lead_session": {"$ref": "#/$defs/lead_session"},
         "adapter": {"type": ["string", "null"], "description": "an executable relative to the definition's directory (no .. and no absolute path); called as adapter VERB with a JSON request on stdin"},
         "adapter_verbs": {"type": "array", "items": {"type": "string"}, "description": "the verbs the adapter serves; absent means every verb of the adapter contract"}
       }
@@ -591,6 +639,70 @@
             "path": {"type": "string", "pattern": "^[.]?[A-Za-z0-9_][A-Za-z0-9._-]*/[.]?[A-Za-z0-9_][A-Za-z0-9._-]*$"}
           }
         }
+      }
+    },
+    "lead_session": {
+      "description": "How a lead session on this runtime starts and what qargi learns of it as data: the hook that runs when a session starts (start_hook), the hook events that only record a run (run_events) and the size of the text a start hook may return (context_cap_chars, cap_source: where that figure was read). shell_markers and programs tell a process that a session started from the owner's own terminal (qargi prefs). Absent: nothing is known; a session reads the owner's rules with role card lead, and the smallest cap of the other definitions holds. A start_hook, run_events or context_cap_chars of null or [] says so for that part. A value that qargi has read only in the runtime's documentation says so in its verified_on (null) and source. Not available to an extension. provider check fails: an env_file that is not one of resources.shell.file_env, a settings scope that is not a scope of resources.settings.files, a pointer that is not a JSON pointer, an entry without a hooks list whose items each have a text command, an entry whose command lacks {qargi} or `hook session-start`, an input.max_bytes that is not a whole number from 1024 to 1048576, a run event whose verb is not one of the run-event verbs of qargi hook or is listed twice, a run event whose timeout is not a whole number of seconds from 1 to 600, a cap that is not a whole number from 2000 to 100000 or null.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["start_hook", "run_events", "context_cap_chars", "shell_markers", "programs"],
+      "properties": {
+        "start_hook": {
+          "description": "The hook that runs when a session starts, in the runtime's own settings files. event is the hook event's name, settings the scopes (of resources.settings.files) whose files may hold it, pointer where the event's entries are in a settings file, sources the sources of a start the event names (a matcher of the entry may leave some out), disable_pointer the key that turns every hook off. entry is the hook entry to merge, in which {qargi} is the qargi command and {runtime} the runtime's name. input says where the hook's JSON input has the session id and the source, and the most bytes read from it. env_file is the variable that names the file whose lines the session's shell runs before each command. output says where the hook's JSON output has the visible message, the text for the model and the event's name. verified_on is the date a real session was seen to do all this (null: not seen), source what the rest rests on.",
+          "type": ["object", "null"],
+          "additionalProperties": false,
+          "required": ["event", "settings", "pointer", "sources", "entry", "input", "output", "verified_on", "source"],
+          "properties": {
+            "event": {"type": "string", "pattern": "^[A-Za-z][A-Za-z0-9]{0,63}$"},
+            "settings": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "string", "pattern": "^[a-z][a-z0-9-]{0,39}$"}},
+            "pointer": {"type": "string"},
+            "sources": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "string", "pattern": "^[a-z][a-z0-9-]{0,39}$"}},
+            "disable_pointer": {"type": ["string", "null"]},
+            "entry": {"type": "object", "minProperties": 1},
+            "input": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["session_id_pointer", "source_pointer", "max_bytes"],
+              "properties": {
+                "session_id_pointer": {"type": "string"},
+                "source_pointer": {"type": "string"},
+                "max_bytes": {"type": "integer"}
+              }
+            },
+            "env_file": {"type": ["string", "null"], "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"},
+            "output": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["message_pointer", "context_pointer", "event_pointer"],
+              "properties": {
+                "message_pointer": {"type": "string"},
+                "context_pointer": {"type": "string"},
+                "event_pointer": {"type": "string"}
+              }
+            },
+            "verified_on": {"$ref": "#/$defs/date"},
+            "source": {"type": "string", "minLength": 1}
+          }
+        },
+        "run_events": {
+          "description": "The hook events whose entries only record a run for qargi supervise: the event's name, the verb of qargi hook that the entry calls, and the entry's timeout in seconds. Each verb is one of the run-event verbs of qargi hook, listed once.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["event", "verb", "timeout"],
+            "properties": {
+              "event": {"type": "string", "pattern": "^[A-Za-z][A-Za-z0-9]{0,63}$"},
+              "verb": {"enum": ["subagent-start", "subagent-stop", "tool-use", "tool-failure", "notification", "stop-failure", "pre-compact"]},
+              "timeout": {"type": "integer"}
+            }
+          }
+        },
+        "context_cap_chars": {"type": ["integer", "null"], "description": "the most characters of text a start hook may return before the runtime replaces the text by a file path and its beginning; null: no cap is known"},
+        "cap_source": {"type": "string", "minLength": 1, "description": "where the cap was read, and whether a real session showed it"},
+        "shell_markers": {"type": "array", "items": {"type": "string", "pattern": "^[A-Z][A-Z0-9_]*$"}, "description": "environment variables the runtime sets in the commands of a session"},
+        "programs": {"type": "array", "items": {"type": "string", "minLength": 1}, "description": "the names the session's own process runs under"},
+        "note": {"type": "string", "minLength": 1, "description": "what else is known, or why a part is not claimed"}
       }
     },
     "res_shell": {
