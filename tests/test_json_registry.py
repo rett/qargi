@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The static lint of lib/kinds/*.json against the fixtures of tests/fixtures/json/; --regen and --freeze rewrite them."""
 import hermetic  # first: scrubs the caller's environment
-import argparse, copy, importlib.util, json, os, re, shutil, subprocess, sys, tempfile
+import argparse, contextlib, copy, hashlib, importlib.util, io, json, os, re, shutil, subprocess, sys, tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SELF = os.path.abspath(__file__)
@@ -473,8 +473,21 @@ def last_release_tag(root):
 
 
 
+def tree_digest(*paths):
+    h = hashlib.sha256()
+    for top in paths:
+        for d, dirs, files in os.walk(top) if os.path.isdir(top) else [(os.path.dirname(top), [], [os.path.basename(top)])]:
+            dirs.sort()
+            for name in sorted(files) + [n + "/" for n in dirs]:
+                p = os.path.join(d, name)
+                body = read(p).encode("utf-8", "surrogatepass") if os.path.isfile(p) else b""
+                h.update(("%s %d\n" % (os.path.relpath(p, top), len(body))).encode() + body)
+    return h.digest()
+
+
 class Lint:
-    def __init__(self, root):
+    def __init__(self, root, known=None):
+        self.known = known   # {what the points 2 to 5 of a kind read: what they found}, for trees that differ in one kind
         self.root = os.path.abspath(root)
         self.problems = []
         self.notes = []
@@ -505,10 +518,19 @@ class Lint:
             if reg["status"] == "draft":
                 self.notes.append("%s is a draft: points 3 to 5 wait for its pin" % kind)
                 continue
+            key = None
+            if self.known is not None:
+                key = (kind, tuple(KINDS_SEEN), tree_digest(os.path.join(self.root, "lib", "jsonkind.py"), os.path.join(self.kinds_dir, kind + ".json"), os.path.join(self.fix, kind)))
+                if key in self.known:
+                    self.problems += self.known[key]
+                    continue
+            before = len(self.problems)
             try:
                 self.kind(kind, reg)
             except (KeyError, IndexError, TypeError, ValueError, AttributeError) as e:
                 self.fail(2, "%s: the lint could not read the fixtures or the registry (%s: %s)" % (kind, type(e).__name__, e))
+            if key:
+                self.known[key] = self.problems[before:]
         self.release_tag(regs)
         self.manifest()
         return self.problems
@@ -652,8 +674,8 @@ class Lint:
         self.notes.append("point 6: %d frozen registry file(s) equal the ones at the release %s" % (len(files), tag))
 
 
-def lint_main(root):
-    lint = Lint(root)
+def lint_main(root, known=None):
+    lint = Lint(root, known)
     problems = lint.run()
     for point, text in problems:
         print("FAIL point %d: %s" % (point, text))
@@ -803,13 +825,20 @@ def self_test():
         shutil.copytree(os.path.join(DEFAULT_ROOT, FIX), os.path.join(dst, FIX), ignore=shutil.ignore_patterns("scenario.sh"))
         return dst
 
-    def lint(root):
-        p = subprocess.run([sys.executable, "-B", SELF, "--root", root], capture_output=True, text=True, env=env)
-        return p.returncode, p.stdout + p.stderr
+    known = {}
 
-    def expect(name, root, points, text=None, exact=False, absent=()):
+    def lint(root, command=False):
+        if command:
+            p = subprocess.run([sys.executable, "-B", SELF, "--root", root], capture_output=True, text=True, env=env)
+            return p.returncode, p.stdout + p.stderr
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            rc = lint_main(root, known)
+        return rc, out.getvalue()
+
+    def expect(name, root, points, text=None, exact=False, absent=(), command=False):
         nonlocal fails
-        rc, out = lint(root)
+        rc, out = lint(root, command)
         got = sorted({int(m) for m in re.findall(r"^FAIL point ([0-9]+):", out, re.M)})
         if not points:
             good = rc == 0 and not got
@@ -839,10 +868,10 @@ def self_test():
         return os.path.join(vdir(root, kind), name)
 
     try:
-        expect("the tree as it is passes", copy_tree(), [])
+        expect("the tree as it is passes", copy_tree(), [], command=True)
         r = copy_tree()
         edit(r, "qargi-marshal-check", lambda g: (g["document"]["properties"].pop("warnings"), g["document"]["required"].remove("warnings")))
-        expect("a field removed from a live registry copy fails point 4", r, [4], "the field warnings was removed or renamed")
+        expect("a field removed from a live registry copy fails point 4", r, [4], "the field warnings was removed or renamed", command=True)
         r = copy_tree()
         edit(r, "qargi-marshal-status", lambda g: g["document"]["$defs"]["feature"]["required"].append("tasks"))
         expect("a name added to `required` fails point 4", r, [4], "a new required entry: tasks")

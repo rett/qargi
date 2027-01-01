@@ -13,6 +13,7 @@ hermetic.managed_settings_below(TOOL, MANAGED)
 BIN = os.path.join(TOOL, "bin", "qargi")
 sys.path.insert(0, os.path.join(ROOT, "lib"))
 import doctor as D
+import forked
 import member_sandbox as MS
 import owner_sig as OS
 os.chdir(tempfile.gettempdir())  # not below the checkout: in a member's run directory the verbs that are the lead's refuse
@@ -34,24 +35,20 @@ case "$FAKE_LINGER" in
 esac
 """
 GITLEAKS = '#!/bin/sh\necho "gitleaks version 8.30.1"\n'
-WORKING_BWRAP = r"""#!/usr/bin/env python3
-import os, sys
-if sys.argv[1:] == ["--version"]:
-    print("bubblewrap 0.9.0")
-elif "--overlay" in sys.argv:
+# The last two arguments are the descriptors of the helper's report and of its JSON spec.
+WORKING_BWRAP = r"""#!/bin/bash
+[ "$*" != --version ] || { echo "bubblewrap 0.9.0"; exit 0; }
+args=("$@")
+for ((i = 0; i < $#; i++)); do
     # The overlay probe expects its new file in the upper directory only.
-    upper = sys.argv[sys.argv.index("--overlay") + 1]
-    with open(os.path.join(upper, "new"), "w") as f:
-        f.write("new\n")
-else:
-    # Member leak checks also consume a JSON list of leaked ids on stdout.
-    import json
-    with os.fdopen(int(sys.argv[-1])) as source:
-        command = json.load(source).get("argv") or []
-    if command[1:4] == ["-I", "-S", "-c"]:
-        print("[]")
-    # The namespace probe passes the helper's report and spec descriptors last.
-    os.write(int(sys.argv[-2]), b'{"phase":"contained"}\n{"phase":"done","exit":0,"left":false}\n')
+    [ "${args[i]}" != --overlay ] || { echo new > "${args[i + 1]}/new"; exit 0; }
+done
+spec=$(cat <&"${args[-1]}") || exit 1
+# The leak check of a member starts `python3 -I -S -c` and reads a JSON list of leaked ids from its standard output.
+s='[[:space:]]*'
+leaks="\"argv\"$s:$s\\[$s\"[^\"]*\"$s,$s\"-I\"$s,$s\"-S\"$s,$s\"-c\""
+[[ ! $spec =~ $leaks ]] || echo "[]"
+printf '%s\n' '{"phase":"contained"}' '{"phase":"done","exit":0,"left":false}' >&"${args[-2]}"
 """
 SYSTEMD_RUN = """#!/bin/sh
 echo "systemd-run $*" >> "$FAKE_LOG"
@@ -121,6 +118,7 @@ def snapshot(*paths):
 class Base(unittest.TestCase):
     default_gitleaks = True
     real_owner_probe = False
+    by_the_command = False   # `qargi doctor` itself, and not the script it runs
 
     def setUp(self):
         self.t = tempfile.mkdtemp(prefix="doctor.")
@@ -167,7 +165,10 @@ class Base(unittest.TestCase):
 
     def doctor(self, *args, **env):
         e = dict(self.env, **env)
-        r = subprocess.run([BIN, "doctor", *args], capture_output=True, text=True, env=e, stdin=subprocess.DEVNULL)
+        if self.by_the_command or "TEST_PYTHON" in e:
+            r = subprocess.run([BIN, "doctor", *args], capture_output=True, text=True, env=e, stdin=subprocess.DEVNULL)
+        else:
+            r = forked.run(os.path.join(TOOL, "lib", "doctor.py"), *args, env=e)
         return r.returncode, r.stdout, r.stderr
 
     def lines(self, out):
@@ -3404,6 +3405,8 @@ class Managed(unittest.TestCase):
 
 
 class Command(Base):
+    by_the_command = True
+
     def test_managed_settings_of_the_host_are_a_warning_of_the_program(self):
         """At the places its definition names, here below MANAGED."""
         self.assertEqual(self.lines(self.doctor()[1])["managed-hooks"][0], "ok")
