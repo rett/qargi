@@ -397,7 +397,7 @@ printf '%s' "$plan" | records apply --conf "$liveconf" --kept "$livestate/instal
 
 # The guard is imported from lib/ on every tool call of a member, and python caches only what it imports. Compiled at each install, --project
 # too, a tool that is read-only afterwards never needs to write (python3 -I ignores PYTHONDONTWRITEBYTECODE).
-keep=(); [ "$mode" != user ] || [ "$src" != "$here" ] || keep=(--record)
+keep=(); [ "$src" != "$here" ] || keep=(--record)
 if ! records compile --conf "$liveconf" --tool "$src" "${keep[@]}"; then
   echo "note: the bytecode of $src/lib was not compiled (the tool is read-only for you), so qargi __guard starts slower; once, as the owner: sudo python3 -I -m compileall -q $src/lib" >&2
 fi
