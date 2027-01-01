@@ -49,7 +49,7 @@ def ubuntu_24_04(root):
 
 def explain(why, bwrap="/usr/bin/bwrap", proc_sys="/proc/sys", root="/"):
     """(what is missing, [cause], [what to do])"""
-    said = "%s The answer was: %s" % ("%s", "".join(c if c.isprintable() else "?" for c in why)[:400])
+    said = "%s The answer was: " + "".join(c if c.isprintable() else "?" for c in why)[:400].replace("%", "%%")
     if os.getuid() == 0:
         return "The sandbox is for an ordinary user, and you are root.", [], ["Run qargi as an ordinary user."]
     if not bwrap:

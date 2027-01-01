@@ -72,7 +72,7 @@ checks() {
       miss+=("git (2.36 or newer; $v is here)")
     else ok+=("$t"); fi
   done
-  if [[ " ${ok[*]} " == *" bwrap "* ]] && python_ok && ! why=$(sandbox); then boxless=$why; fi
+  if [[ " ${ok[*]} " == *" bwrap "* ]] && python_ok && ! why=$(sandbox); then boxless=${why:-  the sandbox could not be looked at}; fi
   [ -z "${1:-}" ] || { echo "checking this machine"; echo "  ok       $(commas "${ok[@]}")"; }
   [ -z "$hidden" ] || printf '%s\n' "$hidden" '    export PATH="$HOME/.local/bin:$PATH"'
   if [ -n "$boxless" ]; then
