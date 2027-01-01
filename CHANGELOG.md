@@ -6,6 +6,11 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+- Verifying, listing and closing a run take seconds instead of minutes when the registry holds thousands of runs.
+
+## [0.3.25] - 2026-12-31
+
 ### Upgrade notes
 - **Action for every project:** the definitions of Claude Code and Codex changed. Refresh members that show as `STALE` (`qargi agent refresh NAME --project P`), apply packs again (`qargi packs apply --target RUNTIME PROJECT`), check or attest extensions again (`qargi provider check`, `attest`), and prepare waiting Codex runs again.
 - **Action for every project with tasks:** qargi now runs the check of a task itself, in a sandbox, before the task can be merged. The machine needs `bubblewrap` and must let it work: see the row `task-check` of `qargi doctor PROJECT`. The check sees only the committed files, an empty home directory and no network. If yours needs more, such as a toolchain in your home directory, set `task_check.sandbox` before the first task, because a failure is final for that content (`docs/flow/task-check.md`, The sandbox).
@@ -56,7 +61,6 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `qargi project attach` accepts a repository without a remote, and takes `--test COMMAND`.
 - Discarded runs and removed worktrees, skills and tools are first saved in `runs-archive` in the state directory, which takes disk space.
 - `qargi local run` shows the client version and the model that was reported. Codex is qualified at 0.179.0.
-- Verifying, listing and closing a run take seconds instead of minutes when the registry holds thousands of runs.
 
 ### Fixed
 - Release notes too long for GitHub are shortened, with required actions first.
