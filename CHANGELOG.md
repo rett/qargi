@@ -6,6 +6,9 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+- Verifying, listing and closing a run take seconds instead of minutes when the registry holds thousands of runs.
+
 ## [0.3.25] - 2026-12-31
 
 ### Upgrade notes
