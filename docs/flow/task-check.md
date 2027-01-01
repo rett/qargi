@@ -157,7 +157,9 @@ that one is stricter) needs neither. A member cannot set it.
 `binds` are sorted by path, `env.set` by name, and the file is one line without spaces, as the command writes it. Every path must exist. Without the answer
 `task_check.sandbox` the built-in profile `terminal` is used; `none` is refused.
 
-Another profile, or another content of its file, makes every earlier pass void: run `qargi review done RUN` again, in the new profile. A fail stays: it keeps
+Another profile, or another content of its file, makes every earlier pass void: run `qargi review done RUN` again, in the new profile. A change between
+the built-in profiles (`terminal`, `default`) gives no second run after a fail, since it may take no words: the fail is the verdict in both. For a check that needs a
+terminal and failed in `default`, commit other content or use a profile of your own. After a change to or from a profile of your own a fail stays too: it keeps
 other commands out and stops the merge until the same command passes in the new profile, or you replace it on other content with a reason. The refusal of a
 merge says when there is a verdict for another profile only.
 
