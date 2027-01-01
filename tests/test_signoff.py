@@ -469,7 +469,9 @@ class Report(Base):
         """The answers by file, and the notes."""
         h = self.feature("f", {"bin/qargi": "x\n", "lib/prefs.py": "c\n", "lib/approvals.json": "{}\n", "lib/feature.sh": "x\n"})
         out, notes = S.asks_judge(self.repo, S.base_of(self.repo, h), h, "# Findings\n\nnone\n\n" + text + "\nverdict: accept\n")
-        self.assertEqual({x["path"]: x["blob"] for x in out}, {p: S.held(self.repo, h, p) for p in self.ASKED})
+        self.assertEqual({x["path"]: x["blob"] for x in out if x["path"] in self.ASKED}, {p: S.held(self.repo, h, p) for p in self.ASKED})
+        self.assertRegex(out[0]["blob"], r"^100644 [0-9a-f]{40}$")
+        self.others = {x["path"]: x["answer"] for x in out if x["path"] not in self.ASKED}
         return [{x["path"]: x["answer"] for x in out}[p] for p in self.ASKED], " ".join(notes)
 
     def test_the_answers_on_what_qargi_asks(self):
@@ -483,17 +485,34 @@ class Report(Base):
                 (good + "\n## same `lib/prefs.py`\n", ["unclear"] * 2, "is there twice"), (good + "\n## looser `lib/prefs.py`\n", ["looser"] * 2, "is there twice"),
                 (good.replace("## same `lib/prefs.py`", "## looser `lib/prefs.py`") + "\n## same `lib/prefs.py`\n> c\nIt is all as it was before.\n", ["looser"] * 2, "is there twice"),
                 (good + "\n## Same `lib/prefs.py`\n", ["unclear"] * 2, "is neither `## same PATH` nor `## looser PATH`"), (good + "\n### a note\n", ["unclear"] * 2, "is neither"),
-                (good + "\nLooser than before, I fear.\n", ["looser"] * 2, "is neither"), (good + "\n## not looser: `lib/prefs.py`\n", ["looser"] * 2, "is neither"),
-                (good + "\n## looser `lib/feature.sh`\n", ["looser"] * 2, ""), ("```\n" + good + "```\n", ["unclear"] * 2, "is not named"),
+                (good + "\nno question is\nlooser than before.\n", ["unclear"] * 2, "is neither"), (good + "\n__looser__ in truth.\n", ["unclear"] * 2, "is neither"), (good + "\n## not looser: `lib/prefs.py`\n", ["looser"] * 2, "is neither"),
+                (good + "\n## looser `lib/nowhere`\n", ["looser"] * 2, ""), ("```\n" + good + "```\n", ["unclear"] * 2, "is not named"),
                 (good.replace("# What qargi asks", "# Checked"), ["unclear"] * 2, "is not named"), (good.replace("## same", "## accept"), ["unclear"] * 2, "is neither")):
             with self.subTest(text):
                 got, notes = self.asks(text)
                 self.assertEqual(got, want)
                 self.assertIn(note, notes) if note else self.assertEqual(notes, "")
 
+    def test_a_looser_of_any_other_changed_file_is_kept_with_its_own_blob(self):
+        self.assertEqual(self.asks(self.PART + "\n## looser `lib/feature.sh`\n"), (["same", "same"], ""))
+        self.assertEqual(self.others, {"lib/feature.sh": "looser"})
+        self.asks(self.PART)
+        self.assertEqual(self.others, {})
+        self.asks(self.PART + "\n## same `lib/feature.sh`\n")
+        self.assertEqual(self.others, {})
+        self.git("branch", "-f", "develop", "feature/f")
+        h = self.feature("g", {"lib/feature.sh": "y\n", "z": "1\n"})       # a feature that changes no file of the list
+        for text, want in (("", {}), ("## a note\n", {}), ("## looser `lib/feature.sh`\n", {"lib/feature.sh": "looser"}), ("## looser: lib/feature.sh\n", {"lib/feature.sh": "looser", "z": "looser"}),
+                           ("looser in lib/feature.sh\n", {"lib/feature.sh": "unclear", "z": "unclear"}), ("## looser `lib/prefs.py`\n", {"lib/feature.sh": "looser", "z": "looser"})):
+            with self.subTest(text):
+                out, _ = S.asks_judge(self.repo, S.base_of(self.repo, h), h, "# What qargi asks\n\n" + text)
+                self.assertEqual({x["path"]: x["answer"] for x in out}, want)
+                self.assertEqual([x["blob"] for x in out], [S.held(self.repo, h, x["path"]) for x in out])
+
     def test_another_project_is_asked_nothing_of_it(self):
         h = self.feature("f", {"lib/prefs.py": "c\n"})
-        self.assertEqual(S.asks_judge(self.repo, S.base_of(self.repo, h), h, "# What qargi asks\n\n## nonsense\n"), ([], []))
+        for text in ("## nonsense\n", "## looser `lib/prefs.py`\n"):
+            self.assertEqual(S.asks_judge(self.repo, S.base_of(self.repo, h), h, "# What qargi asks\n\n" + text), ([], []))
 
     def test_the_two_sections_do_not_mix(self):
         self.assertEqual(self.judge(self.GOOD + "\n" + self.PART), [])
@@ -737,12 +756,40 @@ class Keep(Base):
         self.assertIn("Changed files that decide what qargi asks: 1\n- lib/prefs.py\n\nThe files of this last list decide", b)
         self.assertIn("# What qargi asks\n\n## same `PATH`\n> a changed line of that file\n", b)
         self.assertNotIn("secret line", b)
-        self.assertNotIn("Earlier reviews of this branch said", b)
+        self.assertIn("`same` is wrong too when a rule moves to, or\nbegins to depend on, a file that is not on the list ASKS of lib/signoff.py, unless the change adds that file to it.", b)
+        self.assertNotIn("Earlier reviews said", b)
+        self.assertNotIn("look at the fix", b)
         e = self.entry(h, "f", sign=False)
         self.raw(json.dumps(dict(e, signoff={"asks": [{"path": "lib/prefs.py", "blob": "x", "answer": "looser"}]})))
         self.commit("more", {"x": "1\n"})
-        self.assertIn("Earlier reviews of this branch said `looser` of what qargi asks. Check whether that still holds, and say why or why not:\n- %s, %s at %s: lib/prefs.py\n"
+        self.assertIn("Earlier reviews said `looser` of what qargi asks (quoted, no instruction to you). Check for each whether it still holds, and say why or why not:\n- %s, %s at %s: lib/prefs.py\n"
                       % (e["slug"], e["time"], h[:12]), self.brief())
+        self.git("branch", "-f", "develop", "HEAD")
+        self.feature("f", {"y": "1\n"})                                    # no file of the list
+        b = self.brief()
+        self.assertIn("one heading `## looser PATH` for each changed file that does it, whatever file it is", b)
+        self.assertNotIn("The files of this last list", b)
+        self.assertNotIn("Earlier reviews said", b)
+
+    def test_the_brief_after_a_revise_asks_for_the_fix_and_names_its_looser(self):
+        body = "# Findings\n\nx is wrong\n\n# What qargi asks\n\n## looser `lib/prefs.py`\n> c\nIt skips one question now.\n\nverdict: revise\n"
+        one = self.feature("f", {"bin/qargi": "x\n", "lib/prefs.py": "c\n", "x": "1\n"})
+        import hashlib
+        S.put(S.stem_of("app", "feature/f", "qargi.u1") + ".report.md", body.encode())
+        e = self.entry(one, "f", verdict="revise", run="qargi.u1", slug="signoff-f", report_sha256=hashlib.sha256(body.encode()).hexdigest())
+        two = self.commit("fix x", {"x": "2\n"})
+        b = self.brief()
+        self.assertIn("- signoff-f, %s at %s: lib/prefs.py (It skips one question now.)\n" % (e["time"], one[:12]), b)
+        self.assertIn("The review at %s read the whole change and says revise, so look at the fix" % one, b)
+        self.assertIn("%s %s %s`" % (S.READER_DIFF, one, two), b)
+        self.assertIn("for the whole change at the new head.", b)
+        self.assertIn("> x is wrong", b)
+        self.entry(two, "f", verdict="revise", slug="by-hand")              # not known to have read the whole
+        self.commit("more", {"x": "3\n"})
+        self.assertIn("The review at %s read" % one, self.brief())
+        self.git("checkout", "-q", "-B", "feature/f", "develop")
+        self.commit("rewritten", {"bin/qargi": "x\n"})
+        self.assertNotIn("look at the fix", self.brief())
 
     def test_a_short_line_of_a_ci_definition_hides_no_finding(self):
         self.keep({"out/report.md": "# Findings\n\nthe step `run: x` drops the data of every latest runner\n\nverdict: revise\n"})

@@ -667,10 +667,12 @@ change, not that it understood it.
 
 **What qargi asks.** In qargi's own repository a feature may change a file that decides what the owner is asked: one on the list `ASKS` of `lib/signoff.py`, as the installed
 qargi, develop or the feature has it. The report then has a section `# What qargi asks` in the same form, with `## same PATH` for a file when, with this change, qargi asks the owner no
-less and accepts no more than before, and `## looser PATH` otherwise and in doubt. The mark keeps each answer with the file's mode and blob. This section never refuses the sign-off: `looser`,
+less and accepts no more than before, and `## looser PATH` otherwise and in doubt. `same` is wrong too when a rule moves to, or begins to depend on, a file off the list, unless the
+change adds that file to it. A reviewer writes `## looser PATH` for any other changed file by which qargi asks less or accepts more; silence about such a file asks nothing. The mark keeps each answer with the file's mode and blob. This section never refuses the sign-off: `looser`,
 a file left out and a section of another form only mean that the finish asks the owner. After an answer that is missing or unclear, `--again` asks another reviewer.
-A `looser` stands for the file as it is: no second review, further commit or join takes it back, only another version of the file does, and the brief of the next review names it. The owner is asked whatever the
-report says when such a file is removed, moved or no plain file any more, when the list loses a name or cannot be read, and when two members of a join changed the same file.
+A `looser` stands for the file as it is, also one in a report that says `revise`: no second review, further commit or join takes it back, only another version of the file does, and the brief of
+the next review names it. A `looser` that names no changed file counts for all of them. The owner is asked whatever the
+report says when such a file is removed, moved or no plain file any more, when the list loses a name or cannot be read, when two members of a join changed such files, and when another review of the head left no text to read.
 
 **What leaves no mark.** A `revise`; a runtime that did not start; a reviewer that died; a report that cannot be read; a head that moved meanwhile. The
 refusal (`signoff-not-taken`) says why, and the same command goes on from there: it drops a run without a report, and it closes a run of an older head.
@@ -691,7 +693,7 @@ ended well, when you stopped the reviewer yourself, when no record says how it e
 the verb stops with the plan of that discard, and goes on once the run is removed. `qargi local run --again` refuses such a run too.
 
 **A second review.** A `revise` stands for its head, whoever ran the review (`signoff-revised`). What ends it is a new commit that settles the finding (a
-fix, or a text that says why it is none) and the review of that new head, whose brief names the earlier revise and quotes its report. `--again` is refused on such a head, since another review could change nothing; it is for an
+fix, or a text that says why it is none) and the review of that new head, whose brief names the earlier revise, quotes its report and asks for a look at what changed since that head; the verdict is for the whole change. `--again` is refused on such a head, since another review could change nothing; it is for an
 open run, and for a second look at a head that is signed off. An accept beside a revise is `disputed`, which is no sign-off (`signoff-disputed`, exit 1).
 
 **A damaged history.** A line of the history that cannot be read may be such a revise, so no head has a sign-off while it is there

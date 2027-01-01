@@ -343,7 +343,7 @@
                 "path": {
                   "type": "string",
                   "x-text": true,
-                  "description": "A changed file that decides what qargi asks the owner."
+                  "description": "A changed file."
                 },
                 "blob": {
                   "type": "string",
@@ -356,8 +356,8 @@
                 }
               }
             },
-            "x-when": "the feature changes such a file in qargi's own repository",
-            "description": "What the report says of each changed file that decides what qargi asks. Only same lets a finish go without the owner's words."
+            "x-when": "in qargi's own repository, when there is such an answer",
+            "description": "What the report says of each changed file that decides what qargi asks, and of any other that it calls looser. Anything but same makes the finish take the owner's words."
           }
         },
         "x-when": "entry_kind is review and qargi feature review wrote it for an accept",

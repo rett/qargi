@@ -178,13 +178,13 @@ class Finish:
         rows = [(m.split(" "), p) for m, p in zip(raw[0::2], raw[1::2])]
         asked = [w for w, _, _ in self.rules()["lists"]["ask_paths"]]
         asks, hit = {}, []
-        if S.asks_files(a.repo, base, a.head):
+        if S.own_repo(a.repo, base, a.head):
             asks = dict(S.asks_open(a.project, a.repo, a.branch, base, a.head, a.member, self.signed()))
         for modes, p in rows:
             if ":160000" == modes[0] or "160000" == modes[1] or p == ".gitmodules":
                 hit.append("%s (a submodule)" % S.name(p))
             elif p in asks:
-                hit.append("%s (it decides what qargi asks, and %s)" % (S.name(p), asks[p]))
+                hit.append("%s (%s)" % (S.name(p), asks[p]))
             else:
                 hit += ["%s (the owner's rule ask_paths %s)" % (S.name(p), ascii(w)) for w in asked if touches(w, p)][:1]
         return (False, "it changes " + some(hit)) if hit else (True, "none of the %d changed path(s) is one the owner is asked about" % len(rows))

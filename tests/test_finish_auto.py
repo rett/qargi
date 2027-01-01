@@ -104,7 +104,7 @@ class Paths(Base):
         self.feature("h", {TABLE: None, "bin/qargi": None, "lib/approvals.py": None})
         self.assertEqual(self.paths("h")[0], "no")                   # the files that show whose repository it is, removed with it
         for n, path in enumerate(S.ASKS):
-            self.entry(self.feature("a%d" % n, {path: "y\n"}), "a%d" % n)      # a sign-off of before there were answers
+            self.entry(self.feature("a%d" % n, {path: "y\n"}), "a%d" % n)      # a mark without answers
             why = "its list ASKS cannot be read" if path == "lib/signoff.py" else "its sign-off does not say whether qargi asks less"
             self.assertEqual(self.paths("a%d" % n), ("no", "it changes %s (it decides what qargi asks, and %s)" % (path, why)))
             self.assertTrue(os.path.exists(os.path.join(os.path.dirname(LIB), path)), path)
@@ -195,6 +195,7 @@ class Asks(Base):
         h = self.feature("f", {self.P1: "c\n"})
         good = self.signed(h, "f")
         self.free()
+        self.assertEqual(S.answers({"signoff": {"asks": good}}), good)
         for asks in (None, [], {}, "same", {self.P1: "same"}, [self.P1], [dict(good[0], blob=None)], [{"path": self.P1, "answer": "same"}], [dict(good[0], path="lib/other")]):
             with self.subTest(asks):
                 e = self.entry(h, "f")
@@ -242,6 +243,65 @@ class Asks(Base):
         S.put(os.path.join(d, "app-f.json"), json.dumps({"run": run, "head": h}).encode())
         self.words("a review says that qargi would ask less or accept more: the open review of f")
 
+    def report(self, head, text, run="qargi.u1", **over):
+        """A review without a mark whose kept report has TEXT as its section."""
+        body = ("# Findings\n\nx is wrong\n\n# What qargi asks\n\n%s\nverdict: %s\n" % (text, over.get("verdict", "accept"))).encode()
+        S.put(os.path.join(self.home, ".qargi", "state", "history", "signoff", "app-f.%s.report.md" % run), body)
+        return self.entry(head, "f", sign=False, run=run, report_sha256=hashlib.sha256(body).hexdigest(), **over)
+
+    def test_a_looser_in_a_revise_holds_until_the_file_changes(self):
+        for n, verdict in enumerate(("revise", "accept")):       # the accept: its mark was refused
+            with self.subTest(verdict):
+                branch = "f%d" % n
+                one = self.feature(branch, {self.P1: "c%d\n" % n, "x": "1\n"})
+                self.report(one, "## looser `lib/prefs.py`\n", "qargi.v%d" % n, verdict=verdict)
+                self.signed(self.commit("fix x", {"x": "2\n"}), branch)
+                self.words("a review says that qargi would ask less or accept more", branch)
+                self.signed(self.commit("settled", {self.P1: "d\n"}), branch)
+                self.free(branch)
+
+    def test_a_looser_of_a_file_off_the_list(self):
+        h = self.feature("f", {"lib/feature.sh": "weaker\n", "x": "1\n"})
+        self.signed(h, "f")
+        self.free()
+        e = self.entry(h, "f", sign=False)
+        mark = {"head": h, "tree": S.tree_of(self.repo, h), "base": S.base_of(self.repo, h), "ci_files": []}
+        text = "# What qargi asks\n\n## looser `lib/feature.sh`\nOne question less.\n"
+        self.replace(e, signoff=dict(mark, asks=S.asks_judge(self.repo, mark["base"], h, text)[0]))
+        self.assertRegex(self.paths()[1], r"^it changes lib/feature.sh \(a review says that qargi would ask less or accept more: s\d, [^)]*\)$")
+        self.signed(self.commit("more", {"x": "2\n"}), "f")
+        self.assertIn("it changes lib/feature.sh (a review says", self.paths()[1])
+        self.signed(self.commit("settled", {"lib/feature.sh": "as strict\n"}), "f")
+        self.free()
+        e = self.entry(self.git("rev-parse", "HEAD"), "f")
+        self.replace(e, signoff=dict(e["signoff"], asks=[{"path": "x", "blob": S.held(self.repo, "HEAD", "x"), "answer": "unclear"}]))
+        self.assertIn("it changes x (its review is not clear", self.paths()[1])
+
+    def test_a_package_that_shadows_a_file_of_the_list(self):
+        h = self.feature("f", {"lib/prefs/__init__.py": "x\n"})
+        self.report(h, "## looser `lib/prefs/__init__.py`\n", verdict="revise")
+        self.signed(self.commit("more", {"x": "1\n"}), "f")
+        self.assertIn("it changes lib/prefs/__init__.py (a review says", self.paths()[1])
+
+    def test_a_rule_that_left_the_list_is_caught_when_it_gets_weaker(self):
+        self.signed(self.feature("f", {self.P1: "from rules2 import rule\n", "lib/rules2.py": "rule = 1\n"}), "f")
+        self.git("checkout", "-q", "develop")
+        self.git("merge", "-q", "--no-ff", "-m", "m", "feature/f")
+        h = self.feature("g", {"lib/rules2.py": "rule = 0\n"})
+        self.report(h, "## looser `lib/rules2.py`\n")
+        self.signed(h, "g")
+        self.assertIn("it changes lib/rules2.py (a review says", self.paths("g")[1])
+
+    def test_a_review_whose_text_was_not_kept(self):
+        h = self.feature("f", {self.P1: "c\n"})
+        self.signed(h, "f")
+        self.entry(h, "f", sign=False, run="qargi.hand", report_sha256="0" * 64)
+        self.words("the text of another review of this commit was not kept: s2, ")
+        g = self.feature("g", {"x": "1\n"})
+        self.signed(g, "g")
+        self.entry(g, "g", sign=False, run="qargi.hand", report_sha256="0" * 64)
+        self.free("g")
+
     def test_a_file_that_is_removed_moved_or_a_link_needs_words_whatever_is_said(self):
         for n, files in (("f", {self.P1: None}), ("g", {self.P1: None, "lib/rules.py": "a\nb\n"}), ("h", {self.P1: ("link", "../x")}), ("i", {self.LIST: None})):
             self.signed(self.feature(n, files), n)
@@ -256,7 +316,8 @@ class Asks(Base):
         self.free()
         self.signed(self.feature("g", {self.LIST: "ASKS = %r\n" % ((self.LIST, self.P1),)}), "g")
         self.words("its list ASKS no longer names lib/approvals.json", "g")
-        for n, text in enumerate(("ASKS = %r + ()\n" % (three,), "ASKS = %r\nASKS += ()\n" % (three,), "x = 1\n", "ASKS = (\n", "if 1:\n    ASKS = %r\n" % (three,), "ASKS = %r\n" % list(three))):
+        for n, text in enumerate(("ASKS = %r + ()\n" % (three,), "ASKS = %r\nASKS += ()\n" % (three,), "x = 1\n", "ASKS = (\n", "if 1:\n    ASKS = %r\n" % (three,), "ASKS = %r\nimport x as ASKS\n" % (three,), "ASKS = %r\ndef ASKS(): pass\n" % (three,),
+                                   "ASKS = %r\nfrom x import *\n" % (three,), "ASKS = %r\ntry: x\nexcept Exception as ASKS: pass\n" % (three,), "ASKS = %r\n" % list(three))):
             with self.subTest(text):
                 self.signed(self.feature("l%d" % n, {self.LIST: text}), "l%d" % n)
                 self.words("its list ASKS cannot be read", "l%d" % n)
@@ -278,11 +339,13 @@ class Asks(Base):
         return [x for n in "ab" for x in ("--member", "feature/%s:%s" % (n, self.at[n]))]
 
     def test_a_join_goes_by_its_members(self):
-        self.free("j", self.joined({self.P1: "c\n"}, {self.P2: "[]\n"}))
+        self.free("j", self.joined({"x": "c\n"}, {self.P2: "[]\n"}))
         for sb, why in (("looser", "a review says"), ("unclear", "gives no clear answer"), (None, "does not say whether")):
             with self.subTest(sb):
                 os.unlink(H.history_path("app"))
-                self.words(why, "j", self.joined({self.P1: "c\n"}, {self.P2: "[]\n"}, sb=sb))
+                self.words(why, "j", self.joined({"x": "c\n"}, {self.P2: "[]\n"}, sb=sb))
+        os.unlink(H.history_path("app"))
+        self.words("two members changed such files, and no review read the two together", "j", self.joined({self.P1: "c\n"}, {self.P2: "[]\n"}))
 
     def test_what_a_join_made_itself_needs_its_own_answer(self):
         m = self.joined({self.P1: "c\nb\n"}, {self.P2: "[]\n"})
@@ -301,7 +364,7 @@ class Asks(Base):
         self.commit("long", {self.P1: "".join("%d\n" % i for i in range(20))})
         lines = ["%d\n" % i for i in range(20)]
         m = self.joined({self.P1: "".join(["x\n"] + lines[1:])}, {self.P1: "".join(lines[:-1] + ["y\n"])})
-        self.words("two members changed it", "j", m)
+        self.words("two members changed such files", "j", m)
 
     def test_a_file_that_develop_changed_too(self):
         lines = ["%d\n" % i for i in range(20)]
