@@ -1,6 +1,7 @@
 """`python3 -I -B tests/bytecode.py SRC DIR`: DIR gets the bytecode of SRC/lib and of the host modules that lib/, bin/ and tests/ import.
 Checked-hash files (PEP 552), so an edited source is never run from an old one; DIR is read-only.
-Layout: DIR/lib, DIR/std/PATH, DIR/roots."""
+Layout: DIR/lib, DIR/std/PATH, DIR/py (a virtual environment whose start-up makes python read DIR). No option does it: scripts are known by their command
+line, and a child started with sys.executable and a copy of the tool must read DIR too."""
 import concurrent.futures
 import contextlib
 import importlib
@@ -9,6 +10,8 @@ import io
 import os
 import py_compile
 import re
+import site
+import subprocess
 import sys
 import warnings
 
@@ -17,6 +20,51 @@ IMPORT = re.compile(r"\b(?:import|from)\s+([A-Za-z_][\w.]*(?:\s+as\s+\w+)?(?:\s*
 # these act when imported (browser, text) or need a display
 SKIP = {"antigravity", "this", "idlelib", "turtle", "turtledemo", "tkinter", "__main__"}
 ALWAYS = ("runpy", "json.tool", "yaml")
+
+
+# site runs it at every start, also under -I
+START = '''"""tests/bytecode.py wrote this file."""
+import sys
+import _frozen_importlib_external as external
+CACHE = %r
+sys.pycache_prefix = CACHE + "/std"
+sys.path += [p for p in %r if p not in sys.path]   # yaml, without the .pth files there
+plain = external.cache_from_source
+
+
+def cache_from_source(path, debug_override=None, *, optimization=None):
+    cached = plain(path, debug_override, optimization=optimization)
+    _, lib, rel = path.rpartition("/lib/")
+    if lib:
+        ours = CACHE + "/lib/" + rel.rpartition("/")[0] + "/" + cached.rpartition("/")[2]
+        if external._path_isfile(ours):
+            return ours
+    return cached
+
+
+external.cache_from_source = cache_from_source
+'''
+
+
+def make_python(dest):
+    """DIR/py; raises when its python3 does not start, or does not read DIR."""
+    real = os.path.realpath(getattr(sys, "_base_executable", None) or sys.executable)
+    py = os.path.join(dest, "py")
+    packages = os.path.join(py, "lib", "python%d.%d" % sys.version_info[:2], "site-packages")
+    os.makedirs(packages)
+    os.mkdir(os.path.join(py, "bin"))
+    os.symlink(real, os.path.join(py, "bin", "python3"))
+    with open(os.path.join(py, "pyvenv.cfg"), "w") as f:
+        f.write("home = %s\ninclude-system-site-packages = false\nversion = %d.%d.%d\n" % (os.path.dirname(real), *sys.version_info[:3]))
+    start = os.path.join(packages, "_qargi_bytecode.py")
+    with open(start, "w") as f:
+        f.write(START % (dest, [os.path.realpath(p) for p in site.getsitepackages() if os.path.isdir(p)]))
+    with open(os.path.join(packages, "qargi.pth"), "w") as f:
+        f.write("import _qargi_bytecode\n")
+    py_compile.compile(start, doraise=True, invalidation_mode=py_compile.PycInvalidationMode.CHECKED_HASH)
+    r = subprocess.run([os.path.join(py, "bin", "python3"), "-I", "-B", "-c", "import sys, %s; print(sys.pycache_prefix)" % ("yaml" if importlib.util.find_spec("yaml") else "os")], capture_output=True, text=True)
+    if r.stdout != dest + "/std\n":
+        raise OSError("the python3 of the cache does not read it: " + (r.stderr or r.stdout).strip()[-300:])
 
 
 def imported_names(src):
@@ -68,26 +116,24 @@ def compile_one(job):
 
 def build(src, dest, jobs=None):
     """Make dest and fill it; returns the number of files. OSError when dest exists or cannot be written."""
-    src = os.path.abspath(src)
+    src, dest = os.path.abspath(src), os.path.abspath(dest)
     os.mkdir(dest, 0o755)
-    work, roots = [], set()
+    work = []
     for f in lib_modules(src):
         work.append((f, os.path.join(dest, os.path.relpath(os.path.dirname(f), src))))
     for f in host_modules(src):
         entry = max((p for p in sys.path if p and f.startswith(p.rstrip("/") + "/")), key=len, default=None)
         if entry and entry != "/":
-            roots.add(entry.rstrip("/"))
             work.append((f, dest + "/std" + os.path.dirname(f)))
-    roots = sorted(r for r in roots if not any(r.startswith(o + "/") for o in roots))
     for d in {d for _, d in work}:
         os.makedirs(d, exist_ok=True)
     with concurrent.futures.ProcessPoolExecutor(jobs) as pool:
         made = sum(pool.map(compile_one, work, chunksize=8))
-    with open(os.path.join(dest, "roots"), "w") as f:
-        f.write("".join(r + "\n" for r in roots))
+    make_python(dest)
     for base, _, files in os.walk(dest, topdown=False):
         for n in files:
-            os.chmod(os.path.join(base, n), 0o444)
+            if not os.path.islink(os.path.join(base, n)):
+                os.chmod(os.path.join(base, n), 0o444)
         os.chmod(base, 0o555)
     return made
 

@@ -249,10 +249,12 @@ git -C "$A" add -A; git -C "$A" commit -q -m base; git -C "$A" branch develop; g
 jq -n --arg p "$A" '{schema:1, project:"app", methodology:"gitflow", repo:{url:"https://github.com/acme/app", path:$p, long_lived:["master","develop"]}, test_command:"true"}' > "$T/c/projects/app.json"
 NR_ARGS=()   # more arguments for the prepare of newrun
 NR_SRC=(--repo "$A")   # the repository of the prepare of newrun (a run of a URL: --repo-url URL)
+# only for a run a case starts from, never for a case about prepare (tests/prepared_run.py)
+prepared() { python3 "${DA%/bin/qargi}/tests/prepared_run.py" "$T/.prepared" "$@"; }
 newrun() { # slug -> RUN (prepared, with a two-commit series collected into OUT)
   local out r c b
   done_arg ${NR_ARGS[@]+"${NR_ARGS[@]}"}
-  out=$($DA local prepare ${DONE_ARG[@]+"${DONE_ARG[@]}"} "${NR_SRC[@]}" --base develop --slug "$1" --scratch "$T/scr" ${NR_ARGS[@]+"${NR_ARGS[@]}"}) || return 1
+  out=$(prepared $DA local prepare ${DONE_ARG[@]+"${DONE_ARG[@]}"} "${NR_SRC[@]}" --base develop --slug "$1" --scratch "$T/scr" ${NR_ARGS[@]+"${NR_ARGS[@]}"}) || return 1
   r=$(echo "$out" | sed -n 's/^RUN=//p'); c=$r/clone; b=$(git -C "$c" rev-parse HEAD)
   ( cd "$c" || exit 1; export GIT_AUTHOR_NAME=agent GIT_AUTHOR_EMAIL=agent@example.invalid GIT_COMMITTER_NAME=agent GIT_COMMITTER_EMAIL=agent@example.invalid
     echo b >> internal/a.go; git add -A; mk "names: accept periods" "The pattern now allows single periods between runs." "2026-10-27T10:00:00"
@@ -267,10 +269,12 @@ unlife() {
     jq -c --arg r "$(readlink -f "$1")" 'if .run == $r then del(.lifecycle) else . end' "$T/s/local-runs.jsonl" > "$T/reg.new" &&
     chmod 600 "$T/reg.new" && mv "$T/reg.new" "$T/s/local-runs.jsonl"
 }
+# the records stay: a case about local clean, or a teardown that must pass, calls the verb
+drop() { rm -rf "$1"; }
 heads() { git -C "$A" for-each-ref --format='%(refname) %(objectname)'; }
 AF=$T/c/projects/app.json; AF0=$T/af0.json; cp "$AF" "$AF0"   # the stored answers of app, and the original to go back to
 setans() { jq "$1" "$AF0" > "$AF.new" && mv "$AF.new" "$AF"; }   # the stored answers: the original with one change
-rorun() { $DA local prepare --repo "$A" --base develop --slug "$1" --scratch "$T/scr" --role review | sed -n 's/^RUN=//p'; }   # a read-only run (review)
+rorun() { prepared $DA local prepare --repo "$A" --base develop --slug "$1" --scratch "$T/scr" --role review | sed -n 's/^RUN=//p'; }   # a read-only run (review)
 MSG=$T/message.md; printf '# Findings\n\nnone: if n > 0 the line is fine\n\ngit push is only text here\n\nverdict: accept\n' > "$MSG"   # the final message of a read-only run
 dev=$(git -C "$A" rev-parse develop); h0=$(heads)
 # A read that fails part way: the stub of TOOL (git, find, jq, readlink), first on PATH, runs the real one and, when its arguments hold FAIL_<TOOL>, passes on only the first
@@ -336,7 +340,7 @@ out=$($DA review apply "$R19" 2>&1); rc=$?
 { [ $rc != 0 ] && grep -q "review check refuses .*: nothing was applied" <<<"$out" && grep -q 'hidden patch file' <<<"$out" && ! git -C "$A" rev-parse -q --verify agent/hiddenpatch >/dev/null; } \
   && ok "review apply of a run with a hidden patch is refused, and the patch the check never read is not applied" || no "apply hidden: rc=$rc $out"
 git -C "$A" branch -D agent/hiddenpatch >/dev/null 2>&1
-$DA local clean "$R19" --discard >/dev/null 2>&1 || rm -rf "$R19"
+drop "$R19"
 
 # a death in the middle of an apply is recoverable: a git shim kills the verb right after the Nth matching git call
 mkdir -p "$T/shim"; REALGIT=$(command -v git)
@@ -645,7 +649,7 @@ for fw in '/out/patches -maxdepth 1@could not list the patches of' "apply-in.@co
   unverified "$R18" && ok "and after a find over ${fw%%@*} that fails the run stays unverified: no RUN/verified, no saved copy, no verified mark in the registry" \
     || no "verified state after a refused listing over ${fw%%@*}: $(ls "$R18" 2>&1 | tr '\n' ' '); saved: $(ls -d "$T/s/runs/$id18" 2>&1); row: $(jq -c --arg r "$(readlink -f "$R18")" 'select(.run == $r) | .verified' "$T/s/local-runs.jsonl")"
   git -C "$A" branch -D agent/readfind >/dev/null 2>&1
-  $DA local clean "$R18" --discard >/dev/null 2>&1 || rm -rf "$R18"
+  drop "$R18"
 done
 # the run's patches are listed once, before local verify, and the apply goes on from the copy made of them: a run with no lifecycle record (whose apply read
 # its live patches again after verify) and a find that fails on the second listing of them only; it refused after verify had marked the run verified
@@ -657,7 +661,7 @@ nlist=$(wc -l < "$T/find-count" 2>/dev/null || echo 0)
 { [ "$nlist" = 1 ] && { [ $rc = 0 ] || unverified "$R18"; }; } \
   && ok "apply lists the run's patches once, before verify, and goes on from its copy" || no "second listing: rc=$rc listings=$nlist $out"
 git -C "$A" branch -D agent/readfind2 >/dev/null 2>&1
-$DA local clean "$R18" --discard >/dev/null 2>&1 || rm -rf "$R18"
+drop "$R18"
 # a run with a lifecycle record: the saved copy verify published is listed after verify (it exists only then), and a listing of it that fails refuses the apply
 # with nothing applied and leaves the run verified as local verify left it (the lifecycle accepted the copy; the registry and RUN/verified say verified), and
 # says so; the next apply goes on from the same accepted copy
@@ -671,7 +675,7 @@ out=$(PATH="$T/failshim:$PATH" FAIL_FIND="runs/$id18/out/patches -maxdepth 1" $D
 out=$($DA review apply "$R18" 2>&1); rc=$?
 { [ $rc = 0 ] && [ "$(git -C "$A" rev-list --count "$dev..agent/lcsavedlist")" = 2 ]; } && ok "and the next apply applies the accepted copy" || no "apply after the saved copy listing: rc=$rc $out"
 git -C "$A" branch -D agent/lcsavedlist >/dev/null 2>&1
-$DA local clean "$R18" --discard >/dev/null 2>&1 || rm -rf "$R18"
+drop "$R18"
 # (3e2) a run with no lifecycle record whose collector is still writing OUT: the series changes after apply copied it and before local verify saves the run's
 # output (the hook runs as local verify starts). Apply refuses, with nothing applied, a copy that is not the series verify saved: it applied the earlier copy
 # (one patch where verify saved two; a patch whose bytes verify saw otherwise). The run stays verified, with the saved copy of what verify saw.
@@ -705,7 +709,7 @@ for how in add replace; do
     [ $rc = 0 ] && [ "$(git -C "$A" rev-list --count "$dev..agent/late$how")" = 2 ] && ok "the next apply, the collector done, applies the series verify saved" || no "apply after the late collector: rc=$rc $out"
   fi
   git -C "$A" branch -D "agent/late$how" >/dev/null 2>&1
-  $DA local clean "$R19" --discard >/dev/null 2>&1 || rm -rf "$R19"
+  drop "$R19"
 done
 # and a series that changes after review check passed it and before apply copies it (the hook drops the body of the second commit as apply makes the directory
 # of its copy): verify saves it as the copy holds it, and the saved copy is checked again; it applied the series review check never passed
@@ -723,7 +727,7 @@ out=$(LATE_RUN=$R19 BASH_ENV=$T/late-check.sh $DA review apply "$R19" 2>&1); rc=
   && ok "a series that changes between review check and apply's copy is checked again as verify saved it and refused, a run with no lifecycle record too" \
   || no "late after the check: rc=$rc $out; branch: $(git -C "$A" rev-parse -q --verify agent/latecheck)"
 git -C "$A" branch -D agent/latecheck >/dev/null 2>&1
-$DA local clean "$R19" --discard >/dev/null 2>&1 || rm -rf "$R19"
+drop "$R19"
 # (3e3) only a series whose verified manifest says status DONE is applied. review check passes a BLOCKED run (its manifest reports its red DONE and gate
 # honestly) with a note, and review apply refuses it before local verify, with nothing applied and the run left unverified; a status that is no known one
 # ("done") is refused too, each with the code apply-not-done (its status named blocked or other, the stage before-verify). Once the manifest says DONE the
@@ -750,7 +754,7 @@ for st in BLOCKED "done"; do
     { [ $rc = 0 ] && [ "$(git -C "$A" rev-list --count "$dev..agent/notdone-blocked")" = 2 ]; } && ok "and the same series applies once its manifest says DONE" || no "apply after DONE: rc=$rc $out"
   fi
   git -C "$A" branch -D "agent/notdone-${st,,}" >/dev/null 2>&1
-  $DA local clean "$RBL" --discard >/dev/null 2>&1 || rm -rf "$RBL"
+  drop "$RBL"
 done
 # the lead-owned copy local verify saved decides: a manifest that says DONE when apply first reads it and BLOCKED when verify saves it (the hook runs as local
 # verify starts) is refused after verify, with nothing applied and the run verified as local verify left it, for a run with a lifecycle record and without
@@ -770,7 +774,7 @@ for lc in with without; do
     && ok "a manifest that says BLOCKED in the copy local verify saved is refused after verify (apply-not-done, after-verify), a run $lc a lifecycle record: nothing applied, the run stays verified" \
     || no "late BLOCKED ($lc a lifecycle record): rc=$rc $out"
   git -C "$A" branch -D "agent/lateblocked-$lc" >/dev/null 2>&1
-  $DA local clean "$RBL" --discard >/dev/null 2>&1 || rm -rf "$RBL"
+  drop "$RBL"
 done
 # review apply --from-saved reads the saved copy: a BLOCKED run that local verify saved, its directory then gone, is refused with nothing applied
 RBL=$(newrun savedblocked); idbl=${RBL##*/}
@@ -782,7 +786,7 @@ out=$($DA review apply --from-saved "$idbl" 2>&1); rc=$?
   && ! git -C "$A" rev-parse -q --verify agent/savedblocked >/dev/null && [ ! -e "$T/s/apply/$idbl.json" ] && [ ! -e "$T/s/runs/$idbl/applied" ]; } \
   && ok "review apply --from-saved refuses a saved copy whose manifest says BLOCKED (apply-not-done, before-verify), with nothing applied" || no "from-saved BLOCKED: rc=$rc $out"
 git -C "$A" branch -D agent/savedblocked >/dev/null 2>&1
-$DA local clean "$RBL" --discard >/dev/null 2>&1 || true
+drop "$RBL"
 # (3f) the lead's registry is read whole: a read of it that fails ends the verb that asked (reg_load), never reads as a registry with no run in it (a run not
 # found, not closed, with no scrub declared)
 LIBSH=${DA%/bin/qargi}/lib/lib.sh
@@ -848,7 +852,7 @@ else
     && ok "review apply in the locale $sloc takes the patches in the order of review check (the bytes of their names)" \
     || no "apply order in $sloc: rc=$rc $(git -C "$A" log --reverse --format=%s "$dev..agent/sortloc" 2>&1 | tr '\n' '|') $out"
   git -C "$A" branch -D agent/sortloc >/dev/null 2>&1
-  $DA local clean "$R18" --discard >/dev/null 2>&1 || rm -rf "$R18"
+  drop "$R18"
 fi
 # (3h) the snapshots of the refs are in the order of their bytes, whatever the lead's locale: prepare (refs.before), verify (verified) and the apply that adds its branch
 # (the saved copy's refs.before) write them under LC_ALL=C. A locale of this host that sorts agent/loc-b and agent/loca the other way round (it passes over the dash);
@@ -1282,7 +1286,7 @@ for bad in 'Evil <evil@example.com>' $'Ab\tcd'; do
   out=$($DA review apply "$R27" 2>&1); rc=$?
   { [ $rc != 0 ] && grep -q "user.name and user.email .* are not a plain 'Name <email>'" <<<"$out" && grep -q "nothing was applied" <<<"$out" && ! git -C "$A" rev-parse -q --verify agent/badid >/dev/null && [ "$(git -C "$A" worktree list | wc -l)" = 1 ]; } \
     && ok "a repository user.name that is not a plain name is refused before anything is applied" || no "bad identity: rc=$rc $out"
-  $DA local clean "$R27" --discard >/dev/null 2>&1 || rm -rf "$R27"
+  drop "$R27"
 done
 git -C "$A" config user.name lead
 # git.author set with project set: it wins over the repository's identity
@@ -1330,7 +1334,7 @@ for bad in '.git={author:"no email"}' '.git={author:3}' '.review={keep_author:"y
   out=$($DA review apply "$R24" 2>&1); rc=$?
   { [ $rc != 0 ] && grep -q "nothing was applied" <<<"$out" && ! git -C "$A" rev-parse -q --verify agent/badans >/dev/null && [ "$(git -C "$A" worktree list | wc -l)" = 1 ]; } \
     && ok "answers $bad are refused before anything is applied" || no "bad answers $bad: rc=$rc $out"
-  $DA local clean "$R24" --discard >/dev/null 2>&1 || rm -rf "$R24"
+  drop "$R24"
 done
 cp "$AF0" "$AF"
 fi
@@ -1391,7 +1395,7 @@ out=$($DA review check "$R35/out" 2>&1); rc=$?
 setans '.review.scrub = ["sh", "-c", "test a = b"]'; R35F=$(newrun scrublistfail)
 out=$($DA review check "$R35F/out" 2>&1); rc=$?
 { [ $rc = 1 ] && grep -qx 'scrub: FAIL exit 1, no output' <<<"$out"; } && ok "and a list command that fails fails the scrub" || no "scrub list fail: rc=$rc $out"
-$DA local clean "$R35F" --discard >/dev/null 2>&1 || rm -rf "$R35F"
+drop "$R35F"
 # under load bash can lose the status of a process substitution that ends early, and a wait for it then fails ("not a child of this shell"). The fixture
 # is a shell in which that status is always gone by the time it is waited for: a wait for one pid, with no job of the shell running, first reaps every
 # child (a plain wait). The list of the patches is read with no reader to wait for, so the check, its scrub and the apply go through
@@ -1402,7 +1406,7 @@ out=$(BASH_ENV=$T/reap.sh $DA review check "$R35R/out" 2>&1); rc=$?
   && ok "a shell that has lost the status of a reader that ended early still lists the patches: review check and its scrub pass" || no "scrub, reaped reader: rc=$rc $out"
 out=$(BASH_ENV=$T/reap.sh $DA review apply "$R35R" 2>&1); rc=$?
 { [ $rc = 0 ] && [ "$(git -C "$A" rev-list --count "$dev..agent/scrubreap")" = 2 ]; } && ok "and so does review apply, which lists them again" || no "apply, reaped reader: rc=$rc $out"
-git -C "$A" branch -D agent/scrubreap >/dev/null 2>&1; $DA local clean "$R35R" --discard >/dev/null 2>&1 || rm -rf "$R35R"
+git -C "$A" branch -D agent/scrubreap >/dev/null 2>&1; drop "$R35R"
 # the words of a list command are read the same way: under the fixture the scrub runs, each word as it was declared (a backslash, a line break, \n and %b
 # written out, a line break at the end), where a wait for the reader of the words failed the scrub (could not read review.scrub)
 MK4=$T/scrub-words; rm -f "$MK4"; W4=$'two\\nwords\nand a line, \\\\ %b \\c\n'
@@ -1412,13 +1416,13 @@ out=$(BASH_ENV=$T/reap.sh $DA review check "$R35W/out" 2>&1); rc=$?
 { [ $rc = 0 ] && grep -qx 'scrub: ok' <<<"$out" && [ "$(cat "$MK4"; printf .)" = "$W4." ]; } \
   && ok "a shell that has lost the status of a reader that ended early still reads the words of a list command, each as it was declared" \
   || no "scrub words, reaped reader: rc=$rc $out; wrote: $(od -c "$MK4" 2>&1 | head -n 5)"
-$DA local clean "$R35W" --discard >/dev/null 2>&1 || rm -rf "$R35W"
+drop "$R35W"
 # and a read of the words that fails part way (a jq that prints the first word and fails) fails the scrub; nothing of the command runs
 rm -f "$MK4"; R35W=$(newrun scrubwordsfail)
 out=$(PATH="$T/failshim:$PATH" FAIL_JQ='explode | any' $DA review check "$R35W/out" 2>&1); rc=$?
 { [ $rc = 1 ] && grep -qx 'scrub: FAIL could not read review.scrub' <<<"$out" && [ ! -e "$MK4" ] && [ ! -e "$T/s/scrub_ok/${R35W##*/}" ]; } \
   && ok "a read of the words of a list command that fails part way fails the scrub, and nothing of the command runs" || no "scrub words, read cut off: rc=$rc $out"
-$DA local clean "$R35W" --discard >/dev/null 2>&1 || rm -rf "$R35W"
+drop "$R35W"
 # a series that fails the check is not scrubbed, and the line says so
 setans '.review.scrub = "exit 0"'; R36=$(newrun scrubskip); rm -f "$R36/out/manifest.json"
 out=$($DA review check "$R36/out" 2>&1); rc=$?
@@ -1442,7 +1446,7 @@ for tr in 'Co-Authored-By: Someone <someone@example.net>' 'co-authored-by: Someo
   { [ $rc = 1 ] && [ "$(scrubs "$out")" = 1 ] && grep -q "^scrub: FAIL review.trailer_policy is reject: [0-9a-f]\{12\} line 5 of its message carries \"$tr\"\$" <<<"$out"; } \
     && ok "trailer_policy reject fails a commit with the trailer '$tr'" || no "trailer '$tr': rc=$rc $out"
   [ "$(refs_all)" = "$r0" ] || no "left behind after a trailer: $(refs_all)"
-  $DA local clean "$R39" --discard >/dev/null 2>&1 || rm -rf "$R39"
+  drop "$R39"
 done
 setans '.review.trailer_policy = "none"'; R40=$(newrun trailnone)
 sed -i 's/^The manual and docs say what a name may hold\.$/&\n\nCo-Authored-By: Someone <someone@example.net>/' "$R40"/out/patches/0002-*.patch
@@ -1463,7 +1467,7 @@ for kt in 'Signed-off-by: A <a@example.net>|Signed-off-by' 'change-id: I0123|Cha
   out=$($DA review check "$R42/out" 2>&1); rc=$?
   { [ $rc = 1 ] && [ "$(scrubs "$out")" = 1 ] && grep -q "^scrub: FAIL review.reject_trailers names $key: [0-9a-f]\{12\} line 5 of its message carries \"$tr\"\$" <<<"$out"; } \
     && ok "review.reject_trailers fails '$tr' and names the commit, the line and the entry" || no "reject_trailers '$tr': rc=$rc $out"
-  $DA local clean "$R42" --discard >/dev/null 2>&1 || rm -rf "$R42"
+  drop "$R42"
 done
 R43=$(newrun rejextra3); setreg "$R43" '["Signed-off-by"]'; addtrailer "$R43" 'Reviewed-by: B <b@example.net>'
 out=$($DA review check "$R43/out" 2>&1); rc=$?
@@ -1500,14 +1504,14 @@ for fk in 'GIT@rev-list --reverse@could not list the commits of the series' 'GIT
   out=$(env PATH="$T/failshim:$PATH" "FAIL_$ftool=$fwant" $DA review check "$R49/out" 2>&1); rc=$?
   { [ $rc = 1 ] && [ "$(scrubs "$out")" = 1 ] && grep -q "^scrub: FAIL $fsay" <<<"$out" && [ ! -e "$T/s/scrub_ok/${R49##*/}" ]; } \
     && ok "a $fwant that fails part way fails the trailer policy, and leaves no pass recorded" || no "trailer read $fwant: rc=$rc $out"
-  $DA local clean "$R49" --discard >/dev/null 2>&1 || rm -rf "$R49"
+  drop "$R49"
 done
 # and so does a list of the patches the scrub applies that fails part way: it scrubbed the first patch alone
 R49=$(newrun readpatches); addtrailer "$R49" 'Signed-off-by: A <a@example.net>'
 out=$(PATH="$T/failshim:$PATH" FAIL_FIND="/out/patches -maxdepth 1" $DA review check "$R49/out" 2>&1); rc=$?
 { [ $rc = 1 ] && [ "$(scrubs "$out")" = 1 ] && grep -q "^scrub: FAIL could not list the patches of .*/out/patches$" <<<"$out" && [ ! -e "$T/s/scrub_ok/${R49##*/}" ]; } \
   && ok "a find over the patches that fails part way fails the scrub" || no "scrub find: rc=$rc $out"
-$DA local clean "$R49" --discard >/dev/null 2>&1 || rm -rf "$R49"
+drop "$R49"
 # the declared scrub is read whole: a read of review.scrub that fails is a scrub that fails, never no scrub (the run was passed unscrubbed) and never the part
 # of the command that was read (its first line ran alone, and passed)
 MK2=$T/scrub-ran2
@@ -1517,7 +1521,7 @@ for fk in '.scrub // empty@could not read review.scrub of the run' ' -r . @could
   out=$(PATH="$T/failshim:$PATH" FAIL_JQ="${fk%%@*}" $DA review check "$R49/out" 2>&1); rc=$?
   { [ $rc = 1 ] && [ "$(scrubs "$out")" = 1 ] && grep -qx "scrub: FAIL ${fk#*@}" <<<"$out" && [ ! -e "$MK2" ] && [ ! -e "$T/s/scrub_ok/${R49##*/}" ]; } \
     && ok "a read of review.scrub ('${fk%%@*}') that fails fails the scrub, and nothing of the command runs" || no "scrub read '${fk%%@*}': rc=$rc $out"
-  $DA local clean "$R49" --discard >/dev/null 2>&1 || rm -rf "$R49"
+  drop "$R49"
 done
 # the trailer policy reads a message and a key list longer than a pipe whole when no file can be written (the file size limit here, as a full file system): a
 # here-string that long goes through a temporary file, and one that could not be written read as an empty message (grep's error hidden) or as no key, and the
@@ -1534,12 +1538,12 @@ done
 setans '.review.scrub = ["./scrub=release"]'; R49=$(newrun listeq)
 out=$($DA review check "$R49/out" 2>&1); rc=$?
 { [ $rc = 1 ] && grep -q '^scrub: FAIL ' <<<"$out" && ! grep -q '^scrub: ok' <<<"$out"; } && ok "a list command whose first word holds '=' runs (and fails, as it is missing)" || no "list '=' word: rc=$rc $out"
-$DA local clean "$R49" --discard >/dev/null 2>&1 || rm -rf "$R49"
+drop "$R49"
 # the record of a passing scrub names only a series it read whole: a find over the patches that fails while it is hashed leaves no record
 setans '.review.scrub = "exit 0"'; R49=$(newrun hashfind)
 out=$(PATH="$T/failshim:$PATH" FAIL_FIND=" . -maxdepth 1" $DA review check "$R49/out" 2>&1); rc=$?
 [ ! -e "$T/s/scrub_ok/${R49##*/}" ] && ok "a scrub whose series cannot be hashed whole leaves no record of a pass" || no "hash find: rc=$rc $out; record: $(cat "$T/s/scrub_ok/${R49##*/}" 2>&1)"
-$DA local clean "$R49" --discard >/dev/null 2>&1 || rm -rf "$R49"
+drop "$R49"
 setans '.review.trailer_policy = "none"'
 # a report-only run (no patches) is not scrubbed
 setans '.review.scrub = "exit 1"'; mkdir -p "$T/rep2"; printf '# Findings\n\nnone\n\n# Checked\n\nnothing\n\nverdict: accept\n' > "$T/rep2/report.md"; printf '{"status":"DONE","commits":[]}\n' > "$T/rep2/manifest.json"
@@ -1615,7 +1619,7 @@ out=$($DA review apply "$R50" 2>&1); rc=$?
 $DA review check "$R50/out" >/dev/null 2>&1; n=$(runs)
 out=$($DA review apply "$R50" 2>&1); rc=$?
 { [ $rc != 0 ] && [ "$(runs)" = $((n + 1)) ] && ! grep -q 'scrub: skipped' <<<"$out"; } && ok "a scrub that failed at check is run again by apply, and refuses again" || no "failed check, apply: rc=$rc $out"
-$DA local clean "$R50" --discard >/dev/null 2>&1 || rm -rf "$R50"
+drop "$R50"
 # a scrub that passes at apply with no check before it: it ran, and the branch is made
 setans '.review.scrub = "echo ran >> '"$CNT"'; exit 0"'; : > "$CNT"
 R51=$(newrun applypass)
@@ -1657,7 +1661,7 @@ mkdir -p "$T/s/scrub_ok"
 out=$($DA review apply "$R54L" 2>&1); rc=$?
 { [ $rc != 0 ] && grep -q '^scrub: FAIL' <<<"$out" && ! grep -q 'scrub: skipped' <<<"$out" && [ "$(heads)" = "$h1" ] && [ ! -e "$R54L/applied" ]; } \
   && ok "a scrub record an earlier qargi wrote never lets apply skip the scrub: it runs and refuses" || no "apply with an earlier record: rc=$rc $out"
-rm -f "$FLAG"; $DA local clean "$R54L" --discard >/dev/null 2>&1 || rm -rf "$R54L"
+rm -f "$FLAG"; drop "$R54L"
 # and so does one written as 0.3.18 wrote it (version line qargi-scrub-record/2): that check hashed the live patches after its scrub, so its record may name a
 # series the scrub never passed; the first apply after the upgrade runs the scrub again (the record was taken, and the scrub skipped)
 : > "$CNT"; R54V=$(newrun applyrecord2); id54=${R54V##*/}
@@ -1669,7 +1673,7 @@ scmd=$(jq -c --arg r "$(readlink -f "$R54V")" 'select(.run == $r) | .answers.rev
 out=$($DA review apply "$R54V" 2>&1); rc=$?
 { [ $rc != 0 ] && grep -q '^scrub: FAIL' <<<"$out" && ! grep -q 'scrub: skipped' <<<"$out" && [ "$(runs)" = 1 ] && [ "$(heads)" = "$h1" ] && [ ! -e "$R54V/applied" ]; } \
   && ok "a scrub record 0.3.18 wrote (qargi-scrub-record/2) never lets apply skip the scrub: it runs and refuses" || no "apply with a 0.3.18 record: rc=$rc runs=$(runs) $out"
-rm -f "$FLAG"; $DA local clean "$R54V" --discard >/dev/null 2>&1 || rm -rf "$R54V"
+rm -f "$FLAG"; drop "$R54V"
 # review apply is the lead's: its verify records what the run is compared with, so a call with the member mark is refused before anything is read or made
 : > "$CNT"; R55=$(newrun applymember); h1=$(heads); st1=$(cat "$T/s/attempts/${R55##*/}/state.json")
 out=$(QARGI_MEMBER_RUN=$R55 $DA review apply "$R55" 2>&1); rc=$?
@@ -1708,7 +1712,7 @@ h1=$(heads); out=$($DA review apply "$R59" 2>&1); rc=$?
 { [ $rc != 0 ] && grep -qx 'scrub: FAIL poisoned' <<<"$out" && ! grep -q 'scrub: skipped' <<<"$out" && [ "$(heads)" = "$h1" ] && [ ! -e "$R59/applied" ]; } \
   && ok "review check records the digest of the copy it scrubbed: a patch changed in the run while its scrub ran is scrubbed again by apply, and refused" \
   || no "check record of the scrubbed copy: rc=$rc runs=$(runs) $out"
-$DA local clean "$R59" --discard >/dev/null 2>&1 || rm -rf "$R59"
+drop "$R59"
 setans '.review.scrub = "echo ran >> '"$CNT"'; exit 0"'
 # --from-saved: the same rule, from the saved copy (the check's record is the lead's, not the run directory's)
 : > "$CNT"; RS6=$(newrun savedskip); IS6=$(basename "$RS6")
@@ -1924,7 +1928,7 @@ if part author; then
 cp "$AF0" "$AF"
 crrun() { # slug -> RUN whose series adds a file with a CRLF line, then changes such a line; OUT/run.bundle holds the member's commits
   local out r c b
-  out=$($DA local prepare --done true --repo "$A" --base develop --slug "$1" --scratch "$T/scr") || return 1
+  out=$(prepared $DA local prepare --done true --repo "$A" --base develop --slug "$1" --scratch "$T/scr") || return 1
   r=$(echo "$out" | sed -n 's/^RUN=//p'); c=$r/clone; b=$(git -C "$c" rev-parse HEAD)
   ( cd "$c" || exit 1; export GIT_AUTHOR_NAME=agent GIT_AUTHOR_EMAIL=agent@example.invalid GIT_COMMITTER_NAME=agent GIT_COMMITTER_EMAIL=agent@example.invalid
     printf 'one\r\ntwo\n' > internal/crlf.txt; git add -A; mk "crlf: add a file with a CRLF line" "The first line ends in CRLF on purpose." "2026-10-27T10:00:00"

@@ -69,6 +69,15 @@ grep -q '^shard plan (planned seconds): 1/2=[0-9]*s([0-9]* steps) 2/2=[0-9]*s([0
 p=$(sed -n 's/^shard plan.* 1\/2=\([0-9]*\)s.* 2\/2=\([0-9]*\)s.*/\1 \2/p' <<<"$out"); set -- $p
 d=$(( $1 > $2 ? $1 - $2 : $2 - $1 )); [ "$d" -le 9 ] && ok "and the two parts are balanced (planned $1 s and $2 s)" || no "balance: $p"
 printf '4 sh tests/test_a2.sh\n1 sh tests/test_a1.sh\n' > "$T/durs"
+# a5 has the smallest budget and the longest recorded duration
+for n in a1 a2 a3 a4 a5; do printf '#!/bin/sh\necho %s >> "%s/order"\nsleep 0.3\n' "$n" "$S" > "$S/tests/test_$n.sh"; done
+rm -f "$S/order"; R -j 2 --only 'a[1-5]' >/dev/null; [ "$(head -2 "$S/order" | sort | tr '\n' ' ')" = "a1 a2 " ] && ok "without recorded durations the largest budgets start first" || no "order by budget: $(cat "$S/order")"
+printf '900 sh tests/test_a5.sh\n800 sh tests/test_a4.sh\n' > "$S/tests/durations.txt"
+rm -f "$S/order"; R -j 2 --only 'a[1-5]' >/dev/null; [ "$(head -2 "$S/order" | sort | tr '\n' ' ')" = "a4 a5 " ] && [ "$(sort "$S/order" | tr '\n' ' ')" = "a1 a2 a3 a4 a5 " ] \
+  && ok "the steps with the longest recorded duration start first, and every step runs once" || no "order by duration: $(cat "$S/order")"
+R --plan --only 'a[1-5]' | grep -qx '2 sh tests/test_a5.sh' && ok "the plan does not read them" || no "plan: $(R --plan --only 'a[1-5]')"
+rm -f "$S/tests/durations.txt"
+for n in a1 a2 a3 a4 a5; do printf '#!/bin/sh\necho "ok   step %s"\n' "$n" > "$S/tests/test_$n.sh"; done
 out=$(R -j 1 --shard 1/2 --durations "$T/durs"); grep -q ' 1/2=[0-9]*s' <<<"$out" && ok "--durations is read (a step with no duration counts as its budget)" || no "durations: $out"
 out=$(R -j 1 --keep-going --save-durations "$T/saved" >/dev/null; cat "$T/saved"); [ "$(wc -l <<<"$out")" = 7 ] && grep -q '^[0-9]* sh tests/test_a1.sh$' <<<"$out" && ok "--save-durations writes seconds and command" || no "save: $out"
 
