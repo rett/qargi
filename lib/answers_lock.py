@@ -33,7 +33,7 @@ def held(conf, project):
         os.close(fd)
 
 
-IMPORT_LOCK = ".import-ids.lock"
+IMPORT_LOCK = ".import-ids.lock"  # the hyphen keeps it from being the lock of a project: a project name has none
 
 
 @contextlib.contextmanager
