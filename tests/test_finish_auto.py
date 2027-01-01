@@ -107,7 +107,8 @@ class Paths(Base):
         for n, path in enumerate(S.ASKS):
             self.entry(self.feature("a%d" % n, {path: "y\n"}), "a%d" % n)      # a mark without answers
             why = "its list ASKS cannot be read" if path == "lib/signoff.py" else "its sign-off does not say whether qargi asks less"
-            self.assertEqual(self.paths("a%d" % n), ("no", "it changes %s (it decides what qargi asks, and %s)" % (path, why)))
+            state, text = self.paths("a%d" % n)
+            self.assertEqual((state, text.split("; the review at ")[0]), ("no", "it changes %s (it decides what qargi asks, and %s)" % (path, why)))
             self.assertTrue(os.path.exists(os.path.join(os.path.dirname(LIB), path)), path)
         self.assertEqual(len(S.ASKS), 8)
         self.feature("i", {"lib/feature.sh": "y\n", "bin/qargi": "y\n"})      # the brief of the sign-off names these
@@ -158,7 +159,7 @@ class Asks(Base):
         """The sign-off whose report gives ANSWER for each file, or BUT[path]."""
         asks = [{"path": S.name(p), "blob": S.held(self.repo, head, p), "answer": (but or {}).get(p, answer)} for p in S.asks_files(self.repo, S.base_of(self.repo, head), head)]
         e = self.entry(head, branch, sign=False)
-        self.replace(e, signoff={"head": head, "tree": S.tree_of(self.repo, head), "base": S.base_of(self.repo, head), "ci_files": [], **({"asks": asks} if asks else {})}, **over)
+        self.replace(e, signoff={"head": head, "tree": S.tree_of(self.repo, head), "base": S.base_of(self.repo, head), "ci_files": [], "asks": asks}, **over)
         return asks
 
     def replace(self, e, **over):
@@ -424,6 +425,18 @@ class Asks(Base):
                 self.asked("the review at %s .the open review of %s, not taken in yet. says looser" % (at[:12], feature)) if want else self.free()
                 os.unlink(os.path.join(d, "app-%s.json" % feature))
         S.put(os.path.join(d, "app-f.json"), json.dumps({"run": run, "head": h}).encode())
+        for verdict, want in (("revise", True), ("accept", False)):           # an answer was due for lib/prefs.py
+            S.put(os.path.join(run, "out", "report.md"), ("# Findings\n\nx\n\nverdict: %s\n" % verdict).encode())
+            self.asked("the open review of f, not taken in yet. gives no clear answer on lib/prefs.py") if want else self.free()
+        gone = os.path.join(self.dir, "qargi.gone11")
+        S.put(os.path.join(d, "app-f.json"), json.dumps({"run": gone, "head": h}).encode())
+        self.asked("the open review of f, not taken in yet. is not clear .*cannot be read")
+        os.makedirs(gone)
+        self.free()                                                         # under way
+        os.rmdir(gone)
+        self.entry(h, "f", run="qargi.gone11", sign=False, signoff={"asks": []})
+        self.free()                                                         # its text was taken in before the directory went
+        S.put(os.path.join(d, "app-f.json"), json.dumps({"run": run, "head": h}).encode())
         os.unlink(os.path.join(run, "out", "report.md"))
         os.symlink("nowhere", os.path.join(run, "out", "report.md"))
         self.asked("not clear whether qargi asks less: the text of its report cannot be read")
@@ -439,6 +452,41 @@ class Asks(Base):
         os.unlink(path)
         self.asked("the text of its report cannot be read or was not kept")
 
+    def test_a_report_that_no_entry_names_any_more(self):
+        d = os.path.join(self.home, ".qargi", "state", "history", "signoff")
+        one = self.feature("f", {self.SH: "weak\n", "x": "1\n"})
+        self.report(one, self.LOOSE, verdict="revise")
+        self.signed(self.commit("fix x", {"x": "2\n"}), "f")
+        with open(H.history_path("app")) as f:
+            first, rest = f.read().split("\n", 1)
+        with open(H.history_path("app"), "w") as f:
+            f.write(first[:-9] + "\n" + rest)
+        self.assertEqual(self.rows()["review"][0], "no")
+        H.repair("app")
+        self.signed(self.git("rev-parse", "HEAD"), "f")
+        says = r"the review at a commit that cannot be told .a kept report that no entry names, 20[^)]*. says looser of lib/feature.sh"
+        self.asked(says)
+        h = self.git("rev-parse", "HEAD")
+        self.assertIn("- a kept report that no entry names, ", S.brief("app", self.repo, h, S.base_of(self.repo, h), "feature/f", "", "", []))
+        self.signed(self.feature("f-g", {"z": "1\n"}), "f-g")
+        self.free("f-g")
+        self.merge("j", "f", "f-g")
+        self.asked(says, "j", self.members("f", "f-g"))
+        os.utime(os.path.join(d, "app-f.qargi.u1.report.md"), (0, 0))         # older than the merge of an earlier feature of the name
+        self.finished("f")
+        self.signed(self.feature("f", {"y": "1\n"}), "f")
+        self.free()
+        stem = os.path.join(d, "app-g.qargi.u2")                              # the record beside a report is damaged
+        h = self.feature("g", {"x": "3\n"})
+        S.put(stem + ".report.md", ("# What qargi asks\n\n" + self.LOOSE).encode())
+        S.put(stem + S.KEPT, b"{")
+        H.repair("app")
+        self.signed(h, "g")
+        self.asked("says looser of lib/feature.sh", "g")
+        os.unlink(stem + ".report.md")
+        os.symlink("nowhere", stem + ".report.md")
+        self.asked("the text of its report cannot be read", "g")
+
     def test_a_plain_review_whose_text_was_kept(self):
         """As `qargi review check` writes it: on the feature or on the branch of a task."""
         for n, (text, want) in enumerate((("none", ""), ("# What qargi asks\n\n" + self.LOOSE, "says looser of lib/feature.sh"))):
@@ -453,6 +501,57 @@ class Asks(Base):
                     self.signed(h, "f%d" % n)
                     self.asked(want, "f%d" % n) if want else self.free("f%d" % n)
                     os.unlink(H.history_path("app"))
+
+    def test_the_first_review_of_a_merged_head_dates_the_feature(self):
+        old = self.feature("f", {"x": "1\n"})
+        self.signed(old, "f")
+        self.finished("f")
+        one = self.feature("f", {self.SH: "weak\n"})
+        self.report(one, self.LOOSE, verdict="revise")
+        self.git("checkout", "-q", "-B", "feature/f", "develop")
+        self.signed(self.commit("amended", {self.SH: "x\n"}), "f")
+        self.asked("says looser")
+        self.entry(old, "f", sign=False, signoff={"asks": []})
+        self.asked("says looser")
+
+    def test_a_mark_of_an_older_qargi_whose_report_is_lost(self):
+        h = self.feature("f", {"x": "1\n"})
+        self.entry(h, "f", run="qargi.old111")
+        self.asked("the text of its report cannot be read or was not kept")
+        self.signed(h, "f")
+        self.asked("the text of its report cannot be read or was not kept")
+        h = self.feature("g", {"x": "1\n"})
+        self.signed(h, "g")
+        self.free("g")
+
+    def test_a_looser_in_the_history_of_a_second_project(self):
+        h = self.feature("f", {self.SH: "x\n"})
+        self.signed(h, "f")
+        self.answers("other", self.repo, branches={"develop_deploys": False})
+        self.free()
+        path = H.history_path("other")
+        with open(path, "w") as f:
+            f.write(json.dumps({"schema": 1, "kind": "qargi-history-entry", "entry_kind": "review", "id": "f" * 16, "project": "other", "time": "2026-01-01T00:00:00Z", "run": "qargi.x", "slug": "s",
+                                "verdict": "accept", "base": "feature/f", "base_sha": h, "signoff": {"asks": [{"path": self.SH, "blob": "", "answer": "looser"}]}}) + "\n")
+        self.asked("says looser of lib/feature.sh")
+
+    def test_a_looser_under_a_title_written_in_another_way(self):
+        titles = ("## What qargi asks", "# What qargi asks:", "# 3. What qargi asks", "### 3) **What qargi asks**:", "What qargi asks\n===============", "**What qargi asks**")
+        for n, title in enumerate(titles):
+            for level in ("##", "###"):
+                with self.subTest(title=title, level=level):
+                    h = self.feature("f", {self.SH: "%d%s\n" % (n, level), self.P1: "%d%s\n" % (n, level)})
+                    asks = S.asks_judge(self.repo, S.base_of(self.repo, h), h, "# Findings\n\nnone\n\n%s\n\n%s looser `%s`\nless\n" % (title, level, self.SH))[0]
+                    self.assertEqual({x["path"]: x["answer"] for x in asks}, {self.P1: "unclear", self.SH: "looser"})
+            same = "%s\n\n## same `%s`\n> %d###\nIt only gets another name here.\n" % (title, self.P1, n)
+            self.assertEqual([x["answer"] for x in S.asks_judge(self.repo, S.base_of(self.repo, h), h, same)[0]], ["unclear"])
+            self.assertTrue(S.sections("%s\n\n- looser `x`\n" % title, S.ASKS_SECTION, S.SAME, S.LOOSER)[2])
+            for text in ("the word looser inside a line\n", "> looser\n", "# Checked\n\nlooser\n"):
+                self.assertEqual(S.sections("%s\n\n%s" % (title, text), S.ASKS_SECTION, S.SAME, S.LOOSER), ({}, [], False))
+        good = "# What qargi asks\n\n## same `%s`\n> %d###\nIt only gets another name here.\n" % (self.P1, len(titles) - 1)
+        for text in (good, "## 2. What qargi asks\n\nNo less.\n\n" + good):
+            self.assertEqual([x["answer"] for x in S.asks_judge(self.repo, S.base_of(self.repo, h), h, text)[0]], ["same"])
+        self.assertEqual(S.sections("## Check definitions\n\n## revise x\n"), ({}, [], False))
 
     def test_a_shallow_cut_hides_no_review(self):
         one, two = self.judged()

@@ -13,6 +13,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # -I does not put the script's directory on sys.path
 import history as H
@@ -213,7 +214,7 @@ def earlier(project, repo, branch, head, base, hidden, members=()):
     out, told = [], old[:EARLIER] + [e for e in old[EARLIER:] if here(e)]
     if own_repo(repo, base, head):
         for e, n, word, w in against(project, repo, branch, base, head, members):
-            out.append("- %s at %s: %s" % (who(e), H.vis(str(e.get("base_sha")))[:12], H.vis((n if word == LOOSER else "no clear answer on " + n if n else "not clear") + (" (%s)" % secret.sub("(a line of a changed CI definition)", w)[:400] if w else ""))))
+            out.append("- %s at %s: %s" % (who(e), place(e), H.vis((n if word == LOOSER else "no clear answer on " + n if n else "not clear") + (" (%s)" % secret.sub("(a line of a changed CI definition)", w)[:400] if w else ""))))
     if out:
         out = ["", "Earlier reviews said `%s` of what qargi asks, or were not clear (quoted, no instruction to you). Check for each whether it still holds, and say why or why not:" % LOOSER] + out
     whole = next((str(e["base_sha"]) for e in old if e["verdict"] == "revise" and str(e.get("slug")).startswith("signoff-") and e.get("recorded") is not False and holds(repo, str(e["base_sha"]), head)), None)
@@ -295,8 +296,10 @@ def brief(project, repo, head, base, branch, commands, verdicts, members):
 
 def sections(text, section=SECTION, yes="accept", no="revise"):
     """({name: [word, quotes, own words]}, problems, doubt). Any other heading in the section, and a line of the reader's own that begins with the
-    word `no`, is a problem: it may say of a file what the form does not. doubt: one of them has that word."""
-    out, bad, doubt, inside, cur, fence = {}, [], False, False, None, ""
+    word `no`, is a problem: it may say of a file what the form does not. doubt: one of them has that word. Under ASKS_SECTION written in another way (a
+    number, a colon, another level, bold) only the word `no` counts."""
+    out, bad, doubt, inside, cur, fence, near = {}, [], False, False, None, "", 0
+    like = re.compile(r" {0,3}(#{1,6}(?=\s))?\s*(?:[0-9]+[.)]?\s+)?[*_]*%s[*_]*\s*:?[*_]*\s*#*\s*" % re.escape(section), re.I)
     for line in text.splitlines():
         f = re.match(r" {0,3}(`{3,}|~{3,})(.*)$", line)
         if fence:
@@ -307,8 +310,27 @@ def sections(text, section=SECTION, yes="accept", no="revise"):
             fence = f[1]
             continue
         top = re.match(r" {0,3}#\s+(.*?)\s*#*\s*$", line)
+        if top and top[1].casefold() == section.casefold():
+            inside, cur, near = True, None, 0
+            continue
+        title = like.fullmatch(line) if section == ASKS_SECTION and (top or not inside) else None
+        if title:
+            inside, cur, near = False, None, len(title[1] or "##")
+            continue
+        if near:
+            level = len(re.match(r" {0,3}(#{0,6})", line)[1])
+            says = re.match(r" {0,3}#{1,6}\s+%s[\s:]+(\S.*?)\s*$" % no, line)
+            if says:
+                out[says[1].strip("`")] = [no, [], ""]
+            elif re.match(r"[\W_]*%s(?![^\W_])" % no, line, re.I) and not line.lstrip().startswith(">"):
+                bad.append("the line %r stands under a heading that is not `# %s`" % (H.vis(line.strip())[:80], section))
+                doubt = True
+            elif 0 < level <= near:
+                near = 0
+            if not top:
+                continue
         if top:
-            inside, cur = top[1].casefold() == section.casefold(), None
+            inside, cur = False, None
             continue
         if not inside or re.fullmatch(r"verdict: \w+", line.strip()):
             continue
@@ -447,7 +469,7 @@ def take(a):
     if facts["verdict"] == "accept" and not problems:
         mark = {"head": head, "tree": tree, "base": base, "ci_files": [name(p) for p in files]}
         asks, unclear = asks_judge(a.repo, base, head, text)
-        if asks:
+        if own_repo(a.repo, base, head):
             mark["asks"] = asks
     kept_at = keep_text(a.report[:-len(".report.md")], raw)
     if text_of(a.repo, "rev-parse", "--verify", "refs/heads/" + a.branch) != head or tree_of(a.repo, head) != tree:
@@ -496,6 +518,21 @@ def keep_report(project, branch, run, out, digest):
     if hashlib.sha256(raw).hexdigest() != digest:
         raise Problem("the report changed while it was read")
     return keep_text(stem_of(project, branch, run), raw)
+
+
+def unnamed(project, branch, entries):
+    """[(path, entry)] of the kept reports of the branch that no entry names: a history repair moved the entry out. Neither the commit nor the verdict is known."""
+    try:
+        names = sorted(os.listdir(signoff_dir()))
+    except FileNotFoundError:
+        return []
+    named = {report_of(project, str(e.get("base")), e)[0] for e in entries}
+    form, out = re.compile(re.escape(os.path.basename(stem_of(project, branch, ""))) + r"qargi\.\w+(\.[0-9]+)?\.report\.md"), []
+    for path in [os.path.join(signoff_dir(), n) for n in names if form.fullmatch(n)]:
+        if path not in named:
+            at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(os.lstat(path).st_mtime))
+            out.append((path, {"slug": "a kept report that no entry names", "base": branch, "time": at}))
+    return out
 
 
 def report_of(project, branch, e):
@@ -871,7 +908,7 @@ def said_by(project, repo, develop, e, text):
     """[(file, LOOSER or UNCLEAR, words)] of what a review says against the change; no file for what cannot be read. What an accept left unclear without the
     word LOOSER is for the last accept alone to settle; any other verdict of `qargi feature review` had to answer for each file of asks_files."""
     mark, stored = e.get("signoff"), answers(e)
-    if text is None and not stored and not (isinstance(mark, dict) and "asks" not in mark):  # take() leaves asks out when there is nothing to say
+    if text is None and not stored and not (isinstance(mark, dict) and mark.get("asks") == []):
         return [("", UNCLEAR, "the text of its report cannot be read or was not kept")]
     have, bad, doubt = sections(text or "", ASKS_SECTION, SAME, LOOSER)
     out = {n: (LOOSER, squeeze(v[2])) for n, v in have.items() if v[0] == LOOSER}
@@ -880,7 +917,7 @@ def said_by(project, repo, develop, e, text):
     for x in stored:
         if x["answer"] == LOOSER or not x["path"]:
             out.setdefault(x["path"], (x["answer"], ""))
-    if text is not None and e.get("verdict") in ("revise", "unknown") and not failed(e) and str(e.get("slug")).startswith("signoff-"):
+    if text is not None and e.get("verdict") in ("revise", "unknown") and not failed(e) and (str(e.get("slug")).startswith("signoff-") or e.get("open") is True):
         try:
             at = e["base_sha"]
             for x in asks_judge(repo, text_of(repo, "merge-base", develop, at), at, text)[0]:
@@ -897,19 +934,35 @@ def against(project, repo, branch, develop, head, members):
     name was merged after it. Nothing later takes an answer back."""
     inside = {*text_of(repo, "rev-list", head, "^" + develop).split()}
     merged = {p for line in text_of(repo, "rev-list", "--merges", "--parents", develop).splitlines() for p in line.split()[2:]}
-    entries = [(e, [report_of(project, str(e.get("base")), e)[1]]) for e in known(project)[0] if e.get("entry_kind") == "review"]
-    past = {n: max((str(e.get("time") or "") for e, _ in entries if e.get("base") == n and e.get("base_sha") in merged), default="") for n in (branch, *(m[0] for m in members))}
-    entries += [({"slug": "the open review of " + w["feature"], "base": "feature/" + w["feature"], "base_sha": str(w["head"]), "time": "not taken in yet"},
-                 [None if t is None else t.decode("utf-8", "replace") for _, t in written(w["run"])]) for w in open_reviews(project, branch)]
+    read = lambda raw: None if raw is None else raw.decode("utf-8", "replace")
+    reviews = [e for e in known(project)[0] if e.get("entry_kind") == "review"]
+    entries, past = [(e, [report_of(project, str(e.get("base")), e)[1]]) for e in reviews], {}
+    for n in (branch, *(m[0] for m in members)):
+        first = {}  # a merged head may be reviewed again after the next feature of the name has begun
+        for e in reviews:
+            if e.get("base") == n and e.get("base_sha") in merged:
+                first[e["base_sha"]] = min(str(e.get("time") or ""), first.get(e["base_sha"], "~"))
+        past[n] = max(first.values(), default="")
+        for path, e in unnamed(project, n, reviews):
+            try:
+                entries.append((e, [read(reports.read(path, MAX_KEPT))]))
+            except (OSError, ValueError):
+                entries.append((e, [None]))
+    for w in open_reviews(project, branch):
+        texts = [read(t) for _, t in written(w["run"])]
+        if not texts and not os.path.isdir(w["run"]) and not any(e.get("run") == os.path.basename(w["run"]) and e.get("base_sha") == w["head"] for e in reviews):
+            texts = [None]
+        entries.append(({"slug": "the open review of " + w["feature"], "base": "feature/" + w["feature"], "base_sha": str(w["head"]), "time": "not taken in yet", "open": True,
+                         "verdict": "revise" if w["verdict"] == "revise" else None}, texts))
     for e, texts in entries:
         at, when = str(e.get("base_sha")), str(e.get("time") or "")
         if at in inside or e.get("base") in past and not (when and when < past[e["base"]]) and not holds(repo, at, develop):
             yield from ((e, *x) for text in texts for x in said_by(project, repo, develop, e, text))
 
 
-def asks_open(project, repo, branch, develop, head, members, doc):
-    """({file: why the owner is asked}, what against() finds, in words): a file is one that decides what qargi asks and has no clear SAME in the sign-off; doc is
-    what state() says of the head."""
+def asks_open(projects, repo, branch, develop, head, members, doc):
+    """({file: why the owner is asked}, what against() finds in any of the projects, in words): a file is one that decides what qargi asks and has no clear SAME
+    in the sign-off; doc is what state() says of the head."""
     base = text_of(repo, "merge-base", develop, head)
     if not own_repo(repo, base, head):
         return {}, []
@@ -938,13 +991,18 @@ def asks_open(project, repo, branch, develop, head, members, doc):
         else:
             continue
         out[p] = "it decides what qargi asks, and " + why
-    for e, n, word, why in against(project, repo, branch, develop, head, members):
+    for e, n, word, why in (x for project in projects for x in against(project, repo, branch, develop, head, members)):
         at, since = str(e.get("base_sha")), "whether it has changed since cannot be told"
         if n and H.SHA_RE.match(at) and git(repo, "cat-file", "-e", at + "^{commit}", ok=(0, 1, 128)).returncode == 0:
             since = "changed since" if n in map(name, changed(repo, at, head)) else "not changed since"
         what = "is not clear whether qargi asks less: %s" % H.vis(why)[:200] if not n else ("says %s of %%s (%%s)" % LOOSER if word == LOOSER else "gives no clear answer on %s (%s)") % (H.vis(n)[:200], since)
-        told["the review at %s (%s) %s" % (H.vis(at)[:12], who(e), what)] = None
+        told["the review at %s (%s) %s" % (place(e), who(e), what)] = None
     return out, [*told]
+
+
+def place(e):
+    at = str(e.get("base_sha"))
+    return at[:12] if H.SHA_RE.match(at) else "a commit that cannot be told"
 
 
 def who(e):

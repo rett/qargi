@@ -838,6 +838,8 @@ class Take(Base):
         self.assertTrue(self.take()["signoff"])
         self.assertNotIn("asks", H.parse(H.data("app"))[0][-1]["signoff"])
         self.assertEqual(self.state("f")["state"], "accept")
+        self.take(files={"bin/qargi": "x\n"})                       # in qargi's own repository "nothing to say" is said
+        self.assertEqual(H.parse(H.data("app"))[0][-1]["signoff"]["asks"], [])
 
     def test_the_mark_keeps_what_the_report_says_of_what_qargi_asks(self):
         files = {"bin/qargi": "x\n", "lib/prefs.py": "c\n"}

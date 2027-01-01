@@ -67,7 +67,8 @@ Report a security problem in private, not in an issue: [SECURITY.md](SECURITY.md
   ([Without your words](docs/flow/git-flow.md#without-your-words)). A change of a file
   that decides what qargi asks needs no words when the review says that, with it, qargi
   asks no less and accepts no more. When any review of the feature said that it asks less, or
-  was unclear where it had to answer, the finish asks, whatever came later.
+  a revise was unclear where it had to answer, the finish asks, whatever came later. What an
+  accept left unclear, the last accept settles.
 - The secret scan passes before every push, whatever the class.
 - At most two features and three builders at once, and at most one upgrade a day.
 
