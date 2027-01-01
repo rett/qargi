@@ -223,16 +223,17 @@ class Install(Base):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertFalse(os.path.exists(self.live + "/config/install.json"))
 
-    def test_a_project_install_writes_only_its_manifest(self):
+    def test_a_project_install_writes_only_its_records(self):
         # no install.json in the live location, so no run turns into a dev run
         proj = os.path.join(self.t, "proj")
         os.makedirs(proj)
         r = self.install("--project", proj)
         self.assertEqual(r.returncode, 0, r.stderr)
         written = sorted(os.path.relpath(os.path.join(d, f), self.live) for d, _, fs in os.walk(self.live) for f in fs)
-        self.assertEqual(len(written), 2, written)
-        self.assertRegex(written[0], r"^config/install\.d/project-\d+-claude-code\.manifest$")
-        self.assertEqual(written[1], "config/install.lock")
+        records = [w for w in written if w != "config/install.d/.compiled"]     # written only where the checkout had no compiled files yet
+        self.assertEqual(len(records), 2, written)
+        self.assertRegex(records[0], r"^config/install\.d/project-\d+-claude-code\.manifest$")
+        self.assertEqual(records[1], "config/install.lock")
         self.assertEqual(self.where_installed(), False)
         self.assertEqual(self.install("--project", proj, "--uninstall").returncode, 0)
         for w in written:

@@ -1121,7 +1121,7 @@ def main(argv):
             listed = []
             apply(conf, sys.stdin.read(), o.force, norm(os.path.abspath(o.kept)), listed.append)
             more = would_compile(o.here, o.tool)
-            if more and o.state and o.here == o.tool:
+            if more and o.here == o.tool:
                 more.append(os.path.join(records_dir(conf), ".compiled"))
             if o.state:                                # a project install records no tool and seeds no packs
                 more += [os.path.join(conf, "install.json")] + would_seed(os.path.join(o.here, "packs"), conf, norm(os.path.abspath(o.state)))
