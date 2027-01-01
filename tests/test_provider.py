@@ -120,8 +120,8 @@ class Shipped(Tree):
         cx = shipped("codex.json")
         self.assertEqual(fails(cx, "codex"), [])
         live = ("headless_dispatch", "read_only_barrier", "cost_report")
-        self.assertEqual({c: cl["verified_on"] for c, cl in cx["capabilities"].items() if cl["verified_on"]}, dict(dict.fromkeys(live, "2026-11-11"), skills="2026-12-24"))
-        self.assertIn("2026-12-24", cx["capabilities"]["skills"]["source"])
+        self.assertEqual({c: cl["verified_on"] for c, cl in cx["capabilities"].items() if cl["verified_on"]}, dict(dict.fromkeys(live, "2026-11-11"), skills="2027-01-01"))
+        self.assertIn("2027-01-01", cx["capabilities"]["skills"]["source"])
         for c in live:
             self.assertTrue(cx["capabilities"][c]["source"].startswith("codex-cli 0.167.1, "), c)
             self.assertIn("2026-11-11", cx["capabilities"][c]["source"], c)
@@ -4440,7 +4440,7 @@ class VersionAndQualification(unittest.TestCase):
                 return subprocess.run([BIN, "provider", "show", name, *args], env=env, capture_output=True, text=True, check=True).stdout
 
             pin = shipped("codex.json")["dispatch"]["qualify"]["client_version"]
-            for v in ("0.178.0", "0.180.0", pin, "unknown", "2.0 (built with %s)" % pin):
+            for v in ("0.179.0", "0.181.0", pin, "unknown", "2.0 (built with %s)" % pin):
                 env["VERSION_STUB"] = v + " (fixture)"
                 out = show("codex").splitlines()
                 lines = [line for line in out if line.startswith("warn ")]
@@ -4473,11 +4473,11 @@ class VersionAndQualification(unittest.TestCase):
                 with open(path, "rb") as f:
                     return hashlib.sha256(f.read()).hexdigest()
 
-            on_path = stub(os.path.join(bindir, "codex"), "0.179.0")
+            on_path = stub(os.path.join(bindir, "codex"), "0.180.0")
             bash = os.path.join(pin, "bash")
             shutil.copy(os.path.realpath(shutil.which("bash")), bash)
             os.chmod(bash, 0o755)
-            pinned = stub(os.path.join(pin, "codex-pinned.sh"), "0.178.0")
+            pinned = stub(os.path.join(pin, "codex-pinned.sh"), "0.179.0")
             record = {"program": bash, "sha256": sha(bash), "script": {"path": pinned, "sha256": sha(pinned)}, "by": "fixture", "at": "2026-12-15T00:00:00Z"}
             with open(os.path.join(conf, "projects", "app.json"), "w") as f:
                 json.dump({"schema": 1, "project": "app", "repo": {"url": "https://example.net/acme/app", "path": ""}, "roles": {},
@@ -4490,7 +4490,7 @@ class VersionAndQualification(unittest.TestCase):
                 return [line for line in r.stdout.splitlines() if line.startswith("warn  client-version")]
 
             pin_version = shipped("codex.json")["dispatch"]["qualify"]["client_version"]
-            self.assertEqual(warnings("--project", "app"), ["warn  client-version: codex: %s %s prints codex-cli 0.178.0; qualified is %s "
+            self.assertEqual(warnings("--project", "app"), ["warn  client-version: codex: %s %s prints codex-cli 0.179.0; qualified is %s "
                                                             "(dispatch.qualify.client_version); a run goes on and records both" % (bash, pinned, pin_version)])
             self.assertFalse(os.path.exists(on_path + ".calls"), "with the pin, PATH is not searched")
             self.assertEqual(warnings(), [], "without a project, the client PATH names, which is the pin")
@@ -4511,7 +4511,7 @@ class VersionAndQualification(unittest.TestCase):
                                 ("1.2.3", "tool", None), ("1.2.3", "tool v1.2.3", None), ("1.2.3", "", None), ("1.2.3", None, None),
                                 (None, "tool 1.2.3", None)):
             self.assertIs(P.version_matches(pin, line), want, (pin, line))
-        self.assertEqual(P.client_pin(shipped("codex.json")), "0.179.0")
+        self.assertEqual(P.client_pin(shipped("codex.json")), "0.180.0")
         self.assertIsNone(P.client_pin(shipped("claude-code.json")))
         cx = shipped("codex.json")
         cx["dispatch"]["version_argv"] = ["{clone}"]
@@ -4558,22 +4558,22 @@ class VersionAndQualification(unittest.TestCase):
             stub('echo "codex-cli 9.9.9"')
             q = ask("shipcx")
             self.assertEqual({k: q[k] for k in ("runtime", "origin", "pin", "line", "version", "path", "matches", "state")},
-                             {"runtime": "shipcx", "origin": "shipped", "pin": "0.179.0", "line": "codex-cli 9.9.9", "version": "9.9.9",
+                             {"runtime": "shipcx", "origin": "shipped", "pin": "0.180.0", "line": "codex-cli 9.9.9", "version": "9.9.9",
                               "path": os.path.realpath(exe), "matches": False, "state": "differs"})
             self.assertEqual(asked(), ["--version"])
             q = ask("libcx")
             self.assertEqual((q["origin"], q["state"], q["line"], q["path"], q["matches"]), ("library", "not-asked", None, None, None))
             self.assertEqual(P.client_row(q), ("unknown", "libcx (library): not asked; a library runtime's command runs only at dispatch, where the run records "
-                                                          "its version; qualified is 0.179.0", []))
+                                                          "its version; qualified is 0.180.0", []))
             self.assertIsNone(ask("plaincx"))
             self.assertEqual(asked(), ["--version"], "the library runtime and the one without a pin are never run")
-            stub('echo "codex-cli 0.179.0 (fixture)"')
-            self.assertEqual(P.client_row(ask("shipcx")), ("ok", "shipcx: codex-cli 0.179.0 (fixture) is the qualified version (dispatch.qualify.client_version)", []))
+            stub('echo "codex-cli 0.180.0 (fixture)"')
+            self.assertEqual(P.client_row(ask("shipcx")), ("ok", "shipcx: codex-cli 0.180.0 (fixture) is the qualified version (dispatch.qualify.client_version)", []))
             stub('echo "codex-cli"')
             q = ask("shipcx")
             self.assertEqual((q["state"], q["matches"]), ("form-unknown", None))
-            self.assertEqual(P.client_row(q)[:2], ("unknown", "shipcx: the version line 'codex-cli' is not NAME VERSION; qualified is 0.179.0"))
-            stub('printf "codex-cli 0.179.0 \\033[31m\\n"')
+            self.assertEqual(P.client_row(q)[:2], ("unknown", "shipcx: the version line 'codex-cli' is not NAME VERSION; qualified is 0.180.0"))
+            stub('printf "codex-cli 0.180.0 \\033[31m\\n"')
             q = ask("shipcx")
             self.assertEqual((q["state"], q["line"], q["matches"]), ("form-unknown", None, None))
             self.assertIn("prints no version line of 1 to 80 printable ASCII characters", P.client_row(q)[1])
@@ -4584,7 +4584,7 @@ class VersionAndQualification(unittest.TestCase):
             os.unlink(exe)
             q = ask("shipcx")
             self.assertEqual((q["state"], q["why"], q["path"]), ("not-found", "codex is not on PATH", None))
-            self.assertEqual(P.client_row(q), ("unknown", "shipcx: codex is not on PATH; qualified is 0.179.0", []))
+            self.assertEqual(P.client_row(q), ("unknown", "shipcx: codex is not on PATH; qualified is 0.180.0", []))
 
     def test_probe_uses_the_run_path_and_the_qualified_version(self):
         with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, PATH=":.:relative:" + d):
@@ -4602,7 +4602,7 @@ class VersionAndQualification(unittest.TestCase):
             os.rename(target, real)
             os.symlink(real, launcher)
             q = P.client_qualification("codex")
-            self.assertEqual((q["path"], q["line"], q["pin"], q["state"]), (real, "codex-cli 1.2.3 (test)", "0.179.0", "differs"))
+            self.assertEqual((q["path"], q["line"], q["pin"], q["state"]), (real, "codex-cli 1.2.3 (test)", "0.180.0", "differs"))
             doc = shipped("codex.json")
             doc["dispatch"]["qualify"]["client_version"] = "1.2.3"
             with mock.patch.object(P, "definition", return_value=doc):
@@ -4623,14 +4623,14 @@ class VersionAndQualification(unittest.TestCase):
         cx = shipped("codex.json")
         self.assertEqual(cx["dispatch"]["version_argv"], ["--version"])
         self.assertEqual(P.version_argv_problems(cx["dispatch"]), [])
-        self.assertEqual(cx["dispatch"]["qualify"], {"client_version": "0.179.0"})
+        self.assertEqual(cx["dispatch"]["qualify"], {"client_version": "0.180.0"})
         self.assertEqual(P.qualify_problems(cx["dispatch"], cx["capabilities"], shape=True), [])
         self.assertEqual({c for c, cl in cx["capabilities"].items() if "qualified_with" in cl}, {"skills"})
         sk = cx["capabilities"]["skills"]
-        self.assertEqual(sk["verified_on"], "2026-12-24")
-        self.assertEqual(sk["qualified_with"], {"client_version": "0.179.0", "executable_sha256": "edfc602904a8b44824d8741ee1c38574ba880734157e17181de72aa56deac316",
+        self.assertEqual(sk["verified_on"], "2027-01-01")
+        self.assertEqual(sk["qualified_with"], {"client_version": "0.180.0", "executable_sha256": "046cfe6da4cb02263537141873d63f8a7b457062aabc4a47d99a08c37ccec51b",
                                                 "descriptions_shown": "no", "paths_compressed": True,
-                                                "digest_record": "989004a9d9cd9eb6d6a3f3234c310a1dba0da675e9a745d2b81f818c67e712a9"})
+                                                "digest_record": "9fae59bb8b4b5555a84dacf5fcfbad6059c93096051f96c50af2e6e9095fff07"})
         self.assertEqual(sk["qualified_with"]["client_version"], cx["dispatch"]["qualify"]["client_version"])
         self.assertEqual(P.qualified_problems(cx["capabilities"], shape=True), [])
         self.assertNotIn("remains unset", sk["note"])
@@ -4638,8 +4638,8 @@ class VersionAndQualification(unittest.TestCase):
             self.assertNotIn(stale, sk["note"])
         for fact in ("qargi doctor", "qargi provider show codex", "secret scan"):
             self.assertIn(fact, sk["note"])
-        for fact in (sk["verified_on"], "codex-cli " + sk["qualified_with"]["client_version"], "member-sandbox", "82b3cae0",
-                     "Bundle SHA256 36fbdd6d21fba4df3247933134d0a761608b055dc9029f6763f39dfe35312d00",
+        for fact in (sk["verified_on"], "codex-cli " + sk["qualified_with"]["client_version"], "member-sandbox", "a1baa644",
+                     "Bundle SHA256 38dd5066cca62e53cb3f66c48c703c789b2ba90c902d1ef407b4ff20664e6706",
                      "uncommitted", "record.json", "qargi-qualify", sk["qualified_with"]["digest_record"]):
             self.assertIn(fact, sk["source"])
         for unqualified in ("interactive lead loading", "Desktop", "other client versions"):

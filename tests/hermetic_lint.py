@@ -5,7 +5,7 @@ import os
 import re
 import sys
 
-RULES = ("source", "tmp", "pgrep", "sleep", "rm", "port", "lock", "clock", "absent")
+RULES = ("source", "tmp", "pgrep", "sleep", "rm", "port", "lock", "clock", "absent", "skip")
 ALLOW = re.compile(r"hermetic: allow(-file)? ([a-z,]+)")
 
 
@@ -415,7 +415,9 @@ def tmp_hit(line):
     return False
 
 
-# every rule of lint but absent needs one of these in the line
+# a passing case is `&& ok` or `|| ok`; an ok that starts a command stands for a case left out
+LEFT_OUT = re.compile(r'(?:^|[;{]|\b(?:else|then|do))\s*ok "(?!\()[^"]*skip', re.I)
+# every rule of lint but absent and skip needs one of these in the line
 HINT = re.compile(r"/tmp|/var/lock|/dev/shm|/run|port|127\.|localhost|0\.0\.0\.0|::1|bind|XDG_RUNTIME_DIR|flock|SECONDS|date|time\.|assert(?:Less|Greater)|pkill|pgrep|killall|rm|sleep")
 
 
@@ -450,6 +452,8 @@ def lint(path):
     if not has and "source" not in file_allow:
         out.append("%s:1: source: does not %s" % (name, "import hermetic" if py else "source tests/hermetic.sh"))
     for i, line in enumerate(lines):
+        if not py and LEFT_OUT.search(line) and not comment(line):
+            add(i, "skip", "a case left out is said as `ok \"(reason: the case is skipped)\"`, or the skip report takes it for the name of a passing one: " + line.strip()[:100])
         if not HINT.search(line) and "grep" not in line or comment(line):
             continue
         if tmp_hit(line):

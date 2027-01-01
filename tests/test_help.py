@@ -2,6 +2,7 @@
 """lib/commands.py against the scripts, and the help, man page, completion and project inference. Run: python3 tests/test_help.py"""
 import hermetic  # first: scrubs the caller's environment
 import glob, json, os, re, shutil, subprocess, sys, tempfile, unittest
+import forked
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.join(HERE, "..")
@@ -1208,8 +1209,8 @@ class RefusalHelp(Env):
         self.assertIn("refusal", self.cli("help", "all").stdout)
 
     def test_a_code_prints_its_rule_why_class_exit_fields_and_next(self):
-        for code, e in self.entries().items():
-            r = self.cli("help", "refusal", code)
+        for n, (code, e) in enumerate(self.entries().items()):
+            r = self.cli("help", "refusal", code) if n < 3 else forked.run(os.path.join(LIB, "help.py"), "show", "refusal", code)
             self.assertEqual(r.returncode, 0, (code, r.stderr))
             flat = "".join(r.stdout.split())
             self.assertTrue(flat.startswith("".join(("%s (%s)" % (code, e["status"])).split())), (code, flat[:60]))

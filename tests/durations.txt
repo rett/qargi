@@ -11,13 +11,13 @@
 142 bash tests/test_finish_auto_origin.sh
 188 bash tests/test_finish_no_review.sh
 164 bash tests/test_finish_worktree.sh
-12 python3 tests/test_finish_auto.py
+43 python3 tests/test_finish_auto.py
 15 python3 tests/test_always_ask.py
 134 bash tests/test_feature_review.sh
 145 bash tests/test_feature_review_again.sh
 219 bash tests/test_feature_review_session.sh
 170 bash tests/test_feature_review_fail.sh
-13 python3 tests/test_signoff.py
+11 python3 tests/test_signoff.py
 695 bash tests/test_signin_copy.sh
 822 bash tests/test_review.sh apply
 498 bash tests/test_review.sh scrub
@@ -68,15 +68,17 @@
 152 bash tests/test_packs.sh
 71 shellcheck -x -S warning tests/test_[a-l]*.sh
 78 python3 tests/test_owner_answers.py
-50 python3 tests/test_push_answers.py
-46 python3 tests/test_trailer_rule.py
+80 python3 tests/test_push_answers.py
+54 python3 tests/test_trailer_rule.py
 64 python3 tests/test_check_answers.py
 73 python3 tests/test_check_record_verifier.py
 227 bash tests/test_release_preflight.sh
 164 bash tests/test_open_providers.sh
 227 bash tests/test_release_push_dest.sh
 672 bash tests/test_release_cut.sh
-160 python3 tests/test_doctor.py
+58 python3 tests/test_doctor.py Command MemberSandbox Sandbox TaskCheck
+50 python3 tests/test_doctor.py Checkout FakeAgentServes Git Gitleaks Install OwnerSk Tools VerifyEnvironment
+63 python3 tests/test_doctor.py Guard Managed ProjectEnv RemoveIpc Shm Stored UserAgents WindowSource
 109 bash tests/test_json_live.sh
 166 bash tests/test_marshal_shape.sh
 66 shellcheck -x -S warning lib/*.sh lib/conformance/*.sh bin/qargi install.sh
@@ -87,7 +89,8 @@
 189 bash tests/test_local_bulk.sh
 1 python3 tests/test_run_archive.py
 100 bash tests/test_discard_archive.sh
-132 bash tests/test_lead_state.sh
+41 bash tests/test_lead_state.sh main
+52 bash tests/test_lead_state.sh crafted
 303 bash tests/test_local.sh list
 98 python3 tests/test_provider_adapter.py
 402 bash tests/test_local.sh saved
@@ -103,7 +106,8 @@
 208 bash tests/test_finish_trailers.sh release
 72 bash tests/test_marshal.sh
 259 bash tests/test_local.sh refs
-162 bash tests/test_plan_record_sites.sh
+51 bash tests/test_plan_record_sites.sh verbs
+53 bash tests/test_plan_record_sites.sh release
 275 bash tests/test_local.sh clean
 203 bash tests/test_provider_degrade.sh
 106 bash tests/test_expect_tree.sh 4
@@ -139,7 +143,7 @@
 49 python3 tests/test_render_cmd.py
 84 python3 tests/test_lead_usage.py
 4 python3 tests/test_run_state.py
-62 bash tests/test_release_gh.sh
+47 bash tests/test_release_gh.sh
 39 bash tests/test_marshal_batch.sh
 82 bash tests/test_run_draft.sh
 67 bash tests/test_lead.sh
@@ -153,16 +157,17 @@
 65 bash tests/test_cloud_bases.sh
 389 bash tests/test_conformance_selftest.sh hidden
 489 bash tests/test_local_run.sh report
-146 bash tests/test_runtime_enable.sh
+71 bash tests/test_runtime_enable.sh
 106 bash tests/test_plain.sh
-82 bash tests/test_hermetic.sh
+22 bash tests/test_hermetic.sh main
+54 bash tests/test_hermetic.sh corpus
 35 bash tests/test_session.sh
 50 python3 tests/test_supervise.py
-153 python3 tests/test_ci.py
-53 bash tests/test_runner.sh
+16 python3 tests/test_ci.py
+23 bash tests/test_runner.sh
 81 bash tests/test_packs_update.sh
 53 python3 tests/test_check_record.py
-42 python3 tests/test_backlog_graph.py
+30 python3 tests/test_backlog_graph.py
 38 bash tests/test_check_record_conformance.sh L
 76 bash tests/test_models.sh
 39 bash tests/test_check_record_conformance.sh N
@@ -173,32 +178,32 @@
 76 bash tests/test_marshal_flow.sh
 95 bash tests/test_release_unrelated.sh
 41 bash tests/test_release_assets.sh
-27 bash tests/test_attach.sh
+65 bash tests/test_attach.sh
 52 python3 tests/test_env.py
 120 python3 tests/test_transfer.py
 40 bash tests/test_check_record_conformance.sh V
 130 python3 tests/test_attempts.py Recovery Cleanup
 262 bash tests/test_conformance_selftest.sh layouts
 75 bash tests/test_marshal_sign.sh review-a
-83 bash tests/test_gitflow_detached.sh
-85 bash tests/test_local_report.sh
+41 bash tests/test_gitflow_detached.sh
+37 bash tests/test_local_report.sh
 117 bash tests/test_resume.sh
 52 bash tests/test_check_record_conformance.sh T
 24 bash tests/test_tier_hook.sh
 225 bash tests/test_conformance_selftest.sh adapters
 12 python3 tests/test_attempts.py StateRecovery RegistryAndLocks
-37 python3 tests/test_suite_env.py
+29 python3 tests/test_suite_env.py
 47 bash tests/test_plan_record.sh
 73 bash tests/test_release_after_steps.sh
 27 python3 tests/test_tiers.py
 185 bash tests/test_resume_push.sh
-25 bash tests/test_team.sh
+16 bash tests/test_team.sh
 42 bash tests/conformance.sh claude-code
-40 bash tests/test_linker.sh
+22 bash tests/test_linker.sh
 41 bash tests/test_check_record_conformance.sh W
-51 bash tests/test_runtime_resolve.sh
-34 bash tests/test_upstream.sh
-83 bash tests/test_packs_manifest.sh
+26 bash tests/test_runtime_resolve.sh
+18 bash tests/test_upstream.sh
+48 bash tests/test_packs_manifest.sh
 70 bash tests/test_marshal_lease.sh
 20 python3 tests/test_campaign.py
 16 python3 tests/test_marshal_startup.py
@@ -207,7 +212,7 @@
 25 bash tests/test_run_cost.sh
 30 bash tests/test_prompt.sh
 22 bash tests/test_check_record_conformance.sh C
-73 bash tests/test_json_plans.sh
+52 bash tests/test_json_plans.sh
 22 bash tests/test_release_ci_owner.sh
 15 python3 tests/test_render_gate.py
 41 python3 tests/test_rolecard.py
@@ -228,69 +233,69 @@
 17 bash tests/test_gate.sh
 5 bash tests/test_example_record.sh
 2 python3 tests/test_start_pages.py
-26 python3 tests/test_sign_check.py
+18 python3 tests/test_sign_check.py
 23 bash tests/test_check_record_conformance.sh G
-11 bash tests/test_audit_lock.sh
+8 bash tests/test_audit_lock.sh
 32 bash tests/test_marshal_forget.sh
 24 bash tests/test_check_record_conformance.sh Q
 23 bash tests/test_marshal_hook.sh
-161 bash tests/test_provider_notes.sh
+56 bash tests/test_provider_notes.sh
 32 bash tests/test_role.sh
-30 python3 tests/test_ci_proof.py
-15 python3 tests/test_canon.py
+17 python3 tests/test_ci_proof.py
+11 python3 tests/test_canon.py
 24 bash tests/test_check_record_conformance.sh S
 16 python3 tests/test_paths_json.py
-17 python3 tests/test_marshal_sign_unit.py
-10 python3 tests/test_campaign_doc.py
-23 python3 tests/test_suite_queue.py
+13 python3 tests/test_marshal_sign_unit.py
+15 python3 tests/test_campaign_doc.py
+35 python3 tests/test_suite_queue.py
 39 bash tests/test_suite_check.sh
 2 python3 tests/test_suite_remote.py
 87 bash tests/test_suite_serve.sh
 312 bash tests/test_suite_on.sh
 17 bash tests/test_check_record_conformance.sh D
-12 python3 tests/test_codex_qualify_names.py
+9 python3 tests/test_codex_qualify_names.py
 12 bash tests/test_check_record_conformance.sh X
 15 bash tests/test_check_record_conformance.sh K
 8 python3 tests/test_render.py
-23 python3 tests/test_plan_record.py
+18 python3 tests/test_plan_record.py
 16 python3 tests/test_gate_refs.py
-11 bash tests/conformance.sh claude-platform
+8 bash tests/conformance.sh claude-platform
 26 bash tests/test_release_snapshot_cycle.sh
 8 bash tests/test_methodology.sh
-37 python3 tests/test_help.py
+17 python3 tests/test_help.py
 20 python3 tests/test_guard_grant.py
 20 python3 tests/test_guard_managed.py
 19 python3 tests/test_run_owner.py
 2 python3 tests/test_shell_vars.py
 2 bash tests/test_watch.sh
 18 bash tests/test_nested_plan.sh
-34 python3 tests/test_packs_check.py
+25 python3 tests/test_packs_check.py
 8 python3 tests/test_cloud.py
 21 bash tests/test_changelog_renumber.sh
 11 python3 tests/test_run_plan.py
-14 python3 tests/test_ci_carry.py
+10 python3 tests/test_ci_carry.py
 7 python3 tests/test_marshal_batch.py
 8 python3 tests/test_checkout_exclude.py
-12 bash tests/test_new.sh
+29 bash tests/test_new.sh
 6 bash tests/test_canon_reach.sh
 110 python3 tests/test_upgrade.py T
 97 python3 tests/test_upgrade.py Words Conditions Moves
-8 python3 tests/test_history.py
+21 python3 tests/test_history.py
 9 bash tests/test_check_record_conformance.sh P
-17 python3 tests/test_refusals.py
-38 python3 tests/test_secret_scan.py
-20 bash tests/test_registry_entry.sh
+66 python3 tests/test_refusals.py
+28 python3 tests/test_secret_scan.py
+15 bash tests/test_registry_entry.sh
 4 python3 tests/test_run_evidence.py
 4 python3 tests/test_research.py
 6 python3 tests/test_owner_sign.py
-5 python3 tests/test_owner_tools_skip.py
+2 python3 tests/test_owner_tools_skip.py
 4 python3 tests/test_noticed.py
 6 python3 tests/test_report.py
-4 python3 tests/test_approvals_report.py
-7 python3 tests/test_gate_sandbox.py
-15 python3 tests/test_task_check.py
+7 python3 tests/test_approvals_report.py
+13 python3 tests/test_gate_sandbox.py
+42 python3 tests/test_task_check.py
 250 bash tests/test_review_done.sh
-9 bash tests/test_leadcred.sh
+20 bash tests/test_leadcred.sh
 9 python3 tests/test_usage_exit.py
 0 python3 tests/test_completions.py
 4 python3 tests/test_skill_meta.py
@@ -301,20 +306,20 @@
 2 python3 tests/test_owner_signers_status.py
 9 bash tests/test_verify_env.sh
 3 python3 tests/test_kinds.py
-6 python3 tests/test_packs_mcp.py
+3 python3 tests/test_packs_mcp.py
 2 python3 tests/test_site.py Converter.test_the_changelog_converts_with_the_literal_option
-7 python3 tests/test_jsonkind.py
+4 python3 tests/test_jsonkind.py
 2 python3 tests/test_procenv.py
 1 python3 tests/test_install_record.py
 1 python3 tests/test_instance_id.py
 0 python3 tests/test_keep_files.py
-17 bash tests/test_readonly_init.sh
+7 bash tests/test_readonly_init.sh
 5 bash tests/test_keep_inventory.sh
 0 python3 tests/test_render_verbs.py
-8 bash tests/test_changelog_section.sh
+5 bash tests/test_changelog_section.sh
 7 python3 tests/test_release_notes.py
 0 python3 tests/role_seed_sim.py review
-46 python3 tests/test_json_registry.py --self-test
+23 python3 tests/test_json_registry.py --self-test
 1 python3 tests/role_seed_sim.py test
 0 python3 tests/test_local_run_kill.py
 0 bash tests/test_canon_audit.sh
@@ -329,19 +334,20 @@
 0 python3 tests/test_backlog.py
 0 python3 tests/test_legacy_lint.py
 1 python3 tests/test_prose_lint.py
-10 python3 tests/test_attempts.py Attempts
+14 python3 tests/test_attempts.py Attempts
 1 python3 tests/test_seat_contract.py
 0 bash tests/test_check_record_conformance.sh other
 1 python3 tests/test_gates.py
-18 python3 tests/test_help_json.py
+12 python3 tests/test_help_json.py
 1 python3 tests/test_json_registry.py
-6 python3 tests/test_docs_links.py
+1 python3 tests/test_docs_links.py
 1 python3 tests/test_readme.py
 1 python3 tests/test_security_policy.py
-41 python3 tests/test_review_check_red.py
-72 bash tests/conformance.sh codex
+37 python3 tests/test_review_check_red.py
+90 bash tests/conformance.sh codex
 267 python3 tests/test_guard.py Review RefusalCodes Skills RenderTree Campaign Capabilities JudgeState GateState Marshal RefJournal MemoryTiers ProviderHook ProviderRoots RuntimeRender ProviderVerbs BashText StdinPrograms TextIsData ReviewedReading Segments OldReading UnreadConstructs RunRecord MoveBeside MoveBesideUnderTmp MoveBesideUnderShm BraceBudget GlobsAndProtectedRoots LibraryScripts InstallScript InstallRecordScript HistoryScripts SuiteScripts InterpreterOptions InterpreterOptionValues WrapperOptions ShellStringRedirection ThirdReview FifthReview Differential ShellSetupFiles ExtglobWriteTargets SplitWriters HardLinks HandedStrings StartedPrograms ProgramTexts GitPathspecs GitPathspecMatching ParentsOfProtected UnresolvedTargets OtherRunGlobs LinkDirectory LeadScriptsDirect LeadStateIsTheLeads ParameterSubscripts SubstitutionInPrefix LeadVerbText Envelope SandboxPaths
-34 python3 tests/test_guard.py Guard FailsClosed HookProtocol Substitutions GlobBound TrimmedExpansions InPlaceScripts PrefsScript SubprocessContract McpTools
+18 python3 tests/test_guard.py Guard FailsClosed HookProtocol Substitutions InPlaceScripts PrefsScript SubprocessContract McpTools
+23 python3 tests/test_guard.py GlobBound TrimmedExpansions
 399 bash tests/test_agent.sh
 367 bash tests/test_journal.sh
 118 bash tests/test_journal_keys.sh
@@ -351,7 +357,7 @@
 13 python3 tests/test_provider.py CasesShippedHook
 15 python3 tests/test_provider.py CasesSealedAdapter
 180 python3 tests/test_provider.py ExceptCases
-8 python3 tests/test_member_sandbox.py
+33 python3 tests/test_member_sandbox.py
 33 python3 tests/test_member_box.py
 3 python3 tests/test_escape_corpus.py
 114 bash tests/test_member_sandbox_dispatch.sh
@@ -366,10 +372,10 @@
 25 bash tests/test_journal_steps.sh
 60 bash tests/test_skip_report.sh
 16 bash tests/test_marshal_suite_signers.sh
-7 bash tests/test_runner_skips.sh
+3 bash tests/test_runner_skips.sh
 71 bash tests/test_suite_quiet.sh
 1 python3 tests/test_approvals.py
-50 python3 tests/test_prefs.py
+77 python3 tests/test_prefs.py
 6 python3 tests/test_comment_lint.py
 1 python3 tests/test_tree_clean.py
 1 python3 tests/test_lead_hooks.py

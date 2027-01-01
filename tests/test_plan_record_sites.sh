@@ -2,6 +2,10 @@
 # The stored plan record (qargi.plan/0): for each verb the plan is made for real on a scratch repository, home and state (gh, ant, curl and systemd-run
 # are stand-ins), and its record is compared with the exact bytes the token is the hash of.
 set -u
+PARTS="release verbs"
+PART=${1:-all}
+[[ $# -le 1 && $PART =~ ^[a-z0-9-]+$ && " all $PARTS " == *" $PART "* ]] || { echo "usage: tests/test_plan_record_sites.sh [all|${PARTS// /|}]" >&2; exit 2; }
+part() { [[ " $PARTS " == *" $1 "* ]] || { echo "unknown part $1 (PARTS: $PARTS)" >&2; exit 2; }; [ "$PART" = all ] || [ "$PART" = "$1" ]; }
 cd "$(dirname "$0")/.." || exit 1
 # shellcheck source=hermetic.sh
 . tests/hermetic.sh
@@ -60,6 +64,7 @@ rev() { git -C "$1" rev-parse -q --verify "$2" 2>/dev/null || echo none; }
 cp "${DA%/bin/qargi}/tests/fixtures/release/gh" "$T/gh"; chmod +x "$T/gh"; export QARGI_GH=$T/gh
 
 # --- feature merge (a detached branch)
+if part verbs; then
 mkproj det '.repo.long_lived += ["docs-site"] | .repo.detached = ["docs-site"]'
 git -C "$R" checkout -q --orphan docs-site && git -C "$R" rm -q -rf . && echo "docs home" > "$R/index.md" && git -C "$R" add -A && git -C "$R" commit -q -m docs && git -C "$R" checkout -q parked
 task d1 docs-site
@@ -77,8 +82,10 @@ $DA upstream status >/dev/null 2>&1
 t=$($DA upstream sync | tok); want "$T/w" '%s\n%s\n%s\n%s\n' ups upstream "$(rev "$R" upstream)" "$(git -C "$U" rev-parse main)"
 site "$t" "upstream sync" "ups:upstream" "project:name into:ref head:sha upstream:sha" "$T/w" "upstream sync"
 $DA upstream sync --plan "$t" --approved go >/dev/null 2>&1 && [ "$(rev "$R" upstream)" = "$(git -C "$U" rev-parse main)" ] && ok "upstream sync: the token still applies" || no "upstream sync apply"
+fi
 
 # --- release finish, and the finish that was cut off
+if part release; then
 mkproj rfn
 $REL verify 0.2.0 >/dev/null 2>&1; $REL start 0.2.0 --date 2026-03-04 --plan "$($REL start 0.2.0 --date 2026-03-04 | tok)" --approved go >/dev/null 2>&1
 t=$($REL push 0.2.0 | tok); $REL push 0.2.0 --plan "$t" --approved go >/dev/null 2>&1
@@ -162,8 +169,10 @@ tree=$(git -C "$R" rev-parse "gh-pages^{tree}")
 # the plan also covers whether the site branch is pushed and where origin is (site_dest); here there is no origin
 want "$T/w" '%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n' sitepub 0.5.0 "$tc" gh-pages "$s0" "$tree" false ""
 site "$t" "release site" "sitepub:0.5.0" "project:name version:name tag:sha site-branch:ref site-head:sha tree:sha site-push:label site-dest:name" "$T/w" "release site (the tree is the one of the commit the apply made; no origin: not pushed)"
+fi
 
 # --- project new
+if part verbs; then
 mkdir -p "$T/pn"
 out=$($DA project new pnew --dir "$T/pn/pnew" 2>&1); t=$(tok <<<"$out")
 files=$(python3 -I "$ROOT/lib/methodology.py" files gitflow --param project=pnew)
@@ -405,5 +414,6 @@ for pa in "" x; do
   out=$(PLAN_ARG=$pa DA_STATE=$T/s QARGI_TOOL=$ROOT bash -c '. "$1/lib/lib.sh"; need_plan ""; echo APPLIED' _ "$ROOT" 2>&1); rc=$?
   [ "$rc" != 0 ] && ! grep -q APPLIED <<<"$out" && grep -q 'internal error: no plan token to check; nothing was changed' <<<"$out" && ok "need_plan with an empty expected token and --plan '$pa': an internal error, nothing applied" || no "need_plan empty ($pa): rc=$rc $out"
 done
+fi
 
 exit $fail
