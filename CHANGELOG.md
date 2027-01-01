@@ -8,6 +8,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 - Verifying, listing and closing a run take seconds instead of minutes when the registry holds thousands of runs.
+- The shipped Codex headless skills qualification now pins codex-cli 0.180.0, and `qargi doctor` and `qargi provider show codex` compare the installed version with it. On 2027-01-01 managed delivery, the checkout link and the no-delivery control passed under `member-sandbox`.
 
 ### Fixed
 - `qargi review check` also keeps the text of a report, on this machine only, so that a later finish can read what it says.

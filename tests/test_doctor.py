@@ -3441,21 +3441,21 @@ class Command(Base):
         self.assertEqual(self.client_rows(out), [], "a client that is not on PATH gives no row without a project")
         exe = os.path.join(self.fakes, "codex")
         script(exe, '#!/bin/sh\n[ "$*" = "--version" ] || exit 2\necho "codex-cli $VERSION_STUB"\n')
-        rc, out, err = self.doctor(PATH=path, VERSION_STUB="0.179.0")
+        rc, out, err = self.doctor(PATH=path, VERSION_STUB="0.180.0")
         self.assertEqual(rc, 0, err)
-        self.assertEqual(self.client_rows(out), ["ok  client-version: codex: codex-cli 0.179.0 is the qualified version (dispatch.qualify.client_version)"])
-        rc, out, err = self.doctor(PATH=path, VERSION_STUB="0.178.0 (fixture)")
+        self.assertEqual(self.client_rows(out), ["ok  client-version: codex: codex-cli 0.180.0 is the qualified version (dispatch.qualify.client_version)"])
+        rc, out, err = self.doctor(PATH=path, VERSION_STUB="0.179.0 (fixture)")
         self.assertEqual(rc, 0, err)
-        self.assertEqual(self.client_rows(out), ["warn  client-version: codex: %s prints codex-cli 0.178.0 (fixture); qualified is 0.179.0 (dispatch.qualify.client_version); "
-                                                 "a run goes on and records both\n    fix: run the qualified client 0.179.0, or qualify this version and change "
+        self.assertEqual(self.client_rows(out), ["warn  client-version: codex: %s prints codex-cli 0.179.0 (fixture); qualified is 0.180.0 (dispatch.qualify.client_version); "
+                                                 "a run goes on and records both\n    fix: run the qualified client 0.180.0, or qualify this version and change "
                                                  "dispatch.qualify.client_version" % os.path.realpath(exe)])
         rc, out, err = self.doctor(PATH=path, VERSION_STUB="")
-        self.assertEqual((rc, self.client_rows(out)), (0, ["unknown  client-version: codex: the version line 'codex-cli' is not NAME VERSION; qualified is 0.179.0"]), err)
+        self.assertEqual((rc, self.client_rows(out)), (0, ["unknown  client-version: codex: the version line 'codex-cli' is not NAME VERSION; qualified is 0.180.0"]), err)
         rc, out, _ = self.doctor("--json", "--strict", PATH=path, VERSION_STUB="0.176.0")
         doc = json.loads(out)
         self.assertEqual((rc, doc["warnings"], doc["failures"]), (1, 1, 0))
         self.assertEqual([(c["status"], c["detail"].split(" prints ")[1]) for c in doc["checks"] if c["name"] == "client-version"],
-                         [("warn", "codex-cli 0.176.0; qualified is 0.179.0 (dispatch.qualify.client_version); a run goes on and records both")])
+                         [("warn", "codex-cli 0.176.0; qualified is 0.180.0 (dispatch.qualify.client_version); a run goes on and records both")])
         self.assertFalse(any(c["name"] == "codex-version" for c in doc["checks"]), "client-version replaces codex-version")
 
     def test_client_version_with_a_project_is_a_row_for_each_enabled_runtime_with_a_pin(self):
@@ -3475,31 +3475,31 @@ class Command(Base):
         self.assertEqual(self.client_rows(out), [], "claude-code declares no pin: no row")
         self.project(models={"provider": {"local": "codex"}, "extra_runtimes": {"local": ["libcx", "claude-code"]}})
         _, out, err = self.doctor("app", PATH=path)
-        self.assertEqual(self.client_rows(out), ["unknown  client-version: codex: codex is not on PATH; qualified is 0.179.0",
+        self.assertEqual(self.client_rows(out), ["unknown  client-version: codex: codex is not on PATH; qualified is 0.180.0",
                                                  "unknown  client-version: libcx (library): not asked; a library runtime's command runs only at dispatch, "
-                                                 "where the run records its version; qualified is 0.179.0"], err)
-        exe = script(os.path.join(self.fakes, "codex"), '#!/bin/sh\necho "$*" >> "$0.calls"\necho "codex-cli 0.180.0"\n')
+                                                 "where the run records its version; qualified is 0.180.0"], err)
+        exe = script(os.path.join(self.fakes, "codex"), '#!/bin/sh\necho "$*" >> "$0.calls"\necho "codex-cli 0.181.0"\n')
         _, out, err = self.doctor("app", PATH=path)
         rows = self.client_rows(out)
         # a script that is no plain launcher is passed over, as a run of app passes it over
         self.assertTrue(rows[0].startswith("unknown  client-version: codex: no native program for codex of runtime codex; passed over: %s (" % exe), out)
-        self.assertTrue(rows[0].endswith("; a run of project app refuses to start it; qualified is 0.179.0"), out)
+        self.assertTrue(rows[0].endswith("; a run of project app refuses to start it; qualified is 0.180.0"), out)
         self.assertTrue(rows[1].startswith("unknown  client-version: libcx (library): not asked"), out)
         self.assertFalse(os.path.exists(exe + ".calls"), "a program a run would not start is never asked")
         _, out, err = self.doctor(PATH=path)
-        self.assertTrue(self.client_rows(out)[0].startswith("warn  client-version: codex: %s prints codex-cli 0.180.0; qualified is 0.179.0" % os.path.realpath(exe)), out)
+        self.assertTrue(self.client_rows(out)[0].startswith("warn  client-version: codex: %s prints codex-cli 0.181.0; qualified is 0.180.0" % os.path.realpath(exe)), out)
         with open(exe + ".calls") as f:
             self.assertEqual(f.read().splitlines(), ["--version"], "without a project the program PATH names is asked")
 
     def test_client_version_with_a_project_asks_the_program_the_owner_pinned(self):
         path = self.fakes + os.pathsep + self.farm({"codex"})
-        on_path = script(os.path.join(self.fakes, "codex"), '#!/bin/sh\necho "$*" >> "$0.calls"\necho "codex-cli 0.179.0"\n')
+        on_path = script(os.path.join(self.fakes, "codex"), '#!/bin/sh\necho "$*" >> "$0.calls"\necho "codex-cli 0.180.0"\n')
         pin = os.path.join(os.path.realpath(self.t), "pin")
         os.makedirs(pin)
         bash = os.path.join(pin, "bash")
         shutil.copy(os.path.realpath(shutil.which("bash")), bash)
         os.chmod(bash, 0o755)
-        pinned = script(os.path.join(pin, "codex-pinned.sh"), '#!/bin/sh\necho "$*" >> "$0.calls"\necho "codex-cli 0.178.0"\n')
+        pinned = script(os.path.join(pin, "codex-pinned.sh"), '#!/bin/sh\necho "$*" >> "$0.calls"\necho "codex-cli 0.179.0"\n')
 
         def sha(f):
             with open(f, "rb") as h:
@@ -3511,14 +3511,14 @@ class Command(Base):
         record = {"program": bash, "sha256": sha(bash), "script": {"path": pinned, "sha256": sha(pinned)}, "by": "fixture", "at": "2026-12-15T00:00:00Z"}
         pin_with(record)
         rc, out, err = self.doctor("app", PATH=path)
-        self.assertEqual((rc, self.client_rows(out)), (0, ["warn  client-version: codex: %s %s prints codex-cli 0.178.0; qualified is 0.179.0 (dispatch.qualify.client_version); "
-                                                           "a run goes on and records both\n    fix: run the qualified client 0.179.0, or qualify this version and change "
+        self.assertEqual((rc, self.client_rows(out)), (0, ["warn  client-version: codex: %s %s prints codex-cli 0.179.0; qualified is 0.180.0 (dispatch.qualify.client_version); "
+                                                           "a run goes on and records both\n    fix: run the qualified client 0.180.0, or qualify this version and change "
                                                            "dispatch.qualify.client_version" % (bash, pinned)]), err)
         with open(pinned + ".calls") as f:
             self.assertEqual(f.read().splitlines(), ["--version"], "the pinned program is asked with its script, once")
         self.assertFalse(os.path.exists(on_path + ".calls"), "PATH is not searched while the pin is there")
         _, out, _ = self.doctor(PATH=path)
-        self.assertEqual(self.client_rows(out), ["ok  client-version: codex: codex-cli 0.179.0 is the qualified version (dispatch.qualify.client_version)"],
+        self.assertEqual(self.client_rows(out), ["ok  client-version: codex: codex-cli 0.180.0 is the qualified version (dispatch.qualify.client_version)"],
                          "without a project the client on PATH, which differs from the pinned one")
         os.remove(on_path + ".calls")
         with open(pinned, "a") as f:
@@ -3527,7 +3527,7 @@ class Command(Base):
         rows = self.client_rows(out)
         self.assertEqual(rc, 0, err)
         self.assertTrue(rows[0].startswith("unknown  client-version: codex: %s is not the file approved for codex (sha256 " % pinned), rows)
-        self.assertTrue(rows[0].endswith("the script: its sha256 differs; a run of project app refuses to start it; qualified is 0.179.0"), rows)
+        self.assertTrue(rows[0].endswith("the script: its sha256 differs; a run of project app refuses to start it; qualified is 0.180.0"), rows)
         pin_with(dict(record, program="bin/bash"))
         rc, out, err = self.doctor("app", PATH=path)
         rows = self.client_rows(out)
