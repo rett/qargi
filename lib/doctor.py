@@ -406,7 +406,7 @@ def check_tools():
     if not missing:
         return check(name, "ok", "%s found on PATH" % ", ".join(t for t, _ in TOOLS))
     detail = "; ".join("%s is not on PATH (%s)" % (t, why) for t, why in missing)
-    fix = ["fix: install %s (util-linux has flock, coreutils has timeout, diffutils has cmp; make bootstrap installs them), or put the directory that has it on PATH" % " and ".join(t for t, _ in missing)]
+    fix = ["fix: install %s (util-linux has flock, coreutils has timeout, diffutils has cmp) with your package manager, or put the directory that has it on PATH" % " and ".join(t for t, _ in missing)]
     return check(name, "warn", detail, fix)
 
 
@@ -419,7 +419,7 @@ def check_git():
     name, want = "git", "%d.%d" % SS.GIT_MIN
     why = ("the secret scan (qargi secret-scan) reads a merge commit as its remerge diff (git log --diff-merges=remerge, git %s or later), so with "
            "an older git every scan of commits fails, and a scan that cannot run counts as a failed check" % want)
-    fix = ["fix: install git %s or newer (make bootstrap installs the distribution's git; where it ships an older one, take a newer package from "
+    fix = ["fix: install git %s or newer with your package manager (where it has only an older one, take a newer package from "
            "its backports or the git project), or put the directory that has it first on PATH" % want]
     path = shutil.which("git")
     if not path:
@@ -444,7 +444,7 @@ def check_gitleaks():
         return check(name, "ok", "%s (%s)" % (clean(GL.shown_version(path) or "present, version unknown", 40), clean(path, 160)))
     return check(name, "fail", "%s: the secret scan (qargi secret-scan) cannot run, and a scan that cannot run counts as a failed check, never a "
                  "pass or a skip" % clean(why, 300),
-                 ["fix: make bootstrap installs it where the package is %s or newer; elsewhere these lines fetch a release, with no root:" % GL.MINIMUM]
+                 ["fix: install it with your package manager where that has %s or newer; elsewhere these lines fetch a release, with no root:" % GL.MINIMUM]
                  + ["fix:   " + line for line in GL.lines()])
 
 
@@ -452,7 +452,7 @@ def check_owner_sk():
     """A tool that does not verify sk signatures is `expected`: the owner's security keys are refused there."""
     import owner_sig as OS
     name = "owner-sk"
-    fix = ["fix: install OpenSSH 8.2 or newer (make bootstrap installs the distribution's openssh) as /usr/bin/ssh-keygen or /bin/ssh-keygen, owned by root: "
+    fix = ["fix: install OpenSSH 8.2 or newer with your package manager, as /usr/bin/ssh-keygen or /bin/ssh-keygen, owned by root: "
            "qargi takes the key tool from that fixed list, never from PATH"]
     try:
         keygen = OS.system_keygen()
@@ -475,6 +475,7 @@ def check_owner_sk():
 
 def check_sandbox():
     import gate_sandbox as GS
+    import sandbox_help as SH
     try:
         rep = GS.host_report()
     except Exception as e:  # a check that cannot be made is unknown
@@ -484,7 +485,7 @@ def check_sandbox():
         elsewhere = shutil.which("bwrap")
         return [check("bwrap", "warn", "bwrap (bubblewrap) is not installed in /usr/bin or /bin (nor named by QARGI_BWRAP): the step sandbox of qargi gate "
                       "cannot be set up, so the gate refuses every sandbox profile but none (exit 2)",
-                      ["fix: install the package bubblewrap (make bootstrap installs it)"]
+                      ["fix: install the package bubblewrap with your package manager"]
                       + (["  or name the one on PATH: QARGI_BWRAP=%s" % clean(elsewhere, 160)] if elsewhere else [])),
                 check("sandbox", "unknown", "no bwrap, so nothing was probed"),
                 check("sandbox-overlay", "unknown", "no bwrap, so nothing was probed")]
@@ -493,7 +494,7 @@ def check_sandbox():
     if not ok:
         hint = "; " + "; ".join(rep["hints"]) if rep["hints"] else ""
         out.append(check("sandbox", "expected", "bwrap cannot set up the step sandbox here (probe: %s)%s: qargi gate refuses every profile but none (exit 2)"
-                         % (clean(why, 1024), hint)))
+                         % (clean(why, 1024), hint), ["fix: " + x.removeprefix("$ ") for x in SH.explain(why, rep["bwrap"])[2]] + ["fix: more: " + SH.page(SH.PAGE)]))
         out.append(check("sandbox-overlay", "unknown", "not probed: the sandbox cannot be set up"))
         return out
     out.append(check("sandbox", "ok", "bwrap sets up the step sandbox (user, mount, pid, net and ipc namespaces; no capability, no_new_privs, only "

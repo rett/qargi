@@ -8,6 +8,8 @@ ROOT=$PWD; T=$(mktemp -d); fail=0; DA=$PWD/bin/qargi
 trap 'rm -rf "$T" "$HERMETIC"' EXIT
 # shellcheck source=fixtures.sh
 . tests/fixtures.sh
+printf '#!/bin/sh\n[ "$1" != --version ] || { echo bubblewrap 0.9.0; exit 0; }\necho "bwrap: setting up uid map: Permission denied" >&2\nexit 1\n' > "$T/nobox"; chmod 755 "$T/nobox"
+LINES_MAX=26; [ -z "$(python3 -I -B lib/sandbox_help.py)" ] || LINES_MAX=44   # with the explanation of a sandbox that does not work here
 NONE=$(python3 -I tests/hermetic.py hide "$T/noagent" claude codex) || exit 1
 cd "$T" || exit 1
 unset QARGI_PROJECT QARGI_CONF QARGI_STATE
@@ -33,8 +35,8 @@ repo "$T/var" Makefile 'test := x\nall:\n\ttrue\n'
 while IFS='|' read -r d name want; do
   before=$(files "$T/$d"); su a codex "$T/$d"
   { [ $RC = 0 ] && [ -n "$(tok)" ] && grep -Eq "^  name +$name " <<<"$OUT" && grep -Eq "^  test command +$want " <<<"$OUT" && grep -Eq "^  branches +main +plain: tasks start from main " <<<"$OUT" \
-    && grep -Eq "^  agent program +codex 0.1.2 +the only one on PATH" <<<"$OUT" && [ "$(wc -l <<<"$OUT")" -le 25 ]; } \
-    && ok "$d: the found lines, a token, at most 25 lines" || no "$d (rc=$RC): $OUT"
+    && grep -Eq "^  agent program +codex 0.1.2 +the only one on PATH" <<<"$OUT" && [ "$(wc -l <<<"$OUT")" -le "$LINES_MAX" ]; } \
+    && ok "$d: the found lines, a token, at most 26 lines" || no "$d (rc=$RC): $OUT"
   { [ "$(files "$T/$d")" = "$before" ] && [ -z "$(stored a)" ]; } && ok "$d: a plan writes nothing in the repository and stores nothing" || no "$d changed"
 done <<'EOF'
 mk|mk|make test
@@ -69,7 +71,7 @@ M=$T/mk; su a claude "$M"; t=$(tok)
 for w in "qargi project attach $M --name mk --methodology plain --provider-local claude-code" "qargi agent add worker --project mk" "qargi agent add reviewer --project mk"; do
   grep -qxF "  $w" <<<"$OUT" && ok "the plan names: ${w%% --*}" || no "not in the plan: $w: $OUT"
 done
-grep -q "one approval for these 3 commands" <<<"$OUT" && [ "$(wc -l <<<"$OUT")" -le 25 ] && ok "one approval for the three, in at most 25 lines" || no "plan: $OUT"
+grep -q "one approval for these 3 commands" <<<"$OUT" && [ "$(wc -l <<<"$OUT")" -le "$LINES_MAX" ] && ok "one approval for the three, in at most 26 lines" || no "plan: $OUT"
 [ "$(jq -c '.verbs | [.setup, ."project attach"] | map(del(.why))' "$ROOT/lib/approvals.json" | jq -c '.[0] == .[1] and .[0].class == "ask"')" = true ] && ok "it asks as project attach does, always" || no "class"
 status=$(git -C "$M" status --porcelain)
 hand() { PATH=$T/claude:$NONE QARGI_HOME=$T/hand $DA "$@" 2>&1; }
@@ -126,8 +128,14 @@ repo "$T/own" .claude/agents/reviewer.md 'mine\n'; su d claude "$T/own"; t=$(tok
 
 repo "$T/later" Makefile 'test:\n\ttrue\n'; git -C "$T/later" branch develop; su e "" "$T/later"; t=$(tok)
 { [ -n "$t" ] && grep -Eq "^  agent program +none +no claude or codex on PATH" <<<"$OUT" && grep -q "gitflow: tasks start from develop" <<<"$OUT"; } && ok "without an agent program there is a plan all the same; develop means gitflow" || no "no agent (rc=$RC): $OUT"
+if [ "$LINES_MAX" = 26 ]; then
+  (export QARGI_BWRAP=$T/nobox; su e "" "$T/later"; echo "$OUT" > "$T/nobox.plan"; [ "$(tok)" = "$t" ] && cp -r "$T/e" "$T/e2"; su e2 "" "$T/later" --plan "$t" --approved go; echo "$OUT" > "$T/nobox.done"; exit $RC); rc=$?
+  { [ $rc = 0 ] && grep -q "^  This machine does not let qargi set up its sandbox, so no task can be checked or merged here yet" "$T/nobox.plan" && grep -q "^  to do  " "$T/nobox.plan" \
+    && grep -q "^stored: project later" "$T/nobox.done" && grep -q "^before the first task: this machine does not let qargi" "$T/nobox.done" && ! grep -q "qargi try" "$T/nobox.done" && ! grep -q "does not let" <<<"$OUT"; } \
+    && ok "without the sandbox the plan and its end say so, the project is stored all the same, and qargi try is not the next step" || no "no sandbox (rc=$rc): $(cat "$T/nobox.plan" "$T/nobox.done")"
+fi
 su e "" "$T/later" --plan "$t" --approved go
-{ [ $RC = 0 ] && grep -q "qargi try shows a first task without one" <<<"$OUT" && grep -q "qargi project adopt later" <<<"$OUT" && [ "$(jq .models "$T/e/config/projects/later.json")" = null ]; } && ok "stored without one; it names qargi try, and adopt for the gaps" || no "no agent apply (rc=$RC): $OUT"
+{ [ $RC = 0 ] && grep -q "once it answers in this terminal, run qargi setup again" <<<"${OUT,,}" && ! grep -q "install-and-upgrade/README.md)" <<<"$OUT" && { [ "$LINES_MAX" != 26 ] || grep -q "qargi try shows a first task without one" <<<"$OUT"; } && grep -q "qargi project adopt later" <<<"$OUT" && [ "$(jq .models "$T/e/config/projects/later.json")" = null ]; } && ok "stored without one; it names qargi try, and adopt for the gaps" || no "no agent apply (rc=$RC): $OUT"
 su e codex "$T/later"; t=$(tok); { grep -qx "  qargi project set later models.provider.local codex" <<<"$OUT" && grep -q "one approval for this command" <<<"$OUT"; } && ok "once a program is there the plan sets it" || no "later (rc=$RC): $OUT"
 su e codex "$T/later" --plan "$t" --approved go; { [ $RC = 0 ] && [ "$(jq -r .models.provider.local "$T/e/config/projects/later.json")" = codex ]; } && ok "and its approval stores it" || no "later apply (rc=$RC): $OUT"
 su f codex "$T/py" --json; { jq -e '.token | test("^[0-9a-f]{12}$")' >/dev/null && jq -e '.apply | contains("--approved")' >/dev/null <<<"$OUT"; } <<<"$OUT" && ok "--json gives the token and the call that applies it" || no "json: $OUT"

@@ -21,7 +21,7 @@ READ_BY_TESTS = {
     "lib/owner_sig.py": re.compile(r"Refusal codes \(OwnerSigError\.code\):.*", re.S),
     "tests/test_seat_contract.py": re.compile(r'\A"""R\d+:.*', re.S),
 }
-DIRECTIVE = re.compile(r"#\s*(?:shellcheck\s.*|noqa\b(?::\s*[A-Z]+\d+(?:[, ]+[A-Z]+\d+)*)?|type:\s*ignore\S*|pragma:.*|-\*-.*|hermetic: allow \w+(?: \([^)]*\))?)")
+DIRECTIVE = re.compile(r"#\s*(?:shellcheck\s.*|hermetic: allow \w+(?: \([^)]*\))?)")  # those of the tools that run here: a noqa is a comment
 HISTORY = re.compile(r"\b(?:(?:it|what|which|that) used to|formerly|until now|an earlier version|before this (?:change|fix)|instead of the old|once had|review round|round \d+"
                      r"|finding [A-Z]?\d+|20\d\d-\d\d-\d\d|(?=[0-9]*[a-f]+[0-9])(?!ed25519|0123)[0-9a-f]{7,10})\b", re.I)
 STRING = r'"""(?:\\.|[^\\])*?"""|\'\'\'(?:\\.|[^\\])*?\'\'\'|"(?:\\.|[^"\\\n])*"|\'(?:\\.|[^\'\\\n])*\''

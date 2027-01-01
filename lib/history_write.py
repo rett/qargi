@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """history_write.py suite|check|hand|review OPTIONS: append one entry to the history (lib/history.py); called by lib/gitflow.sh, lib/suite.sh and lib/review.sh.
 
-An option whose value may start with a hyphen is written with `=`. Exit 1 with a line on stderr when nothing could be written: the caller goes on, the history
+--status is empty for a run that was interrupted. --host names another host that the run was made on, --ended its end there (without it: now). --gates and
+--facts are files, --names a file or - for standard input. An option whose value may start with a hyphen is written with `=`. Exit 1 with a line on stderr when nothing could be written: the caller goes on, the history
 is no gate."""
 import argparse
 import os

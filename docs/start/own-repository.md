@@ -13,6 +13,8 @@ task.
 ## Before you start
 
 - qargi is installed ([step 1 of the first task](first-task.md#1-install)).
+- The sandbox works, which `qargi try` shows. Without it you can set a project up, but no task can be checked or merged
+  ([what to do then](../install-and-upgrade/README.md#when-the-sandbox-cannot-be-set-up)).
 - Your project is a git repository with at least one commit.
 - The command of an agent program is on your `PATH`: `claude` (Claude Code) or `codex` (Codex). Each needs its own account.
 
@@ -42,6 +44,7 @@ to know
   An agent started on this machine can read what your account can read. Its copy of the repository stops an
   ordinary push; that is an obstacle, not a proof. See docs/members-and-providers/README.md.
   Before a task is merged, qargi runs its check itself, in a sandbox without network. See docs/flow/task-check.md.
+  These pages are in /home/you/qargi
 the plan: one approval for these 3 commands
   qargi project attach /home/you/src/notesapp --name notesapp --methodology plain --provider-local claude-code
       stores these answers in /home/you/.qargi/config/projects/notesapp.json, outside the repository (run alone, it prints them in full)
