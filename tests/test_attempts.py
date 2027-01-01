@@ -188,7 +188,7 @@ class _ReportCase(_AttemptCase):
     def legacy_save(self, hook=""):
         return self.shell("""
             source <(sed -n '/^save_rollback() {/,/^}/p; /^save_run() {/,/^}/p; /^saved_review_steps() {/,/^}/p;
-                /^runs_root() {/p; /^tree_has_mount() {/,/^}/p; /^gone() {/p; /^remove_tree() {/p; /^saved_stray_rm() {/,/^}/p' "$QARGI_TOOL/lib/local.sh")
+                /^runs_root() {/p; /^tree_has_mount() {/,/^}/p; /^gone() {/p; /^remove_tree() {/,/^}/p; /^saved_stray_rm() {/,/^}/p' "$QARGI_TOOL/lib/local.sh")
             reg_load
             RCLASS=read-only
         """ + hook + '\nsave_run "$1" "$2"', self.run, self.root / "snapshot")
@@ -373,7 +373,7 @@ class Publication(_ReportCase):
                 (run / "tmp").mkdir(parents=True)
                 (run / "tmp/keep").write_text("evidence")
                 result = self.shell("""
-                    source <(sed -n '/^gone() {/p; /^remove_tree() {/p; /^guard_gone() {/p; /^legacy_remove_work() {/,/^}/p' "$QARGI_TOOL/lib/local.sh")
+                    source <(sed -n '/^gone() {/p; /^remove_tree() {/,/^}/p; /^guard_gone() {/p; /^legacy_remove_work() {/,/^}/p' "$QARGI_TOOL/lib/local.sh")
                 """ + hook + '\nguard_gone "" legacy_remove_work "$1" "$1/tmp"', run)
                 self.assertEqual(result.returncode, code, result.stderr)
                 self.assertEqual(os.path.lexists(run / "tmp"), code == 1)
