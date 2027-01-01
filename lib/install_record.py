@@ -373,7 +373,7 @@ def source_in(tool, m, p):
 
 def compare(m, tool):
     """(changed, unknown): the recorded files that are not what an install wrote, and those nothing can be compared with.
-A path has the digests of two installs while a run is unfinished; either counts."""
+    A path has the digests of two installs while a run is unfinished; either counts."""
     known, links, changed, unknown = {}, set(), set(), set()
     tops = copy_tops(m)
     for k, p, t in m.lines:
@@ -409,8 +409,8 @@ def blind(found, replaced=()):
 
 def remove(m, say, found, base, keep=frozenset(), replaced=(), tell=None):
     """A link goes only while it points at a recorded target, a directory only once it is empty, a copied file unless FOUND, the answer of
-compare(), has it as changed; below a path in REPLACED, which the caller has saved and writes again, it goes all the same.
-What stays is said; BASE has the saved copies of blind(); TELL (SAY without it) gets the lines on copied files. c lines are left to the caller."""
+    compare(), has it as changed; below a path in REPLACED, which the caller has saved and writes again, it goes all the same.
+    What stays is said; BASE has the saved copies of blind(); TELL (SAY without it) gets the lines on copied files. c lines are left to the caller."""
     tell = tell or say
     changed, unsure, gone = found[0], set(blind(found, replaced)), {}
     again = {p for p in changed if any(at_or_above(r, p) for r in replaced)}
@@ -686,7 +686,7 @@ def yours(part):
 
 def save(kept, paths):
     """Copy PATHS below a new directory of KEPT, each at its whole path, before anything is replaced; the directory, or None without PATHS.
-It is said at once: a run that stops later has already replaced files."""
+    It is said at once: a run that stops later has already replaced files."""
     if not paths:
         return None
     name, n, base, p = "%s-%d" % (time.strftime("%Y%m%dT%H%M%SZ", time.gmtime()), os.getpid()), 1, None, paths[0]
@@ -746,7 +746,7 @@ def records_dir(conf):
 
 def apply(conf, text, force, kept, say=None):
     """With say, every check is made and nothing is written. Without it, prints which files of yours were kept or replaced; those replaced are
-saved below KEPT first."""
+    saved below KEPT first."""
     records = records_dir(conf)
     if not say:
         tidy(conf)
