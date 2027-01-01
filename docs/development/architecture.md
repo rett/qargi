@@ -72,7 +72,7 @@ on `refs/qargi/r2/done/NAME`, of the project's remote (`lib/marshal_refs.py`). B
 - A methodology (`methodologies/NAME/methodology.json` and `scaffold/`) is data read by `project new|attach|adopt`; see
   [Flow](../flow/README.md#methodologies) for what it configures.
 - `skills/`, `roles/`, `contract/` and `agents/` are prompts: the lead's skills, the role texts, the member contract (a core
-  and a part per class, write or read-only, which the task block carries) and the neutral member definition. They are text, tested for size and duplicated sentences (`tests/skill-budget.txt`).
+  and a part per class, write or read-only, which the task block carries) and the neutral member definition. They are text, tested for duplicated sentences (`tests/skill-dup-allowlist.txt`).
 
 ## The life of a local run
 

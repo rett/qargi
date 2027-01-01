@@ -52,7 +52,7 @@
     {
       "kind": "skill",
       "name": "qargi-contributing",
-      "propose": "tracked tests/skill-budget.txt",
+      "propose": "tracked tests/neutral-allowlist.txt",
       "compatible_providers": ["any"]
     },
     {

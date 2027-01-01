@@ -185,7 +185,7 @@ A test is safe to run next to other tests and next to another whole suite: it so
 
 Prompt text is one paragraph per line: in `contract/`, `roles/`, `agents/`, `packs/skills/`, `skills/`, `provision/templates/` and `lib/providers/` a paragraph and a list item are each one physical line (a viewer narrower than a line wraps it whole), and `tests/test_prose_lint.py` fails on a line that continues the one before it or has trailing spaces.
 
-`tests/test_skill_budget.sh` holds the size of the texts a member or a lead loads (`skills/`, `contract/`, `roles/`, `agents/`, `provision/templates/`, `packs/skills/`, the addenda and the notes of the runtimes). `tests/skill-budget.txt` has the exact number of words of each: change it with the text, and give a raised number a comment `# raised: REASON`. The test also fails on a sentence of 12 words or more that stands in two texts (`tests/skill-dup-allowlist.txt` has the allowed ones), on a `qargi` example whose command or verb does not exist, and on a reference file of a skill that does not start with `Load when ` or that its `SKILL.md` does not send a session to. `--report` prints every text with its number.
+`tests/test_skill_budget.sh` checks the texts a member or a lead loads (`skills/`, `contract/`, `roles/`, `agents/`, `provision/templates/`, `packs/skills/`, the addenda and the notes of the runtimes). It fails on a sentence of 12 words or more that stands in two texts (`tests/skill-dup-allowlist.txt` has the allowed ones), on a `qargi` example whose command or verb does not exist, and on a reference file of a skill that does not start with `Load when ` or that its `SKILL.md` does not send a session to.
 
 Some variables exist for the tests. qargi reads them and never sets them:
 

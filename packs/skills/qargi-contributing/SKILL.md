@@ -8,5 +8,5 @@ description: "Habits for a member changing qargi itself: quoting, sleep, fail-fi
 - A foreground `sleep` is blocked: use your runtime's background facility.
 - Backtick text inside a double-quoted `echo` is executed.
 - Write every new test fail-first.
-- `tests/skill-budget.txt` and `tests/neutral-allowlist.txt` only shrink; never raise them.
+- `tests/neutral-allowlist.txt` only shrinks; never add to it.
 - Run only targeted tests. The lead runs the suite.
