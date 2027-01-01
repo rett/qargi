@@ -380,7 +380,8 @@ class PreparedRequests(unittest.TestCase):
 
     def test_a_wrong_seal_of_the_fixture_is_refused(self):
         """The product still refuses a record of other bytes, before and after prepare, and takes the one handseal.seal wrote."""
-        prepare = ("local", "prepare", "--repo", self.repo, "--base", "main", "--slug", "sealed", "--scratch", self.root)
+        prepare = ("local", "prepare", "--repo", self.repo, "--base", "main", "--slug", "sealed", "--scratch", self.root,
+                   "--done", "true")
         self.prepare()
         with mock.patch.object(handseal.P, "tree_hash", return_value="0" * 64):
             handseal.seal(str(self.lib / "cmdone"))
