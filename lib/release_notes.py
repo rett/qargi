@@ -1,35 +1,15 @@
 #!/usr/bin/env python3
-"""The notes of a GitHub release, made to fit the page. GitHub.com refuses a release whose body is longer than LIMIT characters (characters,
-not bytes). The release workflow (.github/workflows/release.yml, run from a checkout of the workflow's own revision, so that it works for a
-tag whose tree lacks this file) and `qargi release publish` (lib/release.sh) both call it; standard library only.
+"""The notes of a GitHub release, made to fit the page. The release workflow runs it from its own checkout, for a tag whose tree may lack this file.
 
-  release_notes.py size FILE
-      prints "CHARS LIMIT": the characters of FILE (UTF-8) and the limit. Notes a lead wrote (--notes-file, release.notes_file) are never
-      rewritten: release publish refuses them over the limit.
-  release_notes.py fit IN OUT --version V [--tag T] [--repo-url URL] [--file NAME] [--limit N]
-      IN is a changelog section (lib/changelog_section.sh). At or under the limit OUT is IN byte for byte and the line on standard output is
-      "whole LIMIT CHARS". Over it OUT is shortened and the line is "shortened LIMIT CHARS ORIGINAL SHOWN HIDDEN TOTAL" (characters out
-      and in, entries shown, not shown and in all):
-        - a paragraph that says the list is shortened and where the full list is: the section V of NAME (default CHANGELOG.md) at the tag T
-          (default V), a link URL/blob/T/NAME when --repo-url is an address https://SERVER/OWNER/REPO, else the file's name and the tag
-          (an address that is not one is dropped with a warning on standard error; at or under the limit it is not read);
-        - every entry that begins with "**Action" (an entry that asks the reader to act), whole, under a heading of its own;
-        - the section's headings and other entries in their order, cut after the last whole entry that fits; a heading with no entry left
-          under it is left out;
-        - a last line that says how many entries are not shown (and how many of them ask the reader to act).
-      An entry is a top-level list item ("- ", "* ", "+ ", "1. ") with its continuation lines, up to the next item or heading (a fenced
-      block is read through); text before the first entry under a heading goes with the heading. Neither part is ever cut inside an entry:
-      the action entries are taken in order while they fit, the rest in order up to the first that does not fit, so an entry longer than
-      the limit is not shown and is counted. When not every action entry fits, no other entry is shown (the actions come first). The result is never over the limit; a limit that cannot hold the paragraph and the last line
-      is refused (exit 2) and nothing is written.
-"""
+release_notes.py size FILE prints "CHARS LIMIT". release_notes.py fit IN OUT --version V [...] writes IN byte for byte ("whole LIMIT CHARS") or shortened
+("shortened LIMIT CHARS ORIGINAL SHOWN HIDDEN TOTAL"), never cut inside an entry, "**Action" entries first; exit 2 with nothing written when the limit cannot hold the notice."""
 import argparse
 import os
 import re
 import sys
 import urllib.parse
 
-LIMIT = 125000   # characters of the body of a release on GitHub.com
+LIMIT = 125000   # characters (not bytes) GitHub.com takes for the body of a release
 
 ITEM = re.compile(r"(?:[-*+]|\d{1,9}[.)])[ \t]")
 HEAD = re.compile(r"(#{1,6})[ \t]")
@@ -44,7 +24,7 @@ def read(path):
 
 
 def blocks(text):
-    """The section as blocks [kind, level, lines]: kind head (a heading with the text before its first entry), entry, or text (before any heading)."""
+    """[kind, level, lines]: head (a heading with the text before its first entry), entry, or text (before any heading)."""
     out, fence = [], None
     for line in text.splitlines(keepends=True):
         bare = line.rstrip("\r\n")
@@ -69,7 +49,6 @@ def blocks(text):
 
 
 def tidy(lines):
-    """The lines of a block as one string ending in one newline, without the blank lines after it (the last line is kept as it is)."""
     lines = list(lines)
     while lines and not lines[-1].strip():
         lines.pop()
@@ -78,7 +57,7 @@ def tidy(lines):
 
 
 def fit(text, version, tag, url, name, limit):
-    """(notes, shown, hidden, total) for a section over the limit; raises ValueError when the limit cannot hold the notice."""
+    """(notes, shown, hidden, total); ValueError when the limit cannot hold the notice."""
     bl = blocks(text)
     entries = [i for i, b in enumerate(bl) if b[0] == "entry"]
     total = len(entries)
@@ -96,9 +75,7 @@ def fit(text, version, tag, url, name, limit):
         among = ", %d of them asking the reader to act" % hidden_actions if hidden_actions else ""
         return "%d of %d entries are not shown here%s: see %s.\n" % (hidden, total, among, where)
 
-    # the frame: the paragraph, the actions' heading, the longest last line there can be and the blank lines between the parts. The last
-    # line is the counted one (every count at its most digits) or, when every entry is shown but text without an entry is left out, the
-    # one without counts: the room kept is that of the longer of the two
+    # the last line has the counts at their most digits, or none when every entry is shown: the room kept is that of the longer form
     widest = max(len(footer(10 ** len(str(total)) - 1, 10 ** len(str(len(actions))) - 1 if actions else 0)), len(footer(0, 0)))
     budget = limit - len(intro) - widest - 3 - (len(aheading) if actions else 0)
     if budget < 0:
@@ -145,8 +122,7 @@ def fit(text, version, tag, url, name, limit):
 
 
 def base(raw):
-    """The address as https://SERVER[:PORT]/OWNER/REPO, or "" when it is not one: no user, password, query or fragment of it reaches the
-    notes."""
+    """https://SERVER[:PORT]/OWNER/REPO, or "": no user, password, query or fragment reaches the notes."""
     try:
         u = urllib.parse.urlsplit(raw)
         port = u.port

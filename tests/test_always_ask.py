@@ -1,9 +1,6 @@
 #!/usr/bin/env python3
-"""The owner's rule always_ask at the one place every verb passes (bin/qargi, lib/always_ask.py). It walks through the class table: each verb that runs without the owner's
-words, in whole or in a form, is refused without them once it is on the list, through bin/qargi, so a verb that is new or that has a route of its own cannot forget it.
-Then whose list counts, what passes (the plan of a verb that shows one first, a dry run, the help, --json), what becomes of the words, and a rules file that cannot be
-read. Scratch homes only. Run: python3 tests/test_always_ask.py"""
-import hermetic  # noqa: F401  (first: scrubs the caller's environment)
+"""The owner's rule always_ask at the one place every verb passes (lib/always_ask.py). Run: python3 tests/test_always_ask.py"""
+import hermetic  # first: scrubs the caller's environment
 import json
 import os
 import re
@@ -19,10 +16,10 @@ ROOT = os.path.dirname(HERE)
 LIB = os.path.join(ROOT, "lib")
 BIN = os.path.join(ROOT, "bin", "qargi")
 sys.path[:0] = [HERE, LIB]
-import always_ask as W  # noqa: E402
-import approvals  # noqa: E402
-import commands as C  # noqa: E402
-import prefs  # noqa: E402
+import always_ask as W
+import approvals
+import commands as C
+import prefs
 
 TABLE = approvals.load()
 GATED = [v for v in TABLE["verbs"] if W.gated(TABLE, v) and v not in prefs.OWN_KEY]
@@ -61,7 +58,7 @@ class Base(unittest.TestCase):
 
     def refused(self, r, verb=None):
         self.assertEqual((r.returncode, self.code(r), r.stdout), (1, "always-ask", ""), r.stderr)
-        self.assertNotRegex(r.stderr, r"qargi: line \d+:")                 # it ended there, and not over a list of words that is empty
+        self.assertNotRegex(r.stderr, r"qargi: line \d+:")
         if verb:
             self.assertIn("names %s" % verb, r.stderr)
 
@@ -78,7 +75,6 @@ class Base(unittest.TestCase):
 
 class Walk(Base):
     def argv(self, verb):
-        """A call that would act: with a --plan for the verbs that show their plan first."""
         return verb.split() + (["--plan", "0" * 12] if verb in W.PLANS else [])
 
     def walk(self, verbs):
@@ -87,7 +83,7 @@ class Walk(Base):
 
     def test_every_verb_of_the_table_that_needs_no_words_is_refused_without_them(self):
         self.assertGreater(len(GATED), 50)
-        for n in range(0, len(GATED), 40):                                 # the list holds 40
+        for n in range(0, len(GATED), 40):
             self.rules(always_ask=GATED[n:n + 40])
             for verb, r in self.walk(GATED[n:n + 40]):
                 with self.subTest(verb):
@@ -103,7 +99,6 @@ class Walk(Base):
                 self.refused(self.q(*verb.split(), "--json"), verb)
 
     def test_the_walk_misses_no_verb_that_the_list_may_hold(self):
-        """What the list may hold and the walk leaves out asks for words in every form by itself."""
         for verb in TABLE["verbs"]:
             if verb in GATED or verb in prefs.OWN_KEY:
                 continue
@@ -112,7 +107,6 @@ class Walk(Base):
             self.assertFalse(row.get("go") or row.get("lead"), verb)
 
     def test_every_verb_is_found_by_its_name(self):
-        """The name that the gate reads from a command line is the one the table holds."""
         for verb in TABLE["verbs"]:
             self.assertEqual((W.verb_of(verb.split()) or (None,))[0], verb)
 
@@ -126,7 +120,7 @@ class Walk(Base):
             self.refused(self.q("history", *words), "history repair")
         with open(path) as f:
             self.assertEqual(f.read(), "{torn\n")
-        for words in (["--project", "demo"], ["show", "--project", "demo"], ["--project", "repair"]):       # these read, and the last names a project
+        for words in (["--project", "demo"], ["show", "--project", "demo"], ["--project", "repair"]):
             self.passed(self.q("history", *words))
         self.assertEqual(self.q("history", "--project", "demo", "repair", "--approved", "yes, repair it").returncode, 0)
         self.assertEqual([(e["verb"], e["detail"]) for e in self.audit()][0], ("always-ask", "history --project demo repair"))
@@ -137,7 +131,6 @@ class Walk(Base):
             self.assertTrue({"--plan", "--approved"} <= set(opts), verb)
             self.assertLessEqual(set(now), set(opts), verb)
             self.assertTrue(TABLE["verbs"][verb].get("token"), verb)
-        # the verbs whose token is enough all show a plan first; feature merge does so only into a detached branch and acts at once elsewhere, so its plan takes the words too
         self.assertEqual({v for v, row in TABLE["verbs"].items() if row.get("token")} - set(W.PLANS), {"feature merge"})
 
     def test_the_areas_with_a_json_document_of_their_own_are_those_routed_before_the_wrapper(self):
@@ -161,7 +154,7 @@ class Whose(Base):
     def test_the_person_the_project_that_is_named_and_the_one_of_the_directory(self):
         self.passed(self.call("--project", "demo"))
         self.rules("demo", always_ask=["backlog add"])
-        self.passed(self.call())                                           # another directory, and no project named
+        self.passed(self.call())
         self.refused(self.call("--project", "demo"), "backlog add")
         self.refused(self.call("--project=demo"))
         self.refused(self.call(cwd=self.repo))
@@ -169,7 +162,7 @@ class Whose(Base):
         self.assertIn("(project", self.call("demo").stderr)
         self.rules("demo", always_ask=["track"])
         self.passed(self.call("--project", "demo"))
-        self.rules(always_ask=["backlog add"])                             # the lists add up: no project takes the person's entry away
+        self.rules(always_ask=["backlog add"])
         self.refused(self.call("--project", "demo"))
         self.assertIn("(person", self.call().stderr)
 
@@ -197,7 +190,7 @@ class Words(Base):
             self.refused(self.q("backlog", "add", "--project", "demo", "--approved", blank))
         got = self.q("backlog", "add", "--approved", "yes, add it", "--nosuch")
         self.passed(got)
-        self.assertNotIn("--approved", got.stderr)                         # the verb does not know the option, and is not given it
+        self.assertNotIn("--approved", got.stderr)
         self.assertEqual([(e["verb"], e["approved"], e["detail"]) for e in self.audit()], [("always-ask", "yes, add it", "backlog add --nosuch")])
         self.passed(self.q("backlog", "add", "--approved=yes", "--nosuch"))
         self.assertEqual(self.audit()[1]["approved"], "yes")
@@ -221,7 +214,7 @@ class Words(Base):
             self.assertEqual(self.judge(*words), words)
         for words in (["branch", "prune", "--agents"], ["branch", "prune", "--plan", "0" * 12], ["backlog", "add"], ["backlog", "add", "a text", "--", "--help"], ["backlog", "add", "--", "--approved", "x"]):
             self.assertNotIsInstance(self.judge(*words), list, words)
-        r = self.q("backlog", "add", "--project", "demo", "--json")         # the wrapper runs the verb again, and that call is judged
+        r = self.q("backlog", "add", "--project", "demo", "--json")
         self.assertEqual((r.returncode, self.code(r), json.loads(r.stdout)["exit"]), (1, "always-ask", 1), r.stderr)
 
     def test_a_member_run_is_left_to_its_guard_and_to_the_verb(self):
@@ -230,8 +223,6 @@ class Words(Base):
 
 
 class Entry(Base):
-    """What bin/qargi itself does with the command line, seen by a verb that prints its arguments, in a copy of the tool."""
-
     def tool(self, **files):
         tool = os.path.join(self.t, "tool")
         for name in ("bin", "lib"):
@@ -239,7 +230,7 @@ class Entry(Base):
             for f in os.listdir(os.path.join(ROOT, name)):
                 os.symlink(os.path.join(ROOT, name, f), os.path.join(tool, name, f))
         files["backlog.sh"] = '#!/usr/bin/env bash\nprintf "[%s]" "$@"\n'
-        files["qargi"] = open(BIN).read()                                   # it finds its lib by its own real path
+        files["qargi"] = open(BIN).read()
         for f, text in files.items():
             path = os.path.join(tool, "bin" if f == "qargi" else "lib", f.replace("_py", ".py"))
             os.unlink(path)
@@ -270,9 +261,9 @@ class Unread(Base):
             r = self.q("backlog", "add")
             self.refused(r)
             self.assertIn("not understood, so any verb could be on the list", r.stderr)
-            self.passed(self.q("backlog", "list"))                         # one that only reads
+            self.passed(self.q("backlog", "list"))
             self.passed(self.q("prefs", "show"))
-            for verb in prefs.OWN_KEY:                                     # they refuse it themselves, with the reason
+            for verb in prefs.OWN_KEY:
                 self.passed(self.q(*verb.split(), "x", "--plan", "0" * 12))
             self.passed(self.q("backlog", "add", "--approved", "yes"))
 

@@ -1,8 +1,6 @@
 #!/bin/sh
-# sh make-repo.sh DIR: the repository that the records under records/ speak of, made with git alone. Branch main holds calc.py, its
-# test and the trust set beside this script; `good` adds sub(); `broken` adds sub() and breaks add(). The object ids are the same on
-# every run and machine. The key that signed the records was thrown away, so a changed byte of any file, name or date here needs
-# all records made again (tests/make_example_records.sh).
+# sh make-repo.sh DIR: the repository that the records under records/ speak of, with the same object ids on every run and machine.
+# The key that signed them was thrown away: a changed byte of any file, name or date here needs all records made again (tests/make_example_records.sh).
 set -eu
 [ $# -eq 1 ] && [ -n "$1" ] || { echo "usage: sh make-repo.sh DIR" >&2; exit 2; }
 dir=$1
@@ -14,7 +12,7 @@ fi
 here=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 
 for name in $(env | sed -n 's/^\(GIT_[A-Za-z0-9_]*\)=.*/\1/p'); do unset "$name"; done
-# HOME and XDG_CONFIG_HOME too: git reads a person's ignore and attributes files from there whatever GIT_CONFIG_GLOBAL says
+# git reads a person's ignore and attributes files from HOME and XDG_CONFIG_HOME whatever GIT_CONFIG_GLOBAL says
 export HOME=/dev/null XDG_CONFIG_HOME=/dev/null GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_ATTR_NOSYSTEM=1
 export GIT_AUTHOR_NAME=Example GIT_AUTHOR_EMAIL=example@example.invalid GIT_AUTHOR_DATE='946684800 +0000'
 export GIT_COMMITTER_NAME=Example GIT_COMMITTER_EMAIL=example@example.invalid GIT_COMMITTER_DATE='946684800 +0000'

@@ -1,16 +1,14 @@
 #!/usr/bin/env python3
-"""lib/tools.py: the tools a role declares (roles.<role>.tools). What an entry needs, the one list across roles, where a tool is and
-whether it is the declared one (a fake go, a file and its sha256), and the offline submodule checkout qargi local prepare runs.
-Offline. Run: python3 tests/test_tools.py"""
-import hermetic  # noqa: F401  (first: scrubs the caller's environment)
+"""lib/tools.py, the tools a role declares, and the offline submodule checkout. Run: python3 tests/test_tools.py"""
+import hermetic  # first: scrubs the caller's environment
 import hashlib, json, os, shutil, subprocess, sys, tempfile, unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "lib"))
-import tools as T  # noqa: E402
+import tools as T
 
 FAKE_GO = os.path.join(ROOT, "tests", "fixtures", "fake-go.sh")
-SYSTEM_PATH = "/usr/bin:/bin"                    # where the system tools the fake go runs are looked up; never a place to look for a go
+SYSTEM_PATH = "/usr/bin:/bin"                    # where the fake go's system tools are found, never a go
 GO = {"kind": "go", "name": "github.com/acme/lint/cmd/acme-lint", "version": "v1.2.0"}
 BIN = {"kind": "binary", "name": "acme-fmt", "version": "2.0.1", "url": "https://downloads.example.test/acme-fmt-2.0.1", "sha256": "0" * 64}
 SUB = {"kind": "submodule", "name": "acme-test", "path": "vendor/acme-test"}
@@ -49,7 +47,7 @@ class Answers(unittest.TestCase):
         self.assertEqual(len(bad), 1, bad)
         self.assertIn("roles.build.tools and roles.test.tools declare go github.com/acme/lint/cmd/acme-lint differently", bad[0])
         self.assertEqual(T.conflicts({"build": {"tools": [GO]}, "test": {"tools": [GO, BIN]}}), [])
-        self.assertEqual(T.conflicts({"build": {"tools": "broken"}, "test": {"tools": [GO]}}), [])   # a list that is not valid is reported by problems, not here
+        self.assertEqual(T.conflicts({"build": {"tools": "broken"}, "test": {"tools": [GO]}}), [])
 
     def test_declared_is_one_list_with_the_roles_of_each(self):
         a = {"roles": {"test": {"tools": [SUB, GO]}, "build": {"tools": [GO, BIN]}, "write": {"apt": ["groff"]}}}
@@ -94,7 +92,7 @@ class Status(unittest.TestCase):
         self.assertEqual(state, "wrong")
         self.assertIn("is v1.1.0; roles build pins v1.2.0", text)
         self.go_install("github.com/acme/lint/cmd/acme-lint@v1.2.0")
-        state, text = T.status(t)                                           # GOBIN is not on PATH
+        state, text = T.status(t)
         self.assertEqual(state, "path")
         self.assertIn("acme-lint v1.2.0 is installed in %s, which is not on PATH" % self.gobin, text)
         os.environ["PATH"] = self.gobin + os.pathsep + os.environ["PATH"]
@@ -107,8 +105,7 @@ class Status(unittest.TestCase):
         self.assertIn("is not a go build of github.com/acme/lint/cmd/acme-lint", text)
 
     def reduced_path(self, with_go):
-        """A PATH of the tool's own directory and one fresh directory that holds only what the fake go runs (links to the system's tools)
-        and, with_go, the fake go. Nothing of the host is on it, so whether the host has a go (a CI runner does) cannot change a result."""
+        """A PATH with only what the fake go runs, so a host go cannot change a result."""
         d = os.path.join(self.t, "reduced-go" if with_go else "reduced-nogo")
         os.makedirs(d)
         for name in ("sh", "dirname", "basename", "mkdir", "chmod"):
@@ -121,11 +118,11 @@ class Status(unittest.TestCase):
     def test_the_version_of_an_installed_tool_is_read_with_go_and_only_noted_without(self):
         t = dict(GO, roles=["build"])
         self.go_install("github.com/acme/lint/cmd/acme-lint@v1.2.0")
-        os.environ["PATH"] = self.reduced_path(True)                        # go is there: the version is read
+        os.environ["PATH"] = self.reduced_path(True)
         state, text = T.status(t)
         self.assertEqual(state, "ok", text)
         self.assertEqual(T.status(dict(t, version="v1.3.0"))[0], "wrong")
-        os.environ["PATH"] = self.reduced_path(False)                       # go is not: the tool is found, its version cannot be read
+        os.environ["PATH"] = self.reduced_path(False)
         state, text = T.status(t)
         self.assertEqual(state, "note", text)
         self.assertIn("go is not on PATH", text)
@@ -141,7 +138,7 @@ class Status(unittest.TestCase):
         good = dict(BIN, sha256=T.sha256_of(p), roles=["build"])
         self.assertEqual(T.sha256_of(p), hashlib.sha256(b"#!/bin/sh\necho 2.0.1\n").hexdigest())
         state, text = T.status(good)
-        self.assertEqual(state, "path", text)                                # ~/.local/bin is not on PATH here
+        self.assertEqual(state, "path", text)
         os.environ["PATH"] = d + os.pathsep + os.environ["PATH"]
         self.assertEqual(T.status(good)[0], "ok")
         state, text = T.status(dict(BIN, roles=["build"]))
@@ -231,12 +228,12 @@ class Checkout(unittest.TestCase):
         self.assertEqual(git("rev-parse", "HEAD", cwd=wt), sha)                     # the commit HEAD records, which no branch of the submodule holds
         self.assertEqual(git("remote", "get-url", "--push", "origin", cwd=wt), "DISABLED")
         self.assertEqual(git("remote", "get-url", "origin", cwd=wt), os.path.join(copies, "vendor/acme-test.git"))
-        self.assertEqual(git("remote", cwd=os.path.join(copies, "vendor/acme-test.git")), "")   # the copy knows no remote
+        self.assertEqual(git("remote", cwd=os.path.join(copies, "vendor/acme-test.git")), "")
         self.assertEqual(T.status(SUB, clone)[0], "ok")
         self.assertTrue(os.path.isfile(os.path.join(wt, "f")))
 
     def test_a_commit_the_lead_lacks_is_a_note_and_nothing_is_fetched(self):
-        git("commit", "-q", "--allow-empty", "-m", "b", cwd=self.sub)             # the lead's submodule checkout never fetched it
+        git("commit", "-q", "--allow-empty", "-m", "b", cwd=self.sub)
         sha = git("rev-parse", "HEAD", cwd=self.sub)
         git("update-index", "--cacheinfo", "160000,%s,vendor/acme-test" % sha, cwd=self.lead)
         git("commit", "-q", "-m", "bump without fetch", cwd=self.lead)
@@ -250,7 +247,7 @@ class Checkout(unittest.TestCase):
 
     def test_not_initialised_in_the_lead_no_source_and_not_declared_in_gitmodules(self):
         lead2 = os.path.join(self.t, "lead2")
-        git("clone", "-q", self.lead, lead2)                                        # a checkout whose submodule was never initialised
+        git("clone", "-q", self.lead, lead2)
         clone = self.member_clone()
         done, notes = T.checkout([SUB], clone, os.path.join(self.t, "run-sub"), lead2)
         self.assertEqual(done, [])

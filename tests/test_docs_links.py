@@ -1,9 +1,6 @@
 #!/usr/bin/env python3
-"""The documentation tree: docs/README.md has a table of topics, one row per docs/<topic>/README.md, and every
-relative link of README.md, CONTRIBUTING.md and docs/**/*.md points at a file or directory that exists (a link with a #fragment, at a
-heading of the Markdown file it names). Links in code fences and code spans are not links; http(s) and mailto addresses are not checked.
-Offline. Run: python3 tests/test_docs_links.py"""
-import hermetic  # noqa: F401  (first: scrubs the caller's environment)
+"""The topic table of docs/README.md and every relative link of the documentation. Run: python3 tests/test_docs_links.py"""
+import hermetic  # first: scrubs the caller's environment
 import glob, os, re, sys, tempfile, unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -12,7 +9,7 @@ LINK = re.compile(r"(?<!\!)\[(?:[^\]\[]|\[[^\]]*\])*\]\(\s*<?([^)\s>]+)>?(?:\s+\
 FENCE = re.compile(r"^\s*(```+|~~~+)")
 CODE_SPAN = re.compile(r"(`+)(?:(?!\1).)+?\1")
 HEADING = re.compile(r"^(#{1,6})\s+(.*?)\s*#*\s*$")
-EXTERNAL = re.compile(r"^[a-zA-Z][a-zA-Z0-9+.-]*:")     # https:, mailto:, ...
+EXTERNAL = re.compile(r"^[a-zA-Z][a-zA-Z0-9+.-]*:")
 
 
 def read(path):
@@ -140,14 +137,12 @@ class DocsTree(unittest.TestCase):
         self.assertEqual(sorted(listed), on_disk, "the table of topics and the docs/<topic>/README.md files differ")
 
     def test_providers_page_says_a_definition_that_does_not_load_stops_member_writes(self):
-        """The guard fails closed on a library definition it cannot load; the page says so and where a pack is drafted."""
         text = " ".join(read(os.path.join(ROOT, "docs", "members-and-providers", "providers.md")).split())
         for want in ("~/.qargi/config/packs/providers/NAME/", "fails closed", "does not load", "every call of a member that writes", "qargi provider check NAME"):
             self.assertIn(want, text)
 
 
 class Checker(unittest.TestCase):
-    """The checks catch what they claim to."""
 
     def tree(self, files):
         d = tempfile.mkdtemp(dir=tempfile.gettempdir())

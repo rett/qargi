@@ -1,17 +1,6 @@
 #!/usr/bin/env python3
-"""qargi __guard and the owner's signing and the grants: what a member is refused so that it neither signs a release tag or a release file, nor issues, uses or
-reads a grant. Offline; nothing here touches a key, an agent or a device (the commands and paths the guard judges are text, and the fixtures make their own
-directories). The guard is a barrier against mistakes, as the design says (section 2), not an authentication boundary: the device is.
-
-  release       `qargi release sign-tag` and `qargi release sign` (also through lib/release_sign.py, the script behind both) are refused, with their `--key`,
-                `--request` and `--signature FILE`; the other release verbs stay what they were
-  grant verbs   every `qargi grant` verb but list and show (key init, draft, issue, sub, revoke, review, uses, export, import, and one added later), in every spelling
-                the skill verbs are found in, through lib/grant.sh, and the library scripts of the grants by name; the verifier (lib/grant.py verify) only reads
-  --grant       the option that uses a grant in place of the owner's words, with a value, abbreviated, in any verb; not --graph, not a word that is text
-  grantee keys  credentials/grantee_* (the key `qargi grant key init` makes) and grants/keys of the state: no read by any construct the signing key is
-                protected from; the other credentials stay readable; grants/ of the state is written by the lead alone
-Run: python3 tests/test_guard_grant.py"""
-import hermetic  # noqa: F401  (first: scrubs the caller's environment)
+"""qargi __guard against a member signing releases or using grants; offline, the guard judges text only. Run: python3 tests/test_guard_grant.py"""
+import hermetic  # first: scrubs the caller's environment
 # hermetic: allow-file tmp,lock (the commands and paths the guard judges are text; the fixtures make their own directories)
 import os, unittest
 
@@ -24,7 +13,6 @@ FORMS = ("qargi %s", "/opt/q/bin/qargi %s", "sudo qargi %s", "cd src && qargi %s
 
 
 class GrantGuard(TG.HookCase):
-    """The grants and the owner's signing, held against a member of either class."""
     setUp_skills, tearDown, call_skills = TG.Skills.setUp, TG.Skills.tearDown, TG.Skills.call
     CLASSES = ((), ("--class", "read-only"))
 
@@ -70,8 +58,6 @@ class GrantGuard(TG.HookCase):
                 r = self.call(cls, "Bash", {"command": c})
                 self.assertEqual(r.returncode, 0, (cls, c, r.stderr))
 
-    # --- the release verbs that sign
-
     def test_release_sign_tag_is_refused_in_every_spelling(self):
         for args in ("release sign-tag 0.4.0", "release sign-tag 0.4.0 --key ~/.ssh/id_x_sk", "release sign-tag 0.4.1 --hotfix --key /k", "release --project p sign-tag 1.0.0",
                      "release sign-tag", "release sign-tag 0.4.0 --asked x"):
@@ -84,8 +70,6 @@ class GrantGuard(TG.HookCase):
             self.refused([f % args for f in FORMS], "qargi release sign signs the release files")
 
     def test_a_request_and_a_signature_are_refused_like_the_signing_itself(self):
-        """The owner signs on their own machine from a request: `--request` writes it and `--signature FILE` takes the answer in. Neither holds a secret, but a member
-        runs neither: the verb is refused whatever its options are, in every spelling, and the reason names the two options."""
         for args in ("release sign-tag 0.4.0 --request", "release sign-tag 0.4.0 --request --renew", "release sign-tag 0.4.0 --signature 0.4.0.tag.sig",
                      "release sign-tag 0.4.1 --hotfix --signature /x/p-0.4.1.tag.sig", "release --project p sign-tag 1.0.0 --request"):
             self.refused([f % args for f in FORMS], "qargi release sign-tag signs the release tag")
@@ -104,11 +88,8 @@ class GrantGuard(TG.HookCase):
         self.refused(["qargi release $v 0.4.0", "v=sign-tag; qargi release $v 0.4.0", "qargi release $(echo sign-tag) 0.4.0", "qargi release `echo sign-tag` 0.4.0"], "qargi release")
 
     def test_the_other_release_verbs_are_not_made_refused_by_it(self):
-        """They need a plan token and approval of their own; only the verbs that sign, publish and build are the lead's."""
         self.allowed(["qargi release finish 0.4.0", "qargi release status 0.4.0", "qargi release start 0.4.0", "qargi release cut --plan 0123456789ab",
                       "git tag -l sign-tag", "grep -n sign-tag lib/release.sh", "echo qargi release sign-tag 0.4.0", "cat docs/release-sign-tag.md"])
-
-    # --- the grant verbs
 
     VERBS = ("key init --label lead-a", "key init", "key", "draft --out g.json", "issue g.json", "issue --draft g.json --key k", "sub g.json", "revoke G1", "review",
              "review --all", "uses", "uses G1", "export --out d", "export", "import g.json", "import --file g.json", "init", "ledger", "")
@@ -149,8 +130,6 @@ class GrantGuard(TG.HookCase):
     def test_the_man_of_a_grant_script_is_not_a_grant_verb(self):
         self.allowed(["man qargi", "grep -rn 'grant issue' docs", "git log --grep='grant issue'", "echo qargi grant issue", "cat docs/reference/grant-record.md"])
 
-    # --- --grant
-
     def test_the_grant_option_is_refused_in_any_verb(self):
         for args in ("feature finish f --grant G1", "feature finish f --grant=G1", "packs apply p --grant G1", "local clean --orphans --grant G1", "agent refresh x --grant G1",
                      "canon apply --plan 0123456789ab --grant G1", "push --grant G1", "release finish 0.4.0 --plan 0123456789ab --grant G1", "marshal takeover --grant G1",
@@ -169,8 +148,6 @@ class GrantGuard(TG.HookCase):
     def test_other_options_and_text_are_not_the_grant_option(self):
         self.allowed(["qargi doctor --graph x", "qargi feature status", "qargi feature list", "echo --grant", "grep -n -- --grant lib/guard.py",
                       "git log --grep=--grant", "qargi doctor --gradle", "qargi doctor --granted x", "qargi doctor --grantee x", "ls --group-directories-first"])
-
-    # --- the keys of a grantee
 
     def key_refused(self, cmds):
         self.refused(cmds, "a grantee's key")
@@ -225,8 +202,6 @@ class GrantGuard(TG.HookCase):
         self.allowed(["ls %s" % self.grants, "ls -l %s" % self.keys, "test -d %s" % self.keys, "cd %s" % self.keys, "stat %s/lead-a" % self.keys,
                       "cat %s/ledger.jsonl" % self.grants, "cat %s/G1.json" % self.grants, "head -3 %s/ledger.jsonl" % self.grants, "grep -n G1 %s/ledger.jsonl" % self.grants])
 
-    # --- the writes
-
     def test_the_lead_alone_writes_in_grants_of_the_state(self):
         g, k = self.grants, self.keys
         self.refused(["echo x > %s/ledger.jsonl" % g, "echo x >> %s/ledger.jsonl" % g, "echo x > %s/G2.json" % g, "echo x > %s/new" % k, "cp x %s/G1.json" % g,
@@ -255,8 +230,7 @@ class GrantGuard(TG.HookCase):
 
 
 class OwnerKeys(GrantGuard):
-    """The owner's key files, which lie outside qargi's directories (design section 4, reads of owner key stubs): the file release.sign.key of a project's
-    answers names (absolute, or ~/ in the home), the directory of the first sitting (~/owner-keys) and a handle file named qargi-owner-* wherever it lies."""
+    """The owner's key files outside qargi's directories: release.sign.key of the answers, ~/owner-keys and qargi-owner-* handle files."""
 
     def setUp(self):
         super().setUp()
@@ -311,7 +285,6 @@ class OwnerKeys(GrantGuard):
                 self.assertIn("an owner key file", r.stderr, (cls, tool, inp))
 
     def test_the_rest_stays_readable(self):
-        # the public half of a handle file elsewhere, the other files beside a key, the name as text, a file named so that is not there, ls, stat and test
         self.allowed(["cat %s.pub" % self.stub2, "cat %s/readme" % self.other, "cat %s/notes" % self.sw, "cat %s/other" % self.ab,
                       "grep -n qargi-owner-1 docs/flow/owner-keys-sitting.md", "echo qargi-owner-1", "cat src/qargi-owner-9", "ls %s" % self.sitting,
                       "stat %s" % self.swkey, "test -f %s" % self.stub2, "ls -l %s" % self.other, "cat %s/projects/demo.json" % self.conf])
@@ -328,8 +301,6 @@ class OwnerKeys(GrantGuard):
 
 
 class SignersAndRoots(TG.HookCase):
-    """The guard's own data names the new things: the lists a test of the docs or of the guard reads."""
-
     def test_the_guard_data_lists_the_new_names(self):
         G = self.J.m
         self.assertEqual(G.KEY_PREFIXES, ("marshal_", "grantee_"))

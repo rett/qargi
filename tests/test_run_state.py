@@ -1,14 +1,13 @@
 #!/usr/bin/env python3
-"""lib/run_state.py open_runs on real lifecycle records (lib/attempts.py) and a real git repository: one run for each stage, and the states where the registry
-and a run's own record disagree. Offline. Run: python3 tests/test_run_state.py"""
-import hermetic  # noqa: F401  (first: scrubs the caller's environment)
+"""lib/run_state.py open_runs on real lifecycle records and a git repository, offline. Run: python3 tests/test_run_state.py"""
+import hermetic  # first: scrubs the caller's environment
 import contextlib, fcntl, json, os, subprocess, sys, tempfile, unittest
 from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "lib"))
-import attempts as A  # noqa: E402
-import run_state as RS  # noqa: E402
+import attempts as A
+import run_state as RS
 GIT_ENV = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.invalid", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.invalid"}
 URL = "https://example.invalid/acme/app"
 
@@ -88,7 +87,6 @@ class Case(unittest.TestCase):
         self.write(os.path.join(self.state, "local-runs.jsonl"), b"".join(lines), mode)
 
     def verify(self, run, saved_status="DONE"):
-        """A verified attempt: the lead's saved copy with its marker (and a manifest), then the verification record."""
         store = A.Store(run)
         with self.locked(store):
             marker = store.prepare_save().encode()
@@ -102,7 +100,6 @@ class Case(unittest.TestCase):
                    A.encode(dict(schema=1, run=run, branch="agent/x", status=status, tip=tip)))
 
     def member_files(self, run, status="DONE"):
-        """What a member can write in its run: a manifest, and markers that would stage a legacy run."""
         self.write(os.path.join(run, "out", "manifest.json"), json.dumps({"status": status}).encode(), 0o644)
         for marker in ("verified", "applied"):
             self.write(os.path.join(run, marker), ("agent/x %s\n" % self.on_main).encode(), 0o644)
@@ -118,7 +115,7 @@ class Stages(Case):
     def build(self):
         s = {}
         s["prepared"] = self.lifecycle("qargi.Pre123")
-        self.member_files(s["prepared"])                  # the member's manifest and markers decide nothing
+        self.member_files(s["prepared"])
         s["verified"] = self.lifecycle("qargi.Ver123")
         s["report"] = self.lifecycle("qargi.Rev123", **{"class": "read-only"})
         s["applied"] = self.lifecycle("qargi.App123")
@@ -127,7 +124,7 @@ class Stages(Case):
         s["url_only"] = self.lifecycle("qargi.Url123", repo=None, url=URL)
         s["closed"] = self.lifecycle("qargi.Clo123", closed="2026-12-02T00:00:00Z")
         s["cleaned"] = self.lifecycle("qargi.Cle123", init=False, cleaned="2026-12-02T00:00:00Z")
-        s["failed"] = self.lifecycle("qargi.Fai123", init=False)          # registered, with no lifecycle record
+        s["failed"] = self.lifecycle("qargi.Fai123", init=False)
         s["outer"] = self.legacy("outer")
         s["nested"] = self.lifecycle("outer/qargi.Nes123")
         s["legacy_verified"] = self.legacy("legacy-v", ("verified", "refs"))
@@ -151,7 +148,7 @@ class Stages(Case):
         runs = {run[0]: run for run in self.gate()}
         want = {"prepared": "prepared", "verified": "verified", "report": "verified", "applied": "applied", "building": "applied", "failed": "inspection-failed",
                 "outer": "held", "nested": "prepared", "legacy_verified": "verified", "legacy_applied": "applied", "legacy_prepared": "prepared"}
-        self.assertEqual({run: r[4] for run, r in runs.items()}, {s[k]: RS.WHAT[v] for k, v in want.items()})   # not listed: the merged, closed and cleaned ones
+        self.assertEqual({run: r[4] for run, r in runs.items()}, {s[k]: RS.WHAT[v] for k, v in want.items()})
         self.assertEqual(set(want.values()), set(RS.WHAT))
         self.assertEqual((runs[s["building"]].apply_status, runs[s["applied"]].private_tip, runs[s["report"]].cls), ("built", self.on_agent, "read-only"))
         for name, advice in (("prepared", "qargi local verify"), ("verified", "qargi local close"), ("report", "qargi local clean"), ("applied", "qargi feature merge"),
@@ -166,7 +163,7 @@ class Stages(Case):
     def test_an_apply_that_is_only_built_is_not_merged(self):
         run = self.lifecycle("qargi.Bui123")
         self.registry()
-        self.applied(run, self.on_main, "built")               # its tip is on a long-lived branch already
+        self.applied(run, self.on_main, "built")
         self.assertEqual(self.stages(), {run: "applied, not merged"})
 
 
@@ -199,7 +196,7 @@ class Authorities(Case):
         self.assertEqual([r[4] for r in self.gate() if r[0] == self.prepared], [RS.INSPECTION_FAILED] * 2)
 
     def test_a_malformed_line_that_names_the_id_and_a_row_the_bytes_do_not_hold(self):
-        # A form feed splits one line of bytes, which is what a run's authority reads, into two lines of text, which is what the listing reads.
+        # A form feed splits one line of bytes (what a run's authority reads) into two lines of text (what the listing reads).
         self.base()
         held = self.lifecycle("qargi.Fom123")
         missing = self.lifecycle("qargi.Mis123")

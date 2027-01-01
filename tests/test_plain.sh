@@ -1,14 +1,12 @@
 #!/usr/bin/env bash
-# The plain methodology (a project whose output is documents): methodology check accepts flow plain and names what breaks it, a new plain project
-# end to end, the flow verbs refuse it (methodology-no-flow) and change nothing, a write run on a document through review check and apply, a run
-# outside its SCOPE fails, and a gitflow project's scaffold, plan and template are what they were (tests/fixtures/gitflow-same).
-# Run: tests/test_plain.sh
+# The plain methodology (a project whose output is documents): the check, a new plain project end to end, the flow verbs that refuse it
+# (methodology-no-flow), and the verbs that apply.
 set -u
 cd "$(dirname "$0")/.." || exit 1
 ROOT=$PWD
 # shellcheck source=hermetic.sh
 . tests/hermetic.sh
-# Lead-state fixtures use private modes and their own configured Git identities.
+
 umask 077
 T=$(mktemp -d); trap 'rm -rf "$T" "$HERMETIC"' EXIT; fail=0; DA=$PWD/bin/qargi
 # shellcheck source=fixtures.sh
@@ -77,7 +75,7 @@ done
 out=$(variant 'del(.flow)'); grep -q "mine: branches.release is a pattern containing {version}" <<<"$out" && ok "without flow plain the one-branch methodology is still checked as gitflow and fails" || no "no flow: $out"
 rm -rf "$M"
 
-# --- a gitflow project is what it was: the scaffold, the show page, the check, the template and the plan of project new, byte for byte
+# --- a gitflow project: the scaffold, the show page, the check, the template and the plan of project new are the fixture, byte for byte
 G="$ROOT/tests/fixtures/gitflow-same"
 cmp -s <($DA methodology files gitflow --param project=acme --param year=2026) $G/files.json && ok "gitflow: the rendered scaffold is the recorded one, byte for byte" || no "gitflow files differ"
 cmp -s <($DA methodology show gitflow | sed "s|^dir: .*|dir: DIR|") $G/show.txt && ok "gitflow: methodology show is the recorded text" || no "gitflow show differs"
@@ -156,7 +154,7 @@ jq -e '.methodology == "plain" and .repo.long_lived == ["main"] and .repo.path =
   && $DA project validate notes >/dev/null 2>&1 && ok "the stored answers name the plain methodology, main as the only long-lived branch and the backlog file, and validate" || no "answers: $(cat "$T/c/projects/notes.json")"
 git -C "$R" config user.name lead; git -C "$R" config user.email lead@example.net
 $DA project new gfp --dir "$T/gfp" --url https://github.com/acme/gfp --plan "$(tokof "$($DA project new gfp --dir "$T/gfp" --url https://github.com/acme/gfp)")" --approved go >/dev/null 2>&1
-# --- adoption: a repository's own CLAUDE.md is kept as it is; the AGENTS.md written beside it is the environment section only, and one with none gets the import
+# --- adoption: a repository's own CLAUDE.md is kept; the AGENTS.md written beside it is the environment section only
 adopted() { # NAME DIR -> attach DIR as NAME with the plain methodology, adopt it, apply; the plan on stdout
   local out
   out=$($DA project attach "$2" --name "$1" --methodology plain --url "https://github.com/acme/$1" 2>&1)
@@ -203,7 +201,7 @@ refused "changelog renumber" "changelog renumber" changelog renumber
 out=$($DA feature list --project gfp 2>&1); rc=$?
 [ "$rc" = 0 ] && ! grep -q "methodology-no-flow" <<<"$out" && ok "the same verb on a gitflow project is not refused" || no "gitflow feature list: rc=$rc $out"
 
-# a flow that is not a valid value is not run as gitflow: the flow verbs refuse it as they refuse plain (a methodology that is not found keeps the old behaviour)
+# a flow that is not a valid value is not run as gitflow
 jq '.methodology = "mine"' "$T/c/projects/notes.json" > "$T/c/projects/odd.json"
 for v in '"Plain"' '["plain"]' 'null' '7' '""'; do
   variant ".flow = $v" >/dev/null
@@ -218,7 +216,7 @@ rm -rf "$M"; out=$($DA feature list --project odd 2>&1)
 rm -f "$T/c/projects/odd.json"
 [ "$(snap)" = "$before" ] && ok "(and those refusals changed nothing)" || no "the odd-flow refusals changed something"
 
-# --- the verbs that apply, with --base main: backlog, a write run on a document, review check and apply, a review run, a run outside its SCOPE
+# --- the verbs that apply, with --base main
 $DA backlog add first-note "write the first note" --project notes >/dev/null 2>&1 && grep -qx -- '- \[first-note\] write the first note' "$R/BACKLOG.md" && $DA backlog list --project notes 2>&1 | grep -q "first-note" \
   && ok "backlog add and list work on a plain project" || no "backlog: $($DA backlog list --project notes 2>&1)"
 git -C "$R" checkout -q -- BACKLOG.md
@@ -254,7 +252,7 @@ out=$($DA review apply "$RUN" 2>&1); rc=$?; applied=$out
   && git -C "$R" cat-file -e agent/first:artifacts/a.md && ok "review apply makes agent/first at main with the commit; main did not move" || no "apply: rc=$rc $out"
 git -C "$R" worktree add -q "$T/wt" agent/first && ( cd "$T/wt" && bash -c 'test -s artifacts/a.md' ) && ok "the DONE check, run by the lead on the applied branch, passes" || no "DONE on the applied branch"
 git -C "$R" worktree remove --force "$T/wt"
-# a review run on the applied version: a report with Findings and a verdict (a read-only run is looked up through the project's provider)
+# a read-only run is looked up through the project's provider
 jq '.models = {provider: {local: "claude-code", cloud: "claude-platform"}}' "$T/c/projects/notes.json" > "$T/notes.tmp" && mv "$T/notes.tmp" "$T/c/projects/notes.json"
 RV=$($DA local prepare --repo "$R" --base agent/first --slug review1 --scratch "$T/scr" --role review 2>/dev/null | sed -n 's/^RUN=//p')
 if [ -n "$RV" ]; then
@@ -333,7 +331,7 @@ out=$($DA review apply "$RUN2" 2>&1); rc=$?
 [ "$rc" != 0 ] && grep -q "outside SCOPE" <<<"$out" && ! git -C "$R" rev-parse -q --verify agent/wide >/dev/null && ok "and review apply refuses it and creates no branch" || no "scope apply: rc=$rc $out"
 $DA local clean "$RUN2" --discard >/dev/null 2>&1
 
-# after a passing verify the lead may fast-forward main (the one long-lived branch) and nothing else: a stray branch and a rewind of main are still refused
+# after a passing verify the lead may fast-forward main (the one long-lived branch) and nothing else
 RUN3=$(prep guard --task-file "$T/task.txt" --done 'test -s artifacts/c.md' --scope artifacts/)
 member "$RUN3" artifacts/c.md "# Third note" "Notes: write the third note"
 $DA local verify "$RUN3" >/dev/null 2>&1 || no "(setup) the first verify of the guard run passes"
@@ -354,8 +352,7 @@ RUNG=$($DA local prepare --repo "$T/gfp" --base develop --slug gf --task-file "$
 [ -z "$RUNG" ] || $DA local clean "$RUNG" --discard >/dev/null 2>&1
 $DA local clean "$RUN3" --discard >/dev/null 2>&1
 
-# the one long-lived branch is fast-forwarded, never created: with main gone when the run was prepared, a main made after the first passing verify is refused,
-# as the creation of develop or master is in a git-flow project (the run is cut from another branch, agent/first)
+# the one long-lived branch is fast-forwarded, never created
 tip=$(git -C "$R" rev-parse main)
 git -C "$R" checkout -q --detach && git -C "$R" branch -q -D main
 RUN4=$($DA local prepare --repo "$R" --base agent/first --slug nomain --task-file "$T/task.txt" --done 'test -s artifacts/d.md' --scope artifacts/ --scratch "$T/scr" 2>/dev/null | sed -n 's/^RUN=//p')

@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
-# qargi changelog renumber (duplicate item numbers under the unreleased heading, cross-references) and the check that feature sync and
-# feature finish run when the answer release.changelog.numbered is true. Run: tests/test_changelog_renumber.sh
+# qargi changelog renumber and its check in feature sync and finish. Run: tests/test_changelog_renumber.sh
 set -u
 cd "$(dirname "$0")/.." || exit 1
 # shellcheck source=hermetic.sh
@@ -20,11 +19,10 @@ answers() { jq -n --arg p "$R" --argjson n "$1" '{schema:1, project:"app", metho
 answers true
 F="$DA feature"; C="$DA changelog"
 W=$T/wt; git -C "$R" worktree add -q --detach "$W" develop
-setcl() { printf '%b' "$1" > "$W/CHANGELOG.md"; }   # the changelog of the work tree, from printf text
+setcl() { printf '%b' "$1" > "$W/CHANGELOG.md"; }  # the work tree's changelog, from printf text
 inwt() { (cd "$W" && "$@"); }
 HEAD0='# Changelog\n\n## [Unreleased]\n\n'
 
-# --- the check and the rewrite
 setcl "${HEAD0}### Added\n1. a\n2. b\n3. c\n\n## [0.1.0] - 2026-01-01\n1. old\n1. twin\n"
 out=$(inwt $C renumber --check 2>&1); rc=$?
 [ $rc = 0 ] && grep -q "no duplicate item numbers under '## \[Unreleased\]' (3 item(s))" <<<"$out" && ok "--check on numbers without a duplicate exits 0 (a released section is not read)" || no "no duplicate rc=$rc: $out"
@@ -40,7 +38,7 @@ printf '%b' "${HEAD0}### Added\n1. first\n2. second\n3. from the feature (item 3
 grep -q "renumbered 2 item(s)" <<<"$out" && grep -q "line 12: item 3 -> 4" <<<"$out" && grep -q "line 15: item 4 -> 5" <<<"$out" && ok "and reports what changed" || no "report: $out"
 [ "$(git -C "$W" status --porcelain | wc -l)" = 1 ] && ok "the rewrite is left uncommitted" || no "status: $(git -C "$W" status --porcelain)"
 inwt $C renumber --check >/dev/null 2>&1 && ok "after it --check passes" || no "check after renumber"
-# a rewrite that hits the file size limit leaves the changelog as it was and no temporary file beside it (it used to truncate it)
+
 setcl "${HEAD0}### Added\n1. a\n1. b (item 1)\n\n$(for i in $(seq 60); do printf 'filler line %02d of the unreleased section\\n' "$i"; done)"
 cp "$W/CHANGELOG.md" "$T/before.md"
 out=$( (trap '' XFSZ; ulimit -f 1; cd "$W" && $C renumber) 2>&1); rc=$?
@@ -48,8 +46,7 @@ out=$( (trap '' XFSZ; ulimit -f 1; cd "$W" && $C renumber) 2>&1); rc=$?
   && [ -z "$(find "$W" -maxdepth 1 -name '.qargi-*')" ]; } \
   && ok "a renumber that hits the file size limit fails, keeps the changelog byte for byte and leaves no temporary file" \
   || no "size limit: rc=$rc $out; $(cmp "$W/CHANGELOG.md" "$T/before.md" 2>&1); $(find "$W" -maxdepth 1 -name '.qargi-*')"
-# the rewrite replaces the file as a write in place would: a changelog the caller may not write is refused (the directory is writable), and the group
-# and the owner are kept, or the rewrite is refused before anything is replaced
+
 dupcl() { setcl "${HEAD0}### Added\n1. a\n1. b (item 1)\n"; cp "$W/CHANGELOG.md" "$T/before.md"; }
 if [ "$(id -u)" != 0 ]; then
   dupcl; chmod 444 "$W/CHANGELOG.md"
@@ -65,7 +62,6 @@ if [ -n "$og" ]; then
   { [ $rc = 0 ] && [ "$(stat -c %g "$W/CHANGELOG.md")" = "$og" ] && ! cmp -s "$W/CHANGELOG.md" "$T/before.md"; } && ok "the renumbered changelog keeps its group" || no "group: rc=$rc gid $(stat -c %g "$W/CHANGELOG.md"), want $og"
 else ok "(the user has one group: the group case is skipped)"; fi
 if [ "$(id -u)" != 0 ]; then
-  # another owner, as the file's status says it: os.stat of the changelog reports another uid, so keeping it needs a chown the caller may not make
   dupcl
   out=$(python3 -I -c '
 import os, sys
@@ -82,16 +78,14 @@ sys.exit(CN.main(["renumber", sys.argv[2], sys.argv[3]]))' "$PWD/lib" "$W/CHANGE
   { [ $rc = 3 ] && cmp -s "$W/CHANGELOG.md" "$T/before.md" && grep -q "cannot write .*CHANGELOG.md: .*owner" <<<"$out" && [ -z "$(find "$W" -maxdepth 1 -name '.qargi-*')" ]; } \
     && ok "a changelog whose owner a replacement cannot keep is refused before anything is replaced" || no "other owner: rc=$rc $out"
 else ok "(running as root: the other-owner case is skipped)"; fi
-# the temporary name does not grow with the file's: a changelog that is a link to a file whose name is 250 bytes long is renumbered
+
 mkdir -p "$T/long"; L=$T/long/$(printf 'c%.0s' {1..250})
 dupcl; mv "$W/CHANGELOG.md" "$L"; ln -s "$L" "$W/CHANGELOG.md"
 out=$(inwt $C renumber 2>&1); rc=$?
 { [ $rc = 0 ] && [ -L "$W/CHANGELOG.md" ] && grep -qx '2\. b (item 2)' "$L" && [ -z "$(find "$T/long" -name '.qargi-*')" ]; } \
   && ok "a changelog with a 250-byte name (through a link) is renumbered: the temporary name is bounded" || no "long name: rc=$rc $out"
 rm -f "$W/CHANGELOG.md"; mv "$L" "$W/CHANGELOG.md"
-# the access ACL is kept: a named user may write the changelog and its group may not (the mask, rw, is what the group bits show), and the renumbered changelog
-# has that ACL, not the bits alone, which gave the whole group write; an ACL the new file inherits from a default ACL of the directory, which the changelog
-# has not, is not kept; a replacement that cannot set the ACL is refused before anything is replaced
+
 meta() { getfacl -cpn "$1" 2>&1; stat -c '%a %u %g' "$1"; }
 if command -v setfacl >/dev/null && dupcl && setfacl -m u:65534:rw,g::---,m::rw "$W/CHANGELOG.md" 2>/dev/null; then
   meta "$W/CHANGELOG.md" > "$T/acl.before"
@@ -119,8 +113,7 @@ else ok "(setfacl is missing, or the file system has no ACLs: the ACL cases are 
 setcl "${HEAD0}- 1. dash item\n- 1. its twin (item 1)\n  - 7. indented, not an item\n\`\`\`\n1. inside a fence\n\`\`\`\n1. third\n"
 inwt $C renumber >/dev/null 2>&1
 [ "$(cat "$W/CHANGELOG.md")" = "$(printf '%b' "${HEAD0}- 1. dash item\n- 2. its twin (item 2)\n  - 7. indented, not an item\n\`\`\`\n1. inside a fence\n\`\`\`\n3. third\n")" ] && ok "items are 'N. ' or '- N. ' at the start of a line; indented lines and fenced code are not items" || no "dash format: $(cat "$W/CHANGELOG.md")"
-# the fences are read as the changelog headings read them (CommonMark): a fence of four backticks is not closed by a line of three, and a fence opened inside a list
-# item ends with the item, at a line that is not indented to the item's text; a toggle on every line that starts with three backticks or tildes read both the other way
+
 setcl "${HEAD0}### Added\n1. a\n\`\`\`\`\n\`\`\`\n1. inside a four-backtick fence\n\`\`\`\`\n- 1. b\n  \`\`\`\n1. c leaves the item and its fence\n"
 out=$(inwt $C renumber 2>&1); rc=$?
 [ $rc = 0 ] && [ "$(cat "$W/CHANGELOG.md")" = "$(printf '%b' "${HEAD0}### Added\n1. a\n\`\`\`\`\n\`\`\`\n1. inside a four-backtick fence\n\`\`\`\`\n- 2. b\n  \`\`\`\n3. c leaves the item and its fence\n")" ] \
@@ -140,7 +133,6 @@ $C renumber --nope >/dev/null 2>&1; [ $? = 2 ] && $C >/dev/null 2>&1; [ $? = 2 ]
 $C renumber --project >/dev/null 2>&1; [ $? = 2 ] && ok "--project without a value is a usage error" || no "--project value"
 git -C "$R" worktree remove --force "$W"
 
-# --- feature sync warns and feature finish refuses while the answer is true
 $F start cl --worktree >/dev/null 2>&1
 FW=$T/s/worktrees/app/feature/cl
 printf '%b' "${HEAD0}### Added\n1. first\n2. second\n3. from the feature (item 3)\n\nfiller 1\nfiller 2\nfiller 3\nfiller 4\n\n### Changed\n\n## [0.1.0] - 2026-01-01\n\n### Added\n1. old\n1. old twin (a released section is not checked)\n" > "$FW/CHANGELOG.md"

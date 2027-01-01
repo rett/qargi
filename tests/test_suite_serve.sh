@@ -1,10 +1,5 @@
 #!/usr/bin/env bash
-# qargi suite serve (docs/reference/suite-serve.md; lib/suite_serve.sh, lib/suite_remote.py): the whole-suite run that another host asks of this one. One host stands for
-# both: the asking side is a repository and a request written here, the other side a second clone, configuration and state, and the verb is called directly with the
-# request on its standard input. No ssh and no network.
-#   ask            principal, key, qargi, identity and held candidates; nothing is written
-#   run            the clone (exactly the commit, the named tags and the two remote-tracking refs), what starts nothing, the two doctor stops, one run for two
-#                  callers, a killed run, a refusal of the launcher, `again`, and names that would mean something to a shell
+# qargi suite serve (docs/reference/suite-serve.md), called directly with the request on stdin; no ssh, no network.
 # Run: tests/test_suite_serve.sh
 set -u
 cd "$(dirname "$0")/.." || exit 1
@@ -12,18 +7,19 @@ cd "$(dirname "$0")/.." || exit 1
 . tests/hermetic.sh
 T=$(mktemp -d); fail=0; ROOT=$PWD; DA=$PWD/bin/qargi; SR=$PWD/lib/suite_remote.py; NS=qargi-suite-run/1
 CB=$T/b/c SB=$T/b/s RB=$T/b/app A=$T/a CTL=$T/ctl
-# a run outlives the verb that started it, so the end of the test stops what still runs (its own runs only: the holders of the locks below its own state)
+# a run outlives the verb that started it: stop only the holders of locks below this test's state
 stop_runs() { local f p; for f in "$SB"/suite-remote/*/*/lock/pid; do { read -r p _ < "$f"; } 2>/dev/null && kill -KILL -- "-$p" 2>/dev/null; done; }
 trap 'stop_runs; kill_bg; rm -rf "$T" "$HERMETIC"' EXIT
 # shellcheck source=fixtures.sh
 . tests/fixtures.sh
 export HOME=$T/home GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.net GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.net
 export QARGI_CONF=$CB QARGI_STATE=$SB
+# what a command that ssh starts has, and what it may lack
 # hermetic: allow lock (the variable is taken out of the environment, and nothing is made in the directory it names)
-export SSH_CONNECTION='192.0.2.1 1 192.0.2.2 22' SSH_CLIENT='192.0.2.1 1 22'; unset XDG_RUNTIME_DIR   # what a command that ssh starts has, and what it may lack
+export SSH_CONNECTION='192.0.2.1 1 192.0.2.2 22' SSH_CLIENT='192.0.2.1 1 22'; unset XDG_RUNTIME_DIR
 mkdir -p "$HOME" "$CB/projects" "$SB" "$CTL"
 
-# --- the repository of the asking side: a suite that writes down what it sees, waits while CTL/hold is there and ends with the status in CTL/rc
+# the asking side's suite records what it sees, waits while CTL/hold exists, exits with CTL/rc
 git init -q -b master "$A"
 echo 0.1.0 > "$A/VERSION"
 cat > "$A/suite.sh" <<S
@@ -45,7 +41,7 @@ echo "ok: tool 1.0"; cat $CTL/tool 2>/dev/null
 exit "\$(cat $CTL/doctor-rc 2>/dev/null || echo 0)"
 S
 git -C "$A" add -A && git -C "$A" commit -q -m one && git -C "$A" branch develop && git -C "$A" tag light
-# the clone of the other host: as the asking side was before the feature, with a branch, a tag, a remote and a hook of its own
+
 git clone -q "$A" "$RB" && git -C "$RB" branch develop origin/develop && git -C "$RB" tag only-there
 printf '#!/bin/sh\ntouch %s\n' "$CTL/hooked" > "$RB/.git/hooks/post-checkout"; chmod +x "$RB/.git/hooks/post-checkout"
 D0=$(git -C "$A" rev-parse develop)
@@ -58,10 +54,10 @@ $DA project template app | jq --arg p "$RB" '.repo.url = "https://github.com/acm
 P=$CB/projects/app.json
 cd "$T" || exit 1   # outside any run directory, as a session that ssh starts is
 
-# --- the request, and the verb
 DOCTOR='{"command": "sh doctor.sh", "exit": 0, "lines": ["ok: tool 1.0"]}'
 CODE=$(python3 -I "$SR" code)
-# request COMMIT [JQ [ARGS]]: $T/req, the request for a run of the commit with the refs of the asking side, changed by JQ
+
+# request COMMIT [JQ [ARGS]]: writes $T/req, a run of COMMIT with the refs of the asking side, changed by JQ
 request() {
   local c=$1 f=${2:-.}; shift; [ $# = 0 ] || shift
   git -C "$A" for-each-ref --format='%(refname) %(objectname)' refs/tags refs/remotes/origin/develop | jq -Rn '[inputs | split(" ") | {(.[0]): .[1]}] | add + {"refs/remotes/origin/master": null}' > "$T/refs"
@@ -69,7 +65,7 @@ request() {
     '{op: "run", project: "app", name: "names", commit: $c, tree: $t, command: "sh suite.sh", environment_id: null, refs: $r[0], doctor: $d, qargi: $q, queue_wait: null, again: false, nonce: ("0" * 32), bundle: null}' \
     | jq "$@" "$f" > "$T/req"
 }
-# bundled RANGE...: $T/bundle, and the request names it
+# bundled RANGE...: writes $T/bundle and names it in the request
 bundled() {
   git -C "$A" bundle create -q "$T/bundle" "$@" && jq --argjson n "$(stat -c %s "$T/bundle")" --arg s "$(sha256sum "$T/bundle" | cut -d' ' -f1)" '.bundle = {bytes: $n, sha256: $s}' "$T/req" > "$T/req.new" \
     && mv "$T/req.new" "$T/req"
@@ -80,17 +76,16 @@ send() { wire "$@" | "$DA" suite serve >"$T/o" 2>"$T/e"; rc=$?; }
 a() { jq -r "$1" "$T/o" 2>/dev/null; }
 ask() { jq -n --arg c "$1" --argjson k "${2:-[]}" '{op: "ask", project: "app", commit: $c, candidates: $k}' > "$T/req"; send; }
 state_is() { ask "$1"; [ "$(a .state)" = "$2" ]; }
-until_state() { wait_until "state_is $1 $2" 60; }   # COMMIT STATE
+until_state() { wait_until "state_is $1 $2" 60; }
 runs() { if [ -f "$CTL/runs" ]; then wc -l < "$CTL/runs"; else echo 0; fi; }
 reset() { rm -rf "${CTL:?}"/* "${SB:?}/suite-remote"; }
-wts() { find "$SB" -maxdepth 1 -name 'release-wt.*' | LC_ALL=C sort; }   # the checkouts there are now
+wts() { find "$SB" -maxdepth 1 -name 'release-wt.*' | LC_ALL=C sort; }
 d_of() { echo "$SB/suite-remote/app/$1"; }
-# digest DIR: every file of the directory with its mode and bytes
+
 digest() { (cd "$1" && find . -type f -printf '%p %m\n' -o -printf '%p %y %m\n' | LC_ALL=C sort; cd "$1" && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum) | sha256sum; }
 refused() { [ "$rc" = 1 ] && [ "$(a .answer)" = refused ] && [ "$(a .code)" = "$1" ] && grep -q "^qargi: refused \[suite-serve-refused\] .*($1)" "$T/e"; }
 nothing() { [ "$(runs)" = 0 ] && [ -z "$(find "$SB/suite-remote" -mindepth 3 ! -name .pidlock 2>/dev/null)" ] && [ ! -e "$SB/history" ]; }
 
-# --- 1. ask
 ask "$H" "[\"$H\", \"$D0\"]"
 { [ "$rc" = 0 ] && [ "$(a .principal)" = null ] && [ "$(a .key)" = null ] && [ "$(a .state)" = none ]; } && ok "ask: a host without a signing key says that it has none" || no "ask without key rc=$rc: $(out)"
 full; send "$T/bundle"
@@ -108,7 +103,6 @@ jq -n --arg c "$H" '{op: "ask", project: "other", commit: $c, candidates: []}' >
 { [ "$rc" = 0 ] && [ "$(a .project.stored)" = false ]; } && ok "ask: a project that is not stored is an answer" || no "not stored rc=$rc: $(out)"
 { [ "$(digest "$SB")" = "$s0" ] && [ "$(digest "$CB")" = "$c0" ] && [ "$(digest "$RB")" = "$r0" ]; } && ok "ask writes nothing: not in the state, the configuration or the repository" || no "ask wrote: $(find "$SB" -newer "$T/signers")"
 
-# --- 2. what starts nothing
 chmod 644 "$CB/credentials/marshal_ed25519"; full; send "$T/bundle"
 { refused key && nothing; } && ok "a signing key that others can read is refused before the run" || no "key 644 rc=$rc: $(out)"
 chmod 600 "$CB/credentials/marshal_ed25519"
@@ -135,7 +129,6 @@ full '.qargi.code = ("0" * 64)'; send "$T/bundle"
 full '.project = "other"'; send "$T/bundle"
 { refused project && nothing; } && ok "a project that is not stored here starts nothing" || no "project rc=$rc: $(out)"
 
-# --- 3. names that would mean something to a shell, and requests that are not whole
 for f in '.name = "x$(touch '"$CTL"'/owned)"' '.name = "a\nb"' '.name = "a'"'"'b"' '.project = "app;touch '"$CTL"'/owned"' '.project = "../app"' '.commit = "HEAD"' '.refs["refs/heads/x"] = null' \
          '.refs["refs/tags/a\nb"] = null' '.refs["refs/tags/a..b"] = null' '.refs["--stdin"] = null' 'del(.refs["refs/remotes/origin/master"])' '.queue_wait = "1"' '.again = 1' '.nonce = "1"' 'del(.nonce)' \
          '.more = 1' 'del(.doctor)' '.environment_id = "$(x)"' '.commit += "\n"'; do
@@ -153,7 +146,6 @@ mkdir "$T/run"; touch "$T/run/ability" "$T/run/refs.before"; ( cd "$T/run" && wi
 { [ "$rc" = 2 ] && [ ! -s "$T/o" ] && nothing; } && ok "refused below the directory of a member's run" || no "run directory rc=$rc: $(out)"
 "$DA" suite serve now </dev/null >"$T/o" 2>"$T/e"; rc=$?; [ "$rc" = 2 ] && ok "the verb takes no argument" || no "argument: $(out)"
 
-# --- 4. a run: the clone, the document and its signature
 touch "$CTL/hold"; full; send "$T/bundle"
 { [ "$rc" = 0 ] && [ "$(a .answer)" = started ]; } && ok "run: started, and the verb returns while the suite runs" || no "run rc=$rc: $(out)"
 wait_until '[ -s "$CTL/head" ]' 30; C=$(d_of "$H")/clone
@@ -183,7 +175,7 @@ jq -e --arg h "$H" '.verb == "feature verify" and .name == "names" and .head == 
 [ -s "$SB/suite-logs/app.remote-${H:0:12}.log" ] && ok "the log of the suite is suite-logs/app.remote-COMMIT.log" || no "log: $(ls "$SB/suite-logs")"
 [ "$(digest "$RB")" = "$r0" ] && ok "the project's own repository is what it was, byte for byte" || no "the repository changed"
 
-# the state on one file system and the repository on another, where git cannot link the objects: the repository is copied to a tmpfs of a mount namespace
+# the repository on another file system than the state, where git cannot link objects
 mkdir "$T/disk" "$T/far"; full; mv "$T/req" "$T/far/request.new"; cp "$T/bundle" "$T/far/bundle"
 if command -v bwrap >/dev/null && bwrap --unshare-user --dev-bind / / --tmpfs "$T/disk" true 2>/dev/null; then
   # shellcheck disable=SC2016  # the text is for the shell of the namespace
@@ -191,7 +183,6 @@ if command -v bwrap >/dev/null && bwrap --unshare-user --dev-bind / / --tmpfs "$
   { [ "$(a .ok)" = true ] && [ "$(git -C "$T/far/clone" rev-parse HEAD)" = "$H" ] && git -C "$T/far/clone" fsck --connectivity-only >/dev/null 2>&1; } && ok "a state and a repository on two file systems: the objects are copied" || no "two file systems: $(out)"
 else echo "skip the clone across two file systems: unprivileged namespaces (bwrap) are not available here"; fi
 
-# --- 5. again
 full; send "$T/bundle"; n=$(runs)
 { [ "$(a .answer)" = "done" ] && [ "$n" = 1 ]; } && ok "a stored document is answered without a run" || no "stored: $(out)"
 echo 1 > "$CTL/rc"; touch "$CTL/hold"; full '.again = true'; send "$T/bundle"
@@ -208,13 +199,12 @@ until_state "$D0" "done"; a .document | jq -c .skips > "$T/skips"
 n=$(runs); jq '.again = true' "$T/req0" > "$T/req"; send
 { [ "$(a .answer)" = started ] && until_state "$D0" "done" && [ "$(runs)" = $((n + 1)) ]; } && ok "again without a bundle starts a new run" || no "again, no bundle: $(out)"
 
-# --- 6. the doctor
-# hold_slot: another run has the slot of the queue until T/go is there
+# another run holds the queue slot until T/go exists
 hold_slot() { "$DA" suite run -- sh -c "touch $CTL/slot; until [ -e $T/go ]; do sleep 0.05; done" >/dev/null 2>&1 & wait_until '[ -e "$CTL/slot" ]' 30; }
 let_slot() { touch "$T/go"; wait; rm "$T/go"; }
-# suites: the entries of the whole-suite runs in the history here; the run by hand that holds the slot leaves a line of kind hand when it ends, which is none
+# the history's whole-suite entries; a run by hand leaves kind hand
 suites() { if [ -f "$SB/history/app.jsonl" ]; then jq -s '[.[] | select(.entry_kind == "suite")] | length' "$SB/history/app.jsonl"; else echo 0; fi; }
-reset; hold_slot; i=0   # the slot is taken all the time, so a run that ends has not waited for it
+reset; hold_slot; i=0   # the slot is always taken, so a run that ends has not waited for it
 while IFS='|' read -r what file text f; do
   reset; [ -z "$file" ] || printf '%s\n' "$text" > "$CTL/$file"
   full "${f:-.}"; send "$T/bundle"; until_state "$H" gone
@@ -238,13 +228,13 @@ echo "ok: updated" > "$CTL/tool"; let_slot; until_state "$H" gone
 reset; hold_slot; full '.queue_wait = 0'; send "$T/bundle"; until_state "$H" gone
 { [ "$(a .reason.code)" = suite-queue-busy ] && [ "$(runs)" = 0 ]; } && ok "queue_wait bounds the wait, and the reason is the code of the refusal" || no "queue_wait: $(out)"
 let_slot
-# the quiet start of this host applies to a run it makes for another (the stand-in QARGI_TEST_LOAD for its load): refused before the suite, the reason is the code
+# QARGI_TEST_LOAD stands in for the host's load
 reset; n=$(suites); echo 0.90 > "$T/load"; "$DA" suite quiet --load 0.5 --wait 0 >/dev/null
 full; QARGI_TEST_LOAD=$T/load send "$T/bundle"; until_state "$H" gone
 { [ "$(a .reason.code)" = suite-host-busy ] && [ "$(runs)" = 0 ] && [ "$(suites)" = "$n" ]; } \
   && ok "the quiet start of the host that runs refuses a served run before its suite, and the reason is the code" || no "quiet: $(out)"
 "$DA" suite quiet --off >/dev/null
-# a commit whose suite passes only with a file that its doctor leaves (an ignored one, which git status does not show): in a clean checkout the suite fails, so it fails here
+# passes only with an ignored file the doctor leaves: a clean checkout must fail
 git -C "$A" checkout -q -b feature/leaves "$D0"; echo built > "$A/.gitignore"
 printf '[ ! -e built/helper ] || echo "fail: the checkout is not clean"\nmkdir -p built; echo x > built/helper; echo "ok: tool 1.0"; echo doctor >> %s\n' "$CTL/doctors" > "$A/doctor.sh"
 printf 'echo run >> %s\n[ -e built/helper ] || { echo "FAIL: test_needs_helper"; exit 1; }\n' "$CTL/runs" > "$A/suite.sh"
@@ -252,7 +242,7 @@ git -C "$A" add -A; git -C "$A" commit -q -m leaves; L=$(git -C "$A" rev-parse H
 reset; request "$L"; bundled refs/heads/feature/leaves --tags refs/remotes/origin/develop "^$D0"; send "$T/bundle"; until_state "$L" "done"
 { [ "$(runs)" = 1 ] && [ "$(wc -l < "$CTL/doctors")" = 2 ] && a .document | jq -e '.result == "fail" and .failing_tests == ["FAIL: test_needs_helper"] and .doctor.lines == ["ok: tool 1.0"]' >/dev/null; } \
   && ok "the suite and each run of the doctor start in a clean checkout: what a doctor leaves makes no pass" || no "left by the doctor: $(out)"
-# directories that nobody may write to, left by the doctor and by the suite: the checkouts go all the same, and one that cannot be removed is named
+
 git -C "$A" checkout -q -b feature/shut "$D0"; lock='mkdir shut; touch shut/in; chmod a-w shut'
 printf '%s\necho "ok: tool 1.0"; echo doctor >> %s\n' "$lock" "$CTL/doctors" > "$A/doctor.sh"; printf '%s\necho run >> %s\n' "$lock" "$CTL/runs" > "$A/suite.sh"
 git -C "$A" commit -qam shut; L=$(git -C "$A" rev-parse HEAD)
@@ -260,26 +250,25 @@ shut() { request "$L" "$@"; bundled refs/heads/feature/shut --tags refs/remotes/
 reset; shut
 { [ "$(runs)" = 1 ] && [ -z "$(wts)" ] && [ ! -e "$(d_of "$L")/checkout" ]; } && ok "read-only directories in a checkout do not keep it" || no "read-only: $(wts) $(out)"
 if [ "$(id -u)" != 0 ]; then
-  # a stand-in chmod: the tool cannot open the directories, as when another user owns them
+  # a stand-in chmod: the directories cannot be opened, as when another user owns them
   mkdir "$T/keepbin"; printf '#!/bin/sh\n[ "$1" != u+rwx ] || exit 1\nexec %s "$@"\n' "$(command -v chmod)" > "$T/keepbin/chmod"; chmod +x "$T/keepbin/chmod"
   shut '.again = true'; n=$(wts | wc -l)
   { [ "$(runs)" = 2 ] && [ "$n" = 3 ] && [ "$(LC_ALL=C sort "$(d_of "$L")/checkout")" = "$(wts)" ]; } && ok "a checkout that cannot be removed is named in the directory of the commit, and the result stands" || no "kept: $n $(cat "$(d_of "$L")/checkout") $(out)"
   rm -r "$T/keepbin"; shut '.again = true'
   { [ "$(runs)" = 3 ] && [ -z "$(wts)" ] && [ ! -e "$(d_of "$L")/checkout" ]; } && ok "the next run of the commit removes it" || no "kept after: $(wts)"
 else echo "skip a checkout that cannot be removed: root removes everything"; fi
-# killed while the doctor runs: its checkout is one that the next run removes
+# killed while the doctor runs: the next run removes its checkout
 reset; touch "$CTL/doctor-hold"; full; send "$T/bundle"; wait_until '[ -s "$CTL/doctors" ]' 30; read -r p _ < "$(d_of "$H")/lock/pid"; kill -KILL -- "-$p"; until_state "$H" gone
 n=$(find "$SB" -maxdepth 1 -name 'release-wt.*' | wc -l); rm "$CTL/doctor-hold"; full; send "$T/bundle"; r1=$(a .answer); until_state "$H" "done"
 { [ "$n" = 1 ] && [ "$r1" = started ] && [ -z "$(find "$SB" -maxdepth 1 -name 'release-wt.*')" ]; } && ok "the checkout of a doctor that was running when the run was killed goes with the next run" || no "killed in the doctor: $n $r1 $(find "$SB" -maxdepth 1 -name 'release-wt.*')"
 
-# killed while git makes a checkout: its path was written down before, so the next run finds that one too
+# the path is written down before git makes the checkout, so a kill then is cleaned up too
 mkdir "$T/gitbin"; printf '#!/bin/sh\ncase " $* " in *" worktree add "*) touch %s; until [ ! -e %s ]; do sleep 0.05; done;; esac\nexec %s "$@"\n' "$CTL/adding" "$CTL/add-hold" "$(command -v git)" > "$T/gitbin/git"; chmod +x "$T/gitbin/git"
 reset; touch "$CTL/add-hold"; full; wire "$T/bundle" | PATH=$T/gitbin:$PATH "$DA" suite serve >"$T/o" 2>"$T/e"; wait_until '[ -e "$CTL/adding" ]' 30
 read -r p _ < "$(d_of "$H")/lock/pid"; kill -KILL -- "-$p"; rm "$CTL/add-hold"; until_state "$H" gone; n=$(find "$SB" -maxdepth 1 -name 'release-wt.*' | wc -l)
 full; send "$T/bundle"; r1=$(a .answer); until_state "$H" "done"
 { [ "$n" = 1 ] && [ "$r1" = started ] && [ -z "$(find "$SB" -maxdepth 1 -name 'release-wt.*')" ]; } && ok "a checkout that was being made when the run was killed goes with the next run" || no "killed in git worktree add: $n $r1 $(find "$SB" -maxdepth 1 -name 'release-wt.*')"
 
-# --- 7. two callers at once, a run that is killed
 reset; touch "$CTL/hold"; full; wire "$T/bundle" > "$T/wire"
 for i in 1 2 3; do "$DA" suite serve < "$T/wire" > "$T/o.$i" 2>&1 & done; wait
 { [ "$(cat "$T"/o.? | jq -r .answer | sort | tr '\n' ' ')" = "running running started " ]; } && ok "callers at one moment: one starts the run, the others are told that it runs" || no "at once: $(cat "$T"/o.?)"
@@ -292,19 +281,17 @@ rm "$CTL/hold"; full; send "$T/bundle"
 reset; touch "$CTL/hold"; full; send "$T/bundle"; wait_until '[ -s "$CTL/head" ]' 30; read -r p _ < "$(d_of "$H")/lock/pid"; kill -TERM -- "-$p"; rm "$CTL/hold"; until_state "$H" gone
 { [ "$(a .reason.code)" = run-interrupted ] && [ ! -e "$(d_of "$H")/clone" ] && [ -z "$(find "$SB" -maxdepth 1 -name 'release-wt.*')" ]; } && ok "a run that is stopped says so and removes its clone and checkout" || no "stopped: $(out)"
 
-# --- 8. declared gates
 cp "$P" "$T/answers"; jq '.gates = [{name: "unit", tier: "feature", command: "sh suite.sh"}, {name: "site", tier: "release", command: "false"}]' "$T/answers" > "$P"
 ask "$H"; c=$(a .project.command); reset; full '.command = $c | del(.refs["refs/tags/v1"])' --arg c "$c"; send "$T/bundle"; r1=$(a .answer); until_state "$H" "done"
 { [ "$r1" = started ] && a .document | jq -e --arg c "$c" '.command == $c and .run == "gates" and (.gates | map(.name + " " + .result)) == ["unit pass"] and .skips == ["unit: case tag: no tag v1"]' >/dev/null; } \
   && ok "with declared gates the gates of a feature run, and the document lists them" || no "gates: $r1 $c $(out)"
 cp "$T/answers" "$P"
 
-# --- 9. verify.environment: a refusal of the launcher
 mkdir -p "$T/fakebin"; cp "$ROOT/tests/fixtures/fake-systemd-run" "$T/fakebin/systemd-run"; chmod +x "$T/fakebin/systemd-run"
 export FAKE_SYSTEMD_MODE_FILE=$T/mode FAKE_SYSTEMD_LOG=$T/fakelog
 E='{"cpu_quota": "200%"}'
 jq --argjson d "$E" '.verify = {environment: $d}' "$P" > "$P.new" && mv "$P.new" "$P"; python3 -I "$ROOT/lib/suite_env.py" approved set app "$E" --by test --state "$SB" >/dev/null
-for m in old nouser; do   # a refusal with a report, and a scope that could not be made and left none
+for m in old nouser; do
   echo "$m" > "$T/mode"; reset; full '.environment_id = $e' --arg e "$(python3 -I "$ROOT/lib/suite_env.py" id "$E")"
   wire "$T/bundle" | PATH=$T/fakebin:$PATH "$DA" suite serve >"$T/o" 2>"$T/e"; r1=$(a .answer); until_state "$H" gone
   { [ "$r1" = started ] && a .reason.code | grep -q '^verify-env-cpu' && ! a .reason.text | grep -q 'plan token\|--waive-environment' && [ "$(runs)" = 0 ]; } \

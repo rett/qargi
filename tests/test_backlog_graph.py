@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Native graph v1 validation, conservative projections and public read-only CLI."""
-import hermetic  # noqa: F401
+import hermetic
 import copy
 import hashlib
 import json
@@ -14,7 +14,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "lib"))
-import backlog_graph as G  # noqa: E402
+import backlog_graph as G
 
 
 def graph(*nodes):
@@ -35,8 +35,7 @@ class Graph(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
-        # Canonicalize only the fixture root: production paths below deliberately
-        # retain symlink/.. spelling to exercise kernel file identity.
+        # canonicalize only the fixture root: paths below keep symlink/.. spelling on purpose
         self.root = Path(self.tmp.name).resolve()
         self.backlog = self.root / "backlog.md"
         self.file = self.root / "graph.json"
@@ -91,8 +90,7 @@ class Graph(unittest.TestCase):
                     if container:
                         target = target[container]
                     target[key] = text
-                    # ensure_ascii emits escapes, including a valid surrogate
-                    # pair for the emoji, which JSON decodes to one scalar.
+                    # ensure_ascii emits escapes, including a surrogate pair that decodes to one scalar
                     report = self.report(value)
                     self.assertEqual(report["valid"], text == "café 雪 😀", report)
                     if not report["valid"]:
@@ -471,7 +469,7 @@ class Public(unittest.TestCase):
         result = self.run_cli("check", "--graph", str(self.file), "--project", "acme", "--json")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertTrue(json.loads(result.stdout)["valid"])
-        # resolve() runs before the selected graph reader in the public CLI.
+        # the public CLI runs resolve() before the graph reader
         self.config.write_text(deep)
         self.env["QARGI_PROJECT"] = "acme"
         for selection in ([], ["--project", "acme"]):
@@ -532,8 +530,7 @@ class Public(unittest.TestCase):
 
     def assert_source_matches_list(self, value, expected, graph_arg=None):
         self.config.write_text(json.dumps(value), encoding="utf-8")
-        # Legacy project_load creates its release directory even with DA_NOSETUP.
-        # Keep that existing behavior inside this isolated fixture.
+        # legacy project_load creates its release directory even with DA_NOSETUP
         listed = subprocess.run([str(ROOT / "bin" / "qargi"), "backlog", "list",
                                  "--project", "acme", "--json"], cwd=self.repo,
                                 env=dict(self.env, DA_NOSETUP="1"), text=True, capture_output=True)
@@ -580,7 +577,6 @@ class Public(unittest.TestCase):
         (links / "repo").symlink_to(real / "repo", target_is_directory=True)
         (real / "graph.json").write_bytes(self.file.read_bytes())
         (links / "graph.json").write_text("{}")
-        # Relative --graph paths also retain the symlink/.. traversal.
         arg = "../links/repo/../graph.json"
         value = json.loads(self.config.read_text())
         report = self.assert_source_matches_list(value, str(self.backlog), arg)
@@ -846,7 +842,7 @@ class Public(unittest.TestCase):
         self.env["HOME"] = str(home)
         for spelling in ("~notes.md", "~/notes.md", "~other/notes.md"):
             with self.subTest(spelling=spelling):
-                # These HOME values have no Bash replacement metacharacters.
+                # no Bash replacement metacharacters in these HOME values
                 expected = Path(str(home) + spelling[1:])
                 expected.parent.mkdir(parents=True, exist_ok=True)
                 expected.write_text(self.backlog.read_text(), encoding="utf-8")

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Default models and efforts: lib/model-defaults.json, qargi agent add and qargi agent models. Run: tests/test_models.sh
+# lib/model-defaults.json, qargi agent add and qargi agent models. Run: tests/test_models.sh
 set -u
 cd "$(dirname "$0")/.." || exit 1
 # shellcheck source=hermetic.sh
@@ -12,7 +12,7 @@ copy_tool "$PWD" "$T/tool"; no_managed_settings "$T/tool"
 . tests/fakeprov.sh
 export HOME=$T/home QARGI_CONF=$T/c QARGI_STATE=$T/s
 mkdir -p "$HOME" "$T/c/projects"
-# there is no default provider: the provider is a project's models.provider, and a member belongs to a project. pbase is the project in effect
+
 git init -q "$T/repop"
 jq -n --arg p "$T/repop" '{schema:1,project:"pbase",repo:{url:"https://github.com/example/pbase",path:$p,long_lived:["main"]},roles:{build:{base:"main",push:{mode:"none"}}},models:{provider:{local:"claude-code",cloud:"claude-platform"}},memory:{},budget_cents:500}' > "$T/c/projects/pbase.json"
 export QARGI_PROJECT=pbase
@@ -45,7 +45,6 @@ $DA agent add t1 --project pbase --roles test,build >/dev/null 2>&1 && [ "$(mlin
 ! grep -q '{{' "$A/b1.md" && sed -n 1,3p "$A/b1.md" | grep -q '^---$' && ! grep -q '^$' <(sed -n '1,/^hooks:/p' "$A/b1.md") && ok "no placeholder and no blank frontmatter line" || no "frontmatter"
 jq -e '.projects.pbase.b1 | .model == "claude-sonnet-5-6" and .effort == "high"' "$T/c/agents.json" >/dev/null && ok "the registry records them" || no "registry"
 
-# a custom role falls back to its class
 for pair in "tw:write" "ro:read-only"; do
   r=${pair%%:*}; c=${pair##*:}; mkdir -p "$T/c/roles/$r"
   jq -n --arg c "$c" '{class:$c}' > "$T/c/roles/$r/role.json"; echo "the $r role" > "$T/c/roles/$r/ROLE.md"
@@ -53,11 +52,9 @@ done
 $DA agent add cw --project pbase --roles tw >/dev/null 2>&1 && [ "$(mline cw model claude-sonnet-5-6)" = 1 ] && [ "$(mline cw effort high)" = 1 ] && ok "a custom write role falls back to the build row" || no "custom write: $($DA agent add cw2 --project pbase --roles tw 2>&1)"
 $DA agent add cr --project pbase --roles ro >/dev/null 2>&1 && [ "$(mline cr model claude-opus-5-6)" = 1 ] && [ "$(mline cr effort high)" = 1 ] && ok "a custom read-only role falls back to the review row" || no "custom read-only"
 
-# explicit values win
 $DA agent add ex --project pbase --roles review --model claude-haiku-5-5 --effort max >/dev/null 2>&1 && [ "$(mline ex model claude-haiku-5-5)" = 1 ] && [ "$(mline ex effort max)" = 1 ] && ok "explicit --model and --effort win" || no "explicit"
 $DA agent add ex2 --project pbase --roles build --effort turbo >/dev/null 2>&1 && no "bad effort accepted" || ok "a bad effort is still refused"
 
-# a project's answers
 git init -q "$T/repo"
 jq -n --arg p "$T/repo" '{schema:1,project:"alpha",repo:{url:"https://github.com/example/alpha",path:$p,long_lived:["main"]},
   roles:{build:{base:"main",push:{mode:"none"},model:"claude-opus-5-5",effort:"xhigh"},
@@ -68,15 +65,13 @@ $DA agent add pb --roles build --project alpha >/dev/null 2>&1 && grep -q '^mode
 $DA agent add pt --roles test --project alpha >/dev/null 2>&1 && grep -q '^model: claude-sonnet-5-6$' "$PA/pt.md" && grep -q '^effort: low$' "$PA/pt.md" && ok "a role the project does not answer uses the table" || no "project fallback"
 $DA agent add pe --roles build --project alpha --model claude-haiku-5-5 >/dev/null 2>&1 && grep -q '^model: claude-haiku-5-5$' "$PA/pe.md" && grep -q '^effort: xhigh$' "$PA/pe.md" && ok "explicit model, project effort" || no "mixed"
 
-# refresh keeps the effort
 $DA agent add rf --project pbase --roles build --model claude-haiku-5-5 --effort medium >/dev/null 2>&1
 sed -i '/^effort:/d' "$A/rf.md"
 $DA agent refresh rf >/dev/null 2>&1 && [ "$(mline rf effort medium)" = 1 ] && [ "$(mline rf model claude-haiku-5-5)" = 1 ] && ok "refresh keeps the recorded effort and model" || no "refresh"
-# an old member without effort has no effort line
+
 jq '.projects.pbase.old = {roles:["build"], file:($f), model:"sonnet", effort:null, created:"x", seq:99}' --arg f "$A/old.md" "$T/c/agents.json" > "$T/a.json" && mv "$T/a.json" "$T/c/agents.json"
 $DA agent refresh old >/dev/null 2>&1; [ -f "$A/old.md" ] && grep -q '^model: sonnet$' "$A/old.md" && ! grep -q '^effort:' "$A/old.md" && ! grep -q '^$' <(sed -n '1,/^hooks:/p' "$A/old.md") && ok "a member without effort renders no effort line" || no "old member"
 
-# agent models
 $DA agent add rs --project pbase --roles review --model claude-fable-5-2 --effort high >/dev/null 2>&1
 out=$($DA agent models 2>&1)
 grep -E '^ *review ' <<<"$out" | grep -q 'deep -> opus -> claude-opus-5-6/high' && grep -E '^ *build ' <<<"$out" | grep -q 'balanced -> sonnet -> claude-sonnet-5-6/high' && ok "models: tier, alias, id and effort per profile" || no "tier text: $out"
@@ -94,7 +89,6 @@ j=$($DA agent models --json 2>&1)
 jq -e 'keys == ["aliases","bases","effort_control","escalate","members","profiles","provider","warnings"] and .warnings == (.warnings | arrays) and .profiles.lead.base == null and .profiles.researcher.opt_in == true and .profiles.auditor.model == "haiku" and .profiles.auditor.model_id == "claude-haiku-5-5"
   and .bases.worker.registered == false and .escalate.build.tier == "frontier" and (.members | length > 0)' <<<"$j" >/dev/null && ok "models --json: bases, profiles, aliases, escalate, members" || no "json keys: $j"
 
-# a project's profiles and its old role answers
 jq '.profiles = {build:{model:"claude-opus-5-5",effort:"xhigh"}, scout:{base:"reviewer",tier:"fast"}, auditor:{tier:"deep"}, "Bad Name":{base:"worker"}, broken:"x", worse:{base:7,tier:[],model:{},effort:"turbo"}}' "$T/c/projects/alpha.json" > "$T/c/a.json" && mv "$T/c/a.json" "$T/c/projects/alpha.json"
 j=$($DA agent models --project alpha --json)
 jq -e '.profiles.build | .model == null and .model_id == "claude-opus-5-5" and .effort == "xhigh" and .source == "project"' <<<"$j" >/dev/null \
@@ -116,7 +110,7 @@ grep -E '^ *build ' <<<"$out" | grep -q 'project' && grep -E '^ *test ' <<<"$out
 [ -z "$(git -C "$T/repo" status --porcelain)" ] && ok "models is read-only" || no "models wrote"
 jq '.profiles = "nonsense"' "$T/c/projects/alpha.json" > "$T/c/a.json" && mv "$T/c/a.json" "$T/c/projects/alpha.json"
 $DA agent models --project alpha --json | jq -e '.profiles.build.source == "project"' >/dev/null && ok "profiles of the wrong type are ignored" || no "profiles type"
-# the researcher is read-only when added
+
 $DA agent add res2 --project pbase --roles review --model claude-fable-5-2 --effort high >/dev/null 2>&1 && grep -q -- '--class read-only' "$A/res2.md" && ok "a researcher (review ability) is read-only by class" || no "researcher class"
 
 # Let the sandbox probe for `agent for` succeed on hosts without user namespaces.
@@ -124,14 +118,13 @@ fake_process_bwrap "$T/bwrap"
 export QARGI_BWRAP=$T/bwrap
 STRONG=$'\nSANDBOX=strong'
 
-# the frontier tier is the model the catalog names for it: in session the runtime is given the alias, and the id is what the rows show
 $DA agent add reviewer --project pbase --roles review >/dev/null 2>&1
 [ "$($DA agent for review --profile researcher 2>/dev/null)" = "reviewer fable high researcher$STRONG" ] && $DA agent for review --profile researcher --json 2>/dev/null | jq -e '.tier == "frontier" and .model == "fable" and .model_id == "claude-fable-5-2"' >/dev/null \
   && ok "agent for: the frontier tier is the alias fable and the id claude-fable-5-2 on claude-code" || no "agent for frontier: $($DA agent for review --profile researcher --json 2>&1)"
 j=$($DA agent models --json 2>&1)
 jq -e '(.profiles.researcher | .tier == "frontier" and .model == "fable" and .model_id == "claude-fable-5-2") and (.escalate | length == 4 and all(.[]; . == {tier:"frontier",model:"claude-fable-5-2"}))' <<<"$j" >/dev/null \
   && $DA agent models 2>&1 | grep -E '^ *researcher ' | grep -q 'frontier -> fable -> claude-fable-5-2/high' && ok "agent models: the researcher row and every escalation name claude-fable-5-2" || no "models frontier: $j"
-# the model the tier named before is still an id a project may pin: it is kept as written, belongs to no tier and has no alias
+
 jq '.profiles = {elder:{base:"reviewer",model:"claude-fable-5-1",effort:"high"}}' "$T/c/projects/pbase.json" > "$T/c/a.json" && mv "$T/c/a.json" "$T/c/projects/pbase.json"
 $DA agent add keep51 --project pbase --roles review --model claude-fable-5-1 --effort high >/dev/null 2>&1
 out=$($DA agent models 2>&1)
@@ -142,7 +135,6 @@ out=$($DA agent for review --profile elder 2>"$T/elder.err"); rc=$?
   && $DA agent for review --profile elder --json 2>/dev/null | jq -e '.tier == null and .model == null and .model_id == "claude-fable-5-1"' >/dev/null; } \
   && ok "agent for: a profile pinned to claude-fable-5-1 keeps the id, with no tier and no alias (the member's definition applies in session)" || no "pinned profile: rc=$rc $out $(cat "$T/elder.err")"
 
-# problems are flagged rows, never an error
 W=$T/w; mkdir -p "$W/home" "$W/c/projects"; git init -q "$W/repow"
 jq -n --arg p "$W/repow" '{schema:1,project:"wbase",repo:{url:"https://github.com/example/wbase",path:$p,long_lived:["main"]},roles:{build:{base:"main",push:{mode:"none"}}},models:{provider:{local:"claude-code",cloud:"claude-platform"}},memory:{},budget_cents:500}' > "$W/c/projects/wbase.json"
 wd() { HOME=$W/home QARGI_CONF=$W/c QARGI_STATE=$W/s QARGI_PROJECT=wbase "$DA" "$@"; }
@@ -175,10 +167,9 @@ wm --project beta --json | jq -e '[.warnings[] | select(.kind == "profile") | .n
 rm -f "$W/c/agents.json"; echo '{}' > "$W/c/agents.json"
 wm >/dev/null 2>&1 && ok "models with no member at all still exits 0" || no "no members"
 
-# the provider: from the project's models.provider
 jq '.models = {provider:"claude"}' "$T/c/projects/alpha.json" > "$T/c/a.json" && mv "$T/c/a.json" "$T/c/projects/alpha.json"
 $DA agent add pp --roles review --project alpha >/dev/null 2>&1 && grep -q '^model: claude-haiku-5-5$' "$PA/pp.md" && ok "models.provider claude (the family name) resolves to claude-code and through its catalog" || no "provider claude"
-# a different provider, with a file of its own in a copy of the tree, resolves its own ids
+
 jq '.models.provider = "nope"' "$T/c/projects/alpha.json" > "$T/c/a.json" && mv "$T/c/a.json" "$T/c/projects/alpha.json"
 e=$($DA agent add pq --roles build --project alpha 2>&1); rc=$?
 { [ $rc != 0 ] && grep -q 'nope' <<<"$e" && grep -q 'available: claude, claude-code' <<<"$e" && [ ! -e "$PA/pq.md" ]; } && ok "an unknown models.provider is an error listing the providers (add)" || no "unknown provider add: $e"
@@ -192,7 +183,6 @@ $DA agent models --project alpha >/dev/null 2>&1 && no "bad provider token accep
 $DA project template alpha | jq -e '.roles | all(.[]; .model == null) and (.build.effort == "high") and (.write.effort == "medium")' >/dev/null && ok "project template names no model (a role takes its provider's tier once one is set)" || no "template models"
 $DA project template alpha | jq -e '.models.provider == ""' >/dev/null && ! $DA project template alpha | grep -qi claude && ok "project template names no provider and no vendor" || no "template provider"
 
-# models needs a project (--project, else the one in effect: the provider is the project's); its help must not promise a listing of every project
 out=$(QARGI_PROJECT='' $DA agent models 2>&1); rc=$?
 { [ $rc = 2 ] && grep -q 'project' <<<"$out"; } && ok "models with no project in effect: exit 2, and says why" || no "models without a project: rc=$rc $out"
 hp=$($DA help agent models 2>&1)

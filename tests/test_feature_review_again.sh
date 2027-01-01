@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
-# `qargi feature review` and a review that is there already: a revise stands for its head, whatever drops its run (--again, a reviewer that died, a signal), and
-# an accept beside it changes nothing; and two leads who ask at once.
+# `qargi feature review` with a review already there, and two leads at once.
 # Offline, scratch homes only (tests/feature_review_setup.sh). Run: tests/test_feature_review_again.sh
 set -u
 cd "$(dirname "$0")/.." || exit 1
@@ -10,10 +9,9 @@ fail=0 rc=0
 # shellcheck source=feature_review_setup.sh
 . tests/feature_review_setup.sh
 
-# --- 1. a revise stands for its head, and nothing drops one unseen
 feature kind 'echo k > k.txt'; m=$(marks)
 says revise; review kind; { [ "$rc" = 1 ] && [ -z "$(code)" ] && saw '^verdict: revise' && [ "$(marks)" = "$m" ] && [ "$(open_runs)" = 0 ]; } && ok "a revise closes the run and is no sign-off" || no "revise: rc=$rc $(out)"
-refused() { # TEXT CODE NAME [OPTION]: the review is refused and nobody is asked
+refused() { # TEXT CODE NAME [OPTION]: refused, and nobody is asked
   local n; n=$(wc -l < "$T/starts"); review "${@:3}"; { [ "$rc" = 1 ] && [ "$(code)" = "$2" ] && [ "$(wc -l < "$T/starts")" = "$n" ]; } && ok "$1" || no "$1: rc=$rc $(out)"
 }
 says accept
@@ -43,14 +41,12 @@ feature gone 'echo gone > gone.txt'
 { [ "$(open_runs)" = 0 ] && jq -e '.failed == true and .verdict == "unknown"' "$T"/s/history/signoff/app-gone.*.kept.json >/dev/null && grep -q '^sign-off: none at this head (the reviewer of this head failed' <<<"$(note_of gone)"; } \
   && ok "clean --discard keeps how its reviewer ended too" || no "discard of a failed one: $(note_of gone)"
 
-# --- 2. two leads
 feature pair 'echo p > p.txt'; says accept; waits
 later pair
 review pair; { [ "$rc" = 1 ] && saw 'another review of feature/pair is running'; } && ok "a second review of the same feature waits for no one: it is refused" || no "two at once: rc=$rc $(out)"
 QARGI_LEAD=lead-two review pair; [ "$rc" = 1 ] && ok "and so is another lead's" || no "another lead: rc=$rc $(out)"
 go; wait "$BG"; rc=$?; [ "$rc" = 0 ] && ok "(control) the first one ends with its sign-off" || no "the first: rc=$rc $(cat "$T/bg.out")"
 
-# --- 3. a revise that comes in while the reviewer works
 feature meet 'echo m > meet.txt'; says accept; waits; later meet
 jq -c --arg h "$(tip meet)" 'select(.entry_kind == "review") | del(.signoff) | .id = "00000000000000fc" | .slug = "found-it" | .verdict = "revise" | .base = "feature/meet" | .base_sha = $h' "$HF" | head -1 >> "$HF"
 go; wait "$BG"; rc=$?

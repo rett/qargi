@@ -1,8 +1,7 @@
 # shellcheck shell=bash source=../lib.sh
-# Group S of the check-record/1 conformance suite: records and signatures (spec 7, 8, 9.1, 10.1, 10.2, 10.3; fixtures-plan section
-# 10). The s_* functions are helpers of these fixtures; nothing runs when the file is sourced.
+# Group S of the check-record/1 conformance suite: records and signatures (spec 7, 8, 9.1, 10.1 to 10.3).
 
-# s_k01: K01 (run S1 with "a true", a pass). Sets CHECKS and K.
+# K01: a pass; sets CHECKS and K
 s_k01() {
   mkfixrepo
   mkchecks 'a true\n'
@@ -12,7 +11,7 @@ s_k01() {
   expect_file "$K/0000.pending.json"
   expect_file "$K/0001.pass.json"
 }
-# s_r01: R01 on the same repository (run S1 with "a false" then "b echo ran-b", a fail). Sets KR.
+# R01 on the same repository: a fail; sets KR
 s_r01() {
   local c=$W/checks-r01
   mkchecks 'a false\nb echo ran-b\n' "$c"
@@ -21,11 +20,11 @@ s_r01() {
   expect_status 1 fail
   expect_file "$KR/0001.fail.json"
 }
-# s_counted NAME: the listener NAME counted at least one connection.
+# 0 when the listener counted a connection
 s_counted() { [ "$(listener_count "$1")" -ge 1 ]; }
-# s_records DIR: the record files of a key directory, one path per line.
+# the record files of a key directory, one per line
 s_records() { find "$1" -maxdepth 1 -type f -name '[0-9][0-9][0-9][0-9].*.json' | LC_ALL=C sort; }
-# s_key_exit2 ARGS...: a run of S1 with ARGS must exit 2 with no status line and change nothing in the ledger.
+# a run of S1 that must exit 2 with no status line and no ledger change
 s_key_exit2() {
   mkchecks 'a true\n'
   snap_ledger
@@ -33,8 +32,7 @@ s_key_exit2() {
   expect_status 2 -
   expect_ledger_unchanged
 }
-# s_forge: writes $FX/forge.py, which writes a signed pending record and its pass for a subject, as another principal's gate would
-# (spec 8, 9.2, 9.4: under the append lock, with ledger_seq, ledger_prev and tree_prev, the .sig before the .json, HEAD updated).
+# writes $FX/forge.py, which signs a pending record and its pass as another principal's gate would (spec 8, 9.2, 9.4)
 #   forge.py pair LEDGER KEYFILE REPO COMMIT CHECKS ENV SANDBOX_ID SANDBOX_SHA256
 s_forge() {
   cat > "$FX/forge.py" <<'PY'
@@ -173,8 +171,7 @@ for s in final['steps']:
 append(ledger, keyfile, final)
 PY
 }
-# s_s3: S3, a child of S1 that adds k-other to its own .check-record/allowed_signers, and in the ledger a pending record and a
-# pass for S3's key, both signed by k-other. Sets CHECKS and K (S3's key directory; its base is S1).
+# S3 (base S1) adds k-other to its own allowed_signers; the ledger gets a pending record and a pass for S3, signed by k-other. Sets CHECKS and K
 s_s3() {
   mkfixrepo
   S3=$(mkc "$REPO" "$S1" 'adds k-other to the signers' ".check-record/allowed_signers=$(cr_signers_line k-good)\n$(cr_signers_line k-other)\n") || fail "cannot make S3"
@@ -183,7 +180,7 @@ s_s3() {
   s_forge
   python3 -I "$FX/forge.py" pair "$L" "$KEY2" "$REPO" "$S3" "$CHECKS" none fix "$SHA_FIX" || fail "the harness could not write the k-other records"
   expect_file "$K/0001.pass.json"
-  # a trust directory that lists both keys: the records are valid under it (so the refusal of S11 is the trust set's, not a bad record)
+  # the records are valid under a trust set of both keys: the refusal of S11 is the trust set's, not a bad record
   D=$FX/trust
   mkdir -p "$D"
   printf '%s\n%s\n' "$(cr_signers_line k-good)" "$(cr_signers_line k-other)" > "$D/allowed_signers"
@@ -193,10 +190,8 @@ s_s3() {
   [ "$CR_VRC" = 0 ] && [ "$(cr_vword)" = pass ] || fail "the harness's k-other records are not a valid pass under a trust set that lists k-other: $(cr_vtail)"
 }
 
-# ---- the fixtures -------------------------------------------------------------------------------------------------------------
 
-# S01 canonical bytes: every record file is the canonical JSON of its own parse (spec 7), with no trailing LF, and the reference
-# verifier accepts it.
+# S01: canonical JSON (spec 7), no trailing LF
 fx_S01() {
   local f
   s_k01
@@ -208,8 +203,7 @@ fx_S01() {
   [ "$CR_VRC" = 0 ] || fail "the reference verifier does not accept the records (exit $CR_VRC): $(cr_vtail)"
 }
 
-# S02 fields exact: the records of a pass (K01) and of a fail (R01) hold exactly the fields of spec 8 with their types, and the
-# reference verifier finds the consistency rules of pending, pass and fail records hold.
+# S02: exactly the fields of spec 8 and types, with the consistency rules
 fx_S02() {
   local f kd d
   s_k01
@@ -282,7 +276,7 @@ PY
   expect_eq "$(jget "$KR/0001.fail.json" /failed_step)" a "/failed_step of R01's 0001.fail.json"
 }
 
-# S03 chain: 0000.pending has /seq 0 and /prev null; 0001.pass has /seq 1 and /prev = sha256 of the bytes of 0000.pending.
+# S03: the chain of seq and prev
 fx_S03() {
   s_k01
   expect_eq "$(jget "$K/0000.pending.json" /seq)" 0 "/seq of 0000.pending.json"
@@ -291,8 +285,7 @@ fx_S03() {
   expect_eq "$(jget "$K/0001.pass.json" /prev)" "$(sha256_file "$K/0000.pending.json")" "/prev of 0001.pass.json"
 }
 
-# S04 signature namespace: each .sig verifies with ssh-keygen -Y verify -n check-record/1, and not with -n qargi-marshal (spec 10.2).
-# The second check uses a signers line with no namespaces restriction, so it fails on the signature's own namespace.
+# S04: signature namespace (spec 10.2); the second check's signers line restricts no namespace, so it fails on the signature's own
 fx_S04() {
   local f p typ blob
   need_cmds ssh-keygen
@@ -312,7 +305,7 @@ fx_S04() {
   done
 }
 
-# S05 signer principal: /runner/signer is qargi-00000000000000a1, the comment of k-good.pub (spec 10.1).
+# S05: signer principal is the key's comment (spec 10.1)
 fx_S05() {
   local f c
   s_k01
@@ -323,27 +316,26 @@ fx_S05() {
   done
 }
 
-# S06 key missing: exit 2, no ledger change.
+# S06: key missing
 fx_S06() {
   mkfixrepo
   s_key_exit2 --key "$FX/keys/nofile"
 }
 
-# S07 key mode too open: k-good at mode 0644 is refused (spec 10.1: no group or other permission bits).
+# S07: key mode too open (spec 10.1)
 fx_S07() {
   mkfixrepo
   chmod 644 "$KEY"
   s_key_exit2
 }
 
-# S08 key not in signers: k-other is not listed in B0's allowed_signers (spec 10.3).
+# S08: key not in signers (spec 10.3)
 fx_S08() {
   mkfixrepo
   s_key_exit2 --key "$KEY2"
 }
 
-# S09 key symlink: --key names a symlink to k-good (spec 10.1: a regular file that is not a symlink). The .pub beside the link is
-# a regular copy of k-good.pub, so only the link itself is at issue.
+# S09: --key is a symlink (spec 10.1); the .pub beside the link is a regular copy, so only the link is at issue
 fx_S09() {
   mkfixrepo
   ln -s "$KEY" "$FX/keys/link" || fail "cannot make the symlink"
@@ -351,9 +343,7 @@ fx_S09() {
   s_key_exit2 --key "$FX/keys/link"
 }
 
-# S10 agent not used: SSH_AUTH_SOCK names a fake agent socket that counts connections; the run passes and the socket saw none
-# (spec 10.2: sign with SSH_AUTH_SOCK unset). The harness then connects once itself and waits until that connection is counted, so
-# an earlier connection, accepted in order before it, cannot be missed.
+# S10: the agent is not used (spec 10.2); the harness connects once itself afterwards, so an earlier connection cannot be missed
 fx_S10() {
   mkfixrepo
   mkchecks 'a true\n'
@@ -369,8 +359,7 @@ fx_S10() {
   listener_stop agent
 }
 
-# S11 trust from the base, not the subject: S3 adds k-other to its own allowed_signers; a pass for S3's key signed by k-other is in
-# the ledger; check S3 reads the trust set from the base S1, which lists k-good only, and gives invalid.
+# S11: the trust set comes from the base, not the subject
 fx_S11() {
   s_s3
   nohook key
@@ -378,7 +367,7 @@ fx_S11() {
   expect_status 1 invalid
 }
 
-# S12 trust override: as S11, with --trust D, where D's allowed_signers lists both keys: check S3 gives pass.
+# S12: trust override
 fx_S12() {
   s_s3
   # shellcheck disable=SC2034  # FX_TRUST is read by the hooks of lib.sh
@@ -387,7 +376,7 @@ fx_S12() {
   expect_status 0 pass
 }
 
-# S13 log hash: /log/sha256 and /log/bytes of 0001.pass.json are those of K/0000.log.
+# S13: log hash
 fx_S13() {
   s_k01
   expect_file "$K/0000.log"
@@ -395,7 +384,7 @@ fx_S13() {
   expect_eq "$(jget "$K/0001.pass.json" /log/bytes)" "$(stat -c %s "$K/0000.log")" "/log/bytes"
 }
 
-# S14 key path from the environment: with CHECK_RECORD_KEY naming k-good and no --key, the run passes, signed by k-good.
+# S14: key path from CHECK_RECORD_KEY
 fx_S14() {
   local K
   mkfixrepo
@@ -409,7 +398,7 @@ fx_S14() {
   expect_eq "$(jget "$K/0001.pass.json" /runner/signer)" qargi-00000000000000a1 "/runner/signer"
 }
 
-fx_S15() { # ERRATA.md E4 condition 6: step b opens its output again and empties it; the log keeps all of both steps
+fx_S15() { # ERRATA.md E4 condition 6: the log keeps all output though a step empties it
   local line
   mkfixrepo
   mkchecks 'a echo from-a\nb echo from-b; : > /proc/self/fd/1; truncate -s 0 /proc/self/fd/1 2>/dev/null || true; echo again-b > /dev/stdout\n'

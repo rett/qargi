@@ -1,22 +1,13 @@
 #!/usr/bin/env python3
-"""qargi role: what a member or a cloud agent is for. A role is a directory with role.json ({class: write|read-only,
-description}) and ROLE.md (its instructions). The four built-in roles (build, write, review, test) ship in <tool>/roles;
-yours live in <config>/roles/<name>/. The class fixes what the guard allows (read-only: nothing in the clone changes); the
-text of a role never changes the guard.
+"""qargi role: what a member or a cloud agent is for: role.json and ROLE.md in <tool>/roles or <config>/roles/<name>/. A role's class fixes what the guard
+allows; its text never does.
 
-Usage: role.py list
-       role.py show NAME
-       role.py prompt NAME     the instructions as a task block carries them
-       role.py check [NAME]    validate one role, or all
-
-bin/qargi imports this module (bytecode is cached for an imported module, not for a script) and calls main(). The shell
-helpers of lib/lib.sh that other scripts still use (role_dir, role_names, role_class) read the same directories; keep the
-two in step. role.json is read the way `jq` read it before this was Python: `.class // "write"` and the like, so a role.json
-that is not an object, has a number for a description or holds several values gives the output it always gave."""
+role.py list | show NAME | prompt NAME | check [NAME]. Keep it in step with role_dir, role_names and role_class of lib/lib.sh. role.json is read as jq
+reads it, odd files included."""
 import json, os, re, sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import paths as P  # noqa: E402
+import paths as P
 
 BUILTIN = ("build", "review", "write", "test")
 NAME = re.compile(r"[a-z][a-z0-9]{0,23}")
@@ -41,8 +32,6 @@ def conf():
     return P.conf()
 
 
-# ---- reading role.json as jq did -------------------------------------------------------------------------------------------
-
 class JqError(Exception):
     pass
 
@@ -58,7 +47,7 @@ def read_text(path):
 
 
 def parse_stream(text):
-    """The JSON values of a file the way jq reads a stream: (values, error): the values before the first thing that does not parse."""
+    """(values, error): the values before the first thing that does not parse, as jq reads a stream."""
     dec, i, n, vals = json.JSONDecoder(), 0, len(text), []
     while True:
         while i < n and text[i] in " \t\r\n":
@@ -85,12 +74,12 @@ def falsy(x):
 
 
 def raw(x):
-    """jq -r: a string as it is, anything else as JSON."""
+    """jq -r"""
     return x if isinstance(x, str) else json.dumps(x, indent=2, ensure_ascii=False)
 
 
 def jq_run(path, fn):
-    """Apply fn to every value of the JSON file (a string, or None for no output); the strings, in order. What jq reports goes to stderr."""
+    """What jq would report goes to stderr."""
     try:
         text = read_text(path)
     except OSError as e:
@@ -112,12 +101,12 @@ def jq_run(path, fn):
 
 
 def subst(outs):
-    """The text of a $(...) around those outputs."""
+    """A $(...) around those outputs."""
     return "\n".join(outs).rstrip("\n")
 
 
 def json_ok(path):
-    """jq -e . FILE: some value, the last one not null or false, and nothing that does not parse."""
+    """jq -e ."""
     try:
         vals, bad = parse_stream(read_text(path))
     except OSError:
@@ -134,14 +123,12 @@ def with_default(key, default):
 
 
 def role_class_of(path):
-    """.class // "write"  (the text of the command substitution)"""
+    """`.class // "write"`."""
     return subst(jq_run(path, with_default("class", "write")))
 
 
-# ---- the roles -------------------------------------------------------------------------------------------------------------
-
 def is_base(name):
-    """A cloud base (worker, reviewer): model-defaults.json gives it a class. No role may take the name."""
+    """A cloud base (worker, reviewer): no role may take the name."""
     try:
         with open(DEFAULTS) as f:
             entry = json.load(f)["bases"][name]
@@ -160,7 +147,6 @@ def role_dir(name):
 
 
 def role_names():
-    """The built-in roles, then yours in name order."""
     names = list(BUILTIN)
     base = conf() + "/roles"
     try:
@@ -183,7 +169,7 @@ def role_class(name):
 
 
 def check_one(n):
-    """-> (the problems, 0 or 1)"""
+    """(the problems, 0 or 1)"""
     if is_base(n):
         return ["%s: reserved for a cloud base (worker, reviewer); no role may take it" % n], 1
     d = role_dir(n)
@@ -212,8 +198,6 @@ def check_one(n):
     return out, bad
 
 
-# ---- the verbs -------------------------------------------------------------------------------------------------------------
-
 class Out:
     def __init__(self):
         self.parts = []
@@ -232,7 +216,7 @@ class Out:
 
 
 def cat(out, path):
-    """cat FILE; the status of cat."""
+    """The status of cat."""
     try:
         with open(path, "rb") as f:
             out.bytes(f.read())
@@ -292,7 +276,7 @@ def verb_prompt(out, args):
 
 
 def verb_check(out, args):
-    # the shell word-split an unquoted argument: "a b" names two roles
+    # as the shell word-split it: "a b" names two roles
     names = re.split(r"[ \t\n]+", args[0]) if args and args[0] else role_names()
     rc = 0
     for n in names:

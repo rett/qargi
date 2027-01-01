@@ -1,7 +1,5 @@
-"""`qargi setup [DIR]`: a front for `project attach`, `project set` of the members' runtime and `agent add`, with one plan, one token and one approval.
-
-It approves nothing itself: `project attach`, the one verb of them that asks, gets the owner's words of the call with a token of its own, and the plan names every
-verb, since the token stands for all. It stores nothing on its own, so a set-up that stopped half way is seen from what is stored: the next plan holds what is left."""
+"""`qargi setup [DIR]`: a front for `project attach`, `project set` and `agent add` with one plan and one token. It approves and stores nothing
+itself: `project attach` gets the owner's words with a token of its own, and a set-up that stopped half way is seen from what is stored."""
 import hashlib
 import json
 import os
@@ -22,7 +20,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 OPTIONS = ("--name", "--url", "--flow", "--test", "--agent", "--plan", "--approved")
 FLOWS = ("plain", "gitflow")
-MEMBERS = (("worker", "build", "build, write, test"), ("reviewer", "review", "review, read only"))      # the name, the role it is looked for by, what the plan says
+MEMBERS = (("worker", "build", "build, write, test"), ("reviewer", "review", "review, read only"))  # the name, the role it is looked for by, what the plan says
 USAGE = "usage: qargi setup [DIR] [--name NAME] [--url URL] [--flow plain|gitflow] [--test COMMAND] [--agent NAME] [--plan TOKEN --approved WORDS]"
 
 
@@ -39,7 +37,6 @@ def row(name, value, why, flag=""):
 
 
 def verb(*words):
-    """(exit status, standard output, standard error) of one of the verbs setup stands for."""
     script = {"project": "project.sh", "agent": "agent.sh"}[words[0]]
     p = subprocess.run([os.path.join(HERE, script), *words[1:]], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     return p.returncode, p.stdout.decode("utf-8", "replace"), p.stderr.decode("utf-8", "replace")
@@ -51,7 +48,7 @@ def load(path):
 
 
 def stored_projects():
-    """{name: answers} of every stored project; one that cannot be read stops the set-up, since it could hold this repository."""
+    """One that cannot be read stops the set-up: it could hold this repository."""
     d, out = os.path.join(paths.conf(), "projects"), {}
     for f in sorted(os.listdir(d)) if os.path.isdir(d) else []:
         if f.endswith(".json") and not f.startswith("."):
@@ -80,8 +77,6 @@ class Setup:
         self.read_project()
         self.read_agent()
         self.steps = self.plan_steps()
-
-    # -------------------------------------------------------------------------------------------------- what is there
 
     def need(self, name, why):
         self.needed.append((name, why))
@@ -125,7 +120,6 @@ class Setup:
                 raise Stop("%s is stored with %s %s, and setup changes no stored answer: qargi project set %s %s VALUE" % (self.name, key, json.dumps(url_shown(value)), self.name, key))
 
     def read_agent(self):
-        """The members' runtime: the stored one, else a shipped one whose program is on PATH."""
         self.runtime, self.program, self.version, self.why, chosen = "", None, "", "", self.opts.get("--agent")
         if self.stored:
             try:
@@ -162,7 +156,6 @@ class Setup:
             self.version = (q or {}).get("version") or ""
 
     def plan_steps(self):
-        """[(the verb and its arguments, what the plan says of it)], in their order."""
         out = []
         if not self.stored:
             words = ["project", "attach", self.top, *("--name %s --methodology %s" % (self.name, self.flow)).split()]
@@ -192,10 +185,7 @@ class Setup:
     def answers_file(self):
         return os.path.join(paths.conf(), "projects", self.name + ".json")
 
-    # -------------------------------------------------------------------------------------------------- the plan
-
     def bind(self):
-        """The token: over the repository's commit, the answers with the token of project attach, the agent program and every step."""
         self.attach_token, answers = "", json.dumps(self.stored, sort_keys=True)
         if not self.stored:
             rc, out, err = verb(*self.steps[0][0], "--data")
@@ -258,8 +248,6 @@ class Setup:
         command = ["qargi", "setup"] + ([self.dir] if self.dir != "." else []) + [w for f in OPTIONS[:-2] if f in self.opts for w in (f, self.opts[f])]
         say('plan token: %s   (apply with: %s --plan %s --approved "your go-ahead, in your own words")' % (self.token, " ".join(shown(command)), self.token))
 
-    # -------------------------------------------------------------------------------------------------- the apply
-
     def apply(self, words):
         done = []
         for argv, _ in self.steps:
@@ -275,7 +263,7 @@ class Setup:
         return 0
 
     def half_way(self, failed, done):
-        """What is stored after a failure, read from the disk: a verb can fail after it stored."""
+        """Read from the disk: a verb can fail after it stored."""
         if not os.path.exists(self.answers_file()):
             return "nothing is stored. Go on, once that is put right, with: qargi setup"
         what = ["the answers of %s (%s)" % (self.name, self.answers_file())] + ["the member " + a[2] for a in done if a[0] == "agent"]

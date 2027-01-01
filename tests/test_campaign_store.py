@@ -1,12 +1,6 @@
 #!/usr/bin/env python3
-"""Local campaign store fixtures with injected I/O and actual child processes.
-
-These tests qualify syscall outcomes and process interruption on the test
-filesystem. They make no power-loss claim. Fixtures isolate caller classification
-in their own processes with explicit mocks. Real member refusal cases use the
-unmodified helper. Every configured state path belongs to a scratch directory.
-"""
-import hermetic  # noqa: F401
+"""Local campaign store with injected I/O and real child processes; syscall outcomes and interruption hold for the test filesystem only."""
+import hermetic
 import errno
 import hashlib
 import json
@@ -25,9 +19,9 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
-import campaign_doc as C  # noqa: E402
-import campaign_store as S  # noqa: E402
-from test_campaign_doc import (CAMPAIGN, Q, dense_document, document, json_bytes,  # noqa: E402
+import campaign_doc as C
+import campaign_store as S
+from test_campaign_doc import (CAMPAIGN, Q, dense_document, document, json_bytes,
                                link, participant, value_count)
 
 
@@ -36,7 +30,6 @@ def digest(raw):
 
 
 def snapshot(root):
-    """Capture names, inode identities, metadata and bytes without following links."""
     result = {}
     for path in [root, *sorted(root.rglob("*"))] if root.exists() else []:
         st = path.lstat()
@@ -109,8 +102,6 @@ class CampaignStore(unittest.TestCase):
         self.env = patch.dict(os.environ, QARGI_STATE=str(self.state))
         self.env.start()
         self.addCleanup(self.env.stop)
-        # Only this unit fixture's caller classification is isolated. No live
-        # paths or production bypass switches are used. Refusal tests undo it.
         self.caller = patch.object(S.marshal_refs, "in_member_run", return_value=False)
         self.caller.start()
         self.addCleanup(self.caller.stop)
@@ -140,11 +131,7 @@ class CampaignStore(unittest.TestCase):
         return self.objects / (value[7:] + ".json")
 
     def chain(self, length, *, maximum=False):
-        """Direct immutable fixtures avoid thousands of fsync-heavy commits.
-
-        Each envelope remains a genuine hash of canonical schema-valid bytes.
-        A label change makes every successive declaration a valid transition.
-        """
+        """written directly, avoiding thousands of fsync-heavy commits; each envelope is a genuine hash of schema-valid bytes"""
         self.create()
         doc = C.validate(document())
         for group in C.LIMITS:
@@ -243,7 +230,6 @@ class CampaignStore(unittest.TestCase):
         self.assertEqual(len(json_bytes(doc)), 232549)
         self.assertEqual(digest(json_bytes(doc)),
                          "sha256:837bbba2d07c2f6ea8d4ac8322cb21dd68c2f8af5b2d1725147c01caed756275")
-        # These bytes use the first component's unchanged v1 encoding directly.
         raw = json_bytes(dict(format="campaign-revision", version=1, rev=1,
                               previous=None, document=doc))
         self.assertEqual(value_count(json.loads(raw)), 32761 + 10)
@@ -336,8 +322,6 @@ class CampaignStore(unittest.TestCase):
     def test_real_member_helper_refuses_every_state_entry(self):
         self.caller.stop()
         before = snapshot(self.root)
-        # The real task-run marker is preserved. An explicit marker also tests
-        # a member that has changed its working directory.
         with patch.dict(os.environ, QARGI_MEMBER_RUN="fixture-member"), \
                 patch.object(S.paths, "state", side_effect=AssertionError("state resolved")):
             for method, args, kwargs in ((self.store.show, (), {}), (self.store.check, (), {}),
@@ -351,8 +335,7 @@ class CampaignStore(unittest.TestCase):
         (member / "ability").write_text("build")
         (member / "refs.before").write_text("")
         self.assertTrue(S.marshal_refs.in_member_run(str(member)))
-        # The real helper also refuses from the prepared-run directory when
-        # the environment marker is absent. No classification mock is loaded.
+        # the real helper refuses from the prepared-run directory even without the environment marker
         code = r'''
 import json, sys
 sys.path.insert(0, sys.argv[1])
@@ -375,7 +358,6 @@ print(json.dumps(codes))
                                 cwd=member, env=env, capture_output=True, text=True, timeout=20)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(result.stdout), ["lead-only"] * 4)
-        # All store state remains absent. Marker fixture files are separate.
         self.assertEqual(snapshot(self.state), {})
         self.assertEqual(list(before), ["."])
 
@@ -419,7 +401,6 @@ print(json.dumps(outcomes))
     def test_commit_validation_allocation_failure_before_state_access(self):
         doc = C.validate(document())
         before = snapshot(self.root)
-        # A recoverable injection exercises the handler, not memory exhaustion.
         with patch.object(C, "validate", side_effect=MemoryError) as validate, \
                 patch.object(S.paths, "state") as state:
             error = self.error("bounds", self.store.commit, doc, create=True)
@@ -433,7 +414,6 @@ print(json.dumps(outcomes))
     def test_commit_create_candidate_allocation_failure_before_state_access(self):
         doc = C.validate(document())
         before = snapshot(self.root)
-        # The initial validation remains real; only candidate construction fails.
         with patch.object(S, "_candidate", side_effect=MemoryError) as candidate, \
                 patch.object(S.paths, "state") as state:
             error = self.error("bounds", self.store.commit, doc, create=True)
@@ -630,7 +610,6 @@ print(json.dumps(outcomes))
             write_private(self.object_path(ident), invalid)
             write_private(headpath, json_bytes(dict(head, revision=ident, rev=value["rev"])))
             self.error("corrupt-store", self.store.show)
-        # A correctly hashed but noncanonical document order is still refused.
         record["document"]["work"].reverse()
         invalid = json_bytes(record)
         ident = digest(invalid)
@@ -705,7 +684,6 @@ print(json.dumps(outcomes))
 
         with patch.object(S.fcntl, "flock", replace_lock):
             error = self.error("lock-replaced", self.store.commit, document(), create=True)
-        # Acquisition failed before the candidate could be classified.
         self.assertEqual(error.details["publication"], "not-assessed")
 
     def test_object_reuse_is_exact_bytes_and_not_membership(self):
@@ -735,7 +713,6 @@ print(json.dumps(outcomes))
             result = original(session)
             calls.append(result)
             if len(calls) == 1:
-                # A separate Store performs a normal commit after the snapshot.
                 with patch.object(S._Session, "head", original):
                     self.child(first)
             return result
@@ -808,8 +785,7 @@ print(json.dumps(outcomes))
         self.assertEqual(error.details["entries"], [])
         self.assertFalse(error.details["complete"])
         self.error("history-walk-limit", self.store.log, cursor=result["cursor"], limit=1)
-        # A pinned start one revision behind the head shares the traversal
-        # budget with the path to next and the page. It is not charged twice.
+        # a pinned start one revision behind the head shares the traversal budget; not charged twice
         shared = "v1:" + ids[-2][7:] + ":" + ids[2][7:]
         result = self.store.log(cursor=shared, limit=2)
         self.assertEqual([e["rev"] for e in result["entries"]], [3, 2])
@@ -822,9 +798,6 @@ print(json.dumps(outcomes))
         print("representative small-object 4096-edge queries %.3fs" % (time.monotonic() - started))
 
     def test_conservative_aggregate_history_read_bound(self):
-        # Inject only the chain I/O. The ordinary Store entry point still
-        # performs real root/head validation and all schema/hash/edge checks.
-        # Small documents exercise the worst object count without reading 1 GiB.
         self.create()
         doc = C.validate(document())
         for key in C.LIMITS:
@@ -911,8 +884,7 @@ print(json.dumps(outcomes))
         print("maximum-document 16-object page bytes=%d peak=%d elapsed=%.3fs" %
               (sum(sizes), peak, time.monotonic() - started))
         self.assertEqual(self.store.show(ids[0])["revision"]["rev"], 1)
-        # Two nine-digit revisions exercise actual 256 KiB envelopes without
-        # constructing a billion-revision fixture. check visits only this pair.
+        # two nine-digit revisions give 256 KiB envelopes; check visits only this pair
         envelope = json.loads(self.object_path(ids[-1]).read_bytes())
         envelope.update(rev=C.MAX_REV - 1, previous="sha256:" + "0" * 64)
         raw = json_bytes(envelope)
@@ -1015,8 +987,6 @@ print(json.dumps(outcomes))
     def test_all_fsync_boundaries_and_retry_settlement(self):
         first = self.create()
         doc = dict(document(), label="fault boundary child")
-        # Record the real successful syscall order, then inject one failure at
-        # every position in a fresh copy of the same private state tree.
         import shutil
         template = self.root / "template"
         shutil.copytree(self.state, template)
@@ -1059,8 +1029,6 @@ print(json.dumps(outcomes))
                 self.assertEqual(self.store.show()["revision"]["digest"], second if was_visible else first)
                 settled = self.store.commit(doc, expected_head=first)
                 self.assertEqual(settled["result"], "already-current" if was_visible else "committed")
-        # Exact-current and different-child parent settlement have distinct
-        # publication fields even when the same first fsync fails.
         with patch.object(S.os, "fsync", side_effect=OSError(errno.EIO, "injected")):
             retry = self.error("durability-unknown", self.store.commit, doc, expected_head=first)
             self.assertEqual(retry.details["publication"], "visible")
@@ -1234,7 +1202,6 @@ print(json.dumps(outcomes))
         with patch.object(S.os, "fsync", record), \
                 patch.object(S._Session, "settle_links", settle_links):
             self.create()
-        # Directory creation syncs the new directory before its parent link.
         self.assertEqual([name for _, name in trace[:2]], [str(self.state), str(self.root)])
         for index in range(len(trace)):
             shutil.rmtree(self.state)
@@ -1252,7 +1219,6 @@ print(json.dumps(outcomes))
                     self.create()
             error = caught.exception
             published = (self.campaign / "head.json").exists()
-            # Setup fsyncs precede classification under the acquired lock.
             expected = "visible" if published else "none" if trace[index][0] else "not-assessed"
             self.assertEqual(error.details["publication"], expected)
             self.assertEqual(error.code, "durability-unknown" if published else "storage-error")
@@ -1264,7 +1230,6 @@ print(json.dumps(outcomes))
 
             with patch.object(S.os, "fsync", synced):
                 self.store.commit(document(), create=True)
-            # A later successful call settles every possibly uncertain link.
             failed_path = Path(trace[index][1])
             if failed_path.name.startswith((".tmp-", ".head-")):
                 self.assertIn(str(failed_path.parent), retried)
@@ -1317,15 +1282,12 @@ print(json.dumps(outcomes))
         with patch.object(S.os, "write", return_value=0):
             self.error("storage-error", self.store.commit,
                        dict(document(), label="zero write"), expected_head=first)
-        # A real partial write is retried until all bytes are on the descriptor.
         def short_write(fd, data):
             return original_write(fd, data[:17])
         with patch.object(S.os, "write", short_write):
             self.child(first, "short write")
 
     def test_documented_reader_launch_does_not_write_bytecode(self):
-        # The real interpreter uses the documented -B launch contract even
-        # under -I, which ignores the environment's bytecode hint.
         first = self.create()
         code = r'''
 import json, sys
@@ -1335,9 +1297,7 @@ import campaign_store as S
 with patch.object(S.marshal_refs, "in_member_run", return_value=False):
     print(json.dumps(S.Store(sys.argv[2]).show()))
 '''
-        # The launch reads a private copy of the source tree, made without
-        # bytecode: another step that compiles the shared tree meanwhile cannot
-        # change what this test sees, and a *.pyc in the copy is the launch's.
+        # a private copy without bytecode: another step compiling the shared tree must not change what this test sees
         source = self.root / "lib"
         shutil.copytree(Path(S.__file__).parent, source,
                         ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))

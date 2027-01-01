@@ -1,13 +1,6 @@
 #!/usr/bin/env bash
-# The goldens of tests/test_packs_check.py ReviewParity: what review() of lib/packs.sh printed for each fixture pack, at a base where the shell
-# still held its own review (before lib/packs_check.py held the one canonical review). Run once from the repository under test, with a checkout
-# of that base beside it:
-#
+# Writes golden/KIND-NAME.txt (review() output, then `exit N`) for tests/test_packs_check.py ReviewParity, from the shell review of an older checkout:
 #   tests/fixtures/review-parity/make-golden.sh BASE_CHECKOUT
-#
-# It builds the fixture library the test builds (parity_library), sources the shell functions review() needs from BASE_CHECKOUT/lib/packs.sh,
-# and reviews every pack from inside the library by its relative path (skills/NAME, tools/NAME.json), as the test does, so that a line naming a
-# file is the same line in both. It writes golden/KIND-NAME.txt: the output as it is, then a line `exit N`.
 set -u
 here=$(cd "$(dirname "$0")" && pwd); root=$(cd "$here/../../.." && pwd)
 B=$(cd "${1:?usage: make-golden.sh BASE_CHECKOUT}" && pwd)

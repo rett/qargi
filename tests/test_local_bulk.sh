@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
-# local list and local clean over many runs: the work done once for all the runs (one process for the merged test, one refs question for the repository), the one-line reason
-# of a legacy run clean --applied keeps, and clean --applied --legacy (a plan, a token, the archive of each run's out/ read back before the run is removed). Synthetic runs:
-# a few real prepares, turned into legacy runs (no lifecycle marker, no attempt state) by hand, as runs of an older qargi are. Run: tests/test_local_bulk.sh
+# local list and local clean over many runs: the work done once for all of them, what clean --applied keeps of a legacy run, and clean --applied
+# --legacy.
 set -u
 cd "$(dirname "$0")/.." || exit 1
 ROOT=$PWD
@@ -22,7 +21,7 @@ git init -q --bare "$T/remote.git" && git -C "$REPO" remote add origin "$T/remot
 jq -n --arg p "$REPO" '{schema:1,project:"bulkproj",repo:{url:"https://github.com/example/bulkproj",path:$p,long_lived:["main"]},roles:{build:{base:"main",push:{mode:"none"}}},models:{provider:{local:"claude-code",cloud:"claude-platform"}},memory:{},budget_cents:500}' > "$T/c/projects/bulkproj.json"
 
 # --- the synthetic runs
-newrun() { # SLUG [SCRATCH [BASE]] -> the run directory: prepared, one commit in its clone, a manifest and a report, verified (a lifecycle run, as prepare makes them today)
+newrun() {   # SLUG [SCRATCH [BASE]] -> the run directory: a lifecycle run with one commit, a manifest and a report, verified
   local o r g c
   o=$($DA local prepare --done true --repo "$REPO" --base "${3:-main}" --slug "$1" --scratch "${2:-$SCR}" 2>/dev/null) || return 1
   r=$(sed -n '1,/^$/s/^RUN=//p' <<<"$o"); g=$(sed -n '1,/^$/s/^GIT=//p' <<<"$o"); c=$(sed -n '1,/^$/s/^CLONE=//p' <<<"$o")
@@ -31,13 +30,13 @@ newrun() { # SLUG [SCRATCH [BASE]] -> the run directory: prepared, one commit in
   $DA local verify "$r" >/dev/null 2>&1 || return 1
   echo "$r"
 }
-legacy() { # RUN -> turns a lifecycle run into the run an older qargi made: no marker in its registry line, no attempt state, no attempt in the saved copy
+legacy() {   # RUN -> turns it into the run an older qargi made: no marker in its registry line, no attempt state, no attempt in the saved copy
   local id=${1##*/}
   jq -c --arg r "$1" 'if .run == $r then del(.lifecycle) else . end' "$S/local-runs.jsonl" > "$S/lr.new" && mv "$S/lr.new" "$S/local-runs.jsonl" && chmod 600 "$S/local-runs.jsonl"
   rm -rf "$S/attempts/$id" "$S/runs/$id/attempt"
   [ ! -f "$S/runs/$id/record.json" ] || { jq -c 'del(.lifecycle)' "$S/runs/$id/record.json" > "$S/runs/$id/record.new" && mv "$S/runs/$id/record.new" "$S/runs/$id/record.json"; }
 }
-stale() { # RUN -> the run's baseline names a branch that is gone now: the refs differ from what it recorded, as they do for a run made long ago
+stale() {   # RUN -> its baseline names a branch that is gone now, so the refs differ from what it recorded
   local f; for f in refs.before verified; do printf 'local refs/heads/oldgone 1111111111111111111111111111111111111111\n' >> "$1/$f"; done
 }
 chain=$(git -C "$REPO" rev-parse main)
@@ -115,7 +114,7 @@ out=$(QARGI_TOOL=$ROOT bash "$T/regtest.sh" "$RT/s" 2>&1)
 # A later run reused agent/x. Its merged tip cannot vouch for LU1.
 jq -nc --arg repo "$(git -C "$REPO" rev-parse --path-format=absolute --git-common-dir)" --arg tip "$sha_m" \
   '{repo:$repo,ref:"refs/heads/agent/x",verb:"review:apply",new:$tip}' >> "$S/ref-journal.jsonl"
-# --- clean --applied: the refs of the repository are asked once, a legacy run kept for its refs gets one line, the rest is as it was
+# --- clean --applied: the refs of the repository are asked once
 : > "$T/log/git"
 out=$(PATH="$T/shim:$PATH" $DA local clean --applied --scratch "$SCR" 2>&1); rca=$?
 nls=$(grep -c 'ls-remote' "$T/log/git" || true)
@@ -156,7 +155,7 @@ out=$($DA local clean --applied --legacy --scratch "$SCR" 2>&1); rcp=$?; tok=$(s
   && ok "the plan names the applied and merged legacy runs with their sizes and says what is done to each; the unmerged, the open and the one with a member alive are not in it" || no "plan (rc=$rcp): $out"
 { [ "$before" = "$(find "$SCR" "$S" -type f -printf '%p %T@ %s\n' | grep -v '/plans/' | sort | sha256sum)" ] && [ ! -e "$S/runs-archive/$(basename "$LM1").tar.gz" ]; } \
   && ok "and the plan changes nothing (no archive, no run touched)" || no "the plan changed a file"
-# a legacy_runs.py that fails to say who is alive, or how big the runs are, is no "nobody is alive": the plan stops (exit 3) and plans nothing (a copy of the tool whose helper fails)
+# a legacy_runs.py that fails is no "nobody is alive" (a copy of the tool whose helper fails)
 mkdir -p "$T/tool"; tar --exclude=./.git -C "$ROOT" -cf - . | tar -C "$T/tool" -xf -
 printf 'import sys\nsys.exit(1 if sys.argv[1:2] == ["live"] else 0)\n' > "$T/tool/lib/legacy_runs.py"
 out=$("$T/tool/bin/qargi" local clean --applied --legacy --scratch "$SCR" 2>&1); rcb=$?
@@ -182,7 +181,7 @@ out=$($DA local clean --applied --legacy --scratch "$SCR" 2>&1); tok2=$(sed -n '
 { [ -n "$tok2" ] && [ "$tok2" != "$tok" ]; } && ok "a run that changed since the plan (a file added to its out/) makes a new token" || no "the token did not move: $tok $tok2"
 out=$($DA local clean --applied --legacy --scratch "$SCR" --plan "$tok" --approved "go" 2>&1); rcs=$?
 { [ $rcs != 0 ] && [ -d "$LM1" ] && [ -d "$LM2" ]; } && ok "so the old token is stale: nothing is removed" || no "stale token (rc=$rcs): $out"
-# a file rewritten at the same length leaves the byte total as it was (and, on a file system whose directories keep one size, every size): the token moves all the same
+# a file rewritten at the same length leaves the byte total as it was: the token moves all the same
 echo s > "$LM2/out/report.md"; touch -d "2001-01-01 00:00:00" "$LM2/out/report.md"   # a fixed other mtime: no wait for the clock to move
 out=$($DA local clean --applied --legacy --scratch "$SCR" 2>&1); tok4=$(sed -n 's/^plan token: \([0-9a-f]*\) .*/\1/p' <<<"$out")
 { [ -n "$tok4" ] && [ "$tok4" != "$tok2" ]; } && ok "a run whose file was rewritten at the same length (same total bytes) makes a new token" || no "the token did not move for a same-length rewrite: $tok2 $tok4"
@@ -191,8 +190,7 @@ out=$($DA local clean --applied --legacy --scratch "$SCR" --plan "$tok2" --appro
 tok=$tok4
 # an archive that is there already and is not this run's is never replaced: that run is kept, the other goes
 mkdir -p "$S/runs-archive"; chmod 700 "$S/runs-archive"; echo garbage > "$S/runs-archive/$(basename "$LM2").tar.gz"
-# Stop the refs-only child before a verdict. The retry below must still
-# see the same files, reuse the archive and handle the real difference.
+# the refs-only child is stopped before a verdict: the retry must see the same files, reuse the archive and handle the real difference
 printf '%s\n' 'if [ "${QARGI_VERIFY_REFS_ONLY:-}" = 1 ] && [ "${1:-}" = verify ]; then exit 143; fi' > "$T/interrupt.sh"
 archive=$S/runs-archive/${LM1##*/}.tar.gz
 out=$(BASH_ENV="$T/interrupt.sh" $DA local clean --applied --legacy --scratch "$SCR" --plan "$tok" --approved "the owner said archive and remove them" 2>"$T/archive.err"); rcs=$?
@@ -201,7 +199,7 @@ out=$(BASH_ENV="$T/interrupt.sh" $DA local clean --applied --legacy --scratch "$
 { [ "$rcs" = 1 ] && grep -q 'ref observation did not complete (exit 143)' <<<"$out" && [ -d "$LM1/clone" ] && [ -f "$archive" ] \
   && [ -d "$S/runs/${LM1##*/}" ] && jq -e --arg r "$LM1" 'select(.run == $r and (.cleaned | not))' "$S/local-runs.jsonl" >/dev/null; } \
   && ok "interrupted observation preserves the archived run, registry and saved product" || no "interruption: $out"
-# what is written once the archive is there, before the clean that removes the run looks at it, keeps the run: the stamp from before the archive is handed over
+# what is written between the archive and the clean that removes the run keeps the run
 cat > "$T/late.sh" <<S
 if [ "\${QARGI_ARCHIVE_RUN:-}" = "$LM1" ] && [ "\${1:-}" = clean ]; then echo late > "$LM1/out/late.txt"; fi
 S
@@ -232,13 +230,13 @@ out=$($DA local clean --applied --legacy --scratch "$SCR" --plan "$tok3" 2>&1); 
 { [ $rcs = 1 ] && [ -d "$LM2" ] && [ ! -e "$S/runs-archive/$(basename "$LM2").tar.gz" ] && grep -q "^kept $LM2: it is an open review of a feature" <<<"$out"; } \
   && ok "a legacy run that an open review names is kept, and not archived" || no "open review (rc=$rcs): $out"
 rm -r "$S/history/signoff"; mv "$T/garbage.keep" "$S/runs-archive/$(basename "$LM2").tar.gz"
-# the archive is read back before the run goes: a run whose archive cannot be made is not removed
+# the archive is read back before the run goes
 rm -f "$S/runs-archive/$(basename "$LM2").tar.gz"; mv "$S/runs-archive" "$S/ra.keep"; ln -s "$T/log" "$S/runs-archive"   # the archive directory is a link, not a directory
 out=$($DA local clean --applied --legacy --scratch "$SCR" 2>&1); tok3=$(sed -n 's/^plan token: \([0-9a-f]*\) .*/\1/p' <<<"$out")
 out=$($DA local clean --applied --legacy --scratch "$SCR" --plan "$tok3" 2>&1); rcs=$?
 rm -f "$S/runs-archive"; mv "$S/ra.keep" "$S/runs-archive"
 { [ $rcs = 1 ] && [ -d "$LM2" ] && grep -q "^kept $LM2: not archived, so not removed" <<<"$out"; } && ok "when the archive cannot be written (its directory is a link) the run is kept: nothing is removed before its archive exists" || no "no archive (rc=$rcs): $out"
-# the unit: legacy_runs.py archive checks the list it wrote against the files, and an existing archive that matches is reused
+# legacy_runs.py archive checks the list it wrote against the files, and reuses an archive that matches
 out=$(sed -n 1p "$S/local-runs.jsonl" | python3 -I "$ROOT/lib/legacy_runs.py" archive "$S" "$LM2" 2>&1); rca=$?
 { [ $rca = 0 ] && grep -q "^archive $S/runs-archive/$(basename "$LM2").tar.gz [0-9]* [0-9]*\$" <<<"$out"; } && ok "legacy_runs.py archive writes and checks an archive" || no "archive unit (rc=$rca): $out"
 out2=$(sed -n 1p "$S/local-runs.jsonl" | python3 -I "$ROOT/lib/legacy_runs.py" archive "$S" "$LM2" 2>&1); [ "$out" = "$out2" ] && ok "and an archive there already that matches is reused as it is" || no "reuse: $out | $out2"
@@ -248,7 +246,7 @@ out=$(sed -n 1p "$S/local-runs.jsonl" | python3 -I "$ROOT/lib/legacy_runs.py" ar
 out=$(python3 -I "$ROOT/lib/legacy_runs.py" live "$LX1" "$LM2" 2>&1)
 { grep -q "^$LX1	a process carries QARGI_MEMBER_RUN for it\$" <<<"$out" && ! grep -q "$LM2" <<<"$out"; } && ok "legacy_runs.py live names a run whose member carries QARGI_MEMBER_RUN, and no other" || no "live: $out"
 
-# --- the archive, checked harder: what a member can leave in out/, a damaged file, a rewrite of the same length, and the flush to disk
+# --- what a member can leave in out/, a damaged file, a rewrite of the same length, and the flush to disk
 U=$T/u; UR=$U/r/qargi.UNIT01; mkdir -p "$U/s/runs" "$UR/out"; printf 'aaaa' > "$UR/out/a"; ln "$UR/out/a" "$UR/out/b"; ln -s a "$UR/out/l"; printf 'x\n' > "$UR/refs.before"
 UA=$U/s/runs-archive/qargi.UNIT01.tar.gz
 arch() { printf '{"run":"x"}\n' | python3 -I "$ROOT/lib/legacy_runs.py" archive "$U/s" "$UR" 2>&1; }
@@ -294,7 +292,7 @@ LR.archive(state, run, "{}")
 assert calls == [("file", False), ("dir", True)], calls
 PYEOF
 
-# --- the cached snapshot of a remote is the answer to one question: the same URL asked with another credential is another question
+# --- the cached snapshot of a remote answers one question: the same URL with another credential is another
 sed -n '/^snap_cached() {/,/^}/p; /^snapshot_url() {/p' "$ROOT/lib/local.sh" > "$T/snap.sh"
 cat > "$T/snaptest.sh" <<'EOF'
 . "$1"
@@ -320,7 +318,7 @@ out=$($DA local clean --applied --scratch "$SCR" 2>&1)
 { grep -q "^kept $LC1: legacy run closed by hand (local close --applied-by-am), refs changed.*clean --applied --legacy does not plan it.*qargi local clean $LC1 --discard archives it and removes it\$" <<<"$out" && [ -d "$LC1" ]; } \
   && ok "a run closed by hand and kept for its refs says so, and names the clean RUN --discard that works (the bulk form does not plan it)" || no "closed run line: $(grep "$LC1" <<<"$out")"
 
-# --- one question to the origin for all the runs of one call, never kept for another: clean --applied and verify --mine over two runs each, a git that counts ls-remote
+# --- one question to the origin for all the runs of one call, never kept for another
 PH='[0-9]+\.[0-9]{3}s'
 SCR2=$T/scr2; mkdir -p "$SCR2"
 W1=$(newrun w1 "$SCR2"); W2=$(newrun w2 "$SCR2")
@@ -356,10 +354,9 @@ n2=$(grep -c 'ls-remote' "$T/log/git" || true)
 $DA local clean "$M1" --discard >/dev/null 2>&1; $DA local clean "$M2" --discard >/dev/null 2>&1
 [ -z "$(find "$S" -maxdepth 1 -name 'verify.*' | head -1)" ] && ok "the working directory of a bulk call is removed when it ends (no verify.* directory is left in the state)" || no "left over: $(ls "$S")"
 
-# --- a saved copy that a cut-off save left aside (runs/.retired.RUN-ID.*, runs/RUN-ID gone) is put back, under the run's lock, before the bulk cleans decide on it
+# --- a saved copy that a cut-off save left aside is put back, under the run's lock, before the bulk cleans decide on it
 aside_copy() { mv "$S/runs/${1##*/}" "$S/runs/.retired.${1##*/}.AbCdEf"; }   # RUN: its saved copy aside, as a save of verify cut off between its two renames leaves it
-# clean --stale --yes of a run an older qargi made, its directory gone and its only saved copy aside, never applied: the copy is put back and the run kept, as for any
-# saved work never applied. The record was dropped with --discard (no saved copy was seen), and the child clean then put the copy back and removed it
+# its directory is gone and its only saved copy aside: the copy is put back and the run kept, as for any saved work never applied
 SCR4=$T/scr4; mkdir -p "$SCR4"
 SA=$(newrun sa1 "$SCR4"); ida=${SA##*/}; legacy "$SA"; aside_copy "$SA"
 rm -rf "$SA" "$(jq -r --arg r "$SA" 'select(.run == $r) | .tmpdir' "$S/local-runs.jsonl")"
@@ -369,7 +366,7 @@ out=$($DA local clean --stale 1 --scratch "$SCR4" --yes 2>&1); rc=$?
   && [ -z "$(find "$S/runs" -maxdepth 1 -name ".retired.$ida.*")" ] && [ -z "$(jq -r --arg r "$SA" 'select(.run == $r) | .cleaned // empty' "$S/local-runs.jsonl")" ]; } \
   && ok "clean --stale --yes puts back a saved copy left aside before it decides, and keeps the run whose saved work was never applied" || no "stale with a copy aside (rc=$rc): $out; runs: $(ls -A "$S/runs" | tr '\n' ' ')"
 $DA local clean "$SA" --discard >/dev/null 2>&1 || no "(teardown) the discard of $SA"
-# clean --applied --legacy plans no run whose saved copy is aside: its archive would not hold that copy, and the clean after the archive would put it back and remove it
+# its archive would not hold the copy that is aside, and the clean after the archive would put it back and remove it
 SCR5=$T/scr5; mkdir -p "$SCR5"
 LA=$(newrun la1 "$SCR5"); idla=${LA##*/}; legacy "$LA"; applied "$LA"; aside_copy "$LA"
 out=$($DA local clean --applied --legacy --scratch "$SCR5" 2>&1); rc=$?

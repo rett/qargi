@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Methodologies: list, show, check, the rendered scaffold, deployment options, and your own. Run: tests/test_methodology.sh
+# Methodologies: list, show, check, scaffold, deployment options, your own. Run: tests/test_methodology.sh
 set -u
 cd "$(dirname "$0")/.." || exit 1
 # shellcheck source=hermetic.sh
@@ -24,10 +24,10 @@ out2=$($DA methodology files gitflow --param project=acme --param ci_timeout_min
 wf "$out2" | grep -qx '    timeout-minutes: 45' && ! wf "$out2" | grep -q '{{ci_timeout_minutes}}' && ok "--param ci_timeout_minutes fills the CI job's time limit" || no "timeout 45: $(wf "$out2")"
 for v in 0 abc 3.5 "45 minutes" -5; do $DA methodology files gitflow --param project=acme --param "ci_timeout_minutes=$v" >/dev/null 2>&1 && no "ci_timeout_minutes=$v was accepted" || ok "ci_timeout_minutes=$v is refused (a positive whole number of minutes)"; done
 jq -r '.[] | select(.dest==".gitignore") | .content' <<<"$out" | grep -qx '.claude/worktrees/' && jq -r '.[] | select(.dest==".gitignore") | .content' <<<"$out" | grep -qx '.claude/settings.local.json' && ok "the .gitignore excludes Claude Code's worktrees and local settings, not all of .claude" || no ".gitignore lines"
-# the one mention: the two lines of the CI workflow that the release check of a GitHub repository reads (the release-checks comment and the run-name)
+# the two CI workflow lines the GitHub release check reads are the one mention
 jq -r '.[] | .content | select(. != null)' <<<"$out" | grep -viE '^(# qargi-release-checks: |run-name: .*qargi release PR )' | grep -qiE '(^|[^[:alnum:]])qargi([^[:alnum:]]|$)' && no "the scaffold mentions qargi" || ok "the scaffold carries no reference to qargi but the two lines of the release check"
 jq -r '.[].content' <<<"$out" | grep -q '{{[a-z_]*}}' && no "an unfilled placeholder remains" || ok "no declared placeholder is left"
-# the entry files: CLAUDE.md is the one import line, AGENTS.md holds the commands and rules every runtime reads, and every path they name exists
+# CLAUDE.md is the one import line; every path the entry files name exists
 doc() { jq -r --arg f "$2" '.[] | select(.dest == $f) | .content' <<<"$1"; }
 [ "$(jq -j '.[] | select(.dest == "CLAUDE.md") | .content' <<<"$out" | od -c)" = "$(printf '@AGENTS.md\n' | od -c)" ] && ok "CLAUDE.md is the one line @AGENTS.md" || no "CLAUDE.md: $(doc "$out" CLAUDE.md)"
 ag=$(doc "$out" AGENTS.md)
@@ -43,8 +43,7 @@ for f in json.loads(sys.stdin.read()):
     p = os.path.join(sys.argv[1], f["dest"])
     os.makedirs(os.path.dirname(p), exist_ok=True)
     open(p, "w").write(f["content"])' "$T/entry" <<<"$out"
-routes() { # DIR FILE...: each path FILE names that is missing in DIR, one per line (nothing when all exist). A path named is an @ import line,
-           # the target of a link (with its #anchor, which must be a heading of the target), or a name in backticks with a / or ending .md
+routes() { # DIR FILE...: prints each path a FILE names that is missing in DIR (@ import, link target with anchor, backticked name with / or .md)
   python3 -I - "$@" <<'EOF'
 import os, re, sys
 d = sys.argv[1]
@@ -75,7 +74,6 @@ $DA methodology files gitflow --param project=a --param nope=1 >/dev/null 2>&1 &
 $DA methodology files gitflow --param project=a --param "test_command=a
 b" >/dev/null 2>&1 && no "a multi-line command was accepted" || ok "a multi-line test command is refused"
 
-# declared gates: the scaffold names them where it names the test command; without gates it is as before
 GJ='[{"name":"lint","command":"make lint","tier":"feature"},{"name":"pack","command":["make","pack it"],"tier":"release"},{"name":"unit: fast","command":"make check","tier":"feature"}]'
 gout=$($DA methodology files gitflow --param project=acme --param test_command="make suite" --param "gates=$GJ" 2>&1)
 [ "$(doc "$gout" CLAUDE.md)" = "@AGENTS.md" ] && ok "gates: CLAUDE.md is still the import alone" || no "gates CLAUDE.md: $(doc "$gout" CLAUDE.md)"
@@ -87,7 +85,7 @@ done
 wfg=$(doc "$gout" .github/workflows/test.yml)
 [ "$(grep -c '^    name: ' <<<"$wfg")" = 3 ] && grep -qx "    name: 'unit: fast'" <<<"$wfg" && grep -qx '  gate1:' <<<"$wfg" && grep -qx '  gate3:' <<<"$wfg" && grep -qx "          make 'pack it'" <<<"$wfg" && ! grep -q 'run: make check' <<<"$wfg" && ! grep -qx '  test:' <<<"$wfg" \
   && ok "gates: the workflow has a job for each gate, named after it (a name with a colon is quoted)" || no "gates workflow: $wfg"
-# a feature-tier gate runs on every pull request; a release-tier gate only on release and hotfix branches (and by hand), as only a release runs it
+# a release-tier gate runs only on release and hotfix branches and by hand
 [ "$(grep -c '^    if: ' <<<"$wfg")" = 3 ] && [ "$(grep -c "^    if: \${{ 'feature' == 'feature' || startsWith(github.head_ref, 'release/') || startsWith(github.head_ref, 'hotfix/') || github.event_name == 'workflow_dispatch' }}\$" <<<"$wfg")" = 2 ] \
   && [ "$(grep -c "^    if: \${{ 'release' == 'feature' || startsWith(github.head_ref, 'release/') || startsWith(github.head_ref, 'hotfix/') || github.event_name == 'workflow_dispatch' }}\$" <<<"$wfg")" = 1 ] \
   && ok "gates: each job has a condition by tier (release tier only on release and hotfix branches)" || no "gates workflow conditions: $(grep -n 'if:' <<<"$wfg")"
@@ -102,7 +100,7 @@ doc "$gout" CONTRIBUTING.md | grep -q 'run in parallel, not in order; a job of a
   && ok "gates: CONTRIBUTING says CI runs the gates in parallel and the release tier only on release branches" || no "gates CONTRIBUTING lacks the CI clause"
 mkdir -p "$T/ci/.github/workflows"; doc "$gout" .github/workflows/test.yml > "$T/ci/.github/workflows/test.yml"; jq -n --argjson g "$GJ" '{gates: $g}' > "$T/ci/answers.json"
 [ -z "$(python3 lib/gates.py scan "$T/ci/answers.json" "$T/ci")" ] && ok "gates: the CI scan of release verify matches every job of the rendered workflow" || no "gates scan: $(python3 lib/gates.py scan "$T/ci/answers.json" "$T/ci")"
-# a name that needs a JSON escape (a quote, a backslash, a non-ASCII letter) is written so that the scan reads it back and matches the job
+# a name needing a JSON escape must still match the job when scanned back
 HG=$(jq -nc '[{name:"say \"hi\"",command:"true",tier:"feature"},{name:"a\\b",command:"true",tier:"feature"},{name:"tést ü",command:"true",tier:"release"},{name:"it'"'"'s",command:"true",tier:"feature"}]')
 hout=$($DA methodology files gitflow --param project=acme --param "gates=$HG" 2>&1)
 mkdir -p "$T/ci2/.github/workflows"; doc "$hout" .github/workflows/test.yml > "$T/ci2/.github/workflows/test.yml"; jq -n --argjson g "$HG" '{gates: $g}' > "$T/ci2/answers.json"
@@ -113,8 +111,7 @@ d = yaml.safe_load(open(sys.argv[1]).read())
 names = [j["name"] for j in d["jobs"].values()]
 sys.exit(0 if sorted(names) == sorted(g["name"] for g in json.loads(sys.argv[2])) else 1)' "$T/ci2/.github/workflows/test.yml" "$HG" && ok "gates: the YAML parser reads each hostile name back unchanged" || no "gates hostile names parse differently"
 fi
-# the release check of a GitHub repository reads two lines of the workflow (lib/release_pr.py): the rendered workflow has them, and the real reader
-# functions accept them for a successful run of a pull request into master and refuse a run that lacks a job
+# lib/release_pr.py's real reader functions must accept the rendered workflow
 cat > "$T/reader.py" <<'PYEOF'
 import base64, json, os, sys, yaml
 sys.path.insert(0, os.path.join(sys.argv[1], "lib"))
@@ -171,13 +168,13 @@ r=$(reader "$T/wf-gates.yml" 2>&1) && [ "$r" = 3 ] && grep -qx '# qargi-release-
   && ok "release check: with gates the list names each gate (the feature tier first, as the jobs are), and the reader accepts the run and refuses a run without one job" || no "release check with gates: $r"
 r=$(reader "$T/wf-hard.yml" 2>&1) && [ "$r" = 4 ] && [ "$(grep -c '^# qargi-release-checks: ' "$T/wf-hard.yml")" = 1 ] && LC_ALL=C grep '^# qargi-release-checks: ' "$T/wf-hard.yml" | LC_ALL=C grep -q '^[ -~]*$' \
   && ok "release check: names with a quote, a backslash, a non-ASCII letter and an apostrophe are one line of ASCII JSON that the reader reads back as the job names" || no "release check hard names: $r"
-# the most the reader reads: one page of 100 jobs, so 100 gates give a workflow it accepts and 101 are refused where the workflow is written
+# the reader reads one page of 100 jobs: 101 gates are refused at writing time
 G100=$(python3 -I -c 'import json; print(json.dumps([{"name": "g%d" % i, "command": "true", "tier": "feature"} for i in range(100)]))')
 G101=$(python3 -I -c 'import json; print(json.dumps([{"name": "g%d" % i, "command": "true", "tier": "feature"} for i in range(101)]))')
 w100=$($DA methodology files gitflow --param project=acme --param "gates=$G100" 2>&1) && wfile "$w100" "$T/wf-100.yml" && r=$(reader "$T/wf-100.yml" 2>&1) && [ "$r" = 100 ] \
   && ok "release check: 100 gates are 100 jobs, the most the reader reads" || no "release check 100 gates: $r"
 r=$($DA methodology files gitflow --param project=acme --param "gates=$G101" 2>&1) && no "101 gates were rendered" || { grep -q '101 gates; a workflow run of more than 100 jobs cannot be read' <<<"$r" && ok "release check: 101 gates are refused, the reader reads one page of 100 jobs" || no "101 gates: $r"; }
-# a backtick in a gate does not end the inline code of the markdown files: the span is fenced by a longer run of backticks
+
 BG=$(jq -nc '[{name:"a`b",command:"echo `date` ``x``",tier:"feature"},{name:"`edge`",command:"`cmd`",tier:"release"}]')
 bout=$($DA methodology files gitflow --param project=acme --param "gates=$BG" 2>&1)
 for f in README.md AGENTS.md CONTRIBUTING.md; do
@@ -192,7 +189,7 @@ nog=$($DA methodology files gitflow --param project=acme --param test_command="m
 for bad in 'nope' '{"name":"x"}' '[{"name":"x","command":"c","tier":"later"}]' '[{"name":"x","command":"c","tier":"feature"},{"name":"x","command":"d","tier":"release"}]'; do
   $DA methodology files gitflow --param project=acme --param "gates=$bad" >/dev/null 2>&1 && no "gates=$bad was accepted" || ok "gates=$bad is refused"
 done
-# a Unicode line break (U+2028, U+2029, U+0085) ends a line in YAML and in the markdown: refused in a gate name or command and in a parameter
+# U+2028, U+2029, U+0085 end a line in YAML and markdown: refused
 for esc in 2028 2029 0085; do
   lb=$(python3 -c "import sys; sys.stdout.write(chr(0x$esc))")
   gn="[{\"name\":\"n\\u$esc\",\"command\":\"c\",\"tier\":\"feature\"}]"; gc="[{\"name\":\"n\",\"command\":\"c\\u$esc\",\"tier\":\"feature\"}]"
@@ -204,7 +201,6 @@ $DA methodology deployment gitflow | grep -q "^github-release .*can be done for 
 $DA methodology deployment gitflow container-image | grep -q "Containerfile" && ok "an option's instructions are printed" || no "instructions"
 $DA methodology deployment gitflow nosuch >/dev/null 2>&1 && no "an unknown option answered" || ok "an unknown deployment option is refused"
 
-# your own
 M=$T/c/methodologies/lean; mkdir -p "$M/scaffold"
 jq '.name="lean" | .scaffold=[{"src":"README.md","dest":"README.md"}]' methodologies/gitflow/methodology.json > "$M/methodology.json"
 cp methodologies/gitflow/scaffold/README.md "$M/scaffold/README.md"

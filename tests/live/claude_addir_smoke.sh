@@ -1,13 +1,5 @@
 #!/usr/bin/env bash
-# LIVE smoke test, opt-in, NOT part of tests/run.sh: does a real Claude Code session load a skill from the directory
-# that `qargi packs apply --target claude-code` renders, through --add-dir?
-#
-#   QARGI_LIVE=1 tests/live/claude_addir_smoke.sh
-#
-# COST: one small model call (claude -p --model haiku --max-turns 3), a few cents at most. It needs the real
-# `claude` binary, logged in. It uses a temporary QARGI_CONF and QARGI_STATE in a temporary directory and a scratch
-# working directory; qargi never reads or writes the real ~/.qargi or ~/.claude (the claude binary itself uses the
-# caller's login and keeps its own session record, as any claude run does).
+# LIVE, opt-in: does a real Claude Code session load a skill from the render through --add-dir? One small model call, a few cents.
 set -u
 if [ "${QARGI_LIVE:-}" != 1 ]; then
   echo "refusing to run: this test makes one real (small, paid) model call. Set QARGI_LIVE=1 to run it." >&2

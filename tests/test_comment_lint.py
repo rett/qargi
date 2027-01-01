@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The comments of the shell and Python files stay within the caps of tests/comment_lint.py or the numbers of tests/comment-budget.txt, and those
 numbers only shrink; then the lint on texts of its own. Offline. Run: python3 tests/test_comment_lint.py"""
-import hermetic  # noqa: F401  (first: scrubs the caller's environment)
+import hermetic  # first: scrubs the caller's environment
 import os, subprocess, tempfile, unittest
 
 import comment_lint as L
@@ -69,7 +69,7 @@ class Shrinks(unittest.TestCase):
         self.assertEqual(self.commit("a long=5\nb long=1\n"), ["b: long none -> 1"])
         self.assertEqual(self.commit("a long=6\n"), ["a: long 5 -> 6"])
         git(self.root, "checkout", "-q", "develop")
-        for _ in range(2):                                              # the second push has the rise in the one before it
+        for _ in range(2):  # the second push has the rise in the one before it
             self.assertEqual(self.commit("a long=6\n", push=True), ["a: long 5 -> 6"])
 
 

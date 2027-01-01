@@ -1,8 +1,6 @@
 #!/usr/bin/env python3
-"""When a case that needs the owner's signature tools may be skipped (tests/owner_sig_harness.py unusable(), tests/fixtures.sh owner_tools): only where the product
-itself refuses the tools and uid 0 is not mapped. On a normal host, and always on CI, not one of these cases is skipped.
-Offline. Run: python3 tests/test_owner_tools_skip.py"""
-import hermetic  # noqa: F401  (first: scrubs the caller's environment)
+"""When a case needing the owner's signature tools may be skipped: only where the product refuses them and uid 0 is unmapped."""
+import hermetic  # first: scrubs the caller's environment
 import glob
 import importlib
 import os
@@ -12,11 +10,11 @@ import sys
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-import owner_sig_harness as H  # noqa: E402
+import owner_sig_harness as H
 
 HARNESS = os.path.join(HERE, "owner_sig_harness.py")
 CI = os.environ.get("CI") == "true" or os.environ.get("GITHUB_ACTIONS") == "true"
-NORMAL = H.owner_uid_mapped()                                 # uid 0 is a uid here, as on every host outside a user namespace
+NORMAL = H.owner_uid_mapped()
 
 
 def refuses(code):

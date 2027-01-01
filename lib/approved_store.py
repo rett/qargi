@@ -1,13 +1,11 @@
 #!/usr/bin/env python3
-"""The store of what qargi last accepted of a project's answer, kept in the lead's state apart from the answers, so that an edit of the answers file is never
-taken for an acceptance: one JSON file {"version": 1, "projects": {NAME: ENTRY}}, mode 600, replaced whole under a lock beside it (FILE.lock).
-Used by lib/suite_env.py (verify.environment, STATE/verify-env.json) and lib/owned_approval.py (runs.owned_refs, STATE/approved/owned-refs.json); what an
-entry holds is theirs. A file that cannot be read is Damaged, never "no entry". Standard library only; no command line."""
+"""What qargi last accepted of a project's answer, kept apart from the answers so that an edit of the answers file is never taken for an acceptance.
+One JSON file {"version": 1, "projects": {NAME: ENTRY}}, mode 600, replaced whole under FILE.lock. A file that cannot be read is Damaged, never "no entry"."""
 import fcntl, json, os, tempfile
 
 
 class Damaged(Exception):
-    """The file is there and cannot be read as a store: the text says which and why."""
+    pass
 
 
 def _bad(path, what, why):
@@ -15,13 +13,13 @@ def _bad(path, what, why):
 
 
 def load(path, what):
-    """The whole store at PATH (an empty one when there is no file); WHAT names it in the text of Damaged."""
+    """WHAT names the store in the text of Damaged."""
     try:
         with open(path) as f:
             data = json.load(f)
     except FileNotFoundError:
         return {"version": 1, "projects": {}}
-    except Exception as e:      # not only OSError and ValueError: a deeply nested file raises RecursionError, and any load failure is a damaged file, never "no entry"
+    except Exception as e:      # not only OSError and ValueError: a deeply nested file raises RecursionError
         raise _bad(path, what, e) from e
     if not isinstance(data, dict) or not isinstance(data.get("projects"), dict):
         raise _bad(path, what, 'it has no "projects" object')
@@ -29,7 +27,7 @@ def load(path, what):
 
 
 def get(path, name, what):
-    """The entry of project NAME, or None when it has none. An entry that is not an object (null included) is a damaged file, never "no entry"."""
+    """None when there is no entry; one that is not an object (null included) is Damaged."""
     projects = load(path, what)["projects"]
     if name not in projects:
         return None
@@ -39,8 +37,7 @@ def get(path, name, what):
 
 
 def update(path, name, entry, what):
-    """Store ENTRY as the one of project NAME, or remove NAME's when ENTRY is None; True when the file was changed (removing an entry that is not there leaves
-    it untouched). Written to a temporary file in the same directory (mode 600) and renamed, under an exclusive lock, so two writers do not lose each other's entry."""
+    """ENTRY None removes. True when the file was written, the same ENTRY again included."""
     if entry is None and not os.path.exists(path):
         return False
     d = os.path.dirname(path)

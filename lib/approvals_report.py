@@ -1,13 +1,7 @@
 #!/usr/bin/env python3
-"""What was asked of the owner and what was not, counted from the audit log. Read only: it writes nothing, and it never prints the owner's words nor a hash of them.
-
-  approvals_report.py approvals [--days N] [--project P] [--json]    qargi report approvals
-  approvals_report.py status PROJECT                                 the lines `rules` and `no words` of qargi lead status
-
-The audit log ($QARGI_STATE/audit.log) has one JSON object a line: ts, verb, detail, asked, approved. The words of a line are `approved`, else `asked`. The log is a
-record that whoever writes it, or imports an archive, can add to: the counts are no proof of consent, and no verb decides from them.
-
-docs/flow/owner-rules.md says what each count means. Exit status: 0, also with no log; 1 when the log cannot be read; 2 usage; 70 a document that breaks its kind."""
+"""What was asked of the owner and what was not, counted from the audit log: approvals_report.py approvals [--days N] [--project P] [--json] | status PROJECT.
+Read only; it never prints the owner's words nor a hash of them. The log can be written by anyone: the counts prove no consent and no verb decides from them.
+Exit status: 0, also with no log; 1 when the log cannot be read; 2 usage; 70 a document that breaks its kind."""
 import argparse
 import calendar
 import glob
@@ -19,9 +13,9 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import approvals  # noqa: E402
-import history as H  # noqa: E402
-import paths  # noqa: E402
+import approvals
+import history as H
+import paths
 
 KIND = "qargi-report-approvals"
 DAYS, MAX_DAYS = 30, 3650
@@ -29,7 +23,7 @@ ONE_CALL = 60                         # seconds: the lines of one call carry the
 MANY = 5                              # repeats that make a verb a candidate, when they are at least half of its lines with words
 TAIL = 4 << 20
 NAMED = 5
-STATUS_DAYS = 7                       # when no start of a session is recorded
+STATUS_DAYS = 7
 VERB = re.compile(r"[A-Za-z][A-Za-z0-9:._-]{0,79}")
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/-]{0,99}")
 TIME = re.compile(r"(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d):(\d\d)Z")
@@ -47,7 +41,7 @@ NOT_MEASURED = (
 
 
 class Unread(Exception):
-    """The log cannot be read; the text says why."""
+    pass
 
 
 def stamp(text):
@@ -63,8 +57,7 @@ def utc(seconds):
 
 
 def lines_of(path, tail=None):
-    """(number, bytes) of each line that is not blank. With tail only the whole lines of the last TAIL bytes, after a first item (0, whether something was left out).
-    No file is no line. Raises Unread."""
+    """With tail, a first item (0, whether something was left out) and only the whole lines of the last TAIL bytes. No file is no line. Raises Unread."""
     try:
         fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOCTTY | os.O_CLOEXEC)
     except FileNotFoundError:
@@ -102,7 +95,6 @@ def lines_of(path, tail=None):
 
 
 def parse(raw):
-    """The object of an audit line with `at` (seconds since the epoch), or None for a damaged one."""
     try:
         doc = json.loads(raw.decode("utf-8"))
     except (ValueError, RecursionError):
@@ -127,13 +119,12 @@ def project_of(doc):
 
 
 def worded(doc):
-    """Whether the owner's words began or completed the finish of the line: a completion by the plan token alone has none of its own."""
+    """A completion by the plan token alone has no words of its own."""
     end = END.search(doc.get("detail", ""))
     return bool(words_of(doc)) or bool(end and (end[1] or "").startswith("begun "))
 
 
 def fact(doc, name):
-    """The word after NAME in the line of a finish (`P FEATURE merge SHA ... suite-run ID ...`), or None."""
     text = doc.get("detail", "")
     end, detail = END.search(text), text.split()
     if not end or (end[1] or "").startswith("with ") != bool(words_of(doc)) or name not in detail[2:-1]:
@@ -143,7 +134,6 @@ def fact(doc, name):
 
 
 def why(finishes):
-    """The field `asked` of the kind."""
     of = [f for f in finishes if worded(f)]
     unmet = [(fact(f, "unmet") or "").split(",") for f in of]
     ids = [i for u in unmet for i in u if i not in ("", "none")]
@@ -156,7 +146,7 @@ FINISH_LINES = ("feature:finish", "feature:finish-begin", "feature:finish-droppe
 
 
 class Finishes:
-    """done: the lines of the finishes; open: {(project, feature): begin line} of those not completed. take() wants them in order and says whether a line is a finish."""
+    """take() wants the lines in order and says whether a line is a finish."""
 
     def __init__(self):
         self.done, self.open, self.merges = [], {}, set()
@@ -179,7 +169,6 @@ class Finishes:
 
 
 def waited(finishes, project, state):
-    """(the seconds from the passing suite run to each finish, how many have none that can be told)"""
     try:
         entries = [e for e in H.read(project, state, warn=False)[0] if e["entry_kind"] == "suite" and e.get("result") == "pass" and e.get("verb") == "feature verify"] if project else []
     except (H.HistoryError, OSError):
@@ -315,7 +304,6 @@ def text(d):
 
 
 def last_start(project, state, now):
-    """(since when, what that time is): the last time the start hook gave a session of the project the owner's rules, else STATUS_DAYS days."""
     try:
         with open(os.path.join(state, "rules-delivered", project + ".json"), encoding="utf-8") as f:
             at = stamp(json.load(f)["at"])
@@ -345,7 +333,7 @@ def status(project, state=None, now=None):
     out = []
     try:
         out.append(("rules", rules_line(project)))
-    except Exception:  # noqa: BLE001
+    except Exception:
         out.append(("rules", "they could not be read (qargi prefs show --project %s): ask before every operation that changes something others use" % project))
     since, what = last_start(project, state, now)
     fin, upgrades, damaged, cut, said = Finishes(), [], 0, [], []

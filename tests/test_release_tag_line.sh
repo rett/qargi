@@ -1,9 +1,5 @@
 #!/usr/bin/env bash
-# The tag lines of release plan (the cut), release finish (its plan) and release status: shown only. A tag still to be made reads unsigned (release.tag_sign
-# off), signed by the owner with the keys this host's owner signers file lists, or no key in use on this host; an existing tag reads what its signature is here
-# (lib/release_sign.py tag-state on the id the ref holds), then the setting. The plan tokens are the same whatever the line says, and publish refuses as before.
-# Offline, no origin. The owner's key is a software test key; a python3 first on PATH gives lib/release_sign.py's signing-state, tag-state and verify-tag the
-# scratch trust root by function argument (no variable of qargi relocates anything); with $T/broken the two helpers fail. Run: tests/test_release_tag_line.sh
+# The tag lines of release plan, finish and status (shown only; plan tokens unchanged). Run: tests/test_release_tag_line.sh
 set -u
 cd "$(dirname "$0")/.." || exit 1
 # shellcheck source=hermetic.sh
@@ -59,7 +55,7 @@ setup() { local log; log=$("$@" 2>&1) || { no "(setup) $*: rc=$? $log"; exit 1; 
 apply_plan() { local t; t=$(REL "$@" 2>&1 | tok); [ -n "$t" ] && REL "$@" --plan "$t" --approved go; }
 signers() { case $1 in kept) cp -p "$T/kept/signers" "$SG";; none) rm -f "$SG";; *) printf '%s\n' "$1" > "$SG";; esac; }
 retag() { git -C "$R" update-ref -d refs/tags/0.2.0; git -C "$R" "$@" >/dev/null 2>&1 || no "(setup) $*"; O=$(git -C "$R" rev-parse refs/tags/0.2.0); }
-# is LABEL TEXT WANT: the lines of TEXT that begin with tag: or tag_sign: (white space or warning: before it) are exactly the one line WANT
+# is LABEL TEXT WANT: the tag: and tag_sign: lines of TEXT are exactly the one line WANT
 is() { local got; got=$(grep -E '^( *|warning: )(tag|tag_sign): ' <<<"$2"); if [ "$got" = "$3" ]; then ok "$1"; else no "$1: got [$got] want [$3]"; fi; }
 status_is() { is "$1" "$(REL status 0.2.0 2>&1)" "$2"; }
 tool_status_is() { ! owner_tools "$1" || status_is "$@"; }
@@ -68,7 +64,6 @@ CUT=(plan 0.2.0 --date 2026-01-02); C3=(plan 0.3.0 --date 2026-01-03 --allow-emp
 UNSIGNED="tag: unsigned: release.tag_sign is not true for app, so finish makes an annotated tag with no signature"
 OFF="(release.tag_sign is not true for app)"
 
-# --- release.tag_sign off: the cut plan, the finish plan, and the tag that finish makes
 setup REL verify 0.2.0
 is "the plan of the cut says once that the tag will be unsigned, below the finish step" "$(REL "${CUT[@]}" 2>&1)" "   $UNSIGNED"
 setup apply_plan start 0.2.0 --date 2026-01-02; setup REL verify 0.2.0
@@ -81,7 +76,6 @@ tool_status_is "status: the tag finish made is unsigned, then the setting" "tag_
 retag tag 0.2.0 "$C"
 tool_status_is "status: a lightweight tag is unsigned" "tag_sign: the tag 0.2.0 (${O:0:12}) is unsigned: a lightweight tag (no tag object, so no signature) $OFF"
 
-# --- release.tag_sign off, and a tag the owner signed (while it was on): the state is read from the tag object the ref holds, never from the commit it peels to
 retag -c gpg.format=ssh -c user.signingkey="$T/keys/owner.plain" tag -s -m 0.2.0 0.2.0 "$C"
 P="tag_sign: the tag 0.2.0 (${O:0:12})"
 NOFILE="no key in use on this host ([signers-missing] no owner signers file: neither $T/root/etc/qargi/owner_signers nor $SG)"
@@ -102,7 +96,7 @@ status_is "status: a tag that points at no commit is not checked" "tag_sign: the
 out=$(REL status 0.2.0 2>&1); ! grep -qE '^(error|fatal): |expected commit type' <<<"$out" && ok "status: git's own error for that tag is not shown" || no "git's error reaches the user: $out"
 answers '.release = {tag_sign: true}'
 status_is "the same with tag_sign on" "warning: tag_sign: the tag 0.2.0 ($O) is not the owner's signed tag: it points at no commit; assets, sign, site and publish refuse it"
-# --- an object that git cannot read is said to be that, with git's own reason: never a tag that is not there, or one that points at no commit
+
 loose() { printf '%s/%s' "${1:0:2}" "${1:2}"; }
 NC=$(git -C "$R" commit-tree -m 'only the tag has it' -p "$C" "$C^{tree}"); OBJ=$R/.git/objects
 SIGNS='.release = {sign: {key: "/nonexistent/key"}, assets: ["VERSION"]}'
@@ -137,7 +131,6 @@ cp "$T/kept/ref" "$R/.git/refs/tags/0.2.0"
 answers 'del(.release)'; retag -c gpg.format=ssh -c user.signingkey="$T/keys/owner.plain" tag -s -m 0.2.0 0.2.0 "$C"; P="tag_sign: the tag 0.2.0 (${O:0:12})"
 : > "$T/broken"; status_is "status: a helper that fails is not checked, never one of the states" "$P is not checked: the helper gave no answer $OFF"; rm "$T/broken"
 
-# --- release.tag_sign on, the same tag: a host with no key in use cannot check it, and the verbs refuse it as before
 answers '.release = {tag_sign: true}'; signers none
 W="warning: tag_sign: the tag 0.2.0 ($O)" E="; assets, sign, site and publish refuse it"
 status_is "status, tag_sign on, no owner signers file: cannot be checked here" "$W cannot be checked here: $NOFILE$E"
@@ -153,7 +146,6 @@ fi
 retag tag -a -m 0.2.0 0.2.0 "$C"; signers none; W="warning: tag_sign: the tag 0.2.0 ($O)"
 tool_status_is "an unsigned tag needs no key to be told: it is not the owner's signed tag" "$W is not the owner's signed tag: [annotated] an annotated tag with no signature$E"
 
-# --- release.tag_sign on: the plans of the next release, with the keys of this host; the tokens do not depend on them
 signers kept; setup REL verify 0.3.0
 cut_tag() { grep '^   tag: ' <<<"$1"; }
 S="   tag: signed by the owner (release.tag_sign, principal owner@test.invalid)"
@@ -170,7 +162,7 @@ grep -qF "$S, but no key in use on this host ([no-key-accepted] this host's owne
 is "a helper that fails: not checked, and the plan goes on" "$out" "$S; whether an owner key is in use on this host is not checked (the helper gave no answer)"
 answers '.owner.signing = "request"'; signers none; out=$(REL "${C3[@]}" 2>&1); answers 'del(.owner.signing)'
 grep -qF ": release sign-tag --signature and the push" <<<"$(cut_tag "$out")" && ! grep -q -- '--key' <<<"$out" && ok "with owner.signing request the line names no key on this host" || no "owner.signing request: $(cut_tag "$out")"
-# the owner answers: text that is not printable ASCII is filtered; with one missing sign-tag refuses, so no line says that the tag will be signed
+
 keep() { cp "$T/c/projects/app.json" "$T/kept/app.json"; }; back() { cp "$T/kept/app.json" "$T/c/projects/app.json"; }
 ODD=$'own\e[31mer\u202e@test.invalid' ODDA=$'ssh:app\e[2J-owner'
 odd() { jq --arg p "$ODD" --arg a "$ODDA" '.owner.principal = $p | .owner.application = $a' "$T/c/projects/app.json" > "$T/a.tmp" && mv "$T/a.tmp" "$T/c/projects/app.json"; }

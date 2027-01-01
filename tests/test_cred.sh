@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
-# Private-repository credentials: validation, and that the token never reaches an argument,
-# the tracker or the audit log. Uses a fake `ant` on PATH. Run: tests/test_cred.sh
+# Private-repository credentials: the token never reaches an argument, the tracker or the audit log. Run: tests/test_cred.sh
 set -u
 cd "$(dirname "$0")/.." || exit 1
 # shellcheck source=hermetic.sh
@@ -14,14 +13,12 @@ printf '%s\n' "$TOKEN" > "$T/secrets/tok"; chmod 600 "$T/secrets/tok"
 mk() { jq -n --arg f "$1" '{schema:1,project:"demo",repo:{url:"https://github.com/example/demo",path:"",credential_file:$f,long_lived:["main"]},
   roles:{build:{base:"@dispatcher",push:{mode:"none"},model:"claude-sonnet-5-5",effort:"high",apt:[],skills:[]}},memory:{memory_store:"",reference_store:""},budget_cents:1500}'; }
 
-# --- validation
 mk "$T/secrets/tok" > "$T/a.json"; ./bin/qargi project validate "$T/a.json" >/dev/null 2>&1 && ok "a private 600 file outside any repo is accepted" || no "valid credential file"
 chmod 644 "$T/secrets/tok"; ./bin/qargi project validate "$T/a.json" >/dev/null 2>&1 && no "world-readable file accepted" || ok "a world-readable credential file is refused"; chmod 600 "$T/secrets/tok"
 git init -q "$T/repo"; cp "$T/secrets/tok" "$T/repo/tok"; chmod 600 "$T/repo/tok"; mk "$T/repo/tok" > "$T/b.json"
 ./bin/qargi project validate "$T/b.json" >/dev/null 2>&1 && no "file inside a repo accepted" || ok "a credential file inside a git repository is refused"
 mk "$T/secrets/missing" > "$T/c.json"; ./bin/qargi project validate "$T/c.json" >/dev/null 2>&1 && no "missing file accepted" || ok "a missing credential file is refused"
 
-# --- a session with the repository mounted, with a fake ant
 cat > "$T/bin/ant" <<FAKE
 #!/usr/bin/env bash
 echo "\$*" >> "$T/argv.log"
@@ -45,7 +42,6 @@ grep -rq "$TOKEN" "$T/s" && no "THE TOKEN IS IN THE STATE DIRECTORY (tracker or 
 grep -q "credential file tok" "$T/s/audit.log" && ok "the audit log names the credential file, not its content" || no "audit entry missing"
 QARGI_DRY_RUN=1 ./bin/qargi start demo-build --asked "test" 2>/dev/null | grep -q "$TOKEN" && no "the dry run printed the token" || ok "the dry run masks the token"
 
-# --- the askpass helper of git_auth_env: prints the token for git and leaves no file in the temporary directory
 mkdir -p "$T/tmp"
 out=$(TMPDIR=$T/tmp bash -c '. lib/lib.sh; ( git_auth_env "$1"; "$GIT_ASKPASS" "Password for x:" )' _ "$T/secrets/tok" 2>&1)
 [ "$out" = "$TOKEN" ] && ok "git_auth_env: the helper prints the token from the credential file" || no "askpass output: $out"

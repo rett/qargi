@@ -1,8 +1,5 @@
 #!/usr/bin/env python3
-"""The parts of a whole-suite run on another host that decide without running anything (lib/suite_remote.py): the digest of the code, the comparison of two doctor
-results, why a run ended, the document and its bounds, a record against the text that was signed, and the skip reports; and for the host that asks, what is sent and which
-answers it reads. The verbs themselves: tests/test_suite_serve.sh and tests/test_suite_on.sh.
-Run: python3 tests/test_suite_remote.py"""
+"""The deciding parts of a whole-suite run on another host (lib/suite_remote.py). Run: python3 tests/test_suite_remote.py"""
 import copy
 import hashlib
 import json
@@ -14,12 +11,12 @@ import tempfile
 import unittest
 from unittest import mock
 
-import hermetic  # noqa: F401  (a scratch HOME and no live data)
+import hermetic  # a scratch HOME and no live data
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "lib"))
-import marshal_sign as S  # noqa: E402
-import suite_remote as R  # noqa: E402
+import marshal_sign as S
+import suite_remote as R
 
 OID = "1" * 40
 NONCE = "a" * 32
@@ -54,7 +51,7 @@ class CodeDigest(Scratch):
 
     def test_what_does_not_change_it(self):
         self.write("lib/__pycache__/a.pyc", "x")
-        self.write("lib/__pycache__/a.pyc.139", "x")     # what a write that was cut off leaves
+        self.write("lib/__pycache__/a.pyc.139", "x")     # what a cut-off write leaves
         self.write("lib/a.pyc", "x")
         self.write("docs/x.md", "y")
         os.utime(self.path("lib/a.py"), (1, 1))
@@ -209,7 +206,7 @@ class Skips(unittest.TestCase):
 
     def test_a_line_that_ran_here(self):
         self.case(["a", "x"], ["a"], "extra", ["x"])
-        self.case(["a", "a"], ["a", "b"], "extra", ["a"], ["b"])              # twice there and once here
+        self.case(["a", "a"], ["a", "b"], "extra", ["a"], ["b"])
         self.case(["a"], [], "extra", ["a"])
 
     def test_a_report_that_lost_its_lines(self):
@@ -289,7 +286,7 @@ class Sent(Scratch):
         self.assertEqual(got["refs"], {"refs/remotes/origin/develop": None, "refs/remotes/origin/master": self.first, "refs/tags/light": self.head,
                                        "refs/tags/v1": self.git("rev-parse", "v1"), "refs/tags/tree": self.git("rev-parse", "HEAD^{tree}")})
         self.assertEqual((got["commit"], got["tree"]), (self.head, self.git("rev-parse", "HEAD^{tree}")))
-        self.assertEqual(sorted(got["candidates"]), sorted([self.head, self.develop, self.first]))      # each once, and commits only
+        self.assertEqual(sorted(got["candidates"]), sorted([self.head, self.develop, self.first]))
         self.assertEqual(got["candidates"][0], self.head)
 
     def test_the_candidates_are_bounded(self):
@@ -314,7 +311,7 @@ class Sent(Scratch):
     def test_no_bundle_when_nothing_is_lacking(self):
         self.assertEqual(self.pack([self.head]), {"ok": True, "commits": 0, "bundle": None})
         self.assertFalse(os.path.exists(self.path("b")))
-        self.git("tag", "-a", "-m", "v", "v1")                               # but for a tag object there is one
+        self.git("tag", "-a", "-m", "v", "v1")
         self.assertIsNotNone(self.pack([self.head], {"refs/tags/v1": self.git("rev-parse", "v1")})["bundle"])
 
     def test_a_branch_that_moved_is_not_sent(self):

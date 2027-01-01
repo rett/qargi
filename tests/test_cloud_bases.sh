@@ -1,9 +1,6 @@
 #!/usr/bin/env bash
-# The two cloud bases (worker: write class, reviewer: read-only class) and the safety rules around them: the class of an
-# instance name comes from the bases in lib/model-defaults.json and fails closed (an unknown class is read-only, never write);
-# a read-only or coordinator class has the edit and write tools off in the cloud; worker and reviewer are reserved names no
-# role may take; the read-only barrier guard fires for <project>-reviewer; provision plan renders both bases (tools, role-neutral
-# system, full model object, skills of the class) and leaves the role instances as they were. Hermetic, offline. Run: tests/test_cloud_bases.sh
+# The two cloud bases (worker: write class, reviewer: read-only class) and the safety rules around them. Offline, a fake ant.
+# Run: tests/test_cloud_bases.sh
 set -u
 cd "$(dirname "$0")/.." || exit 1
 # shellcheck source=hermetic.sh
@@ -16,7 +13,6 @@ export HOME=$T/home QARGI_CONF=$T/c QARGI_STATE=$T/s FAKE=$T/fake
 unset QARGI_PROJECT
 mkdir -p "$HOME" "$T/c/projects" "$T/s" "$T/bin" "$FAKE"
 
-# the ant fake: logs its calls, logged in, answers a deployment run with a session id, a deployment and its agent as provision reads them back, everything else with nothing
 cat > "$T/bin/ant" <<'EOS'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "$FAKE/ant.log"
@@ -25,6 +21,11 @@ case $1 in
       run) echo '{"session_id":"sesn_1"}';;
       retrieve) echo '{"id":"depl_P","archived_at":null,"agent":{"id":"agent_P","version":1},"budget":{"max_list_cost":{"amount":"500"}}}';;
       *) echo '{}';;
+    esac;;
+  beta:environments) case ${2:-} in
+      list) [ ! -e "$FAKE/env-list-fails" ] || exit 1; cat "$FAKE/envs" 2>/dev/null;;
+      retrieve) [ -e "$FAKE/env-reads" ] || exit 1; echo '{"config":{"packages":{"apt":["not-in-the-plan"]}}}';;
+      update) exit 1;;
     esac;;
   beta:agents) echo '{"id":"agent_P","version":1,"model":{"id":"a-model"}}';;
   beta:sessions) echo '{"status":"idle","budget":{"max_list_cost":{"amount":"500"}}}';;
@@ -35,7 +36,6 @@ exit 0
 EOS
 chmod 755 "$T/bin/ant"; export PATH=$T/bin:$PATH
 
-# roles of yours: one read-only, one write, one with a class the guard does not know
 mkdir -p "$T/c/roles/audit" "$T/c/roles/probe" "$T/c/roles/odd"
 printf '{"class":"read-only"}\n' > "$T/c/roles/audit/role.json"; printf '# Role: audit\n\nList the dependencies.\n' > "$T/c/roles/audit/ROLE.md"
 printf '{"class":"write"}\n' > "$T/c/roles/probe/role.json"; printf '# Role: probe\n\nTry things.\n' > "$T/c/roles/probe/ROLE.md"
@@ -43,7 +43,6 @@ printf '{"class":"sudo"}\n' > "$T/c/roles/odd/role.json"; printf '# Role: odd\n\
 
 . lib/lib.sh
 
-# --- the class of an instance name
 cls() { instance_class "$1" 2>/dev/null; }
 [ "$(cls worker)" = write ] && ok "the worker base is write" || no "worker: $(cls worker)"
 [ "$(cls reviewer)" = read-only ] && ok "the reviewer base is read-only" || no "reviewer: $(cls reviewer)"
@@ -54,12 +53,11 @@ cls() { instance_class "$1" 2>/dev/null; }
 [ "$(cls nosuch)" = read-only ] && ok "an unknown name fails closed: read-only" || no "nosuch: '$(cls nosuch)'"
 [ "$(cls odd)" = read-only ] && ok "a role with an unknown class fails closed: read-only" || no "odd: '$(cls odd)'"
 [ "$(cls '')" = read-only ] && ok "an empty name fails closed: read-only" || no "empty: '$(cls '')'"
-# a defaults table that cannot be read must not turn a base into write
+
 ( _QARGI_DEFAULTS=$T/missing.json; [ "$(instance_class reviewer 2>/dev/null)" = read-only ] ) && ok "a base class that cannot be read is read-only" || no "unreadable defaults"
-# the old helper is unchanged: it fails for a name it does not know
+
 role_class worker >/dev/null 2>&1 && no "role_class answered for a base name" || ok "role_class itself still fails for a base name (callers use instance_class)"
 
-# --- the tools off in the cloud
 off() { tools_off "$1" "${2:-}"; }
 has() { case " $1 " in *" $2 "*) return 0;; esac; return 1; }
 o=$(off reviewer); has "$o" edit && has "$o" write && has "$o" web_search && has "$o" web_fetch && ok "reviewer: web_search web_fetch edit write off" || no "reviewer off: $o"
@@ -74,7 +72,6 @@ P=$T/proj.json
 jq -n '{roles: {reviewer: {tools_off: ["web_search"]}, worker: {tools_off: ["bash"]}, review: {tools_off: []}}}' > "$P"
 [ "$(off reviewer "$P")" = web_search ] && [ "$(off worker "$P")" = bash ] && [ "$(off review "$P")" = "" ] && ok "an explicit roles.<role>.tools_off still overrides the default" || no "override: $(off reviewer "$P")|$(off worker "$P")|$(off review "$P")"
 
-# --- the names are reserved
 mkdir -p "$T/c/roles/worker" "$T/c/roles/reviewer"
 for n in worker reviewer; do printf '{"class":"write"}\n' > "$T/c/roles/$n/role.json"; echo "# Role: $n (squatter)" > "$T/c/roles/$n/ROLE.md"; done
 $DA role list | grep -qE "^(worker|reviewer) " && no "a base name was listed as a role" || ok "worker and reviewer directories are not roles"
@@ -87,11 +84,11 @@ BS=$PWD/provision/templates/base-system.md
 grep -qiE 'do not write|never write|no memor' "$BS" && [ "$(wc -l < "$BS")" -le 20 ] && ok "the fallback is short and forbids memory writes" || no "fallback shape"
 rm -rf "$T/c/roles/worker" "$T/c/roles/reviewer"
 
-# --- the barrier guard fires for <project>-reviewer (claude has no read-only barrier on cloud)
+# claude-platform has no read-only barrier
 refused() { # name rc output project
   [ "$2" = 2 ] && grep -q "qargi provider accept claude-platform --surface cloud --no-barrier --project $4 --asked" <<<"$3" && ok "$1" || no "$1 (rc=$2: $3)"
 }
-# delta names its provider (there is no default one to fall back to when a project has none)
+# there is no default provider: delta names its own
 jq -n '{schema:1,project:"delta",repo:{url:"https://github.com/example/delta",long_lived:["main"]},roles:{build:{base:"main",push:{mode:"none"}},review:{base:"main",push:{mode:"none"}}},models:{provider:{local:"claude-code",cloud:"claude-platform"}},memory:{},budget_cents:500}' > "$T/c/projects/delta.json"
 out=$($DA provision plan --project delta --role reviewer 2>&1); rc=$?
 refused "provision plan: the reviewer base is refused where cloud has no barrier" "$rc" "$out" delta
@@ -112,7 +109,6 @@ out=$($DA send gamma-reviewer "review it" --label rv --new --asked "review it" 2
 refused "send --new: the reviewer base is refused too" "$rc" "$out" gamma
 grep -q 'deployments run' "$FAKE/ant.log" && no "a session was created" || ok "and no session was created"
 
-# --- provisioning a base when the project has stored answers (roles build and write; no roles.worker, no roles.reviewer)
 PD=$T/s/provision
 : > "$FAKE/ant.log"
 out=$($DA provision plan --project gamma --role reviewer 2>&1); rc=$?
@@ -127,9 +123,9 @@ $DA provider accept claude-platform --surface cloud --no-barrier --project gamma
 : > "$FAKE/ant.log"
 $DA start gamma-reviewer --asked "start the review" >/dev/null 2>&1; grep -q 'deployments run --deployment-id depl_R' "$FAKE/ant.log" && ok "after the project accepts, the reviewer base starts" || no "reviewer start after accept"
 
-# --- the legacy role instances render exactly as before (golden: the front matter, the system and the deployment)
-front() { awk 'f&&/^---$/{exit} /^---$/{f=1;next} f' "$1"; }                 # the agent's front matter
-system_of() { sed '1,/^---$/d' "$1" | sed '1{/^$/d}'; }          # everything after it
+# golden: the front matter, the system and the deployment of an instance of one role
+front() { awk 'f&&/^---$/{exit} /^---$/{f=1;next} f' "$1"; }
+system_of() { sed '1,/^---$/d' "$1" | sed '1{/^$/d}'; }
 A=$PD/gamma-build/agents/gamma-build
 $DA provision plan --project gamma --role build >/dev/null 2>&1 || no "plan gamma-build"
 want='name: gamma-build
@@ -175,7 +171,7 @@ skills:
   - {type: anthropic, skill_id: pdf, version: latest}' ] && ok "legacy gamma-write: model, effort and skills are unchanged" || no "legacy gamma-write front matter"
 $DA provision plan gamma-build 2>&1 | grep -q '^plan token: [0-9a-f]\{12\}' && ok "legacy plans still print a plan token" || no "legacy plan token"
 
-# --- skills of the classes: one skill linked to each ability, so the union can be told from one role's
+# one skill linked to each ability, so the union can be told from one role's
 sealit() { local t; t=$($DA skill seal "$1" | sed -n 's/^plan token: \([0-9a-f]*\).*/\1/p'); $DA skill seal "$1" --plan "$t" --approved test >/dev/null; }
 for pair in sk-build:build sk-write:write sk-review:review sk-audit:audit; do
   n=${pair%%:*}; r=${pair##*:}
@@ -183,11 +179,10 @@ for pair in sk-build:build sk-write:write sk-review:review sk-audit:audit; do
   $DA skill link "$n" --scope user-role --role "$r" >/dev/null 2>&1 || no "link $n"
 done
 
-# --- <project>-worker: write class, with the web tools off only
 BAL=$(jq -r .tiers.balanced.model lib/providers/catalogs/claude.json)
 out=$($DA provision plan --project gamma --role worker 2>&1); rc=$?
 [ $rc = 0 ] && grep -q '^plan token: [0-9a-f]\{12\}' <<<"$out" && ok "provision plan gamma-worker succeeds with stored answers and no roles.worker" || no "worker plan (rc=$rc): $(tail -3 <<<"$out")"
-# the project's bootstrap command is printed as setup-script text, never run (no repository, no text)
+
 grep -q "suggested setup script" <<<"$out" && no "a setup script was suggested for a project with no repository" || ok "no setup script is suggested when the project's repository is not there"
 mkdir -p "$T/gammarepo"; printf '.PHONY: bootstrap\nbootstrap:\n\ttouch %s/ran\n' "$T" > "$T/gammarepo/Makefile"
 $DA project set gamma repo.path "$T/gammarepo" >/dev/null 2>&1 || no "set gamma repo.path"
@@ -205,7 +200,6 @@ sk=$(ls "$A/skills" 2>/dev/null | paste -sd' ' -)
 [ "$(system_of "$A/agent.md")" = "$(cat "$BS")" ] && ok "worker system: the role-neutral fallback, not a role's prompt" || no "worker system differs from $BS"
 grep -qi 'agent contract\|Task-scoped' <<<"$(system_of "$A/agent.md")" && no "the fallback carries a role's contract" || ok "the fallback names no role"
 
-# --- <project>-reviewer: refused until the project accepts (done above), then read-only class
 out=$($DA provision plan --project gamma --role reviewer 2>&1); rc=$?
 [ $rc = 0 ] && ok "after the project accepts the missing barrier, provision plan gamma-reviewer succeeds" || no "reviewer plan after accept (rc=$rc): $(tail -3 <<<"$out")"
 A=$PD/gamma-reviewer/agents/gamma-reviewer
@@ -218,13 +212,11 @@ sk=$(ls "$A/skills" 2>/dev/null | paste -sd' ' -)
 [ "$(system_of "$A/agent.md")" = "$(cat "$BS")" ] && ok "reviewer system: the same fallback" || no "reviewer system"
 $DA provision plan gamma-reviewer --model claude-opus-5-5 --effort high 2>&1 | grep -q '^plan token' && grep -q 'id: claude-opus-5-5' "$A/agent.md" && grep -q 'effort: high' "$A/agent.md" && ok "--model and --effort still win for a base" || no "flags for a base"
 
-# --- the legacy roles still get their own skills only, and apply gets past the role check for a base
 $DA provision plan --project gamma --role build >/dev/null 2>&1; [ "$(ls "$PD/gamma-build/agents/gamma-build/skills" | paste -sd' ' -)" = "sk-build" ] && ok "legacy build still gets only its own skill" || no "legacy build skills"
 out=$($DA provision apply gamma-worker --asked "provision the worker" --approved go --plan 000000000000 2>&1); rc=$?
 grep -qi 'plan' <<<"$out" && ! grep -q 'not enabled' <<<"$out" && [ $rc != 0 ] && ok "apply of a base reaches the plan-token check (a wrong token is refused)" || no "worker apply: rc=$rc $out"
 grep -q 'apply --yes' "$FAKE/ant.log" && no "ant apply ran on a wrong token" || ok "and nothing was created"
 
-# --- provision --force: ant apply --force overwrites what changed outside the config; the plan token covers it
 PA=(--memory-store memstore_1 --reference-store memstore_2)
 : > "$FAKE/ant.log"
 out=$($DA provision plan gamma-worker "${PA[@]}" 2>&1); rc=$?
@@ -237,7 +229,7 @@ ftok=$(sed -n 's/^plan token: \([0-9a-f]*\).*/\1/p' <<<"$out")
 [ $rc = 0 ] && grep -q 'apply --dry-run -v --force ' "$FAKE/ant.log" && ok "force: plan --force passes --force to ant apply --dry-run" || no "force plan (rc=$rc): $(cat "$FAKE/ant.log")"
 grep -qF -- "--force: the server's copy of any resource changed outside this config will be overwritten with this config" <<<"$out" && ok "force: the plan says what --force does" || no "force plan line: $out"
 [ -n "$ftok" ] && [ "$ftok" != "$tok" ] && ok "force: the token of a forced plan differs from the plain one" || no "tokens: '$tok' '$ftok'"
-# the token line in full is the last line of the plan, after the --force line and the dry run, so --json reads the token
+
 { grep -q "^plan token: $ftok   (apply with: " <<<"$(sed '/^[[:space:]]*$/d' <<<"$out" | tail -n 1)" \
   && [ "$($DA provision plan gamma-worker "${PA[@]}" --force --json 2>/dev/null | jq -r .token)" = "$ftok" ]; } \
   && ok "provision plan ends with the token line in full, and --json gives its token" || no "provision plan token last: $(tail -3 <<<"$out")"
@@ -259,7 +251,31 @@ out=$($DA provision apply gamma-worker "${PA[@]}" --asked "provision the worker"
 [ $rc = 0 ] && grep -q 'apply --yes ' "$FAKE/ant.log" && ! grep -q -- '--force' "$FAKE/ant.log" && ok "force: without --force apply is as before and ant never sees it" || no "plain apply (rc=$rc): $out $(cat "$FAKE/ant.log")"
 [ "$(jq -r 'select(.verb=="provision-apply") | .detail' "$T/s/audit.log" | tail -1)" = "gamma-worker" ] && ok "force: and the audit line is unchanged" || no "plain audit line"
 
-# --- a runtime of the pack library on the cloud surface (a definition and no file in lib/providers): provision plans a base on its balanced model
+# a list of the environments that fails is not an empty one
+touch "$FAKE/env-list-fails"; : > "$FAKE/ant.log"
+for v in plan apply; do
+  more=(); [ "$v" = plan ] || more=(--asked x --approved go --plan "$tok")
+  out=$($DA provision "$v" gamma-worker "${PA[@]}" ${more[@]+"${more[@]}"} 2>&1); rc=$?
+  [ $rc = 1 ] && grep -qF "cannot list environments; nothing was changed" <<<"$out" && ! grep -q '^apply' "$FAKE/ant.log" \
+    && ok "provision $v: a failed list of the environments stops it before anything is created" || no "environment list fails, $v (rc=$rc): $out"
+done
+rm "$FAKE/env-list-fails"
+
+# the shared environment exists but cannot be read back: the packages are not in it, so the apply does not end well
+echo '{"name":"gamma-environment","id":"env_1"}' > "$FAKE/envs"
+t=$($DA provision plan gamma-worker "${PA[@]}" 2>&1 | tok)
+out=$($DA provision apply gamma-worker "${PA[@]}" --asked x --approved go --plan "$t" 2>&1); rc=$?
+[ $rc = 1 ] && grep -qF "cannot read the shared environment env_1" <<<"$out" && ok "provision apply: a shared environment that cannot be read stops it" || no "environment read fails (rc=$rc): $out"
+exists="The cloud resources of gamma-worker exist (the deployment depl_P), but this apply stopped before it registered gamma-worker. Plan and apply it again: that goes on with what exists"
+grep -qF "$exists" <<<"$out" && ok "and says that the deployment exists and how to go on" || no "environment read fails, what exists: $out"
+touch "$FAKE/env-reads"; cp "$T/c/projects/gamma.json" "$T/g.keep"; jq '.roles.build.apt = ["jq"]' "$T/g.keep" > "$T/c/projects/gamma.json"
+t=$($DA provision plan gamma-worker "${PA[@]}" 2>&1 | tok)
+out=$($DA provision apply gamma-worker "${PA[@]}" --asked x --approved go --plan "$t" 2>&1); rc=$?
+[ $rc = 1 ] && grep -qF "could not add the packages to the shared environment env_1. $exists" <<<"$out" && ok "provision apply: packages that cannot be added say the same" || no "environment update fails (rc=$rc): $out"
+cp "$T/g.keep" "$T/c/projects/gamma.json"
+rm "$FAKE/envs"
+
+# fakecloud is in the pack library only: no file in lib/providers
 mkdir -p "$T/ext/fc"
 printf '#!/bin/sh\necho "{}"\n' > "$T/ext/fc/adapter"; chmod 755 "$T/ext/fc/adapter"
 jq -n '{schema:2,kind:"provider",provider:"fakecloud",family:null,surface:"cloud",

@@ -1,24 +1,13 @@
 # shellcheck shell=bash
-# The sign-off of a feature, sourced by feature.sh after gitflow.sh: `feature review NAME` (feature_review) and the lines on it that status, verify and the plan
-# of finish print (signoff_note). lib/signoff.py makes the brief, checks the report and holds the only writer of the mark.
-#
-# The record of an open review is STATE/history/signoff/PROJECT-NAME.json {run, head, tree, base}, made by this verb alone, in the part of the state that no member may
-# write. What the verb does next depends on it and on the run, so one command starts a review, takes it in, and goes on after a failure:
-#   no record              a review is started, unless the head has a sign-off, needs none (a clean join) or has a review that says revise
-#   a run with a report    it is taken in
-#   a run that failed      after it left a text: --again keeps the text and asks another reviewer
-#   a run without one      a runtime that `local run` starts: the run is dropped and a new one started; any other: the task block is named again
-#   a record of another head  the run is closed and a new review started
-# Whatever drops a run goes through signoff_drop: what its reviewer wrote is in the history first, or kept beside it (STATE/history/signoff/PROJECT-NAME.RUN.report.md
-# and .kept.json), and one that says revise, or whose verdict cannot be read, counts against its head from then on; one whose reviewer failed before a verdict
-# only until a later accept. Every `qargi local clean` keeps the same rule (signoff_run_guard of
-# lib/local.sh): a plain one refuses a run that a record names, and one with --discard keeps the report first.
+# `feature review NAME` and the sign-off lines of status, verify and finish; sourced by feature.sh after gitflow.sh. lib/signoff.py is the only writer of the mark.
+# The record of an open review is STATE/history/signoff/PROJECT-NAME.json {run, head, tree, base}. Whatever drops a run goes through signoff_drop, which keeps
+# what the reviewer wrote first (signoff_run_guard of lib/local.sh holds the same rule for `local clean`).
 SIGNOFF=$(dirname "${BASH_SOURCE[0]}")/signoff.py
 SO_LOCAL=$(dirname "${BASH_SOURCE[0]}")/local.sh
 SO_REC='' SO_RUN='' SO_HEAD=''
 SO_FILES=()
 
-# signoff_args HEAD -> SOA: the arguments of signoff.py state and note for $BR at HEAD, a join's members and why it holds more than them included
+# signoff_args HEAD -> SOA, the arguments of signoff.py state and note
 signoff_args() {
   local i
   join_scan "$1"
@@ -26,7 +15,7 @@ signoff_args() {
   for i in "${!JN[@]}"; do SOA+=(--member "feature/${JN[i]}:${JH[i]}"); done
   [ -z "$(join_other_what)" ] || SOA+=(--stray "it holds the work of a feature that is no member")
 }
-# signoff_note HEAD -> the lines on the sign-off of the head. Shown only: nothing is accepted or refused because of them, and they never fail a verb.
+# shown only: never fails a verb
 signoff_note() { ( signoff_args "$1"; python3 -I "$SIGNOFF" note "${SOA[@]}" </dev/null ) || echo "sign-off: not known (lib/signoff.py did not run)"; }
 
 signoff_not_member() {
@@ -39,14 +28,11 @@ signoff_not_member() {
   esac
 }
 signoff_clean() { [ "${#SO_FILES[@]}" = 0 ] || rm -f -- "${SO_FILES[@]}"; }   # called by feat_exit
-# signoff_stop WHY MORE -> the review left no sign-off: why (a word of the catalogue) and what to look at
 # shellcheck disable=SC2034  # REFUSE_MORE is read by refuse (lib/gitflow.sh)
 signoff_stop() { REFUSE_MORE=$2; refuse signoff-not-taken verb="feature review" branch="$BR" head="$SO_HEAD" why="$1"; }
-# signoff_keep -> what the reviewer of the open run wrote is in the history, or kept beside it when it cannot be; it says which. Nothing of the
-# run may be removed when this fails, and it ends the verb then.
+# nothing of the run may be removed when this fails: it ends the verb then
 signoff_keep() {
   local res out='' rh
-  # an ordinary entry, as of any report-only run: without the mark
   if signoff_has_report; then out=$("$(dirname "$SIGNOFF")/review.sh" check "$SO_RUN/out" --lead 2>&1 </dev/null) || true; fi
   res=$(python3 -I "$SIGNOFF" keep --project "$PROJ" --branch "$BR" --record "$SO_REC" 2>&1 </dev/null) \
     || fail "what the reviewer of $SO_RUN wrote could not be kept, so the run stays:"$'\n'"$res${out:+$'\n'$out}"
@@ -63,7 +49,7 @@ signoff_keep() {
     [ -z "$out" ] || sed 's/^/  /' <<<"$out"
   fi
 }
-# signoff_drop -> closes the open run on purpose and forgets it, after what its reviewer wrote is safe
+
 signoff_drop() {
   local out
   signoff_keep
@@ -71,7 +57,7 @@ signoff_drop() {
   sed -n '/^archived /p; /^restore it: /p' <<<"$out"
   rm -f -- "$SO_REC"
 }
-# signoff_close -> closes the run whose entry is written. A run that cannot be closed keeps its record, and the next call closes it.
+# a run that cannot be closed keeps its record, and the next call closes it
 signoff_close() {
   local out
   if out=$("$SO_LOCAL" clean "$SO_RUN" 2>&1 </dev/null); then rm -f -- "$SO_REC"; echo "closed the run $SO_RUN"; return 0; fi
@@ -80,7 +66,7 @@ signoff_close() {
 }
 signoff_has_report() { python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import reports; sys.exit(not reports.present(sys.argv[2]))' "$(dirname "$SIGNOFF")" "$SO_RUN/out"; }
 signoff_command_run() { reg_load; reg_is "$SO_RUN" '.command_request == 1'; }
-# signoff_wait_lines -> says how the open run goes on when qargi cannot start its runtime, and ends the verb with 4
+
 signoff_wait_lines() {
   echo "the reviewer is a member of your own session: qargi cannot start it"
   echo "  1. hand it this task block, as qargi provider notes spawn --run $SO_RUN says: $SO_RUN/task.md"
@@ -88,12 +74,11 @@ signoff_wait_lines() {
   exit 4   # neither a sign-off nor a failure: it waits for the member
 }
 
-# signoff_state -> ST, what the history says of the head (signoff.py state)
 signoff_state() {
   signoff_args "$SO_HEAD"
   ST=$(python3 -I "$SIGNOFF" state "${SOA[@]}" </dev/null) || fail "whether $BR has a sign-off could not be read; no review was started"
 }
-# signoff_unsettled -> refuses a head whose accept does not count (ST): a review of the same head says revise or may say it, or what cannot be read may be one
+# refuses a head whose accept does not count: another review of it says revise, or cannot be read
 # shellcheck disable=SC2034  # REFUSE_MORE is read by refuse (lib/gitflow.sh)
 signoff_unsettled() {
   case $(jq -r .state <<<"$ST") in
@@ -101,14 +86,14 @@ signoff_unsettled() {
     damaged) REFUSE_MORE=$(signoff_note "$SO_HEAD"); refuse signoff-history-damaged verb="feature review" branch="$BR" head="$SO_HEAD";;
   esac
 }
-# signoff_take -> reads the report of the open run at the head it was made for, writes the entry, closes the run and ends the verb: 0 for a sign-off only
+# ends the verb: 0 for a sign-off only
 signoff_take() {
   local facts out res verdict dest rc=0 base_sha
   facts=$(mktemp "$DA_STATE/.signoff-facts.XXXXXX") || fail "could not make a temporary file"
   SO_FILES+=("$facts")
   out=$(QARGI_REVIEW_FACTS=$facts QARGI_SCOPE_WIDENED='[]' python3 -I "$(dirname "$SIGNOFF")/review_check.py" "$SO_RUN/out" --lead 2>&1 </dev/null) || signoff_stop report "$out"$'\n'"the run: $SO_RUN"
   [ -s "$facts" ] || signoff_stop report "qargi review check left no verdict of the report"$'\n'"the run: $SO_RUN"
-  # after the check of the form: verify accepts OUT as it is for good, and a report whose form is wrong can still be corrected
+  # after the check of the form: verify accepts OUT for good, and a report whose form is wrong can still be corrected
   out=$("$SO_LOCAL" verify "$SO_RUN" 2>&1 </dev/null) || signoff_stop run "$out"$'\n'"the run: $SO_RUN"
   base_sha=$(lc_base_sha "$SO_RUN" 2>/dev/null) || base_sha=''
   dest=$(dirname "$SO_REC")/$PROJ-$NAME_ARG.${SO_RUN##*/}.report.md
@@ -129,13 +114,12 @@ signoff_take() {
   exit 1
 }
 
-# signoff_resume -> what an earlier call left open (SO_REC). Returns when a new review may be started; ends the verb when the open one is taken in or still waited for
+# returns only when a new review may be started
 signoff_resume() {
   local rh how but=''
   SO_RUN=$(jq -r '.run // ""' "$SO_REC" 2>/dev/null) && rh=$(jq -r '.head // ""' "$SO_REC") && [ -n "$SO_RUN" ] || fail "$SO_REC cannot be read: remove it, close its run (qargi local list) and run this again"
   reg_load
   if ! reg_has "$SO_RUN" || [ -n "$(reg_get "$SO_RUN" cleaned)" ]; then
-    # closed by another verb, or by a call that was cut off here: what the reviewer wrote was kept before
     if ! jq -e '.taken == true' "$SO_REC" >/dev/null; then echo "the open review $SO_RUN is closed already"; signoff_keep; fi
     rm -f -- "$SO_REC"; return 0
   fi
@@ -159,14 +143,13 @@ signoff_resume() {
   signoff_wait_lines
 }
 
-# signoff_signal PID STATUS -> the reviewer's run is stopped, waited for, and the verb ends; the next call goes on from the record
 signoff_signal() {
   trap '' TERM INT HUP
   kill -TERM "$1" 2>/dev/null; wait "$1"
   echo "qargi: interrupted: no sign-off was written; the run is kept until the next call: $SO_RUN" >&2
   exit "$2"
 }
-# signoff_start -> writes the brief, prepares the run at the head, runs it when the runtime can be started here, and takes it in
+
 signoff_start() {
   local task said check v out rc=0 i base pid
   local -a bargs=()
@@ -181,7 +164,7 @@ signoff_start() {
     || fail "the brief of the review could not be written; nothing was made"
   [ -n "$SCRATCH" ] || { SCRATCH=${XDG_CACHE_HOME:-$HOME/.cache}/qargi-runs; mkdir -p "$SCRATCH"; }
   v=signoff-${NAME_ARG:0:32}
-  # the check is the qargi that runs here, by its path: PATH may have none (a checkout called by its path) or another version
+  # by its path: the PATH may hold no qargi, or another version
   printf -v check '%q review check ../out --lead' "$QARGI_TOOL/bin/qargi"
   out=$("$SO_LOCAL" prepare --repo "$REPO" --base "$BR" --slug "${v%-}" --scratch "$SCRATCH" --role review --profile advisor --task-file "$task" --done "$check" </dev/null) \
     || signoff_stop prepare "the lines above are from qargi local prepare; nothing is left open"
@@ -192,8 +175,8 @@ signoff_start() {
   if [ "$(sed -n 's/^BASE_SHA=//p' <<<"$out" | head -1)" != "$SO_HEAD" ]; then signoff_drop; signoff_stop head-moved "$BR moved while the run was prepared"; fi
   echo "review of $BR at ${SO_HEAD:0:12}: run $SO_RUN"
   signoff_command_run || signoff_wait_lines
-  hold_begin "$NAME_ARG"   # the lease is kept while the reviewer works
-  # beside this shell, so that a signal to the verb reaches the reviewer at once: local run stops it and records the run as interrupted
+  hold_begin "$NAME_ARG"
+  # in the background, so that a signal to the verb reaches the reviewer at once
   "$SO_LOCAL" run "$SO_RUN" </dev/null & pid=$!
   trap 'signoff_signal "$pid" 143' TERM; trap 'signoff_signal "$pid" 130' INT; trap 'signoff_signal "$pid" 129' HUP
   wait "$pid" || rc=$?
@@ -219,13 +202,13 @@ feature_review() {
   signoff_state
   # shellcheck disable=SC2034  # REFUSE_MORE is read by refuse (lib/gitflow.sh)
   if [ "$(jq -r .skipped <<<"$ST")" != 0 ]; then REFUSE_MORE=$(signoff_note "$SO_HEAD"); refuse signoff-history-damaged verb="feature review" branch="$BR" head="$SO_HEAD"; fi
-  # with --again too: another review of a head that has a revise could only end in a revise or a dispute. A reviewer that failed before its verdict is none of these
+  # with --again too: another review of a head that has a revise could only end in a revise or a dispute
   signoff_unsettled
   if jq -e '.revise != []' <<<"$ST" >/dev/null; then refuse signoff-revised verb="feature review" branch="$BR" head="$SO_HEAD"; fi
   if [ -z "$AGAIN" ]; then
     case $(jq -r .state <<<"$ST") in accept|covered) signoff_note "$SO_HEAD"; return 0;; esac
   fi
-  # a head that finish would refuse needs a sync, and a sync makes another head: the review would be spent on one that cannot be merged
+  # a head that finish would refuse needs a sync, which makes another head: the review would be wasted
   GIT_NO_REPLACE_OBJECTS=1 GIT_GRAFT_FILE=/dev/null g -c advice.graftFileDeprecated=false merge-base --is-ancestor "$(sha_of develop)" "$SO_HEAD" || refuse signoff-behind-develop verb="feature review" branch="$BR"
   signoff_start
 }

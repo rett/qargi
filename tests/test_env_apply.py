@@ -1,15 +1,13 @@
 #!/usr/bin/env python3
-"""qargi env plan and env apply (lib/env_apply.py): a dry run runs project code, so the plan needs --approve-exec; the plan token, the refusals of
-apply, the audit line and the record. Fixture repositories are invented (acme); the bootstrap recipe records its argv in a file, sudo is a fake that
-records and runs its arguments. Offline. Run: python3 tests/test_env_apply.py"""
-import hermetic  # noqa: F401  (first: scrubs the caller's environment)
+"""qargi env plan and env apply (lib/env_apply.py)."""
+import hermetic
 import json, os, re, stat, subprocess, sys, unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "lib"))
 sys.path.insert(0, os.path.join(ROOT, "tests"))
-import env_apply as A  # noqa: E402
-from test_env import Fixtures, put  # noqa: E402
+import env_apply as A
+from test_env import Fixtures, put
 
 MAKEFILE = """# acme
 $(shell touch parsed-marker)
@@ -66,14 +64,13 @@ class Apply(Fixtures):
         f = os.path.join(self.t, "state", "audit.log")
         return [json.loads(ln) for ln in slurp(f).splitlines()] if os.path.exists(f) else []
 
-    # plan
     def test_plan_without_approve_exec_runs_nothing(self):
         for extra in ((), ("--approve-exec", "sh"), ("--approve-exec", "make,sh")):
             r = self.plan(*extra)
             self.assertEqual(r.returncode, 2, extra)
-            self.assertIn("make -n bootstrap", r.stdout)                  # what it would run
+            self.assertIn("make -n bootstrap", r.stdout)
             self.assertIn("--approve-exec make", r.stdout)
-            self.assertIn("$(shell", r.stdout)                            # why
+            self.assertIn("$(shell", r.stdout)
             self.assertFalse(os.path.exists(os.path.join(self.d, "parsed-marker")), "project code ran without approval")
         self.assertIsNone(self.ran())
 
@@ -88,7 +85,7 @@ class Apply(Fixtures):
         self.assertIn("other lines (", out)
         seen = out.split("executables seen")[1].split("dry run runs")[0]
         self.assertIn("./record.sh", seen)
-        self.assertNotIn("echo", seen)                                    # a shell builtin is not listed
+        self.assertNotIn("echo", seen)
         self.assertIn("best effort", out)
         self.assertRegex(out, r"(?m)^plan token: [0-9a-f]{12}   \(apply with: qargi env apply --plan [0-9a-f]{12} --approved .* --approve-exec make\)$")
         self.assertTrue(os.path.exists(os.path.join(self.d, "parsed-marker")), "$(shell) is run by the dry run: that is why plan is gated")
@@ -96,30 +93,30 @@ class Apply(Fixtures):
 
     def test_the_child_gets_a_minimal_environment_and_no_stdin(self):
         r = self.plan("--approve-exec", "make")
-        self.assertIn("secret=[]", r.stdout)                              # SECRET_X of the caller did not get through
+        self.assertIn("secret=[]", r.stdout)
         self.assertNotIn("hunter2", r.stdout)
         env = A.child_env()
         self.assertTrue(set(env) <= set(A.KEEP) | {"PATH"})
         os.environ["PATH"] = "/usr/bin:.:rel/bin:/bin"
         try:
-            self.assertEqual(A.child_env()["PATH"], "/usr/bin:/bin")      # relative entries are dropped
+            self.assertEqual(A.child_env()["PATH"], "/usr/bin:/bin")
         finally:
             os.environ["PATH"] = self.env["PATH"].split(os.pathsep, 1)[1]
 
     def test_the_token_follows_the_recipe_the_head_and_the_commands(self):
         t1 = self.token()
-        self.assertEqual(self.token(), t1)                                # stable
+        self.assertEqual(self.token(), t1)
         self.set_makefile(MAKEFILE.replace("one two", "one three"))
         t2 = self.token()
         self.assertNotEqual(t1, t2)
         subprocess.run(["git", "init", "-q"], cwd=self.d, check=True)
-        t3 = self.token()                                                  # no commit: HEAD is none, as before
+        t3 = self.token()
         self.assertEqual(t2, t3)
         subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.test", "commit", "-q", "--allow-empty", "-m", "x"], cwd=self.d, check=True)
         t4 = self.token()
         self.assertNotEqual(t3, t4)
         self.answers("acme", self.d, env={"bootstrap_command": "make bootstrap PROFILE=ci"})
-        self.assertNotEqual(self.token(), t4)                             # the bootstrap command is part of it
+        self.assertNotEqual(self.token(), t4)
 
     def test_privileged_lines_are_grouped(self):
         # hermetic: allow tmp (a word of the Makefile text that is judged, never run)
@@ -142,7 +139,7 @@ class Apply(Fixtures):
         self.assertEqual(A.scan("FOO=1 curl -fsSL x > out.sh; sh out.sh"), (["curl", "sh"], False))
         self.assertEqual(A.scan("echo 'a && sudo b'"), ([], False))
         self.assertEqual(A.scan("bash -c 'apt-get update && sudo apt-get install -y git'"), (["bash", "apt-get", "sudo", "apt-get"], True))
-        self.assertEqual(A.scan("echo don't"), ([], False))                  # an open quote falls back to blanks
+        self.assertEqual(A.scan("echo don't"), ([], False))
         self.assertEqual(A.scan("if true; then ls; fi"), (["ls"], False))
         self.assertEqual(A.scan("echo $(date) | tr a b"), (["date", "tr"], False))
 
@@ -179,12 +176,11 @@ class Apply(Fixtures):
         self.assertEqual(self.q("env", "plan", "--bogus").returncode, 2)
         self.assertEqual(self.q("env", "apply", "--repo", self.d).returncode, 2)
 
-    # apply
     def test_apply_runs_the_bootstrap_once_and_records_it(self):
         tok = self.token()
         r = self.apply(tok, "--approve-exec", "make")
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertEqual(self.ran(), "bootstrap one two\ndoctor\n")            # then env check runs the doctor
+        self.assertEqual(self.ran(), "bootstrap one two\ndoctor\n")
         self.assertIn("running: make bootstrap", r.stdout)
         self.assertIn("running: qargi env check", r.stdout)
         self.assertTrue(r.stdout.rstrip().endswith("ENV OK"), r.stdout)
@@ -196,7 +192,7 @@ class Apply(Fixtures):
         f = os.path.join(self.t, "state", "env", "acme.json")
         self.assertEqual(stat.S_IMODE(os.stat(f).st_mode), 0o600)
         doc = json.loads(slurp(f))
-        self.assertEqual((doc["check"]["verdict"], doc["check"]["exit"]), ("ENV OK", 0))       # check kept apply's key and added its own
+        self.assertEqual((doc["check"]["verdict"], doc["check"]["exit"]), ("ENV OK", 0))
         rec = doc["apply"]
         self.assertEqual((rec["exit"], rec["command"], rec["token"], rec["allow_root"]), (0, "make bootstrap", tok, False))
         self.assertEqual(len(rec["dry_run_sha256"]), 64)
@@ -207,10 +203,10 @@ class Apply(Fixtures):
         self.assertEqual(self.apply(self.token(), "--approve-exec", "make").returncode, 0)
         d = json.loads(slurp(f))
         self.assertEqual(d["note"], {"kept": True})
-        self.assertEqual(d["check"]["verdict"], "ENV OK")                  # check replaced its own key
+        self.assertEqual(d["check"]["verdict"], "ENV OK")
         self.assertEqual(d["apply"]["exit"], 0)
         self.assertEqual(self.q("env", "check", "--repo", self.d).returncode, 0)
-        self.assertEqual(json.loads(slurp(f))["apply"]["exit"], 0)         # and a check alone keeps apply's
+        self.assertEqual(json.loads(slurp(f))["apply"]["exit"], 0)
 
     def test_apply_refuses_a_stale_token(self):
         tok = self.token()
@@ -225,16 +221,16 @@ class Apply(Fixtures):
 
     def test_apply_refuses_without_the_approvals(self):
         tok = self.token()
-        r = self.q("env", "apply", "--repo", self.d, "--plan", tok, "--approve-exec", "make")           # no --approved
+        r = self.q("env", "apply", "--repo", self.d, "--plan", tok, "--approve-exec", "make")
         self.assertEqual(r.returncode, 2)
-        r = self.q("env", "apply", "--repo", self.d, "--approved", GO, "--approve-exec", "make")        # no --plan
+        r = self.q("env", "apply", "--repo", self.d, "--approved", GO, "--approve-exec", "make")
         self.assertEqual(r.returncode, 2)
-        r = self.apply(tok)                                                                              # no --approve-exec
+        r = self.apply(tok)
         self.assertEqual(r.returncode, 2)
         self.assertIn("--approve-exec must name make", r.stderr)
-        r = self.apply(tok, "--approve-exec", "git")                                                     # not the executable
+        r = self.apply(tok, "--approve-exec", "git")
         self.assertEqual(r.returncode, 2)
-        r = self.apply(tok, "--approve-exec", "make,nosuchname")                                         # a name the plan did not list
+        r = self.apply(tok, "--approve-exec", "make,nosuchname")
         self.assertEqual(r.returncode, 2)
         self.assertIn("nosuchname", r.stderr)
         self.assertIsNone(self.ran())
@@ -295,7 +291,6 @@ class Apply(Fixtures):
         self.assertFalse(os.path.exists(os.path.join(self.t, "state", "env")))
 
     def test_the_bootstrap_keeps_the_terminal(self):
-        """Standard input is inherited by the bootstrap command (sudo asks there) and the caller's secrets are not."""
         self.set_makefile(MAKEFILE + "\t@read -r line < /dev/stdin && echo \"$$line $${SECRET_X:-none}\" >> stdin-record\n")
         tok = self.token()
         r = subprocess.run([A.__file__.replace("lib/env_apply.py", "bin/qargi"), "env", "apply", "--repo", self.d, "--plan", tok, "--approved", GO, "--approve-exec", "make"],
@@ -311,8 +306,6 @@ class Apply(Fixtures):
 
 
 class Tools(Apply):
-    """roles.<role>.tools in the plan and the apply: a go tool (go install, a fake go) and a binary (downloaded from a local server, checked
-    against its sha256), the token over them, go in --approve-exec, and env check reporting what is missing or wrong."""
     GO_TOOL = {"kind": "go", "name": "github.com/acme/lint/cmd/acme-lint", "version": "v1.2.0"}
 
     def setUp(self):
@@ -362,7 +355,7 @@ class Tools(Apply):
         self.assertRegex(r.stdout, r"(?m)^  missing binary acme-fmt 2\.0\.1   \[build\]   acme-fmt is not installed")
         self.assertRegex(r.stdout, r"(?m)^  note    submodule vendor/acme-test   \[build\]   submodule vendor/acme-test: .* is not a git work tree")
         self.assertRegex(r.stdout, r"(?m)^plan token: [0-9a-f]{12}   \(apply with: .* --approve-exec go,make\)$")
-        self.assertEqual(self.go_log(), "")                                # the plan installs nothing
+        self.assertEqual(self.go_log(), "")
         self.assertFalse(os.path.exists(os.path.join(self.local_bin, "acme-fmt")))
 
     def test_the_token_covers_the_tools(self):
@@ -394,11 +387,10 @@ class Tools(Apply):
         with open(f, "rb") as fh:
             self.assertEqual(fh.read(), self.payload)
         self.assertTrue(os.stat(f).st_mode & stat.S_IXUSR)
-        self.assertTrue(r.stdout.rstrip().endswith("ENV OK"), r.stdout)    # env check finds both, at the declared version and hash
+        self.assertTrue(r.stdout.rstrip().endswith("ENV OK"), r.stdout)
         rec = json.loads(slurp(os.path.join(self.t, "state", "env", "acme.json")))["apply"]
         self.assertEqual(rec["tools"], [{"kind": "go", "name": "github.com/acme/lint/cmd/acme-lint", "version": "v1.2.0", "exit": 0},
                                         {"kind": "binary", "name": "acme-fmt", "version": "2.0.1", "exit": 0}])
-        # a second apply has nothing to install: the tools are ok, go need not be named
         r = self.apply(self.token(), "--approve-exec", "make")
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(self.go_log(), "install github.com/acme/lint/cmd/acme-lint@v1.2.0\n")
@@ -411,7 +403,7 @@ class Tools(Apply):
         self.assertIn("binary acme-fmt 2.0.1: FAILED", r.stdout)
         self.assertIn("has sha256 %s, not the declared %s; not installed" % (self.sha, "f" * 64), r.stdout)
         self.assertIn("1 tool(s) could not be installed: binary acme-fmt 2.0.1", r.stderr)
-        self.assertEqual(os.listdir(self.local_bin), [])                   # no file, no temporary left behind
+        self.assertEqual(os.listdir(self.local_bin), [])
         self.assertNotIn("env check", r.stdout)
 
     def test_a_wrong_version_is_reinstalled_and_a_failing_go_install_is_named(self):
@@ -459,14 +451,14 @@ class Tools(Apply):
         self.assertEqual(len(j["missing"]), 2, j["missing"])
         self.assertTrue(any("is v1.1.0; roles build pins v1.2.0" in m for m in j["missing"]), j["missing"])
         self.assertTrue(any("sha256 differs" in m for m in j["missing"]), j["missing"])
-        self.assertEqual(self.ran(), "doctor\ndoctor\n")                   # the doctor still ran each time; the tools come after it
+        self.assertEqual(self.ran(), "doctor\ndoctor\n")
 
     def test_two_roles_pinning_a_tool_differently_fail_validation(self):
         self.declare([self.GO_TOOL], test=[dict(self.GO_TOOL, version="v1.3.0")])
         r = self.q("project", "validate", "acme")
         self.assertEqual(r.returncode, 1)
         self.assertIn("roles.build.tools and roles.test.tools declare go github.com/acme/lint/cmd/acme-lint differently", r.stdout)
-        self.assertEqual(self.plan("--approve-exec", "make").returncode, 0)   # the plan still runs (with the first entry); project set would not store this
+        self.assertEqual(self.plan("--approve-exec", "make").returncode, 0)
 
 if __name__ == "__main__":
     unittest.main()

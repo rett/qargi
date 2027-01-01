@@ -1,86 +1,14 @@
 #!/usr/bin/env python3
-"""The link engine: make a path inside a checkout load a resource that qargi keeps (rendered or stored) under its state directory.
-
-One engine serves every resource of a provider definition (skills, agents, ...). A caller describes ONE link with a Link object:
-
-  Link(kind, project, checkout, dest, source, mode, state, words=None, root=None, source_root=None)
-
-  kind      the resource kind's name (`skills`, `agents`, ...); it is part of the plan, so a plan for one kind is not one for another
-  project   the project's name (for messages and recovery commands)
-  checkout  the top of a git work tree: the project's repository or one of its worktrees; nothing outside it is ever written
-  dest      the path of the link, relative to the checkout, parts separated by /
-  source    the directory (or, for dir-symlink, a file) under the state directory that the link makes visible
-  mode      dir-symlink    dest is a symbolic link to source
-            entry-symlinks dest stays a real directory and holds one symbolic link per entry of source; only links qargi made (they point
-                           into source) are ever touched, the user's own entries are left alone
-            copy           dest stays a real directory and holds a copy of each entry of source, recorded in a manifest beside it, for
-                           runtimes that do not follow symbolic links; unlink removes only a copy that is still what qargi made
-  state     the state directory; source must lie below it and be reached through no symbolic link
-  root      scope user: a link that lives outside every checkout (a runtime's memory directory in the home directory). root is the
-            directory dest is relative to (the home directory), checkout is not used, and nothing is asked of git: no work tree, no
-            tracked files, no exclude line. Everything else holds, and the parents of dest between root and dest may be missing (they are
-            made) but may not be symbolic links
-  source_root  the directory source must lie below and be reached through no symbolic link, when it is not the state directory
-            (a project's memory in ~/.qargi/memory)
-
-Nothing in a Link names a provider or a runtime. The words a message needs (the plural of the resource, the command that undoes the
-link, ...) are the Link's `words`; a caller whose messages must stay as they are overrides the hooks below (inspect_real, show_real,
-real_note, source_missing).
-
-The verbs, each with a plan and an apply (the caller holds the project's lock and gathers what only it knows into the Link):
-
-  plan(verb, link)            the facts of the plan (a JSON-able dict) for verb link|unlink; refuses what must not be touched
-  show_plan(facts, link)      print them
-  token_of(facts)             the plan token: a hash of the facts, which name the kind, the mode, the source (its listing and the
-                              classification of every entry, where the mode links or copies entries) and the state of the destination
-  cmd_plan(verb, link, tokenfile)   print the plan and write the token (none when there is nothing to do)
-  cmd_apply(verb, link, token)      re-plan, refuse if the plan changed, then change the file system
-
-A member's run (a directory `qargi local prepare` made, at or above the working directory) never applies: only the lead's session
-changes what a checkout loads.
-
-The only paths written are the directories above the destination inside the checkout (when missing), the destination (the link, or
-the entries in it), the backup of a real directory or file, beside the destination (<dest>.qargi-backup), a temporary symbolic
-link beside what it replaces (.qargi-link.PID or .qargi-unlink.PID) that is renamed into place or removed, and the repository's exclude
-file. Nothing is ever deleted except a symbolic link this tool made.
-
-The exclude file. Each path a link writes in a checkout (dir-symlink: the link, and the backup while there is one; entry-symlinks: each
-entry; copy: each copy and the manifest) gets its own exact line of the exclude file git reads for the checkout, through lib/checkout_exclude.py (anchored, escaped, the
-owner's lines kept; a linked worktree writes its repository's file). The plan shows the lines it adds and the lines it takes out (those
-of the paths it removes: the entries a link drops, everything an unlink removes). Apply adds lines before it changes the checkout, so
-a stop never leaves a file of qargi's that git status shows, and takes a line out only once its path no longer holds what qargi made;
-when the act fails with the checkout as it found it, the file gets back its exact bytes. All worktrees of a repository read one
-exclude file: a line another worktree still needs is kept. A path the
-repository tracks is refused in the plan with checkout-tracked-conflict, and again before the edit, so nothing is written over it.
-The temporary names an apply makes beside what it changes (.qargi-link.PID, .qargi-unlink.PID, .qargi-manifest.PID, .qargi-old.PID.N,
-.qargi-copy.PID.N) have their exact lines while it runs: they are added with the others and taken out once the names are gone, and a
-name a stop leaves behind (the message names it) keeps its line until it is removed. Scope user has no exclude file.
-
-Apply works through a file descriptor of the destination's parent directory (opened from the checkout one component at a time, never
-through a symbolic link) and renames and links relative to it, so a directory swapped for a symbolic link after the plan cannot
-redirect it. It never overwrites: a rename that must not replace anything uses renameat2(RENAME_NOREPLACE) where the kernel has it, and
-otherwise a check just before the rename (a window remains there only on a file system without the flag). It re-reads what it is about
-to move or remove and refuses what is not as the plan saw it.
-
-Crash safety, dir-symlink. link: (1) make the link under a temporary name beside the path, (2) rename the real directory to the backup
-name, (3) rename the temporary link onto the path. Only between (2) and (3) is there no directory at the path, and the backup holds
-everything; unlink (4) renames the link to a temporary name, (5) renames the backup onto the path, (6) removes the temporary link. A
-failure anywhere puts things back where it can and says exactly what state the checkout is in and what to do (never "nothing was
-changed" unless that is true). If the backup exists and the link does not (a stop between (2) and (3)), unlink plans the move of the
-backup back.
-
-Crash safety, entry-symlinks and copy. Every change made by an apply is recorded with the step that undoes it; a failing step runs
-them backwards, and the message says whether everything was put back or which changes were not and that running the same command
-again finishes the job. entry-symlinks only ever removes or replaces a symbolic link that points into the source. copy checks every
-entry against the plan before changing any, copies into a temporary name and renames it into place, moves a copy it replaces or
-removes aside (and deletes the aside only after the manifest is written), and writes the manifest first with the entries to come, so
-a stop leaves the manifest naming at least what it made.
-
-Tests inject faults with QARGI_TEST_FAULT=NAME[,NAME] (dir-symlink: after-tmp-link, after-backup, after-aside, after-restore;
-entry-symlinks and copy: after-entry-N, the stop after the Nth change; copy: after-copy, after a copy was made under its temporary
-name; all: rollback, which makes the undo fail) and stop between the plan and the act with QARGI_TEST_HOLD=PATH (the engine creates
-PATH.reached and waits for PATH.go); nothing else reads them.
-"""
+"""The link engine: make a path inside a checkout load a resource that qargi keeps under its state directory (dir-symlink, entry-symlinks or copy; see Link).
+Every verb is a plan (plan, show_plan, token_of) and an apply that re-plans and refuses what changed; the caller holds the project's lock. A member's run never applies.
+Written: the destination and its missing parents, its backup, temporary names beside what is replaced, and the exclude file (lib/checkout_exclude.py). Only a link or copy
+that qargi made is ever deleted, and nothing is overwritten.
+Apply works through descriptors opened one component at a time, so a directory swapped for a link after the plan cannot redirect it.
+Crash safety, dir-symlink: link makes (1) a temporary link, (2) moves the real directory to the backup, (3) renames the link onto the path; unlink (4) moves the link
+aside, (5) moves the backup back, (6) removes the link. After a stop between (2) and (3) the backup holds everything and unlink moves it back.
+entry-symlinks and copy: a failed step undoes the ones before it (Journal); copy writes the manifest first, so that a stop leaves it naming at least what was made.
+Exclude lines are added before the checkout changes and removed only once their path is gone, so a stop never shows a file of qargi's in git status.
+Tests only: QARGI_TEST_FAULT=NAME[,NAME] and QARGI_TEST_HOLD=PATH."""
 import ctypes
 import errno
 import hashlib
@@ -94,8 +22,8 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import checkout_exclude  # noqa: E402  (the exclude line of each path written)
-import marshal_refs  # noqa: E402  (in_member_run)
+import checkout_exclude
+import marshal_refs
 
 NAME_RE = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]*')   # used with fullmatch: a `$` would let a trailing newline through
 KIND_RE = re.compile(r'[a-z][a-z0-9-]{0,39}')
@@ -106,17 +34,15 @@ MODES = ("dir-symlink", "entry-symlinks", "copy")
 
 
 def clean(s):
-    """s without control characters: names and paths come from the repository and must not move the cursor, recolour or break a line."""
+    """Names and paths come from the repository and must not move the cursor, recolour or break a line."""
     return CTRL_RE.sub("", s) if isinstance(s, str) else str(s)
 
 
 def say(text=""):
-    """print text with the control characters removed from every line (the newlines between lines stay)."""
     print("\n".join(clean(line) for line in text.split("\n")))
 
 
 def q(s):
-    """A word safe to paste into a shell: control characters out, then quoted."""
     return shlex.quote(clean(s))
 
 
@@ -126,7 +52,7 @@ def die(msg):
 
 
 def git(base, *args):
-    """(exit status, stdout) of a git command in base, with no repository override from the environment."""
+    """(exit status, stdout), with no repository override from the environment."""
     env = {k: v for k, v in os.environ.items() if k not in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR")}
     r = subprocess.run(["git", "-c", "core.fsmonitor=false", "-C", base] + list(args), capture_output=True, text=True,
                        stdin=subprocess.DEVNULL, env=env)
@@ -134,13 +60,11 @@ def git(base, *args):
 
 
 def linked(path, source):
-    """True when path is a symbolic link that resolves to source."""
     return os.path.islink(path) and os.path.realpath(path) == os.path.realpath(source)
 
 
 def refuse_tracked(lk, verb, base, rels):
-    """Refuse (exit, checkout-tracked-conflict) when the repository in base tracks one of rels (the path itself or a file below it; a
-    path is literal, never a pattern). A failure to ask git refuses too: nothing is written."""
+    """A path is literal, never a pattern. A failure to ask git refuses too."""
     try:
         t = checkout_exclude.tracked(base, [r for r in rels if r])
     except checkout_exclude.Failure as e:
@@ -150,9 +74,7 @@ def refuse_tracked(lk, verb, base, rels):
 
 
 def resolve_checkout(repo, cwd=None):
-    """The checkout a link is made in for a project whose repository is repo: the top of the work tree of cwd when that work tree
-    belongs to the same repository (it is a worktree of it, or the repository's own), else repo. The links are the record: no list of
-    worktrees is kept anywhere."""
+    """The top of the work tree of cwd when it belongs to the repository of repo, else repo."""
     cwd = os.path.realpath(cwd or os.getcwd())
     rc, top = git(cwd, "rev-parse", "--show-toplevel")
     if rc != 0 or not top.strip():
@@ -165,18 +87,17 @@ def resolve_checkout(repo, cwd=None):
 
 
 class Refused(Exception):
-    """The checkout is no longer what the plan saw: nothing is changed (or what was is put back first)."""
+    """The checkout is no longer what the plan saw: nothing is changed, or what was is put back first."""
 
 
 def fault(name):
-    """Tests only: QARGI_TEST_FAULT=NAME[,NAME] makes the step called NAME fail."""
+    """Tests only."""
     if name in os.environ.get("QARGI_TEST_FAULT", "").split(","):
         raise OSError(errno.EIO, "injected fault " + name)
 
 
 def hold():
-    """Tests only: with QARGI_TEST_HOLD=PATH, say PATH.reached and wait (30 s at most) for PATH.go, so a test can change the checkout
-    between the plan and the act."""
+    """Tests only: say PATH.reached and wait (30 s at most) for PATH.go, between the plan and the act."""
     path = os.environ.get("QARGI_TEST_HOLD")
     if not path:
         return
@@ -187,7 +108,7 @@ def hold():
 
 
 def renameat2(pfd, old, new, flags):
-    """True when libc's renameat2 did it, None when it is not available here (no libc function, no kernel or file system support)."""
+    """None when it is not available here (libc, kernel or file system)."""
     try:
         fn = ctypes.CDLL(None, use_errno=True).renameat2
     except (OSError, AttributeError):
@@ -201,8 +122,7 @@ def renameat2(pfd, old, new, flags):
 
 
 def rename_new(pfd, old, new):
-    """Rename old to new in the directory pfd; FileExistsError if new exists. RENAME_NOREPLACE (1) where there is one, else a check
-    right before the rename."""
+    """FileExistsError if new exists. RENAME_NOREPLACE (1) where there is one, else a check right before the rename."""
     if renameat2(pfd, old, new, 1):
         return
     try:
@@ -214,8 +134,7 @@ def rename_new(pfd, old, new):
 
 
 def open_parent(base, parts, create):
-    """A directory descriptor of base/parts[0]/.../parts[-1], each component opened relative to the one before without following a
-    symbolic link; missing ones are made when create. Refused (Refused) when a component is a link or not a directory."""
+    """Each component is opened relative to the one before without following a link; Refused when one is a link or not a directory."""
     flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
     fd = os.open(base, flags)
     try:
@@ -242,7 +161,7 @@ def open_parent(base, parts, create):
 
 
 def kind_of(pfd, name):
-    """"absent", "link", "dir", "file" or "other" for the entry name of the directory pfd (nothing followed)."""
+    """Nothing is followed."""
     try:
         m = os.lstat(name, dir_fd=pfd).st_mode
     except FileNotFoundError:
@@ -251,7 +170,6 @@ def kind_of(pfd, name):
 
 
 def points_to(pfd, name, source):
-    """True when the entry name of pfd is a symbolic link that resolves to source."""
     try:
         target = os.readlink(name, dir_fd=pfd)
     except OSError:
@@ -260,7 +178,6 @@ def points_to(pfd, name, source):
 
 
 def why_of(e):
-    """The reason an exception gives, for a message."""
     if isinstance(e, Refused):
         return str(e)
     if isinstance(e, OSError):
@@ -273,7 +190,8 @@ def token_of(facts):
 
 
 class Link:
-    """One link to make or undo: the data above, the words of its messages and the hooks of a caller that has more to say."""
+    """kind, project, checkout, dest (relative to the checkout), source (below the state directory, reached through no link), mode, state, and the words of the messages.
+root: scope user, a link outside every checkout; dest is relative to root and git is asked nothing. source_root: what source lies below, when not the state directory."""
 
     def __init__(self, kind, project, checkout, dest, source, mode, state, words=None, root=None, source_root=None):
         if not isinstance(kind, str) or not KIND_RE.fullmatch(kind):
@@ -297,19 +215,15 @@ class Link:
                       "unlink": "qargi packs unlink %s" % project, "place": "the checkout"}
         self.words.update(words or {})
 
-    # ---- hooks -----------------------------------------------------------------------------------------------------------------
-
     def source_missing(self):
-        """Called when the source does not exist (link only). Must not return."""
+        """For link only. Must not return."""
         die("there is no %s source for %s yet: %s does not exist" % (self.kind, self.project, self.source))
 
     def inspect_real(self, path):
-        """The facts about the real directory at path that dir-symlink is about to move to a backup (added to the plan, so the token
-        covers them). Default: the names in it."""
+        """Added to the plan, so that the token covers it."""
         return {"others": sorted(os.listdir(path))}
 
     def show_real(self, facts):
-        """Print what the plan knows about the real directory (the line after `link:` and `target:`)."""
         w = self.words
         n = len(facts.get("kids", []))
         say("  %s is a real %s%s; nothing in it is tracked by git" % (facts["rel"], "file" if facts["state"] == "file" else "directory",
@@ -321,11 +235,8 @@ class Link:
         """A line printed after `apply moves the directory ...`, or None."""
         return None
 
-    # ---- the checkout ----------------------------------------------------------------------------------------------------------
-
     def locate(self):
-        """(checkout realpath, destination path, backup path) of a checkout that is the top of a git work tree; for scope user, of the
-        root directory (any directory that exists: nothing is asked of git)."""
+        """(checkout realpath, destination path, backup path)"""
         if self.user:
             if not os.path.isabs(self.root) or not os.path.isdir(self.root):
                 die("%s is not a directory; refusing" % self.root)
@@ -359,7 +270,6 @@ class Link:
         return base, link, link + BACKUP_SUFFIX
 
     def source_ready(self):
-        """Refuse a source that is missing or reached through a symbolic link inside the state directory."""
         rel = os.path.relpath(self.source, self.state)
         if rel == "." or rel.startswith(".."):
             die("%s is not below the state directory %s; refusing" % (self.source, self.state))
@@ -375,10 +285,8 @@ class Link:
             self.source_missing()
 
 
-# ---- dir-symlink -------------------------------------------------------------------------------------------------------------
-
 def classify_dir(verb, lk):
-    """The facts of the plan for verb link|unlink in mode dir-symlink; refuses what must not be touched."""
+    """Refuses what must not be touched."""
     base, link, backup = lk.locate()
     rel = lk.dest
     w = lk.words
@@ -409,7 +317,6 @@ def classify_dir(verb, lk):
         else:
             die("%s exists and is not a %s or a symbolic link; refusing" % (link, "directory" if want == "dir" else "file"))
         return facts
-    # unlink
     if present and os.path.islink(link):
         if not linked(link, lk.source):
             die("%s is a symbolic link to %s, not to %s; refusing to remove it" % (link, os.readlink(link), w["source"]))
@@ -422,7 +329,7 @@ def classify_dir(verb, lk):
         die("%s is not a symbolic link (a real %s has taken its place); refusing to touch it" % (link, rel))
     if os.path.lexists(backup):
         if not os.path.islink(backup) and (os.path.isdir(backup) or os.path.isfile(backup)):
-            facts["state"] = "backup"     # a link that stopped half way: the link is gone, what it replaced is in the backup
+            facts["state"] = "backup"     # a link that stopped half way: what it replaced is in the backup
             facts["restore"] = True
             if not lk.user:
                 refuse_tracked(lk, verb, base, [rel, rel + BACKUP_SUFFIX])
@@ -459,7 +366,7 @@ def show_dir(facts, lk):
 
 
 def apply_link(facts, lk, pfd):
-    """Steps (1) to (3) of the docstring. On a failure: undo what can be undone, say the state, exit 1."""
+    """Steps (1) to (3) of the module docstring; a failure undoes what can be undone and exits 1."""
     leaf = lk.parts[-1]
     bname = leaf + BACKUP_SUFFIX
     tmp = ".qargi-link.%d" % os.getpid()
@@ -516,7 +423,7 @@ def apply_link(facts, lk, pfd):
 
 
 def apply_unlink(facts, lk, pfd):
-    """Steps (4) to (6) of the docstring, or the move of a backup whose link is already gone."""
+    """Steps (4) to (6) of the module docstring, or the move of a backup whose link is already gone."""
     leaf = lk.parts[-1]
     bname = leaf + BACKUP_SUFFIX
     aside = ".qargi-unlink.%d" % os.getpid()
@@ -571,11 +478,8 @@ def apply_unlink(facts, lk, pfd):
                                            else "The backup is where it was and nothing was changed."))
 
 
-# ---- what entry-symlinks and copy share --------------------------------------------------------------------------------------
-
 def source_entries(lk):
-    """([[name, "dir"|"file"]], [skipped names]): the entries of the source directory that are linked or copied, sorted. A name that
-    starts with a dot, holds a control character, or is neither a directory nor a regular file is skipped (and said so in the plan)."""
+    """([[name, "dir"|"file"]], [skipped names]): a name that starts with a dot or holds a control character, and any other type, is skipped."""
     out, skipped = [], []
     for n in sorted(os.listdir(lk.source)):
         m = os.lstat(os.path.join(lk.source, n)).st_mode
@@ -587,7 +491,6 @@ def source_entries(lk):
 
 
 def real_dest(lk, link):
-    """Refuse a destination of entry-symlinks or copy that is not a real directory (or missing)."""
     if os.path.islink(link):
         die("%s is a symbolic link; refusing (mode %s keeps a real directory and puts the entries inside it)" % (link, lk.mode))
     if os.path.lexists(link) and not os.path.isdir(link):
@@ -595,7 +498,7 @@ def real_dest(lk, link):
 
 
 def open_dest(pfd, leaf, link, create):
-    """A descriptor of the destination directory in the directory pfd, made first when create (Refused if it exists by now)."""
+    """Refused if create and it exists by now."""
     flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
     if create:
         try:
@@ -613,7 +516,7 @@ def open_dest(pfd, leaf, link, create):
 
 
 class Journal:
-    """What an apply has changed, each with the step that undoes it, so that a failure puts the files back where it can."""
+    """What an apply has changed, each with the step that undoes it."""
 
     def __init__(self):
         self.ops = []
@@ -622,7 +525,7 @@ class Journal:
         self.ops.append((desc, undo))
 
     def rollback(self):
-        """Undo in reverse order. The descriptions of what could not be undone (all of it when the rollback itself fails)."""
+        """Returns what could not be undone."""
         try:
             fault("rollback")
         except OSError:
@@ -637,7 +540,6 @@ class Journal:
 
 
 def failed(verb, lk, facts, e, journal):
-    """Say what a failed apply left, after putting back what can be put back, and exit 1."""
     why = why_of(e)
     link = facts["link"]
     n = len(journal.ops)
@@ -653,7 +555,7 @@ def failed(verb, lk, facts, e, journal):
 
 
 def own_links(lk, link):
-    """{name: target} of the symbolic links in the directory link that point into the source: qargi's own entries."""
+    """The links that point into the source are qargi's own."""
     out = {}
     src, real = os.path.normpath(lk.source), os.path.realpath(lk.source)
     for n in sorted(os.listdir(link)):
@@ -673,11 +575,8 @@ def is_own(lk, link, target):
     return d == src or os.path.realpath(d) == real
 
 
-# ---- entry-symlinks ----------------------------------------------------------------------------------------------------------
-
 def classify_entries(verb, lk):
-    """The facts of the plan for verb link|unlink in mode entry-symlinks: for every entry of the source (and every link of ours the
-    source has no entry for) what apply will do; refuses what is not qargi's to touch."""
+    """Refuses what is not qargi's to touch."""
     base, link, _ = lk.locate()
     rel = lk.dest
     w = lk.words
@@ -749,7 +648,7 @@ def show_entries(facts, lk):
 
 
 def exclude_entries(facts):
-    """(paths whose lines a link adds, paths whose lines go): the entries that stay linked, and those it removes."""
+    """(paths whose lines a link adds, paths whose lines go)"""
     rel = facts["rel"]
     if facts["verb"] != "link":
         return [], [rel + "/" + n for n, _, _ in facts["entries"]]
@@ -775,7 +674,7 @@ def _verify_entries(dfd, facts, lk):
 
 
 def _swap_link(dfd, name, target):
-    """Make name a symbolic link to target, replacing the symbolic link that is there (a link of ours), atomically."""
+    """Replaces a link of ours atomically."""
     tmp = ".qargi-link.%d" % os.getpid()
     os.symlink(target, tmp, dir_fd=dfd)
     try:
@@ -829,16 +728,11 @@ def apply_entries(verb, facts, lk, pfd):
         say("unlinked: %d link%s removed from %s" % (len(done), "" if len(done) == 1 else "s", link))
 
 
-# ---- copy --------------------------------------------------------------------------------------------------------------------
-
 DIRFLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
 
 
 def hash_at(dfd, name):
-    """The content hash (32 hex digits) of the entry name of the directory dfd, or "" when it, or anything in it, is not a regular
-    file or a directory (a symbolic link, a socket) or cannot be read. Nothing is followed. One line per entry, sorted by path and
-    encoded as JSON: a regular file as its sha256 and whether any executable bit is set, an empty directory as itself, and the type of
-    the entry itself first. Owners, times and the other mode bits are not part of it."""
+    """"" when it, or anything in it, is a link or another type or cannot be read. Nothing is followed; of the mode only the executable bit counts."""
     h = hashlib.sha256()
 
     def add(*rec):
@@ -893,10 +787,7 @@ def hash_at(dfd, name):
 
 
 def copy_entry(sfd, sname, dfd, dname, made=None):
-    """Copy the file or directory sname of the directory sfd to dname of the directory dfd (which must not have it); the executable
-    bit is kept. Nothing is followed; anything but regular files and directories is an error. dname is made exclusively (mkdir, or
-    O_EXCL): a name that is there already is an error and is left alone. made, a list, gets True once dname is this call's own: only
-    then may a caller remove it."""
+    """dname is made exclusively, and `made` gets True once it is this call's own: only then may a caller remove it. Links and special files are an error."""
     st = os.lstat(sname, dir_fd=sfd)
     if stat.S_ISDIR(st.st_mode):
         os.mkdir(dname, 0o777, dir_fd=dfd)
@@ -933,7 +824,7 @@ def copy_entry(sfd, sname, dfd, dname, made=None):
 
 
 def remove_entry(dfd, name):
-    """Remove the file or directory name of the directory dfd, and what is in it. Only ever called on a copy qargi made and checked."""
+    """Only ever called on a copy qargi made."""
     st = os.lstat(name, dir_fd=dfd)
     if stat.S_ISDIR(st.st_mode):
         sub = os.open(name, DIRFLAGS, dir_fd=dfd)
@@ -948,7 +839,7 @@ def remove_entry(dfd, name):
 
 
 def read_manifest(lk, path):
-    """The manifest at path ({name: {type, hash}} of the copies qargi made), or {} when there is none. Dies on one that is not ours."""
+    """{name: {type, hash}}, or {} when there is none; dies on one that is not ours."""
     if not os.path.lexists(path):
         return {}
     if os.path.islink(path) or not os.path.isfile(path):
@@ -973,8 +864,7 @@ def manifest_bytes(lk, ents):
 
 
 def write_manifest(pfd, name, data):
-    """Replace (or, with data None, remove) the manifest file name of the directory pfd; the new one is written under another name and
-    renamed onto the old, which is a regular file of ours."""
+    """data None removes it; the new one is renamed onto the old."""
     if data is None:
         os.unlink(name, dir_fd=pfd)
         return
@@ -1007,8 +897,7 @@ def read_file_at(pfd, name):
 
 
 def classify_copy(verb, lk):
-    """The facts of the plan for verb link|unlink in mode copy: for every entry of the source, and every copy qargi recorded, what apply
-    will do, with the content hashes the decision was made on; refuses a copy that was modified and an entry that is not qargi's."""
+    """Refuses a copy that was modified and an entry that is not qargi's."""
     base, link, _ = lk.locate()
     rel = lk.dest
     w = lk.words
@@ -1115,8 +1004,7 @@ def show_copy(facts, lk):
 
 
 def exclude_copy(facts):
-    """(paths whose lines a link adds, paths whose lines go): the copies that stay and the manifest while one does; the copies it removes
-    or forgets, and the manifest once none is left."""
+    """(paths whose lines a link adds, paths whose lines go)"""
     rel = facts["rel"]
     gone = [rel + "/" + n for n, a, _, _ in facts["entries"] if a in ("stale", "remove", "forget")]
     stay = [rel + "/" + n for n, a, _, _ in facts["entries"] if a in ("new", "update", "same")] if facts["verb"] == "link" else []
@@ -1135,7 +1023,7 @@ def apply_copy(verb, facts, lk, pfd):
             journal.add("created the directory %s" % q(link), lambda: os.rmdir(leaf, dir_fd=pfd))
         if verb == "link":
             sfd = os.open(lk.source, DIRFLAGS)
-        # nothing is changed before every entry is as the plan saw it
+        # no entry is changed before every one is as the plan saw it
         for n, a, hs, old in facts["entries"]:
             cur = hash_at(dfd, n) if kind_of(dfd, n) != "absent" else None
             if a == "new":
@@ -1216,15 +1104,12 @@ def apply_copy(verb, facts, lk, pfd):
         say("note: %s could not be removed; they are qargi's old copies and can be deleted" % ", ".join(q(os.path.join(link, a)) for a in leftovers))
 
 
-# ---- the verbs ---------------------------------------------------------------------------------------------------------------
-
 def apply_dir(verb, facts, lk, pfd):
     (apply_link if verb == "link" else apply_unlink)(facts, lk, pfd)
 
 
 def exclude_dir(facts):
-    """(paths whose lines a link adds, paths whose lines go): the link, and the backup of the real directory or file it moves aside; at
-    unlink the link, and the backup when it moves the backup back."""
+    """(paths whose lines a link adds, paths whose lines go)"""
     rel, bk = facts["rel"], facts["rel"] + BACKUP_SUFFIX
     if facts["verb"] == "link":
         return ([rel, bk] if facts["state"] in ("dir", "file") else [rel]), []
@@ -1232,8 +1117,7 @@ def exclude_dir(facts):
 
 
 def temp_paths(facts, lk):
-    """The temporary names an apply of facts may make in the checkout, relative to it: beside the destination (dir-symlink's link and
-    unlink, copy's manifest) and inside it (entry-symlinks' relink, copy's old and new copies)."""
+    """The temporary names an apply may make, relative to the checkout."""
     rel = facts["rel"]
     up = rel.rsplit("/", 1)[0] + "/" if "/" in rel else ""
     pid = os.getpid()
@@ -1246,8 +1130,7 @@ def temp_paths(facts, lk):
             + [rel + "/.qargi-copy.%d.%d" % (pid, i) for i in range(1, n + 1)])
 
 
-# mode -> (classify, show, apply, exclude): the plan's facts, their text, the act and the paths whose lines of git's exclude file it adds
-# and removes
+# mode -> (classify, show, apply, exclude)
 MODE_FUNCS = {"dir-symlink": (classify_dir, show_dir, apply_dir, exclude_dir),
               "entry-symlinks": (classify_entries, show_entries, apply_entries, exclude_entries),
               "copy": (classify_copy, show_copy, apply_copy, exclude_copy)}
@@ -1260,23 +1143,22 @@ def _mode(lk):
 
 
 def plan(verb, lk):
-    """The facts of the plan (a JSON-able dict) for verb link|unlink; refuses what must not be touched."""
+    """Refuses what must not be touched."""
     facts = _mode(lk)[0](verb, lk)
     if lk.user:
-        facts["user"] = True       # scope user: no work tree, so no exclude line
+        facts["user"] = True       # no work tree, so no exclude line
     return facts
 
 
 def touched_paths(facts, lk):
-    """(paths the act makes or keeps, paths it removes), every one of them, whatever its name; none for scope user."""
+    """(paths the act makes or keeps, paths it removes), whatever their names; none for scope user."""
     if facts.get("user") or lk.user:
         return [], []
     return _mode(lk)[3](facts)
 
 
 def exclude_paths(facts, lk):
-    """touched_paths without a name that has no line (a control character in it: only a stale link of ours can have one, as the
-    source's such names are skipped)."""
+    """touched_paths without a name that has no line: only a stale link of ours can hold a control character."""
     add, gone = touched_paths(facts, lk)
     return [r for r in add if checkout_exclude.has_line(r)], [r for r in gone if checkout_exclude.has_line(r)]
 
@@ -1328,10 +1210,7 @@ def cmd_apply(verb, lk, token):
 
 
 def footprint(pfd, lk):
-    """What an apply can change, read through the parent's descriptor without following a link: each entry of the destination's parent
-    directory (name, type, link target), each entry of the destination when it is a real directory and the mode keeps one (entry-symlinks
-    and copy; copy with the content hash of each), and the copy manifest. Equal before and after a failed apply: it put everything back.
-    None when it cannot be read (counted as a change)."""
+    """What an apply can change: equal before and after a failed apply means it put everything back. None when it cannot be read (counted as a change)."""
     def entry(fd, n):
         k = kind_of(fd, n)
         return [n, k, os.readlink(n, dir_fd=fd) if k == "link" else "", hash_at(fd, n) if lk.mode == "copy" and fd != pfd and k in ("file", "dir") else ""]
@@ -1351,9 +1230,7 @@ def footprint(pfd, lk):
 
 
 def still_ours(facts, lk, rel):
-    """True when the path rel (relative to the checkout) still holds what this link made: its line must stay. dir-symlink: the link to the
-    source, or the backup while it is there; entry-symlinks: a link of ours; copy: anything there (a copy cannot be told from an edit
-    without hashing it, so the line stays)."""
+    """True when rel still holds what this link made, so its line must stay. A copy counts as long as anything is there."""
     p = os.path.join(facts["checkout"], rel)
     if lk.mode == "dir-symlink":
         return linked(p, lk.source) if rel == facts["rel"] else os.path.lexists(p)
@@ -1363,10 +1240,7 @@ def still_ours(facts, lk, rel):
 
 
 def finish(facts, lk, where, change, tlines, glines, done):
-    """After the act, take out the lines whose paths are gone: those of the paths the act removes (all of them when it is done, else
-    each one that no longer holds what qargi made) and those of the temporary names this apply added that are not there (a name a stop
-    left keeps its line until it is removed). The lines of a path another work tree still has stay (checkout_exclude.edit_tx). The
-    lines taken out."""
+    """Take out the lines whose paths are gone, only after the act. A temporary name that a stop left keeps its line until it is removed."""
     gone = [line for line, rel in glines.items() if done or not still_ours(facts, lk, rel)]
     gone += [line for line in change.added if line in tlines and not os.path.lexists(os.path.join(facts["checkout"], tlines[line]))]
     if not gone:
@@ -1379,13 +1253,8 @@ def finish(facts, lk, where, change, tlines, glines, done):
 
 
 def apply_planned(verb, lk, facts):
-    """Act on facts, a plan that was just made and approved (the caller has checked its token). A caller that applies several links under
-    one token (qargi project link) plans them all, checks the one token, then calls this for each. The exclude file is changed in two
-    locked edits around the act: before it, the lines of the paths the act makes or keeps, and of its temporary names, are added (a path
-    the repository tracks is refused there, before any write); after it, the lines of the paths it removed go, once those paths are
-    gone (finish). A failed act that left the checkout as it found it puts the exclude file back to its exact bytes from before the
-    first edit (checkout_exclude.restore); a failed act that changed the checkout keeps the lines of what is still there, and the same
-    command run again finishes it."""
+    """The caller has checked the token of facts. Lines are added before the act and removed after it; a failed act that left the checkout as it was restores the exact bytes
+of the exclude file, one that changed it keeps the lines of what is still there."""
     hold()
     try:
         pfd = open_parent(facts["checkout"], lk.parts[:-1], create=verb == "link" and facts["state"] == "absent")
@@ -1393,14 +1262,13 @@ def apply_planned(verb, lk, facts):
         die("%s; nothing was changed" % e)
     every = sum(touched_paths(facts, lk), [])
     add, gone = exclude_paths(facts, lk)
-    # the temporary names get lines only when they are free now: a name that is there already is someone else's (the act refuses to use
-    # it, as every temporary name is made exclusively), and its line is not qargi's to add
+    # only names that are free now: one that is there already is someone else's, and its line is not qargi's to add
     temps = [t for t in temp_paths(facts, lk) if checkout_exclude.has_line(t) and not os.path.lexists(os.path.join(facts["checkout"], t))] \
         if add or gone else []
     where, change, tlines, glines = None, checkout_exclude.Change(), {}, {}
     try:
         if every:
-            try:                            # every path the act makes, keeps or removes, again just before the first change
+            try:                            # again, just before the first change
                 checkout_exclude.check(facts["checkout"], every, verb="%s %s" % (lk.words["cli"], verb), project=lk.project)
                 where, lines = checkout_exclude.lines_of(facts["checkout"], add + temps + gone)
                 if where:

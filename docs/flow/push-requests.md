@@ -200,7 +200,8 @@ qargi cannot check what only the outside knows: what origin holds at that moment
 
 ## A second call for the same commit
 
-qargi keeps every request in `STATE/push-requests/PROJECT/`, with the answers to it. What a second call for the same branch and commit
+qargi keeps every request in `STATE/push-requests/PROJECT/`, with the answers to it: the bytes that were sent in `NONCE.json`, the state and the
+answers in `NONCE.state.json` and, when a review went with it, `NONCE.review.md`. What a second call for the same branch and commit
 does depends on the last answer (the column "Again" in the table below):
 
 - **same**, also when no answer came: it sends the kept file again, byte for byte, with the same nonce. The program outside knows the

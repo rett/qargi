@@ -1,88 +1,13 @@
 #!/usr/bin/env python3
-"""check-record/1 record refs: the fetch, the push and the tree chain's known records of spec sections 9.3 and 9.4.
-
-The owner's standing ruling, which nothing here relaxes: the gate may push signed check records under refs/check-record/1/* at any
-time, without asking; record refs only, never a branch or a tag, and never a force. So the one push this module makes is
-`COMMIT:refs/check-record/1/<tree>`, a fast-forward: never a `+` refspec, --force, --force-with-lease, --mirror, --all, --tags or a
-delete. The git runner refuses any other push argv before git starts (ForbiddenPush), so a later edit cannot slip one in.
-
-Every git command runs in the real repository with `-c core.hooksPath=/dev/null` and with every GIT_* variable of the caller's
-environment removed (spec 6.2), with --no-replace-objects (a replace ref never stands in for a stored object; git passes the setting on
-to the git processes it starts), with LC_ALL=C, no terminal (a new session, stdin closed: a credential prompt fails instead of
-waiting), a timeout that kills the whole process group, and no tag, submodule, FETCH_HEAD, remote-tracking ref or automatic gc
-side effect. The user's git configuration stays in force for the remote (its URL, its credentials). The refs this module writes in
-the real repository all lie under refs/check-record/, which every check of qargi's ignores (spec 6.2): a private fetch ref
-refs/check-record/fetch/<tree>/<32 hex>, deleted again with a compare-and-swap before the call returns, and, after a successful
-push, the local record ref refs/check-record/1/<tree> at the pushed commit (spec 9.3 MAY; moved only forward).
-
-API (lib/check_record.py is imported as C; its errors and the Ledger are used as they are)
-
-  REF_PREFIX = 'refs/check-record/1/', MAX_ATTEMPTS = 5, TIMEOUT = 120 (seconds per git call)
-  ref_name(tree) -> 'refs/check-record/1/<tree>'      ValueError unless tree is an oid (40 or 64 lowercase hex)
-  check_remote(remote) -> remote                       C.UsageError (exit 2) for a remote that is empty, longer than 4096
-                                                       characters, holds a control character or starts with '-'; a name or a
-                                                       URL or a path, as --remote REMOTE gives it
-  RefError(Exception)                                  the fetch failed for a reason other than a ref that does not exist (the
-                                                       remote cannot be reached, the ref is not a commit, its tree cannot be
-                                                       read): run's step 5 reports `error`, exit 1, with nothing written
-  ForbiddenPush(Exception)                             a push argv outside the ruling; never raised by this module's own calls
-
-  fetch(repo, remote, tree, timeout=TIMEOUT) -> Fetched
-      Spec 6.1 step 5 and 9.4: fetch refs/check-record/1/<tree> from REMOTE into a private ref of the real repository, read the
-      tree of the fetched commit, and drop the private ref. A ref the remote does not have is no error (tip None, no records).
-  Fetched                                              .tree .remote .tip (commit oid or None) .files {mirror path: bytes, or None
-                                                       for an entry that is not a regular blob} .mirror (C.Mirror of .files)
-                                                       .records [bytes]: the records in the mirror layout, from every principal,
-                                                       which is what C.Ledger.append takes as `known`
-
-  known_records(ledger, tree, fetched=None) -> [bytes]
-      Spec 9.4's known records: those of LEDGER/check-record-1/<tree>/ under every key, then those of the last fetched mirror.
-  tree_prev(ledger, tree, fetched=None) -> sha256 or None
-      The tree_prev a record of `tree` written now would get: C.latest_known over known_records. C.Ledger.append computes the same
-      value itself under the append lock (pass fetched.records as `known`); this is for messages and checks.
-
-  ledger_mirror(ledger, tree) -> {mirror path: bytes}
-      The ledger's records of `tree` in the layout of spec 9.3: <base or root>/<digest>/<env>/<principal>/NNNN.RESULT.json and its
-      .sig, byte for byte, where <principal> is the record's runner.signer. Only record files and the signature beside a present
-      record: never a log, a lock, HEAD, a dotfile or a lone .sig (an interrupted write, whose record does not exist yet). A link or a
-      directory whose name is outside the layout is skipped. MirrorError when a record cannot be read or names no valid signer.
-  MirrorError(Exception)
-
-  push_records(repo, remote, ledger, tree, report=None, attempts=MAX_ATTEMPTS, timeout=TIMEOUT, keep_local=True, judge=None)
-      -> PushResult
-      Spec 9.3's push, at most `attempts` (and never more than 5) times in all:
-        1. fetch the remote ref, if it exists, into a private ref (as fetch does);
-        2. build the union of the fetched commit's tree and ledger_mirror(ledger, tree). A path the fetched tree holds with other
-           bytes, or a path that runs through a file of the fetched tree, is a conflict: nothing is pushed, each path is reported
-           (records never change, so this is tampering or a broken ledger), and the call ends;
-        3. when the union adds nothing, nothing is committed or pushed (`up-to-date`); otherwise commit it with the fetched commit
-           as its only parent, or no parent when the ref is new, and the message `check-record/1 <tree>`;
-        4. push COMMIT:refs/check-record/1/<tree>, a fast-forward, without force;
-        5. on a non-fast-forward rejection (another writer moved the ref after the fetch), start again from 1. That is git's own
-           refusal (non-fast-forward, fetch first), the remote's refusal of an incorrect old value (a concurrent push won the
-           remote's compare-and-swap after both passed its hooks), or any other refusal of the remote while the ref no longer names
-           the fetched tip. The remote's refusal because another push holds the lock of the ref is tried again too, after a short
-           wait: the ref does not show that push yet. Any other refusal, a pre-receive hook's included, ends the call.
-      Never raises for a failed fetch, conflict, rejection or remote error: each is reported through report(message) (default:
-      one line on stderr) and returned, since a failed push does not change the verb's result, status line or exit code, and the
-      records stand in the ledger. A remote that check_remote refuses or a tree that is not an oid is reported and `failed` too.
-      judge(fetched tip or None, COMMIT, {mirror path: bytes} that COMMIT adds) is asked before each push: a text from it stops
-      the call with nothing pushed (`held`, the text in .detail, not reported).
-      With keep_local, a pushed commit also moves the local refs/check-record/1/<tree> forward (never backward).
-  PushResult                                           .status: 'pushed', 'up-to-date', 'held', 'conflict' or 'failed';
-                                                       .ok (pushed or up-to-date) .commit (the pushed or current remote tip, or
-                                                       None) .attempts (fetch-and-push rounds made) .conflicts [mirror path]
-                                                       .detail (one line)
-
-Use: `f = fetch(repo, remote, key.tree)` under the per-key lock before the verdict is read (RefError: `error`, exit 1, nothing
-written), every record through `ledger.append(key, obj, signer, known=f.records)`, and `push_records` after the last one, whose outcome
-never changes the exit code of a run."""
-import hashlib, os, re, signal, subprocess, sys, time  # noqa: E401
+"""The record refs of check-record/1 (spec sections 9.3 and 9.4): fetch, push and the known records of a tree.
+The one push is COMMIT:refs/check-record/1/<tree>, a fast-forward: record refs only, never a branch, a tag, a force or a delete.
+A failed push changes neither word nor exit code of `run`; `merge` refuses then. A record that the remote holds with other bytes is never replaced."""
+import hashlib, os, re, signal, subprocess, sys, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 if HERE not in sys.path:
     sys.path.insert(0, HERE)
-import check_record as C  # noqa: E402
+import check_record as C
 
 REF_PREFIX = 'refs/check-record/1/'
 FETCH_PREFIX = 'refs/check-record/fetch/'
@@ -97,24 +22,23 @@ PUSH_OPTIONS = ('--porcelain', '--no-verify', '--no-follow-tags', '--no-signed',
 OID_RE = re.compile(r'[0-9a-f]{40}|[0-9a-f]{64}')
 CTRL_RE = re.compile(r'[\x00-\x1f\x7f]')
 NONFF_RE = re.compile(r'\[rejected\] \((non-fast-forward|fetch first)\)|\[remote rejected\] \(incorrect old value provided\)')
-# another push holds the lock of the ref and has not moved it yet: the ref still names the fetched tip, and git calls a new ref one
-# that already exists
+# another push holds the lock: the ref still names the fetched tip, and git calls a new ref one that already exists
 BUSY_RE = re.compile(r'\[remote rejected\] \((reference already exists|failed to update ref|cannot lock ref)\b')
 NO_REF_RE = re.compile(r"couldn't find remote ref")
-BUSY_WAIT = 0.25   # seconds before the next round after such a refusal, doubled each time (3.75 s in all over the five rounds)
+BUSY_WAIT = 0.25  # seconds, doubled each time: 3.75 s in all over five rounds
 _pause = time.sleep
 
 
 class RefError(Exception):
-    """The record ref could not be fetched (other than a ref that does not exist): an infrastructure error."""
+    pass
 
 
 class MirrorError(Exception):
-    """The ledger's records of a tree cannot be laid out as a mirror (a record that cannot be read, or names no valid signer)."""
+    pass
 
 
 class ForbiddenPush(Exception):
-    """A push argv outside the owner's ruling: only COMMIT:refs/check-record/1/<tree>, a fast-forward, never a force or a delete."""
+    """A push argv outside the owner's ruling: a later edit cannot slip a force or a branch in."""
 
 
 def ref_name(tree):
@@ -131,7 +55,6 @@ def check_remote(remote):
 
 
 def _push_guard(args):
-    """Refuse any push argv but `push PUSH_OPTIONS -- REMOTE OID:refs/check-record/1/<oid>` (ForbiddenPush)."""
     rest = list(args[1:])
     opts = []
     while rest and rest[0] != '--':
@@ -154,8 +77,7 @@ def _env():
 
 
 def _git(repo, args, data=None, timeout=TIMEOUT):
-    """git -C repo CONFIG ARGS -> (returncode, stdout bytes, stderr text). The environment has no GIT_* variable; no terminal; a
-    timeout kills the process group and returns 124. Every push argv passes _push_guard first."""
+    """-> (returncode, stdout bytes, stderr text); 124 after a timeout, which kills the process group."""
     args = list(args)
     if args and args[0] == 'push':
         _push_guard(args)
@@ -174,7 +96,7 @@ def _git(repo, args, data=None, timeout=TIMEOUT):
             pass
         try:
             p.communicate(timeout=5)
-        except subprocess.TimeoutExpired:   # a helper that left the process group still holds a pipe: do not wait for it
+        except subprocess.TimeoutExpired:  # a helper that left the process group still holds a pipe: do not wait for it
             pass
         return 124, b'', 'git %s timed out after %g s' % (args[0], timeout)
     return p.returncode, out, err.decode('utf-8', 'replace')
@@ -196,16 +118,13 @@ def _rev(repo, rev):
 
 
 def _drop_ref(repo, ref, oid):
-    """Delete a private ref with a compare-and-swap against oid; a failure leaves a ref every check ignores."""
+    """Compare-and-swap against OID; a failure leaves a ref that every check ignores."""
     if oid:
         _git(repo, ['update-ref', '-d', ref, oid])
 
 
-# ---- the fetch (spec 6.1 step 5, 9.3 step 1, 9.4) ------------------------------------------------------------------------------------
-
 def _fetch_tip(repo, remote, tree, timeout):
-    """Fetch refs/check-record/1/<tree> into a new private ref -> (private ref, commit oid), or (None, None) when the remote has
-    no such ref. RefError otherwise. The caller drops the private ref."""
+    """-> (private ref, commit oid), which the caller drops, or (None, None) when the remote has no such ref."""
     ref = ref_name(tree)
     check_remote(remote)
     priv = '%s%s/%s' % (FETCH_PREFIX, tree, C.new_run_id())
@@ -219,7 +138,7 @@ def _fetch_tip(repo, remote, tree, timeout):
             raise RefError('cannot fetch %s from %s: %s' % (ref, remote, _tail(lerr or err)))
         if not any(ln.split('\t', 1)[-1] == ref for ln in out.decode('utf-8', 'replace').splitlines()):
             return None, None
-        if not (again and NO_REF_RE.search(err)):   # with it, another push made the ref between the two questions
+        if not (again and NO_REF_RE.search(err)):  # with it, another push made the ref between the two questions
             raise RefError('cannot fetch %s from %s: %s' % (ref, remote, _tail(err)))
     tip = _rev(repo, priv)
     if tip is None:
@@ -232,7 +151,7 @@ def _fetch_tip(repo, remote, tree, timeout):
 
 
 class Fetched:
-    """The record ref of one tree as the last fetch found it."""
+    """.tip None: the remote has no such ref. .files: {mirror path: bytes, or None for an entry that is no regular file}."""
 
     def __init__(self, tree, remote, tip, files):
         self.tree, self.remote, self.tip, self.files = tree, remote, tip, files
@@ -248,7 +167,6 @@ def _read_tree_files(repo, tip):
 
 
 def fetch(repo, remote, tree, timeout=TIMEOUT):
-    """Spec 6.1 step 5: the record ref of `tree` from REMOTE -> Fetched (tip None when the remote has no such ref). RefError."""
     priv, tip = _fetch_tip(repo, remote, tree, timeout)
     if tip is None:
         return Fetched(tree, remote, None, {})
@@ -259,20 +177,16 @@ def fetch(repo, remote, tree, timeout=TIMEOUT):
 
 
 def known_records(ledger, tree, fetched=None):
-    """Spec 9.4: the bytes of the records of `tree` in the local ledger, under every key, and in the last fetched mirror."""
     ref_name(tree)
     return ledger.tree_records(tree) + (list(fetched.records) if fetched is not None else [])
 
 
 def tree_prev(ledger, tree, fetched=None):
-    """The sha256 of the latest known record of `tree` (spec 9.4), or None when no record of it is known."""
     return C.latest_known(tree, known_records(ledger, tree, fetched))
 
 
-# ---- the ledger's mirror (spec 9.3) --------------------------------------------------------------------------------------------------
-
 def _read_regular(path, limit):
-    """The bytes of a regular file (no link followed), or None when it is not one."""
+    """None for a link or anything else that is no regular file."""
     try:
         fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
     except FileNotFoundError:
@@ -310,8 +224,6 @@ def _signer(data, path):
 
 
 def ledger_mirror(ledger, tree):
-    """The ledger's records of `tree` as mirror files {<base>/<digest>/<env>/<principal>/<name>: bytes} (spec 9.3), read from the
-    record files C.Ledger.walk names. MirrorError, also when a directory of the ledger cannot be listed."""
     ref_name(tree)
     out = {}
     try:
@@ -322,15 +234,13 @@ def ledger_mirror(ledger, tree):
         data = _read_regular(f.path, C.MAX_RECORD)
         if data is None:
             continue
-        sig = _read_regular(f.path + '.sig', C.MAX_SIG)   # read after its record: a .sig is in place before its .json
+        sig = _read_regular(f.path + '.sig', C.MAX_SIG)  # read after its record: a .sig is in place before its .json
         prefix = '/'.join((f.base, f.digest, f.env, _signer(data, f.path)))
         out[prefix + '/' + f.name] = data
         if sig is not None:
             out[prefix + '/' + f.name + '.sig'] = sig
     return out
 
-
-# ---- the union tree and the commit (spec 9.3 steps 2 and 3) ---------------------------------------------------------------------------
 
 def _object_format(repo):
     rc, out, _ = _git(repo, ['rev-parse', '--show-object-format'])
@@ -342,7 +252,6 @@ def _blob_oid(fmt, data):
 
 
 def _ls_tree(repo, rev, recursive=False):
-    """{path (bytes): (mode, type, oid) (bytes)} of a tree; with recursive, every entry below it, trees included."""
     rc, out, err = _git(repo, ['ls-tree', '-z', '--full-tree'] + (['-r', '-t'] if recursive else []) + [rev])
     if rc != 0:
         raise RefError('cannot list the tree of %s: %s' % (rev, _tail(err)))
@@ -356,7 +265,6 @@ def _ls_tree(repo, rev, recursive=False):
 
 
 def _plan(fetched_items, files, fmt):
-    """-> (additions {path: (oid, bytes)}, conflicts [path]): the files the union adds to the fetched tree, and those it cannot."""
     adds, conflicts = {}, []
     for path in sorted(files):
         data = files[path]
@@ -373,7 +281,6 @@ def _plan(fetched_items, files, fmt):
 
 
 def _write_tree(repo, tree, adds):
-    """The tree `tree` (an oid, or None for an empty one) with the blobs adds {(part, ...): oid} added -> the new tree's oid."""
     entries = {}
     if tree is not None:
         entries = {name: v for name, v in _ls_tree(repo, tree).items()}
@@ -394,7 +301,6 @@ def _write_tree(repo, tree, adds):
 
 
 def _union_commit(repo, tree, tip, files):
-    """Steps 2 and 3 -> ('conflict', [path]) | ('same', None) | ('commit', oid). RefError when git fails."""
     fmt = _object_format(repo)
     fetched_items = _ls_tree(repo, tip, recursive=True) if tip else {}
     adds, conflicts = _plan(fetched_items, files, fmt)
@@ -421,13 +327,8 @@ def _union_commit(repo, tree, tip, files):
     return 'commit', out.decode().strip()
 
 
-# ---- the push (spec 9.3 steps 4 and 5) ---------------------------------------------------------------------------------------------
-
 def _push(repo, remote, commit, tree, timeout):
-    """Push COMMIT:refs/check-record/1/<tree>, a fast-forward -> ('ok' | 'non-ff' | 'busy' | 'rejected' | 'error', detail): non-ff is git's
-    own refusal of a push that is not a fast-forward of the remote ref, or the remote's when the ref no longer held the old value
-    (a concurrent push won its compare-and-swap); busy is the remote's refusal while another push holds the lock of the ref;
-    rejected is any other refusal of the remote."""
+    """-> ('ok' | 'non-ff' | 'busy' | 'rejected' | 'error', detail). non-ff: another push was faster; busy: one holds the lock of the ref."""
     ref = ref_name(tree)
     rc, out, err = _git(repo, ['push'] + list(PUSH_OPTIONS) + ['--', remote, '%s:%s' % (commit, ref)], timeout=timeout)
     for line in out.decode('utf-8', 'replace').splitlines():
@@ -448,7 +349,7 @@ def _push(repo, remote, commit, tree, timeout):
 
 
 def _remote_value(repo, remote, tree, timeout):
-    """The oid the remote's record ref names now -> (True, oid or None), or (False, None) when the remote cannot be asked."""
+    """-> (asked, oid or None)."""
     ref = ref_name(tree)
     rc, out, _ = _git(repo, ['ls-remote', '--', remote, ref], timeout=timeout)
     if rc != 0:
@@ -461,7 +362,6 @@ def _remote_value(repo, remote, tree, timeout):
 
 
 def _keep_local(repo, tree, commit):
-    """Move the local refs/check-record/1/<tree> to COMMIT when it is absent or an ancestor of it (spec 9.3 MAY)."""
     ref = ref_name(tree)
     cur = _rev(repo, ref)
     if cur == commit:
@@ -485,8 +385,8 @@ class PushResult:
 
 
 def push_records(repo, remote, ledger, tree, report=None, attempts=MAX_ATTEMPTS, timeout=TIMEOUT, keep_local=True, judge=None):
-    """Spec 9.3: push the ledger's records of `tree` to REMOTE's refs/check-record/1/<tree> as a fast-forward -> PushResult. Never
-    raises for a remote, ref or ledger problem: it is reported (report(message), default stderr) and returned."""
+    """-> PushResult; never raises for a remote, ref or ledger problem. judge(tip or None, COMMIT, {mirror path: bytes added}) is asked before each push,
+    again after a lost race: a text from it stops the call with nothing pushed (`held`)."""
     report = report or _stderr
     try:
         ref = ref_name(tree)
@@ -531,7 +431,7 @@ def push_records(repo, remote, ledger, tree, report=None, attempts=MAX_ATTEMPTS,
                 return PushResult('pushed', n, commit, detail=detail)
             if outcome == 'rejected':
                 asked, now = _remote_value(repo, remote, tree, timeout)
-                if asked and now != tip:   # the remote's compare-and-swap lost a race: the ref moved after the fetch
+                if asked and now != tip:  # the remote's compare-and-swap lost a race: the ref moved after the fetch
                     outcome = 'non-ff'
             if outcome == 'busy' and n < limit:
                 _pause(BUSY_WAIT * 2 ** (n - 1))

@@ -1,21 +1,13 @@
 #!/usr/bin/env python3
-"""The bytecode cache of a suite run (tests/bytecode.py, made by tests/run.sh, read by tests/hermetic.sh and tests/hermetic.py). Shown on a small
-checkout with the real runner and helpers and steps of its own: a python3 that a test starts reads the compiled modules, in the checkout and in a copy
-of the tool; an edited source is run as it is now, also with its old size and modification time; a test cannot write to the cache with the rights it
-has, and a step during which the cache changed fails, also when the change was taken back, while the steps after it run without the cache; a file
-that is unreadable, of another python or cut off means a compilation or an error, never other code; a run whose cache cannot be made says so and goes on;
-the two scripts lib/agent.sh knows by their command line are started without the cache; a module python warns about when it compiles is not cached, so the
-warning is seen; a cache of another user is not used;
-a test started by hand has the plain python3 wrapper. On this checkout: an import of the large modules of lib/ compiles nothing.
-Run: python3 tests/test_bytecode.py"""
-import hermetic  # noqa: F401  (first: scrubs the caller's environment)
+"""The bytecode cache of a suite run (tests/bytecode.py): never other code, never a write by a test. Run: python3 tests/test_bytecode.py"""
+import hermetic  # first: scrubs the caller's environment
 import glob, os, shutil, stat, subprocess, sys, tempfile, unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
-PATH = os.pathsep.join(d for d in os.environ["PATH"].split(os.pathsep) if d != os.path.join(hermetic.ROOT, "bin"))   # without the wrapper of this test
+PATH = os.pathsep.join(d for d in os.environ["PATH"].split(os.pathsep) if d != os.path.join(hermetic.ROOT, "bin"))
 SAY = 'python3 -I -v -c "import sys; sys.path.insert(0, sys.argv[1]); import probe; print(probe.WORD)" "%s/lib" 2>"$T/v"'
-FROM = """grep -c "^# code object from '.*probe\\." "$T/v" """      # python -v quotes the path of a compiled file and leaves that of a source bare
+FROM = """grep -c "^# code object from '.*probe\\." "$T/v" """      # python -v quotes a compiled file's path and leaves a source's bare
 HEAD = '#!/usr/bin/env bash\nset -u\nSRC=$(cd "$(dirname "$0")/.." && pwd)\n. "$SRC/tests/hermetic.sh"\nT=$(mktemp -d)\n'
 CACHE = 'C=$(readlink "$HERMETIC/pyc$SRC/lib"); C=${C%/lib}; P=$(echo "$C"/lib/probe.*.pyc)\n'
 
@@ -48,11 +40,11 @@ class Case(unittest.TestCase):
         return path
 
     def run_steps(self, *bodies, env=None, args=("-j", "1")):
-        """tests/run.sh over one step for each of bodies (the lines of a shell test after its head): (status, output)."""
+        """tests/run.sh over one step per body: (status, output)."""
         rows = []
         for i, body in enumerate(bodies):
             self.write("tests/test_%d.sh" % i, HEAD + body)
-            rows.append("full | par | 60 | %d | bash tests/test_%d.sh\n" % (len(bodies) - i, i))   # the longest first: in this order
+            rows.append("full | par | 60 | %d | bash tests/test_%d.sh\n" % (len(bodies) - i, i))
         self.write("tests/suite.txt", "".join(rows))
         p = subprocess.run(["bash", "tests/run.sh", *args], cwd=self.src, env=dict(self.env, **(env or {})), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         return p.returncode, p.stdout
@@ -79,9 +71,9 @@ class Runner(Case):
     def test_a_step_reads_the_compiled_modules_and_writes_none(self):
         rc, out = self.run_steps((SAY % "$SRC") + "\n" + FROM + '\ncopy_tool "$SRC" "$T/tool" lib\n' + (SAY % "$T/tool") + "\n" + FROM)
         self.assertEqual(rc, 0, out)
-        self.assertIn("\n1\nfirst\n1\n", out)            # the last three lines: the checkout's module was read compiled, and the copy's
+        self.assertIn("\n1\nfirst\n1\n", out)            # the checkout's module and the copy's were read compiled
         self.assertEqual([f for _, _, fs in os.walk(self.src) for f in fs if f.endswith(".pyc")], [])
-        self.assertEqual(sorted(os.listdir(self.tmp)), ["src"])   # the run removed its cache, read-only as it is
+        self.assertEqual(sorted(os.listdir(self.tmp)), ["src"])
 
     def test_a_python_test_has_the_cache_too(self):
         self.write("tests/test_p.py", "import hermetic, os, shutil, subprocess\n"
@@ -96,7 +88,6 @@ class Runner(Case):
         self.assertIn("first 1\nfirst 1\n", p.stdout)
 
     def test_an_edited_source_runs_as_it_is_now(self):
-        """Edited during the run, to the same size and with its old modification time: neither tells the difference, the hash does."""
         edit = 'touch -r "%s/lib/probe.py" "$T/ref"; echo \'WORD = "other"\' > "%s/lib/probe.py"; touch -r "$T/ref" "%s/lib/probe.py"\n'
         rc, out = self.run_steps('copy_tool "$SRC" "$T/tool" lib\n' + edit.replace("%s", "$T/tool") + (SAY % "$T/tool") + "\n" + (SAY % "$SRC"),
                                  edit.replace("%s", "$SRC") + (SAY % "$SRC"))
@@ -117,7 +108,7 @@ class Runner(Case):
               '{ head -c 16 "$T/keep"; tail -c +17 "$T/w.pyc"; } > "$P"\n')
 
     def test_a_step_that_changes_the_cache_fails_and_later_steps_do_without_it(self):
-        """The changed file keeps the hash of the source, so python runs it: this is what the comparison of the runner is for."""
+        """The changed file keeps the source's hash, so python runs it: only the runner's comparison catches it."""
         rc, out = self.run_steps(self.TAMPER + (SAY % "$SRC"), (SAY % "$SRC") + "\n" + FROM + "\ntrue")
         self.assertEqual(rc, 1, out)
         first, second = out.split("== bash tests/test_1.sh\n")[0], out.split("== bash tests/test_1.sh\n")[1].split("== summary")[0]
@@ -145,7 +136,7 @@ class Runner(Case):
             with self.subTest(what=what):
                 rc, out = self.run_steps(CACHE + 'chmod -R u+w "$C"; ' + what + "; " + (SAY % "$SRC"))
                 self.assertEqual(rc, 1, out)
-                self.assertIn("first\n", out)            # python itself compiled the source
+                self.assertIn("first\n", out)
                 self.assertIn("BYTECODE CACHE CHANGED", out)
 
     def test_a_run_whose_cache_cannot_be_made_says_so_and_goes_on(self):
@@ -201,7 +192,7 @@ class ByHand(Case):
         self.assertEqual(self.by_hand(body, c), (0, "first\n1"))
 
     def test_a_module_python_warns_about_is_compiled_at_each_start_and_warns(self):
-        """Python prints a SyntaxWarning only when it compiles: a cached module would keep it from every test that wants an empty standard error."""
+        """Python warns only when it compiles: a cached module would hide the warning."""
         self.write("lib/probe.py", 'WORD = "first"\nSAME = WORD is "first"\n')
         body = ('mkdir "$T/tool"; cp -r "$SRC/lib" "$T/tool/lib"; link_bytecode "$T/tool"\nfor d in "$SRC" "$T/tool"; do\n'
                 '  python3 -I -c "import sys; sys.path.insert(0, sys.argv[1]); import probe; print(probe.WORD)" "$d/lib" 2>"$T/e"; grep -c "probe.py:2: SyntaxWarning" "$T/e"\ndone')
@@ -209,7 +200,7 @@ class ByHand(Case):
         self.assertEqual(self.by_hand(body, self.cache()), (0, "first\n1\nfirst\n1"))
 
     def test_a_cache_of_another_user_is_not_used(self):
-        """Its owner could change it. No test can give a directory away, so the answer to the question who owns it is what changes here."""
+        """No test can give a directory away, so the answer to who owns it is what changes here."""
         c = self.cache()
         ask = HEAD.replace('. "$SRC', 'function [ { case $1 in -O) return 1;; esac; builtin [ "$@"; }\n. "$SRC') + 'echo "cache=$HERMETIC_PYC"\n'
         for head, want in ((HEAD + 'echo "cache=$HERMETIC_PYC"\n', "cache=" + c), (ask, "cache=")):
@@ -221,7 +212,6 @@ class ByHand(Case):
             self.assertEqual(p.stdout.strip(), want, p.stderr)
 
     def test_a_name_that_ends_python_when_imported_does_not_end_the_builder(self):
-        """A __main__ is not imported at all; an import that ends python all the same is passed over."""
         self.write("lib/sample.py", "# from unittest.__main__ import main\nimport json.tool\n")
         code = ("import sys; sys.path.insert(0, sys.argv[1]); import bytecode\nasked = []\n"
                 "def end(name):\n    asked.append(name)\n    raise SystemExit(name)\n"
@@ -235,7 +225,7 @@ class ByHand(Case):
         self.assertEqual((rc, out), (0, "1"))
 
     def test_the_two_scripts_agent_for_knows_by_their_command_line_keep_it(self):
-        """request_lookup of lib/agent.sh reads the command line of the process that asks: python, -B and -I, then the script, and nothing else."""
+        """request_lookup of lib/agent.sh reads the asking process's command line: python, -B, -I, the script, nothing else."""
         for name in ("prepared_request", "local_run"):
             self.write("lib/%s.py" % name, "import sys\nprint(sys.orig_argv[1:] == ['-B', '-I', sys.argv[0], 'a'], sys.pycache_prefix)\n")
         self.write("lib/other.py", "import sys\nprint(sys.orig_argv[1:] == ['-B', '-I', sys.argv[0], 'a'], sys.pycache_prefix is not None)\n")

@@ -1,83 +1,11 @@
 #!/usr/bin/env python3
-"""Which skills would a session of the project's provider, opened in the project's checkout, load, and who vouches for each?
-
-qargi manages the skills of its library and renders them for a project, but a session loads more than that: the skills in the
-checkout's project skills directory, in the render, and in the user's skills directory. Where those are, and how the provider's own
-configuration hides a skill, come from the skills resource of its definition (resources.skills in lib/providers/NAME.json, read
-through lib/provider.py); nothing here names a provider. The exclusion forms are
-read-only: qargi never writes a provider's configuration.
-
-  settings-key   a map in a settings file (pointer, off value), the file being one of resources.settings.files by scope
-  config-list    a list of entries in one configuration file; an entry hides the skill its match names when it holds the off fields
-  deny-list      a list of skill names in one configuration file
-  none, adapter  nothing is read (adapter: its read-exclusion verb is not called yet); the section says so
-Files are JSON or TOML (TOML needs Python 3.11); a YAML file is noted as unreadable. A provider without a project skills directory,
-or without verified skills support, is refused with exit status 3; one without a user skills directory or a way to hide a skill is
-audited without those and the section says so.
-This audit lists every skill with exactly one state:
-
-  qargi       a library pack with approved content and the same content hash, or a skill under the qargi install's skills/
-  accepted    the owner accepted this name with this content (accepted.json)
-  drifted     the owner accepted this name, but the content changed since (a finding)
-  excluded    switched off in one of the provider's settings files, as its layout says (hidden from the session, never a finding)
-  unmanaged   anything else
-
-Content is compared with strict_hash(), not with the shell's content_hash (the hash the library's approvals and the renders record,
-which sees regular files only and drops the top-level .pack.json): strict_hash covers symbolic links (path and target), the
-executable bit of a file, empty directories and every .pack.json but the library pack's own record (the top-level one, skipped when
-the library pack is hashed). The rule is the same everywhere: the top-level .pack.json of a library pack is qargi's record and no part
-of the skill (import ignores one in its source and does not copy it); a .pack.json deeper in the tree is skill content that counts in every hash and
-fails the review. A skill that differs in any of those is not the library pack, and an acceptance covers exactly this
-content. The library's approval itself is still the shell's: lib.approved == lib.hash says the pack was not edited since it was approved.
-
-Called by packs.sh, which holds the facts only the shell knows (the library) in an inputs file:
-  {project, provider, state, home, checkout, accepted, skills:[{name, where[], shown, real, hash, lib:{hash,approved}|null}]}
-  (`scan` finds the skill directories and hashes them with strict_hash, `report` and `target` judge them; lib.hash and lib.approved
-  are the shell's content hash of the library pack and the one recorded when it was approved.)
-
-  packs_audit.py scan   INPUTS OUT                     write the visible skill directories as JSON
-  packs_audit.py report INPUTS                         print the section; exit 1 when a skill is drifted
-  packs_audit.py target INPUTS NAME SCOPE OUT          the skill `skill accept` would record (refuses other states); writes it to OUT
-  packs_audit.py acceptance FILE SCOPE PROJECT NAME    print one stored acceptance as JSON, or exit 1
-  packs_audit.py store accept|unaccept FILE SCOPE PROJECT NAME [HASH PATH APPROVED AT]   the only writer of accepted.json
-
-The checkout inventory (`packs check PROJECT` prints it, `--json` as the kind qargi-checkout-inventory) observes every place
-resources.checkout of each local runtime of the project lists (its own and models.extra_runtimes.local), read from the runtime's
-definition alone: it does not ask whether a skills claim is verified, so it reports while a render would be refused, and a place a
-runtime reads only under a trust condition is observed whether or not that condition holds (the row carries the condition as data).
-A place that is a directory is listed one entry deep; each entry, or the file at a place, is one row with one ownership:
-
-  tracked     the repository tracks it (or something below it): the repository's own, never moved
-  managed     a record of qargi's names it: an exact anchored line of the repository's exclude file (git rev-parse --git-path
-              info/exclude; escapes undone, no pattern), a link into qargi's state or configuration directory (a render, a member
-              copy), the copy manifest of a linked place (PLACE.qargi-copy.json), a member file of the agents registry, a path an
-              install record of the checkout lists
-  accepted    an acceptance of accepted.json names its path, or (a skills place) its name and strict content hash
-  unmanaged   anything else: reported only
-A link whose target lies outside the checkout is reported with its target and not followed (nothing below it is listed or read); a
-link inside the checkout is followed, and what lies through it is never archived. The inventory reads only.
-
-The archive (`packs check PROJECT --archive-unmanaged`) plans the untracked, unmanaged paths that are reached through no link and can
-be read; its token covers the project, the checkout and each path with its content (strict_hash for a directory, the bytes and the
-executable bit of a file, the target of a link). Applied with that token and the owner's words, it moves each path to
-STATE/backups/checkout/PROJECT/STAMP/files/PATH (a rename, or a copy that is checked before the original is removed when the state
-lies on another file system: nothing is deleted) and records the move, the token and the words in STAMP/archive.json, written
-before the first move and after each one. A path that changed since the plan, a member run and a missing word refuse before anything moves.
-
-  packs_audit.py inventory INPUTS [--json]            print the inventory (INPUTS: {project, checkout, state[, conf, runtimes]}); exit 0
-  packs_audit.py archive-plan INPUTS TOKENFILE        print the archive plan; write its token to TOKENFILE (empty: nothing to archive)
-  packs_audit.py archive-apply INPUTS TOKEN WORDS     re-plan, refuse unless TOKEN is still its token, then move and record
-
-An acceptance belongs to a resource (skills) and a provider (the project's): the record says so ({sha256, path, approved, at,
-resource, provider}). It is stored under NAME; when that slot holds another provider's acceptance (a user acceptance reaches every
-project, and projects differ in provider), under "resource/provider/NAME". A record that lacks its resource or its provider is
-nobody's: it accepts nothing (the skill shows as not accepted, `acceptance` and `unaccept` say so), and is left as it is.
-
-Settings files are only ever read. accepted.json is written atomically (temporary file, then rename): a new one mode 600, a rewrite
-with the owner, group, mode and access ACL of the file it replaces (or refused before anything is replaced). `store` refuses in a
-member run (a directory `qargi local prepare` made, at or above the working directory) and writes only <conf>/packs/accepted.json,
-the configuration directory being the environment's (paths.conf(), as the shell's DA_CONF): another FILE is refused.
-"""
+"""Which skills would a session of the project's provider, opened in the checkout, load, and who vouches for each? Called by packs.sh with an INPUTS file of what the shell knows.
+packs_audit.py scan INPUTS OUT | report INPUTS (exit 1: a skill is drifted) | target INPUTS NAME SCOPE OUT | acceptance FILE SCOPE PROJECT NAME
+packs_audit.py store accept|unaccept FILE SCOPE PROJECT NAME [HASH PATH APPROVED AT]: the only writer of accepted.json, refused in a member run
+packs_audit.py inventory INPUTS [--json] | archive-plan INPUTS TOKENFILE | archive-apply INPUTS TOKEN WORDS
+Exit 3: the provider cannot serve an audit. A provider's settings are only read, never written. Skills are compared with strict_hash; lib.hash and lib.approved are the
+shell's content_hash, which does not see links. The top-level .pack.json of a library pack is qargi's record, a deeper one is content.
+The archive moves only untracked, unmanaged paths reached through no link and deletes nothing; archive.json is written before the first move and after each one."""
 import errno
 import hashlib
 import json
@@ -91,12 +19,12 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import install_record  # noqa: E402  (read: the paths an install wrote in a project directory)
-import marshal_refs  # noqa: E402  (in_member_run)
-import paths  # noqa: E402
-import packs_render  # noqa: E402  (render_dir)
-import provider  # noqa: E402
-import refusal  # noqa: E402
+import install_record
+import marshal_refs
+import paths
+import packs_render
+import provider
+import refusal
 
 NAME_RE = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]*')   # used with fullmatch: a `$` would let a trailing newline through
 PLACES = ("checkout", "render", "user")
@@ -104,17 +32,15 @@ CTRL_RE = re.compile(r"[\x00-\x1f\x7f]")
 
 
 def clean(s):
-    """s without control characters: names and paths come from the checkout, the render and the home directory."""
+    """Names and paths come from the checkout, the render and the home directory: untrusted."""
     return CTRL_RE.sub("", s) if isinstance(s, str) else str(s)
 
 
 def say(text=""):
-    """print text with the control characters removed from every line (the newlines between lines stay)."""
     print("\n".join(clean(line) for line in text.split("\n")))
 
 
 def q(s):
-    """A word safe to paste into a shell: control characters out, then quoted."""
     return shlex.quote(clean(s))
 
 
@@ -132,7 +58,7 @@ WOULD = "audit the skills a session would load"
 
 
 def layout(inp):
-    """The provider's layout (with ~ expanded for inp["home"]); exit 3 unless it can serve an audit."""
+    """With ~ expanded; exit 3 unless it can serve an audit."""
     project = inp.get("project")
     context = provider.render_context(project, inp["provider"]) if project else False
     provider.require_skills(inp["provider"], WOULD, project=project, render=context)
@@ -141,7 +67,6 @@ def layout(inp):
 
 
 def expand(path, inp):
-    """path with a leading ~ meaning the home directory of the inputs (default $HOME), as provider.layout() does."""
     home = inp.get("home") or os.path.expanduser("~")
     if isinstance(path, str) and (path == "~" or path.startswith("~/")):
         return home.rstrip("/") + path[1:]
@@ -149,7 +74,6 @@ def expand(path, inp):
 
 
 def resources(inp):
-    """The resources of the provider's local definition (its first surface when it has no local one), after the checks of layout()."""
     layout(inp)
     surfaces = provider.surfaces_of(inp["provider"])
     project = inp.get("project")
@@ -164,7 +88,6 @@ def skills_resource(inp):
 
 
 def places(inp):
-    """[(label, directory)] of the three places a session would load skills from."""
     sk = skills_resource(inp)
     out = []
     co = inp.get("checkout") or ""
@@ -177,11 +100,8 @@ def places(inp):
 
 
 def strict_hash(path, skip_record=False):
-    """The strict content hash of the directory path (16 hex digits), or "" when something in it cannot be read. One line per entry,
-    sorted by path and encoded as JSON (so no name can fake another line): a symbolic link as its target (it is never followed), a
-    regular file as its sha256 and whether any executable bit is set, an empty directory as itself, anything else (a socket, a
-    device) by its type. The mode bits other than the executable one, owners and times are not part of it. skip_record leaves out
-    the top-level .pack.json: the library pack's record of its own approval, which is not part of the skill."""
+    """16 hex digits, or "" when something cannot be read. Links are never followed; of the mode only the executable bit counts. Each line is JSON, so that no name can
+fake another line. skip_record leaves out the top-level .pack.json, the library's record of its own approval."""
     h = hashlib.sha256()
 
     def add(*rec):
@@ -218,7 +138,7 @@ def strict_hash(path, skip_record=False):
 
 
 def library_hash(name, conf=None):
-    """strict_hash of the library pack of that name (without its record), or None when the library has no such directory."""
+    """None when the library has no such pack."""
     d = os.path.join(conf or paths.conf(), "packs", "skills", name)
     if not os.path.isdir(d) or os.path.islink(d):
         return None
@@ -226,8 +146,7 @@ def library_hash(name, conf=None):
 
 
 def scan(inp):
-    """The skill directories (a directory with SKILL.md, symbolic links to directories followed) of the three places. The same
-    directory reached twice (the checkout's link to the render) is one entry that names both places."""
+    """The same directory reached twice is one entry that names both places."""
     found = {}
     for label, d in places(inp):
         try:
@@ -247,7 +166,6 @@ def scan(inp):
 
 
 def shipped_roots():
-    """The skills/ directories of the qargi install: the one this script runs from, and the one install.sh recorded."""
     roots = [os.path.realpath(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "skills"))]
     try:
         sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -270,20 +188,18 @@ NO_WAY = "note: provider %s has no way to switch a skill off in a settings file:
 
 
 def exclusion(inp):
-    """The skills resource's exclusion description (a dict with a form), or None when there is none or its form is none."""
     ex = skills_resource(inp).get("exclusion")
     return ex if isinstance(ex, dict) and ex.get("form") not in (None, "none") else None
 
 
 def segments(pointer):
-    """The reference tokens of a JSON pointer ("" is the whole document)."""
     if not isinstance(pointer, str) or (pointer and not pointer.startswith("/")):
         raise ValueError("'%s' is not a JSON pointer" % pointer)
     return [t.replace("~1", "/").replace("~0", "~") for t in pointer.split("/")[1:]] if pointer else []
 
 
 def at(data, pointer):
-    """The value a JSON pointer names in a parsed document, or MISSING when a key on the way is absent. Only objects are walked."""
+    """MISSING when a key on the way is absent; only objects are walked."""
     cur, segs = data, segments(pointer)
     for i, s in enumerate(segs):
         if not isinstance(cur, dict):
@@ -295,7 +211,7 @@ def at(data, pointer):
 
 
 def read_doc(path, fmt):
-    """The parsed configuration file: json, or toml (Python 3.11). OSError / ValueError for what cannot be read."""
+    """OSError or ValueError for what cannot be read."""
     if fmt == "toml":
         try:
             import tomllib
@@ -309,13 +225,11 @@ def read_doc(path, fmt):
 
 
 def match_regex(template):
-    """The pattern of a config-list match value: the text with {name} standing for the skill name."""
     return re.compile("".join("(?P<name>.+)" if part == "{name}" else re.escape(part) for part in re.split(r"(\{name\})", template)))
 
 
 def entry_name(item, match, off):
-    """The skill name a config-list entry hides, or None: the entry holds every off field, and its fields match (a value with
-    {name} in it gives the name)."""
+    """None unless the entry holds every off field and its fields match."""
     if not isinstance(item, dict) or not isinstance(off, dict) or not off:
         return None
     if any(k not in item or item[k] != v for k, v in off.items()):
@@ -334,7 +248,7 @@ def entry_name(item, match, off):
 
 
 def hidden_in(ex, data, label):
-    """The skill names one parsed file hides under the exclusion ex (ValueError when the part of the file is not what the form needs)."""
+    """ValueError when that part of the file is not what the form needs."""
     v = at(data, ex["pointer"])
     if v is MISSING:
         return []
@@ -350,8 +264,7 @@ def hidden_in(ex, data, label):
 
 
 def listed_files(inp, ex):
-    """[(scope, path as the definition has it, format)] of the files the exclusion reads, in the order it lists them. A form with one
-    file has no scope of its own: it is the user's when its path is the home directory's or absolute, else the project's."""
+    """[(scope, path as the definition has it, format)]"""
     if ex["form"] != "settings-key":
         return [("user" if ex["file"].startswith("~/") or os.path.isabs(ex["file"]) else "project", ex["file"], ex["format"])]
     return [(f.get("scope"), f.get("path"), f.get("format") or "json") for sc in ex["files"]
@@ -359,8 +272,7 @@ def listed_files(inp, ex):
 
 
 def exclusion_files(inp, ex):
-    """The same, with the paths made absolute: a path is the home directory's (~/), absolute, or relative to the checkout; one
-    relative with no checkout is left out."""
+    """A relative path is the checkout's, and left out when there is none."""
     co = inp.get("checkout") or ""
     out = []
     for scope, path, fmt in listed_files(inp, ex):
@@ -373,8 +285,7 @@ def exclusion_files(inp, ex):
 
 
 def read_settings(inp):
-    """({skill name: configuration file that switches it off}, [notes]). The files, the pointer and the off value are the exclusion
-    of the provider's skills resource (read only). Missing files are fine; unreadable or malformed ones are noted."""
+    """({skill name: configuration file that switches it off}, [notes])"""
     ex = exclusion(inp)
     if ex is None:
         return {}, [NO_WAY % inp["provider"]]
@@ -389,7 +300,7 @@ def read_settings(inp):
             continue
         try:
             names = hidden_in(ex, read_doc(f, fmt), label)
-        except Exception as e:      # not only OSError and ValueError: a file nested too deeply for the parser is a RecursionError, and it is an audit, not a crash
+        except Exception as e:      # not only OSError and ValueError: a file nested too deeply is a RecursionError, and it is an audit, not a crash
             why = e.strerror if isinstance(e, OSError) and e.strerror else (str(e).split("\n")[0] or type(e).__name__)
             notes.append("note: cannot read %s (%s): the skills it hides are unknown" % (f, why))
             continue
@@ -399,7 +310,7 @@ def read_settings(inp):
 
 
 def read_accepted(path):
-    """(the acceptances as {"user": {}, "projects": {}}, [notes]); a file that cannot be read accepts nothing."""
+    """A file that cannot be read accepts nothing."""
     empty = {"user": {}, "projects": {}}
     if not path or not os.path.lexists(path):
         return empty, []
@@ -416,9 +327,8 @@ RESOURCE = "skills"
 
 
 def acceptance_key(table, resource, prov, name):
-    """The key of the acceptance of this resource item for this provider in a table, or None. A record is stored under the name,
-    or under "resource/provider/name" when another provider's record holds the name. A record counts only when it names this
-    resource and this provider: one that lacks either is nobody's."""
+    """The name, or "resource/provider/name" when another provider's record holds the name. A record that lacks its resource or provider is nobody's.
+Without a provider (prov None) whatever record holds the name counts."""
     k = "%s/%s/%s" % (resource, prov, name)
     if isinstance(table.get(k), dict) and table[k].get("resource") == resource and table[k].get("provider") == prov:
         return k
@@ -431,7 +341,6 @@ def acceptance_key(table, resource, prov, name):
 
 
 def recorded(acc, project, name, prov, resource=RESOURCE):
-    """[(scope, record)] of the acceptances of name that reach project, whose provider is prov."""
     out = []
     p = acc["projects"].get(project)
     for scope, table in (("project", p if isinstance(p, dict) else {}), ("user", acc["user"])):
@@ -443,7 +352,7 @@ def recorded(acc, project, name, prov, resource=RESOURCE):
 
 
 def states(inp):
-    """(skills with a state, notes). Each skill: the scanned entry plus state, detail."""
+    """(skills with state and detail, notes)"""
     off, notes = read_settings(inp)
     if not skills_resource(inp).get("user_dir"):
         notes.append("note: provider %s has no user skills directory: user-level skills are not listed" % inp["provider"])
@@ -476,8 +385,7 @@ LEGEND = {"qargi": "managed by qargi", "accepted": "you accepted this content", 
 
 
 def offers(inp, e):
-    """The commands that would deal with a skill, as text to paste: every name and path quoted. A name that is not a pack name gets
-    none ("skipped: unusual name"): it could not be imported or accepted by name, and its text is the repository's, not ours."""
+    """No command for a name that is not a pack name: its text is the repository's, not ours."""
     p, n = inp["project"], e["name"]
     secondary = inp.get("requested_target") and inp["provider"] != provider.provider_of_project(p, surface="local")
     target = " --target " + q(inp["requested_target"]) if secondary and inp.get("requested_target") else ""
@@ -502,15 +410,12 @@ def offers(inp, e):
 
 
 def nested(pointer, value):
-    """The document that holds value at the JSON pointer."""
     for seg in reversed(segments(pointer)):
         value = {seg: value}
     return value
 
 
 def hide_text(ex, name, fmt):
-    """What the person adds to the file to switch the skill off, as text: the JSON document itself for a settings-key in a JSON file,
-    otherwise words naming the pointer and the entry."""
     if ex["form"] == "settings-key":
         if fmt == "json":
             return json.dumps(nested(ex["pointer"], {name: ex["off"]}))
@@ -524,10 +429,7 @@ def hide_text(ex, name, fmt):
 
 
 def hide_offer(inp, e):
-    """The line the person adds to a configuration file to switch the skill off, as text only (qargi never writes one): the form, the
-    pointer and the off value are the provider's exclusion. For a settings-key the file is the unshared one of the checkout for a
-    checkout skill and the user's for a user skill; a form with one file offers that file (for a user skill only when it is the
-    user's). Nothing for a provider that cannot hide a skill."""
+    """Text only: qargi never writes a provider's configuration."""
     ex = exclusion(inp)
     if ex is None or ex["form"] == "adapter":
         return []
@@ -614,9 +516,7 @@ def read_for_write(path):
 
 
 def write_atomic(path, data):
-    """accepted.json whole, through the checked writer of the packs scripts (packs_render.write_whole); a failed write leaves it as it was. It is
-    never a fresh file on purpose: a rewrite keeps the owner, group, mode and extended attributes (the access ACL among them) of the file it
-    replaces, as a write in place would, or is refused before anything is replaced (keep); a new file is mode 600."""
+    """A rewrite keeps the owner, group, mode and extended attributes of the file it replaces, or is refused before anything is replaced; a new file is mode 600."""
     os.makedirs(os.path.dirname(path), exist_ok=True)
     try:
         packs_render.write_whole(path, json.dumps(data, indent=2, sort_keys=True) + "\n", None if os.path.exists(path) else 0o600)
@@ -625,8 +525,7 @@ def write_atomic(path, data):
 
 
 def project_runtime(project, required, target=None):
-    """The project's local runtime (what its acceptances belong to). None when it has none and that is not required: an acceptance can
-    still be read and removed then."""
+    """None when it has none and that is not required: an acceptance can still be read and removed then."""
     if target:
         return provider.render_runtime(project, target, qualify=required)
     try:
@@ -644,9 +543,7 @@ def cmd_acceptance(path, scope, project, name, target=None):
     r = t.get(k) if k is not None else None
     if not isinstance(r, dict):
         die("%s is not accepted %s" % (name, "for every project (--user)" if scope == "user" else "for project " + project))
-    # the text fields are printed by the shell in the unaccept plan: no control character (a newline would forge a line of the plan)
-    # Bind the raw provider-owned record and its exact slot/scope before sanitizing displayed fields. This is plan metadata,
-    # never a new acceptance schema, and does not depend on current capability, layout or extension qualification.
+    # the raw record is bound before the shown fields are cleaned: a newline in one would forge a line of the unaccept plan
     binding = {"project": project, "scope": scope, "runtime": prov, "target": target, "slot": k, "record": r}
     digest = hashlib.sha256(json.dumps(binding, sort_keys=True).encode()).hexdigest()
     print(json.dumps({k: clean(v) if k in ("path", "approved", "at") else v for k, v in r.items()} | {"record_binding": digest}))
@@ -683,8 +580,6 @@ def cmd_store(verb, path, scope, project, name, rest, target=None):
     write_atomic(path, data)
 
 
-# ---- the checkout inventory and the archive of unmanaged files ------------------------------------------------------------------------
-
 PROJECT_RE = re.compile(r"[a-z][a-z0-9]{0,23}")      # with fullmatch: the project names of qargi-checkout-inventory
 INVENTORY_KIND = "qargi-checkout-inventory"
 OWNERSHIP_LEGEND = (("tracked", "the repository's own"),
@@ -698,8 +593,7 @@ ARCHIVE_SCHEMA = 1
 
 
 def esc(s):
-    """A path from the checkout, printable: each control character (C0, DEL, C1) and each byte that is not UTF-8 (a name the file system
-    gave with surrogateescape) as \\xNN, so that two paths never print alike and printing never fails."""
+    """Printable: each control character and each byte that is not UTF-8 as \\xNN, so that two paths never print alike."""
     def one(c):
         o = ord(c)
         if o < 0x20 or 0x7f <= o <= 0x9f:
@@ -711,8 +605,7 @@ def esc(s):
 
 
 def git_out(base, *args):
-    """(exit status, stdout bytes) of a git command in base: no repository override from the environment, pathspecs taken literally,
-    no file system monitor. Never raises (no git: status 127)."""
+    """No repository override from the environment, literal pathspecs, no file system monitor. Never raises (no git: status 127)."""
     env = {k: v for k, v in os.environ.items() if k not in GIT_ENV_DROP and not k.startswith("GIT_CONFIG_KEY_") and not k.startswith("GIT_CONFIG_VALUE_")}
     try:
         r = subprocess.run(["git", "--literal-pathspecs", "-c", "core.fsmonitor=false", "-C", base] + list(args),
@@ -723,14 +616,11 @@ def git_out(base, *args):
 
 
 def inside(path, root):
-    """path (absolute, as the file system resolves it) is root or below it."""
     return path == root or path.startswith(root.rstrip(os.sep) + os.sep)
 
 
 def unescape_exclude(line):
-    """The path an exclude line names exactly, or None for a line that is a pattern, a comment, a negation or not anchored. The trailing
-    blanks git drops are dropped, a backslash takes the next character as it is, and an unescaped * ? [ makes the line a pattern. One
-    trailing / (a directory) is allowed."""
+    """None for a pattern, a comment, a negation or a line that is not anchored. Trailing blanks go, as git drops them."""
     if not line.startswith("/"):
         return None
     end = len(line)
@@ -758,9 +648,7 @@ def unescape_exclude(line):
 
 
 class Owners:
-    """The records of who owns a file in the checkout, read once: what git tracks, the exact lines of the exclude file, the acceptances,
-    the member files of the agents registry, the paths of the install records of this checkout, the state and configuration directories
-    a link of qargi's points into. A record that cannot be read is a note, and owns nothing."""
+    """Who owns a file in the checkout, read once. A record that cannot be read is a note, and owns nothing."""
 
     def __init__(self, inp, co):
         self.co, self.real = co, os.path.realpath(co)
@@ -773,7 +661,7 @@ class Owners:
         self.tracked, self.tracked_dirs, self.excluded = set(), set(), set()
         if self.git:
             self._git_records()
-        elif self._git_entry(co):                 # a repository git cannot open (a broken HEAD, another owner, an unreadable .git): unknown
+        elif self._git_entry(co):                 # a repository git cannot open (a broken HEAD, another owner): unknown
             self.tracked_known = False
             self.notes.append("note: %s is in a git repository that git cannot read: nothing is reported as tracked" % esc(co))
         else:
@@ -790,7 +678,7 @@ class Owners:
 
     @staticmethod
     def _git_entry(co):
-        """True when the checkout or a directory above it holds a .git entry (of any type): there is a repository, readable or not."""
+        """True for a .git entry of any type: there is a repository, readable or not."""
         cur = os.path.abspath(co)
         while True:
             if os.path.lexists(os.path.join(cur, ".git")):
@@ -802,7 +690,7 @@ class Owners:
 
     def _git_records(self):
         rc, out = git_out(self.co, "ls-files", "-z")
-        self.tracked_known = rc == 0            # the archive refuses to plan or move while what the repository tracks is not known
+        self.tracked_known = rc == 0            # the archive refuses while what the repository tracks is not known
         if rc != 0:
             self.notes.append("note: git ls-files failed in %s: nothing is reported as tracked" % esc(self.co))
         self.tracked = {p.decode("utf-8", "surrogateescape") for p in out.split(b"\0") if p}
@@ -839,7 +727,7 @@ class Owners:
         return os.path.normpath(rp) if os.path.isabs(rp) else None
 
     def _rel(self, p, bases):
-        """p relative to the one base it lies below (the checkout, as written or resolved, or the project's repository), or None."""
+        """None when it lies below none of them."""
         if not isinstance(p, str) or not os.path.isabs(p):
             return None
         p = os.path.normpath(p)
@@ -883,7 +771,6 @@ class Owners:
         return rel in self.tracked or rel in self.tracked_dirs
 
     def copied(self, place, name):
-        """True when the copy manifest of the place (PLACE.qargi-copy.json, written by the link engine) lists name."""
         f = os.path.join(self.co, place + ".qargi-copy.json")
         try:
             st = os.lstat(f)
@@ -901,7 +788,6 @@ class Owners:
         return None
 
     def accepted(self, row, full):
-        """The acceptance that names the path, or (a skills place) its name with this content, as words; or None."""
         p = self.acc["projects"].get(self.project)
         tables = (p if isinstance(p, dict) else {}, self.acc["user"])
         if any(isinstance(r, dict) and r.get("path") == full for t in tables for r in t.values()):
@@ -916,7 +802,6 @@ class Owners:
         return None
 
     def classify(self, row):
-        """Fill row["ownership"] and row["evidence"] (None for a place that holds nothing)."""
         rel = row["path"]
         if rel is None:
             row["ownership"], row["evidence"] = None, None
@@ -954,10 +839,8 @@ def form_of(st):
 
 
 def observe(co, real, place):
-    """[(path relative to the checkout or None, form, link target as written, resolved target, outside, through a link, an entry of the
-    place)] of what is at a place: nothing (one row, path None), the file there, or one row per entry of the directory there. A link on
-    the way whose target lies outside the checkout ends the walk at that link (it is reported, not followed); one inside it is followed,
-    and what lies through it says so."""
+    """[(path relative to the checkout or None, form, link target as written, resolved target, outside, through a link, an entry of the place)].
+A link whose target lies outside the checkout is reported, not followed."""
     parts = place.split("/")
     cur, through = co, False
     for i, part in enumerate(parts):
@@ -1000,7 +883,6 @@ def observe(co, real, place):
 
 
 def runtimes_of(inp):
-    """The local runtimes of the project: INPUTS' runtimes when it names them, else its own and its extra runtimes."""
     given = inp.get("runtimes")
     if isinstance(given, list) and given and all(isinstance(x, str) and x for x in given):
         return list(dict.fromkeys(given))
@@ -1009,8 +891,7 @@ def runtimes_of(inp):
 
 
 def checkout_places(runtime, project, notes):
-    """resources.checkout of the runtime's local definition, with the extensions the project enabled; read without asking whether any
-    claim is verified (no render qualification). A definition the extensions cannot be composed with is read alone, with a note."""
+    """Read without asking whether any claim is verified. A definition the extensions cannot be composed with is read alone, with a note."""
     try:
         d = provider.composed(runtime, "local", project)
     except provider.ProviderError as e:
@@ -1021,7 +902,7 @@ def checkout_places(runtime, project, notes):
 
 
 def checkout_of(inp):
-    """The checkout (absolute, normalized), or None when INPUTS name none that is a directory."""
+    """None when INPUTS name none that is a directory."""
     co = inp.get("checkout") or ""
     if not isinstance(co, str) or not os.path.isabs(co) or not os.path.isdir(co):
         return None
@@ -1029,8 +910,7 @@ def checkout_of(inp):
 
 
 def inventory(inp, seen=None):
-    """(rows, notes, checkout): one row for each place of each runtime and each entry found there (see observe), with its ownership. No
-    checkout: no row, and a note."""
+    """(rows, notes, checkout)"""
     project = inp.get("project")
     if not isinstance(project, str) or not PROJECT_RE.fullmatch(project):
         die("not a project name: %s" % esc(project))
@@ -1099,8 +979,7 @@ def cmd_inventory(inp, as_json=False):
 
 
 def digest_of(full):
-    """What the archive plan binds of a path (never following a link): ["link", target], ["file", sha256, executable], ["directory",
-    strict_hash], ["other", type]; None when it cannot be read."""
+    """What the archive plan binds of a path; never follows a link. None when it cannot be read."""
     try:
         st = os.lstat(full)
         if stat.S_ISLNK(st.st_mode):
@@ -1120,7 +999,7 @@ def digest_of(full):
 
 
 def real_parents(co, rel):
-    """True when every directory between the checkout and the path is a real directory (no link)."""
+    """No directory between the checkout and the path is a link."""
     cur = co
     for part in rel.split("/")[:-1]:
         cur = os.path.join(cur, part)
@@ -1133,8 +1012,7 @@ def real_parents(co, rel):
 
 
 def archive_facts(inp):
-    """(facts, held, rows, checkout): facts {op, project, checkout, items: [[path, digest]]} of the untracked, unmanaged paths the archive
-    would move (a path below another one moves with it); held [(path, why)] of the unmanaged ones it leaves."""
+    """(facts, held, rows, checkout): held is [(path, why)] of the unmanaged paths it leaves."""
     seen = {}
     rows, _, co = inventory(inp, seen)
     owners = seen.get("owners")
@@ -1194,7 +1072,6 @@ def cmd_archive_plan(inp, tokenfile):
 
 
 def stamp_dir(root):
-    """A new directory root/STAMP (the time of the apply, in UTC; -2, -3 ... when that one exists), mode 700."""
     os.makedirs(root, mode=0o700, exist_ok=True)
     base = time.strftime("%Y-%m-%dT%H%M%SZ", time.gmtime())
     for n in range(1, 100):
@@ -1208,7 +1085,6 @@ def stamp_dir(root):
 
 
 def copy_aside(src, dst):
-    """A copy of src at dst that keeps links as links and the executable bit, for a move across file systems."""
     st = os.lstat(src)
     if stat.S_ISLNK(st.st_mode):
         os.symlink(os.readlink(src), dst)
@@ -1230,8 +1106,7 @@ NOFOLLOW_DIR = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
 
 
 def _pinned_parent(top, rel, create=False):
-    """(a descriptor of the directory that holds rel below top, the last name of rel): every directory below top is opened from the one
-    above it without following a link (made, mode 700, when create), so a directory replaced by a link afterwards changes nothing."""
+    """(a descriptor of the directory that holds rel, the last name of rel), opened without following a link: a directory replaced by a link afterwards changes nothing."""
     fd = os.open(top, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
     try:
         for part in rel.split("/")[:-1]:
@@ -1250,15 +1125,13 @@ def _pinned_parent(top, rel, create=False):
 
 
 def _at(fd, name):
-    """A path that reaches name in the directory held by fd, whatever happened to the directory's own path since it was opened."""
+    """Reaches name in the open directory, whatever happened to the directory's own path."""
     return "/proc/self/fd/%d/%s" % (fd, name)
 
 
 def move_item(co, rel, dst_root, digest):
-    """Move the entry rel of the checkout co to dst_root/rel (which must not exist) through directories pinned by descriptors: the entry is
-    checked against the plan's digest where it is, moved by its name in the pinned directory, and checked again where it lands; a
-    replacement that was moved is put back and the move refused. Across file systems: copied to rel.part, the copy checked, renamed, and
-    the original removed only while it is still what the plan saw: the content is in the archive before it leaves the checkout."""
+    """dst_root/rel must not exist. The entry is checked against digest before and after the move; a replacement that was moved is put back and refused.
+Across file systems the original is removed only after its copy was checked, while it is still what the plan saw."""
     sfd, name = _pinned_parent(co, rel)
     try:
         dfd, dname = _pinned_parent(dst_root, rel, create=True)

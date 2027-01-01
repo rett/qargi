@@ -1,46 +1,25 @@
 #!/usr/bin/env python3
-"""The approved copy of the project answer runs.owned_refs, and the one rule that reads the answer as it is today (qargi local clean of a finished run).
+"""The approved copy of the project answer runs.owned_refs (STATE/approved/owned-refs.json), and the one rule that reads the answer as it is today.
 
-A run is checked by the answers prepare froze for it (lib/owned_refs.py). A run prepared before the lead named the refs of a third-party tool could so never be
-cleaned plainly once the tool had changed them. The answers file cannot vouch for itself: a member that runs without the member sandbox can write it, and an import
-changes it. So `qargi project set NAME runs.owned_refs` also records what the lead gave in the lead's state (STATE/approved/owned-refs.json), and clean reads the answer
-of today only while the answers file and this copy hold the same. The member sandbox keeps a member from the copy. For a member without it the guard refuses the commands
-it can read, but the member's own program runs as the same user and can write the copy, as it can the registry and the baselines of the runs: there the copy guards
-against an import and a stray edit, not against a member that means harm.
-
-  owned_approval.py record NAME         the patterns (a JSON list) on standard input; records them for the stored project NAME, with its id, the common Git directory
-                                        of its repo.path and the configuration directory. One line on standard output says what was approved, or why nothing was
-                                        (then an earlier copy of NAME is removed). Exit 2 in a member's run, 3 when the store cannot be read.
-  owned_approval.py forget NAME         removes the copy: exit 0 when there was one, 1 when there was none, 3 when the store cannot be read
-  owned_approval.py has NAME            exit 0 when there is a copy, 1 when there is none, 3 when the store cannot be read
-  owned_approval.py live NAME REPO      {"patterns": [...], "why": TEXT, "set": TEXT}: the patterns that count today for a run of project NAME on the repository REPO (both from
-                                        the lead's registry). None and an empty why: the answers name none. None and a why: they name some, and why they do not count.
-                                        set: the commands that set and approve the answer, "" for a project with no stored answers.
-  owned_approval.py nameable            how many of the refs on standard input, one a line, a pattern of the answer of today could cover (none of NEVER)
-  owned_approval.py match PATTERNS [--base BRANCH]...
-                                        the names of refs on standard input, one a line: for each the first of PATTERNS (a JSON list) that covers it, or "-"
-
-`live` answers with patterns only when all of this holds, and else says why: NAME is stored and its answers are read; a copy is recorded for NAME; it was recorded
-from this configuration directory, for this project id and for this repository (a project removed and made again has another id; one renamed has no copy; one
-pointed at another repository has another common directory); the answers name the same patterns in the same order; and REPO is that repository. A project with no id
-is not approved, since nothing would tell it from a later one of its name.
-The rule is stricter than lib/owned_refs.py about what a pattern may cover: only a pattern that is valid there, outside the namespaces of NEVER in any letter
-case. A pattern names its namespace literally, so no wildcard reaches another one.
-Read-only but for record and forget; python3 -I, standard library only."""
+  owned_approval.py record NAME | forget NAME | has NAME | live NAME REPO | nameable | match PATTERNS [--base BRANCH]...
+A member without the sandbox can write the answers file, so today's answer counts only while it equals the copy, project id, repository and configuration
+directory included. Such a member can write the copy too: it guards against an import and a stray edit, not against a
+member that means harm. Exit: has and forget 1 for no copy; record 1 without stored answers or a valid
+list of patterns, 2 in a member's run; 3 when the store cannot be read; 64 usage."""
 import json, os, re, sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import approved_store  # noqa: E402
-import journal_keys  # noqa: E402
-import owned_refs  # noqa: E402
-import paths  # noqa: E402
+import approved_store
+import journal_keys
+import owned_refs
+import paths
 
 WHAT = "the approved copies of runs.owned_refs"
 STORE = os.path.join("approved", "owned-refs.json")
 DAMAGED = 3
 NAME = re.compile(r"[a-z][a-z0-9]{0,23}")
 PROJECT_ID = re.compile(r"[0-9a-f]{32}")
-# Namespaces the answer of today never covers: the branches, tags and remote-tracking refs, the ones git itself gives a meaning, and qargi's own
+# never covered: the namespaces git gives a meaning, and qargi's own
 NEVER = ("heads", "tags", "remotes", "replace", "notes", "stash", "bisect", "original", "worktree", "rewritten", "qargi", "check-record")
 
 
@@ -49,23 +28,20 @@ def store(state=None):
 
 
 def never(ref):
-    """True when REF, a ref name or a pattern, is in a namespace the answer of today never covers, or is no name inside refs/."""
     parts = ref.split("/")
     return len(parts) < 3 or parts[0] != "refs" or parts[1].lower() in NEVER
 
 
 def usable(patterns):
-    """The patterns of the answer that count for a finished run."""
     return [p for p in patterns[:owned_refs.MAX_PATTERNS] if not owned_refs.pattern_problem(p) and not never(p)]
 
 
 def match(patterns, name, bases=()):
-    """The first of PATTERNS that covers the ref NAME, or None."""
     return None if never(name) else owned_refs.match(usable(patterns), name, (), bases)
 
 
 def stored(name):
-    """The stored answers of project NAME, or None when there are none or they cannot be read."""
+    """None also when they cannot be read."""
     try:
         with open(os.path.join(paths.conf(), "projects", name + ".json"), encoding="utf-8") as f:
             doc = json.load(f)
@@ -75,7 +51,7 @@ def stored(name):
 
 
 def bound(doc):
-    """({"conf", "id", "repo"}, ""): what a copy is recorded for, of the answers DOC; (None, why) when they do not say it."""
+    """What a copy is recorded for, or (None, why)."""
     pid = doc.get("id")
     if not isinstance(pid, str) or not PROJECT_ID.fullmatch(pid):
         return None, "the project has no id"
@@ -89,14 +65,13 @@ def bound(doc):
 
 
 def set_text(name, doc):
-    """The commands that set and approve the answer of project NAME, whose stored answers are DOC: a project with no id gets one first, or nothing is approved."""
+    """A project with no id gets one first: nothing would tell it from a later project of its name."""
     pid = doc.get("id")
     first = "" if isinstance(pid, str) and PROJECT_ID.fullmatch(pid) else "qargi project id %s, then " % name
     return "%sqargi project set %s runs.owned_refs JSON (qargi help local clean)" % (first, name)
 
 
 def tied(doc):
-    """What an approval stands on in the answers DOC, as one text: runs.owned_refs, the project id and repo.path."""
     def of(*keys):
         v = doc
         for k in keys:
@@ -106,10 +81,8 @@ def tied(doc):
 
 
 def withdraw(name, old, new, state=None):
-    """For a writer of the answers that is not the lead's project set (qargi import, lead state import), before it stores them: OLD and NEW are the answers of project
-    NAME before and after, None for none. When it adds or deletes the answers, or changes what an approval stands on (tied), the copy is removed, so that no
-    later import of the answers approved once brings the approval back. The line to print when there was a copy, else "". Damaged or OSError: the copy may still be there, so
-    the answers must not be stored."""
+    """Call before storing answers that are not the lead's project set (qargi import, lead state import); old and new may be None. A later import of the answers
+approved once must not bring the approval back. Damaged or OSError: the copy may still be there, so the answers must not be stored."""
     if old is not None and new is not None and tied(old) == tied(new):
         return ""
     if not approved_store.update(store(state), name, None, WHAT):
@@ -119,12 +92,11 @@ def withdraw(name, old, new, state=None):
 
 
 def names(value):
-    """True for a list of strings."""
     return isinstance(value, list) and all(isinstance(x, str) for x in value)
 
 
 def live(name, repo, doc):
-    """(patterns, why) of `live` (the module text), of the stored answers DOC of project NAME, None for none."""
+    """(patterns, why); doc None: no stored answers."""
     if doc is None:
         return [], ""
     approve = "; if you know every ref the answer names as the refs of another tool, approve it: " + set_text(name, doc)

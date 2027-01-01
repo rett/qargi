@@ -1,11 +1,6 @@
 #!/usr/bin/env bash
-# Which changed refs verify and clean of a finished run accept, beyond the lead's own moves (tests/test_local.sh, tests/test_journal.sh) and the answers a run froze at
-# prepare (tests/test_runs_close.sh).
-# 1. The refs compared are those of the run's own repository, whatever repository, refs or history the caller's Git variables name.
-# 2. A plain clean of a finished run accepts changes of refs that a tool keeps in a namespace of its own when the answer runs.owned_refs of today names them and
-#    equals the copy recorded when the lead set it (lib/owned_approval.py): real runs of a stub runtime started by qargi local run, one refusal for each way the answer
-#    can be there without the lead having set it, the namespaces it never covers, the kinds of runs it does not reach, and the bulk forms.
-# Run: bash tests/test_clean_refs.sh
+# Which changed refs verify and clean of a finished run accept, beyond the lead's own moves (tests/test_local.sh, tests/test_journal.sh) and the answers
+# a run froze at prepare (tests/test_runs_close.sh).
 set -u
 cd "$(dirname "$0")/.." || exit 1
 ROOT=$PWD
@@ -33,7 +28,7 @@ mkrun() { # SLUG [SCRATCH] -> a run of the lead's own session, verified, with no
 }
 there() { if [ -d "$1" ]; then echo kept; else echo gone; fi; }
 
-# --- 1. the caller's Git variables
+# --- the caller's Git variables
 R=$(mkrun env); cp -r "$A/.git" "$T/old.git"
 git -C "$A" update-ref refs/tool/check-env develop
 out=$($DA local clean "$R" 2>&1); rc=$?
@@ -63,8 +58,7 @@ R2=$(mkrun envok "$T/scr2")
 out=$(env "GIT_DIR=$T/old.git" "$DA" local clean "$R2" 2>&1); rc=$?
 [ $rc = 0 ] && [ "$(there "$R2")" = gone ] && ok "and a run with unchanged refs is cleaned, whatever GIT_DIR says" || no "unchanged refs under GIT_DIR: rc=$rc $out"
 
-# --- 2. the answer of today
-# a copy of the tool with a stub runtime that qargi local run starts: only such a run has a record that its member ended
+# --- the answer of today: a stub runtime that qargi local run starts, since only such a run has a record that its member ended
 TOOL=$T/tool; mkdir -p "$TOOL"; copy_tool "$SRC" "$TOOL"; DA=$TOOL/bin/qargi
 # shellcheck source=fakeprov.sh
 . "$ROOT/tests/fakeprov.sh"
@@ -77,7 +71,7 @@ bans() { # the answers of the project, with an id, and no runs.owned_refs
   pin_stubs "$TOOL" "$F"
 }
 bans; rm -rf "$T/s"; mkdir -p "$T/s"
-tooled() { # SLUG [SCRATCH] [open] -> a run whose member local run started and saw end, verified, and closed as taken in by hand (left open with a third word)
+tooled() {   # SLUG [SCRATCH] [open] -> a run whose member local run started and saw end, verified, and closed as taken in by hand (left open with a third word)
   local r out; r=$($DA local prepare --done true --repo "$B" --base develop --slug "$1" --scratch "${2:-$T/scr}" 2>/dev/null | sed -n 's/^RUN=//p')
   printf 'TASK: change the thing\nDONE: it is changed\n' > "$r/task.md"
   out=$($DA local run "$r" 2>&1) || no "(setup) local run of $1: $out" >&2
@@ -154,7 +148,7 @@ out=$(QARGI_MEMBER_RUN=$R $DA project set app runs.owned_refs "$PAT" 2>&1); rc=$
 out=$(QARGI_MEMBER_RUN=$R python3 -I "$TOOL/lib/owned_approval.py" record app <<<'["refs/other/abc*"]' 2>&1); rc=$?
 [ $rc = 2 ] && cmp -s "$CP" "$T/copy.json" && ok "and so is the script that records the copy" || no "member record: rc=$rc $out"
 
-# the record of a run: a member's shell cannot make the lead's verify stand on a ref list of its own
+# a member's shell cannot make the lead's verify stand on a ref list of its own
 RM=$(tooled member "$T/scr6" open); ST=$T/s/attempts/${RM##*/}/state.json; cp "$ST" "$T/state.json"
 git -C "$B" update-ref refs/heads/mine "$OLD1"
 { git -C "$B" for-each-ref --format='local %(refname) %(objectname)'; grep '^remote' "$RM/refs.before"; } | LC_ALL=C sort | jq -Rsc '{refs: .}' > "$T/req.json"   # what verify would read now
@@ -193,7 +187,7 @@ cp "$T/copy.json" "$CP"; echo '{' > "$F"; refused "$R" "" "answers that cannot b
 rm -f "$F"; refused "$R" "$KEEP" "no answers file"
 cp "$T/approved-answers.json" "$F"
 
-# import: the plan names the change, nothing is approved by it, and the copy goes, so that importing the answers once approved does not bring the approval back
+# nothing is approved by an import, and the copy goes, so importing the answers once approved does not bring the approval back
 $DA export --only config --no-encrypt --out "$T/old.tar.gz" >/dev/null 2>&1 || no "(setup) export of the approved answers"
 jq '.runs.owned_refs = ["refs/tool/che*"]' "$T/approved-answers.json" > "$F"
 $DA export --only config --no-encrypt --out "$T/a.tar.gz" >/dev/null 2>&1 || no "(setup) export"
@@ -209,7 +203,7 @@ out=$(imp "$T/a.tar.gz"); rc=$?
 [ $rc = 0 ] && grep -qF 'runs.owned_refs of project app: ["refs/tool/check-*"] -> ["refs/tool/che*"]' <<<"$out" && [ "$(jq -c .runs.owned_refs "$F")" = '["refs/tool/che*"]' ] && grep -q "$GONE" <<<"$out" && [ -z "$(jq -r '.projects.app // empty' "$CP")" ] \
   && ok "the plan of an import names the change of runs.owned_refs, and the import removes the approved copy" || no "import: rc=$rc $out"
 refused "$R" "${NOTE}the lead has not approved it" "an answer that an import brought"
-# the push answers of the same archive are held (lib/transfer.py PUSH_HELD) while its runs.owned_refs is taken and loses its approval: each keeps its own rule
+# the push answers of the same archive are held (lib/transfer.py PUSH_HELD) while its runs.owned_refs is taken: each keeps its own rule
 cp "$T/approved-answers.json" "$F"; cp "$T/copy.json" "$CP"
 out=$(imp "$T/p.tar.gz"); rc=$?
 [ $rc = 0 ] && [ "$(jq -c '[.runs.owned_refs, .branches.push_features]' "$F")" = '[["refs/tool/che*"],null]' ] && grep -q "$GONE" <<<"$out" && grep -q "branches.push_features, the push answers" <<<"$out" \
@@ -245,7 +239,7 @@ cp "$T/approved-answers.json" "$F"
 also() { refused "$R" "$KEEP" "$1"; }
 git -C "$B" update-ref refs/heads/topic "$OLD1"; also "a new branch of another name"; git -C "$B" update-ref -d refs/heads/topic
 git -C "$B" update-ref refs/heads/master "$(git -C "$B" commit-tree -m rewritten "$BASE^{tree}")"; also "a long-lived branch rewritten"; git -C "$B" update-ref refs/heads/master "$BASE"
-listed() { # WHAT REF...: each of these new refs keeps the run, and the comparison clean asks for lists every one of them
+listed() {   # WHAT REF...: each of these new refs keeps the run, and the comparison clean asks for lists every one of them
   local what=$1 r out miss=''; shift
   for r; do git -C "$B" update-ref "$r" "$OLD1"; done
   out=$(QARGI_VERIFY_REFS_ONLY=clean $DA local verify "$R" 2>&1)

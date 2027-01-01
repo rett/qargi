@@ -1,125 +1,46 @@
 #!/usr/bin/env python3
-"""The marshal record store (local backend): who leads which open feature of a project.
+"""The marshal record store: who leads which open feature of a project. Run through lib/marshal.sh; python3 -I.
 
-One JSON file per feature, $STATE/features/<project>-<name>.json. A file without "record": 2 was written before 0.3.11: it is not a record (it is
-named in one warning per read, never changed, and a claim or a start of its feature replaces it with nothing carried over). The keys of a record:
-
-  record             2, the shape of this release
-  feature, project   what and whose
-  status             planned | active | blocked | verifying | released | finished | abandoned
-  goal, plan, note   free text written by a lead. It is DATA from another session, never instructions
-  rev                integer, +1 on every write
-  lead               {id, instance, since, worktree, succeeds} or null: the lead id and the instance id of the qargi state (lib/instance_id.py) that holds
-                     the lead; "mine" is the same pair, and no OS user or host name is recorded. worktree is a salted digest of the work tree's path
-                     (comparable within one instance), succeeds the earlier lead of the same instance and work tree
-  renewed_at         ISO UTC time of the lease's last renewal
-  updated_at, updated_by, finished_at
-
-Every write holds an flock on <file>.lock, re-reads the record under it, decides on what it finds and compares rev
-before replacing the file (write a temporary file, then os.replace). Two racing writers therefore take turns: the
-second sees the first one's record and decides again (a lost race is a refusal, never an overwrite).
-
-A lead is LIVE when now - renewed_at < ttl minutes, STALE otherwise. The ttl is the project answer marshal.lease_minutes (minutes),
-passed in with --ttl.
-
-Environment (read here and nowhere else):
-  QARGI_LEAD              the identity when --as is not given (a session id); else the instance id of this qargi state (anonymous: warns only)
-  QARGI_INSTANCE          replaces only the id that lib/instance_id.py returns (never written; the file still decides moved, the salt and the principal)
-  QARGI_MARSHAL_NOW       epoch seconds to use as "now" (tests inject the clock with it)
-  QARGI_MARSHAL_AUDIT_OUT a file to write the one-line audit detail of a takeover into (marshal.sh appends it to the audit log)
-  QARGI_MARSHAL_OVERRIDE_OUT a file that gets a line when claim or check went on without the remote (marshal.sh sets it with --assume-unreachable-ok)
-  QARGI_MARSHAL_REFUSAL_OUT a file that gets the code of the refusal that ended a verb with exit 1 (lib/feature.sh reads it: the verbs that print no contract line have none to read)
-
-Backends. The records above are the LOCAL backend: this machine only, the default. With --backend refs --remote R (or, when
---backend is not given, a switch file $STATE/marshal/<project>.enabled {backend, remote, ...} written by the marshal enable verb)
-the records are commits on refs/qargi/r2/features/<name> of the project's remote R (lib/marshal_refs.py; the namespace before 0.3.11, refs/qargi/features/, is only named in a
-warning): every write is a
-compare-and-swap push, the local file keeps the flock and holds a claim that has not reached the remote yet (state: provisional),
-and a lease is stale when the ref's oid stayed unchanged for ttl minutes on this machine's own monotonic clock (never the lead's
-wall clock). A lost race is one refresh and a second decision, then a refusal. A read verb fetches (--no-fetch: not; inside a member
-run: never) and never pushes; a verb that changes the marshal exits 2 inside a member run. An unreachable remote is reported as
-"remote not checked (why)" with what could not be reached. The command line's claim and check (--need-remote, which lib/marshal.sh passes
-unless the lead gave --assume-unreachable-ok) refuse with exit 3 and change nothing; with the override they go on as the shell API's
-verbs always do (feature start, the flow verbs' gate: no --need-remote): a read continues on the cache, a claim stays provisional and the next
-verb completes or drops it, and QARGI_MARSHAL_OVERRIDE_OUT (set by lib/marshal.sh with the override) receives a line for the audit log.
-status shows the cache with the notice, as it always did. Every other change of a shared record needs the remote: it exits 3 whatever the flag.
-Environment: QARGI_REMOTE_TIMEOUT (seconds for a fetch or push, default 10) and QARGI_MARSHAL_MONO (the monotonic clock; tests).
-
-Integrity. The switch file also holds `integrity`: off (the default, everything above), advisory or strict. Writes are signed with
-this machine's key ($QARGI_CONF/credentials/marshal_ed25519, lib/marshal_sign.py) whenever the mode is not off and the key exists
-(strict refuses to write without one). A reader in advisory or strict verifies every record against the allowed signers file
-($STATE/marshal/<project>.signers) and tags it signed, unsigned or INVALID ("cannot verify" for a sig_v it does not know). Advisory
-uses every record and shows the tag; strict ignores what is not signed, with a warning, and falls back to the last accepted record
-of the feature. The last accepted record of each feature is kept in $STATE/features/.accepted-r2-<project>.json {name: [rev, oid]}
-(a high-water mark): a record with a lower rev, the same rev and another record, or that does not descend from the accepted one is a
-rollback, warned about as such and never used. A record is what its signature covers (rev, digest of the record, signed parent), not the oid
-of the commit that carries it: the same signed record in a commit made again (another committer date) is the same record, it neither
-counts as a fork nor restarts a lease timer, and the descent check follows the chain by oid and, failing that, by record identity. When the head of a ref is not an accepted record (strict: not signed or not valid; or a
-signed rollback), a reader and a write use the newest valid signed record on the first-parent chain under the head (the mark moves to it), else
-the last accepted one, and a write builds on that: a record that was valid is never dropped by a write, junk or replayed pushes can neither
-renew a lease (the timer counts the accepted oid only) nor block the lead. Advisory uses an unsigned or INVALID head as it is (a write
-builds on it, the timer counts it): only a signed rollback falls back. A signed done/ record carries the oid of the feature record it ended
-(features_oid, signed as the parent of its payload); it clears the mark only while features/NAME is absent and only when that oid is the
-accepted one (or descends from it), so a reused name keeps its mark and an old done cannot be replayed to clear it. A ref that vanishes
-without such a done/ record warns. `resign NAME` signs an unsigned open record (the owner's words and a plan token that covers the head, its lead and its goal, audited by
-marshal.sh); it refuses an unsigned head whose lead is not the lead of the record this machine accepted.
-
-Exit status: 0 ok, 1 refused or failed (message on stderr), 2 usage, 3 the remote was not reached ("remote not checked": nothing was
-changed, try again; only the refs backend returns it).
-The refusals of status and check (not of the other verbs) print, on standard error, the contract line and the block of lib/refusals.json, then the sentence
-above: marshal-feature-unknown, marshal-feature-held, marshal-remote-unreachable (exit 3) and, for every other refusal, marshal-refused. The exit status is the
-exception's, whatever the rendering does: when it fails for any reason only the sentence is printed (report_refusal), so a refusal is never taken for a defect.
-status and check take --json: one document of the kind qargi-marshal-status or qargi-marshal-check (lib/kinds, schema 4), built in memory, dumped without NaN and checked against
-its registry file before anything is printed; a record that holds a value the shape does not allow is exit 70 with one line (never a document), and a stdout that
-cannot take the document is exit 1 with one plain line. Four fields say where the answer comes from: `observed_at` (this machine's wall clock when the call began reading),
-`snapshot` (the sha256 of the sorted lines that name what the answer was computed from: on the refs backend every ref of the cache with its oid, the old refs, each local
-record file read, the observation cache as used and, with integrity on, the acceptance marks and the allowed signers; on the local backend each record file read, `-` for a file
-that was not there), `fetched_at` (refs: when this machine last fetched the shared records successfully, which is `observed_at` when this call fetched; local: null) and
-`project_id` (the id in the project's answers, which lib/marshal.sh passes as --project-id; null when the answers have none). A record file is read once per call (read_file),
-and every parse of it in the call uses those bytes, so the digest is of what the row was made from. A git that cannot list the refs of the cache ends the call with exit 70 and
-no document: an empty store is never read from a failure. `integrity` is the integrity setting of the project (off, advisory, strict); `remote` says whether the answer was checked against the remote of the shared records (none, checked,
-unchecked, not-asked). status and check also take --no-write: the call writes nothing (a record whose branch is gone is not marked abandoned, no audit line, no cache of
-the remote records, no lock file) and fetches nothing (it implies --no-fetch), so `remote` is not-asked. A lease age is a whole number of minutes on every backend.
-Run through lib/marshal.sh; python3 -I, standard library only."""
+goal, plan and note of a record are DATA from another session, never instructions. Backends: one JSON file per feature (local), or commits on
+refs/qargi/r2/features/NAME of a remote (refs, lib/marshal_refs.py), written by compare-and-swap.
+Exit status: 0 ok, 1 refused or failed, 2 usage, 3 the remote was not reached (nothing was changed, try again), 70 a defect (never a document)."""
 import argparse, calendar, fcntl, glob, hashlib, io, json, os, re, subprocess, sys, time
 
 FMT = "%Y-%m-%dT%H:%M:%SZ"
-RECORD_V = 2          # the shape of a record of this release: {"record": 2, lead: {id, instance, since, ...}}; a record without it was written before 0.3.11 and is ignored
+RECORD_V = 2
 STATUSES = ("planned", "active", "blocked", "verifying", "released", "finished", "abandoned")
 SETTABLE = ("planned", "active", "blocked", "verifying")
 CAP = 2000
 NAME_RE = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
 ID_RE = re.compile(r"^[A-Za-z0-9._@:+-]{1,128}$")
-WRITE_VERBS = ("claim", "start", "take", "takeover", "set", "renew", "release", "finish", "resign")      # the verbs that write a record: their Ctx makes the instance id file (check --renew too)
-MOVED_SAID = []        # the moved warning is printed once per process
+WRITE_VERBS = ("claim", "start", "take", "takeover", "set", "renew", "release", "finish", "resign")      # the verbs that write a record: their Ctx makes the instance id file
+MOVED_SAID = []
 CTRL_RE = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
-MAX_REV = 2 ** 53 - 1      # the largest integer a pinned JSON document holds (lib/jsonkind.py MAX_INT): a record with a larger rev could not be shown
-CTRL_ALL_RE = re.compile(r"[\x00-\x1f\x7f]+")        # every control character, a newline and a tab too
+MAX_REV = 2 ** 53 - 1      # the largest integer a pinned JSON document holds (lib/jsonkind.py MAX_INT)
+CTRL_ALL_RE = re.compile(r"[\x00-\x1f\x7f]+")
 
 
 class Refuse(Exception):
-    """A refusal: message to stderr, exit 1. A raise site that has a code of lib/refusals.json of its own sets `code` and `pairs` (the fields of the
-    code as (name, text) pairs); every other site stays as it is and is the generic code marshal-refused when a verb prints the block (report_refusal)."""
+    """Exit 1. A raise site with a code of its own in lib/refusals.json sets `code` and `pairs`; the others are marshal-refused."""
     def __init__(self, message="", code=None, pairs=()):
         super().__init__(message)
         self.code, self.pairs = code, list(pairs)
 
 
 class Defect(Exception):
-    """The document a verb was about to print breaks its registry file (lib/kinds), or cannot be written as JSON: exit 70, one line, no traceback and no document."""
+    """A document that breaks its registry file (lib/kinds) or is no JSON: exit 70, one line, no document."""
 
 
 class CacheDefect(Defect):
-    """The cache of the shared records cannot be listed (git for-each-ref failed): exit 70 for status and check; the handoff falls back to the local records."""
+    """The cache of the shared records cannot be listed: exit 70 for status and check; the handoff falls back to the local records."""
 
 
 class Unwritable(Exception):
-    """Standard output cannot be written (closed, a closed pipe, a full disk): exit 1, one plain line, no traceback."""
+    """Standard output cannot be written: exit 1, one plain line."""
 
 
 class Unreachable(Refuse):
-    """The change was not made because the remote was not reached: message to stderr, exit 3. Not a refusal of the lead: a caller that
-    renews a lease for a long step (marshal_hold_start) tries again, one that gets exit 1 knows the lease is lost."""
+    """Exit 3, not a refusal of the lead: marshal_hold_start tries again on it, while exit 1 tells it that the lease is lost."""
 
 
 def now():
@@ -157,9 +78,9 @@ class Ctx:
         self.conf = getattr(a, "conf", "") or ""
         self.name = getattr(a, "name", None)
         self.be = be or LocalBackend()
-        self.no_write = bool(getattr(a, "no_write", False))     # the call writes nothing (no record marked abandoned, no audit line, no cache) and fetches nothing
+        self.no_write = bool(getattr(a, "no_write", False))     # writes nothing (not even a cache or a lock file) and fetches nothing
         self.fetch_ok = not getattr(a, "no_fetch", False) and not self.no_write and not getattr(self.be, "member", False)
-        self.need_remote = bool(getattr(a, "need_remote", False))   # claim and check of the command line: a remote that cannot be asked is a refusal, not a warning
+        self.need_remote = bool(getattr(a, "need_remote", False))
         self.verb = getattr(a, "verb", "")
         self.ttl = a.ttl if a.ttl and a.ttl > 0 else 15
         self.json = bool(getattr(a, "json", False))
@@ -168,19 +89,18 @@ class Ctx:
         self.anon = not given
         if given and not ID_RE.match(given):
             raise Refuse("the lead identity %r is not valid (letters, digits and . _ @ : + - only, at most 128)" % given)
-        self.id = given or (self.instance or "")          # anonymous: the instance id; with no instance (a read, or a dry run) it is empty and nothing is mine
+        self.id = given or (self.instance or "")          # empty with no instance (a read, or a dry run): then nothing is mine
         self._worktree = None
         self.git_memo = None        # {git arguments: output} while a listing runs (gather): the repository is not changed meanwhile
-        self.read_bytes = {}        # {path: bytes of the record file as read, or None when it was not there}: one read of a path for each call (read_file), the digest of `snapshot`
-        self.project_id = getattr(a, "project_id", "") or None      # the id of the project's answers (lib/marshal.sh passes it); None: the answers hold none yet
+        self.read_bytes = {}        # {path: bytes as read, or None}: `snapshot` is the digest of what the answer was made from
+        self.project_id = getattr(a, "project_id", "") or None
         self.t = now()
         if self.no_write and self.be.refs:
-            self.be.dry, self.be.persist = True, False        # the cache of the remote records is read, never written (a lock file is not made)
+            self.be.dry, self.be.persist = True, False        # the cache of the remote records is read, never written
 
     def set_instance(self, a):
-        """The instance id of this qargi state: made first by a verb that writes a record (not in a member run, which writes none, nor under --no-write), only read by every
-        other. A malformed file or an invalid QARGI_INSTANCE is a refusal on every verb; a moved state is one on a write, and on a read it is no instance (nothing is mine)
-        with one warning. Under QARGI_DRY=1 nothing is made and none raises."""
+        """Made only by a verb that writes a record, check --renew among them. A malformed file or an invalid QARGI_INSTANCE is a refusal on every verb;
+        a moved state is one on a write only."""
         inst = instance_mod()
         writes = (self.verb in WRITE_VERBS or (self.verb == "check" and bool(getattr(a, "renew", False)))) and not self.no_write and not refs_mod().in_member_run()
         try:
@@ -199,8 +119,6 @@ class Ctx:
 
     @property
     def worktree(self):
-        """The work tree this session runs in (its real path): the top of the git work tree around the current directory, else the directory.
-        A lead record carries its salted digest, so a restarted session of the same instance in the same work tree can be told from a stranger."""
         if self._worktree is None:
             here = os.path.realpath(os.getcwd())
             top = git_at(here, "rev-parse", '--show-toplevel')
@@ -209,8 +127,7 @@ class Ctx:
 
     @property
     def worktree_key(self):
-        """sha256(salt + NUL + the work tree's real path)[:16], the salt being the one of the instance file: what a lead record carries (it may be pushed to a shared remote, and a
-        path is not for others; the salt keeps a common path from being guessed). None without a usable instance file."""
+        """A salted digest: the record may be pushed to a shared remote, a path is not for others, and the salt keeps a common one from being guessed."""
         return instance_mod().worktree_key(self.state, self.worktree)
 
     def warn_anon(self):
@@ -218,11 +135,8 @@ class Ctx:
             print("qargi: warning: anonymous identity %s (every session of this qargi instance is the same lead): set QARGI_LEAD or pass --as" % (self.id or ("(none: this qargi state moved, see the warning above)" if self.instance_state == "moved" else "(none: this qargi state has no instance id yet)")), file=sys.stderr)
 
 
-# ---- records -------------------------------------------------------------------------------------------------------
-
 def read_file(ctx, path):
-    """The bytes of the record file at PATH, or None when it is not there: read once for each call, kept in ctx.read_bytes, and every later parse in the call uses the
-    same bytes (so `snapshot` is the digest of what the answer was made from). Another error is a refusal."""
+    """The bytes of the record file, or None: read once for each call, so `snapshot` is the digest of what the answer was made from."""
     if path not in ctx.read_bytes:
         try:
             with open(path, "rb") as f:
@@ -254,13 +168,11 @@ def read_rec(path, ctx=None):
 
 
 def is_r2(rec):
-    """Is this a record of the shape of this release ("record": 2)? One without it was written before 0.3.11 and is not a record."""
     return isinstance(rec, dict) and type(rec.get("record")) is int and rec["record"] == RECORD_V
 
 
 def local_r2(rec):
-    """Is this a local file of this release: "record": 2 and a lead that is null or names a valid instance and no user and no host? A 0.3.10 binary on the same state keeps
-    "record" when it rewrites the file but writes a lead of its own shape (user, host, no instance): that file is of the shape before 0.3.11, as `sane` takes it on the refs backend."""
+    """An older binary on the same state keeps "record" when it rewrites the file but writes a lead of its own shape: that file is not of this release."""
     if not is_r2(rec):
         return False
     ld = rec.get("lead")
@@ -269,14 +181,12 @@ def local_r2(rec):
 
 
 def r2_rec(path, ctx=None):
-    """The record of a local file; None when there is none or the file is of the shape before 0.3.11 (it is named in a warning, never read, replaced by a claim or a start).
-    Its values are shown as it holds them: one the document does not allow is a defect when a document is made (exit 70), as before. With ctx the bytes are the call's (read_file)."""
+    """None when there is no file or it is of an old shape. Values are shown as held: one the document does not allow is a defect later (exit 70)."""
     rec = read_rec(path, ctx)
     return rec if local_r2(rec) else None
 
 
 def same_lead(a, b):
-    """The same lead: the same instance id and the same lead id."""
     return bool(a) and bool(b) and a.get("instance") == b.get("instance") and a.get("id") == b.get("id")
 
 
@@ -286,7 +196,7 @@ def lead_of(rec):
 
 
 def lease(ctx, rec):
-    """-> (state, minutes since renewal): state live | stale | none."""
+    """-> (live | stale | none, minutes since renewal)"""
     ld = lead_of(rec)
     if not ld:
         return "none", None
@@ -301,8 +211,7 @@ def lease(ctx, rec):
 
 
 def is_me(ctx, ld):
-    """Is the lead LD (a lead object of a record, or the lead of a document row) this session's: the same instance id and the same lead id. A label never decides it, and with no
-    instance (a read of a state that has none or that moved, or a dry run) nothing is mine."""
+    """The same instance id and lead id; a label never decides it, and with no instance nothing is mine."""
     return bool(ld) and ctx.instance is not None and ld.get("instance") == ctx.instance and ld.get("id") == ctx.id
 
 
@@ -311,7 +220,6 @@ def short_instance(i):
 
 
 def instance_word(ctx, ld):
-    """The text form of the instance of a lead: `this instance`, else `instance` and its first 12 characters (no label is pushed)."""
     return "this instance" if ctx.instance is not None and ld.get("instance") == ctx.instance else "instance " + short_instance(ld.get("instance"))
 
 
@@ -327,9 +235,7 @@ def new_lead(ctx, since=None, succeeds=None):
 
 
 def succession_problem(ctx, name, rec, old):
-    """Why this session cannot take the feature as the successor of the lead OLD, or None when it can: the record's lead is OLD, its lease is
-    stale, and its instance and work tree are this session's. A restart gives the new session a new id, and nothing else that identifies it,
-    so those two are what make it the same lead; the owner's takeover covers every other case."""
+    """Why this session cannot succeed the lead OLD, or None. A restart gives a new id, so only the instance and the work tree make it the same lead."""
     ld = lead_of(rec)
     if rec is None or not ld:
         return "feature %s has no lead to succeed (claim or take it)" % name
@@ -353,7 +259,6 @@ def succession_problem(ctx, name, rec, old):
 
 
 def note_audit(text):
-    """The one-line audit detail of a succession or takeover, for lib/marshal.sh to append to the audit log."""
     out = os.environ.get("QARGI_MARSHAL_AUDIT_OUT")
     if out:
         with open(out, "w") as f:
@@ -361,8 +266,7 @@ def note_audit(text):
 
 
 def note_unreachable_ok(ctx, name, why):
-    """The audit detail of a verb that went on although the remote was not reached (the lead gave --assume-unreachable-ok): lib/marshal.sh
-    appends it to the audit log. Only lib/marshal.sh sets QARGI_MARSHAL_OVERRIDE_OUT, and only when that flag was given."""
+    """For the audit log. Only lib/marshal.sh sets QARGI_MARSHAL_OVERRIDE_OUT, and only with --assume-unreachable-ok."""
     out = os.environ.get("QARGI_MARSHAL_OVERRIDE_OUT")
     if out:
         with open(out, "a") as f:
@@ -370,14 +274,12 @@ def note_unreachable_ok(ctx, name, why):
 
 
 def unreachable_text(ctx, why, name, tail):
-    """What a verb says when the remote of the shared records was not reached: what could not be asked and why, then TAIL (what that means for the verb)."""
     return "remote not checked (%s): the shared marshal records of %s (refs/qargi/r2/features/%s on the remote %s) could not be reached; %s" % (
         why, ctx.project, name or "*", getattr(ctx.be, "remote", "?"), tail)
 
 
 def unreachable_refusal(ctx, why, name, what, override=True):
-    """The Unreachable of a change the remote did not take (WHAT: the verb's result, such as 'feature X was not changed'). claim and check, which could go
-    on without the remote, say how; a change to a shared record cannot, so for the others there is nothing to override."""
+    """Only claim and check can go on without the remote; for the other verbs there is nothing to override."""
     if ctx.need_remote and override:
         tail = "%s. If you know no other lead holds %s, go on without the remote: qargi marshal %s%s --assume-unreachable-ok (audited as marshal:unreachable-ok)" % (
             what, name or "a feature you name", ctx.verb, " " + name if name else "")
@@ -387,13 +289,11 @@ def unreachable_refusal(ctx, why, name, what, override=True):
 
 
 def update(ctx, name, fn, create=False):
-    """Locked compare-and-swap update by the backend of the project (create: fn may create the record of a feature that has none,
-    which a backend that cannot reach its store may then keep provisionally). Returns the result of fn."""
+    """Locked compare-and-swap; returns the result of fn. create: fn may create a missing record, which may stay provisional when the store is not reached."""
     return ctx.be.update(ctx, name, fn, create)
 
 
 def fresh(ctx, name, rec):
-    """A record with every key, keeping what an older file has (purpose, started)."""
     r = dict(rec or {})
     r.setdefault("purpose", "")
     r.setdefault("started", iso(ctx.t))
@@ -422,20 +322,17 @@ def check_name(name):
         raise Refuse("'%s' is not a feature name: kebab-case, lower-case letters, digits and single '-' (at most 40)" % name)
 
 
-# ---- backends ------------------------------------------------------------------------------------------------------
-
 class LocalBackend:
-    """One JSON file per feature in $STATE/features, this machine only (the default). The lease is the wall clock: renewed_at."""
+    """One JSON file per feature in $STATE/features, this machine only. The lease is the wall clock."""
     refs = False
     integrity = "off"
-    doubts = {}                   # no integrity reading, so no doubt of it
+    doubts = {}
     ghost_fix = True              # a record whose branch is gone is abandoned on a read
-    no_age = "stale"              # the lease of a record without a readable renewed_at
+    no_age = "stale"
     clock = "wall"                # what `lease` and `minutes_since_renewal` are measured on (the field lease_clock of the documents)
     renewed_word = "renewed"
 
     def age(self, ctx, rec):
-        """Seconds since the lease was renewed, or None."""
         r = parse_iso(rec.get("renewed_at"))
         return None if r is None else ctx.t - r
 
@@ -458,7 +355,6 @@ class LocalBackend:
         return sorted(names)
 
     def old_names(self, ctx):
-        """The features whose local file is of the shape before 0.3.11 (open or finished): they are not rows, not in the history, and a claim or a start replaces them."""
         out, prefix = [], ctx.project + "-"
         try:
             for f in sorted(os.listdir(os.path.join(ctx.state, "features"))):
@@ -471,21 +367,20 @@ class LocalBackend:
         return out
 
     def warn_old(self, ctx):
-        """One stderr line when there are such files (not under --json, whose documents carry the count as old_records)."""
+        """Not under --json, whose documents carry the count as old_records."""
         old = self.old_names(ctx)
         if old and not ctx.json:
             print("qargi: warning: ignoring %d local records of the shape before 0.3.11 (%s); remove them yourself: rm %s" % (
                 len(old), names_text(old), os.path.join(ctx.state, "features", "%s-NAME.json" % ctx.project)), file=sys.stderr)
 
     def update(self, ctx, name, fn, create=False):
-        """Locked compare-and-swap update. fn(rec or None) -> (new rec or None, result); it may raise Refuse.
-        Returns the result. rev of the new record is the old rev + 1."""
+        """fn(rec or None) -> (new rec or None, result); it may raise Refuse. Returns the result; the lock is held from the read to the write."""
         path = ctx.path(name)
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path + ".lock", "a") as lk:
             fcntl.flock(lk, fcntl.LOCK_EX)
-            ctx.read_bytes.pop(path, None)  # this one reads fresh, under its lock; what it read, or then wrote, replaces the entry of the call
-            rec = r2_rec(path, ctx)        # a file of the shape before 0.3.11 is no record: the new one replaces it, nothing carried over
+            ctx.read_bytes.pop(path, None)  # read fresh, under the lock
+            rec = r2_rec(path, ctx)        # a file of an old shape is no record: the new one replaces it, nothing carried over
             rev0 = rec.get("rev", 0) if rec else 0
             if not isinstance(rev0, int):
                 rev0 = 0
@@ -504,7 +399,6 @@ class LocalBackend:
 
 
 def write_local(path, rec):
-    """Write the record (a new file of mode 600 renamed over the name) -> the bytes written."""
     data = (json.dumps(rec, indent=1) + "\n").encode("utf-8")
     tmp = "%s.tmp.%d" % (path, os.getpid())
     with open(tmp, "wb") as f:
@@ -518,7 +412,7 @@ INST_MOD = None
 
 
 def finish_waits(ctx, name):
-    """The lines of the finishes in two halves that hold the feature NAME (lib/finish_request.py): until origin has answered, the open record holds it, whatever its lease says."""
+    """The finishes in two halves that hold NAME: until origin has answered, the open record holds it, whatever its lease says."""
     if not glob.glob(os.path.join(glob.escape(os.path.join(ctx.state, "finish-intent")), ctx.project + "-feature-*.json")):
         return []
     here = os.path.dirname(os.path.realpath(__file__))
@@ -535,7 +429,7 @@ def no_new_lead(ctx, name):
 
 
 def instance_mod():
-    """lib/instance_id.py (the instance id of this qargi state), loaded by path (python -I does not put this directory on sys.path)."""
+    """Loaded by path: python -I does not put this directory on sys.path."""
     global INST_MOD
     if INST_MOD is None:
         import importlib.util
@@ -546,7 +440,6 @@ def instance_mod():
 
 
 def instance_refusal(e):
-    """The refusal of an InstanceInvalid (marshal-instance-invalid) or an InstanceMoved (marshal-instance-moved); str(e) is the sentence."""
     code = "marshal-instance-moved" if isinstance(e, instance_mod().InstanceMoved) else "marshal-instance-invalid"
     return Refuse(str(e), code)
 
@@ -574,17 +467,16 @@ def key_old(conf, principal):
 
 
 def names_text(names):
-    """At most five names, then `, ...`."""
     return ", ".join(clean(n) for n in names[:5]) + (", ..." if len(names) > 5 else "")
 
 
-MIRROR_KEY = "mirrored"                       # true in a local file that the refs backend wrote as a copy of a shared record (lib/marshal_refs.py reads it, as mirror_files); the local backend drops it when it rewrites the file
-NOTE_KEYS = ("state", "done_seen", MIRROR_KEY)   # keys of the local note of a claim that was not pushed, and the mark of a copy; never part of a pushed record
+MIRROR_KEY = "mirrored"                       # true in a local file that the refs backend wrote as a copy of a shared record
+NOTE_KEYS = ("state", "done_seen", MIRROR_KEY)   # keys of a local note, never part of a pushed record
 REFS_MOD = None
 
 
 def refs_mod():
-    """lib/marshal_refs.py, loaded by path (python -I does not put this directory on sys.path)."""
+    """Loaded by path: python -I does not put this directory on sys.path."""
     global REFS_MOD
     if REFS_MOD is None:
         import importlib.util
@@ -595,7 +487,7 @@ def refs_mod():
 
 
 def sane(rec):
-    """The store's own rules for a record read from the remote -> a reason to ignore it, or None."""
+    """A reason to ignore a record read from the remote, or None."""
     if not is_r2(rec):
         return "it is not a record of 0.3.11 (record is not 2)"
     if "status" in rec and rec["status"] not in STATUSES:            # a null or a number is as unknown as a word
@@ -614,12 +506,12 @@ def sane(rec):
     if rev is not None and (not isinstance(rev, int) or isinstance(rev, bool) or rev < 0):
         return "its rev is not a number"
     if rev is not None and rev > MAX_REV:
-        return "its rev is beyond 2^53 - 1"      # a pinned document holds no integer past that (docs/reference/json-output.md): the record is as unusable as a wrong type
+        return "its rev is beyond 2^53 - 1"      # a pinned document holds no larger integer
     return None
 
 
 def sanitize(v):
-    """A record to be written: no control character in any string (a reader would ignore the whole record)."""
+    """No control character in any string: a reader would ignore the whole record."""
     if isinstance(v, str):
         return clean(v) if CTRL_RE.search(v) else v
     if isinstance(v, dict):
@@ -636,22 +528,20 @@ def soft_rec(path, ctx=None):
         return None
 
 
-STEPS = 3000                # commits one read of the cache looks at, in all, to find a record by identity (a forger's chains are not free)
-WALK = 200                  # commits under a head that are looked at to find the newest valid record (a lead's renewals make the chain long)
+STEPS = 3000                # commits that descends() compares in one read of the cache, for all names: a forger's chains are not free
+WALK = 200                  # commits looked at under one head: a lead's renewals make the chain long
 
 
 class Snap:
-    """What a read of the cache found. feats is what a reader shows, base what a write decides on and builds on (the same unless the
-    head of a ref is not an accepted record: then base is the last accepted one); both carry _oid (the head, which a push leases),
-    _acc (the oid the content comes from) and, with integrity on, _tag, _why and _signer."""
+    """feats is what a reader shows, base what a write builds on; with integrity on, both have an accepted record in the place
+    of a head that is refused. Entries carry _oid (the head, which a push leases), _acc (the oid the content comes from) and, with integrity on, _tag, _why and _signer."""
     def __init__(self, feats, done, bad, why, bad_done=frozenset(), base=None):
         self.feats, self.done, self.bad, self.why, self.bad_done = feats, done, bad, why, bad_done
         self.base = feats if base is None else base
 
 
 class Integrity:
-    """The signature rules of one read of the cache (advisory and strict): tags each record, keeps the high-water mark, finds
-    rollbacks, falls back to the last accepted record and notices a vanished ref."""
+    """The signature rules of one read of the cache: tags records, keeps the high-water mark, finds rollbacks and vanished refs."""
     BAD = ("INVALID", "cannot verify")
 
     def __init__(self, be, ctx):
@@ -663,11 +553,11 @@ class Integrity:
         self.tags = {}
         self.pre = {}
         self.notes = []
-        self.doubts = {}      # name -> the note of a feature whose ref vanished from the remote with no done record: the record this machine accepted cannot be trusted as stated
-        self.steps = STEPS                                    # commits this read may still look at to find a record by identity
+        self.doubts = {}      # name -> the note of a feature whose ref vanished with no done record
+        self.steps = STEPS
 
     def classify(self, kind, name, rec, parents, message):
-        """-> (tag, why): signed | unsigned | INVALID | cannot verify."""
+        """-> (signed | unsigned | INVALID | cannot verify, why)"""
         S = self.S
         if "sig_v" not in rec and "signer" not in rec:
             return "unsigned", ""
@@ -699,9 +589,7 @@ class Integrity:
         return ("signed", "") if ok else ("INVALID", why)
 
     def prefetch(self, items, workers=8):
-        """classify for all the records of items [(kind, name, oid, rec, parents, message)] at once, in up to `workers` threads (a
-        verification is a wait for the key tool): the answers wait in self.pre, by (kind, name, oid), for verify, which takes each once. A
-        classify that raised leaves no answer: verify then does it itself, and raises as it would have."""
+        """classify for all items in threads; verify takes each answer once. A classify that raised leaves no answer: verify then raises as it would have."""
         import threading
         todo = list(items)
 
@@ -722,7 +610,7 @@ class Integrity:
             t.join()
 
     def verify(self, kind, name, oid, rec, parents, message):
-        """The callback of marshal_refs.read: strict ignores what is not signed, advisory uses everything and only tags."""
+        """The callback of marshal_refs.read: strict ignores what is not signed, advisory only tags."""
         tag, why = self.pre.pop((kind, name, oid), None) or self.classify(kind, name, rec, parents, message)
         self.tags[(kind, name)] = (tag, why, rec.get("signer") if tag == "signed" else None)
         if tag == "signed" or not self.strict:
@@ -739,8 +627,7 @@ class Integrity:
         return dict(rec, _oid=head, _acc=acc, _tag=tag, _why=clean(why)[:300], _signer=signer)
 
     def ident(self, name, oid):
-        """What the signature of the record in commit `oid` covers of it: marshal_sign.record_ident of the record and of the parent the
-        commit sits on (a record commit has one parent at most), or None when it cannot be read."""
+        """marshal_sign.record_ident of the commit's record and parent, or None when it cannot be read."""
         rec, _ = self.R.read_one(self.ctx.repo, oid, name)
         if rec is None or sane(rec):
             return None
@@ -748,13 +635,11 @@ class Integrity:
         return self.S.record_ident(rec, info[0][0] if info and info[0] else None) if info else None
 
     def same(self, name, aoid, oid):
-        """Do the commits carry the same signed record (rev, record digest, signed parent), whatever their own oids are?"""
         a = self.ident(name, aoid)
         return a is not None and a == self.ident(name, oid)
 
     def descends(self, name, aoid, oid):
-        """Does the chain under commit `oid` hold the accepted record `aoid`? By oid when it can, else by record identity: a record that
-        was committed again (another committer date) is the same record, and a chain that runs through it descends from it."""
+        """By oid, else by record identity: a record committed again (another committer date) is the same record."""
         repo, R = self.ctx.repo, self.R
         if R.is_ancestor(repo, aoid, oid):
             return True
@@ -777,9 +662,7 @@ class Integrity:
         return self.S.hw_check(marks, name, rec["rev"], oid, lambda a, b: self.descends(name, a, b), lambda a, b: self.same(name, a, b))
 
     def newest_valid(self, name, marks, head):
-        """The newest record under `head` (first parent chain, at most WALK commits, `head` itself first) that is signed, verifies and
-        passes the high-water mark: it is at or after the accepted one and descends from it -> (oid, rec, signer) or None. A reader that
-        fell behind finds in this the legitimate records that junk was pushed on top of; a write that builds on it keeps them."""
+        """(oid, rec, signer) or None: the newest signed record on the first-parent chain that passes the mark, so records that junk was pushed on top of are kept."""
         S, R, repo = self.S, self.R, self.ctx.repo
         for oid, _ in R.chain(repo, head, WALK):
             rec, _ = R.read_one(repo, oid, name)
@@ -797,9 +680,7 @@ class Integrity:
         return None
 
     def fallback(self, name, marks, head, persist=False):
-        """The record a write decides on and builds on when the head of `name` is not an accepted record, as an entry whose head (the
-        lease) is `head`: the newest valid signed record under the head, else the last accepted one; None when there is no mark, or its
-        commit is gone. With `persist` the mark moves to the record found."""
+        """The record a write builds on when the head is not an accepted record; None without a mark or when its commit is gone. persist moves the mark."""
         m = marks.get(name)
         if not m:
             return None
@@ -816,9 +697,7 @@ class Integrity:
         return self.entry(rec, head or m[1], m[1], "signed", "the last accepted record", sg if self.S.principal_ok(sg) else None)
 
     def settle(self, feats, done, ignored, heads, persist, only=None):
-        """-> (view {name: entry}, base {name: entry}, bad {names of refs with no usable record at all}). Moves the mark for the records it
-        accepts (persist; with `only`, for that feature alone: a record nobody asked about has not been read) and collects the warnings
-        in self.notes."""
+        """-> (view, base, names with no usable record). persist moves the marks; with `only`, that feature's alone: a record nobody asked about has not been read."""
         S, R, repo = self.S, self.R, self.ctx.repo
         marks = self.marks()
         view, base, bad = {}, {}, set()
@@ -860,23 +739,22 @@ class Integrity:
             m = marks.get(name)
             if m is None or self.tags.get(("done", name), ("unsigned",))[0] != "signed" or "refs/qargi/r2/features/" + name in heads:
                 continue                         # the mark of a feature that is open again (a reused name) is that feature's, whatever done/ says
-            fo = rec.get("features_oid")         # a done record ends the feature this machine accepted only when it says so, signed
+            fo = rec.get("features_oid")         # a done record ends the feature this machine accepted only when it says so, signed: an old one cannot be replayed to clear the mark
             if fo == m[1] or (isinstance(fo, str) and S.OID_RE.fullmatch(fo) and self.descends(name, m[1], fo)):
                 cleared.add(name)
                 if persist and only in (None, name):
                     S.hw_drop(self.marks_path, name)
         for name in sorted(marks):
-            unsigned_done = name in done and self.tags.get(("done", name), ("unsigned",))[0] != "signed"      # advisory uses it as it is, as before
+            unsigned_done = name in done and self.tags.get(("done", name), ("unsigned",))[0] != "signed"
             if "refs/qargi/r2/features/" + name not in heads and name not in cleared and not unsigned_done:
                 text = "refs/qargi/r2/features/%s vanished from the remote and there is no done/%s that ends the record this machine accepted: it was deleted or rewound" % (name, name)
                 self.notes.append((name, text))
-                self.doubts[name] = text      # printed on standard error with the other notes, and a damaging warning of the feature's row in a check
+                self.doubts[name] = text
         return view, base, bad
 
 
 def checked_signer(R, ctx):
-    """The Signer of this machine, or None when it has no key; a key whose principal is the default 0.3.10 gave (the comment of its .pub is missing or not a principal, or
-    it is that default) is refused before anything is written or pushed (marshal-key-old)."""
+    """None when this machine has no key. A key with the old default principal is refused before anything is written or pushed (marshal-key-old)."""
     sg = R.signer_for(ctx.conf, ctx.project)
     if sg is not None and sg.principal == R.sign_mod().old_default_principal():
         raise key_old(ctx.conf, sg.principal)
@@ -884,12 +762,10 @@ def checked_signer(R, ctx):
 
 
 class RefsBackend:
-    """The records are commits on refs/qargi/r2/features/NAME of the project's remote (lib/marshal_refs.py); the repository's own
-    refs/qargi/ is their cache. The local file $STATE/features/<project>-<name>.json keeps the flock and holds a claim that has
-    not reached the remote yet (state: provisional). The lease is the time an oid stayed unchanged on THIS machine's monotonic
-    clock, never a wall-clock comparison. A read verb fetches (unless --no-fetch or inside a member run) and never pushes."""
+    """The project's own refs/qargi/ is the cache; the local file keeps the flock and a claim that has not reached the remote (provisional). The lease is the
+    time an oid stayed unchanged on THIS machine's monotonic clock, never a wall-clock comparison. Only check --renew makes a read verb push."""
     refs = True
-    doubts = {}                   # as of the last read (RefsBackend.load): see Integrity.doubts
+    doubts = {}
     ghost_fix = False
     no_age = "live"
     clock = "observed-here"
@@ -900,21 +776,20 @@ class RefsBackend:
         self.remote = remote
         self.integrity = integrity
         self.member = self.R.in_member_run()
-        # a dry run (QARGI_DRY=1, exactly) reads like a member does: nothing moves the high-water mark, rewrites the observed cache or creates the lock file
+        # a dry run, like a member run, moves no high-water mark and rewrites no observed cache; it creates no lock file either
         self.dry = os.environ.get("QARGI_DRY") == "1"
         self.persist = not (self.member or self.dry)
         self.snap = None
         self.asked = False            # the last read of the cache fetched first
         self.heads = {}
         self.warned = set()
-        self.old = []                 # the names under refs/qargi/features/ as of the last read: records of the shape before 0.3.11, never read
-        self.source_lines = set()     # the lines of `snapshot` that the last read of the cache gives (ref, old, observed, marks, signers); the local record files are the call's (Ctx.read_bytes)
+        self.old = []                 # names of old-shape records, never read
+        self.source_lines = set()     # the lines of `snapshot` that the last read of the cache gives
 
-    # -- the cache
     def repo_lock(self, ctx):
         path = os.path.join(ctx.state, "features", ".refs-%s.lock" % ctx.project)
         if self.dry:
-            # nothing is created: the lock file is opened for reading when it exists (a shared lock waits for a writer), else there is nothing to wait for
+            # nothing is created: with no lock file there is no writer to wait for
             try:
                 lk = open(path, "r")
             except OSError:
@@ -927,7 +802,7 @@ class RefsBackend:
         return lk
 
     def load(self, ctx, fetch):
-        """Fetch (when asked) and read the cache -> self.snap; snap.why is None when the remote was checked."""
+        """Why the fetch failed, or None; also None when FETCH is false (remote_of() tells the two apart)."""
         R = self.R
         if not ctx.repo:
             raise Refuse("the shared refs backend needs the project's repository (repo.path)")
@@ -951,7 +826,7 @@ class RefsBackend:
             try:
                 self.old = R.old_refs(ctx.repo)
                 guard = Integrity(self, ctx) if self.integrity != "off" else None
-                # what the integrity reading is made from: the signers (which verify reads), now; the marks (which settle reads and moves) after settle, see below
+                # the signers now, because verify reads them; the marks only after settle, see below
                 lines = {"signers " + file_digest(guard.signers)} if guard else set()
                 feats, done, ignored = R.read(ctx.repo, sane, guard.verify if guard else None, heads, guard.prefetch if guard else None)
             except R.CacheUnreadable as e:
@@ -960,9 +835,7 @@ class RefsBackend:
             if guard:
                 view, based, bad = guard.settle(feats, done, ignored, heads, self.persist, ctx.name)
                 notes, self.doubts = guard.notes, guard.doubts
-                # the marks as settle leaves them, not as it found them: a machine with no marks file gets one from its first call, and a digest of the file
-                # before that call would make the first two calls with no change differ; settle only raises a mark for a record it accepts, and the call after
-                # reads the same records against the marks this call left, so the two agree (with persist off settle writes nothing, and this is the file as read)
+                # the marks as settle leaves them: a digest from before the first call makes the file would differ between two calls with no change
                 lines.add("marks " + file_digest(guard.marks_path))
             else:
                 view = based = {n: dict(rec, _oid=o, _acc=o) for n, (o, rec) in feats.items()}
@@ -976,8 +849,7 @@ class RefsBackend:
         finally:
             if lk is not None:
                 lk.close()
-        # with integrity on, a read about one feature warns about that feature only (the others are not what was asked, and a project that
-        # still has unsigned records from before would repeat the same warnings on every call)
+        # a read about one feature warns about that feature only: a project with old unsigned records would repeat the same warnings on every call
         only = ctx.name if self.integrity != "off" else None
         if self.old and not ctx.json and ("", "old") not in self.warned and (only is None or only in self.old):
             self.warned.add(("", "old"))
@@ -1012,7 +884,6 @@ class RefsBackend:
                 note_unreachable_ok(ctx, ctx.name, why)
         return self.snap
 
-    # -- reading
     def age(self, ctx, rec):
         return rec.get("_age")
 
@@ -1044,9 +915,8 @@ class RefsBackend:
             pass
         return sorted(names)
 
-    # -- writing
     def stamp(self, ctx, name, new, base):
-        """The record to write: no private key, rev + 1, no control character, not over the size a reader accepts."""
+        """No private key, rev + 1, no control character, not over the size a reader accepts."""
         new = {k: v for k, v in new.items() if not k.startswith("_") and k not in NOTE_KEYS and k not in ("sig_v", "signer")}
         new["record"] = RECORD_V
         rev0 = (base or {}).get("rev", 0)
@@ -1059,13 +929,10 @@ class RefsBackend:
         return new
 
     def done_oid(self, name):
-        """The oid of refs/qargi/r2/done/<name> in the cache just read, or None."""
         return (self.snap.done.get(name) or {}).get("_oid")
 
     def mirror(self, ctx, name, rec, state=None):
-        """Write the local file. A provisional note also keeps the done/<name> oid the cache showed when the claim was made: a
-        claim is dropped on settling only when another machine finished the feature since. A copy of a shared record carries "mirrored": true, which tells it from a record
-        the local backend wrote (a change of remote removes the copies and keeps those)."""
+        """A provisional note keeps the done/<name> oid seen at the claim: settling drops the claim only when another machine finished the feature since."""
         rec = {k: v for k, v in rec.items() if not k.startswith("_") and k not in NOTE_KEYS}
         if state:
             rec["state"] = state
@@ -1085,7 +952,6 @@ class RefsBackend:
         return sg
 
     def accepted(self, ctx, name, rev, oid):
-        """Our own signed write is an accepted record."""
         if not self.member:
             try:
                 self.R.sign_mod().hw_record(self.R.marks_path(ctx.state, ctx.project), name, rev, oid)
@@ -1093,9 +959,7 @@ class RefsBackend:
                 print("qargi: warning: the high-water mark was not updated: %s" % clean(str(e))[:200], file=sys.stderr)
 
     def push_one(self, ctx, name, new, remote_oid, parent=None, sign=None):
-        """Commit new on top of `parent` (default: the remote's commit) and push it with a lease on the remote's commit (create-only when
-        there is none) -> (status, why). The parent differs from the lease when the head is junk and the commit builds on the last accepted
-        record: the push then replaces the junk."""
+        """-> (status, why). The lease is always the remote's commit; `parent` differs from it when the head is junk, which the push then replaces."""
         R = self.R
         ref = "refs/qargi/r2/features/" + name
         try:
@@ -1115,8 +979,7 @@ class RefsBackend:
         return st, why
 
     def update(self, ctx, name, fn, create=False):
-        """Locked on this machine; the remote decides by compare-and-swap on the oid of the ref. A lost lease is one refresh and
-        a second decision, then a refusal. Returns the result of fn."""
+        """Returns the result of fn. A lost lease is one refresh and a second decision, then a refusal."""
         path = ctx.path(name)
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path + ".lock", "a") as lk:
@@ -1129,8 +992,7 @@ class RefsBackend:
         signer = self.signer(ctx)
         old_prov = soft_rec(path)
         if old_prov and old_prov.get("state") == "provisional" and not local_r2(old_prov):
-            # a claim that was never pushed, of the shape before 0.3.11 (no "record": 2, or a lead with a user or a host, or one with no valid instance): it is never pushed or
-            # adopted (a shared record names no user and no host), only dropped
+            # a never-pushed claim of an old shape is only dropped: a shared record names no user and no host
             os.unlink(path)
             print("qargi: the provisional claim of %s was made before 0.3.11 and was dropped, not pushed: claim it again" % name, file=sys.stderr)
         for _ in range(5):
@@ -1140,12 +1002,11 @@ class RefsBackend:
                 raise Refuse("refs/qargi/r2/features/%s exists on the remote but holds no valid record (see the warning above): ask whoever owns the remote to remove it%s" % (
                     name, "; an unsigned record from before integrity was switched on is signed by the owner with: qargi marshal resign %s --approved WORDS" % name if self.integrity == "strict" else ""))
             remote = snap.base.get(name)
-            ctx.read_bytes.pop(path, None)                        # under the lock, and after this call's own writes (the note of a lost create race): read the file again
+            ctx.read_bytes.pop(path, None)                        # under the lock, and after this call's own writes: read the file again
             prov = self.provisional(ctx, name)
             if prov is not None and why is None:
-                # settle a claim that was not pushed: complete it when the remote still has no such feature, adopt the remote's record when
-                # it is ours already (the answer of the push was lost), drop it when someone else won meanwhile or has finished the
-                # feature meanwhile (pushing it would bring a finished feature back to life next to its done/ ref)
+                # Settle a claim that was not pushed: complete it, adopt the remote's record when it is ours already (the answer of the push was lost), or drop it when
+                # someone else won or finished the feature meanwhile: pushing it would bring a finished feature back to life next to its done/ ref.
                 if remote is None and self.done_oid(name) not in (None, prov.get("done_seen")):
                     os.unlink(path)
                     print("qargi: the provisional claim of %s was dropped, not pushed: the feature was finished on the remote meanwhile (refs/qargi/r2/done/%s exists)" % (name, name), file=sys.stderr)
@@ -1165,7 +1026,7 @@ class RefsBackend:
                         os.unlink(path)
                     prov = None
             rec = remote if remote is not None else prov
-            if why is not None:                                   # the remote was not checked
+            if why is not None:
                 new, res = fn(rec)
                 if new is None:
                     return res
@@ -1217,14 +1078,14 @@ class RefsBackend:
                 return res
             if st == "unreachable":
                 if wrote_prov and ctx.need_remote:
-                    os.unlink(path)                               # the note was made for this push only
+                    os.unlink(path)
                     raise Unreachable(unreachable_refusal(ctx, last, name, "the claim of %s was not made" % name))
                 if wrote_prov:
                     print("qargi: remote not checked (%s): the claim of %s is provisional here; the next marshal verb on it completes or drops it" % (last, name), file=sys.stderr)
                     note_unreachable_ok(ctx, name, last)
                     return res
                 raise Unreachable(unreachable_refusal(ctx, last, name, "feature %s was not changed" % name, override=False))
-            if retried:                                           # rejected twice
+            if retried:
                 if wrote_prov:
                     os.unlink(path)
                 raise Refuse("feature %s changed while it was being updated, or the remote refused the push (%s); try again" % (name, last))
@@ -1233,10 +1094,8 @@ class RefsBackend:
 
 
 def resign_target(be, ctx, name):
-    """The head of refs/qargi/r2/features/NAME as resign sees it -> (head oid, record), or (head oid, None) when it is signed already.
-    Refuses a head that is not an unsigned valid record, and, when this machine has accepted a record of NAME, an unsigned head
-    that is not that record's lead's (or is older than it): resign turns what is there into a trusted record, so it never does that
-    for a record a stranger put on top of one the owner saw."""
+    """(head oid, record), or (head oid, None) when signed already. resign makes a record trusted, so it refuses an unsigned head that is older than the accepted
+    record or not its lead's: a stranger may have put it there."""
     R = be.R
     why = be.load(ctx, True)
     if why is not None:
@@ -1269,9 +1128,7 @@ def resign_target(be, ctx, name):
 
 
 def refs_resign(be, ctx, name, expect=None, show=False):
-    """Sign the unsigned head of refs/qargi/r2/features/NAME: a signed commit on top of it, rev + 1, the record otherwise as it is
-    -> the new rev, or None when the head is signed already. show: nothing is changed, the answer is what would be signed
-    ({head, rev, lead, goal}, or None when signed already). expect: the head the plan showed; another head is refused."""
+    """The new rev, or None when signed already. show: change nothing and return {head, rev, lead, goal}. expect: the head the plan showed; another is refused."""
     R = be.R
     sg = checked_signer(R, ctx)
     if sg is None:
@@ -1297,8 +1154,6 @@ def refs_resign(be, ctx, name, expect=None, show=False):
                 raise Unreachable(unreachable_refusal(ctx, last, name, "feature %s was not changed" % name, override=False))
         raise Refuse("feature %s changed while it was being signed, or the remote refused the push (%s); try again" % (name, last))
 
-
-# ---- git -----------------------------------------------------------------------------------------------------------
 
 def git_at(path, *args):
     try:
@@ -1326,7 +1181,7 @@ def branch_exists(ctx, name):
 
 
 def unled(ctx, name, rec):
-    """The record, or for a feature that has a branch but no record yet (started before the marshal, or by hand) an empty unled one."""
+    """A feature with a branch but no record gets an empty unled one."""
     if rec is None and branch_exists(ctx, name):
         return {"status": "unled"}
     return rec
@@ -1344,16 +1199,14 @@ def feature_files(ctx, name):
 
 
 def join_members(ctx, name):
-    """The names of the features merged into feature/NAME as members of a join, read as lib/feature.sh join_members reads them: each merge on its first-parent
-    line since develop whose subject is the one feature merge writes ("Merge branch 'feature/M' into feature/NAME")."""
+    """Reads the merge subjects that feature merge writes, as lib/feature.sh join_members does: keep the two alike."""
     out = git(ctx, "log", '--first-parent', '--merges', "--format=%s", "develop..feature/" + name) or ""
     pre, post = "Merge branch 'feature/", "' into feature/" + name
     return {s[len(pre):-len(post)] for s in out.split("\n") if s.startswith(pre) and s.endswith(post) and len(s) > len(pre) + len(post)}
 
 
 def overlaps(ctx, name, files_cache):
-    """{other feature: [files both change]} among the open features. A join and its member change the same files by design, which is no overlap
-    (feature list skips the pair too)."""
+    """{other feature: [files both change]}. A join and its member change the same files by design: no overlap (feature list skips the pair too)."""
     if name not in files_cache:
         files_cache[name] = feature_files(ctx, name)
     res = {}
@@ -1374,9 +1227,7 @@ def overlaps(ctx, name, files_cache):
 
 
 def registry_lines(ctx):
-    """The lead's registry of local runs ($STATE/local-runs.jsonl, written by `local prepare`): one record per run directory (its last line
-    wins), in the order first seen, for this repository only (a line that names another repository is left out; one that names none, or a
-    URL, is kept)."""
+    """One record per run directory (its last line wins), for this repository only; a line that names no repository is kept."""
     p = os.path.join(ctx.state, "local-runs.jsonl")
     try:
         lines = open(p).read().splitlines()
@@ -1401,8 +1252,6 @@ def registry_lines(ctx):
 
 
 def task_state(r):
-    """What the registry and the run directory say of a run: cleaned (the line is marked by `local clean`: no open task any more), else
-    verified (the mark of a passing `local verify`, or RUN/verified) or not verified, with applied (RUN/applied) and a directory that is gone."""
     run = r["run"]
     cleaned = bool(r.get("cleaned"))
     closed = bool(r.get("closed")) and not cleaned           # `local close --applied-by-am`: taken in by hand, no open task, the files kept
@@ -1429,7 +1278,7 @@ def tasks_of(ctx, name):
 
 
 def agent_bases(ctx):
-    """{agent/SLUG: the branch the run was prepared against} from the registry: what says which feature an agent branch belongs to."""
+    """{agent/SLUG: the branch the run was prepared against}"""
     out = {}
     for r in registry_lines(ctx):
         slug, base = r.get("slug"), r.get("base")
@@ -1447,15 +1296,13 @@ def is_ancestor(ctx, ref, of):
 
 
 def unmerged_agents(ctx, name):
-    """The agent/* branches prepared against feature/NAME (the registry's base) that the feature does not contain yet."""
     bases = agent_bases(ctx)
     return [b for b in agent_branches(ctx)
             if bases.get(b) == "feature/" + name and not is_ancestor(ctx, "refs/heads/" + b, "refs/heads/feature/" + name)]
 
 
 def unattributed_agents(ctx):
-    """[(branch, base or "")]: the agent/* branches of no open feature (no base recorded, or a base that is not an existing feature branch)
-    that are merged neither into develop nor into any feature branch. Listed once, so they do not repeat under every feature."""
+    """[(branch, base or "")] of the agent branches that belong to no open feature and are merged nowhere."""
     bases, feats = agent_bases(ctx), set(open_features(ctx))
     targets = ["refs/heads/feature/" + n for n in sorted(feats)]
     if git(ctx, "rev-parse", "-q", '--verify', "refs/heads/develop") is not None:
@@ -1491,12 +1338,8 @@ def worktrees_of(ctx, name):
     return res
 
 
-# ---- describing a feature ------------------------------------------------------------------------------------------
-
 def ghost_fix(ctx, name, rec):
-    """A record whose branch is gone and that never finished, with no finish that waits for origin, is abandoned: record the transition. -> the record.
-    Only the local backend writes it (a read never pushes, and another machine may simply not have the branch).
-    Under --no-write the transition is applied to a copy in memory and nothing is written, so the answer is the writing call's."""
+    """Only the local backend abandons a record: another machine may simply not have the branch. Under --no-write it changes a copy, so the answer is the same."""
     if rec is None or not ctx.be.ghost_fix or branch_exists(ctx, name) or rec.get("status") in ("finished", "abandoned") or finish_waits(ctx, name):
         return rec
 
@@ -1541,8 +1384,7 @@ def backend_of(ctx):
 
 
 def remote_of(ctx):
-    """Whether the answer was checked against the remote of the shared records: none (the local backend has no remote), checked (the fetch ran and worked),
-    unchecked (it was tried and failed: the answer is from the cache this machine fetched last) or not-asked (--no-fetch, --no-write, a member run)."""
+    """none (local backend), checked, unchecked (the fetch failed: the answer is the cache) or not-asked (--no-fetch, --no-write, a member run)."""
     be = ctx.be
     if not be.refs:
         return "none"
@@ -1552,15 +1394,11 @@ def remote_of(ctx):
 
 
 def instance_fields(ctx):
-    """The fields every status and check document carries about this machine's instance id (3(f) of the design): instance (null unless instance_state is ok),
-    instance_state (ok, none, moved), instance_bind (machine, none, or null when there is no instance file) and old_records, the count of records of the shape before
-    0.3.11 that the read ignored."""
     return {"instance": ctx.instance if ctx.instance_state == "ok" else None, "instance_state": ctx.instance_state, "instance_bind": ctx.instance_bind,
             "old_records": len(ctx.be.old_names(ctx))}
 
 
 def file_digest(path):
-    """The sha256 of the file at path as it is now, or `-` when there is none (the marks and the allowed signers of `snapshot`)."""
     try:
         with open(path, "rb") as f:
             return hashlib.sha256(f.read()).hexdigest()
@@ -1569,8 +1407,6 @@ def file_digest(path):
 
 
 def snapshot_digest(ctx):
-    """`snapshot` of a document: the sha256 of the sorted, distinct lines that say what the answer was computed from, each ending in a newline. Local record files:
-    `local FEATURE DIGEST` for each one the call read (DIGEST `-`: it was not there). The refs backend adds the lines of its last read of the cache (see RefsBackend.load)."""
     lines = set(getattr(ctx.be, "source_lines", ()))
     prefix = os.path.join(ctx.state, "features", ctx.project + "-")
     for path, data in ctx.read_bytes.items():
@@ -1580,8 +1416,7 @@ def snapshot_digest(ctx):
 
 
 def fetched_at(ctx):
-    """When this machine last fetched the shared records successfully (refs), or null (local). A call that checked the remote fetched now: this call's time, also under
-    QARGI_DRY=1, where the stamp is not written. Any other call says what the stamp says."""
+    """Null on the local backend; this call's time when it checked the remote, also under QARGI_DRY=1, where the stamp is not written."""
     if not ctx.be.refs:
         return None
     if remote_of(ctx) == "checked":
@@ -1591,7 +1426,6 @@ def fetched_at(ctx):
 
 
 def source_fields(ctx):
-    """The fields of a status and a check document that say where the answer comes from: observed_at, snapshot, fetched_at and project_id (schema 4)."""
     return {"observed_at": iso(ctx.t), "snapshot": snapshot_digest(ctx), "fetched_at": fetched_at(ctx), "project_id": ctx.project_id}
 
 
@@ -1599,7 +1433,6 @@ JK = None
 
 
 def jsonkind_mod():
-    """lib/jsonkind.py (the registry files of lib/kinds and the checker of a document), loaded by path."""
     global JK
     if JK is None:
         import importlib.util
@@ -1610,9 +1443,7 @@ def jsonkind_mod():
 
 
 def json_document(kind, doc):
-    """The text of the document DOC of the kind KIND: dumped without NaN and checked against the registry file of the kind before anything is printed
-    (R-J9: exit 0 means one complete, valid document). A record that holds a value the shape does not allow, a registry file that is not well formed or a
-    value that is no JSON is a Defect: exit 70, never a document. The text ends in one newline."""
+    """Checked against the registry file before anything is printed: exit 0 means one complete, valid document. Anything else is a Defect."""
     try:
         text = json.dumps(doc, indent=1, allow_nan=False) + "\n"
     except (ValueError, TypeError) as e:
@@ -1621,7 +1452,6 @@ def json_document(kind, doc):
 
 
 def checked_text(kind, text):
-    """TEXT, the document of the kind KIND, when it is valid against the registry file of the kind; else a Defect (see json_document)."""
     jk = jsonkind_mod()
     try:
         found = jk.validate(jk.registry_path(kind), text)
@@ -1633,7 +1463,7 @@ def checked_text(kind, text):
 
 
 def write_stdout(text):
-    """TEXT on standard output, flushed. A stdout that cannot take it is Unwritable, and is silenced so that the interpreter does not complain again at exit."""
+    """A stdout that cannot take it is Unwritable, and is silenced so that the interpreter does not complain again at exit."""
     try:
         if sys.stdout is None:
             raise OSError("standard output is closed")
@@ -1685,7 +1515,6 @@ def print_full(ctx, d, raw_lens):
         for k, v in fields:
             print("  %s:" % k)
             print(indent(v + ("\n[truncated at %d characters]" % CAP if raw_lens.get(k, 0) > CAP else ""), 4))
-    # the open tasks one each, as the registry and the run directory say they stand; the cleaned ones (no open task) on one line
     opened, cleaned = [t for t in d["tasks"] if not t["cleaned"] and not t["closed"]], [t for t in d["tasks"] if t["cleaned"]]
     closed = [t for t in d["tasks"] if t["closed"]]
     print("tasks:" + ("" if opened else " none"))
@@ -1706,10 +1535,7 @@ def print_full(ctx, d, raw_lens):
         print("  feature/%s: %s" % (o, " ".join(clean(f) for f in fs[:10])))
 
 
-# ---- verbs ---------------------------------------------------------------------------------------------------------
-
 def gather(ctx, names):
-    """-> [(name, describe dict, raw record)] after recording ghost transitions."""
     out, cache = [], {}
     ctx.git_memo = {}
     try:
@@ -1726,12 +1552,10 @@ def all_names(ctx, history=False):
 
 
 def is_open(d):
-    """A feature is open when its branch exists or its record is neither finished nor abandoned."""
     return d["branch"] or d["status"] not in ("finished", "abandoned")
 
 
 def listed(ctx, history=False):
-    """-> the gathered items of all features: the open ones, and with history the finished and abandoned ones after them."""
     items = gather(ctx, all_names(ctx, history))
     return [i for i in items if is_open(i[1])] + ([i for i in items if not is_open(i[1])] if history else [])
 
@@ -1745,7 +1569,6 @@ def v_status(ctx, a):
         items = gather(ctx, [a.name])
     else:
         items = listed(ctx, a.history)
-    # the agent branches of no open feature are said once, after the features, never under each of them
     ua = [] if a.brief else [{"branch": b, "base": base} for b, base in unattributed_agents(ctx)]
     if a.json:
         write_stdout(json_document("qargi-marshal-status", {"schema": 4, "kind": "qargi-marshal-status", "project": ctx.project, "integrity": ctx.be.integrity, "backend": backend_of(ctx),
@@ -1768,8 +1591,7 @@ def v_status(ctx, a):
 
 
 def succeed(ctx, name, rec, old):
-    """The record with this session as the lead in the place of OLD, which ran on this host, as this user, in this work tree and whose lease is
-    stale: the goal, plan, note and status stay, the succession is written in the lead (succeeds)."""
+    """The record with this session as the lead in the place of OLD; goal, plan, note and status stay."""
     r = fresh(ctx, name, rec)
     r["lead"] = new_lead(ctx, succeeds=old)
     r["renewed_at"], r["updated_by"] = iso(ctx.t), ctx.id
@@ -1821,7 +1643,6 @@ def v_claim(ctx, a):
 
 
 def v_start(ctx, a):
-    """Internal (marshal_start): create or refresh the record when a feature starts; lead = this identity."""
     check_name(a.name)
     ctx.warn_anon()
 
@@ -1898,9 +1719,7 @@ def v_release(ctx, a):
 
     def fn(rec):
         ld = lead_of(rec)
-        # nothing to give up: the feature was finished or abandoned (feature finish ends the claim and deletes the branch) or already released.
-        # Quiet success; a feature another lead holds, or one that was never claimed, is still refused below, and a name with no record and no
-        # branch is no feature at all (a typo): refused.
+        # Nothing to give up: quiet success. A feature another lead holds is refused below, and a name with no record and no branch is a typo.
         if not rec and not branch_exists(ctx, a.name):
             raise Refuse("no feature %s in %s (no branch feature/%s and no record)" % (a.name, ctx.project, a.name))
         if not ld and rec and rec.get("status") in ("finished", "abandoned", "released"):
@@ -1958,7 +1777,7 @@ def v_takeover(ctx, a):
         st, mins = lease(ctx, rec)
         if st == "live":
             age = ctx.be.age(ctx, rec)
-            if age is None:       # a provisional claim has not been seen on the remote: no age, and nobody else leads it there
+            if age is None:       # a provisional claim has not been seen on the remote: nobody else leads it there
                 raise Refuse("feature %s is a provisional claim of yours that has not reached the remote yet; there is nothing to take over: "
                              "run a marshal verb on it when the remote is reachable" % a.name)
             left = max(1, -(-(ctx.ttl * 60 - age) // 60))
@@ -1986,7 +1805,7 @@ def v_finish(ctx, a):
                 return None, False
             raise Refuse("no record for feature %s" % a.name)
         ld = lead_of(rec)
-        if ld and not is_me(ctx, ld) and not (lease(ctx, rec)[0] == "stale" and finish_waits(ctx, a.name)):      # a later session completes it, and nobody could have taken it over
+        if ld and not is_me(ctx, ld) and not (lease(ctx, rec)[0] == "stale" and finish_waits(ctx, a.name)):      # a later session completes a finish that waits, and nobody could have taken it over
             raise Refuse(led_by_msg(ctx, a.name, rec, "; only its lead can finish it"))
         r = fresh(ctx, a.name, rec)
         r["lead"], r["status"], r["finished_at"] = None, "finished", iso(ctx.t)
@@ -2000,7 +1819,7 @@ def v_resign(ctx, a):
     check_name(a.name)
     if not ctx.be.refs:
         raise Refuse("resign applies to the shared refs backend (qargi marshal enable)")
-    if a.show:                      # the plan of lib/marshal.sh: what resign would sign, nothing changed
+    if a.show:
         info = refs_resign(ctx.be, ctx, a.name, show=True)
         if info is None:
             print("signed")
@@ -2017,11 +1836,7 @@ def v_resign(ctx, a):
 
 
 def warnings_for(ctx, d, rec_exists):
-    """The warnings of a feature row, each {"text": the sentence, "severity": "info" or "damaging"}. A warning is damaging when it means that the evidence of
-    the record cannot be trusted as stated: the one that says the ref of the feature vanished from the remote with no done record (it was deleted or rewound) is
-    the only one (a doubt of the integrity reading, kept in the backend's `doubts`). The others (an abandoned feature, a stale lead, a restarted session, no lead,
-    files that another open feature also changes) are facts about the work, not doubts about the record, so they are info. docs/reference/json-output.md says the
-    same."""
+    """A warning is damaging only when the evidence of the record cannot be trusted as stated (a ref that vanished with no done record); docs/reference/json-output.md says the same."""
     w = []
 
     def warn(text, severity="info"):
@@ -2030,7 +1845,7 @@ def warnings_for(ctx, d, rec_exists):
     if d["ghost"]:
         warn("feature %s was abandoned: its branch feature/%s is gone" % (d["feature"], d["feature"]))
     elif waits:
-        for text in waits:      # the finish that waits says nothing of itself
+        for text in waits:
             if not text.startswith("the finish of feature/%s waits " % os.environ.get("QARGI_FINISHING")):
                 warn(text)
     elif d["lead"] and d["lease"] == "stale" and not is_me(ctx, d["lead"]):
@@ -2049,17 +1864,14 @@ def warnings_for(ctx, d, rec_exists):
 
 
 def say_warning(ctx, w):
-    """The line of a warning on standard error. A doubt of the integrity reading was printed when the records were read: it is not said twice."""
+    """A doubt of the integrity reading was printed when the records were read: it is not said twice."""
     if w["severity"] == "damaging" and ("", w["text"]) in getattr(ctx.be, "warned", ()):
         return
     print("qargi: warning: " + w["text"], file=sys.stderr)
 
 
 def renew_own(ctx, name, rec):
-    """check --renew (the shell API's marshal_check, so every flow verb of the lead): the lead of NAME is this identity, so the command
-    that asks renews the lease, whether or not it lapsed meanwhile (a worker run lasts longer than the lease; nobody else holds the feature,
-    or the lead would be someone else). Only when a third of the lease has passed, so a burst of commands writes once. Never a refusal:
-    a lease that cannot be renewed (remote not reached, a lost race) is a warning. A member run renews nothing. -> the record as it is now."""
+    """Renews the caller's own lease, lapsed or not, once a third of it has passed. Never a refusal: a failed renewal is a warning. -> the record as it is now"""
     if rec.get("status") in ("finished", "abandoned") or refs_mod().in_member_run():
         return rec
     age = ctx.be.age(ctx, rec)
@@ -2093,7 +1905,7 @@ def v_check(ctx, a):
         if ld and not is_me(ctx, ld):
             st, mins = lease(ctx, rec)
             if st == "live":
-                # the lead's id is the one value another machine or a hand edit chooses: report_refusal passes it as a field only when it is one clean line
+                # another machine or a hand edit chooses the lead's id: report_refusal passes it as a field only when it is one clean line
                 raise Refuse(led_by_msg(ctx, a.name, rec), "marshal-feature-held",
                              [("feature", a.name), ("lead", clean(ld["id"])), ("minutes", "" if mins is None else str(mins)), ("ttl", str(ctx.ttl))])
         elif ld and a.renew and not ctx.no_write:
@@ -2126,11 +1938,11 @@ def v_check(ctx, a):
         print("no open features")
 
 
-BLOCK_VERBS = ("status", "check")      # the verbs whose refusals print the contract line and the block of lib/refusals.json; the others keep the plain line
+BLOCK_VERBS = ("status", "check")      # the verbs whose refusals print the contract line and the block of lib/refusals.json
 
 
 def refusal_mod():
-    """lib/refusal.py (the catalogue of refusals and its renderer), loaded by path (python -I does not put this directory on sys.path)."""
+    """Loaded by path: python -I does not put this directory on sys.path."""
     import importlib.util
     spec = importlib.util.spec_from_file_location("refusal", os.path.join(os.path.dirname(os.path.realpath(__file__)), "refusal.py"))
     mod = importlib.util.module_from_spec(spec)
@@ -2139,8 +1951,7 @@ def refusal_mod():
 
 
 def refusal_block(code, pairs, verb, project, out):
-    """The contract line and the block of CODE written into OUT. A literal refusal.refuse("CODE", ...) for each code: the lint of the catalogue finds a raise
-    only in that form. A code that is none of these is the generic one."""
+    """One literal refusal.refuse("CODE", ...) for each code: the lint of the catalogue finds a raise only in that form."""
     refusal = refusal_mod()
     if code == "marshal-feature-unknown":
         return refusal.refuse("marshal-feature-unknown", pairs, verb=verb, project=project, out=out)
@@ -2166,18 +1977,14 @@ def refusal_block(code, pairs, verb, project, out):
 
 
 def refusal_code(e, a):
-    """(code, pairs) of a refusal: the code its raise site set, the one of the remote that was not reached, else the generic one."""
     if isinstance(e, Unreachable):
         return "marshal-remote-unreachable", ([("feature", a.name)] if getattr(a, "name", None) else [])
     return (e.code or "marshal-refused"), e.pairs
 
 
 def report_refusal(e, a, verb):
-    """Print a refusal on standard error: the contract line and the block (lib/refusal.py), then the sentence the marshal has always printed.
-    Nothing here changes the exit status, which the caller takes from the exception: the block is made in a buffer, and when making it fails for
-    any reason (the catalogue cannot be read, a value is not a clean line, a defect) none of it is printed, no traceback either, and the plain line
-    stands alone. A value another machine or a hand edit chose (a lead id) is a field only when it is one clean line of the field's type; else the
-    field is left out and the block says `?`. The sentence is one line: a control character in it (a lead id with a newline) becomes a space."""
+    """Made in a buffer: when the block cannot be made only the plain sentence is printed, and the exit status never changes. A value another machine or a
+    hand edit chose is a field only when it is one clean line; control characters in the sentence become spaces."""
     block = ""
     try:
         refusal = refusal_mod()
@@ -2197,7 +2004,7 @@ def report_refusal(e, a, verb):
 
 
 def note_refusal(a, e):
-    """The code of a refusal for a caller that has to tell it from another one (a verb that prints no contract line): QARGI_MARSHAL_REFUSAL_OUT, when the caller set it."""
+    """For a caller that must tell this refusal from another: QARGI_MARSHAL_REFUSAL_OUT, when set."""
     out = os.environ.get("QARGI_MARSHAL_REFUSAL_OUT")
     if out:
         try:
@@ -2208,7 +2015,6 @@ def note_refusal(a, e):
 
 
 def refused(a, e, rc):
-    """The end of a verb the marshal refused: the block for the verbs that have one, else the plain line; the status RC is the exception's."""
     note_refusal(a, e)
     if a.verb in BLOCK_VERBS:
         report_refusal(e, a, "marshal " + a.verb)
@@ -2223,8 +2029,7 @@ def usage_exit(msg):
 
 
 def choose_backend(a):
-    """--backend refs --remote R, or --backend local; without --backend the switch $STATE/marshal/<project>.enabled decides
-    (the marshal enable verb writes it: {backend, remote, ...}); no switch means the local backend."""
+    """Without --backend the switch $STATE/marshal/<project>.enabled decides; no switch means the local backend."""
     be, remote, integrity = a.backend, a.remote, "off"
     if be is None:
         p = os.path.join(a.state, "marshal", "%s.enabled" % a.project)
@@ -2251,12 +2056,8 @@ def choose_backend(a):
     raise Refuse("the marshal backend %r is unknown (local or refs)" % (be,))
 
 
-# ---- the verbs that need no backend: the instance id, enable ---------------------------------------------------------------
-# Run through lib/marshal.sh before it prints a plan or applies one (a refusal needs the literal refusal sites of this file; marshal.sh has none of its own).
-
 def v_instance_ensure(a):
-    """key init: make the instance id file when it is missing (--show: only look) and print the signing principal it gives, qargi- and the first 16 characters of the
-    file's id (empty with --show when there is no file). A malformed file or a moved state is a refusal."""
+    """--show makes nothing and prints an empty line when there is no file. A malformed file or a moved state is a refusal."""
     inst = instance_mod()
     try:
         if a.show:
@@ -2270,13 +2071,12 @@ def v_instance_ensure(a):
 
 
 def shown_url(url):
-    """A remote's URL without the user name and password a URL may carry (the plan is printed and logged)."""
+    """Without the user name and password a URL may carry: the plan is printed and logged."""
     return re.sub(r"^([A-Za-z][A-Za-z0-9+.-]*://)[^/@]*@", r"\1", url.strip())
 
 
 def enable_facts(a):
-    """The checks of enable before a plan or an apply, in the order of the design: the remote exists in the repository, the instance id file is usable and not moved,
-    and with integrity on the key of this machine has a principal of its own -> the facts of the plan as a dict. Changes nothing."""
+    """The facts of the plan as a dict. Changes nothing."""
     R, inst = refs_mod(), instance_mod()
     sw = R.switch_load(a.state, a.project)
     old_switch = bool(sw) and sw.get("switch") != R.SWITCH_V
@@ -2305,7 +2105,6 @@ def enable_facts(a):
 
 
 def old_provisional(a):
-    """The names of this project's provisional claim files that were made before 0.3.11 (a claim that was never pushed; they are never pushed or adopted now)."""
     out, prefix = [], a.project + "-"
     try:
         entries = sorted(os.listdir(os.path.join(a.state, "features")))
@@ -2320,13 +2119,11 @@ def old_provisional(a):
 
 
 def v_enable_check(a):
-    """The checks of enable and the facts of its plan, as one JSON object on standard output (lib/marshal.sh reads it with jq)."""
     print(json.dumps(enable_facts(a)))
 
 
 def v_enable_apply(a):
-    """An applied enable, in this order: the instance id is made (a refusal leaves everything as it was), the reset of the cache when the remote changes or this is the first
-    enable of this release, the provisional claim files made before 0.3.11 removed, the switch written."""
+    """The order matters: the instance id first (a refusal leaves everything as it was), the cache reset, the old claim files, the switch last."""
     R, inst = refs_mod(), instance_mod()
     if not " ".join((a.words or "").split()):
         raise Refuse("enable needs the owner's words")
@@ -2348,14 +2145,12 @@ def v_enable_apply(a):
 
 
 def v_switch_check(a):
-    """The switch check of the verbs that never reach a backend (marshal forget, marshal signers): the refusals of choose_backend (a switch written before
-    0.3.11 is marshal-switch-old) and nothing else; it prints nothing."""
+    """The refusals of choose_backend for the verbs that never reach a backend; prints nothing."""
     choose_backend(a)
 
 
 def main(argv):
-    # flags are single-quoted: tests/test_help.py treats a double-quoted option string as a user-facing option that commands.py must
-    # describe; --state, --repo, --conf, --ttl, --purpose, --lenient, --renew, --backend, --remote, --show, --need-remote and --expect-head are only passed by lib/marshal.sh (or come from the switch file)
+    # single-quoted flags: tests/test_help.py takes a double-quoted option string for a user-facing option that commands.py must describe
     p = argparse.ArgumentParser(prog="marshal_store.py")
     p.add_argument("verb", choices=["claim", "start", "status", "set", "check", "renew", "release", "take", "takeover", "finish", "resign", "instance-ensure", "enable-check", "enable-apply", "switch-check"])
     p.add_argument("name", nargs="?")
@@ -2383,7 +2178,7 @@ def main(argv):
     p.add_argument('--project-id', dest="project_id", default="")
     p.add_argument('--integrity'), p.add_argument('--words')
     a = p.parse_intermixed_args(argv)   # NAME comes after the options: Python before 3.13 would take an empty optional positional too early
-    plan_verbs = ("instance-ensure", "enable-check", "enable-apply", "switch-check")         # the verbs of the machine or of enable: no feature, no backend
+    plan_verbs = ("instance-ensure", "enable-check", "enable-apply", "switch-check")
     if a.verb != "instance-ensure" and not a.project:
         return usage_exit("%s needs --project" % a.verb)
     if a.verb not in ("status", "check") + plan_verbs and not a.name:

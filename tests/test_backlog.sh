@@ -1,8 +1,5 @@
 #!/usr/bin/env bash
-# The backlog (qargi backlog, the answer backlog.file): the answer is checked when it is set, list shows the items with their ids (an item without an
-# id as unnumbered, a duplicated id flagged, --json), done is a plan and a token and then moves the item with the evidence and the date to the dated
-# archive beside the file and removes it, and feature finish and release finish name the open items whose id the merged commits mention.
-# Run: tests/test_backlog.sh
+# The backlog (qargi backlog, the answers backlog.file, backlog.section and backlog.archive).
 set -u
 cd "$(dirname "$0")/.." || exit 1
 # shellcheck source=hermetic.sh
@@ -52,14 +49,14 @@ write_backlog() { cat > "$MEM" <<'EOF'
 EOF
 }
 
-# --- 1. the answer is checked when it is set
+# --- the answer is checked when it is set
 out=$($DA project set app backlog.file 5 2>&1); rc=$?
 [ $rc != 0 ] && grep -q 'backlog.file: the path of a markdown file' <<<"$out" && ! jq -e 'has("backlog")' "$P" >/dev/null && ok "set refuses a file that is no path string, and changes nothing" || no "number rc=$rc: $out"
 out=$($DA project set app backlog '{"file":"x.md","dir":"y"}' 2>&1); rc=$?
 [ $rc != 0 ] && grep -q 'backlog: an object like' <<<"$out" && ok "set refuses an unknown key under backlog" || no "unknown key rc=$rc: $out"
 out=$($DA project set app backlog.file "$MEM" 2>&1) && [ "$(jq -r .backlog.file "$P")" = "$MEM" ] && $DA project validate app >/dev/null 2>&1 && ok "set stores the path and validate accepts it" || no "set path: $out"
 
-# --- 2. list: nothing to read yet
+# --- list: nothing to read yet
 out=$(bl list 2>&1); rc=$?
 [ $rc = 1 ] && grep -q "the backlog file $MEM (backlog.file) does not exist" <<<"$out" && ok "list says when the file is missing (exit 1)" || no "missing file rc=$rc: $out"
 jq 'del(.backlog)' "$P" > "$P.new" && mv "$P.new" "$P"
@@ -67,7 +64,7 @@ out=$(bl list 2>&1); rc=$?
 [ $rc = 1 ] && grep -q 'qargi project set app backlog.file PATH' <<<"$out" && ok "list with the answer unset names it (exit 1)" || no "unset rc=$rc: $out"
 $DA project set app backlog.file "$MEM" >/dev/null 2>&1
 
-# --- 3. list
+# --- list
 write_backlog
 out=$(bl list 2>&1); rc=$?
 [ $rc = 0 ] && grep -q ": 7 open items\$" <<<"$out" && ok "list counts the items (fenced and heading lines are none)" || no "count rc=$rc: $out"
@@ -82,7 +79,7 @@ jq -e '.file == "'"$MEM"'" and (.items | length) == 7 and .duplicates == ["fix-n
 bl list extra >/dev/null 2>&1; r1=$?; bl list --evidence x >/dev/null 2>&1; r2=$?
 [ "$r1" = 2 ] && [ "$r2" = 2 ] && ok "list takes no id and no evidence (exit 2)" || no "list usage $r1 $r2"
 
-# --- 4. done: the plan changes nothing, and it needs the evidence
+# --- done: the plan changes nothing, and it needs the evidence
 export QARGI_NOW=2026-11-08
 before=$(sum "$MEM"); ARCH=$T/mem/backlog-archive-2026-11.md
 out=$(bldone add-cache 2>&1); rc=$?
@@ -115,7 +112,7 @@ out=$(bldone fix-names --evidence e 2>&1); rc=$?
 out=$(bldone 'Bad Id' --evidence e 2>&1); rc=$?
 [ $rc = 1 ] && grep -q 'a lowercase slug' <<<"$out" && ok "an id that is no slug is refused" || no "bad id rc=$rc: $out"
 
-# --- 5. done: the apply
+# --- done: the apply
 out=$(bldone add-cache --evidence "merged in feature/cache, suite green" --plan "$t" --approved "yes, archive add-cache" 2>&1); rc=$?
 [ $rc = 0 ] && grep -q "done \[add-cache\]: moved to $ARCH and removed from $MEM" <<<"$out" && ok "the apply says where the item went" || no "apply rc=$rc: $out"
 ! grep -q 'add-cache' "$MEM" && grep -q '^- plain item without an id$' "$MEM" && grep -q '^\* \[star-item\]' "$MEM" && grep -q '^  - a nested bullet' "$MEM" \
@@ -150,7 +147,7 @@ $DA project set app backlog.file '~/bl.md' >/dev/null 2>&1
 bl list 2>&1 | grep -q '^  home-item  under home$' && ok "a path under the home directory (tilde slash) is taken from it" || no "home"
 rm -rf "$R/docs"
 
-# --- 5b. backlog.section: only the list under the heading holds items; backlog.archive: where the archive goes
+# --- backlog.section: only the list under the heading holds items; backlog.archive: where the archive goes
 SF=$T/mem/sect.md; AD=$T/mem/arch
 cat > "$SF" <<'EOF'
 # Backlog
@@ -207,7 +204,7 @@ $DA project set app backlog.section '##' >/dev/null 2>&1 && no "an empty heading
 unset QARGI_NOW
 jq 'del(.backlog.archive, .backlog.section)' "$P" > "$P.new" && mv "$P.new" "$P"
 
-# --- 5c. add: one item, validated; done: a batch with one plan and one token
+# --- add: one item, validated; done: a batch with one plan and one token
 AF=$T/mem/add.md; printf -- '# Backlog\n\n- [aa-one] first\n' > "$AF"
 $DA project set app backlog.file "$AF" >/dev/null 2>&1
 out=$(bl add bb-two "second item" 2>&1); rc=$?
@@ -258,7 +255,7 @@ for ids in 'aa-one nope-x' 'aa-one aa-one' 'aa-one,bb-two'; do
 done
 unset QARGI_NOW
 
-# --- 6. feature finish names the open items the commits mention (information only)
+# --- feature finish names the open items the commits mention (information only)
 $DA project set app backlog.file "$MEM" >/dev/null 2>&1
 printf -- '# Backlog\n\n- [add-cache] Cache the lookups\n- [late-one] The last one\n- [never-named] Nobody mentions it\n- [ci] a short id\n- plain\n' > "$MEM"
 task() { # name SUBJECT [BODY]: a task branch with one commit, cut from develop
@@ -298,7 +295,7 @@ bldone add-cache --evidence "finished" --plan "$(bldone add-cache --evidence fin
 out=$($F finish --without-review bl 2>&1); grep -qx '  backlog items named in these commits: late-one' <<<"$out" && ok "an item that was done is open no longer" || no "after done: $out"
 t=$(tok <<<"$out"); $F finish --without-review bl --plan "$t" --approved go >/dev/null 2>&1 && [ "$(git -C "$R" rev-list --count "$d0..develop")" -gt 0 ] && ok "the finish itself goes on as before" || no "finish apply"
 
-# --- 7. release finish names them too
+# --- release finish names them too
 w=$(mktemp -d "$T/w.XXXXXX"); git -C "$R" worktree add -q --detach "$w" develop; echo r > "$w/r.txt"; git -C "$w" add -A; git -C "$w" commit -q -m "A release change for never-named"
 git -C "$R" update-ref refs/heads/develop "$(git -C "$w" rev-parse HEAD)"; git -C "$R" worktree remove --force "$w"
 $REL verify 0.2.0 >/dev/null 2>&1

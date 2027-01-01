@@ -1,8 +1,5 @@
-"""Which variable of a shell command line has a value only the member's shell knows (lib/guard.py, unseen_variable).
-
-A name counts as set only where the line surely gives it a value before the use: not by a mention, not in a subshell, not on a path that may not run. A name that
-the line only prints, or that stands in text the shell does not expand, is free only when every command of the line is one that can neither run nor open what
-it is given (harmless), and a printed one only when no output of a substitution becomes a word that is more than printed. What this reader cannot follow counts as not set. It is no barrier: printenv, envsubst and `x=K; $((x))` read the environment with no $."""
+"""Which variable of a shell command line has a value only the member's shell knows (lib/guard.py, unseen_variable). A name counts as set only where the line surely sets it
+before the use; what this reader cannot follow counts as not set. It is no barrier: printenv, envsubst and `x=K; $((x))` read the environment with no $."""
 import os
 import re
 
@@ -25,7 +22,7 @@ READERS = {"read", "mapfile", "readarray"}
 BUILTINS = {"export", "declare", "typeset", "local", "readonly"}
 SETTERS = READERS | BUILTINS | {"printf", "getopts", "let", "exit", "return"}
 READONLY = {"UID", "EUID", "PPID", "BASHOPTS", "SHELLOPTS", "BASH_VERSINFO"}
-# A value of these decides which program a name starts, or what a listed program runs or reads.
+# a value of these decides which program a name starts, or what a listed program runs or reads
 STEERS = re.compile(r"(?:PATH|ENV|PS4|IFS|SHELLOPTS|PROMPT_COMMAND|PAGER|EDITOR|VISUAL|POSIXLY_CORRECT)\Z|BASH|LD_|GIT_|AWK|JQ|RIPGREP|GREP")
 FREE = PRINTS | {"cat", "grep", "egrep", "fgrep", "head", "tail", "cut", "tr", "nl", "basename", "dirname", "seq", "ls", "mkdir", "cd", "pwd", "exit"}
 JQ_VALUES = {"--arg": 2, "--argjson": 2, "--indent": 1}
@@ -51,7 +48,7 @@ def sed_filters(script):
 
 
 def harmless(prog, args):
-    """Whether the program, given these words, can neither run nor open what the line prints, quotes or hands it on standard input. What is not known is no."""
+    """Whether the program can neither run nor open what the line prints, quotes or hands it. What is not known is no."""
     if prog == "printf" and args[:1] and args[0][:1] in ("-", "\0"):       # -v, or a word that may turn out to be it
         return False
     if prog in ("test", "["):
@@ -117,7 +114,7 @@ class Scope:
         return False
 
     def now(self):
-        """The names set so far: a heredoc is expanded when its command runs, and its body is read after the rest of the line."""
+        """A heredoc is expanded when its command runs, and its body is read after the rest of the line."""
         names, s = set(), self
         while s:
             names |= s.names
@@ -126,7 +123,7 @@ class Scope:
 
 
 class Line:
-    """What the texts of one command line have in common. printed and quoted: names that are free only when the line is harmless (busy says it is not)."""
+    """printed and quoted: names that are free only when the line is harmless (busy says it is not)."""
 
     def __init__(self, known, skip, programs, tick):
         self.known, self.skip, self.programs, self.tick = known, skip, programs, tick
@@ -141,12 +138,12 @@ class Line:
         self.busy = self.busy or self.loops > 0
 
     def hides(self):
-        """The name that something on the line could pick up again, or None. The last command may write one file when nothing beside it reads that back."""
+        """The last command may write one file when nothing beside it reads that back."""
         wrote = self.writes and (self.writes != [self.commands] or self.inside or self.parallel or self.git)
         return self.quoted or self.printed if self.busy or wrote else self.printed if self.returns else None
 
     def set(self, names):
-        """The names a command sets. One that is read-only keeps its value, and the rest of the text line does not run."""
+        """A name that is read-only keeps its value, and the rest of the text line does not run."""
         if self.frozen & set(names):
             raise Lost()
         self.given |= set(names)
@@ -165,7 +162,6 @@ class Reader:
             raise Lost()
         self.t, self.n, self.i, self.line, self.depth, self.func, self.inner, self.docs = text, len(text), 0, line, depth, func, 0, []
 
-    # --- characters
     def at(self, s):
         return self.t.startswith(s, self.i)
 
@@ -211,7 +207,7 @@ class Reader:
         self.literal(w, scope, kind)
 
     def complete(self, text):
-        """Whether the text is a script that sets every variable it names, printed ones too: the line may run it and catch what it prints."""
+        """Whether the text sets every variable it names, printed ones too: the line may run it and catch what it prints."""
         line = Line(self.line.known, self.line.skip, self.line.programs, self.line.tick)
         try:
             Reader(text, line, self.depth + 1).whole(Scope())
@@ -224,7 +220,6 @@ class Reader:
         r.inner = self.inner
         return r
 
-    # --- names
     def check(self, names, scope):
         for name in names:
             self.line.returns = self.line.returns or name == OUTPUT
@@ -250,7 +245,7 @@ class Reader:
         self.line.printed = self.line.printed or next((n for n in names if not self.seen(n, scope)), None)
 
     def literal(self, w, scope, kind):
-        """The $ that the shell leaves in a word. kind: "print" for a program that takes the word as text, "shell" for one that runs it."""
+        """kind: "print" for a program that takes the word as text, "shell" for one that runs it."""
         if "$" not in w.text:
             return
         if kind == "shell":
@@ -262,7 +257,6 @@ class Reader:
             raise Unseen(names[0])
         self.line.quoted = self.line.quoted or (names[0] if names else None)
 
-    # --- words
     def word(self, scope):
         w, start = Word(), self.i
         while self.i < self.n:
@@ -340,7 +334,7 @@ class Reader:
         w.text += re.sub(r"\\(.)", r"\1", raw, flags=re.S)
 
     def region(self, w, close, scope, quoted):
-        """To the closing character (None: to the end), its text with the expansions read. quoted: a single quote is a character like any other."""
+        """close None: to the end. quoted: a single quote is a character like any other."""
         opens, deep = {")": "(", "]": "["}.get(close), 0
         while self.i < self.n:
             c = self.t[self.i]
@@ -431,7 +425,7 @@ class Reader:
         self.line.busy = self.line.busy or bool(NAME.search(w.text))     # a sum reads a name without a $, and runs the subscript in its value
 
     def arithmetic(self):
-        """The end of the $(( )) or (( )) that starts here, or None when the parentheses do not close as one."""
+        """None when the parentheses do not close as one."""
         k = self.t.index("((", self.i) + 2
         deep = 2
         while k < self.n:
@@ -463,7 +457,7 @@ class Reader:
         w.names.append(OUTPUT)
         w.text += "\0"
 
-    # --- commands: each gives (the names it surely sets, those it sets when it succeeds)
+    # each command gives (the names it surely sets, those it sets when it succeeds)
     def whole(self, scope):
         self.run(set(), scope)
         return scope
@@ -473,7 +467,7 @@ class Reader:
         return m.group() if m else ""
 
     def run(self, until, scope):
-        """The list of commands up to one of until, which is consumed: (it, the names set when the last command of the list succeeded)."""
+        """until is consumed; the second value is what is set when the last command of the list succeeded."""
         chain, op, kept = Scope(scope), ";", set()
         while True:
             self.blank(True)
@@ -703,7 +697,7 @@ class Reader:
                 "select": lambda self, scope: self.each(scope, True), "case": case, "[[": condition}
 
     def words(self, scope):
-        """(words, True when no redirection can keep the command from running, the heredocs and here-strings: [word, dash, quoted] or the word)."""
+        """(words, True when no redirection can keep the command from running, the heredocs and here-strings: [word, dash, quoted] or the word)"""
         words, safe, fed = [], True, []
         while True:
             self.blank()
@@ -842,8 +836,7 @@ class Reader:
 
 
 def unseen(command, known, skip, programs, tick=lambda: None):
-    """The name of a variable the command expands whose value cannot be told, or None. known(name): the caller has its value. skip(words): the index of the
-    program past the wrappers. programs(text): guard.command_program."""
+    """The name, or None. skip(words): the index of the program past the wrappers; programs(text): guard.command_program."""
     line = Line(known, skip, programs, tick)
     unread = lambda: next((n for text in (command, command.replace("\\\n", "")) for n in MENTION.findall(text) if not known(n)), None)
     try:

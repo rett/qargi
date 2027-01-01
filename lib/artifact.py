@@ -1,29 +1,8 @@
 #!/usr/bin/env python3
-"""The artifact store: the bytes of a medium's binary items (images in this stage), kept on the lead's side by their content, beside git. A binary
-never goes into git or into a patch: a small text pointer (the kind qargi-artifact-pointer) goes through the patch chain unchanged, and the bytes it
-names live in STATE/artifacts. Standard library only.
+"""The artifact store: a medium's binary items, kept by content in STATE/artifacts beside git; git holds only a text pointer.
 
-  artifact.py import FILE --media-type T [--from-run RUN] [--production-record SHA256]
-                                         the lead's: read FILE once by descriptor (no link anywhere in its path, a regular file of one name, at
-                                         most the bound of its media type, the descriptor still the entry lstat judged and unchanged by the read),
-                                         parse the bytes read as their media type, and keep them at STATE/artifacts/sha256/AB/REST (AB the first
-                                         two hex digits of their sha256, REST the other 62), mode 400, written to a temporary file in that directory
-                                         and linked into place in one step, never over a file. An object already there is read again and must hash
-                                         to its name (stored: present); it is never written over. Each import adds one line to the index
-                                         (STATE/artifacts/index.jsonl), under an flock, by one write on a descriptor opened with O_APPEND, fsynced
-  artifact.py check POINTER_FILE [--medium NAME] [--json]
-                                         the checks of one pointer: its form, its file name, then the object in the store (there, hashing to the
-                                         pointer's sha256), its size and its format (PNG, JPEG, WebP, parsed with the standard library; width and
-                                         height reported), and with --medium the medium's media types and dimension bounds. In a member's run the
-                                         store is never read: the pointer, which must be a file of the run's own clone, is checked for its form
-                                         and name alone, and the lead runs the check on it. --json prints the document of kind qargi-artifact-check
-  artifact.py show DIGEST                the lead's: one object of the store, its index lines and whether it still hashes to its name
-  artifact.py list                       the lead's: the objects the index names, in the order of their first import
-
-The vocabulary is checked or not checked: a check ran and its result decided. An object of the store is not judged and not accepted by any verb
-here; those are separate states (docs/skills-tools-and-memory/media.md). Nothing here deletes an object: retention is a later stage.
-Exit: 0 checked (or, in a member's run, a pointer of a valid form and name), 1 not checked or refused, 2 usage or a member's call of a lead's verb,
-70 a document of check that fails its registry file."""
+artifact.py import | check | show | list. Exit: 0 checked or done (in a member's run: the pointer's form and name pass), 1 not checked or refused, 2 usage or what a member's run may not ask, 70 a check document that
+fails its registry file. In a member's run check reads the pointer alone, never the store."""
 import errno
 import hashlib
 import json
@@ -40,11 +19,10 @@ sys.path.insert(0, HERE)
 
 POINTER_KIND, CHECK_KIND = "qargi-artifact-pointer", "qargi-artifact-check"
 POINTER_SUFFIX = ".pointer.json"
-POINTER_MAX = 65536                   # a pointer is a few lines of text
+POINTER_MAX = 65536
 INDEX = "index.jsonl"
 INDEX_MAX = 64 << 20                  # the index is read whole; a larger one is reported, never read in part
 MAX_DERIVED = 64
-# The media types this stage stores, each with the bound of its size: a source larger than it is refused before a byte of it is read
 LIMITS = {"image/png": 32 << 20, "image/jpeg": 32 << 20, "image/webp": 32 << 20}
 HEX64 = re.compile(r"[0-9a-f]{64}\Z")
 RUN_RE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._-]{0,79}\Z")
@@ -59,7 +37,7 @@ class Usage(Exception):
 
 
 class Bad(Exception):
-    """The bytes do not parse as their media type: the reason, one sentence."""
+    pass
 
 
 def esc(text):
@@ -85,15 +63,12 @@ def lead_only(verb):
     return None
 
 
-# ---------------------------------------------------------------------------------------------------------------------------- the formats
-
 PNG_SIG = b"\x89PNG\r\n\x1a\n"
 PNG_DEPTHS = {0: (1, 2, 4, 8, 16), 2: (8, 16), 3: (1, 2, 4, 8), 4: (8, 16), 6: (8, 16)}
 JPEG_SOF = {0xC0, 0xC1, 0xC2, 0xC3, 0xC5, 0xC6, 0xC7, 0xC9, 0xCA, 0xCB, 0xCD, 0xCE, 0xCF}
 
 
 def parse_png(b):
-    """(width, height) of a PNG: the signature, IHDR first (13 bytes, its fields valid), the CRC of every chunk, an IDAT, IEND last and nothing after it."""
     if not b.startswith(PNG_SIG):
         raise Bad("it has no PNG signature")
     off, dims, idat = 8, None, False
@@ -134,8 +109,6 @@ def parse_png(b):
 
 
 def parse_jpeg(b):
-    """(width, height) of a JPEG: SOI first, the segments in order with lengths inside the file, one SOF with a width and a height that are not 0 and
-    components that fill it, before the first SOS, the scan data walked to its next marker, and EOI as the last two bytes."""
     if b[:2] != b"\xff\xd8":
         raise Bad("it does not start with the SOI marker")
     off, n, dims = 2, len(b), None
@@ -216,8 +189,6 @@ def vp8l_dims(data):
 
 
 def parse_webp(b):
-    """(width, height) of a WebP: RIFF, a size that is the file's, WEBP, chunks that fill the file exactly, the first one VP8, VP8L or VP8X with its
-    dimensions; an extended file (VP8X) holds an image (VP8 or VP8L of the canvas's size) or, when it says it is animated, an animation frame."""
     if len(b) < 12 or b[:4] != b"RIFF" or b[8:12] != b"WEBP":
         raise Bad("it has no RIFF header of form WEBP")
     if int.from_bytes(b[4:8], "little") + 8 != len(b):
@@ -259,13 +230,8 @@ def parse_webp(b):
 PARSERS = {"image/png": parse_png, "image/jpeg": parse_jpeg, "image/webp": parse_webp}
 
 
-# ---------------------------------------------------------------------------------------------------------------------------- reading by descriptor
-
 def read_file(path, limit, what):
-    """The bytes of the file PATH, read once by descriptor, or OSError with the reason. Each part of the path is opened from the one before (from / for
-    an absolute path, else from the current directory) without following a link, so a symbolic link anywhere in it is refused; the file must be a
-    regular file of one name, at most limit bytes, and the descriptor read must still be the entry lstat judged, unchanged by the read
-    (lib/packs_manifest.py read_at). A pipe or a device is never opened."""
+    """The bytes of PATH, or OSError with the reason. Each part is opened from the one before without following a link; a pipe or a device is never opened."""
     import packs_manifest as PM
     parts = [x for x in path.split("/") if x not in ("", ".")]
     if not parts:
@@ -289,7 +255,7 @@ def read_file(path, limit, what):
 
 
 def read_in(dfd, name, limit, what):
-    """The bytes of the entry name of the open directory dfd (read_file's rules), or OSError with the reason; FileNotFoundError when there is none."""
+    """read_file's rules, for an entry of an open directory; FileNotFoundError when there is none."""
     import packs_manifest as PM
     lst = os.stat(name, dir_fd=dfd, follow_symlinks=False)
     if stat.S_ISLNK(lst.st_mode):
@@ -305,16 +271,13 @@ def read_in(dfd, name, limit, what):
     return raw
 
 
-# ---------------------------------------------------------------------------------------------------------------------------- the store
-
 def store_dir():
     import paths
     return os.path.join(paths.state(), "artifacts")
 
 
 def open_store(create):
-    """A descriptor of STATE/artifacts, opened without following a link; with create, the directory and its parents up to the state are made with
-    mode 700 first. None when it is not there and create is false; OSError when it cannot be made or opened, or a link stands in its place."""
+    """None when it is missing and create is false; OSError when it cannot be made or opened, or is a link."""
     import history as H
     import packs_manifest as PM
     d = store_dir()
@@ -346,7 +309,7 @@ def open_store(create):
 
 
 def sub_dir(dfd, name, create):
-    """The directory name below the open directory dfd, opened without following a link (made with mode 700 when create); None when it is missing."""
+    """None when it is missing and create is false."""
     import packs_manifest as PM
     try:
         return os.open(name, PM.DIR_FLAGS, dir_fd=dfd)
@@ -365,7 +328,6 @@ def object_name(digest):
 
 
 def open_shard(root, digest, create):
-    """A descriptor of the directory that holds the object digest (sha256/AB below the store's descriptor root), or None when it is missing."""
     top = sub_dir(root, "sha256", create)
     if top is None:
         return None
@@ -376,8 +338,7 @@ def open_shard(root, digest, create):
 
 
 def read_object(root, digest, limit):
-    """The bytes of the object digest, by descriptor (one name, regular, at most limit bytes, unchanged by the read). FileNotFoundError when the store
-    holds none, OSError with the reason when it cannot be read as one."""
+    """FileNotFoundError when the store holds none, OSError when it cannot be read as one."""
     shard = open_shard(root, digest, False)
     try:
         if shard is None:
@@ -391,9 +352,7 @@ def read_object(root, digest, limit):
 
 
 def put_object(root, digest, data):
-    """Keeps data, whose sha256 is digest, as the object digest: written to a temporary file of its directory (mode 400, fsynced) and linked into place in
-    one step, which never replaces a file. 'new' when it was kept, 'present' when the store held it already; an object already there must be the
-    same bytes (OSError otherwise, and it is left as it is)."""
+    """'new' or 'present'. Linked into place, which never replaces a file; an object already there must be the same bytes (else OSError)."""
     shard = open_shard(root, digest, True)
     try:
         name = digest[2:]
@@ -432,10 +391,8 @@ def put_object(root, digest, data):
         os.close(shard)
 
 
-# ---------------------------------------------------------------------------------------------------------------------------- the index
-
 class Damaged(Exception):
-    """The index holds a line that is not a row the import writes: [(line number, the reason)]. A damaged index is reported, never read in part."""
+    """[(line number, the reason)]: a damaged index is reported, never read in part."""
 
     def __init__(self, lines):
         Exception.__init__(self, "line %d %s" % lines[0])
@@ -451,7 +408,6 @@ def hex_or_null(v):
 
 
 def row_problem(raw):
-    """None when the line raw (bytes) is a row the import could have written, else the reason."""
     try:
         row = json.loads(raw.decode("utf-8"))
     except (UnicodeDecodeError, ValueError, RecursionError):
@@ -482,7 +438,7 @@ def parse_index(data):
 
 
 def read_index(root):
-    """The rows of the index, in file order; no file is no row. Damaged when a line is not a row; OSError when it cannot be read."""
+    """No file is no row. Damaged when a line is not a row; OSError when it cannot be read."""
     try:
         raw = read_in(root, INDEX, INDEX_MAX, "the index")
     except FileNotFoundError:
@@ -490,10 +446,7 @@ def read_index(root):
     return parse_index(raw)
 
 
-# ---------------------------------------------------------------------------------------------------------------------------- the verbs
-
 def take(args, flags, switches=()):
-    """(positional words, {flag: value}, {switch}) of args; a flag given twice, a missing value or an unknown option is Usage."""
     words, vals, on = [], {}, set()
     i = 0
     while i < len(args):
@@ -517,10 +470,7 @@ def take(args, flags, switches=()):
 
 
 def keep(data, mtype, run=None, prod=None):
-    """Import the bytes DATA of media type MTYPE into the store, as `import` does once it has read a file (and as `qargi render fetch` does with the
-    bytes the render gate checked): they must parse as MTYPE (Bad otherwise) within its bound, then, under the index's lock, a damaged index takes
-    nothing (Damaged), the object is kept (put_object) and one row is appended to the index, fsynced. Returns (new or present, the sha256, width,
-    height); OSError when the store refuses them."""
+    """(new or present, the sha256, width, height). Bad when the bytes are not MTYPE within its bound, Damaged for a damaged index, OSError from the store."""
     import fcntl
     import history as H
     if mtype not in LIMITS or len(data) > LIMITS[mtype]:
@@ -588,9 +538,7 @@ def cmd_import(args):
 
 
 def pointer_findings(raw):
-    """(pointer or None, [findings]) of the bytes of a pointer file: its registry file (lib/kinds/qargi-artifact-pointer.json), then what the shape
-    cannot say (exactly its fields, a size within its media type's bound, derived_from unique and never its own digest). A finding names a field and a
-    rule, never a value of the file."""
+    """(pointer or None, [findings]). A finding names a field and a rule, never a value of the file."""
     import jsonkind as K
     found = K.validate(K.registry_path(POINTER_KIND), raw)
     if found:
@@ -609,8 +557,7 @@ def pointer_findings(raw):
 
 
 def own_clone():
-    """The real path of the clone of the member's run (RUN/clone), found from the current directory or from QARGI_MEMBER_RUN when it names the run;
-    None when neither says. A run directory holds the files ability and refs.before (the rule of lib/marshal_refs.py in_member_run)."""
+    """The clone of the member's run, or None. A run directory holds the files ability and refs.before (lib/marshal_refs.py in_member_run)."""
     cands = [os.getcwd()]
     env = os.environ.get("QARGI_MEMBER_RUN", "")
     if env.startswith("/"):
@@ -629,7 +576,7 @@ def inside(path, base):
 
 
 def medium_of(name):
-    """(medium.json of the approved, valid medium NAME, read from a private copy, None) or (None, an exit status after the message)."""
+    """(medium.json, None) or (None, an exit status after the message)."""
     import shutil
     import tempfile
     import medium as M
@@ -727,7 +674,7 @@ def cmd_check(args):
         if ptr is None:
             rows.append(row("media-type", "not-run", ["not run: the pointer file is not a pointer"], "the pointer"))
         else:
-            out_types = medium["produce"].get("output_media_types") or []      # the types of what the medium renders, not media_types (the spec's)
+            out_types = medium["produce"].get("output_media_types") or []      # what the medium renders, not media_types (the spec's)
             ok = ptr["media_type"] in out_types
             why = ("the medium %s renders %s, not %s" % (medium["name"], ", ".join(out_types), ptr["media_type"]) if out_types else
                    "the medium %s renders no binary items: it names no produce.output_media_types" % medium["name"])

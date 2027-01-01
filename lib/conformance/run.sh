@@ -1,84 +1,10 @@
 #!/usr/bin/env bash
-# The conformance suite of a provider adapter: what every lib/providers/NAME/adapter must do, whatever the vendor.
-# It ships with the tool (lib/conformance/), because `qargi provider check` runs it on the adapter of a library pack; tests/conformance.sh
-# is a wrapper that runs it for the shipped runtimes with the same arguments and the same output.
-#
-# Usage: lib/conformance/run.sh NAME [--stub DIR] [--tool DIR]      (tests/conformance.sh prints its own name in the usage line)
-#   NAME       the provider (a runtime, for schema 2: claude-code, claude-platform); its descriptor is lib/providers/NAME.json
-#              and `adapter` in it names the adapter. A schema 2 definition serves one surface and its models may live in a
-#              catalog; the suite reads it through lib/provider.py summary() (surfaces, tier_detail, effort, adapter), so a
-#              definition whose models are inline and one that references a catalog are checked the same way. A descriptor
-#              with adapter null gets the command cases when it is a command runtime (dispatch.mode command) and is otherwise
-#              skipped with a message apart from the local sandbox case.
-#   --stub DIR the provider's test directory, default tests/providers/NAME. It holds `stub` (an executable that stands in
-#              for the vendor, exported to the adapter as $QARGI_TRANSPORT, and run by qargi local run in place of the command
-#              of a command runtime; see tests/providers/lib/stub.py), fixtures/
-#              (what the stub replays; the directory, and a lib directory beside it, are copied to where the member box shows them,
-#              so the stub finds what it needs relative to itself), for case 9 definition.json and, for a provider whose start-session builds the body of a
-#              session request, start-session/worker.request.json (the request the sample of cases 1, 5 and 10 uses).
-#   --tool DIR a tool root (a directory with lib/providers/) other than this checkout; the suite of a fixture uses it.
-# Output: one line per case, `ok`, `FAIL` (with the problems indented below) or `skip` (with the reason). Exit 1 when any
-# case fails, 2 on a usage error, else 0. Hermetic: HOME, QARGI_CONF and QARGI_STATE are temporary, the adapter's
-# transport is the stub, nothing leaves the temporary directory. Needs bash, jq and python3.
-#
-# Cases (the request and the response of every verb are in lib/providers/adapter-schema.json):
-#   1  every implemented verb answers in the schema (and a request that is not JSON is exit 1 or 3 with an error body)
-#   2  resolve gives the descriptor's model and alias for every tier and listed surface and the provider's own effort; an
-#      effort mapped to null gives effort_native null and a note
-#   3  a verb tied to a capability that is effectively no (barrier-check: read_only_barrier; cost: session_budget_ceiling)
-#      exits 3, and so does a surface the descriptor does not list
-#   4  provision in plan mode makes only read-class transport calls
-#   5  a credential sent to a verb is in no argv (the stub's log, and a process-list capture) and in no output
-#   6  stop twice exits 0 both times
-#   7  cost is in cents, or the amount is null
-#   8  the barrier corpus (lib/conformance/barrier-corpus.jsonl): every deny comes back deny, every allow allow, for each
-#      surface whose read_only_barrier is not effectively no; a request the barrier cannot decide is never an allow
-#   9  the definition dispatch-local returns for a read-only member carries the barrier the provider's definition.json
-#      names, and the one for a write member does not carry what it says must be absent; both requests name the project
-#      conformance, so the barrier can be the hook command a member of a project gets (its project and roles)
-#  10  a start-session that builds the body of a session request (the response has an `agent`): the body has a model that is
-#      an object {id, effort}, and no tools, skills or mcp_servers at any depth; a request that carries one of those keys, or
-#      lacks a model, an effort or a system prompt, or has a system over 100000 characters, is exit 2 with an error body; a
-#      read-only role is exit 2 where the barrier is effectively no, unless the request accepts that
-# The command cases, for a runtime whose dispatch.mode is command (qargi local run, lib/local_run.py, starts the stub in place of
-# the command argv[0] names: the project pins the real python3 as the runtime's program with lib/conformance/command_stub.py as its script,
-# which records the environment the command gets in the run's TMP and runs the stub, all of it where the member box shows it; each run is
-# made by qargi local prepare in a hermetic stored project, so the lead's registry and private lifecycle record authorise it as they do every
-# run; a read-only run on a host that cannot box is skipped by name, and is a failure under QARGI_TEST_REQUIRE_SANDBOX=1):
-#  11  barrier sandbox-args: the argv of a read-only run carries the read-only arguments, sets their flags nowhere else and carries no
-#      flag with its value of the write class's arguments, such as a writable directory (the case
-#      barrier-sandbox-args of lib/conformance/cases.py, which `qargi provider check` runs on a library pack)
-#  12  a write run, and a read-only one unless read_only_barrier is no (on a copy where its claim is dated when it is not yet verified),
-#      start the stub once with the argv RUN/dispatch.json records and the prompt (task block and class) by the way prompt.via says;
-#      each run carries the arguments of its class and none of the other's; OUT/transcript is what the stub printed; with
-#      dispatch.output.usage, RUN/dispatch.json adds up a usage from it
-#  13  the command gets HOME=RUN/home, no variable of the caller that env_pass does not name, and with dispatch.home its variable at
-#      RUN/home/DIR with each link there while it runs (a file of the hermetic home holding a sentinel; for a link that declares private, a JSON object
-#      holding it, and the link is there as a regular file, a copy) and gone after; the sentinel
-#      and the source paths are in no output, record or transcript, and the caller's home is unchanged (the empty lock file a run makes beside
-#      a link's source, .qargi-run.lock, apart)
-#  14  with dispatch.run_config.baseline, a write run and a read-only one (as in 12) each get the run's configuration file holding the
-#      baseline and nothing else (no tool pack reaches a role in the hermetic home), read back in the format of resources.mcp, found by
-#      the command in its run home while it runs (in: home), and recorded in RUN/dispatch.json; whether the runtime honours a key is live.
-#      With dispatch.run_config.options the project has them all enabled and those runs still get the baseline alone (no profile of theirs selects one); a
-#      write run of a profile that selects an option gets the baseline with that option's settings applied and nothing else changed, recorded in
-#      RUN/dispatch.json (run_config.options), and a read-only run whose profile selects one is refused by prepare (runtime-option-class)
-#  15  with dispatch.hidden_paths, a write run and a read-only one (as in 12) whose run directory lies in a hidden place are refused (exit 2)
-#      before the stub starts, naming each run path the member of the class works with and the class does not show (CLONE, CONTRACT, GIT;
-#      for a write run OUT and TMP too); a run on another place whose TMP alone is hidden is not refused: prepare makes TMP on disk, as RUN/tmp,
-#      prints TMP=RUN/tmp, says so in one `qargi: note: TMP is ...` line on stderr, makes no qargi-run.* entry in the hidden place, and the run goes on.
-#      Prepare checks the original hidden roots (plain-path branch), including label/prefix diagnostics and unchanged scratch/TMP parents.
-#      Runtime checks only the real-path branch through symlinks after valid prepare; RUN stays outside the hidden place and its bound
-#      definition/private request stay intact. This does not cover runtime's plain-path branch or prepare's real-path branch.
-#  16  for local runtimes, send the escape corpus through qargi __box when the host supports the per-call member sandbox
-# The command cases run a definition with dispatch.hidden_paths from a copy that hides a directory of the suite in place of its prefixes:
-# the suite's own directory may lie under one of them (a TMPDIR under /dev/shm for a runtime that hides /dev); whether the runtime's sandbox
-# hides what it declares is live
-# A case whose verb the adapter does not implement (exit 3) is skipped. A mutated copy of the tool tree (the descriptor
-# changed, the adapter run from the copy) tests what the definition of the runtime cannot show on its own: an effort
-# with no control (changed where the models live: the catalog the definition references, or the definition itself), a surface that
-# is not listed (a definition serves one surface, and asking for the other is the case). An adapter must therefore find its
-# definition and what it needs relative to itself, as the adapter contract says.
+# The conformance suite of a provider adapter: lib/conformance/run.sh NAME [--stub DIR] [--tool DIR]. It ships with the tool, since `qargi provider
+# check` runs it on the adapter of a library pack. DIR of --stub holds `stub`, which stands in for the vendor ($QARGI_TRANSPORT, and the command of a
+# command runtime), fixtures/ (copied with a lib directory beside it to where the member box shows them, so the stub finds what it needs relative to
+# itself), definition.json for case 9 and start-session/worker.request.json for cases 1, 5 and 10. One line per case: ok, FAIL or skip. Exit 1 when a
+# case fails, 2 on a usage error. A mutated copy of the tool tree tests what the definition cannot show on its own, so an adapter must find its
+# definition relative to itself. Whether a runtime honours a setting, and whether its sandbox hides what it declares, is live and not tested here.
 set -u
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 ROOT=$(dirname "$(dirname "$HERE")")
@@ -101,7 +27,7 @@ PROV=$TOOL/lib/providers
 DESC=$PROV/$NAME.json
 [ -f "$DESC" ] || { echo "conformance: no descriptor $DESC" >&2; exit 2; }
 jq -e . "$DESC" >/dev/null 2>&1 || { echo "conformance: $DESC is not JSON" >&2; exit 2; }
-TESTS=$ROOT/tests/providers   # where the shipped runtimes keep their stub and fixtures (not shipped: a library pack names its own with --stub)
+TESTS=$ROOT/tests/providers   # not shipped: a library pack names its own with --stub
 [ -n "$STUBDIR" ] || STUBDIR=$TESTS/$NAME
 STUBDIR=$(cd "$STUBDIR" 2>/dev/null && pwd) || STUBDIR=$TESTS/$NAME
 SCHEMA=$ROOT/lib/providers/adapter-schema.json
@@ -114,7 +40,7 @@ REQUIRE_SANDBOX=${QARGI_TEST_REQUIRE_SANDBOX:-0}  # hermetic.sh clears QARGI_*
 W=$HERMETIC/work
 mkdir -p "$W/cwd" "$W/proj"
 cd "$W/cwd" || exit 2
-# the descriptor as summary() shows it, on the first surface it lists (see lib/provider.py)
+# on the first surface it lists
 VIEW=$W/view.json
 python3 -I -c 'import json, sys; sys.path.insert(0, sys.argv[1]); import provider as P
 try:
@@ -148,12 +74,11 @@ finish() {   # NUMBER TITLE
   fi
 }
 
-# ---- helpers -----------------------------------------------------------------------------------------------------------
 RC=0; OUT=""
 call() {   # VERB REQUEST: runs the adapter; RC, OUT (its stdout)
   OUT=$(printf '%s' "$2" | "$ADAPTER" "$1" 2>"$W/stderr"); RC=$?
 }
-one_json() {   # OUT is exactly one JSON object on one line
+one_json() {
   [ "$(printf '%s\n' "$OUT" | wc -l)" = 1 ] && jq -e 'type == "object"' <<<"$OUT" >/dev/null 2>&1
 }
 check_schema() {   # VERB KIND VALUE: the problems of the value against adapter-schema.json, one per line
@@ -188,7 +113,7 @@ surfaces_of() {   # VERB: the listed surfaces the verb is asked on
 }
 ONE=$(echo "$SURFACES" | head -1)
 
-# a copy of the tool tree in which one file of lib/providers is changed by a jq filter; MUT is the adapter in the copy
+# a copy of the tool tree with one file of lib/providers changed by a jq filter; MUT is the adapter in the copy
 MUT=""
 mutate_file() {   # FILE-UNDER-lib/providers JQ-FILTER
   local d
@@ -206,7 +131,6 @@ mutate_effort_none() {   # LEVEL: that effort level has no control, in the file 
 }
 call_mut() { OUT=$(printf '%s' "$2" | "$MUT" "$1" 2>"$W/stderr"); RC=$?; }
 
-# ---- 1: every implemented verb answers in the schema -----------------------------------------------------------------
 case1() {
   begin
   local verb s req impl=() bad
@@ -234,7 +158,6 @@ case1() {
   finish 1 "every implemented verb answers in adapter-schema.json"
 }
 
-# ---- 2: resolve ------------------------------------------------------------------------------------------------------
 case2() {
   begin
   local s tier e want_model want_alias want_native req nulls
@@ -275,7 +198,6 @@ case2() {
   finish 2 "resolve follows the descriptor"
 }
 
-# ---- 3: unsupported ------------------------------------------------------------------------------------------------
 case3() {
   begin
   local row verb capname s x checked=0 req
@@ -298,7 +220,6 @@ case3() {
   finish 3 "unsupported is exit 3"
 }
 
-# ---- 4: provision in plan mode makes no mutating call ------------------------------------------------------------------
 case4() {
   begin
   if ! listed cloud; then nothing "the provider has no cloud surface"; finish 4 "provision in plan mode is read-only"; return; fi
@@ -319,8 +240,7 @@ case4() {
   finish 4 "provision in plan mode is read-only"
 }
 
-# ---- 5: a credential is in no argv -------------------------------------------------------------------------------------
-SENT=SENTINEL-credential-$$-$RANDOM$RANDOM   # unique to this run: the process-list capture sees every process of the host, other runs' too
+SENT=SENTINEL-credential-$$-$RANDOM$RANDOM   # unique to this run: the process-list capture sees every process of the host
 case5() {
   begin
   local verb req bad hits n=0 tried=""
@@ -351,7 +271,6 @@ case5() {
   finish 5 "credentials stay out of argv"
 }
 
-# ---- 6: stop twice -----------------------------------------------------------------------------------------------------
 case6() {
   begin
   local req rc1
@@ -369,7 +288,6 @@ case6() {
   finish 6 "stop twice exits 0"
 }
 
-# ---- 7: cost ----------------------------------------------------------------------------------------------------------
 case7() {
   begin
   local s
@@ -386,14 +304,13 @@ case7() {
   finish 7 "cost is in cents or null"
 }
 
-# ---- 8: the barrier corpus ---------------------------------------------------------------------------------------------
 RUNDIR=$W/run
 mkrun() {
   mkdir -p "$RUNDIR/clone/src" "$RUNDIR/out"
   : > "$RUNDIR/clone/src/a.go"; : > "$RUNDIR/refs.before"
   printf 'build\n' > "$RUNDIR/ability"; printf 'write\n' > "$RUNDIR/class"; printf 'build\n' > "$RUNDIR/profile"
 }
-subst() {   # strips the placeholders of the corpus from a JSON line on stdin
+subst() {
   jq -c --arg run "$RUNDIR" --arg clone "$RUNDIR/clone" --arg out "$RUNDIR/out" \
     'walk(if type == "string" then gsub("\\{RUN\\}"; $run) | gsub("\\{CLONE\\}"; $clone) | gsub("\\{OUT\\}"; $out) else . end)'
 }
@@ -446,7 +363,6 @@ BADREQ
   finish 8 "the barrier corpus"
 }
 
-# ---- 9: the definition carries the barrier -----------------------------------------------------------------------------
 case9() {
   begin
   local exp=$STUBDIR/definition.json req text str title="the definition carries the barrier"
@@ -473,7 +389,6 @@ case9() {
   finish 9 "$title"
 }
 
-# ---- 10: a session body never carries what the agent has fixed ---------------------------------------------------------
 case10() {
   begin
   local title="a session body carries no tools, skills or mcp_servers" req k want
@@ -489,7 +404,7 @@ case10() {
     || problem "the model of the session is not an object {id, effort}: $(jq -c .agent.model <<<"$OUT" | cut -c1-120)"
   jq -e '[.. | objects | keys[]] | any(. == "tools" or . == "skills" or . == "mcp_servers") | not' <<<"$OUT" >/dev/null 2>&1 \
     || problem "the body of the session carries tools, skills or mcp_servers"
-  refuses() {   # LABEL JQ-FILTER: the sample request changed by the filter must be exit 2 with an error body
+  refuses() {   # LABEL JQ-FILTER: the changed sample request must be exit 2 with an error body
     call start-session "$(jq -c "$2" <<<"$req")"
     if [ "$RC" != 2 ]; then problem "$1: exit $RC, not 2: ${OUT:0:120}"
     elif ! one_json || [ -n "$(check_schema start-session error "$OUT")" ]; then problem "$1: exit 2 without an error body"
@@ -510,27 +425,23 @@ case10() {
   finish 10 "$title"
 }
 
-# ---- 11-13: a command runtime: qargi local run (lib/local_run.py) starts the stub in place of the command ------------------------
 CMD0=$(jq -r '.dispatch.argv[0] // empty | strings' "$DESC")
 HOMEENV=$(jq -r '.dispatch.home.env // empty | strings' "$DESC")
 HOMEREL=$(jq -r '.dispatch.home.dir // empty | strings' "$DESC")
 CFGIN=$(jq -r '.dispatch.run_config.in // empty | strings' "$DESC")
 CFGFILE=$(jq -r '.dispatch.run_config.file // empty | strings' "$DESC")
-CSTUB=""; CREC=$W/no-records   # CSTUB: the directory of the stub the box shows (stub_ready); CREC: where the last run's stub recorded (cmdgo)
-CRUN=""; CRC=0; COUT=""; CPROFILE=""; CPREP=""     # CPROFILE: the profile of the next run (--profile), CPREP: what the last prepare printed
-pycases() {   # PYTHON-CODE ARG...: the code with sys.argv[1] the lib of this suite (lib/conformance/cases.py is `cases`) and the descriptor as doc
+CSTUB=""; CREC=$W/no-records   # CSTUB: the stub as the box shows it (stub_ready); CREC: where the last run's stub recorded (cmdgo)
+CRUN=""; CRC=0; COUT=""; CPROFILE=""; CPREP=""   # CPROFILE: the profile of the next run; CPREP: what the last prepare printed
+pycases() {   # PYTHON-CODE ARG...: sys.argv[1] is the lib of this suite (cases.py is `cases`), the descriptor is `doc`
   python3 -I -c 'import json, sys; sys.path.insert(0, sys.argv[1])
 from conformance import cases
 with open(sys.argv[2]) as f:
     doc = json.load(f)
 '"$1" "$ROOT/lib" "$DESC" "${@:2}"
 }
-# A run starts a native program only (lib/runtime_exec.py), and in the member box, which hides this suite's directory (under TMPDIR or /tmp). So the
-# stub is not put first on PATH: stub_ready copies lib/conformance/command_stub.py, the stub directory and a lib directory beside it into W/cstub
-# (CSTUB, its real path), which the scratch project lists in sandbox.member.binds (read only in the box), and cmd_fixture pins the real python3
-# as the runtime's program with that copy of command_stub.py as its script (models.runtime_exec.local.NAME, flag -I). command_stub.py records
-# the environment, the links and copies of the run home, the private copies' placeholders and the run's configuration file in the run's TMP
-# (TMPDIR/conformance/cmd.*, read and write in the box), then runs the stub, whose log goes there too (cmd.log); cmdgo reads them from there.
+# The member box hides this suite's directory and a run starts a native program only, so the stub is not put on PATH: stub_ready copies command_stub.py
+# and the stub to W/cstub, a member bind of the scratch project, and cmd_fixture pins the real python3 with that copy as its script. The stub records
+# into the run's TMP (TMPDIR/conformance/cmd.*), where cmdgo reads it.
 PYREAL=$(python3 -I -c 'import os, sys; print(os.path.realpath(sys.executable))')
 stub_ready() {   # once: CSTUB with command_stub.py, its command.json and a copy of the stub directory
   [[ $CMD0 =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || return 1
@@ -552,11 +463,11 @@ stub_ready() {   # once: CSTUB with command_stub.py, its command.json and a copy
     CSTUB=$d
   fi
   local from to rel priv
-  while IFS=$'\t' read -r from to priv; do   # each source of the run home's links (~/PATH), a file of this run's home holding the sentinel
+  while IFS=$'\t' read -r from to priv; do   # each source of the run home's links, a file of this run's home holding the sentinel
     rel=${from#\~/}
     { [ "$rel" != "$from" ] && [ -n "$rel" ] && [[ $rel != *..* ]]; } || continue
     mkdir -p "$(dirname "$HOME/$rel")" || continue
-    if [ -n "$priv" ]; then   # a private link (dispatch.home.link[].private): the source is a JSON object that holds the sentinel, the paths the definition sets and an expiry ten days away
+    if [ -n "$priv" ]; then   # a private link: the source is a JSON object that holds the sentinel, the paths the definition sets and an expiry ten days away
       python3 -I -c 'import base64, json, sys, time
 priv, sent = json.loads(sys.argv[1]), sys.argv[2]
 def b64(o): return base64.urlsafe_b64encode(json.dumps(o).encode()).decode().rstrip("=")
@@ -575,11 +486,10 @@ print(json.dumps(doc))' "$priv" "$SENT" > "$HOME/$rel"
     fi
   done < <(jq -r '.dispatch.home.link[]? | [(.from | strings), (.to | strings), (.private // empty | tojson)] | @tsv' "$DESC")
 }
-# The runs of cases 12 to 15 are made as every run is: by qargi local prepare, which writes the lead's registry line and the private lifecycle record that alone authorise qargi local run,
-# and started by qargi local run; nothing of a run's authority is written by hand. The stored project (conformance) has the runtime as its local one, its repository is a fixture's, and the
-# lead's state is private (mode 700) as a lifecycle record needs.
+# Each run is made by qargi local prepare and started by qargi local run: the registry line and the private lifecycle record authorise it, and nothing
+# of a run's authority is written by hand. The lead's state is mode 700, as a lifecycle record needs.
 CREPO=$W/crepo; CSCR=$W/cscratch; CSHM=$W/cshm; PTOOL=""; CTOOL=""
-fixture_git() {   # git independent of the host's configuration and templates
+fixture_git() {   # independent of the host's configuration and templates
   env -i PATH="$PATH" HOME="$W" GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null \
     GIT_AUTHOR_NAME=Conformance GIT_COMMITTER_NAME=Conformance \
     GIT_AUTHOR_EMAIL=conformance@example.invalid GIT_COMMITTER_EMAIL=conformance@example.invalid \
@@ -591,10 +501,8 @@ cmd_fixture() {   # once: the repository, the stored project and the private sta
   : > "$CREPO/src/a.go"
   fixture_git init -q -b main --template="$W/git-template" "$CREPO" && fixture_git -C "$CREPO" add src/a.go \
     && fixture_git -C "$CREPO" commit -q -m 'Conformance fixture' || return 1
-  # a runtime that declares run options (dispatch.run_config.options) has them all enabled for the project, one profile per option that selects it alone (optw0, optw1, ...) and
-  # a profile of the reviewer base that selects the ones that are for write runs only (optro) and one that selects the ones that name read-only among their classes
-  # (optrr): what case 14 runs; the fixture sets them as the owner's verbs would, since it has no owner to ask,
-  # and records beside the list the digest of each option's declaration (models.run_options.declared), which the enable verb stores and prepare compares
+  # every run option enabled, one profile for each (optw0, ...), optro with those for write runs only, optrr with those that name read-only; and the
+  # digest of each declaration, which the enable verb stores and prepare compares. Set by hand, since there is no owner to ask
   local dg
   dg=$(python3 -I -c 'import json, sys; sys.path.insert(0, sys.argv[1]); import provider as P
 d = P.declared_options(P.composed(sys.argv[2], "local", root=sys.argv[3]))
@@ -607,10 +515,8 @@ print(json.dumps({n: P.option_digest(d[n]) for n in sorted(d)}))' "$ROOT/lib" "$
                                                + (($ro - $rr) as $wo | if ($wo | length) > 0 then {optro: {base: "reviewer", tier: "balanced", options: $wo}} else {} end)
                                                + (if ($rr | length) > 0 then {optrr: {base: "reviewer", tier: "balanced", options: $rr}} else {} end))} else {} end)' > "$QARGI_CONF/projects/conformance.json"
 
-  # the stub the runs start (stub_ready): the owner's pin of the runtime's program, the real python3, with command_stub.py in CSTUB as its script
-  # (models.runtime_exec.local.NAME, as qargi provider accept NAME --surface local --executable PYTHON --script FILE --flag -I stores it), and CSTUB a
-  # member bind (sandbox.member.binds), read only in the box. On a host that cannot box, unless the box is required, the write runs go on under the
-  # owner's write-class exception (models.accept_no_sandbox) and the read-only runs are skipped by name (box_skip)
+  # the pins that qargi provider accept would store. On a host that cannot box, unless the box is required, the write runs go on under the owner's
+  # write-class exception and the read-only runs are skipped by name (box_skip)
   local pin='null' nobox='null'
   if [ -n "$CSTUB" ]; then
     pin=$(jq -n --arg p "$PYREAL" --arg ph "$(sha256sum < "$PYREAL" | cut -c1-64)" --arg s "$CSTUB/command_stub.py" \
@@ -628,7 +534,7 @@ print(json.dumps({n: P.option_digest(d[n]) for n in sorted(d)}))' "$ROOT/lib" "$
     && mv "$QARGI_CONF/projects/conformance.json.new" "$QARGI_CONF/projects/conformance.json"
 }
 BOXWHY=""; BOXED=""
-box_probe() {   # once: BOXWHY, why the host cannot start a run in the member box (lib/member_sandbox.py probe with the definition's dispatch.sandbox), or empty
+box_probe() {   # once: BOXWHY, why the host cannot start a run in the member box, or empty
   [ -z "$BOXED" ] || return 0
   BOXWHY=$(python3 -I -c 'import json, sys; sys.path.insert(0, sys.argv[1]); import member_sandbox as S
 modes = json.load(open(sys.argv[2])).get("dispatch", {}).get("sandbox")
@@ -636,14 +542,14 @@ ok, why = S.probe("process", modes) if modes else (False, "the definition has no
 print("" if ok else (why or "the probe failed"))' "$ROOT/lib" "$DESC" 2>/dev/null) || BOXWHY=${BOXWHY:-the probe of the member box did not run}
   BOXED=1
 }
-box_skip() {   # CLASS: 0 when a run of the class cannot be made here: a read-only run on a host that cannot box, named in a note (a problem when the box is required)
+box_skip() {   # CLASS: 0 when a run of the class cannot be made here; a problem when the box is required
   box_probe
   [ "$1" = read-only ] && [ -n "$BOXWHY" ] || return 1
   if [ "$REQUIRE_SANDBOX" = 1 ]; then problem "read-only: the host cannot start a run in the member box, which QARGI_TEST_REQUIRE_SANDBOX=1 requires: $BOXWHY"
   else note "read-only run skipped: the host cannot start a run in the member box ($BOXWHY)"; fi
   return 0
 }
-cmdregistry() {   # Read authority through the same trusted Store reader for marker, request and TMP; never RUN/tmpdir.
+cmdregistry() {   # through the same trusted Store reader for marker, request and TMP; never RUN/tmpdir
   python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import attempts as A
 s = A.Store(sys.argv[2])
 r = s.registry(require_file=True)
@@ -666,14 +572,14 @@ cmdredirect() {   # DEST LABEL...: stop at the first unknown label, authority fa
     mv "$path" "$dest/$lbl" && ln -s "$dest/$lbl" "$path" || { echo "internal: could not redirect $lbl into the hidden place" >&2; return 1; }
   done
 }
-cmdparents() {   # Entry snapshots, including absence, of all scratch/TMP parents used by case 15.
+cmdparents() {   # with absence, for all scratch/TMP parents used by case 15
   local parent
   for parent in "$HIDDEN" "$CSCR" "$CSHM" "$W/no-shm"; do
     if [ -e "$parent" ]; then find "$parent" -printf '%p %y %l\n'; else printf '%s absent\n' "$parent"; fi
   done | sort
 }
-cmdprep() {   # CLASS [SCRATCH [TMP-PARENT]]: a run of the class made by qargi local prepare (write: the build role, read-only: review) in SCRATCH (default W/cscratch), its TMP in a directory of TMP-PARENT
-              # (default W/cshm; a parent that is no directory gives RUN/tmp); CRUN, or CRC and the reason in W/cmd.err
+cmdprep() {   # CLASS [SCRATCH [TMP-PARENT]]: a run made by qargi local prepare
+              # a TMP-PARENT that is no directory gives RUN/tmp. Sets CRUN, or CRC and the reason in W/cmd.err
   local cls=$1 role=review out
   local -a done_opt=()
   [ "$cls" != write ] || { role=build; done_opt=(--done true); }
@@ -684,7 +590,7 @@ cmdprep() {   # CLASS [SCRATCH [TMP-PARENT]]: a run of the class made by qargi l
   CPREP=$out
   CRUN=$(sed -n 's/^RUN=//p' <<<"$out" | head -1)
   if [ -z "$CRUN" ]; then echo "internal: qargi local prepare named no run" > "$W/cmd.err"; CRC=1; return; fi
-  # These are current command runs: both the marker and the private prepared request must survive every fixture transform.
+  # both the marker and the private prepared request must survive every fixture transform
   cmdregistry >/dev/null 2>>"$W/cmd.err" || { CRC=1; return; }
   printf 'TASK: conformance task\nDONE: true\n' > "$CRUN/task.md"
 }
@@ -710,7 +616,7 @@ cmd_error() {
       print substr($0, 1, 200)
     }'
 }
-HIDDEN=$W/hidden   # the place a copy of a definition with dispatch.hidden_paths hides in place of its prefixes
+HIDDEN=$W/hidden   # hidden by a copy of a definition with dispatch.hidden_paths in place of its prefixes: the suite's own directory may lie under one of those
 HIDF=""
 if jq -e '.dispatch.hidden_paths | type == "object"' "$DESC" >/dev/null 2>&1; then HIDF=".dispatch.hidden_paths.prefixes = $(jq -nc --arg h "$HIDDEN" '[$h]')"; fi
 # Keep this list aligned with TOOL_DIRS in tests/hermetic.sh (checked by test_tool_copy.sh).
@@ -755,10 +661,9 @@ case11() {
   finish 11 "$title"
 }
 
-run_call() {   # LOG VA OUT: the run's own call of the stub, written to OUT, from the calls LOG holds (one JSON line each); VA, the definition's
-  # dispatch.version_argv as compact JSON or empty. Without VA the stub is called exactly once. With it a run asks the client its version first,
-  # so exactly two calls: the first with exactly the arguments VA, the second the run (not VA). Any other count, order or extra call: the
-  # reason on standard output, status 1.
+run_call() {   # LOG VA OUT: the run's own call of the stub, from the calls LOG holds, written to OUT. With VA, the version arguments of the definition,
+  # the client is asked its version first, so there are exactly two calls, else exactly one. Any other count or order: the reason on standard output,
+  # status 1.
   local log=$1 va=$2 out=$3 n nv
   n=$(grep -c . "$log" 2>/dev/null); n=${n:-0}
   if [ -z "$va" ]; then
@@ -828,7 +733,7 @@ case13() {
   stub_ready || { ran; problem "internal: could not put the stub in place of $CMD0"; finish 13 "$title"; return; }
   cmdprep write; ran
   if [ "$CRC" != 0 ]; then problem "qargi local prepare exited $CRC: $(cmd_error)"; finish 13 "$title"; return; fi
-  # the run is compared with the home as the lead's prepare left it; the lock file (.qargi-run.lock) a run makes beside a link's source is qargi's own and empty
+  # the lock file (.qargi-run.lock) a run makes beside a link's source is qargi's own and empty
   s0=$(find "$HOME" -type f ! -name .qargi-run.lock -exec sha256sum {} + | sort)
   cmdgo
   if [ "$CRC" != 0 ] || [ ! -s "$CREC/cmd.env" ]; then problem "qargi local run exited $CRC or the stub recorded no environment: $(cmd_error)"; finish 13 "$title"; return; fi
@@ -847,7 +752,7 @@ case13() {
       src=$HOME/${from#\~/}
       [ -f "$src" ] || continue
       links="$links $to"
-      if [ -n "$priv" ]; then   # a private link is a regular file of the run home, a copy that is made for the run and is not a link
+      if [ -n "$priv" ]; then   # a private link is a copy made for the run, a regular file
         grep -qx -- "$to" "$CREC/cmd.copies" 2>/dev/null || problem "$to was not a regular file (a private copy) in the run home while the command ran"
         grep -qx -- "$to" "$CREC/cmd.home" 2>/dev/null && problem "$to was a link in the run home, and its definition declares it private"
         if grep -qx -- "$to leak" "$CREC/cmd.sent" 2>/dev/null; then problem "the private copy $to still held the content of its source at a path its definition sets (no placeholder was put in)"
@@ -882,7 +787,7 @@ case14() {
     cmdrun "$cls"; ran
     if [ "$CRC" != 0 ]; then problem "$cls: qargi local run exited $CRC: $(cmd_error)"; continue; fi
     if [ "$CFGIN" = home ]; then f=$CRUN/home/$HOMEREL/$CFGFILE; else f=$CRUN/config/$CFGFILE; fi
-    # no tool pack reaches a role in the hermetic home, so the file is the baseline and nothing else, in the format of resources.mcp
+    # no tool pack reaches a role in the hermetic home, so the file is the baseline and nothing else
     if ! got=$(python3 -I -c 'import json, sys, tomllib
 data = open(sys.argv[1], "rb").read()
 print(json.dumps(tomllib.loads(data.decode()) if sys.argv[2] == "toml" else json.loads(data), sort_keys=True, separators=(",", ":")))' "$f" "$fmt" 2>/dev/null); then
@@ -894,11 +799,9 @@ print(json.dumps(tomllib.loads(data.decode()) if sys.argv[2] == "toml" else json
     runs="$runs $cls"
   done
   [ -z "$runs" ] || note "runs:$runs; each got the baseline, $(jq -r 'keys | length' <<<"$want") top-level keys"
-  # run options (dispatch.run_config.options): the project has them all enabled and no profile of the runs above selects one, so those runs got the baseline alone, as
-  # asserted. A write run of a profile that selects one gets the baseline with that option's settings applied and nothing else changed, and RUN/dispatch.json records the
-  # option; a read-only run whose profile selects one that is for write runs only is refused by prepare (runtime-option-class) before any run is made, and one whose
-  # profile selects the ones that name read-only among their classes gets the baseline with those applied, and its prepare leaves one audit line when one of them
-  # runs outside the sandbox. Whether the runtime honours the setting is live
+  # no profile of the runs above selects an option, so they got the baseline alone. A write run that selects one gets its settings and nothing else
+  # changed; a read-only run is refused for one that is for write runs only, before a run is made, and leaves an audit line for one that runs outside
+  # the sandbox
   local opt n=0 oruns=""
   for opt in $(jq -r '(.dispatch.run_config.options // {}) | keys[]' "$DESC"); do
     CPROFILE=optw$n; n=$((n + 1))
@@ -912,7 +815,7 @@ data = open(sys.argv[1], "rb").read()
 print(json.dumps(tomllib.loads(data.decode()) if sys.argv[2] == "toml" else json.loads(data), sort_keys=True, separators=(",", ":")))' "$f" "$fmt" 2>/dev/null); then
       problem "option $opt: the run's configuration file ${f#"$CRUN"/} is missing or cannot be read as $fmt"; continue
     fi
-    # the baseline with the option's settings put over it: every key of its set exists in the baseline (provider check), so nothing is added
+    # every key of an option's set exists in the baseline (provider check), so nothing is added
     got2=$(jq -cS --argjson b "$want" --arg o "$opt" '.dispatch.run_config.options[$o].set as $s | $b | . * $s' "$DESC")
     [ "$got" = "$got2" ] || problem "option $opt: the run's configuration file is not the baseline with the option applied: $(cut -c1-200 <<<"$got")"
     jq -e --arg o "$opt" --argjson b "$want" '.run_config.options == [$o] and .run_config.baseline == $b' "$CRUN/dispatch.json" >/dev/null 2>&1 \
@@ -966,9 +869,8 @@ case15() {
     if [ "$cls" = read-only ] && [ "$(jq -r '.capabilities.read_only_barrier.value // "no"' "$DESC")" = no ]; then note "no read-only run: read_only_barrier is no"; continue; fi
     box_skip "$cls" && continue
     for where in run tmp; do
-      # the run paths the member of the class works with (qargi's own rule, lib/provider.py MEMBER_NEEDS) that its class does not show and that
-      # lie in the hidden place: all of them with the run there (its TMP is RUN/tmp). With the run elsewhere and TMP alone in the hidden place,
-      # nothing is refused: prepare makes TMP on disk, as RUN/tmp (checked below), whatever the class shows of it
+      # the run paths that the class works with (lib/provider.py MEMBER_NEEDS), does not show, and that lie in the hidden place: all of them with the
+      # run there
       want=$(python3 -I -c 'import json, sys; sys.path.insert(0, sys.argv[1]); import provider as P
 hp = json.load(open(sys.argv[2]))["dispatch"]["hidden_paths"]
 shown = (hp.get("shown") or {}).get(sys.argv[3]) or []
@@ -996,7 +898,7 @@ print(" ".join(P.RUN_PATHS[n] for n in P.MEMBER_NEEDS[sys.argv[3]] if sys.argv[4
         done
         got=$(sed -n 's/^  \([A-Z_]*\) .* lies under .*/\1/p' "$W/cmd.err" | paste -sd' ' -)
         [ "$got" = "$want" ] || problem "$cls, $where hidden: prepare names $got, not $want"
-        # Reach run's independent check with legitimate private authority. Only member paths change: RUN and its authority stay put.
+        # only member paths change: RUN and its authority stay put
         cmdprep "$cls"
         if [ "$CRC" != 0 ]; then problem "$cls, $where hidden: valid prepare exited $CRC: $(cmd_error)"; continue; fi
         # Splitting the provider's space-separated labels is intentional.

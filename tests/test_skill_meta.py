@@ -1,26 +1,22 @@
 #!/usr/bin/env python3
-"""lib/skill_meta.py, the one strict reader of a skill's front matter: the fixtures of tests/fixtures/skill-meta/ (accept/ each passes, reject/ each
-fails with its rule at its line), the cases written here (a tab, a control character, a line break other than LF, sizes, links), the staged
-directory checked under the pack's name, every shipped SKILL.md of skills/ and packs/skills/ (argument-hint a NOTE), the command line (the text
-lines, --json against the kind qargi-skill-check, the usage error) and, where PyYAML is importable, the values of every accepted file equal to
-what it reads, also over generated values. Offline; a scratch home. Run: python3 tests/test_skill_meta.py"""
-import hermetic  # noqa: F401  (first: scrubs the caller's environment)
+"""lib/skill_meta.py, the strict reader of a skill's front matter, offline. Run: python3 tests/test_skill_meta.py"""
+import hermetic  # first: scrubs the caller's environment
 import glob, json, os, random, shutil, subprocess, sys, tempfile, unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LIB = os.path.join(ROOT, "lib")
 FIX = os.path.join(ROOT, "tests", "fixtures", "skill-meta")
 sys.path.insert(0, LIB)
-import skill_meta as M  # noqa: E402
+import skill_meta as M
 
 try:
     import yaml
-except ImportError:      # the reference reader is optional: without it the comparisons skip
+except ImportError:  # PyYAML is optional: without it the comparisons skip
     yaml = None
 
 PY = [sys.executable, "-B", "-I", os.path.join(LIB, "skill_meta.py")]
 
-# Each refused fixture: the rule it fails with and the line of SKILL.md it names (None: about the whole file).
+# Each refused fixture: its rule and the line of SKILL.md (None: the whole file).
 REJECT = {
     "alias": ("alias", 4),
     "anchor": ("anchor", 3),
@@ -61,7 +57,6 @@ def fails(findings):
 
 
 def front_text(path):
-    """The text between the two --- lines of a SKILL.md, as a reader of YAML is given it."""
     lines = open(path, encoding="utf-8").read().split("\n")
     end = lines.index("---", 1)
     return "".join(ln + "\n" for ln in lines[1:end])
@@ -85,7 +80,6 @@ class Scratch(unittest.TestCase):
         return d
 
     def front(self, text):
-        """The values and the fail findings of a front matter TEXT given as its lines."""
         values, findings, _, _ = M.front_matter("---\n" + text + "---\n")
         return values, fails(findings)
 
@@ -99,7 +93,7 @@ class Fixtures(unittest.TestCase):
             self.assertEqual(fails(found), [], n)
 
     def test_every_refused_fixture_fails_with_its_rule_at_its_line(self):
-        self.assertEqual(fixtures("reject"), sorted(REJECT))       # a fixture with no expectation, or an expectation with no fixture, fails
+        self.assertEqual(fixtures("reject"), sorted(REJECT))
         for n, want in REJECT.items():
             got = fails(M.check(os.path.join(FIX, "reject", n)))
             self.assertIn(want, got, n)
@@ -107,12 +101,12 @@ class Fixtures(unittest.TestCase):
     def test_the_acceptance_cases(self):
         def first(n):
             return fails(M.check(os.path.join(FIX, "reject", n)))[0]
-        self.assertEqual(first("body-only-description"), ("empty-value", 3))      # description: with the text in the body only
-        self.assertEqual(first("plain-colon"), ("plain-colon", 3))                # an unquoted ': ', with its line
-        self.assertEqual(first("typed-true"), ("plain-typed", 3))                 # description: true
+        self.assertEqual(first("body-only-description"), ("empty-value", 3))
+        self.assertEqual(first("plain-colon"), ("plain-colon", 3))
+        self.assertEqual(first("typed-true"), ("plain-typed", 3))
         self.assertEqual(first("duplicate-key"), ("duplicate-key", 4))
         self.assertEqual(first("anchor"), ("anchor", 3))
-        self.assertEqual(fails(M.check(os.path.join(FIX, "accept", "quoted"))), [])   # the quoted ': ' passes
+        self.assertEqual(fails(M.check(os.path.join(FIX, "accept", "quoted"))), [])
 
     def test_the_values_of_the_accepted_fixtures(self):
         v = M.front_matter(open(os.path.join(FIX, "accept", "quoted", "SKILL.md"), encoding="utf-8").read())[0]
@@ -137,7 +131,7 @@ class Stage(Scratch):
     def test_a_staged_directory_named_stage_passes_with_name(self):
         stage = os.path.join(self.tmp, "stage")
         shutil.copytree(os.path.join(FIX, "accept", "links"), stage)
-        self.assertIn(("name-mismatch", 2), fails(M.check(stage)))          # without --name the directory's name is the pack's
+        self.assertIn(("name-mismatch", 2), fails(M.check(stage)))
         self.assertEqual(fails(M.check(stage, "links")), [])
         rc, out, _ = run("check", stage, "--name", "links")
         self.assertEqual((rc, out), (0, "skill links: 0 fail, 0 note\n"))
@@ -156,14 +150,14 @@ class Shipped(unittest.TestCase):
             self.assertEqual(fails(found), [], f)
             notes = [(x["rule"], x["text"].split()[2]) for x in found if x["severity"] == "note"]
             lead = f.startswith(os.path.join(ROOT, "skills") + os.sep)
-            self.assertEqual(notes, [("key-not-portable", "argument-hint")] if lead else [], f)     # lead skills carry argument-hint
+            self.assertEqual(notes, [("key-not-portable", "argument-hint")] if lead else [], f)
 
 
 class Generated(Scratch):
     def test_a_tab_fails(self):
         self.assertIn(("tab", 3), fails(M.check(self.skill("name: case\ndescription:\tA tab.\n"))))
         self.assertIn(("tab", 4), self.front("name: case\nmetadata:\n\ta: b\n")[1])
-        self.assertIn(("tab", 3), self.front("name: case\ndescription: \"a\tb\"\n")[1])     # also inside quotes
+        self.assertIn(("tab", 3), self.front("name: case\ndescription: \"a\tb\"\n")[1])
 
     def test_characters_a_reader_cannot_share(self):
         self.assertIn(("control-char", 3), self.front("name: case\ndescription: a\x07b\n")[1])
@@ -172,7 +166,7 @@ class Generated(Scratch):
         self.assertIn(("line-break", 3), self.front("name: case\ndescription: a\rb\n")[1])
         self.assertIn(("line-break", 3), self.front("name: case\ndescription: a\u2028b\n")[1])
         self.assertIn(("line-break", 3), self.front("name: case\ndescription: a\x85b\n")[1])
-        self.assertIn(("control-char", 3), self.front("name: case\ndescription: \"a\\x07b\"\n")[1])      # an escape gives one
+        self.assertIn(("control-char", 3), self.front("name: case\ndescription: \"a\\x07b\"\n")[1])
         self.assertEqual(self.front("name: case\ndescription: \"a\\nb\\u00e9\"\n")[0]["description"], "a\nb\u00e9")
         self.assertIn(("no-front-matter", 1), fails(M.check(self.skill("", raw=b"---\r\nname: case\r\n---\r\n"))))
         self.assertIn(("encoding", 3), fails(M.check(self.skill("", raw=b"---\nname: case\ndescription: \xff\n---\n"))))
@@ -237,10 +231,10 @@ class Generated(Scratch):
         self.assertEqual(rules("name: a--b\ndescription: x\n", "a--b"), ["name-form"])
         self.assertEqual(rules("name: %s\ndescription: x\n" % ("a" * 65), "a" * 65), ["name-form"])
         self.assertEqual(rules("name: case\ndescription: x\nmetadata: text\n"), ["metadata-form"])
-        with open(M.RULES_FILE, encoding="utf-8") as f:     # a reserved word of the rules file in the name
+        with open(M.RULES_FILE, encoding="utf-8") as f:
             word = next(r["pattern"].split("|")[0] for r in json.load(f)["rules"] if r["field"] == "name" and "<" not in r["pattern"])
         self.assertEqual(rules("name: my-%s-skill\ndescription: x\n" % word, "my-%s-skill" % word), ["field-rule"])
-        self.assertEqual(rules("name: case\ndescription: a < b and a <3\n"), [])         # a lone < is text
+        self.assertEqual(rules("name: case\ndescription: a < b and a <3\n"), [])
 
     def test_unreadable_rules_fail(self):
         self.addCleanup(setattr, M, "RULES_FILE", M.RULES_FILE)
@@ -253,7 +247,7 @@ class Generated(Scratch):
         open(os.path.join(self.tmp, "outside.md"), "w").close()
         os.symlink(self.tmp, os.path.join(d, "up"))
         d = self.skill("name: case\ndescription: x\n", body="\n[through a link](up/outside.md)\n[back in](up/case/SKILL.md)\n")
-        self.assertEqual(fails(M.check(d)), [("link-outside", 6)])          # a symbolic link out of the pack is outside
+        self.assertEqual(fails(M.check(d)), [("link-outside", 6)])
         self.assertEqual(fails(M.check(os.path.join(FIX, "accept", "links"))), [])
 
     def test_size_limits(self):
@@ -261,7 +255,7 @@ class Generated(Scratch):
         for k in range(M.MAX_FILES - 1):
             open(os.path.join(d, "f%d" % k), "w").close()
         with open(os.path.join(d, ".pack.json"), "w") as f:
-            f.write("{}")                                   # qargi's own record is not counted
+            f.write("{}")
         self.assertEqual(fails(M.check(d)), [])
         open(os.path.join(d, "one-more"), "w").close()
         self.assertEqual(fails(M.check(d)), [("size", None)])
@@ -307,8 +301,6 @@ class CommandLine(Scratch):
 
 @unittest.skipIf(yaml is None, "PyYAML (the reference reader make doctor lists) is not importable")
 class Reference(unittest.TestCase):
-    """An accepted front matter reads the same in the reference reader, value for value."""
-
     def same(self, text, label):
         values, findings, _, _ = M.front_matter("---\n" + text + "---\n")
         if fails(findings):

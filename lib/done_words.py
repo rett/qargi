@@ -1,17 +1,7 @@
 #!/usr/bin/env python3
-"""The command words of a DONE line: the one scanner behind `qargi local prepare` (lib/local.sh taskblock_check) and `qargi flow plan check`
-(lib/run_plan.py), so that a DONE the one accepts is a DONE the other accepts.
-
-  done_words.py LINE            the command words of LINE, one per line
-  done_words.py --joined LINE   exit 0 when a `;` in LINE loses a failure; --piped: a pipe
-
-A scanner: a quoted string, a backquoted one, ${ } and $(( )) are one word; ; & | < > ( ) end a word; a redirection operator takes the next word as
-its target, a number before it is the file descriptor. Then the rule: a word is a command word at the start and after a separator or
-opening parenthesis, past NAME=value words and the keywords that a command follows (! { if then else elif do while until time). A name the line defines
-(name() { ...; }) is no command word; the words of a [[ ]] test are not read. What the scanner cannot read it leaves out: at a case, function or select
-command word, at (( and at an array assignment (NAME=( ) it reports the words found before that point and stops, so the rest of the line is accepted
-on `bash -n` alone (a case pattern, an arithmetic for header and the elements of an array are not command words). That only lets a line through, it never
-refuses one."""
+"""The command words of a DONE line, for lib/lib.sh done_check and lib/run_plan.py. done_words.py [--joined|--piped] LINE: exit 0 when a `;` or a
+pipe loses a failure. At what the scanner cannot read (case, function, select, `((`, an array) it reports the words before that point and stops:
+a line is let through, never refused."""
 import re
 import sys
 
@@ -21,7 +11,6 @@ ASSIGN = re.compile(r"[A-Za-z_][A-Za-z0-9_]*[+]?=")
 
 
 def tokens(s):
-    """The tokens of the line: ("w", word), ("redir",), ("sep", operators), ("open",), ("close",) and ("stop",) (a construct the scanner does not read)."""
     toks = []
     cur, has, i, n = "", False, 0, len(s)
 
@@ -104,7 +93,6 @@ def tokens(s):
 
 
 def command_words(s):
-    """The command words of the line S, in order (a list of strings)."""
     toks = tokens(s)
     out, cmd, pend, defined, k = [], True, False, set(), 0
     while k < len(toks):
@@ -141,7 +129,7 @@ def command_words(s):
 
 
 def joined(s):
-    """Whether the line runs a command after a `;` that is no part of a compound command, with no `set -e` in it."""
+    """False with a `set -e` in the line."""
     toks = tokens(s)
     words = [t[1] if t[0] == "w" else None for t in toks]
     if any(a == "set" and re.fullmatch(r"-[a-z]*e[a-z]*", b or "") for a, b in zip(words, words[1:])):

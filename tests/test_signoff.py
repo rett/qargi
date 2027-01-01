@@ -1,9 +1,7 @@
 #!/usr/bin/env python3
-"""What counts as the sign-off of a feature (lib/signoff.py), asked of a scratch repository and a written history: `state` for a plain feature and for a join (the
-base the review began at, a revise beside an accept, a line that cannot be read, a CI definition two members changed), what counts as a CI definition, the check
-of a report, what is kept of a run before it is dropped, and that no attribute, setting, replace ref or graft hides a change from it. The verb itself
-is tests/test_feature_review.sh. Hermetic and fast. Run: python3 tests/test_signoff.py"""
-import hermetic  # noqa: F401  (first: scrubs the caller's environment)
+"""What counts as the sign-off of a feature (lib/signoff.py), asked of a scratch repository and a written history. The verb itself is
+tests/test_feature_review.sh. Run: python3 tests/test_signoff.py"""
+import hermetic  # first: scrubs the caller's environment
 import argparse
 import json
 import os
@@ -17,8 +15,8 @@ import unittest.mock
 HERE = os.path.dirname(os.path.abspath(__file__))
 LIB = os.path.join(os.path.dirname(HERE), "lib")
 sys.path.insert(0, LIB)
-import history as H  # noqa: E402
-import signoff as S  # noqa: E402
+import history as H
+import signoff as S
 
 WF = ".github/workflows/a.yml"
 SUB1, SUB2 = "1" * 40, "2" * 40
@@ -93,7 +91,6 @@ class Base(unittest.TestCase):
             f.write(line + "\n")
 
     def state(self, branch, members=(), **env):
-        """The answer of the program itself, as another program reads it."""
         head = self.git("rev-parse", "refs/heads/feature/" + branch)
         args = [sys.executable, "-I", os.path.join(LIB, "signoff.py"), "state", "--project", "app", "--repo", self.repo, "--branch", "feature/" + branch, "--head", head]
         for n in members:
@@ -645,7 +642,7 @@ class Keep(Base):
     def test_the_guard_knows_the_run_of_an_open_review(self):
         self.keep({"out/report.md": self.REVISE})
         run = os.path.join(self.dir, "qargi.k")
-        ask = lambda r=run, keep=False: S.guard(argparse.Namespace(run=r, keep=keep))     # noqa: E731
+        ask = lambda r=run, keep=False: S.guard(argparse.Namespace(run=r, keep=keep))
         self.assertIsNone(ask())
         rec = {"run": run, "head": self.git("rev-parse", "HEAD")}
         self.kept("app-f-g.json", dict(rec, taken=True))
@@ -720,7 +717,6 @@ class Keep(Base):
 
 
 class Take(Base):
-    """take(), with the registry and the report given."""
     REPORT = "# Findings\n\nnone\n\nverdict: accept\n"
 
     def take(self, between=lambda: None):

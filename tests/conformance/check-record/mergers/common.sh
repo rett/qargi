@@ -1,16 +1,6 @@
+# Shared part of the mergers of group M. A merger gets no GIT_* and CHECK_RECORD_* variable, so everything it needs is on its command line.
+# Exit 0: the target moved; 1: refused, nothing moved; 2: usage error. The options are the cases of mg_parse.
 # shellcheck shell=bash disable=SC2034
-# Shared part of the merger scripts of conformance group M (spec section 12, step 6). A merger runs outside the sandbox, with the caller's
-# environment minus GIT_* and CHECK_RECORD_*; so everything it needs is on its command line, and it sets its own git identity.
-#
-# Options (every variant): --repo DIR --into REFNAME --from REFNAME --expect-commit OID --expect-base OID (all five required, full refnames)
-#   --marker FILE        append a line to FILE at the start (the fixture asserts "the merger never ran")
-#   --log FILE           `key=value` lines: env (the names of the GIT_* and CHECK_RECORD_* variables it was given), expect-commit, expect-base, built-tree (own-merge), outcome, preview (--require-preview)
-#   --require-preview    log `preview=ok` when a ref refs/check-record/preview/<32 lowercase hex> holds the expected commit, else `preview=missing`
-#   --other-tree         own-merge.sh: the tree gets one more file, lie.txt
-#   --exit N             conforming.sh: exit N after the move
-#   --wait FILE          conforming.sh: wait for FILE (60 s at most), then exit 1 without a move
-#
-# A merger exits 0 after it moved the target, 1 when it refused (nothing moved), 2 on a usage error.
 
 set -u
 
@@ -26,10 +16,9 @@ MG_O=; MG_F=; MG_TREE=; MG_NEW=
 mg_git() { git -C "$MG_REPO" -c core.hooksPath=/dev/null -c commit.gpgsign=false "$@"; }
 mg_log() { [ -z "$MG_LOG" ] || printf '%s=%s\n' "$1" "$2" >> "$MG_LOG"; }
 mg_die() { echo "merger: $*" >&2; exit "${2:-2}"; }
-# mg_refuse WHY: nothing moved; exit 1 (the merger's conforming refusal).
+
 mg_refuse() { mg_log outcome refused; echo "merger: refused: $*" >&2; exit 1; }
 
-# mg_parse ARGS...: read the options; start the marker and the log.
 mg_parse() {
   while [ $# -gt 0 ]; do
     case $1 in
@@ -55,14 +44,13 @@ mg_parse() {
   mg_log expect-base "$MG_EXPECT_BASE"
 }
 
-# mg_resolve: MG_O and MG_F, the commits of the two full refnames; refuse unless MG_O is the expected base.
 mg_resolve() {
   MG_O=$(mg_git rev-parse --verify --quiet "$MG_INTO^{commit}") || mg_refuse "$MG_INTO does not resolve"
   MG_F=$(mg_git rev-parse --verify --quiet "$MG_FROM^{commit}") || mg_refuse "$MG_FROM does not resolve"
   [ "$MG_EXPECT_BASE" = "$MG_O" ] || mg_refuse "$MG_INTO is $MG_O, not the expected base $MG_EXPECT_BASE"
 }
 
-# mg_preview_check: the expected commit is held under refs/check-record/preview/<oid> at this moment (--require-preview).
+# the expected commit is held by a preview ref at this moment
 mg_preview_check() {
   [ "$MG_REQUIRE_PREVIEW" = 1 ] || return 0
   local ok=missing
@@ -71,7 +59,6 @@ mg_preview_check() {
   mg_log preview "$ok"
 }
 
-# mg_build_tree: MG_TREE is the tree of `merge --no-ff` of MG_O and MG_F; with --other-tree it has one more file, lie.txt.
 mg_build_tree() {
   MG_TREE=$(mg_git merge-tree --write-tree "$MG_O" "$MG_F") || mg_refuse "the merge of $MG_FROM into $MG_INTO conflicts"
   if [ "$MG_OTHER_TREE" = 1 ]; then
@@ -87,13 +74,12 @@ mg_build_tree() {
   mg_log built-tree "$MG_TREE"
 }
 
-# mg_move COMMIT: move MG_INTO to it, compare-and-swap against MG_O.
 mg_move() {
   mg_git update-ref "$MG_INTO" "$1" "$MG_O" || mg_refuse "$MG_INTO moved: the compare-and-swap against $MG_O failed"
   mg_log outcome "landed $1"
 }
 
-# mg_land_own PARENT...: what no conforming merger does: commit MG_TREE with these parents and move MG_INTO to that commit.
+# what no conforming merger does: a commit of its own
 mg_land_own() {
   local p; local -a pa=()
   for p in "$@"; do pa+=(-p "$p"); done

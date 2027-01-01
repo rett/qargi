@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
-# `qargi push-request`, the verbs end to end, second half (tests/test_push_request.sh is the first): what a further call sends after each answer, what an unclear answer holds back,
-# what an answer names and is not here, a call that dies in between, and a request branch that somebody worked on.
-# Offline, scratch homes only. Run: tests/test_push_request_answers.sh
+# `qargi push-request`, the verbs end to end, second half (tests/test_push_request.sh is the first): what a further call sends after each answer, and
+# what an unclear answer holds back.
 # shellcheck disable=SC2034,SC2154  # rc and fail are set by push_request_setup.sh, which reads NONCE
 set -u
 cd "$(dirname "$0")/.." || exit 1

@@ -1,36 +1,14 @@
 #!/usr/bin/env python3
 """qargi env: what a repository declares about its development environment, read from files it already has.
 
-qargi defines no file format for this. A project declares its environment with
-  - a section of AGENTS.md (or README.md) headed "Development environment", "Environment" or "Setup";
-  - version pins in the standard files (go.mod, .tool-versions, mise.toml [tools], .python-version, .nvmrc,
-    package.json engines) and .gitmodules for submodules;
-  - two conventional runnable targets in its task runner (make, just, task or mise): `bootstrap` (install or update,
-    idempotent) and `doctor` (check only). A fallback name is accepted: `setup` for bootstrap, `check` for doctor.
-The project's answers (outside the repository) may override the commands derived from them:
-  env.doctor_command, env.bootstrap_command, env.dry_run_command (one line each) and env.known_failures (a list of
-  strings: doctor lines the owner accepts on this host).
-
-  env.py show [--project P] [--repo DIR] [--json]    print what was detected and the commands in effect
-  env.py check [--project P] [--repo DIR] [--timeout SECONDS] [--json]    run the doctor, add the qargi layer, print the verdict (lib/env_check.py)
-
-Detection (show) only reads files. Nothing is executed (make, just, task and mise are never run; their files are parsed
-as text), and no git command is run. A file that is a symbolic link leaving the repository, is not a regular file or
-is larger than 1 MB is not read. check runs the doctor command and reads the qargi layer: see lib/env_check.py.
-
-  env.py plan [--project P] [--repo DIR] --approve-exec NAME                          run the dry run, show it, print a plan token
-  env.py apply [--project P] [--repo DIR] --plan T --approved WORDS --approve-exec NAMES [--allow-root]    run the bootstrap once
-plan and apply run project code (even a dry run does) and are the lead's: lib/env_apply.py, and the member guard refuses them.
-
-As a module: detect(repo) -> dict, effective(repo, answers) -> dict (detection plus the answers' overrides, the
-form the later check, plan and apply verbs read), commands_for(runner), problems(env_answers) -> list of messages (project validation).
-"""
+show (and detect, effective) only reads files: no runner and no git command is ever run. check, plan and apply run project code
+(lib/env_check.py, lib/env_apply.py)."""
 import json, os, re, stat, sys, tomllib
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import paths as P  # noqa: E402
+import paths as P
 
-CAP = 1024 * 1024                         # bytes read from any one file
+CAP = 1024 * 1024
 KEYS = ("doctor_command", "bootstrap_command", "dry_run_command", "known_failures")
 SECTION_FILES = ("AGENTS.md", "README.md")
 SECTION_HEADING = re.compile(r"(?:development |dev )?(?:environment|setup)(?: setup)?")
@@ -39,7 +17,6 @@ VENDOR_FILES = (".devcontainer/devcontainer.json", ".devcontainer.json", "devcon
                 ".github/workflows/copilot-setup-steps.yml", ".cursor/environment.json")
 RUNNER_FILES = (("make", ("GNUmakefile", "makefile", "Makefile")), ("just", ("justfile", "Justfile", ".justfile")),
                 ("task", ("Taskfile.yml", "Taskfile.yaml", "taskfile.yml", "taskfile.yaml")), ("mise", ("mise.toml", ".mise.toml")))
-# runner -> (command for a target, the dry run of it). mise: `mise run --dry-run` prints the tasks in the order they would run
 COMMAND = {"make": ("make {t}", "make -n {t}"), "just": ("just {t}", "just --dry-run {t}"),
            "task": ("task {t}", "task --dry {t}"), "mise": ("mise run {t}", "mise run --dry-run {t}")}
 WANTED = {"bootstrap": ("bootstrap", "setup"), "doctor": ("doctor", "check")}
@@ -48,20 +25,20 @@ MAX_TARGETS = 200
 
 
 def clean(v, n=200):
-    """Text from a file made safe to print: control and format characters become ?, the length is cut."""
+    """Safe to print: control and format characters become ?."""
     s = "".join(c if c.isprintable() else "?" for c in str(v))
     return s if len(s) <= n else s[:n - 1] + "…"
 
 
 class Repo:
-    """Reads files below one directory. A path that resolves outside it, a file that is not a regular file and one over CAP are not read."""
+    """A path that resolves outside root, a special file and a file over CAP are not read."""
 
     def __init__(self, root):
         self.root = os.path.realpath(root)
         self.refused, self.notes = [], []
 
     def real(self, rel):
-        """The resolved path of rel when it exists below the repository, else None (a link leaving it is recorded as refused)."""
+        """None when missing or when a link leaves the repository (recorded as refused)."""
         full = os.path.join(self.root, rel)
         if not os.path.lexists(full):
             return None
@@ -95,7 +72,6 @@ class Repo:
         return data.decode("utf-8", "replace")
 
     def first(self, names):
-        """(name, text) of the first of names that is read, else (None, None)."""
         for n in names:
             t = self.read(n)
             if t is not None:
@@ -104,7 +80,6 @@ class Repo:
 
 
 def section(repo):
-    """{file, heading, line, level, mentions} of the first heading in AGENTS.md, else README.md, that names the environment; else None."""
     for fn in SECTION_FILES:
         text = repo.read(fn)
         if text is None:
@@ -232,7 +207,6 @@ def just_recipes(text):
 
 
 def task_names(text):
-    """The keys one level below `tasks:` of a Taskfile, found by indentation (no YAML parser is used)."""
     names, lines, inside, indent = [], text.splitlines(), False, None
     for ln in lines:
         if not ln.strip() or ln.lstrip().startswith("#"):
@@ -265,7 +239,7 @@ def runners(repo):
             if runner == "mise":
                 tasks = toml(repo, fn).get("tasks")
                 if not isinstance(tasks, dict):
-                    continue                   # a mise file with no [tasks] is a pin file only, not a runner
+                    continue                   # a mise file with no [tasks] is only a pin file
                 names = list(tasks)
             else:
                 names = {"make": make_targets, "just": just_recipes, "task": task_names}[runner](text)
@@ -277,7 +251,6 @@ def runners(repo):
 
 
 def pick_targets(rs):
-    """{bootstrap, doctor}: the first runner (make, just, task, mise) that has the target, preferring the primary name to its fallback."""
     out = {}
     for role, names in WANTED.items():
         out[role] = None
@@ -301,14 +274,12 @@ def derive(tg):
 
 
 def commands_for(runner):
-    """{bootstrap_command, dry_run_command, doctor_command} the conventional targets have in a runner (make when it is not one of them)."""
     c = COMMAND.get(runner) or COMMAND["make"]
     return {"bootstrap_command": c[0].format(t="bootstrap"), "dry_run_command": c[1].format(t="bootstrap"), "doctor_command": c[0].format(t="doctor")}
 
 
 def detect(repo_dir, repo=None):
-    """What the repository declares. Reads files only; the answers are not consulted (see effective).
-    repo: an object that reads the files in place of repo_dir (read, present, first, root, notes, refused), such as the tree of a commit."""
+    """repo: an object with Repo's interface, such as the tree of a commit, read in place of repo_dir."""
     repo = repo or Repo(repo_dir)
     rs = runners(repo)
     tg = pick_targets(rs)
@@ -327,7 +298,6 @@ def detect(repo_dir, repo=None):
 
 
 def problems(e):
-    """Messages for an env object of the project's answers that is not valid (project validation prints them)."""
     if not isinstance(e, dict):
         return ["env: an object with %s" % ", ".join(KEYS)]
     bad = ["env.%s: unknown key (%s)" % (k, ", ".join(KEYS)) for k in e if k not in KEYS]
@@ -344,7 +314,6 @@ def problems(e):
 
 
 def effective(repo_dir, answers=None, repo=None):
-    """detect(repo_dir) with the answers' env overrides applied: a command in env.* wins over the detected one. repo: as for detect."""
     d = detect(repo_dir, repo)
     e = (answers or {}).get("env")
     if isinstance(e, dict) and not problems(e):
@@ -386,7 +355,6 @@ def render(d, project):
 
 
 def project_for_dir(path):
-    """The stored project whose repo.path contains path (the longest match), else None."""
     here, best, blen = os.path.realpath(path), None, -1
     try:
         names = sorted(os.listdir(os.path.join(P.conf(), "projects")))
@@ -411,7 +379,6 @@ def answers_of(name):
 
 
 def repo_root_of(path):
-    """The directory above path (itself included) that holds a .git entry, else path."""
     d = os.path.realpath(path)
     while True:
         if os.path.lexists(os.path.join(d, ".git")):
@@ -423,12 +390,11 @@ def repo_root_of(path):
 
 
 class Problem(Exception):
-    """The project or the repository asked for cannot be used (the message is printed after "qargi: "; the exit status is 2)."""
+    """The exit status is 2."""
 
 
 def resolve(project, repo):
-    """(project, answers, repo directory) for --project and --repo as given (None when absent): the stored project, else the one that
-    holds the directory or the current one, and the repository it names, else the one around here."""
+    """(project, answers, repo directory)."""
     answers = None
     if project is not None:
         answers = answers_of(project)
@@ -484,10 +450,10 @@ def main(argv):
     if argv[:1] == ["show"]:
         return show(argv[1:])
     if argv[:1] == ["check"]:
-        import env_check                       # runs the doctor and reads the qargi layer; kept in its own file
+        import env_check
         return env_check.check(argv[1:])
     if argv[:1] in (["plan"], ["apply"]):
-        import env_apply                       # not at the top: reading files (show) needs none of it
+        import env_apply                       # not at the top: show needs none of it
         return env_apply.main(argv[0], argv[1:])
     print("usage: env.py show|check|plan|apply ...   (qargi help env)", file=sys.stderr)
     return 2

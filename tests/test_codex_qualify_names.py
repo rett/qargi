@@ -1,44 +1,30 @@
 #!/usr/bin/env python3
-"""tests/live/codex_qualify.py: no random part that the harness writes into its result can be flagged by the secret scan it runs on that result.
-
-The generic-api-key rule of lib/secret-scan/gitleaks.toml flags a value of high entropy that follows a key-like word (one of the rule's
-keywords) and an assignment. The harness draws the probe's name and the suffix of each of its roots from NAME_CHARS, which spells no keyword
-of the rule, and its log writes the line `plan token: HEX` of qargi's output as `plan token HEX` (loggable). Checked, offline and with values
-made up here: every keyword of the pinned rule holds a character outside NAME_CHARS; drawn names have the shape of the name rule of
-lib/run_evidence.py and hold no keyword, and the roots make_root makes have the shape --recover accepts; many lines of every shape the harness
-writes with a random part (the dry run's MEMBER_SKILLS=NAME:HASH and the plan of packs member-skills, both through the harness's own log; a
-prompt input that shows descriptions, plain and as JSON; SKILL.md, ref/part.txt and the task text; the record's and expected.json's fields; the
-probe's digest command; the root and run paths), with every hex value qargi prints drawn with the highest entropy its length allows, pass the
-scan of lib/secret_scan.py (gitleaks with --redact always); and a control of two of those shapes as the harness wrote them before (a name that
-holds a key-like word before a hash, the plan token line as qargi prints it) is flagged on each of its lines, so the scan does read those
-shapes. Needs gitleaks on PATH, as tests/test_live_harness.sh does. No client, no session, no sign-in.
-Run: python3 tests/test_codex_qualify_names.py"""
-import hermetic  # noqa: F401  (first: scrubs the caller's environment)
-import json, os, random, re, secrets, stat, string, sys, tempfile, tomllib, unittest
+"""No random part of a codex_qualify.py result may be flagged by the secret scan it runs on it, and a result whose scan did not complete is not kept."""
+import hermetic
+import json, os, random, re, secrets, signal, stat, string, sys, tempfile, tomllib, unittest
+from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "lib"))
 sys.path.insert(0, os.path.join(ROOT, "tests", "live"))
-import codex_qualify as Q  # noqa: E402
-import run_evidence  # noqa: E402
-import secret_scan  # noqa: E402
+import codex_qualify as Q
+import run_evidence
+import secret_scan
 
 with open(os.path.join(ROOT, "lib", "secret-scan", "gitleaks.toml"), "rb") as _f:
     GENERIC = next(r for r in tomllib.load(_f)["rules"] if r["id"] == "generic-api-key")
-PROBES = 1500        # probes whose lines are scanned (about 25 000 lines); the names alone are drawn NAMES times
+PROBES = 1500
 NAMES = 20000
 ALNUM = string.ascii_letters + string.digits
 
 
 def hexmax(n):
-    """n hex digits, all different (n <= 16): the highest entropy n hex digits have, as a value of qargi's output may have it."""
     digits = list("0123456789abcdef")
     random.shuffle(digits)
     return "".join(digits[:n])
 
 
 def plan_output(project, name, skill_hash, token):
-    """What `qargi packs member-skills PROJECT --enable` prints, in the form the harness logs."""
     return ("member skills for %s: false -> true\n" % project
             + "".join("  role %s: home/.codex/skills\n    %s %s (included: true)\n" % (role, name, skill_hash)
                       for role in ("build", "review", "test", "write"))
@@ -46,7 +32,6 @@ def plan_output(project, name, skill_hash, token):
 
 
 def probe_lines(tag, work, run):
-    """The lines the harness writes with the random parts of one probe of tag (its own functions), but those of its log."""
     p = Q.new_probe(tag)
     md = Q.skill_md(p["l1"], p["d"], p["l2"])
     desc = re.search(r"^description: (.*)$", md, re.M).group(1)
@@ -64,14 +49,12 @@ def probe_lines(tag, work, run):
 
 class Names(unittest.TestCase):
     def test_no_keyword_can_be_spelled(self):
-        """Every keyword of the pinned rule holds a character that NAME_CHARS lacks, so no drawn name or root suffix can hold one."""
         self.assertTrue(GENERIC["keywords"])
         for word in GENERIC["keywords"]:
             self.assertTrue(set(word.lower()) - set(Q.NAME_CHARS), "NAME_CHARS spells the keyword %r" % word)
         self.assertTrue(set(Q.NAME_CHARS) < set("abcdefghijklmnopqrstuvwxyz234567"))
 
     def test_drawn_names(self):
-        """new_name: the shape of the name rule of lib/run_evidence.py, no keyword in any of many names, and no name twice."""
         names = [Q.new_name() for _ in range(NAMES)]
         for name in names:
             self.assertTrue(run_evidence.PROBE_NAME.fullmatch(name), name)
@@ -79,7 +62,6 @@ class Names(unittest.TestCase):
         self.assertEqual(len(set(names)), NAMES)
 
     def test_roots(self):
-        """make_root: PREFIX and 8 characters of NAME_CHARS, a new directory of mode 700, its real path; --recover takes it as one it made."""
         parent = os.path.realpath(tempfile.mkdtemp())
         made = [Q.make_root(parent, prefix) for prefix in ("work.", "result.20261213T000000Z.", "qargi-qualify.") for _ in range(100)]
         self.assertEqual(len(set(made)), len(made))
@@ -90,7 +72,6 @@ class Names(unittest.TestCase):
             self.assertTrue(Q.made_here(path, parent, base.rsplit(".", 1)[0] + "."))
 
     def test_loggable(self):
-        """Only a line that starts `plan token: ` changes, to `plan token `; the token itself stays, as does every other line."""
         text = plan_output("qualifya1", Q.new_name(), hexmax(16), "0123456789ab")
         out = Q.loggable(text)
         self.assertIn("\nplan token 0123456789ab   (apply with: --plan 0123456789ab", out)
@@ -108,7 +89,6 @@ class Scan(unittest.TestCase):
         return res
 
     def test_harness_lines_pass(self):
-        """Many lines of every shape the harness writes with random parts, the log through Harness.log: the scan passes."""
         d = tempfile.mkdtemp()
         parent = os.path.realpath(tempfile.mkdtemp())
         h = Q.Harness({"hidden": []}, parent, parent)
@@ -135,12 +115,10 @@ class Scan(unittest.TestCase):
         self.assertEqual(res.status, "pass", "%s: %s" % (res.line(), ["%s:%d" % (x.file, x.line) for x in res.findings][:10]))
 
     def test_control_is_flagged(self):
-        """The same scan flags each line of two shapes as the harness wrote them before: a name with a key-like word before a hash (the dry
-        run's MEMBER_SKILLS=NAME:HASH), and the plan token line as qargi prints it, which the log no longer writes."""
         d = tempfile.mkdtemp()
         lines = []
         for word in GENERIC["keywords"]:
-            # a fixed filler: random letters before the word could spell a word the rule allows (pubkey, hotkey, rapid)
+            # random letters before the word could spell a word the rule allows (pubkey, hotkey, rapid)
             name = "qprobe-" + "z" * (24 - len(word)) + word
             lines.append("MEMBER_SKILLS=%s:%s" % (name, hexmax(16)))
         for _ in range(len(GENERIC["keywords"])):
@@ -150,6 +128,103 @@ class Scan(unittest.TestCase):
         res = self.scan(d)
         self.assertEqual(sorted(x.line for x in res.findings), list(range(1, len(lines) + 1)), res.line())
         self.assertEqual({x.rule for x in res.findings}, {"generic-api-key"})
+
+
+class Unscanned(unittest.TestCase):
+    """OUT keeps the result only once its scan has completed; no client and no qargi starts, the harness's calls are answered here."""
+
+    def setUp(self):
+        self.t = os.path.realpath(tempfile.mkdtemp())
+        self.shm = os.path.join(self.t, "hidden")
+        os.mkdir(self.shm)
+        self.scans = 0
+        for s in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+            self.addCleanup(signal.signal, s, signal.getsignal(s))
+        self.defn = {"hidden": [self.shm], "command": "codex", "pin": "1.0.0", "version_argv": ["--version"]}
+        rec = {"version": "codex-cli 1.0.0", "path": "/x/codex", "sha256": "0" * 64}
+        for p in (mock.patch.dict(os.environ), mock.patch.object(Q, "say"), mock.patch.object(Q, "guard_definition"),
+                  mock.patch.object(Q, "load_definition", return_value=self.defn), mock.patch.object(Q, "reading", return_value=rec),
+                  mock.patch.object(Q, "resolve", return_value={}), mock.patch.object(Q, "probe_done", return_value="true"),
+                  mock.patch.object(Q.Harness, "plan")):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def run_harness(self, scan, step_only=False, stop=None, left=()):
+        def q(h, *args, ok=(0,), timeout=600):
+            if args[0] == "secret-scan":
+                self.scans += 1
+                if isinstance(scan, Exception):
+                    raise scan
+                return scan
+            return 0, json.dumps({"runs": [{"run": os.path.join(h.scratch, r)} for r in left]}) if "--json" in args else "", ""
+
+        def step_zero(h):
+            Q.write_file(os.path.join(h.out, "step-zero", "raw.txt"), "unscanned\n")
+
+        def arms(h, _):
+            Q.write_file(os.path.join(h.bundle, "raw.txt"), "unscanned\n")
+            h.log("an attempt")
+            if stop:
+                raise stop
+        with mock.patch.object(Q.Harness, "q", q), mock.patch.object(Q.Harness, "step_zero", step_zero), \
+                mock.patch.object(Q.Harness, "qualify", arms):
+            code = Q.qualify([] if step_only else ["B"], self.t, self.shm, False, step_only)
+        return code, self.out()
+
+    def out(self):
+        out, = [os.path.join(self.t, d) for d in os.listdir(self.t) if d.startswith("result.")]
+        names = sorted(os.listdir(out))
+        verdict = None
+        if "verdict.json" in names:
+            with open(os.path.join(out, "verdict.json")) as f:
+                verdict = json.load(f)["verdict"]
+        return names, verdict
+
+    def test_a_scan_that_does_not_complete_leaves_only_the_verdict(self):
+        for scan, verdict in ((Q.Stop(1, "qargi secret-scan --tree did not end in 3600 seconds"), "stopped"),
+                              (Q.Interrupted("SIGTERM"), "interrupted")):
+            for step_only in (True, False):
+                with self.subTest(verdict=verdict, step_only=step_only):
+                    self.setUp()
+                    self.assertEqual(self.run_harness(scan, step_only), (1, (["verdict.json"], verdict)))
+                    self.assertEqual(self.scans, 1)
+
+    def test_the_result_of_a_stopped_qualification_goes_too(self):
+        code, out = self.run_harness(Q.Stop(1, "no end"), stop=Q.Stop(1, "the member changed"))
+        self.assertEqual((code, out, self.scans), (1, (["verdict.json"], "stopped"), 1))
+
+    def test_a_completed_scan_keeps_the_result_or_its_own_verdict(self):
+        code, (names, _) = self.run_harness((0, "secret-scan pass tree\n", ""), step_only=True)
+        self.assertEqual((code, names), (0, ["step-zero"]))
+        self.setUp()
+        self.assertEqual(self.run_harness((1, "secret-scan fail tree\n", "")), (1, (["verdict.json"], "scan-failed")))
+
+    def test_a_run_that_cannot_be_cleaned_does_not_keep_the_unscanned_result(self):
+        code, out = self.run_harness(Q.Interrupted("SIGTERM"), left=["run.1"])
+        self.assertEqual((code, out), (1, (["verdict.json"], "interrupted")))
+
+    def test_recover_keeps_no_result_without_a_mark_of_the_scan(self):
+        for mark, names in ((None, ["verdict.json"]), ("record.json", ["harness", "record.json"])):
+            with self.subTest(mark=mark):
+                self.setUp()
+                h = Q.Harness(self.defn, self.t, self.shm)
+                h.make_roots()
+                Q.write_file(os.path.join(h.out, "harness", "log.txt"), "unscanned\n")
+                if mark:
+                    Q.write_json(os.path.join(h.out, mark), {})
+                with mock.patch.object(Q.Harness, "q", lambda h, *a, **k: (0, '{"runs": []}' if "--json" in a else "", "")):
+                    self.assertEqual(Q.recover(h.work, self.t), 0)
+                self.assertEqual(self.out()[0], names)
+
+    def test_the_pin_refusal_says_what_has_happened(self):
+        self.defn["pin"] = "2.0.0"
+        with self.assertRaises(Q.Stop) as first:
+            Q.qualify(["B"], self.t, self.shm, False, False)
+        self.assertIn("nothing was started", str(first.exception))
+        with self.assertRaises(Q.Stop) as later:
+            Q.Harness(self.defn, self.t, self.shm).client()
+        self.assertNotIn("nothing was started", str(later.exception))
+        self.assertIn("no further run is started", str(later.exception))
 
 
 if __name__ == "__main__":

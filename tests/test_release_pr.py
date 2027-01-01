@@ -1,16 +1,12 @@
 #!/usr/bin/env python3
-"""lib/release_pr.py, the GitHub evidence adapter of the release verbs, as a unit: repository() (which URLs name which github.com repository, and
-which are no repository of the adapter) and checks() (the verdict of a `gh pr checks` answer from its rows and its exit status: a rejection, which was read and is no evidence of a pass, gives its
-counts and its reason; `unreadable` gave nothing to read). The shell that
-calls them is tested through the release tests; this file asserts what the two functions return and what the command line prints.
-Offline; no project; no gh. Run: python3 tests/test_release_pr.py"""
-import hermetic  # noqa: F401  (first: scrubs the caller's environment)
+"""lib/release_pr.py as a unit: repository() and checks(), offline. Run: python3 tests/test_release_pr.py"""
+import hermetic  # first: scrubs the caller's environment
 import hashlib, os, subprocess, sys, unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LIB = os.path.join(ROOT, "lib")
 sys.path.insert(0, LIB)
-import release_pr as P  # noqa: E402
+import release_pr as P
 
 
 def unsupported(url):
@@ -66,7 +62,6 @@ def row(name, bucket):
 
 class TheChecks(unittest.TestCase):
     def verdict(self, rows, rc):
-        """The first word of the answer: the verdict."""
         return P.checks(rows, rc).split("\n")[0].split(" ")[0]
 
     def test_the_verdict_from_the_rows_and_the_exit_status_of_gh(self):

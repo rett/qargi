@@ -1,8 +1,6 @@
-"""Member defaults and exclusions from the tool's shipped JSON only.
+"""Member defaults and exclusions, from the tool's shipped JSON only: never from the caller's configuration, extensions or adapters.
 
-The index is explicit so losing a definition fails closed. Never discover
-packs through the caller's configuration, compose extensions or run adapters.
-"""
+The index is explicit, so a lost definition fails closed."""
 import json
 import re
 from functools import cache
@@ -66,5 +64,5 @@ def load():
     return Policy(default, homes, env, config, canaries)
 
 
-# The escape scripts and their seeded targets must use the same snapshot.
+# the escape scripts and their seeded targets must use the same snapshot
 shipped = cache(load)

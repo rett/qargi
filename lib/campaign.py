@@ -1,12 +1,7 @@
 #!/usr/bin/env python3
-"""Public campaign declarations: pure input checks and lead-only store calls.
-
-Run with python3 -B -I. Supplied documents are data; their locators and refs are
-never opened. The store owns all state, transactions and history proofs.
-"""
+"""Public campaign declarations: input checks and lead-only store calls. Run with python3 -B -I. Locators and refs in supplied documents are never opened."""
 import sys
 
-# Direct execution also suppresses caches before importing the public helpers.
 sys.dont_write_bytecode = True
 import json
 import os
@@ -14,7 +9,7 @@ import re
 import stat
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import campaign_doc as doc  # noqa: E402
+import campaign_doc as doc
 
 
 class Usage(Exception):
@@ -22,7 +17,6 @@ class Usage(Exception):
 
 
 def arguments(argv):
-    """Finite, exact option spellings; reject duplicates and mixed check forms."""
     if not argv or argv[0] not in ("commit", "show", "check", "log"):
         raise Usage()
     command, rest = argv[0], argv[1:]
@@ -82,7 +76,7 @@ def arguments(argv):
 
 
 def read_spec(filename):
-    """Follow a user-selected symlink, refuse special files, bound allocation."""
+    """Follows a user-selected symlink, refuses special files, bounds allocation."""
     try:
         fd = os.open(filename, os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC)
         try:
@@ -163,7 +157,7 @@ def execute(command, campaign, opts, pure):
 
 
 def text_report(report):
-    """Only fixed summaries and validated identifiers reach the terminal."""
+    """Only fixed summaries and validated identifiers may reach the terminal."""
     status = "valid" if report["valid"] else "invalid"
     lines = ["campaign %s: %s" % (report["command"], status)]
     if report["campaign"]:
@@ -210,7 +204,7 @@ def main(argv=None):
                          if opts.get("--json") else text_report(report))
         sys.stdout.flush()
     except OSError:
-        # Publication stands. An output failure grants no additional credit.
+        # Publication stands: an output failure grants no additional credit.
         try:
             sys.stdout = open(os.devnull, "w")
         except OSError:

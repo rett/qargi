@@ -1,24 +1,21 @@
 #!/usr/bin/env python3
-"""The owner's lasting rules (lib/prefs.py, qargi prefs): the built-in rules, which way each change goes, who stores what (a lead without a terminal and with a
-pseudo-terminal of its own, the person at a terminal, a member's run), what an unknown value and an unreadable file read as, and the audit line.
-Offline, scratch homes. Run: python3 tests/test_prefs.py"""
-import hermetic  # noqa: F401  (first: scrubs the caller's environment)
+"""lib/prefs.py (qargi prefs), offline, scratch homes. Run: python3 tests/test_prefs.py"""
+import hermetic  # first: scrubs the caller's environment
 import json, os, pty, re, select, shlex, shutil, subprocess, sys, tempfile, time, unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LIB = os.path.join(ROOT, "lib")
 BIN = os.path.join(ROOT, "bin", "qargi")
 sys.path.insert(0, LIB)
-import prefs as P  # noqa: E402
-import procenv  # noqa: E402
-os.chdir(tempfile.gettempdir())   # not below the checkout: when that is a member's run directory, the verbs that are the lead's refuse
+import prefs as P
+import procenv
+os.chdir(tempfile.gettempdir())  # not below the checkout: in a member's run directory the lead's verbs refuse
 
-# the verb with no process above it: the person's own terminal, also when a session runs this test
 OWNER = [sys.executable, "-c", "import sys; sys.path.insert(0, %r); import prefs; prefs.ancestors = lambda pid=None: []; sys.exit(prefs.main(sys.argv[1:]))" % LIB]
 
 
 def on_a_pty(argv, env, typed="", cwd=None, timeout=60):
-    """(exit status, everything shown) of argv on a new pseudo-terminal that is its controlling one; TYPED is sent at each question."""
+    """(exit status, everything shown) of argv on a new controlling pty; TYPED is sent at each question."""
     pid, fd = pty.fork()
     if pid == 0:
         try:
@@ -122,7 +119,7 @@ class BuiltIn(Case):
         self.assertEqual(self.files(), {})
 
     def test_the_view_and_the_page_say_who_follows_each_key(self):
-        """held: read by a verb or by the one place all verbs pass; told: read by nothing but this module."""
+        """held: read by a verb or the one place all verbs pass; told: read by nothing but this module."""
         lib = os.path.join(ROOT, "lib")
         readers = "".join(open(os.path.join(lib, f), encoding="utf-8").read() for f in ("finish_auto.py", "upgrade_auto.py", "always_ask.py"))
         out, page = self.ok("show"), open(os.path.join(ROOT, "docs", "flow", "owner-rules.md"), encoding="utf-8").read()
@@ -159,8 +156,6 @@ class Direction(unittest.TestCase):
 
 
 class ALead(Case):
-    """No terminal, or one the session made."""
-
     def test_it_stores_what_asks_more_and_what_is_style(self):
         self.ok("set", "--person", "autonomy=ask", "questions=chat", "always_ask+=branch prune")
         self.ok("set", "--project", "demo", "finish=ask", "ask_paths+=deploy/*")
@@ -181,7 +176,7 @@ class ALead(Case):
                      ("note", "--person", "--remove", "1"), ("setup", "--person")):
             err = self.refused(*argv)
             self.assertIn("in a terminal no session started: qargi prefs " + argv[0], err)
-            self.assertRegex(err, r"\((no-terminal|session)\)")                  # a session above this test is found first
+            self.assertRegex(err, r"\((no-terminal|session)\)")
             r = subprocess.run(OWNER + list(argv), env=self.env, cwd=self.t, stdin=subprocess.DEVNULL, capture_output=True, text=True)
             self.assertEqual(r.returncode, 2, (argv, r.stderr))
             self.assertIn("(no-terminal)", r.stderr)
@@ -194,7 +189,7 @@ class ALead(Case):
         self.assertIn("qargi prefs note --person --add 'two words; and more'\n", self.refused("note", "--person", "--add", "two words; and more"))
 
     def test_a_pseudo_terminal_of_its_own_does_not_help(self):
-        shell = os.path.join(self.t, "claude")                                 # a session's program, by the name its definition gives
+        shell = os.path.join(self.t, "claude")
         os.symlink(shutil.which("bash"), shell)
         call = "%s prefs set --person finish=auto; echo rc=$?; echo y" % BIN
         for argv, env, want in (([shell, "-c", call], {}, "is claude: a session started it"),
@@ -319,7 +314,7 @@ class ALead(Case):
         self.refused("unset", "--person", "later")
         self.assertEqual(self.owner("unset", "--person", "later")[0], 0)
         self.assertFalse(P.effective()["strict"])
-        self.store({"schema": 1, "values": {"upgrade": entry("auto"), "away": entry("2026-01-02T03:04:05Z")}}, "demo")      # keys of the person in a project's file
+        self.store({"schema": 1, "values": {"upgrade": entry("auto"), "away": entry("2026-01-02T03:04:05Z")}}, "demo")
         self.refused("unset", "--project", "demo", "upgrade")
         self.refused("unset", "--project", "demo", "away")
 
@@ -461,7 +456,7 @@ class Reading(Case):
             rules = P.effective("demo")
             self.assertTrue(rules["defects"], bad)
             self.assertEqual([rules["values"][k][0] for k in P.ordered()], ["ask", "ask", "ask", "required"], str(bad)[:80])
-        self.store({"schema": 1, "values": {"upgrade": dict(entry, value="ask")}}, "demo")       # a key of the person in a project's file
+        self.store({"schema": 1, "values": {"upgrade": dict(entry, value="ask")}}, "demo")
         self.assertTrue(P.effective("demo")["strict"])
 
     def test_a_file_that_cannot_be_read_is_not_written_over(self):
@@ -486,8 +481,6 @@ class Reading(Case):
 
 
 class Delivery(Case):
-    """What a new session is given: the start hook, and `role card lead` for a runtime without one."""
-
     def hook(self, env=None, cwd=None, args=("--project", "demo")):
         r = subprocess.run([BIN, "hook", "session-start"] + list(args), input='{"session_id":"abc","source":"compact"}', env=dict(self.env, **(env or {})), cwd=cwd or self.t,
                            capture_output=True, text=True)
@@ -516,7 +509,7 @@ class Delivery(Case):
         self.values("demo", questions="choices", autonomy="act")
         self.assertIn("as multiple choice", self.hook())
         self.assertIn("Do by yourself, once the checks pass", self.hook())
-        self.assertIn("as text in the chat", self.card())                          # no project here: the person's rules
+        self.assertIn("as text in the chat", self.card())
         self.assertIn("The owner wants to be asked before each operation", self.card())
 
     def test_what_runs_by_itself_is_what_the_class_table_says(self):
@@ -539,8 +532,6 @@ class Delivery(Case):
         self.assertIn("Asked each time, whatever another line says: everything", text)
 
     def test_the_block_leaves_the_notes_their_room_and_does_not_grow_with_a_row(self):
-        """2050: of the 10000 characters of a start text the usual card takes 1217, the open features (six) 704 and the head of the memory tiers 1510, so the notes keep more than 4500.
-        A block over it needs a shorter sentence, not a higher number: give a new row of lib/approvals.json the text of its kind."""
         import approvals as A
         text = P.block("demo")
         self.assertLessEqual(max(len(text), len(P.block())), 2050)
@@ -611,7 +602,7 @@ class Delivery(Case):
             self.assertLessEqual(len(text), cap, runtime)
             self.assertTrue(text.startswith(rules), runtime)
             self.assertIn("Lead card", text)
-            if runtime:                                            # the option of the entry in the definition wins over the variable
+            if runtime:
                 other = "codex" if runtime == "claude-code" else "claude-code"
                 self.assertEqual(self.hook(env={"QARGI_LEAD_RUNTIME": other}, args=("--project", "demo", "--runtime", runtime)), text)
 
@@ -680,7 +671,7 @@ class Delivery(Case):
         self.assertRegex(out, r"autonomy +held/told +ask +project demo 2")
         self.assertIn("the projects aaa and demo", out)
         self.assertIn("project demo 2", self.ok("show", "--project", "aaa"))
-        sub = os.path.join(self.repo, "part")                                       # a project of a directory inside it is nearer, and no way out either
+        sub = os.path.join(self.repo, "part")
         os.makedirs(sub)
         self.project("aaa", sub, autonomy="act")
         self.assertIn("The owner wants to be asked", self.hook(args=(), cwd=sub))
@@ -700,16 +691,16 @@ class Delivery(Case):
             self.assertNotIn("Do by yourself", text)
         self.assertEqual(strict(env={"QARGI_MEMBER_RUN": "1"}), "")
         self.assertEqual(self.hook(args=("--role", "write"), cwd=self.repo), "")
-        os.makedirs(os.path.join(self.t, "gone"))                                    # there again, and no repository
+        os.makedirs(os.path.join(self.t, "gone"))
         self.assertTrue(strict().startswith(P.UNREADABLE))
-        self.assertEqual(self.hook(args=(), cwd=self.t), "")                         # not in a repository
+        self.assertEqual(self.hook(args=(), cwd=self.t), "")
         self.git("remote", "add", "origin", "git@example.net:o/demo.git")
         self.assertTrue(strict().startswith(P.UNREADABLE))
-        self.git("remote", "set-url", "origin", "https://example.net/o/other")       # another project's repository is left alone
+        self.git("remote", "set-url", "origin", "https://example.net/o/other")
         self.assertEqual(strict(), "")
         self.assertIn("Do by yourself", self.card(cwd=self.repo))
         self.git("remote", "remove", "origin")
-        self.values("demo", autonomy="act")                                          # nothing that asks more is lost
+        self.values("demo", autonomy="act")
         self.assertEqual(strict(), "")
 
     def test_a_project_that_holds_the_new_place_of_a_moved_checkout_takes_no_rule_away(self):
@@ -735,10 +726,10 @@ class Delivery(Case):
         os.unlink(os.path.join(self.home, "config", "projects", "other.json"))
         os.makedirs(up)
         self.project("up", up, "https://example.net/o/up")
-        os.rename(new, under)                                                        # below the directory of another project, with no verb at all
+        os.rename(new, under)
         strict(under, "up")
         self.assertTrue(self.hook(args=(), cwd=under, env={"QARGI_PROJECT": "demo"}).startswith("The owner's rules for demo and up"))
-        self.project("demo", under, url)                                             # corrected: the rules again
+        self.project("demo", under, url)
         self.assertTrue(self.hook(args=(), cwd=under).startswith("The owner's rules for demo and up"))
 
     def test_the_forms_of_one_remote_are_equal(self):
@@ -762,11 +753,11 @@ class Delivery(Case):
         self.project("demo", self.repo, "https://example.net/o/demo", autonomy="ask")
         self.project("other", side, "https://example.net/o/demo")
         mine = lambda: self.assertTrue(self.hook(args=(), cwd=side).startswith("The owner's rules for other, kept by qargi"))
-        mine()                                                                       # its neighbour's repository is there, of the same URL even
+        mine()
         shutil.rmtree(self.repo)
         for change in (("set-url", "origin", "https://example.net/o/other"), ("remove", "origin")):
             self.git("remote", *change, repo=side)
-            mine()                                                                   # it is gone, and nothing shows that this one is it
+            mine()
 
     def test_a_look_for_the_project_that_fails_is_not_silent(self):
         root = os.path.join(self.t, "tool")
@@ -787,7 +778,7 @@ class Delivery(Case):
         self.project("aaa", link, autonomy="act")
         for cwd in (self.repo, side, link):
             self.assertIn("The owner wants to be asked", self.hook(args=(), cwd=cwd), cwd)
-        self.project("demo", side, autonomy="ask")                                   # the stored path is itself a linked work tree
+        self.project("demo", side, autonomy="ask")
         self.assertIn("The owner wants to be asked", self.hook(args=(), cwd=self.repo))
         self.assertEqual(self.hook(args=(), cwd=clone), "")
 
@@ -803,8 +794,6 @@ class Delivery(Case):
 
 
 class ThePath(Case):
-    """repo.path says whose sessions read the rules of a project: while they ask more, a change of it takes a plan token and the owner's words."""
-
     def setUp(self):
         super().setUp()
         self.doc = json.loads(self.q("template", "demo").stdout)
@@ -859,7 +848,7 @@ class ThePath(Case):
         self.kept(self.q("set", "demo", "repo.path", self.t, "--plan", token))
         link = os.path.join(self.t, "link")
         os.symlink(self.repo, link)
-        self.assertEqual(self.q("set", "demo", "repo.path", link).returncode, 0)     # the same repository by another name
+        self.assertEqual(self.q("set", "demo", "repo.path", link).returncode, 0)
         self.assertEqual(self.q("set", "demo", "repo.path", self.t, "--plan", token, "--approved", "the owner agreed").returncode, 0)
         self.assertEqual(self.path(), self.t)
 
@@ -891,7 +880,7 @@ class ThePath(Case):
         self.assertNotIn("would no longer be read", plain.stdout)
         self.values("demo", finish="ask")
         self.assertIn("the rules of demo that ask more (finish) would no longer be read by the sessions in %s" % self.repo, self.kept(self.q(*argv), 0).stdout)
-        self.assertIn("plan-stale", self.kept(self.q(*argv, "--plan", token(plain), "--approved", "yes")).stderr)      # that line was not shown with the first token
+        self.assertIn("plan-stale", self.kept(self.q(*argv, "--plan", token(plain), "--approved", "yes")).stderr)
         r = self.q(*argv, "--plan", token(self.q(*argv)), "--approved", "the owner agreed")
         self.assertEqual((r.returncode, self.path()), (0, os.path.realpath(other)), r.stderr)
 
@@ -902,8 +891,7 @@ def in_a_session():
 
 
 def run_apart():
-    """This file run again as the child of no session, and its exit status: a session above the test (a lead that runs the suite) is a mark the store sees, and
-    no change of the test's own environment takes it away. The shell that runs it starts once its parent has ended; it stays in the process group of the step."""
+    """This file run again as no session's child: a session above the test is a mark the store sees. Stays in the step's process group."""
     env = dict({k: v for k, v in os.environ.items() if k not in P.session_marks()[0]}, PREFS_RUN_APART="1", QARGI_TEST_PYC=hermetic._pyc, **({"SUITE_SKIPS": hermetic._skips} if hermetic._skips else {}))
     (go, start), (status, end) = os.pipe(), os.pipe()
     middle = os.fork()

@@ -1,8 +1,5 @@
 #!/usr/bin/env bash
-# The owner's words for `qargi feature finish` do not replace a missing sign-off (lib/feature.sh auto_gate, noreview_plan, auto_resume_gate): it is refused as
-# finish-needs-review, unless --without-review is given in the plan and the apply, under the plan token, with words. Also for a join, and for a finish that was
-# cut off before develop held its merge; after that, words complete it as it began.
-# Offline: a bare repository is the origin. Scratch homes only. Run: tests/test_finish_no_review.sh
+# The owner's words do not replace a missing sign-off without --without-review (lib/feature.sh auto_gate). Run: tests/test_finish_no_review.sh
 # shellcheck disable=SC2154  # rc and fail are set by finish_auto_setup.sh and fixtures.sh
 set -u
 cd "$(dirname "$0")/.." || exit 1
@@ -11,7 +8,7 @@ cd "$(dirname "$0")/.." || exit 1
 # shellcheck source=finish_auto_setup.sh
 . tests/finish_auto_setup.sh
 log=$S/audit.log W="yes, finish it"
-stays() { [ "$rc" = 1 ] && [ "$(code)" = "$2" ] && [ "$(state "$1")" = "$s0" ]; }   # NAME CODE: refused, and nothing moved since s0
+stays() { [ "$rc" = 1 ] && [ "$(code)" = "$2" ] && [ "$(state "$1")" = "$s0" ]; }  # NAME CODE: refused, and nothing moved since s0
 gone() { [ "$rc" = 0 ] && [ "$(tip "feature/$1")" = none ] && [ "$(otip develop)" = "$(tip develop)" ]; }
 ends() { jq -r --arg n "app $1 " 'select((.verb | startswith("feature:finish")) and (.detail | startswith($n))) | "\(.verb)|\(.approved)|\(.detail | sub("^.* review "; ""))"' "$log"; }
 
@@ -29,7 +26,6 @@ plan na --without-review; opt=$TOK
 finish na --plan "$opt" --approved "$W"; stays na plan-stale && ok "and its token serves no finish without the option" || no "option left out: rc=$rc $(out)"
 finish na --without-review --plan "$opt"; stays na finish-needs-words && grep -q 'conditions=review"' "$T/e" && ok "the option without the owner's words is refused" || no "option without words: rc=$rc $(out)"
 
-# a review that arrives after the plan
 cp "$HF" "$T/hf"; review na revise; finish na --without-review --plan "$opt" --approved "$W"
 stays na plan-stale && ok "a revise after the plan voids the words" || no "revise after the plan: rc=$rc $(out)"
 plan na --without-review; saw '^asks the owner for a finish without a review: .* \(.*revise' && ok "  and the question of a new plan names it" || no "plan after a revise: $(out)"
@@ -47,13 +43,11 @@ saw '^note: --without-review does nothing here: the head has a sign-off$' && saw
 gone nb && [ "$(ends nb | tail -n 1 | grep -c "by qargi's rule$")" = 1 ] && ok "a head with a sign-off needs no option, and none is written down" || no "signed: rc=$rc $(out)"
 run "$DA" feature status nb --without-review; [ "$rc" = 2 ] && ok "no other verb takes it" || no "another verb: rc=$rc $(out)"
 
-# a join with work of its own
 for n in ja jb; do feature $n "echo $n > $n.txt"; review $n; done
 "$DA" feature start nj >/dev/null 2>&1; for n in ja jb; do "$DA" feature merge nj feature/$n >/dev/null 2>&1; done; commit_on feature/nj 'echo own > own.txt'; verify nj
 plan nj; s0=$(state nj); finish nj --plan "$TOK" --approved "$W"; stays nj finish-needs-review && ok "a join that needs a review of its own is refused with words" || no "join: rc=$rc $(out)"
 plan nj --without-review; finish nj --without-review --plan "$TOK" --approved "$W"; gone nj && [ "$(tip feature/ja)$(tip feature/jb)" = nonenone ] && ok "  and goes with the option" || no "join with the option: rc=$rc $(out)"
 
-# the completion of a finish that was cut off after its push
 cut_off() { plan "$1" --without-review; PUSH_MODE=lie finish "$1" --without-review --plan "$TOK" --approved "$W"; [ "$rc" = 1 ] && [ -e "$S/finish-intent/app-feature-$1.json" ] || no "(setup) $1 was not cut off: rc=$rc $(out)"; plan "$1"; s0=$(state "$1"); }
 feature nc 'echo c > c.txt'; verify nc; cut_off nc
 saw "^asks the owner for a finish without a review" && saw "^plan token: $TOK   \(apply with: qargi feature finish nc --without-review --plan $TOK --approved" && ok "the plan of the completion asks for the same" || no "plan of the completion: $(out)"
@@ -62,10 +56,9 @@ finish nc --without-review --plan "$TOK" --approved "$W"; gone nc && [ "$(ends n
 feature nd 'echo d > d.txt'; verify nd; cut_off nd; f=$S/finish-intent/app-feature-nd.json; jq 'del(.ctx.facts.without_review)' "$f" > "$T/i" && cat "$T/i" > "$f"
 plan nd; ! saw 'without-review' && finish nd --plan "$TOK" --approved "$W"; gone nd && ok "a finish that an older qargi began is completed with words as before" || no "older record: rc=$rc $(out)"
 
-# a finish that was cut off before develop holds the merge is judged as a new one (finish_probe): here nothing is pushed
 answers '.branches.push_develop = false'
 stop() { local n=$1; shift; plan "$n" "$@"; d0=$(tip develop); PUSH_MODE=stop finish "$n" "$@" --plan "$TOK" ${BY:+--approved "$BY"}; [ "$rc" = 1 ] && [ "$(tip develop)" = "$d0" ] && [ -e "$S/finish-intent/app-feature-$n.json" ] || no "(setup) $n was not stopped: rc=$rc $(out)"; }
-fresh() { # NAME WHAT: words alone do not finish it, and those for a finish without a review do
+fresh() {  # NAME WHAT: words alone do not finish it, those for a finish without a review do
   plan "$1"; s0=$(state "$1"); finish "$1" --plan "$TOK" --approved "$W"; stays "$1" finish-needs-review && ok "$2: words do not stand for the review" || no "$2: rc=$rc $(out)"
   plan "$1" --without-review; finish "$1" --without-review --plan "$TOK" --approved "$W"; [ "$rc" = 0 ] && [ "$(tip "feature/$1")" = none ] && [[ $(ends "$1" | tail -n 1) == "feature:finish|$W|none, with the owner's words for a finish without a review, unmet review"* ]] && ok "  and with the option it goes" || no "  $2, with the option: rc=$rc $(out) $(ends "$1")"
 }
@@ -79,7 +72,6 @@ feature oe 'echo e > oe.txt'; verify oe; review oe; BY='' stop oe; commit_on fea
 "$DA" feature verify oe >/dev/null 2>&1; review oe; plan oe; finish oe --plan "$TOK"; [ "$rc" = 0 ] && [ "$(tip feature/oe)" = none ] && [ -z "$(ls "$S/finish-intent")" ] && ok "  and goes as a finish of its own once that head passes" || no "new head: rc=$rc $(out)"
 answers 'del(.branches.push_develop)'; git -C "$R" push -q origin develop
 
-# once origin holds the merge, words complete it as it began, and the plan says so
 feature of 'echo f > of.txt'; verify of; review of; rules person finish '"ask"'; plan of; PUSH_MODE=lie finish of --plan "$TOK" --approved "$W"; norules; review of revise; plan of
 saw "^needs the owner's words: review \(origin holds the merge already" && saw "^plan token: $TOK   \(apply with: .*--plan $TOK --approved" && ok "the plan of a held merge says that words complete it" || no "held plan: $(out)"
 finish of --plan "$TOK" --approved "$W"; gone of && ok "  and they do" || no "held: rc=$rc $(out)"

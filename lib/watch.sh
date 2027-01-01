@@ -1,12 +1,6 @@
 #!/usr/bin/env bash
-# Bounded poller for one cloud session. Run with the Bash tool's
-# run_in_background; it prints exactly one line when it ends:
-#   QARGI WATCH <sid> idle|terminated|budget_reached|budget_tight|timeout|auth|error [stop_reason]
-# Usage: watch.sh SID [MAX_SECONDS] [--warn PCT]   (default 7200, poll every 30 s;
-# QARGI_WATCH_INTERVAL sets the poll interval in seconds, so a test can poll quickly)
-# budget_tight: the session's cost reached PCT percent of its spend ceiling (default 85, 0 = never). It ends
-# the watch early, with the cost and the ceiling in cents, so the coordinator can offer to raise the ceiling
-# (qargi instances budget NAME CENTS --session SID) and watch again.
+# Bounded poller for one cloud session: watch.sh SID [MAX_SECONDS] [--warn PCT]. It prints one line, QARGI WATCH SID STATE ..., and exits 0 when
+# the session no longer runs, 2 on the timeout (and a usage error), 3 when the login is gone, 4 on budget_tight.
 . "$(dirname "$0")/lib.sh"
 
 sid=${1:-}; max=7200; warn=85; shift || true
@@ -22,20 +16,22 @@ case $warn in ''|*[!0-9]*) usage_die "--warn is a whole percent (0 turns it off)
 interval=${QARGI_WATCH_INTERVAL:-30}
 case $interval in ''|*[!0-9.]*|.|*.*.*) die "QARGI_WATCH_INTERVAL is a number of seconds";; esac
 
-start=$(date +%s); seen_running=
+start=$(date +%s); seen_running=; why=-
+limit() { [ $(( $(date +%s) - start )) -lt "$max" ] || { echo "QARGI WATCH $sid timeout $why"; exit 2; }; }
 while :; do
   if ! s=$(ant beta:sessions retrieve --session-id "$sid" 2>/dev/null); then
     ant auth status >/dev/null 2>&1 || { echo "QARGI WATCH $sid auth"; exit 3; }
-    sleep "$interval"; continue
+    limit; sleep "$interval"; continue
   fi
   st=$(jq -r .status <<<"$s"); why=$(jq -r '.stop_reason.type // "-"' <<<"$s")
-  [ "$st" = running ] && seen_running=1
+  going=; case $st in running|rescheduling) going=1; seen_running=1;; esac
   elapsed=$(( $(date +%s) - start ))
-  # Just after a send the session can still read idle; give it 90 s to start.
-  if [ "$st" != running ] && { [ -n "$seen_running" ] || [ "$elapsed" -ge 90 ]; }; then
+  # just after a send the session can still read idle
+  if [ -z "$going" ] && { [ -n "$seen_running" ] || [ "$elapsed" -ge 90 ]; }; then
     trk_refresh "$sid" >/dev/null 2>&1; kept=$?
-    # the session object carries no stop reason; trk_refresh read it from the last session.status_idle event
-    [ "$why" != "-" ] || [ "$kept" = 2 ] || why=$(jq -r --arg s "$sid" '.[$s].stop_reason // "-"' "$TRK" 2>/dev/null || echo -)
+    [ "$kept" != 2 ] || echo "qargi: note: the state of session $sid could not be stored in $TRK" >&2
+    # the session object carries no stop reason: trk_refresh read it from the events
+    [ "$why" != "-" ] || why=${TRK_STOP:--}
     [ "$why" = budget_reached ] && st=budget_reached
     echo "QARGI WATCH $sid $st $why"; exit 0
   fi
@@ -45,8 +41,6 @@ while :; do
       echo "QARGI WATCH $sid budget_tight $cost/$lim"; exit 4
     fi
   fi
-  if [ "$elapsed" -ge "$max" ]; then
-    echo "QARGI WATCH $sid timeout $why"; exit 2
-  fi
+  limit
   sleep "$interval"
 done

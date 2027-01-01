@@ -1,7 +1,5 @@
 #!/usr/bin/env bash
-# The stand-in runtime of `qargi try` (lib/first-task/): it is a runtime only in a data directory which that verb made, its member does the prepared
-# tasks and nothing else, and its runs go through the real verbs under the strong sandbox, with a pinned script.
-# Run: tests/test_stand_in.sh
+# The stand-in runtime of `qargi try` (lib/first-task/). Run: tests/test_stand_in.sh
 set -u
 cd "$(dirname "$0")/.." || exit 1
 # shellcheck source=hermetic.sh
@@ -20,7 +18,7 @@ TOOL=$T/tool; copy_tool "$SRC" "$TOOL"
 DA=$TOOL/bin/qargi MEMBER=$TOOL/lib/first-task/stand-in/member.py
 cd "$T" || exit 1
 
-mkrepo() { # DIR: the prepared project, one commit on main
+mkrepo() {
   git init -q -b main "$1"
   python3 -I - "$MEMBER" "$1" <<'PY'
 import importlib.util, os, sys
@@ -33,7 +31,6 @@ PY
 }
 mkrepo "$T/repo"
 
-# --- where it is a runtime
 absent() { ! "$DA" provider list | grep -q stand-in && ! "$DA" provider check stand-in >/dev/null 2>&1 \
   && ! "$DA" project attach "$T/repo" --name p --methodology plain --provider-local stand-in --url https://example.invalid/p >"$T/o" 2>&1 && grep -q "stand-in" "$T/o"; }
 absent && ok "a data directory of a person does not know the stand-in: no list, no check, no project" || no "offered in an ordinary data directory: $(cat "$T/o")"
@@ -42,8 +39,7 @@ absent && ok "nor one with a copy of the record of another directory" || no "a c
 printf '{"home": "%s"}\n' "$T/home" > "$T/home/first-task.json"
 out=$("$DA" provider check stand-in 2>&1); [ $? = 0 ] && grep -qx "stand-in: 0 failures, 0 warnings" <<<"$out" && ok "provider check is clean where qargi try made the directory" || no "check: $out"
 
-# --- the member, alone
-work() { # NAME TASK-LINES: a clone with RUN/git beside it, and the member's answer in OUT, MOUT and MRC
+work() {
   rm -rf "$T/m"; mkdir -p "$T/m/out"; git clone -q "$T/repo" "$T/m/clone" 2>/dev/null
   printf '#!/bin/sh\nexec git -c user.name=m -c user.email=m@example.invalid "$@"\n' > "$T/m/git"; chmod +x "$T/m/git"
   [ -z "${3:-}" ] || (cd "$T/m/clone" && echo "$3" >> calc.py && ../git commit -qam other)
@@ -59,7 +55,6 @@ work two "$(printf 'stand-in: calc-sub 1\nstand-in: calc-sub 2')"; refused && ok
 work other "stand-in: calc-sub 2" "# another project"; refused && ok "and a repository that is not the prepared project, with the right line" || no "other repository: $MRC $MOUT"
 [ "$(sed -n "s/^import //p" "$MEMBER" | tr "\n" " ")" = "argparse json os re subprocess sys " ] && ok "the script imports no module for the network" || no "the imports of member.py are not the expected ones"
 
-# --- through the real verbs
 probe=$(python3 -I -c 'import json, sys; sys.path.insert(0, sys.argv[1] + "/lib"); import member_sandbox as s
 print(s.probe("process", json.load(open(sys.argv[1] + "/lib/first-task/stand-in.json"))["dispatch"]["sandbox"])[0])' "$TOOL" 2>&1)
 if [ "$probe" != True ]; then
@@ -73,7 +68,7 @@ PY=$(python3 -I -c 'import os, sys; print(os.path.realpath(sys.executable))')
 out=$(approve "$DA" project attach "$T/repo" --name p --methodology plain --provider-local stand-in --url https://example.invalid/p) || no "attach: $out"
 pin() { approve "$DA" provider accept stand-in --surface local --project p --executable "$PY" --script "$1" --flag -I; }
 out=$(pin "$MEMBER") || no "pin: $out"
-prep() { # SLUG TASK-LINE -> RUN
+prep() {
   printf 'Add a function sub(a, b) to calc.py.\n%s\n' "$2" > "$T/task"
   RUN=$("$DA" local prepare --repo "$T/repo" --base main --slug "$1" --scratch "$T/runs" --role build --task-file "$T/task" --done "python3 -B test_calc.py" --scope calc.py 2>"$T/o" | sed -n 's/^RUN=//p')
   [ -n "$RUN" ] || no "prepare $1: $(cat "$T/o")"
@@ -92,7 +87,6 @@ prep net "Fetch https://example.invalid/ and add what it says."
 out=$("$DA" local run "$RUN" 2>&1); rc=$?
 grep -qx OUTCOME=refused <<<"$out" && grep -qx EXIT=3 <<<"$out" && [ $rc != 0 ] && grep -q "^BLOCKED:" "$RUN/out/transcript" && ok "a task that is not prepared is refused through the run too" || no "blocked run: rc=$rc $out"
 
-# --- the network of its sandbox: another script in its place, pinned with an approval, reaches no listener of the host
 cat > "$T/listen.py" <<'PY'
 import socket, sys
 s = socket.create_server(("127.0.0.1", 0))
@@ -119,7 +113,6 @@ out=$(pin "$T/connect.py") || no "pin the other script: $out"
 prep net2 "stand-in: calc-sub 2"; "$DA" local run "$RUN" >"$T/o" 2>&1
 grep -qx "NO NETWORK" "$RUN/out/transcript" && ok "a member of the stand-in has no network" || no "network: $(cat "$RUN/out/transcript" "$T/o")"
 
-# --- the pin
 out=$(pin "$MEMBER") || no "pin again: $out"
 prep drift "stand-in: calc-sub 2"; printf '\n' >> "$MEMBER"
 out=$("$DA" local run "$RUN" 2>&1); rc=$?

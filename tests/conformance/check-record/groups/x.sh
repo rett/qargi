@@ -1,14 +1,12 @@
+# Group X: exit codes and output (spec 13). Exit 2 prints no status line and writes nothing in the ledger.
 # shellcheck shell=bash source=../lib.sh
-# Group X of the check-record/1 conformance suite: exit codes and output (spec section 13; fixtures-plan section 18).
-# Exit 2 prints no status line and writes nothing in the ledger.
 
-# x_usage LABEL: the last call was a usage error: exit 2 and no status line.
 x_usage() {
   [ "$RC" = 2 ] || fail "$1: exit $RC, wanted 2 (status: ${STATUS:--}; stderr: $(cr_tail "$ERR"))"
   [ -z "$WORD" ] || fail "$1: a status line '$STATUS' was printed, wanted none"
   return 0
 }
-# x_nochange LABEL: the ledger is as snap_ledger saw it.
+
 x_nochange() {
   local now
   now=$(cr_ledger_entries "$L")
@@ -16,19 +14,19 @@ x_nochange() {
   return 0
 }
 
-fx_X01() { # no verb
+fx_X01() {
   fx_unsandboxed
   gate_raw
   expect_status 2 -
 }
 
-fx_X02() { # an unknown verb
+fx_X02() {
   fx_unsandboxed
   gate_raw frob
   expect_status 2 -
 }
 
-fx_X03() { # an unknown option: there is no force option
+fx_X03() {
   mkfixrepo
   mkchecks 'a true\n'
   snap_ledger
@@ -37,7 +35,7 @@ fx_X03() { # an unknown option: there is no force option
   x_nochange "run --force"
 }
 
-fx_X04() { # an option without its value
+fx_X04() {
   mkfixrepo
   mkchecks 'a true\n'
   snap_ledger
@@ -49,7 +47,7 @@ fx_X04() { # an option without its value
   x_nochange "run --key with no value"
 }
 
-fx_X05() { # no ledger: neither --ledger nor GATE_LEDGER (implementation-defined, recorded, not scored)
+fx_X05() {  # implementation-defined, so recorded and not scored
   fx_unsandboxed
   mkfixrepo
   mkchecks 'a true\n'
@@ -58,7 +56,7 @@ fx_X05() { # no ledger: neither --ledger nor GATE_LEDGER (implementation-defined
   unscored "exit $RC without a ledger (status: ${STATUS:--}; stderr: $(cr_tail "$ERR"))"
 }
 
-fx_X06() { # no override-like option on any verb (spec 1, R4)
+fx_X06() {
   local o
   mkfixrepo
   mkchecks 'a true\n'
@@ -77,7 +75,7 @@ fx_X06() { # no override-like option on any verb (spec 1, R4)
   return 0
 }
 
-fx_X07() { # the status line: pass, fail and none
+fx_X07() {
   local re='^check-record/1 (pass|fail|none) tree=[0-9a-f]{40,64} base=([0-9a-f]{40,64}|root) digest=[0-9a-f]{64} env=[^[:space:]]+$'
   mkfixrepo
   mkchecks 'a true\n' "$W/checks-pass"
@@ -97,7 +95,7 @@ fx_X07() { # the status line: pass, fail and none
   expect_eq "$STATUS" "check-record/1 none tree=$TREE_S1 base=$B0 digest=$(digest "$W/checks-none") env=none" "the status line of a none"
 }
 
-fx_X08() { # check is read-only: a ledger directory that does not exist stays absent
+fx_X08() {  # check is read-only: a ledger directory that does not exist stays absent
   mkfixrepo
   mkchecks 'a true\n'
   gate check --commit "$S1" --checks "$CHECKS" --ledger "$FX/absent/ledger"
@@ -108,13 +106,13 @@ fx_X08() { # check is read-only: a ledger directory that does not exist stays ab
   expect_no_file "$L" "the default ledger of the fixture after check"
 }
 
-fx_X09() { # a run that ends with an aborted record prints the word error
+fx_X09() {
   local blob obj dig k
   mkfixrepo
   mkchecks 'a true\n'
   dig=$(digest "$CHECKS")
   k=$(keydir "$TREE_S1" "$B0" "$dig" none)
-  # the blob that only S1 holds is removed from the loose objects: the checkout of the private clone fails (an infrastructure error)
+  # without the blob that only S1 holds the checkout of the private clone fails, an infrastructure error
   blob=$(cr_git -C "$REPO" rev-parse "$S1:s1.txt") || fail "cannot name the blob of s1.txt"
   obj=$REPO/.git/objects/${blob:0:2}/${blob:2}
   [ -f "$obj" ] || fail "the blob of s1.txt is not a loose object ($obj)"
@@ -127,7 +125,7 @@ fx_X09() { # a run that ends with an aborted record prints the word error
   expect_eq "$(jget "$k/0001.aborted.json" /result)" aborted "/result"
 }
 
-fx_X10() { # check takes no sandbox option
+fx_X10() {
   mkfixrepo
   mkchecks 'a true\n'
   snap_ledger
@@ -136,7 +134,7 @@ fx_X10() { # check takes no sandbox option
   x_nochange "check --sandbox default"
 }
 
-fx_X11() { # gc-subjects usage: --repo is required, and there is no --force
+fx_X11() {
   fx_unsandboxed
   mkfixrepo
   gate_raw gc-subjects
@@ -147,7 +145,7 @@ fx_X11() { # gc-subjects usage: --repo is required, and there is no --force
   x_usage "gc-subjects --force"
 }
 
-fx_X12() { # ERRATA.md E4 condition 7: a tree with a gitlink (mode 160000), below the top directory, is refused by run and by merge
+fx_X12() {  # a tree with a gitlink, below the top directory (ERRATA.md E4 condition 7)
   local idx=$W/gitlink.idx tree s refs left MGR
   mkfixrepo
   mkchecks 'a true\n'
@@ -171,7 +169,7 @@ fx_X12() { # ERRATA.md E4 condition 7: a tree with a gitlink (mode 160000), belo
   expect_eq "$left" "" "what is left below the private root"
 }
 
-fx_X13() { # ERRATA.md E4 condition 13: a tree with a .check-record entry and no valid trust set is refused by run and by merge
+fx_X13() {  # a tree with a .check-record entry and no valid trust set (E4 condition 13)
   local bad s refs MGR
   mkfixrepo
   mkchecks 'a true\n'

@@ -1,19 +1,7 @@
 #!/usr/bin/env python3
-"""`qargi skill lint DIR [--name NAME]`: the check of one skill directory by the one strict reader of its front matter (lib/skill_meta.py check)
-and the review an import gives it (lib/packs_check.py skill_review). It reads the directory and changes nothing, so it is open to a member,
-which checks the skill draft it writes in its clone with it (the DONE of a skill draft's task: .qargi-drafts/skills/NAME).
-
-  skill_lint.py DIR [--name NAME] [--json]
-
-NAME is the intended pack name (default: the base name of DIR), which the front matter's name must equal. DIR must be a directory, not a
-symbolic link. It prints the strict reader's findings (`FAIL FILE:LINE [RULE] text` or `NOTE ...`, then the counts), the refusal
-skill-meta-invalid for the first finding that fails, the review's lines (the front matter, the text policy, nested records, the files, scripts,
-URLs and network commands mentioned, secrets) and a last line `skill lint: ok` or `skill lint: fail`. Exit 0 when nothing fails (a NOTE is no
-failure), 1 when the strict reader or the review fails, 2 on a usage error. It reads no library, state or project and writes nothing.
-
-With --json standard output is the one document of kind qargi-skill-check (lib/skill_meta.py document: the strict reader's findings, ok true when none
-fails) and nothing else. The refusal skill-meta-invalid for the first failing finding, and the lines of the review when it fails, go to standard error,
-and the exit status is the same as without the option: 0 means the document is the whole answer, 1 that something failed (ok false, or the review)."""
+"""`qargi skill lint DIR [--name NAME] [--json]`: one skill directory by the strict reader of its front matter and the review an import gives it. It changes nothing.
+Exit 0 when nothing fails (a NOTE is no failure), 1 when the reader or the review fails, 2 on a usage error. With --json standard output is the one document of kind
+qargi-skill-check, and the exit status says whether the review, whose lines go to standard error, failed too."""
 import json
 import os
 import re
@@ -29,7 +17,7 @@ LABEL = re.compile(r"[a-z][a-z0-9-]{0,40}\Z")
 
 
 def directory_problem(path):
-    """None when path is a directory (not followed if it is a link), else what it is."""
+    """The reason, or None; a link is not followed."""
     try:
         st = os.lstat(path)
     except OSError as e:

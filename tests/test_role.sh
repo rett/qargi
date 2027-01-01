@@ -10,7 +10,7 @@ T=$(mktemp -d); fail=0; DA=$PWD/bin/qargi
 . tests/fixtures.sh
 export HOME=$T/home QARGI_CONF=$T/c QARGI_STATE=$T/s QARGI_RUN_TMP=$T
 mkdir -p "$HOME" "$T/c/projects"
-# there is no default provider: pbase is the project in effect, and its models.provider renders the members below, which belong to it
+# there is no default provider: pbase is the project in effect, and its models.provider renders the members below
 git init -q "$T/repop"
 jq -n --arg p "$T/repop" '{schema:1,project:"pbase",repo:{url:"https://github.com/example/pbase",path:$p,long_lived:["main"]},roles:{build:{base:"main",push:{mode:"none"}}},models:{provider:{local:"claude-code",cloud:"claude-platform"}},memory:{},budget_cents:500}' > "$T/c/projects/pbase.json"
 export QARGI_PROJECT=pbase
@@ -23,7 +23,6 @@ $DA role show review 2>&1 | grep -q "^class: read-only" && ok "show prints the c
 [ "$($DA role prompt build)" = "$(cat roles/build/ROLE.md)" ] && ok "prompt prints the role text as it is" || no "prompt"
 $DA role prompt write | tr '\n' ' ' | tr -s ' ' | grep -q "Documentation follows the code: when the brief and the code disagree, follow the code and report the disagreement\." && ok "the write role says documentation follows the code and a disagreement is reported" || no "write role lacks the documentation-follows-the-code line"
 
-# your own roles
 mkdir -p "$T/c/roles/audit" "$T/c/roles/probe"
 printf '{"class":"read-only","description":"Check dependencies."}\n' > "$T/c/roles/audit/role.json"; printf '# Role: audit\n\nList the dependencies.\n' > "$T/c/roles/audit/ROLE.md"
 printf '{"class":"write","description":"Poke."}\n' > "$T/c/roles/probe/role.json"; printf '# Role: probe\n\nTry things.\n' > "$T/c/roles/probe/ROLE.md"
@@ -39,13 +38,13 @@ printf '{"class":"sudo"}\n' > "$T/c/roles/probe/role.json"
 $DA role check probe >/dev/null 2>&1 && no "an unknown class passed" || ok "an unknown class fails the check"
 printf '{"class":"write","description":"Poke."}\n' > "$T/c/roles/probe/role.json"
 
-# the verbs are one python process (lib/role.py) and read role.json themselves: a jq that records its calls is never run
+# the verbs are one python process (lib/role.py): a jq that records its calls is never run
 mkdir -p "$T/fakejq"; printf '#!/bin/sh\necho "$*" >> "%s/jq.log"\nexec jq "$@"\n' "$T" > "$T/fakejq/jq"; sed -i "s|^exec jq|exec $(command -v jq)|" "$T/fakejq/jq"; chmod 755 "$T/fakejq/jq"
 for v in "list" "show audit" "prompt audit" "check" "check audit"; do PATH=$T/fakejq:$PATH $DA role $v >/dev/null 2>&1; done
 [ ! -e "$T/jq.log" ] && ok "role list, show, prompt and check start no jq" || no "jq was started: $(cat "$T/jq.log")"
 [ -f lib/role.py ] && [ ! -e lib/role.sh ] && ok "the verbs are lib/role.py; lib/role.sh is gone" || no "lib/role.py / lib/role.sh"
 
-# a role.json that is odd keeps the output it always gave (these once went through jq): an array, null, a number, an object, several values, nothing
+# a role.json that is odd: an array, null, a number, an object, several values, nothing
 mkdir -p "$T/c/roles/odd"; echo x > "$T/c/roles/odd/ROLE.md"
 oddfile() { printf '%s' "$1" > "$T/c/roles/odd/role.json"; }
 oddfile '{"class":"read-only","description":42}'
@@ -74,7 +73,7 @@ $DA agent add mixed --project pbase --roles audit,probe >/dev/null 2>&1 && ! gre
 $DA agent add audit --project pbase >/dev/null 2>&1 && no "a member took a role's name" || ok "a member cannot be named after a role"
 $DA agent for audit >/dev/null 2>&1 && no "a member of another name served a role of yours: $($DA agent for audit)" || ok "agent for finds no member for a role of yours when only members of other names serve it"
 $DA agent add reviewer --project pbase --roles audit >/dev/null 2>&1
-# agent for prints the member line (MEMBER MODEL EFFORT PROFILE), then the SANDBOX line of the member sandbox: the member is the first word of the first line
+# the member is the first word of the first line; the SANDBOX line follows
 [ "$($DA agent for audit | sed -n 1p | cut -d" " -f1)" = reviewer ] && ok "agent for finds the reviewer base for a role of yours" || no "for audit: $($DA agent for audit 2>&1)"
 $DA agent add forge --project pbase --roles build >/dev/null 2>&1; $DA agent add judge --project pbase --roles review >/dev/null 2>&1
 mkdir -p "$T/c/roles/lint"; printf '{"class":"read-only"}\n' > "$T/c/roles/lint/role.json"; echo "# Role: lint" > "$T/c/roles/lint/ROLE.md"
@@ -92,7 +91,7 @@ $DA agent for lead >/dev/null 2>&1 && no "agent for lead answered" || ok "lead i
 # a local run records the role and its class; the guard follows the class
 git init -q "$T/repo" && git -C "$T/repo" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init && git -C "$T/repo" branch -M main
 mkdir -p "$T/scr"
-# a read-only role needs its repository's project and that project's provider (there is no default one)
+# a read-only role needs its repository's project and that project's provider
 jq -n --arg r "$T/repo" '{schema:1,project:"prepo",repo:{url:"https://github.com/example/prepo",path:$r,long_lived:["main"]},roles:{build:{base:"main",push:{mode:"none"}}},models:{provider:{local:"claude-code",cloud:"claude-platform"}},memory:{},budget_cents:500}' > "$T/c/projects/prepo.json"
 out=$($DA local prepare --repo "$T/repo" --base main --slug a1 --scratch "$T/scr" --role audit 2>&1); RUN=$(sed -n 's/^RUN=//p' <<<"$out")
 [ "$(cat "$RUN/class" 2>/dev/null)" = read-only ] && [ "$(cat "$RUN/ability")" = audit ] && grep -q '^CLASS=read-only$' <<<"$out" && ok "prepare records the role and its class" || no "prepare: $out"

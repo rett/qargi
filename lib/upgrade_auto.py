@@ -18,8 +18,8 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-import approvals  # noqa: E402
-import paths  # noqa: E402
+import approvals
+import paths
 
 CHECKS = ("data", "forward", "followed", "suite", "member", "table", "rule")
 SHOWN = 5       # the most runs, and differences of the table, that one reason names
@@ -52,7 +52,7 @@ class Call:
         return None if rc == 0 else "the target does not contain the installed commit" if rc == 1 else "whether the target contains the installed commit cannot be told"
 
     def followed(self):
-        """The install record names no branch, so what the install follows is the branch that is checked out, when it tracks the branch of its name on origin."""
+        """The install record names no branch: the install follows the branch checked out, when it tracks the branch of its name on origin."""
         if self.kind == "tag":
             version = self.git("cat-file", "blob", self.new + ":VERSION")[1].decode("utf-8", "replace").strip()
             if not re.match(r"\d+\.\d+\.\d+", version) or self.target not in (version, "v" + version):
@@ -96,7 +96,7 @@ class Call:
                 continue
             try:
                 why = "a process of it is alive" if {run, os.path.realpath(run)} & marks else self.attempt(run, row)
-            except Exception:  # noqa: BLE001  a run that cannot be read could be running
+            except Exception:  # a run that cannot be read could be running
                 why = "whether it runs cannot be told"
             if why:
                 found.append("%s: %s" % (run, why))
@@ -105,7 +105,7 @@ class Call:
         return "a member runs on this machine (%s)" % some(found) if found else None
 
     def attempt(self, run, row):
-        """Why the last attempt of RUN counts as running, or None: none was started (prepared only), it ended, or its runner and its member are proven gone."""
+        """None when none was started, it ended, or its runner and its member are proven gone."""
         import attempts as A
         if "lifecycle" not in row:                                   # prepared before the lead kept a record of its own: the run's
             import local_list
@@ -144,21 +144,21 @@ class Call:
 
     def rule(self):
         import prefs
-        values = prefs.effective()["values"]            # the person's: the tool is one for every project, so the rules of a project do not count
+        values = prefs.effective()["values"]            # the person's: the tool is one for every project, so a project's rules do not count
         why = "; ".join("the owner's rule %s is %s (%s)" % ((k,) + values[k][:2]) for k, free in (("upgrade", "auto"), ("autonomy", "act")) if values[k][0] != free)
         broken = prefs.repair() if why else None
         return why + ("; not understood: %s; the way out: %s" % broken if broken else "") or None
 
 
 def signed():
-    """The rule upgrade_signed, and why it reads so with the way out when the rules are not understood."""
+    """(the rule, why it reads so, the way out)"""
     try:
         import prefs
         if prefs.effective()["values"]["upgrade_signed"][0] == "any":
             return "any", "", ""
         own = (prefs.load(prefs.file_of())[0] or prefs.empty())["values"].get("upgrade_signed", {}).get("value")
         return ("required",) + (("", "") if own == "required" else prefs.repair() or ("", ""))
-    except Exception as e:  # noqa: BLE001  a rule that cannot be read is the strict one
+    except Exception as e:  # a rule that cannot be read is the strict one
         return "required", "the rules cannot be read (%s)" % type(e).__name__, "qargi prefs show"
 
 
@@ -175,12 +175,12 @@ def main(argv):
         line(name, text)
     try:
         line("new", call.added())
-    except Exception as e:  # noqa: BLE001  a reminder only
+    except Exception as e:  # a reminder only
         line("new", "they cannot be told (%s)" % type(e).__name__)
     for check in CHECKS:
         try:
             why = getattr(call, check)()
-        except Exception as e:  # noqa: BLE001  what cannot be told asks
+        except Exception as e:  # what cannot be told asks
             why = "this condition cannot be checked (%s)" % type(e).__name__
         if why:
             line(check, why)

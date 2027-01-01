@@ -1,35 +1,8 @@
 #!/usr/bin/env python3
-"""The judge of a medium: a read-only review run that scores one spec against a pinned rubric, and the record the lead keeps of its answer.
-The verbs judge, judge-record and judged of `qargi medium` (lib/medium.py hands them here). Standard library only.
+"""The judge of a medium: `qargi medium judge`, `judge-record` and `judged` (lib/medium.py hands them here), for the lead's session.
 
-  medium.py judge NAME SPEC_FILE --rubric ID --scratch DIR [--profile P] [--repo DIR] [--base BRANCH] [--producer RUNTIME]
-        the lead's: validates the spec (the schema step of `medium check`), reads the rubric, its judge prompt and its anchors from a private copy
-        of the approved pack, writes the judge brief (the rubric, the prompt, the anchors and the candidate shuffled under neutral ids by a recorded
-        seed, the closed answer schema) to a task file and prepares a read-only review run with it (`qargi local prepare --role review`, DONE
-        `qargi review check ../out`). The key of the brief (which id is an anchor and what it expects) is never written while the judge works: the
-        seed of the order is an HMAC of a nonce under the lead's salt (STATE/media/judge/salt, mode 600), and the pending file of the run
-        (STATE/media/judge/pending/NAME.json, NAME an HMAC of the run's path under the salt, so no path the run holds names it) keeps the nonce, the
-        pins, the candidate's text and a commitment to the key (an HMAC of the key under the salt), never the seed or which id is which. Prints RUN and
-        how to start and record it.
-  medium.py judge-record RUN [--json]
-        the lead's: rebuilds the key of the brief from the pending file, the salt and a private copy of the pinned pack (refused unless it matches the
-        commitment), checks that RUN is the run prepared for the brief (its lifecycle identity, prepared request and registry line as judge pinned
-        them, a read-only review of the pinned profile, a passing qargi local verify), reads the report.md that verify saved of the run's output (never
-        RUN/out/report.md), takes its one fenced block, marked json (any other fenced block, of backticks or tildes, is refused),
-        refuses it (medium-judge-answer) when it is outside the closed schema or
-        quotes text that is not in its item, and appends one record (kind qargi-medium-judge) to STATE/media/judge/judged.jsonl: the result is
-        `judged` pass or block when every anchor got its expected verdict, else uncalibrated (the candidate's score counts for nothing).
-  medium.py judged NAME [SPEC_SHA]
-        the records of the medium, oldest first, of one spec when SPEC_SHA (a hex prefix of its sha256) is given. Reads only.
-
-A judge is advice. Its result is judged, never checked and never accepted: it may block an item (a score below the rubric's blocks_below), and it
-never accepts one; acceptance is the owner's. The judge is independent of the producer: its brief holds the spec's bytes, the rubric, the judge
-prompt and the anchors, and nothing of how the spec was made. The record pins the profile, the runtime, the model asked for and the model the
-runtime reported (none reports one yet, so `unknown`), the rubric's hash, the judge prompt's hash and the spec's sha256, and says whether the judge's
-runtime is of the producer's family when the producer is named (--producer); it never refuses for that.
-
-The log is append-only: one line per record, written by one write(2) on a descriptor opened with O_APPEND under an flock on the file, and fsynced
-(the writer of lib/history.py). A run is recorded once."""
+While the judge works, nothing its run can read may tell which item is an anchor: the pending file keeps a nonce and a commitment, never the seed.
+A judge is advice: it may block an item and never accepts one."""
 import hashlib
 import hmac
 import json
@@ -48,7 +21,7 @@ import unicodedata
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-import medium as M  # noqa: E402  (the pack, its approval, the spec reader and the schema)
+import medium as M
 
 KIND = "qargi-medium-judge"
 SCHEMA = 1
@@ -77,15 +50,13 @@ def say(text):
 
 
 def lead_only(verb):
-    """None in the lead's session; an exit status after the message in a member's run (QARGI_MEMBER_RUN, or a directory in a run)."""
+    """None in the lead's session; in a member's run an exit status, after the message."""
     if M.member_run():
         say("%s is the lead's: it prepares a judge's run, or writes or reads the lead's judge log, and is not available in a member's run; report the "
             "spec file in your task output and the lead judges it" % verb)
         return 2
     return None
 
-
-# ---------------------------------------------------------------------------------------------------------------------------- the state
 
 def judge_dir():
     import paths
@@ -97,8 +68,7 @@ def log_path():
 
 
 def pending_path(run, salt):
-    """The pending file of the judge of the run directory run (its real path): named by an HMAC of the path under the lead's salt, so the run's name,
-    and every path the run holds, names no file of the judge's state."""
+    """Named by an HMAC of the run's path under the lead's salt, so that no path the run holds names it."""
     name = hmac.new(salt, b"pending\0" + run.encode("utf-8"), hashlib.sha256).hexdigest()[:32]
     return os.path.join(judge_dir(), "pending", name + ".json")
 
@@ -108,8 +78,7 @@ def salt_path():
 
 
 def lead_salt():
-    """The lead's judge salt (32 bytes): STATE/media/judge/salt, 64 hex digits made once from the system's random source, mode 600, owned by the lead's
-    user. OSError when it cannot be made or read, or is readable by another user."""
+    """OSError when the salt cannot be made or read, or is readable by another user."""
     p = salt_path()
     try:
         raw = read_small(p, 256, "the judge salt")
@@ -129,13 +98,11 @@ def lead_salt():
 
 
 def seed_of(salt, nonce):
-    """The seed of the order of the brief's items: 52 bits of an HMAC of the nonce under the salt. Without the salt the nonce says nothing of it."""
     return int.from_bytes(hmac.new(salt, b"seed\0" + nonce.encode("ascii"), hashlib.sha256).digest()[:8], "big") & ((1 << 52) - 1)
 
 
 def entries_of(files, rbase, spec, seed):
-    """The items of the brief in their order: the anchors of the rubric (by file name) and the candidate, shuffled by the seed, named item-1, item-2 ...
-    The same files, spec and seed give the same entries: judge makes them, judge-record makes them again."""
+    """The same files, spec and seed give the same entries: judge makes them, judge-record makes them again."""
     entries = []
     for rel in sorted(r for r in files if r.startswith(rbase + "anchors/")):
         a, _ = M.load_json(files[rel][0], rel)
@@ -146,13 +113,12 @@ def entries_of(files, rbase, spec, seed):
 
 
 def commitment(salt, seed, entries):
-    """The commitment to the key of the brief: an HMAC under the salt of the seed and the entries (ids, roles, files, expected verdicts, items)."""
     text = json.dumps({"seed": seed, "items": entries}, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
     return hmac.new(salt, text.encode("utf-8"), hashlib.sha256).hexdigest()
 
 
 def make_dirs(path):
-    """path and its parents up to the state, mode 700; a link in the place of one is refused (OSError)."""
+    """Mode 700; OSError for a link in the place of a directory."""
     import history as H
     parts, p = [], path
     while os.path.islink(p) or not os.path.isdir(p):
@@ -168,7 +134,7 @@ def make_dirs(path):
 
 
 def write_private(path, text):
-    """text into path (mode 600, never over a file), by a temporary file beside it and a link: a file already there stays."""
+    """Mode 600, by a link: a file already there stays (OSError)."""
     make_dirs(os.path.dirname(path))
     fd, tmp = tempfile.mkstemp(prefix=".tmp.", dir=os.path.dirname(path))
     try:
@@ -182,7 +148,7 @@ def write_private(path, text):
 
 
 def read_small(path, limit, what):
-    """The bytes of a regular file of one name at path, opened without following a link, at most limit bytes; OSError with the reason."""
+    """Opened without following a link, at most limit bytes; OSError with the reason."""
     import packs_manifest as PM
     d, n = os.path.split(path)
     dfd = os.open(d or ".", PM.DIR_FLAGS)
@@ -201,7 +167,7 @@ def read_small(path, limit, what):
 
 
 class Damaged(Exception):
-    """The judge log holds a line that is not a valid record: [(line number, the reason)]. A damaged log is reported, never read in part."""
+    """The judge log holds a line that is not a valid record: [(line number, the reason)]. It is reported, never read in part."""
 
     def __init__(self, lines):
         Exception.__init__(self, "line %d: %s" % lines[0])
@@ -213,7 +179,6 @@ class Damaged(Exception):
 
 
 def read_log():
-    """The records of the judge log, in file order; no file is no record. Damaged when a line is not a valid record."""
     import history as H
     try:
         fd = os.open(log_path(), os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
@@ -227,9 +192,7 @@ def read_log():
 
 
 def row_problem(raw):
-    """None when the line raw (bytes) is a record the writer could have written: its registry file's schema (lib/kinds/qargi-medium-judge.json:
-    accepted is false, judged is pass, block or uncalibrated, every field of its type) and the invariants of a record, which the schema cannot say.
-    Else the reason."""
+    """None when the line is a record the writer could have written: the schema of its registry file and the invariants the schema cannot say. Else the reason."""
     import jsonkind as K
     try:
         text = raw.decode("utf-8")
@@ -252,8 +215,6 @@ def row_problem(raw):
 
 
 def parse_log(data):
-    """The records of the log's bytes, in file order; Damaged when any line that is not blank is not a valid record (row_problem): a partial or changed
-    line is never shown as a result, and never stands for a run in the check that records a run once."""
     out, bad = [], []
     for n, raw in enumerate(data.split(b"\n"), 1):
         if not raw.strip():
@@ -269,7 +230,7 @@ def parse_log(data):
 
 
 def check_record(rec):
-    """The text of the record, checked against its registry file (lib/kinds/qargi-medium-judge.json); a record that fails it is a defect of qargi."""
+    """Checked against lib/kinds/qargi-medium-judge.json: a record that fails it is a defect of qargi."""
     import jsonkind as K
     text = json.dumps(rec, sort_keys=True, ensure_ascii=True, separators=(",", ":"), allow_nan=False)
     found = K.validate(K.registry_path(KIND), text)
@@ -279,8 +240,7 @@ def check_record(rec):
 
 
 def append_record(rec):
-    """Appends the record to the judge log: one write on a descriptor opened with O_APPEND under an flock, fsynced. A run already in the log is not
-    written again (False). A damaged log (Damaged) gets nothing."""
+    """One write under an flock, fsynced. False when the run is in the log already; Damaged writes nothing."""
     import fcntl
     import history as H
     text = check_record(rec)
@@ -300,10 +260,7 @@ def append_record(rec):
     return True
 
 
-# ---------------------------------------------------------------------------------------------------------------------------- the brief
-
 def tree_hash(files, prefix):
-    """The sha256 of the files of the pack under prefix: one line `path NUL sha256` per file, sorted by path."""
     h = hashlib.sha256()
     for rel in sorted(r for r in files if r.startswith(prefix)):
         h.update(rel.encode("utf-8") + b"\0" + hashlib.sha256(files[rel][0]).hexdigest().encode("ascii") + b"\n")
@@ -311,7 +268,6 @@ def tree_hash(files, prefix):
 
 
 def brief_text(rubric_id, judge, rubric, prompt, items):
-    """The task the judge gets: the rubric, the judge prompt, the items under their neutral ids and the closed answer schema."""
     lo, hi = judge["scale"]
     crit = judge["criteria"]
     example = {"items": [{"id": items[0][0], "scores": {c: hi for c in crit}, "verdict": "pass", "evidence": []}]}
@@ -352,10 +308,7 @@ def brief_text(rubric_id, judge, rubric, prompt, items):
     return "\n".join(out) + "\n"
 
 
-# ---------------------------------------------------------------------------------------------------------------------------- the project
-
 def project_of(repo):
-    """(name, answers) of the stored project whose repo.path is repo, or (None, None)."""
     import paths
     d = os.path.join(paths.conf(), "projects")
     try:
@@ -378,7 +331,6 @@ def project_of(repo):
 
 
 def default_base(answers):
-    """The base of a judge's run: the project's review base (roles.review.base), else its first long-lived branch, else None."""
     roles = answers.get("roles") if isinstance(answers.get("roles"), dict) else {}
     rv = roles.get("review") if isinstance(roles.get("review"), dict) else {}
     if isinstance(rv.get("base"), str) and rv["base"]:
@@ -388,7 +340,6 @@ def default_base(answers):
 
 
 def own_runtime(answers):
-    """The project's runtime on the local surface (models.provider, a name or {local: name}), or None."""
     p = (answers.get("models") or {}).get("provider") if isinstance(answers.get("models"), dict) else None
     if isinstance(p, dict):
         p = p.get("local")
@@ -396,7 +347,6 @@ def own_runtime(answers):
 
 
 def registry_line(run):
-    """The last line of the lead's registry of runs (STATE/local-runs.jsonl) for the run directory run, or {}."""
     import paths
     out = {}
     try:
@@ -417,9 +367,7 @@ BOUND_FIELDS = ("lifecycle", "run", "slug", "ability", "profile", "base", "start
 
 
 def binding_of(run):
-    """What binds a judge's record to the run prepared for it, read from the lead's own records (never the run directory's): the run's lifecycle
-    identity (unique to one prepare), the sha256 of its prepared request (null for a run without one), the sha256 of the fields of its registry line
-    that prepare writes and nothing later changes, and its class, role and profile. Raises the lifecycle's refusal (attempts.Refuse) or OSError."""
+    """Read from the lead's own records, never the run directory's. Raises attempts.Refuse or OSError."""
     import attempts as A
     st = A.Store(run)
     row = st.authority()
@@ -433,8 +381,7 @@ def binding_of(run):
 
 
 def collected_report(run):
-    """(the report of the run's current saved generation, None) or (None, the reason): the report a passing `qargi local verify` saved into the
-    lead's state, read under the run's lifecycle lock, never RUN/out/report.md, which the run can still write."""
+    """(report, None) or (None, the reason): the copy `qargi local verify` saved, never RUN/out/report.md, which the run can still write."""
     import fcntl
     import attempts as A
     st = A.Store(run)
@@ -467,7 +414,6 @@ def collected_report(run):
 
 
 def leaf_paths(x, prefix=""):
-    """The field paths of a parsed spec that hold a value (names joined by dots, [] for the items of an array), each once, in order."""
     out = []
     if isinstance(x, dict):
         for k, v in x.items():
@@ -481,7 +427,7 @@ def leaf_paths(x, prefix=""):
 
 
 def outside_egress(spec, declared):
-    """The fields of the spec that the medium's egress.judge does not let reach a hosted judge: a declared path covers itself and every path below it."""
+    """The fields that egress.judge does not let reach a hosted judge: a declared path covers itself and every path below it."""
     return [p for p in leaf_paths(spec) if not any(p == d or p.startswith(d + ".") or p.startswith(d + "[]") for d in declared)]
 
 
@@ -495,8 +441,6 @@ def independence(judge_family, producer_family):
         return "unknown"
     return "same-family" if judge_family == producer_family else "different-family"
 
-
-# ---------------------------------------------------------------------------------------------------------------------------- judge
 
 USAGE_JUDGE = "usage: qargi medium judge NAME SPEC_FILE --rubric ID --scratch DIR [--profile P] [--repo DIR] [--base BRANCH] [--producer RUNTIME]"
 
@@ -556,7 +500,6 @@ def cmd_judge(args):
         if judge is None:
             say("%s: the medium %s has no judge of rubric %s (qargi medium show %s lists its judges)" % (verb, name, rubric_id, name))
             return 1
-        # the schema step of `medium check`: a spec the schema refuses is never judged
         spec, why = M.load_json(raw, "the spec")
         problems = [("", why)] if why else []
         if not why:
@@ -566,15 +509,13 @@ def cmd_judge(args):
                 sys.stderr.write(M.esc("  %s: %s" % (w or "the spec", t)) + "\n")
             say("%s: the spec does not match the spec.schema.json of %s, so it is not judged (qargi medium check %s SPEC_FILE); nothing was prepared" % (verb, name, name))
             return 1
-        # egress: the brief holds the whole candidate, and the judge's runtime sends it to a hosted model (no runtime qargi dispatches to declares a
-        # model on the machine), so every field of the candidate must be one the medium lets reach a judge; nothing is redacted
+        # the judge's runtime sends the whole candidate to a hosted model, so every field must be one the medium lets reach a judge; nothing is redacted
         outside = outside_egress(spec, m["egress"].get("judge") or [])
         if outside:
             say("%s: the candidate holds %s, which the medium %s does not let reach a hosted judge (egress.judge: %s); the brief would send the whole "
                 "candidate, and qargi redacts nothing" % (verb, ", ".join(outside[:6]) + (" and %d more" % (len(outside) - 6) if len(outside) > 6 else ""),
                                                           name, ", ".join(m["egress"].get("judge") or []) or "none"))
             return refusal.refuse("medium-egress", [("verb", verb), ("name", name), ("field", outside[0])])
-        # the repository of the run: a read-only run is prepared from a stored project's repository, as any review
         repo = opts.get("--repo")
         if repo is None:
             r = subprocess.run(["git", "rev-parse", "--show-toplevel"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL)
@@ -594,7 +535,6 @@ def cmd_judge(args):
         except OSError as e:
             say("%s: the judge salt cannot be made or read (%s); nothing was prepared" % (verb, e.strerror or e))
             return 1
-        # the items: the anchors and the candidate, shuffled by a seed that only the salt and the nonce give, under neutral ids
         rbase = "rubrics/%s/" % rubric_id
         rubric = files[rbase + "rubric.md"][0].decode("utf-8")
         prompt_raw = files[rbase + "judge-prompt.md"][0]
@@ -606,7 +546,7 @@ def cmd_judge(args):
         with open(brief_file, "w", encoding="utf-8") as f:
             f.write(brief)
         slug = "judge-%s-%s" % (rubric_id[:26].rstrip("-"), secrets.token_hex(3))
-        # the script and not bin/qargi, as qargi feature review does: the owner's rule always_ask is about the verb the lead runs, and that one was judged
+        # the script and not bin/qargi: the owner's rule always_ask is about the verb the lead runs, and that one was judged
         cmd = [os.path.join(HERE, "local.sh"), "prepare", "--repo", repo, "--base", base, "--slug", slug,
                "--scratch", scratch, "--role", "review", "--task-file", brief_file, "--done", DONE]
         if "--profile" in opts:
@@ -631,14 +571,14 @@ def cmd_judge(args):
         reg = registry_line(run)
         try:
             bound = binding_of(run)
-        except Exception as e:  # noqa: BLE001  the lifecycle's refusal, or a record it cannot read: the run is not one a record can bind to
+        except Exception as e:  # the lifecycle's refusal, or a record it cannot read: no record can bind to the run
             say("%s: the lead's record of the prepared run %s cannot be read (%s); it cannot be recorded: remove it with qargi local clean %s --discard"
                 % (verb, run, str(e)[:300], run))
             return 1
         runtime = reg.get("runtime") if isinstance(reg.get("runtime"), str) else own_runtime(answers)
         model = kv.get("MODEL") or (reg.get("model") if isinstance(reg.get("model"), str) else None)
         producer = opts.get("--producer")
-        # what is kept while the judge works: the pins, the nonce, the candidate's text and the commitment to the key; never the seed or which id is which
+        # never the seed or which id is which
         key = {"schema": 2, "run": run, "run_name": os.path.basename(run), "project": project, "time": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
                "medium": {"name": m["name"], "version": m["version"], "content": have},
                "rubric": {"id": rubric_id, "sha256": tree_hash(files, rbase), "prompt_sha256": hashlib.sha256(prompt_raw).hexdigest(),
@@ -670,15 +610,12 @@ def cmd_judge(args):
         shutil.rmtree(work, ignore_errors=True)
 
 
-# ---------------------------------------------------------------------------------------------------------------------------- judge-record
-
 def norm(text):
-    """The one normalisation of a quote and of the item's texts: Unicode NFC. No space is collapsed or trimmed, so a quote is the item's characters."""
+    """NFC only: no space is collapsed or trimmed, so a quote is the item's characters."""
     return unicodedata.normalize("NFC", text)
 
 
 def texts_of(x):
-    """Every string value of a parsed item, in order."""
     if isinstance(x, dict):
         return [t for v in x.values() for t in texts_of(v)]
     if isinstance(x, list):
@@ -687,9 +624,7 @@ def texts_of(x):
 
 
 def fenced_blocks(text):
-    """[(info word, the lines inside)] of every fenced block of the text, as a Markdown reader renders them: an opening line of three or more backticks
-    or tildes (indented at most three spaces; the info string of a backtick fence holds no backtick), closed by a line of the same character at least
-    as long with nothing after it. A block left open runs to the end of the text (its info word is then None)."""
+    """[(info word, the lines inside)] as a Markdown reader renders them; a block left open has the info word None."""
     out, cur, char, size, info = [], None, None, 0, None
     for line in text.split("\n"):
         line = line.rstrip("\r")
@@ -712,8 +647,7 @@ def fenced_blocks(text):
 
 
 def extract(report):
-    """The one JSON document of the report: the text of its one fenced block, which is marked json. Refused otherwise: a report that a Markdown reader
-    shows with more than one fenced block, of either fence style and any fence length, has no one answer."""
+    """The report's one fenced block, marked json. Refused otherwise: a report that shows more than one, of either style, has no one answer."""
     try:
         text = report.decode("utf-8")
     except UnicodeDecodeError:
@@ -731,7 +665,7 @@ def extract(report):
 
 
 def closed(doc, key):
-    """{id: answer item} of an answer that keeps every rule of the closed schema; Refused at the first rule it breaks."""
+    """{id: answer item}; Refused at the first rule it breaks."""
     rb = key["rubric"]
     lo, hi = rb["scale"]
     crit = rb["criteria"]
@@ -809,9 +743,7 @@ def state_line(rec):
 
 
 def rebuild(pend, salt):
-    """(the key of the brief, None), rebuilt from the pending file pend: the seed from its nonce and the salt, the anchors from a private copy of the
-    medium as it is in the library, which must still be the pinned approved content, and the candidate from the text kept. The key counts only when
-    its commitment is the one made at judge: (None, the reason) otherwise, as when the pack moved since or the pending file was changed."""
+    """(key, None) or (None, the reason). It counts only when its commitment is the one made at judge: the pack may have moved, or the pending file changed."""
     try:
         name, rubric_id = pend["medium"]["name"], pend["rubric"]["id"]
         text, nonce = pend["candidate_text"], pend["nonce"]
@@ -885,10 +817,9 @@ def cmd_record(args):
     if why:
         say("%s: the key of the brief of %s cannot be rebuilt: %s; nothing was recorded" % (verb, run, why))
         return 1
-    # the run is the one prepared for this brief, a read-only review of the pinned profile, and its report is the output local verify saved
     try:
         bound = binding_of(run)
-    except Exception as e:  # noqa: BLE001  the lifecycle's refusal, or a record it cannot read
+    except Exception as e:  # the lifecycle's refusal, or a record it cannot read
         say("%s: the lead's record of the run %s cannot be read (%s); nothing was recorded" % (verb, run, str(e)[:300]))
         return 1
     want = pend.get("binding") if isinstance(pend.get("binding"), dict) else {}
@@ -962,8 +893,6 @@ def cmd_record(args):
     print("a judge is advice: it may block an item and never accepts one; acceptance is the owner's")
     return 0
 
-
-# ---------------------------------------------------------------------------------------------------------------------------- judged
 
 def cmd_judged(args):
     if not 1 <= len(args) <= 2 or any(a.startswith("-") for a in args):

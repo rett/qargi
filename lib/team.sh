@@ -1,11 +1,6 @@
 #!/usr/bin/env bash
-# Teams: a lead and the role agents it coordinates on one task (opt-in; see the qargi-team skill).
-#   team.sh brief PROJECT TEAM --task TEXT --done CMD [--base BRANCH] [--write-done CMD] [--review-done CMD]
-#       prints the TEAM brief for the lead (a cloud lead session or this session acting as lead)
-#   team.sh check RUN_DIR
-#   team.sh contract
-#       prints the lead's contract (the procedure of any lead: this session, a cloud lead, or one started in the console)
-#       checks a collected team run: every member's output with the patch/report checker, and the lead's team.json
+# Teams: a lead and its role agents on one task (the qargi-team skill).
+# team.sh brief PROJECT TEAM --task TEXT --done CMD [...] | check RUN_DIR | contract
 . "$(dirname "$0")/lib.sh"
 
 here=$(dirname "$(readlink -f "$0")")
@@ -34,12 +29,10 @@ brief() {
     [ -n "$build_base" ] && [ "$build_base" != "@dispatcher" ] || die "the builder's base is @dispatcher: give --base BRANCH"
     base=$build_base
   fi
-  # where a hosted member keeps its output and its clone is the cloud runtime's to say (notes of its definition), not the core's
   local outd clnd
   outd=$(cloud_note "$project" output-dir) && clnd=$(cloud_note "$project" clone-dir) \
     || die "the brief needs the cloud runtime of project $project to name its output-dir and clone-dir (notes of its definition)"
-  # the review member's DONE is what `qargi review check` requires of a report-only run, in plain tools (a hosted member has no qargi): the report has a Findings
-  # heading and its last non-empty line is `verdict: accept` or `verdict: revise`, and the manifest beside it (same prefix) is a JSON file
+  # what `qargi review check` requires of a report-only run, in plain tools: a hosted member has no qargi
   local rrep="$outd/review--report.md" rman="$outd/review--manifest.json" rdone
   rdone="test -s $rrep && grep -qiE '^#+ *findings' $rrep && grep -v '^[[:space:]]*\$' $rrep | tail -n 1 | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*\$//' | grep -qxE 'verdict: (accept|revise)' && test -s $rman && python3 -m json.tool $rman >/dev/null"
   printf 'TEAM: %s\nTASK: %s\n' "$team" "$task"
@@ -66,12 +59,12 @@ check() {
     r=$(basename "$d")
     [ "$r" != lead ] || continue
     echo "== $r"
-    # a team run is in no registry line, so no `qargi review widen` record counts: QARGI_SCOPE_WIDENED is set empty, never inherited from the caller
+    # a team run is in no registry line, so no `qargi review widen` record counts: never inherited from the caller
     QARGI_SCOPE_WIDENED='' python3 -I "$here/review_check.py" "$d" --allow-empty --lead || rc=1
   done
   if [ -f "$dir/lead/team.json" ]; then
     tj=$dir/lead/team.json
-    v=$(jq -r '.verdict // .final_verdict // ""' "$tj" 2>/dev/null)   # the lead's own spelling is accepted: verdict or final_verdict
+    v=$(jq -r '.verdict // .final_verdict // ""' "$tj" 2>/dev/null)
     jq -e '.team and .members' "$tj" >/dev/null 2>&1 && [ -n "$v" ] \
       && echo "== lead: team $(jq -r .team "$tj"), verdict $v, status $(jq -r '.status // "?"' "$tj"), rounds $(jq -r '.rounds // "?"' "$tj")" \
       || { echo "FAIL lead/team.json lacks team, members or verdict"; rc=1; }

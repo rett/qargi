@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
-# What the owner's words cover in the finish in two halves (lib/finish_request.sh, fr_gate): the failed conditions that a plan showed, never the next state, a condition that nobody could
-# check, or a request after a drop that failed. Offline, scratch homes only. Run: tests/test_finish_request_words.sh
+# What the owner's words cover in the finish in two halves (lib/finish_request.sh, fr_gate). Run: tests/test_finish_request_words.sh
 # shellcheck disable=SC2034,SC2154  # shares its variables with the files sourced below
 set -u
 cd "$(dirname "$0")/.." || exit 1

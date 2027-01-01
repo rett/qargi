@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
-"""SECURITY.md: its five parts and its times, its links, and that each line of "What counts" names a promise a test checks. A new line
-needs an entry in PROOF, so the list cannot grow past what is tested. Offline. Run: python3 tests/test_security_policy.py"""
-import hermetic  # noqa: F401  (first: scrubs the caller's environment)
+"""SECURITY.md: each line of "What counts" names a promise in PROOF that a test checks. Run: python3 tests/test_security_policy.py"""
+import hermetic  # first: scrubs the caller's environment
 import os, re, subprocess, unittest
 
 import test_docs_links as D
@@ -9,7 +8,7 @@ import test_docs_links as D
 ROOT = D.ROOT
 PAGE = os.path.join(ROOT, "SECURITY.md")
 
-# the start of each line -> (test file, a case or words of it that check the promise)
+# line start -> (test file, a case or words of it that check the promise)
 PROOF = {
     "A way for an agent working on a task": [("tests/test_member_sandbox.py", '".ssh"'),
                                              ("tests/test_guard.py", "test_the_key_the_journals_and_the_held_chains_are_never_read")],

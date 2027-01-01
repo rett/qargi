@@ -1,15 +1,5 @@
 #!/usr/bin/env bash
-# qargi generator: the generator pack format (a media service described as data), its one validator (lib/generator.py lint) and the read-only verbs
-# list, show and lint. The tool is copied to a temporary directory (copy_tool) with the generators it ships. Covers: both shipped packs lint ok and
-# say what the reports found (units, estimated prices with their date, rights decision with conditions, terms with address and date), each refusal of the
-# validator (an unknown field at every level, a value that looks like a secret, a source without its date, a cap or an acceptance a pack gives itself, a host that
-# is no exact hostname, a unit the formula does not fit, a decision its terms do not support, a record without the plan tier, an extra or executable file),
-# show printing the price table as an estimate, the guard allowing the read verbs and refusing every other generator verb, no change of state from
-# the read verbs, and the seed plan, apply and library holding the kind. Schema 2 and the broker rules generator-rules/1: the two fixtures of the render broker's
-# draft (tests/fixtures/media/generator-rules: the supported one passes, the unsupported one is refused with PACK_UNSUPPORTED), a negative case for each semantic
-# check of the rules, a pack at schema 1 refused, a pack without rules passing with a note, and the shipped FLUX pack stating the fixture's rules.
-# Offline, hermetic: no call is made and no credential is read.
-# Run: bash tests/test_generator.sh
+# The generator pack format, its validator (lib/generator.py lint) and the read-only verbs; offline, no credential read. Run: bash tests/test_generator.sh
 set -u
 cd "$(dirname "$0")/.." || exit 1
 ROOT=$PWD
@@ -19,9 +9,8 @@ T=$(mktemp -d); fail=0
 trap 'rm -rf "$T" "$HERMETIC"' EXIT
 # shellcheck source=fixtures.sh
 . tests/fixtures.sh
-cd "$T" || exit 1   # not below the checkout: when that is a member's run directory, the verbs that are the lead's refuse
+cd "$T" || exit 1   # not below the checkout: in a member's run directory the lead's verbs refuse
 
-# The tool under test: a copy of the tool with the generators it ships, so the seed and the library are those of a real install.
 copy_tool "$ROOT" "$T/tool"
 DA=$T/tool/bin/qargi
 SH=$ROOT/packs/generators
@@ -32,7 +21,6 @@ shown() { echo "$OUT" | head -12 | sed 's/^/       | /'; }
 snap() { (cd "$T" && find c s -printf '%p %s %m %T@\n' | LC_ALL=C sort && find c s -type f -exec sha256sum {} + | LC_ALL=C sort); }
 NAMES="flux-3-1 gpt-image-2-6-flare"
 
-# --- 1. the shipped packs and the schema
 for n in $NAMES; do
   run "$DA" generator lint "$SH/$n"
   { [ "$RC" = 0 ] && has '^generator lint: ok$'; } && ok "the shipped generator $n lints ok" || { no "lint of $n (rc=$RC)"; shown; }
@@ -63,7 +51,6 @@ for n in $NAMES; do
     && ok "$n is a directory of generator.json alone, named as its directory" || no "layout of $n"
 done
 
-# --- 2. seeding: a generator is a pack of the library like a skill, planned, approved by content hash and stored under generators/
 fresh
 run "$DA" packs seed
 { [ "$RC" = 0 ] && has '^add +generator flux-3-1 \(content [0-9a-f]{16}\)  compatible_providers any' && has '^add +generator gpt-image-2-6-flare \(content [0-9a-f]{16}\)' \
@@ -87,13 +74,12 @@ run "$DA" packs seed --install
   && [ "$(jq -r '.packs[] | select(.kind=="generator") | .name' "$ROOT/packs/baseline.json" | sort)" = "$(ls "$SH" | sort)" ] \
   && [ -z "$(for f in "$LIB"/generators/*/.pack.json; do jq -e '.compatible_providers == ["any"]' "$f" >/dev/null || echo bad; done)" ]; } \
   && ok "the baseline lists exactly the generators of packs/generators, and the library holds each of them" || no "baseline and library differ"
-# a name is unique across the kinds of pack
+
 jq '.packs += [{"kind":"skill","name":"flux-3-1","propose":"a name in use","compatible_providers":["any"]}]' "$ROOT/packs/baseline.json" > "$T/tool/packs/baseline.json"
 fresh; run "$DA" packs seed
 { [ "$RC" = 1 ] && has 'names the pack flux-3-1 more than once'; } && ok "a skill and a generator of one name are refused before anything is planned" || { no "duplicate name (rc=$RC)"; shown; }
 cp "$ROOT/packs/baseline.json" "$T/tool/packs/baseline.json"
 
-# --- 3. the read verbs
 fresh; "$DA" packs seed --install >/dev/null 2>&1
 run "$DA" generator list
 { [ "$RC" = 0 ] && has '^flux-3-1 +1\.0\.0 +image +image +conditional +approved +FLUX 3\.1 Quality' && has '^gpt-image-2-6-flare +1\.0\.0 +image +token +go +approved '; } \
@@ -125,9 +111,8 @@ run "$DA" generator --help
 run "$DA" generator show --help
 { [ "$RC" = 0 ] && has 'qargi generator show NAME' && has 'estimate'; } && ok "qargi generator show --help says the price table is an estimate" || { no "generator show --help (rc=$RC)"; shown; }
 
-# --- 4. the validator: a valid pack, and each refusal
 case_n=0
-refused() { # rule what edit...: a copy of the flux pack, changed by the edit (run in the copy), breaks RULE and is refused
+refused() {
   local rule=$1 what=$2; shift 2
   case_n=$((case_n + 1)); local d=$T/lint$case_n/flux-3-1
   rm -rf "$T/lint$case_n"; mkdir -p "$T/lint$case_n"; cp -r "$SH/flux-3-1" "$d"
@@ -137,7 +122,7 @@ refused() { # rule what edit...: a copy of the flux pack, changed by the edit (r
     && ok "refused: $what ($rule)" || { no "not refused as $rule: $what (rc=$RC)"; shown; }
 }
 gj() { jq "$1" generator.json > g.tmp && mv g.tmp generator.json; }
-# an unknown field, at every level
+
 refused schema "an unknown field at the top" "gj '.extra = 1'"
 refused schema "an unknown field inside service" "gj '.service.extra = 1'"
 refused schema "an unknown field inside a model" "gj '.models[0].extra = 1'"
@@ -149,7 +134,7 @@ refused schema "an unknown field inside a term" "gj '.terms.commercial_use.extra
 refused schema "an unknown field inside a source" "gj '.terms.opt_out.sources[0].extra = 1'"
 refused schema "an unknown field inside the egress" "gj '.egress.extra = 1'"
 refused schema "a field missing" "gj 'del(.provenance)'"
-# a value that looks like a secret, and a key that names a credential
+
 KEY=sk-ant-; KEY+=api03-abcdefghijklmnopqrstuvwxyz   # in two parts: tests/test_tree_clean.py refuses the start of a key in a file
 refused credential-field "a credential reference that holds a secret" "gj '.credential.credential_ref = \"$KEY\"'"
 refused credential-field "a credential reference that holds the key of a service" "gj '.credential.credential_ref = \"sk-proj-abcdefghijklmnopqrstuvwxyz1234\"'"
@@ -161,7 +146,7 @@ refused credential-field "a token field of the secret kind" "gj '.service.access
 refused credential-field "a password field" "gj '.service.password = \"x\"'"
 refused credential-field "a credential_ref outside credential" "gj '.service.credential_ref = \"bfl\"'"
 refused schema "a credential reference that is no name" "gj '.credential.credential_ref = \"BFL key with spaces\"'"
-# a generator never sets a cap or accepts an output
+
 refused own-cap "a cap field" "gj '.limits.cap = 100'"
 refused own-cap "a max_units field" "gj '.units.max_units = 100'"
 refused own-cap "a budget field" "gj '.budget = 5'"
@@ -170,7 +155,7 @@ refused own-cap "a cents field" "gj '.price_table.max_cents = 100'"
 refused own-acceptance "an auto_accept field" "gj '.auto_accept = true'"
 refused own-acceptance "an acceptance field" "gj '.rights_decision.acceptance = \"owner\"'"
 refused own-acceptance "an approved field" "gj '.approved = true'"
-# a source without its date, or with a place that carries a key
+
 refused schema "a model source without its date" "gj 'del(.models[0].source.accessed)'"
 refused schema "the price table source without its date" "gj 'del(.price_table.source.accessed)'"
 refused schema "a term source without its date" "gj 'del(.terms.training_licence.sources[0].accessed)'"
@@ -181,14 +166,14 @@ refused schema "a price table without its date" "gj 'del(.price_table.as_of)'"
 refused schema "a source address with a query" "gj '.price_table.source.url = \"https://bfl.ai/pricing?key=abc\"'"
 refused schema "a source address that is not https" "gj '.price_table.source.url = \"http://bfl.ai/pricing\"'"
 refused schema "a price table that is not an estimate" "gj '.price_table.estimate_only = false'"
-# hosts are exact hostnames
+
 refused schema "a host with a scheme" "gj '.service.hosts = [\"https://api.bfl.ai\"]'"
 refused schema "a host with a wildcard" "gj '.service.hosts = [\"*.bfl.ai\"]'"
 refused schema "a host with a port" "gj '.service.hosts = [\"api.bfl.ai:443\"]'"
 refused schema "a host that is an address" "gj '.service.hosts = [\"127.0.0.1\"]'"
 refused schema "a host with a path" "gj '.service.hosts = [\"api.bfl.ai/v1\"]'"
 refused schema "no host" "gj '.service.hosts = []'"
-# the units, the worst case and the price table agree
+
 refused units "an enforced unit the modality does not have" "gj '.modality = \"audio\"'"
 refused units "an enforced unit its formula does not compute" "gj '.units.enforced = \"token\"'"
 refused units "a formula without the field that bounds it" "gj 'del(.units.worst_case.images_per_request)'"
@@ -197,14 +182,14 @@ refused price-table "a formula whose price is missing" "gj '.price_table.list_pr
 refused price-table "a price named twice" "gj '.price_table.list_prices += [.price_table.list_prices[0]]'"
 refused price-table "a promotion that ended before the table was read" "gj '.price_table.promotions[0].ends = \"2026-01-01\"'"
 refused schema "a price that is not a decimal text" "gj '.price_table.list_prices[0].amount = 0.03'"
-# the rights decision agrees with the terms, and each item records what a sale needs
+
 refused rights-decision "a conditional decision without conditions" "gj '.rights_decision.conditions = []'"
 refused rights-decision "a decision of go on terms that forbid commercial use" "gj '.rights_decision.decision = \"go\" | .terms.commercial_use.allowed = \"no\"'"
 refused rights-decision "terms that forbid commercial use under a decision other than no-go" "gj '.terms.commercial_use.allowed = \"no\"'"
 refused schema "a decision that is no decision" "gj '.rights_decision.decision = \"maybe\"'"
 refused record "an item that does not record the plan tier" "gj '.record_per_item -= [\"plan_tier\"]'"
 refused record "an item that does not record when the terms were read" "gj '.record_per_item -= [\"terms_accessed\"]'"
-# the pack
+
 refused name "a name that is not the pack's" "gj '.name = \"other\"'"
 refused layout "a file beside generator.json" "printf 'x' > README.md"
 refused undeclared-exec "an executable generator.json" "chmod 755 generator.json"
@@ -213,10 +198,9 @@ refused plain-text "a bidi control in a text (escaped in the file)" "gj '.descri
 refused plain-text "a zero width character in a note" "gj '.service.notes = [\"a\\u200bb\"]'"
 refused schema "a file that is not JSON" "printf 'not json' > generator.json"
 
-# the one reference by name is allowed where the schema puts it, and a price or a token count is no secret and no cap: the shipped packs hold both
 jq -e '.credential.credential_ref and (.units.worst_case.max_output_tokens // 1) and (.price_table.list_prices | length > 0)' "$SH/gpt-image-2-6-flare/generator.json" >/dev/null \
   && ok "the shipped token-priced pack holds a credential reference, prices and max_output_tokens, and none is refused" || no "shipped pack fields"
-# a refused finding never quotes the secret
+
 d=$T/lintsecret/flux-3-1; rm -rf "$T/lintsecret"; mkdir -p "$T/lintsecret"; cp -r "$SH/flux-3-1" "$d"
 (cd "$d" && gj ".credential.credential_ref = \"$KEY\"")
 run "$DA" generator lint "$d"
@@ -231,7 +215,6 @@ run "$DA" generator lint "$SH/flux-3-1" --name other
 run "$DA" generator lint
 [ "$RC" = 2 ] && ok "lint without a directory is a usage error" || { no "lint without DIR (rc=$RC)"; shown; }
 
-# --- 5. a pack that breaks a rule shows no field, in list and show; one that moved from its approval is drift
 fresh; "$DA" packs seed --install >/dev/null 2>&1
 jq ".credential.credential_ref = \"$KEY\"" "$LIB/generators/flux-3-1/generator.json" > "$T/g.tmp" && cp "$T/g.tmp" "$LIB/generators/flux-3-1/generator.json"
 run "$DA" generator list
@@ -246,7 +229,6 @@ run "$DA" generator list
 run "$DA" packs seed
 { [ "$RC" = 0 ] && has '^kept +generator flux-3-1: edited in your library'; } && ok "a seed plan keeps a generator the user edited" || { no "seed of an edited generator (rc=$RC)"; shown; }
 
-# --- 6. the read verbs change nothing, also in a member's run; the guard allows them and refuses every other generator verb
 fresh; "$DA" packs seed --install >/dev/null 2>&1
 before=$(snap)
 for who in lead member; do
@@ -274,7 +256,6 @@ g=1; for c in "qargi generator import ./flux" "qargi generator seal flux-3-1" "q
 [ "$g" = 1 ] && ok "the guard refuses every other generator verb, a built one, and packs seed, by name or through lib/generator.py"
 guard "printf x > $LIB/generators/flux-3-1/generator.json" && no "the guard allowed a write into a library generator" || ok "the guard refuses a write into a generator of the library"
 
-# --- 7. the broker rules generator-rules/1 (schema 2): the fixtures of the render broker's draft, each semantic check, and the packs that carry them
 FX=$ROOT/tests/fixtures/media/generator-rules
 python3 -I - "$ROOT/lib" "$FX" "$SH" <<'PY' >"$T/rules.out" 2>&1; rc=$?
 import copy, json, os, sys
@@ -452,7 +433,6 @@ while IFS= read -r line; do case $line in PASS\ *) ok "${line#PASS }";; FAIL\ *)
 [ "$rc" = 0 ] || no "the broker rules check ended with an error (rc=$rc)"
 [ "$(grep -c '^PASS refused as PACK_UNSUPPORTED' "$T/rules.out")" -ge 70 ] && ok "every semantic check of the rules has its negative case" || no "fewer than 70 negative cases ran"
 
-# the lint of whole packs: schema 1 is retired, an unknown rule is PACK_UNSUPPORTED, and a pack without rules passes with a note
 refused schema "a pack at schema 1" "gj '.schema = 1'"
 has 'schema 1 is retired: move the pack to schema 2' && ok "a pack at schema 1 is told to move to schema 2" || { no "the schema 1 message"; shown; }
 refused schema "an unknown schema number" "gj '.schema = 3'"
@@ -480,7 +460,7 @@ refused rules "an unknown field in a request field" "gj '.request.fields.seed.ex
 refused rules "an unknown field in a usage field" "gj '.usage.fields[0].extra = 1'"
 refused rules "an unknown field in a zero-charge rule" "gj '.zero_charge.rules[0].extra = 1'"
 refused rules "an unknown field in a transport step" "gj '.transport.fetch.extra = 1'"
-# the header that carries the credential is a name the pack may hold, and no value
+
 refused credential-field "a credential in the transport" "gj '.transport.submit.api_key = \"x\"'"
 refused credential-field "a secret where the header name goes" "gj '.transport.submit.auth_header = \"sk-proj-abcdefghijklmnopqrstuvwxyz1234\"'"
 
@@ -500,7 +480,6 @@ run "$DA" generator lint "$d"
 { [ "$RC" = 1 ] && has '\[rules\].* zero_charge belongs to the broker rules' && has '^generator lint: fail'; } \
   && ok "a pack without rules that carries a rule field is refused" || { no "a rule field in a pack without rules (rc=$RC)"; shown; }
 
-# show says what the pack states for the broker, or that it states none
 fresh; "$DA" packs seed --install >/dev/null 2>&1
 run "$DA" generator show flux-3-1
 { [ "$RC" = 0 ] && has '^broker rules: generator-rules/1 \(the pack carries no qualification state' && has 'request json-object/1: .*num_images integer' && has 'reference_images references \(optional\) up to 10' \

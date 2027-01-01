@@ -29,7 +29,7 @@ checks and invalid records. R105 to R108 cover qargi.push-request/1, qargi.push-
 retry after a lost result, the broker's seat record and the mirror scan. The relay codes and check ids in R106 are
 checked against the push-refused entry of lib/refusals.json and the intake codes of R32 and R105 against R70.
 Offline. Run: python3 tests/test_seat_contract.py"""
-import hermetic  # noqa: F401  (first: scrubs the caller's environment)
+import hermetic  # first: scrubs the caller's environment
 import json, os, re, unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -37,34 +37,26 @@ CONTRACT = os.path.join(ROOT, "docs", "reference", "lead-seat.md")
 NOT_BUILT = "seat not built: R%d"
 WITHDRAWN = "withdrawn: R%d"
 
-# A path the contract names starts at one of its three roots: the state root, the config root and the authority root. The authority
-# store is a third root, outside the other two, for good: the lead decided the point that asked where it lives (O1 of the contract).
+# $AUTH is a third root, outside the other two (O1)
 ROOTS = ("$STATE", "$CONF", "$AUTH")
-# R104 names the existing trust root to distinguish it from the published copy of OWNER_SIGNERS.
+# the one absolute path the contract may name (R104)
 OWNER_SIGNERS = "/etc/qargi/owner_signers"
-# The two directories whose location the seat marker (below the config root) records: named by their field, not by a path.
+# locations are named by their field: those the seat marker records, and those the assignment declares (R89)
 RECORDED = ("<assignment_dir>", "<projection_dir>")
-# The locations the assignment declares, named by their field too. A sandbox can write the first two, and the contract refuses every
-# recorded path that overlaps them (R89): so the assignment has to name the state root of the role beside its clone.
 DECLARED = ("<clone>", "<state_root>", "<mirror>")
-# The one path the contract names below a declared location: the file in which the supervising layer records its placeholders (R99).
+# where the supervising layer records its placeholders (R99)
 BELOW_DECLARED = ("<clone>/.git/info/exclude",)
-# What the design's first wave was to produce and what does not exist yet. The contract names these files in one section only, the
-# one that lists them as not yet produced and proposes the wave for each; a file that is produced leaves this list and that table.
+# a file that gets produced leaves this list and the contract's table
 RECONCILIATION = "## Reconciliation with the design's wave 0 (task F)"
 NOT_PRODUCED = ("docs/reference/lead-seat-records.md", "docs/reference/lead-seat-projection.md", "docs/reference/lead-refusals.md",
                 "docs/reference/handoff-note.md", "docs/reference/lead-readback.md", "docs/reference/lead-render-manifest.md",
                 "lib/seat-records.json")
-# What exists from other work: the file exists, the section still names it, says it is not task F's, and says which of its codes are still to come.
 PRODUCED_IN_PART = ("lib/refusals.json",)
-# The three things the design asks of that wave that are no file of their own.
 NOT_PRODUCED_PARTS = ("the render manifest (3.9)", "the module interfaces (3.11)", "the full transition table (3.2)")
 
 RULE = re.compile(r"^\*\*R(\d+)\*\*", re.M)
 SCHEMA_ID = re.compile(r"^qargi[.-][a-z-]+/\d+$")
-# Names with a slash that are no location on a host, so no root applies to them: a ref of the repository (refs/heads/develop,
-# refs/qargi/*), the record format and ssh namespace check-record/1, and the trust file .check-record/allowed_signers, which git
-# reads from a commit of the repository and nobody opens by a path. The rules of a push request (R104 to R108) name all three.
+# names with a slash that are no location on a host, so no root applies (R104 to R108 use them)
 NOT_A_PATH = re.compile(r"^(refs/[\w./*-]+|check-record/\d+|\.check-record/allowed_signers)$")
 REPO_FILE = re.compile(r"^(lib|bin|tests|docs)/[\w./-]+$")
 FENCE = re.compile(r"^```.*?^```[ \t]*$", re.M | re.S)
@@ -190,9 +182,9 @@ class Contract(unittest.TestCase):
 
     def test_the_rules_are_numbered_from_one_without_a_gap_and_each_once(self):
         self.assertGreater(len(self.numbers), 0, "the contract defines no rule")
-        # not in page order: a rule added in a later revision stands in the section of its subject, with the next number
         self.assertEqual(sorted(self.numbers), list(range(1, len(self.numbers) + 1)))
-        said = re.search(r"\*\*R1\*\* to \*\*R(\d+)\*\*", self.text)      # the page says how far its rules go
+        # not in page order: a later rule stands in the section of its subject, with the next number
+        said = re.search(r"\*\*R1\*\* to \*\*R(\d+)\*\*", self.text)
         self.assertEqual(int(said.group(1)), max(self.numbers), "the first section names the last rule")
 
     def test_every_rule_has_exactly_one_test_and_every_test_names_a_rule(self):
@@ -212,13 +204,13 @@ class Contract(unittest.TestCase):
                 self.assertTrue(doc.startswith("R%d: " % n), "the docstring starts with the rule: R%d: ..." % n)
                 self.assertIn(" Observable: ", doc)
                 why = getattr(fn, "__unittest_skip_why__", None) if getattr(fn, "__unittest_skip__", False) else None
-                if n in gone:                # a withdrawn rule keeps its test, skipped for good
+                if n in gone:
                     self.assertEqual(why, WITHDRAWN % n)
-                elif why is not None:        # a built rule has no skip; an unbuilt one names its rule
+                elif why is not None:
                     self.assertEqual(why, NOT_BUILT % n)
 
     def test_every_rule_states_its_refusal(self):
-        gone = withdrawn_numbers(self.text)      # a withdrawn rule refuses nothing: its paragraph says what replaced it
+        gone = withdrawn_numbers(self.text)
         missing = [n for n, block in sorted(rule_blocks(self.text).items()) if n not in gone and "Refusal:" not in block]
         self.assertEqual(missing, [], "rules that do not say what a violation is refused with")
 
@@ -226,7 +218,7 @@ class Contract(unittest.TestCase):
         known = set(self.numbers)
         cited = {int(n) for n in re.findall(r"\bR(\d+)\b", self.text)}
         self.assertEqual(sorted(cited - known), [], "the contract cites rules it does not define")
-        points = set(open_items(self.text)) | set(decided_items(self.text))      # a point is listed as open or as decided
+        points = set(open_items(self.text)) | set(decided_items(self.text))
         cited_points = set(re.findall(r"\bO(\d+)\b", self.text))
         self.assertEqual(sorted(p for p in cited_points if "O" + p not in points), [], "the contract cites points it does not list")
 
@@ -238,8 +230,7 @@ class Contract(unittest.TestCase):
         for point, body in sorted(decided.items()):
             with self.subTest(point=point):
                 self.assertRegex(body, r"\A \(R\d+(, R\d+)*\)\. Decided", "a decided point names the rules that state the decision")
-        # a decided point keeps its number: over both lists the points are numbered from one without a gap, each once
-        # (that none is still marked in a rule is the other test: a mark needs an item in the list at the end)
+        # (that none is still marked in a rule is the other test)
         numbers = sorted(int(p[1:]) for p in list(decided) + list(still_open))
         self.assertEqual(numbers, list(range(1, len(numbers) + 1)), "the points are numbered from one without a gap")
 
@@ -254,18 +245,15 @@ class Contract(unittest.TestCase):
             with self.subTest(point=point):
                 self.assertIn("Proposed:", body, "an open point says what the contract proposes")
                 self.assertRegex(body, r"Alternative|A cost either way", "an open point names an alternative or its cost")
-        # every word OPEN in the body is a mark with a number: no point is open without a place in the list
         body = self.text.partition(OPEN_HEADING)[0]
         self.assertEqual(len(re.findall(r"\bOPEN\b", body)), len(re.findall(r"\[OPEN O\d+\]", body)))
 
     def test_the_contract_names_no_path_outside_its_roots(self):
-        # a file of this repository exists, but for the files the reconciliation lists as not yet produced, and only in that section
         planned = section(self.text, RECONCILIATION)
         elsewhere = self.text.replace(planned, "") if planned else self.text
         bad = {w: why for w in named_paths(elsewhere) for why in [outside_the_roots(w)] if why}
         bad.update({w: why for w in named_paths(planned) for why in [outside_the_roots(w, NOT_PRODUCED)] if why})
         self.assertEqual(bad, {}, "paths named outside the roots")
-        # a root is one of the three the contract has, and the point that asked whether the third may be one is decided, not open
         used = set(re.findall(r"\$[A-Z][A-Z_]*", self.text))
         self.assertEqual(sorted(used - set(ROOTS)), [], "roots the contract may not name")
         self.assertIn("O1", decided_items(self.text), "the authority root is a root since the point about it was decided")
@@ -273,9 +261,8 @@ class Contract(unittest.TestCase):
             self.assertIn('"%s"' % field.strip("<>"), self.text, "the seat marker records %s" % field)
         for field in DECLARED:
             self.assertIn('"%s": "%s"' % (field.strip("<>"), field), self.text, "the assignment declares %s" % field)
-        for path in BELOW_DECLARED:      # an entry that the contract no longer names goes from the list
+        for path in BELOW_DECLARED:
             self.assertIn(path, named_paths(self.text), "the contract names %s" % path)
-        # The only absolute path is the existing trust root, named once in R104.
         self.assertEqual(re.findall(r"(?<![\w$<>./-])/[A-Za-z0-9_.][^\s`\"]*", self.text), [OWNER_SIGNERS], "absolute paths")
         self.assertIn("The trust root stays `%s`" % OWNER_SIGNERS, squash(rule_blocks(self.text)[104]))
         self.assertNotIn("~", self.text, "home paths")
@@ -296,13 +283,11 @@ class Contract(unittest.TestCase):
                 self.assertIn("`%s` exists from other work, not from task F" % path, " ".join(planned.split()), "the section does not credit task F with %s" % path)
         for part in NOT_PRODUCED_PARTS:
             self.assertIn("| %s |" % part, planned, "the section lists %s as not yet produced" % part)
-        # one row for each, and every row proposes a wave
         rows = [line for line in planned.splitlines() if line.startswith("| ") and not line.startswith(("| ---", "| Not yet produced"))]
         self.assertEqual(len(rows), len(NOT_PRODUCED) + len(NOT_PRODUCED_PARTS), "one row for each thing that is not yet produced")
         for row in rows:
             with self.subTest(row=row.split("|")[1].strip()):
                 self.assertRegex(row.split("|")[4], r"\bwave \d\b", "a row proposes the wave that produces it")
-        # what the section proposes is the lead's to decide: it is an open point
         self.assertRegex(planned, r"\[OPEN O\d+\]")
 
     def test_the_projection_holds_every_field_that_the_gate_compares(self):
@@ -310,18 +295,17 @@ class Contract(unittest.TestCase):
         projection = fenced_json(blocks[21])
         self.assertIsNotNone(projection, "R21 writes the projection out")
         holder = projection["holder"]
-        # R24 and R56 compare these with the assignment file; the projection has to have each of them to compare
+        # R24 and R56 compare these with the assignment file
         for field in ("project", "role_name", "unit", "runtime", "clone"):
             with self.subTest(field=field):
                 self.assertTrue(field in holder or field in projection, "the projection of R21 has no %s to compare" % field)
                 self.assertIn("`%s`" % field, blocks[24])
                 self.assertIn("`%s`" % field, blocks[56])
-        # the epoch is compared on its own (R57, R58), after R56: the holder does not repeat it, and no rule compares display ids
+        # the epoch is compared on its own (R57, R58), and no rule compares display ids
         self.assertIn("epoch", projection)
         self.assertIn("`epoch`", blocks[24])
         self.assertNotIn("epoch", holder)
         self.assertNotRegex(squash(blocks[56]) + squash(blocks[24]), r"compar\w* `?display_id")
-        # the holder of the projection is the seat record's holder (R11) but for the epoch
         seat = re.search(r"\| `holder` \|[^|]*\| `\{([^}]*)\}`", blocks[11])
         self.assertIsNotNone(seat, "R11 lists the fields of the holder")
         self.assertEqual(set(holder), {f.strip() for f in seat.group(1).split(",")} - {"epoch"})
@@ -332,11 +316,10 @@ class Contract(unittest.TestCase):
         self.assertIsNotNone(envelope, "R32 writes the envelope out")
         self.assertEqual(re.findall(r'"(\w+)"', envelope.group(0)), ["schema", "project", "epoch", "tx", "kind", "sha256", "bytes"])
         self.assertIn("Every field is mandatory", blocks[32])
-        # S2 and S6 take an envelope only when it names the open transfer: "the envelope of the open transfer only" is checkable
+        # S2 and S6 take only the envelope of the open transfer
         for n in (35, 39, 96):
             with self.subTest(rule=n):
                 self.assertRegex(blocks[n], r"`project`, `epoch` and `tx` are (those of|the seat record's)")
-        # the one thing whose fields stay open is the content of a state envelope, and the form rule says so
         self.assertIn("content of a `state` envelope", blocks[18])
         self.assertIn("`tx`", squash(open_items(self.text)["O10"]))
 
@@ -353,7 +336,7 @@ class Contract(unittest.TestCase):
         for words in ("`clone`", "`state_root`", "temporary directory", "`TMPDIR`"):
             with self.subTest(words=words):
                 self.assertIn(words, r102)
-        # the rules that name the two declared places say that "no other" is the layer's condition, not a fact
+        # that a sandbox can write nowhere else is the layer's condition (R102), not a fact
         for n in (19, 89):
             with self.subTest(rule=n):
                 self.assertIn("R102", blocks[n])
@@ -363,40 +346,33 @@ class Contract(unittest.TestCase):
     def test_the_archive_reads_regular_files_only_and_is_limited_for_a_transfer(self):
         blocks = {n: squash(b) for n, b in rule_blocks(self.text).items()}
         r91 = blocks[91]
-        # what the broker opens and what it only records, in R91 and in the row of the walk in R88
         for words in ("no-follow and non-blocking flags", "regular file", "recorded by its path and its type"):
             with self.subTest(words=words):
                 self.assertIn(words, r91)
         self.assertIn("non-blocking", blocks[88])
-        # an unreadable file marks its run cut and kept: it no longer holds the step open
         self.assertIn("marks its run `cut`", r91)
         self.assertNotRegex(r91, r"cannot be read keeps the step open")
-        # a limit for a transfer beside the one for a run: how many runs and how many bytes
         self.assertRegex(r91, r"\b\d+ runs\b")
         self.assertEqual(set(re.findall(r"(\d+) MiB", r91)), {"64", "256"})
         self.assertIn("`left_out`", r91)
-        # the rules that follow the archive know what is left in place
         self.assertIn("left out", blocks[92])
         self.assertIn("cut", blocks[38])
 
     def test_the_outside_proof_says_what_it_shows_and_against_whom(self):
         blocks = {n: squash(b) for n, b in rule_blocks(self.text).items()}
         r33 = blocks[33]
-        for name in ("QARGI_AUTH", "QARGI_CONF", "QARGI_HOME", "QARGI_STATE"):      # the first step refuses what moves a root
+        for name in ("QARGI_AUTH", "QARGI_CONF", "QARGI_HOME", "QARGI_STATE"):
             self.assertIn(name, r33)
         self.assertIn("dev run", r33)
-        # what it shows, and the cases in which it passes although the call is inside a sandbox
         self.assertIn("does not show that the call runs outside a sandbox", r33)
         for case in ("user namespace", "patched copy"):
             self.assertIn(case, r33)
-        # signing: a private key file, never an agent
         self.assertIn("private key file", r33)
         self.assertIn("SSH_AUTH_SOCK", r33)
-        # the payload has no nonce: the signature is made and checked in one call
+        # no nonce: the signature is made and checked in one call
         payload = re.search(r'\{"v":1,"ns":"qargi-host"[^}]*\}', r33)
         self.assertIsNotNone(payload, "the payload of the proof is written out")
         self.assertEqual(re.findall(r'"([\w-]+)"', payload.group(0)), ["v", "ns", "qargi-host", "project", "epoch", "tx", "rev"])
-        # the rules that rest on the proof, and the gate, say that they are guard rails, and Limits says why
         for n in (33, 51, 76, 77):
             with self.subTest(rule=n):
                 self.assertIn("guard rail", blocks[n])
@@ -412,7 +388,6 @@ class Contract(unittest.TestCase):
         for words in ("`$AUTH`", "private key", "agent socket", "`--approved`", "credential"):
             with self.subTest(words=words):
                 self.assertIn(words, r101)
-        # the Roots table promotes "absent" to the rule
         row = [ln for ln in section(self.text, "## Roots").splitlines() if ln.startswith("| `$AUTH` |")]
         self.assertEqual(len(row), 1)
         self.assertIn("R101", row[0])
@@ -422,11 +397,9 @@ class Contract(unittest.TestCase):
         self.assertIn(103, blocks, "R103 names and limits the test switch of R33")
         self.assertIn("**R103**", section(self.text, "## The door and the broker"), "R103 stands in the section of its subject")
         r103, r33 = blocks[103], blocks[33]
-        # step 1 of R33 no longer leaves the name to the build: it points at the rule that names the switch and limits it
         self.assertNotIn("the build names the switch", r33)
         self.assertIn("R103", r33)
         self.assertIn("`QARGI_TEST_HOST_ROOTS`", r103)
-        # honoured only when HOME is not the home that the password database gives and every root a variable names is below HOME
         for words in ("`HOME` is set", "the password database", "the effective user", "resolved through its links", "below `HOME`",
                       "links resolved as far as the path exists"):
             with self.subTest(words=words):
@@ -434,13 +407,10 @@ class Contract(unittest.TestCase):
         for name in ("QARGI_AUTH", "QARGI_CONF", "QARGI_HOME", "QARGI_STATE"):
             with self.subTest(variable=name):
                 self.assertIn(name, r103)
-        # it lifts the refusal of the four variables and no other step, and it is no part of what the proof shows
         for words in ("and nothing else", "a dev run is refused with the switch set as without it", "no part of what the proof shows"):
             with self.subTest(words=words):
                 self.assertIn(words, r103)
         self.assertRegex(r103, r"Refusal: `host-in-sandbox`, exit 1 \(R33\)")
-        # R70, Limits and the observables know the switch; the observables hold both cases of the review: the real HOME, and a
-        # root outside HOME
         row = [ln for ln in self.text.splitlines() if ln.startswith("| `host-in-sandbox` |")]
         self.assertEqual(len(row), 1)
         self.assertIn("R103", row[0])
@@ -460,21 +430,17 @@ class Contract(unittest.TestCase):
             with self.subTest(rule=n):
                 self.assertIn("qualification", rule)
                 self.assertIn("from inside", rule)
-        # R101: three checks of what a sandbox never holds
         for words in ("a `stat` of `$AUTH`", "a `stat` of `$CONF/credentials/` both fail",
                       "no agent socket that the sandbox can reach offers a key that is in the signers line",
                       "no push credential, no token of a hosting service and no login of a cloud service can be read"):
             with self.subTest(rule=101, words=words):
                 self.assertIn(words, r101)
-        # R102: the check of what a sandbox can write
         for words in ("writes a file into the temporary directory of the sandbox", "every other place outside the clone and the state root",
                       "none of those files is visible at the authority side's paths"):
             with self.subTest(rule=102, words=words):
                 self.assertIn(words, r102)
-        # each says what its checks do not show
         self.assertIn("is found by none of them", r101)
         self.assertIn("is found by none", r102)
-        # the observables of the two tests list the same checks, and Limits says where what the two rules ask shows
         doc101, doc102 = seat_doc(101), seat_doc(102)
         for words in ("a stat of $AUTH", "a stat of $CONF/credentials/", "no agent socket", "signers line", "no push credential"):
             with self.subTest(observable=101, words=words):
@@ -486,8 +452,6 @@ class Contract(unittest.TestCase):
 
     def test_the_broker_reads_the_registry_of_open_runs_only_while_no_unit_of_the_role_exists(self):
         blocks = {n: squash(b) for n, b in rule_blocks(self.text).items()}
-        # R31 and R89 widen their one exception, the run folders, by the registry of the role's open runs: the same window, and
-        # what the registry holds is lead-stated and only directs a walk that stays below the declared state root
         for n in (31, 89):
             with self.subTest(rule=n):
                 for words in ("the registry of the role's open runs", "lead-stated", "follows no link", "R97", "declared `state_root`"):
@@ -499,7 +463,6 @@ class Contract(unittest.TestCase):
         self.assertIn("only to direct the walk of R91", r31)
         self.assertIn("Apart from these two exceptions, lead-written content reaches the broker only as a spool envelope", r31)
         self.assertIn("only directs a walk", blocks[89])
-        # the rules that follow know the registry: the table of R88, the archive, the note, the window and R102
         rows = [ln for ln in self.text.splitlines() if ln.startswith("| the registry of the role's open runs and the run folders")]
         self.assertEqual(len(rows), 1, "the table of R88 has one row for the registry and the run folders")
         for words in ("no-follow", "non-blocking", "regular file"):
@@ -507,13 +470,13 @@ class Contract(unittest.TestCase):
         self.assertIn("reads the registry of the role's open runs (R31)", blocks[91])
         self.assertIn("`registry`: `read` or `unreadable`", blocks[91])
         self.assertIn("leaves no trace", blocks[91])
-        self.assertIn("has a line that does not name a run and its folder", blocks[91])   # a lead's garbage cannot hold the step open
+        # a lead's garbage cannot hold the step open
+        self.assertIn("has a line that does not name a run and its folder", blocks[91])
         self.assertIn("it reads no registry", blocks[91])
         self.assertIn("the registry of open runs was unreadable", blocks[9])
         self.assertIn("Where the registry was `unreadable` (R91) the note says so", blocks[92])
         self.assertIn("(the registry and the run folders, R31, R91)", blocks[97])
         self.assertIn("the registry of the role's open runs and the run folders", blocks[102])
-        # the observables of the tests say the same
         for n, words in ((31, ("local-runs.jsonl", "lead-stated", "registry")), (89, ("registry", "lead-stated")),
                          (91, ("registry: read or unreadable",)), (92, ("the registry was unreadable the note says so",)),
                          (97, ("the registry included",)), (102, ("registry",))):
@@ -523,7 +486,6 @@ class Contract(unittest.TestCase):
 
     def test_a_caretaker_request_has_a_size_limit_and_intake_keeps_no_copy_of_it(self):
         blocks = {n: squash(b) for n, b in rule_blocks(self.text).items()}
-        # every kind of spool envelope that R32 lists has a size limit in R18: the review found none for the caretaker request
         kinds = re.search(r"with `kind` one of ((?:`[\w-]+`(?:, )?)+)\.", blocks[32])
         self.assertIsNotNone(kinds, "R32 lists the kinds of spool envelope")
         self.assertEqual(re.findall(r"`([\w-]+)`", kinds.group(1)),
@@ -535,11 +497,8 @@ class Contract(unittest.TestCase):
                             ("push-ack", "push acknowledgement 1 KiB")):
             with self.subTest(kind=kind):
                 self.assertIn(words, limits.group(1))
-        # intake keeps no copy of a push request or its acknowledgement (R9, R32)
         self.assertIn("Nor has it one for a `push-request` envelope or a `push-ack` envelope (R105)", blocks[9])
         self.assertIn("Intake does the same for a `push-request` or `push-ack`, keeps no copy of either", blocks[32])
-        # the store has a file for the content of the two kinds that intake keeps, and R9 says outright that it has none for the
-        # third; no file for it hides elsewhere on the page
         self.assertIn("/state.json", blocks[9])
         self.assertIn("readback-<k>.json", blocks[9])
         self.assertIn("The store has no file for a `caretaker-request` envelope: `broker intake` keeps no copy of it (R32)", blocks[9])
@@ -549,7 +508,6 @@ class Contract(unittest.TestCase):
             for w in words:
                 with self.subTest(rule=n, words=w):
                     self.assertIn(w, blocks[n])
-        # the observables of the tests say the same
         for n, words in ((9, ("caretaker-request envelope", "no file")), (18, ("caretaker request", "8 KiB", "content-too-large")),
                          (32, ("keeps no copy of a caretaker-request", "accepted (exit 0)")), (75, ("8 KiB", "keeps no copy", "host audit"))):
             for w in words:
@@ -558,12 +516,10 @@ class Contract(unittest.TestCase):
 
     def test_a_caretaker_request_content_names_its_fields_and_O7_says_where_run_folders_live(self):
         blocks = {n: squash(b) for n, b in rule_blocks(self.text).items()}
-        # R75 names the two fields of the content, R18 and R32 point to them, so that R18's "no field this page does not name" holds
         self.assertRegex(blocks[75], r"fields and no other: `runtime`, mandatory, .*`note`, a string")
         self.assertIn("`content-invalid`", blocks[75])
         self.assertIn("`caretaker-request` envelope is a record of the two fields that R75 names", blocks[18])
         self.assertIn("The content of a `caretaker-request` is the record of R75", blocks[32])
-        # O7 says that a run folder is usually outside the state root, what the proposal does with it and the alternative
         o7 = squash(open_items(self.text)["O7"])
         self.assertIn("`local prepare --scratch`", o7)
         self.assertIn("outside the `state_root`", o7)
@@ -572,20 +528,16 @@ class Contract(unittest.TestCase):
 
     def test_the_claim_of_R78_is_about_what_qargi_writes_and_lead_stated_text_is_never_an_approval(self):
         r78 = squash(rule_blocks(self.text)[78])
-        # the claim covers what qargi writes: the old one covered the spool copies, which are a lead's text copied by S2 and S6
         self.assertNotIn("the spool copies and the results hold no approval text", r78)
         self.assertIn("Qargi writes no approval text, no plan token and no words of the owner into the note, the seat record, "
                       "the projection or the results", r78)
         self.assertIn("That is a claim about what qargi writes", r78)
         self.assertIn('the note carries `"authority": "none"`', r78)
-        # what a lead wrote may hold any text and is never read as an approval; what is one, and what a lead that gives itself one
-        # can do
         for words in ("What a lead wrote may hold any text", "the spool copies, and the lead-stated parts of the note (R46)",
                       "No gate, door or verb reads it as an approval", "only `--approved` on the command line of a `qargi host` "
                       "call that passed the proof is one (R76)", "no further than R101 lets it"):
             with self.subTest(words=words):
                 self.assertIn(words, r78)
-        # the observable holds both halves: nothing of the owner's in what qargi writes, and lead-stated places for what a lead wrote
         doc = seat_doc(78)
         for words in ("lead_stated", "spool copies", "never in a field that qargi writes", "authority none", "is never read as an approval"):
             with self.subTest(observable=words):
@@ -595,11 +547,9 @@ class Contract(unittest.TestCase):
         m = re.search(r"^\*\*R89\*\* \(([^()]*)\)\.", self.text, re.M)
         self.assertIsNotNone(m, "R89 has a title")
         title = m.group(1)
-        # the old title claimed that nothing a sandbox can write is trusted by path: more than the body says, since qargi knows only
-        # the places that the assignment declares (R102 is the layer's condition for the rest), and it reads two things there (R31)
+        # too wide: qargi knows only the places the assignment declares (R102 has the rest) and reads two things there (R31)
         for old in ("trusted by path", "nothing a sandbox can write"):
             self.assertNotIn(old, title)
-        # the title uses the words of the body, the places the assignment declares and the authority side, and so does the test
         body = squash(rule_blocks(self.text)[89]).split(title, 1)[1]
         for word in ("declares", "authority side", "sandbox can write"):
             with self.subTest(word=word):
@@ -615,7 +565,6 @@ class Contract(unittest.TestCase):
         for row in rows:
             with self.subTest(row=row.split("|")[1].strip()):
                 self.assertRegex(row, r"\bR\d+\b", "each row names the rules it changed")
-        # the rules that revision 3 added are in the trace: each is named in a row
         traced = "".join(rows)
         for new_rule in ("R101", "R102"):
             self.assertIn(new_rule, traced)
@@ -623,7 +572,6 @@ class Contract(unittest.TestCase):
     def test_the_trace_has_a_row_for_each_change_that_the_review_of_revision_3_required(self):
         head = squash(self.text.split("\n## Terms", 1)[0])
         self.assertIn("those that the review of revision 3 required", head)
-        # the reading guide says that R101 and R102 come with the checks of the layer's qualification
         self.assertIn("the checks that the layer's qualification of a sandbox makes", head)
         self.assertEqual(self.text.count("\n### The review of revision 3\n"), 1, "the trace has a part for the review of revision 3")
         rows = [ln for ln in subsection(self.text, "### The review of revision 3").splitlines() if re.match(r"\| \d+ \|", ln)]
@@ -631,7 +579,6 @@ class Contract(unittest.TestCase):
         for row in rows:
             with self.subTest(row=row.split("|")[1].strip()):
                 self.assertRegex(row, r"\bR\d+\b", "each row names the rules it changed")
-        # the rule that revision 4 added is in the trace, and so is every rule the six changes name
         traced = "".join(rows)
         for rule in ("R103", "R101", "R102", "R31", "R89", "R9", "R18", "R78"):
             with self.subTest(rule=rule):
@@ -643,7 +590,6 @@ class Contract(unittest.TestCase):
         self.assertIn("R108 (the checks of the relay that pushes for a lead, outside every sandbox)", head)
         self.assertEqual(self.text.count("\n### The owner's ruling on R101\n"), 1, "the trace has a part for the owner's ruling")
         part = subsection(self.text, "### The owner's ruling on R101")
-        # the owner's own words, as the owner gave them
         for words in ('"R101: relay pushes (Recommended)"', '"No token (Recommended)"'):
             self.assertIn(words, squash(part))
         rows = [ln for ln in part.splitlines() if re.match(r"\| \d+ \|", ln)]
@@ -656,7 +602,6 @@ class Contract(unittest.TestCase):
                      "R66", "R70", "O19", "F7"):
             with self.subTest(rule=rule):
                 self.assertRegex(traced, r"\b%s\b" % rule)
-        # the terms the new rules use
         terms = section(self.text, "## Terms")
         for term in ("- **Relay**:", "- **Push request**:"):
             self.assertIn(term, terms)
@@ -677,14 +622,12 @@ class Contract(unittest.TestCase):
 
     def test_a_key_is_in_a_sandbox_only_when_nothing_outside_acts_on_its_signature_alone(self):
         r101 = squash(rule_blocks(self.text)[101])
-        # what is barred: the relay's key and every way to make it push but a request; every key that a trust set lists; any token
         for words in ("the key with which the relay pushes for a lead (R108)", "other than by a request of R105",
                       "every private key whose public half a trust set of the authority side lists", "the broker's signers file",
                       "the owner signers file", "`.check-record/allowed_signers` of the repository",
                       "A token of a hosting service is barred whatever it can do, one that can only read included"):
             with self.subTest(words=words):
                 self.assertIn(words, r101)
-        # the one test for every other key, and what it gives for the lead's own keys, the marshal key and the key of check-record/1
         for words in ("a key may be there only when nothing outside the sandbox acts on its signature alone",
                       "The lead's grantee key is allowed", "lives below the state root and is new at every epoch",
                       "verified and kept where the push is made (R108), never by the lead's own records",
@@ -693,7 +636,6 @@ class Contract(unittest.TestCase):
                       "a push credential by another road"):
             with self.subTest(words=words):
                 self.assertIn(words, r101)
-        # the qualification checks are extended to the trust sets, the lead's keys and the relay's key
         for words in ("or any other key that a trust set of the authority side lists", "not the relay's key and not a token that can "
                       "only read", "4. no private key that can be read has its public half in a trust set of the authority side",
                       "no marshal key can be read", "is not a key of an earlier epoch",
@@ -712,13 +654,11 @@ class Contract(unittest.TestCase):
         for n in (104, 105, 106, 107):
             self.assertIn("**R%d**" % n, pushes, "R%d stands in the section of its subject" % n)
         self.assertIn("**R108**", section(self.text, "## Conditions of the supervising layer"))
-        # R104: no push and no call to a hosting service from the lead side; what a token would read is published instead
         r104 = flat[104]
         for words in ("no lead-side verb runs a push or calls a hosting service, to write or to read", "`push request REF`",
                       "`OWNER_SIGNERS`", "not even one that can only read (R101)", "the owner runs `qargi host feature finish`"):
             with self.subTest(rule=104, words=words):
                 self.assertIn(words, r104)
-        # R105: the request, its fields, a stable id and grant ids only
         request = fenced_json(blocks[105])
         self.assertEqual(request["schema"], "qargi.push-request/1")
         self.assertEqual(list(request), ["schema", "id", "verb", "updates", "atomic", "scan", "gate", "authority", "by", "at"])
@@ -727,7 +667,6 @@ class Contract(unittest.TestCase):
                       "The relay takes neither as evidence (R108)", "no approval words and no plan token"):
             with self.subTest(rule=105, words=words):
                 self.assertIn(words, flat[105])
-        # R106: the result, where it lies, unsigned in phase 1
         result = fenced_json(blocks[106])
         self.assertEqual(result["schema"], "qargi.push-result/1")
         self.assertEqual(list(result), ["schema", "id", "project", "epoch", "state", "code", "detail", "checks",
@@ -746,18 +685,15 @@ class Contract(unittest.TestCase):
             self.assertIn(check["id"], check_ids)
             self.assertIs(check["ok"], True)
             self.assertIsNone(check["reason"])
-        # R107: the exits of a verb that waits, the bound, and the codes that R66 and R70 gain
         rows = [ln for ln in blocks[107].splitlines() if ln.startswith("| ") and not ln.startswith(("| ---", "| Result"))]
         exits = [ln.rsplit("|", 2)[1].strip() for ln in rows]
         self.assertEqual(exits, ["0", "1", "3", "4", "70", "77"])
         self.assertIn("for at most 10 minutes by default", flat[107])
         self.assertIn("4 a push request whose result has not come within the bound (R107)", flat[66])
         self.assertIn("`push-remote-unreachable`", flat[66])
-        # R70 has the row of push-refused, now that the catalogue holds the code (its seat-door codes are the rows of R70); the code that
-        # exits 3 is named beside the table, in a class of its own
         self.assertIn("| `push-refused` | the result of a verb's push request is `refused` (R106, R107) |", blocks[70])
         self.assertIn("`push-remote-unreachable` (R107), is in the catalogue of refusals, `lib/refusals.json`, in the class `seat-push`", flat[70])
-        # R108: every check has an id in R106. The check order also decides the top-level refusal code.
+        # the check order also decides the top-level refusal code
         r108 = flat[108]
         steps = re.findall(r"^(\d+)\. ([A-Z][\w ]*?)[.,]", blocks[108], re.M)
         self.assertEqual([(int(n), name.lower().replace(" ", "-")) for n, name in steps], list(enumerate(check_ids, 1)))
@@ -772,7 +708,6 @@ class Contract(unittest.TestCase):
                       "fetches from the mirror and not from the project's remote", "Phase 1 does not sign a result"):
             with self.subTest(rule=108, words=words):
                 self.assertIn(words, r108)
-        # the three points of the policy, and how the relay fits the rules of the authority side
         for words in ("`refs/qargi/*` has nothing to push on a seated project, so it is refused",
                       "`refs/check-record/1/*` is in the policy", "Marshal records signed by the broker's key are not R47"):
             with self.subTest(rule=108, words=words):
@@ -1010,7 +945,7 @@ class Contract(unittest.TestCase):
             self.assertIn(words, seat_doc(108))
 
     def test_the_path_reader_finds_what_it_must(self):
-        # the check above is only as good as its reader: it must see a path in a code span, over a line break, and in a fenced block
+        # the check above is only as good as its reader
         sample = "a `$STATE/x.json` b `/srv/a/b`, `$OTHER/y` and `marshal broker\nrun ../z/q` c\n```json\n{\"clone\": \"/srv/c\", \"s\": \"qargi.seat/1\"}\n```\n"
         self.assertEqual(named_paths(sample), ["$OTHER/y", "$STATE/x.json", "../z/q", "/srv/a/b", "/srv/c", "qargi.seat/1"])
         self.assertEqual([w for w in named_paths(sample) if outside_the_roots(w)], ["$OTHER/y", "../z/q", "/srv/a/b", "/srv/c"])
@@ -1019,12 +954,10 @@ class Contract(unittest.TestCase):
         self.assertIsNotNone(outside_the_roots(OWNER_SIGNERS + ".other"))
         self.assertIsNone(outside_the_roots("tests/test_seat_contract.py"))
         self.assertIsNotNone(outside_the_roots("lib/no_such_module.py"))
-        self.assertIsNone(outside_the_roots("lib/no_such_module.py", ("lib/no_such_module.py",)))      # listed as not yet produced
-        # below a location the assignment declares, the one listed path and no other
+        self.assertIsNone(outside_the_roots("lib/no_such_module.py", ("lib/no_such_module.py",)))
         self.assertIsNone(outside_the_roots("<clone>/.git/info/exclude"))
         self.assertIsNotNone(outside_the_roots("<clone>/.git/config"))
         self.assertIsNotNone(outside_the_roots("<state_root>/runs"))
-        # a ref, the format check-record/1 and its trust file are no location; a path that only looks like one of them still is
         for word in ("refs/heads/develop", "refs/check-record/1/*", "refs/qargi/*", "check-record/1", ".check-record/allowed_signers"):
             with self.subTest(word=word):
                 self.assertIsNone(outside_the_roots(word))
@@ -1034,7 +967,6 @@ class Contract(unittest.TestCase):
                 self.assertIsNotNone(outside_the_roots(word))
 
     def test_the_rule_reader_finds_what_it_must(self):
-        # the same for the rules: a rule is a paragraph that starts with its number, wherever it stands; a withdrawn one says so
         sample = "**R2** (b). Text. Refusal: none.\n\n**R3** (withdrawn). R9 replaces it.\n\nsee **R7** and `**Rn** (withdrawn)`\n\n**R1** (a). Refusal: none.\n"
         self.assertEqual(rule_numbers(sample), [2, 3, 1])
         self.assertEqual(withdrawn_numbers(sample), {3})
@@ -1055,7 +987,7 @@ def withdrawn(n):
 class Seat(unittest.TestCase):
     """One test per rule. Each is skipped until the slice that satisfies its rule is built."""
 
-    # ---- the seat and its states
+
 
     @unbuilt(1)
     def test_R1_seated_and_unseated(self):

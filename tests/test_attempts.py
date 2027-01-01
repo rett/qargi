@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Offline lifecycle primitives: private state, crash commits and actual fd proof."""
-import hermetic  # noqa: F401
+import hermetic
 import contextlib
 import copy
 import errno
@@ -32,7 +32,7 @@ class _AttemptCase(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name)
-        # not below the checkout: when that is a member's run directory, the verbs that are the lead's refuse
+        # not below the checkout: in a member's run directory the lead's verbs refuse
         self.enterContext(contextlib.chdir(self.root))
         self.enterContext(allocation_locks(self.root))
         self.state = self.root / "state"
@@ -103,11 +103,7 @@ class _AttemptCase(unittest.TestCase):
                               capture_output=True, text=True, timeout=15, pass_fds=pass_fds)
 
     def receipt(self, store=None, identity=None):
-        """The documented location, spelled out: the tests pin it.
-
-        ID.PREPARED.json, where PREPARED is the prepared identity that init
-        recorded (kept by prepare(): a finished clean removes the state).
-        """
+        """ID.PREPARED.json, spelled out: the tests pin the location"""
         self.assertRegex(identity or self.identity, r"\A[0-9a-f]{32}\Z")
         return self.receipts / ("%s.%s.json" % ((store or self.store).id, identity or self.identity))
 
@@ -134,7 +130,6 @@ class _ReportCase(_AttemptCase):
         alternate = root / "alternate"
         self.write(alternate / "out/report.md", b"DONE\n# Findings\nNone\n# Checked\nRead\nverdict: accept\n")
         self.write(alternate / "out/manifest.json", A.encode(dict(status="DONE", commits=[])))
-        # A competing standalone product cannot hide a failed scan or missing OUT.
         for name in ("report.md", "manifest.json"):
             shutil.copyfile(alternate / "out" / name, root / name)
         report = out / "report.md"
@@ -191,7 +186,6 @@ class _ReportCase(_AttemptCase):
         return pk["report_scan"]
 
     def legacy_save(self, hook=""):
-        """Exercise the shell publication and Python scan together without a runtime."""
         return self.shell("""
             source <(sed -n '/^save_rollback() {/,/^}/p; /^save_run() {/,/^}/p; /^saved_review_steps() {/,/^}/p;
                 /^runs_root() {/p; /^tree_has_mount() {/,/^}/p; /^gone() {/p; /^remove_tree() {/p; /^saved_stray_rm() {/,/^}/p' "$QARGI_TOOL/lib/local.sh")
@@ -363,7 +357,7 @@ class Publication(_ReportCase):
             self.nested_report(saved)
 
     def test_a_removal_counts_only_when_every_path_is_gone(self):
-        """The answer of rm and that of the guard's child are not enough: either may read 0 for a removal that did not happen."""
+        """either rm or the guard's child may read 0 for a removal that did not happen"""
         cases = {
             "removed": ("", 0),
             "rm answers 0 and leaves it": ("rm() { :; }", 1),
@@ -372,7 +366,7 @@ class Publication(_ReportCase):
             "the guard refuses": ("guard_removal() { return 1; }", 1),
             "a dangling link is left": ('rm() { command rm "$@"; ln -s nowhere "${!#}"; }', 1),
         }
-        self.register()   # the registry whose lock the guard takes
+        self.register()
         for n, (name, (hook, code)) in enumerate(cases.items()):
             with self.subTest(name):
                 run = self.root / f"removal case {n}"
@@ -531,7 +525,7 @@ class Recovery(_AttemptCase):
         with self.locked():
             aside = saved.with_name(".retired." + self.store.id + ".ABC123")
             saved.rename(aside)
-            self.assertIsNone(R.legacy_product(self.store, "verify"))  # no published save
+            self.assertIsNone(R.legacy_product(self.store, "verify"))
             original = A.product_tree(aside)
             live = self.run / "out/patches/1.patch"
             live.unlink()
@@ -592,7 +586,6 @@ class Recovery(_AttemptCase):
             self.assertEqual(A.product_tree(saved), original)
             shutil.rmtree(self.run)
             self.assertIsNone(R.legacy_product(self.store, "clean"))
-            # A replacement made by pre-fix verification copied the closed row.
             self.write(saved / "record.json", registry.read_bytes())
             with self.assertRaises(A.Refuse):
                 R.legacy_product(self.store, "clean")
@@ -806,8 +799,8 @@ class Recovery(_AttemptCase):
                 self.assertEqual(result.stdout, "")
                 self.assertEqual(private.read_bytes(), before)
 
-            refused("b" * 40, "")  # unrelated branch after start, before creation
-            refused("b" * 40)      # advanced in the original worktree
+            refused("b" * 40, "")
+            refused("b" * 40)
             refused(base, "")
             refused(base, wt, "?? notes")
             with self.subTest("cannot feed the index inspection"):
@@ -1237,7 +1230,7 @@ class Cleanup(_AttemptCase):
         saved = self.state / "runs" / self.store.id
         result = subprocess.run([ROOT / "lib/local.sh", "clean", self.run, "--discard"],
                                 cwd=self.run, capture_output=True, text=True, timeout=60)
-        self.assertEqual(result.returncode, 2, result.stderr)   # from the directory of a run the call is a member's
+        self.assertEqual(result.returncode, 2, result.stderr)
         self.assertIn("member-lead-verb", result.stderr)
         self.assertTrue(self.run.exists() and saved.exists())
         result = subprocess.run([ROOT / "lib/local.sh", "clean", self.run, "--discard"],
@@ -1513,7 +1506,6 @@ class Cleanup(_AttemptCase):
             return result.stdout + result.stderr
 
         self.assertIn("ref record --rewrite agent/x " + tip, clean(self.run))
-        # Even a same-tree replacement must not get the old run's rewrite advice.
         self.write(journal, A.encode(entry) + A.encode(dict(entry, new=git("rev-parse", "main"))))
         git("branch", "-f", "agent/x", git("-c", "user.name=t", "-c", "user.email=t@example.invalid",
                                           "commit-tree", "-p", "main", "-m", "later", "main^{tree}"))
@@ -1699,8 +1691,7 @@ class PublicationRecovery(_ReportCase):
         self.assertEqual(A.product_tree(saved), before)
         self.assertEqual(registry.read_bytes(), A.encode(row))
 
-        # Recovery must not move TMP away from its registered name before
-        # the replacement check sees it.
+        # recovery must not move TMP from its registered name before the replacement check sees it
         aside = saved.with_name(f".retired.{saved.name}.ABC123")
         saved.rename(aside)
         row["tmpdir"] = str(aside / "tmp")
@@ -1712,7 +1703,6 @@ class PublicationRecovery(_ReportCase):
         self.assertEqual(A.product_tree(aside), before)
         self.assertEqual(registry.read_bytes(), A.encode(row))
 
-        # An internal TMP outside the destination permits normal publication.
         (aside / "tmp").rename(self.run / "tmp")
         row["tmpdir"] = str(self.run / "tmp")
         self.write(registry, A.encode(row))
@@ -1723,7 +1713,6 @@ class PublicationRecovery(_ReportCase):
 
     def test_legacy_save_requires_owner_even_without_overlap(self):
         registry, _, _, saved = self.legacy_package()
-        # The cached row still permits staging after the registration disappears.
         result = self.legacy_save(': > "$DA_STATE/local-runs.jsonl"')
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertIn("cannot inspect registered RUN and TMP paths", result.stderr)
@@ -1846,7 +1835,6 @@ class PublicationRecovery(_ReportCase):
                     self.assertEqual(registry.read_bytes(), rows)
                     trace = events.read_text().splitlines()
                     expected = ["stage 0", "exchange 42"]
-                    # The native exchange can also report unsupported.
                     if fallback or "rename 42" in trace:
                         expected += ["rename 42"] * 2 + ["pin 42"] + ["rename 42"] * (1 + fail)
                     else:
@@ -1912,7 +1900,6 @@ class PublicationRecovery(_ReportCase):
             report_scan.legacy(row, str(stage), stage=True)
         manifest.write_bytes(data)
 
-        # Either directory must work with the original pin if publication stops here.
         pin = report_scan.legacy(row, str(stage), stage=True)
         self.assertEqual(pin, row["report_scan_sha256"])
         self.assertEqual((stage / report_scan.FILE).read_bytes(), original)
@@ -1960,7 +1947,6 @@ class PublicationRecovery(_ReportCase):
         self.check_report(live, 1)
         self.package_report(2)
         self.check_report(live, 1, "--lead")
-        # Even a consistent substitution sharing the historical start must fail.
         old_dispatch["report_sha256"] = A.digest((live / "report.md").read_bytes())
         self.write(dispatch, A.encode(old_dispatch))
         self.check_report(live, 1)
@@ -1993,7 +1979,6 @@ class _OutcomeCase(_AttemptCase):
                  usage=dict(events=2, tokens={"input_tokens": 100, "output_tokens": 20}, model="model-a", cut=False))
 
     def outcome_run(self, secret="", **registry):
-        """A run with a failed and a successful attempt, verified and applied."""
         record = self.prepare()
         record["prepared"]["request"] = F.request(R.PR.BINDINGS)
         record["attempts"][0]["dispatch"] = F.dispatch("failed", "2026-01-01T00:00:00Z", "2026-01-01T00:05:00Z")
@@ -2003,7 +1988,6 @@ class _OutcomeCase(_AttemptCase):
         self.row.update(registry)
         self.register(**self.row)
         record = self.store.begin(self.store.gate_pending(b"gate refs\n", epoch=20), b"gate refs\n")
-        # the second attempt has the facts the runner records; the first began before it recorded them
         record["attempts"][1]["dispatch"] = dict(F.dispatch("ok", "2026-01-01T01:00:00Z", "2026-01-01T01:30:00Z"), **self.FACTS)
         self.store._commit(record)
         saved = self.saved(2)
@@ -2044,7 +2028,6 @@ class _OutcomeCase(_AttemptCase):
         store.clean_finish()
 
     def intact(self, record):
-        """Nothing of the run was removed and it is still usable."""
         self.assertIsNone(self.store.clean_pending())
         self.assertEqual(self.store.show(), record)
         self.assertEqual((self.run / "task.md").read_text(), F.TASK_TEXT + " ")
@@ -2117,7 +2100,7 @@ class Attempts(_ReportCase):
     def test_zombie_only_group_is_unknown_until_reaped(self):
         child = subprocess.Popen([sys.executable, "-c", "pass"], start_new_session=True)
         try:
-            # waitid observes exit but deliberately leaves the child unreaped.
+            # waitid sees the exit and leaves the child unreaped
             deadline = time.monotonic() + 5
             while not os.waitid(os.P_PID, child.pid, os.WEXITED | os.WNOWAIT | os.WNOHANG):
                 self.assertLess(time.monotonic(), deadline)
@@ -2278,7 +2261,6 @@ class Attempts(_ReportCase):
                     A.save_product(self.store, b"refs")
                 self.assertFalse((self.state / "runs" / self.store.id).exists())
                 self.assertIsNone(self.store.show()["attempts"][-1]["verified"])
-            # An explicitly unscanned command path still accepts an ordinary report.
             record["attempts"][-1]["dispatch"]["report_scan_required"] = False
             self.store._commit(record)
             self.check_report(out)
@@ -2412,7 +2394,7 @@ class Attempts(_ReportCase):
             for root in (self.run, saved):
                 (root / "out/patches").mkdir(parents=True)
             self.store.verified(b"accepted refs\n")
-            self.store.clean_check()  # genuine empty collection
+            self.store.clean_check()
             live, copy = [root / "out/patches/1.patch" for root in (self.run, saved)]
             for target in (live, copy):
                 self.write(target, b"one")
@@ -2540,7 +2522,7 @@ class Attempts(_ReportCase):
             self.assertEqual(R.lifecycle_product(self.store, str(live))["tip"], applied["tip"])
             self.store.clean_work()
             pending = self.store.clean_pending()
-            del pending["product"]  # a prior intent still has the complete private apply
+            del pending["product"]
             self.store._clean_commit(pending)
             self.assertEqual(R.lifecycle_product(self.store, None), applied)
             pending["phase"] = "deleting"
@@ -2591,12 +2573,10 @@ class Attempts(_ReportCase):
                 self.store.clean_finish()
             self.assertTrue(tomb.exists())
 
-    # ---- attempt facts: the launch at begin, the runner's seconds and the reported usage at end (in process only) ----
     LAUNCHED = dict(runtime="rt-a", model="model-a", effort="high", usage_rule=True, usage_model=True, client=dict(version=None, pin="1.2.3"))
     USAGE = {"events": 2, "tokens": {"tokens_in": 2000, "tokens_out": 450}}
 
     def dispatched(self, launched=LAUNCHED, n=0):
-        """Begin an attempt with launched and record a member that has gone; the dispatch is left for end."""
         refs = b"gate %d\n" % n
         self.store.begin(self.store.gate_pending(refs, epoch=20 + n), refs, launched=launched)
         child = dict(token="1", ppid=os.getpid(), pgid=12345)
@@ -2632,8 +2612,7 @@ class Attempts(_ReportCase):
             with mock.patch.object(A, "process", side_effect=lambda pid: child if pid == 12345 else probe(pid)):
                 self.store.member(12345)
             d = self.ended(facts=dict(seconds=5, usage=self.USAGE))
-            self.assertEqual(set(d), {"started", "runner", "member", "ended", "outcome", "seconds"})   # no launch fact: usage is not taken
-            # a runner that dies after begin (before member, then after member, before end) leaves a record that validates; reconcile ends it lost
+            self.assertEqual(set(d), {"started", "runner", "member", "ended", "outcome", "seconds"})
             for member in (False, True):
                 record = self.store.begin(self.store.gate_pending(b"gate %d" % member, epoch=21 + member), b"gate %d" % member, launched=self.LAUNCHED)
                 if member:
@@ -2649,7 +2628,7 @@ class Attempts(_ReportCase):
                     with mock.patch.object(A, "group_alive", return_value=False):
                         self.store.end("not-started", None, dict(seconds=3, usage=self.USAGE, client_version="tool-cli 1"))
                     d = self.store.show()["attempts"][-1]["dispatch"]
-                    self.assertEqual((d["outcome"], d["launched"]), ("not-started", self.LAUNCHED))   # facts on a not-started end are ignored
+                    self.assertEqual((d["outcome"], d["launched"]), ("not-started", self.LAUNCHED))
                     self.assertFalse({"seconds", "usage"} & set(d))
                 self.assertEqual(record["current"], self.store.show()["current"])
 
@@ -2669,10 +2648,8 @@ class Attempts(_ReportCase):
                 with self.subTest(launched=launched), self.assertRaises(A.Refuse):
                     self.store.begin(self.store.gate_pending(b"gate", epoch=20), b"gate", launched=launched)
                 self.assertEqual(self.record.read_bytes(), before)
-            # what the runner hands begin is made by launched_fact, which turns every value out of its form into null: begin never refuses it
             made = A.launched_fact("Rt" * 30, "m" * 81, "HIGH", 1, asks_version=True, pin="v1", usage_model=True)
             self.assertEqual(made, dict(runtime=None, model=None, effort=None, usage_rule=False, usage_model=None, client=dict(version=None, pin=None)))
-            # usage_model: true for a usage rule with a model pointer, false for one without, null without a usage rule
             for rule, pointer, want in ((True, True, True), (True, False, False), (True, "yes", False), (True, None, False),
                                         (False, True, None), (None, True, None)):
                 with self.subTest(usage_rule=rule, usage_model=pointer):
@@ -2709,7 +2686,6 @@ class Attempts(_ReportCase):
             self.assertEqual(self.store.show()["attempts"][-1]["dispatch"], ended)
 
     def hostile_usage(self):
-        """What a member's stream can make of the usage read_usage returns, and what no read_usage gives: the end facts must hold them all."""
         rnd = __import__("random").Random(4)
         hostile = [None, [], "usage", {}, {"events": 1}, {"tokens": {}}, {"events": True, "tokens": {}}, {"events": -1, "tokens": {}},
                    {"events": 10 ** 10, "tokens": {}}, {"events": 2.0, "tokens": {}}, {"events": 1, "tokens": []},
@@ -2741,8 +2717,6 @@ class Attempts(_ReportCase):
         self.assertEqual(A.usage_fact({"events": 1, "tokens": {"t": 2 ** 53}}, False), {"unknown": "out-of-range"})
         self.assertEqual(A.usage_fact({"events": 1, "tokens": {"f%d" % i: i for i in range(9)}}, False),
                          {"events": 1, "tokens": {"f%d" % i: i for i in range(8)}, "model": None, "cut": True})
-        # a definition's field names in camelCase or dotted keep their sums; a name out of the form (not ASCII, a space, a leading digit or
-        # punctuation, over 40 characters) is dropped and marks the usage cut
         named = {"inputTokens": 5, "outputTokens": 7, "cache.read": 1, "cache-write.Tokens_2": 3, "T" * 40: 9}
         self.assertEqual(A.usage_fact({"events": 3, "tokens": dict(named)}, False), {"events": 3, "tokens": named, "model": None, "cut": False})
         for name in ("9tokens", ".read", "_in", "to kens", "t\u00f6k", "t" * 41, "in/out", ""):
@@ -2768,12 +2742,12 @@ class Attempts(_ReportCase):
                 self.assertEqual(d["usage"], A.usage_fact(u, n % 7 == 3))
                 self.assertEqual(d.get("seconds"), A.seconds_fact(facts["seconds"]))
                 self.assertEqual(d["launched"]["client"]["version"], A.stream_text(facts["client_version"]))
-            for facts in (None, "facts", [1], dict(usage=self.USAGE, forged="x")):   # facts that are no dict, or a forged that is not true
+            for facts in (None, "facts", [1], dict(usage=self.USAGE, forged="x")):
                 self.dispatched(n=99)
                 self.assertEqual(self.ended(facts=facts).get("usage"), None if type(facts) is not dict else A.usage_fact(self.USAGE, False))
 
     def test_a_transcript_of_many_usage_events_and_of_huge_counts(self):
-        # read_usage over 10^5 real lines (10^6 take about 15 s here); a million events and more go through usage_fact and end below
+        # 10^6 lines take about 15 s here
         rule = {"select": {"/type": "turn.completed"}, "tokens": "/usage", "fields": ["tokens_in", "tokens_out"], "model": "/model"}
         path = self.root / "transcript"
         line = b'{"type":"turn.completed","usage":{"tokens_in":3,"tokens_out":1},"model":"model-a"}\n'
@@ -2787,11 +2761,10 @@ class Attempts(_ReportCase):
         self.assertEqual(A.usage_fact(huge, False), {"unknown": "out-of-range"})
         path.write_bytes(b'{"type":"turn.completed","usage":{"tokens_in":1.5,"tokens_out":2},"model":"m\\u001b[2Jmodel"}\n')
         self.assertEqual(A.usage_fact(R.read_usage(str(path), rule), False), {"events": 1, "tokens": {"tokens_out": 2}, "model": None, "cut": False})
-        for n, kept in ((80, "m" * 80), (81, None), (100, None)):             # a name longer than what is kept is none, not its start
+        for n, kept in ((80, "m" * 80), (81, None), (100, None)):
             path.write_bytes(b'{"type":"turn.completed","usage":{"tokens_in":1},"model":"%s"}\n' % (b"m" * n))
             self.assertEqual(A.usage_fact(R.read_usage(str(path), rule), False)["model"], kept, n)
         self.assertEqual(A.usage_fact(R.read_usage(str(self.root / "absent"), rule), False), {"unknown": "unreadable"})
-        # a rule whose fields are camelCase and dotted: the sums dispatch.json and USAGE= show are the sums the attempt keeps
         named = {"select": {"/type": "turn.completed"}, "tokens": "/usage", "fields": ["inputTokens", "cache.read"]}
         path.write_bytes(b'{"type":"turn.completed","usage":{"inputTokens":3,"cache.read":1}}\n' * 2)
         self.assertEqual(A.usage_fact(R.read_usage(str(path), named), False),
@@ -2803,8 +2776,6 @@ class Attempts(_ReportCase):
                 self.assertEqual(self.ended(facts=dict(seconds=1, usage=u, forged=False))["usage"], A.usage_fact(u, False))
 
     def test_a_hostile_transcript_is_read_within_its_bound_and_never_raises(self):
-        """A line nested deeper than the JSON parser goes, and a line without a newline that is longer than the scan's byte bound: read_usage
-        passes over the first and stops at the bound in the second, reading no line past it, and returns its form (no RecursionError)."""
         rule = {"select": {"/type": "turn.completed"}, "tokens": "/usage", "fields": ["tokens_in"], "model": "/model"}
         good = b'{"type":"turn.completed","usage":{"tokens_in":3},"model":"model-a"}\n'
         path = self.root / "transcript"
@@ -2816,7 +2787,6 @@ class Attempts(_ReportCase):
                 self.assertEqual(A.usage_fact(read, False), {"events": 2, "tokens": {"tokens_in": 6}, "model": "model-a", "cut": False})
         real, longest = os.fdopen, []
         class Spy:
-            """The runner's file object, with the length of each line it hands read_usage."""
             def __init__(self, f):
                 self.f = f
             def __enter__(self):
@@ -2832,14 +2802,13 @@ class Attempts(_ReportCase):
                     longest.append(len(raw))
                     yield raw
         bound = 4096
-        path.write_bytes(good + b"x" * (64 * bound))                       # a last line of 64 bounds without a newline
+        path.write_bytes(good + b"x" * (64 * bound))
         with mock.patch.object(R, "USAGE_SCAN_MAX", bound), mock.patch.object(R.os, "fdopen", side_effect=lambda *a, **k: Spy(real(*a, **k))):
             read = R.read_usage(str(path), rule)
         self.assertEqual(read, {"events": 1, "tokens": {"tokens_in": 3}, "model": "model-a",
                                 "note": "only the first %d bytes of the transcript were read" % bound})
         self.assertLessEqual(max(longest), bound + 1 - len(good))
         self.assertEqual(A.usage_fact(read, False), {"events": 1, "tokens": {"tokens_in": 3}, "model": "model-a", "cut": True})
-        # at the bound exactly, the scan is whole and says nothing
         path.write_bytes(good * 2)
         with mock.patch.object(R, "USAGE_SCAN_MAX", 2 * len(good)):
             self.assertEqual(R.read_usage(str(path), rule), {"events": 2, "tokens": {"tokens_in": 6}, "model": "model-a"})
@@ -2853,7 +2822,7 @@ class Attempts(_ReportCase):
             d = self.ended(facts=dict(seconds=4, usage=self.USAGE, client_version="tool-cli 1"))
             self.assertEqual((d["seconds"], "usage" in d, d["launched"]["client"]), (4, False, None))
             self.dispatched(n=1)
-            d = self.ended(facts=dict(seconds=4))              # a rule, and no usage read (the runner ended before it read the transcript)
+            d = self.ended(facts=dict(seconds=4))
             self.assertEqual(("usage" in d, d["launched"]["client"]["version"]), (False, None))
 
     def worst_facts(self):
@@ -2876,7 +2845,6 @@ class Attempts(_ReportCase):
             self.assertEqual((d["seconds"], d["usage"]["cut"], len(d["usage"]["tokens"])), (A.MAX_SECONDS, False, A.MAX_TOKEN_FIELDS))
             self.assertEqual(d["launched"]["client"]["version"], facts["client_version"])
             self.assertLessEqual(len(self.record.read_bytes()) - size, A.DISPATCH_HEADROOM)
-            # with less room than the facts need, end still ends the attempt: without them, never with a refusal
             self.dispatched(launched, n=1)
             size = len(self.record.read_bytes())
             with mock.patch.object(A, "MAX_RECORD", size + 400):
@@ -2914,7 +2882,7 @@ class Attempts(_ReportCase):
         got = subprocess.run(cli + ["begin", str(self.run)], input=json.dumps(dict(pending=pending, refs="gate", report_scan_required=False)),
                              capture_output=True, text=True, timeout=30)
         self.assertEqual(got.returncode, 1)
-        self.assertNotIn("begin takes", got.stderr)        # the shape passes; the plan is not this process's (no lock, another owner)
+        self.assertNotIn("begin takes", got.stderr)
 
 
 class StateRecovery(_AttemptCase):
@@ -3019,7 +2987,6 @@ class StateRecovery(_AttemptCase):
         with mock.patch.dict(os.environ, QARGI_RUN_TMP=str(self.root)):
             evidence = self.store.make_tmp(str(self.root))
             self.assertTrue(self.store.drop_tmp(evidence))
-        # Lifecycle cleanup must preserve both the generated ID and the resolved RUN.
         shutil.rmtree(other)
         with mock.patch.dict(os.environ, QARGI_RUN_TMP=str(tmp)):
             with self.assertRaisesRegex(A.Refuse, "unsafe QARGI_RUN_TMP"):
@@ -3054,7 +3021,6 @@ class StateRecovery(_AttemptCase):
         self.assertEqual(registry.read_bytes(), data)
 
     def test_tmp_allocation_allows_legacy_alias_cleanup_after_run_removal(self):
-        # Legacy rows identify RUN by resolved path alone.
         tmp, row, cleaned = self.removed_run_alias()
         registry = self.state / "local-runs.jsonl"
         self.write(registry, A.encode(row))
@@ -3068,8 +3034,7 @@ class StateRecovery(_AttemptCase):
             self.assertTrue(self.store.drop_tmp(evidence))
 
     def allocation_cli(self):
-        # Give the allocation subprocess the same fixture boundary. Importing
-        # the test helper starts a new hermetic environment, so restore ours.
+        # importing the helper starts a new hermetic environment, so restore ours
         code = """
 import os, runpy, sys
 from pathlib import Path
@@ -3137,14 +3102,12 @@ with allocation_locks(Path(root)):
             self.assertEqual(set(ev), {'path', 'inode', 'parent', 'generation'})
             fd = os.open(tmp, os.O_RDONLY | os.O_DIRECTORY)
             self.addCleanup(os.close, fd)
-            self.assertEqual(work['tmp'], dict(ev, fs=A.fs_identity(fd)))   # the evidence, and the file system identity init read itself
-            # a place prepare does not make TMP in is refused before anything is made there
+            self.assertEqual(work['tmp'], dict(ev, fs=A.fs_identity(fd)))
             other = self.root / 'other'
             other.mkdir()
             with self.assertRaisesRegex(A.Refuse, 'outside prepare locations'):
                 self.store.make_tmp(str(other))
             self.assertEqual(list(other.iterdir()), [])
-        # RUN/tmp, the TMP on disk in the run
         disk = self.root / 'qargi.Def456'
         disk.mkdir(mode=0o700)
         ev = A.Store(disk).make_tmp()
@@ -3152,8 +3115,6 @@ with allocation_locks(Path(root)):
         self.assertEqual(stat.S_IMODE(os.stat(ev['path']).st_mode), 0o700)
 
     def test_init_refuses_a_tmp_that_took_the_place_of_the_one_make_tmp_made(self):
-        """A lead-owned mode-700 directory put at TMP's path between make_tmp and init (while prepare clones) is refused, never adopted
-        with an identity and a token of its own; the lifecycle state is not made, and the replacement is left as it is."""
         tmp = self.run / 'tmp'
         away = self.run / 'tmp.away'
         swaps = {
@@ -3171,8 +3132,8 @@ with allocation_locks(Path(root)):
                 with self.locked():
                     with self.assertRaises(A.TmpReplaced):
                         self.init_with(ev)
-                self.assertFalse(os.path.lexists(self.store.path))     # nothing recorded
-                self.assertFalse(self.store.drop_tmp(ev))               # and what is at TMP now is not removed as prepare's
+                self.assertFalse(os.path.lexists(self.store.path))
+                self.assertFalse(self.store.drop_tmp(ev))
                 self.assertEqual(os.path.lexists(tmp), label != 'nothing')
                 if tmp.is_symlink():
                     tmp.unlink()
@@ -3180,14 +3141,12 @@ with allocation_locks(Path(root)):
                     shutil.rmtree(tmp)
                 if away.exists():
                     shutil.rmtree(away)
-        # the directory make_tmp made, unchanged, is recorded; drop_tmp removes it while it is that directory
         ev = self.store.make_tmp()
         self.assertTrue(self.store.drop_tmp(ev))
         self.assertFalse(tmp.exists())
         ev = self.store.make_tmp()
         with self.locked():
             self.init_with(ev)
-        # the earlier interface, a path adopted as found, is gone
         with self.assertRaises(TypeError):
             self.store.init(b'x', epoch=1, base='main', base_sha='a' * 40, tmpdir=str(tmp))
 
@@ -3214,13 +3173,12 @@ with allocation_locks(Path(root)):
         self.assertTrue(tmp.is_dir())
 
     def test_a_run_is_cleaned_when_jq_kept_the_numbers_of_the_evidence_as_doubles(self):
-        """prepare hands make-tmp's evidence to init through jq, and a jq before 1.7 (or one built without decNumber) prints an integer above
-        2^53 as another one: nothing in the record may come from such a number, or the first clean refuses a directory nobody touched."""
+        """jq before 1.7, or without decNumber, rounds an integer above 2^53"""
         def jq(*args):
             made = subprocess.run(['jq', '-nc', *args], capture_output=True, text=True, timeout=30, check=True).stdout
             return subprocess.run(['jq', '-c', 'walk(if type == "number" then . + 0 else . end)'], input=made, capture_output=True,
                                   text=True, timeout=30, check=True).stdout
-        self.assertNotEqual(jq('--argjson', 'n', '1797925849084839910', '$n').strip(), '1797925849084839910')   # it does round
+        self.assertNotEqual(jq('--argjson', 'n', '1797925849084839910', '$n').strip(), '1797925849084839910')
         cli = [sys.executable, '-I', str(ROOT / 'lib/attempts.py')]
         made = subprocess.run(cli + ['make-tmp', str(self.run)], input='{"parent":null}', capture_output=True, text=True, timeout=30, cwd="/")
         self.assertEqual(made.returncode, 0, made.stderr)
@@ -3688,7 +3646,6 @@ class RegistryAndLocks(_AttemptCase):
                 os.close(lock)
 
     def test_the_registry_row_is_found_by_the_pure_registry_row(self):
-        """Store.registry reads the bytes under its shared lock and asks registry_row of them: the same row and the same refusal for every registry."""
         own = A.encode(dict(run=str(self.run), lifecycle=1))
         other = A.encode(dict(run="/other/qargi.Zzz999", lifecycle=1))
         cases = (
@@ -3743,8 +3700,7 @@ class RegistryAndLocks(_AttemptCase):
         self.register(verified="old")
         registry = self.state / "local-runs.jsonl"
         before = registry.read_bytes()
-        # DEBUG runs before the next command after the exclusive open, while fd 8 owns
-        # the file and the EXIT trap has no name yet. Signal the rewrite subshell itself.
+        # DEBUG runs while fd 8 owns the file and the EXIT trap has no name yet: signal the rewrite subshell itself
         r = self.shell("""
             interrupt_after_open() {
                 if [[ -z ${_fw_tmp:-} && -n ${candidate:-} && $candidate -ef /dev/fd/8 ]]; then
@@ -3777,9 +3733,6 @@ class RegistryAndLocks(_AttemptCase):
         self.assertEqual(registry.read_bytes(), before)
 
     def test_registry_rewrites_rename_only_a_whole_file(self):
-        """reg_del, reg_edit and reg_mark write a whole new registry or none: a write that fails (the file size limit here, as a full file system would),
-        with the signal of the limit ignored or not, leaves the registry as it was, byte for byte, and no temporary file; the lines of other runs survive
-        every rewrite. The run's line is the last one: a rewrite that dropped it as its last step once took the status of that step for the whole file's."""
         registry = self.state / "local-runs.jsonl"
         others = b"".join(A.encode(dict(run=str(self.root / ("qargi.Oth%03d" % i)), note="n" * 60)) for i in range(20)) + b"malformed\n"
         self.write(registry, others + A.encode(dict(run=str(self.run), verified="old", retained="yes")))
@@ -3793,16 +3746,15 @@ class RegistryAndLocks(_AttemptCase):
                     r = self.shell(limit + call, self.run)
                     if fails:
                         self.assertNotEqual(r.returncode, 0, r.stderr)
-                    else:   # reg_mark reports no failure: the mark is a record, not the caller's decision
+                    else:  # reg_mark reports no failure: the mark is a record, not the caller's decision
                         self.assertEqual(r.returncode, 0, r.stderr)
                     try:
                         self.assertEqual(registry.read_bytes(), before)
                         self.assertEqual(left(), [])
-                    finally:   # each case on its own: what one left is not the next one's input
+                    finally:
                         self.write(registry, before)
                         for name in left():
                             (self.state / name).unlink()
-        # without the limit each one changes the run's line only
         def last():
             body = registry.read_bytes()
             self.assertTrue(body.startswith(others), body)
@@ -3850,8 +3802,6 @@ class RegistryAndLocks(_AttemptCase):
         self.assertEqual(self.store.show()["attempts"][0]["dispatch"]["outcome"], "not-started")
 
     def test_dispatcher_local_and_review_exec_preserve_fd(self):
-        # Use the real dispatcher with fake preamble/leaf processes. No provider,
-        # model, git repository, networking or user config participates.
         tool = self.root / "tool"
         (tool / "bin").mkdir(parents=True)
         (tool / "lib").mkdir()
@@ -3891,11 +3841,8 @@ sys.stdin.read(1)
                                      stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                      close_fds=True, start_new_session=True, text=True)
             try:
-                # communicate boundedly: the fake exits on input; retain the group
-                # long enough to prove member/end refusal before releasing it.
+                # retain the group long enough to prove member/end refusal
                 self.store.member(child.pid)
-                # Simulate loss/reuse of the runner identity while its real fake
-                # member group remains alive. The group independently blocks.
                 live = self.store.show()
                 lost = copy.deepcopy(live)
                 lost["attempts"][-1]["dispatch"]["runner"]["token"] = "0"
@@ -3937,7 +3884,6 @@ if sys.argv[3] == 'member':
                                       stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                       pass_fds=(7,), text=True)
             try:
-                # Readiness is pipe based; timeout below bounds the fake runner.
                 import select
                 self.assertTrue(select.select([runner.stdout], [], [], 10)[0])
                 self.assertEqual(runner.stdout.readline().strip(), "ready")
@@ -3958,7 +3904,7 @@ if sys.argv[3] == 'member':
                 self.store.reconcile()
 
     def test_process_stat_reaped_after_open_is_absent(self):
-        # Linux returns ESRCH from a stat fd opened before the process was reaped.
+        # Linux returns ESRCH from a stat fd opened before the process was reaped
         with subprocess.Popen([sys.executable, '-c', 'import sys; sys.stdin.buffer.read(1)'],
                               stdin=subprocess.PIPE) as child:
             with open('/proc/%d/stat' % child.pid, 'rb') as stream:
@@ -3967,7 +3913,7 @@ if sys.argv[3] == 'member':
                     self.assertIsNone(A.process(child.pid))
 
     def test_a_stat_read_that_does_not_parse_is_read_once_more(self):
-        # A process that exits while its stat is read gives a short or empty read: the second read proves it absent; two bad reads are a refusal.
+        # a process that exits while its stat is read gives a short read: two bad reads are a refusal
         pid = 2**31 - 2
         bad = mock.mock_open(read_data=b'')
         gone = FileNotFoundError(errno.ENOENT, 'gone')
@@ -4044,7 +3990,6 @@ if sys.argv[3] == 'member':
                 import select
                 self.assertTrue(select.select([deleter.stdout], [], [], 10)[0])
                 self.assertEqual(deleter.stdout.readline().strip(), "locking")
-                # While the leaf lock is held, a concurrent append is authoritative.
                 with registry.open("ab") as stream:
                     stream.write(A.encode(dict(run=str(self.root / "qargi.Other1"), verified="keep")))
                 fcntl.flock(lock, fcntl.LOCK_UN)
@@ -4104,7 +4049,6 @@ if sys.argv[3] == 'member':
             before = self.record.read_bytes()
             self.assertNotIn("request", self.store.show()["prepared"])
             self.assertEqual(self.record.read_bytes(), before)
-            # Test the additive shape explicitly, without adopting any RUN file.
             request = dict(schema=1, project="demo", runtime="fake", mode="command", role="build",
                            **{"class": "write"}, selector=None, profile="build", base="worker",
                            model="fake-id", model_id="fake-id", effort="high",
@@ -4119,7 +4063,6 @@ if sys.argv[3] == 'member':
             self.assertEqual(self.store.show()["prepared"]["request"], request)
             self.assertEqual(self.store.show()["attempts"][0]["saved"], ["a1.saved.1"])
             self.store.end("not-started")
-            # A missing request under the new registry marker cannot fall back.
             del original["prepared"]["request"]
             self.write(self.record, A.encode(original))
             with self.assertRaisesRegex(A.Refuse, "request is missing"):
@@ -4150,7 +4093,6 @@ class Receipts(_OutcomeCase):
     def test_receipt_records_what_is_not_known_as_null(self):
         with self.locked():
             self.prepare()
-            # Registry values that are not a slug, a role or a class are not copied.
             self.row = dict(slug="Not A Slug/../x", ability=7, **{"class": "owner"})
             self.register(**self.row)
             self.store.clean_begin()
@@ -4172,12 +4114,11 @@ class Receipts(_OutcomeCase):
         known = dict(status="DONE", exit_code=0, skips=1, deviations=2)
         with self.locked():
             self.prepare()
-            # RUN is the member's to write: its manifest is never the source.
             self.write(self.run / "out" / "manifest.json", json.dumps(dict(F.manifest(), status="BLOCKED")).encode())
             self.assertEqual(self.store._claims(self.store.show()), unknown)
             manifest = self.saved(1) / "out" / "manifest.json"
             self.write(manifest, json.dumps(F.manifest()).encode())
-            self.assertEqual(self.store._claims(self.store.show()), unknown)    # saved, not verified
+            self.assertEqual(self.store._claims(self.store.show()), unknown)
             self.store.verified(b"accepted refs\n")
             self.assertEqual(self.store._claims(self.store.show()), known)
             with mock.patch.object(A, "MAX_MANIFEST", 16):
@@ -4203,7 +4144,7 @@ class Receipts(_OutcomeCase):
             manifest.unlink()
             self.write(manifest, json.dumps(F.manifest()).encode())
             self.assertEqual(self.store._claims(self.store.show()), known)
-            self.saved(1)                                                        # a newer copy, not yet verified
+            self.saved(1)
             self.assertEqual(self.store._claims(self.store.show()), unknown)
 
     def test_interrupted_clean_resumes_with_the_same_receipt(self):
@@ -4213,7 +4154,6 @@ class Receipts(_OutcomeCase):
         with self.locked():
             record = self.outcome_run()
             receipt = self.receipt()
-            # After the receipt, before the cleanup intent.
             with mock.patch.object(self.store, "_clean_commit", side_effect=OSError("interrupted")):
                 with self.assertRaisesRegex(OSError, "interrupted"):
                     self.store.clean_begin()
@@ -4222,7 +4162,6 @@ class Receipts(_OutcomeCase):
             self.assertEqual(json.loads(before[0]), self.outcome_expected(record))
             self.store.clean_begin()
             same(before)
-            # During removal of the run directory.
             self.store.clean_stage()
             with mock.patch.object(A.subprocess, "run", side_effect=subprocess.CalledProcessError(1, "rm")):
                 with self.assertRaises(subprocess.CalledProcessError):
@@ -4233,7 +4172,6 @@ class Receipts(_OutcomeCase):
             resumed.clean_stage()
             resumed.clean_work()
             self.register(**dict(self.row, cleaned="2026-01-02T00:00:00Z"))
-            # During removal of the private state.
             with mock.patch.object(A.shutil, "rmtree", side_effect=OSError("interrupted")):
                 with self.assertRaisesRegex(OSError, "interrupted"):
                     resumed.clean_finish()
@@ -4270,8 +4208,7 @@ class Receipts(_OutcomeCase):
                     with self.assertRaisesRegex(A.Refuse, r"cannot be written \(.*Permission denied.*\); nothing was removed"):
                         self.store.clean_begin()
                 self.intact(record)
-                self.assertEqual(os.listdir(receipts), [])                      # no receipt, no temporary name
-            # The same clean goes through once the cause is gone.
+                self.assertEqual(os.listdir(receipts), [])
             self.store.clean_begin()
             self.assertEqual(json.loads(self.receipt().read_bytes()), self.outcome_expected(record))
 
@@ -4305,7 +4242,6 @@ class Receipts(_OutcomeCase):
         with self.locked():
             self.outcome_run()
             stderr = io.StringIO()
-            # The whole receipt does not fit this limit; the three-key record does.
             with mock.patch.object(A, "MAX_RECEIPT", 96), contextlib.redirect_stderr(stderr):
                 self.store.clean_begin(discard=True)
             self.assertRegex(stderr.getvalue(), r'was not written \(it exceeds the limit of 96 bytes\); discard goes on: '
@@ -4315,11 +4251,9 @@ class Receipts(_OutcomeCase):
                          {"version": 2, "run": "qargi.Abc123", "disposition": "discarded, no receipt"})
 
     def worst_case(self):
-        """A record and a registry row with every bound a receipt copies at its maximum, each text in the characters JSON escapes the most:
-        256 attempts, each with the largest attempt facts the validator admits."""
-        # false is one byte longer than true, so usage_model and cut are false: the largest value of each
-        wide = "\u00e9" * 512                                                # 1024 bytes, six bytes each once escaped (\u00e9)
-        quoted = '"' * 80                                                     # printable ASCII of 80 characters, two bytes each once escaped
+        """every bound at its maximum, in the characters JSON escapes the most; false is a byte longer than true"""
+        wide = "\u00e9" * 512
+        quoted = '"' * 80
         stamp = "2026-01-01T00:00:00Z"
         tokens = {("t%d" % i).ljust(40, "_"): A.MAX_TOKENS for i in range(A.MAX_TOKEN_FIELDS)}
         def dispatch():
@@ -4338,22 +4272,20 @@ class Receipts(_OutcomeCase):
         return record, row
 
     def test_receipt_size_is_bounded_and_attempts_are_truncated_with_a_count(self):
-        """Every bound at its maximum fits MAX_RECEIPT, so an ordinary clean is never refused for the size of a receipt."""
         record, row = self.worst_case()
-        for d in (a["dispatch"] for a in record["attempts"]):                 # the facts are those the validator admits
+        for d in (a["dispatch"] for a in record["attempts"]):
             A.check_launched(d["launched"])
             A.check_usage(d["usage"])
         doc = A.outcome("qargi.Abc123", record, row, dict(status="built", tip="b" * 64),
                         dict(status="BLOCKED", exit_code=255, skips=10 ** 7, deviations=10 ** 7), "discarded")
         self.assertEqual(set(doc), F.RECEIPT_KEYS)
         size = len(A.encode(doc))
-        # the limit is the next multiple of 8 KiB above the worst case with at least 4 KiB to spare (73869 bytes, the number the docs give)
+        # the docs give 73869 bytes
         self.assertEqual(size, 73869)
         self.assertLessEqual(size + 4096, A.MAX_RECEIPT)
         self.assertEqual(A.MAX_RECEIPT, -(-(size + 4096) // 8192) * 8192)
         self.assertEqual((A.MAX_RECEIPT, A.MAX_RECEIPT_ATTEMPTS, A.RECEIPT_VERSION), (80 * 1024, 48, 2))
-        self.assertGreater(size, 64 * 1024)                                     # the case is the worst one: it would not fit 64 KiB
-        # Truncated, not refused: the most recent attempts stay, each with every fact, and the count is of all.
+        self.assertGreater(size, 64 * 1024)
         self.assertEqual([a["n"] for a in doc["attempts"]], list(range(209, 257)))
         self.assertEqual(doc["attempt_count"], 256)
         for a in doc["attempts"]:
@@ -4367,7 +4299,6 @@ class Receipts(_OutcomeCase):
                           doc["repo_profile"], doc["medium"]),
                          ("p" * 24, "f" * 64, "r" * 41, "in-session", "m" * 80, "e" * 16, "2026-01-01T00:00:00Z", row["repo_profile"],
                           {"name": "m" * 41, "content": "f" * 16}))
-        # The byte limit itself refuses, with the run kept.
         with self.locked():
             kept = self.outcome_run()
             with mock.patch.object(A, "MAX_RECEIPT", 96):
@@ -4402,7 +4333,6 @@ class Receipts(_OutcomeCase):
                          {"project": "demo", "profile": "build-deep", "runtime": "tool-cli", "asked_model": "org/model-a:2@v1.5",
                           "asked_effort": "high", "prepared": "2026-01-01T00:00:00Z", "mode": "command",
                           "medium": {"name": "story-book2", "content": "0123456789abcdef"}})
-        # medium: {name, content} only when both row keys have their form, else null
         for row in ({}, dict(medium="story-book"), dict(medium_content="0123456789abcdef"), dict(medium="Story", medium_content="0123456789abcdef"),
                     dict(medium="-story", medium_content="0123456789abcdef"), dict(medium="s" * 42, medium_content="0123456789abcdef"),
                     dict(medium="story-book", medium_content="0123456789ABCDEF"), dict(medium="story-book", medium_content="0" * 64),
@@ -4410,8 +4340,6 @@ class Receipts(_OutcomeCase):
                     dict(medium=7, medium_content="0123456789abcdef")) + tuple(dict(medium=v, medium_content="0123456789abcdef") for v in self.HOSTILE):
             with self.subTest(medium=row):
                 self.assertIsNone(doc(**row)["medium"])
-        # mode: in-session when the row names an in-session runtime of the form, command for a runtime of the form with the command request
-        # prepare made (command_request 1), else null: a runtime with neither key (a definition without command dispatch) has no mode
         for row, mode in ((dict(runtime="tool-cli", in_session_runtime="tool-cli"), "in-session"), (dict(in_session_runtime="tool-cli"), "in-session"),
                           (dict(runtime="tool-cli", command_request=1), "command"), (dict(runtime="tool-cli"), None), ({}, None),
                           (dict(command_request=1), None), (dict(runtime="Tool", command_request=1), None),
@@ -4420,8 +4348,6 @@ class Receipts(_OutcomeCase):
                           (dict(runtime="tool-cli", in_session_runtime=7), None), (dict(runtime="tool-cli", in_session_runtime=None), None)):
             with self.subTest(row=row):
                 self.assertEqual(doc(**row)["mode"], mode)
-        # repo_profile: {file, sha256, why}, file required, sha256 and why null when the row has no such key; a file name out of its form is
-        # not kept while sha256 and why are; another key, a file that is not text, or a sha256 or why out of its form gives null as a whole
         unnamed = dict(file=None, sha256="1" * 64, why=None)
         for value, kept in ((dict(file="Widget.md", sha256="1" * 64), dict(file="Widget.md", sha256="1" * 64, why=None)),
                             (dict(file=None, why="absent"), dict(file=None, sha256=None, why="absent")),
@@ -4439,7 +4365,6 @@ class Receipts(_OutcomeCase):
                 self.assertEqual(doc(repo_profile=value)["repo_profile"], kept)
 
     def test_clean_of_a_row_with_hostile_values_writes_a_valid_receipt_with_nulls(self):
-        """A registry row whose copied keys hold anything at all still gives the receipt of every key: those values are null."""
         values = (None, 7, ["x"], {"file": "../x", "sha256": 1}, "\x1b]0;title\x07", "X" * 5000, "\u202e", "-")
         keys = ("project", "profile", "runtime", "in_session_runtime", "model", "effort", "started", "repo_profile", "medium", "medium_content")
         copied = ("project", "profile", "runtime", "mode", "asked_model", "asked_effort", "prepared", "repo_profile", "medium")
@@ -4495,11 +4420,9 @@ class Receipts(_OutcomeCase):
         counted = dict(events=1, tokens={}, model="model-a", cut=False)
         self.assertEqual(observed(counted), dict(model="model-a", effort=None))
         self.assertEqual(observed(counted, dict(counted, model="model-b")), dict(model="model-b", effort=None))
-        # the current attempt's usage alone: an earlier attempt's model is not taken for it
         for current in (None, dict(counted, model=None), {"unknown": "changed"}, {"unknown": "unreadable"}):
             with self.subTest(current=current):
                 self.assertEqual(observed(counted, current), dict(model=None, effort=None))
-        # a fact out of its form (never in a validated record) is not copied
         doc = A.outcome("qargi.Abc123", dict(prepared=dict(base="feature/example", base_sha="a" * 40), attempts=[dict(
             n=1, dispatch=dict(F.dispatch("ok", "2026-01-01T00:00:00Z", "2026-01-01T00:01:00Z"), seconds=-1,
                                launched=dict(launched, model="\x1b[31m"), usage=dict(counted, model="m" * 81)), verified=None)]),
@@ -4520,7 +4443,6 @@ class Receipts(_OutcomeCase):
         self.assertFalse(set(F.PERSON) & {key for kind, key in F.strings(doc) if kind == "key"})
 
     def test_version_1_receipts_on_disk_are_not_touched(self):
-        """A clean writes its own receipt beside receipts of version 1 and neither reads nor rewrites them."""
         with self.locked():
             record = self.outcome_run()
             self.receipts.mkdir(parents=True, mode=0o700)
@@ -4576,7 +4498,6 @@ class Receipts(_OutcomeCase):
             self.assertNotIn(item, text)
         doc = json.loads(text)
         self.assertEqual(doc, self.outcome_expected(record))
-        # The usage of an attempt counts model tokens under the runtime's field names: whole numbers, never a credential.
         counts = set()
         for a in doc["attempts"]:
             if a["usage"] is not None and "tokens" in a["usage"]:
@@ -4603,17 +4524,13 @@ class Receipts(_OutcomeCase):
                 self.store.clean_begin()
             before = seen()
             self.assertEqual(before[3:], (1, 0o600))
-            # A writer that died between publishing and removing its temporary name.
             os.link(receipt, receipt.with_name("." + receipt.name + ".new"))
-            # Equal bytes: nothing is written, neither by link nor by replacement.
             with interrupted(), mock.patch.object(A.os, "link", side_effect=AssertionError("rewritten")), \
                     mock.patch.object(A.os, "replace", side_effect=AssertionError("rewritten")):
                 with self.assertRaises(OSError):
                     self.store.clean_begin()
             self.assertEqual(seen(), before)
             self.assertEqual(os.listdir(self.receipts), [receipt.name])
-            # The facts moved on and no intent was committed: that receipt was
-            # provisional, and the next clean replaces it whole and goes on.
             self.row["slug"] = "another-change"
             self.register(**self.row)
             record = self.store.show()
@@ -4622,10 +4539,9 @@ class Receipts(_OutcomeCase):
             self.intact(record)
             replaced = seen()
             self.assertEqual(json.loads(replaced[0]), self.outcome_expected(record, slug="another-change"))
-            self.assertNotEqual(replaced[1], before[1])                         # a new file under the name, not a write into the old one
+            self.assertNotEqual(replaced[1], before[1])
             self.assertEqual(replaced[3:], (1, 0o600))
             self.assertEqual(os.listdir(self.receipts), [receipt.name])
-            # A replacement that fails leaves the earlier receipt whole, no temporary name and the run usable.
             self.row["slug"] = "third-change"
             self.register(**self.row)
             record = self.store.show()
@@ -4636,7 +4552,6 @@ class Receipts(_OutcomeCase):
             self.intact(record)
             self.assertEqual(seen(), replaced)
             self.assertEqual(os.listdir(self.receipts), [receipt.name])
-            # Explicit discard replaces it as well: the receipt says what became of the run.
             stderr = io.StringIO()
             with contextlib.redirect_stderr(stderr):
                 self.store.clean_begin(discard=True)
@@ -4644,7 +4559,6 @@ class Receipts(_OutcomeCase):
             committed = seen()
             self.assertEqual(json.loads(committed[0]),
                              self.outcome_expected(record, slug="third-change", disposition="discarded"))
-            # The intent is committed: from here on nothing rewrites the receipt.
             self.assertEqual(self.store.clean_pending()["phase"], "intent")
             self.row["slug"] = "fourth-change"
             self.register(**self.row)
@@ -4664,7 +4578,6 @@ class Receipts(_OutcomeCase):
             self.finish_clean()
             st = first.stat()
             before = (first.read_bytes(), st.st_ino, st.st_mtime_ns)
-            # The same run id is prepared again once the registry no longer names its earlier use.
             (self.state / "local-runs.jsonl").unlink()
             (self.state / "apply" / (self.store.id + ".json")).unlink()
             self.run.mkdir(mode=0o700)
@@ -4680,7 +4593,6 @@ class Receipts(_OutcomeCase):
             doc = json.loads(second.read_bytes())
             self.assertEqual((doc["run"], doc["base"], doc["disposition"]),
                              ("qargi.Abc123", {"branch": "feature/another", "commit": "c" * 40}, "discarded"))
-        # One run id, two prepared uses: its receipts are ID.*.json.
         self.assertEqual(sorted(p.name for p in self.receipts.glob("qargi.Abc123.*.json")), sorted((first.name, second.name)))
         self.assertEqual(len(os.listdir(self.receipts)), 2)
 
@@ -4695,7 +4607,6 @@ class Receipts(_OutcomeCase):
             self.assertEqual(json.loads(receipt.read_bytes()), self.outcome_expected(record))
             self.assertEqual(sorted(os.listdir(receipt.parent)), ["planted", receipt.name])
             self.assertEqual(link.read_text(), "unrelated")
-        # A link planted under the receipt's name is not followed and not replaced.
         other = A.Store(self.root / "qargi.Def456")
         Path(other.run).mkdir(mode=0o700)
         target = self.root / "target.json"
@@ -4711,7 +4622,6 @@ class Receipts(_OutcomeCase):
             self.assertIsNone(other.clean_pending())
             self.assertTrue(planted.is_symlink())
             self.assertEqual(target.read_text(), "kept")
-            # Neither is a file that is not private: only a plain private receipt is ever replaced.
             planted.unlink()
             planted.write_text("kept")
             planted.chmod(0o644)
@@ -4722,8 +4632,7 @@ class Receipts(_OutcomeCase):
             self.assertEqual((planted.read_text(), stat.S_IMODE(planted.stat().st_mode)), ("kept", 0o644))
 
     def limited(self, code):
-        """CODE in a child (attempts as A, the run's Store as store) under the lock this test holds, with a file size limit of 1 KiB and
-        SIGXFSZ ignored, so that a write past it fails part way as on a full file system; its exit status and standard error."""
+        """SIGXFSZ is ignored, so a write past the limit fails part way, as on a full file system"""
         driver = ("import os, resource, signal, sys\n"
                   "sys.path.insert(0, sys.argv[1])\n"
                   "import attempts as A\n"
@@ -4740,9 +4649,6 @@ class Receipts(_OutcomeCase):
         return r.returncode, r.stderr
 
     def test_a_write_cut_short_leaves_each_record_as_it_was_and_no_temporary_file(self):
-        """The lifecycle record (state.json), the cleanup intent and an outcome receipt are written whole or not at all: a write that a full file
-        system cuts short (the file size limit here, SIGXFSZ ignored) fails the command, leaves a record of more than 1 KiB byte for byte as it
-        was and leaves no temporary file beside it."""
         def temporaries(path):
             return sorted(n for n in os.listdir(path) if n.startswith("."))
         with self.locked():
@@ -4755,7 +4661,6 @@ class Receipts(_OutcomeCase):
             self.assertIn("refused: ", err)
             self.assertEqual(state.read_bytes(), before)
             self.assertEqual(temporaries(self.store.path), [])
-            # the intent of a cleanup, rewritten at each phase
             files = [["note-%02d.diff" % i, "%064x" % i] for i in range(20)]
             self.store.clean_begin(files=files)
             intent = self.state / "attempts" / (self.store.id + ".clean.json")
@@ -4765,7 +4670,6 @@ class Receipts(_OutcomeCase):
             self.assertNotEqual(rc, 0, err)
             self.assertEqual(intent.read_bytes(), before)
             self.assertEqual(temporaries(self.state / "attempts"), [".locks", ".receipts"])
-            # a receipt published by a link (never over an existing one) and one that replaces a receipt of other bytes
             receipts = self.state / "attempts" / ".receipts"
             listed = sorted(os.listdir(receipts))
             rc, err = self.limited("store._receipt_put('big.json', b'x' * 4096)")
@@ -4786,8 +4690,6 @@ class Receipts(_OutcomeCase):
             identity = other.init(b"lead refs\n", epoch=10, base="feature/example", base_sha="a" * 40)["prepared"]["identity"]
             self.write(registry, A.encode(legacy) + A.encode(dict(run=other.run, lifecycle=1)))
         with self.locked():
-            # An unmarked run has no lifecycle state: every lifecycle clean step
-            # refuses it, and its documented recovery check still passes.
             for step in (self.store.clean_check, self.store.clean_begin, self.store.clean_stage, self.store.clean_finish):
                 with self.subTest(step=step.__name__), self.assertRaises(A.Legacy):
                     step()
@@ -4800,7 +4702,6 @@ class Receipts(_OutcomeCase):
             other.clean_work()
             self.write(registry, A.encode(legacy) + A.encode(dict(run=other.run, lifecycle=1, cleaned="2026-01-02T00:00:00Z")))
             other.clean_finish()
-        # The lifecycle run beside it left a receipt; the legacy run left none.
         self.assertEqual(os.listdir(self.receipts), ["qargi.Def456.%s.json" % identity])
 
 
@@ -4820,7 +4721,6 @@ class CleanupOutputs(_OutcomeCase):
             pending = self.store.clean_pending()
             proof = pending.pop("product")
             self.store._clean_commit(pending)
-            # Even three identical copies cannot authenticate the original mail.
             with self.assertRaisesRegex(A.Refuse, "missing private"):
                 self.store.clean_work()
             self.assertTrue(self.run.exists())
@@ -4845,9 +4745,8 @@ class CleanupOutputs(_OutcomeCase):
             self.assertIsNone(R.lifecycle_product(self.store, None))
 
     def outputs_run(self):
-        """A verified run whose live OUT, saved copy and retained copies each hold a side file."""
         self.outcome_run()
-        retained = ["a1.saved.2", "a1.saved.10", "a2.saved.1"]   # in the order of their attempts and copies, not of their names
+        retained = ["a1.saved.2", "a1.saved.10", "a2.saved.1"]
         self.write(self.run / "out" / "proposed.diff", b"live\n")
         self.write(self.state / "runs" / self.store.id / "out" / "proposed.diff", b"saved\n")
         for name in retained:
@@ -4865,12 +4764,10 @@ class CleanupOutputs(_OutcomeCase):
             self.assertEqual((out["pending"], out["discard"], out["kept"]), (False, None, None))
             self.store.clean_begin()
             self.store.clean_stage()
-            # Staged, the saved copy and the state are found where cleanup moved them; RUN is still where it was.
             moved = [("live", str(self.run / "out")),
                      ("saved", str(self.state / "runs" / (".clean." + self.store.id) / "out"))] \
                 + [(n, str(Path(self.store.path + ".clean") / n / "out")) for n in retained]
             self.assertEqual([(g["label"], g["out"]) for g in self.store.clean_outputs()["generations"]], moved)
-            # Once RUN is being removed, only the generations that are still to be deleted are listed.
             self.store.clean_work()
             self.assertEqual([g["label"] for g in self.store.clean_outputs()["generations"]], ["saved"] + retained)
 
@@ -4880,7 +4777,6 @@ class CleanupOutputs(_OutcomeCase):
             self.store.clean_begin()
             self.store.clean_stage()
             self.store.clean_work()
-            # stopped by clean_finish after it committed phase deleting and before it removed the tombstones
             row = self.store.clean_pending()
             row["phase"] = "deleting"
             self.store._clean_commit(row)
@@ -4888,10 +4784,8 @@ class CleanupOutputs(_OutcomeCase):
             state_tomb = Path(self.store.path + ".clean")
             self.assertEqual([(g["label"], g["out"]) for g in self.store.clean_outputs()["generations"]],
                              [("saved", str(saved_tomb / "out"))] + [(n, str(state_tomb / n / "out")) for n in retained])
-            # one tombstone gone (removed by the stopped clean): the other is still listed
             shutil.rmtree(saved_tomb)
             self.assertEqual([g["label"] for g in self.store.clean_outputs()["generations"]], retained)
-            # a directory at a tombstone's name that the intent does not own is no generation (clean_finish refuses it)
             state_tomb.rename(state_tomb.with_name(state_tomb.name + ".moved"))
             state_tomb.mkdir(mode=0o700)
             (state_tomb / "a1.saved.1" / "out").mkdir(parents=True)
@@ -4907,7 +4801,7 @@ class CleanupOutputs(_OutcomeCase):
             row["phase"] = "deleting"
             self.store._clean_commit(row)
             saved_tomb = self.state / "runs" / (".clean." + self.store.id)
-            saved_tomb.chmod(0o755)   # not private: no identity is taken of it, so it is not known whose it is
+            saved_tomb.chmod(0o755)
             try:
                 with self.assertRaises(A.Refuse):
                     self.store.clean_outputs()
@@ -4915,7 +4809,6 @@ class CleanupOutputs(_OutcomeCase):
                 saved_tomb.chmod(0o700)
 
     def stopped_save(self):
-        """A run whose save of verify was cut off while it copied: the owned save.stage holds part of OUT."""
         self.outcome_run()
         self.write(self.run / "out" / "proposed.diff", b"live\n")
         stage = Path(self.store.stage_product())
@@ -4925,12 +4818,10 @@ class CleanupOutputs(_OutcomeCase):
     def test_clean_outputs_lists_an_owned_staging_and_the_gate_of_clean_leaves_it(self):
         with self.locked():
             stage = self.stopped_save()
-            # the gate of clean (ready-clean) leaves it for clean to inventory; the other gates recover it as before
             self.assertTrue(A.ready(self.store, closed=True))
             self.assertTrue((stage / "out" / "only-staged.diff").is_file())
             labels = [(g["label"], g["out"]) for g in self.store.clean_outputs()["generations"]]
             self.assertEqual(labels[:2], [("live", str(self.run / "out")), ("staged", str(stage / "out"))])
-            # recorded as kept with its label; clean_begin then recovers the staging, and a resume finds none
             self.store.clean_begin(kept={"staged": "c" * 64})
             self.assertFalse(stage.exists())
             self.assertNotIn("staged", [g["label"] for g in self.store.clean_outputs()["generations"]])
@@ -5089,7 +4980,6 @@ class CleanupOutputs(_OutcomeCase):
             self.finish_clean()
 
     def test_an_intent_without_a_record_of_what_was_kept_is_read_and_completed(self):
-        # What a version before the keeping of side files left: no discard decision and no kept record.
         with self.locked():
             self.outputs_run()
             self.store.clean_begin()
@@ -5254,8 +5144,6 @@ class CleanupOutputs(_OutcomeCase):
             row = self.store.clean_pending()
             item = row["work"]["run"]
             tomb = Path(self.store._work_tomb(item, row["identity"]))
-            # Stopped after clean_work moved RUN to its tombstone (before or after it recorded the phase): the tombstone's OUT is the live
-            # generation, and a directory made at RUN's name since is no generation of this run.
             self.run.rename(tomb)
             (self.run / "out").mkdir(parents=True)
             self.write(self.run / "out" / "foreign.diff", b"not this run\n")
@@ -5267,7 +5155,6 @@ class CleanupOutputs(_OutcomeCase):
                     self.assertEqual(self.store.clean_outputs()["inspect"], None if phase == "staged" else str(tomb))
                     self.assertEqual([(g["label"], g["out"]) for g in self.store.clean_outputs()["generations"]][:1],
                                      [("live", str(tomb / "out"))])
-            # Only confirmed absence after the staging commit excuses inspection.
             clone = tomb / "clone"
             clone.symlink_to(self.root / "absent")
             self.assertEqual(self.store.clean_outputs()["inspect"], str(tomb))
@@ -5279,19 +5166,16 @@ class CleanupOutputs(_OutcomeCase):
                 return real_lstat(path, *args, **kwargs)
             with mock.patch.object(A.os, "lstat", inaccessible), self.assertRaises(PermissionError):
                 self.store.clean_outputs()
-            # A directory at the tombstone's name that the intent does not own is no generation either.
             tomb.rename(tomb.with_name(tomb.name + ".moved"))
             tomb.mkdir(mode=0o700)
             (tomb / "out").mkdir()
             self.assertEqual([g["label"] for g in self.store.clean_outputs()["generations"]], ["saved"] + retained)
-            # Even a matching inode at the source after staging is no longer
-            # subject to deletion. Model reuse without relying on the filesystem.
+            # an inode number that is given out again must not make a new directory deletable
             item["inode"] = [self.run.stat().st_dev, self.run.stat().st_ino]
             self.store._clean_commit(row)
             self.assertIsNone(self.store.clean_outputs()["live"])
 
     def cli_clean(self, *args, data=None):
-        """attempts.py ARGS under the lock this test holds, its standard input a pipe that is written DATA and closed, or left open."""
         proc = subprocess.Popen([sys.executable, "-I", str(ROOT / "lib/attempts.py"), *args], stdin=subprocess.PIPE,
                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, pass_fds=(7,), cwd="/")
         try:
@@ -5327,7 +5211,6 @@ class CleanupOutputs(_OutcomeCase):
             rc, err = self.cli_clean("clean-check", str(self.run), "--kept-stdin", data=b"{}")
             self.assertEqual((rc, "attempts requires COMMAND RUN" in err), (1, True), err)
             self.assertIsNone(self.store.clean_pending())
-            # the record is {"kept", "files"}: a bare map of what was kept is no record
             rc, err = self.cli_clean("clean-discard", str(self.run), "--kept-stdin", data=A.encode(kept))
             self.assertEqual((rc, "invalid record of what was kept" in err), (1, True), err)
             self.assertIsNone(self.store.clean_pending())
@@ -5351,22 +5234,19 @@ class CleanupOutputs(_OutcomeCase):
             self.assertEqual(self.store.clean_pending()["kept_files"], [])
             self.finish_clean()
 
-    # Records that outlive the mount they were made under. btrfs gives a new device number at each mount, which no test can cause without root: the record is edited
-    # instead (it holds N+1000, the disk answers N), and the two readers of the host, subvolume() and boot_time(), are patched.
+    # btrfs gives a new device number at each mount and a test cannot mount without root: the record is edited, and subvolume() and boot_time() are patched
 
     def btrfs(self, uuid="5" * 32, made=1):
-        """The directories of the test read as a btrfs subvolume UUID that was made MADE ns after the epoch, on a host that has not started again."""
         for name, value in (("subvolume", lambda fd: uuid and (uuid, made)), ("boot_time", lambda: 0)):
             patch = mock.patch.object(A, name, value, create=True)
             patch.start()
             self.addCleanup(patch.stop)
 
     def remounted_run(self, *, legacy, tmp=False, **registry):
-        """A prepared run with what prepare writes in RUN; with TMP, RUN/tmp. Its work.json is put before a reboot."""
         self.btrfs()
         for left in [*self.root.glob("*qargi.*"), self.root / "away", *(self.state / "attempts").glob("qargi.*"), self.state / "runs"]:
             shutil.rmtree(left, ignore_errors=True) if left.is_dir() else left.unlink(missing_ok=True)
-        (self.state / "local-runs.jsonl").unlink(missing_ok=True)      # what an earlier case of the test left; the lock stays
+        (self.state / "local-runs.jsonl").unlink(missing_ok=True)
         self.run.mkdir(mode=0o700)
         ev = self.store.make_tmp() if tmp else None
         self.write(self.run / "refs.before", b"local refs/heads/develop 1\nlocal refs/heads/main 2\n")
@@ -5380,7 +5260,6 @@ class CleanupOutputs(_OutcomeCase):
         self.reboot(self.work, legacy=legacy)
 
     def reboot(self, path, *, legacy, shift=1000):
-        """The host started again since the record at PATH was made, and each of its device numbers is now another one; LEGACY: a record from before fs."""
         doc = json.loads(path.read_text())
 
         def visit(value):
@@ -5398,7 +5277,7 @@ class CleanupOutputs(_OutcomeCase):
         times = path.stat()
         path.write_text(json.dumps(doc))
         os.utime(path, ns=(times.st_atime_ns, times.st_mtime_ns))
-        A.boot_time = lambda: int(time.time()) + 100          # the patch of btrfs() puts the real one back
+        A.boot_time = lambda: int(time.time()) + 100  # btrfs() patched it and puts the real one back
 
     def edit(self, path, change):
         doc = json.loads(path.read_text())
@@ -5406,7 +5285,6 @@ class CleanupOutputs(_OutcomeCase):
         path.write_text(json.dumps(doc))
 
     def refused_clean(self, expect):
-        """Clean refuses with EXPECT in its reason, and RUN, TMP and the private state are as they were."""
         def tree():
             return {str(p): p.read_bytes() if p.is_file() and not p.is_symlink() else None for top in (self.run, Path(self.store.area)) for p in top.rglob("*")}
         before = tree()
@@ -5444,7 +5322,7 @@ class CleanupOutputs(_OutcomeCase):
                 self.remounted_run(legacy=legacy, tmp=True)
                 kept = self.work.read_bytes()
                 self.store.clean_check(discard=True)
-                self.assertEqual(self.work.read_bytes(), kept)          # a check rewrites no record
+                self.assertEqual(self.work.read_bytes(), kept)
                 row = self.store.clean_begin(discard=True)
                 self.assertEqual(row["work"]["run"]["inode"][0], self.run.stat().st_dev)
                 self.assertEqual(self.work.read_bytes(), kept)
@@ -5461,7 +5339,6 @@ class CleanupOutputs(_OutcomeCase):
             self.refused_clean("its device number changed, and by its time the record is not older than the start of this host")
 
     def test_clean_accepts_an_applied_run_from_before_the_identity_was_recorded(self):
-        """review apply adds the line of its branch to RUN/refs.before; every other line is still the private snapshot's."""
         with self.locked():
             self.remounted_run(legacy=True)
             refs = self.run / "refs.before"
@@ -5473,7 +5350,6 @@ class CleanupOutputs(_OutcomeCase):
             self.finish()
 
     def test_clean_refuses_a_recorded_identity_that_differs(self):
-        """A record with fs: each part of it decides alone, with the device number changed and with one that by chance is the same again."""
         parts = ((0, "0" * 15 + "1", "another file system, subvolume or snapshot"), (1, "6" * 32, "another file system, subvolume or snapshot"),
                  (2, 12345, "created at another time"))
         with self.locked():
@@ -5488,15 +5364,13 @@ class CleanupOutputs(_OutcomeCase):
                         self.refused_clean(expect)
 
     def test_a_part_of_the_identity_that_one_side_has_not_counts_only_with_a_changed_device_number(self):
-        """A kernel or C library that reads more or less of it than the one that made the record: no difference while device and inode numbers are the
-        same, a refusal when the device number changed. A part both sides have decides in either case."""
         real = A.fs_identity
         with self.locked():
             self.remounted_run(legacy=False)
             good = self.work.read_text()
             for gone in ((0,), (1,), (2,), (0, 1, 2)):
                 for side in ("record", "host", "both"):
-                    for shift in (-1000, 0):                            # the same number again, and a changed one
+                    for shift in (-1000, 0):
                         with self.subTest(gone=gone, side=side, changed=not shift):
                             self.work.write_text(good)
                             if side != "host":
@@ -5511,7 +5385,6 @@ class CleanupOutputs(_OutcomeCase):
                                 else:
                                     self.refused_clean("known only to the record or only to this host" if side != "both" else
                                                        "its creation time is not known" if gone == (2,) else "no identity that is stable across mounts")
-            # one part unknown, another one different: refused with the reason of the one that differs
             for gone, index, value, expect in ((1, 0, "0" * 15 + "1", "another file system"), (0, 1, "6" * 32, "another file system"),
                                                (1, 2, 12345, "created at another time"), (2, 1, "6" * 32, "another file system")):
                 with self.subTest(gone=gone, differs=index):
@@ -5520,7 +5393,7 @@ class CleanupOutputs(_OutcomeCase):
                     self.reboot(self.work, legacy=False, shift=-1000)
                     self.refused_clean(expect)
             self.work.write_text(good)
-            self.edit(self.work, lambda d: d["run"]["inode"].__setitem__(1, 1))    # the same device number, another inode number
+            self.edit(self.work, lambda d: d["run"]["inode"].__setitem__(1, 1))
             self.edit(self.work, lambda d: d["run"].update(fs=[None, None, None]))
             self.reboot(self.work, legacy=False, shift=-1000)
             with self.assertRaisesRegex(A.Refuse, "ownership mismatch"):
@@ -5535,16 +5408,16 @@ class CleanupOutputs(_OutcomeCase):
                     self.edit(self.work, (lambda d: d["run"].pop("fs")) if legacy else (lambda d: d["run"]["fs"].__setitem__(1, None)))
                     self.refused_clean("no identity that is stable across mounts")
             self.reboot(self.work, legacy=True, shift=-1000)
-            self.store.clean_check(discard=True)                        # the same number: accepted, as ever
+            self.store.clean_check(discard=True)
             self.edit(Path(self.store.path) / "state.json", lambda d: d["prepared"].update(at="2026-01-01T00:00:00Z"))
-            self.refused_clean("not created before the record")         # but not a directory that is younger than the record
+            self.refused_clean("not created before the record")
 
     def test_clean_refuses_a_run_from_before_the_identity_without_all_of_the_evidence(self):
         state = Path(self.store.path) / "state.json"
 
         def replaced():
             self.run.rename(self.root / "away")
-            shutil.copytree(self.root / "away", self.run)               # what a restored copy looks like: the content, another inode
+            shutil.copytree(self.root / "away", self.run)
             self.run.chmod(0o700)
 
         def work(key, field, index, value):
@@ -5573,7 +5446,6 @@ class CleanupOutputs(_OutcomeCase):
                 self.refused_clean(expect)
 
     def stopped_clean(self, point, tmp=False):
-        """A clean of a run with a saved copy, cut off at POINT; returns the path of its record."""
         self.remounted_run(legacy=False, tmp=tmp)
         self.reboot(self.work, legacy=False, shift=-1000)
         A.boot_time = lambda: 0
@@ -5584,7 +5456,7 @@ class CleanupOutputs(_OutcomeCase):
         real_rm, commit = A.subprocess.run, self.store._clean_commit
 
         def rm(argv, **kwargs):
-            if point == "staged":                                       # half of the tombstone was deleted
+            if point == "staged":
                 shutil.rmtree(argv[-1] + "/clone", ignore_errors=True)
                 os.unlink(argv[-1] + "/refs.before")
                 raise OSError("cut off")
@@ -5615,8 +5487,8 @@ class CleanupOutputs(_OutcomeCase):
                     self.reboot(record, legacy=legacy)
                     kept = record.read_bytes()
                     labels = [g["label"] for g in self.store.clean_outputs()["generations"]]
-                    self.assertEqual(labels, [])                        # no out/ in this run; the walk itself takes the identities
-                    self.assertEqual(record.read_bytes(), kept)         # reading rewrites nothing
+                    self.assertEqual(labels, [])
+                    self.assertEqual(record.read_bytes(), kept)
                     self.finish()
 
     def test_a_resumed_cleanup_refuses_what_is_not_the_recorded_directory(self):
@@ -5662,13 +5534,12 @@ class CleanupOutputs(_OutcomeCase):
                     self.assertTrue((self.run / "clone" / "work").exists())
 
     def test_a_resumed_cleanup_from_before_the_identity_needs_the_marker_of_the_saved_copy(self):
-        """The saved copy is asked for its attempt marker only while it is at its own name: a tombstone is named by this run instead."""
         for label, change in (("another run", lambda p: p.write_bytes(b"0" * 32 + p.read_bytes()[32:])), ("no marker", lambda p: p.unlink())):
             with self.subTest(marker=label), self.locked():
                 record = self.stopped_clean("intent")
                 self.reboot(record, legacy=True)
                 saved = self.state / "runs" / self.store.id
-                self.store.clean_pending()                              # with its marker the record passes
+                self.store.clean_pending()
                 change(saved / "attempt")
                 kept = record.read_bytes()
                 with self.assertRaisesRegex(A.Refuse, "ownership mismatch: %s is not shown.*its attempt marker is not of this run" % saved):
@@ -5677,7 +5548,6 @@ class CleanupOutputs(_OutcomeCase):
                 self.assertTrue((saved / "output").exists() and (self.run / "clone" / "work").exists() and self.work.exists())
 
     def test_a_tmp_recorded_without_a_token_is_cleaned_after_a_reboot(self):
-        """A record from before the token: the other evidence decides, and the file of the token in TMP is not asked."""
         with self.locked():
             self.remounted_run(legacy=True, tmp=True)
             self.edit(self.work, lambda d: d["tmp"].pop("generation"))
@@ -5690,7 +5560,6 @@ class CleanupOutputs(_OutcomeCase):
             self.finish()
 
     def test_a_cleanup_cut_off_before_its_tmp_and_the_directory_of_tmp_were_lost_refuses(self):
-        """QARGI_RUN_TMP below the mount point of a tmpfs: after the reboot the parent of TMP is gone, or was made again as another directory."""
         shm = self.root / "shm"
         for again, expect in ((False, "parent missing before completion"), (True, "parent ownership mismatch")):
             with self.subTest(again=again), self.locked(), mock.patch.dict(os.environ, QARGI_RUN_TMP=str(shm)):
@@ -5710,9 +5579,6 @@ class CleanupOutputs(_OutcomeCase):
                 shutil.rmtree(self.root / "shm.gone")
 
     def test_a_directory_a_cleanup_does_not_find_after_a_reboot_is_named_once(self):
-        """Nothing is deleted for a RUN that was renamed by hand, and clean says so; in the same boot it finishes without a word, as ever.
-
-        An ordinary clean also reads the product after it looked for the directories, and that must not lose the note."""
         for point in ("ordinary", "before", "source"):
             for rebooted in (True, False):
                 with self.subTest(point=point, rebooted=rebooted), self.locked():
@@ -5725,7 +5591,7 @@ class CleanupOutputs(_OutcomeCase):
                     stderr = io.StringIO()
                     with contextlib.redirect_stderr(stderr):
                         if record:
-                            self.store.clean_outputs()                  # a read names nothing
+                            self.store.clean_outputs()
                             self.assertEqual(stderr.getvalue(), "")
                         else:
                             self.store.clean_begin(discard=point == "before")
@@ -5779,7 +5645,6 @@ class CleanupOutputs(_OutcomeCase):
                         self.assertTrue(stage.exists())
 
     def test_records_with_the_identity_have_a_key_an_older_reader_refuses(self):
-        """An older qargi reads each of these records with an exact set of keys, so it refuses one with fs rather than delete by the device number alone."""
         with self.locked():
             self.remounted_run(legacy=False, tmp=True)
             self.store.stage_product()
@@ -5797,19 +5662,18 @@ class CleanupOutputs(_OutcomeCase):
             self.remounted_run(legacy=False, tmp=True)
             self.assertEqual(R.launch_tmp(self.store, str(self.run)), str(self.run / "tmp"))
             self.edit(self.work, lambda d: d["tmp"]["fs"].__setitem__(1, "6" * 32))
-            for shift in (0, -1000):                                    # another number, and by chance the same one
+            for shift in (0, -1000):
                 self.reboot(self.work, legacy=False, shift=shift)
                 with self.assertRaisesRegex(R.Stop, "another file system, subvolume or snapshot"):
                     R.launch_tmp(self.store, str(self.run))
             self.edit(self.work, lambda d: d["tmp"]["fs"].__setitem__(1, "5" * 32))
-            self.edit(self.work, lambda d: d["tmp"]["fs"].__setitem__(0, None))   # a part the record has not, with the numbers of this mount
+            self.edit(self.work, lambda d: d["tmp"]["fs"].__setitem__(0, None))
             self.assertEqual(R.launch_tmp(self.store, str(self.run)), str(self.run / "tmp"))
             (self.run / "tmp" / A.TMP_TOKEN).write_text("0" * 32 + "\n")
             with self.assertRaisesRegex(R.Stop, "token differs"):
                 R.launch_tmp(self.store, str(self.run))
 
     def test_a_member_launch_takes_run_after_a_remount_only_as_the_recorded_directory(self):
-        """The member launch paths pass the registry row and have RUN compared too: by the numbers of this mount, and its fs is no difference."""
         with self.locked():
             self.remounted_run(legacy=False, tmp=True)
             row = self.store.registry()
@@ -5817,14 +5681,14 @@ class CleanupOutputs(_OutcomeCase):
             self.assertEqual(R.launch_tmp(self.store, str(self.run), expected_row=row), tmp)
             work = json.loads(self.work.read_text())
             now = A.Store._work_identity(str(self.run))
-            for item, key in ((work["run"], "inode"), (work["run"], "parent")):         # only RUN has other numbers, TMP those of this mount
+            for item, key in ((work["run"], "inode"), (work["run"], "parent")):
                 item[key][0] = now[key][0] + 1000
             for key, value in A.Store._work_identity(tmp).items():
                 work["tmp"][key] = value
             self.work.write_text(json.dumps(work))
             self.assertEqual(R.launch_tmp(self.store, str(self.run), expected_row=row), tmp)
             self.edit(self.work, lambda d: d["run"].update(now))
-            for part, other in ((0, "6" * 16), (1, "6" * 32), (2, 1)):                 # another file system or time, by chance with the same numbers
+            for part, other in ((0, "6" * 16), (1, "6" * 32), (2, 1)):
                 was = json.loads(self.work.read_text())["run"]["fs"][part]
                 self.edit(self.work, lambda d: d["run"]["fs"].__setitem__(part, type(was)(other)))
                 with self.assertRaisesRegex(R.Stop, "not shown to be the recorded directory"):

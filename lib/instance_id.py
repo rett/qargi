@@ -1,30 +1,8 @@
 #!/usr/bin/env python3
-"""The instance id: an opaque id for one qargi state directory on one machine. A shared marshal record names its lead by the lead id and
-by this id, in place of an OS user and a host name; "this record is mine" means the same instance id and the same lead id.
+"""The instance id: an opaque, published id for one qargi state directory on one machine. No credential: anyone who can push can write a record that names it.
 
-It is an identifier, not a credential: it is published, and anyone who can push to the remote can write a record that names it. Only
-signing says who wrote a record.
-
-The file is $QARGI_STATE/marshal/instance.json, never pushed:
-  {"instance": 1, "id": "<32 lowercase hex>", "made_at": "YYYY-MM-DDTHH:MM:SSZ", "salt": "<64 lowercase hex>", "bind": "<16 hex or none>"}
-  id    16 random bytes. The work tree key of a lead is sha256(salt + "\\0" + real path)[:16] (worktree_key), so a common path cannot be
-        guessed from it.
-  bind  sha256("qargi-instance-bind\\0" + fingerprint + "\\0" + uid)[:16]: the machine and the OS user the file was made for, or "none"
-        when no file of FINGERPRINT_FILES is readable and not empty (a sandbox). A copied home or a cloned machine that has another
-        fingerprint or user reads `moved`. With "none" the detection is off: read() returns the stored word, "machine" or "none".
-
-  read(state)    -> Read(id, state, bind)   never makes the file. state is "ok", "none" (no file and no QARGI_INSTANCE) or "moved" (the
-                    stored bind is not the current one); id is None unless ok; bind is "machine" or "none", None when there is no file
-  ensure(state)  -> id                      makes the file when it is missing; refuses a moved one. Under QARGI_DRY=1 it makes nothing, raises
-                    nothing for a moved file and returns what read() returns (None without an instance)
-  salt(state), worktree_key(state, path), principal(state)   from the file, None when it is missing or moved
-
-QARGI_INSTANCE, when set and not empty, replaces only the id that read() and ensure() return. It must match ID_RE and is never written;
-the file, its bind check, the salt and the principal come from the file as without it.
-
-A malformed file or an invalid QARGI_INSTANCE raises InstanceInvalid, a moved file InstanceMoved from ensure(); str() of either is the
-sentence to show. qargi never repairs the file: the owner removes it. Standard library only; runs with python3 -I.
-"""
+$QARGI_STATE/marshal/instance.json is never pushed and never repaired: the owner removes a bad one. Its bind shows a copied home or a cloned machine
+("moved"); without a machine fingerprint it is "none" and that check is off. QARGI_INSTANCE replaces only the id that read() and ensure() return."""
 import collections
 import hashlib
 import json
@@ -34,29 +12,29 @@ import stat
 import sys
 import time
 
-FINGERPRINT_FILES = ("/etc/machine-id", "/var/lib/dbus/machine-id")   # the first readable, non-empty one is the machine's fingerprint (tests replace the tuple)
+FINGERPRINT_FILES = ("/etc/machine-id", "/var/lib/dbus/machine-id")   # the first readable, non-empty one; tests replace the tuple
 ID_RE = re.compile(r"^[A-Za-z0-9._@:+-]{1,128}$")
 FILE_ID_RE = re.compile(r"^[0-9a-f]{32}$")
 SALT_RE = re.compile(r"^[0-9a-f]{64}$")
 BIND_RE = re.compile(r"^(?:[0-9a-f]{16}|none)$")
 BIND_NONE = "none"
-MAX_BYTES = 4096                      # the file is under 300 bytes; a larger one is not ours
+MAX_BYTES = 4096
 ENV = "QARGI_INSTANCE"
 
 Read = collections.namedtuple("Read", "id state bind")
 
 
 def uid():
-    """The OS user the bind covers (tests replace the function)."""
+    """Tests replace the function."""
     return os.getuid()
 
 
 class InstanceInvalid(Exception):
-    """The instance file is malformed, QARGI_INSTANCE is not an id, or the directory is wider than 700 (refusal marshal-instance-invalid)."""
+    """Refusal marshal-instance-invalid."""
 
 
 class InstanceMoved(Exception):
-    """The instance file was made for another machine or OS user (refusal marshal-instance-moved)."""
+    """Refusal marshal-instance-moved."""
 
 
 def path(state):
@@ -92,7 +70,6 @@ def fingerprint():
 
 
 def bind_now():
-    """The bind of this machine and OS user, or "none" when it has no fingerprint."""
     fp = fingerprint()
     if fp is None:
         return BIND_NONE
@@ -100,7 +77,6 @@ def bind_now():
 
 
 def env_id():
-    """The id QARGI_INSTANCE gives, None when it is unset or empty; InstanceInvalid when it is not an id."""
     v = os.environ.get(ENV)
     if not v:
         return None
@@ -114,7 +90,7 @@ def dry():
 
 
 def load(file):
-    """The validated record of the file, None when there is none; InstanceInvalid on anything else (a symlink, a special file, a malformed one)."""
+    """None when there is none; InstanceInvalid on anything but a well-formed plain file."""
     try:
         fd = os.open(file, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
     except FileNotFoundError:
@@ -149,7 +125,7 @@ def load(file):
 
 
 def checked(state):
-    """(record, word): the record of the file and "ok" or "moved" (the stored bind is not the current one), (None, "none") with no file."""
+    """(record, "ok" | "moved"), or (None, "none") with no file."""
     rec = load(path(state))
     if rec is None:
         return None, "none"
@@ -157,7 +133,7 @@ def checked(state):
 
 
 def read(state):
-    """Read(id, state, bind): see the module docstring. Never makes the file."""
+    """state: ok, none or moved; id is None unless ok. Never makes the file."""
     over = env_id()
     rec, word = checked(state)
     if rec is None:
@@ -168,7 +144,7 @@ def read(state):
 
 
 def ensure(state):
-    """The instance id; the file is made when it is missing (not under QARGI_DRY=1, where the answer is read()'s id)."""
+    """Makes the file when it is missing, but not under QARGI_DRY=1, where a moved file raises nothing either."""
     if dry():
         return read(state).id
     over = env_id()
@@ -181,8 +157,7 @@ def ensure(state):
 
 
 def make(state):
-    """Make the file: a temporary file of mode 600 in the directory (mode 700), synced, linked to the final name (a rename would replace one that
-    another process made first). EEXIST means another process won: its file is read."""
+    """Linked, not renamed, to the final name: a rename would replace a file that another process made first. On EEXIST that one is read."""
     final = path(state)
     d = os.path.dirname(final)
     os.makedirs(d, mode=0o700, exist_ok=True)
@@ -221,7 +196,7 @@ def make(state):
 
 
 def record(state):
-    """The record of the file when it is valid and not moved, else None."""
+    """None when the file is missing or moved."""
     rec, word = checked(state)
     return rec if word == "ok" else None
 
@@ -232,7 +207,7 @@ def salt(state):
 
 
 def worktree_key(state, real_path):
-    """sha256(salt + "\\0" + real path)[:16], None without a usable instance file."""
+    """None without a usable file. The salt keeps a common path from being guessed."""
     s = salt(state)
     if s is None:
         return None
@@ -240,13 +215,12 @@ def worktree_key(state, real_path):
 
 
 def principal(state):
-    """The default signing principal, "qargi-" + the first 16 characters of the file's id (never QARGI_INSTANCE's), None without a usable file."""
+    """From the file's id, never QARGI_INSTANCE's."""
     rec = record(state)
     return "qargi-" + rec["id"][:16] if rec else None
 
 
 def main(argv):
-    """python3 -I instance_id.py read|ensure --state DIR: print the id (read: also the state and the bind word), for a shell or a test."""
     if len(argv) != 3 or argv[0] not in ("read", "ensure") or argv[1] != "--state":
         sys.stderr.write("usage: instance_id.py read|ensure --state DIR\n")
         return 2
