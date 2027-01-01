@@ -87,6 +87,7 @@ echo "test_x_skips_y (__main__.C.test_x_skips_y) ... ok"
 echo "test_x_skips_y (__main__.C.test_x_skips_y) ... skipped 'no such tool'"
 echo "  ok   an indented line: skipped"
 echo "okay, skipped"
+echo "ok   [12] a run gets the prompt (read-only run skipped: the host cannot start a run in the member box (no namespaces); runs: write)"
 echo "skip T24: caller is not root"
 echo "# 25 ok, 1 skipped, 0 not ok"
 echo "# sandbox skips (2): Z01 T07"
@@ -102,6 +103,7 @@ sh tests/test_b.sh${TAB}ok   (the user has one group: the case is skipped)
 sh tests/test_b.sh${TAB}test_x_skips_y (__main__.C.test_x_skips_y) ... skipped 'no such tool'
 sh tests/test_b.sh${TAB}  ok   an indented line: skipped
 sh tests/test_b.sh${TAB}okay, skipped
+sh tests/test_b.sh${TAB}ok   [12] a run gets the prompt (read-only run skipped: the host cannot start a run in the member box (no namespaces); runs: write)
 sh tests/test_b.sh${TAB}skip T24: caller is not root
 sh tests/test_b.sh${TAB}skip [-] the adapter cases 1 to 10: codex has no adapter
 end

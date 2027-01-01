@@ -6,7 +6,7 @@
 #
 #   -j N             run N steps at a time (default: the number of CPUs, at most the cgroup CPU quota when there is one;
 #                     -j 1 runs the steps one after the other, phase by phase, in the manifest's order)
-#   --tier T          fast: the steps marked fast (about 7 minutes); all: every step (default)
+#   --tier T          fast: the steps marked fast (about 8 minutes); all: every step (default)
 #   --only PAT        only the steps whose command matches the extended regular expression PAT
 #   --changed-from REF   with --tier fast: also the steps whose `covers` globs match a file changed since REF (git diff REF...HEAD),
 #                     and those whose command names a changed file; a step with no `covers` is not added by its globs
@@ -405,8 +405,8 @@ keep_log() {   # copies a failed step's log where it stays after the run; prints
 # left out of the skip report: unittest's count when the step's own report has those cases, and the conformance runners' counts (they differ by host);
 # the run's directory is written TMP
 SKIP_COUNTS='# [0-9]+ ok, [0-9]+ skipped, [0-9]+ not ok|# sandbox skips \([0-9]+\):( [A-Z][0-9]+)+|conformance: [a-z0-9-]+: [0-9]+ ok, [0-9]+ FAIL, [0-9]+ skip'
-# nor is a passing case whose own name holds the word, `ok   NAME` or unittest's verbose line. A case left out is `ok   (...)`, `ok NAME # skip` or `ok NAME (skip: ...)`
-SKIP_PASSED='/^ok +[^ (]/ && !/# *[Ss][Kk][Ii][Pp]|[(][Ss][Kk][Ii][Pp][a-z]*:/ { next } /^test_[A-Za-z0-9_]+ [(][A-Za-z0-9_.]+[)] [.][.][.] ok$/ { next } { print }'
+# nor is a passing case whose own name holds the word, `ok   NAME` or unittest's verbose line. A case left out is `ok   (...)`, `ok NAME # skip`, `ok NAME (skip: ...)` or has a note of the conformance runner, `ok   [N] ...`
+SKIP_PASSED='/^ok +[^ ([]/ && !/# *[Ss][Kk][Ii][Pp]|[(][Ss][Kk][Ii][Pp][a-z]*:/ { next } /^test_[A-Za-z0-9_]+ [(][A-Za-z0-9_.]+[)] [.][.][.] ok$/ { next } { print }'
 skips_cut=0
 merge_skips() {
   [ -n "$SKIPS" ] || return 0
