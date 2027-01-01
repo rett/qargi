@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 # qargi lead state export|import and qargi lead move-check (lib/lead_state.py). Run: tests/test_lead_state.sh
 set -u
+PARTS="main crafted"   # crafted: the imports of bundles changed by hand, and into seats that hold something
+PART=${1:-all}
+[[ $# -le 1 && $PART =~ ^[a-z]+$ && " all $PARTS " == *" $PART "* ]] || { echo "usage: tests/test_lead_state.sh [all|${PARTS// /|}]" >&2; exit 2; }
+part() { [[ " $PARTS " == *" $1 "* ]] || { echo "unknown part $1 (PARTS: $PARTS)" >&2; exit 2; }; [ "$PART" = all ] || [ "$PART" = "$1" ]; }
 cd "$(dirname "$0")/.." || exit 1
 # shellcheck source=hermetic.sh
 . tests/hermetic.sh
@@ -125,6 +129,8 @@ run SA "$DA" lead state export --out "$X/b1" --project app; rc=$?
 grep -q "^wrote the lead state of app to $X/b1" "$T/o" && ok "export: says where it wrote the bundle" || no "export: $(out)"
 [ "$(snapshot "$A/s" "$A/c" "$A/home" -- "$R")" = "$before" ] && ok "export: read only (state, configuration, memory and refs unchanged)" || no "export changed state: $(diff <(echo "$before") <(snapshot "$A/s" "$A/c" "$A/home" -- "$R") | head)"
 M=$X/b1/manifest.json
+mkdir -p "$T/runlike/sub"; : > "$T/runlike/ability"; : > "$T/runlike/refs.before"
+if part main; then
 for p in release/app-1.0.0.cut.json finish-intent/app-release-1.0.0.json; do
   cmp -s "$A/s/$p" "$X/b1/records/$p" && jq -e --arg p "records/$p" 'any(.files[]; .path == $p)' "$M" >/dev/null \
     && ok "export: app keeps $p despite a stray app-release.json" || no "export: missing or changed $p with a stray app-release.json"
@@ -264,7 +270,6 @@ run SA "$DA" lead state export --out "$X/tokens3" --project app; rc=$?
 [ "$rc" = 0 ] && cmp -s "$N3C" "$X/tokens3/records/release/app-1.1.5.cut.json" \
   && ok "export (L1): the same token in jq's compact layout is masked and travels byte for byte" || no "L1 compact: rc=$rc $(out | tail -5)"
 rm -rf "$N3C" "$N3I" "$X/tokens" "$X/tokens3"
-mkdir -p "$T/runlike/sub"; : > "$T/runlike/ability"; : > "$T/runlike/refs.before"
 ( cd "$T/runlike/sub" && SA "$DA" lead state export --out "$X/member" --project app >"$T/o" 2>"$T/e" ); rc=$?
 [ "$rc" = 1 ] && [ "$(code_of)" = lead-state-member-run ] && [ ! -e "$X/member" ] && ok "export: refused in a member run (lead-state-member-run)" || no "member run: rc=$rc $(out)"
 run SA "$DA" lead state; [ $? = 2 ] && ok "lead state without export or import: usage, exit 2" || no "lead state: $(out)"
@@ -298,7 +303,6 @@ grep -q "archived as facts in $B/s/lead-state/imported/" "$P" && ok "import plan
 grep -q "^  create refs/heads/agent/a1 " "$P" && grep -q "^  create refs/heads/feature/f2 " "$P" && ok "import plan: the refs it makes" || no "plan refs: $(sed -n '/step repo/,/step answers/p' "$P")"
 tail -1 "$P" | grep -qF -- "--plan $TK --approved" && ok "import plan: the last line says how to apply it" || no "plan last line: $(tail -1 "$P")"
 run SB "$DA" lead state import "$X/b1" --repo "$R2" --json; rc=$?
-cp "$T/o" "$T/planjson"
 [ "$rc" = 0 ] && jq -e --arg t "$TK" '.verb == "lead state import" and .token == $t and .exit == 0 and (.plan | test("signer withheld")) and (.apply | test("--json --plan " + $t + " --approved"))' "$T/o" >/dev/null \
   && ok "import --json without --plan: the plan object of every gated verb (verb, plan, token, apply)" || no "import --json plan: rc=$rc $(head -c 300 "$T/o") $(head -3 "$T/e")"
 
@@ -377,6 +381,7 @@ jq -r .plan "$T/plan" 2>/dev/null | grep -q '^step repo: done earlier' && ok "im
   || no "N9 leftovers: $(ls -a "$LO" "$B/s/lead-state") $(grep removed "$T/e")"
 git -C "$R2" rev-parse -q --verify refs/heads/feature/f2 >/dev/null && no "import resumed: the done repo step was run again" || ok "import resumed: a done step is not redone"
 $JK validate qargi-lead-state "$T/o" 2>/dev/null && jq -e '([.steps[].done] | all) and (.import.plans | length) == 2' "$T/o" >/dev/null && ok "import --json: prints its record, every step done, both plans" || no "import --json: $(head -c 300 "$T/o")"
+fi
 
 fresh_seat() {  # NAME [ORIGIN]: a new seat with a clone of the origin; sets S_ and R_
   S_=$T/$1; R_=$S_/app; mkdir -p "$S_/home" "$S_/c" "$S_/s"; git clone -q "${2:-$ORIGIN}" "$R_"
@@ -392,6 +397,8 @@ add_entry() {  # PATH CLASS REL CONTENT: add a listed file to $T/cb; rehash make
   jq --arg p "$1" --arg c "$2" --arg r "$3" '.files += [{path: $p, sha256: "", bytes: 0, class: $c, root: "QARGI_HOME", rel: $r}]' "$T/cb/manifest.json" > "$T/m" && cp "$T/m" "$T/cb/manifest.json"
 }
 
+if part crafted; then
+mkdir -p "$T/b/work"; cd "$T/b/work" || exit 1
 fresh_seat h1; copy_bundle
 add_entry config/packs/tools/t1.pack.json library config/packs/tools/t1.pack.json '{"name":"t1","sha256":"4444444444444444444444444444444444444444444444444444444444444444"}'
 add_entry config/packs/tools/t1.json library config/packs/tools/t1.json '{"command":"t1"}'
@@ -1014,10 +1021,10 @@ run SX "$DA" lead state import "$T/cb" --repo "$R_"; rc=$?
 copy_bundle; jq '.placeholders += [{path: "records/history/app.jsonl", pointer: "/x"}]' "$M" > "$T/cb/manifest.json"
 run SX "$DA" lead state import "$T/cb" --repo "$R_"; rc=$?
 [ "$rc" = 1 ] && [ "$(code_of)" = lead-state-manifest-invalid ] && grep -q placeholders "$T/e" && nothing_written && ok "import: a placeholder outside the answers and the switch is refused" || no "placeholder: rc=$rc $(out)"
-copy_bundle; cp "$T/planjson" "$T/cb/manifest.json"
+copy_bundle; run SX "$DA" lead state import "$X/b1" --repo "$R_" --json; grep -q '"token"' "$T/o" || no "setup: no printed plan: $(out)"; cp "$T/o" "$T/cb/manifest.json"
 run SX "$DA" lead state import "$T/cb" --repo "$R_"; rc=$?
 [ "$rc" = 1 ] && [ "$(code_of)" = lead-state-manifest-invalid ] && nothing_written && ok "import: a printed plan in place of a manifest is refused" || no "plan as manifest: rc=$rc $(out)"
-copy_bundle; jq --arg t "$TK" '.token = $t' "$M" > "$T/cb/manifest.json"
+copy_bundle; jq --arg t 0123456789ab '.token = $t' "$M" > "$T/cb/manifest.json"
 run SX "$DA" lead state import "$T/cb" --repo "$R_"; rc=$?
 [ "$rc" = 1 ] && [ "$(code_of)" = lead-state-manifest-invalid ] && nothing_written && ok "import: a manifest that carries a plan token is refused" || no "token in manifest: rc=$rc $(out)"
 copy_bundle; echo '{"schema":1,"kind":"qargi-other"}' > "$T/cb/manifest.json"
@@ -1041,7 +1048,9 @@ run SX "$DA" lead state import "$X/b1" --repo "$T/unrelated"; rc=$?
 fresh_seat mr; : > "$S_/s/ability"; : > "$S_/s/refs.before"
 run SX "$DA" lead state import "$X/b1" --repo "$R_"; rc=$?
 [ "$rc" = 1 ] && [ "$(code_of)" = lead-state-member-run ] && ok "import: refused when the state directory is a member run's" || no "import member state: rc=$rc $(out)"
+fi
 
+if part main; then
 G=$T/g; mkdir -p "$G/home" "$G/c/projects" "$G/s"; ORIG2=$T/origin2.git; make_origin "$ORIG2"
 RG=$G/app; git clone -q "$ORIG2" "$RG"; git -C "$RG" branch develop origin/develop >/dev/null 2>&1; git -C "$RG" branch feature/big develop
 w=$(mktemp -d "$T/w.XXXXXX"); rmdir "$w"; git -C "$RG" worktree add -q "$w" feature/big
@@ -1155,6 +1164,7 @@ cp "$T/answers.keep" "$A/c/projects/app.json"; rm -f "$R/dirty.txt"
 run SA "$DA" lead state export --out "$X/noremote" --project app; rc=$?
 [ "$rc" = 0 ] && grep -q 'could not be asked' "$T/e" && jq -e '.remote.verified == false and (.left_out | map(.what) | map(test("prerequisites against the remote")) | any)' "$X/noremote/manifest.json" >/dev/null \
   && ok "export: a remote that cannot be asked is said (remote.verified false, left_out, a note)" || no "export no remote: rc=$rc $(out | tail -3)"
+fi
 
 [ $fail = 0 ] && echo "all lead state tests passed" || echo "lead state tests FAILED"
 exit $fail

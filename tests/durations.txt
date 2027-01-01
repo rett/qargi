@@ -89,7 +89,8 @@
 189 bash tests/test_local_bulk.sh
 1 python3 tests/test_run_archive.py
 100 bash tests/test_discard_archive.sh
-95 bash tests/test_lead_state.sh
+41 bash tests/test_lead_state.sh main
+52 bash tests/test_lead_state.sh crafted
 303 bash tests/test_local.sh list
 98 python3 tests/test_provider_adapter.py
 402 bash tests/test_local.sh saved
