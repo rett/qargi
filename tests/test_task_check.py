@@ -82,6 +82,13 @@ class Base(unittest.TestCase):
             f.write(data)
         return G.sha256(data)
 
+    @staticmethod
+    def need_sandbox():
+        ok, why = G.probe_namespaces(G.parse_profile(G.TERMINAL_BYTES))
+        if not ok and not REQUIRE:
+            raise unittest.SkipTest("the step sandbox cannot be set up on this host (probe: %s)" % why)
+        assert ok, why
+
     def private_dirs(self):
         return [n for n in os.listdir(self.d) if n.startswith("qargi-task-check.")]
 
@@ -89,10 +96,7 @@ class Base(unittest.TestCase):
 class Verdicts(Base):
     @classmethod
     def setUpClass(cls):
-        ok, why = G.probe_namespaces(G.parse_profile(G.TERMINAL_BYTES))
-        if not ok and not REQUIRE:
-            raise unittest.SkipTest("the step sandbox cannot be set up on this host (probe: %s)" % why)
-        assert ok, why
+        cls.need_sandbox()
 
     def test_a_pass_is_recorded_for_the_tree(self):
         done = 'test "$(cat tracked.txt)" = work'
@@ -398,9 +402,11 @@ class NoVerdict(Base):
         for n in ("go/pkg/mod", "sdk/go"):
             os.makedirs(os.path.join(self.d, n))
         p = subprocess.run([sys.executable, "-I", "-c", code], env=dict(self.env, HOME=self.d), capture_output=True, check=True)
+        self.need_sandbox()
         with open(os.path.join(self.conf, "go.json"), "wb") as f:
             f.write(p.stdout)
         profile, _, _ = G.load_profile("go", self.conf)
+        self.need_sandbox()
         self.assertEqual((profile["terminal"], [b["path"] for b in profile["binds"]]), ("private", [self.d + "/go/pkg/mod", self.d + "/sdk/go"]))
         G.check_binds_exist(profile)
 
