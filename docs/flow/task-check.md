@@ -92,7 +92,7 @@ of its own gate, and a commit made by hand on a feature, release or hotfix branc
 ## The sandbox
 
 The check runs in the [sandbox of the gate](gate.md#steps-and-the-sandbox), always. In it are the programs of the system, the clone, an empty home
-directory and an empty `TMPDIR`; there is no network, and nothing on the machine can be changed. Hidden are your home directory, the temporary and runtime directories (`/tmp`, `/run` and
+directory and an empty `TMPDIR`; there is no network, and no file outside the clone, that home directory and `TMPDIR` can be changed. Hidden are your home directory, the temporary and runtime directories (`/tmp`, `/run` and
 their like), qargi's own state and configuration, and the work trees of the repository. A file that lies elsewhere (`/srv`, a second disk) and that your user
 can read can be read by the check too. A check that needs more has to be made to run there:
 
@@ -121,8 +121,9 @@ git worktree remove --force ../try
 git branch -D lead/try
 ```
 
-The verdict belongs to that content and says nothing about the task's. The task's work is squashed because a branch that holds the commits of a run takes no
-command but the check of that run. For another try after a failure take another branch name (`lead/try2`): on the same one a new command needs `--why`.
+The verdict belongs to that content and says nothing about the task's. The task's work is squashed so that the try holds none of the commits of the run:
+where a check failed on one of them, another command would need `--why` and be recorded as a replaced check. For another try after a failure take another
+branch name (`lead/try2`): on the same one a new command needs `--why`.
 
 ### A profile for the project
 

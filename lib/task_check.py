@@ -412,7 +412,7 @@ def tail(path):
 
 def sandbox_help(a, profile_id):
     path = os.path.join(profiles_dir(), profile_id + ".json")
-    out("  the check runs in a sandbox: no network, an empty home directory, only the files of the commit. When that is why it fails, make it run there:")
+    out("  the check runs in a sandbox: no network, an empty home directory, and of the repository only the files of the commit. When that is why it fails, make it run there:")
     if os.path.lexists(path):
         out("    the sandbox profile of this project is %s" % path)
     else:
