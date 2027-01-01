@@ -151,8 +151,9 @@ built-in profile.
 
 The profile decides what a check can see, so the answer is one of the project's checks: `project set` prints a plan and asks for the owner's words, as for
 `test_command`. The plan shows what the profile gives a check: each folder with its mode, the variables with their values, and the terminal. So put no secret
-into `env.set`. A built-in profile that shows no more than the stored one (`default` for `terminal`, or either in place of a profile of yours, unless
-that one is stricter) needs neither. A member cannot set it.
+into `env.set`. For a folder that is a link it shows where the link leads now as well: the approval does not cover that, and a link changed later gives the check
+another folder without a new question. A built-in profile that shows no more than the stored one (`default` for `terminal`, or either in place of a profile of yours, unless
+that one is stricter) needs neither a plan nor the words. A member cannot set it.
 
 `binds` are sorted by path, `env.set` by name, and the file is one line without spaces, as the command writes it. Every path must exist. Without the answer
 `task_check.sandbox` the built-in profile `terminal` is used; `none` is refused.

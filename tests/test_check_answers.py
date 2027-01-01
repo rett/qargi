@@ -128,15 +128,22 @@ class Verbs(unittest.TestCase):
     def test_the_plan_shows_what_the_sandbox_profile_gives(self):
         shown = lambda *a: self.refused(*a).stdout.splitlines()[5:-1]
         path = os.path.join(self.t, "c", "check-record", "profiles", "own.json")
-        self.profile("own", binds=[{"mode": "overlay", "path": "/srv/cache"}, {"mode": "ro", "path": "/srv/" + "d" * 400}], expose=["/opt/tool"], terminal="private",
+        self.t = os.path.realpath(self.t)
+        link, long = os.path.join(self.t, "link"), "/srv/" + "d" * 400
+        os.symlink("elsewhere", link)
+        self.profile("own", binds=sorted([{"mode": "ro", "path": link}, {"mode": "overlay", "path": "/srv/cache"}, {"mode": "ro", "path": long}], key=lambda b: b["path"]), expose=["/opt/tool"], terminal="private",
                      env={"pass": ["LANG"], "set": [{"name": "A", "value": 'x"  terminal: none'}, {"name": "LONG", "value": "v" * 4096}]})
-        self.assertEqual(shown("set", "task_check.sandbox", "own"), [
+        lines = shown("set", "task_check.sandbox", "own")
+        at = "    folder, read-only: %s (a link: a check gets %s/elsewhere now, and later what it leads to then)" % (link, self.t)
+        self.assertIn(at, lines)
+        lines.remove(at)
+        self.assertEqual(lines, [
             "  the sandbox profile own (%s) gives a check, beside the programs of the system:" % path,
             "    folder, writable, and what is written is thrown away: /srv/cache",
-            "    folder, read-only: /srv/%s... (cut, 405 characters; the file has the whole)" % ("d" * 295),
+            "    folder, read-only: " + long,
             "    path under a hidden directory, read-only: /opt/tool",
             '    variable: A="x\\"  terminal: none"',
-            '    variable: LONG="%s... (cut, 4098 characters; the file has the whole)' % ("v" * 299),
+            '    variable: LONG="%s"' % ("v" * 4096),
             "    variable: LANG, as it is in your environment",
             "    terminal: pseudo-terminals of its own",
             "    namespaces of its own: ipc, net, pid"])
@@ -154,7 +161,7 @@ class Verbs(unittest.TestCase):
             self.profile("own", binds=[{"mode": "ro", "path": "/srv"}])
             with self.assertRaisesRegex(task_check.NoVerdict, "is not the one the owner approved"):
                 G.sandbox_lines(value)
-        self.assertEqual(G._cut("a\x1b[2Jb\n\u202e"), "a?[2Jb??")
+        self.assertEqual(G._printable("a\x1b[2Jb\n\u202e"), "a?[2Jb??")
 
     def test_the_token_is_bound_to_the_content_of_the_profile(self):
         self.profile("own")
