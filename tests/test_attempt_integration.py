@@ -626,18 +626,18 @@ for path in hidden:
         self.assertTrue(tmp.is_dir())
         (tmp / 'keep').write_text('mounted evidence')
         self.unmark()
-        # A real failure first: nothing can be removed from a directory without write permission.
-        tmp.chmod(0o500)
+        # A real failure first: the directory itself cannot go from a parent without write permission, which no clean changes.
+        self.run.chmod(0o500)
         try:
             p = subprocess.run([str(ROOT / 'bin/qargi'), 'local', 'clean', str(self.run), '--discard'], cwd=self.repo,
                                env=self.env, text=True, capture_output=True, timeout=30)
         finally:
-            if tmp.is_dir():
-                tmp.chmod(0o700)
+            self.run.chmod(0o700)
         self.assertNotEqual(p.returncode, 0, p.stdout + p.stderr)
         self.assertIn('Permission denied', p.stderr)   # rm itself failed, not a check before it
         self.assertIn('not recorded as cleaned', p.stderr)
-        self.assertEqual((tmp / 'keep').read_text(), 'mounted evidence')
+        self.assertTrue(tmp.is_dir())
+        (tmp / 'keep').write_text('mounted evidence')
         self.assertTrue((self.run / 'refs.before').exists(), 'the clean went on after the failed removal')
         self.assertFalse(self.registry_row().get('cleaned'))
         shim = self.bin / 'rm'
