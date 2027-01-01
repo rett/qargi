@@ -466,7 +466,7 @@ def signoff_dir():
 
 
 def stem_of(project, branch, run):
-    return os.path.join(signoff_dir(), "%s-%s.%s" % (project, branch[len("feature/"):], os.path.basename(run)))
+    return os.path.join(signoff_dir(), "%s-%s.%s" % (project, branch.removeprefix("feature/").replace("/", "-"), os.path.basename(run)))
 
 
 def kept_texts(stem):
@@ -486,6 +486,16 @@ def keep_text(stem, raw):
     path = stem + (".%d" % (len(have) + 1) if have else "") + ".report.md"
     put(path, raw)
     return path
+
+
+def keep_report(project, branch, run, out, digest):
+    """The text of a plain review beside those of the sign-offs, so that against() can read what it says."""
+    import hashlib
+    found = reports.discover(out)
+    raw = found[1].encode("utf-8") if found else b""
+    if hashlib.sha256(raw).hexdigest() != digest:
+        raise Problem("the report changed while it was read")
+    return keep_text(stem_of(project, branch, run), raw)
 
 
 def report_of(project, branch, e):

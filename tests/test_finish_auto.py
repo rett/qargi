@@ -18,6 +18,7 @@ sys.path[:0] = [HERE, LIB]
 import finish_auto as F  # noqa: E402
 import gated_answers as G  # noqa: E402
 import history as H  # noqa: E402
+import history_write as W  # noqa: E402
 import signoff as S  # noqa: E402
 import test_signoff  # noqa: E402
 
@@ -437,6 +438,21 @@ class Asks(Base):
         self.asked("the review at %s .*the text of its report cannot be read or was not kept" % h[:12])
         os.unlink(path)
         self.asked("the text of its report cannot be read or was not kept")
+
+    def test_a_plain_review_whose_text_was_kept(self):
+        """As `qargi review check` writes it: on the feature or on the branch of a task."""
+        for n, (text, want) in enumerate((("none", ""), ("# What qargi asks\n\n" + self.LOOSE, "says looser of lib/feature.sh"))):
+            for base in ("feature/f%d" % n, "agent/part/%d" % n):
+                with self.subTest(text=text, base=base):
+                    h = self.feature("f%d" % n, {self.SH: "%s\n" % base})
+                    out, facts, body = os.path.join(self.dir, "o"), os.path.join(self.dir, "facts"), ("# Findings\n\n%s\n\nverdict: accept\n" % text).encode()
+                    S.put(os.path.join(out, "report.md"), body)
+                    S.put(facts, json.dumps({"verdict": "accept", "report_sha256": hashlib.sha256(body).hexdigest()}).encode())
+                    args = ["review", "--project", "app", "--run", "qargi.p%d" % self.ids, "--slug", "look", "--facts", facts, "--base", base, "--base-sha", h]
+                    self.assertEqual(W.write_main(args + ["--out", out]), 0)
+                    self.signed(h, "f%d" % n)
+                    self.asked(want, "f%d" % n) if want else self.free("f%d" % n)
+                    os.unlink(H.history_path("app"))
 
     def test_a_shallow_cut_hides_no_review(self):
         one, two = self.judged()
