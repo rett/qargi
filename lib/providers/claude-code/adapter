@@ -24,17 +24,17 @@ import sys
 if not sys.flags.isolated:                       # run directly or through the shebang: re-run isolated, stdin and arguments kept (and no bytecode when this process writes none)
     os.execv(sys.executable, [sys.executable, "-I"] + (["-B"] if sys.dont_write_bytecode else []) + [os.path.abspath(__file__)] + sys.argv[1:])
 
-import json  # noqa: E402
-import re  # noqa: E402
-import subprocess  # noqa: E402
+import json
+import re
+import subprocess
 
 HERE = os.path.dirname(os.path.realpath(__file__))
 LIB = os.path.dirname(os.path.dirname(HERE))
 ROOT = os.path.dirname(LIB)
 NAME = os.path.basename(HERE)                    # the runtime this adapter serves: its directory name
 sys.path.insert(0, LIB)
-import member_policy  # noqa: E402
-import provider as P  # noqa: E402
+import member_policy
+import provider as P
 
 TEMPLATE = os.path.join(ROOT, "agents", "member.md")
 GUARD = os.path.join(LIB, "guard.py")
