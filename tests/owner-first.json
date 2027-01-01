@@ -29,6 +29,7 @@
     "lib/render.py": "the render that a provider check makes: a change could let a pack pass that renders something else",
     "lib/run_state.py": "the runs that are open, for the conditions of an upgrade: a change could let one begin while work runs",
     "lib/runtime_exec.py": "starts the program of a runtime for a provider check: a change could start another program",
+    "lib/sandbox_help.py": "the installer prints what it says about the sandbox of this host: a change could tell a person to type a harmful command",
     "lib/suite_queue.py": "the suites that run, for the conditions of an upgrade: a change could let one begin while a suite runs",
     "tests/bytecode.py": "keeps the bytecode of a suite run out of the checkout, and runs in every suite run on GitHub: a change runs there as a test file does",
     "tests/test_escape_corpus.py": "a test that a job runs by name: test files get the independent review instead",

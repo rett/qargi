@@ -15,6 +15,7 @@ import paths
 import procenv
 import provider as PV
 import refusal
+import sandbox_help
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -22,6 +23,9 @@ OPTIONS = ("--name", "--url", "--flow", "--test", "--agent", "--plan", "--approv
 FLOWS = ("plain", "gitflow")
 MEMBERS = (("worker", "build", "build, write, test"), ("reviewer", "review", "review, read only"))  # the name, the role it is looked for by, what the plan says
 USAGE = "usage: qargi setup [DIR] [--name NAME] [--url URL] [--flow plain|gitflow] [--test COMMAND] [--agent NAME] [--plan TOKEN --approved WORDS]"
+
+
+NO_BOX = "This machine does not let qargi set up its sandbox, so no task can be checked or merged here yet. What only reads or plans works."
 
 
 class Stop(Exception):
@@ -239,7 +243,11 @@ class Setup:
         say("defaults, changeable later (qargi project show %s)\n  agents never push: they return patches, and you apply them; cloud agents are off" % self.name)
         say("to know\n  An agent started on this machine can read what your account can read. Its copy of the repository stops an\n"
             "  ordinary push; that is an obstacle, not a proof. See docs/members-and-providers/README.md.\n"
-            "  Before a task is merged, qargi runs its check itself, in a sandbox without network. See docs/flow/task-check.md.")
+            "  Before a task is merged, qargi runs its check itself, in a sandbox without network. See docs/flow/task-check.md.\n"
+            "  These pages are in " + os.path.dirname(os.path.dirname(sandbox_help.page("docs/README.md"))))
+        boxed = sandbox_help.problem()
+        if boxed:
+            say("\n".join(["  " + NO_BOX + " You can set the project up all the same.", *boxed]))
         for n in self.notes:
             say("  " + n)
         say("the plan: one approval for %s" % ("this command" if len(self.steps) == 1 else "these %d commands" % len(self.steps)))
@@ -278,8 +286,12 @@ class Setup:
             gaps = len(attach.detect(self.top, self.name, self.flow, answers=load(self.answers_file()))["gaps"])
             if gaps:
                 say("the repository lacks %d thing%s of gitflow: qargi project adopt %s shows them, and changes nothing before you approve" % (gaps, "" if gaps == 1 else "s", self.name))
+        boxed = sandbox_help.problem()
+        if boxed:
+            say("before the first task: %s\n  what to do: %s" % (NO_BOX[0].lower() + NO_BOX[1:], sandbox_help.page(sandbox_help.PAGE)))
         if not self.runtime:
-            say("no agent program yet: qargi try shows a first task without one. Once one is installed (docs/install-and-upgrade/README.md), run qargi setup again")
+            say("no agent program yet: qargi found no command %s. Install one as its maker's instructions say.\nOnce it answers in this terminal, run qargi setup again%s" % (
+                self.looked.replace(", ", " or "), "" if boxed else ".\nqargi try shows a first task without one"))
             return
         doc = PV.definition(self.runtime, "local")
         if doc["dispatch"]["mode"] == "in-session":

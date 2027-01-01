@@ -198,10 +198,10 @@ def records(tree):
 
 
 def present(tree, box):
-    """The verdicts that count in the profile BOX. A change from one built-in profile to another may take no words of the owner, so a fail in one of them counts in
-    all, also against a pass."""
+    """The verdicts that count in the profile BOX. A change to a built-in profile may take no words of the owner, so a fail in any profile counts in it, also
+    against a pass."""
     recs = sorted(records(tree), key=lambda r: r["profile"]["sha256"] == box.sha)
-    fails = {r["done"]: r for r in recs if r["result"] == "fail" and box.name in BUILT_IN and r["profile"]["id"] in BUILT_IN}
+    fails = {r["done"]: r for r in recs if r["result"] == "fail" and box.name in BUILT_IN}
     return [*fails.values(), *(r for r in recs if r["profile"]["sha256"] == box.sha and r["done"] not in fails)]
 
 
@@ -414,7 +414,7 @@ def sandbox_help(a, profile_id):
     path = os.path.join(profiles_dir(), profile_id + ".json")
     out("  the check runs in a sandbox: no network, an empty home directory, and of the repository only the files of the commit. When that is why it fails, make it run there:")
     if os.path.lexists(path):
-        out("    the sandbox profile of this project is %s" % path)
+        out("    the sandbox profile it ran in is %s" % path)
     else:
         out("    a project shows its tool directories and caches in a profile of its own, %s, named by: qargi project set %s task_check.sandbox NAME"
             % (os.path.join(profiles_dir(), "NAME.json"), a.project or "PROJECT"))
@@ -443,8 +443,8 @@ def verdict(a, rec, new):
         out("        or send the task back as a new run based on %s, apply it, and run qargi review done %s --at agent/SLUG with the branch of the new run%s" % (
             shown(a.branch), a.run, WRONG))
     name = Box(a.sandbox).name
-    if rec["profile"]["id"] != name and {rec["profile"]["id"], name} <= set(BUILT_IN):
-        out("  it failed in the sandbox profile %s: a change between the profiles built into qargi (now %s) gives no second run" % (rec["profile"]["id"], name))
+    if rec["profile"]["id"] != name and name in BUILT_IN:
+        out("  it failed in the sandbox profile %s: a change to a profile built into qargi (now %s) gives no second run" % (rec["profile"]["id"], name))
     if rec["exit"] in (126, 127):
         out("  exit %d: a program %s. Either the command names it wrongly, or the sandbox does not show it (the log says which program); it counts as a failure all the same" % (
             rec["exit"], "was not found" if rec["exit"] == 127 else "was found and could not be run"))

@@ -40,7 +40,7 @@ For a Codex lead, install user skills in `~/.codex/skills`:
 
 Either user installation also installs the command in `~/.local/bin`. The two install side by side, from one tool: installing one runtime leaves the skills of the other as they are, and the command, the manual page and the completions are shared. `./install.sh --user` without `--runtime` refreshes every runtime already installed, so it is the line to run after `git pull`; `--runtime NAME` narrows a run to that runtime. A first install without `--runtime` takes every shipped local runtime whose program (`claude`, `codex`) is on PATH. With none on PATH it installs the command, the manual page and the completions alone; a later bare run, `qargi upgrade` included, keeps it so, and `--runtime NAME` adds the skills. (`--project` without `--runtime` installs `claude-code` when none is installed there.)
 
-`--dry-run`, with `--user` or `--project DIR`, prints one `would write PATH` or `would remove PATH` line for every path the run with the same options would change, and writes nothing. The compiled copies of qargi's Python files are one line with their number and directories; `--verbose` lists each. `--help` says what each option does. Both a dry run and a real one of `--user` name the tools this machine lacks and, for Arch, Debian or Ubuntu and Fedora, the one line that installs their packages; the installer prints that line and never runs it. Where `gitleaks` is missing or too old and the distribution's package will not do, it prints the lines that fetch a release ([below](#gitleaks)). Without `python3` 3.11, `flock` or `jq` (`git` too for `--project`) an install stops before it writes anything and names everything that is missing, not only that tool. When `~/.local/bin` is not on `PATH`, a `--user` install ends with the line that adds it. `--verbose` also names each part installed, the recorded runtimes, the notes for your shell and the tools found. The tool's `bin/` also holds `qargi-sign-check`, the owner's check on a signing machine ([the laptop page](../flow/owner-signing-laptop.md)); it is shipped with the tool and copied by `--copy`, but never linked onto `PATH`: the owner takes a copy from a verified release tag. Alternatively, install skills for one repository only, choosing the lead's runtime (`claude-code` is the default):
+`--dry-run`, with `--user` or `--project DIR`, prints one `would write PATH` or `would remove PATH` line for every path the run with the same options would change, and writes nothing. The compiled copies of qargi's Python files are one line with their number and directories; `--verbose` lists each. `--help` says what each option does. Both a dry run and a real one of `--user` name the tools this machine lacks and, for Arch, Debian or Ubuntu and Fedora, the one line that installs their packages; the installer prints that line and never runs it. Where `gitleaks` is missing or too old and the distribution's package will not do, it prints the lines that fetch a release ([below](#gitleaks)). Without `python3` 3.11, `flock` or `jq` (`git` too for `--project`) an install stops before it writes anything and names everything that is missing, not only that tool. It also sets up the sandbox once and says when this machine does not allow it ([below](#when-the-sandbox-cannot-be-set-up)); that stops no install. The last line, `next:`, says what to type next: with something missing it is this installer again. When `~/.local/bin` is not on `PATH`, a `--user` install prints the line that adds it. `--verbose` also names each part installed, the recorded runtimes, the notes for your shell and the tools found. The tool's `bin/` also holds `qargi-sign-check`, the owner's check on a signing machine ([the laptop page](../flow/owner-signing-laptop.md)); it is shipped with the tool and copied by `--copy`, but never linked onto `PATH`: the owner takes a copy from a verified release tag. Alternatively, install skills for one repository only, choosing the lead's runtime (`claude-code` is the default):
 
 ```sh
 ./install.sh --project /path/to/repo
@@ -63,9 +63,10 @@ files (the whole tool is copied to `~/.local/share/qargi` for `--user`),
 files, the directories it had to create) before it writes it, in manifests under
 `install.d/` beside `install.json` in `~/.qargi/config`: `runtime-NAME.manifest` for the skills of a runtime,
 `shared.manifest` for the command, the manual page, the completions and the `--copy` tool, and `project-N-NAME.manifest` for the skills of a
-runtime in one project. `--uninstall` removes exactly what they list, copies included, and
-nothing else: a file of yours inside a copied skill is kept, and so is `~/.qargi`,
+runtime in one project. `--uninstall` removes exactly what they list, copies included, and the compiled copies of qargi's Python files that an install wrote into the clone, and
+nothing else, and the last uninstall names what stays: a file of yours inside a copied skill is kept, and so is `~/.qargi`,
 unless the install made its `config` directory and nothing else is left in it.
+The compiled copies (`.pyc`) are listed in `install.d/.compiled`, each with its digest. They go with the last record, and only those that an install made where no such file was, and that are still what it wrote or were compiled again from the same source.
 A manifest is text, its fields separated by tabs. The header is `#qargi-manifest`, `2` and `KEY=VALUE` fields; every other line is one path: `L` a link with its target (removed only while it still has that target),
 `C` the root of a copy, `f` a file in it with its digest (`sha256:HEX`) and `d` a directory in it, `P` a directory the install had to make and `c` the configuration directory or a parent of it (both removed only when empty).
 A copied file that you changed is kept too, with its directory, and named: the record holds the digest of each copied file (one written by an older version has none; the uninstall then compares with the tool copy and with the files of the qargi you run it from, and a file that it cannot compare or that differs from the latter is saved as below and then removed).
@@ -101,6 +102,39 @@ repository's local `.git/info/exclude`.
 
 Installing also adds the baseline packs that ship with qargi (`packs/`) to your pack library, without linking any of them (see [Baseline packs](../skills-tools-and-memory/local-session.md#baseline-packs)).
 
+### When the sandbox cannot be set up
+
+qargi runs what an agent wrote, and the check of each task, in a sandbox: a closed-off view of the system with no network and without your files. It makes the sandbox with bubblewrap (the program `bwrap`) and with **user namespaces**, the feature of Linux that lets a program have such a view of its own. It needs no root. Some systems do not let an ordinary user make namespaces. There `qargi try` stops before it makes anything, and no task can be checked or merged, since qargi never leaves the sandbox out. What only reads or plans works. The installer, `qargi setup` and `qargi try` name the cause they find, and `python3 lib/sandbox_help.py` in the clone asks again at any time: it prints nothing once the sandbox works.
+
+| What the message names | What to do |
+|---|---|
+| bwrap is not installed | Install the package `bubblewrap`. qargi looks for `bwrap` in `/usr/bin` and `/bin` only; `QARGI_BWRAP` names another place |
+| bubblewrap is too old | Use 0.8.0 or newer. With an older one than 0.13, or Linux before 5.12, some mounts of a system cannot be made read-only, and the message then says that one `is mounted read-write` |
+| a container | Most containers hide a part of `/proc`, so no new one can be mounted inside. For podman, start the container with `--security-opt unmask=/proc/*`; that was enough for rootless podman. Other container programs need the same, and some forbid namespaces as well. Or use qargi outside of the container |
+| `kernel.apparmor_restrict_unprivileged_userns` is 1 | AppArmor lets only the programs it has a rule for make namespaces. On Ubuntu 24.04, load Ubuntu's own rule for bwrap ([below](#ubuntu-2404)). On another system, its documentation says how to add such a rule |
+| `kernel.unprivileged_userns_clone` is 0 | `sudo sysctl -w kernel.unprivileged_userns_clone=1` |
+| `user.max_user_namespaces` is 0 | `sudo sysctl -w user.max_user_namespaces=15000` |
+
+A setting changed with `sysctl -w` holds until the machine starts again. To keep it, write it as a line `NAME = VALUE` into a file such as `/etc/sysctl.d/60-namespaces.conf`. Such a setting was made to protect the system: on a machine that others look after, ask them first. In a container the settings are those of the machine it runs on.
+
+#### Ubuntu 24.04
+
+Ubuntu 24.04 has a rule (an AppArmor profile) that lets bwrap make namespaces, and does not load it. These lines take that one file out of Ubuntu's package `apparmor-profiles` and load it, also for later starts of the machine. qargi prints them and never runs them, since they need `sudo`:
+
+```sh
+cd "$(mktemp -d)" && apt-get download apparmor-profiles
+dpkg-deb --fsys-tarfile apparmor-profiles_*.deb | tar -xO ./usr/share/apparmor/extra-profiles/bwrap-userns-restrict | sudo tee /etc/apparmor.d/bwrap-userns-restrict >/dev/null
+sudo apparmor_parser -r /etc/apparmor.d/bwrap-userns-restrict
+```
+
+What it opens: `/usr/bin/bwrap` may make namespaces, for every user of the machine. What runs under bwrap gets no further ones, so a program that makes namespaces inside of bwrap no longer can. All other programs stay as limited as before. The copied file gets no updates from the package. To undo it:
+
+```sh
+sudo apparmor_parser -R /etc/apparmor.d/bwrap-userns-restrict && sudo rm /etc/apparmor.d/bwrap-userns-restrict
+```
+
+This was tested on the server images of Ubuntu 24.04, 26.04 and 26.10. The two newer ones load the rule themselves, so the sandbox works there although the setting is 1. Desktop images and systems made from Ubuntu were not tested.
+
 ### gitleaks
 
 The secret scan needs `gitleaks` 8.27.0 or newer. Older releases either lack what the scan calls or pass over some files without an error, so qargi treats them as missing: the scan fails. A build that does not tell its version is accepted when it has the `dir --max-archive-depth` option.
@@ -126,7 +160,7 @@ Everything qargi keeps about you is under `~/.qargi`: `config/` (projects, insta
 - `instances`: no cloud instance of the project has an older prompt than the one rendered now (`prompt STALE` in `qargi instances list`). It compares with the hash recorded at the last refresh and never asks the cloud; an instance with no recorded hash, or whose prompt cannot be rendered now (`prompt not compared` in the list), is `unknown`, as not checked.
 - `user-agents`: a user-level agent file of a runtime that keeps agent files that bears the name of a registered member, which qargi's old flat registry left behind: the runtime may load it in a session with no project agents (a git worktree). It says whether the file differs from the member file of each project that holds the member, and the two ways out (back it up and refresh it from the member file, or move it aside); `unknown` when no member is recorded. `qargi agent list` prints the same lines.
 - `shm`: the free space under `/dev/shm` (`QARGI_RUN_TMP` moves it) and the orphaned `qargi-run.XXXXXX` directories there, the listing that `qargi local clean --orphans` prints; it warns on an orphan or on less than 10% free (`QARGI_DOCTOR_MIN_FREE` moves the limit, in percent).
-- `tools`: `flock` (util-linux; the locks of the finishing verbs and the ref journal), `timeout` (coreutils; the bound on a question put to a remote) and `cmp` (diffutils; `qargi review apply`) are on `PATH`; a missing one warns, names the package that has it and says that `make bootstrap` installs them.
+- `tools`: `flock` (util-linux; the locks of the finishing verbs and the ref journal), `timeout` (coreutils; the bound on a question put to a remote) and `cmp` (diffutils; `qargi review apply`) are on `PATH`; a missing one warns, names the package that has it.
 - `git`: `git` is on `PATH` and at least 2.36, the first git with `git log --diff-merges=remerge`, which the secret scan reads a merge commit with; its version is printed. A missing one, an older one and one whose version cannot be read are `fail` and `qargi doctor` exits 1, since with an older git every scan of commits fails; the line says how to get a newer one. `make doctor` prints `fail: git VERSION is older than 2.36` and exits non-zero.
 - `gitleaks`: `gitleaks`, the secret scanner, is on `PATH` and 8.27.0 or newer ([gitleaks](#gitleaks)), and its version is printed. Some builds print `version is set by build process` for `gitleaks version`; such a one passes only when it has `dir --max-archive-depth`, and the line then gives the version of the package from `pacman`, `dpkg-query` or `rpm`, or `present, version unknown`. A missing or too old one is `fail` and `qargi doctor` exits 1 with or without `--strict`; the line says how to get one. It is never a warning or `expected`, because a scan that cannot run counts as a failed check. `make doctor` prints `missing: gitleaks is not installed` or `fail: ...` and exits non-zero.
 - `owner-sk`: whether the `ssh-keygen` that verifies the owner's signatures (the first of `/usr/bin/ssh-keygen` and `/bin/ssh-keygen`, owned by root, never one from `PATH`) verifies a security-key signature, with its OpenSSH version. It is found by probe, never by version number: the check verifies one fixed `sk-ssh-ed25519` and one fixed `sk-ecdsa-sha2-nistp256` signature (OpenSSH 8.2 or newer does). `ok` when both verify; `expected` when one does not, since an owner key of that type is then refused (see [Owner keys](../flow/owner-keys.md)); `warn` for an `ssh-keygen` that is not root's, and `unknown` without one. `make doctor` prints the same as one line, `ok: ssh-keygen VERSION verifies an sk-ssh-ed25519 and an sk-ecdsa signature (...)` or `expected: ...`, and never fails on it.
