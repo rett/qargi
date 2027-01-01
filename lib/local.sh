@@ -2952,10 +2952,10 @@ print(*result)' "$(dirname "$0")" "$RUN/clone" </dev/null); then
       need_go_plan "$otok" "local clean"   # the token is always needed (need_plan ignores QARGI_NESTED)
       rm_n=0; rk_n=0
       for ent in "${orph[@]}"; do
-        e=${ent% *}; reg_load
+        e=${ent% *}; reg_load; orphan_named
         # checked again at the moment of removal: still a real directory directly under the parent, still named by no registry
         rp=$(realpath -- "$e" 2>/dev/null) || rp=''
-        named=''; for d in ${LRUNS_ORDER[@]+"${LRUNS_ORDER[@]}"}; do reg_val t "$d" tmpdir; if [ -n "$t" ] && [ "$(readlink -m -- "$t")" = "$e" ]; then named=$d; fi; done
+        named=${ORPH_NAMED[$e]:-}
         if [ -L "$e" ] || [ "$rp" != "$e" ] || [ "$(dirname -- "$rp")" != "$oroot" ] || [ -n "$named" ]; then echo "kept $e: it changed since the plan"; rk_n=$((rk_n + 1)); continue; fi
         orphan_archive "$rp" "${rp##*/}" || { rk_n=$((rk_n + 1)); continue; }
         if guard_gone '' remove_tree "$rp"; then echo "removed $e"; rm_n=$((rm_n + 1)); else echo "kept $e: it could not be removed"; rk_n=$((rk_n + 1)); fi

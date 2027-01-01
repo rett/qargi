@@ -4,15 +4,24 @@
 # and loads lib.sh without its setup, so that `qargi doctor` creates nothing.
 type reg_load >/dev/null 2>&1 || DA_NOSETUP=1 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
-orphan_scan() {
-  local oroot=$1 days=$2 nowe cutoff d t e mt age rd rst
-  local -A named=()
-  nowe=$(date +%s); cutoff=$((nowe - days * 86400))
-  reg_load
-  for d in ${LRUNS_ORDER[@]+"${LRUNS_ORDER[@]}"}; do
-    t=$(reg_get "$d" tmpdir); [ -n "$t" ] || continue
-    named[$(readlink -m -- "$t")]=$d
+# orphan_named: ORPH_NAMED[where a TMP of the registry resolves] is its run; the last one counts (reg_load first)
+declare -gA ORPH_NAMED=()
+orphan_named() {
+  local i t
+  local -a col=() at=() tmps=() res=()
+  ORPH_NAMED=()
+  reg_column col tmpdir
+  for i in "${!col[@]}"; do if [ -n "${col[i]}" ]; then at+=("$i"); tmps+=("${col[i]}"); fi; done
+  _readlinks res ${tmps[@]+"${tmps[@]}"} || res=()
+  for i in "${!at[@]}"; do
+    if [ "${#res[@]}" = "${#at[@]}" ]; then t=${res[i]}; else t=$(readlink -m -- "${tmps[i]}"); fi
+    [ -z "$t" ] || ORPH_NAMED[$t]=${LRUNS_ORDER[at[i]]}
   done
+}
+orphan_scan() {
+  local oroot=$1 days=$2 nowe cutoff e mt age rd rst
+  nowe=$(date +%s); cutoff=$((nowe - days * 86400))
+  reg_load; orphan_named
   ORPH_LIST=(); ORPH_KEPT=0; ORPH_TOTAL=0
   for e in "$oroot"/qargi-run.??????; do
     [ -e "$e" ] || [ -L "$e" ] || continue
@@ -21,8 +30,8 @@ orphan_scan() {
     mt=$(stat -c %Y -- "$e" 2>/dev/null) || mt=''
     [[ $mt =~ ^[0-9]{1,12}$ ]] || { echo "kept $e: its age cannot be read"; ORPH_KEPT=$((ORPH_KEPT + 1)); continue; }
     age=$(( (nowe - mt) / 86400 ))
-    if [ -n "${named[$e]+x}" ]; then
-      rd=${named[$e]}; if [ -d "$rd" ]; then rst="its run directory $rd exists"; else rst="the run directory $rd is gone"; fi
+    if [ -n "${ORPH_NAMED[$e]+x}" ]; then
+      rd=${ORPH_NAMED[$e]}; if [ -d "$rd" ]; then rst="its run directory $rd exists"; else rst="the run directory $rd is gone"; fi
       echo "kept $e (${age}d old): named by the registry ($rst)"; ORPH_KEPT=$((ORPH_KEPT + 1)); continue
     fi
     if [ ! -O "$e" ]; then echo "kept $e (${age}d old): not owned by this user"; ORPH_KEPT=$((ORPH_KEPT + 1)); continue; fi
