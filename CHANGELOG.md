@@ -69,6 +69,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `install.sh --uninstall --user` removes the compiled Python files the installer wrote, and says what it keeps.
 - `qargi local clean` removes runs that hold read-only directories.
 - `qargi review check` also keeps the text of a report, on this machine only, so that a later finish can read what it says.
+- An install or uninstall that is interrupted leaves no compiled Python files that no uninstall removes.
 
 ### Security
 - A project's checks, push permissions and attribution rule can no longer be loosened by a plain `project set`, an import or a member.
