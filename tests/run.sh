@@ -20,7 +20,7 @@
 #   --repeat N        run every selected step N times (to find a test that fails now and then)
 #   --enforce-budgets a step that takes more than 1.5x its budget fails (without it the step is only reported)
 #   --keep-going      run every phase, also after a failed one (for a run by hand; see the phases below)
-#   --durations FILE  read the durations of a former run (lines of `seconds command`) for --shard
+#   --durations FILE  `seconds command` lines for --shard and the order (else durations.txt)
 #   --save-durations FILE  write this run's durations in that format
 #   --manifest FILE   read FILE instead of tests/suite.txt
 #
@@ -121,13 +121,15 @@ fi
 [ -z "$changed_files" ] || [ -f "$changed_files" ] || usage_die "no file of changed paths: $changed_files"
 
 s_tier=(); s_mode=(); s_tmo=(); s_bud=(); s_cmd=(); s_cov=(); bad=()
-trim() { local v=$1; v=${v#"${v%%[![:space:]]*}"}; v=${v%"${v##*[![:space:]]}"}; printf '%s' "$v"; }
+# VAR, trimmed in place: this and weight run hundreds of times, so they start no subshell
+trim() { local -n _v=$1; _v=${_v#"${_v%%[![:space:]]*}"}; _v=${_v%"${_v##*[![:space:]]}"}; }
 n=0
 while IFS= read -r line || [ -n "$line" ]; do
   n=$((n + 1))
-  case $(trim "$line") in ''|'#'*) continue;; esac
+  trim line
+  case $line in ''|'#'*) continue;; esac
   IFS='|' read -r f_tier f_mode f_tmo f_bud f_cmd f_cov extra <<<"$line"
-  f_tier=$(trim "$f_tier"); f_mode=$(trim "$f_mode"); f_tmo=$(trim "$f_tmo"); f_bud=$(trim "$f_bud"); f_cmd=$(trim "$f_cmd"); f_cov=$(trim "${f_cov:-}")
+  trim f_tier; trim f_mode; trim f_tmo; trim f_bud; trim f_cmd; trim f_cov
   case $f_tier in fast|full) ;; *) bad+=("$manifest:$n: the tier is fast or full: $f_tier"); continue;; esac
   case $f_mode in par|serial) ;; *) bad+=("$manifest:$n: the mode is par or serial: $f_mode"); continue;; esac
   [[ $f_tmo =~ ^[1-9][0-9]*$ && $f_bud =~ ^[1-9][0-9]*$ ]] || { bad+=("$manifest:$n: the timeout and the budget are positive whole seconds"); continue; }
@@ -138,22 +140,23 @@ done < "$manifest"
 total_steps=${#s_cmd[@]}
 
 inventory() {
-  local f c w i j listed
+  local f c w
   local -a ws   # read without expanding them: the linter's step names globs
+  local -A listed=() seen=()
+  for c in "${s_cmd[@]+"${s_cmd[@]}"}"; do read -ra ws <<<"$c"; for w in "${ws[@]}"; do listed[$w]=1; done; done
   for f in tests/test_*; do
     [ -f "$f" ] || continue
-    listed=0
-    for c in "${s_cmd[@]+"${s_cmd[@]}"}"; do read -ra ws <<<"$c"; for w in "${ws[@]}"; do [ "$w" = "$f" ] && listed=1; done; done
-    [ "$listed" = 1 ] || bad+=("$f is not listed in $manifest")
+    [ -n "${listed[$f]:-}" ] || bad+=("$f is not listed in $manifest")
   done
   for c in "${s_cmd[@]+"${s_cmd[@]}"}"; do
     case $c in shellcheck\ *) continue;; esac
     read -ra ws <<<"$c"
     for w in "${ws[@]}"; do case $w in tests/*) [ -e "$w" ] || bad+=("$manifest lists $w, which does not exist");; esac; done
   done
-  for ((i = 0; i < total_steps; i++)); do for ((j = i + 1; j < total_steps; j++)); do
-    [ "${s_cmd[i]}" != "${s_cmd[j]}" ] || bad+=("$manifest lists '${s_cmd[i]}' twice")
-  done; done
+  for c in "${s_cmd[@]+"${s_cmd[@]}"}"; do
+    [ -z "${seen[$c]:-}" ] || bad+=("$manifest lists '$c' twice")
+    seen[$c]=1
+  done
   return 0
 }
 inventory
@@ -162,9 +165,9 @@ declare -A rec=()
 if [ -n "$durfile" ]; then
   while read -r d c; do [[ $d =~ ^[0-9]+$ ]] && [ -n "$c" ] && rec["$c"]=$d; done < "$durfile"
 fi
-weight() { local c=${s_cmd[$1]}; echo "${rec[$c]:-${s_bud[$1]}}"; }
+weight() { local c=${s_cmd[$1]}; W=${rec[$c]:-${s_bud[$1]}}; }
 # longest first, ties in manifest order
-by_weight() { local i; for i in "$@"; do printf '%s %s\n' "$((100000 - $(weight "$i")))" "$i"; done | sort -n -k1,1 -k2,2n | awk '{print $2}'; }
+by_weight() { local i; for i in "$@"; do weight "$i"; printf '%s %s\n' "$((100000 - W))" "$i"; done | sort -n -k1,1 -k2,2n | awk '{print $2}'; }
 
 changed=()
 load_changed() {
@@ -210,7 +213,7 @@ if [ "$shard_k" -gt 1 ]; then
     # shellcheck disable=SC2046
     for i in $(by_weight "${sel[@]}"); do
       best=0; for ((j = 1; j < shard_k; j++)); do [ "${load[j]}" -ge "${load[best]}" ] || best=$j; done
-      load[best]=$((load[best] + $(weight "$i"))); cnt[best]=$((cnt[best] + 1))
+      weight "$i"; load[best]=$((load[best] + W)); cnt[best]=$((cnt[best] + 1))
       [ "$best" = $((shard_i - 1)) ] && mine+=("$i")
     done
   fi
@@ -221,7 +224,7 @@ fi
 
 if [ "$plan_only" = 1 ]; then
   [ -z "$plan" ] || echo "$plan"
-  for i in "${sel[@]+"${sel[@]}"}"; do printf '%s %s\n' "$(weight "$i")" "${s_cmd[i]}"; done
+  for i in "${sel[@]+"${sel[@]}"}"; do weight "$i"; printf '%s %s\n' "$W" "${s_cmd[i]}"; done
   [ ${#bad[@]} -eq 0 ] || { printf '%s\n' "${bad[@]}"; exit 1; }
   exit 0
 fi
@@ -241,6 +244,9 @@ else
     phase_from="the $(nfiles "${#phase_files[@]}") changed since ${_r#refs/*/} (merge base ${_b:0:12})"
     break
   done
+fi
+if [ -z "$durfile" ] && [ -f "$(dirname "$manifest")/durations.txt" ]; then   # after the shard plan: they decide the order only
+  while read -r d c; do [[ $d =~ ^[0-9]+$ ]] && [ -n "$c" ] && rec["$c"]=$d; done < "$(dirname "$manifest")/durations.txt"
 fi
 s_phase=()
 for i in "${sel[@]+"${sel[@]}"}"; do

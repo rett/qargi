@@ -2,6 +2,12 @@
 # The render of packs for the local runtime (Claude Code here): render a project's enabled skills and tools into a state directory, with a
 # manifest and a drift check. Offline, hermetic. Run: tests/test_packs_render.sh
 set -u
+# PART (tests/suite.txt names each): claude, from the plan to the cloud path; fake, a runtime defined by data alone; codex, with the TOML writer and
+# a leftover render directory; without it, all.
+PARTS="claude fake codex"
+PART=${1:-all}
+[[ $PART =~ ^[a-z0-9-]+$ && " all $PARTS " == *" $PART "* ]] || { echo "usage: tests/test_packs_render.sh [all|${PARTS// /|}]" >&2; exit 2; }
+part() { [[ " $PARTS " == *" $1 "* ]] || { echo "unknown part $1 (PARTS: $PARTS)" >&2; exit 2; }; [ "$PART" = all ] || [ "$PART" = "$1" ]; }
 cd "$(dirname "$0")/.." || exit 1
 ROOT=$PWD; export CHECKOUT=$ROOT   # CHECKOUT: for the python of the cases, which run in $T
 # shellcheck source=hermetic.sh
@@ -33,6 +39,17 @@ $DA skill link s-all --scope project --project alpha >/dev/null
 $DA skill link s-build --scope project-role --project alpha --role build >/dev/null
 $DA skill link s-write --scope project-role --project alpha --role write >/dev/null
 
+listing() { python3 -I -c 'import json, sys; sys.path.insert(0, sys.argv[2]); import packs_check as C
+d = json.load(open(sys.argv[1]))
+print(json.dumps({"tools": [{"name": k, "annotations": {} if C.write_like(k) else {"readOnlyHint": True}} for k in d["tools"]]}))' "$1" "$ROOT/lib" > "${1%.json}.list.json"; }
+import_issues() {
+  printf '%s' '{"name":"issues","url":"https://mcp.example.net/","vault_ids":["vlt_abc123"],"tools":{"list_issues":"always_allow","create_issue":"always_ask","other":"auto"}}' > "$T/t.json"
+  listing "$T/t.json"; itok=$($DA tool import "$T/t.json" --compatible any --tool-list "$T/t.list.json" | tok_of)
+  $DA tool import "$T/t.json" --compatible any --tool-list "$T/t.list.json" --plan "$itok" --approved test >/dev/null
+}
+TOOL=$T/tool; FX=$TOOL/bin/qargi
+if part fake || part codex; then mkdir -p "$TOOL"; copy_tool "$ROOT" "$TOOL"; fi
+if part claude; then
 # --- plan changes nothing; apply needs the token
 out=$(apply); tok=$(tok_of <<<"$out")
 [ -n "$tok" ] && [ ! -e "$D" ] && grep -q "added .*skill s-all" <<<"$out" && grep -q "advisory" <<<"$out" && ok "the plan lists the packs and says role scoping is advisory, and writes nothing" || no "plan: $out"
@@ -141,12 +158,7 @@ go >/dev/null; $DA skill enable alpha write s-write >/dev/null; go >/dev/null
 # --- tool pack -> mcp.json, settings.json
 # A tool pack whose origin is not created needs the server's tool listing before a tool may run unattended (tool-unlisted-unattended), and only the
 # listing makes a tool a declared read: every pack here is imported with one (FILE.list.json), which marks a tool read-only unless its name is write-like.
-listing() { python3 -I -c 'import json, sys; sys.path.insert(0, sys.argv[2]); import packs_check as C
-d = json.load(open(sys.argv[1]))
-print(json.dumps({"tools": [{"name": k, "annotations": {} if C.write_like(k) else {"readOnlyHint": True}} for k in d["tools"]]}))' "$1" "$ROOT/lib" > "${1%.json}.list.json"; }
-printf '%s' '{"name":"issues","url":"https://mcp.example.net/","vault_ids":["vlt_abc123"],"tools":{"list_issues":"always_allow","create_issue":"always_ask","other":"auto"}}' > "$T/t.json"
-listing "$T/t.json"; itok=$($DA tool import "$T/t.json" --compatible any --tool-list "$T/t.list.json" | tok_of)
-$DA tool import "$T/t.json" --compatible any --tool-list "$T/t.list.json" --plan "$itok" --approved test >/dev/null
+import_issues
 $DA tool link issues --scope project-role --project alpha --role build >/dev/null
 out=$(apply); grep -q "needs credentials you configure yourself.*issues" <<<"$out" && ok "the plan lists tools that need credentials" || no "credentials note: $out"
 out=$(go)
@@ -305,12 +317,12 @@ out=$($DA packs check --target claude-code gamma 2>&1); rc=$?
 jq '.models.provider = {cloud: "claude-platform"}' "$T/c/projects/gamma.json" > "$T/p.tmp" && mv "$T/p.tmp" "$T/c/projects/gamma.json"
 out=$($DA packs check --target claude-code gamma 2>&1); rc=$?
 [ "$rc" = 2 ] && [ "$out" = "qargi: project gamma has no local provider: set one with qargi project set gamma models.provider.local NAME" ] && ok "an object that names only a cloud runtime has no local provider: exit 2 and the fix" || no "cloud-only object (rc=$rc): $out"
+fi
+if part fake; then
+import_issues
 # --- the renderer is neutral: the skills directory, the MCP file and entry, the permission rule and the settings file come from the
 # runtime's definition. fakert is a definition in a copy of the tool with its own names for all of them (a schema 2 file made from
 # claude-code's); it has no agent hooks, no adapter and a launch line of its own.
-TOOL=$T/tool; mkdir -p "$TOOL"
-copy_tool "$ROOT" "$TOOL"
-FX=$TOOL/bin/qargi
 mkfake() { # name jq-filter: a runtime made from claude-code's definition
   jq --arg n "$1" '.provider = $n | .family = null | del(.lead_session) | .adapter = null | .adapter_verbs = [] | .resources.skills.project_dir = ".fk/skills" | .resources.skills.user_dir = "~/.fk/skills"
     | .resources.skills.exclusion = null | .resources.settings.files = [{scope:"user",path:"~/.fk/settings.json",format:"json"}] | .session.render_target = "fk-render"
@@ -381,6 +393,8 @@ out=$($FX packs check --target fk-render delta 2>&1); rc=$?
 [ "$rc" = 0 ] && ok "and check reads the same composed definition and passes" || no "extension check (rc=$rc): $out"
 jq '.models = {provider: "nomcp"}' "$T/c/projects/delta.json" > "$T/p.tmp" && mv "$T/p.tmp" "$T/c/projects/delta.json"
 
+fi
+if part codex; then
 # --- the TOML writer of the render: tables, texts, whole numbers, booleans and lists of texts, every text escaped, and nothing else written
 out=$(python3 -I -c '
 import sys, tomllib
@@ -481,4 +495,5 @@ out=$("$FX" packs apply --target claude-code fin1 --plan "$atok" --approved test
 out=$("$FX" packs check --target claude-code fin1 2>&1); rc=$?
 [ "$rc" = 0 ] && grep -q "^ok   fin1: " <<<"$out" && ok "packs check --target claude-code still passes on that render" || no "check (rc=$rc): $out"
 [ "$legacy_sig" = "$(find "$T/s/claude" -printf '%p %y\n' | sort)" ] && ok "the leftover directory is untouched by apply and check" || no "the leftover directory changed"
+fi
 exit $fail

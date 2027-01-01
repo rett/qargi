@@ -36,6 +36,13 @@ mkrun() { $DA local prepare --done true --repo "$A" --base "${2:-develop}" --slu
 verify() { $DA local verify "$1" 2>&1; }
 # a hand-made commit on top of a branch (nothing moves)
 hand() { git -C "$A" commit-tree -p "$1" -m "by hand" "$1^{tree}"; }
+# hands BRANCH N: N commits by hand on top of a branch, each with the tree of its parent
+hands() {
+  local i t; t="$GIT_COMMITTER_NAME <$GIT_COMMITTER_EMAIL> $(date +%s) +0000"
+  for ((i = 0; i < $2; i++)); do
+    printf 'commit refs/heads/%s\ncommitter %s\ndata 17\none more by hand\n' "$1" "$t"; [ "$i" != 0 ] || printf 'from refs/heads/%s^0\n' "$1"; echo
+  done | git -C "$A" fast-import --quiet
+}
 mk() { GIT_AUTHOR_DATE="2026-10-27T10:00:00" GIT_COMMITTER_DATE="2026-10-27T10:00:00" git commit -q -m "$1" -m "$2"; }
 manifest() { # dir: a manifest for the commits BASE..HEAD of the current directory
   git log --reverse --format='%H%x09%s' "$BASE..HEAD" | jq -R -s -c '
@@ -577,7 +584,7 @@ $DA ref note agent/ot agent/far >/dev/null 2>&1 || no "(setup) note agent/ot and
 RN=$(mkrun gone-hand); hd0=$(sha feature/hd); ot0=$(sha agent/ot); far0=$(sha agent/far); un0=$(sha agent/un)
 git -C "$A" branch -D feature/hd >/dev/null
 ot1=$(git -C "$A" commit-tree -p develop -m "rewritten by hand" "agent/ot^{tree}"); git -C "$A" branch -f agent/ot "$ot1" >/dev/null
-far1=$far0; for _ in $(seq 1 501); do far1=$(git -C "$A" commit-tree -p "$far1" -m "one more by hand" "$far0^{tree}"); done; git -C "$A" branch -f agent/far "$far1" >/dev/null
+hands agent/far 501; far1=$(sha agent/far)
 byhand agent/un un2.txt; un1=$(sha agent/un)
 for b in ot far un; do task_pass "$A" agent/$b; done; $F merge ot agent/ot >/dev/null 2>&1 && $F merge ot agent/far >/dev/null 2>&1 && $F merge ot agent/un >/dev/null 2>&1 || no "(setup) merge the rewritten agent/ot, the long agent/far and the unnoted agent/un"
 n=$(jn); out=$(approve $DA branch prune) || no "(setup) prune agent/ot, agent/far and agent/un: $out"
@@ -633,7 +640,7 @@ out=$(verify "$RSB"); rc=$?
 # A branch the lead notes with the very reason those steps carry is a note all the same: its line is the lead's text and is not counted as a commit a verb took.
 task agent/at at.txt one; $DA ref note agent/at >/dev/null 2>&1 || no "(setup) note agent/at"
 RB=$(mkrun gone-bound); at0=$(sha agent/at)
-at1=$at0; for _ in $(seq 1 500); do at1=$(git -C "$A" commit-tree -p "$at1" -m "one more by hand" "$at0^{tree}"); done; git -C "$A" branch -f agent/at "$at1" >/dev/null
+hands agent/at 500; at1=$(sha agent/at)
 git -C "$A" branch agent/nt develop; $DA ref note agent/nt --why "a commit made on the branch with git; the verb took the branch with it" >/dev/null 2>&1 || no "(setup) note agent/nt with the reason of a step"
 $F merge ot agent/at >/dev/null 2>&1 || no "(setup) merge the branch 500 commits past the journal"
 n=$(jn); out=$(approve $DA branch prune) || no "(setup) prune agent/at: $out"
