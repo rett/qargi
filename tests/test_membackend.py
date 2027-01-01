@@ -1,8 +1,6 @@
 #!/usr/bin/env python3
-"""Memory backends, the ops executor and split/merge/copy/canon plan on random stores. Offline: directories, JSONL
-dumps and a fake `ant`. The invariants are checked over many seeded random stores, on both reference backends.
-Run: python3 tests/test_membackend.py"""
-import hermetic  # noqa: F401  (first: scrubs the caller's environment)
+"""Memory backends, the ops executor and split/merge/copy/canon plan on seeded random stores. Run: python3 tests/test_membackend.py"""
+import hermetic  # first: scrubs the caller's environment
 import hashlib, json, os, random, re, subprocess, sys, tempfile, unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -11,9 +9,9 @@ LIB = os.path.join(ROOT, "lib")
 BIN = os.path.join(ROOT, "bin", "qargi")
 SEED = os.path.join(ROOT, "provision", "canon-seed")
 sys.path.insert(0, LIB)
-import canon as C  # noqa: E402
-import membackend as B  # noqa: E402
-import memplan as P  # noqa: E402
+import canon as C
+import membackend as B
+import memplan as P
 
 TODAY = "2026-10-29"
 SEEDS = range(30)
@@ -42,16 +40,16 @@ def rand_content(r):
     return "" if r.random() < .03 else text
 
 
-NAMES = ["a", "b", "B", "\u00e9", "a b"]      # upper case, non-ASCII (NFC) and a space are legal names
+NAMES = ["a", "b", "B", "\u00e9", "a b"]
 
 
 def rand_store(r, n=None, canon=False):
     s = {}
     for _ in range(r.randrange(0, 14) if n is None else n):
         s[r.choice(DIRS) + r.choice(NAMES) + r.choice(["", "-x"]) + r.choice([".md", ".md", ".sh"])] = rand_content(r)
-    if s and r.random() < .25:                # two identical notes at two paths
+    if s and r.random() < .25:
         s["/twin/" + r.choice(NAMES) + ".md"] = s[r.choice(sorted(s))]
-    if s and r.random() < .25:                # an archive entry already where a split would put one, so the .2 suffix runs
+    if s and r.random() < .25:
         s["/_archive/%s%s" % (TODAY, r.choice(sorted(s)))] = rand_content(r)
     if canon:
         s["/CANON.md"] = "# Canon\n\ncanon: 2\n"
@@ -59,7 +57,6 @@ def rand_store(r, n=None, canon=False):
 
 
 def rand_pair(r, canon=False):
-    """Two stores that share some paths: with the same note, or with different ones."""
     a, b = rand_store(r, canon=canon), rand_store(r, canon=canon)
     for p in sorted(a):
         if r.random() < .3:
@@ -79,14 +76,13 @@ def rand_selector(r):
 
 
 def own_placeholder(content):
-    """Whether the note's own header Sources: line is exactly the placeholder text (one an earlier copy wrote, or one written by hand)."""
+    """Is the note's own Sources: line exactly the placeholder text (as an earlier copy or a hand wrote it)?"""
     L = content.split("\n")
     i = P._sources_line(L)
     return i is not None and L[i].rstrip("\r") == "Sources: " + P.NO_SOURCE
 
 
 class Stores(unittest.TestCase):
-    """Each test runs against both reference backends: a directory and a fixture dump."""
     kinds = ("dir", "fixture")
 
     def setUp(self):
@@ -113,15 +109,13 @@ class Stores(unittest.TestCase):
         return P.apply_plan(plan, {"source": src, "target": dst}, dry_run=False)
 
     def places(self, p):
-        """Where the note that was at p may be afterwards: there, in the archive or the conflicts folder (with a
-        suffix after a second collision), or, for an archive entry, back at the path it came from."""
+        """Where the note that was at p may be afterwards: there, archived or in conflicts (maybe suffixed), or back from the archive."""
         out = [p] + ["/%s/%s%s%s" % (d, TODAY, p, sfx) for d in ("_archive", "_conflicts") for sfx in ("", ".2", ".3")]
         m = re.match(r"/_archive/[^/]+(/.*?)(?:\.\d)?$", p)
         return out + ([m.group(1)] if m else [])
 
     def missing(self, before, *after):
-        """The paths of `before` whose note is nowhere it may be in any of the stores in `after`. Checked per path:
-        two identical notes at two paths are two notes, and losing one of them is a loss."""
+        """Paths of `before` whose note is nowhere in `after`; checked per path, two identical notes are two notes."""
         return [p for p, c in sorted(before.items())
                 if not any(h in s and P.full(s[h]) == P.full(c) for s in after for h in self.places(p))]
 
@@ -140,16 +134,16 @@ class Contract(Stores):
                 b.create("/a/x.md", "one")
                 self.assertEqual(b.read("/a/x.md")["content"], "one")
                 with self.assertRaises(B.StaleError):
-                    b.create("/a/x.md", "two")                                  # a create never overwrites
+                    b.create("/a/x.md", "two")
                 b.update("/a/x.md", "two", B.digest("one"))
                 with self.assertRaises(B.StaleError):
-                    b.update("/a/x.md", "three", B.digest("one"))               # stale digest
+                    b.update("/a/x.md", "three", B.digest("one"))
                 b.move("/a/x.md", "/b/y.md", B.digest("two"))
                 self.assertEqual(self.snap(b), {"/b/y.md": "two"})
                 b.archive("/b/y.md", "/_archive/d/b/y.md", "two!", B.digest("two"))
                 self.assertEqual(self.snap(b), {"/_archive/d/b/y.md": "two!"})
                 with self.assertRaises(B.StoreError):
-                    b.archive("/_archive/d/b/y.md", "/elsewhere.md", "x")      # an archive path is under /_archive/
+                    b.archive("/_archive/d/b/y.md", "/elsewhere.md", "x")
                 self.assertEqual(b.versions("/b/y.md"), [])
 
     def test_there_is_no_way_to_delete(self):
@@ -191,13 +185,13 @@ class Contract(Stores):
         self.assertIn("102400", c.refusal("/a.md", "x" * 102401))
         self.assertIsNone(c.refusal("/a.md", "x" * 102400))
         self.assertIn("dot", c.refusal("/.hidden.md"))
-        with self.assertRaises(B.StoreError):                     # and the backend itself refuses, without calling ant
+        with self.assertRaises(B.StoreError):
             c.create("/a.md", "x" * 102401)
 
     def test_dir_backend_details(self):
         root = os.path.join(self.tmp.name, "d")
         b = B.DirBackend(root)
-        self.assertEqual(b.list(), {})                                           # a missing root is an empty store
+        self.assertEqual(b.list(), {})
         self.assertFalse(os.path.exists(root))
         b.create("/shared/a.md", "x")
         with open(os.path.join(root, ".hidden"), "w") as f:
@@ -211,13 +205,13 @@ class Contract(Stores):
         self.assertEqual(m["content_sha256"], hashlib.sha256(b"x").hexdigest())
         b.update("/shared/a.md", "y")
         m2 = b.read("/shared/a.md")
-        self.assertNotEqual(m["id"], m2["id"])                                   # the id names a path and a content
+        self.assertNotEqual(m["id"], m2["id"])
         self.assertEqual(m2["id"], B.DirBackend._id("/shared/a.md", B.digest("y")))
         os.symlink(self.tmp.name, os.path.join(root, "out"))
         with self.assertRaises(B.StoreError):
-            b.create("/out/escape.md", "no")                                     # a link out of the store is not followed
+            b.create("/out/escape.md", "no")
         b.move("/shared/a.md", "/other/a.md")
-        self.assertFalse(os.path.exists(os.path.join(root, "shared")))           # the emptied folder goes, the note does not
+        self.assertFalse(os.path.exists(os.path.join(root, "shared")))
         with open(os.path.join(root, "bin.dat"), "wb") as f:
             f.write(b"\xff\xfe")
         with self.assertRaises(B.StoreError):
@@ -229,7 +223,7 @@ class Contract(Stores):
             h.write(json.dumps({"type": "memory", "id": "m1", "path": "/a.md", "content": "A"}) + "\n")
             h.write(json.dumps({"type": "memory_store", "id": "s"}) + "\n")
         with open(f + ".tmp", "w") as h:
-            h.write("somebody else's temporary file")            # a fixed temporary name would be shared and overwritten
+            h.write("somebody else's temporary file")
         b = B.FixtureBackend(f)
         self.assertEqual(b.read("/a.md")["id"], "m1")
         b.create("/b.md", "B")
@@ -240,7 +234,7 @@ class Contract(Stores):
             self.assertEqual(h.read(), "somebody else's temporary file")
         with open(f) as h:
             rows = [json.loads(l) for l in h]
-        self.assertEqual([r.get("id") for r in rows if r.get("type") != "memory"], ["s"])   # rows that are not memories survive a write
+        self.assertEqual([r.get("id") for r in rows if r.get("type") != "memory"], ["s"])
         self.assertEqual(sorted(os.listdir(self.tmp.name)), ["x.jsonl", "x.jsonl.tmp"])
 
     def test_a_jsonl_dump_is_never_opened_for_writing(self):
@@ -260,17 +254,17 @@ class Contract(Stores):
             raise PermissionError(13, "cannot tidy")
         os.link = no_link
         try:
-            b.create("/c.md", "C")                                   # a create does not need hard links
+            b.create("/c.md", "C")
         finally:
             os.link = real_link
         self.assertEqual(b.read("/c.md")["content"], "C")
         os.rmdir = no_rmdir
         try:
-            b.move("/a/x.md", "/b/x.md", B.digest("A"))              # the move succeeded; failing to tidy the folder is not its failure
+            b.move("/a/x.md", "/b/x.md", B.digest("A"))
         finally:
             os.rmdir = real_rmdir
         self.assertEqual(sorted(self.snap(b)), ["/b/x.md", "/c.md"])
-        with self.assertRaises(B.StoreError) as cm:                 # ENAMETOOLONG is a StoreError saying how far the plan got
+        with self.assertRaises(B.StoreError) as cm:
             B.apply_ops(b, [{"op": "create", "path": "/ok.md", "content": "o"}, {"op": "create", "path": "/" + "x" * 300, "content": "c"}], {}, dry_run=False)
         self.assertIn("1 of 2 steps applied", str(cm.exception))
 
@@ -317,30 +311,30 @@ class Executor(Stores):
             self.assertEqual(self.snap(b), before)
             b2 = self.store(kind, {"/a.md": "A"})
             b2.create("/c.md", "appeared")
-            with self.assertRaises(B.StaleError):                                # a path the plan creates must still be free
+            with self.assertRaises(B.StaleError):
                 B.apply_ops(b2, ops, {"/a.md": B.digest("A"), "/c.md": None}, dry_run=False)
             self.assertEqual(self.snap(b2), {"/a.md": "A", "/c.md": "appeared"})
-            with self.assertRaises(B.StaleError):                                # a step's own sha
+            with self.assertRaises(B.StaleError):
                 B.apply_ops(b2, [{"op": "update", "path": "/a.md", "content": "z", "sha": "0" * 64}], {}, dry_run=False)
 
     def test_a_write_between_the_check_and_the_write_is_caught(self):
         class Racy(B.FixtureBackend):
             def create(self, path, content):
-                self.notes["/a.md"] = B.note("/a.md", "an agent wrote this", "x")   # lands after the preflight
+                self.notes["/a.md"] = B.note("/a.md", "an agent wrote this", "x")
                 super().create(path, content)
         b = Racy(notes={"/a.md": "A"})
         ops = [{"op": "create", "path": "/c.md", "content": "C"}, {"op": "update", "path": "/a.md", "content": "A2"}]
         with self.assertRaises(B.StaleError) as cm:
             B.apply_ops(b, ops, {"/a.md": B.digest("A")}, dry_run=False)
         self.assertIn("1 of 2 steps applied", str(cm.exception))
-        self.assertEqual(b.read("/a.md")["content"], "an agent wrote this")     # the agent's note is intact
+        self.assertEqual(b.read("/a.md")["content"], "an agent wrote this")
 
     def test_the_directory_lock_is_reentrant(self):
         b = self.store("dir", {"/a.md": "A"})
         import threading
         out = []
         def run():
-            with b.lock():                       # apply_ops holds it; each write takes it again
+            with b.lock():
                 b.update("/a.md", "A2", B.digest("A"))
                 b.create("/c.md", "C")
             out.append(True)
@@ -382,7 +376,7 @@ class Executor(Stores):
         class Update(B.DirBackend):
             def _check(self, path, cur, expect):
                 super()._check(path, cur, expect)
-                with open(self._file(path), "w", encoding="utf-8") as h:     # an editor, after the check
+                with open(self._file(path), "w", encoding="utf-8") as h:
                     h.write(outside)
         b = Update(os.path.join(self.tmp.name, "u"))
         b.create("/a.md", "A")
@@ -396,14 +390,14 @@ class Executor(Stores):
             def _write(self, f, content, replace, was=None):
                 super()._write(f, content, replace, was)
                 if self.armed and not replace:
-                    with open(self._file("/m.md"), "w", encoding="utf-8") as h:   # an editor, after the copy was made
+                    with open(self._file("/m.md"), "w", encoding="utf-8") as h:
                         h.write(outside)
         m = Move(os.path.join(self.tmp.name, "m"))
         m.create("/m.md", "M")
         m.armed = True
         with self.assertRaises(B.StaleError):
             m.move("/m.md", "/n.md", B.digest("M"))
-        self.assertEqual(m.read("/m.md")["content"], outside)       # the edit survives; the copy at /n.md is harmless
+        self.assertEqual(m.read("/m.md")["content"], outside)
 
     def test_archive_only_under_the_archive(self):
         b = self.store("fixture", {"/a.md": "A"})
@@ -439,7 +433,7 @@ class Provenance(unittest.TestCase):
         out = P.add_origin("# T\n\nKind: rule\n\n```\nSources: not a header\n```\n", "copied from s:/a.md@0123456789ab")
         self.assertEqual(out.splitlines()[1], "Sources: %s; copied from s:/a.md@0123456789ab" % P.NO_SOURCE)
         self.assertEqual(C.note_fields(out)["Sources"], "%s; copied from s:/a.md@0123456789ab" % P.NO_SOURCE)
-        self.assertIn("origin not recorded", C.note_fields(out)["Sources"])      # canon check still asks for a real source
+        self.assertIn("origin not recorded", C.note_fields(out)["Sources"])
 
 
     def test_a_hand_written_look_alike_is_just_text(self):
@@ -449,15 +443,12 @@ class Provenance(unittest.TestCase):
         right_shape_wrong_text = n.replace("Sources: me", "Sources: me; archived from /n.md@%s on %s" % (B.digest("something else")[:12], TODAY))
         self.assertEqual(P.origin(right_shape_wrong_text), (None, None))
         self.assertFalse(P.same(n, fake))
-        # merging a note that differs from the stored one only by a look-alike must not drop it silently
         a = {"/n.md": B.note("/n.md", n, "1")}
         plan = P.merge(a, {"/n.md": B.note("/n.md", fake, "2")}, "conflicts", TODAY, "x")
         self.assertEqual([o["path"] for o in plan["target"]["ops"]], ["/_conflicts/%s/n.md" % TODAY])
-        # one we made is ours, and the same note
         ours = P.copied("x", "/n.md", n)
         self.assertEqual((P.core(ours), P.origin(ours)), (n, ("copied", "/n.md")))
         self.assertEqual(P.merge(a, {"/n.md": B.note("/n.md", ours, "2")}, "conflicts", TODAY, "x")["target"]["ops"], [])
-        # a segment cannot be moved onto other text: edit the note and it stops being ours
         self.assertEqual(P.core(ours.replace("Kind: rule", "Kind: gate")), ours.replace("Kind: rule", "Kind: gate"))
 
     def test_hops_do_not_make_notes_differ_or_grow(self):
@@ -467,24 +458,24 @@ class Provenance(unittest.TestCase):
         self.assertTrue(P.same(hop, n))
         self.assertEqual(P.merge({"/n.md": B.note("/n.md", n, "1")}, {"/n.md": B.note("/n.md", hop, "2")}, "conflicts", TODAY, "x")["target"]["ops"], [])
         once = P.copied("A", "/n.md", n)
-        again = P.copied("A", "/n.md", once)                       # the same note to the same place: replaced, not stacked
+        again = P.copied("A", "/n.md", once)
         self.assertEqual(again.count("; copied from"), 1)
-        self.assertEqual(P.copied("B", "/n.md", once).count("; copied from"), 2)   # another label is another hop
+        self.assertEqual(P.copied("B", "/n.md", once).count("; copied from"), 2)
         self.assertEqual(P.full(again), n)
 
     def test_only_the_header_block_is_the_notes_own_sources(self):
         body = "# T\n\nKind: rule\n\nSources: lives in the body\n"
         out = P.add_origin(body, "copied from s:/a.md@0123456789ab")
-        self.assertIn("Sources: lives in the body\n", out)         # untouched
+        self.assertIn("Sources: lives in the body\n", out)
         self.assertEqual(out.splitlines()[1].split(";")[0], "Sources: " + P.NO_SOURCE)
         self.assertEqual(P.core(P.add_origin(body, "copied from s:/a.md@%s" % B.digest(body)[:12])), body)
 
     def test_the_line_ending_comes_from_the_line_that_is_edited(self):
-        lf = "# T\n\nbody\r\nmore\r\n"                             # CRLF only in the body
+        lf = "# T\n\nbody\r\nmore\r\n"
         out = P.add_origin(lf, "copied from s:/a@0123456789ab")
         self.assertNotIn("\r\n", out.split("\n\n")[0])
         self.assertEqual(out.split("\n")[1][-1], "b")
-        late = "preface\r\n# T\n\nbody\n"                          # the first line is not the one the new line sits beside
+        late = "preface\r\n# T\n\nbody\n"
         self.assertNotIn("\r", P.add_origin(late, "copied from s:/a@0123456789ab").split("\n")[2])
         crlf = "# T\r\n\r\nbody\r\n"
         self.assertTrue(P.add_origin(crlf, "copied from s:/a@0123456789ab").split("\n")[1].endswith("\r"))
@@ -502,26 +493,23 @@ class Provenance(unittest.TestCase):
             with self.subTest(name):
                 self.assertTrue(own_placeholder(n))
                 cp = P.copied("A", "/n.md", n)
-                self.assertEqual(cp.count("Sources:"), 1)                                         # still one line
+                self.assertEqual(cp.count("Sources:"), 1)
                 self.assertEqual((P.core(cp), P.full(cp), P.origin(cp)), (n, n, ("copied", "/n.md")))
                 ar = P.add_origin(n, "archived from %s@%s on %s" % (P.q("/n.md"), B.digest(n)[:12], TODAY))
                 self.assertEqual((P.core(ar), P.full(ar), P.origin(ar)), (n, n, ("archived", "/n.md")))
                 hop = P.add_origin(cp, "archived from %s@%s on %s" % (P.q("/n.md"), B.digest(cp)[:12], TODAY))
                 self.assertEqual((P.core(P.core(hop)), P.full(hop)), (n, n))
                 self.assertTrue(P.same(n, cp))
-        # the other half: a note with no Sources: line gets one, and loses exactly that line again
         for n in (none, none.replace("\n", "\r\n"), none.rstrip("\n"), "# N\n", "# N", "no title\n"):
             cp = P.copied("A", "/n.md", n)
             self.assertIn(P.NO_SOURCE, cp)
             self.assertEqual((P.core(cp), P.full(cp)), (n, n), repr(n))
             hop = P.add_origin(cp, "archived from %s@%s on %s" % (P.q("/n.md"), B.digest(cp)[:12], TODAY))
             self.assertEqual((P.core(P.core(hop)), P.full(hop)), (n, n), repr(n))
-        # a note that has the placeholder and one without it are different notes, and neither turns into the other
         self.assertFalse(P.same(base, none))
         self.assertNotEqual(P.copied("A", "/n.md", base), P.copied("A", "/n.md", none))
 
     def test_trailers_written_by_the_released_code_restore_as_they_did(self):
-        # literal text as 0.1.x-era qargi wrote it: no flag, the digest of the note as it was
         orig = "# N\n\nKind: rule\n"
         old = "# N\nSources: origin not recorded (qargi memory); copied from src:/n.md@%s\n\nKind: rule\n" % B.digest(orig)[:12]
         self.assertEqual((P.core(old), P.origin(old)), (orig, ("copied", "/n.md")))
@@ -540,7 +528,7 @@ class Provenance(unittest.TestCase):
         ours = P.copied("A", "/n.md", "# N\n\n")
         self.assertEqual(ours, "# N\nSources: %s; copied from A:/n.md@%s\n\n" % (P.NO_SOURCE, B.digest("# N\n\n")[:12]))
         self.assertEqual(P.core(ours), "# N\n\n")
-        edited = ours.replace("# N", "# M")                                                      # edited afterwards: not ours any more
+        edited = ours.replace("# N", "# M")
         self.assertEqual(P.core(edited), edited)
 
 
@@ -550,10 +538,10 @@ class Planning(Stores):
                                             "/roles/write/b.md": "# B\nKind: rule\n", "/shared/c.md": "# C\nKind: setup\n", "/sharedx/d.md": "Kind: setup"}.items()}
         self.assertEqual(P.select(s, {"role": "build"}), ["/roles/build/a.md"])
         self.assertEqual(P.select(s, {"kind": "setup"}), ["/roles/build/a.md", "/shared/c.md", "/sharedx/d.md"])
-        self.assertEqual(P.select(s, {"prefix": ["/shared"]}), ["/shared/c.md"])  # a prefix ends at a folder boundary
+        self.assertEqual(P.select(s, {"prefix": ["/shared"]}), ["/shared/c.md"])
         self.assertEqual(P.select(s, {"prefix": ["/roles/"], "kind": "rule"}), ["/roles/write/b.md"])
         self.assertEqual(P.select(s, {"prefix": ["/"]}), ["/roles/build/a.md", "/roles/write/b.md", "/shared/c.md", "/sharedx/d.md"])
-        self.assertEqual(P.select(s, {"prefix": ["/_archive"]}), ["/_archive/d/a.md"])    # the archive only when a prefix names it
+        self.assertEqual(P.select(s, {"prefix": ["/_archive"]}), ["/_archive/d/a.md"])
         with self.assertRaises(ValueError):
             P.split(s, {}, {})
 
@@ -566,7 +554,7 @@ class Planning(Stores):
         self.assertEqual(self.snap(dst), {"/roles/build/a.md": "# A\n\nKind: setup\nSources: me; copied from memory:/roles/build/a.md@%s\n" % B.digest("# A\n\nKind: setup\nSources: me\n")[:12]})
         arch = self.snap(src)["/_archive/%s/roles/build/a.md" % TODAY]
         self.assertIn("; archived from /roles/build/a.md@", arch)
-        self.assertEqual(P.core(arch), "# A\n\nKind: setup\nSources: me\n")        # and the archive can be taken back byte for byte
+        self.assertEqual(P.core(arch), "# A\n\nKind: setup\nSources: me\n")
 
     def test_a_collision_goes_to_conflicts_like_the_reconciler(self):
         a = self.store("fixture", {"/shared/x.md": "# mine\n"})
@@ -580,7 +568,7 @@ class Planning(Stores):
         P.apply_plan(plan, {"target": a}, dry_run=False)
         again = P.merge(a.list(), b.list(), "conflicts", TODAY, "other")
         self.assertEqual(again["target"]["ops"], [])
-        b.update("/shared/x.md", "# theirs, edited\n")                           # a second, different loser does not overwrite the first
+        b.update("/shared/x.md", "# theirs, edited\n")
         third = P.merge(a.list(), b.list(), "conflicts", TODAY, "other")
         self.assertEqual([o["path"] for o in third["target"]["ops"]], ["/_conflicts/%s/shared/x.md.2" % TODAY])
         with self.assertRaises(ValueError):
@@ -615,7 +603,7 @@ class Planning(Stores):
             self.assertEqual([p for p in c.list() if p.startswith("/_archive/")], [])
             plan = P.copy(a.list(), c.list(), None, "conflicts", TODAY, "a")
             self.assertEqual(plan["target"]["ops"], [])
-            named = P.copy(a.list(), c.list(), {"prefix": ["/_archive"]}, "conflicts", TODAY, "a")    # unless it is picked on purpose
+            named = P.copy(a.list(), c.list(), {"prefix": ["/_archive"]}, "conflicts", TODAY, "a")
             self.assertEqual([o["path"] for o in named["target"]["ops"]], ["/_archive/%s/roles/build/a.md" % TODAY])
 
     def test_an_archive_name_that_is_taken_gets_a_suffix_and_still_restores(self):
@@ -647,15 +635,13 @@ class Planning(Stores):
         for named in ("/shared/.draft.md", "/shared/trailing.md "):
             self.assertIn(named, str(cm.exception))
         self.assertEqual(self.snap(dst), {})
-        ok = P.copy(cloudish, dst.list(), {"prefix": ["/shared/ok.md"]}, "conflicts", TODAY, "cloud", dst.refusal)     # a narrower selector leaves them out
+        ok = P.copy(cloudish, dst.list(), {"prefix": ["/shared/ok.md"]}, "conflicts", TODAY, "cloud", dst.refusal)
         self.assertEqual([o["path"] for o in ok["target"]["ops"]], ["/shared/ok.md"])
-        # the cloud's own limits, applied to a directory source
         only_deep = {deep: B.note(deep, "# x\n", "1"), "/big.md": B.note("/big.md", "x" * 102401, "2")}
         with self.assertRaises(P.PlanRefused) as cm:
             P.merge({}, only_deep, "conflicts", TODAY, "s", None, B.cloud_problem)
         self.assertIn(deep, str(cm.exception))
         self.assertIn("/big.md", str(cm.exception))
-        # an archive path is longer than the note: the source must be able to hold it
         nineteen = "/" + "/".join("d%d" % i for i in range(19)) + "/n.md"
         with self.assertRaises(P.PlanRefused) as cm:
             P.split({nineteen: B.note(nineteen, "# x\n", "1")}, {"prefix": ["/d0"]}, {}, True, TODAY, "c", None, B.cloud_problem)
@@ -667,18 +653,17 @@ class Planning(Stores):
         mems = {p: v["content"] for p, v in C.simulate({}, plan["ops"]).items()}
         guide = "# G\n\nKind: guide\nApplies to: any\nSources: me\n"
         mems["/_archive/%s/roles/build/guide.md" % TODAY] = P.add_origin(guide, "archived from /roles/build/guide.md@%s on %s" % (B.digest(guide)[:12], TODAY))
-        mems["/_archive/%s/roles/build/other.md" % TODAY] = guide              # no segment of ours: where did it come from?
+        mems["/_archive/%s/roles/build/other.md" % TODAY] = guide
         f = os.path.join(self.tmp.name, "c.jsonl")
         B.FixtureBackend(f, mems)
         r = subprocess.run([sys.executable, os.path.join(LIB, "canon.py"), "check", "--kind", "reference", "--project", "demo", "--roles", "build", "--store", f],
                            capture_output=True, text=True)
-        self.assertEqual(r.returncode, 0, r.stdout)                            # tolerated: a warning, never a failure
+        self.assertEqual(r.returncode, 0, r.stdout)
         self.assertIn("WARN /_archive/%s/roles/build/other.md" % TODAY, r.stdout)
         self.assertNotIn("WARN /_archive/%s/roles/build/guide.md" % TODAY, r.stdout)
         self.assertNotIn("FAIL", r.stdout)
 
     def test_canon_plan_reuses_the_canon_plan(self):
-        """memplan.canon_plan is the canon's own plan for a store: for an empty store, the seed and the marker."""
         for kind in self.kinds:
             b = self.store(kind, {})
             mems = b.list()
@@ -692,11 +677,11 @@ class Planning(Stores):
             self.assertIn("/CANON.md", want)
             self.assertIn("/roles/write/INDEX.md", want)
             again = P.canon_plan(b.list(), "memory", "demo", ["build", "write"], SEED, TODAY)
-            self.assertEqual(again["target"]["ops"], [])                         # idempotent
+            self.assertEqual(again["target"]["ops"], [])
             fresh = self.store(kind, {})
             plan = P.canon_plan(fresh.list(), "memory", "demo", ["build", "write"], SEED, TODAY)
             fresh.create("/README.md", "written meanwhile")
-            with self.assertRaises(B.StaleError):                                # a set-up planned on an empty store is refused once it is not
+            with self.assertRaises(B.StaleError):
                 B.apply_ops(fresh, plan["target"]["ops"], plan["target"]["expect"], dry_run=False)
 
 
@@ -717,10 +702,10 @@ class Invariants(Stores):
             ma, mb = rand_pair(r)
             a, b = self.store(kind, ma), self.store(kind, mb)
             P.apply_plan(P.merge(a.list(), b.list(), "conflicts", TODAY, "b"), {"target": a}, dry_run=False)
-            theirs = {p: c for p, c in mb.items() if p != "/CANON.md" and not p.startswith("/_archive/")}   # reported, not copied
+            theirs = {p: c for p, c in mb.items() if p != "/CANON.md" and not p.startswith("/_archive/")}
             self.assertEqual(self.missing(theirs, self.snap(a)), [])
             self.assertEqual(self.missing(ma, self.snap(a)), [])
-            self.assertEqual(self.snap(b), mb)                                   # the other store is only read
+            self.assertEqual(self.snap(b), mb)
         self.each(check)
 
     def test_a_losing_one_of_two_identical_notes_is_a_loss(self):
@@ -754,7 +739,6 @@ class Invariants(Stores):
             restored.append(sum(n.startswith("restored ") for n in plan["notes"]))
             P.apply_plan(plan, {"target": src}, dry_run=False)
             self.assertEqual(self.snap(src), files)
-            # and with other notes already in the target: they come back with the rest, marked as copies
             other = {"/other/%s.md" % i: "# o%d\n" % i for i in range(r.randrange(0, 3))}
             src2, dst2 = self.store(kind, files), self.store(kind, other)
             self.run_plan(P.split(src2.list(), rand_selector(r), dst2.list(), True, TODAY, "src"), src2, dst2)
@@ -775,12 +759,12 @@ class Invariants(Stores):
             files["/shared/plain.md"] = "# P\n\nSources: maintainer\n"
             src, dst = self.store(kind, files), self.store(kind)
             self.run_plan(P.split(src.list(), {"prefix": ["/shared/"]}, dst.list(), True, TODAY, "src"), src, dst)
-            self.assertEqual(self.snap(src).keys() & files.keys(), set())                       # all archived
+            self.assertEqual(self.snap(src).keys() & files.keys(), set())
             plan = P.merge(src.list(), dst.list(), "conflicts", TODAY, "dst")
             self.assertEqual(sum(n.startswith("restored ") for n in plan["notes"]), len(files))
             P.apply_plan(plan, {"target": src}, dry_run=False)
-            self.assertEqual(self.snap(src), files)                                              # byte for byte
-            copy_to = self.store(kind)                                                           # a copy, and the segment taken off it again
+            self.assertEqual(self.snap(src), files)
+            copy_to = self.store(kind)
             self.run_plan(P.copy(src.list(), copy_to.list(), {"prefix": ["/shared/"]}, "conflicts", TODAY, "src"), src, copy_to)
             self.assertEqual({p: P.core(c) for p, c in self.snap(copy_to).items()}, files)
         self.each(check)
@@ -802,11 +786,11 @@ class Invariants(Stores):
             P.apply_plan(P.merge(src.list(), dst.list(), "conflicts", TODAY, "dst"), {"target": src}, dry_run=False)
             live = lambda m: {p: c for p, c in m.items() if not p.startswith("/_archive/")}
             self.assertEqual(live(self.snap(src)), live(files))
-            for p, c in self.snap(dst).items():                                                  # and every copy lets go of its segment
+            for p, c in self.snap(dst).items():
                 self.assertIn(P.full(c), files.values(), p)
         self.each(check)
         for k, v in seen.items():
-            self.assertGreater(v, 2 if k == "own crlf" else 8, seen)         # the explicit variants are in the test above
+            self.assertGreater(v, 2 if k == "own crlf" else 8, seen)
 
     def test_d_a_concurrent_write_is_detected_and_nothing_changes(self):
         def check(kind, r):
@@ -849,11 +833,11 @@ class Invariants(Stores):
             if not picked:
                 return
             base = P.split(src.list(), sel, dst.list(), True, TODAY, "src")
-            self.assertEqual(token(base), token(P.split(src.list(), sel, dst.list(), True, TODAY, "src")))   # same plan, same token
-            self.assertNotEqual(token(base), token(P.split(src.list(), sel, dst.list(), False, TODAY, "src")))   # archiving or not
-            self.assertNotEqual(token(base), token(P.split(src.list(), sel, dst.list(), True, "2026-10-30", "src")))   # another day
+            self.assertEqual(token(base), token(P.split(src.list(), sel, dst.list(), True, TODAY, "src")))
+            self.assertNotEqual(token(base), token(P.split(src.list(), sel, dst.list(), False, TODAY, "src")))
+            self.assertNotEqual(token(base), token(P.split(src.list(), sel, dst.list(), True, "2026-10-30", "src")))
             src.update(picked[0], src.read(picked[0])["content"] + "\nedited\n")
-            self.assertNotEqual(token(base), token(P.split(src.list(), sel, dst.list(), True, TODAY, "src")))   # a note changed
+            self.assertNotEqual(token(base), token(P.split(src.list(), sel, dst.list(), True, TODAY, "src")))
         self.each(check)
 
     def test_h_the_random_stores_exercise_the_planner(self):
@@ -999,9 +983,8 @@ class Cloud(FakeAnt):
         c.archive("/c.md", "/_archive/d/c.md", "B!", B.digest("B"))
         self.assertEqual(self.snap(c), {"/a.md": "A2", "/_archive/d/c.md": "B!"})
         self.assertEqual([v["operation"] for v in c.versions("/a.md")], ["created", "modified"])
-        self.assertIn("memory-versions list --memory-store-id memstore_T --memory-id mem_1", self.log())   # by id, not the whole store's history
+        self.assertIn("memory-versions list --memory-store-id memstore_T --memory-id mem_1", self.log())
         self.assertNotRegex(self.log(), r"\b(delete|remove|archive-delete)\b")
-        # a plan between a store in the cloud and a directory, and the sha check against the cloud's own digest
         dst = self.store("dir")
         plan = P.split(c.list(), {"prefix": ["/a.md"]}, dst.list(), True, TODAY, "memstore_T")
         c.update("/a.md", "edited meanwhile")
@@ -1025,7 +1008,7 @@ class Cloud(FakeAnt):
             B.apply_ops(c, ops, {}, dry_run=False)
             counts[n] = self.calls() - before
             self.assertEqual(len(c.list()), n)
-        self.assertLessEqual(counts[10], 2 * 10 + 3, counts)       # a listing, then a write and a check of one folder per step
+        self.assertLessEqual(counts[10], 2 * 10 + 3, counts)
         self.assertLessEqual(counts[20], 2 * 20 + 3, counts)
         c = B.CloudBackend("memstore_N10", self.ant)
         before = self.calls()
@@ -1058,25 +1041,22 @@ class Cloud(FakeAnt):
         c.create("/a.md", "A")
         c.create("/b.md", "B")
         other = B.CloudBackend("memstore_M", self.ant)
-        # the path was taken after our listing: the server says 409 path conflict, which is a stale plan, not a failure
         with self.assertRaises(B.StaleError) as cm:
             c._send("create", "/a.md", "again")
         self.assertEqual(str(cm.exception), "/a.md already exists")
         cur = other.list()["/a.md"]
         with self.assertRaises(B.StaleError) as cm:
-            c._send("update", "/a.md", None, cur, "/b.md")                  # a rename onto an occupied path
+            c._send("update", "/a.md", None, cur, "/b.md")
         self.assertEqual(str(cm.exception), "/b.md already exists")
-        with self.assertRaises(B.StaleError) as cm:                       # a precondition built from an old digest
+        with self.assertRaises(B.StaleError) as cm:
             c._send("update", "/a.md", "A2", dict(cur, content_sha256="0" * 64))
         self.assertEqual(str(cm.exception), "/a.md changed since the plan was made")
         self.assertEqual(self.snap(other), {"/a.md": "A", "/b.md": "B"})
         self.assertIn("--precondition.type content_sha256 --precondition.content-sha256", self.log())
         self.assertNotRegex(self.log(), r"\b(delete|remove)\b")
-        # a rename without content: the id stays, the content is not touched
         c.move("/a.md", "/z.md", B.digest("A"))
         self.assertEqual(self.snap(other), {"/z.md": "A", "/b.md": "B"})
         self.assertEqual(other.list()["/z.md"]["id"], cur["id"])
-        # any other failure keeps the tail of what ant said
         os.environ["FAKE_FAIL"] = "create"
         try:
             with self.assertRaises(B.StoreError) as cm:
@@ -1097,7 +1077,7 @@ class Cloud(FakeAnt):
         self.assertRegex(str(cm.exception), r"mem_1.*mem_2")
         self.assertIn("nothing was deleted", str(cm.exception))
         self.assertNotRegex(self.log(), r"\b(delete|remove)\b")
-        self.assertEqual(len([m for m in c.list().values() if m["path"] == "/dup.md"]), 1)    # list() keys by path; the duplicate is in the store
+        self.assertEqual(len([m for m in c.list().values() if m["path"] == "/dup.md"]), 1)
 
 
 class Cli(FakeAnt):
@@ -1126,17 +1106,17 @@ class Cli(FakeAnt):
         r = self.qargi("split", src, dst, "--role", "build", "--archive")
         tok = self.token(r)
         self.assertIn("nothing was changed", r.stdout)
-        self.assertEqual((self.tree(src), os.path.exists(dst)), (before, False))   # a dry run is the default
+        self.assertEqual((self.tree(src), os.path.exists(dst)), (before, False))
         r = self.qargi("split", src, dst, "--role", "build", "--archive", "--approved", "go on")
-        self.assertNotEqual(r.returncode, 0)                                      # no token, no change
+        self.assertNotEqual(r.returncode, 0)
         r = self.qargi("split", src, dst, "--role", "build", "--archive", "--plan", "0" * 12, "--approved", "go on")
         self.assertNotEqual(r.returncode, 0)
         self.assertEqual((self.tree(src), os.path.exists(dst)), (before, False))
-        self.assertNotEqual(self.token(self.qargi("split", src, dst, "--role", "write", "--prefix", "/shared")), tok)   # another plan, another token
-        self.assertNotEqual(self.token(self.qargi("split", src, dst, "--role", "build")), tok)   # not archiving is another plan
-        b.update("/shared/b.md", "# B edited\n")                                  # an unrelated note changes: the plan holds
+        self.assertNotEqual(self.token(self.qargi("split", src, dst, "--role", "write", "--prefix", "/shared")), tok)
+        self.assertNotEqual(self.token(self.qargi("split", src, dst, "--role", "build")), tok)
+        b.update("/shared/b.md", "# B edited\n")
         self.assertEqual(self.token(self.qargi("split", src, dst, "--role", "build", "--archive")), tok)
-        b.update("/roles/build/a.md", "# A edited\n")                             # a note the plan read changes: the token moves
+        b.update("/roles/build/a.md", "# A edited\n")
         self.assertNotEqual(self.token(self.qargi("split", src, dst, "--role", "build", "--archive")), tok)
         tok = self.token(self.qargi("split", src, dst, "--role", "build", "--archive"))
         r = self.qargi("split", src, dst, "--role", "build", "--archive", "--plan", tok, "--approved", "split the build notes out")
@@ -1147,12 +1127,12 @@ class Cli(FakeAnt):
         with open(os.path.join(self.tmp.name, "state", "audit.log")) as f:
             audit = [json.loads(l) for l in f]
         self.assertEqual([(a["verb"], a["approved"]) for a in audit], [("memory-split", "split the build notes out"), ("memory-split-applied", "split the build notes out")])
-        detail = json.loads(audit[0]["detail"])                                   # what was approved, not just where
+        detail = json.loads(audit[0]["detail"])
         self.assertEqual((detail["token"], detail["role"], detail["archive"], detail["policy"], detail["prefix"]), (tok, "build", True, "conflicts", []))
         self.assertEqual([(x["store"], x["op"], x["path"]) for x in detail["steps"]],
                          [("target", "create", "/roles/build/a.md"), ("source", "archive", "/roles/build/a.md")])
         self.assertEqual(audit[1]["detail"], tok)
-        r = self.qargi("split", src, dst, "--role", "build", "--archive")           # planning again after the apply: nothing left
+        r = self.qargi("split", src, dst, "--role", "build", "--archive")
         self.assertIn("nothing to do", r.stdout)
 
     def test_copy_merge_and_refusals(self):
@@ -1167,8 +1147,8 @@ class Cli(FakeAnt):
         self.assertEqual(got["shared/x.md"], "# mine\n")
         self.assertEqual(len([k for k in got if k.startswith("_conflicts")]), 1)
         self.assertEqual(self.tree(b), {"shared/x.md": "# theirs\n", "shared/y.md": "# y\n"})
-        self.assertNotEqual(self.qargi("split", a, b).returncode, 0)               # a selector is required
-        self.assertNotEqual(self.qargi("copy", a, a).returncode, 0)                # not onto itself
+        self.assertNotEqual(self.qargi("split", a, b).returncode, 0)
+        self.assertNotEqual(self.qargi("copy", a, a).returncode, 0)
         self.assertNotEqual(self.qargi("merge", b, a, "--role", "build").returncode, 0)
         self.assertNotEqual(self.qargi("split", a, b, "--role", "build", "--policy", "keep").returncode, 0)
         c = os.path.join(self.tmp.name, "c")
@@ -1189,7 +1169,7 @@ class Cli(FakeAnt):
             self.qargi("merge", src, into, "--plan", self.token(r), "--approved", "pull it in")
         self.assertEqual(sorted(self.tree(into)), ["shared/a.md", "shared/c.md"])
         self.assertNotRegex(self.log(), r"\b(delete|remove)\b")
-        self.assertEqual(self.snap(c), {"/shared/c.md": "# C\n"})                   # the cloud store was only read
+        self.assertEqual(self.snap(c), {"/shared/c.md": "# C\n"})
         before = (self.tree(into), self.tree(os.path.dirname(dump))["dump.jsonl"])
         for verb, extra in (("merge", []), ("copy", ["--prefix", "/shared"]), ("split", ["--prefix", "/shared"])):
             for args in ((into, dump), ("memstore_X", dump)):
@@ -1197,7 +1177,7 @@ class Cli(FakeAnt):
                 self.assertNotEqual(r.returncode, 0, verb)
                 self.assertIn("read-only", r.stderr)
                 self.assertNotIn("plan token", r.stdout)
-        r = self.qargi("split", dump, into, "--prefix", "/shared", "--archive")      # archiving writes to the source: also refused
+        r = self.qargi("split", dump, into, "--prefix", "/shared", "--archive")
         self.assertNotEqual(r.returncode, 0)
         self.assertEqual((self.tree(into), self.tree(os.path.dirname(dump))["dump.jsonl"]), before)
 
@@ -1225,13 +1205,13 @@ class Cli(FakeAnt):
         for bad in (["--approved", "go"], ["--plan", "", "--approved", "go"], ["--plan", "0" * 12, "--approved", "go"], ["--plan", tok[:-1] + ("0" if tok[-1] != "0" else "1"), "--approved", "go"]):
             self.assertNotEqual(self.qargi(*args, *bad).returncode, 0, bad)
             self.assertEqual((self.tree(a), self.tree(b)), before, bad)
-        r = self.qargi(*args, "--approved", "go", env={"QARGI_NESTED": "1"})       # a nested call is not an approval of this plan
+        r = self.qargi(*args, "--approved", "go", env={"QARGI_NESTED": "1"})
         self.assertNotEqual(r.returncode, 0)
         r = self.qargi(*args, "--plan", "0" * 12, "--approved", "go", env={"QARGI_NESTED": "1"})
         self.assertNotEqual(r.returncode, 0)
         self.assertEqual((self.tree(a), self.tree(b)), before)
         r = self.qargi(*args, "--plan", tok, "--approved", "go", env={"QARGI_NESTED": "1"})
-        self.assertEqual(r.returncode, 0, r.stderr)                                  # with the right token it applies, and it is not logged as nested
+        self.assertEqual(r.returncode, 0, r.stderr)
         self.assertNotEqual((self.tree(a), self.tree(b)), before)
         with open(os.path.join(self.tmp.name, "state", "audit.log")) as f:
             audit = [json.loads(l) for l in f]

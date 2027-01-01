@@ -1,134 +1,22 @@
 #!/usr/bin/env bash
-# Project configuration: the answers given once at project initialization
-# (repository, long-lived branches, which roles exist and, per role, base
-# branch, push policy, model, packages, skills; memory stores; budget).
-# Stored under the user's config directory, never in a repository.
-#
-#   project.sh template NAME              print an answers file with defaults (models.provider is there as an empty string: there is no
-#                                         default provider, so set it to a provider's name before the pack verbs, skill accept and
-#                                         marshal handoff can serve the project; `project validate` reports it while it is empty; a role's model
-#                                         is null: it takes its provider's tier once one is set)
-#   project.sh init NAME --answers FILE [--force]   validate and store
-#   project.sh id NAME                    print the project's id: 32 lower-case hex characters that qargi makes once, when the project is stored
-#                                         (init, new, attach), and keeps in the answers as `id`. A project stored without one gets it from this
-#                                         verb, which makes and stores it (an audit line project:id) the first time and prints the same one after;
-#                                         refused in a member run. No verb changes it: a file or an import with another id, and set or unset of
-#                                         `id`, are refused (project-id-change); an imported id that another stored project holds is refused
-#                                         (project-id-taken, lib/transfer.py)
-#   project.sh set NAME PATH VALUE        change one answer, e.g. budget_cents 2500 or
-#                                         roles.write.effort high (VALUE is JSON, or a plain string). The provider has one runtime
-#                                         per surface: models.provider.local NAME / models.provider.cloud NAME set one (a single
-#                                         name already there is kept for the surface you do not set). Prints "was: OLD" ((not set) when the
-#                                         key was absent) and writes an audit line. verify.environment (the declaration a whole-suite run is
-#                                         started under, lib/suite_env.py) is compared with the one last approved, kept in the state
-#                                         (verify-env.json): a first declaration or a lower cpu_quota is plain, every other change loosens it
-#                                         and is refused with a plan token (verify-env-change-unapproved) unless --plan TOKEN --approved WORDS
-#                                         is given; init, new and attach store no file whose declaration differs from the approved one.
-#                                         runs.owned_refs is recorded in the state too (approved/owned-refs.json, lib/owned_approval.py): the
-#                                         copy a plain local clean compares today's answer with; refused in a member run; unset, init, new, attach
-#                                         and remove take the copy away.
-#                                         render.owner and render.broker (the key every render envelope is signed by, and the broker's key and
-#                                         the command the gate runs) take a plan token and the owner's words for every change
-#                                         (render-answer-unapproved), and are refused in a member run; init, new and attach store no
-#                                         file whose render.owner or render.broker differs from the stored one (none stored: a file that has
-#                                         either), with the same code and nothing stored. The owner answers (owner.principal,
-#                                         owner.application, owner.grant_application, owner.signing, release.tag_sign, grants.enabled, grants.epoch;
-#                                         lib/gated_answers.py OWNER_ANSWERS) take a plan token and the owner's words for every change of
-#                                         what they mean (owner-answer-unapproved), at the leaf and at the object that holds it, also for a
-#                                         first value and for turning release.tag_sign off, and are refused in a member run; init, new and
-#                                         attach store no file whose owner answers mean something else than the stored ones. The push answers
-#                                         (lead.push.local, cloud, branch_pattern, merge and release, branches.push_features, push_develop and develop_deploys;
-#                                         lib/gated_answers.py PUSH_ANSWERS) say what is pushed to origin without the owner being asked each
-#                                         time: a change that widens one, at the leaf or at lead, lead.push or branches, prints a plan of all eight
-#                                         and is refused (push-answer-unapproved) unless --plan names its token and --approved holds the owner's
-#                                         words, and then writes a second audit line, project:push-grant; a narrowing is plain and says what
-#                                         narrowed; a member run sets none of them, in either direction (member-lead-verb, exit 2); init, new and
-#                                         attach store no file that widens them against the stored ones (none stored: the defaults), and in a
-#                                         member run none that changes them. The attribution rule (review.trailer_policy reject;
-#                                         lib/gated_answers.py TRAILER_ANSWERS) is weakened only with a plan token and the owner's words while it is
-#                                         on (trailer-rule-unapproved): the policy to any value but reject, a key out of review.reject_trailers, a
-#                                         branch into repo.long_lived or upstream.into that a finish read until now; the audit line is
-#                                         project:trailer-rule-weakened; switching it on and a stricter rule are plain; a member run changes the
-#                                         review answers of the rule in neither direction; init, new and attach store no file that weakens it.
-#                                         test_command, gates, release.test_command, task_check.sandbox (CHECK_ANSWERS of
-#                                         lib/gated_answers.py): a change, a first value too, takes a plan token and the owner's
-#                                         words (check-answer-unapproved; audit line project:checks-changed) and is refused in a member run; init
-#                                         --force stores them only as they are; attach --force shows a change in its own plan
-#                                         repo.path: a change of it takes a plan token and the owner's words while the owner's rules of the
-#                                         project ask more (repo-path-unapproved, lib/prefs.py); init keeps it then
-#   project.sh unset NAME PATH [--plan T --approved W]   remove one answer: the same refusals as set (the marshal backend, the answers
-#                                         that take a plan token; the options are for verify.environment, the owner answers, the push answers, the attribution rule and the checks only), refused in a member run, "was: OLD" and an audit line; an answer the project needs is
-#                                         refused by validate and nothing changes. A null stored for an optional answer (git.author, gates,
-#                                         review.*, backlog.*) is the same as not set; unset removes the key itself
-#   project.sh new NAME [--methodology M] [--dir D] [--url U] [--deployment ID] [--param k=v] [--plan T --approved W]
-#                       [--provider NAME | --provider-local NAME --provider-cloud NAME]
-#                                         create a project directory with a git repository and the methodology's generic files;
-#                                         --provider is one name for both surfaces, the other two name a runtime for each
-#   project.sh attach [DIR] [--name N] [--methodology M] [--url U] [--test CMD] [--plan T --approved W] [--force]
-#                       [--provider NAME | --provider-local NAME --provider-cloud NAME]
-#                                         read a repository, show the answers and the gaps, then store
-#   project.sh adopt NAME [--methodology M] [--show] [--plan T --approved W]
-#                                         close the safe gaps of an attached repository: create the missing long-lived branches
-#                                         (locally, from the default branch) and write the methodology's missing files as one commit
-#                                         on a new branch agent/adopt-M cut from the integration branch; never changes an existing
-#                                         branch or file, never pushes; refused (exit 2) when dirty, detached, empty, unattached
-#                                         or in a member run
-#   project.sh link|unlink NAME [--resource skills,agents,memory] [--plan T --approved W]
-#                                         link what the project uses, kept under ~/.qargi, into the checkout (skills, agents) and into the
-#                                         runtime's memory directory (memory), as the runtime's definition says (lib/project_link.py, on
-#                                         lib/linker.py); one plan and one token for all of it. Run it inside a worktree of the project
-#                                         to link that worktree: nothing records the worktrees, the links are the record. unlink undoes
-#                                         the same links and puts back what they replaced
-#   project.sh profile check [NAME] [--profile FILE]   read only: the repository's profile (CONFIG/profiles/<repository>.md, or FILE): exit 1 when it still
-#                                         carries the shipped template header; a gate command the repository's instruction files and Makefile targets do not
-#                                         know is a warning (exit 0). project validate prints the header finding as a WARN line
-#   project.sh remove NAME [--plan T --approved W]
-#                                         retire a project: remove its stored answers and its members (what `agent remove` takes away for each) and forget its
-#                                         approved verify.environment declaration and the signers accepted for its whole-suite runs, behind a plan and a token; never a git operation that changes anything,
-#                                         never a branch or the history, and the checkout only through the member files the plan lists (a runtime that keeps
-#                                         them in it: link none); the lines of .git/info/exclude stay. Refused (exit 2, nothing changed) for an unknown project, in a member
-#                                         run, and while the project has an open feature, an open run, a live marshal lease, an open release cut, a linked work
-#                                         tree, a cloud binding or a registered instance, or a source of those that cannot be read (lib/project_remove.py; the
-#                                         refusals project-remove-*). The apply scans again after the token is checked, writes the audit line project:remove
-#                                         before the first removal, and a failing step leaves the stored answers and a line that says where it stopped
-#   project.sh show NAME | list | validate FILE|NAME   (a missing or empty models.provider is reported as a `finding:` line, and a pack linked to
-#                                         a role of the project that is not in the pack library as a `WARN:` line; neither changes the exit
-#                                         status, so storing and the flows after it work as before)
-#
-# Push policy per role (push.mode). Only "none" is implemented: an agent never
-# pushes. The "coordinator" and "agent" policies below are designed but not built, so
-# the validator refuses them rather than accept an answer nothing would honour.
-#
-#   none         the agent returns patches; nothing is pushed unless the user asks
-#   coordinator  the agent returns patches; after review the coordinator pushes a
-#                branch matching push.branch_pattern (e.g. agent/<slug>), with the
-#                user's go-ahead each time
-#   agent        the agent itself may push branches matching push.branch_pattern,
-#                with the credential named in push.credential (a token read from
-#                push.credential_file when a session starts); never anything else.
-#                Choose it only on purpose, for example for a writer agent that
-#                already pushes its own branch and should keep doing so.
+# Project configuration: the answers given once when a project is set up, stored in the user's config directory, never in a repository (qargi help
+# project).
 . "$(dirname "$0")/lib.sh"
 
 PROJ_DIR=$DA_CONF/projects
 verb=${1:-}; shift || true
 
-# answers_lock NAME: an exclusive lock on the answers file of NAME ($PROJ_DIR/.NAME.lock, mode 600), held until the verb ends. Every change of the stored
-# answers that reads the file and writes it back takes it before the read and keeps it past the write, so two of them never write back a copy that lacks what
-# the other stored (the project id above all). Every route: here, project id, set, unset, init and attach --force, new, and remove (the removal must not be
-# followed by a write of an id that was being made); and outside this file lib/transfer.py (import), lib/cloud.py (cloud set and unset) and lib/gated_answers.py
-# (provider enable, disable and accept, packs member-skills), all three through lib/answers_lock.py, the same file. Taken before any other lock of a
-# verb (verify_env_lock), never inside it. The lock file is never removed, not even by project remove: a locker that waits on a deleted file and one that makes
-# it anew would both hold "the lock", and the lockers do not check for that
+# answers_lock NAME: every change that reads the stored answers and writes them back holds this lock from the read past the write, until the verb ends
+# (lib/answers_lock.py takes the same file). Taken before any other lock of a verb, never inside one. The lock file is never removed: a locker waiting
+# on a deleted file and one that makes it anew would both hold "the lock".
 answers_lock() {
   command -v flock >/dev/null 2>&1 || fail "could not take the lock of the answers of $1: the flock command (util-linux) is not installed, so two changes could not be kept apart; nothing was changed"
   local f=$PROJ_DIR/.$1.lock
   { mkdir -p "$PROJ_DIR" && chmod 700 "$PROJ_DIR" && ( umask 077; : >> "$f" ) && exec {ANS_LK}>>"$f" && flock "$ANS_LK"; } \
     || fail "could not take the lock of the answers of $1: flock on $f failed; nothing was changed"
 }
-# ans_stage: a new empty file $PROJ_DIR/.qargi-answers.XXXXXX (mode 600) in ANS_TMP, where a verb puts the answers it validates before it stores them; the exit
-# trap removes it however the verb ends (stored, refused or failed). PROJ_DIR exists (answers_lock or the verb made it). ans_input: a new file in the
-# temporary directory in ANS_INPUT, where new and attach put the detected answers first; the same trap removes it, set before the file is made
+# ANS_TMP: the answers a verb validates before it stores them (ans_stage). ANS_INPUT: where new and attach put the detected ones. The exit trap removes
+# both.
 ANS_TMP='' ANS_INPUT=''
 ans_trap() { trap 'rm -f -- ${ANS_TMP:+"$ANS_TMP"} ${ANS_INPUT:+"$ANS_INPUT"}' EXIT; }
 ans_stage() {
@@ -139,10 +27,7 @@ ans_input() {
   ans_trap
   ANS_INPUT=$(mktemp) || fail "could not make a temporary file; nothing was changed"
 }
-# answers_put FILE SRC: store the bytes of SRC as FILE through the checked writer (lib/packs_render.py write_whole): a temporary file .qargi-*.tmp in the
-# directory of FILE, written, synced and given the owner, group, mode and extended attributes (the access ACL among them) of the FILE it replaces (a new
-# FILE: mode 600), then renamed over the name FILE: a symbolic link there is replaced, never written through. A step that fails says why and leaves FILE as
-# it was and no temporary file; the status is then not 0
+# answers_put FILE SRC: a step that fails says why and leaves FILE as it was. A symbolic link at FILE is replaced, never written through.
 answers_put() {
   python3 -I -c 'import os, sys; sys.path.insert(0, sys.argv[1]); import packs_render as PR
 f = sys.argv[2]
@@ -151,13 +36,11 @@ try:
 except OSError as e:
     sys.exit("qargi: could not write %s (%s): it is as it was" % (f, e.strerror or e))' "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" "$1" < "$2"
 }
-# answers_id FILE: the id the answers hold as JSON text (a quoted string), nothing when they hold none (no key, or null)
+# as JSON text, nothing when they hold none
 answers_id() { jq -r 'if type == "object" and .id != null then (.id | tojson) else empty end' "$1"; }
 new_id() { python3 -I -c 'import secrets; print(secrets.token_hex(16))'; }
-# id_decide NAME FILE STORED: the id the answers FILE must be stored with, over the stored file STORED (which may not exist), in ID_OUT as JSON text (empty: none).
-# The stored id is kept: a file without one takes it, a file with another is refused (project-id-change). With no id stored a file that carries one is refused (only
-# qargi makes an id); stored answers without one stay without (qargi project id NAME makes it); no stored project: a new id. Refuses and stores nothing.
-# Not run in a subshell: refuse exits the verb
+# id_decide NAME FILE STORED: ID_OUT is the id FILE must be stored with, as JSON text (empty: none). Only qargi makes an id, and none changes once
+# stored. Not run in a subshell: refuse exits the verb.
 id_decide() {
   local n=$1 f=$2 sf=$3 fid sid=''
   fid=$(answers_id "$f") || fail "cannot read $f; nothing stored"
@@ -174,10 +57,10 @@ id_decide() {
     ID_OUT="\"$made\""
   fi
 }
-# with_id FILE: FILE printed as JSON with the id of ID_OUT in it (as it is when ID_OUT is empty)
+# with_id FILE: FILE as JSON with the id of ID_OUT in it
 with_id() { jq --argjson id "${ID_OUT:-null}" 'if $id == null then . else .id = $id end' "$1"; }
 
-# accepted_lines JSON INDENT LEAD: the lead's accepted deviations (JSON .accepted), apart from the open gaps
+# the lead's accepted deviations, apart from the open gaps
 accepted_lines() {
   if [ "$(jq -r '.accepted | length' <<<"$1")" != 0 ]; then
     echo "$3accepted deviations (set by the lead in methodology_accepted; not open gaps):"
@@ -185,27 +68,26 @@ accepted_lines() {
   fi
 }
 
-# provision_reads PATH: succeeds when a provision reads the answer at PATH (or an answer below it: setting an object sets what it holds). The one
-# list of them, taken from where provision reads the answers (lib/provision.sh, the helpers in lib/lib.sh it calls, lib/provider.py and lib/packs.sh
-# render); a key that is not here is read where it is used (the branch guards, the release, review apply, the lead's context, ...), never by a provision.
+# provision_reads PATH: succeeds when a provision reads the answer at PATH or below it. The one list of them: keep it in step with lib/provision.sh,
+# lib/provider.py and lib/packs.sh.
 provision_reads() {
   case $1 in
-    roles.*.push|roles.*.push.*) return 1;;                                     # the push policy is validated, not read: only "none" is implemented
-    profiles.*.tier|profiles.*.model|profiles.*.effort|profiles.*.purpose|profiles.*.options) return 1;;   # a profile is read for its base and abilities (class_abilities); its options are read when a run is prepared
-    memory.tiers|memory.tiers.*) return 1;;                                     # the memory tiers are read by the memory verbs
-    repo|repo.url|repo.long_lived) return 0;;                                   # the lead's teams block names the repository and its branches
+    roles.*.push|roles.*.push.*) return 1;;   # validated, not read: only "none" is implemented
+    profiles.*.tier|profiles.*.model|profiles.*.effort|profiles.*.purpose|profiles.*.options) return 1;;   # a profile is read for its base and abilities; its options are read when a run is prepared
+    memory.tiers|memory.tiers.*) return 1;;   # read by the memory verbs
+    repo|repo.url|repo.long_lived) return 0;;   # the lead's teams block names the repository and its branches
     teams|teams.*|roles|roles.*|profiles|profiles.*) return 0;;                 # members, their model, effort, packages, skills, tools, packs, base branch
     budget_cents|memory|memory.memory_store|memory.reference_store) return 0;;  # the budget and the stores to attach
     models|models.provider|models.provider.*|models.extensions|models.extensions.*|models.extra_runtimes|models.extra_runtimes.*|models.run_options|models.run_options.*|models.accept_no_barrier|models.accept_no_barrier.*|models.accept_no_sandbox|models.accept_no_sandbox.*) return 0;;   # the runtime, its extensions, its run options, the read-only barrier and the member sandbox
     lead|lead.model|lead.effort|lead.push|lead.push.*) return 0;;               # the lead agent, and the push rules in its prompt and tools
-    packs|packs.none) return 0;;                                                # skills and tools render by what is linked
+    packs|packs.none) return 0;;   # skills and tools render by what is linked
     cloud|cloud.*) return 0;;                                                   # the cloud profile and workspace every cloud call runs under
   esac
   return 1
 }
 
-# gated_path PATH JSON -> prints, and succeeds, when PATH is an answer that only a plan token and an approval may change (the verb that does is
-# named). Check both the incoming and the outgoing value when replacing a whole models or packs object.
+# gated_path PATH JSON: prints PATH and succeeds when only a plan token and an approval may change it. Check both the incoming and the outgoing value
+# when replacing a whole models or packs object.
 gated_path() {
   case $1 in
     packs.member_skills|packs.member_skills.*) echo "qargi packs member-skills PROJECT --enable|--disable"; return 0;;
@@ -224,19 +106,19 @@ gated_path() {
   return 1
 }
 
-# answer_was FILE PATH -> the JSON the answer holds now, or the words (not set) when the key is not in the file (a null stored there is null)
+# the answer as JSON, or the words (not set) when the key is absent; a stored null is null
 answer_was() {
   case $2 in repo|repo.url)   # printed, and logged
     if url_signed_in "$(jq -r '.repo.url? // "" | strings' "$1")"; then echo "(an address with a sign-in, not shown)"; return 0; fi;; esac
   jq -r --arg p "$2" '($p | split(".")) as $q | if any(paths; . == $q) then (try getpath($q) catch null | tojson) else "(not set)" end' "$1"
 }
 
-set_note() { # project path json-value -> what `set` adds to its line: the provision note, for the answers a provision reads (provision_reads)
+set_note() {   # project path json-value
   provision_reads "$2" || return 0
   printf " (applies to the next provision; use 'instances budget' for a live deployment)"
 }
 
-gates_lines() { # ANSWERS_FILE -> with declared gates, a heading and one line each (tier, name, command); nothing when none is declared or they are not valid (validate says so)
+gates_lines() {   # ANSWERS_FILE: nothing when no gates are declared or they are not valid
   local sel
   sel=$(pymod gates select "$1" feature release 2>/dev/null) || return 0
   [ -n "$sel" ] || return 0
@@ -244,7 +126,7 @@ gates_lines() { # ANSWERS_FILE -> with declared gates, a heading and one line ea
   jq -r '.[] | "  \(.tier)  \(.name)  \(.command)" + (if .covered_by then "  (release verify: covered by \(.covered_by))" else "" end)' <<<"$sel"
 }
 
-validate() { # file -> prints problems, exit 1 if any
+validate() {   # file: prints problems, exit 1 if any
   python3 -I - "$1" "$DA_ROLES" "$(dirname "$(readlink -f "$0")")" "$QARGI_TOOL" "$DA_CONF" "$DA_STATE" <<'EOF'
 import json, os, re, sys
 path, roles = sys.argv[1], sys.argv[2].split()
@@ -796,8 +678,7 @@ sys.exit(1 if bad else 0)
 EOF
 }
 
-# pack_warn FILE: a `WARN:` line for each pack linked at a scope that reaches a role of the project but is not in the pack library (one
-# removed or never imported: the role loses it, or fails its check, at the next render). Never an error: validate still exits 0.
+# pack_warn FILE: a WARN line for each linked pack that is not in the library; validate still exits 0.
 pack_warn() {
   local f=$1 prj links pack rs kind n
   links=$DA_CONF/packs/links.json; [ -f "$links" ] || return 0
@@ -813,29 +694,22 @@ pack_warn() {
     | group_by(.[0])[] | .[0][0] + "\t" + (map(.[1]) | unique | join(", "))' "$links" 2>/dev/null)
 }
 
-# reads_warn RUNTIME [INDENT]: when the local runtime RUNTIME (a runtime or a family name) is a command runtime whose definition does not confine reads
-# (dispatch.reads), prints the warning of the enable plan as a `warning:` line: members on it can read what the account can read, the owner's own
-# sessions among it. Prints nothing for a runtime that confines reads, works in the session or is unknown. The places that make a runtime the project's
-# own (new, attach, set) print it and ask for no phrase; validate and every other verb stay silent about it
+# reads_warn RUNTIME [INDENT] [NAME]: a `warning:` line when members on the local command runtime can read what the account can read; nothing for any
+# other runtime.
 reads_warn() {
   local w rt
   w=$(pymod provider reads-warning "$1" </dev/null 2>/dev/null) || return 0
   [ -z "$w" ] || echo "${2:-}warning: $w"
-  # the same statement is acknowledged once per project and runtime (models.reads_ack.local.RUNTIME); until then every prepare of a run says so
-  # (READS=not acknowledged for RUNTIME), and the line below says how, when the project is named
+  # acknowledged once per project and runtime (models.reads_ack.local.RUNTIME); until then every prepare of a run says so
   if [ -n "$w" ] && [ -n "${3:-}" ]; then
     rt=${w#members on }; rt=${rt%% *}
     echo "${2:-}acknowledge it for the project with: qargi provider accept $rt --surface local --reads --project $3 --asked \"<your words>\""
   fi
 }
 
-# no_provider FILE [NAME]: prints the findings and returns 0 when the answers name no provider (models.provider missing, not a string or an
-# object, or blank: the same rule as provider.py project_provider), or leave a surface without one (the object form), or name one that
-# has no definition, or a name that serves only one surface, or a single name resolved through its family (the notice of
-# provider.resolve_project: name a runtime for each surface). Never an error: a project without one is stored and used as before, but the
-# verbs that need a provider on a surface (agent, provision, packs apply/check --target, packs link/unlink, skill accept, marshal handoff, a
-# session) refuse it with exit 2, and validate skips the provider's model checks.
-no_provider() { # the script is an argument, not stdin: FILE may be /dev/stdin
+# no_provider FILE [NAME]: prints the findings and returns 0 when a surface has no usable provider. Never an error: the project is stored, and the verbs
+# that need a provider refuse it.
+no_provider() {   # the script is an argument, not stdin: FILE may be /dev/stdin
   local src
   src=$(cat <<'EOF'
 import json, sys
@@ -903,12 +777,9 @@ EOF
   python3 -I -c "$src" "$1" "${2:-}" "$(dirname "$(readlink -f "$0")")"
 }
 
-# The provider answers govern runtimes, options and the owner's acceptance of running without a read-only barrier or member
-# sandbox. They take a plan token and an approval (qargi provider enable|disable|accept, which store through lib/gated_answers.py).
-# Every route that writes a whole answers file (init, attach, new) checks them here: the keys of the file that differ from the stored ones
-# that add or change an entry (none stored: the keys the file has; an empty list or object counts as absent; dropping an entry is allowed), one per line.
-# models.runtime_exec is compared whole: dropping a pinned program sends the launch back to PATH, which is wider, so a drop is a change too
-gated_keys_changed() { # NEWFILE [STOREDFILE]
+# gated_keys_changed: the provider answers that the file adds or changes against the stored ones, one per line; dropping an entry is allowed.
+# models.runtime_exec is compared whole: dropping a pinned program sends the launch back to PATH, which is wider.
+gated_keys_changed() {   # NEWFILE [STOREDFILE]
   [ -f "${2:-}" ] || set -- "$1" /dev/null
   jq -rn --slurpfile n "$1" --slurpfile s "$2" '
     def norm: if . == null or . == [] or . == {} then null else . end;
@@ -930,14 +801,12 @@ gated_keys_changed() { # NEWFILE [STOREDFILE]
       (select(($n[0].packs | type) == "object" and ($n[0].packs | has("member_skills")))
        | select(($n[0].packs.member_skills // false) != ($s[0].packs.member_skills // false)) | "packs.member_skills")'
 }
-gated_refuse() { # NEWFILE [STOREDFILE]: says so and returns 1 when the file would add or change a gated key
+gated_refuse() {   # NEWFILE [STOREDFILE]: returns 1 when the file would add or change a gated key
   local bad; bad=$(gated_keys_changed "$@" | paste -sd, | sed 's/,/, /g')
   [ -z "$bad" ] || { echo "qargi: the answers would add or change $bad, which no project verb stores: they change what an agent may run on or allow it to run without a read-only barrier or member sandbox, so they take a plan token and an approval (qargi provider enable PROJECT EXTENSION, qargi provider enable PROJECT --runtime NAME, and for a run option of a runtime qargi provider enable PROJECT --runtime NAME --option OPT; qargi provider accept NAME --surface S --no-barrier, qargi provider accept NAME --surface local --no-sandbox, --reads for the acknowledgement models.reads_ack, and --executable PATH or --clear for the pinned program models.runtime_exec); leave them as they are stored, or out of the file; nothing stored" >&2; return 1; }
 }
-# render_refuse NEWFILE [STOREDFILE]: the check of render.owner and render.broker on the routes that store a whole answers file (init, new, attach, beside
-# gated_refuse). They decide whose envelopes authorize spend and which program the lead's gate runs, so only project set changes them, with a plan token and the
-# owner's words (render_answer_gate); a whole file must hold them exactly as stored (none stored, or no STOREDFILE: both compare as null, so a file that has
-# either is refused). Read as render_answer_gate reads them (a render that is not an object holds neither). Says so and returns 1 when either differs
+# render_refuse NEWFILE [STOREDFILE]: a whole answers file must hold render.owner and render.broker exactly as stored; only project set changes them.
+# Returns 1 when either differs.
 render_refuse() {
   local bad n
   [ -f "${2:-}" ] || set -- "$1" /dev/null
@@ -952,18 +821,16 @@ render_refuse() {
   return 1
 }
 
-# verify.environment (the declaration a whole-suite run is started under, lib/suite_env.py) is changed by the routes that write the answers, and
-# the declaration qargi last accepted is kept apart from the answers, in the state (suite_env.py approved: STATE/verify-env.json), so that an edit
-# of the answers file cannot turn it off. The launcher judges everything about the declaration (problems, normalise, hash, id, loosens, approved);
-# the functions here only call it and decide what to print. A refusal exits 1 and names its code (verify-env-invalid is validate's).
+# verify.environment: the declaration last accepted is kept in the state, apart from the answers, so that an edit of the answers file cannot turn it
+# off. lib/suite_env.py judges; the functions here call it and print.
 SUITE_ENV_PY=$(dirname "$(readlink -f "$0")")/suite_env.py
 venv_py() { python3 -I "$SUITE_ENV_PY" "$@"; }
-venv_decl() { # ANSWERS_FILE -> the declaration it holds as JSON text; null when it has none (the setting is off)
+venv_decl() {   # ANSWERS_FILE: as JSON text, null when it has none
   jq -c 'if (.verify | type) == "object" and (.verify | has("environment")) then .verify.environment else null end' "$1"
 }
-venv_load() { # NAME -> VENV_OLD, the approved declaration (JSON text; null for off or no entry).
-  # Decided from what the launcher printed, never from the exit status alone: "no entry" is status 1 and prints nothing, so a traceback (also status 1)
-  # is not "no entry". Fails (the message is on stderr) when the state cannot be read: a damaged file is never taken for "no entry", so never for a first declaration
+venv_load() {   # NAME: sets VENV_OLD, the approved declaration (null for off or no entry)
+  # Decided by what the launcher printed: "no entry" is status 1 and prints nothing, and so is a traceback, which must never pass for a first
+  # declaration.
   local out rc=0
   out=$(venv_py approved get "$1" --state "$DA_STATE" 2>&1) || rc=$?
   case $rc in
@@ -973,30 +840,27 @@ venv_load() { # NAME -> VENV_OLD, the approved declaration (JSON text; null for 
     *) printf '%s\n' "$out" >&2; return 1;;
   esac
 }
-# verify_env_lock: one lock for the whole of a change of verify.environment (read the approved entry, compare, store the answers, write the entry), held until
-# the verb ends, so two changes cannot interleave and a loosening is never judged against an entry that another change replaces meanwhile. It is not the
-# launcher's lock (approved set takes that one inside the entry write, and a flock taken here on the same file would block it): a second file beside it
+# One lock for the whole change, held until the verb ends, so a loosening is never judged against an entry that another change replaces. Its own file:
+# `approved set` locks the launcher's, and a flock on that one here would block it.
 verify_env_lock() {
   command -v flock >/dev/null 2>&1 || die "could not take the lock for verify.environment: the flock command (util-linux) is not installed, so two changes could not be kept apart; nothing was changed"
   local f=$DA_STATE/verify-env.gate.lock
   { mkdir -p "$DA_STATE" && ( umask 077; : >> "$f" ) && exec {VENV_LK}>>"$f" && flock "$VENV_LK"; } \
     || die "could not take the lock for verify.environment: flock on $f failed; nothing was changed"
 }
-# verify_env_refuse NEWFILE NAME: the check of the routes that store a whole answers file (init, new, attach, beside gated_refuse): the file's
-# declaration must be the approved one, or nothing is stored. With no entry in the state, a file that declares one is a first declaration (plain):
-# VENV_FIRST holds it, and verify_env_commit writes the entry once the file is stored
+# verify_env_refuse NEWFILE NAME: the file's declaration must be the approved one. With no entry it is a first declaration: VENV_FIRST holds it for
+# verify_env_commit.
 verify_env_refuse() {
   local nd res rc=0 a s sd
   VENV_FIRST=''
   nd=$(venv_decl "$1") || { echo "qargi: cannot read $1; nothing stored" >&2; return 1; }
-  # a file that declares verify.environment is compared with the approved entry and then stored, and the entry written, under the lock of project set (held to the
-  # end of the verb), so a set and an init cannot interleave; a file that declares nothing takes no lock, as it changes no entry
+  # a file that declares nothing changes no entry and takes no lock
   [ "$nd" = null ] || verify_env_lock
   res=$(venv_py approved check "$2" "$nd" --state "$DA_STATE") || rc=$?
   case $rc in
     0) return 0;;
-    # a state file that cannot be read (the launcher said so on stderr) stops a file that declares verify.environment, which cannot be compared; a file
-    # that declares nothing proceeds, unless the answers stored now declare it: the setting would go off with nothing to vouch for what was approved
+    # The state cannot be read. A file that declares nothing proceeds, unless the stored answers declare it: the setting would go off with nothing to
+    # vouch for what was approved.
     3) if [ "$nd" = null ]; then
          sd=null; [ ! -f "$PROJ_DIR/$2.json" ] || sd=$(venv_decl "$PROJ_DIR/$2.json" 2>/dev/null) || sd=null
          [ "$sd" = null ] && return 0
@@ -1013,23 +877,21 @@ verify_env_refuse() {
   echo "qargi: verify-env-change-unapproved: the answers would change verify.environment from the approved declaration ($s) to another ($a); the approved one is $VENV_OLD; leave verify.environment as stored, or change it with: qargi project set $2 verify.environment JSON (a loosening takes a plan token and the owner's words); nothing stored" >&2
   return 1
 }
-verify_env_commit() { # NAME VERB: after the file is stored, writes the entry of a first declaration that verify_env_refuse found
+verify_env_commit() {   # NAME VERB: writes the entry of a first declaration
   [ -n "${VENV_FIRST:-}" ] && [ "$VENV_FIRST" != null ] || return 0
   venv_py approved set "$1" "$VENV_FIRST" --by "$2" --state "$DA_STATE" >/dev/null \
     || die "$1: the answers are stored, but the approved declaration could not be recorded; record it with: qargi project set $1 verify.environment JSON"
 }
-# verify_env_gate NAME PATH NEWFILE: for project set|unset of verify, verify.environment or a key below it, after validate. The comparison is of the
-# whole declaration, the approved one (the state, never the answers file) against the one NEWFILE holds. Tightening (nothing approved before;
-# cpu_quota stricter) is plain; everything else loosens, and is refused with a token unless --plan names it ($PLAN_ARG) and the owner's words are
-# given ($APPROVED). Returns 1 after printing the refusal. Sets VENV_NEW, VENV_WRITE (the state must be written: the declaration differs from
-# the approved one) and VENV_LOOSE (what the audit line says; empty for a plain change)
+# verify_env_gate NAME PATH NEWFILE: compares the whole declaration with the approved one of the state, never with the answers file. Tightening is
+# plain; anything else returns 1 unless $PLAN_ARG is its token and $APPROVED holds the owner's words. Sets VENV_NEW, VENV_WRITE and VENV_LOOSE (for the
+# audit line; empty for a plain change).
 verify_env_gate() {
   local why rc=0 oid nid tok
   VENV_NEW=$(venv_decl "$3"); VENV_WRITE=0; VENV_LOOSE=''
   venv_load "$1" || { echo "qargi: verify.environment cannot be changed while the approved declarations cannot be read; nothing changed" >&2; return 1; }
   venv_py approved check "$1" "$VENV_NEW" --state "$DA_STATE" 2>/dev/null | jq -e '.equal == true' >/dev/null 2>&1 || VENV_WRITE=1   # written unless the launcher said they are equal
   why=$(venv_py loosens "$VENV_OLD" "$VENV_NEW") || rc=$?
-  # the answer is what the launcher printed (its first line) with its status: a failure that also exits 1 prints no "plain", so it is no answer
+  # a failure that also exits 1 prints no "plain", so it is no answer
   case $rc:$(head -n1 <<<"$why") in 0:loosens|1:plain) ;; *) rc=2;; esac
   case $rc in
     1) return 0;;
@@ -1045,24 +907,23 @@ verify_env_gate() {
   fi
   echo "qargi: verify-env-change-unapproved: $2 would loosen the approved verify.environment ($why); it takes a plan token and the owner's words; nothing changed" >&2
   if [ -n "$PLAN_ARG$APPROVED" ]; then echo "qargi: the plan token or the approval given does not cover this change (both --plan and --approved are needed, and the token is for this declaration)" >&2; fi
-  # the token is the last line of standard output, a line of its own, so that --json (lib/jsonplan.py) reads it; the refusal stays on standard error
+  # the last line of standard output, alone, so that --json (lib/jsonplan.py) reads it
   echo "plan token: $tok   (apply with: qargi project $verb $1 $2$([ "$verb" = set ] && echo ' VALUE') --plan $tok --approved \"<the owner's words>\")"
   return 1
 }
-# runs.owned_refs decides which changed refs a plain local clean of a finished run accepts, so clean reads today's answer only while it equals the copy of what the
-# lead gave to project set, kept in the state (lib/owned_approval.py, STATE/approved/owned-refs.json). Only owned_record writes it, from the value on the lead's
-# command line, never from the answers file, which a member without the member sandbox can write at any moment. Every other route that stores or removes the
-# answers (init, new, attach, unset, remove) takes the copy away first (owned_drop; the two imports by owned_approval.py withdraw): what then fails leaves no copy, and clean refuses.
+# runs.owned_refs: local clean uses today's answer only while it equals the copy in the state. Only owned_record writes that copy, from the lead's
+# command line, never from the answers file, which a member without the member sandbox can write. Every other route removes the copy before it stores,
+# so a failure after that leaves none and clean refuses.
 OWNED_PY=$(dirname "$(readlink -f "$0")")/owned_approval.py
 owned_py() { python3 -I "$OWNED_PY" "$@"; }
 owned_path() { case $1 in runs|runs.owned_refs|runs.owned_refs.*) return 0;; esac; return 1; }   # PATH: a set or unset of it changes runs.owned_refs
-owned_record() { # NAME PATH VALUE: after the answers are stored
+owned_record() {   # NAME PATH VALUE: after the answers are stored
   local pats
   pats=$(jq -ce --arg p "$2" 'if $p == "runs" then .owned_refs // [] elif $p == "runs.owned_refs" then . // [] else error("path") end' <<<"$3") \
     && owned_py record "$1" <<<"$pats" \
     || fail "$1: the answers are stored, but the approved copy of runs.owned_refs could not be recorded: a plain local clean does not use the answer until qargi project set $1 runs.owned_refs succeeds"
 }
-owned_drop() { # NAME [AFTER]: exits when the copy could not be removed, with nothing changed, or as AFTER says
+owned_drop() {   # NAME [AFTER]: exits when the copy could not be removed, with nothing changed, or as AFTER says
   local rc=0
   owned_py forget "$1" || rc=$?
   case $rc in
@@ -1071,11 +932,8 @@ owned_drop() { # NAME [AFTER]: exits when the copy could not be removed, with no
     *) fail "the approved copy of runs.owned_refs of $1 could not be removed; ${2:-nothing was changed}";;
   esac
 }
-# render_answer_gate NAME PATH NEWFILE: for project set of render, render.owner, render.broker or a key below them, after validate. render.owner is the key
-# every render envelope must be signed by, so it decides whose envelopes authorize spend, and render.broker is the key every receipt must be signed by and the
-# command the lead's gate runs: any change of either is refused with a plan token (render-answer-unapproved) unless --plan names it ($PLAN_ARG) and the owner's
-# words are given ($APPROVED); a set that leaves both as stored is plain. The token covers the project, the path and both answers before and after. Returns 1
-# after printing the refusal
+# render_answer_gate NAME PATH NEWFILE: any change of render.owner or render.broker returns 1 (render-answer-unapproved) unless $PLAN_ARG is its token
+# and $APPROVED holds the owner's words.
 render_answer_gate() {
   local q old new tok
   q='{owner: (try .render.owner catch null), broker: (try .render.broker catch null)}'
@@ -1084,23 +942,19 @@ render_answer_gate() {
   [ "$old" != "$new" ] || return 0
   tok=$(printf '%s\n%s\n%s\n%s\n' "$1" "$2" "$(printf '%s' "$old" | sha256sum | cut -c1-64)" "$(printf '%s' "$new" | sha256sum | cut -c1-64)" \
         | plan_token --basis "project:name path:name old-answers:sha new-answers:sha" --verb "project set" --target "$1:$2")
-  if [ -n "$APPROVED" ] && [ -n "$tok" ] && [ "${PLAN_ARG:-}" = "$tok" ]; then   # an empty token is no plan: it never equals an empty --plan
+  if [ -n "$APPROVED" ] && [ -n "$tok" ] && [ "${PLAN_ARG:-}" = "$tok" ]; then
     return 0
   fi
   echo "qargi: render-answer-unapproved: $2 would change render.owner or render.broker of $1 (the key that signs the envelopes that authorize spend, or the broker's key and the command the lead's gate runs); it takes a plan token and the owner's words; nothing changed" >&2
   if [ -n "$PLAN_ARG$APPROVED" ]; then echo "qargi: the plan token or the approval given does not cover this change (both --plan and --approved are needed, and the token is for this value)" >&2; fi
-  # the token is the last line of standard output, a line of its own, as for verify.environment; the refusal stays on standard error
   echo "plan token: $tok   (apply with: qargi project set $1 $2 VALUE --plan $tok --approved \"<the owner's words>\")"
   return 1
 }
-# The owner answers (lib/gated_answers.py OWNER_ANSWERS: owner.principal, owner.application, owner.grant_application, owner.signing, release.tag_sign,
-# grants.enabled, grants.epoch) say who the owner is to qargi and what the owner's keys sign. Every change of what they mean takes a plan token and the owner's words, in
-# set and unset alike, at the leaf, at the object that holds it (owner, grants, release) and for a whole answers file; what is compared is the effective
-# value (an absent answer counts as its default), so turning release.tag_sign off or removing it is a change, and setting it false where it is absent is not
+# The owner answers (lib/gated_answers.py OWNER_ANSWERS) are compared by their effective value, an absent one counting as its default: removing
+# release.tag_sign is a change, setting it false where it is absent is not.
 OWNER_PY=$(dirname "$(readlink -f "$0")")/gated_answers.py
 owner_path() { case $1 in owner|owner.*|grants|grants.*|release|release.*) return 0;; esac; return 1; }   # PATH: a set or unset of it may change an owner answer
-# owner_refuse NEWFILE [STOREDFILE]: the check of the owner answers on the routes that store a whole answers file (init, new, attach, beside render_refuse):
-# the file must mean what is stored (none stored: what an absent answer means). Says so and returns 1 when it does not
+# owner_refuse NEWFILE [STOREDFILE]: returns 1 unless the file means what is stored
 owner_refuse() {
   local bad n
   [ -f "${2:-}" ] || set -- "$1" /dev/null
@@ -1111,10 +965,8 @@ owner_refuse() {
   echo "qargi: owner-answer-unapproved: the answers would change $bad of $n (who the owner is to qargi, which credential of the owner's keys counts, whether release tags are signed by the owner and whether grants are honoured), which no whole answers file stores: leave them in the file as they are stored (out of it when none is stored), and change them with qargi project set|unset $n PATH, which takes a plan token and the owner's words; nothing stored" >&2
   return 1
 }
-# owner_answer_gate NAME PATH NEWFILE VERB: for project set|unset (VERB) of a PATH owner_path names, after validate. Nothing to do when NEWFILE means what
-# is stored. A change is refused in a member run (status 2: the plan token is printed to whoever asks, so the owner's words are the barrier, and an agent's
-# words are no one's approval) and with a plan token (status 1, owner-answer-unapproved) unless --plan names it ($PLAN_ARG) and the owner's words are given
-# ($APPROVED). The token covers the project, the path and the effective owner answers before and after
+# owner_answer_gate NAME PATH NEWFILE VERB: a change exits 2 in a member run (the token is printed to whoever asks, so the owner's words are the
+# barrier) and returns 1 unless $PLAN_ARG is its token and $APPROVED holds the owner's words.
 owner_answer_gate() {
   local bad old new tok mrc
   bad=$(python3 -I "$OWNER_PY" owner-changed "$3" "$PROJ_DIR/$1.json") || { echo "qargi: the owner answers of $1 could not be read; nothing changed" >&2; return 1; }
@@ -1130,29 +982,24 @@ owner_answer_gate() {
     || { echo "qargi: the owner answers of $1 could not be read; nothing changed" >&2; return 1; }
   tok=$(printf '%s\n%s\n%s\n%s\n' "$1" "$2" "$(printf '%s' "$old" | sha256sum | cut -c1-64)" "$(printf '%s' "$new" | sha256sum | cut -c1-64)" \
         | plan_token --basis "project:name path:name old-owner-answers:sha new-owner-answers:sha" --verb "project $4" --target "$1:$2")
-  if [ -n "$APPROVED" ] && [ -n "$tok" ] && [ "${PLAN_ARG:-}" = "$tok" ]; then   # an empty token is no plan: it never equals an empty --plan
+  if [ -n "$APPROVED" ] && [ -n "$tok" ] && [ "${PLAN_ARG:-}" = "$tok" ]; then
     return 0
   fi
   echo "qargi: owner-answer-unapproved: $2 would change $bad of $1 (who the owner is to qargi, which credential of the owner's keys counts, whether release tags are signed by the owner and whether grants are honoured); it takes a plan token and the owner's words; nothing changed" >&2
   if [ -n "$PLAN_ARG$APPROVED" ]; then echo "qargi: the plan token or the approval given does not cover this change (both --plan and --approved are needed, and the token is for this value)" >&2; fi
-  # the token is the last line of standard output, a line of its own, as for render.owner; the refusal stays on standard error
   if [ "$4" = set ]; then echo "plan token: $tok   (apply with: qargi project set $1 $2 VALUE --plan $tok --approved \"<the owner's words>\")"
   else echo "plan token: $tok   (apply with: qargi project unset $1 $2 --plan $tok --approved \"<the owner's words>\")"; fi
   return 1
 }
-# The push answers (lib/gated_answers.py PUSH_ANSWERS: lead.push.local, cloud, branch_pattern, merge and release, branches.push_features, push_develop and develop_deploys)
-# say what is pushed to origin without the owner being asked each time. A change that widens one takes a plan token over the eight rows the plan shows and
-# the owner's words, in set and unset alike, at the leaf and at the object that holds it (lead, lead.push, branches), judged key by key on the effective
-# value (an absent answer counts as its default); a change that widens nothing is plain for the lead; a member run changes none of them, in either
-# direction; a whole answers file (init, new, attach) holds them as stored or narrower
+# The push answers (lib/gated_answers.py PUSH_ANSWERS) are judged key by key on the effective value, an absent one counting as its default. Only a
+# widening takes the owner's words; a member run changes none of them, in either direction.
 push_path() { case $1 in lead|lead.push|lead.push.*|branches|branches.push_features|branches.push_develop|branches.develop_deploys) return 0;; esac; return 1; }   # PATH: a set or unset of it may change a push answer
 push_rows_ok() { awk -F'\t' 'NF != 4 || ($4 != "widened" && $4 != "narrowed" && $4 != "unchanged") { bad = 1 } END { exit (bad || NR != 8) }'; }   # the eight rows of push-changed on standard input, each of four fields
-push_rows_changes() { # [KIND]: the rows of KIND (none given: every row that changes) on standard input as "PATH OLD -> NEW, ..."
+push_rows_changes() {   # [KIND]: the rows of KIND, or every row that changes, as "PATH OLD -> NEW, ..."
   awk -F'\t' -v k="${1:-}" '(k == "" ? $4 != "unchanged" : $4 == k) { printf "%s%s %s -> %s", (n++ ? ", " : ""), $1, $2, $3 }'
 }
-push_rows_keys() { awk -F'\t' '$4 == "widened" { printf "%s%s", (n++ ? ", " : ""), $1 }'; }   # the widened answers of the rows on standard input, comma separated
-# push_member_refuse VERB OBJECT NAME [CHANGES]: in a member run, refuse qargi project VERB of OBJECT (a path, or the project NAME for a whole file), which changes
-# a push answer, with one line of why and member-lead-verb (exit 2); a check that cannot tell is refused with exit 2 (fail closed). Returns 0 outside a member run
+push_rows_keys() { awk -F'\t' '$4 == "widened" { printf "%s%s", (n++ ? ", " : ""), $1 }'; }   # the widened answers, comma separated
+# push_member_refuse VERB OBJECT NAME [CHANGES]: exits 2 in a member run, and when it cannot tell; returns 0 outside one.
 push_member_refuse() {
   local mrc=0
   python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import marshal_refs; sys.exit(0 if marshal_refs.in_member_run() else 3)' "$(dirname "$(readlink -f "$0")")" || mrc=$?
@@ -1163,7 +1010,7 @@ push_member_refuse() {
     *) echo "qargi: project $1 of $2 could not tell whether this is a member run (the check failed with status $mrc); refused: it changes what is pushed to origin without the owner being asked" >&2; exit 2;;
   esac
 }
-# request_member_refuse VERB OBJECT NAME: the same refusal for the answer push_request, which says where a push request goes and where its answers are read
+# push_request says where a push request goes and where its answers are read
 request_member_refuse() {
   local mrc=0
   python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import marshal_refs; sys.exit(0 if marshal_refs.in_member_run() else 3)' "$(dirname "$(readlink -f "$0")")" || mrc=$?
@@ -1174,7 +1021,7 @@ request_member_refuse() {
     *) echo "qargi: project $1 of $2 could not tell whether this is a member run (the check failed with status $mrc); refused: it changes where the push requests of the lead go (push_request)" >&2; exit 2;;
   esac
 }
-# request_refuse NEWFILE [STOREDFILE]: request_member_refuse and request_waits_refuse on the routes that store a whole answers file, when push_request is not as it is stored
+# request_refuse NEWFILE [STOREDFILE]
 request_refuse() {
   local n was=null
   [ ! -f "${2:-}" ] || was=$(jq -cS '.push_request' "$2")
@@ -1183,7 +1030,7 @@ request_refuse() {
   request_member_refuse "$verb" "$n" "$n"
   [ ! -f "${2:-}" ] || request_waits_refuse "$verb" "$n"
 }
-# request_waits_refuse VERB NAME: push_request stays as it is while a finish of the project waits for origin. An answer that is gone can be put back
+# push_request stays as it is while a finish waits for origin; an answer that is gone can be put back
 request_waits_refuse() {
   local held box
   [ "$(jq -r '.push_request != null' "$PROJ_DIR/$2.json")" != false ] || return 0
@@ -1194,11 +1041,8 @@ request_waits_refuse() {
   [ -d "$box" ] && [ ! -L "$box" ] && [ -r "$box" ] || held+=$'\n'"its mailbox $box cannot be read, and a new path could lose an answer: put the directory back there, with its files (qargi help refusal push-request-mailbox)"
   printf '%s\n' "$held" | sed 's/^/  /' >&2; QARGI_VERB="project $1" refuse finish-request-waits
 }
-# push_answer_gate NAME PATH NEWFILE VERB: for project set|unset (VERB) of a PATH push_path names, after validate. A change that widens no push answer
-# passes (PUSH_NARROW: the narrowed rows, for one line of output). A widening passes only when --plan names the token of the eight rows ($PLAN_ARG) and
-# the owner's words are given ($APPROVED); it sets PUSH_WIDE (the widened rows), PUSH_CHANGES (every changed row) and PUSH_SHA (the first 12 hex of the
-# sha256 of the push-policy line of NEWFILE, the bytes answers_put stores) for the audit line project:push-grant. Otherwise it prints the plan and the
-# token (the last line of standard output) and the refusal on standard error, and returns 1
+# push_answer_gate NAME PATH NEWFILE VERB: returns 1 for a widening unless $PLAN_ARG is the token of the eight rows and $APPROVED holds the owner's
+# words. Sets PUSH_NARROW, PUSH_WIDE, PUSH_CHANGES and PUSH_SHA (of the bytes answers_put stores, for the audit line).
 push_answer_gate() {
   local rows text tok pol
   PUSH_WIDE='' PUSH_NARROW='' PUSH_CHANGES='' PUSH_SHA=''
@@ -1208,7 +1052,7 @@ push_answer_gate() {
   [ -n "$PUSH_WIDE" ] || return 0
   text=$(python3 -I "$OWNER_PY" push-text <<<"$rows") || { echo "qargi: the push answers of $1 could not be shown; nothing changed" >&2; return 1; }
   tok=$(push_answer_token "$1" "$2" "$4" <<<"$rows")
-  if [ -n "$APPROVED" ] && [ -n "$tok" ] && [ "${PLAN_ARG:-}" = "$tok" ]; then   # an empty token is no plan: it never equals an empty --plan
+  if [ -n "$APPROVED" ] && [ -n "$tok" ] && [ "${PLAN_ARG:-}" = "$tok" ]; then
     pol=$(python3 -I "$OWNER_PY" push-policy "$3") || { echo "qargi: the push answers of $1 could not be read; nothing changed" >&2; return 1; }
     PUSH_SHA=$(printf '%s' "$pol" | sha256sum | cut -c1-12)
     PUSH_CHANGES=$(push_rows_changes <<<"$rows")
@@ -1218,12 +1062,11 @@ push_answer_gate() {
   printf '%s\n' "$text"
   echo "qargi: push-answer-unapproved: $2 would widen the push answers of $1 ($(push_rows_keys <<<"$rows")); a widening takes a plan token and the owner's words; nothing changed" >&2
   if [ -n "$PLAN_ARG$APPROVED" ]; then echo "qargi: the plan token or the approval given does not cover this change (both --plan and --approved are needed, and the token is for these values)" >&2; fi
-  # the token is the last line of standard output, a line of its own, as for the owner answers; the refusal stays on standard error
   if [ "$4" = set ]; then echo "plan token: $tok   (apply with: qargi project set $1 $2 VALUE --plan $tok --approved \"<the owner's words>\")"
   else echo "plan token: $tok   (apply with: qargi project unset $1 $2 --plan $tok --approved \"<the owner's words>\")"; fi
   return 1
 }
-push_record() { # NAME PATH: after the answers are stored, the audit line of a widening and the line that says what changed of the push answers
+push_record() {   # NAME PATH: after the answers are stored
   if [ -n "$PUSH_WIDE" ]; then
     audit_log "project:push-grant" "$1 $2 (policy $PUSH_SHA: $PUSH_CHANGES)"
     echo "push answers of $1: widened with the owner's words ($PUSH_WIDE)${PUSH_NARROW:+; narrower ($PUSH_NARROW)}; audit line project:push-grant"
@@ -1231,17 +1074,14 @@ push_record() { # NAME PATH: after the answers are stored, the audit line of a w
     echo "push answers of $1: narrower ($PUSH_NARROW); a narrowing takes no plan token"
   fi
 }
-# deploys_ask NAME: the set-up question about branches.develop_deploys, printed once the answers of NAME are stored without a value for it, with the command of
-# each answer. A project without a develop branch has no feature finish, so it is not asked
+# a project without a develop branch has no feature finish, so it is not asked
 deploys_ask() {
   jq -e '((.branches // {}) | has("develop_deploys") | not) and ((.repo.long_lived // ["master", "develop"]) | index("develop") != null)' "$PROJ_DIR/$1.json" >/dev/null 2>&1 || return 0
   echo "question for the owner, once: does a push to the develop branch of $1 deploy or publish anything? Until it is answered every feature finish asks for the owner's words."
   echo "  yes: qargi project set $1 branches.develop_deploys true"
   echo "  no:  qargi project set $1 branches.develop_deploys false   (prints a plan, which the owner's words apply)"
 }
-# push_refuse NEWFILE [STOREDFILE]: the check of the push answers on the routes that store a whole answers file (init, new, attach, beside owner_refuse): the
-# file holds them as stored or narrower (none stored: the defaults). A widening is refused (push-answer-unapproved, return 1); in a member run any change of
-# them is refused (member-lead-verb, exit 2); a narrowing sets PUSH_NOTE, the note the verb prints once the file is stored
+# push_refuse NEWFILE [STOREDFILE]: returns 1 for a widening, exits 2 for any change in a member run, sets PUSH_NOTE for a narrowing.
 push_refuse() {
   local rows n changes
   PUSH_NOTE=''
@@ -1258,10 +1098,8 @@ push_refuse() {
   fi
   PUSH_NOTE="note: the answers narrow the push answers of $n ($changes)"
 }
-# The repository of a project whose rules ask more (lib/prefs.py leftover): a session reads the rules of the projects that hold its repository, so a change of
-# repo.path takes them from the sessions in the old one. While there is such a rule, set and unset take a plan token and the owner's words for it and a whole
-# answers file (init) keeps the path; without one a moved checkout is a plain command. A member run is refused (member-lead-verb, exit 2).
-# repo_path_move NAME NEWFILE: sets MOVE_OLD, MOVE_NEW and MOVE_KEYS when NEWFILE makes such a change (all empty: none); 1 when it cannot be told
+# A session reads the rules of the projects that hold its repository, so a change of repo.path takes them from the sessions in the old one.
+# repo_path_move NAME NEWFILE sets MOVE_OLD, MOVE_NEW and MOVE_KEYS (all empty: no such change); 1 when it cannot be told.
 repo_path_move() {
   local row rc=0
   MOVE_OLD='' MOVE_NEW='' MOVE_KEYS=''
@@ -1271,16 +1109,15 @@ repo_path_move() {
   [ "$rc" = 0 ] || { echo "qargi: whether the change takes the owner's rules of $1 from its repository could not be told; nothing changed" >&2; return 1; }
   [ -z "$row" ] || IFS=$'\t' read -r MOVE_OLD MOVE_NEW MOVE_KEYS <<<"$row"
 }
-# check_peers NAME NEWFILE: sets PEERS when NEWFILE brings the project NAME onto a repository that another stored project holds with other checks (lib/gated_answers.py
-# check-peers), as "PROJECT PATH its value, here the new one; ..." (empty: none): a verify and a finish by the checks of NAME would then go round the ones the owner approved.
-# 1 when it cannot be told
+# check_peers NAME NEWFILE: sets PEERS when another stored project holds the same repository with other checks: a finish by the checks of NAME would go
+# round the ones the owner approved. 1 when it cannot be told.
 check_peers() {
   local rows
   PEERS=''
   rows=$(python3 -I "$OWNER_PY" check-peers "$1" "$2" "$PROJ_DIR/$1.json") || return 1
   [ -z "$rows" ] || PEERS=$(awk -F'\t' '{ printf "%s%s %s %s, here %s", (n++ ? "; " : ""), $1, $2, $3, $4 }' <<<"$rows")
 }
-# repo_path_gate NAME PATH NEWFILE VERB: for project set|unset (VERB) of repo or repo.path, after validate: the two things such a change can do, in one plan with one token
+# both things such a change can do, in one plan with one token
 repo_path_gate() {
   local tok
   repo_path_move "$1" "$3" || return 1
@@ -1303,23 +1140,20 @@ repo_path_gate() {
   else echo "plan token: $tok   (apply with: qargi project unset $1 $2 --plan $tok --approved \"<the owner's words>\")"; fi
   return 1
 }
-# repo_path_refuse NAME NEWFILE: the check of init, beside owner_refuse; attach shows the change in its own plan, which takes the owner's words
+# for init; attach shows the change in its own plan
 repo_path_refuse() {
   repo_path_move "$1" "$2" || return 1
   [ -n "$MOVE_OLD" ] || return 0
   echo "qargi: repo-path-unapproved: the answers would change the repository of $1 from $MOVE_OLD to $MOVE_NEW, and its rules ask more ($MOVE_KEYS), which no whole answers file does: leave repo.path as it is stored, and change it with qargi project set $1 repo.path DIR, which takes a plan token and the owner's words; nothing stored" >&2
   return 1
 }
-# The attribution rule (review.trailer_policy reject; lib/gated_answers.py TRAILER_ANSWERS has the four answers it is read from and what weakens it). A
-# change that weakens it while it is on takes a plan token over the four rows the plan shows and the owner's words, in set and unset alike; switching it
-# on, a stricter rule and every change while it is off are plain for the lead. A member run changes neither review.trailer_policy nor
-# review.reject_trailers, in either direction, and none of the four so that the rule gets weaker; a whole answers file (init, new, attach) never weakens it
+# The attribution rule (lib/gated_answers.py TRAILER_ANSWERS). Weakening it while it is on takes the owner's words. A member run changes neither review
+# answer of it, in either direction, and none of the four so that the rule gets weaker.
 trailer_path() { case $1 in review|review.trailer_policy|review.trailer_policy.*|review.reject_trailers|review.reject_trailers.*|repo|repo.long_lived|repo.long_lived.*|upstream|upstream.*) return 0;; esac; return 1; }   # PATH: a set or unset of it may change the rule
 trailer_rows_ok() { awk -F'\t' 'NF != 4 || ($4 != "weakened" && $4 != "changed" && $4 != "unchanged") { bad = 1 } END { exit (bad || NR != 4) }'; }   # the four rows of trailer-changed on standard input, each of four fields
-trailer_rows_weak() { awk -F'\t' '$4 == "weakened" { printf "%s%s", (n++ ? ", " : ""), $1 }'; }   # the weakened answers of the rows on standard input, comma separated
-trailer_rows_changes() { awk -F'\t' '$4 != "unchanged" { printf "%s%s %s -> %s", (n++ ? ", " : ""), $1, $2, $3 }'; }   # every row that changes on standard input as "PATH OLD -> NEW, ..."
-# trailer_member_refuse VERB OBJECT NAME: in a member run, refuse qargi project VERB of OBJECT (a path, or the project NAME for a whole file), which changes the
-# attribution rule, with one line of why and member-lead-verb (exit 2); a check that cannot tell is refused with exit 2 (fail closed). Returns 0 outside a member run
+trailer_rows_weak() { awk -F'\t' '$4 == "weakened" { printf "%s%s", (n++ ? ", " : ""), $1 }'; }   # the weakened answers, comma separated
+trailer_rows_changes() { awk -F'\t' '$4 != "unchanged" { printf "%s%s %s -> %s", (n++ ? ", " : ""), $1, $2, $3 }'; }   # as "PATH OLD -> NEW, ..."
+# trailer_member_refuse VERB OBJECT NAME: exits 2 in a member run, and when it cannot tell; returns 0 outside one.
 trailer_member_refuse() {
   local mrc=0
   python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import marshal_refs; sys.exit(0 if marshal_refs.in_member_run() else 3)' "$(dirname "$(readlink -f "$0")")" || mrc=$?
@@ -1330,10 +1164,8 @@ trailer_member_refuse() {
     *) echo "qargi: project $1 of $2 could not tell whether this is a member run (the check failed with status $mrc); refused: it changes which commits a finish refuses for an attribution line" >&2; exit 2;;
   esac
 }
-# trailer_answer_gate NAME PATH NEWFILE VERB: for project set|unset (VERB) of a PATH trailer_path names, after validate. A change that does not weaken the
-# rule passes and prints nothing. A weakening passes only when --plan names the token of the four rows ($PLAN_ARG) and the owner's words are given
-# ($APPROVED); it sets TRAILER_WEAK (the rows that change) for the audit line project:trailer-rule-weakened. Otherwise it prints the plan and the token
-# (the last line of standard output) and the refusal on standard error, and returns 1
+# trailer_answer_gate NAME PATH NEWFILE VERB: returns 1 for a weakening unless $PLAN_ARG is the token of the four rows and $APPROVED holds the owner's
+# words; sets TRAILER_WEAK for the audit line.
 trailer_answer_gate() {
   local rows weak tok
   TRAILER_WEAK=''
@@ -1343,7 +1175,7 @@ trailer_answer_gate() {
   [ -n "$weak" ] || return 0
   trailer_member_refuse "$4" "$2" "$1"
   tok=$({ printf '%s\n%s\n' "$1" "$2"; cut -f1-3 <<<"$rows"; } | plan_token --basis "project:name path:name attribution-rule:name" --verb "project $4" --target "$1:$2")
-  if [ -n "$APPROVED" ] && [ -n "$tok" ] && [ "${PLAN_ARG:-}" = "$tok" ]; then   # an empty token is no plan: it never equals an empty --plan
+  if [ -n "$APPROVED" ] && [ -n "$tok" ] && [ "${PLAN_ARG:-}" = "$tok" ]; then
     TRAILER_WEAK=$(trailer_rows_changes <<<"$rows")
     return 0
   fi
@@ -1351,14 +1183,12 @@ trailer_answer_gate() {
   awk -F'\t' '{ if ($4 == "unchanged") printf "  %s: %s (unchanged)\n", $1, $3; else printf "  %s: %s -> %s (%s)\n", $1, $2, $3, $4 }' <<<"$rows"
   echo "qargi: trailer-rule-unapproved: $2 would weaken the attribution rule of $1 ($weak); a weakening takes a plan token and the owner's words; nothing changed" >&2
   if [ -n "$PLAN_ARG$APPROVED" ]; then echo "qargi: the plan token or the approval given does not cover this change (both --plan and --approved are needed, and the token is for these values)" >&2; fi
-  # the token is the last line of standard output, a line of its own, as for the push answers; the refusal stays on standard error
   if [ "$4" = set ]; then echo "plan token: $tok   (apply with: qargi project set $1 $2 VALUE --plan $tok --approved \"<the owner's words>\")"
   else echo "plan token: $tok   (apply with: qargi project unset $1 $2 --plan $tok --approved \"<the owner's words>\")"; fi
   return 1
 }
-# trailer_off_route NAME PATH: after a set or unset of review.trailer_policy that validate refuses ($ANS_TMP) since review.reject_trailers needs the policy reject: one line
-# on standard error with the command that switches the rule off, keys and all, under one plan. The object in it is the stored review with the policy none and without the
-# keys, as ASCII JSON, so no character of a stored value acts on the terminal. Nothing for another path or cause: the policy asked for is another word, the stored rule is off or has no keys, or that object is not valid either
+# trailer_off_route NAME PATH: validate refuses another policy while review.reject_trailers is set, so this prints the one command that switches the
+# rule off, keys and all. As ASCII JSON: no character of a stored value acts on the terminal.
 trailer_off_route() {
   local obj f=$PROJ_DIR/$1.json
   [ "$2" = review.trailer_policy ] || return 0
@@ -1367,21 +1197,20 @@ trailer_off_route() {
   jq --argjson v "$obj" '.review = $v' "$f" > "$ANS_TMP" 2>/dev/null && validate "$ANS_TMP" >/dev/null 2>&1 || return 0
   echo "to switch the attribution rule off together with its keys, under one plan and one approval: qargi project set $1 review $(jq -Rr @sh <<<"$obj")" >&2
 }
-trailer_plain_note() { # NAME PATH: after a set that leaves the rule on, on a project whose methodology has no finish: what is read there. Nothing on any other project
+trailer_plain_note() {   # NAME PATH: only on a project whose methodology has no finish
   local meth
   case $2 in review|review.trailer_policy) ;; *) return 0;; esac
   meth=$(jq -r 'select((try .review.trailer_policy catch null) == "reject") | .methodology // "gitflow"' "$PROJ_DIR/$1.json" 2>/dev/null) && [ -n "$meth" ] || return 0
   [ "$(python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import methodology as M; print(M.flow(sys.argv[2]))' "$(dirname "$(readlink -f "$0")")" "$meth" 2>/dev/null)" = plain ] || return 0
   echo "note: $1 follows the methodology $meth, which has no feature or release finish: qargi checks the series members return (qargi review check), not the lead's own commits"
 }
-trailer_record() { # NAME PATH: after the answers are stored, the audit line of a weakening and the line that says what changed of the rule
+trailer_record() {   # NAME PATH: after the answers are stored
   [ -n "$TRAILER_WEAK" ] || return 0
   audit_log "project:trailer-rule-weakened" "$1 $2 ($TRAILER_WEAK)"
   echo "attribution rule of $1: weakened with the owner's words ($TRAILER_WEAK); audit line project:trailer-rule-weakened"
 }
-# trailer_refuse NEWFILE [STOREDFILE]: the check of the attribution rule on the routes that store a whole answers file (init, new, attach, beside push_refuse):
-# a file that weakens the stored rule is refused (trailer-rule-unapproved, return 1; none stored, or a stored rule that is off: nothing to weaken); in a
-# member run a file that changes review.trailer_policy or review.reject_trailers, or weakens the rule, is refused (member-lead-verb, exit 2)
+# trailer_refuse NEWFILE [STOREDFILE]: returns 1 for a file that weakens the stored rule; exits 2 in a member run that changes a review answer of it or
+# weakens it.
 trailer_refuse() {
   local rows n weak
   [ -f "${2:-}" ] || set -- "$1" /dev/null
@@ -1394,18 +1223,16 @@ trailer_refuse() {
   echo "qargi: trailer-rule-unapproved: the answers would weaken the attribution rule of $n ($weak), which no whole answers file does: hold these answers as they are stored or stricter, and change them after with qargi project set $n PATH VALUE, which takes a plan token and the owner's words; nothing stored" >&2
   return 1
 }
-# The checks of a project (lib/gated_answers.py CHECK_ANSWERS) are what a pass means. A change of one, but to a stricter built-in sandbox profile, takes a plan token over the
-# four rows the plan shows and the owner's words, in set and unset alike, at the leaf and at the object that holds it, a first value included; a member run changes none; init --force stores them only as they are stored; attach --force, whose plan shows them, stores a detected test command under its own token and words. The first
-# set-up of a project (init, new, attach with nothing stored) and a file that changes none of them are plain
+# The checks (lib/gated_answers.py CHECK_ANSWERS) are what a pass means. Every change but one to a stricter built-in sandbox profile takes the owner's
+# words, a first value included; a member run changes none. The first set-up of a project is plain.
 check_path() { case $1 in task_check|task_check.*|test_command|test_command.*|gates|gates.*|release|release.test_command|release.test_command.*) return 0;; esac; return 1; }   # PATH: a set or unset of it may change a check
-# check_rows NEWFILE STOREDFILE -> CHECK_ROWS: the four rows of check-changed; CHECK_CHANGES: the rows that need the owner's words as "PATH OLD -> NEW, ..." (empty: none)
+# check_rows NEWFILE STOREDFILE: sets CHECK_ROWS and CHECK_CHANGES (the rows that need the owner's words; empty: none)
 check_rows() {
   CHECK_ROWS=$(python3 -I "$OWNER_PY" check-changed "$1" "$2") \
     && awk -F'\t' 'NF != 4 || $4 !~ /^(changed|unchanged|free)$/ { bad = 1 } END { exit (bad || NR != 4) }' <<<"$CHECK_ROWS" || return 1
   CHECK_CHANGES=$(awk -F'\t' '$4 != "free"' <<<"$CHECK_ROWS" | trailer_rows_changes)
 }
-# check_member_refuse VERB OBJECT NAME: in a member run, refuse qargi project VERB of OBJECT, which changes a check, with one line of why and member-lead-verb (exit 2); a
-# check that cannot tell is refused with exit 2 (fail closed). Returns 0 outside a member run
+# check_member_refuse VERB OBJECT NAME: exits 2 in a member run, and when it cannot tell; returns 0 outside one.
 check_member_refuse() {
   local mrc=0
   python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import marshal_refs; sys.exit(0 if marshal_refs.in_member_run() else 3)' "$(dirname "$(readlink -f "$0")")" || mrc=$?
@@ -1416,16 +1243,14 @@ check_member_refuse() {
     *) echo "qargi: project $1 of $2 could not tell whether this is a member run (the check failed with status $mrc); refused: it changes the checks of the project" >&2; exit 2;;
   esac
 }
-# check_answer_gate NAME PATH NEWFILE VERB: for project set|unset (VERB) of a PATH check_path names, after validate. A change of no check passes and prints nothing (CHECK_CHANGES
-# is empty). A change passes only when --plan names the token of the four rows ($PLAN_ARG) and the owner's words are given ($APPROVED). Otherwise it prints the plan and the
-# token (the last line of standard output) and the refusal on standard error, and returns 1
+# check_answer_gate NAME PATH NEWFILE VERB: returns 1 for a change unless $PLAN_ARG is the token of the four rows and $APPROVED holds the owner's words.
 check_answer_gate() {
   local tok box=''
   check_rows "$3" "$PROJ_DIR/$1.json" || { echo "qargi: the checks of $1 could not be compared; nothing changed" >&2; return 1; }
   [ -n "$CHECK_CHANGES" ] || return 0
   check_member_refuse "$4" "$2" "$1"
   tok=$({ printf '%s\n%s\n' "$1" "$2"; cut -f1-3 <<<"$CHECK_ROWS"; } | plan_token --basis "project:name path:name checks:name" --verb "project $4" --target "$1:$2")
-  if [ -n "$APPROVED" ] && [ -n "$tok" ] && [ "${PLAN_ARG:-}" = "$tok" ]; then return 0; fi   # an empty token is no plan: it never equals an empty --plan
+  if [ -n "$APPROVED" ] && [ -n "$tok" ] && [ "${PLAN_ARG:-}" = "$tok" ]; then return 0; fi
   if grep -q $'^task_check\t.*\tchanged$' <<<"$CHECK_ROWS"; then
     box=$(python3 -I "$OWNER_PY" sandbox-shown "$3") || { echo "qargi: what the sandbox profile gives a check could not be shown; nothing changed" >&2; return 1; }
   fi
@@ -1434,23 +1259,22 @@ check_answer_gate() {
   [ -z "$box" ] || sed 's/^/  /' <<<"$box"
   echo "qargi: check-answer-unapproved: $2 would change the checks of $1 ($(awk -F'\t' '$4 == "changed" { printf "%s%s", (n++ ? ", " : ""), $1 }' <<<"$CHECK_ROWS")); a change takes a plan token and the owner's words; nothing changed" >&2
   if [ -n "$PLAN_ARG$APPROVED" ]; then echo "qargi: the plan token or the approval given does not cover this change (both --plan and --approved are needed, and the token is for these values). A set of a whole object that also changes an answer with a plan of its own is made one answer at a time" >&2; fi
-  # the token is the last line of standard output, a line of its own, as for the push answers; the refusal stays on standard error
   if [ "$4" = set ]; then echo "plan token: $tok   (apply with: qargi project set $1 $2 VALUE --plan $tok --approved \"<the owner's words>\")"
   else echo "plan token: $tok   (apply with: qargi project unset $1 $2 --plan $tok --approved \"<the owner's words>\")"; fi
   return 1
 }
-# sandbox_pin FILE: the answers FILE get the sha256 of the sandbox profile file they name for the task checks, or lose the one of a profile they name no more
+# sandbox_pin FILE: puts the sha256 of the sandbox profile file FILE names for the task checks into it, and drops the one of a profile it names no more
 sandbox_pin() {
   local pin doc
   pin=$(python3 -I "$OWNER_PY" sandbox-pin "$1") || return 1
   doc=$(jq --arg p "$pin" 'if (.task_check | type) != "object" then . elif $p == "" then del(.task_check.sandbox_sha256) else .task_check.sandbox_sha256 = $p end' "$1") && printf '%s\n' "$doc" > "$1"
 }
-check_record() { # NAME WHAT: after the answers are stored, the audit line of a change of the checks and the line that says what changed
+check_record() {   # NAME WHAT: after the answers are stored
   [ -n "$CHECK_CHANGES" ] || return 0
   audit_log "project:checks-changed" "$1 $2 ($CHECK_CHANGES)"
   echo "checks of $1: changed with the owner's words ($CHECK_CHANGES); audit line project:checks-changed"
 }
-# peers_refuse NEWFILE: the check of check_peers on the routes that store a whole answers file: none of them brings other checks onto a held repository, the owner's words or not
+# no whole answers file brings other checks onto a held repository, the owner's words or not
 peers_refuse() {
   local n
   n=$(jq -r '.project // "NAME"' "$1" 2>/dev/null) || n=NAME
@@ -1459,9 +1283,8 @@ peers_refuse() {
   echo "qargi: check-answer-unapproved: $n would hold a repository that is held with other checks ($PEERS), which no whole answers file does: store $n with the same checks (qargi project init $n --answers FILE), and change them after with qargi project set $n PATH VALUE, which takes a plan token and the owner's words; nothing stored" >&2
   return 1
 }
-# check_refuse NEWFILE [STOREDFILE [planned]]: the checks on the routes that store a whole answers file (init, new, attach, beside trailer_refuse). A member run stores no file that
-# changes one (exit 2). With none stored the set-up's own approval covers them; a stored one is changed only by the call that says planned (attach --force, whose approved plan
-# shows them), else the file is refused (check-answer-unapproved, return 1). CHECK_CHANGES is empty unless a stored project's checks change
+# check_refuse NEWFILE [STOREDFILE [planned]]: returns 1 when a stored project's checks change, unless the caller says planned (attach --force, whose
+# approved plan shows them); exits 2 in a member run.
 check_refuse() {
   local n old=${2:-}
   [ -f "$old" ] || old=/dev/null
@@ -1475,7 +1298,7 @@ check_refuse() {
   echo "qargi: check-answer-unapproved: the answers would change the checks of $n ($CHECK_CHANGES), which no whole answers file does: hold test_command, gates, release.test_command and task_check.sandbox as they are stored, and change them after with qargi project set $n PATH VALUE, which takes a plan token and the owner's words; nothing stored" >&2
   return 1
 }
-verify_env_record() { # NAME PATH VERB: after the answers are stored, the approved declaration follows them, and a loosening is audited with the owner's words
+verify_env_record() {   # NAME PATH VERB: after the answers are stored
   [ "$VENV_WRITE" = 0 ] || venv_py approved set "$1" "$VENV_NEW" --by "$3" --state "$DA_STATE" >/dev/null \
     || die "$1: the answers are stored, but the approved declaration could not be recorded; the next verify refuses until it is: qargi project set $1 verify.environment JSON"
   [ -z "$VENV_LOOSE" ] || audit_log "project:verify-environment-loosened" "$1 $2 ($VENV_LOOSE)"
@@ -1489,7 +1312,6 @@ case $verb in
     while [ $# -gt 0 ]; do
       case $1 in --methodology) need_val "$1" $#; meth=$2; shift 2;; *) usage_die "unknown option $1 (usage: qargi project template NAME [--methodology M])";; esac
     done
-    # the long-lived branches and the role bases come from the methodology; the one that ships as the default (gitflow) adds no answer, as before
     mover='{}'
     if [ -n "$meth" ] && [ "$meth" != gitflow ]; then
       mover=$(python3 -I - "$(dirname "$(readlink -f "$0")")" "$meth" <<'PY'
@@ -1505,8 +1327,7 @@ print(json.dumps({"methodology": sys.argv[2], "long_lived": m["branches"]["long_
 PY
       ) || exit 1
     fi
-    # no model and no provider: the template names no vendor. A role's model is its provider's tier (project set models.provider.local NAME)
-    # until you give one; the efforts are the table's, the same for every provider
+    # the template names no vendor: a role's model is its provider's tier until one is given
     jq -n --arg n "$n" --argjson mo "$mover" --slurpfile d "$(dirname "$(readlink -f "$0")")/model-defaults.json" \
     '$d[0].profiles as $t | {
       schema: 1, project: $n,
@@ -1532,7 +1353,7 @@ PY
     [ "$(jq -r .project "$ans")" = "$n" ] || die "the answers are for project '$(jq -r .project "$ans")', not '$n'"
     ! url_signed_in "$(jq -r .repo.url "$ans")" || refuse repo-url-sign-in verb="project init" from=answers
     mkdir -p "$PROJ_DIR"; chmod 700 "$PROJ_DIR"
-    answers_lock "$n"      # from the read of the stored answers to the write
+    answers_lock "$n"   # from the read of the stored answers to the write
     [ ! -e "$PROJ_DIR/$n.json" ] || [ -n "$force" ] || die "project $n is already initialised (--force to replace)"
     gated_refuse "$ans" "$PROJ_DIR/$n.json" || exit 1
     render_refuse "$ans" "$PROJ_DIR/$n.json" || exit 1
@@ -1556,7 +1377,6 @@ PY
     jq -r '"lead context window: " + (if (.lead.context_window // null) == null then "derived from the model of the session (qargi project set \($n) lead.context_window TOKENS to fix it)" else "\(.lead.context_window) tokens" end)' --arg n "$n" "$PROJ_DIR/$n.json"
     jq -r '.roles | to_entries[] | "  role \(.key): base \(.value.base), push \(.value.push.mode)" + (if .value.push.branch_pattern then " (\(.value.push.branch_pattern))" else "" end) + ", \(.value.model // "provider tier")/\(.value.effort)"' "$PROJ_DIR/$n.json";;
   new)
-    # a new project: its directory, a git repository on the methodology's branches and the generic files; the plan first
     n=${1:-}; shift || true; valid_project "$n" || usage_die "new needs a project name (lower-case letters and digits)"
     meth=gitflow dir='' url='' dep='' deploys='' force='' prov='' provl='' provc='' PLAN_ARG='' APPROVED='' PARAMS=()
     while [ $# -gt 0 ]; do
@@ -1575,8 +1395,7 @@ PY
     if [ -e "$dir" ]; then [ -d "$dir" ] && [ -z "$(ls -A "$dir")" ] || die "$dir exists and is not an empty directory"; fi
     files=$(python3 -I "$lib/methodology.py" files "$meth" --param "project=$n" "${PARAMS[@]}") || exit 1
     if [ -n "$dep" ]; then python3 -I "$lib/methodology.py" deployment "$meth" "$dep" >/dev/null || exit 1; fi
-    # the provider options name providers that can be used (--provider: one name for both surfaces; --provider-local, --provider-cloud: one per
-    # surface, each a runtime or a family), before anything is created
+    # before anything is created
     PROVARGS=(); [ -z "$prov" ] || PROVARGS+=(--provider "$prov"); [ -z "$provl" ] || PROVARGS+=(--provider-local "$provl"); [ -z "$provc" ] || PROVARGS+=(--provider-cloud "$provc")
     [ "${#PROVARGS[@]}" = 0 ] || python3 -I "$lib/attach.py" check-provider "${PROVARGS[@]}" || exit 1
     ptxt=${prov:-not chosen (none is stored; set one with qargi project set $n models.provider NAME, or models.provider.local / models.provider.cloud)}
@@ -1612,7 +1431,7 @@ PY
       exit 0
     fi
     need_plan "$tok"
-    # an approval left under the name goes when the answers are stored, below: a store of the approvals that cannot be read stops here, before anything is made
+    # a store of the approvals that cannot be read stops here, before anything is made
     if [ -n "$url" ]; then
       orc=0; owned_py has "$n" || orc=$?
       case $orc in 0|1) ;; *) fail "the approved copies of runs.owned_refs cannot be read; nothing was made";; esac
@@ -1631,23 +1450,22 @@ PY
     echo "created $dir (on $last, $(git -C "$dir" rev-parse --short HEAD))"
     if [ -n "$url" ]; then
       det=$(python3 -I "$lib/attach.py" detect "$dir" --name "$n" --methodology "$meth" "${PROVARGS[@]}") || exit 1
-      # the gates given as --param gates=JSON are in the files just written, so they are stored too (the last --param gates= wins, as in the render,
-      # which has refused a value that is not valid; validate below checks the stored list the way project set does); none when empty or []
+      # the last --param gates= wins, as in the render
       gv=''; for p in "${PARAMS[@]}"; do case $p in gates=*) gv=${p#gates=};; esac; done
       ans_input; f=$ANS_INPUT; jq --arg u "$url" --arg d "$dep" --arg g "$gv" '.answers | .repo.url = $u | if $d == "" then . else .deployment = $d end | (($g | fromjson?) // []) as $gs | if ($gs | length) > 0 then .gates = $gs else . end' <<<"$det" > "$f"
       out=$(validate "$f") || { echo "$out" >&2; rm -f "$f"; die "the project was created but its answers are not valid; nothing stored (qargi project attach $dir --url URL)"; }
       gated_refuse "$f" || { rm -f "$f"; exit 1; }
-      render_refuse "$f" || { rm -f "$f"; exit 1; }   # the detected answers hold no render; a file that did would be refused
-      owner_refuse "$f" || { rm -f "$f"; exit 1; }    # nor an owner answer
-      push_refuse "$f" || { rm -f "$f"; exit 1; }     # nor a push answer wider than the defaults
+      render_refuse "$f" || { rm -f "$f"; exit 1; }   # the detected answers hold none of what these refuse; a file that did would not be stored
+      owner_refuse "$f" || { rm -f "$f"; exit 1; }
+      push_refuse "$f" || { rm -f "$f"; exit 1; }
       request_refuse "$f"
-      trailer_refuse "$f" || { rm -f "$f"; exit 1; }  # nothing is stored, so there is no rule to weaken; a member run is refused
-      # the set-up answer comes after push_refuse: this plan shows it, its token covers it and the words of this call are for it
+      trailer_refuse "$f" || { rm -f "$f"; exit 1; }
+      # after push_refuse: this plan shows it, and its token and words cover it
       if [ -n "$deploys" ]; then
         jq --arg d "$deploys" '.branches = ((.branches // {}) + {develop_deploys: ($d == "yes")})' "$f" > "$f.d" && mv -f "$f.d" "$f" || { rm -f "$f" "$f.d"; fail "the answer about develop could not be added; nothing stored"; }
       fi
-      check_refuse "$f" || { rm -f "$f"; exit 1; }    # the first set-up: covered by the plan of this verb; a member run is refused
-      answers_lock "$n"     # nothing is stored under the name: a project made meanwhile under it is looked for again, and the id is made under the lock
+      check_refuse "$f" || { rm -f "$f"; exit 1; }
+      answers_lock "$n"   # a project made meanwhile under the name is looked for again, and the id is made under the lock
       [ ! -e "$PROJ_DIR/$n.json" ] || { rm -f "$f"; fail "project $n is already initialised (qargi project show $n); nothing stored"; }
       id_decide "$n" "$f" "$PROJ_DIR/$n.json" || { rm -f "$f"; exit 1; }
       verify_env_refuse "$f" "$n" || { rm -f "$f"; exit 1; }
@@ -1669,7 +1487,6 @@ PY
     echo; echo "next: create the repository on your host and push (git remote add origin URL; git push -u origin ${long// / })"
     [ "$flow" = plain ] || echo "      a first release: qargi release start $(jq -r '.[] | select(.dest == "VERSION") | .content' <<<"$files" | tr -d '\n') (not built yet)";;
   attach)
-    # an existing repository: read it, show what qargi would store and what the methodology has that it lacks; store only after approval
     dir=. name='' meth=gitflow url='' testc='' force='' DATA='' prov='' provl='' provc='' PLAN_ARG='' APPROVED=''
     while [ $# -gt 0 ]; do
       case $1 in --name) need_val "$1" $#; name=$2; shift 2;; --methodology) need_val "$1" $#; meth=$2; shift 2;; --url) need_val "$1" $#; url=$2; shift 2;; --test) need_val "$1" $#; testc=$2; shift 2;; --force) force=1; shift;;
@@ -1678,7 +1495,7 @@ PY
         --provider-local) need_val "$1" $#; provl=${2:-}; shift 2;; --provider-cloud) need_val "$1" $#; provc=${2:-}; shift 2;;
         --plan) need_val "$1" $#; PLAN_ARG=$2; shift 2;; --approved) need_val "$1" $#; APPROVED=$2; shift 2;; -*) usage_die "unknown option $1";; *) dir=$1; shift;; esac
     done
-    export PLAN_ARG   # need_plan reads it
+    export PLAN_ARG
     PROVARGS=(); [ -z "$prov" ] || PROVARGS+=(--provider "$prov"); [ -z "$provl" ] || PROVARGS+=(--provider-local "$provl"); [ -z "$provc" ] || PROVARGS+=(--provider-cloud "$provc")
     det=$(python3 -I "$(dirname "$0")/attach.py" detect "$dir" ${name:+--name "$name"} --methodology "$meth" "${PROVARGS[@]}") || exit 1
     if [ -n "$url" ]; then ! url_signed_in "$url" || refuse repo-url-sign-in verb="project attach" from=option
@@ -1686,16 +1503,16 @@ PY
     n=$(jq -r .answers.project <<<"$det")
     valid_project "$n" || die "the project name '$n' is not valid: --name (lower-case letters and digits)"
     sf=$PROJ_DIR/$n.json; stored=''
-    [ -z "$APPROVED" ] || answers_lock "$n"      # an apply reads the stored answers (--force keeps what it cannot detect) and writes them back: one lock for both
+    [ -z "$APPROVED" ] || answers_lock "$n"   # an apply reads the stored answers and writes them back: one lock for both
     [ ! -f "$sf" ] || stored=1
     if [ -n "$stored" ] && url_signed_in "$(jq -r '.repo.url // "" | strings' "$sf")"; then refuse repo-url-sign-in verb="project attach" from=stored; fi
-    # a stored project is read with its answers: the commands it declares (env.*) and its changelog headings are what the gaps are measured against
+    # the gaps are measured against the stored env.* commands and changelog headings
     [ -z "$stored" ] || det=$(python3 -I "$(dirname "$0")/attach.py" detect "$dir" --name "$n" --methodology "$meth" "${PROVARGS[@]}" --answers "$sf") || exit 1
     [ -z "$url" ] || det=$(jq --arg u "$url" '.answers.repo.url = $u | .questions |= map(select(startswith("repo.url") | not))' <<<"$det")
     [ -z "$testc" ] || det=$(jq --arg t "$testc" '.answers.test_command = $t | .found.test_command = $t | .questions |= map(select(startswith("test_command:") | not))' <<<"$det")
     ans=$(jq -c .answers <<<"$det")
     if [ -n "$stored" ] && [ -n "$force" ]; then
-      # replace only what was detected; keep every answer that cannot be detected (roles, cloud, memory, budget, ...)
+      # replace only what was detected; keep every other answer
       ans=$(jq -c --argjson det "$det" --arg urlgiven "$url" '
         ($det.answers) as $d | ($det.found) as $f
         | ($d * .) as $m
@@ -1703,8 +1520,7 @@ PY
         | (if $urlgiven != "" or $f.remote != "" then .repo.url = $d.repo.url else . end)
         | (if ($f.long_lived | length) > 0 then .repo.long_lived = $d.repo.long_lived else . end)
         | (if $d.test_command then .test_command = $d.test_command else . end)' "$sf")
-      # a stored project keeps its provider: the provider options only fill in what is not set (a name, or a surface of the object), never replace
-      # one (qargi project set does that)
+      # a stored project keeps its provider: the options only fill in what is not set
       if [ "${#PROVARGS[@]}" != 0 ]; then
         pm=$(jq -c --arg p "$prov" --arg l "$provl" --arg c "$provc" '
           (try .models.provider catch null) as $s0
@@ -1728,7 +1544,7 @@ PY
         ans=$(jq -c --argjson v "$(jq -c .ok <<<"$pm")" '.models = ((.models // {}) | if type == "object" then . else {} end) + {provider: $v}' <<<"$ans")
       fi
     fi
-    # a stored project whose checks this plan changes: shown with the old value, and in the token
+    # shown with the old value, and in the token
     CHECK_CHANGES=''
     if [ -z "$stored" ] || [ -n "$force" ]; then ans_input; f=$ANS_INPUT; jq . <<<"$ans" > "$f" && peers_refuse "$f" || { rm -f "$f"; exit 1; }; rm -f "$f"; fi
     if [ -n "$stored" ] && [ -n "$force" ]; then
@@ -1741,7 +1557,7 @@ PY
     tok=$({ jq -S -c . <<<"$ans"; [ -z "$CHECK_CHANGES" ] || printf '%s\n' "$CHECK_CHANGES"; [ -z "$moved" ] || printf '%s\n' "$moved"; } | plan_token)
     det=$(python3 -I "$(dirname "$0")/attach.py" one-line <<<"$det") || fail "what was found could not be made ready to print; nothing stored"
     jq -r '"project \(.answers.project) from \(.found.path)\nread from: \(.found.ref | if . == "" then "no commit" else . end) (\(.found.ref_why); the checked-out branch is \(.found.current_branch | if . == "" then "none" else . end), the working tree is not read)\nmethodology: \(.methodology)\nremote (origin as read): \(.found.remote // "none")" + (if (.found.remote // "") != "" and .found.url != .found.remote then "\nrepo.url (normalised to https, no .git, no credentials): \(.found.url)" else "" end) + "\nlong-lived branches: \(.answers.repo.long_lived | join(", "))\nversion: \(.found.version.file // "not found") \(.found.version.value // "")\ntags: \(.found.tags.count) (\(.found.tags.pattern | if . == "" then "no semantic pattern" else . end))\nchangelog: \(.found.changelog.file // "none")\ntest command: \(.found.test_command | if . == "" then "not found" else . end)\nCI workflows: \(.found.ci_workflows | if length == 0 then "none" else join(", ") end)"' <<<"$det"
-    [ -z "$stored" ] || gates_lines "$sf"   # the stored answers' gates: they replace the detected test command in the verify verbs
+    [ -z "$stored" ] || gates_lines "$sf"   # they replace the detected test command in the verify verbs
     if [ -n "$stored" ]; then
       echo
       echo "ALREADY STORED: the answers of project $n are in $sf; stored vs detected (only what is detected):"
@@ -1761,8 +1577,7 @@ PY
       jq -r '.info[] | "  - \(.kind): \(.what) (\(.why))"' <<<"$det"
     fi
     jq -r '.found.env | "development environment found: section in \(.section // "none"); task runner \(.runner // "none"); bootstrap \(.bootstrap_command // "none"); doctor \(.doctor_command // "none"); \(.pins | length) pinned tool(s), \(.submodules) submodule(s) (qargi env show reads it in full)"' <<<"$det"
-    # a hint only: the repository's own skills are read from the working tree, nothing is changed or stored. The directory is the project's
-    # provider's (layout.project_skills_dir); a project with no provider yet (attach never guesses one) is hinted for every provider's.
+    # A hint only, nothing is stored. A project with no provider yet is hinted for every provider's directory.
     pv='';[ -z "$stored" ] || pv=$(pymod provider of "$n" --conf "$DA_CONF" --surface local 2>/dev/null </dev/null) || pv=''
     while IFS= read -r sd; do
       [ -n "$sd" ] || continue
@@ -1795,12 +1610,12 @@ PY
     ans_input; f=$ANS_INPUT; jq . <<<"$ans" > "$f"
     out=$(validate "$f") || { echo "$out" >&2; rm -f "$f"; die "the answers are not valid; nothing stored"; }
     gated_refuse "$f" "$sf" || { rm -f "$f"; exit 1; }
-    render_refuse "$f" "$sf" || { rm -f "$f"; exit 1; }   # detection holds no render and --force keeps the stored one; checked all the same
-    owner_refuse "$f" "$sf" || { rm -f "$f"; exit 1; }    # the same for the owner answers
+    render_refuse "$f" "$sf" || { rm -f "$f"; exit 1; }   # --force keeps the stored values of what these refuse, so they pass; checked all the same
+    owner_refuse "$f" "$sf" || { rm -f "$f"; exit 1; }
     request_refuse "$f" "$sf"
-    push_refuse "$f" "$sf" || { rm -f "$f"; exit 1; }     # and the push answers: --force keeps the stored grant, which passes
-    trailer_refuse "$f" "$sf" || { rm -f "$f"; exit 1; }  # and the attribution rule: the long-lived branches are what detection found
-    check_refuse "$f" "$sf" planned || { rm -f "$f"; exit 1; }   # a stored check that changes is in the plan the owner's words are for; a member run is refused
+    push_refuse "$f" "$sf" || { rm -f "$f"; exit 1; }
+    trailer_refuse "$f" "$sf" || { rm -f "$f"; exit 1; }
+    check_refuse "$f" "$sf" planned || { rm -f "$f"; exit 1; }   # the approved plan shows a stored check that changes
     id_decide "$n" "$f" "$sf" || { rm -f "$f"; exit 1; }
     verify_env_refuse "$f" "$n" || { rm -f "$f"; exit 1; }
     mkdir -p "$PROJ_DIR" && chmod 700 "$PROJ_DIR" || { rm -f "$f"; fail "could not make $PROJ_DIR; nothing stored"; }
@@ -1817,13 +1632,12 @@ PY
     deploys_ask "$n"
     no_provider "$sf" || true;;
   adopt)
-    # an attached repository: create what the methodology has and the repository lacks, only where nothing exists yet; the plan first
     n=${1:-}; shift || true; valid_project "$n" || usage_die "adopt needs the name of an attached project (qargi project list)"
     meth='' PLAN_ARG='' APPROVED='' show=''
     while [ $# -gt 0 ]; do
       case $1 in --show) show=1; shift;; --methodology) need_val "$1" $#; meth=${2:-}; shift 2;; --plan) need_val "$1" $#; PLAN_ARG=${2:-}; shift 2;; --approved) need_val "$1" $#; APPROVED=${2:-}; shift 2;; *) usage_die "unknown option $1";; esac
     done
-    export PLAN_ARG   # need_plan reads it
+    export PLAN_ARG
     [ -z "$show" ] || [ -z "$APPROVED$PLAN_ARG" ] || usage_die "adopt --show only prints the plan (it takes neither --plan nor --approved)"
     lib=$(dirname "$0")
     plan=$(python3 -I "$lib/attach.py" adopt-plan "$n" "$PROJ_DIR/$n.json" ${meth:+--methodology "$meth"}) || exit $?
@@ -1840,7 +1654,7 @@ PY
     if [ "$(jq -r '.adopt_exists' <<<"$plan")" = true ]; then
       jq -r '"  the branch \(.adopt_branch) already exists: it is not touched; review and merge it"' <<<"$plan"
     fi
-    left() { # the gaps no one should close for you: the report names them before and after
+    left() {   # the gaps no one should close for you: named before and after
       if [ "$(jq -r '.left | length' <<<"$plan")" != 0 ]; then
         echo "  left for you to judge (changed by nothing here):"
         jq -r '.left[] | "    - \(.kind): \(.what) (\(.why))"' <<<"$plan"
@@ -1858,8 +1672,7 @@ PY
     left
     if [ "$(jq -r .nothing_to_do <<<"$plan")" = true ]; then echo; echo "nothing to do: the safe gaps are closed"; exit 0; fi
     if [ -n "$show" ]; then
-      # the token is the hash of the plan's basis (the refs it starts from, the branches to create, and the hash of each file to write): print
-      # that basis and the content each hash stands for, so what the token covers can be read before it is given
+      # the content behind each hash of the token, so what it covers can be read before it is given
       echo
       echo "covered by the plan token (a hash of this basis; a file is covered by the sha256 of the content shown below it):"
       jq -S .basis <<<"$plan" | sed 's/^/  /'
@@ -1882,11 +1695,10 @@ PY
     left
     echo "approved: $APPROVED; nothing was pushed. Review the branch, merge it into $(jq -r .integration.name <<<"$plan") when it suits you.";;
   id)
-    # the project's id: 32 lower-case hex characters, made once and kept in the answers; a project stored before it existed gets it here. The file is read again
-    # under the lock, so two calls print one id
+    # read again under the lock, so two calls print one id
     n=${1:-}; valid_project "$n" && [ $# = 1 ] || usage_die "id needs a project name (usage: qargi project id NAME)"
-    [ -f "$PROJ_DIR/$n.json" ] || refuse project-remove-unknown verb="project id" name="$n"      # the same refusal, with the same exit, as when it is seen again under the lock below
-    # as unset: the check answers 0 (a member run) or 3 (not one); any other status is a failure to tell, and an unknown caller is refused (fail closed)
+    [ -f "$PROJ_DIR/$n.json" ] || refuse project-remove-unknown verb="project id" name="$n"
+    # 0: a member run, 3: not one; any other status is a failure to tell, and refused (fail closed)
     mrc=0; python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import marshal_refs; sys.exit(0 if marshal_refs.in_member_run() else 3)' "$(dirname "$(readlink -f "$0")")" || mrc=$?
     case $mrc in
       3) ;;
@@ -1894,7 +1706,7 @@ PY
       *) echo "qargi: project id could not tell whether this is a member run (the check failed with status $mrc); refused: it stores the id in the answers of the project the lead runs on" >&2; exit 2;;
     esac
     answers_lock "$n"
-    [ -f "$PROJ_DIR/$n.json" ] || refuse project-remove-unknown verb="project id" name="$n"      # removed meanwhile by a project remove that held the lock: its refusal, not a read error
+    [ -f "$PROJ_DIR/$n.json" ] || refuse project-remove-unknown verb="project id" name="$n"   # removed meanwhile by a project remove that held the lock
     cur=$(jq -r 'if type == "object" and .id != null then .id else "" end' "$PROJ_DIR/$n.json") || fail "cannot read the stored answers of $n"
     if [ -z "$cur" ]; then
       cur=$(new_id) && [[ $cur =~ ^[0-9a-f]{32}$ ]] || fail "could not make an id (python3 secrets); nothing changed"
@@ -1908,10 +1720,8 @@ PY
     echo "$cur";;
   set)
     n=${1:-}; path=${2:-}; val=${3:-}; PLAN_ARG='' APPROVED=''
-    [ -f "$PROJ_DIR/$n.json" ] || refuse project-remove-unknown verb="project set" name="$n"      # the same refusal, with the same exit, as when it is seen again under the lock below
+    [ -f "$PROJ_DIR/$n.json" ] || refuse project-remove-unknown verb="project set" name="$n"
     [ -n "$path" ] && [ -n "$val" ] || usage_die "set needs NAME PATH VALUE (for example: set $n budget_cents 2500)"
-    # --plan and --approved: the token and the owner's words for a change of verify.environment that loosens it, for a change of render.owner or
-    # render.broker, of an owner answer and for a widening of a push answer (below); no other answer takes them
     shift 3
     while [ $# -gt 0 ]; do
       case $1 in --plan) need_val "$1" $#; PLAN_ARG=$2; shift 2;; --approved) need_val "$1" $#; APPROVED=$2; shift 2;; *) usage_die "unknown option $1";; esac
@@ -1919,21 +1729,19 @@ PY
     case $path in verify|verify.*|repo.path|render|render.*|owner|owner.*|grants|grants.*|release|release.*) ;; *) push_path "$path" || trailer_path "$path" || check_path "$path" || [ -z "$PLAN_ARG$APPROVED" ] || usage_die "--plan and --approved apply only to verify.environment (a loosening of it takes a plan token and the owner's words), to the owner answers owner.*, grants.* and release.tag_sign (every change of what they mean does) and to render.owner and render.broker (every change of them does), and to the push answers under lead, lead.push and branches (a widening of lead.push.local, cloud, branch_pattern, merge or release or of branches.push_features or push_develop does), and to the answers of the attribution rule under review, repo.long_lived and upstream (weakening the rule while it is on does), and to the checks test_command, gates, release.test_command and task_check.sandbox (a change does), and to repo.path (a change of it does while the owner's rules of the project ask more); $path takes neither";; esac
     printf '%s' "$path" | grep -Eq '^[a-z_][a-z0-9_.-]*$' || die "PATH: dotted keys such as roles.write.effort"
     case $path in *..*|*.) usage_die "PATH $path has an empty segment (two dots in a row, or a dot at the end): dotted keys such as roles.write.effort; nothing changed";; esac
-    # the id of the project is made once by qargi and no verb changes it
     case $path in id|id.*) refuse project-id-change name="$n" why=set-or-unset;; esac
-    answers_lock "$n"      # the stored answers are read and written back under one lock (a project id made meanwhile is never lost)
-    [ -f "$PROJ_DIR/$n.json" ] || refuse project-remove-unknown verb="project set" name="$n"      # removed meanwhile by a project remove that held the lock: its refusal, not "invalid"
-    # the shared marshal backend is a machine switch with a plan and an audit line, never an answer of the project file
+    answers_lock "$n"
+    [ -f "$PROJ_DIR/$n.json" ] || refuse project-remove-unknown verb="project set" name="$n"   # removed meanwhile by a project remove that held the lock
+    # a machine switch with a plan and an audit line, never an answer of the project file
     case $path in marshal.lease_minutes) ;; marshal|marshal.*) die "$path is not a project answer: only marshal.lease_minutes is; to switch the shared backend use 'qargi marshal enable' or 'qargi marshal disable'";; esac
     jq empty >/dev/null 2>&1 <<<"$val" || val=$(jq -Rn --arg v "$val" '$v')
-    # the accepted deviations are the lead's decision (they take a gap out of the open ones): a member run may not record them
+    # they take a gap out of the open ones, so a member run may not record them
     case $path in methodology_accepted|methodology_accepted.*)
       if [ -n "${QARGI_MEMBER_RUN:-}" ] || python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import marshal_refs; sys.exit(0 if marshal_refs.in_member_run() else 1)' "$(dirname "$(readlink -f "$0")")"; then
         echo "qargi: $path records a deviation from the methodology that the lead accepts, and is not set in a member run: propose the entry (gap, reason, date) in your report" >&2; exit 2
       fi;; esac
-    # verify.environment is how the lead's whole-suite runs are started, and a loosening of it takes the owner's words: a member run never changes it (the
-    # plan token is printed to whoever asks, so the words are the only barrier, and an agent's words are no one's approval). As unset: the check answers
-    # 0 (a member run) or 3 (not one); any other status is a failure to tell, and an unknown caller is refused (fail closed)
+    # A member run never loosens a suite's environment: the plan token is printed to whoever asks, so the words are the only barrier, and an agent's
+    # words are no one's approval. The check fails closed, as in `project id`.
     case $path in verify|verify.*)
       mrc=0; python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import marshal_refs; sys.exit(0 if marshal_refs.in_member_run() else 3)' "$(dirname "$(readlink -f "$0")")" || mrc=$?
       case $mrc in
@@ -1942,8 +1750,7 @@ PY
         *) echo "qargi: project set of $path could not tell whether this is a member run (the check failed with status $mrc); refused: it changes how the lead's whole-suite runs are started" >&2; exit 2;;
       esac
       verify_env_lock;; esac
-    # render.owner decides whose envelopes authorize spend and render.broker which program the lead's gate runs: a member run never changes them (the plan
-    # token is printed to whoever asks, so the owner's words are the barrier, and an agent's words are no one's approval); as for verify above, fail closed
+    # a member run never changes whose envelopes authorize spend or which program the lead's gate runs
     case $path in render|render.*)
       mrc=0; python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import marshal_refs; sys.exit(0 if marshal_refs.in_member_run() else 3)' "$(dirname "$(readlink -f "$0")")" || mrc=$?
       case $mrc in
@@ -1951,8 +1758,7 @@ PY
         0) echo "qargi: project set of $path is not available in a member run: it changes the key the lead's render gate trusts or the program it runs; propose the value in your report" >&2; exit 2;;
         *) echo "qargi: project set of $path could not tell whether this is a member run (the check failed with status $mrc); refused: it changes the key the lead's render gate trusts or the program it runs" >&2; exit 2;;
       esac;; esac
-    # the owner answers (owner_answer_gate) say who the owner is to qargi and what the owner's keys sign: a member run never sets owner or grants (nor a key
-    # below them); a set of release or a key below it is refused there only when it changes release.tag_sign, which the gate below finds
+    # of release or a key below it only a change of release.tag_sign is refused, which the gate below finds
     case $path in owner|owner.*|grants|grants.*)
       mrc=0; python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import marshal_refs; sys.exit(0 if marshal_refs.in_member_run() else 3)' "$(dirname "$(readlink -f "$0")")" || mrc=$?
       case $mrc in
@@ -1961,7 +1767,7 @@ PY
         *) echo "qargi: project set of $path could not tell whether this is a member run (the check failed with status $mrc); refused: it changes the owner answers" >&2; exit 2;;
       esac;; esac
     case $path in push_request|push_request.*) request_member_refuse set "$path" "$n";; esac
-    # runs.owned_refs decides which changed refs verify and clean accept, and a set of it approves the answer for clean: a member run never sets it
+    # a set approves the answer for local clean, so a member run never makes one
     if owned_path "$path"; then
       mrc=0; python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import marshal_refs; sys.exit(0 if marshal_refs.in_member_run() else 3)' "$(dirname "$(readlink -f "$0")")" || mrc=$?
       case $mrc in
@@ -1970,27 +1776,22 @@ PY
         *) echo "qargi: project set of $path could not tell whether this is a member run (the check failed with status $mrc); refused: it changes which refs verify and clean accept" >&2; exit 2;;
       esac
     fi
-    # the push answers (push_answer_gate) say what is pushed to origin without the owner being asked each time: a member run sets none of them, in either
-    # direction, nor lead, lead.push or branches as a whole object (the plan token is printed to whoever asks, so the owner's words are the barrier, and an
-    # agent's words are no one's approval); as for verify above, fail closed
+    # also not lead, lead.push or branches as a whole object
     if push_path "$path"; then push_member_refuse set "$path" "$n"; fi
-    # nor the attribution rule, in either direction; of repo.long_lived and upstream only a change that weakens it, which the gate below finds
+    # of repo.long_lived and upstream only a change that weakens the rule, which the gate below finds
     case $path in review|review.trailer_policy|review.trailer_policy.*|review.reject_trailers|review.reject_trailers.*) trailer_member_refuse set "$path" "$n";; esac
-    # nor what a whole-suite run runs; of release as a whole only a change of it, which the gate below finds
+    # of release as a whole only a change of it, which the gate below finds
     case $path in release) ;; *) if check_path "$path"; then check_member_refuse set "$path" "$n"; fi;; esac
-    # The answers that decide what an agent may run on and whether it may run without a read-only barrier or member sandbox are
-    # changed with a plan token and an approval, by their own verbs; this verb has neither, so it refuses them (also as keys of a whole models
-    # object), for every caller and always. Those verbs store them through lib/gated_answers.py, which this verb never calls and nothing a
-    # caller sets (an environment variable, an option) can reach from here
+    # Refused for every caller, also as keys of a whole models object: their own verbs store them through lib/gated_answers.py, and nothing a caller
+    # sets reaches that from here.
     was=$(answer_was "$PROJ_DIR/$n.json" "$path") || fail "cannot read the stored answers of $n; nothing changed"
     gated=$(gated_path "$path" "$val") || gated=''
     if [ -z "$gated" ] && [[ $path = models || $path = packs ]]; then
-      # Omitting a stored key removes it too. Losing runtime_exec would return the launch to PATH.
+      # Omitting a stored key removes it too: losing runtime_exec would return the launch to PATH.
       gated=$(gated_path "$path" "$was") || gated=''
     fi
     [ -z "$gated" ] || { echo "qargi: $path is not set with project set: it changes what an agent may run on or accepts running without a read-only barrier or member sandbox, so it takes a plan token and an approval: $gated" >&2; exit 2; }
-    # a runtime that exists but does not serve that surface cannot be what the project runs there: refused (exit 2), as attach and new refuse it,
-    # before anything is changed. A name with no definition, an ambiguous family or a clash is stored with a finding, as before
+    # A runtime that does not serve the surface is refused (exit 2); a name with no definition or an ambiguous one is stored with a finding.
     case $path in models.provider.local|models.provider.cloud)
       sname=$(jq -r 'select(type == "string")' <<<"$val") || sname=''
       [ -z "$sname" ] || python3 -I - "${path#models.provider.}" "$sname" "$(dirname "$(readlink -f "$0")")" <<'PY' || exit $?
@@ -2006,9 +1807,7 @@ except P.ProviderError:
     pass
 PY
     ;; esac
-    # models.provider.local|cloud sets one surface of the object form. When models.provider is still a single name (or blank), the object is made
-    # first: the surface being set takes the new name, the other keeps the name it had (the same name resolves per surface exactly as before, so
-    # nothing else changes) or stays unset when there was none
+    # when models.provider is still a single name, the object is made first and the other surface keeps that name
     carry=''
     case $path in models.provider.*) jq -e '(try .models.provider catch null) | type == "string" and test("\\S")' "$PROJ_DIR/$n.json" >/dev/null 2>&1 && carry=$(jq -r '.models.provider | gsub("^\\s+|\\s+$"; "")' "$PROJ_DIR/$n.json");; esac
     ans_stage
@@ -2041,8 +1840,7 @@ PY
     case $path in models.provider|models.provider.*) no_provider "$PROJ_DIR/$n.json" "$n" || true;; esac
     case $path in models.provider|models.provider.local) reads_warn "$(pymod provider of-if-set "$n" --conf "$DA_CONF" --surface local 2>/dev/null </dev/null)" "" "$n";; esac;;
   unset)
-    # remove one answer; the same refusals as set (the marshal backend, the answers that take a plan token), and a member never runs it: its guard
-    # may not name this verb, so the refusal is made here, from the member's run directory or its marked environment
+    # the member's guard may not name this verb, so the refusal is made here
     n=${1:-}; path=${2:-}; PLAN_ARG='' APPROVED=''
     [ $# -ge 2 ] && [ -n "$path" ] || usage_die "unset needs NAME PATH (for example: unset $n backlog.file)"
     shift 2
@@ -2050,9 +1848,8 @@ PY
       case $1 in --plan) need_val "$1" $#; PLAN_ARG=$2; shift 2;; --approved) need_val "$1" $#; APPROVED=$2; shift 2;; *) usage_die "unknown option $1";; esac
     done
     case $path in verify|verify.*|repo.path|owner|owner.*|grants|grants.*|release|release.*) ;; *) push_path "$path" || trailer_path "$path" || check_path "$path" || [ -z "$PLAN_ARG$APPROVED" ] || usage_die "--plan and --approved apply only to verify.environment (removing it takes a plan token and the owner's words), to the owner answers owner.*, grants.* and release.tag_sign (removing what they mean does) and to the push answers under lead, lead.push and branches (a removal that widens lead.push.local, cloud, branch_pattern, merge or release or branches.push_features or push_develop does) and to the answers of the attribution rule under review, repo.long_lived and upstream (weakening the rule while it is on does) and to the checks test_command, gates, release.test_command and task_check.sandbox (removing one does), and to repo.path (a change of it does while the owner's rules of the project ask more); $path takes neither";; esac
-    [ -f "$PROJ_DIR/$n.json" ] || refuse project-remove-unknown verb="project unset" name="$n"      # the same refusal, with the same exit, as when it is seen again under the lock below
-    # the check answers 0 (a member run) or 3 (not one); any other status (python missing, the module unreadable, a traceback) is a failure to tell,
-    # and an unknown caller is refused (fail closed), with python's own message left on stderr
+    [ -f "$PROJ_DIR/$n.json" ] || refuse project-remove-unknown verb="project unset" name="$n"
+    # fail closed, as in `project id`
     mrc=0; python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import marshal_refs; sys.exit(0 if marshal_refs.in_member_run() else 3)' "$(dirname "$(readlink -f "$0")")" || mrc=$?
     case $mrc in
       3) ;;
@@ -2061,11 +1858,11 @@ PY
     esac
     printf '%s' "$path" | grep -Eq '^[a-z_][a-z0-9_.-]*$' || die "PATH: dotted keys such as roles.write.effort"
     case $path in *..*|*.) usage_die "PATH $path has an empty segment (two dots in a row, or a dot at the end): dotted keys such as roles.write.effort; nothing changed";; esac
-    case $path in id|id.*) refuse project-id-change name="$n" why=set-or-unset;; esac     # the id of the project is made once by qargi and no verb changes it
+    case $path in id|id.*) refuse project-id-change name="$n" why=set-or-unset;; esac
     case $path in marshal.lease_minutes) ;; marshal|marshal.*) die "$path is not a project answer: only marshal.lease_minutes is; to switch the shared backend use 'qargi marshal enable' or 'qargi marshal disable'";; esac
-    answers_lock "$n"      # the stored answers are read and written back under one lock (a project id made meanwhile is never lost)
-    [ -f "$PROJ_DIR/$n.json" ] || refuse project-remove-unknown verb="project unset" name="$n"      # removed meanwhile by a project remove that held the lock: its refusal, not "invalid"
-    case $path in verify|verify.*) verify_env_lock;; esac     # before the answers are read: the lock spans the read, the comparison and both writes
+    answers_lock "$n"
+    [ -f "$PROJ_DIR/$n.json" ] || refuse project-remove-unknown verb="project unset" name="$n"   # removed meanwhile by a project remove that held the lock
+    case $path in verify|verify.*) verify_env_lock;; esac   # before the answers are read: the lock spans the read, the comparison and both writes
     was=$(answer_was "$PROJ_DIR/$n.json" "$path")
     gated=$(gated_path "$path" "$was") || gated=''
     [ -z "$gated" ] || { echo "qargi: $path is not removed with project unset: it changes what an agent may run on or accepts running without a read-only barrier or member sandbox, so it takes a plan token and an approval: $gated" >&2; exit 2; }
@@ -2092,8 +1889,7 @@ PY
     if check_path "$path"; then check_record "$n" "$path"; fi
     case $path in models.provider|models.provider.*) no_provider "$PROJ_DIR/$n.json" "$n" || true;; esac;;
   link|unlink)
-    # the project's resources, linked from where qargi keeps them: the plan first (one token for all), the change only for that plan. A link
-    # changes what a session loads, so the token is always needed (an approved caller has not approved this plan) and a member never applies
+    # A link changes what a session loads, so the token is always needed, also for an approved caller, and a member never applies.
     n=${1:-}; shift || true; valid_project "$n" || usage_die "$verb needs a project name (lower-case letters and digits)"
     res='' PLAN_ARG='' APPROVED=''
     while [ $# -gt 0 ]; do
@@ -2105,7 +1901,7 @@ PY
     PLK=$(dirname "$(readlink -f "$0")")/project_link.py
     LW=$(mktemp -d); trap 'rm -rf "$LW"' EXIT
     python3 -I "$PLK" plan "$verb" "$n" "$res" "$LW/token" || exit $?
-    [ -s "$LW/token" ] || exit 0       # nothing to do (already linked): no token
+    [ -s "$LW/token" ] || exit 0   # already linked
     tok=$(cat "$LW/token")
     if [ -z "$APPROVED" ]; then
       echo "plan token: $tok   (apply with: --plan $tok --approved \"<the user's go-ahead>\")"; exit 0
@@ -2114,17 +1910,16 @@ PY
     audit_log "project:$verb" "$n ${res:-all} $tok"
     python3 -I "$PLK" apply "$verb" "$n" "$res" "$tok" || exit $?;;
   remove)
-    # retire a project: its stored answers and its members, behind a plan; nothing of the repository, never a branch or the checkout. Refused while an open
-    # feature, an open run, a live lease, an open release cut, a linked work tree, a cloud binding or a registered instance names the project (lib/project_remove.py)
+    # what refuses it: lib/project_remove.py
     n=${1:-}; shift || true; valid_project "$n" || usage_die "remove needs a project name (lower-case letters and digits)"
     PLAN_ARG='' APPROVED=''
     while [ $# -gt 0 ]; do
       case $1 in --plan) need_val "$1" $#; PLAN_ARG=$2; shift 2;; --approved) need_val "$1" $#; APPROVED=$2; shift 2;; *) usage_die "unknown option $1";; esac
     done
-    export PLAN_ARG   # need_plan reads it
+    export PLAN_ARG
     # shellcheck disable=SC2034  # refuse (lib/lib.sh) names the verb and the project of its contract line from these
     QARGI_VERB="project remove" PROJECT=$n
-    # a member never runs it (its guard may not name the verb, so the check is made here as well: from the run directory or the marked environment); an unknown caller is refused
+    # the member's guard may not name this verb; fail closed, as in `project id`
     mrc=0; python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import marshal_refs; sys.exit(0 if marshal_refs.in_member_run() else 3)' "$(dirname "$(readlink -f "$0")")" || mrc=$?
     case $mrc in
       3) ;;
@@ -2134,12 +1929,12 @@ PY
     [ -f "$PROJ_DIR/$n.json" ] || refuse project-remove-unknown verb="project remove" name="$n"
     members_shape_ok || fail "$MEMBERS_FILE is not in the current shape (qargi upgrade); nothing was planned or removed"
     scan=$(python3 -I "$(dirname "$(readlink -f "$0")")/project_remove.py" scan "$n") || exit 1
-    remove_refuse_held() { # SCAN: refuse with the first hold the scan names (nothing when it names none); the others are named beside it, so one run says what to clear
+    remove_refuse_held() {   # SCAN: refuse with the first hold the scan names; the others are named beside it
       local held
       [ "$(jq -r '.held | length' <<<"$1")" != 0 ] || return 0
       [ "$(jq -r '.held | length' <<<"$1")" = 1 ] || echo "qargi: note: also held: $(jq -r '[.held[1:][].code | sub("^project-remove-"; "")] | join(", ")' <<<"$1")" >&2
       held=$(jq -r '.held[0].code' <<<"$1")
-      hv() { jq -r --arg k "$1" '.held[0].values[$k] // ""' <<<"$2"; }   # the values the scan names for the refusal, one text for each field (a list is joined by commas)
+      hv() { jq -r --arg k "$1" '.held[0].values[$k] // ""' <<<"$2"; }   # one text for each field, a list joined by commas
       [ "$held" != project-remove-feature ] || refuse project-remove-feature name="$n" features="$(hv features "$1")"
       [ "$held" != project-remove-run ] || refuse project-remove-run name="$n" runs="$(hv runs "$1")"
       [ "$held" != project-remove-lease ] || refuse project-remove-lease name="$n" features="$(hv features "$1")"
@@ -2151,22 +1946,21 @@ PY
       fail "project remove: the scan named a hold this verb does not know ($held); nothing was changed"
     }
     remove_refuse_held "$scan"
-    # a member file inside the checkout (a runtime with link none) was hidden by its own line of the repository's exclude file, written by agent add
-    # through lib/checkout_exclude.py: the removal takes that exact line out with the file, and a file the repository tracks is neither deleted nor
-    # its line touched (checkout-tracked-conflict, exit 1, at the plan and again at the apply before the first change), as agent remove does
+    # A member file inside the checkout was hidden by a line of its exclude file: that exact line goes with the file. A tracked file is neither deleted
+    # nor its line touched, checked at the plan and before the first change.
     rrepo=$(jq -r '.repo.path // ""' "$PROJ_DIR/$n.json") || fail "the stored answers of $n could not be read; nothing was planned or removed"
     rrepo=${rrepo/#\~/$HOME}
-    member_rel() { # FILE -> its path relative to the checkout, when it lies below the repository path of the answers (as agent.sh reads it), else it fails
+    member_rel() {   # FILE: its path relative to the checkout; fails when it lies outside
       local rel
       [ -n "$rrepo" ] && [ -n "$1" ] || return 1
       case $1 in "$rrepo"/*) rel=${1#"$rrepo"/};; *) return 1;; esac
       while [ "${rel#/}" != "$rel" ]; do rel=${rel#/}; done
       [ -n "$rel" ] && printf '%s\n' "$rel"
     }
-    remove_refuse_tracked() { # SCAN: refuse when the repository tracks a member file the removal would delete: the exact name agents.json holds (file_raw), never the one the plan shows, which is cut
+    remove_refuse_tracked() {   # SCAN: uses the exact name agents.json holds (file_raw), never the one the plan shows, which is cut
       local files m f rel
       files=$(jq -c '.members[] | select(.file_exists) | .file_raw' <<<"$1") || fail "the plan of the removal could not be read; nothing of $n was removed"
-      while IFS= read -r m; do       # one JSON string a line; read as the apply reads the name it deletes
+      while IFS= read -r m; do   # one JSON string a line
         [ -n "$m" ] || continue
         f=$(jq -r . <<<"$m") || fail "the plan of the removal could not be read; nothing of $n was removed"
         rel=$(member_rel "$f") || continue
@@ -2174,8 +1968,8 @@ PY
       done <<<"$files"
     }
     remove_refuse_tracked "$scan"
-    # the token covers the answers (their hash), the approved declaration, the raw records of the members (their hash), the suite signers (the hash of the file) and each member as the plan shows it: it does not depend on what could hold the removal, so a token stays good after a refusal
-    remove_token() { # SCAN: the token of the plan the scan describes
+    # The token does not depend on what could hold the removal, so it stays good after a refusal.
+    remove_token() {   # SCAN
       { printf '%s\n%s\n%s\n%s\n' "$n" "$(jq -r .answers_sha <<<"$1")" "$(jq -r 'if .approved == null then "none" elif .approved == "" then "off" else .approved end' <<<"$1")" "$(jq -r '.members_sha | if . == "" then "none" else . end' <<<"$1")"
         jq -r '.suite_signers | if . == null then "none" else .sha end' <<<"$1"
         jq -r '.members[] | [.name, (.roles | join(",")), .file, .copy] | join("|")' <<<"$1"; } \
@@ -2205,42 +1999,42 @@ PY
       exit 0
     fi
     need_plan "$tok"
-    answers_lock "$n"   # a project id (or any other change of the answers) that is going on finishes before the answers are removed, and none begins before the removal ends: it cannot write them back
-    [ -f "$PROJ_DIR/$n.json" ] || refuse project-remove-unknown verb="project remove" name="$n"      # removed meanwhile by another remove
-    verify_env_lock   # a change of verify.environment that is going on meanwhile finishes before the declaration is forgotten, and the removal before the next begins
-    # tests only: QARGI_TEST_REMOVE_HOLD=PATH says PATH.reached and waits (30 s at most) for PATH.go, so a test can change what the scan reads between the plan and the removal
+    answers_lock "$n"   # no change of the answers can write them back once they are removed
+    [ -f "$PROJ_DIR/$n.json" ] || refuse project-remove-unknown verb="project remove" name="$n"   # removed meanwhile by another remove
+    verify_env_lock   # after answers_lock, as everywhere
+    # tests only: says PATH.reached and waits (30 s at most) for PATH.go
     if [ -n "${QARGI_TEST_REMOVE_HOLD:-}" ]; then
       : > "$QARGI_TEST_REMOVE_HOLD.reached"
       for _ in $(seq 300); do [ -e "$QARGI_TEST_REMOVE_HOLD.go" ] && break; sleep 0.1; done
     fi
-    # every read the removal depends on is made before the first change, so that a failure leaves nothing half removed: the approved declarations must be readable now
+    # every read the removal depends on comes before the first change, so a failure leaves nothing half removed
     venv_load "$n" || fail "the approved declarations could not be read (verify-env.json), so nothing of $n was removed"
-    # what held it back is read again just before the first change: a feature, run, lease or link that appeared since the plan refuses the apply, and so does anything the plan covers that moved
+    # a hold that appeared since the plan refuses the apply, and so does anything the plan covers that moved
     scan=$(python3 -I "$(dirname "$(readlink -f "$0")")/project_remove.py" scan "$n") || exit 1
     remove_refuse_held "$scan"
     remove_refuse_tracked "$scan"
     need_plan "$(remove_token "$scan")"
     nmt=$(jq -r '.members | length' <<<"$scan"); nm=0
-    # the members are read once, under the lock json_update takes on agents.json (an agent add or remove waits for it), and must be the ones the scan named: a member added in between is not removed unseen
+    # under the lock json_update takes: a member added in between is not removed unseen
     exec {AGLK}>"$MEMBERS_FILE.lock" && flock "$AGLK" || fail "could not lock $MEMBERS_FILE; nothing of $n was removed"
     mlist=$(jq -c --arg p "$n" '.projects[$p] // {} | to_entries[]' "$MEMBERS_FILE") || fail "$MEMBERS_FILE could not be read; nothing of $n was removed"
     [ "$(jq -r .key <<<"$mlist" | sort | paste -sd,)" = "$(jq -r '.members[].name' <<<"$scan" | sort | paste -sd,)" ] \
       || fail "the members of $n in $MEMBERS_FILE changed while the removal began; nothing of $n was removed (run project remove again for a new plan)"
-    # whether agents.json holds the project at all, read under the same lock before anything is removed: a read that fails stops here, never later as "no entries"
+    # a read that fails stops here, never later as "no entries"
     has_members=$(jq -r --arg p "$n" '.projects | has($p)' "$MEMBERS_FILE") && { [ "$has_members" = true ] || [ "$has_members" = false ]; } \
       || fail "$MEMBERS_FILE could not be read; nothing of $n was removed"
-    # the audit line is written before the first removal, so a removal that stops part way is in the log; the steps below stop with a second line that says where
+    # before the first removal, so one that stops part way is in the log
     audit_log "project:remove" "$n ($nmt member(s)) begun: the members are removed one by one, then the approved declaration, then the suite signers, then the stored answers"
-    members_without() { # FILE PROJECT (a file_rewrite FN): the lines of agents.json without the members of PROJECT; a jq that fails, or a write, fails it
-      # jq's output is taken whole, its status checked, before the first line is written: no reader is left to wait for (bash can lose the status of a
-      # process substitution that ends early, and its wait then fails with "not a child of this shell"), and a read in part is never written back
+    members_without() {   # FILE PROJECT (a file_rewrite FN)
+      # jq's output is taken whole and its status checked before the first line is written: bash can lose the status of a process substitution that ends
+      # early.
       local text line lines=()
       text=$(jq --arg p "$2" 'del(.projects[$p])' "$1" && printf .) || return 1   # the dot keeps the line breaks at the end, which $(...) would remove
       text=${text%.}
       [ -z "$text" ] || mapfile -t lines <<<"${text%$'\n'}" || return 1
       for line in "${lines[@]}"; do fw_line "$line"; done
     }
-    remove_stopped() { # WHAT: the removal stopped; what was already removed stays removed, the stored answers stay, and the audit log says so
+    remove_stopped() {   # WHAT: what was already removed stays removed, the stored answers stay
       audit_log "project:remove" "$n stopped after $nm of $nmt member(s): $1; the stored answers of $n are still there"
       fail "project remove stopped: $1; $nm of $nmt member(s) were removed and the stored answers of $n are still there (the audit log says so): run project remove again for a plan of what is left"
     }
@@ -2248,8 +2042,7 @@ PY
       [ -n "$m" ] || continue
       mf=$(jq -r '.value.file // ""' <<<"$m"); rp=$(jq -r '.value.render.path // ""' <<<"$m")
       [ -z "$mf" ] || [ ! -f "$mf" ] || rm -f "$mf" || remove_stopped "the member file $mf of $(jq -r .key <<<"$m") could not be removed"
-      # its exact line of the exclude file goes once the file is gone (lib/checkout_exclude.py remove: only the line of that path, and not while
-      # another work tree of the repository has the path); the member is being removed, so a line that cannot be taken out is a note
+      # only while no other work tree has the path; a line that cannot be taken out is a note, since the member goes
       if mrel=$(member_rel "$mf") && [ ! -e "$mf" ] && [ ! -L "$mf" ]; then
         python3 -I "$(dirname "$(readlink -f "$0")")/checkout_exclude.py" remove "$rrepo" "$mrel" \
           || echo "qargi: note: the line of $mrel in the exclude file of $rrepo stays (see above); it hides a file that is gone" >&2
@@ -2258,11 +2051,11 @@ PY
       nm=$((nm + 1))
     done <<<"$mlist"
     rmdir "$DA_CONF/agents/$n" 2>/dev/null || true
-    # (json_update would wait for the lock held here: the same update, made under it; file_rewrite checks every write, and a failure leaves agents.json as it was and no temporary file)
+    # json_update would wait for the lock held here
     [ "$has_members" != true ] \
       || file_rewrite "$MEMBERS_FILE" "$DA_CONF" members_without "$MEMBERS_FILE" "$n" || remove_stopped "the entries of the members in $MEMBERS_FILE could not be removed"
     frc=0; venv_py approved forget "$n" --state "$DA_STATE" >/dev/null || frc=$?
-    # exit 1 is "there was no entry", but a failed write (a traceback) exits 1 as well: when the scan found an entry (.approved is not null) only 0 is a removed one
+    # exit 1 is "there was no entry", but also a failed write: when the scan found an entry only 0 is a removed one
     if [ "$(jq -r '.approved == null' <<<"$scan")" = true ]; then ok_rc="0 1"; else ok_rc=0; fi
     case " $ok_rc " in *" $frc "*) ;; *) remove_stopped "the approved declaration could not be forgotten (verify-env.json: the write failed or the entry was not there), so it was not";; esac
     orc=0; owned_py forget "$n" || orc=$?
@@ -2274,13 +2067,13 @@ PY
     echo "removed project $n: its stored answers and $nm member(s)"
     echo "approved: $APPROVED; the repository was touched only by the member files listed in the plan (no branch, no git operation that changes anything)";;
   show) n=${1:-}; [ -f "$PROJ_DIR/$n.json" ] || die "no project named '$n' (see: project list)"; jq . "$PROJ_DIR/$n.json"
-    # the answers stay the JSON on standard output (it is piped); the declared gates, which replace test_command, are named on standard error
+    # standard output is the JSON (it is piped)
     gates_lines "$PROJ_DIR/$n.json" >&2;;
   list) ls "$PROJ_DIR" 2>/dev/null | sed -n 's/\.json$//p';;
   validate) f=${1:-}; [ -f "$f" ] || f="$PROJ_DIR/$f.json"; [ -f "$f" ] || usage_die "validate needs a file or a project name"
     validate "$f" && { no_provider "$f" || true; pack_warn "$f" || true; python3 -I "$(dirname "$(readlink -f "$0")")/project_profile.py" warn "$DA_CONF" "$f" || true; };;
   profile)
-    # profile check [NAME] [--profile FILE]: read only; the profile of the project's repository, the shipped template header (exit 1), gates the repository does not know (warnings)
+    # read only: the shipped template header is exit 1, gates the repository does not know are warnings
     [ "${1:-}" = check ] || usage_die "usage: project profile check [NAME] [--profile FILE]"; shift
     n='' pf=''
     while [ $# -gt 0 ]; do

@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
-# The task block `qargi local prepare` writes (RUN/task.md) for every runtime: golden files for a build and a review run, the refusals (a DONE
-# that is not a command, an empty or linked task file), and SCOPE as the limit `qargi review check` applies. Run: tests/test_taskblock.sh
-# UPDATE_GOLDEN=1 bash tests/test_taskblock.sh rewrites tests/golden/taskblock-*.md (read the diff before committing it).
+# The task block `qargi local prepare` writes (RUN/task.md) for every runtime: golden files, the refusals, and SCOPE as the limit `qargi review check`
+# applies.
 set -u
 cd "$(dirname "$0")/.." || exit 1
 # shellcheck source=hermetic.sh
@@ -20,17 +19,17 @@ jq -n --arg p "$R" '{schema:1,project:"fixproj",repo:{url:"https://github.com/ex
 printf '# Profile of fixrepo\n\nGates: `make test`.\nRule: no private names.\n' > "$T/c/profiles/fixrepo.md"
 printf 'Add the flag --quiet to the tool.\n\nIt prints nothing on success.\n' > "$T/task.txt"
 runs() { find "$T" -maxdepth 1 -name 'qargi.??????' | wc -l; }
-# prep ARGS...: prepare in the fixture repository; sets RUN, TMPD and BSHA from its output
+# ARGS...: prepare in the fixture repository; sets RUN, TMPD and BSHA from its output
 prep() { local out; out=$($Q local prepare --repo "$R" --base main --scratch "$T" "$@" 2>&1) || { echo "$out"; return 1; }
   PREP=$out; RUN=$(sed -n '1,/^$/s/^RUN=//p' <<<"$out"); TMPD=$(sed -n '1,/^$/s/^TMP=//p' <<<"$out"); BSHA=$(sed -n '1,/^$/s/^BASE_SHA=//p' <<<"$out"); }
-# norm FILE: the paths and the SHA of a run replaced, so the golden file holds nothing of this machine
+# FILE: the paths and the SHA of a run replaced, so the golden file holds nothing of this machine
 norm() { sed -e "s|$RUN|<RUN>|g" -e "s|$TMPD|<TMP>|g" -e "s|$BSHA|<BASE_SHA>|g" -e "s|^BOX: $PWD/bin/qargi |BOX: <TOOL>/bin/qargi |" "$1"; }
 golden() { # NAME FILE: compare the normalised task block with tests/golden/NAME
   if [ -n "${UPDATE_GOLDEN:-}" ]; then mkdir -p "$GOLD"; norm "$2" > "$GOLD/$1"; fi
   if norm "$2" | diff -u "$GOLD/$1" - > "$T/golden.diff" 2>&1; then ok "task.md matches tests/golden/$1"; else no "task.md differs from tests/golden/$1"; head -30 "$T/golden.diff"; fi
 }
 
-# --- the golden files: a build run (task file, DONE, two scope paths, the repository's profile) and a review run (no scope)
+# --- the golden files: a build run and a review run (no scope)
 prep --slug gold --role build --task-file "$T/task.txt" --done 'bash tests/check.sh' --scope lib/ --scope ./docs/guide.md || no "prepare with a task block failed"
 [ -f "$RUN/task.md" ] && ok "prepare writes RUN/task.md when given --task-file" || no "no RUN/task.md"
 golden taskblock-build.md "$RUN/task.md"
@@ -38,8 +37,7 @@ PREP_GOLD=$PREP
 grep -qx "TASK_FILE=$RUN/task.md" <<<"$PREP" && ok "prepare prints TASK_FILE=RUN/task.md, the path the lead hands the member" || no "no TASK_FILE line"
 grep -q "^BASE_SHA: $(git -C "$R" rev-parse main)$" "$RUN/task.md" && ok "the block names the base SHA" || no "base sha"
 grep -q '^SCOPE: lib/, docs/guide.md$' "$RUN/task.md" && ok "SCOPE is one line, the paths comma separated" || no "scope line: $(grep SCOPE: "$RUN/task.md")"
-# the stable part (the contract, the role and the profile, up to CARD:) is the same text for every run of the role, and names no path of a run, so a runtime
-# can cache it; the part of the run follows: the card, the paths, then TASK, and DONE ends the block
+# the stable part (up to CARD:) names no path of a run, so a runtime can cache it
 G1=$RUN; stable() { sed '/^CARD:$/,$d' "$1/task.md"; }
 prep --slug gold2 --role build --task-file "$T/task.txt" --done 'make test' --scope docs/ || no "a second build run"
 { [ "$(stable "$G1")" = "$(stable "$RUN")" ] && ! grep -qF -e "$G1" -e "$RUN" -e "$T" <<<"$(stable "$RUN")"; } && ok "the part before the card is the same for two runs and holds no path" || no "stable part differs: $(diff <(stable "$G1") <(stable "$RUN") | head)"
@@ -50,12 +48,7 @@ prep --slug goldrev --role review --task-file "$T/task.txt" --done 'bash tests/c
 golden taskblock-review.md "$RUN/task.md"
 grep -q '^SCOPE: none$' "$RUN/task.md" && ok "without --scope the block says SCOPE: none" || no "scope none"
 
-# --- the card is chosen by the runtime the run is prepared for and the role's class: a read-only run of a runtime that returns the member's final message as the
-# report (the shipped codex: -o {final_message}, a read-only sandbox) gets the card that says so and asks for no write, OUT and TMP included; a write run of it gets the
-# write card with the final message as the report. The in-session runs above get their class card and the shell envelope.
-# The copy of the tool moves the place codex's sandbox hides (/dev) to a
-# directory of the test, so a review run can be prepared wherever this test's directory lies, and declares the members' sign-in as a plain link to a fake one
-# (a run is prepared, never started: nothing reaches the vendor).
+# --- the card is chosen by the runtime of the run and the role's class: a read-only run whose final message is the report gets the card that says so
 CXHID=$(realpath "$T")/cxhid; copy_tool . "$T/tool"
 jq --arg h "$CXHID" 'del(.dispatch.home.link[0].private) | .dispatch.hidden_paths.prefixes = [$h]' lib/providers/codex.json > "$T/tool/lib/providers/codex.json"
 mkdir -p "$HOME/.codex-members" && printf '{"token": "fake"}\n' > "$HOME/.codex-members/auth.json"
@@ -92,13 +85,11 @@ guard_card review
 prep --slug ccbuild --role build --task-file "$T/task.txt" --done 'bash tests/check.sh' || no "prepare of a claude-code build run failed"
 guard_card build
 
-# --- a run without the flags is as before: no task.md
+# --- a run without the flags has no task.md
 prep --slug plain --done true || no "plain prepare failed"
 [ ! -e "$RUN/task.md" ] && ok "without --task-file there is no task.md (as before)" || no "task.md without the flag"
 
-# --- the repository profile a run gets (lib/project_profile.py resolve, the one resolver): prepare prints REPO_PROFILE= after the blank line, and the registry
-# row keeps repo_profile, which the outcome receipt copies. In a project the name is the project's (repo.path's directory, else repo.url's last part); a
-# repository in no project keeps the name of its --repo directory
+# --- the repository profile a run gets (lib/project_profile.py resolve, the one resolver)
 row() { jq -c --arg r "$1" "select(.run == \$r) | $2" "$T/s/local-runs.jsonl"; }
 fsum=$(sha256sum < "$T/c/profiles/fixrepo.md" | cut -c1-64)
 { grep -qxF "REPO_PROFILE=$T/c/profiles/fixrepo.md (sha256 ${fsum:0:12}), in the task block" <<<"$(sed '1,/^$/d' <<<"$PREP_GOLD")" \
@@ -108,8 +99,7 @@ fsum=$(sha256sum < "$T/c/profiles/fixrepo.md" | cut -c1-64)
   && [ "$(row "$RUN" .repo_profile)" = '{"file":null,"why":"no-task-block"}' ]; } \
   && ok "a run with no task block says none is given, and its row keeps the reason" || no "REPO_PROFILE without a task block: $PREP $(row "$RUN" .repo_profile)"
 [ "$(row "$RUN" 'has("effort")')" = false ] && ok "a run that asked for no effort level has no effort key in its row" || no "effort without a level: $(row "$RUN" .effort)"
-# a run prepared with --repo-url of a project whose repo.path directory has another name gets the profile of that name, not of the URL's last part (the URL is
-# rewritten to the fixture repository by git's own configuration, so nothing is fetched)
+# the profile is the one named after repo.path, not after the URL's last part (the URL is rewritten by git's own configuration, so nothing is fetched)
 W=$T/Widget; git clone -q "$R" "$W"
 jq -n --arg p "$W" '{schema:1,project:"wproj",repo:{url:"https://example.invalid/o/wurl.git",path:$p,long_lived:["main"]},roles:{build:{base:"main",push:{mode:"none"}}},models:{provider:{local:"claude-code",cloud:"claude-platform"}},memory:{},budget_cents:500}' > "$T/c/projects/wproj.json"
 printf 'Rule: the Widget profile.\n' > "$T/c/profiles/Widget.md"; printf 'Rule: the profile of the URL name.\n' > "$T/c/profiles/wurl.md"
@@ -159,7 +149,7 @@ refuse() { # LABEL EXPECTED-TEXT ARGS...
   if [ "$rc" = 2 ] && grep -q -- "$want" <<<"$out" && [ "$(runs)" = "$before" ]; then ok "$label is refused (usage error, exit 2), and no run is made"; else no "$label: rc=$rc runs $before -> $(runs): $out"; fi
 }
 # the same for a refusal that takes its own arguments: prepare with neither --repo nor --repo-url, and a value of an option that cannot be right, are usage errors too
-refuse_raw() { # LABEL EXPECTED-TEXT ARGS...: the whole of local prepare's arguments
+refuse_raw() {   # LABEL EXPECTED-TEXT ARGS...: the whole of local prepare's arguments
   local label=$1 want=$2 before out rc; shift 2; before=$(runs)
   out=$($Q local prepare "$@" 2>&1); rc=$?
   if [ "$rc" = 2 ] && grep -q -- "$want" <<<"$out" && [ "$(runs)" = "$before" ]; then ok "$label is a usage error (exit 2), and no run is made"; else no "$label: rc=$rc runs $before -> $(runs): $out"; fi
@@ -201,8 +191,7 @@ refuse "a prose DONE without --task-file" "reads as prose" --slug r16 --done 'th
 n=0; for d in 'make test' 'true' 'FOO=1 bash tests/check.sh' './tests/check.sh' 'cd tests && ./check.sh'; do
   n=$((n+1)); prep --slug "d$n" --task-file "$T/task.txt" --done "$d" >/dev/null 2>&1 && grep -qxF "DONE: $d" "$RUN/task.md" && ok "DONE '$d' is accepted" || no "DONE '$d' refused"
 done
-# the ordinary command lines of a project are DONE lines: the isolated suite run, an assignment with a substitution, a subshell, a script the task creates (it is
-# under --scope), a chain, an environment prefix, a negation. A compound line is accepted when bash parses it (only its syntax is checked).
+# a compound line is accepted when bash parses it
 # shellcheck disable=SC2016  # the lines are text for --done
 dones=(
   # hermetic: allow tmp (text given to --done, a path the test never touches)
@@ -211,16 +200,14 @@ dones=(
   '! grep -q x README.md' 'env -i make test' 'tests/new_test.sh' 'bash tests/never_made.sh && true' 'make test | tail -n 5' 'FOO="a b" bash tests/check.sh'
   'make test 2>&1 | tail -n 5' 'make test >/dev/null || true' 'diff <(true) <(true)' 'f() { :; }; f && make test' 'if make test; then true; fi' 'echo "a; b > c" && make test'
   'cd tests && ./not_here_after_cd.sh'
-  # forms the scanner cannot read as commands: a test with [[, case patterns after ;;, an arithmetic for, a function keyword, an array, select, until, a group, exec, a dot, [ ]
+  # forms the scanner cannot read as commands
   '[[ -f out.txt ]] && echo yes' 'case $x in a) make a;; b) make b;; esac' 'case "$(uname)" in Linux) make test;; *) true;; esac' 'for ((i=0;i<3;i++)); do echo $i; done'
   'function g { make; }; g' 'arr=(a b c); echo "${arr[@]}"' 'select x in a b; do echo $x; break; done' 'until make test; do sleep 1; done' '{ make; make test; }'
   'exec make test' '. tests/check.sh' '[ -x tests/check.sh ]' '[[ $x =~ ^(a|b)$ ]] && make test' '(( n > 1 )) && make' 'declare -a v=(1 2); make test' 'cd tests && case $x in a) ./check.sh;; esac')
 for d in "${dones[@]}"; do
   n=$((n+1)); prep --slug "d$n" --task-file "$T/task.txt" --done "$d" --scope tests/new_test.sh >/dev/null 2>&1 && grep -qxF "DONE: $d" "$RUN/task.md" && ok "DONE '$d' is accepted" || no "DONE '$d' refused"
 done
-# what is plainly not a command line: prose (a sentence whose first word is a path that is not a script, one that bash cannot parse), and a script that is neither at BASE nor under a --scope path
-# A line that merely contains an operator is prose too: every command word is checked, not only the first of a simple command (a word that is no command in the middle of
-# a line, after ; & && || | or ( or $( ). 'coverage' is left out when the machine has such a command.
+# plainly not a command line: prose, and a script that is neither at BASE nor under a --scope path
 prose=('OUT/report.md ends with a verdict line' "the review is done and it's right" 'the output (looks right)' 'tests/never_made.sh' 'bash tests/check.sh; then' 'FOO=1 nothingtorun'
   'tests pass & lint is clean' 'speedup > 2x' 'make test && everything is clean' 'make test; the report has no errors' 'make test | nothingtoread' 'make test || nothing < in.txt'
   'nothingtorun && case $x in a) true;; esac' '[[ -f x ]] && nothingtorun' 'cd tests && [[ -f x ]] && nothingtorun' 'echo $(nothingtorun)' '(cd tests && nothingtorun)' '! nothingtorun' 'if nothingtorun; then true; fi' 'FOO=1 nothingtorun 2>&1' 'tests/never_made.sh && true')
@@ -229,7 +216,7 @@ for d in "${prose[@]}"; do
   n=$((n+1)); before=$(runs); out=$($Q local prepare --repo "$R" --base main --scratch "$T" --slug "d$n" --task-file "$T/task.txt" --done "$d" --scope tests/new_test.sh 2>&1); rc=$?
   if [ $rc = 2 ] && [ "$(runs)" = "$before" ]; then ok "DONE '$d' is refused (usage error), and no run is made"; else no "DONE '$d': rc=$rc $out"; fi
 done
-# a script is looked up at BASE (the tip of the base branch), not in the lead's working tree: one that only the checkout has is refused, one that only BASE has is accepted
+# a script is looked up at BASE, not in the lead's working tree
 echo untracked > "$R/tests/untracked.sh"
 refuse "a script that exists in the checkout but not at BASE" "not an existing script" --slug u1 --task-file "$T/task.txt" --done './tests/untracked.sh'
 git -C "$R" checkout -q -b withx && echo x > "$R/tests/atbase.sh" && git -C "$R" add tests/atbase.sh && git -C "$R" -c user.name=t -c user.email=t@example.net commit -q -m x && git -C "$R" checkout -q main
@@ -239,7 +226,7 @@ out=$($Q local prepare --repo "$R" --base withx --scratch "$T" --slug u2 --task-
 refuse "that script on another base" "not an existing script" --slug u3 --task-file "$T/task.txt" --done './tests/atbase.sh'
 rm -f "$R/tests/untracked.sh"
 
-# --- P3: a run prepared with --scope; review check fails a patch outside it and passes one inside
+# --- review check fails a patch outside --scope and passes one inside
 sc() { # NAME FILES...: a run with --scope lib/, a member series that changes the given files, its OUT
   local name=$1 f; shift
   prep --slug "$name" --task-file "$T/task.txt" --done 'bash tests/check.sh' --scope lib/ || { no "prepare $name"; return; }
@@ -260,7 +247,7 @@ out=$($Q review check "$RUN/out" 2>&1); rc=$?
 jq '.scope = ["lib/", "docs/"]' "$RUN/out/manifest.json" > "$RUN/out/m.json" && mv "$RUN/out/m.json" "$RUN/out/manifest.json"
 $Q review check "$RUN/out" 2>&1 | grep -q 'outside SCOPE' && ok "the member's own scope[] does not widen the prepared SCOPE" || no "scope[] widened the limit"
 
-# --- the DONE of the task block is the check the lead set: review check fails a manifest whose done.command is another command, and a DONE with none
+# --- the DONE of the task block is the check the lead set
 sc doneok lib/a.sh; cp "$RUN/out/manifest.json" "$T/doneok.json"
 jq 'del(.done)' "$T/doneok.json" > "$RUN/out/manifest.json"
 out=$($Q review check "$RUN/out" 2>&1); rc=$?
@@ -311,11 +298,11 @@ printf '%s\n' '{"status":"BLOCKED","blocked_reason":"no","commits":[],"done":{"c
 out=$($Q review check "$RUN/out" 2>&1); rc=$?
 [ "$rc" = 0 ] && ok "and passes with the same command" || no "blocked same done: rc=$rc $out"
 
-# --- the skills tell the lead to use the flags and to hand the member RUN/task.md, not to assemble a block
+# --- the skills tell the lead to use the flags and to hand the member RUN/task.md
 grep -q -- '--task-file' skills/qargi-task/SKILL.md && grep -q -- '--done' skills/qargi-task/SKILL.md && ok "qargi-task has the lead call prepare with --task-file and --done" || no "qargi-task does not name the flags"
 grep -q 'RUN/task.md' skills/qargi-task/SKILL.md && ! grep -q 'ROLE_TEXT\|paste them into the task block' skills/qargi-task/SKILL.md && ok "qargi-task hands the member RUN/task.md; the hand assembly text is gone" || no "qargi-task still describes a hand-assembled block"
 grep -q 'RUN_DIR/task.md' skills/qargi-verify/SKILL.md && ok "qargi-verify compares the manifest and the DONE check with RUN_DIR/task.md" || no "qargi-verify does not name task.md"
-# the DONE that feature review gives the advisor, the tool by its path, is a command prepare accepts (a sentence is refused), also from a directory with a space in its name
+# the DONE that feature review gives the advisor is a command prepare accepts, also from a directory with a space in its name
 ff=$(sed -n "s/^ *printf -v check '\([^']*\)' .*/\1/p" lib/feature_review.sh); ln -s "$PWD/bin" "$T/a tool"
 for p in "$Q" "$T/a tool/qargi"; do
   # shellcheck disable=SC2059  # the format is the one of lib/feature_review.sh
@@ -324,8 +311,7 @@ for p in "$Q" "$T/a tool/qargi"; do
     && ok "the DONE of the sign-off of feature review ('$ff', $p) is accepted by prepare and runs that qargi" || no "the DONE of the sign-off of feature review ('$fd') is not a command prepare accepts"
 done
 
-# --- the contract texts are read once, before anything is made: a core or a class part that cannot be read (a directory in its place: no read of it
-# succeeds, whoever runs the test) fails prepare, and no run directory is left and none is registered
+# --- the contract texts are read once, before anything is made (a directory in the place of one: no read of it succeeds, whoever runs the test)
 copy_tool "$PWD" "$T/tool"; QC=$T/tool/bin/qargi
 regsum() { sha256sum < "$T/s/local-runs.jsonl"; }
 for part in core.md write.md; do
@@ -337,8 +323,8 @@ for part in core.md write.md; do
   rmdir "$T/tool/contract/$part"; mv "$T/part.orig" "$T/tool/contract/$part"
 done
 $QC local prepare --repo "$R" --base main --scratch "$T" --slug ct-ok --task-file "$T/task.txt" --done 'bash tests/check.sh' >/dev/null 2>&1 && ok "(and the copy of the tool prepares when they are back)" || no "copy of the tool: prepare failed"
-# a contract text the block would carry with a line of its own that starts DONE: or SCOPE: (the core, the class part, the runtime's addenda) is refused before
-# the run is made: no run directory, no line in the registry, so no open run is left to keep a feature from finishing
+# a contract text with a line of its own that starts DONE: or SCOPE: is refused before the run is made, so no open run is left to keep a feature from
+# finishing
 for c in "contract/core.md:DONE: true" "contract/write.md:SCOPE: lib/" "lib/providers/claude-code/local-run.md:DONE: true"; do
   f=$T/tool/${c%%:*}; cp "$f" "$T/text.orig"; printf '\n%s\n' "${c#*:}" >> "$f"
   before=$(runs); reg=$(regsum)
@@ -347,8 +333,7 @@ for c in "contract/core.md:DONE: true" "contract/write.md:SCOPE: lib/" "lib/prov
     && ok "a '${c#*:}' line in ${c%%:*} is refused before the run is made: no run directory, the registry unchanged" || no "${c%%:*}: rc=$rc runs $before/$(runs) $out"
   cp "$T/text.orig" "$f"
 done
-# the task file is read once, before anything is made: a read that fails (a file removed or unreadable after it was found, here a cat that fails
-# for it alone) fails prepare with no run directory left and the registry unchanged, so no open run is left behind
+# the task file is read once, before anything is made (here a cat that fails for it alone)
 mkdir -p "$T/fakebin"; realcat=$(type -P cat)
 printf '#!/bin/sh\nfor a in "$@"; do [ "$a" = "$FAIL_READ" ] && { echo "cat: $a: Input/output error" >&2; exit 1; }; done\nexec %s "$@"\n' "$realcat" > "$T/fakebin/cat"
 chmod +x "$T/fakebin/cat"
@@ -356,9 +341,7 @@ before=$(runs); reg=$(regsum)
 out=$(FAIL_READ=$T/task.txt PATH=$T/fakebin:$PATH $QC local prepare --repo "$R" --base main --scratch "$T" --slug tf-read --task-file "$T/task.txt" --done 'bash tests/check.sh' 2>&1); rc=$?
 { [ "$rc" != 0 ] && grep -q "could not read the task file .*task.txt; nothing was made" <<<"$out" && [ "$(runs)" = "$before" ] && [ "$(regsum)" = "$reg" ]; } \
   && ok "a task file whose read fails fails prepare, naming it, with no run directory left and the registry unchanged" || no "task file read: rc=$rc runs $before/$(runs) $out"
-# the bytes prepare checks are the bytes the block carries: the usual readers on PATH are wrapped so that the first one to read the task file (named
-# in its arguments) changes the file as soon as it has read it, emptied or with another text in it. Prepare then refuses with nothing made, or the
-# block's task is the text that was read and checked; never an empty task, nor one no check read
+# the bytes prepare checks are the bytes the block carries: the first reader on PATH changes the task file as soon as it has read it
 mkdir -p "$T/chgbin"
 for c in cat grep head tail wc tr sed awk cut cp dd od; do
   real=$(type -P "$c") || continue
@@ -381,9 +364,7 @@ for to in '' $'Another task, which no check read.\n'; do
   fi
 done
 
-# --- SKILLS: and CHECKOUT_SKILLS=. A run given no managed member skills (here the opt-in is off) has no SKILLS line, and a clone that commits nothing under
-# .agents/skills prints no CHECKOUT_SKILLS line. A clone that commits skills there at the base is listed (each entry that is not a plain file, and the name its
-# SKILL.md front matter gives when that differs), and with nothing selected there is no collision to refuse
+# --- SKILLS: only for a run given managed member skills, CHECKOUT_SKILLS= only for a clone that commits skills under .agents/skills
 ! grep -q '^SKILLS:' "$G1/task.md" && ok "a run given no managed member skills has no SKILLS line in its task block" || no "SKILLS line without delivery: $(grep '^SKILLS:' "$G1/task.md")"
 prep --slug nockskills --role build --task-file "$T/task.txt" --done 'bash tests/check.sh' || no "prepare of a run whose clone commits no skills failed"
 ! grep -q '^CHECKOUT_SKILLS=' <<<"$PREP" && ok "a clone that commits no skills under .agents/skills prints no CHECKOUT_SKILLS line" || no "CHECKOUT_SKILLS without skills: $PREP"

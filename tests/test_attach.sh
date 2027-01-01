@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
-# qargi project attach: reads an existing repository, changes nothing in it, stores the answers only after approval.
-# Run: tests/test_attach.sh
+# qargi project attach changes nothing in the repository and stores only after approval. Run: tests/test_attach.sh
 set -u
 cd "$(dirname "$0")/.." || exit 1
 # shellcheck source=hermetic.sh
@@ -8,7 +7,7 @@ cd "$(dirname "$0")/.." || exit 1
 T=$(mktemp -d); fail=0; DA=$PWD/bin/qargi
 # shellcheck source=fixtures.sh
 . tests/fixtures.sh
-cd "$T" || exit 1   # not below the checkout: when that is a member's run directory, the verbs that are the lead's refuse
+cd "$T" || exit 1   # not below the checkout: in a member's run directory the lead's verbs refuse
 export HOME=$T/home QARGI_CONF=$T/c QARGI_STATE=$T/s
 unset QARGI_PROJECT
 mkdir -p "$HOME" "$T/c"
@@ -31,7 +30,6 @@ after=$(git -C "$R" status --porcelain; git -C "$R" for-each-ref; find "$R" -pat
 [ "$before" = "$after" ] && ok "the repository is exactly as it was" || no "the repository changed"
 $DA project show widgettool >/dev/null 2>&1 && $DA project validate widgettool >/dev/null 2>&1 && ok "the stored answers validate" || no "validate"
 
-# a repository with its own .claude/skills: a hint after the gaps, nothing else
 mkdir -p "$R/.claude/skills/one" "$R/.claude/skills/two" "$R/.claude/skills/not-a-skill"; echo x > "$R/.claude/skills/one/SKILL.md"; echo x > "$R/.claude/skills/two/SKILL.md"
 out=$($DA project attach "$R" 2>&1)
 grep -qx "repo has its own .claude/skills (2 skills): qargi packs link widgettool offers to use the library's instead and shows which are new" <<<"$out" && ok "own skills in the repository get a hint naming the project" || no "hint: $out"
@@ -45,7 +43,6 @@ rm -rf "$R/.claude"
 after=$(git -C "$R" status --porcelain; git -C "$R" for-each-ref; find "$R" -path "$R/.git" -prune -o -type f -print | sort | xargs cat | sha256sum)
 [ "$before" = "$after" ] && ok "the hint changed nothing in the repository" || no "repository changed by the hint"
 
-# declared gates are shown next to the test command: attach (stored project) and project show (standard error, so the JSON stays pipeable)
 out=$($DA project attach "$R" 2>&1); ! grep -q "declared gates" <<<"$out" && ok "gates: without gates attach prints no gates" || no "gates absent: $out"
 out=$($DA project show widgettool 2>&1 >/dev/null); [ -z "$out" ] && ok "gates: without gates project show prints only the JSON" || no "show absent: $out"
 jq '.gates = [{name:"lint",command:"make lint",tier:"feature"},{name:"unit",command:["make","check"],tier:"feature"},{name:"pack",command:"make pack",tier:"release"}]' "$T/c/projects/widgettool.json" > "$T/g.json" && cp "$T/g.json" "$T/c/projects/widgettool.json"
@@ -59,7 +56,6 @@ jq '.gates[0].tier = "nope"' "$T/c/projects/widgettool.json" > "$T/g.json" && cp
 out=$($DA project attach "$R" 2>&1); ! grep -q "declared gates" <<<"$out" && ok "gates: gates that are not valid are not listed (validate reports them)" || no "gates invalid: $out"
 jq 'del(.gates)' "$T/c/projects/widgettool.json" > "$T/g.json" && cp "$T/g.json" "$T/c/projects/widgettool.json"
 
-# no remote, no tests: it asks instead of guessing
 N=$T/bare; git init -q -b trunk "$N"; $G -C "$N" commit -q --allow-empty -m x
 out=$($DA project attach "$N" --name plain 2>&1)
 grep -q "repo.url: the repository has no origin remote, so none is stored" <<<"$out" && grep -q "test_command: no test command was recognised" <<<"$out" && ok "what it cannot determine becomes a question" || no "questions: $out"
@@ -70,7 +66,6 @@ out=$($DA project attach "$N" --name plain --url https://github.com/acme/plain 2
 $DA project attach "$N" --name plain --url https://github.com/acme/plain --plan "$tok" --approved go >/dev/null 2>&1 && ok "--url supplies the missing remote" || no "url"
 $DA project attach "$T" >/dev/null 2>&1 && no "a directory that is not a repository was attached" || ok "a directory that is not a repository is refused"
 
-# an address that holds a sign-in: refused as origin and as --url, and the secret is in no output and in no file of qargi
 K=$T/signed; git init -q -b main "$K"; $G -C "$K" commit -q --allow-empty -m x; git -C "$K" remote add origin x
 clean() { ! grep -q s3cr3t <<<"$out" && ! grep -rqs s3cr3t "$T/c" "$T/s" "$HOME"; }
 refused() { [ $rc = 1 ] && grep -qF "[repo-url-sign-in]" <<<"$out" && ! grep -q "^plan token" <<<"$out" && clean; }
@@ -93,7 +88,7 @@ jq '.repo.url = "https://me:s3cr3t@example.net/acme/x"' "$T/c/projects/signed.js
 out=$($DA "${A[@]}" 2>&1); rc=$?; { [ $rc = 1 ] && grep -qF "[repo-url-sign-in]" <<<"$out" && ! grep -q s3cr3t <<<"$out"; } && ok "one in the stored answers is not shown either" || no "stored: rc=$rc $out"
 out=$($DA project set signed repo.url https://example.net/acme/x 2>&1); rc=$?
 { [ $rc = 0 ] && grep -q "^was: (an address with a sign-in, not shown)" <<<"$out" && clean; } && ok "and project set takes it out without printing or logging it" || no "set: rc=$rc $out; $(grep -rl s3cr3t "$T/c" "$T/s")"
-# the other verbs that store an address
+
 E=$T/entry; mkdir "$E"; plain=$(cat "$T/c/projects/signed.json")
 for u in https://me:s3cr3t@example.net/acme/x https://s3cr3t@example.net/acme/x 'https://example.net/x?private_token=s3cr3t' ssh://me:s3cr3t@example.net/x; do
   w=${u//s3cr3t/SECRET}
@@ -112,7 +107,6 @@ jq '.repo.url = "https://me:s3cr3t@example.net/acme/x"' <<<"$plain" > "$T/c/proj
 { [ $rc = 0 ] && [ "$(jq -r .repo.url "$T/c/projects/signed.json")" = https://me:s3cr3t@example.net/acme/x ]; } && ok "one stored earlier is read, and another answer is set beside it" || no "old one: rc=$rc"
 out=$($DA project set signed repo.url https://example.net/acme/x 2>&1); rc=$?; [ $rc = 0 ] && clean && ok "and the plain address replaces it" || no "replace: rc=$rc $out"
 
-# detection reads the integration branch, not the checked-out working tree
 S=$T/feat; git init -q -b master "$S"; mkdir -p "$S/.github/workflows"
 printf 'test:\n\t@true\n' > "$S/Makefile"; echo 0.1.0 > "$S/VERSION"; printf '# Changelog\n\n## [Unreleased]\n' > "$S/CHANGELOG.md"
 printf 'on: push\n' > "$S/.github/workflows/ci.yml"
@@ -129,14 +123,12 @@ git -C "$S" branch -D develop -q; out=$($DA project attach "$S" 2>&1)
 grep -q "^read from: master (the default branch master" <<<"$out" && grep -q -- "- ci:" <<<"$out" || { grep -q "CI workflows: ci.yml" <<<"$out" && grep -q "^read from: master" <<<"$out"; } && ok "without develop it falls back to the default branch" || no "fallback: $out"
 git -C "$S" branch develop master
 
-# the remote as read and the normalised url
 out=$($DA project attach "$R" 2>&1)
 grep -q "remote (origin as read): git@github.com:acme/Widget-Tool.git" <<<"$out" && grep -q "repo.url (normalised to https.*): https://github.com/acme/Widget-Tool$" <<<"$out" && ok "the origin as read and the normalised url are both printed" || no "remote: $out"
 git -C "$S" remote set-url origin https://github.com/acme/feat
 out=$($DA project attach "$S" 2>&1)
 ! grep -q "normalised" <<<"$out" && ok "no normalisation note when the origin is already the url" || no "note: $out"
 
-# answers already stored: say so, diff, list missing fields, no plan token; --force keeps what cannot be detected
 $DA project template feat | jq '.repo.url = "https://github.com/old/feat" | .repo.long_lived = ["master"] | .roles.build.model = "claude-opus-5-5" | .roles.build.effort = "low"
   | .memory = {memory_store: "memstore_keep", reference_store: "memstore_refkeep"} | .budget_cents = 900 | .cloud = {profile: "keepprof", workspace_id: "wrkspc_keep0123456789"} | .methodology = "gitflow"' > "$T/feat.json"
 $DA project init feat --answers "$T/feat.json" >/dev/null 2>&1 || no "init feat"

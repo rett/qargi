@@ -1,9 +1,5 @@
 #!/usr/bin/env python3
-"""Public campaign CLI, direct script and reviewed store in hermetic state.
-
-The store suite owns deep transaction fault injection. Here representative real
-faults verify native report transport and one-call CLI delegation.
-"""
+"""Public campaign CLI, direct script and reviewed store; transaction faults are tested in test_campaign_store.py."""
 import hermetic
 import contextlib
 import copy
@@ -24,11 +20,11 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "lib"))
-import campaign as CLI  # noqa: E402
-import campaign_doc as D  # noqa: E402
-import campaign_store as S  # noqa: E402
-from test_campaign_doc import CAMPAIGN, DIGEST, document, json_bytes, link  # noqa: E402
-from test_campaign_store import snapshot  # noqa: E402
+import campaign as CLI
+import campaign_doc as D
+import campaign_store as S
+from test_campaign_doc import CAMPAIGN, DIGEST, document, json_bytes, link
+from test_campaign_store import snapshot
 
 
 class Campaign(unittest.TestCase):
@@ -53,7 +49,7 @@ class Campaign(unittest.TestCase):
         self.env.pop("QARGI_MEMBER_RUN", None)
 
     def private_tool(self):
-        """A copy of the tool without bytecode: other test steps write the checkout's own while this one runs."""
+        """A copy of the tool without bytecode: other steps write the checkout's own while this one runs."""
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         tool = Path(temp.name) / "tool"
@@ -95,7 +91,6 @@ class Campaign(unittest.TestCase):
         normalized = D.transition(None, value, rev=1)
         self.assertTrue(all(p["qargi_project"] is None for p in normalized["participants"]))
         (self.root / "campaign.json").write_bytes(raw)
-        # Execute the literal documented shell, through the public dispatcher.
         (self.root / "bin/qargi").symlink_to(ROOT / "bin/qargi")
         result = subprocess.run(["bash", "-eu", "-c", blocks[1][1]], cwd=self.root,
                                 env=self.env, capture_output=True, text=True,
@@ -311,7 +306,6 @@ raise SystemExit(code)
         self.assertEqual(tail["revision"]["digest"], third)
         shown = self.run_cli("show", CAMPAIGN, "--revision=" + first, "--json")
         self.assertEqual((shown["revision"]["digest"], shown["selected_head"]), (first, third))
-        # A byte-valid sibling is an orphan, never committed history.
         sibling = copy.deepcopy(self.value)
         sibling["label"] = "orphan"
         record, raw = S._candidate(None, sibling)
@@ -409,8 +403,6 @@ raise SystemExit(code)
         self.assertEqual(retry["result"], "already-current")
 
     def test_unknown_publication_and_history_details_are_preserved(self):
-        # Deep ambiguous-effect injection belongs to test_campaign_store.py.
-        # These API failures isolate CLI transport without inferring success.
         error = S.Error("publication-unknown", publication="unknown", durability="unknown", stage="replace")
         with patch.object(S.Store, "commit", side_effect=error) as call:
             code, report = self.direct_main(["commit", CAMPAIGN, "--spec", str(self.spec), "--create"])
@@ -455,7 +447,7 @@ raise SystemExit(code)
         env = {k: v for k, v in self.env.items() if k not in ("QARGI_STATE", "QARGI_CONF", "QARGI_HOME")}
         pure = self.run_cli("check", "--spec", str(self.spec), "--json", env=env, native=False)
         self.assertEqual(pure.stderr, "")
-        # A backend fixture prevents access to the checkout's own dev state.
+        # the fixture keeps the checkout's own dev state out of reach
         source = r'''
 import sys
 from unittest.mock import patch

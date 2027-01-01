@@ -1,43 +1,8 @@
 #!/usr/bin/env python3
-"""The kinds of the JSON documents qargi prints for a program to read: the registry files of lib/kinds/ and the checker of a document against one.
-
-  jsonkind.py check                    every file of lib/kinds/ is a well-formed registry file, and the kinds are unique
-  jsonkind.py check FILE|-             one registry file (- reads standard input)
-  jsonkind.py validate KIND FILE|-     a document against the registry file lib/kinds/KIND.json (- reads standard input)
-  jsonkind.py manifest                 the manifest of the registry files (what lib/kinds/MANIFEST.json holds) on standard output
-  jsonkind.py manifest --check         exit 0 when lib/kinds/MANIFEST.json is what `manifest` prints now, 1 when it is not
-
-The manifest (lib/kinds/MANIFEST.json, format 1) lists each kind with its status, its schema integer, the sha256 of its registry file and, as `frozen`,
-the sha256 of each frozen copy of it (tests/fixtures/json/KIND/vN/registry.json, keyed by N), sorted by kind, so that a program that pins the sha256 of the
-manifest pins every registry file, every frozen copy and every integer at once. The live file of a kind may differ from the frozen copy of its integer in its
-envelope (a registry format that adds a key, `writes` and `forms` of format 2), and the two hashes say so. It is not a registry file: the directory check
-leaves it alone, and tests/test_json_registry.py fails when the committed file is not what `manifest` prints now.
-
-`writes` says what each form of a verb writes: an object with one entry for each string of `verbs`, either an array of {target, when} (target one of
-WRITE_TARGETS, in the order of that table, each at most once; `when` one line saying under what condition the target may be written; the list is an upper
-bound, and [] means the form writes nothing) or the string "emitter" (the string is not a form of its own: the document is printed by other verbs, and what was
-written is theirs; only for a `verbs` entry that is no command line). `forms` says how a call is mapped to its entry: {ignore: [options], precedence:
-[options]}; a consumer drops every option of `ignore` with its value, keeps of the options of `precedence` that the call carries the first one in `precedence`
-and drops the rest, and what is left is the key. A frozen copy is judged by its `document` alone (check_shape): its envelope is the format of its day.
-
-A registry file (format 2) has an envelope of qargi's own keys (registry, kind, schema, status, since, stream (stdout, stderr, or none for a
-draft that a verb reads and never prints), verbs, about, writes, forms, history) and `document`, the shape of the document in the keyword subset that lib/provider.py reads for provider definitions: type, enum,
-const, pattern, required, properties, items, additionalProperties (a shape for a map, never false) and a local $ref to $defs of the
-document. The format check adds what the subset cannot say: the type `number` does not exist (every number is an integer), a document
-names its two markers `schema` and `kind`, a field added after the pin is never required, and a reserved field may be null. The
-annotations x-text, x-since, x-when, x-reserved, x-open, x-ordered and x-bound, and description, are ignored by a tool that does not know
-them.
-
-A document is checked as the rules R-J1 to R-J6 say: one JSON object with `schema` (an integer) and `kind` (a string) equal to the
-registry's, no number but an integer within plus or minus 2^53 - 1 (a fraction, an exponent, NaN and Infinity are findings), no
-duplicate key, and the shape of `document`. The parser's hooks find what a parsed value no longer shows (a float, a non-finite constant,
-a duplicate key), so the text is parsed here and never by the caller.
-
-Each finding is a pair (rule, path) with a sentence: the rule is one of RULES, the path is JSONPath-like ($.features[0].lead). The
-command line prints one line per finding on standard error, `LABEL: RULE PATH: sentence`, at most MAX_FINDINGS.
-
-Exit status: 0 valid, 1 invalid (a finding per line on stderr), 2 usage, an unreadable input, an unknown kind or a registry file that is
-not well formed. Run as python3 -I lib/jsonkind.py, standard library only."""
+"""The kinds of the JSON documents qargi prints: the registry files of lib/kinds/ and the checker of a document against one.
+jsonkind.py check [FILE|-] | validate KIND FILE|- | manifest [--check]. Exit 0 valid, 1 invalid (findings on stderr), 2 usage, an unreadable file or, for validate, a KIND whose registry file is not well formed.
+The parser's hooks find what a parsed value no longer shows (a float, NaN, a duplicate key), so pass text, never a parsed value.
+`writes` is an upper bound per form of a verb; `forms` maps a call to its key. A frozen copy (tests/fixtures/json) is judged by its `document` alone."""
 import hashlib
 import json
 import os
@@ -51,7 +16,7 @@ MANIFEST_NAME = "MANIFEST.json"
 MANIFEST_FORMAT = 1
 MAX_INT = 2 ** 53 - 1                 # R-J5: a reader that holds numbers as 64-bit floats loses nothing
 MAX_FINDINGS = 100
-MAX_DEPTH = 64                        # nesting of a registry shape
+MAX_DEPTH = 64
 
 KIND_RE = re.compile(r"^qargi-[a-z0-9]+(-[a-z0-9]+)*$")
 VERSION_RE = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+$")
@@ -68,8 +33,7 @@ EMITTER = "emitter"
 COMMAND_LINE_RE = re.compile(r"^[a-z][a-z0-9-]*( ([a-z][a-z0-9-]*|[A-Z][A-Z0-9_]*|--[a-z][a-z0-9-]*))*$")      # a verb string that is a command line (NAME, FILE: a place for an argument)
 OPTION_RE = re.compile(r"^--[a-z][a-z0-9-]*$")
 
-# What a form of a verb may write: the closed vocabulary of the targets of `writes`, in the order a list holds them (also the table of
-# docs/reference/json-output.md). Each word says what is written; the `when` of an entry says under which condition.
+# the closed vocabulary of `writes`, in the order a list holds them; also the table of docs/reference/json-output.md
 WRITE_TARGETS = {
     "marshal-record": "$QARGI_STATE/features/PROJECT-NAME.json and its .lock (local backend)",
     "refs-cache": "the repository's local refs under refs/qargi/ that a fetch updates, and the stamp $QARGI_STATE/marshal/PROJECT.remote after a fetch that worked",
@@ -93,8 +57,6 @@ WRITE_TARGETS = {
     "lead-state-import": "the record of an import $QARGI_STATE/lead-state/import-DIGEST.json and its lock, the files of the bundle's manifest at their places below QARGI_HOME (written where none is, merged as the plan says, never over another file), the records of the releases below $QARGI_STATE/lead-state/imported/, the lines of the history this seat lacks, and the refs of repo.bundle in the repository (created, or moved forward)",
 }
 
-# Every rule a finding can name, with its sentence. The first group is the rules of a document (R-J1 to R-J6 and section 5.2 of the design),
-# the second the rules of the registry format.
 RULES = {
     "invalid-json": "the text is not JSON (or not UTF-8)",
     "truncated": "the text ends before the object closes",
@@ -173,7 +135,7 @@ RULES = {
 
 
 class Finding(tuple):
-    """(rule, path) with a sentence (message) and, from a directory check, the file (where)."""
+    """(rule, path), with message and, from a directory check, where."""
     def __new__(cls, rule, path, message, where=""):
         self = tuple.__new__(cls, (rule, path))
         self.message, self.where = message, where
@@ -187,24 +149,21 @@ class Finding(tuple):
 
 
 class RegistryError(Exception):
-    """A registry file that is not well formed: findings holds why."""
     def __init__(self, label, findings):
         Exception.__init__(self, "the registry file %s is not well formed (%s)" % (label, "; ".join("%s %s" % (f[0], f[1]) for f in findings[:3])))
         self.label, self.findings = label, findings
 
 
-# ---- the parser -----------------------------------------------------------------------------------------------------------
-
 class Flt(float):
-    """A number written with a fraction or an exponent: the parser hook for floats gives this, so the value is found where it stands."""
+    """A number with a fraction or an exponent, kept visible by the parser hook."""
 
 
 class NonFinite(str):
-    """NaN, Infinity or -Infinity: the parser hook for constants gives this."""
+    """NaN, Infinity or -Infinity, kept visible by the parser hook."""
 
 
 class Obj(dict):
-    """An object; dups holds the keys that were written more than once (the last value stays)."""
+    """dups holds the keys that were written more than once."""
     dups = ()
 
 
@@ -219,7 +178,6 @@ def _pairs(items):
 
 
 def q(v, n=60):
-    """A value for a sentence: JSON, plain ASCII, cut."""
     s = json.dumps(v if isinstance(v, (str, int, bool, type(None))) else str(v), ensure_ascii=True)
     return s if len(s) <= n else s[:n - 3] + "..."
 
@@ -229,7 +187,7 @@ def p_key(path, key):
 
 
 def parse(text):
-    """-> (value, None) or (None, Finding). text is str or bytes. The hooks: floats, constants and duplicate keys stay visible in the value."""
+    """(value, None) or (None, Finding)"""
     if isinstance(text, (bytes, bytearray)):
         try:
             text = bytes(text).decode("utf-8")
@@ -252,7 +210,6 @@ def parse(text):
 
 
 def scan(v, path, out):
-    """The findings the hooks make possible: a float, a non-finite constant, an integer out of range, a duplicate key, anywhere in the value."""
     if isinstance(v, Obj):
         for k in v.dups:
             out.append(Finding("duplicate-key", p_key(path, k), "the key %s is written twice" % q(k)))
@@ -270,7 +227,7 @@ def scan(v, path, out):
 
 
 def checked_parse(text):
-    """-> (value, findings): the parse and the scan of the hooks."""
+    """(value, findings)"""
     v, f = parse(text)
     if f:
         return None, [f]
@@ -281,8 +238,6 @@ def checked_parse(text):
         out.append(Finding("too-deep", "$", "the document is nested too deeply"))
     return v, out
 
-
-# ---- the registry format --------------------------------------------------------------------------------------------------
 
 def is_int(v):
     return isinstance(v, int) and not isinstance(v, bool)
@@ -321,9 +276,7 @@ _PATTERNS = {}
 
 
 def pattern_matches(pattern, value):
-    """True when the pattern of a registry file matches the string as JSON Schema reads a pattern (ECMA-262, unanchored, no multiline): a `$`
-    outside a character class ends the string itself. Python's `$` also matches before a final newline, so each such `$` is read as `\\Z`, and
-    "a\\n" never matches ^a$."""
+    """As ECMA-262: Python's `$` also matches before a final newline, so each `$` outside a character class is read as the end of the string."""
     rx = _PATTERNS.get(pattern)
     if rx is None:
         out, i, cls = [], 0, False
@@ -354,12 +307,10 @@ def same(a, b):
 
 
 def line_text(v):
-    """One non-empty line of text, with nothing around it."""
     return isinstance(v, str) and bool(v.strip()) and v == v.strip() and "\n" not in v
 
 
 class Format:
-    """The format check of one registry file."""
     def __init__(self, reg):
         self.reg, self.out = reg, []
         self.defs = set()
@@ -408,7 +359,6 @@ class Format:
         return self.out
 
     def writes(self, reg):
-        """`writes` (one entry for each string of `verbs`) and `forms` (how a call maps to its key)."""
         verbs = reg.get("verbs") if isinstance(reg.get("verbs"), list) and all(isinstance(x, str) for x in reg.get("verbs")) else None
         forms = self.forms(reg)
         if "writes" not in reg:
@@ -448,7 +398,7 @@ class Format:
                 self.key_form(key, here, forms)
 
     def forms(self, reg):
-        """The shape of `forms`: -> (ignore, precedence) when it is {ignore: [options], precedence: [options]}, else None (a finding says why)."""
+        """(ignore, precedence), or None after a finding."""
         if "forms" not in reg:
             return None
         f = reg["forms"]
@@ -460,8 +410,7 @@ class Format:
         return f["ignore"], f["precedence"]
 
     def key_form(self, key, here, forms):
-        """A key of `writes` that is a command line is its own normal form: it carries no option of `ignore`, at most one of `precedence`, and no other option
-        than --json, which every call of a form of a document carries."""
+        """A command line in `writes` is its own normal form."""
         ignore, precedence = forms
         opts = [t for t in key.split() if t.startswith("--") and t != "--json"]
         bad = [o for o in opts if o in ignore]
@@ -647,14 +596,11 @@ class Format:
 
 
 def check_registry(reg):
-    """The findings of the format check of a parsed registry file (an empty list: well formed)."""
     return Format(reg).run()
 
 
 def check_shape(reg):
-    """The findings for `kind`, `schema`, `since` and `document` of a parsed registry file, and for nothing else: the check of a frozen copy
-    (tests/fixtures/json/KIND/vN/registry.json), which is judged by its document alone because its envelope is the registry format of the day it was
-    frozen. validate_doc and the rest of the document check read only these keys."""
+    """For a frozen copy: its envelope is the registry format of the day it was frozen."""
     f = Format(reg)
     if not isinstance(reg, dict):
         f.add("registry-not-object", "$", "a registry file is one JSON object")
@@ -676,7 +622,7 @@ def check_shape(reg):
 
 
 def load_shape(path):
-    """-> (registry, findings): a frozen copy read, parsed with the hooks of the parser and checked by its document alone (check_shape)."""
+    """(registry, findings) of a frozen copy."""
     try:
         with open(path, "rb") as f:
             raw = f.read()
@@ -690,7 +636,7 @@ def load_shape(path):
 
 
 def load_registry(path):
-    """-> (registry, findings): the file read, parsed with the hooks of the parser and format-checked."""
+    """(registry, findings)"""
     try:
         with open(path, "rb") as f:
             raw = f.read()
@@ -708,7 +654,6 @@ def check_text(raw):
 
 
 def check_dir(d=KINDS_DIR):
-    """-> findings of every file of d, each with where set, and of the set: one kind per file, named after it."""
     out = []
     try:
         names = sorted(os.listdir(d))
@@ -719,7 +664,7 @@ def check_dir(d=KINDS_DIR):
     kinds = {}
     for n in names:
         p = os.path.join(d, n)
-        if n == MANIFEST_NAME and not os.path.islink(p) and os.path.isfile(p):      # the manifest of the registry files, no registry file itself
+        if n == MANIFEST_NAME and not os.path.islink(p) and os.path.isfile(p):      # no registry file itself
             continue
         if not n.endswith(".json") or n.startswith(".") or os.path.islink(p) or not os.path.isfile(p):
             out.append(Finding("directory-entry", "$", "%s is not a plain .json file" % q(n), n))
@@ -745,12 +690,10 @@ def check_dir(d=KINDS_DIR):
 
 
 def fixtures_dir(d=KINDS_DIR):
-    """tests/fixtures/json of the checkout that holds the registry directory d (lib/kinds): where the frozen copies of the registry files are."""
     return os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(d))), "tests", "fixtures", "json")
 
 
 def frozen_hashes(kind, d=KINDS_DIR):
-    """{"N": sha256 of the bytes of KIND/vN/registry.json} of the frozen copies of a kind, N ascending as a number; {} for a kind with none (a draft)."""
     base = os.path.join(fixtures_dir(d), kind)
     try:
         versions = sorted((int(m.group(1)), n) for n in os.listdir(base) for m in [re.match(r"^v([0-9]+)$", n)] if m)
@@ -767,9 +710,7 @@ def frozen_hashes(kind, d=KINDS_DIR):
 
 
 def frozen_missing(d=KINDS_DIR):
-    """The findings for each pinned kind of d whose frozen copy of its live integer is not where the fixtures belong (tests/fixtures/json/KIND/vN/registry.json next to
-    lib/kinds): the manifest of such a tree would say `frozen: {}` for a pinned kind and `manifest --check` would call the committed file different with no reason, as
-    in an install made with `install.sh --copy`, which leaves tests/ out. [] when every pinned kind has it."""
+    """An install made with `install.sh --copy` has no tests/: without this finding `manifest --check` would call the committed file different with no reason."""
     out = []
     for kind in kind_names(d):
         try:
@@ -784,9 +725,7 @@ def frozen_missing(d=KINDS_DIR):
 
 
 def manifest(d=KINDS_DIR):
-    """-> (text, findings): the manifest of the registry files of d as the file lib/kinds/MANIFEST.json holds it (text is None when a registry file is
-    not well formed or d holds none: the findings say which). One entry for each kind, sorted by kind: {kind, status, schema, sha256 of the file's bytes,
-    frozen: {N: sha256 of the frozen copy of integer N}}."""
+    """(text, findings); text is None when a registry file is not well formed or there is none."""
     fs = check_dir(d)
     if fs:
         return None, fs
@@ -800,7 +739,7 @@ def manifest(d=KINDS_DIR):
 
 
 def manifest_digest(d=KINDS_DIR):
-    """The sha256 of the committed manifest file of d, or None when there is none: the value a consumer pins."""
+    """The value a consumer pins; None when there is no manifest."""
     try:
         with open(os.path.join(d, MANIFEST_NAME), "rb") as f:
             return hashlib.sha256(f.read()).hexdigest()
@@ -819,8 +758,6 @@ def registry_path(kind, d=KINDS_DIR):
     return os.path.join(d, kind + ".json")
 
 
-# ---- a document against a kind --------------------------------------------------------------------------------------------
-
 def resolve(node, defs):
     while isinstance(node, dict) and "$ref" in node:
         node = defs[REF_RE.match(node["$ref"]).group(1)]
@@ -828,7 +765,7 @@ def resolve(node, defs):
 
 
 def walk(v, node, defs, path, out, top=False):
-    """The findings of v against the shape node. Values the scan already named (a float, a constant) are not named again."""
+    """Values the scan already named are not named again."""
     if isinstance(v, (Flt, NonFinite)):
         return
     node = resolve(node, defs)
@@ -872,7 +809,7 @@ def walk(v, node, defs, path, out, top=False):
 
 
 def markers(doc, reg, out):
-    """R-J1: `schema` and `kind` of the document are the registry's."""
+    """R-J1"""
     if "schema" not in doc:
         out.append(Finding("schema-missing", "$.schema", "the document has no `schema`"))
     else:
@@ -894,7 +831,6 @@ def markers(doc, reg, out):
 
 
 def validate_doc(reg, text):
-    """The findings of the document text against the parsed, well-formed registry reg (an empty list: valid)."""
     doc, out = checked_parse(text)
     if doc is None and out:
         return out
@@ -908,16 +844,13 @@ def validate_doc(reg, text):
     return out
 
 
+# Raises RegistryError for a registry file that is not well formed. A writer calls this before it prints (R-J9).
 def validate(kind_file, text):
-    """The findings of the document text (str or bytes) against the registry file kind_file: [] when it is valid. A registry file that is not
-    well formed raises RegistryError. This is what a writer calls before it prints (R-J9)."""
     reg, fs = load_registry(kind_file)
     if reg is None:
         raise RegistryError(kind_file, fs)
     return validate_doc(reg, text)
 
-
-# ---- the command line -----------------------------------------------------------------------------------------------------
 
 USAGE = "usage: jsonkind.py check | check FILE|- | validate KIND FILE|- | manifest [--check]"
 

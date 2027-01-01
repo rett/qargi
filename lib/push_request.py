@@ -28,7 +28,7 @@ RAW = dict(os.environ, GIT_NO_REPLACE_OBJECTS="1", GIT_GRAFT_FILE="/dev/null", G
 
 
 class Refused(Exception):
-    """code of lib/refusals.json, the text for its more: line, its fields."""
+    """CODE of lib/refusals.json, MORE the text for its more: line, FIELDS its fields."""
     def __init__(self, code, more="", **fields):
         super().__init__(code)
         self.code, self.more, self.fields = code, more, fields
@@ -44,15 +44,12 @@ def contract():
 
 
 def show(value, most=300):
-    """VALUE, which came from outside, on one line of printable ASCII."""
+    """A value from outside, as one line of printable ASCII."""
     text = json.dumps(value, ensure_ascii=True)
     return text if len(text) <= most else text[:most] + "... (%d characters)" % len(text)
 
 
-# ---- the answer push_request of the project
-
 def config_problems(doc):
-    """What is wrong with push_request in DOC; [] when it is absent or right."""
     pr, repo = doc.get("push_request"), doc.get("repo") if isinstance(doc.get("repo"), dict) else {}
     if pr is None:
         return []
@@ -87,7 +84,6 @@ def config_problems(doc):
 
 
 def clashes(doc, state):
-    """What contradicts push_request in the answers DOC and in the marshal switch of the project below STATE, as (cause, text)."""
     if doc.get("push_request") is None:
         return []
     out = []
@@ -106,15 +102,13 @@ def clashes(doc, state):
 
 
 def owner_specs(entry):
-    """The git pathspecs of an entry of owner_first (docs/flow/push-requests.md, Set up), [] when it is none."""
+    """The git pathspecs of ENTRY of owner_first (docs/flow/push-requests.md, Set up); [] when it is none."""
     path = entry.removeprefix("/").removesuffix("/")
     if not entry.isprintable() or set(path.split("/")) & {"", ".", ".."} or re.search(r"\\|\*\*|^!|\[[^]]*$", entry):
         return []
     at = path if "/" in entry.removesuffix("/") else "**/" + path
     return [":(top,glob)" + at, ":(top,glob)%s/**" % at]
 
-
-# ---- git
 
 def git(ctx, *args, data=None, ok=(0,)):
     r = subprocess.run(["git", "-C", ctx["repo"]] + list(args), input=data, capture_output=True, env=RAW)
@@ -139,7 +133,7 @@ def is_ancestor(ctx, a, b):
 
 
 def commit_of(ctx, sha):
-    """(tree, [parents], the whole object) of the commit SHA as it is stored."""
+    """(tree, [parents], the whole object as stored)."""
     raw = git(ctx, "cat-file", "commit", sha)
     head = [line.split(b" ") for line in raw.partition(b"\n\n")[0].split(b"\n")]
     return head[0][1].decode(), [w[1].decode() for w in head if w[0] == b"parent"], raw
@@ -148,8 +142,6 @@ def commit_of(ctx, sha):
 def shape(cause, more, **fields):
     return Refused("push-request-shape", more, cause=cause, **fields)
 
-
-# ---- what is kept: STATE/push-requests/PROJECT/NONCE.json (the bytes that were sent), NONCE.review.md, NONCE.state.json
 
 def put(path, data):
     tmp = "%s.%d.tmp" % (path, os.getpid())
@@ -173,7 +165,7 @@ def slurp(path):
 
 
 def kept(ctx):
-    """Every request that was made, the oldest first. One whose bytes are not those that were written is refused: it cannot be sent again."""
+    """The oldest first. A request whose bytes are not those that were written is refused: it cannot be sent again."""
     out = []
     for name in sorted(os.listdir(ctx["dir"])) if os.path.isdir(ctx["dir"]) else []:
         nonce = name[:-len(".json")]
@@ -192,8 +184,6 @@ def kept(ctx):
         out.append({"nonce": nonce, "req": req, "data": data, "review": review, "state": state, "seq": int(state["seq"])})
     return sorted(out, key=lambda r: (r["seq"], r["nonce"]))
 
-
-# ---- the mailbox
 
 def no_doubles(pairs):
     d = dict(pairs)
@@ -221,7 +211,7 @@ def depth(text):
 
 
 def read_answer(dirfd, name, nonce, form, mark):
-    """The object in the answer file NAME, or a ValueError; MARK gets a digest of what was read."""
+    """ValueError for a file that is not as the form says; MARK gets a digest of what was read."""
     most, keys = form["answer_max"], form["answer_keys"]
     try:
         fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, dir_fd=dirfd)
@@ -293,7 +283,7 @@ def number(name):
 
 
 def content(name):
-    """The key NAME of a file that could not be used, without its number."""
+    """NAME without its number: the same content under another number is one file."""
     m = re.fullmatch(r"[0-9]+-(\S+\.txt [0-9a-f]{12})", name)
     return m.group(1) if m else name
 
@@ -344,8 +334,8 @@ def is_note(ctx, doc):
 
 
 def agrees(ctx, rec, doc):
-    """Is DOC about the branch and the commit of the request it names? Only a word that settles nothing well may leave them out. A note is about the merged
-    feature branch and its head, and belongs to the request of develop alone."""
+    """Is DOC about the branch and the commit of the request it names? Only a word whose state is refused, wait or look may leave them out. A note is about the
+    merged feature branch and its head, and belongs to the request of develop alone."""
     req, said = rec["req"], (doc.get("branch"), doc.get("new"))
     if is_note(ctx, doc):
         return req["branch"] == "develop" and said == (req["feature"], req["head"])
@@ -356,12 +346,12 @@ def agrees(ctx, rec, doc):
 
 
 def said_of(ctx, rec):
-    """The names of the answers to REC, the oldest first, without the notes, which settle nothing."""
+    """The oldest first, without the notes, which settle nothing."""
     return sorted((n for n, d in rec["state"]["answers"].items() if not is_note(ctx, d)), key=lambda n: (number(n), n))
 
 
 def torn(ctx, rec):
-    """The names of the answers to REC that share their number with an answer that says something else: nothing tells which of them came last."""
+    """The answers to REC that share their number with one that says something else: nothing tells which came last."""
     groups = {}
     for n in said_of(ctx, rec):
         groups.setdefault(number(n), []).append(n)
@@ -370,8 +360,8 @@ def torn(ctx, rec):
 
 
 def proofs(ctx, rec):
-    """{file name: what the answer to REC proves}: push (origin holds the commit), pass, failure, open (a run without a result) or None. No reader judges that by itself. A look by a
-    person changes nothing here, and of an answer that another contradicts only what speaks against a pass stays."""
+    """{file name: push (origin holds the commit), pass, failure, open (a run without a result) or None}. That a person looked changes nothing here. Of answers that
+    contradict each other only what speaks against a pass stays."""
     split, out = torn(ctx, rec), {}
     for n in said_of(ctx, rec):
         rule = rule_of(ctx, rec["state"]["answers"][n], rec["req"]["new"]) or {"state": "look"}
@@ -386,8 +376,8 @@ def after_failure(ctx, branch):
 
 
 def judge(ctx, rec):
-    """What the answers to REC say: state, word, meaning, next, file, repeat (what a further call for the commit may send), look (the files a person has to look at first) and
-    open (its last answer may still change outside, though a failed run lets nothing be sent here)."""
+    """What the answers to REC say. repeat: what a further call for the commit may send. look: the files a person has to look at first. open: the last answer may
+    still change outside, though a failed run lets nothing be sent here."""
     j = last_word(ctx, rec)
     ended = rec["state"].get("ended")
     if ended:
@@ -440,7 +430,8 @@ def hold(ctx, recs):
 
 
 def runs_of(ctx, recs, new):
-    """What the answers to every request of the commit NEW prove about its run, the oldest first; a failure comes last whatever its number, and of those with one number a pass comes first: neither is lifted."""
+    """What the answers to every request of NEW prove about its run, the oldest first. A failure comes last whatever its number, and of those with one number a pass
+    comes first: a pass lifts neither."""
     found = [(number(n), p) for r in recs if r["req"]["new"] == new for n, p in proofs(ctx, r).items() if p in ("pass", "failure", "open")]
     return [p for _, p in sorted(found, key=lambda f: (f[1] == "failure", f[0], f[1] != "pass"))]
 
@@ -449,15 +440,14 @@ def run_passed(ctx, recs, branch, new):
     return runs_of(ctx, recs, new)[-1:] == ["pass"] and any((r["req"]["branch"], r["req"]["new"]) == (branch, new) for r in recs)
 
 
-# ---- a new request
-
 def held(ctx, rec):
     return "push" in proofs(ctx, rec).values() or rec["state"].get("ended") == "has"
 
 
 def origin_has(ctx, recs, branch, new):
-    """The commits that origin is known to have had at BRANCH: where refs/remotes/origin/ stands, and what an answer to a request made here says is there. A commit that an answer
-    merely names is none: the scan of what is sent starts at these. NEW, the commit to request, says nothing about what was there before it."""
+    """The commits that origin is known to have had at BRANCH: refs/remotes/origin/, and what an answer to a request made here, or the person
+    who ended one, says is there, not one it only names.
+    The scan of what is sent starts at these. Without NEW, the commit to request."""
     found = {r["req"]["new"] for r in recs if r["req"]["branch"] == branch and held(ctx, r)} | {tip(ctx, "refs/remotes/origin/" + branch)}
     for s in found - {None, new}:
         if not is_commit(ctx, s):
@@ -497,7 +487,7 @@ SUBMODULES_TOO = "--ignore-submodules=none"   # .gitmodules can hide one
 
 
 def changed_by(ctx, c, *paths):
-    """What the commit C changes against every parent, as {(mode, blob, path)}, the blob all zeros for a path taken out; the rest of a merge came with a parent."""
+    """What C changes against every parent, as {(mode, blob, path)}, the blob all zeros for a path taken out; the rest of a merge came with a parent."""
     parents, sets = commit_of(ctx, c)[1], []
     for p in parents or [None]:
         f = git(ctx, "diff-tree", "-r", "-z", "--raw", "--no-renames", "--no-abbrev", SUBMODULES_TOO, *([p, c] if p else ["--root", "--no-commit-id", c]), "--", *paths).split(b"\0")
@@ -541,7 +531,6 @@ def screen(ctx, new, without):
 
 
 def touching(ctx, new, without, paths):
-    """[(commit, [(blob, path)])] of the commits to send that change one of PATHS."""
     out = []
     for c in git(ctx, "rev-list", "--full-history", new, "--not", *without, "--", *paths).decode().split():
         names = sorted((b, n) for _, b, n in changed_by(ctx, c, *paths))
@@ -669,7 +658,6 @@ def develop(ctx, recs, new):
 
 
 def request_branch(ctx):
-    """The commit the request branch is at, or None; refused when it is no branch of requests or is checked out."""
     ref = "refs/heads/" + ctx["branch"]
     if ("branch " + ref).encode() in git(ctx, "worktree", "list", "--porcelain").splitlines():
         raise Refused("push-request-branch", "%s is checked out in a work tree: leave it there, nothing works on it" % ctx["branch"], branch=ctx["branch"])
@@ -708,7 +696,6 @@ def plan(ctx, kind):
 
 
 def waiting(ctx, recs, same=None):
-    """Refuse while a request other than SAME has no answer."""
     for r in recs:
         if r is not same and not said_of(ctx, r) and not r["state"]["closed"]:
             way = "looked %s --commit %s closes it, as its run failed" % (r["req"]["branch"], r["req"]["new"]) if r["req"]["new"] in ctx["failed"] else "%s --commit %s sends it again" % (verb_line(r), r["req"]["new"])
@@ -795,8 +782,6 @@ def journal(ctx, done):
         save(ctx, rec)
     return {"moves": moves}
 
-
-# ---- the answers
 
 def pick(ctx, recs):
     """The request the call names: of a branch and a commit, else the newest. One that waits for a person comes first: it holds back every other."""

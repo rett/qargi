@@ -1,77 +1,36 @@
 #!/usr/bin/env python3
 """qargi discover: find, recommend and install tools for the roles of a project.
 
-  discover.py sources
-  discover.py search QUERY [--kind K] [--role R] [--online [--dry-run]]
-  discover.py recommend [PROJECT] [--role R]
-  discover.py show ID [--online [--dry-run]]
-  discover.py install ID [--scope S] [--project P] [--role R] [--compatible LIST] [--capability CAP] [--research DIGEST|none] [--online]
-                      [--dry-run]
-  discover.py research ID [--online [--refresh | --dry-run]] [--quotes]
-
-A tool is a skill, an MCP server, a package for the sandbox or a built-in tool of the agent. The catalog
-(catalog/tools.json, reviewed with the repository) is searched first, then the local library, then, with
---online, the registries and skills indexes catalog/sources.json lists. Installing never skips a gate: a skill
-goes through `qargi skill import` (the review, then your approval of exactly that content), is linked at the
-scope you choose, and may be applied to existing cloud agents (`qargi packs apply`, again with its plan shown
-first). Nothing found online is installed on trust.
-
-The network: every request goes through lib/research_fetch.py (its own client, the hosts of catalog/sources.json at every hop, public
-addresses only, the budget, the fetch log), by the run of lib/research.py, which parses each page into typed values and keeps them in
-STATE/research/cache/; no URL or host is written here. A verb reaches it only with --online: an online ID (SOURCE:NAME of a registry or a
-skills index of catalog/sources.json) is shown, and install --dry-run plans it, from that local cache without --online, else
-research-online-needed (exit 1); install of an online ID needs --online, and so does install of a skill whose source is a repository
-URL, whatever its ID (the import fetches it; a local directory needs none). --dry-run with --online prints the URLs that would be requested
-and fetches nothing. An online call writes a `research` line in the audit log before its first request and one when it ends (the request
-count). The text a source wrote (a description) is never printed: research ID is the research of one entry by lib/research.py (its
-signals, flags and text classes in a stored report; --quotes writes the text to a private file for the owner and prints its path). In a
-member run, install, research and any verb given --online refuse (member-lead-verb, exit 2) before anything is read or requested.
-
-install --research DIGEST selects a stored research report for the import: it must describe the entry (an online entry: its source and
-name; another entry: the pack name and, where both give one, the repository of a skill or the origin of a server), else
-research-entry-mismatch before anything is planned or written; the import gets it (--research), which checks it again and binds it into
-the plan. --research none says that no report goes with it.
-
-install --capability CAP (an id of qargi capability list, as qargi capability decide --action install prints it) goes with the import:
-a skill's import gets it and writes it into its audit line, where qargi capability close finds the pack; an MCP server's draft prints it in
-the tool import command. A package or an agent tool has no import (capability close reads the project answers and the member files), so
-there it is refused (exit 2), as is an id of another form, before anything is asked or written.
-
-Every pack declares the providers that can use it (compatible_providers: runtime names, family names, or "any"). A catalog entry may
-say so (its compatible_providers); install takes it from there, from --compatible LIST, or asks. recommend leaves out, with a note, an
-entry whose declaration the project's provider is not on, and install refuses it for a project it does not fit.
-
-Code that runs main() in process may pass transport (the tests: a fake that logs every request); the command line takes none.
-"""
+The network is reached only with --online and only through lib/research_fetch.py, but for the import of a skill; nothing found online is
+installed on trust: a skill goes through `qargi skill import` with its review and approval. The description a source gives is never printed. transport
+is for code that runs main() in process."""
 import errno, getpass, glob, json, os, re, shlex, shutil, stat, subprocess, sys, tempfile, time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import paths as P  # noqa: E402  where the data lives
-import packs_compat as C  # noqa: E402  whether a project's provider can use a pack
-import linker  # noqa: E402  renameat2, the rename that does not replace
-import packs_render as PR  # noqa: E402  the checked writer (write_whole)
-import procenv as PE  # noqa: E402  the time stamp
-import jsonplan as J  # noqa: E402  the token of a plan: the structured result of a pack verb, or a final token line
-import research as R  # noqa: E402  the sources' run: pages parsed into typed values, the cache
-import research_fetch as RF  # noqa: E402  the one fetcher: catalog/sources.json, the grant, the state places
-import packs_origin as PO  # noqa: E402  the member test (require_lead) and the refusal of a rule
-import refusal  # noqa: E402
-from procenv import die  # noqa: E402
+import paths as P
+import packs_compat as C
+import linker
+import packs_render as PR
+import procenv as PE
+import jsonplan as J
+import research as R
+import research_fetch as RF
+import packs_origin as PO
+import refusal
+from procenv import die
 
-CAP_RE = re.compile(r"cap-[0-9a-f]{8}\Z")   # the id of a capability (lib/capability.py, which imports this module, has the same form)
+CAP_RE = re.compile(r"cap-[0-9a-f]{8}\Z")   # the form lib/capability.py has too, which imports this module
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 CATALOG = os.environ.get("QARGI_CATALOG") or os.path.join(ROOT, "catalog", "tools.json")
 CONF = P.conf()
 STATE = P.state()
-MEMBERS = os.path.join(CONF, "agents.json")   # the members you named (qargi agent add)
+MEMBERS = os.path.join(CONF, "agents.json")
 
 
 def agent_files(role=None, project=None, every=False):
-    """The definitions of the members a tool reaches: the members of one project, or of every project, that serve one role, or all of them.
-    Those whose file is there; with every, each registered member's recorded file, "" for one that records none (a file that is not there
-    is missing evidence for a check of what every member has)."""
+    """every: each registered member's recorded file, "" for one that records none: a missing file is missing evidence."""
     try:
         with open(MEMBERS) as f:
             projects = (json.load(f).get("projects") or {})
@@ -96,8 +55,7 @@ def tools_line(path):
 
 
 def write_or_die(path, data, edited=()):
-    """Write data (bytes, or text as UTF-8) to path whole (a symbolic link is followed), or stop with the reason: path is then as it was. edited:
-    the files this install changed before it, which the message names."""
+    """path is whole or as it was. edited: the files this install changed before it, which the message names."""
     try:
         PR.write_whole(os.path.realpath(path), data)
     except OSError as e:
@@ -110,12 +68,11 @@ def draft_refused(path, command):
 
 
 def kept_draft(path, draft, command):
-    """True when the draft discover writes (draft, text) is at path already: nothing is written then. False when nothing is there. Anything else
-    (a draft edited by hand since discover wrote it, or another file) stops the install, naming path, and is left as it is."""
+    """False when nothing is there; anything but discover's own draft stops the install and is left as it is."""
     if not os.path.lexists(path):
         return False
     same = False
-    if os.path.isfile(path):   # a regular file (a link to one is followed, as the write follows it): a pipe or a directory is never read
+    if os.path.isfile(path):   # a pipe or a directory is never read
         try:
             with open(path, "rb") as f:
                 same = f.read(len(draft.encode("utf-8")) + 1) == draft.encode("utf-8")
@@ -126,14 +83,12 @@ def kept_draft(path, draft, command):
     return True
 
 
-AT_FDCWD = -100   # renameat2's "relative to the current directory" (the paths given to it are absolute)
-UNSUPPORTED = (errno.EPERM, errno.EOPNOTSUPP, errno.EINVAL, errno.ENOSYS)   # a file system without the call (exFAT, FAT and some FUSE or network
-#                                                                            mounts refuse a hard link with EPERM), not a refusal of this write
+AT_FDCWD = -100   # renameat2: relative to the current directory
+UNSUPPORTED = (errno.EPERM, errno.EOPNOTSUPP, errno.EINVAL, errno.ENOSYS)   # a file system without the call (exFAT, FAT, some FUSE and network mounts), not a refusal of this write
 
 
 def create_new(path, data):
-    """Create path, which must not exist (O_CREAT|O_EXCL never follows a link and fails when anything is there), and write and sync data (bytes)
-    into it. A write that fails removes the file it created (if it is still the one at path) and raises."""
+    """Create path, which must not exist (O_EXCL never follows a link). A failed write removes only the file it created."""
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_CLOEXEC, 0o666)
     try:
         view = memoryview(data)
@@ -152,14 +107,8 @@ def create_new(path, data):
 
 
 def publish_new_draft(path, draft, command):
-    """Write the draft (text) where nothing is: a temporary file .qargi-*.tmp beside path, written, flushed and synced (the mode open would give a new
-    file), then published at path in a way that fails when something is there by then (a draft an editor saved meanwhile stays and stops the
-    install, named), the first of these the file system supports:
-      - renamed to path with renameat2(RENAME_NOREPLACE): atomic, path is the whole draft or nothing;
-      - linked to path (os.link): atomic too;
-      - (no hard links and no such rename, as on exFAT) path created with O_CREAT|O_EXCL and the draft written into it: it still never
-        replaces anything, but it is not atomic: until the write is done path holds part of the draft (a write that fails removes it).
-    The temporary name is removed whatever happens. A write that fails stops the install with the reason, and path is as it was."""
+    """Publish the draft without ever replacing a file: renameat2(RENAME_NOREPLACE), else a hard link, else O_EXCL, which is not atomic: until the write is
+done path holds part of the draft."""
     path = os.path.abspath(path)
     data = draft.encode("utf-8")
     tmp = None
@@ -173,7 +122,7 @@ def publish_new_draft(path, draft, command):
             fh.flush()
             os.fsync(fh.fileno())
         try:
-            renamed = linker.renameat2(AT_FDCWD, tmp, path, 1)   # 1: RENAME_NOREPLACE
+            renamed = linker.renameat2(AT_FDCWD, tmp, path, 1)   # RENAME_NOREPLACE
         except OSError as e:
             if e.errno not in UNSUPPORTED:
                 raise
@@ -206,8 +155,8 @@ TTY_OUT = os.environ.get("QARGI_TTY_OUT", "/dev/tty")
 KINDS = ("skill", "mcp", "package", "agent-tool")
 LEVELS = {"necessary": 3, "recommended": 2, "optional": 1}
 SCOPES = ("user", "user-role", "project", "project-role")
-SEARCH_TERMS_MAX = 5           # the terms one online search sends to a source that searches by term (one request each)
-SEARCH_ROWS = 40               # the entries a search shows, best first
+SEARCH_TERMS_MAX = 5           # one request each at every source
+SEARCH_ROWS = 40
 ONLINE_SUMMARY = "found online, not reviewed by qargi (its own description is not shown)"
 
 
@@ -216,7 +165,6 @@ def F(name):
 
 
 def value_of(args, i, verb):
-    """The value of the option args[i]: a usage error (exit 2) when the option is the last word and has none."""
     if i + 1 >= len(args):
         die("%s needs a value (qargi help %s)" % (args[i], verb), 2)
     return args[i + 1]
@@ -230,7 +178,6 @@ def jload(path, default):
         return default
 
 
-# --- terminal ------------------------------------------------------------------------------------------------------
 _t = None
 
 
@@ -273,7 +220,6 @@ def choose(prompt, options, default):
     return got
 
 
-# --- catalog and sources -------------------------------------------------------------------------------------------
 def load_catalog():
     data = jload(CATALOG, None)
     if data is None:
@@ -292,9 +238,7 @@ SUMMARY_MAX = 140
 
 
 def skill_description(path):
-    """The description of the skill at path, read by the strict reader (lib/skill_meta.py), folded onto one line, control and bidi
-    characters written out, at most SUMMARY_MAX characters; None when SKILL.md is not a regular file, not UTF-8 or its description does not
-    read."""
+    """One line, control and bidi characters written out; None when SKILL.md does not read."""
     import skill_meta as SM
     try:
         fd = os.open(os.path.join(path, "SKILL.md"), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
@@ -321,7 +265,6 @@ def skill_description(path):
 
 
 def library_entries():
-    """The packs of the library: a skill with its name and the description of its front matter (lib/skill_meta.py), a tool by its name."""
     out = []
     base = os.path.join(CONF, "packs")
     for p in sorted(glob.glob(os.path.join(glob.escape(base), "skills", "*"))):
@@ -336,9 +279,7 @@ def library_entries():
     return out
 
 
-# --- the sources and the network (catalog/sources.json, lib/research.py, lib/research_fetch.py) ------------------------------------
 def load_sources():
-    """(sources {id: source}, issue terms) of catalog/sources.json; a file that is not of its form stops the verb."""
     try:
         return RF.load_sources()
     except RF.SourcesError as e:
@@ -346,13 +287,11 @@ def load_sources():
 
 
 def entry_sources(srcs):
-    """The ids of the sources whose entries discover lists: a registry or a skills index."""
     return [sid for sid, s in srcs.items() if s["kind"] in R.ENTRY_KINDS]
 
 
 def online_id(ident, srcs):
-    """(source, name) of an online ID (SOURCE:NAME, a registry or a skills index of catalog/sources.json), None for any other ID. An ID of
-    such a source whose name is not of the form is a usage error."""
+    """(source, name), or None for any other ID; a malformed name of a known source is a usage error."""
     m = R.ID_RE.fullmatch(ident or "")
     if not m or m.group(1) not in srcs or srcs[m.group(1)]["kind"] not in R.ENTRY_KINDS:
         return None
@@ -363,18 +302,15 @@ def online_id(ident, srcs):
 
 
 def slug(name):
-    """The pack name an entry is installed under: lower-case letters, digits and hyphens, at most 40 (research.pack_slug)."""
     return R.pack_slug(name)
 
 
 def index_path(src, name):
-    """The path of an entry of a skills index in its repository (research.index_path: the import's gate binds a report to it too)."""
     return R.index_path(src, name)
 
 
 def typed_entry(ent):
-    """The values of an entry a parser kept (a page just fetched, or the cache, a file of the state), each checked again against its
-    pattern: a value that is not of its form is None. None when the name is not of its form."""
+    """Every value is checked again: a page or the cache may hold anything."""
     if not isinstance(ent, dict) or not isinstance(ent.get("name"), str) or not RF.PLACEHOLDERS["name"].fullmatch(ent["name"]):
         return None
     return {"name": ent["name"], "version": R.ident_ok(ent.get("version"), R.VERSION_RE),
@@ -383,7 +319,7 @@ def typed_entry(ent):
 
 
 def entry_of(sid, src, ent, fetched=None, term=None):
-    """The discover entry of a typed entry of the source sid. The text the source wrote about it is not kept: the summary is fixed."""
+    """The source's own text is not kept: the summary is fixed."""
     name = ent["name"]
     e = {"id": "%s:%s" % (sid, name), "kind": "mcp" if src.get("entry_kind") == "mcp" else "skill", "name": name, "summary": ONLINE_SUMMARY,
          "tags": [term] if term else [], "roles": {}, "stack": [], "source": sid, "online": True}
@@ -403,8 +339,7 @@ def entry_of(sid, src, ent, fetched=None, term=None):
 
 
 def refuse(code, pairs):
-    """Print the refusal of a rule of the network boundary and return its exit status. A literal refusal.refuse("CODE", ...) for each code
-    (the catalogue's lint reads them)."""
+    """One literal refusal.refuse("CODE", ...) per code: the catalogue's lint reads them."""
     if code == "research-online-needed":
         return refusal.refuse("research-online-needed", pairs)
     if code == "research-host-not-listed":
@@ -421,21 +356,16 @@ def refuse(code, pairs):
 
 
 class Online:
-    """One online operation of a discover verb. The grant first (lib/research_fetch.py online_grant: the member test, then the audit line
-    `research DETAIL start`), the research state checked, then each page through the run of lib/research.py (the hosts of the source at
-    every hop, public addresses, the budget, the fetch log, the cache of typed values). end() writes the closing audit line. budget is the
-    budget of the operation (lib/research_fetch.py Budget): a verb that makes several of these in one invocation passes them one, so they
-    share its requests, bytes and seconds; None gives this one its own."""
+    """One online operation: the grant with its audit line first, end() writes the closing one. budget: shared by the operations of one invocation."""
 
     def __init__(self, verb, detail, srcs, terms, transport, budget=None):
         self.verb, self.detail, self.srcs = verb, detail, srcs
         grant = RF.online_grant(verb, "%s start" % detail)
         R.check_state()
         self.run = R.Run(srcs, terms, verb=verb, grant=grant, transport=transport, budget=budget, refresh=False, now=int(time.time()))
-        self.made = self.run.fetcher.budget.made          # the requests of a shared budget before this one: end() counts its own
+        self.made = self.run.fetcher.budget.made          # a shared budget has earlier requests: end() counts only its own
 
     def page(self, sid, page, **values):
-        """(status, the parser's result or None, the page's record) of one page of the source."""
         return self.run.page(sid, page, self.run.fetcher.url(sid, page, **values))
 
     def end(self):
@@ -443,7 +373,6 @@ class Online:
                                                            self.run.fetcher.budget.made - self.made))
 
     def stop(self, sid):
-        """(code, pairs) of the refusal of a page that could not be had: the rule that stopped it, the budget, or unreachable."""
         if self.run.refusal:
             return self.run.refusal
         if self.run.stopped:
@@ -452,9 +381,7 @@ class Online:
 
 
 def search_plan(srcs, words):
-    """([(source, values for its search page)], the words that are no term) of an online search: a source whose search page takes a term
-    gets one request per term (at most SEARCH_TERMS_MAX), one whose page takes nothing gets one. A term is a word of the query, lower-case,
-    of the form a URL may carry (lib/research_fetch.py PLACEHOLDERS term); nothing else of the query is sent."""
+    """([(source, values)], the words not sent). Only words of the form a URL may carry are sent, nothing else of the query."""
     terms, skipped = [], []
     for w in words:
         t = w.lower()
@@ -476,7 +403,6 @@ def search_plan(srcs, words):
 
 
 def online_entries(words, transport=None):
-    """(entries, notes) of an online search of the sources of catalog/sources.json for the words."""
     srcs, terms = load_sources()
     plan, skipped = search_plan(srcs, words)
     notes = ["not sent: %s (a term is lower-case letters, digits and hyphens; at most %d are sent)" % (", ".join(skipped), SEARCH_TERMS_MAX)] if skipped else []
@@ -494,7 +420,7 @@ def online_entries(words, transport=None):
                 if t is None:
                     continue
                 if not values and words and not any(w.lower() in t["name"].lower() for w in words):
-                    continue                   # a listing holds every entry: keep the ones the query names
+                    continue                   # a listing holds every entry
                 e = entry_of(sid, srcs[sid], t, rec.get("fetched"), values.get("term"))
                 if e["id"] in out:
                     out[e["id"]]["tags"] = sorted(set(out[e["id"]]["tags"]) | set(e["tags"]))
@@ -509,9 +435,8 @@ def online_entries(words, transport=None):
 
 
 def cached_entry(srcs, sid, name):
-    """The entry name of the source sid as the local cache of lib/research.py holds it (a page of the source that listed it, typed values
-    only; the newest such page, an entry marked latest first), or None. The cache is read through its directory's descriptor without
-    following a link; a cache directory that is not there is not made."""
+    """The cached entry, one of the latest version first and then the newest, or None. Read through the directory's
+    descriptor without following a link; a missing cache directory is not made."""
     if not os.path.isdir(R.research_path("cache")):
         return None
     best = None
@@ -544,10 +469,8 @@ def dry_urls(srcs, plan, title):
 
 
 def find_entry(ident, verb="discover show", online=False, dry=False, transport=None, budget=None):
-    """The entry ID names: of the catalog or the library, else an online ID. An online ID without online comes from the local cache, else
-    research-online-needed; with online its source's entry page is asked (dry: its URL is printed and nothing is fetched; the verb ends
-    then), within the operation's budget when the caller shares one (Online). A page that cannot be had ends the verb with the rule
-    that stopped it. None when no entry has the ID."""
+    """The entry, or None. An online ID without online comes from the cache, else research-online-needed; a page that cannot be had ends the verb,
+    and so does dry with online, exit 0, once the URLs are printed."""
     for e in load_catalog() + library_entries():
         if e["id"] == ident:
             return e
@@ -591,7 +514,6 @@ def score(e, words):
     return s
 
 
-# --- the project and what it already has -------------------------------------------------------------------------
 def project_names():
     return sorted(os.path.basename(f)[:-5] for f in glob.glob(os.path.join(glob.escape(CONF), "projects", "*.json")))
 
@@ -635,7 +557,7 @@ def detect_stack(answers):
 
 
 def run_q3(args, extra_env=None):
-    """(exit status, standard output, standard error) of the qargi verb args."""
+    """(exit status, standard output, standard error)."""
     env = dict(os.environ, **(extra_env or {}))
     env.pop("QARGI_NESTED", None)
     r = subprocess.run([QARGI] + args, capture_output=True, text=True, env=env, stdin=subprocess.DEVNULL)
@@ -648,8 +570,7 @@ def run_q(args, extra_env=None):
 
 
 def compat_why(e, project):
-    """None when the entry may be used with the project's provider (it declares no list, or the list names it or says any), else why it is
-    left out, a sentence without the entry's id."""
+    """None when the entry may be used, else the reason without the entry's id."""
     declared = e.get("compatible_providers")
     if declared is None:
         return None
@@ -661,7 +582,6 @@ def compat_why(e, project):
 
 
 def compat_note(e, project):
-    """None when the entry may be used with the project's provider, else the note that says why it is left out: its id, then compat_why."""
     why = compat_why(e, project)
     if why is None:
         return None
@@ -673,18 +593,17 @@ def already_has(e, project, role):
     if e["kind"] in ("skill", "mcp"):
         name = (e.get("install") or {}).get("name") or e["name"]
         rc, out = run_q(["skill" if e["kind"] == "skill" else "tool", "effective", project, role])
-        # "skipped KIND NAME: why" lines name packs the project's provider cannot use: the role does not have those
+        # "skipped KIND NAME: why" names a pack the project's provider cannot use: the role does not have it
         return rc == 0 and name in "\n".join(l for l in out.splitlines() if not l.startswith("skipped ")).split()
     if e["kind"] == "package":
         have = set((answers.get("roles", {}).get(role) or {}).get("apt") or [])
         return all(p in have for p in (e.get("install") or {}).get("packages", []))
-    if e["kind"] == "agent-tool":           # every registered member of the role: one whose definition is not there has not been shown to have it
+    if e["kind"] == "agent-tool":           # a member whose definition is not there has not been shown to have the tool
         files = [os.environ["QARGI_AGENT_FILE"]] if os.environ.get("QARGI_AGENT_FILE") else agent_files(role, project, every=True)
         return bool(files) and all(f and os.path.isfile(f) and (e.get("install") or {}).get("tool") in (tools_line(f) or []) for f in files)
     return False
 
 
-# --- commands ------------------------------------------------------------------------------------------------------
 def show_row(e, extra=""):
     return "%-30s %-10s %-8s %s%s" % (e["id"], e["kind"], e.get("risk", ""), (e.get("summary") or "")[:70], extra)
 
@@ -703,13 +622,11 @@ def cmd_sources(args):
 
 
 def search_row(s, e):
-    """One entry of a search as the document qargi-discover-search holds it."""
     return {"id": e["id"], "entry_kind": e["kind"], "name": e["name"], "source": e["source"], "risk": e.get("risk") or None,
             "summary": e.get("summary") or "", "installed": e.get("installed") is True, "online": e.get("online") is True, "score": s}
 
 
 def emit(doc):
-    """Print a document of a draft kind (lib/kinds/) whole, on standard output."""
     print(json.dumps(doc, indent=2))
 
 
@@ -793,10 +710,10 @@ def cmd_recommend(args):
             if not lv:
                 continue
             if e.get("stack") and not set(e["stack"]) & set(stack):
-                continue   # fits other repositories than this one
+                continue
             why = compat_why(e, project)
             if why:
-                skipped.append((e, why))   # the project's provider cannot use it: said, not offered
+                skipped.append((e, why))
                 continue
             s = LEVELS.get(lv, 1) * 10 + 3 * len(set(e.get("stack", [])) & set(stack))
             rows.append((s, lv, e, already_has(e, project, r)))
@@ -825,8 +742,6 @@ def cmd_recommend(args):
 
 
 def entry_doc(e):
-    """The document qargi-discover-entry of one entry: what show prints of it, typed; the text of a summary, a risk note or a verify line is
-    for reading, never parsed."""
     online = e.get("online") is True
     roles = e.get("roles") if isinstance(e.get("roles"), dict) else {}
     return {"schema": 1, "kind": "qargi-discover-entry", "id": e["id"], "entry_kind": e["kind"], "name": e["name"], "source": e["source"],
@@ -886,7 +801,6 @@ def cmd_show(args, transport=None):
     return 0
 
 
-# --- install -------------------------------------------------------------------------------------------------------
 def pick_scope(e, opts, project, role):
     hint = e.get("scope_hint") or ("project-role" if role else "project")
     scope = opts.get("scope")
@@ -909,9 +823,7 @@ def approval():
 
 
 def step_import(kind, source_args, name):
-    """Run the import verb of kind, show the review, ask, then store exactly that content. The token is the one of the structured result
-    the import writes (--plan-out, a file in a private directory made for it), never one read out of the review, whose lines a pack's files
-    supply."""
+    """The token comes from the structured result (--plan-out), never from the review, whose lines a pack's files supply."""
     work = J.plan_out_dir()
     try:
         result = os.path.join(work, "plan.json")
@@ -931,9 +843,7 @@ def step_import(kind, source_args, name):
 
 
 def pick_compat(e, opts, asking=True):
-    """The compatible_providers the pack is stored with, as the text --compatible takes: --compatible LIST, else the catalog entry's own,
-    else the person is asked (there is no default: a pack that does not say which providers can use it is not stored). With asking
-    False a missing one is None."""
+    """No default: a pack that does not say which providers can use it is not stored."""
     given = opts.get("compatible")
     if given is None and e.get("compatible_providers") is not None:
         given = ",".join(e["compatible_providers"]) if isinstance(e["compatible_providers"], list) else json.dumps(e["compatible_providers"])
@@ -948,8 +858,7 @@ def pick_compat(e, opts, asking=True):
 
 
 def remote_source(e):
-    """True when installing the entry would contact a remote: a skill whose install names a URL, which its import acquires (any URL, whatever
-    the ID looks like). A local directory, the draft of an MCP server, a package and an agent tool reach no network here."""
+    """By what the import would fetch, whatever the ID looks like."""
     inst = e.get("install") or {}
     return e["kind"] == "skill" and bool(inst.get("url"))
 
@@ -972,20 +881,20 @@ def cmd_install(args, transport=None):
     if opts.get("capability") is not None and not CAP_RE.fullmatch(opts["capability"]):
         die("--capability takes the id of a capability (qargi capability list)", 2)
     if not online and not dry and online_id(ident, load_sources()[0]):
-        return refuse("research-online-needed", [("verb", "discover install")])   # it fetches the entry, and a skill's import its source
+        return refuse("research-online-needed", [("verb", "discover install")])
     e = find_entry(ident, "discover install", online, dry, transport)
     if not e:
         die("no entry '%s' (search first; online entries are found with: qargi discover search QUERY --online)" % ident)
     if e.get("installed"):
         die("%s is in your library already: link it with: qargi skill|tool link NAME --scope S" % ident)
     if not online and not dry and remote_source(e):
-        return refuse("research-online-needed", [("verb", "discover install")])   # the import would fetch its repository: decided by the source, not by the ID
+        return refuse("research-online-needed", [("verb", "discover install")])
     if opts.get("capability") and e["kind"] not in ("skill", "mcp"):
         die("--capability goes with a skill or an MCP server, whose import records it; a %s has no import "
             "(qargi capability close %s reads where it is installed)" % (e["kind"], opts["capability"]), 2)
     report = opts.get("research")
     if report is None and opts.get("capability"):
-        report = opts["research"] = capability_report(opts["capability"])    # the report the capability records, given to the import as --research
+        report = opts["research"] = capability_report(opts["capability"])
     if report and report != "none":
         rc = check_research(e, report)
         if rc:
@@ -1096,12 +1005,8 @@ def norm_url(u):
 
 
 def research_mismatch(e, doc):
-    """The labels of what the identity of a research report says otherwise than the entry: for an online entry its source, its name and, where both
-    give one, its version; for
-    another entry the pack name (the last part of the report's entry name) and, where both give one, the repository of a skill or the origin
-    of an MCP server's endpoint. An MCP server of the catalog is imported without --registry-entry, so it has no entry id to hold a report's
-    entry to, and its server alone cannot tell two entries of that server apart: a report that names an entry is not of it (entry), as the
-    import's gate refuses it too. Empty when the report describes the entry."""
+    """The labels of what differs, empty when the report describes the entry. A catalog's MCP server is imported without an entry id, and its server alone cannot
+tell two entries apart, so a report that names an entry never matches it; the import's gate refuses it too."""
     ident = doc.get("identity") if isinstance(doc.get("identity"), dict) else {}
     if e.get("online"):
         moved = [k for k, want in (("source", e["source"]), ("entry", e["name"])) if ident.get(k) != want]
@@ -1116,14 +1021,12 @@ def research_mismatch(e, doc):
     if e["kind"] == "skill" and ident.get("repository") and inst.get("url") and norm_url(ident["repository"]) != norm_url(inst["url"]):
         moved.append("repository")
     if e["kind"] == "mcp" and ident.get("remote_url") and inst.get("url") and not R.same_origin(ident["remote_url"], inst["url"]):
-        moved.append("remote-url")      # the one rule of the gates: the scheme, the host and the port (research.same_origin)
+        moved.append("remote-url")
     return moved
 
 
 def capability_report(cap):
-    """The digest of the research report the capability cap records (its last interpretation's, lib/capability.py selected_research), or
-    None; says which, or that there is none. The install holds it to the entry (check_research) and gives it to the import as --research."""
-    import capability as CAPS        # here, not at the top: lib/capability.py imports this module
+    import capability as CAPS        # not at the top: lib/capability.py imports this module
     found, r = CAPS.selected_research(cap, STATE)
     if r is None:
         print("Research: none (capability %s %s)" % (cap, "records no research report" if found else "is in no project's record"))
@@ -1133,8 +1036,7 @@ def capability_report(cap):
 
 
 def check_research(e, digest):
-    """0 when the stored report digest describes the entry, else the exit status of research-entry-mismatch (printed); a report that is not
-    stored, or not what its name says, stops the verb."""
+    """0, or the exit status of the printed refusal; a report that is not stored, or not what its name says, stops the verb."""
     doc = R.load_report(digest)
     if doc is None:
         die("there is no stored research report %s (qargi discover research ID --online makes one); nothing was planned" % digest)
@@ -1146,12 +1048,8 @@ def check_research(e, digest):
 
 
 def tool_draft(e, opts):
-    """Write the draft tool record of an MCP-server entry here (never over another file: kept_draft, publish_new_draft) and print the command
-    that imports it. A draft carries no vault_ids, no write_ok and every policy always_ask, whatever the entry says (of a catalog's allowlist
-    it keeps the tool names): the owner adds a binding or raises a policy after the import, by an edit and a seal whose review shows the
-    change. The draft is the owner's own file, so the command is an ordinary import that holds it to those rules: for a catalog entry
-    --draft, for an online entry --registry-entry ID --online, whose gate applies them too and reads the entry again, so its identity goes with
-    the draft whatever the edit."""
+    """The draft has no vault_ids and no write_ok, and every policy is always_ask, whatever the entry says: the owner raises them after the import.
+The printed command makes the import hold the draft to those rules."""
     inst = e.get("install") or {}
     name = inst.get("name") or e["name"]
     named = [k for k in (inst.get("tools") or {}) if isinstance(k, str)]
@@ -1189,13 +1087,10 @@ def tool_draft(e, opts):
 
 
 def cmd_research(args, transport=None):
-    """research ID ...: the research of one entry, lib/research.py research with the same options (--online, --refresh, --dry-run,
-    --quotes): its online decision, member test, fetcher, audit lines, report and refusals are research's."""
     return R.main(["research"] + list(args), transport=transport)
 
 
 def apply_to_cloud(project, role, scope):
-    """Offer `qargi packs apply` for the cloud instances the link reaches (plan shown first, then asked)."""
     inst = jload(os.path.join(CONF, "instances.json"), {})
     names = sorted(n for n, v in inst.items() if v.get("location") == "cloud" and n.endswith("-" + role) and (scope in ("user", "user-role") or n.startswith(project + "-")))
     for n in names:
@@ -1214,7 +1109,6 @@ def apply_to_cloud(project, role, scope):
 
 
 def main(argv, transport=None):
-    """The command line. transport is for code that runs it in process (the tests); the command line takes none."""
     if not argv:
         print("usage: discover.py sources|search|recommend|show|install|research ...", file=sys.stderr)
         return 2
@@ -1226,7 +1120,7 @@ def main(argv, transport=None):
         return 2
     if v in ("install", "research") or F("online") in rest:
         try:
-            PO.require_lead()                  # a member's run: refused before anything is read or requested
+            PO.require_lead()                  # before anything is read or requested
         except PO.Refused as e:
             return refusal.refuse("member-lead-verb", e.pairs, verb="discover " + v)
     try:
@@ -1236,7 +1130,7 @@ def main(argv, transport=None):
     except RF.StateError as e:
         print("qargi: discover %s: %s; nothing was read, written or removed through it" % (v, e), file=sys.stderr)
         return 1
-    except PO.Refused as e:                    # a rule the grant or the fetcher refused before a page
+    except PO.Refused as e:
         return refuse(e.code, e.pairs)
 
 

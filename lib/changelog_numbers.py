@@ -1,43 +1,22 @@
 #!/usr/bin/env python3
-"""Numbered changelog items (the part of `qargi changelog` and of the feature verbs that reads and rewrites them).
+"""Numbered changelog items: renumbers duplicated numbers and the "(item N)" references to them.
 
-A project opts in with the answer release.changelog.numbered: true. Under the unreleased heading of its changelog (the answer
-release.changelog.unreleased, default "## [Unreleased]"; the section runs to the next heading of that level or above), an item is a line that
-starts with a number, a dot and a space ("12. text") or with "- ", the number, a dot and a space ("- 12. text"); its continuation lines are the
-lines up to the next item. Lines inside a fenced code block (read as the headings are: release_layout.lines_outside_fences) and indented lines
-are not items. Two branches that each add "item 5" leave two items numbered 5 after they are merged: that is a duplicate.
-
-Renumbering gives the items consecutive numbers in file order, starting at the number of the first item, and only when a number is duplicated. A
-cross-reference "(item N)" inside the section follows the item it means: with a duplicated N, the nearest item numbered N at or before the line that
-holds the reference (an item's own lines count), else the nearest after it. A reference to a number no item has is left as it is.
-
-  changelog_numbers.py renumber FILE AF [--check]
-      FILE is the changelog, AF the project's answers file. Without --check the duplicates are renumbered and FILE is rewritten. With --check
-      nothing is written. Exit 0: no duplicate (or renumbered); 1: --check found duplicates (listed); 2: usage; 3: no such file, no unreleased heading,
-      or the rewrite could not be written (FILE is then as it was).
-
-The rewrite is whole (write_whole): a temporary file beside FILE with its owner, group, mode and extended attributes (its access ACL among them), flushed
-and synced, then renamed over it; a FILE the caller may not write, or whose owner, group or extended attributes it cannot keep, is refused, and a failed
-write leaves FILE as it was.
-"""
+changelog_numbers.py renumber FILE AF [--check]     FILE is the changelog, AF the project's answers file; --check writes nothing
+Exit 0: no duplicate (or renumbered); 1: --check found duplicates; 2: usage; 3: no such file, no unreleased heading, or not written (FILE is as it was)."""
 import os
 import re
 import sys
 import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import release_layout as RL  # noqa: E402
+import release_layout as RL
 
 ITEM_RE = re.compile(r"^(- )?(\d+)\. ")
 REF_RE = re.compile(r"\(item (\d+)\)")
 
 
 def write_whole(path, text):
-    """Replace the file at path (a symbolic link is followed) with text as a write in place would, but whole: the file must be one the caller may
-    write (it is opened for writing, not truncated); a temporary file in the same directory takes its owner, group, mode and extended attributes, the
-    access ACL among them (RL.keep_metadata: one the caller may not give or that is not there after refuses the rewrite before anything is replaced),
-    is written, flushed, synced and closed with each step checked, then renamed over it. On any failure the temporary file is removed, the file is as
-    it was, and the error is raised."""
+    """Replaces the file whole (a symbolic link is followed), keeping owner, group, mode and extended attributes; on any failure the file is as it was and the error is raised."""
     real = os.path.realpath(path)
     os.close(os.open(real, os.O_WRONLY))
     st, xattrs = os.stat(real), RL.xattrs_of(real)
@@ -58,7 +37,7 @@ def write_whole(path, text):
 
 
 def section(text, template):
-    """(heading, start, end): the unreleased heading line as written and the character range of the section below it, or None."""
+    """(heading, start, end) of the unreleased section, or None."""
     m = RL.find_unreleased(text, template)
     if not m:
         return None
@@ -67,9 +46,6 @@ def section(text, template):
 
 
 def items(lines):
-    """[(line index, number)] of the items in the lines of a section. Only the lines outside fenced code blocks count, read as the changelog's headings
-    are read (RL.lines_outside_fences: a fence is closed only by the same character, at least as many, and one opened in a list item or block quote
-    ends with it)."""
     at, pos = {}, 0
     for i, l in enumerate(lines):
         at[pos] = i
@@ -84,7 +60,6 @@ def items(lines):
 
 
 def duplicates(its):
-    """{number: [line indexes]} of the numbers more than one item has."""
     seen = {}
     for i, n in its:
         seen.setdefault(n, []).append(i)
@@ -92,7 +67,7 @@ def duplicates(its):
 
 
 def renumbered(lines, its):
-    """(new lines, [(line index, old, new)] of the items whose number changed, number of references rewritten)."""
+    """(new lines, [(line index, old, new)], number of references rewritten). A reference follows the nearest item of its number at or before it, else after it."""
     start = its[0][1]
     new_of = {i: start + k for k, (i, _) in enumerate(its)}
     by_num = {}
@@ -150,7 +125,7 @@ def cmd_renumber(args):
     lines = text[a:b].split("\n")
     its = items(lines)
     dups = duplicates(its)
-    base = text[:a].count("\n")                    # the section's first line is line base + 1 of the file
+    base = text[:a].count("\n")
     if not dups:
         print("no duplicate item numbers under '%s' (%d item(s))" % (head, len(its)))
         return 0

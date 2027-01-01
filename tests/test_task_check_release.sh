@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# release verify and release finish look at the task checks of the commits that only the release or hotfix branch has (docs/flow/task-check.md): a failure
-# that stands refuses, a replaced check is named in the plan. Needs the step sandbox. Run: tests/test_task_check_release.sh
+# release verify and release finish look at the task checks of the commits that only the release or hotfix branch has (docs/flow/task-check.md). Needs
+# the step sandbox.
 set -u
 cd "$(dirname "$0")/.." || exit 1
 # shellcheck source=hermetic.sh

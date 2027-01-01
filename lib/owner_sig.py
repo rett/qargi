@@ -1,194 +1,17 @@
 #!/usr/bin/env python3
-"""Owner signatures: the one place qargi accepts the owner's keys (hardware security keys of the types sk-ssh-ed25519@openssh.com and
-sk-ecdsa-sha2-nistp256@openssh.com, or a software ssh-ed25519 key) and verifies what they sign: release files, signed release tags, the
-check-record bootstrap commit and, later, grants. The automated signers (the marshal, the gate's check records, render envelopes) keep their
-own parsers, which refuse sk types.
+"""Owner signatures: the one place qargi accepts the owner's keys (hardware sk keys or a software ssh-ed25519 key) and verifies what they sign. The automated
+signers keep parsers of their own, which refuse sk types. No environment variable moves /etc/qargi/owner_signers, ssh-keygen or git. QARGI_HOME and
+HOME move the home file, which every receipt marks unprotected.
 
-  read_signers(automated=..., root="/", home=None, root_uid=0) -> Signers
-      The owner signers file, read once into a snapshot: /etc/qargi/owner_signers when it exists (every directory from ROOT down and the
-      file owned by root, ROOT_UID), else HOME/owner_signers, HOME being the qargi home (~/.qargi or the configured one), every directory
-      and the file owned by root or this user; flagged `unprotected`, because this user can rewrite it. Each directory is opened from its
-      parent's descriptor without following a link and must not be writable by group or others; the file must be a regular file with one
-      link, not writable by group or others. The bytes are read once, hashed (sha256) and parsed; every check of that verb uses those bytes.
-      ROOT and ROOT_UID are function arguments for tests (a scratch root owned by the test's user): no environment variable relocates the
-      file. AUTOMATED is the keys of the automated signers (automated_keys()); an owner line with one of them refuses the whole file.
-  parse_signers(data) -> [Entry]          the grammar, one line per key (blank lines and lines starting with # are skipped):
-          PRINCIPAL namespaces="NS[,NS]"[,valid-before="YYYYMMDD"] TYPE BASE64 [COMMENT]
-      Options are one comma-separated field, as OpenSSH reads them. PRINCIPAL and each NS are literal tokens (no *, ?, ! or pattern list);
-      every NS is a row of POLICY; valid-before is a real calendar date and means 00:00:00 UTC of that day. Refused: cert-authority and any
-      other option, an option given twice, a certificate, webauthn or unknown key type, a key blob whose type is not the line's, a key given
-      on two lines, a software key listed for a namespace whose row admits only sk keys, non-ASCII or a control character. Any refusal
-      refuses the whole file (OwnerSigError signers-grammar, with the line number).
-  parse_signature(armored) -> Sig         the exact SSHSIG wire contract (below); OwnerSigError naming what is wrong
-  verify(message, armored, signers=, principal=, namespace=, application=, require_uv=False, now=None, keygen=None, git_object=False)
-      -> receipt (dict). Refuses (OwnerSigError, code below) unless: NAMESPACE is a row of POLICY (`git` only with git_object=True: it is
-      reserved for the structured tag and commit verifiers); the signature parses; its namespace is NAMESPACE; its key type is admitted by
-      the row; a line of the snapshot lists that exact key for PRINCIPAL and NAMESPACE and its valid-before is after NOW; an sk key's
-      application is APPLICATION; `ssh-keygen -Y verify` authenticates the same bytes against the same snapshot at the same time
-      (-O verify-time) and names, on its `Good` line, the fingerprint of the key the parser read (sig-tool-key); and then the flags the
-      parser read hold the row's mask. require_uv=True adds user verification (0x04) to the mask; it
-      can only raise the requirement (a software key, which has no flags, is then refused).
-  verify_object(git_dir, oid, kind, *, signers, principal, application, tag_name=None, target=None, now=None, keygen=None, git=None)
-      -> receipt (dict)
-      The owner's signature on a Git object named by its id (design section 5): KIND "tag", a signed release tag (TAG_NAME and TARGET
-      required), or "commit", the signed bootstrap commit. OID is a full object id, never a ref, a name or an abbreviation. git (from
-      the fixed list of system_git(), never from PATH) reads the object of the repository GIT_DIR with replacement objects off
-      (--no-replace-objects and GIT_NO_REPLACE_OBJECTS=1), in an environment built from nothing (no GIT_* variable of the caller, no
-      system or global configuration, no lazy fetch, no protocol allowed), from a private directory; a grafts file that is not empty
-      refuses (object-grafts). The object id is recomputed from the type, the length and the raw bytes git returned and must be OID
-      (object-id), so whatever configuration, alternate, helper or replacement of the subject repository supplied the bytes, a
-      substitution does not pass; its length must name the repository's object format (sha1 or sha256). A tag must be an annotated tag
-      object (object-type) whose header is exactly `object TARGET`, `type commit`, `tag TAG_NAME`, `tagger ...` (object-shape,
-      object-target, object-tag-name); its message holds exactly one signature block, an SSH signature, the last bytes of the object;
-      the payload is every byte before it (object-sig). A commit's header is tree, parents, author, committer, at most one encoding and
-      exactly one signature header of its object format (gpgsig; gpgsig-sha256 in a sha256 repository), no other (mergetag among them);
-      its message holds no signature block; the payload is the commit without that header, as git defines it. The signature is then
-      checked by verify() in namespace git with git_object=True. SIGNERS, PRINCIPAL and APPLICATION are the caller's; the signers file,
-      the key tool and git may not lie inside the subject repository or its work tree (object-trust). The receipt is verify()'s with
-      object_id (OID, the id every consumer then uses: ref creation, push, publication), object_type, object_format, tag_name and target
-      (tags), tree and parents (commits).
-  tag_state(git_dir, oid, tag_name, target, *, signers, signers_refusal=None, principal=None, application=None, now=None, keygen=None,
-            git=None) -> {state, code, why, oid, object_type, receipt, signers_path, unprotected, application_checked, principal_from}
-      What the signature of a release tag is on this host, for the lines that show it (release status and plans, the upgrade plan); it is
-      shown and refuses nothing. It never raises. It is verify_object()'s path: the same argument and trust checks and one read of OID by its
-      id (_load_object()), then, for a signature, the same receipt (_object_receipt()). TAG_NAME and TARGET as for verify_object() (a name
-      outside its rule is usage). SIGNERS is a snapshot of read_signers(), or None with SIGNERS_REFUSAL, the OwnerSigError read_signers()
-      raised. STATE (TAG_STATES gives the words the lines print) and CODE, decided in this order (the object, then the signers file, then
-      the signer, then verify()):
-        not-checked   "not checked": the helper could not answer; CODE usage (the call, or a tag name outside the rule), object-read (git
-                      refused the repository or has no such object), object-trust, git-missing, git-unsafe, keygen-missing, keygen-unsafe,
-                      or error (an exception of the helper itself). It is never read as one of the four states below.
-        unsigned      "unsigned": CODE lightweight, OID is the commit TARGET itself (a lightweight tag: no tag object, so no signature); or
-                      annotated, a tag object of exactly TAG_NAME on exactly TARGET, of the shape verify_object() reads, whose message holds
-                      no signature block
-        not-verified  "does not verify": a signature block is there and fails, or the object is not the tag asked for; CODE is
-                      verify_object()'s refusal: object-target (a commit that is not TARGET among them), object-tag-name, object-type,
-                      object-shape, object-sig, object-id, object-grafts, sig-armor and the parser's codes, sig-namespace, sig-key (the
-                      signature's key is not listed for git, or not for PRINCIPAL), sig-expired, sig-application, sig-invalid, sig-tool-key,
-                      sig-flags
-        no-key        "no key in use": a signature is there and nothing can check it on this host; CODE signers-missing, signers-unsafe,
-                      signers-grammar or signers-not-distinct (the signers file is refused: SIGNERS_REFUSAL), no-git-key (no line lists
-                      namespace git; with PRINCIPAL, no line lists git for it). Never unsigned and never signed. verify()'s
-                      sig-principal (no line names the principal) is not reached: a given PRINCIPAL has passed the no-git-key check,
-                      and without one the principal is a line's own; it would read does not verify.
-                      no-git-key counts every line that names namespace git (for PRINCIPAL), whatever its state: where the only such lines
-                      have expired or have a key type git does not admit, an existing tag reads does not verify with the exact code
-                      (sig-expired, sig-type, sig-key), which says more. lib/release_sign.py signing-state, for a tag still to be made,
-                      counts both (LISTED, those lines; KEYS, those accepted now) and says no-key-accepted there ('N listed, none
-                      accepted now'); its no-git-key, LISTED 0, is the same as this one
-        signed        "signed": the tag object OID verifies by its id, in namespace git, by a key the signers file lists now; RECEIPT is
-                      verify_object()'s, which names the principal and the line
-      Whose key: with PRINCIPAL and APPLICATION (a project's owner.principal and owner.application) verify() checks both, as verify-tag does
-      (PRINCIPAL_FROM given). Without them (the installed tool, which no project owns) the principal is that of the one line that lists the
-      signature's key for git (the grammar refuses a key given on two lines), and an sk key's application is its own, so it is not compared
-      (PRINCIPAL_FROM line). APPLICATION_CHECKED: true when an sk key's application was compared with APPLICATION, false when it was not,
-      null for a software key or without a receipt. SIGNERS_PATH and UNPROTECTED: the snapshot's, null when the file was refused.
-  system_git(candidates=SYSTEM_GIT, root_uid=0) -> path    git for verify_object(), under the rules of system_keygen(); git-missing,
-      git-unsafe
-  check_distinct(entries, automated)      refuses (signers-not-distinct) an owner key that is also an automated signer's key
-  automated_keys(conf=None, state=None, repo=None, extra=()) -> [(source, key)]   the automated signers' keys qargi knows on this host
-  fingerprint(blob) -> "SHA256:..."       the OpenSSH fingerprint of a key blob
-  system_keygen(candidates=SYSTEM_KEYGEN, root_uid=0) -> path
-      The key tool: the first of a fixed list of system paths that exists (never a PATH lookup), as its real path, when the file and every
-      directory to it (the path as written and its real path) are owned by ROOT_UID and not writable by group or others; OwnerSigError
-      keygen-missing (none exists) or keygen-unsafe (the first that exists is not root's: no fallback to the next). KEYGEN, the default
-      of verify(), is its answer at import (None when it refused). No environment variable names another tool.
-  sign(key, namespace, payload, *, signers, principal, automated, environ, application=None, name=None, lines=(), git_object=False,
-       now=None, context=None) -> (signature, receipt)
-      The owner's signature (the armoured bytes ssh-keygen wrote) over PAYLOAD (bytes) with the private key file KEY in NAMESPACE, and
-      the receipt verify() gives for it: one helper for release sign-tag, release file signing and grant issue. In order, before the
-      device or the passphrase is asked: not in a member run, nor with QARGI_NESTED or QARGI_ACTOR in ENVIRON (sign-context); the code
-      runs from the installed tool root (paths.installed_tool_root()), never from a checkout (sign-checkout); stdin is a terminal and the
-      process has one (sign-terminal); the key tool is system_keygen()'s; the key file is an OpenSSH private key of an owner type
-      (owner-key), its public key listed for PRINCIPAL and NAMESPACE in the snapshot SIGNERS and live at NOW, an sk key's application
-      APPLICATION (the refusals of verify()), and not a key of AUTOMATED (as read_signers() takes it); a software key (R13) also
-      passphrase-encrypted (its cipher is not none), a regular file of this user with one link and mode 0600 or stricter, outside every
-      git work tree and repository, every member run directory and every qargi directory (home, config, state, the tool roots), else
-      owner-key-unprotected. Then it prints what is signed, from the exact bytes (describe()), and runs `ssh-keygen -Y sign` on private
-      copies of the key file and the payload (the bytes checked are the bytes signed) with an environment built from nothing
-      (PATH=/usr/bin:/bin, HOME a private directory, TERM when it is a plain name, LANG=C, LC_ALL=C, TZ=UTC: no agent socket, askpass,
-      security key provider or helper, LD_*, GIT_* or DISPLAY variable), on the caller's terminal: the PIN or passphrase prompt is
-      ssh-keygen's own (sign-failed when it fails or times out). The signature must be by that key and is verified at once (verify(),
-      with GIT_OBJECT); a signature that lacks the row's flags is refused (sig-flags), never returned.
-      These checks prevent mistakes and substituted helpers; they do not authenticate the person (one OS user runs members, the lead
-      and the owner's shell): the device's touch and PIN do, and a software key has only its passphrase.
-      ENVIRON is the caller's environment (every caller passes its process environment): QARGI_NESTED and QARGI_ACTOR refuse, TERM is
-      passed on when it is a plain name, nothing else of it is read. It is an argument because this module reads no environment of its
-      own: its behaviour follows from its arguments, and no variable relocates or loosens anything.
-      CONTEXT (SignContext) is for tests only (tests/owner_sig_harness.py injects the key tool, the terminal, the run and the roots
-      through it); every other caller leaves it None, which reads the live process. accept() takes in a signature made elsewhere.
-  accept(namespace, payload, armored, *, signers, principal, application=None, environ, git_object=False, now=None, context=None)
-       -> (signature, receipt)
-      The owner's signature ARMORED over PAYLOAD (bytes) in NAMESPACE, made on another machine (the owner's laptop, from a request file:
-      `ssh-keygen -Y sign -n NAMESPACE FILE` over exactly these bytes) and brought back: the lead's or the owner's entry, never a member's.
-      The checks of sign() without its terminal and key-file parts, in order: the same usage checks; not in a member run, nor with
-      QARGI_NESTED or QARGI_ACTOR in ENVIRON (sign-context); the code runs from the installed tool root, never from a checkout
-      (sign-checkout); the key tool is system_keygen()'s; a git payload is a tag or commit object (sign-payload). No terminal is needed and
-      none is used, nothing is shown and no key file is read: the key is the one the signature carries. Then canonical_armor() of ARMORED
-      and verify() of PAYLOAD with that armour (GIT_OBJECT, NOW): every rule of verify() holds (namespace, listed and live key, application,
-      the key tool's verdict, the row's flags: touch and PIN for git and release files, so an sk signature without the PIN flag is refused,
-      sig-flags). An automated signer's key cannot pass: read_signers() refuses a signers file that lists one. Returns the canonical armour
-      (the bytes a caller stores or appends to a tag object, whatever line ends the file had) and verify()'s receipt with
-      origin "request"; a software key's note adds "signed elsewhere" (the rules sign() applies to a software key file cannot be checked for
-      a key on another machine). CONTEXT as for sign() (tests only).
-  canonical_armor(armored) -> bytes       a signature file's text (bytes or str, at most MAX_ARMOR, 16 KiB, before anything is removed)
-      as ssh-keygen writes it: a CR at the end of a line is removed, and blank lines (empty or only spaces and tabs) before and after the
-      armour; then exactly one armour (two BEGIN lines: sig-armor), parsed by parse_signature() (its armour and wire rules, a CR left
-      inside a line among them) and armoured again with 70-character base64 lines and LF line ends. The armour is not signed, the blob in
-      it is, so this changes no signed byte.
-  describe(namespace, payload, *, key=None, principal, name=None, lines=(), key_file=None) -> [str]
-      The display sign() prints before it signs: the namespace, the key (and KEY_FILE), the payload's size and sha256, and from the
-      bytes: a tag's object, type, tag and tagger, a commit's tree, parents, author and committer (git; any other payload is refused,
-      sign-payload), the file NAME (release files; required), the record's text (grants); then the caller's LINES (project, version,
-      merge parents, push destinations, the grant in words). Every character outside printable ASCII, and the backslash, is shown
-      escaped (\\xNN). With no KEY (a request: the signature is made elsewhere) the key line says so and what the signature must show
-      (the row's flags for an sk key, or a listed software key where the row admits one); KEY_FILE needs a KEY (usage).
-  parse_private_key(data) -> (cipher, Key)   the clear header of an OpenSSH private key file (openssh-key-v1, one key); nothing decrypted
-  sk_probe(keygen=None) -> [(key type, None or why not)]    whether the key tool verifies the fixed signature of each sk type (SK_PROBES: one vector of each of
-      tests/fixtures/owner-sig/vectors.json, copied here because an installed tool has no tests directory), through verify() as every caller does; keygen-missing or
-      keygen-unsafe when there is no key tool. keygen_version(keygen) -> "10.6p2" or None   its OpenSSH version, from `ssh -V` of the client next to it.
-      qargi doctor (owner-sk) and make doctor (`python3 -I lib/owner_sig.py sk-probe`) use them: by probe, never by version.
-  signers_status(signers, now=None, answers=None, project=None) -> dict, status_text(doc) -> [str]
-      The document of `qargi owner signers status` (kind qargi-owner-signers-status, schema 1): path, protected (the file under /etc/qargi; not the home file),
-      sha256, checked_at, project, answers_checked and one entry per line: line, principal, key_type, key_fingerprint, application, software_key, namespaces,
-      valid_before and accepted, for git, qargi-release-file/1 and grants, {namespace, accepted, why}. A line is accepted for a namespace when it lists it, its key
-      type is one the row of POLICY admits and valid-before has not passed; with ANSWERS (the project's owner.principal, owner.application and
-      owner.grant_application) its principal must be owner.principal and an sk key's application the answer of the row. Read only.
-  main(argv) -> exit status    `owner signers status [--project NAME] [--json]` (bin/qargi runs this file for the command owner): 0 shown, 1 the signers file
-      is refused (the code and the reason on standard error, nothing on standard output), 2 a wrong call or a project that is not stored; and `sk-probe`, the
-      one line `ok: ...` or `expected: ...` of make doctor (always 0). It reads the file at its live place and has no root, home or key tool argument.
-
-POLICY (design section 3; R2: PIN for release, touch for grants; R3: a software key never signs a grant):
-  git                    tag objects and the bootstrap commit   sk-ed25519, sk-ecdsa, ssh-ed25519   sk: flags & 0x05 == 0x05
-  qargi-release-file/1   detached release file signatures       sk-ed25519, sk-ecdsa, ssh-ed25519   sk: flags & 0x05 == 0x05
-  qargi-grant/1          root grant records                     sk-ed25519, sk-ecdsa                flags & 0x01 == 0x01
-OpenSSH does not enforce the flags of an SSHSIG (R1): `ssh-keygen -Y verify` accepts an sk signature with none, so qargi requires them
-from the bytes ssh-keygen authenticated (the flags are inside the signed data: a raised flag breaks the signature). The flags attest what
-the authenticator reported (presence 0x01, verification 0x04); they do not prove a PIN was typed for that very signature. A software
-key shows no flags: its receipt says `software key: no touch or PIN`.
-valid-before="D" ends a line at 00:00:00 UTC of D; ssh-keygen runs with TZ=UTC so it reads the date the same way (it ends the line one
-second later, at the end of that second; the stricter reading of the two holds).
-
-The receipt: schema qargi.owner-sig-receipt/1, principal, namespace, key_fingerprint, key_type, application (sk keys), flags and
-flags_required (sk keys), counter, software_key, note, line (of the signers file), valid_before, message_sha256, signers_path,
-signers_sha256, unprotected, verified_at (UTC). A key that is not listed is reported as `currently unlisted`.
-
-SSHSIG wire contract: the armour is `-----BEGIN SSH SIGNATURE-----`, base64 lines, `-----END SSH SIGNATURE-----` (canonical base64, no
-other armour type). The blob is "SSHSIG", uint32 version 1, then the strings publickey, namespace, reserved (empty), hash algorithm (sha256
-or sha512) and signature, each length bounded and the blob consumed completely. The public key blob: ssh-ed25519 (string type, string
-32-byte key), sk-ssh-ed25519@openssh.com (string type, string 32-byte key, string application), sk-ecdsa-sha2-nistp256@openssh.com
-(string type, string "nistp256", string 65-byte uncompressed point on P-256, string application), consumed completely. The signature
-string: string(algorithm), string(signature data), then for sk types one flags byte and exactly four counter bytes, and nothing after.
-ssh-ed25519 and sk-ed25519 signature data is 64 bytes; sk-ecdsa signature data is exactly two minimal positive mpints r and s below the group
-order. The algorithm must be the key's type. Certificates (*-cert-v01@openssh.com), webauthn-sk-ecdsa-sha2-nistp256@openssh.com and every
-other kind are refused by name.
+OpenSSH does not enforce the flags of an SSHSIG: `ssh-keygen -Y verify` accepts an sk signature with none, so POLICY's masks are checked here, on the
+bytes it authenticated.
 
 Refusal codes (OwnerSigError.code):
-  signers-missing signers-unsafe signers-grammar signers-not-distinct
-  sig-armor sig-malformed sig-kind sig-mismatch sig-namespace sig-reserved sig-type sig-principal sig-key sig-expired sig-application
-  sig-invalid sig-tool-key sig-flags keygen-missing keygen-unsafe usage
-  sign-checkout sign-terminal sign-context sign-payload sign-failed owner-key owner-key-unprotected
-  object-read object-id object-grafts object-type object-shape object-target object-tag-name object-sig object-trust git-missing git-unsafe
+signers-missing signers-unsafe signers-grammar signers-not-distinct
+sig-armor sig-malformed sig-kind sig-mismatch sig-namespace sig-reserved sig-type sig-principal sig-key sig-expired sig-application
+sig-invalid sig-tool-key sig-flags keygen-missing keygen-unsafe usage
+sign-checkout sign-terminal sign-context sign-payload sign-failed owner-key owner-key-unprotected
+object-read object-id object-grafts object-type object-shape object-target object-tag-name object-sig object-trust git-missing git-unsafe
 """
 import base64
 import datetime
@@ -228,12 +51,12 @@ SYSTEM_PARTS = ("etc", "qargi", "owner_signers")
 SIGNERS_NAME = "owner_signers"
 RECEIPT_SCHEMA = "qargi.owner-sig-receipt/1"
 
-MAX_SIGNERS = 64 * 1024   # bytes of the signers file
+MAX_SIGNERS = 64 * 1024
 MAX_LINE = 4096
 MAX_ARMOR = 16 * 1024
 MAX_KEY_BLOB = 1024
 MAX_SIG_BLOB = 1024
-MAX_NAME = 64             # a key type or algorithm name
+MAX_NAME = 64
 MAX_NS = 64
 MAX_APP = 256
 MAX_MPINT = 33
@@ -256,14 +79,12 @@ _N = 0xFFFFFFFF00000000FFFFFFFFFFFFFFFFBCE6FAADA7179E84F3B9CAC2FC632551
 
 
 class OwnerSigError(Exception):
-    """A refusal: CODE is one of the codes of the module's header, the message says what was found."""
+    """A refusal: CODE is one of the codes of the module's header."""
 
     def __init__(self, code, message):
         self.code = code
         super().__init__("%s: %s" % (code, message))
 
-
-# ---- the key tool ---------------------------------------------------------------------------------------------------
 
 SYSTEM_KEYGEN = ("/usr/bin/ssh-keygen", "/bin/ssh-keygen")
 
@@ -272,7 +93,6 @@ SYSTEM_GIT = ("/usr/bin/git", "/bin/git")
 
 
 def _root_owned(path, what, uid, code="keygen-unsafe"):
-    """OwnerSigError CODE unless PATH (stat follows links) is owned by UID and not writable by group or others."""
     try:
         st = os.stat(path)
     except OSError as e:
@@ -285,8 +105,7 @@ def _root_owned(path, what, uid, code="keygen-unsafe"):
 
 
 def _system_tool(candidates, root_uid, what, name, missing, unsafe):
-    """The real path of the first of CANDIDATES that exists, when it and every directory to it are ROOT_UID's and not writable by group
-    or others; OwnerSigError MISSING (none exists) or UNSAFE (the first that exists is not safe: no fallback to the next)."""
+    """The real path of the first of CANDIDATES that exists; it and every directory to it must be ROOT_UID's and not writable by group or others. No fallback to the next."""
     for cand in candidates:
         if not (isinstance(cand, str) and os.path.isabs(cand) and os.path.normpath(cand) == cand):
             raise OwnerSigError("usage", "a %s candidate is an absolute normal path, not %r" % (what, cand))
@@ -311,14 +130,12 @@ def _system_tool(candidates, root_uid, what, name, missing, unsafe):
 
 
 def system_keygen(candidates=SYSTEM_KEYGEN, root_uid=0):
-    """The real path of the key tool, as the module's header says; OwnerSigError keygen-missing or keygen-unsafe. CANDIDATES and ROOT_UID
-    are arguments for tests only."""
+    """CANDIDATES and ROOT_UID are arguments for tests only."""
     return _system_tool(candidates, root_uid, "key tool", "ssh-keygen", "keygen-missing", "keygen-unsafe")
 
 
 def system_git(candidates=SYSTEM_GIT, root_uid=0):
-    """The real path of git for verify_object(), under the rules of system_keygen(); OwnerSigError git-missing or git-unsafe. CANDIDATES
-    and ROOT_UID are arguments for tests only."""
+    """CANDIDATES and ROOT_UID are arguments for tests only."""
     return _system_tool(candidates, root_uid, "git tool", "git", "git-missing", "git-unsafe")
 
 
@@ -332,10 +149,8 @@ def _resolve_keygen():
 KEYGEN, KEYGEN_REFUSAL = _resolve_keygen()   # resolved once, at import; verify(keygen=) and SignContext(keygen=) pass another (tests)
 
 
-# ---- wire --------------------------------------------------------------------------------------------------------
-
 class _Reader:
-    """SSH wire values from BYTES; every read is bounded, and end() requires that nothing is left. WHAT names the level in errors."""
+    """SSH wire values from bytes: every read is bounded, and end() requires that nothing is left."""
 
     def __init__(self, data, what):
         self.b, self.o, self.what = data, 0, what
@@ -389,7 +204,6 @@ class _Reader:
 
 
 def _refuse_kind(name, what):
-    """OwnerSigError sig-kind naming why NAME (a key type or signature algorithm) is refused."""
     if name.endswith("-cert-v01@openssh.com"):
         raise OwnerSigError("sig-kind", "%s %s is a certificate: refused" % (what, name))
     if name == WEBAUTHN:
@@ -398,7 +212,6 @@ def _refuse_kind(name, what):
 
 
 def fingerprint(blob):
-    """The OpenSSH SHA256 fingerprint of a public key blob."""
     return "SHA256:" + base64.b64encode(hashlib.sha256(blob).digest()).decode("ascii").rstrip("=")
 
 
@@ -409,9 +222,6 @@ def _on_p256(point):
 
 
 class Key:
-    """A parsed owner public key: TYPE, PUBLIC (the 32-byte Ed25519 key or the 65-byte P-256 point), APPLICATION (sk types, else None),
-    BLOB (the exact wire bytes) and FINGERPRINT."""
-
     def __init__(self, type_, public, application, blob):
         self.type, self.public, self.application, self.blob = type_, public, application, blob
         self.fingerprint = fingerprint(blob)
@@ -422,7 +232,7 @@ class Key:
 
 
 def parse_key_blob(blob, what="the key"):
-    """A Key from an OpenSSH public key blob of one of the three owner types; OwnerSigError otherwise."""
+    """A key of one of the three owner types, the blob consumed completely; OwnerSigError otherwise."""
     if len(blob) > MAX_KEY_BLOB:
         raise OwnerSigError("sig-malformed", "%s: a key blob over %d bytes" % (what, MAX_KEY_BLOB))
     r = _Reader(blob, what)
@@ -452,11 +262,8 @@ def parse_key_blob(blob, what="the key"):
     return Key(t, public, application, blob)
 
 
-# ---- the signature -----------------------------------------------------------------------------------------------
-
 class Sig:
-    """A parsed SSHSIG: KEY (Key), NAMESPACE, HASH_ALG, ALG (the signature algorithm), DATA (the signature data: 64 bytes, or the two
-    mpints of an sk-ecdsa signature), R and S (sk-ecdsa only), FLAGS and COUNTER (sk types only, else None), BLOB (the whole SSHSIG blob)."""
+    """A parsed SSHSIG. DATA is 64 bytes, or the two mpints of an sk-ecdsa signature; FLAGS and COUNTER are None for a software key."""
 
 
 def _dearmor(armored):
@@ -496,8 +303,7 @@ def _dearmor(armored):
 
 
 def parse_signature(armored):
-    """The Sig of an armoured SSHSIG, under the exact wire contract of the module's header; OwnerSigError (sig-armor, sig-malformed,
-    sig-kind, sig-mismatch) otherwise. Nothing here authenticates: verify() runs ssh-keygen on the same bytes."""
+    """Nothing here authenticates: verify() runs ssh-keygen on the same bytes."""
     blob = _dearmor(armored)
     if not blob.startswith(b"SSHSIG"):
         raise OwnerSigError("sig-malformed", "the blob does not start with SSHSIG")
@@ -549,11 +355,8 @@ def parse_signature(armored):
     return out
 
 
-# ---- the signers file ---------------------------------------------------------------------------------------------
-
 class Entry:
-    """One line of the owner signers file: LINENO, PRINCIPAL, NAMESPACES (tuple), VALID_BEFORE (an aware UTC datetime or None),
-    VALID_BEFORE_TEXT, KEY (Key), COMMENT."""
+    """One line of the owner signers file; VALID_BEFORE is an aware UTC datetime or None."""
 
     def __repr__(self):
         return "Entry(line %d, %s, %s, %s)" % (self.lineno, self.principal, ",".join(self.namespaces), self.key.fingerprint)
@@ -571,7 +374,6 @@ def _literal_principal(p, lineno):
 
 
 def _options(text, lineno):
-    """{name: value} of the one comma-separated options field."""
     out, i = {}, 0
     while True:
         m = _OPTION.match(text, i)
@@ -611,8 +413,7 @@ def _valid_before(text, lineno):
 
 
 def parse_signers(data):
-    """The entries of the owner signers file DATA (bytes), under the grammar of the module's header; OwnerSigError signers-grammar
-    (naming the line) for the first refusal, signers-grammar when no line lists a key."""
+    """PRINCIPAL namespaces="NS[,NS]"[,valid-before="YYYYMMDD"] TYPE BASE64 [COMMENT]. The first refusal refuses the whole file (signers-grammar)."""
     if not isinstance(data, (bytes, bytearray)):
         raise OwnerSigError("usage", "the signers are bytes")
     if len(data) > MAX_SIGNERS:
@@ -689,8 +490,7 @@ def parse_signers(data):
 
 
 class Signers:
-    """One snapshot of the owner signers file: PATH, UNPROTECTED (the home file, which this user can rewrite), DATA (the bytes read),
-    SHA256 (their hex digest) and ENTRIES."""
+    """One snapshot of the owner signers file. UNPROTECTED: the home file, which this user can rewrite."""
 
     def __init__(self, path, unprotected, data, entries):
         self.path, self.unprotected, self.data, self.entries = path, unprotected, bytes(data), entries
@@ -712,9 +512,7 @@ def _check_dir(fd, path, uids):
 
 
 def _read_trusted(anchor, parts, uids):
-    """The bytes of ANCHOR/PARTS..., walked from ANCHOR one directory descriptor at a time without following a link; None when a
-    component does not exist. Every directory and the file must be owned by a uid of UIDS and not writable by group or others; the file
-    must be a regular file with one link."""
+    """The bytes, walked one directory descriptor at a time without following a link; None when a component does not exist. Owner, mode and link count are checked."""
     flags_dir = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
     path = anchor
     try:
@@ -774,7 +572,6 @@ def _read_trusted(anchor, parts, uids):
 
 
 def _parts_under(root, path):
-    """The components of absolute PATH below ROOT; OwnerSigError usage when it is not below ROOT or has . or .. components."""
     if not (isinstance(root, str) and isinstance(path, str) and os.path.isabs(root) and os.path.isabs(path)
             and os.path.normpath(root) == root and os.path.normpath(path) == path):
         raise OwnerSigError("usage", "%r and %r must be absolute and normal" % (root, path))
@@ -785,11 +582,10 @@ def _parts_under(root, path):
 
 
 def read_signers(*, automated, root="/", home=None, root_uid=0):
-    """The owner signers snapshot (Signers), read as the module's header says; OwnerSigError signers-missing, signers-unsafe,
-    signers-grammar or signers-not-distinct. AUTOMATED: the automated signers' keys (automated_keys()), or () where none can exist."""
+    """Read once: every check of a verb uses these bytes. An owner line with a key of AUTOMATED refuses the whole file; pass () where none can exist."""
     uid = os.geteuid()
     system = os.path.join(root, *SYSTEM_PARTS)
-    _parts_under(root, system)                                # ROOT is absolute and normal
+    _parts_under(root, system)
     if os.path.lexists(system):                               # it exists: it is the file, and it must be safe (no fallback)
         data = _read_trusted(root, SYSTEM_PARTS, {root_uid})
         if data is None:
@@ -797,7 +593,7 @@ def read_signers(*, automated, root="/", home=None, root_uid=0):
         path, unprotected = system, False
     else:
         if home is None:
-            import paths                                      # the configured qargi home (lib/paths.py)
+            import paths
             home = paths.live_root()
         home_parts = _parts_under(root, os.path.abspath(home))
         data = _read_trusted(root, tuple(home_parts) + (SIGNERS_NAME,), {root_uid, uid})
@@ -809,14 +605,11 @@ def read_signers(*, automated, root="/", home=None, root_uid=0):
     return Signers(path, unprotected, data, entries)
 
 
-# ---- the automated signers' keys ----------------------------------------------------------------------------------
-
 MARSHAL_SIGNERS = (".signers", ".suite-signers")   # the ends of the file names in STATE/marshal that list the keys of automated signers (lib/marshal.sh signers, --suite)
 _ANY_KEY_TYPE = re.compile(r"(ssh-|sk-|ecdsa-|webauthn-)[A-Za-z0-9@.-]+\Z")
 
 
 def _keys_in_text(text):
-    """The key blobs of TEXT: every `TYPE BASE64` pair of a line whose blob names TYPE (public key files, allowed signers lines)."""
     out = []
     for line in text.splitlines():
         tokens = line.split()
@@ -846,10 +639,7 @@ def _small_file(path):
 
 
 def automated_keys(conf=None, state=None, repo=None, extra=()):
-    """[(source, key)] of the automated signers qargi knows on this host: the public keys under CONF/credentials (the marshal's key, a
-    grantee's key), every signers file of the marshal (MARSHAL_SIGNERS below STATE/marshal: the marshal keys whose records, and whose
-    whole-suite runs on another host, are accepted here), the gate's REPO/.check-record/allowed_signers when REPO is
-    given, and EXTRA (source, key) pairs (a render pin's fingerprint, a grant's grantee key). CONF and STATE default to lib/paths.py's."""
+    """[(source, key)] of the automated signers qargi knows on this host. EXTRA: more (source, key) pairs."""
     if conf is None or state is None:
         import paths
         conf = paths.conf() if conf is None else conf
@@ -872,7 +662,7 @@ def automated_keys(conf=None, state=None, repo=None, extra=()):
 
 
 def _key_ids(key):
-    """(fingerprints, raw Ed25519 keys) of one automated KEY: a blob, a public key or allowed signers line, or a SHA256: fingerprint."""
+    """(fingerprints, raw Ed25519 keys) of a blob, a public key or allowed signers line, or a SHA256: fingerprint."""
     if isinstance(key, (bytes, bytearray)):
         blobs = [bytes(key)]
     elif isinstance(key, str) and key.startswith("SHA256:"):
@@ -894,9 +684,7 @@ def _key_ids(key):
 
 
 def check_distinct(entries, automated):
-    """OwnerSigError signers-not-distinct when an owner key of ENTRIES is a key of AUTOMATED ((source, key) pairs or bare keys, as
-    automated_keys() gives them): by fingerprint, and for the Ed25519 family by the raw public key, so the same key under another type
-    is caught too. An owner key is never an automated key."""
+    """signers-not-distinct for an owner key that is an automated one, by fingerprint and by raw Ed25519 key: the same key under another type is caught too."""
     known = _known_automated(automated)
     for e in entries:
         source = _automated_source(e.key, known)
@@ -906,7 +694,6 @@ def check_distinct(entries, automated):
 
 
 def _known_automated(automated):
-    """[(source, fingerprints, raw Ed25519 keys)] of AUTOMATED ((source, key) pairs or bare keys)."""
     known = []
     for item in automated:
         source, key = item if isinstance(item, tuple) else ("an automated signer", item)
@@ -916,14 +703,11 @@ def _known_automated(automated):
 
 
 def _automated_source(key, known):
-    """The source of KNOWN (_known_automated()) whose key is KEY (Key), or None."""
     for source, fps, raws in known:
         if key.fingerprint in fps or (key.type in (ED, SK_ED) and key.public in raws):
             return source
     return None
 
-
-# ---- verification -------------------------------------------------------------------------------------------------
 
 def _utc(now):
     if now is None:
@@ -934,8 +718,7 @@ def _utc(now):
 
 
 def _keygen_verify(keygen, signers, sig_bytes, message, principal, namespace, when):
-    """(returncode, output) of `ssh-keygen -Y verify` on the snapshot bytes and the exact signature bytes, at WHEN, in a fresh private
-    directory, with a minimal environment (no agent, no askpass, no provider; TZ=UTC, so valid-before and verify-time read as UTC)."""
+    """(returncode, output), in a fresh private directory with a minimal environment; TZ=UTC, so valid-before and verify-time read as UTC."""
     d = tempfile.mkdtemp(prefix="owner-sig.")
     try:
         os.chmod(d, 0o700)
@@ -967,8 +750,7 @@ def _keygen_verify(keygen, signers, sig_bytes, message, principal, namespace, wh
 
 
 def _listed(signers, principal, namespace, key, when, application):
-    """The line of the snapshot SIGNERS that lets KEY (Key) sign NAMESPACE for PRINCIPAL at WHEN, with APPLICATION for an sk key;
-    OwnerSigError sig-type, sig-principal, sig-key, sig-namespace, sig-expired or sig-application otherwise."""
+    """The line of the snapshot that lets KEY sign NAMESPACE for PRINCIPAL at WHEN; OwnerSigError otherwise."""
     row = POLICY[namespace]
     if key.type not in row["types"]:
         raise OwnerSigError("sig-type", "a %s key does not sign %s, which admits only %s (a software key never signs a grant)"
@@ -996,11 +778,8 @@ def _listed(signers, principal, namespace, key, when, application):
 
 def verify(message, armored, *, signers, principal, namespace, application=None, require_uv=False, now=None, keygen=None,
            git_object=False):
-    """The receipt (dict) of an owner signature ARMORED over MESSAGE (bytes) by PRINCIPAL in NAMESPACE, checked against the snapshot
-    SIGNERS (Signers) as the module's header says; OwnerSigError otherwise. APPLICATION is the project's application for this row (sk
-    keys are refused without one). REQUIRE_UV can only add user verification to the row's flags. NOW (an aware datetime, default the
-    current time) is used for valid-before and for ssh-keygen's -O verify-time. KEYGEN: an absolute path, default the ssh-keygen found
-    at import. GIT_OBJECT: only the tag and commit verifiers pass it; `git` is refused without it."""
+    """The receipt (dict), or OwnerSigError. REQUIRE_UV can only add user verification to the row's flags. sk keys are refused without an APPLICATION.
+    GIT_OBJECT: only the tag and commit verifiers pass it; namespace `git` is refused without it."""
     if not isinstance(signers, Signers):
         raise OwnerSigError("usage", "signers is a snapshot from read_signers()")
     if not isinstance(message, (bytes, bytearray)):
@@ -1072,7 +851,6 @@ def verify(message, armored, *, signers, principal, namespace, application=None,
 
 
 def _rearmor(sig):
-    """The armoured text of SIG's blob as ssh-keygen writes it (the bytes the parser read, re-armoured canonically)."""
     text = base64.b64encode(sig.blob).decode("ascii")
     return (BEGIN + "\n" + "\n".join(text[i:i + 70] for i in range(0, len(text), 70)) + "\n" + END + "\n").encode("ascii")
 
@@ -1082,10 +860,8 @@ def _flag_words(flags):
     return " and ".join(words) if words else "no touch or PIN"
 
 
-# ---- Git objects by identity (design section 5) -------------------------------------------------------------------
-
 GIT_TIMEOUT = 30
-MAX_OBJECT = 1024 * 1024          # bytes of a tag or commit object
+MAX_OBJECT = 1024 * 1024
 OBJECT_KINDS = ("tag", "commit")
 _HASHES = {"sha1": 40, "sha256": 64}
 _SIG_HEADERS = {"sha1": b"gpgsig", "sha256": b"gpgsig-sha256"}     # the commit signature header of each object format, as git names it
@@ -1100,18 +876,15 @@ def _object_error(code, oid, why):
 
 
 def _git_env(home):
-    """The environment of every git call of verify_object(), built from nothing: no GIT_* variable of the caller (GIT_DIR,
-    GIT_OBJECT_DIRECTORY, GIT_ALTERNATE_OBJECT_DIRECTORIES, GIT_REPLACE_REF_BASE, GIT_CONFIG_* and the rest) reaches git; no system or
-    global configuration; replacement objects off; no lazy fetch from a promisor remote (that would run a transport of the subject
-    repository's configuration)."""
+    """Built from nothing: no GIT_* variable of the caller, no system or global configuration, replacement objects off, and no lazy fetch, which would run a
+    transport of the subject repository's configuration."""
     return {"PATH": "/usr/bin:/bin", "HOME": home, "LANG": "C", "LC_ALL": "C", "TZ": "UTC",
             "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull, "GIT_NO_REPLACE_OBJECTS": "1", "GIT_NO_LAZY_FETCH": "1",
             "GIT_TERMINAL_PROMPT": "0", "GIT_ATTR_NOSYSTEM": "1", "GIT_OPTIONAL_LOCKS": "0"}
 
 
 def _git_read(git, git_dir, args, stdin, home, oid):
-    """The stdout (bytes) of `git ARGS` on GIT_DIR with STDIN, run with _git_env() from the private directory HOME, written to a file
-    there and read back bounded (at most MAX_OBJECT and a header line); OwnerSigError object-read when git fails or says more."""
+    """Bounded output from the private directory HOME; OwnerSigError object-read when git fails or says more."""
     out_path = os.path.join(home, "out")
     argv = [git, "--no-replace-objects", "-c", "protocol.allow=never", "-c", "core.fsmonitor=false", "--git-dir=" + git_dir] + args
     fd = os.open(out_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
@@ -1137,8 +910,7 @@ def _git_read(git, git_dir, args, stdin, home, oid):
 
 
 def _read_object(git, git_dir, oid, home):
-    """(object format, type, raw bytes) of the object OID of GIT_DIR, read by git with replacement objects off, and checked: the object
-    format is the one OID's length names, the grafts file is absent or empty, and the id recomputed from type, length and bytes is OID."""
+    """(object format, type, raw bytes). The id is recomputed from the bytes and must be OID, so a substituted object does not pass; a grafts file that is not empty refuses."""
     lines = _git_read(git, git_dir, ["rev-parse", "--show-object-format", "--git-path", "info/grafts"], b"", home, oid).split(b"\n")
     if len(lines) != 3 or lines[2] != b"":
         _object_error("object-read", oid, "git rev-parse did not answer with the object format and the grafts path")
@@ -1184,8 +956,7 @@ def _no_other_armour(lines, oid, where):
 
 
 def _tag_parts(content, oid, fmt, tag_name, target):
-    """(payload, armoured signature) of the annotated tag CONTENT: the header is exactly `object TARGET`, `type commit`, `tag TAG_NAME`
-    and a tagger; the message holds one SSH signature, the last thing in the object; the payload is every byte before it."""
+    """(payload, armoured signature). The signature is the last thing in the object and the payload every byte before it."""
     header, sep, body = content.partition(b"\n\n")
     if not sep:
         _object_error("object-shape", oid, "a tag object has a header, an empty line and a message")
@@ -1221,10 +992,7 @@ def _tag_parts(content, oid, fmt, tag_name, target):
 
 
 def _commit_parts(content, oid, fmt):
-    """(payload, armoured signature, tree, parents) of the signed commit CONTENT: tree, parents, author and committer in git's order,
-    then at most one encoding and exactly one signature header of this object format (gpgsig, or gpgsig-sha256 in a sha256 repository);
-    no other header (mergetag, the other format's signature, any unknown one). The payload is the commit without that header, as git
-    defines it; the message holds no signature block."""
+    """(payload, armoured signature, tree, parents). The payload is the commit without its signature header, as git defines it; any unknown header refuses."""
     header, sep, body = content.partition(b"\n\n")
     if not sep:
         _object_error("object-shape", oid, "a commit object has a header, an empty line and a message")
@@ -1276,7 +1044,7 @@ def _commit_parts(content, oid, fmt):
     _no_other_armour(body.split(b"\n"), oid, "the commit's message")
     sig = b"\n".join([first] + cont) + b"\n"
     kept, in_sig = [], False
-    for ln in header.split(b"\n"):                             # git's payload: the header without the signature header and its lines
+    for ln in header.split(b"\n"):
         if ln.startswith(sig_name + b" "):
             in_sig = True
         elif not (in_sig and ln.startswith(b" ")):
@@ -1292,10 +1060,8 @@ def _inside(path, roots):
 
 
 def _load_object(git_dir, oid, kind, signers, tag_name, target, keygen, git, signers_optional=False):
-    """(keygen, git, object format, type, raw bytes) of the object OID of GIT_DIR: verify_object()'s checks of its arguments (usage), of where the
-    signers file, the key tool and git are (object-trust) and the read of the object (_read_object()), in that order and once. KEYGEN and GIT are
-    returned with their defaults filled in. SIGNERS_OPTIONAL (tag_state() only) lets SIGNERS be None, for a signers file that was refused; there
-    is then no signers file to check against the repository."""
+    """(keygen, git, object format, type, raw bytes). The signers file, the key tool and git may not lie inside the subject repository (object-trust).
+    SIGNERS_OPTIONAL (tag_state() only): SIGNERS may be None, for a signers file that was refused."""
     if not isinstance(git_dir, str) or not os.path.isabs(git_dir) or os.path.normpath(git_dir) != git_dir:
         raise OwnerSigError("usage", "the git directory is an absolute normal path, not %r" % (git_dir,))
     if not isinstance(oid, str) or not _OID_TEXT.match(oid):
@@ -1335,8 +1101,6 @@ def _load_object(git_dir, oid, kind, signers, tag_name, target, keygen, git, sig
 
 
 def _object_receipt(oid, kind, fmt, otype, content, *, signers, principal, application, tag_name, target, now, keygen):
-    """verify_object()'s receipt of the object _load_object() read (its FMT, OTYPE and CONTENT): the type is KIND, the tag's or the commit's
-    parts, then verify() in namespace git with git_object=True; OwnerSigError otherwise."""
     if otype != kind:
         _object_error("object-type", oid, "a %s object, not a %s%s" % (otype, kind, " (an annotated tag is required)" if kind == "tag" else ""))
     if kind == "tag":
@@ -1353,17 +1117,12 @@ def _object_receipt(oid, kind, fmt, otype, content, *, signers, principal, appli
 
 
 def verify_object(git_dir, oid, kind, *, signers, principal, application, tag_name=None, target=None, now=None, keygen=None, git=None):
-    """The receipt (dict) of the owner's signature on the Git object OID of the repository GIT_DIR, KIND "tag" (a signed release tag) or
-    "commit" (the signed bootstrap commit), as the module's header says; OwnerSigError otherwise. TAG_NAME and TARGET (a full commit id)
-    are required for a tag and refused for a commit. SIGNERS (Signers), PRINCIPAL and APPLICATION are the caller's, never the subject
-    repository's (a signers file, key tool or git below it is refused, object-trust). NOW is the verification time (verify()'s). KEYGEN
-    and GIT: absolute paths for tests; the defaults are the key tool found at import and system_git()."""
+    """The receipt of verify() with object_id and the parsed parts, or OwnerSigError. OID is a full object id, never a ref; callers then use object_id.
+    KIND "tag" needs TAG_NAME and TARGET, "commit" refuses them. SIGNERS, PRINCIPAL and APPLICATION are the caller's, never the subject repository's."""
     keygen, git, fmt, otype, content = _load_object(git_dir, oid, kind, signers, tag_name, target, keygen, git)
     return _object_receipt(oid, kind, fmt, otype, content, signers=signers, principal=principal, application=application, tag_name=tag_name,
                            target=target, now=now, keygen=keygen)
 
-
-# ---- the state of a release tag's signature (shown at release and upgrade; it refuses nothing) ----------------------------------------------
 
 TAG_STATES = {"signed": "signed", "unsigned": "unsigned", "no-key": "no key in use", "not-verified": "does not verify", "not-checked": "not checked"}
 NO_GIT_KEY = "no-git-key"          # tag_state()'s code: the signers file lists no key for git (for the principal given)
@@ -1379,16 +1138,14 @@ def _state(out, state, code, why):
 
 
 def _unsigned_block(content):
-    """True when the message of the tag object CONTENT holds no line that starts a signature block (the test of _tag_parts())."""
+    """The test of _tag_parts(): keep the two alike."""
     return not any(ln.startswith(_SIG_BEGIN) for ln in content.partition(b"\n\n")[2].split(b"\n"))
 
 
 def tag_state(git_dir, oid, tag_name, target, *, signers, signers_refusal=None, principal=None, application=None, now=None, keygen=None,
               git=None):
-    """What the signature of the release tag TAG_NAME, the object OID of GIT_DIR that must name the commit TARGET, is on this host, as the
-    module's header says: a dict {state, code, why, oid, object_type, receipt, signers_path, unprotected, application_checked, principal_from}.
-    It never raises: a failure of its own is the state not-checked. SIGNERS is a snapshot of read_signers(), or None with SIGNERS_REFUSAL, the
-    OwnerSigError that read_signers() raised. PRINCIPAL and APPLICATION: a project's owner answers, or None (the principal of the signers line)."""
+    """{state, code, why, oid, object_type, receipt, signers_path, unprotected, application_checked, principal_from}. Shown, refuses nothing, never raises: a
+    failure of its own is the state not-checked, which is none of the other four. SIGNERS None goes with SIGNERS_REFUSAL, what read_signers() raised."""
     out = {"state": None, "code": None, "why": "", "oid": oid if isinstance(oid, str) and _OID_TEXT.match(oid) else None, "object_type": None,
            "receipt": None, "signers_path": None, "unprotected": None, "application_checked": None, "principal_from": None}
     try:
@@ -1432,7 +1189,7 @@ def _tag_state(out, git_dir, oid, tag_name, target, signers, refusal, principal,
             return _state(out, "unsigned", "annotated", "an annotated tag with no signature")
         raise
     key = parse_signature(armored).key
-    if signers is None:                                        # the refusal of the signers file: no key in use (any other code: not checked)
+    if signers is None:                                        # no key in use; any other code is not-checked
         why = str(refusal)[len(refusal.code) + 2:]
         return _state(out, "no-key" if refusal.code in _SIGNERS_REFUSED else "not-checked", refusal.code, why)
     git_lines = [e for e in signers.entries if NS_GIT in e.namespaces]
@@ -1460,12 +1217,10 @@ def _tag_state(out, git_dir, oid, tag_name, target, signers, refusal, principal,
     return _state(out, "signed", None, why)
 
 
-# ---- signing ------------------------------------------------------------------------------------------------------
-
-SIGN_TIMEOUT = 300        # seconds ssh-keygen may wait for the touch, the PIN or the passphrase
-MAX_KEY_FILE = 16 * 1024  # bytes of a private key file (an sk key's file holds a handle, not the key)
-MAX_SHOW = 200            # characters of one displayed value
-MAX_SHOW_LINES = 60       # lines of a grant record shown
+SIGN_TIMEOUT = 300
+MAX_KEY_FILE = 16 * 1024  # an sk key's file holds a handle, not the key
+MAX_SHOW = 200
+MAX_SHOW_LINES = 60
 PRIVATE_BEGIN = "-----BEGIN OPENSSH PRIVATE KEY-----"
 PRIVATE_END = "-----END OPENSSH PRIVATE KEY-----"
 PRIVATE_MAGIC = b"openssh-key-v1\x00"
@@ -1474,11 +1229,7 @@ _HEX_OID = re.compile(rb"([0-9a-f]{40}|[0-9a-f]{64})\Z")
 
 
 class SignContext:
-    """What sign() reads of the process it runs in: TOOL_ROOT (the real tool root of this code), INSTALLED_ROOT (the one install.sh
-    recorded, or None), TERMINAL (stdin is a terminal and the process has one), MEMBER_RUN (lib/marshal_refs.py's rule, shared with the
-    guard), KEYGEN (None: system_keygen() at the call), QARGI_DIRS (the directories a software owner key may not be below), UID and OUT
-    (where the display is written). accept() reads TOOL_ROOT, INSTALLED_ROOT, MEMBER_RUN and KEYGEN of it, no other field. live() reads
-    the process; only tests build one (tests/owner_sig_harness.py)."""
+    """What sign() and accept() read of the process they run in. live() reads the process; only tests build one (tests/owner_sig_harness.py)."""
 
     FIELDS = ("tool_root", "installed_root", "terminal", "member_run", "keygen", "qargi_dirs", "uid", "out")
 
@@ -1490,8 +1241,8 @@ class SignContext:
 
     @classmethod
     def live(cls):
-        import marshal_refs                                    # the member-run rule of lib/guard.py (lib/marshal_refs.py)
-        import paths                                           # the qargi locations (lib/paths.py)
+        import marshal_refs
+        import paths
         tool_root = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
         installed = paths.installed_tool_root()
         dirs = [paths.root(), paths.conf(), paths.state(), paths.live_root(), paths.live_conf(), paths.tool_root(), tool_root, installed]
@@ -1511,9 +1262,7 @@ def _has_terminal():
 
 
 def _owner_context(ctx, environ, terminal=True):
-    """OwnerSigError sign-context, sign-checkout or sign-terminal unless CTX and the caller's ENVIRON are the owner's own signing context
-    (design section 4). TERMINAL=False leaves out the terminal (accept(): nothing is asked here). These refusals prevent mistakes; they do
-    not authenticate anyone."""
+    """sign-context, sign-checkout or sign-terminal outside the owner's own signing context. This prevents mistakes; it authenticates nobody."""
     act = "sign with an owner key" if terminal else "take in an owner signature"
     if ctx.member_run:
         raise OwnerSigError("sign-context", "a member run cannot %s: %s" % (act, "the owner signs at their own terminal" if terminal else
@@ -1539,7 +1288,7 @@ def _owner_key(msg):
 
 
 def _read_key_file(path, uid):
-    """(bytes, real path, stat) of the private key file PATH: a regular file of UID, opened by its real path without following a link."""
+    """(bytes, real path, stat); opened by its real path without following a link."""
     real = os.path.realpath(path)
     try:
         fd = os.open(real, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_NOCTTY | os.O_CLOEXEC)
@@ -1560,8 +1309,7 @@ def _read_key_file(path, uid):
 
 
 def parse_private_key(data, what="the key file"):
-    """(cipher name, Key) of an OpenSSH private key file DATA (openssh-key-v1, one key): the public key is read from the file's clear
-    header, nothing is decrypted. OwnerSigError owner-key when it is not such a file or its key is not an owner type."""
+    """(cipher name, Key) from the clear header; nothing is decrypted."""
     try:
         text = bytes(data).decode("ascii")
     except UnicodeDecodeError:
@@ -1583,7 +1331,7 @@ def parse_private_key(data, what="the key file"):
         if n != 1:
             _owner_key("%s holds %d keys, not one" % (what, n))
         pub = r.string(MAX_KEY_BLOB)
-        r.string(MAX_KEY_FILE)                                 # the private section (encrypted unless the cipher is none)
+        r.string(MAX_KEY_FILE)                                 # the private section
         r.end()
         key = parse_key_blob(pub, "the key of %s" % what)
     except OwnerSigError as e:
@@ -1601,8 +1349,7 @@ def _below(path, root):
 
 
 def _git_dir(p):
-    """True when P is what git takes for a repository: a directory with HEAD, objects and refs, or a `gitdir:` file (a linked work tree
-    or a submodule). An empty directory named .git is not one."""
+    """A directory with HEAD, objects and refs, or a `gitdir:` file. An empty directory named .git is not one."""
     if os.path.isfile(p):
         try:
             with open(p, "rb") as f:
@@ -1614,7 +1361,7 @@ def _git_dir(p):
 
 
 def _software_rules(path, real, st, cipher, ctx):
-    """OwnerSigError owner-key-unprotected unless the software owner key file PATH (real path REAL, stat ST) keeps R13's rules."""
+    """Encrypted, one link, no access for group or others, outside every repository, run and qargi directory; else owner-key-unprotected."""
     def no(why):
         raise OwnerSigError("owner-key-unprotected", "the software owner key %s %s (R13: passphrase-encrypted, mode 0600, outside every "
                             "work tree, run directory and qargi directory)" % (path, why))
@@ -1641,7 +1388,7 @@ def _software_rules(path, real, st, cipher, ctx):
 
 
 def _show(value):
-    """VALUE (bytes or text) as printable ASCII: every other byte (and the backslash) escaped as \\xNN, at most MAX_SHOW characters."""
+    """Printable ASCII: every other byte and the backslash escaped, cut at MAX_SHOW characters."""
     b = value if isinstance(value, (bytes, bytearray)) else str(value).encode("utf-8", "replace")
     out = "".join(chr(c) if 0x20 <= c <= 0x7E and c != 0x5C else "\\x%02x" % c for c in b)
     return out if len(out) <= MAX_SHOW else out[:MAX_SHOW] + "... (%d characters)" % len(out)
@@ -1688,8 +1435,7 @@ def _describe_git(payload):
 
 
 def describe(namespace, payload, *, key=None, principal, name=None, lines=(), key_file=None):
-    """The lines sign() prints before it signs (the module's header); OwnerSigError sign-payload when PAYLOAD is not what NAMESPACE
-    signs. KEY None: the signature is made on another machine (a request), so no key is shown, only what the signature must show."""
+    """The lines shown before signing, from the exact bytes. KEY None: a request, signed on another machine; then they say what the signature must show."""
     if namespace not in POLICY:
         raise OwnerSigError("sig-namespace", "%r is not an owner namespace (%s)" % (namespace, ", ".join(POLICY)))
     if key is None and key_file is not None:
@@ -1748,8 +1494,7 @@ def _private_write(path, data):
 
 
 def _keygen_sign(keygen, key_data, payload, namespace, environ):
-    """The armoured signature `ssh-keygen -Y sign` writes for PAYLOAD with the key file bytes KEY_DATA, both copied into a fresh private
-    directory (the bytes that were checked are the bytes signed), with the environment of _sign_env and the caller's terminal."""
+    """Signs private copies, so the bytes checked are the bytes signed. The prompt is ssh-keygen's own, on the caller's terminal."""
     d = tempfile.mkdtemp(prefix="owner-sign.")
     try:
         os.chmod(d, 0o700)
@@ -1788,8 +1533,8 @@ def _keygen_sign(keygen, key_data, payload, namespace, environ):
 
 def sign(key, namespace, payload, *, signers, principal, automated, environ, application=None, name=None, lines=(), git_object=False,
          now=None, context=None):
-    """(signature bytes, receipt) of the owner's signature over PAYLOAD with the private key file KEY in NAMESPACE, as the module's header
-    says; OwnerSigError otherwise. Nothing is asked of the device or the person until every check before signing has passed."""
+    """(signature bytes, receipt). Nothing is asked of the device or the person until every check before signing has passed. A signature that lacks the row's flags is never
+    returned. ENVIRON is the caller's process environment; CONTEXT is for tests only."""
     if not isinstance(signers, Signers):
         raise OwnerSigError("usage", "signers is a snapshot from read_signers()")
     if not isinstance(payload, (bytes, bytearray)):
@@ -1838,15 +1583,12 @@ def sign(key, namespace, payload, *, signers, principal, automated, environ, app
     return armored, receipt
 
 
-# ---- a signature made elsewhere (a request) ---------------------------------------------------------------------------
-
 ORIGIN_REQUEST = "request"
 ELSEWHERE_NOTE = "signed elsewhere"
 
 
 def canonical_armor(armored):
-    """The armoured signature ARMORED (bytes or text: a signature file as it came back) in the form ssh-keygen writes, as the module's
-    header says; OwnerSigError sig-armor, sig-malformed, sig-kind or sig-mismatch otherwise."""
+    """As ssh-keygen writes it. The armour is not signed, the blob in it is, so this changes no signed byte."""
     if isinstance(armored, (bytes, bytearray)):
         if len(armored) > MAX_ARMOR:
             raise OwnerSigError("sig-armor", "the signature is %d bytes, over %d" % (len(armored), MAX_ARMOR))
@@ -1870,8 +1612,8 @@ def canonical_armor(armored):
 
 
 def accept(namespace, payload, armored, *, signers, principal, application=None, environ, git_object=False, now=None, context=None):
-    """(canonical armoured signature, receipt) of the owner's signature ARMORED over PAYLOAD, made on another machine, as the module's
-    header says; OwnerSigError otherwise. Nothing is signed, asked or shown here."""
+    """(canonical armour, receipt) of a signature made on another machine: the checks of sign() without those of its terminal, its key file, the automated keys
+    (read_signers() refuses them) and the name of a release file. CONTEXT is for tests only."""
     if not isinstance(signers, Signers):
         raise OwnerSigError("usage", "signers is a snapshot from read_signers()")
     if not isinstance(payload, (bytes, bytearray)):
@@ -1906,11 +1648,7 @@ def accept(namespace, payload, armored, *, signers, principal, application=None,
     return canonical, receipt
 
 
-# ---- what this host's key tool can verify (qargi doctor, make doctor) -----------------------------------------------
-
-# Two fixed vectors, one of each sk type, copied from tests/fixtures/owner-sig/vectors.json (ske-owner-git-05 and skp-owner-git-05; tests/test_owner_signers_status.py
-# keeps the copy equal to the fixture). They are here and not read from tests/ because an installed copy of the tool has no tests directory and the doctor must be
-# able to run the probe there. Each is a signature in the namespace git over PROBE_MESSAGE by PROBE_PRINCIPAL, made with touch and PIN (flags 0x05).
+# Copied from tests/fixtures/owner-sig/vectors.json, since an installed copy has no tests directory; tests/test_owner_signers_status.py keeps them equal.
 PROBE_MESSAGE = b"qargi owner signature test vector\nthe bytes every vector signs\n"
 PROBE_PRINCIPAL = "owner@test.invalid"
 PROBE_APPLICATION = "ssh:qargi-owner"
@@ -1925,9 +1663,7 @@ _OPENSSH_VERSION = re.compile(r"OpenSSH_([0-9][0-9A-Za-z._-]*?)[, ]")
 
 
 def sk_probe(keygen=None):
-    """[(key type, None or why not)] for the two sk types: whether the key tool KEYGEN (default system_keygen()'s) verifies the fixed signature of that
-    type through verify(), as every caller does (the signature parsed here, authenticated by `ssh-keygen -Y verify`, the flags read from the same bytes);
-    None means it does. OwnerSigError keygen-missing or keygen-unsafe when there is no key tool to ask."""
+    """[(key type, None or why not)] for the two sk types: whether the key tool verifies the fixed signature, through verify() as every caller does."""
     keygen = system_keygen() if keygen is None else keygen
     out = []
     for key_type, public, body in SK_PROBES:
@@ -1944,8 +1680,7 @@ def sk_probe(keygen=None):
 
 
 def keygen_version(keygen):
-    """The OpenSSH version of the key tool KEYGEN (10.0p2), read from `-V` of the client program next to it (the key tool has no version option), or None
-    when that cannot be read. It runs with an environment built from nothing."""
+    """Read from `-V` of the client program next to it, since the key tool has no version option; None when that cannot be read."""
     client = os.path.join(os.path.dirname(keygen), "ssh")
     try:
         p = subprocess.run([client, "-V"], stdin=subprocess.DEVNULL, capture_output=True, timeout=VERSION_TIMEOUT, cwd="/",
@@ -1956,20 +1691,15 @@ def keygen_version(keygen):
     return m.group(1) if m else None
 
 
-# ---- qargi owner signers status ---------------------------------------------------------------------------------------
-
 STATUS_KIND = "qargi-owner-signers-status"
 STATUS_SCHEMA = 1
 STATUS_USAGE = "usage: qargi owner signers status [--project NAME] [--json]"
-# the three things an owner line may be accepted for: (the label shown, the namespace of POLICY)
 ACCEPTS = (("git", NS_GIT), ("qargi-release-file/1", NS_FILE), ("grants", NS_GRANT))
 _APP_ANSWER = {"owner": "application", "grant": "grant_application"}      # POLICY's application kind -> the project answer under owner.
 
 
 def _accepted(entry, namespace, now, answers):
-    """(True, "") when the line ENTRY would be accepted for NAMESPACE at NOW, else (False, why). ANSWERS ({principal, application, grant_application} of
-    a project's owner answers) or None: with them the line's principal must be owner.principal and an sk key's application the answer of the row; without
-    them neither is checked (the caller says so)."""
+    """(True, "") or (False, why). Without ANSWERS neither the principal nor the application is checked: the caller says so."""
     row = POLICY[namespace]
     if namespace not in entry.namespaces:
         return False, "the line does not list the namespace %s" % namespace
@@ -1990,9 +1720,6 @@ def _accepted(entry, namespace, now, answers):
 
 
 def signers_status(signers, now=None, answers=None, project=None):
-    """The status document (a dict of the kind qargi-owner-signers-status) of the snapshot SIGNERS at NOW: where the file is and whether it is protected,
-    its sha256, and for each line its principal, key type, fingerprint, application, namespaces, valid-before and, for git, qargi-release-file/1 and
-    grants, whether it would be accepted (and why not). ANSWERS and PROJECT: the project's owner answers (see _accepted) and its name, or None."""
     if not isinstance(signers, Signers):
         raise OwnerSigError("usage", "signers is a snapshot from read_signers()")
     when = _utc(now)
@@ -2011,7 +1738,6 @@ def signers_status(signers, now=None, answers=None, project=None):
 
 
 def status_text(doc):
-    """The lines `qargi owner signers status` prints for the document DOC of signers_status()."""
     out = ["location: %s" % doc["path"],
            "protection: " + ("protected (root-owned, under /etc/qargi: this user cannot rewrite it)" if doc["protected"] else
                              "unprotected: not protected from this user (the file of the qargi home, which this user can rewrite; "
@@ -2034,7 +1760,7 @@ def status_text(doc):
 
 
 def _project_answers(name):
-    """(principal, application, grant_application) of the stored project NAME as a dict, or OwnerSigError usage when there is no such project."""
+    """OwnerSigError usage when there is no such project."""
     import json
     import paths
     path = os.path.join(paths.conf(), "projects", name + ".json")
@@ -2050,7 +1776,6 @@ def _project_answers(name):
 
 
 def _repo_around(path):
-    """The work tree around PATH (the directory with a .git entry above it), or None."""
     path = os.path.realpath(path)
     while True:
         if os.path.lexists(os.path.join(path, ".git")):
@@ -2062,11 +1787,10 @@ def _repo_around(path):
 
 
 def main(argv):
-    """qargi owner signers status [--project NAME] [--json]: read only. Exit 0 with the status; 1 when the signers file is refused (the refusal code
-    and text on standard error, nothing on standard output); 2 for a wrong call."""
+    """`owner signers status`: exit 0 shown, 1 the signers file is refused (nothing on standard output), 2 a wrong call. `sk-probe`: one line, always 0."""
     import json
     argv = list(argv)
-    if argv[:1] == ["sk-probe"] and len(argv) == 1:           # make doctor: one line, always exit 0
+    if argv[:1] == ["sk-probe"] and len(argv) == 1:
         try:
             keygen = system_keygen()
         except OwnerSigError as e:

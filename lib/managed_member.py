@@ -45,7 +45,7 @@ def registered(name):
 
 
 def places(project):
-    # Not the worktrees git lists: that list lies in the repository, where a member may be able to write.
+    # not the worktrees git lists: a member may be able to write that list
     doc = read_json(os.path.join(paths.conf(), "projects", project + ".json"), "the answers of project %s" % project)
     repo, trees = doc.get("repo"), doc.get("worktrees")
     root = trees.get("root") if isinstance(trees, dict) else None
@@ -61,7 +61,7 @@ def projects():
 
 
 def session_project(hook):
-    # Never the cwd of the call or of this process, which follow the member's cd, nor a run, which the call names.
+    # never the cwd, which follows the member's cd, nor a run, which the call names
     var = hook.get("project_dir_env")
     if not var:
         raise Unresolved("the runtime's definition names no variable for the directory of the session (barrier.hook.project_dir_env)", "member-managed-hook")
@@ -92,7 +92,7 @@ def resolve(hook, data, runtime, pointer):
         raise Unresolved("no project has a member %s, so nothing says what it may do" % shown(name), "member-managed")
     if not all(PROJECT.match(p) for p in found):
         raise Unresolved("the registry of members gives %s a project with no valid name" % shown(name))
-    # For a name of one project too: its own project may have renamed or removed the member that calls.
+    # for a name of one project too: that project may have renamed or removed the member that calls
     here, near = session_project(hook)
     if len(near) != 1 or near[0] not in found:
         raise Unresolved("the directory the session was started in (%s) belongs to %s, and the member %s is one of %s"
@@ -120,7 +120,7 @@ def renders_on(provider, runtime, name, project):
 
 
 def class_of(roles):
-    # As member_class of lib/agent.sh, but a role that cannot be read refuses: role_class reads its class as write then.
+    # as member_class of lib/agent.sh, but a role that cannot be read refuses: role_class would read its class as write
     import role
     classes = set()
     for r in roles:

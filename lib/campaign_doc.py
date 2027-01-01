@@ -1,37 +1,7 @@
-"""Pure campaign declaration v1: no configuration, source or lifecycle access.
+"""The campaign declaration v1, pure: no configuration, source or lifecycle access.
 
-decode(bytes) parses strict UTF-8 JSON, not a validated document. validate(value)
-returns a fresh, normalized snapshot; canonicalize(value) returns its ASCII JSON
-bytes with a final newline. Neither proves a transition or source existence.
-transition(parent, child, rev=N) validates against the caller's actual parent
-(None for create, N=1), returning the normalized child. The store must establish
-that parent and N=parent revision+1; this module does not establish history.
-findings(value) returns deterministic warnings only. constants() states authority.
-
-All refusals raise Invalid with code, path and details['path']; messages and paths
-are ASCII safe for text output and never include supplied free text. Codes are
-invalid-json, duplicate-json-key, schema, version, bounds, identity, reference,
-graph-pin, transition, no-change. Errors are first-error, warnings are separate.
-In transition, child errors use $ and invalid-parent errors use $parent, keeping
-the same codes; child validation runs first. Invalid.message has no path prefix.
-Shared graph grammar is part of campaign v1: incompatible changes require an
-explicit version contract. Snapshot validation does not verify digest lineage.
-
-Budgets: decode limits spec bytes to 512 KiB. Depth counts the root as 1; values
-include object keys. All APIs bound the tree before copying/encoding it. The
-256 KiB budget applies to the canonical *revision envelope*, not input bytes:
-snapshots reserve the maximum v1 envelope overhead (9-digit rev, digest parent).
-The store checks the final envelope bytes and budgets its fixed header separately.
-Document value and depth limits apply independently inside that envelope.
-No floats are supported: v1 has only integer numeric fields. Text is preserved
-exactly (no Unicode, whitespace or date normalization). JSON integer spellings
-use Python's integer semantics, including -0 becoming 0.
-Free text limits are UTF-8 bytes: label/by/at and opaque pins 128, locator/ref/
-basis and graph relation IDs 1024, objective 4096, requirement text 2048.
-Grammar fields have their own finite bounds (birth slugs 48, project names 64).
-Link identity is the complete canonical link object, including attribution and
-digest; only identical declarations are duplicates.
-"""
+Every refusal raises Invalid (code, path); its text is ASCII and never holds supplied free text. Text is kept exactly, with no normalization.
+The caller establishes the parent and N of transition(); this module knows no history."""
 import json
 import re
 import unicodedata
@@ -58,7 +28,6 @@ def _encode(value):
                        allow_nan=False) + "\n").encode("ascii")
 
 
-# {} is replaced by the actual canonical document (without its newline).
 ENVELOPE_RESERVE = len(_encode(dict(format="campaign-revision", version=1, rev=MAX_REV,
                                    previous="sha256:" + "f" * 64, document={}))) - len(_encode({}))
 MAX_DOCUMENT_BYTES = MAX_REVISION_BYTES - ENVELOPE_RESERVE
@@ -79,14 +48,10 @@ def _need(ok, code, message, path):
 
 
 def _tree(value, *, canonical_budget=False, max_values=MAX_VALUES, max_depth=MAX_DEPTH):
-    """Iterative preflight, including cyclic/aliased caller-owned containers.
-
-    Repeated aliases count repeatedly, matching their serialized allocation.
-    Cycles reach the depth bound without recursive Python calls.
-    """
+    """Iterative, so a cycle reaches the depth bound; a repeated alias counts each time, as it is serialized."""
     stack = [(value, 1)]
     count = 0
-    encoded_size = 1  # final newline
+    encoded_size = 1
     while stack:
         item, depth = stack.pop()
         count += 1
@@ -107,7 +72,7 @@ def _tree(value, *, canonical_budget=False, max_values=MAX_VALUES, max_depth=MAX
             for key, val in item.items():
                 _need(type(key) is str, "schema", "object keys must be strings", "$")
                 stack.extend(((key, depth + 1), (val, depth + 1)))
-            encoded_size += 2 + max(0, len(item) - 1) + len(item)  # braces, commas, colons
+            encoded_size += 2 + max(0, len(item) - 1) + len(item)
         elif kind is list:
             _need(len(item) + count + len(stack) <= max_values,
                   "bounds", "JSON value budget exceeded", "$")
@@ -124,20 +89,11 @@ def _tree(value, *, canonical_budget=False, max_values=MAX_VALUES, max_depth=MAX
 
 
 def decode(raw):
-    """Parse only bytes; reject duplicates at every depth and noninteger numbers.
-
-    A lexical nesting check bounds decoder recursion before allocation; the raw
-    byte limit bounds parser allocation before the exact tree/value preflight.
-    """
     return _decode(raw, max_bytes=MAX_SPEC_BYTES, max_values=MAX_VALUES, max_depth=MAX_DEPTH)
 
 
 def _decode(raw, *, max_bytes, max_values, max_depth):
-    """Shared strict parser for the fixed document and store envelope bounds.
-
-    Callers supply finite format bounds. Store readers also validate the nested
-    document with its independent public budgets after checking the header.
-    """
+    """max_depth is counted on the text first, so it bounds the decoder's recursion."""
     _need(type(raw) is bytes, "invalid-json", "input must be UTF-8 bytes", "$")
     _need(len(raw) <= max_bytes, "bounds", "spec byte budget exceeded", "$")
     try:
@@ -334,11 +290,7 @@ def _id_order(ident):
 
 
 def validate(document):
-    """Validate a supplied snapshot, returning a detached normalized copy.
-
-    Structural validity permits past birth/design revisions; use transition for
-    creation or changes. Entity omission only changes the current planning window.
-    """
+    """A detached normalized copy; for a creation or a change use transition."""
     _tree(document, canonical_budget=True)
     _fields(document, "format version campaign label objective continues participants requirements work coordination provenance", "$")
     _enum(document["format"], ("campaign",), "$.format")
@@ -435,7 +387,7 @@ def validate(document):
     _fields(document["provenance"], "by at basis", "$.provenance")
     _attribution(document["provenance"], "$.provenance")
     _text(document["provenance"]["basis"], 1024, "$.provenance.basis")
-    # Copy only after the bounded tree has passed all structural checks.
+    # only after the bounded tree has passed every check
     normalized = json.loads(_encode(document))
     normalized["participants"].sort(key=lambda p: p["id"])
     for group in ("requirements", "work", "coordination"):
@@ -449,16 +401,12 @@ def validate(document):
 
 
 def canonicalize(document):
-    """Return normalized document bytes, not a revision envelope or digest."""
+    """The document's bytes, not a revision envelope or digest."""
     return _encode(validate(document))
 
 
 def transition(parent, child, *, rev):
-    """Check against an actual parent, with invalid-parent paths rooted at $parent.
-
-    Revision and child validation precede parent validation. All returned data is
-    detached; neither input is changed on success or refusal.
-    """
+    """The child is validated before the parent, whose paths start at $parent. Neither input is changed."""
     _integer(rev, 1, MAX_REV, "$.revision")
     current = validate(child)
     try:
@@ -501,7 +449,6 @@ def transition(parent, child, *, rev):
 
 
 def constants():
-    """Authority constants for pure supplied-document reports; fresh each call."""
     return dict(authority="declarations-only", source_observation="not-performed",
                 acceptance="not-recorded", invalidation_policy="undecided",
                 coordination_scope="supplied-document", measurements="not-computed",
@@ -509,7 +456,6 @@ def constants():
 
 
 def findings(document):
-    """Return warnings for a valid snapshot; never infer lifecycle or delivery."""
     doc = validate(document)
     result = []
 

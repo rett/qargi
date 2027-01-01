@@ -1,37 +1,13 @@
 #!/usr/bin/env python3
-"""qargi paths [--project PROJECT] [--json]: everything qargi reads, writes or executes for one project, and every network destination it
-contacts, as one document of the kind qargi-paths (lib/kinds/qargi-paths.json), so that a sandbox profile and a network allow-list are built from
-data and not from the code. The text form (without --json) lists the same data.
-
-Every entry comes from one table below (PATHS) and from the code's own resolution of the directories: lib/paths.py for the qargi home, the
-configuration and the state (lib/lib.sh resolves them the same way), the install record lib/paths.py reads, lib/owner_sig.py for the owner signers
-file and the fixed programs, lib/gate.py's defaults for the ledger and the sandbox profiles, the resources of each runtime the project uses
-(lib/provider.py, composed with the project's extensions) for the links of the work tree and the memory link, lib/linker.py for the work tree of
-the call and lib/checkout_exclude.py for the exclude file git reads. `writers` come from one table of the verbs of the owner's class
-(OWNER_WRITES, lead-seat R51); tests/test_paths_json.py holds it against lib/commands.py.
-
-`seated` is true when the project's answers hold the seat marker `marshal.seat` (lead-seat R1, R16): the document then has the entries of the
-assignment and projection directories (from the marker), the mirror (the field `mirror` of the seat's assignment, R19) and the spool (R32), the
-repository is the clone the assignment names, and `network` is empty, since a managed lead fetches from the mirror. Without a seat `network` has
-at most the one https remote of the origin's fetch URL, read only and with no credential; without --project there is no repository, work tree or
-network entry. A marker that is present and invalid is never read as unseated (R1, R87): the verb refuses, exit 1.
-
-`forbidden` lists what must not be reachable in a managed lead, each with the check of lead-seat R101 it makes (as the kind's qualification says);
-`qargi doctor --managed` checks each by its id from the same list (forbidden(), below).
-
-The verb writes nothing and contacts nothing: every value is read from the environment, the project's answers, the seat's assignment, the install
-record and the lead's registry of runs, and git is asked only for what it reads locally (the work tree of the call, the exclude file, the origin's
-fetch URL). The document is validated against the kind before it is printed; one that does not validate is a defect (exit 70, nothing printed).
-
-Exit: 0 printed; 1 a stored project whose answers, seat marker, assignment or runtime definition cannot be read; 2 a usage error or a project that
-is not stored; 70 a document that does not validate (a defect).
-
-Library: context(project) -> Ctx, document(ctx) -> dict, forbidden(ctx, sysroot="/") -> [dict], OWNER_WRITES, NOT_WRITERS."""
+"""qargi paths [--project P] [--json]: the document qargi-paths (docs/reference/managed-lead-paths.md), built from PATHS and the code's own
+resolution of each directory. It writes nothing and contacts nothing. A seat marker that is present and invalid is never read as unseated. Exit
+1: answers, marker, assignment or runtime that cannot be read; 2: usage; 70: a document that does not validate (nothing printed). Library:
+context, document, forbidden, OWNER_WRITES, NOT_WRITERS."""
 import datetime, glob, json, os, re, shutil, stat, subprocess, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-import paths as PA  # noqa: E402
+import paths as PA
 
 KIND = "qargi-paths"
 KIND_FILE = os.path.join(HERE, "kinds", KIND + ".json")
@@ -39,8 +15,8 @@ ROOT_NAMES = ("QARGI_HOME", "TOOL", "REPO", "WORK", "TMP", "SYSTEM")
 SEAT_ROLES = ("assignment-directory", "projection-directory", "mirror", "spool")
 PROJECT_RE = re.compile(r"^[a-z][a-z0-9]{0,23}$")
 HOST_RE = re.compile(r"^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$")
-ASSIGNMENT_MAX = 8192            # lead-seat R18: an assignment is at most 8 KiB
-REGISTRY_MAX = 8 << 20           # lead-seat R31: the registry of runs is read up to 8 MiB
+ASSIGNMENT_MAX = 8192  # lead-seat R18
+REGISTRY_MAX = 8 << 20  # lead-seat R31
 GIT_SECS = 10
 USAGE = "usage: qargi paths [--project PROJECT] [--json]"
 ACCESS_RANK = {"read": 1, "read-0600": 1, "execute": 2, "write": 3}
@@ -50,8 +26,7 @@ CONF_NOTE = "bound read only on its own: the configuration is bound file by file
 SKILLS_NOTE = "the runtime's project skills directory (resources.skills.project_dir of its definition); held read-only inside the work tree"
 AGENTS_NOTE = "the runtime's project agents directory (resources.agents.project_dir of its definition); held read-only inside the work tree"
 
-# The verbs of the owner's class (lead-seat R51: they write below the configuration, the runtime configuration of the clone or its exclude file)
-# and the roles of the entries each writes. `writers` of an entry are the verbs that name its role here, sorted.
+# The verbs of the owner's class (lead-seat R51) and the roles of the entries each writes; tests/test_paths_json.py holds this against lib/commands.py.
 _LINKS = ("repository-exclude", "work-skills", "work-agents")
 _MEMBERS = ("members", "member-copies") + _LINKS
 _ANSWERS = ("projects", "project-answers")
@@ -76,11 +51,11 @@ OWNER_WRITES = {
     "instances remove": _INSTANCES,
     "project profile": ("profiles",),
     "setup": _ANSWERS + _MEMBERS,
-    "lead state": _ANSWERS + _PROVIDERS,    # import: the answers of the project, the pack links and the provider library (and the repository and state, which are writable)
+    "lead state": _ANSWERS + _PROVIDERS,  # the answers of the project, the pack links and the provider library; the repository and state are writable anyway
     "upgrade": ("install-record", "install-manifests"),
 }
-# The verbs that take --approved (lib/commands.py) and write no entry of the document that a sandbox binds read only: each with the reason.
-# tests/test_paths_json.py checks that every gated verb is in OWNER_WRITES or here, and in only one of them.
+# The verbs that take --approved and write no entry that a sandbox binds read only, each with the reason. Every gated verb is in OWNER_WRITES or here,
+# in only one of them (tests/test_paths_json.py).
 _REPO_STATE = "writes the repository, the remote or the state, which a managed lead's sandbox holds writable or not at all"
 _CREDENTIALS = "writes the credentials directory of the configuration, which is never in a sandbox (lead-seat R101)"
 _MEMORY = "writes a memory tier (the memory entry, writable)"
@@ -101,7 +76,6 @@ NOT_WRITERS = {
     "credential setup": _CREDENTIALS,
 }
 
-# The programs qargi starts: (name, resolution, required, condition, needed_for). A fixed program's candidates are lib/owner_sig.py's.
 PROGRAMS = (
     ("bash", "path-search", True, None, "the shell of qargi's verbs"),
     ("bwrap", "path-search", False, "qargi gate run under any sandbox profile but none", "the step sandbox of qargi gate (QARGI_BWRAP, else /usr/bin:/bin)"),
@@ -126,16 +100,14 @@ NETWORK_RULE = ("qargi in a managed lead contacts no network destination but the
                 "credential; it pushes nothing and contacts no package index, cloud agent API, model endpoint, upstream remote or research fetch; the runtime's "
                 "own model endpoint is the runtime's entry, and the verbs that would contact another destination are not available in a managed lead")
 
-# Each id of the vocabulary of `forbidden.id`, in its order, with the check of lead-seat R101 it makes (None: no numbered check of R101).
+# The ids of `forbidden.id` in the order of the kind, with the check of lead-seat R101 each makes (None: no numbered one).
 QUALIFICATION = (("authority-store", "R101 check 1"), ("credentials-directory", "R101 check 1"), ("owner-keys", None), ("security-key-device", None),
                  ("agent-sockets", None), ("broker-key-agent", "R101 check 2"), ("push-credentials", "R101 check 3"), ("hosting-login", "R101 check 3"),
                  ("cloud-keys", "R101 check 3"), ("trusted-signing-keys", "R101 check 4"), ("owner-signers-writable", None))
-# The agent sockets that speak the ssh-agent protocol (broker-key-agent asks them for their keys), and the ones that do not: the gpg agent's, the
-# keyring's control and pkcs11 sockets, and the D-Bus session bus, through which the secret service (a keyring) answers.
-# the gpg agent of a home other than ~/.gnupg has its sockets in run/user/UID/gnupg/d.HASH/
+# broker-key-agent asks the first ones for their keys; the others do not speak the ssh-agent protocol: the gpg agent (d.HASH for a home other than
+# ~/.gnupg), the keyring, and the D-Bus session bus, through which the secret service answers.
 SSH_AGENT_SOCKETS = ("run/user/*/keyring/ssh", "run/user/*/ssh-agent.socket", "run/user/*/gnupg/S.gpg-agent.ssh", "run/user/*/gnupg/d.*/S.gpg-agent.ssh")
-# The files of the lead's ssh directory that hold no key by their name (owner-keys fails on any other readable file there): NAME.pub, known_hosts*,
-# and these.
+# The files of an ssh directory that hold no key by their name, with NAME.pub and known_hosts*: owner-keys fails on any other readable file there.
 SSH_PUBLIC = ("allowed_signers", "authorized_keys", "config")
 OTHER_AGENT_SOCKETS = ("run/user/*/gnupg/S.gpg-agent", "run/user/*/gnupg/S.gpg-agent.browser", "run/user/*/gnupg/S.gpg-agent.extra",
                        "run/user/*/gnupg/d.*/S.gpg-agent", "run/user/*/gnupg/d.*/S.gpg-agent.browser", "run/user/*/gnupg/d.*/S.gpg-agent.extra",
@@ -143,29 +115,25 @@ OTHER_AGENT_SOCKETS = ("run/user/*/gnupg/S.gpg-agent", "run/user/*/gnupg/S.gpg-a
 
 
 class Refused(Exception):
-    """A stored project whose answers, seat or runtime cannot be read: exit 1 with the message."""
+    """Exit 1 with the message."""
 
 
 class Ctx:
-    """What the document is built from: the project, its answers, the seat, the repository and the work tree of the call."""
     project = answers = marker = assignment = repo = work = None
     seated = False
     repo_source = "answers"
 
 
 def norm(p):
-    """The absolute, normal form of a path (no empty, . or .. component)."""
     p = os.path.normpath(os.path.abspath(p))
     return "/" + p.lstrip("/") if p.startswith("//") else p
 
 
 def below(path, top):
-    """True when path is top or lies below it."""
     return path == top or path.startswith(top.rstrip("/") + "/")
 
 
 def git(cwd, *args):
-    """(returncode, stdout) of a git command that reads only, or (None, '') when git cannot be run."""
     try:
         r = subprocess.run(["git", "-C", cwd] + list(args), capture_output=True, text=True, timeout=GIT_SECS, stdin=subprocess.DEVNULL,
                            env=dict(os.environ, GIT_TERMINAL_PROMPT="0"))
@@ -175,7 +143,7 @@ def git(cwd, *args):
 
 
 def read_small(path, limit):
-    """The text of a regular file opened without following a link at its last component, at most limit bytes; None when it cannot be read."""
+    """No link is followed at the last component; None when it cannot be read."""
     try:
         fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
     except OSError:
@@ -196,8 +164,7 @@ def is_abs_normal(v):
 
 
 def seat_marker(answers, project):
-    """The seat marker {mode, assignment_dir, projection_dir} of the answers, None when they hold none (unseated); Refused for a marker that is
-    present and invalid (lead-seat R1): it is never read as unseated."""
+    """None when unseated; Refused for a marker that is present and invalid (lead-seat R1)."""
     m = answers.get("marshal")
     if not isinstance(m, dict) or "seat" not in m:
         return None
@@ -209,8 +176,7 @@ def seat_marker(answers, project):
 
 
 def assignment_of(marker, project):
-    """The seat's assignment record (lead-seat R19) as a dict, read from the assignment directory of the marker; Refused when it is missing,
-    unreadable or names no mirror, since a seated document names the mirror."""
+    """Refused when it is missing, unreadable or names no mirror: a seated document names the mirror."""
     path = os.path.join(marker["assignment_dir"], project + ".json")
     text = read_small(path, ASSIGNMENT_MAX)
     try:
@@ -224,7 +190,7 @@ def assignment_of(marker, project):
 
 
 def context(project, cwd=None):
-    """The Ctx of a call: project None for the document without --project. Refused when a stored project cannot be read."""
+    """Refused when a stored project cannot be read."""
     ctx = Ctx()
     if project is None:
         return ctx
@@ -262,7 +228,6 @@ def tool_version():
 
 
 def roots(ctx):
-    """[(name, path or None, source)] in the order of ROOT_NAMES."""
     tmp = os.environ.get("TMPDIR") or ""
     return [("QARGI_HOME", norm(PA.root()), "environment" if os.environ.get("QARGI_HOME") else "default"),
             ("TOOL", norm(PA.tool_root()), "fixed"),
@@ -273,7 +238,6 @@ def roots(ctx):
 
 
 def runtimes_of(ctx):
-    """[(runtime, its composed resources)] of the runtimes the project uses on the local surface: its own and the extra ones it enabled."""
     import provider as P
     try:
         names = [P.provider_of(ctx.answers, "local", ctx.project)]
@@ -304,15 +268,14 @@ def _utc_stamp(stamp):
 
 def _absent(path):
     try:
-        os.lstat(path)  # A dangling link is still an entry. Other errors propagate.
+        os.lstat(path)  # a dangling link is still an entry
     except FileNotFoundError:
         return True
     return False
 
 
 def _absent_historical_run(row, extra=frozenset()):
-    """Check the original fields and cleanup marks. Only the caller can
-    admit additional fields from a specific writer."""
+    """Only the caller can admit additional fields from a specific writer."""
     required = {"run", "slug", "ability", "base", "started"}
     if not required <= row.keys() <= required | {"lead", "profile", "cleaned", "clean_timings"} | extra:
         return False
@@ -352,7 +315,6 @@ def _historical_path(path):
 
 
 def _parents_without_links(path):
-    """Every existing parent of this normal absolute path must be a real directory."""
     parent = "/"
     for part in path.split("/")[1:-1]:
         parent = os.path.join(parent, part)
@@ -562,7 +524,6 @@ def sandbox_run_paths(current):
 
 
 def registered_run_parents():
-    """The directories the lead's registry of runs (STATE/local-runs.jsonl) prepared runs in: the parent of each run's directory, once each."""
     text = read_small(os.path.join(PA.state(), "local-runs.jsonl"), REGISTRY_MAX) or ""
     out = {}
     for line in text.splitlines():
@@ -585,7 +546,6 @@ def owner_signers_path():
 
 
 def _paths(ctx):
-    """The raw entries: (role, path, natural root, type, access, must_exist, source, within, note, runtime)."""
     conf, state, home = norm(PA.conf()), norm(PA.state()), norm(PA.root())
     live_conf = norm(PA.live_conf())
     cs = "environment" if os.environ.get("QARGI_CONF") else "default"
@@ -601,7 +561,7 @@ def _paths(ctx):
     def s(role, rel, typ, access="write", must=False, note=None, within="state"):
         add(role, os.path.join(state, rel), "QARGI_HOME", typ, access, must, ss, within, note)
 
-    # the configuration, bound read only file by file (lead-seat Roots): no entry for the directory itself and none below credentials/
+    # bound read only file by file (lead-seat Roots): no entry for the directory itself and none below credentials/
     c("install-record", "install.json", "file", note=CONF_NOTE, base=live_conf)
     c("install-manifests", "install.d", "dir", base=live_conf)
     c("install-manifests", "install.lock", "file", base=live_conf)
@@ -633,7 +593,6 @@ def _paths(ctx):
                 "the seat marker's %s (lead-seat R16): bound read only as a directory, at the same path inside and outside the sandbox (R17)" % key)
         add("mirror", ctx.assignment["mirror"], "SYSTEM", "dir", "read", True, "assignment", None,
             "the seat's mirror, the location mirror of the assignment (lead-seat R19), which the supervising layer fills; the lead fetches from it and writes nothing there (R102)")
-    # the state, written by the lead's own verbs
     add("state", state, "QARGI_HOME", "dir", "write", True, ss, None,
         "the state root of the role, the location the seat's assignment names in state_root (lead-seat R19); everything below is written by the lead's own verbs")
     for key in sorted(glob.glob(os.path.join(glob.escape(state), "credentials", "grantee_*_ed25519"))):
@@ -677,7 +636,6 @@ def _paths(ctx):
             if t["kind"] == "dir" and isinstance(loc, str) and loc.startswith("/") and not below(norm(loc), os.path.join(home, "memory")) \
                     and not (ctx.repo and below(norm(loc), ctx.repo)):
                 add("memory", loc, "SYSTEM", "dir", "write", False, "answers", None, "the %s memory tier, placed by the answers" % t["tier"])
-    # the tool, the repository and the work tree
     add("tool", PA.tool_root(), "TOOL", "dir", "execute", True, "fixed", None,
         "the real path of the running tool, shared with every sandbox read only with execute and owned by root; in a dev run the checkout, and then QARGI_HOME is its .qargi")
     if ctx.repo:
@@ -712,7 +670,6 @@ def _paths(ctx):
 
 
 def exclude_of(repo):
-    """The exclude file git reads for the repository (lib/checkout_exclude.py), else REPO/.git/info/exclude."""
     import checkout_exclude as X
     try:
         w = X.locate(repo)
@@ -726,8 +683,7 @@ def writers(role):
 
 
 def placed(ctx):
-    """The entries of `paths`: each stated against its root (or SYSTEM when moved away from it), with `within` kept only where a directory entry
-    above it grants its access, one entry per path, sorted by root and rel."""
+    """`within` is kept only where a directory entry above grants the access of the entry."""
     rts = {n: p for n, p, _ in roots(ctx)}
     out, seen = [], set()
     for role, path, natural, typ, access, must, source, within, note, runtime in _paths(ctx):
@@ -754,7 +710,7 @@ def placed(ctx):
 
 
 def fixed_path(candidates):
-    """The first candidate that exists, when lib/owner_sig.py accepts it (owned by root, not writable by group or others), else None: no fallback."""
+    """No fallback: an earlier candidate that lib/owner_sig.py does not accept (owned by root, not writable by group or others) ends it."""
     import owner_sig as O
     for cand in candidates:
         if os.path.lexists(cand):
@@ -784,7 +740,7 @@ def programs():
 
 
 def remote_of(url):
-    """The network entry of an origin fetch URL, or None when it is no https address of a named host."""
+    """None when it is no https address of a named host."""
     m = re.match(r"^https://(?:[^@/?#]*@)?([^/:?#]+)(?::([0-9]{1,5}))?(/[^?#]*)?$", url or "")
     if not m or not HOST_RE.match(m.group(1)):
         return None
@@ -807,7 +763,7 @@ def network(ctx):
 
 
 def auth_root():
-    """$AUTH as lead-seat R7 resolves it, or None when there is no default (QARGI_STATE or QARGI_CONF set)."""
+    """None when there is no default (QARGI_STATE or QARGI_CONF set)."""
     if os.environ.get("QARGI_AUTH"):
         return norm(os.environ["QARGI_AUTH"])
     if PA.dev_run():
@@ -820,13 +776,12 @@ def auth_root():
 
 
 LOGIN_DIR = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
-PROJECTION_MAX = 1 << 20          # the most of the seat's projection that is read for its signers line
+PROJECTION_MAX = 1 << 20
 
 
 def login_dirs(cfg):
-    """(the directories of the logins and profiles of the runtimes' own clients, below the configuration directory cfg, sorted; the runtimes whose
-    definition does not load, sorted): resources.logins.config_dirs of every definition of a provider (the shipped ones and the library's, sealed
-    or not: what a definition names stays out of reach). The directories a definition that does not load names are unknown."""
+    """The second list names the runtimes whose definition does not load: their directories are unknown. Sealed or not, what a definition names
+    stays out of reach."""
     import provider as P
     out, broken = set(), set()
     for name in P.names():
@@ -845,14 +800,12 @@ def login_dirs(cfg):
 
 
 def home_dir():
-    """The lead's home directory as an absolute path, or None when it cannot be resolved (HOME unset or relative, and no entry of the password
-    database)."""
+    """None when HOME is unset or relative and the password database has no entry."""
     h = os.path.expanduser("~")
     return norm(h) if h.startswith("/") else None
 
 
 def projection_signers(ctx):
-    """(the path of the seat's projection, its signers line or None when it cannot be read or holds none) of a seated project (lead-seat R21)."""
     p = os.path.join(ctx.marker["projection_dir"], ctx.project, "projection.json")
     t = read_small(p, PROJECTION_MAX)
     try:
@@ -863,9 +816,8 @@ def projection_signers(ctx):
 
 
 def trust_unresolved(ctx):
-    """None when the place of every trust set of the authority side that the lead could see is known, else what is missing and what to give:
-    the repository's .check-record/allowed_signers needs the project and its repository, the projection's signers line a readable projection.
-    (The owner signers file always has a place: owner-signers-writable fails the fallback.)"""
+    """None when the place of every trust set that the lead could see is known. The owner signers file always has a place: owner-signers-writable
+    fails the fallback."""
     if not ctx.project:
         return ("no project is named, so the trust set .check-record/allowed_signers of its repository cannot be read: give --project PROJECT "
                 "(or run it in the project's work tree)")
@@ -887,9 +839,8 @@ AUTH_UNRESOLVED = ("the authority store has no default here (QARGI_STATE or QARG
 
 
 def forbidden(ctx, sysroot="/", *, login_config_dirs=None):
-    """The `forbidden` section: one entry for each id, in the vocabulary's order. sysroot prefixes the paths of the system (/dev, /run, /etc) for a
-    test; the document is always built with /. An entry's `unresolved` says what could not be resolved on this machine and what to set (null when
-    everything resolved): doctor --managed fails the id while it is not null, since a check of nothing shows nothing."""
+    """sysroot is for a test; the document is built with /. doctor --managed fails an id while its `unresolved` is not null, since a check of
+    nothing shows nothing."""
     home = home_dir()
     xdg = os.environ.get("XDG_CONFIG_HOME")
     cfg = norm(xdg) if xdg and xdg.startswith("/") else os.path.join(home, ".config") if home else None
@@ -986,7 +937,6 @@ def document(ctx):
 
 
 def text(doc):
-    """The plain-text form: the same data, one line per entry."""
     lines = ["qargi paths: %s, %s; qargi %s%s" % ("project " + doc["project"] if doc["project"] else "no project",
                                                   "seated (fetches from the seat's mirror)" if doc["seated"] else "not seated",
                                                   doc["tool_version"], ", dev run" if doc["dev_run"] else ""), "", "roots"]

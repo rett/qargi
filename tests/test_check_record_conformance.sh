@@ -1,24 +1,12 @@
 #!/usr/bin/env bash
-# One group of the check-record/1 conformance suite (tests/conformance/check-record) against one implementation.
-# Run: bash tests/test_check_record_conformance.sh PART
-#      bash tests/test_check_record_conformance.sh IMPL GROUP
-#   PART   what the suite runs as one step each (tests/suite.txt; tests/test_ci.py checks that it names each once): a group letter
-#          (the group against this checkout's `bin/qargi gate`), or other (every group against the command in GATE_OTHER_IMPL, for
-#          example 'sh /path/gate.sh'; with the variable unset or empty the test prints a skip and exits 0, so the step is harmless
-#          where no other implementation is configured); all runs every group against this checkout
-#   IMPL   qargi (this checkout's `bin/qargi gate`, under a scratch QARGI_HOME) or other (as above)
-#   GROUP  group letters, comma-separated (C or C,D,K), or "all"; the two-word form is for a run by hand, the suite uses PART
-# The result is that of tests/conformance/check-record/run.sh: exit 0 for "conformant" and "conformant without sandbox", 1 for "not
-# conformant". The test also fails when bwrap's probe passes on this machine but a sandbox fixture was skipped (a skip for want of an
-# overlay bind is accepted when the overlay probe fails: ERRATA.md). CR_JOBS sets the number of fixtures run at once (default 1).
-# Standalone use of the suite, without this wrapper:
-# tests/conformance/check-record/README.md.
+# One group of the check-record/1 conformance suite. Run: bash tests/test_check_record_conformance.sh PART | IMPL GROUP
+# PART: a group letter, other (command in GATE_OTHER_IMPL) or all. Exit 0 conformant, 1 not.
 set -u
 PARTS="C D K R P W G L S T Z N O Y V M X Q other"
 usage() { echo "usage: bash tests/test_check_record_conformance.sh [all|${PARTS// /|}]   or   ... qargi|other GROUP[,GROUP...]|all" >&2; exit 2; }
 if [ $# -eq 1 ]; then
   PART=$1
-  case $PART in C|D|K|R|P|W|G|L|S|T|Z|N|O|Y|V|M|X|Q) IMPL=qargi GROUP=$PART ;; esac   # tests/test_ci.py reads the parts off these lines
+  case $PART in C|D|K|R|P|W|G|L|S|T|Z|N|O|Y|V|M|X|Q) IMPL=qargi GROUP=$PART ;; esac  # tests/test_ci.py reads the parts off these lines
   [ "$PART" = other ] && { IMPL=other GROUP=all; }
   [ "$PART" = all ] && { IMPL=qargi GROUP=all; }
   [ -n "${IMPL:-}" ] || usage
@@ -45,7 +33,7 @@ if [ "$IMPL" = qargi ]; then
   export QARGI_HOME=$HERMETIC/qhome
   mkdir -p "$QARGI_HOME"
   GATE_IMPL="$repo/bin/qargi gate"
-  # Z29 sets this switch (qargi's test-only way to make its overlay probe fail) for its own calls; without it Z29 skips and the skip counts
+  # Z29 sets this test-only switch to make the overlay probe fail; without it Z29 skips
   export GATE_NO_OVERLAY_ENV=QARGI_GATE_TEST_NO_OVERLAY=1
   export CR_PASS_ENV="QARGI_HOME QARGI_CONF QARGI_STATE GATE_NO_OVERLAY_ENV"
 else
@@ -61,7 +49,7 @@ bash "$SUITE/run.sh" "${args[@]}" > "$out" 2>&1
 rc=$?
 cat "$out"
 
-# bwrap passes its own probe but a sandbox fixture was skipped: the skip hides what the suite is for
+# bwrap passes its own probe yet a sandbox fixture was skipped: the skip hides what the suite is for
 # shellcheck source=conformance/check-record/lib.sh
 . "$SUITE/lib.sh"
 cr_probe

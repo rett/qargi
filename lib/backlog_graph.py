@@ -1,10 +1,5 @@
 #!/usr/bin/env python3
-"""Read-only backlog graph v1. See docs/reference/backlog-graph.md.
-
-No source observation beyond the configured open backlog, and no authority to
-approve or execute anything. Traversals use explicit queues/stacks, never Python
-recursion. Reports are deterministic for a fixed pair of input byte streams.
-"""
+"""Read-only backlog graph v1 (docs/reference/backlog-graph.md). Traversals never recurse; reports are deterministic."""
 import argparse
 from collections import defaultdict, deque
 from datetime import date, datetime
@@ -16,10 +11,10 @@ from pathlib import Path
 import re
 import sys
 
-# -I does not put the script's directory on sys.path.
+# -I does not put the script's directory on sys.path
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import backlog as B  # noqa: E402
-import paths as P  # noqa: E402
+import backlog as B
+import paths as P
 
 SLUG = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
@@ -70,11 +65,9 @@ def typed_ref(value):
     require(type(value) is str, "typed-ref", "node reference must be a string")
     kind, sep, name = value.partition(":")
     if kind == "backlog" and sep:
-        # Use the actual parser grammar, including its two-character minimum.
         match = B.ID_FORM.fullmatch("[" + name + "] item")
         ok = match is not None and match.group(1) == name
     elif kind == "feature" and sep:
-        # feature.sh: single hyphens, at most 40, no long-lived branch names.
         ok = 0 < len(name) <= 40 and SLUG.fullmatch(name) and name not in {"master", "develop"}
     else:
         ok = False
@@ -112,7 +105,7 @@ def read_input(report, kind, path):
         with open(path, "rb") as stream:
             raw = stream.read()
     except (OSError, ValueError) as e:
-        # NUL paths and unencodable names (UnicodeEncodeError) raise ValueError.
+        # NUL paths and unencodable names (UnicodeEncodeError) raise ValueError
         reason = e.strerror if isinstance(e, OSError) else str(e)
         raise Invalid("input-unreadable", "cannot read %s: %s" % (path, reason)) from None
     report["inputs"][kind]["digest"] = digest(raw)
@@ -167,7 +160,7 @@ def validate(graph):
 
 
 def order(nodes, edges):
-    """Prerequisites first, or a short result if cyclic (Kahn, O(V+E log V))."""
+    """Prerequisites first; a result shorter than nodes means a cycle."""
     pending = dict.fromkeys(nodes, 0)
     users = defaultdict(list)
     for rel in edges:
@@ -187,7 +180,6 @@ def order(nodes, edges):
 
 
 def components(nodes, edges):
-    """Iterative Kosaraju; proposed cycles get bounded, precise diagnostics."""
     forward, reverse = defaultdict(list), defaultdict(list)
     for r in edges:
         forward[r["from"]].append(r["to"])
@@ -250,7 +242,6 @@ def structure(report, nodes, relations):
                                   kind=kind, node=child,
                                   nodes=sorted({child} | {r["from"] for r in incoming}),
                                   relations=sorted(r["id"] for r in incoming))
-        # A cycle warning names only the proposals participating in that cycle.
         groups = components(nodes, edges)
         membership = {n: i for i, group in enumerate(groups) for n in group}
         cycle_ids = defaultdict(list)
@@ -264,14 +255,14 @@ def structure(report, nodes, relations):
 
 
 def literal_home(path):
-    """Use a raw HOME prefix; Bash patsub_replacement can differ for '&'."""
+    """Bash patsub_replacement can differ for '&', so the raw HOME is a prefix."""
     if path.startswith("~"):
         return os.environ.get("HOME", "") + path[1:]
     return path
 
 
 def absolute_path(path):
-    """Prefix cwd without changing the kernel's symlink/.. traversal."""
+    """No normpath: the kernel's symlink/.. traversal must stay."""
     if os.path.isabs(path):
         return path
     try:
@@ -307,7 +298,6 @@ def project_source(project):
 
 def observe(report, raw, section):
     try:
-        # Match read_lines' universal newline handling before splitting.
         lines = raw.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n").split("\n")
     except UnicodeError:
         raise Invalid("source-unreadable", "backlog is not UTF-8") from None
@@ -369,11 +359,6 @@ def project(report, nodes, relations, evidence, sources):
 
 
 def explain(node, records, needs):
-    """One shortest path per reachable need, tied by sorted relation ID.
-
-    Include proposals for explanation, without treating them as confirmed needs.
-    A visited set bounds traversal even when proposals form cycles.
-    """
     parents = {node: None}
     todo, result = deque([node]), []
     while todo:
@@ -422,7 +407,6 @@ def report_for(command, graph_path, backlog_path, section=None, node=None):
 
 
 def text_value(value):
-    """Keep printable Unicode, escaping controls and output encoding failures."""
     escaped = "".join(c if c.isprintable() else ascii(c)[1:-1] for c in value)
     encoding = sys.stdout.encoding or "utf-8"
     return escaped.encode(encoding, "backslashreplace").decode(encoding)
@@ -435,8 +419,7 @@ def text_report(report):
             if report["command"] == "why" and n["ref"] != report.get("node"):
                 continue
             print("  %s: own %s; effective %s; prerequisites %s" % (n["ref"], n["own"], n["effective"], n["prerequisites"]))
-    # Other slots contain constants, validated ASCII typed refs, or slug IDs.
-    # Finding messages can contain arbitrary input paths, keys and references.
+    # the other slots hold only constants and validated ASCII; a finding's message can hold arbitrary input
     for f in report["findings"]:
         message = text_value(f["message"])
         if "nodes" in f:

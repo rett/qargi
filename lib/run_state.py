@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """The open local runs of a project, read from the lead's registry ($STATE/local-runs.jsonl). Read-only.
-The lead's private records decide a lifecycle row (lib/attempts.py observe_apply): nothing the member can write in RUN does. Only a legacy row is staged from its marker files."""
+The lead's private records decide a lifecycle row: nothing the member can write in RUN does. Only a legacy row is staged from its marker files."""
 import json, os, re, shlex, stat, subprocess, sys
 
 HERE = os.path.dirname(os.path.realpath(__file__))
@@ -101,8 +101,6 @@ def registry(state, strict=False):
 
 
 class Journal:
-    """The lead's ref journal, read once, when first needed."""
-
     def __init__(self, M, state):
         self.M, self.state, self.recs = M, state, None
 
@@ -167,7 +165,7 @@ WHAT = {"prepared": "prepared, not verified", "verified": "verified, not applied
 
 
 def per_row(state):
-    """observe(row) -> (private apply record, whether the current attempt is verified)."""
+    """observe(row) -> (private apply record, whether the current attempt is verified)"""
     sys.path.insert(0, HERE)
     import attempts as A
 
@@ -179,7 +177,7 @@ def per_row(state):
 
 
 def stage_of(state, r, held, merged, repo, observe):
-    """(a key of WHAT, merged or gone; the private apply record)."""
+    """(a key of WHAT, merged or gone; the private apply record)"""
     sys.path.insert(0, HERE)
     import attempts as A
     d = r["run"]

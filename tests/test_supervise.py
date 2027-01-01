@@ -2,7 +2,7 @@
 """qargi supervise: hook handlers, the run registry, the tick's classes, the nudge caps. No model, no cloud, no real state:
 every test uses temporary QARGI_STATE and QARGI_CONF directories, fixtures, and a fake `ant`. Hook events get their time from
 QARGI_NOW so the scenarios are exact. Run: python3 tests/test_supervise.py"""
-import hermetic  # noqa: F401  (first: scrubs the caller's environment)
+import hermetic  # first: scrubs the caller's environment
 import inspect, json, os, shutil, subprocess, sys, tempfile, threading, time, unittest
 from datetime import datetime, timedelta, timezone
 
@@ -42,7 +42,6 @@ class Base(unittest.TestCase):
     def tearDown(self):
         shutil.rmtree(self.tmp, ignore_errors=True)
 
-    # ---- helpers
     def qargi(self, *args, stdin="", env=None):
         return subprocess.run([BIN, *args], input=stdin, capture_output=True, text=True, env=env or self.env, timeout=60)
 
@@ -55,7 +54,7 @@ class Base(unittest.TestCase):
         if manifest:
             with open(os.path.join(run, "out", "manifest.json"), "w") as h:
                 json.dump({"status": "DONE"}, h)
-        for d, _, files in os.walk(run):   # fixture files look as old as the start of the scenario
+        for d, _, files in os.walk(run):
             for x in files + ["."]:
                 os.utime(os.path.join(d, x), (T0.timestamp(), T0.timestamp()))
         if register:
@@ -110,7 +109,6 @@ def srow(status="running", why=None, seen=0, cost="120", budget="3000", review="
     return r
 
 
-# ---------------------------------------------------------------------------------------------------- hook handlers
 class Hooks(Base):
     def test_each_handler_appends_one_small_line_and_stores_no_content(self):
         run = self.run_dir("a")
@@ -200,7 +198,6 @@ class Hooks(Base):
         self.assertIn("tool-use", self.qargi("help", "hook").stdout)
 
 
-# ---------------------------------------------------------------------------------------------------- classes
 class Classify(Base):
     def test_finished_with_manifest_is_quiet(self):
         run = self.run_dir("fin", manifest=True)
@@ -230,7 +227,7 @@ class Classify(Base):
     def test_interim_that_never_finishes_is_overdue_after_the_cap(self):
         run = self.run_dir("iv")
         self.ev("subagent-stop", "iv1", run, 0, background_tasks=[{"id": "bg"}])
-        self.assertEqual(self.tick(34), [])                        # 34 minutes: still inside the 35 minute cap
+        self.assertEqual(self.tick(34), [])
         self.assertEqual(self.tick(36), ["QARGI SUPERVISE interim_overdue qargi.iv notify-then-nudge"])
         self.assertEqual(self.row("iv1")["report_count"], 1)
 
@@ -246,11 +243,11 @@ class Classify(Base):
         self.assertEqual(self.tick(2), ["QARGI SUPERVISE waiting qargi.pw answer-the-pending-approval"])
         r = self.row("pw1")
         self.assertEqual((r["waiting_on"], r["waiting_since"]), ("permission_prompt", at(1)))
-        for m in (60, 200, 400):                                  # hours later it is still a wait, never suspected dead, never nudged
+        for m in (60, 200, 400):
             self.assertEqual(self.tick(m), [])
             self.assertEqual(self.row("pw1")["class"], "waiting")
         self.assertEqual(self.nudges(), [])
-        self.tool("pw1", run, 410)                                # the approval was answered: the run went on
+        self.tool("pw1", run, 410)
         self.tick(411)
         self.assertEqual((self.row("pw1")["class"], self.row("pw1")["waiting_on"]), ("working", None))
 
@@ -264,12 +261,12 @@ class Classify(Base):
     def test_loop_of_identical_tool_digests(self):
         run = self.run_dir("lp")
         for i in range(4):
-            self.tool("lp1", run, i)                              # the same call four times
+            self.tool("lp1", run, i)
         self.assertEqual(self.tick(5), ["QARGI SUPERVISE looping qargi.lp notify-then-nudge"])
         self.assertEqual(self.row("lp1")["repeat_count"], 4)
         run2 = self.run_dir("lp2")
         for i, c in enumerate(("a", "a", "b", "a", "a")):
-            self.tool("lp2", run2, i, c)                          # never three in a row
+            self.tool("lp2", run2, i, c)
         self.tick(6)
         self.assertEqual((self.row("lp2")["class"], self.row("lp2")["repeat_count"]), ("working", 2))
 
@@ -286,7 +283,7 @@ class Classify(Base):
         run = self.run_dir("dd")
         self.tool("dd1", run, 0)
         self.tool("dd1", run, 1, "other")
-        self.assertEqual(self.tick(30), [])                       # 29 minutes since the last call: below the 30 minute floor
+        self.assertEqual(self.tick(30), [])
         self.assertEqual(self.tick(32), ["QARGI SUPERVISE suspected_dead qargi.dd notify-then-nudge"])
         self.assertEqual(self.row("dd1")["last_activity_at"], at(1))
 
@@ -297,7 +294,7 @@ class Classify(Base):
         with open(os.path.join(run, "out", "log.txt"), "w") as h:
             h.write("working")
         os.utime(os.path.join(run, "out", "log.txt"), ((T0 + timedelta(minutes=50)).timestamp(),) * 2)
-        self.assertEqual(self.tick(60), [])                       # the log changed 10 minutes ago
+        self.assertEqual(self.tick(60), [])
         self.assertEqual(self.row("fc1")["last_activity_at"], at(50))
 
     def test_rate_limit_stop_failure(self):
@@ -337,7 +334,7 @@ class Classify(Base):
         self.assertEqual(sorted(self.runs()["runs"]), ["local-qargi.nohook"])
         self.assertEqual(self.tick(40), ["QARGI SUPERVISE suspected_dead qargi.nohook notify-then-nudge"])
         run = os.path.join(self.tmp, "runs", "qargi.nohook")
-        self.tool("real1", run, 41)                               # a real agent row replaces the placeholder
+        self.tool("real1", run, 41)
         self.tick(42)
         self.assertEqual(sorted(self.runs()["runs"]), ["real1"])
         self.assertEqual(self.row("real1")["slug"], "nohook")
@@ -367,7 +364,6 @@ class Classify(Base):
         self.assertEqual(self.tick(120), [])
 
 
-# ---------------------------------------------------------------------------------------------------- idempotence, single writer
 class Tick(Base):
     def scenario(self):
         run = self.run_dir("lp")
@@ -470,7 +466,7 @@ class Tick(Base):
         r = self.qargi("supervise", "status", "--now", at(0))
         self.assertIn("WARNING: no tick has run", r.stdout)
         self.tick(0)
-        self.assertNotIn("WARNING", self.qargi("supervise", "status", "--now", at(9)).stdout)    # interval is 5 minutes: 10 is the limit
+        self.assertNotIn("WARNING", self.qargi("supervise", "status", "--now", at(9)).stdout)
         self.assertNotIn("WARNING", self.qargi("supervise", "status", "--now", at(10)).stdout)
         self.assertIn("WARNING: the last tick was 11 minutes ago", self.qargi("supervise", "status", "--now", at(11)).stdout)
         j = json.loads(self.qargi("supervise", "status", "--json", "--now", at(11)).stdout)
@@ -484,7 +480,6 @@ class Tick(Base):
         self.assertEqual(open(os.path.join(self.state, "runs.json")).read(), before)
 
 
-# ---------------------------------------------------------------------------------------------------- nudges
 class Nudges(Base):
     def looping(self, name="lp", aid="lp1"):
         run = self.run_dir(name)
@@ -494,8 +489,8 @@ class Nudges(Base):
 
     def test_local_nudge_is_prepared_after_notice_and_never_sent(self):
         self.looping()
-        self.assertEqual(self.tick(5), ["QARGI SUPERVISE looping qargi.lp notify-then-nudge"])      # notify first
-        self.assertEqual(self.tick(10), [])                                                          # not yet: the notice is 5 minutes old
+        self.assertEqual(self.tick(5), ["QARGI SUPERVISE looping qargi.lp notify-then-nudge"])
+        self.assertEqual(self.tick(10), [])
         out = self.tick(16)
         self.assertEqual(out[0], "QARGI SUPERVISE looping qargi.lp nudge-prepared")
         text = json.load(open(os.path.join(ROOT, "lib", "supervise-defaults.json")))["nudge"]["template"]
@@ -526,12 +521,12 @@ class Nudges(Base):
         self.assertEqual(self.tick(18), [])
         self.assertEqual((self.row("lp1")["nudges"], self.row("lp1")["last_nudge_at"]), (1, at(17)))
         self.assertEqual(self.tick(26), [], "cooldown: only 9 minutes since the first nudge")
-        out = self.tick(27)                                                                          # 10 minutes
+        out = self.tick(27)
         self.assertEqual(out[0], "QARGI SUPERVISE looping qargi.lp nudge-prepared")
         self.assertTrue(any("nudge 2 of 2" in x and "0 left" in x for x in out), out)
         self.assertEqual(self.qargi("supervise", "delivered", "lp1", "--now", at(29)).returncode, 0)
         self.assertEqual(self.tick(30), [])
-        out = self.tick(60)                                                                          # still stalled after both nudges
+        out = self.tick(60)
         self.assertEqual(out, ["QARGI SUPERVISE looping qargi.lp salvage"])
         self.assertEqual(self.tick(90), [])
         self.assertEqual(len([e for e in self.nudges() if e["type"] == "prepared"]), 2, "a third is never prepared")
@@ -573,7 +568,7 @@ class Nudges(Base):
         self.assertIn("cap", S.gate({"delivered": 2, "last": at(-600)}, now, d, "build", False))
         self.assertIn("cooldown", S.gate({"delivered": 1, "last": at(-9)}, now, d, "build", False))
         self.assertIsNone(S.gate({"delivered": 1, "last": at(-10)}, now, d, "build", False))
-        d["nudge"].update(max_per_run=9, cooldown_seconds=1)             # the data cannot loosen the caps
+        d["nudge"].update(max_per_run=9, cooldown_seconds=1)
         self.assertIn("cap", S.gate({"delivered": 2, "last": at(-600)}, now, d, "build", False))
         self.assertIn("cooldown", S.gate({"delivered": 1, "last": at(-5)}, now, d, "build", False))
         d["nudge"].update(max_per_run=1)
@@ -583,7 +578,6 @@ class Nudges(Base):
         import supervise as S
         self.assertFalse(S.standing_permission(S.load_defaults(), "x"))
 
-    # ---- cloud
     def nudge(self, sid, minutes, asked="please nudge it, it is stuck"):
         args = ["supervise", "nudge", sid, "--now", at(minutes)]
         if asked is not None:
@@ -643,7 +637,7 @@ class Nudges(Base):
             self.assertNotEqual(r.returncode, 0, sid)
             self.assertIn(word, r.stderr, sid)
         self.assertEqual(self.sent(), [])
-        self.assertEqual(self.nudge("sesn_edge", 130).returncode, 0)     # 85 percent is the line: 2549 of 3000 is below it
+        self.assertEqual(self.nudge("sesn_edge", 130).returncode, 0)
 
     def test_tick_prepares_no_cloud_nudge_when_the_budget_is_tight(self):
         self.tracker({"sesn_t": srow("running", seen=0, cost="2700")})
@@ -658,7 +652,6 @@ class Nudges(Base):
         self.assertEqual(self.nudges(), [])
 
 
-# ---------------------------------------------------------------------------------------------------- snippet
 class Snippet(Base):
     def test_hooks_prints_the_snippet_and_writes_nothing(self):
         r = self.qargi("supervise", "hooks")

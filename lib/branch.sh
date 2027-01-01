@@ -1,27 +1,8 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2154  # af, REPO, PROJ, DETACHED, PARK come from gitflow.sh (project_load)
-# Branch housekeeping by the git-flow rules.
-#
-#   branch.sh prune [--project P] [--remote] [--plan T] [--approved W] [--dry-run]
-#   branch.sh prune --agents [--project P] [--dry-run]
-#       The merged agent/* and feature/* branches of the project, and the worktrees of the ones qargi made, as a plan and a token;
-#       with --plan they are deleted (the token is enough, need_go_plan; words given with --approved are recorded). --remote adds the same branches on origin (asked live). A branch is merged when
-#       it was merged with --no-ff into develop, into a branch of repo.long_lived or repo.detached (a feature or an agent branch), or into
-#       an open feature/* (an agent branch), and is still in that branch's history; a branch that only sits at the tip of one of them
-#       was never merged and is kept.
-#       Never touched: master, develop, the branches of repo.long_lived and repo.detached, the parking branch, an unmerged branch, a
-#       branch checked out in a worktree that qargi did not make (the main checkout, any worktree inside the repository, the runtime's own worktrees, one outside the root) or in a dirty one.
-#       A worktree goes only once its ignored and untracked files (and tracked ones git was told not to look at) are in STATE/runs-archive (lib/run_archive.py files): the plan names
-#       their number and size and the token covers them; when they cannot be archived, or change, the branch and its worktree are kept, with the reason. No words change that.
-#       Nothing is pushed except the deletions on origin, each as a lease on the tip the plan showed.
-#       --agents: the one deletion that takes no token. It deletes the merged agent/* branches of this repository, at once: it prints what it deletes (the plan), takes no token and no
-#       approval, and is the lead's (a member run is refused, exit 2). Each branch is brought into the ref journal first (journal_reach: the commits made with git on it), then deleted
-#       only if it is still at the tip the plan showed, then journaled as deleted (branch:prune). It deletes branches only, never a worktree: a branch held by any worktree is kept
-#       ("held by worktree W; the gated prune removes it": git does not list the ignored files of a worktree, and the removal of the directory would take them), and so is a branch
-#       whose journal does not reach its tip (a branch rewritten by hand, a journal line that is not JSON). Its tip stays reachable from the merge it was merged by. feature/* branches and --remote stay gated: --agents with --remote, --plan or --approved is a usage error (exit 2).
-#       --dry-run (the verb's behaviour; the flag is declared in the help by a later change): the plan and its token, and with --plan the refusal the apply would meet (plan-stale
-#       naming the labels that moved), changing nothing (QARGI_DRY=1: no ref, no file in the state directory, no audit line). With --remote origin is asked with ls-remote and never
-#       fetched ("not fetched"). The last line is `dry-run: N would refuse; nothing was changed`, the status 0, or 1 when any would.
+# branch.sh prune [--project P] [--remote] [--plan T] [--approved W] [--dry-run]: delete merged agent/* and feature/* branches, as a plan and a token
+# branch.sh prune --agents [--project P] [--dry-run]: the merged agent/* branches at once, without a token; the lead's only (exit 2 in a member run)
+# Merged means by --no-ff: a branch that only sits at the tip of another was never merged and is kept.
 . "$(dirname "$0")/lib.sh"
 
 verb=${1:-}; shift || true
@@ -35,12 +16,12 @@ while [ $# -gt 0 ]; do
     *) usage_die "$USAGE";;
   esac
 done
-export PLAN_ARG   # need_plan reads it
+export PLAN_ARG
 [ "$verb" = prune ] || usage_die "$USAGE"
 if [ -n "$AGENTS" ]; then
   [ -z "$REMOTE" ] || usage_die "--agents is local only: the branches on origin (--remote) take a plan and its token"
   [ -z "$PLAN_ARG$APPROVED" ] || usage_die "--agents takes no --plan or --approved: it deletes the merged agent/* branches here, at once; the feature branches and the branches on origin take a plan and its token"
-  # the lead's verb: a member run, or a call nested in an approved apply, is refused (nothing is deleted under a plan, so it must be the lead who runs it); a dry run deletes nothing
+  # no plan covers this deletion, so the lead must run it; a dry run deletes nothing
   if [ -z "$DRY_RUN" ]; then
     python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import marshal_refs as m; sys.exit(2 if m.in_member_run() else 0)' "$(dirname "$0")" && [ -z "${QARGI_NESTED:-}" ] \
       || { echo "qargi: branch prune --agents is not available in a member run or a nested call: it is the lead's" >&2; exit 2; }
@@ -49,18 +30,16 @@ fi
 # shellcheck disable=SC2034  # QARGI_VERB is read by refuse and notice (lib/lib.sh): the verb of the contract line of a refusal
 QARGI_VERB="branch $verb"
 . "$(dirname "$0")/gitflow.sh"
-PSF=/dev/null DRYTMP=''   # PSF: the text of the plan, kept for a dry run (tee in the plan), so --plan can be compared with it; DRYTMP: a scratch directory of the dry run
-[ -z "$DRY_RUN" ] || { dry_on; PSF=$(mktemp) || fail "could not make a temporary file"; }   # QARGI_DRY=1 before anything reads the project: from here the helpers that write stop, and g passes only what reads
-prune_exit() {   # the one EXIT handler: what gitflow.sh cleans up, the temporary files of a dry run, and in a dry run the last line
+PSF=/dev/null DRYTMP=''
+[ -z "$DRY_RUN" ] || { dry_on; PSF=$(mktemp) || fail "could not make a temporary file"; }   # before anything reads the project: from here the helpers that write stop
+prune_exit() {   # the one EXIT handler: a second trap would drop gitflow.sh's cleanup
   local rc=$?
   [ "$PSF" = /dev/null ] || rm -f "$PSF"; [ -z "$DRYTMP" ] || rm -rf "$DRYTMP"
   on_exit
   dry_finish "$rc"
 }
 trap prune_exit EXIT
-# prune_dry_end TOKEN LABELS -> the end of the plan of a dry run, once the plan and its token line are printed; it ends the verb. Without --plan it says what would invalidate the plan
-# (its labels, the words plan_token --basis keeps). With --plan it does what the apply does first, need_plan: plan-stale names the labels that moved (the plan of --plan was stored
-# when it was shown; this one is not stored in a dry run, so it is put in a scratch state beside a copy of that one).
+# prune_dry_end TOKEN LABELS: ends the verb. A dry run stores no plan, so --plan is compared in a scratch state beside a copy of the stored one.
 prune_dry_end() {
   if [ -z "$PLAN_ARG" ]; then echo "invalidated by: ${2// /, }"; exit 0; fi
   DRYTMP=$(mktemp -d) || fail "could not make a temporary directory"; mkdir "$DRYTMP/plans"
@@ -76,13 +55,12 @@ project_load "branch $verb"
 branch_exists develop || die "no develop branch"
 LL=$(jq -r '(.repo.long_lived // [])[]' "$af")
 
-protected() { # BRANCH -> 0 for a branch prune never touches
+protected() {
   case $1 in master|develop) return 0;; esac
   printf '%s\n%s\n%s\n' "$LL" "$DETACHED" "$PARK" | grep -Fxq -- "$1"
 }
-# the tips of everything merged with --no-ff into develop, into a branch of repo.long_lived or repo.detached that exists, or into an open
-# feature: the second parents of their merge commits. A detached branch that origin accepts only through a pull request lags behind origin/BRANCH locally
-# (the merge happens on origin), so the remote-tracking branch of each detached branch counts as a place a branch is merged into too; --remote fetches first.
+# merged branches are the second parents of merge commits. A detached branch that takes only pull requests is merged on origin, so its
+# remote-tracking branch counts too
 if [ -n "$REMOTE" ]; then
   g remote get-url origin >/dev/null 2>&1 || die "the repository has no origin remote"
   command -v timeout >/dev/null 2>&1 || die "no timeout command to bound the check of origin"
@@ -92,10 +70,10 @@ fi
 mapfile -t feats < <(g for-each-ref --format='%(refname)' 'refs/heads/feature/*')
 longs=()
 while IFS= read -r l; do [ -z "$l" ] || [ "$l" = develop ] || ! branch_exists "$l" || longs+=("$l"); done < <(printf '%s\n%s\n' "$LL" "$DETACHED" | sort -u)
-rems=()   # origin/BRANCH of each detached branch the repository has a remote-tracking branch of
+rems=()
 while IFS= read -r l; do [ -z "$l" ] || ! g rev-parse -q --verify "refs/remotes/origin/$l" >/dev/null 2>&1 || rems+=("origin/$l"); done <<<"$DETACHED"
 TIPS=$(g rev-list --merges --parents develop ${longs[@]+"${longs[@]}"} ${rems[@]+"${rems[@]/#/refs/remotes/}"} "${feats[@]}" | awk 'NF > 2 {for (i = 3; i <= NF; i++) print $i}' | sort -u)
-merged_into() { # SHA KIND(agent|feature) -> the branch it is merged into, else nothing
+merged_into() {
   local sha=$1 t tt targets=develop f
   [ "${#longs[@]}" = 0 ] || targets="$targets ${longs[*]}"
   if [ "$2" = agent ]; then for f in "${feats[@]}"; do targets="$targets ${f#refs/heads/}"; done; fi
@@ -111,16 +89,16 @@ merged_into() { # SHA KIND(agent|feature) -> the branch it is merged into, else 
 }
 
 TAB=$(printf '\t')
-pats=('refs/heads/agent/*'); [ -n "$AGENTS" ] || pats+=('refs/heads/feature/*')   # --agents prunes the agent branches only
+pats=('refs/heads/agent/*'); [ -n "$AGENTS" ] || pats+=('refs/heads/feature/*')
 what='agent/* or feature/*'; [ -z "$AGENTS" ] || what='agent/*'
-MAINWT=$(wt_path "$(g worktree list --porcelain | sed -n '1s/^worktree //p')")   # the main worktree: the first entry of the list
-wt_made() { # PATH -> 0 for a worktree qargi made: under the root, and neither the main worktree nor inside the repository (a root may contain the repository; the runtime makes worktrees in it)
+MAINWT=$(wt_path "$(g worktree list --porcelain | sed -n '1s/^worktree //p')")
+wt_made() { # a root may contain the repository, and the runtime makes worktrees inside it: those are not qargi's
   local p; p=$(wt_path "$1")
   [ "$p" != "$MAINWT" ] && [ "$p" != "$(wt_path "$REPO")" ] || return 1
   case $p in "$(wt_path "$REPO")"/*) return 1;; esac
   wt_in_root "$1"
 }
-LOCAL=() REM=() KEPT=()   # tab-separated. LOCAL: branch, sha, merged into, worktree to remove (or empty), what wt_count says of it; REM: branch, sha, merged into
+LOCAL=() REM=() KEPT=()   # tab-separated. LOCAL: branch, sha, merged into, worktree or empty, what wt_count says; REM: branch, sha, merged into
 while IFS= read -r ref; do
   b=${ref#refs/heads/}
   protected "$b" && continue
@@ -130,7 +108,7 @@ while IFS= read -r ref; do
   if [ -n "$w" ] && ! wt_made "$w"; then KEPT+=("$b: checked out in $w, which qargi did not make"); continue; fi
   if [ -n "$w" ] && wt_dirty "$w" >/dev/null; then KEPT+=("$b: its worktree $w has uncommitted changes"); continue; fi
   if [ -n "$AGENTS" ]; then
-    # --agents deletes branches only: no worktree is removed (git status does not list ignored files, so a clean worktree may hold some), and a branch the journal does not reach keeps its deletion for the gated prune
+    # git status does not list ignored files, so a clean worktree may hold some: the gated prune archives them
     if [ -n "$w" ]; then KEPT+=("$b: held by worktree $w; the gated prune removes it"); continue; fi
     journal_reach_scan local "refs/heads/$b" "$sha"
     if [ -n "$REACH_NONE" ]; then KEPT+=("$b: its journal does not reach ${sha:0:7} ($REACH_NONE); the gated prune deletes it"); continue; fi
@@ -165,7 +143,7 @@ for e in "${LOCAL[@]}"; do
   IFS=$TAB read -r b sha into w wf <<<"$e"
   wn=$(wt_kept_line "$wf")
   echo "  delete local $b (${sha:0:7}, merged into $into)${w:+; remove its worktree $w}${wn:+ ($wn)}"
-  journal_reach_plan local "refs/heads/$b" "$sha" '    '   # the commits made with git on it that the deletion takes into the journal: how many, from where to where
+  journal_reach_plan local "refs/heads/$b" "$sha" '    '
 done
 for e in "${REM[@]}"; do
   IFS=$TAB read -r b sha into <<<"$e"
@@ -179,7 +157,7 @@ if [ -n "$AGENTS" ]; then
   for e in "${LOCAL[@]}"; do
     IFS=$TAB read -r b sha _ <<<"$e"   # no worktree: the plan kept every branch a worktree holds
     [ "$(sha_of "$b")" = "$sha" ] || { echo "qargi: warning: kept $b (it moved since the plan)" >&2; continue; }
-    # first: the commits made with git on the branch are journaled before it goes, so a run prepared earlier is explained; a journal that no longer reaches the tip keeps the branch
+    # journaled before it goes, so a run prepared earlier is explained
     journal_catchup local "refs/heads/$b" "$sha" branch:prune || { echo "qargi: warning: kept $b (its journal does not reach ${sha:0:7}: $REACH_NONE)" >&2; continue; }
     if g update-ref -d "refs/heads/$b" "$sha"; then journal_ref "$REPO" "refs/heads/$b" "$sha" "" branch:prune; n=$((n + 1)); echo "deleted $b"
     else echo "qargi: warning: could not delete $b (it moved meanwhile)" >&2; fi
@@ -191,14 +169,14 @@ fi
 if [ -z "$APPROVED" ] && { [ -n "$DRY_RUN" ] || [ -z "$PLAN_ARG" ]; }; then dry_go; echo "plan token: $tok   (apply with: qargi branch prune${REMOTE:+ --remote} --plan $tok)"; [ -n "$DRY_RUN" ] || exit 0; fi
 [ -z "$DRY_RUN" ] || prune_dry_end "$tok" "project remote branches"
 need_go_plan "$tok" "branch prune"
-n=0 m=0 gone=''   # gone: each deleted branch and its tip, for the audit line: `git branch NAME TIP` brings it back
+n=0 m=0 gone=''   # for the audit line: `git branch NAME TIP` brings a branch back
 for e in "${LOCAL[@]}"; do
   IFS=$TAB read -r b sha _ w wf <<<"$e"
   if [ -n "$w" ]; then
     why=$(wt_archive "$b" "$w" "$wf" branch:prune-worktree) || { echo "qargi: warning: kept $b and its worktree $w: $why" >&2; continue; }
     wt_drop "$b" "$w" || { echo "qargi: warning: kept $b and its worktree $w: $WT_WHY" >&2; continue; }
   fi
-  # journal_reach first: a branch the lead committed on with git since the journal's last line of it is brought up to the pruned tip, so the deletion is found from there
+  # before the deletion's line, so the journal has no gap between its last tip and the pruned one
   if g update-ref -d "refs/heads/$b" "$sha"; then journal_reach local "refs/heads/$b" "$sha" branch:prune; journal_ref "$REPO" "refs/heads/$b" "$sha" "" branch:prune; n=$((n + 1)); gone+=" $b=$sha"; echo "deleted $b"
   else echo "qargi: warning: could not delete $b (it moved meanwhile)" >&2; fi
 done

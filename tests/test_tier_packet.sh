@@ -1,9 +1,5 @@
 #!/usr/bin/env bash
-# The memory block `qargi local prepare` prints after TASK-BLOCK PATHS (lib/tiercontext.py packet): the tier summary, the always
-# rows of each present tier, the do-not-write rule, the cap of 3000 characters, the warning about a lead's uncommitted repo tier,
-# and that a failing or hanging packet never changes prepare's exit status. Offline: a throwaway repository with a committed
-# repo tier, a JSONL fixture for the cloud tier. QARGI_HOME, QARGI_CONF and QARGI_STATE are temporary directories.
-# Run: tests/test_tier_packet.sh
+# The memory block `qargi local prepare` prints after TASK-BLOCK PATHS (lib/tiercontext.py packet).
 set -u
 cd "$(dirname "$0")/.." || exit 1
 # shellcheck source=hermetic.sh
@@ -32,7 +28,7 @@ jq -n --arg r "$R" '{project:"alpha", repo:{path:$r}, memory:{memory_store:"mems
 cloud() { jq -nc --arg p "$1" --arg c "$2" '{type:"memory",id:("m"+$p),path:$p,content:$c,content_sha256:""}' >> "$T/fix/memstore_FIX1.jsonl"; }
 cloud /CANON.md "$MARKER"; cloud /README.md $'README-CLOUD\n'; cloud /roles/build/INDEX.md "# Build$(row c-always.md)"$'\n'
 slug=0
-prep() { # prepare output in $T/out, stderr in $T/err, status in $rc
+prep() {   # prepare output in $T/out, stderr in $T/err, status in $rc
   slug=$((slug + 1))
   "$SRC/bin/qargi" local prepare --done true --repo "$R" --base main --slug "p$slug" --scratch "$T/scratch" > "$T/out" 2> "$T/err"; rc=$?
 }
@@ -46,7 +42,7 @@ printf '%s\n' "$mem" | grep -qE '^repo /shared/INDEX\.md: .*s-always\.md' && pri
 printf '%s\n' "$mem" | grep -qE 'b-later|s-later' && no "a row that is not always was listed" || ok "rows that are not always are left out"
 printf '%s\n' "$mem" | grep -qE '^repo +dir +' && printf '%s\n' "$mem" | grep -qE '^cloud +cloud +memstore_FIX1 +present' && ok "the block starts with the tier summary" || no "summary: $mem"
 printf '%s\n' "$mem" | grep -qF 'Do not write any tier: propose new or changed notes in your report; the lead files them.' && ok "it tells the member not to write any tier" || no "rule line"
-# a tier that does not exist has nothing to read: the packet lists the tiers that exist (repo and cloud here), not the missing ones the lead's summary shows
+# a tier that does not exist has nothing to read: the packet leaves it out, the lead's summary shows it
 python3 -I lib/tiercontext.py hook --project alpha 2>/dev/null | jq -r .context | grep -qE '^(project|shared|system) +[a-z]+ .* missing' || no "setup: the lead's summary shows no missing tier"
 { ! printf '%s\n' "$mem" | awk '$1 ~ /^(repo|cloud|project|shared|system)$/ && $4 == "missing"' | grep -q . && printf '%s\n' "$mem" | grep -q '^Memory tiers of project alpha that exist'; } \
   && ok "only the tiers that exist are listed" || no "a missing tier is listed: $mem"

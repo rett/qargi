@@ -1,25 +1,9 @@
 #!/usr/bin/env python3
-"""Checks the structure of an agent's patch series and its context. Area-count warnings require substantive cohesion review.
-Source acceptance requires independent review of concrete changes and dependencies. Usage: review_check.py OUT [--allow-empty] [--lead]   (exit 1 on any FAIL or on a report-only run whose verdict is revise without --lead, 2 on a usage error)
-OUT is the member's output directory (RUN/out; given RUN, whose out directory exists, it checks RUN/out): it holds manifest.json and the patches in OUT/patches/*.patch, the one place `review apply` reads them from.
-SCOPE is a hard limit: the SCOPE line of RUN/task.md (beside OUT) when it records one, with the paths the lead added with `qargi review widen` (QARGI_SCOPE_WIDENED,
-set by review.sh from the lead's registry), else the manifest's scope[]; a patch outside it fails. The paths of a patch are read as git reads them (patch_paths), and a patch whose paths cannot be read fails.
-A patch file that git am would not read as a mail in mbox format (am_format: an StGit series, which names other files, a Mercurial patch) fails.
-The DONE line that ends RUN/task.md is the check the lead set: a manifest whose done.command is another command fails, and so does a task block that does not end with a DONE line (an older or hand-written layout: re-prepare the run), whether the run returns patches, no commits or a report.
-No review or judge overrides a failed check: a manifest whose status is not BLOCKED and whose done.exit_code is present and not exactly 0 or "0", or with a gates[] entry whose result is `fail`, fails (one reason line each; a BLOCKED manifest may report a red check).
-A DONE carries its proof: the product of a role that commits (patches, or no commits) whose manifest says status DONE needs a done.command and a done.exit_code of 0, and fails
-without them (proof_problems, which names the products it leaves out: a BLOCKED manifest, a report-only run, a prepared run with no task block).
-A missing or skipped secret scan is a failed check: a secret-scan gate (named `secret-scan`, `secret scan` or `gitleaks`) that is not a pass of `qargi secret-scan`
-(result `pass`, exit_code 0 when given, a verdict_line that starts `secret-scan pass `) fails, `not run` included.
-A manifest of a write run (the registry class takes precedence over RUN/class and RUN/ability) that returns patches or no
-commits, under any status but BLOCKED, with no secret-scan gate at all fails as well: a missing secret scan is a failed check. A report-only run is not held to it.
-The gate is a claim: a series with patches of a prepared run (RUN/refs.before), under any status but BLOCKED, is applied on the run's base commit in a throw-away clone and scanned by this check
-itself (rescan_problems); a scan that fails or cannot run fails the check.
-A series whose manifest does not say status DONE is checked as any other (a BLOCKED one with a NOTE, a status that is no known one with a WARN), and review apply never applies it.
-A review run has no patches: report.md (or PREFIXreport.md) with a Findings heading and a last line `verdict: accept` or `verdict: revise`, with manifest.json beside it, is its deliverable.
-A report is no product of a write run (the same class as above): one beside no patches does not make the run report-only, and the run is checked as one with no commits.
-A run with no patches whose clone (RUN/clone, beside OUT) holds uncommitted changes to tracked files fails unless its manifest says BLOCKED: a change left
-uncommitted is a refusal, never a finished task (untracked files are a warning). The clone is read with lib/local_run.py worktree_changes."""
+"""review_check.py OUT [--allow-empty] [--lead]: the structure of a member's returned patches or report. It is no review of what the patches do.
+Exit 1 on any FAIL, or on a report whose verdict is revise without --lead; 2 on a usage error. OUT is RUN/out (RUN is accepted).
+The hard limits: SCOPE and DONE are those of RUN/task.md, never the member's own; a red check of the member's, a missing or skipped secret scan and an uncommitted change
+to a tracked file are failures; no judge overrides them. Only a BLOCKED manifest may report a red check.
+What a member claims is checked again: a prepared run's series is applied in a throw-away clone and scanned here (rescan_problems)."""
 import hashlib, json, os, re, stat, sys
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import reports
@@ -33,17 +17,14 @@ if unknown or len(args) > 1:
     print("qargi: %s\nusage: review_check.py OUT [--allow-empty] [--lead]" % ("unknown option " + unknown[0] if unknown else "one OUT directory, not %d" % len(args)), file=sys.stderr)
     sys.exit(2)
 allow_empty = "--allow-empty" in sys.argv   # a team member may return no commits (blocked, or nothing to change)
-lead_reads = "--lead" in sys.argv   # the lead reads a `verdict: revise` on purpose: without it that verdict is exit 1, so a script never takes a reviewer's request for changes as a pass
+lead_reads = "--lead" in sys.argv   # without it a `verdict: revise` is exit 1, so that a script never takes a request for changes as a pass
 run = args[0] if args else "."
 fails, warns, notes = [], [], []
 F = lambda m: fails.append("FAIL " + m)
 W = lambda m: warns.append("WARN " + m)
 N = lambda m: notes.append("NOTE " + m)
 def task_done(out):
-    """(command, None) for the `DONE:` line of the run's task block (RUN/task.md, beside OUT; the guard keeps a member from writing it), (None, cause) for a block
-    that cannot give it, (None, None) for a run with no task block. The block ends with that line, after the task text, so only the line that ends the block is the
-    lead's, whatever the task, the profile or a role say. A block that does not end with it (the layout before the contract split, which put the paths after
-    DONE, or a block written by hand) has no DONE this check can read: it is refused, never read as having none."""
+    """(command, None), (None, cause) or (None, None) without a task block. Only the line that ends the block is the lead's DONE; the guard keeps a member from writing the block."""
     path = os.path.join(os.path.dirname(os.path.abspath(out)), "task.md")
     try:
         lines = open(path, errors="replace").read().rstrip("\n").split("\n")
@@ -57,9 +38,7 @@ def task_done(out):
                   "re-prepare the run (qargi local prepare --task-file FILE --done CMD)" % path)
 
 def write_facts(text, verdict_line, rman):
-    """The facts of a report-only run that the history of the project keeps (lib/history.py), written only when the lead's `qargi review check` asks for them
-    (QARGI_REVIEW_FACTS names the file) and never in a member's check (QARGI_MEMBER_RUN, or a current directory in a run): the verdict word, the sha256 of the bytes of the report and the manifest's tests_run.
-    The report's text is not copied. A failure to write them is no failure of the check."""
+    """Only for the lead's `qargi review check` (QARGI_REVIEW_FACTS names the file), never in a member's check. A failure to write them is no failure of the check."""
     dest = os.environ.get("QARGI_REVIEW_FACTS")
     if not dest or os.environ.get("QARGI_MEMBER_RUN"):
         return
@@ -75,8 +54,7 @@ def write_facts(text, verdict_line, rman):
         pass
 
 def done_problem(man, out):
-    """None, or ("FAIL"|"WARN", text): the manifest's done.command against the DONE line of the task block (nothing to compare when the run has no task block;
-    a block whose DONE cannot be read fails)."""
+    """None, or ("FAIL"|"WARN", text). A block whose DONE cannot be read fails."""
     want, cause = task_done(out)
     if cause:
         return ("FAIL", cause)
@@ -92,16 +70,10 @@ def done_problem(man, out):
     return None
 
 def claims_done(man):
-    """True for a manifest whose status is DONE, read as the checks of BLOCKED read a status (case and blanks around it aside)."""
     return isinstance(man, dict) and str(man.get("status", "")).strip().upper() == "DONE"
 
 def proof_problems(man, out):
-    """The reason (one line) a manifest of a role that commits says DONE without the proof contract/write.md asks for: a done.command that is a command line and a
-    done.exit_code (a null one is none; the value of a present one is red_problems' to judge, as is a done that is no object). Asked of a series of patches and of a
-    run with no commits; the products of a role that commits, from any runtime, all have a manifest the member wrote under that contract, a cloud session's
-    (qargi collect, no RUN/refs.before beside it and no task block to compare with) like a local one's. Left out: a BLOCKED manifest (and any status that is not DONE, which review
-    apply refuses); a report-only run, which no run of the class write is (its manifest is the lead's, with an empty done, or claims no check: the callers never ask); and a run qargi local prepare
-    made without a task block, whose lead recorded no DONE."""
+    """A manifest that says DONE without the proof contract/write.md asks for. Not asked of a report-only run, nor of a prepared run without a task block, whose lead recorded no DONE."""
     if not claims_done(man):
         return []
     if task_done(out) == (None, None) and os.path.lexists(os.path.join(os.path.dirname(os.path.abspath(out)), "refs.before")):
@@ -121,18 +93,16 @@ def clean_text(t):
     return re.sub(r"[\x00-\x1f\x7f]", " ", str(t))[:80]
 
 GATE_RESULTS = ("pass", "not run")   # contract/write.md: gates[] {result pass|fail|not run}; only these two claim no failure
-SECRET_SCAN_NAME = re.compile(r"(?:qargi )?(?:secret scan(?:ner)?|gitleaks)(?: .*)?")   # the name of a secret-scan gate, read by secret_scan_gate
-SECRET_SCAN_PASS = "secret-scan pass "   # how the verdict line of a pass of `qargi secret-scan` starts (lib/secret_scan.py)
+SECRET_SCAN_NAME = re.compile(r"(?:qargi )?(?:secret scan(?:ner)?|gitleaks)(?: .*)?")
+SECRET_SCAN_PASS = "secret-scan pass "   # as lib/secret_scan.py starts it
 
 def secret_scan_gate(g):
-    """True for a gates[] entry that reports the secret scan: its name, in lower case with each run of `-`, `_` and blanks read as one blank, is `secret scan`,
-    `secret scanner` or `gitleaks`, alone or before other words (`secret-scan`, `Secret scan (gitleaks)`, `qargi secret-scan`). A check whose name only holds the
-    words (`tests/test_secret_scan.py`) is not one."""
+    """A check whose name only holds the words (`tests/test_secret_scan.py`) is not one."""
     name = g.get("name") if isinstance(g, dict) else None
     return isinstance(name, str) and bool(SECRET_SCAN_NAME.fullmatch(re.sub(r"[-_\s]+", " ", name.strip().lower())))
 
 def class_of_run(out):
-    """`read-only`, `write`, or None when no class is recorded. Prefer the lead's class over a mutable run mirror."""
+    """None when no class is recorded. The lead's class comes before the run's mirror, which a member can change."""
     cls = registry_line(out).get("class")
     if cls in ("read-only", "write"):
         return cls
@@ -147,8 +117,7 @@ def class_of_run(out):
     return "write" if word("class") == "write" else None
 
 def check_scan(out, selected, man):
-    """The scan verdict of a run without patches against the lead's private record. A started member (the mark, which has to name this run) gets the structural
-    part only, and is told so: its sandbox masks that record. Only the mark decides this, never the state of the record."""
+    """A started member gets the structural part only: its sandbox masks the lead's record. Only the mark decides this, never the state of the record."""
     import report_scan
     from attempts import Refuse
     if member:
@@ -160,8 +129,7 @@ def check_scan(out, selected, man):
 
 
 def missing_scan_problems(man):
-    """Only write products reach this check. A non-BLOCKED manifest needs a
-    secret-scan gate. red_problems checks the result of any gate present."""
+    """Only write products reach this check. red_problems judges the result of a gate that is present."""
     if not isinstance(man, dict) or str(man.get("status", "")).strip().upper() == "BLOCKED":
         return []
     gates = man.get("gates")
@@ -173,7 +141,6 @@ def missing_scan_problems(man):
             "--project PROJECT --range BASE_SHA..HEAD` and report its verdict line as the gate secret-scan, or report BLOCKED instead of DONE" % st]
 
 def task_field(out, key):
-    """The value of the first `KEY: VALUE` line of the run's task block (RUN/task.md, beside OUT; the guard keeps a member from writing it), or None."""
     try:
         text = open(os.path.join(os.path.dirname(os.path.abspath(out)), "task.md"), errors="replace").read()
     except OSError:
@@ -182,9 +149,7 @@ def task_field(out, key):
     return m.group(1) if m else None
 
 def run_base(out, reg, man):
-    """The commit the series of the run beside OUT is applied on: BASE_SHA of the task block; for a run with no task block, the commit RUN/refs.before
-    (written by prepare: `local REF SHA` for a run of a local repository, `remote SHA REF` for a run of a URL) records for the base branch the lead's
-    registry names, else for the branch the manifest's base.branch names. None when none is known."""
+    """BASE_SHA of the task block, else what RUN/refs.before records for the base branch; None when none is known."""
     sha = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
     b = task_field(out, "BASE_SHA")
     if b:
@@ -203,7 +168,7 @@ def run_base(out, reg, man):
     return None
 
 def project_repo(project):
-    """[repo.path of the stored answers of project (CONF/projects/PROJECT.json)], or [] (a run of a URL is applied to its project's repository)."""
+    """[repo.path] of the project's answers, or []: a run of a URL is applied to its project's repository."""
     if not project or not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9._-]*", project):
         return []
     sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
@@ -216,8 +181,7 @@ def project_repo(project):
     return [rp] if isinstance(rp, str) and rp else []
 
 def url_project(url):
-    """The one stored project whose answers record url as repo.url (compared as review apply compares two URLs: without a trailing / and .git), or None:
-    a run of a URL that records no project is applied to that project."""
+    """As review apply compares two URLs: without a trailing / and .git."""
     if not isinstance(url, str) or not url:
         return None
     same = lambda u: re.sub(r"/$", "", re.sub(r"\.git$", "", u.rstrip("/")))
@@ -240,23 +204,14 @@ def url_project(url):
     return found[0] if len(found) == 1 else None
 
 def rescan_problems(out, patches, man):
-    """The reason (one line) the secret scan this check runs itself on the returned series did not pass. The member's secret-scan gate is a claim: the series
-    (the patches of OUT/patches, in the order review apply takes them) is applied with git am --3way --keep-cr on the run's base commit in a throw-away
-    shared clone (hooks off, a fixed committer, as the scrub applies it) and the commits it makes, BASE_SHA..HEAD, are scanned with qargi secret-scan
-    (lib/secret_scan.py: the pinned rules, the allowlist of the run's project). Any series with patches of a run qargi local prepare made (RUN/refs.before
-    beside OUT, as review apply requires; a saved copy has it too) is scanned, under any status but BLOCKED (whose patches review apply never applies); an
-    OUT beside no such run gets a NOTE that no scan ran, since review apply refuses it. The base is run_base: BASE_SHA of the task block (for a run with none, RUN/refs.before); the repository the one the lead's registry names for the run, else
-    the repo.path of its project's answers (a run of a URL), else the run's RUN/bare.git, else RUN/repo.path, the first that holds that commit (the base tree is all it gives: what is scanned is what the patches add); the project PROJECT of the task block, else the registry's, else for a run of a URL the one stored project whose repo.url it is, else the stored
-    project of that repository. A scan that fails, and one that cannot be run (no base commit, no repository that holds the base, a patch
-    that does not apply, gitleaks missing), fails the check: what is scanned is what review apply would apply, whatever the manifest says. A pinned finding
-    (an allowlist entry `finding COMMIT:...`) names a commit of the project's history, and the commits made here are new ones, so a returned series is
-    allowed only by key entries."""
+    """The member's secret-scan gate is a claim, so the series is applied as review apply applies it (same order, git am --3way --keep-cr, hooks off) and its commits are scanned.
+A scan that cannot be run fails the check. The commits made here are new ones, so only key entries of the allowlist can allow a finding."""
     if not patches or not isinstance(man, dict) or str(man.get("status", "")).strip().upper() == "BLOCKED":
         return []
     pre = "the secret scan this check runs on the returned series "
     rd = os.path.dirname(os.path.abspath(out))
     if not os.path.lexists(os.path.join(rd, "refs.before")):
-        # no run qargi local prepare made (nor its saved copy): review apply refuses such a directory (it needs RUN/refs.before), so nothing of it is applied
+        # review apply refuses such a directory (it needs RUN/refs.before), so nothing of it is applied
         N("%s is not beside a run qargi local prepare made (no RUN/refs.before), so this check runs no secret scan of its series; review apply takes in "
           "only a prepared run, and its check scans the series" % out)
         return []
@@ -308,21 +263,12 @@ def rescan_problems(out, patches, man):
             "BLOCKED" % (project or "none: an empty allowlist", res.line(), way)]
 
 def exactly_zero(code):
-    """True when an exit code is exactly the number 0 or the string "0" (0.5, 0.0, true, false, "00", " 0" are not: a value that only reads as 0 after a
-    conversion proves no green check)."""
+    """The number 0 or the string "0": 0.5, 0.0, false, "00" only read as 0 after a conversion."""
     return (type(code) is int and code == 0) or (type(code) is str and code == "0")
 
 def red_problems(man):
-    """The reasons (one line each) a manifest reports a red check of its own, or a malformed one, as a finished task: a done.exit_code that is present and is not
-    exactly 0 (exactly_zero), a `done` that is present and not an object, a `gates` that is present and not a list, and every gate that is not an object whose
-    result is exactly `pass` or `not run` (contract/write.md) and whose exit_code, when present, is exactly 0 (`failed`, `error`, `PASS`, no result, `pass`
-    with exit code 1 are red: a malformed value proves no green check). No review or judge overrides a failed check: a member's own red check stops the take-in,
-    and the member reports BLOCKED instead of DONE. The check holds for every status but BLOCKED (DONE, and a status that is no known one, which claims no
-    failure). A manifest with no done, no done.exit_code or no gates (or a null one) reports no red check here (proof_problems and missing_scan_problems ask for them); a BLOCKED manifest reports its red
-    check honestly and is not failed for it.
-    A missing or skipped secret scan is a failed check, never a pass or a skip: a secret-scan gate (secret_scan_gate) is green only as a pass of `qargi
-    secret-scan` (result exactly `pass`, its exit_code 0 when given, a verdict_line that starts with SECRET_SCAN_PASS), so `not run`, `skip` and `error` are
-    red for it."""
+    """A malformed value proves no green check: every gate must be exactly `pass` or `not run` with exit code 0 when given, a secret-scan gate a pass of `qargi secret-scan`.
+BLOCKED is exempt. What is absent is asked for by proof_problems and missing_scan_problems."""
     if not isinstance(man, dict) or str(man.get("status", "")).strip().upper() == "BLOCKED":
         return []
     reasons = []
@@ -360,7 +306,7 @@ def red_problems(man):
                        % (clean_text(g.get("name", "?")), what, clean_text(json.dumps(result)), clean_text(json.dumps(gcode))))
     return reasons
 
-# a run directory (RUN_DIR) was given where OUT (RUN_DIR/out) is meant: use its out directory, unless the directory is an OUT itself
+# RUN_DIR was given where RUN_DIR/out is meant, unless the directory is an OUT itself
 requested = os.path.abspath(run)
 try:
     run = reports.output(requested)
@@ -375,8 +321,7 @@ if member and os.path.realpath(member) != os.path.dirname(os.path.realpath(run))
     sys.exit(3)
 
 def clone_changes(out, reasons):
-    """None, or (tracked, untracked) of the clone beside OUT (RUN/clone): its uncommitted changes, read by local_run.worktree_changes, which runs nothing
-    the member put in the clone's git configuration. A run that returns no patches and leaves a tracked change uncommitted has not finished its task."""
+    """(tracked, untracked) or None. worktree_changes runs nothing the member put in the clone's git configuration."""
     clone = os.path.join(os.path.dirname(os.path.abspath(out)), "clone")
     if not os.path.isdir(os.path.join(clone, ".git")):
         reasons.append("clone Git metadata is missing or not a directory")
@@ -386,7 +331,6 @@ def clone_changes(out, reasons):
     return worktree_changes(clone, reasons)
 
 def uncommitted(out, status):
-    """Lead inspection for uncommitted work; member checks only the structure."""
     if os.environ.get("QARGI_MEMBER_RUN"):
         N("clone inspection: not run (a member's structural check; the lead checks it)")
         return
@@ -410,12 +354,8 @@ def uncommitted(out, status):
         W("%s holds %d untracked file(s) no commit has (%s) and OUT holds no patches" % (clone, len(ch[1]), names(ch[1])))
 
 def patch_inventory(out):
-    """The patch files of OUT/patches, sorted by the bytes of their names, read as `review apply` reads them (find -maxdepth 1 -name '*.patch' -type f: every regular file whose name ends
-    in .patch, one whose name starts with a dot included). The check takes the same set: an entry named *.patch that starts with a dot (which a glob passes over
-    and apply takes) or that is no regular file (a link, a directory: one apply passes over) fails, so check and apply see one series. A directory that cannot
-    be read fails too: a read that failed is never a series with no patch. OUT/patches is opened without following a link (find, which the scrub and apply
-    use, lists nothing below a starting point that is a link) and listed through that descriptor: a link there, or a patches that is no directory, fails;
-    only a patches that does not exist is a run with no patches."""
+    """The set review apply takes: every regular *.patch, one that starts with a dot included. An entry apply passes over (a link, a directory) and a directory that cannot be read fail:
+a failed read is never a series with no patch. OUT/patches is opened without following a link, as find would list nothing below one."""
     d = os.path.join(out, "patches")
     try:
         fd = os.open(d, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
@@ -436,8 +376,7 @@ def patch_inventory(out):
         except OSError as e:
             F("%s cannot be read (%s): its patches cannot be listed" % (d, e.strerror or e))
             return []
-        # by the bytes of the names, the order review apply and the scrub take them in (LC_ALL=C sort): a code point order differs from it for a name that
-        # is not valid UTF-8 (a surrogate escape), and a locale's order for many names
+        # by the bytes of the names, the order review apply takes them in (LC_ALL=C sort)
         for name in sorted(names, key=os.fsencode):
             if not name.endswith(".patch"):
                 continue
@@ -459,8 +398,7 @@ def patch_inventory(out):
     return found
 
 patches = patch_inventory(run)
-# Neither a partial inventory nor a patch series can stand in for a review
-# and its dispatch evidence. Decide the class once, before reading any mail.
+# decided once, before any mail is read: neither a partial inventory nor a patch series can stand in for a review
 run_class = class_of_run(run)
 read_only = run_class == "read-only"
 if patches and read_only:
@@ -469,20 +407,17 @@ if fails:
     print("\n".join(fails))
     sys.exit(1)
 if not patches:
-    # a review run returns a report, not patches
-    # the report is report.md, or PREFIXreport.md when the task block gave an OUT_PREFIX (a team run: review--report.md)
+    # PREFIXreport.md when the task block gave an OUT_PREFIX (a team run: review--report.md)
     try:
         selected = reports.discover(run)
     except (OSError, ValueError) as e:
         F("cannot select one regular report: %s" % clean_text(e))
         print("\n".join(fails))
         sys.exit(1)
-    # A report is no product of a write run: the member would choose which checks its run gets by adding a file. A run of no recorded class is read by what it holds
-    # (the review of a team, a collected directory).
+    # a report is no product of a write run: the member would choose which checks its run gets by adding a file
     if selected and run_class != "write":
         base, text = selected
         if text.strip() and re.search(r"(?mi)^#+\s*findings\b", text):
-            # the report is `# Findings`, `# Checked`, and a last line `verdict: accept` or `verdict: revise`; manifest.json travels with it
             last = [l.strip() for l in text.splitlines() if l.strip()][-1]
             rman = None
             try:
@@ -498,8 +433,7 @@ if not patches:
                 F("%s: the last line must be `verdict: accept` or `verdict: revise` (it is: %s)" % (base, last[:60]))
             if not re.search(r"(?mi)^#+\s*checked\b", text):
                 W("%s: no `# Checked` section (what you ran with its exit status; what you only read)" % base)
-            # the DONE of the task block, as for a run with patches: a block of the older layout, or one written by hand, is refused (re-prepare the run).
-            # Only a failure counts: the lead's manifest of a report-only run (package in lib/local_run.py) has an empty done.command, which claims no check
+            # only a failure counts: the lead's manifest of a report-only run (lib/local_run.py package) has an empty done.command
             dp = done_problem(rman, run)
             if dp and dp[0] == "FAIL":
                 F(dp[1])
@@ -548,7 +482,7 @@ if not patches:
     if fails:
         print("\n".join(fails))
     print("FAIL no patches found in %s, and no report.md (or PREFIXreport.md) with a Findings section" % run)
-    # a read-only member runs this as its DONE before its final message exists, so a report that is only in that message is not in OUT yet
+    # a read-only member runs this as its DONE before its final message exists, so its report may not be in OUT yet
     print("If you are a read-only member and your report is not stored yet, this is not a failed review, the check has no report to read yet.\n"
           "  If your file tool is refused for report.md, write the report text under another name in %s and run: qargi local report %s --from NAME\n"
           "  and run this check again. If every write is refused, put the whole report in your final message: the lead stores it with `qargi review save RUN`."
@@ -559,19 +493,14 @@ try:
 except Exception as e:
     man = {}; F("manifest.json missing or unreadable (%s)" % e)
 
-# The paths a patch touches, read as git am reads them. A patch file is first split and decoded as git am does (am_parts: git mailsplit -b --keep-cr, then
-# git mailinfo -u for each message, which undoes a base64 or quoted-printable Content-Transfer-Encoding), and each extracted patch is read as git apply reads
-# it with -p1: the names of each `diff --git` header and of its extended header lines (---/+++, rename from/to, copy from/to), each name in git's C-style
-# quotes unquoted, /dev/null no path. A name with a space, a tab or a byte that is not ASCII counts like any other. git itself then lists the paths it would
-# write (git apply --numstat -z, nothing applied); a path git names that the reading has not, a message mailinfo cannot parse, or a patch git cannot read,
-# is a patch whose paths cannot be read. git runs outside any repository (in one, git apply drops the paths outside the current directory) and with no
-# configuration of the system or the user.
+# the paths of a patch are read as git am and git apply -p1 read them (transfer encoding undone, C-style quotes undone), and git's own list must agree: a path git names
+# that this reading lacks is a patch whose paths cannot be read. git runs outside any repository: in one, git apply drops the paths outside the current directory
 _C_ESC = {ord("a"): 7, ord("b"): 8, ord("f"): 12, ord("n"): 10, ord("r"): 13, ord("t"): 9, ord("v"): 11, ord("\\"): 92, ord('"'): 34}
 _EXT = (b"old mode ", b"new mode ", b"deleted file mode ", b"new file mode ", b"copy from ", b"copy to ", b"rename old ", b"rename new ", b"rename from ",
         b"rename to ", b"similarity index ", b"dissimilarity index ", b"index ", b"--- ", b"+++ ")
 
 def c_unquote(b):
-    """(name, rest) of the name git wrote in C-style quotes at the start of b (bytes that start with a double quote), or None when the quoting is broken."""
+    """(name, rest), or None when the quoting is broken."""
     out, i = bytearray(), 1
     while i < len(b):
         c = b[i]
@@ -589,13 +518,12 @@ def c_unquote(b):
     return None
 
 def strip1(name):
-    """The name without its first component (git apply -p1: a/x is x), or None when it has no such component (as git, which then cannot place it)."""
+    """As git apply -p1; None when it has no such component."""
     k = name.find(b"/")
     return name[k + 1:] or None if k > 0 else None
 
 def header_names(rest):
-    """The names a `diff --git` header line gives (rest: what follows `diff --git `), the prefix taken off; [] when they cannot be told apart (two unquoted
-    names with a space that differ: the extended header lines then name them)."""
+    """[] when they cannot be told apart (two unquoted names with a space that differ): the extended header lines then name them."""
     if rest.startswith(b'"'):
         q = c_unquote(rest)
         if not q or not q[1].startswith(b" "):
@@ -618,8 +546,7 @@ def header_names(rest):
     return [n for n in (strip1(first), strip1(second)) if n]
 
 def line_name(v, prefixed):
-    """The name of an extended header line (v: what follows its keyword): quoted, or unquoted up to a tab (---/+++: git ends the name there) or to the end;
-    the prefix taken off ---/+++ names. None when it cannot be read."""
+    """Quoted, or unquoted up to a tab for ---/+++ (git ends the name there). None when it cannot be read."""
     if v.startswith(b'"'):
         q = c_unquote(v)
         if not q:
@@ -630,7 +557,7 @@ def line_name(v, prefixed):
     return strip1(name) if prefixed else (name or None)
 
 def git_dir():
-    """The empty directory git runs in (made once, removed at exit), with no repository above it."""
+    """Empty, removed at exit, with no repository above it."""
     global _GIT_DIR
     if not _GIT_DIR:
         import atexit, shutil, tempfile
@@ -639,8 +566,7 @@ def git_dir():
     return _GIT_DIR
 
 def git(args, stdin=None):
-    """(the completed git ARGS, None) or (None, why): run in git_dir(), with no GIT_* variable of the caller, no configuration of the system or the user,
-    and the C locale."""
+    """(process, None) or (None, why), with no GIT_* variable of the caller and no configuration of the system or the user."""
     import subprocess
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
     env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull, GIT_CEILING_DIRECTORIES=os.path.dirname(git_dir()), LC_ALL="C")
@@ -654,10 +580,7 @@ def git_error(r, what):
     return "%s: %s" % (what, " ".join(r.stderr.decode("utf-8", "replace").split())[:200] or "exit %d" % r.returncode)
 
 def am_format(raw):
-    """None when git am reads the patch file raw as a mail in mbox format, as git format-patch writes it, else the format git am reads it as. git am tells
-    the format by the first line that is not empty (and the two after it), as builtin/am.c does: `From ` or `From: ` is mbox; `# This series applies on GIT
-    commit` an StGit series, a list of other patch files git am reads relative to the series' directory, which this check never sees; `# HG changeset patch`
-    a Mercurial patch; an empty second line and a third that starts with From:, Author: or Date: an StGit patch. Anything else is not accepted either."""
+    """None for an mbox mail, else the format, told as builtin/am.c does. An StGit series lists other patch files, which this check would never see."""
     lines = [l[:-1] if l.endswith(b"\r") else l for l in raw.split(b"\n")]
     k = next((i for i, l in enumerate(lines) if l), None)
     if k is None:
@@ -674,8 +597,7 @@ def am_format(raw):
     return "a file whose first line that is not empty starts with neither `From ` nor `From: `"
 
 def am_parts(path):
-    """(the files of the patches git am would apply from the patch file at path, None) or (None, why): split as git am splits an mbox (git mailsplit -b
-    --keep-cr, as review apply runs git am --keep-cr) and each message read by git mailinfo -u, which decodes the transfer encoding of the body."""
+    """(files, None) or (None, why), split as review apply runs git am --keep-cr."""
     import tempfile
     d = tempfile.mkdtemp(dir=git_dir())
     r, why = git(["mailsplit", "-b", "--keep-cr", "-o" + d, "--", os.path.abspath(path)])
@@ -690,7 +612,7 @@ def am_parts(path):
     return parts, None
 
 def git_names(path, empty_ok=False):
-    """(the paths git apply --numstat -z names for the patch at path, None) or (None, why); with empty_ok a patch in which git finds no diff names none."""
+    """(paths, None) or (None, why); empty_ok: a patch in which git finds no diff names none."""
     r, why = git(["apply", "--numstat", "-z", "--whitespace=nowarn", os.path.abspath(path)])
     if why:
         return None, why
@@ -714,8 +636,7 @@ def git_names(path, empty_ok=False):
 _GIT_DIR = None
 
 def patch_paths(path, raw):
-    """(names, paths, None): one name per diff of the patch (its new name, the old one of a deletion) and every path it touches (both names of a rename or
-    copy), as text (bytes that are not UTF-8 kept by surrogateescape); or (None, None, why) when they cannot be read."""
+    """(names, paths, None) or (None, None, why): one name per diff, and every path it touches, both of a rename or copy."""
     lines, names, paths, i = raw.split(b"\n"), [], set(), 0
     while i < len(lines):
         if not lines[i].startswith(b"diff --git "):
@@ -752,7 +673,6 @@ def patch_paths(path, raw):
     return [d(n) for n in names], {d(n) for n in paths}, None
 
 def shown(p):
-    """A path as a message prints it: in double quotes with git's escapes when it holds a control character, a double quote, a backslash or a byte that is not UTF-8."""
     if not re.search(r'[\x00-\x1f\x7f"\\\udc80-\udcff]', p):
         return p
     esc = {7: "\\a", 8: "\\b", 9: "\\t", 10: "\\n", 11: "\\v", 12: "\\f", 13: "\\r", 34: '\\"', 92: "\\\\"}
@@ -803,7 +723,7 @@ for i in info:
         F("%s: the commit message has no body; each commit must say what changed and why, so its context travels with it" % i["name"])
 
 def task_scope(out):
-    """The paths of the `SCOPE:` line of the run's task block (RUN/task.md, beside OUT; the guard keeps a member from writing it), or None."""
+    """The guard keeps a member from writing the task block."""
     try:
         text = open(os.path.join(os.path.dirname(os.path.abspath(out)), "task.md"), errors="replace").read()
     except OSError:
@@ -813,9 +733,8 @@ def task_scope(out):
     return None if paths in ([], ["none"]) else paths
 
 def widened():
-    """The records of `qargi review widen` for the run: QARGI_SCOPE_WIDENED, a JSON list the lead's `review check` and `review apply` read from the lead's registry
-    line of the run and always set (empty for a run with none, so a value a caller inherited never counts); a member's check (QARGI_MEMBER_RUN) never reads it.
-    Each record adds paths to the SCOPE of the task block; a value that is not such a list is no widening."""
+    """QARGI_SCOPE_WIDENED, set by the lead's `review check` and `review apply` from the lead's registry, and always set, so that an inherited value never counts.
+A member's check never reads it."""
     if os.environ.get("QARGI_MEMBER_RUN"):
         return []
     try:
@@ -829,8 +748,7 @@ def widened():
 def clean(t):
     return re.sub(r"[\x00-\x1f\x7f]", " ", str(t))
 
-# SCOPE is a hard limit: the scope of the task block when it records one (with the paths the lead added with `qargi review widen`), else the manifest's scope[];
-# no patch may touch a path outside it
+# SCOPE is a hard limit: no patch may touch a path outside it
 scope = task_scope(run)
 given_scope = list(scope or [])   # the SCOPE of the task block alone, before any widening
 if scope:
@@ -840,8 +758,7 @@ if scope:
 scope = scope or [str(s) for s in (man.get("scope") if isinstance(man.get("scope"), list) else [])]
 
 def guarded(paths):
-    """(the paths that lie in a location the guard protects, None) or ([], why) when those locations cannot be told: a project's installed skills and agent
-    definitions, found as a sequence of path components anywhere in the path (guard.resource_dirs, as the guard finds them)."""
+    """(paths, None), or ([], why) when the protected locations cannot be told. Found anywhere in the path, as the guard finds them."""
     sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
     try:
         import guard
@@ -859,8 +776,7 @@ if scope:
     outside = sorted(p for p in touched if p and not in_scope(p, scope))
     if outside:
         F("%d path(s) outside SCOPE (%s): %s; stop with BLOCKED naming the path, or list the change under noticed_not_acted_on" % (len(outside), ", ".join(scope), ", ".join(map(shown, outside[:8])) + (" ..." if len(outside) > 8 else "")))
-    # a path inside SCOPE only through a widened entry (both sides of a rename, and the manifest's touched_paths, count) never lies in a location the guard protects:
-    # review widen refuses such a path by its name and in the base tree, and this refuses what the series itself adds below a widened directory
+    # a path that only a widened entry covers never lies in a location the guard protects: review widen looks at the entry, this at what the series adds below it
     via_widen = sorted(p for p in touched if p and given_scope and in_scope(p, scope) and not in_scope(p, given_scope))
     if via_widen:
         bad, why = guarded(via_widen)
@@ -875,8 +791,7 @@ if dp:
     (F if dp[0] == "FAIL" else W)(dp[1])
 for why in proof_problems(man, run) + red_problems(man) + (missing_scan_problems(man) if man else []) + rescan_problems(run, patches, man):
     F(why)
-# review apply takes in only a series whose verified manifest says status DONE (that string): a BLOCKED run passes this check as the record of a failed task, and
-# its patches are never applied; a status that is no known one is a warning, as apply refuses that series too
+# review apply takes in only a series whose manifest says DONE: a BLOCKED run passes here as the record of a failed task
 if man and man.get("status") != "DONE":
     st = man.get("status")
     shown = clean_text(st) if isinstance(st, str) and st.strip() else "(none)"
@@ -904,7 +819,6 @@ if man:
 if not os.path.exists(os.path.join(run, "series.md")) and not os.path.exists(os.path.join(run, "patches", "series.md")):
     W("no series.md (a short account of each patch in order)")
 
-# Area-count heuristics prompt substantive cohesion review.
 total = sum(i["changed"] for i in info) or 1
 allareas = set().union(*[i["areas"] for i in info])
 cohesion_review = "This advisory area-count warning requires substantive cohesion review. Source acceptance requires independent review of concrete changes and dependencies, including supporting tests, docs and changelog."

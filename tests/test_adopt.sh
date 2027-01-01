@@ -1,7 +1,5 @@
 #!/usr/bin/env bash
-# qargi project adopt: closes the safe gaps of an attached repository (missing long-lived branches, missing scaffold files on
-# one new branch) behind a plan token, and nothing else. Hermetic: scratch repositories made with git init.
-# Run: tests/test_adopt.sh
+# qargi project adopt closes only the safe gaps of an attached repository, behind a plan token; scratch repositories. Run: tests/test_adopt.sh
 set -u
 cd "$(dirname "$0")/.." || exit 1
 # shellcheck source=hermetic.sh
@@ -12,18 +10,17 @@ T=$(mktemp -d); fail=0; DA=$PWD/bin/qargi
 export HOME=$T/home QARGI_CONF=$T/c QARGI_STATE=$T/s GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.net GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.net
 unset QARGI_PROJECT
 mkdir -p "$HOME" "$T/c"
-cd "$T" || exit 1   # a member run is told by the working directory: the checks below must not depend on where the suite was started
-state() { # a fingerprint of everything a refusal or a plan must leave alone: refs, the checked-out branch, the working tree
+cd "$T" || exit 1   # a member run is told by the working directory: the checks must not depend on where the suite was started
+state() {
   git -C "$1" for-each-ref; git -C "$1" symbolic-ref -q HEAD; git -C "$1" status --porcelain
   find "$1" -path "$1/.git" -prune -o -type f -print | sort | xargs cat | sha256sum
 }
-attach() { # name dir: attach with a url so that the answers are stored
+attach() {
   local out tok
   out=$($DA project attach "$2" --name "$1" --url "https://github.com/acme/$1" 2>&1); tok=$(tokof "$out")
   $DA project attach "$2" --name "$1" --url "https://github.com/acme/$1" --plan "$tok" --approved go >/dev/null 2>&1 || echo "attach $1 failed: $out"
 }
 
-# --- A: only main and a README ---------------------------------------------------------------------------------------
 A=$T/a; git init -q -b main "$A"; printf '# Alpha\n\nmine\n' > "$A/README.md"; git -C "$A" add -A; git -C "$A" commit -q -m first
 git init -q --bare "$T/a.git"; git -C "$A" remote add origin "$T/a.git"
 attach alpha "$A"
@@ -58,7 +55,6 @@ out=$($DA project adopt alpha 2>&1); rc=$?
 out=$($DA project adopt alpha --plan "$tok" --approved "again" 2>&1); rc=$?
 [ $rc = 0 ] && grep -qi "nothing to do" <<<"$out" && [ "$before" = "$(state "$A")" ] && ok "and applying again changes nothing" || no "second apply: rc=$rc $out"
 
-# --- B: already complete (made by project new) ---------------------------------------------------------------------------
 B=$T/b
 out=$($DA project new beta --dir "$B" --url https://github.com/acme/beta 2>&1); tok=$(tokof "$out")
 $DA project new beta --dir "$B" --url https://github.com/acme/beta --plan "$tok" --approved go >/dev/null 2>&1 || no "project new beta"
@@ -66,7 +62,6 @@ stb=$(state "$B")
 out=$($DA project adopt beta 2>&1); rc=$?
 [ $rc = 0 ] && grep -qi "nothing to do" <<<"$out" && [ "$stb" = "$(state "$B")" ] && ok "a complete repository has nothing to do" || no "complete: rc=$rc $out"
 
-# --- C: dirty, detached, no commits, unattached, member run -----------------------------------------------------------------
 C=$T/c1; git init -q -b main "$C"; echo x > "$C/README.md"; git -C "$C" add -A; git -C "$C" commit -q -m first
 attach gamma "$C"
 echo more >> "$C/README.md"; stc=$(state "$C")
@@ -84,13 +79,12 @@ out=$($DA project adopt nosuch 2>&1); rc=$?
 mkdir "$T/run"; : > "$T/run/ability"; : > "$T/run/refs.before"
 out=$(cd "$T/run" && $DA project adopt gamma 2>&1); rc=$?
 [ $rc = 2 ] && grep -qi "member" <<<"$out" && [ -z "$(git -C "$C" branch --list develop)" ] && ok "a member run is refused with exit 2" || no "member: rc=$rc $out"
-# no commits: the answers are stored while the repository still had one; point the project at an empty repository
+
 E=$T/e; git init -q -b main "$E"
 jq --arg p "$E" '.repo.path = $p' "$T/c/projects/gamma.json" > "$T/g.json" && cp "$T/g.json" "$T/c/projects/gamma.json"
 out=$($DA project adopt gamma 2>&1); rc=$?
 [ $rc = 2 ] && grep -qi "no commit" <<<"$out" && ok "a repository with no commits is refused with exit 2" || no "no commits: rc=$rc $out"
 
-# --- D: an existing develop is never moved ------------------------------------------------------------------------------------
 D=$T/d; git init -q -b main "$D"; echo d > "$D/README.md"; git -C "$D" add -A; git -C "$D" commit -q -m first
 git -C "$D" checkout -q -b develop; echo more > "$D/work.txt"; git -C "$D" add -A; git -C "$D" commit -q -m "work on develop"; git -C "$D" checkout -q main
 attach delta "$D"
@@ -101,7 +95,6 @@ $DA project adopt delta --plan "$tok" --approved go >/dev/null 2>&1 || no "apply
 [ "$(git -C "$D" rev-parse develop)" = "$dev0" ] && [ "$(git -C "$D" rev-parse main)" = "$main0" ] && ok "develop and main did not move" || no "branches moved"
 [ "$(git -C "$D" rev-parse agent/adopt-gitflow^)" = "$dev0" ] && git -C "$D" ls-tree -r --name-only agent/adopt-gitflow | grep -qx work.txt && ok "the adopt branch is cut from develop, not from main" || no "cut from"
 
-# --- F: what exists in another form or other content is left alone -------------------------------------------------------------
 F=$T/f; git init -q -b master "$F"; mkdir -p "$F/.github/workflows"
 printf '# Changes\n\n* old style\n' > "$F/CHANGELOG"; printf 'readme\n' > "$F/readme.md"; printf '{"name":"x","version":"2.0.0"}\n' > "$F/package.json"
 printf 'on: push\n' > "$F/.github/workflows/ci.yml"; printf 'node_modules\n' > "$F/.gitignore"
@@ -116,7 +109,6 @@ files=$(git -C "$F" diff --name-only master agent/adopt-gitflow | LC_ALL=C sort 
 [ "$files" = "AGENTS.md CLAUDE.md CONTRIBUTING.md Makefile " ] && git -C "$F" show master:CHANGELOG | grep -q "old style" && [ "$(git -C "$F" show agent/adopt-gitflow:.gitignore)" = node_modules ] && ok "only the missing files were written; existing ones are byte-identical" || no "files: $files"
 [ "$(git -C "$F" rev-parse master)" = "$(git -C "$F" rev-parse agent/adopt-gitflow^)" ] && [ -n "$(git -C "$F" rev-parse -q --verify develop)" ] && ok "develop was created from master and the branch is cut from it" || no "develop"
 
-# an existing CHANGELOG.md of its own is not touched either
 G=$T/g; git init -q -b main "$G"; printf '# Changelog\n\nmine\n' > "$G/CHANGELOG.md"; git -C "$G" add -A; git -C "$G" commit -q -m first
 attach gimel "$G"
 out=$($DA project adopt gimel 2>&1); tok=$(tokof "$out")
@@ -124,17 +116,16 @@ $DA project adopt gimel --plan "$tok" --approved go >/dev/null 2>&1 || no "apply
 [ "$(git -C "$G" show agent/adopt-gitflow:CHANGELOG.md)" = "$(printf '# Changelog\n\nmine\n')" ] && ! git -C "$G" diff --name-only develop agent/adopt-gitflow | grep -qx CHANGELOG.md && ok "an existing CHANGELOG.md is not modified" || no "changelog touched"
 grep -qi "keep a changelog\|changelog format\|CHANGELOG.md" <<<"$out" && ok "its format is reported as a gap left for a human" || no "format gap: $out"
 
-# a changelog with its own headings (release.changelog.unreleased) is not "not Keep a Changelog", and release.version_file none adds no VERSION
 H=$T/h; git init -q -b main "$H"; printf '# Changes\n\n## Next\n\n- x\n' > "$H/CHANGELOG.md"; git -C "$H" add -A; git -C "$H" commit -q -m first
 attach hay "$H"
 out=$($DA project adopt hay 2>&1); echo "$out" | grep -qi "no '## \[Unreleased\]' heading" && ok "by default a changelog without '## [Unreleased]' is a format gap" || no "default gap: $out"
 jq '.release = {version_file: "none", changelog: {unreleased: "## Next", released: "## {version}"}}' "$T/c/projects/hay.json" > "$T/hay.json" && mv "$T/hay.json" "$T/c/projects/hay.json"
 out=$($DA project adopt hay 2>&1)
 ! grep -qi "format" <<<"$out" && ! grep -q "^    VERSION$" <<<"$out" && grep -q "^    CONTRIBUTING.md$" <<<"$out" && ok "with the answers, the changelog's own heading is found and no VERSION file is planned" || no "template gap: $out"
-# declared settings are not gaps: release.version_file none is information, apart from what is left for the owner to judge
+
 ! grep -q "version_file" <<<"$(sed -n '/left for you/,$p' <<<"$out")" && grep -q "noted, not gaps" <<<"$out" && grep -q "declared: VERSION (not written: release.version_file is none" <<<"$out" \
   && ok "release.version_file none is printed as information, not under left for you to judge" || no "declared setting: $out"
-# a versioned unreleased heading right after a release is information too: the heading is started by the next change
+
 V=$T/v; git init -q -b main "$V"; printf '# Changes\n\n## 1.2.3 (2026-01-01)\n\n- x\n' > "$V/CHANGELOG.md"; git -C "$V" add -A; git -C "$V" commit -q -m first
 attach vee "$V"
 out=$($DA project adopt vee 2>&1); grep -qi "no '## \[Unreleased\]' heading" <<<"$out" && ok "by default a released-only changelog is a format gap" || no "versioned default: $out"
@@ -144,7 +135,7 @@ grep -q "noted, not gaps" <<<"$out" && grep -q "changelog: CHANGELOG.md (no unre
   && ok "adopt: no unreleased section right after a release is information with the last release, not a format gap" || no "versioned adopt: $out"
 out=$($DA project attach "$V" --name vee 2>&1); grep -q -- "- format:" <<<"$out" && no "versioned attach: a gap: $out"
 grep -q "^noted, not gaps (nothing to close):" <<<"$out" && grep -q "no unreleased section yet; the last release is 1.2.3" <<<"$out" && ok "attach: the same, under information after the gaps" || no "versioned attach: $out"
-# --- H: the development environment. A justfile without the targets, a CLAUDE.md of its own; and a README that already has the section ---
+
 H=$T/h2; git init -q -b main "$H"; printf 'default:\n    @true\n' > "$H/justfile"; printf '# Mine\n' > "$H/CLAUDE.md"; git -C "$H" add -A; git -C "$H" commit -q -m first
 attach heth "$H"
 out=$($DA project attach "$H" --name heth 2>&1)
@@ -157,7 +148,7 @@ $DA project adopt heth --plan "$tok" --approved go >/dev/null 2>&1 || no "apply 
 a=$(git -C "$H" show agent/adopt-gitflow:AGENTS.md)
 grep -q '^## Development environment$' <<<"$a" && grep -q 'git, just,' <<<"$a" && ! grep -q 'bootstrap`\|doctor`' <<<"$a" && ! grep -q '@@' <<<"$a" && ! grep -qiE '(^|[^[:alnum:]])qargi([^[:alnum:]]|$)' <<<"$a" \
   && [ "$(git -C "$H" show agent/adopt-gitflow:CLAUDE.md 2>&1)" = "# Mine" ] && ok "the drafted section names the runner but no bootstrap or doctor command the repository lacks, nothing about qargi, and CLAUDE.md is untouched" || no "drafted AGENTS.md: $a"
-# the environment gaps are measured against the effective environment: a command the answers declare (env.bootstrap_command) is not a missing target
+
 H3=$T/h3; git init -q -b main "$H3"; printf 'default:\n    @true\n' > "$H3/justfile"; git -C "$H3" add -A; git -C "$H3" commit -q -m first
 attach heth3 "$H3"
 out=$($DA project adopt heth3 2>&1); grep -q "env: bootstrap target (not written" <<<"$out" && grep -q "env: doctor target (not written" <<<"$out" && ok "without env answers both targets are missing" || no "env answers absent: $out"
@@ -179,7 +170,6 @@ attach jot "$J"
 out=$($DA project adopt jot 2>&1)
 grep -q "env: Development environment section (not written" <<<"$out" && grep -q "env: bootstrap target (not written" <<<"$out" && ! grep -q "env: doctor target" <<<"$out" && ok "an AGENTS.md without the section and a Makefile without bootstrap are listed, not edited" || no "adopt jot: $out"
 
-# --- L: the repository's own instructions: said, not edited; the changelog sentence follows the project's headings; --show prints what the token covers ---
 Lb=$T/l; git init -q -b main "$Lb"; printf '# Lam\n' > "$Lb/README.md"; git -C "$Lb" add -A; git -C "$Lb" commit -q -m first
 attach lam "$Lb"
 jq '.release = {changelog: {unreleased: "## Next", released: "## {version}", numbered: true}}' "$T/c/projects/lam.json" > "$T/lam.json" && mv "$T/lam.json" "$T/c/projects/lam.json"
@@ -198,7 +188,7 @@ M2=$T/m2; git init -q -b main "$M2"; printf '# Mu\n' > "$M2/README.md"; git -C "
 attach mu "$M2"; out=$($DA project adopt mu --show 2>&1)
 grep -q '^  | - Every user-visible change gets a changelog entry under `\[Unreleased\]`, in the same commit as the change\.$' <<<"$out" && grep -q '^  | ## \[Unreleased\]$' <<<"$out" && ok "L: without release answers the sentence and the heading are the Keep a Changelog ones" || no "L default: $out"
 grep -q 'make bootstrap' <<<"$out" && grep -q 'make doctor' <<<"$out" && ok "L: a repository with no task runner still gets the conventional commands (the Makefile written has the targets)" || no "L conventional: $out"
-# a CLAUDE.md of its own and no AGENTS.md: AGENTS.md gets the environment section only, and the import line is for the owner
+
 Lc=$T/lc; git init -q -b main "$Lc"; printf '# Mine\n\nmy rules\n' > "$Lc/CLAUDE.md"; git -C "$Lc" add -A; git -C "$Lc" commit -q -m first
 attach lcc "$Lc"; out=$($DA project adopt lcc 2>&1); tok=$(tokof "$out")
 grep -q "the repository's own instructions (adopt edits no existing file):" <<<"$out" && grep -q "    - CLAUDE.md: exists and is not edited; adopt writes AGENTS.md with its Development environment section only" <<<"$out" \
@@ -206,7 +196,7 @@ grep -q "the repository's own instructions (adopt edits no existing file):" <<<"
 $DA project adopt lcc --plan "$tok" --approved go >/dev/null 2>&1 || no "L apply lcc"
 a=$(git -C "$Lc" show agent/adopt-gitflow:AGENTS.md)
 grep -q '^## Development environment$' <<<"$a" && ! grep -q 'Instructions for coding agents' <<<"$a" && [ "$(git -C "$Lc" show agent/adopt-gitflow:CLAUDE.md)" = "$(printf '# Mine\n\nmy rules')" ] && ok "L: that AGENTS.md is the environment section only, and CLAUDE.md is as it was" || no "L agents: $a"
-# a methodology whose AGENTS.md has a section after the environment section: beside a CLAUDE.md of its own, adopt writes the environment section and stops at the next heading
+
 Tm=$T/c/methodologies/tailed; mkdir -p "$Tm"; cp -r "${DA%/bin/qargi}/methodologies/gitflow/scaffold" "$Tm/scaffold"
 jq '.name = "tailed"' "${DA%/bin/qargi}/methodologies/gitflow/methodology.json" > "$Tm/methodology.json"
 printf '\n## After the environment\n\n- a rule of the methodology\n' >> "$Tm/scaffold/AGENTS.md"
@@ -216,7 +206,7 @@ $DA project adopt ltt --methodology tailed --plan "$tok" --approved go >/dev/nul
 a=$(git -C "$Lt" show agent/adopt-tailed:AGENTS.md 2>&1)
 grep -q '^## Development environment$' <<<"$a" && grep -q '^- Tests: ' <<<"$a" && ! grep -q 'After the environment\|a rule of the methodology' <<<"$a" \
   && ok "L: the environment section written beside an own CLAUDE.md ends at the next heading; a later section is not written" || no "L tailed agents: $a"
-# an AGENTS.md of its own, CLAUDE.md missing / both present
+
 Ld=$T/ld; git init -q -b main "$Ld"; printf '# Mine\n\n## Development environment\n\nmake bootstrap\n' > "$Ld/AGENTS.md"; git -C "$Ld" add -A; git -C "$Ld" commit -q -m first
 attach ldd "$Ld"; out=$($DA project adopt ldd 2>&1)
 grep -q "    - AGENTS.md: exists and is not edited; adopt writes CLAUDE.md, which imports it (@AGENTS.md)" <<<"$out" && ! grep -q "import line" <<<"$out" && ok "L: an AGENTS.md of its own is named, and the CLAUDE.md written imports it" || no "L agents only: $out"
@@ -227,7 +217,6 @@ attach lee "$Le"; out=$($DA project adopt lee 2>&1)
 grep -q "    - AGENTS.md, CLAUDE.md: both exist: adopt writes neither and edits neither" <<<"$out" && ! grep -q "import line" <<<"$out" && ! grep -q "reach agents through" <<<"$out" && ok "L: with both present adopt says it writes neither, and an existing import line is not asked for" || no "L both: $out"
 out=$($DA project adopt alpha 2>&1); ! grep -q "own instructions" <<<"$out" && ok "L: a repository with neither file gets no instructions list" || no "L neither: $out"
 
-# --- O: accepted deviations (methodology_accepted, the lead's): apart from the open gaps, left out of what adopt writes, and a gone gap says so ---
 Ob=$T/o; git init -q -b main "$Ob"; printf '# Omi\n' > "$Ob/README.md"; git -C "$Ob" add -A; git -C "$Ob" commit -q -m first
 attach omi "$Ob"
 acc='[{"gap":"file: CONTRIBUTING.md","reason":"the workflow lives in the wiki","date":"2026-11-10"},{"gap":"branch: develop","reason":"trunk based","date":"2026-11-10"},{"gap":"file: GONE.md","reason":"was missing once","date":"2026-10-01"}]'
@@ -249,7 +238,6 @@ git -C "$Ob" ls-tree -r --name-only agent/adopt-gitflow 2>/dev/null | grep -qx "
 jq '.methodology_accepted |= map(select(.gap != "file: GONE.md"))' "$T/c/projects/omi.json" > "$T/omi.json" && mv "$T/omi.json" "$T/c/projects/omi.json"
 out=$($DA project adopt omi 2>&1); grep -q "accepted: the workflow lives in the wiki" <<<"$out" && ! grep -q "GONE.md" <<<"$out" && ok "O: the list follows the answers" || no "O list: $out"
 
-# --- K: a master made as a snapshot has no merge base with develop: adopt names it, joins nothing and changes no branch ---
 K=$T/k; git init -q -b develop "$K"; printf '# Kappa\n' > "$K/README.md"; git -C "$K" add -A; git -C "$K" commit -q -m first
 git -C "$K" branch master "$(git -C "$K" commit-tree "$(git -C "$K" write-tree)" -m snapshot)"
 git -C "$K" merge-base master develop >/dev/null 2>&1 && no "the snapshot master shares history" || ok "K: master is a snapshot with no merge base to develop"
@@ -264,11 +252,9 @@ $DA project adopt kappa --plan "$tok" --approved go >/dev/null 2>&1 || no "K: ap
 git -C "$K" merge-base master develop >/dev/null 2>&1 && no "K: apply joined the histories" || ok "K: applying does not join the histories or move master and develop"
 out=$($DA project adopt kappa 2>&1); grep -q "share no history" <<<"$out" && ok "K: it is still named after the apply" || no "K: second plan: $out"
 
-# the audit line, and a bad methodology
 grep -q '"verb":"project:adopt"' "$T/s/audit.log" && ok "applying leaves an audit line" || no "audit"
 $DA project adopt alpha --methodology nosuch >/dev/null 2>&1 && no "an unknown methodology was accepted" || ok "an unknown methodology is refused"
 
-# --- declared gates: the files adopt writes name the gates where they would name the test command, test_command otherwise
 for f in AGENTS.md CLAUDE.md CONTRIBUTING.md .github/workflows/test.yml; do
   git -C "$A" show "agent/adopt-gitflow:$f" | grep -q "declared gates" && no "gates: $f names gates in a project without any"
 done

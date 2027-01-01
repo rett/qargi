@@ -1,69 +1,11 @@
 #!/usr/bin/env python3
-"""Confined acquisition of a pack source: the one way bytes of a git origin or of a local directory reach a stage, before any review.
-
-Everything a source says is untrusted until the owner approves the review of what was staged, so nothing of it is acted on here:
-
-- Who may: acquire_git, acquire_dir and ls_remote first refuse a member run (require_lead: member-lead-verb, exit 2), before anything
-  is judged, looked up, started or made; so does the command line, before it reads its arguments.
-- The inputs are judged before any process starts and before the host is looked up. URL: `https://HOST[:PORT]/PATH` only, with no
-  user or password, query or fragment, a host name of the plain form (lower case); the path of the URL is plain characters with no
-  `.` or `..` segment. Ref: a strict ref name (`main`, `v1.2`, `refs/heads/x`, `HEAD`), no component starting with `-` or `.`, no
-  `..`, no `.lock`. Commit: 40 hex digits. Path in the source: relative, no `..`, no component starting with `-`, no control, bidi
-  or non-UTF-8 character (`.` and empty components are dropped). A source that needs a credential is not supported. The parent of
-  the stage must be a private directory of this user (mode 0700, not a link).
-- The host must resolve, within the operation's deadline, to public unicast addresses only (not private, reserved, loopback,
-  link-local, site-local or multicast, nor an IPv6 address that carries such an IPv4 address), and git is pinned to the addresses
-  that were checked (http.curloptResolve), so a second lookup cannot lead it elsewhere; a git that cannot pin (older than 2.37, or
-  without git-remote-https) is refused before it is asked anything of the origin. That is the transport of production
-  (HttpsTransport); a caller may inject another one in code (the tests serve a local bare repository through one): there is no
-  environment variable or file:// URL that does it.
-- Every git process is the absolute git found on the trusted search path (procenv.DEFAULT_PATH, never the caller's PATH), with an
-  environment built from nothing (procenv.child_env with inherit=False, and PATH the same trusted path: the caller's
-  GIT_CONFIG_COUNT, GIT_DIR, GIT_EXEC_PATH, HOME, proxies and the rest do not reach it), no global or system configuration, no
-  prompt or askpass, an empty HOME, the configuration of HARDENING on its command line (no protocol but https, no credential helper,
-  no hooks, no fsmonitor, objects checked, no redirect, no submodule, no automatic maintenance), a fresh empty working directory
-  with GIT_CEILING_DIRECTORIES above it, a file size limit and its own process group. One deadline bounds the operation (the
-  lookup of the name included) besides each step's own time limit; the store is measured while it is fetched and the fetch
-  stopped once the whole is over STORE_MAX; a timeout, that, or any exception (an interrupt included) kills and reaps the git's
-  whole process group.
-- No checkout. git fetches the one ref or commit (`fetch --depth 1 --no-tags`) into a bare store and checks the objects as it
-  receives them (fetch.fsckObjects: git's own check parses some of their content, a .gitmodules among it; nothing of it reaches
-  the stage or is acted on). Then the whole listing of the selected tree (`ls-tree -r -l -z`) is judged before qargi extracts any
-  blob: only modes 100644 and 100755 (a symbolic link, a gitlink or any other entry refuses the source), no entry named `.git` or
-  `..`, no control, bidi or non-UTF-8 character in a name, at most FILES_MAX files and BYTES_MAX bytes by the listed sizes.
-  Only then is each blob extracted with `cat-file blob` (no filter, attribute or hook is ever acted on) and written to the stage,
-  with the executable bit taken from the tree mode.
-- A local directory goes through the same confinement. The directory that holds the source is opened as given; the source
-  itself and every component of --path are opened from it without following a link, and none of them may be named `.git`. The
-  walk opens nothing by following a link (lstat, O_NOFOLLOW, relative to the directory already opened) and accepts only
-  directories and regular files of one link, no empty directory (the review refuses one, and a stage would not show it), the
-  same limits and the same names, judged as the entries arrive (a directory is read as a stream, and the walk stops at the first
-  entry over a limit). It reads a file only while it is still the one judged (device, inode, size, one link). A `.git` directory
-  or file at the top of the source (the checkout of a repository the owner fetched) is skipped, unread, and named in `skipped`; a
-  `.git` of any other type, or one further down, refuses the source.
-- The stage is made in its private parent through the parent's descriptor and held by its own; every directory and file below it
-  is made relative to that descriptor, and a cleanup empties it the same way.
-
-Refusals (lib/refusals.json): member-lead-verb, import-url-form, import-path-form, import-tree-entry, import-too-large,
-origin-unreachable (the catalogue names no part for the path of a URL, so a bad one is reported as part `host`; an entry named
-`.git` is entry `gitlink`, another repository inside the source). A failure that is not a rule of the catalogue is an OriginError:
-git missing or unable to pin, a ref or commit the origin does not hold, a stage that exists or whose parent is not private, an
-empty directory in a local source, a source that changed while it was read. A refusal or a failure leaves no stage behind; the
-private work directory is always removed.
-
-Library: check_url, check_ref, check_commit, check_path, public_address, git_env, require_lead, acquire_git, acquire_dir, ls_remote
-(each raises Refused or OriginError). Command line (python3 -I):
-
-  packs_origin.py acquire --verb VERB --name NAME --url URL [--ref REF | --commit SHA] [--path SUB] --stage DIR
-  packs_origin.py acquire-dir --verb VERB --source DIR [--path SUB] --stage DIR
-  packs_origin.py ls-remote --verb VERB --name NAME --url URL [--ref REF]
-
-DIR must not exist, and its parent must be a private directory of this user. The result is one JSON object on standard output:
-for acquire {type: git, url, ref (as given; null with --commit), ref_name (the full name at the origin), ref_kind (branch, tag,
-head, ref, or commit), commit, path, entry (tree or blob), tree (its object id), fetched, files {name: sha256}, exec [names],
-bytes}; for acquire-dir {type: dir, path, files, exec, bytes, skipped}; for ls-remote {ref, ref_name, ref_kind, commit}, the last
-three null when the origin does not hold the ref. Exit 0; a refusal prints its block and exits with its status; a failure says
-`qargi: VERB: ...` and exits 1; a usage error exits 2."""
+"""Confined acquisition of a pack source: the one way bytes of a git origin or a local directory reach a stage. Everything a source says is untrusted.
+packs_origin.py acquire --verb V --name N --url URL [--ref REF | --commit SHA] [--path SUB] --stage DIR | acquire-dir --verb V --source DIR [--path SUB] --stage DIR |
+ls-remote --verb V --name N --url URL [--ref REF]. One JSON object on standard output; exit 0, a refusal its own status, 1 a failure, 2 usage.
+The order is the protection: a member run is refused before anything else; the inputs are judged before a process starts or a name is looked up; the host must resolve
+to public addresses only and git is pinned to them; there is no checkout, and the whole listing is judged before a blob is read. git is the one of the system's
+directories, with an environment built from nothing and HARDENING. Nothing is opened through a link. A refusal or a failure leaves no stage behind.
+The parent of the stage must be a private directory of this user (0700). Only code can inject another transport (the tests do): no environment variable does."""
 import collections
 import hashlib
 import ipaddress
@@ -80,13 +22,13 @@ import threading
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import procenv as PE  # noqa: E402
+import procenv as PE
 
 FILES_MAX = 100                     # files of a pack
 BYTES_MAX = 2 * 1024 * 1024         # their listed sizes together
 STORE_MAX = 50 * 1024 * 1024        # the fetched store, and the largest file a git child may write
-FETCH_SECONDS = 300                 # a fetch
-REMOTE_SECONDS = 60                 # an ls-remote
+FETCH_SECONDS = 300
+REMOTE_SECONDS = 60
 LOCAL_SECONDS = 60                  # init, ls-tree, rev-parse, cat-file
 TOTAL_SECONDS = 600                 # one operation as a whole: the lookup of the name and every git it starts
 WATCH_SECONDS = 0.1                 # how often the store is measured while it is fetched
@@ -95,8 +37,7 @@ WALK_MAX = 10000                    # entries a walk of a local directory looks 
 Limits = collections.namedtuple("Limits", "files bytes store fetch_seconds remote_seconds local_seconds total_seconds")
 LIMITS = Limits(FILES_MAX, BYTES_MAX, STORE_MAX, FETCH_SECONDS, REMOTE_SECONDS, LOCAL_SECONDS, TOTAL_SECONDS)
 
-# The configuration every git process gets on its command line. With GIT_CONFIG_GLOBAL and GIT_CONFIG_SYSTEM at /dev/null and an
-# environment built from nothing, these and git's defaults are all it reads (the store's own config is the one init wrote).
+# with GIT_CONFIG_GLOBAL and GIT_CONFIG_SYSTEM at /dev/null, these and git's defaults are all the configuration a git process reads
 HARDENING = ("protocol.allow=never", "protocol.https.allow=always", "credential.helper=", "core.hooksPath=/dev/null",
              "core.fsmonitor=false", "core.attributesFile=/dev/null", "fetch.fsckObjects=true", "transfer.fsckObjects=true",
              "http.followRedirects=false", "http.lowSpeedLimit=1000", "http.lowSpeedTime=30", "submodule.recurse=false",
@@ -104,8 +45,7 @@ HARDENING = ("protocol.allow=never", "protocol.https.allow=always", "credential.
              "init.defaultBranch=main", "advice.defaultBranchName=false")
 STORE_REF = "refs/qargi/acquired"
 
-# a name or a path in a source: no control character, no bidi or line-separator character and no byte that is not UTF-8 (read as a
-# surrogate), the characters the review (lib/conformance/review.py) refuses in a file name
+# control, bidi and line-separator characters and bytes that are not UTF-8 (surrogates): what lib/conformance/review.py refuses in a file name
 CONTROL = re.compile("[\x00-\x1f\x7f-\x9f\u061c\u200e\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069\ud800-\udfff]")
 HOST_LABEL = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
 HOST_RE = re.compile(r"^%s(?:\.%s)*$" % (HOST_LABEL, HOST_LABEL))
@@ -122,7 +62,7 @@ SPECIAL_MODES = {"120000": "symbolic-link", "160000": "gitlink"}
 
 
 class Refused(Exception):
-    """A rule refused the source: code and pairs as lib/refusal.py renders them."""
+    """code and pairs as lib/refusal.py renders them."""
 
     def __init__(self, code, pairs):
         super().__init__(code)
@@ -131,36 +71,29 @@ class Refused(Exception):
 
 
 class OriginError(Exception):
-    """The acquisition failed for a reason that is no rule: git is missing, the origin does not hold the ref or the commit, the
-    source changed while it was read."""
+    """A failure that is no rule of the catalogue."""
 
 
 Origin = collections.namedtuple("Origin", "url host port")
 
 
-# ---------------------------------------------------------------------------------------------------------------- who may
-
 def require_lead():
-    """Refused member-lead-verb in a member run (QARGI_MEMBER_RUN, or a working directory inside a run directory: the test of
-    marshal_refs.in_member_run that `packs member-skills` uses). A test that cannot be made refuses too. Every entry point of the
-    library calls it first, before anything is judged, looked up, started or made."""
+    """Every entry point calls it first, before anything is judged, looked up, started or made."""
     try:
         import marshal_refs
         member = marshal_refs.in_member_run()
-    except Exception:  # noqa: BLE001  a test that cannot be made refuses
+    except Exception:  # a test that cannot be made refuses
         member = True
     if member:
         raise Refused("member-lead-verb", [])
 
-
-# ---------------------------------------------------------------------------------------------------------------- the inputs
 
 def _url_refused(verb, part):
     return Refused("import-url-form", [("verb", verb), ("part", part)])
 
 
 def check_url(url, verb):
-    """The Origin of an https URL of the accepted form, else Refused import-url-form naming the part. Runs nothing, resolves nothing."""
+    """Runs nothing, resolves nothing."""
     if not isinstance(url, str) or not url.startswith("https://"):
         raise _url_refused(verb, "scheme")
     rest = url[len("https://"):]
@@ -180,14 +113,14 @@ def check_url(url, verb):
         port = 443
     if len(url) > URL_MAX or len(host) > 253 or not HOST_RE.fullmatch(host) or not slash or not path:
         raise _url_refused(verb, "host")
-    # the path of the URL: plain characters, no `.` or `..` segment (the URL as given is the one recorded and fetched again)
+    # the URL as given is the one recorded and fetched again
     if CONTROL.search(path) or not URL_PATH_RE.fullmatch("/" + path) or any(seg in (".", "..") for seg in path.split("/")):
         raise _url_refused(verb, "host")
     return Origin(url, host, port)
 
 
 def check_ref(ref, verb):
-    """ref when it is a strict ref name, else Refused import-url-form part ref. A ref never starts with `-` (git would read an option)."""
+    """Never starts with `-`: git would read an option."""
     if (not isinstance(ref, str) or len(ref) > REF_MAX or not REF_RE.fullmatch(ref) or ".." in ref
             or any(p.endswith((".lock", ".")) for p in ref.split("/"))):
         raise _url_refused(verb, "ref")
@@ -195,7 +128,6 @@ def check_ref(ref, verb):
 
 
 def check_commit(commit, verb):
-    """commit when it is 40 hex digits, else Refused import-url-form part commit."""
     if not isinstance(commit, str) or not COMMIT_RE.fullmatch(commit):
         raise _url_refused(verb, "commit")
     return commit
@@ -206,8 +138,7 @@ def _path_refused(verb, problem):
 
 
 def check_path(path, verb):
-    """The path of the pack in its source, normalised ("" for the top), else Refused import-path-form naming the problem: control,
-    absolute, parent, leading-dash (any component)."""
+    """Normalised, "" for the top."""
     if path is None or path == "":
         return ""
     if not isinstance(path, str) or CONTROL.search(path):
@@ -224,12 +155,11 @@ def check_path(path, verb):
 
 
 def _git_name(part):
-    """True for a name git itself would take for its repository (`.git` in any case, with trailing dots or blanks)."""
+    """`.git` in any case, with trailing dots or blanks: git would take it for its repository."""
     return part.rstrip(". ").lower() == ".git"
 
 
 def check_entry(rel, verb):
-    """Judge the name of one entry of a source, relative to the pack: no empty, `.` or `..` component, no control character, no `.git`."""
     if CONTROL.search(rel):
         raise _path_refused(verb, "control")
     parts = rel.split("/")
@@ -243,34 +173,28 @@ def _too_large(verb, limit, found, most):
     return Refused("import-too-large", [("verb", verb), ("limit", limit), ("found", str(min(found, 999999999))), ("max", str(most))])
 
 
-# ---------------------------------------------------------------------------------------------------------------- the transport
-
 PIN_VERSION = (2, 37)                 # the first git whose http.curloptResolve reaches its transport
 
 
 def version_pins(text):
-    """True when the output of git's version command names a version of at least PIN_VERSION; a text that cannot be read is False."""
+    """A text that cannot be read is False."""
     m = re.match(r"^git version ([0-9]+)\.([0-9]+)(?:\.|$)", text.strip())
     return bool(m) and (int(m.group(1)), int(m.group(2))) >= PIN_VERSION
 
 
 def pin_config(host, port, addrs):
-    """The configuration that makes git's https transport connect to addrs (and nothing else) for host:port."""
+    """curl then connects to addrs and nothing else for host:port."""
     return "http.curloptResolve=%s:%d:%s" % (host, port, ",".join("[%s]" % a if ":" in a else a for a in addrs))
 
 
 class HttpsTransport:
-    """The transport of production: the host resolves to public addresses only (addresses), and git is pinned to them (pinned).
-    resolve is socket.getaddrinfo unless a caller gives another (the tests do). The interface of a transport:
-    remote(origin, verb, name, run) -> (the URL git fetches, the configuration it adds to HARDENING); run is the _Git of the operation."""
+    """The interface of a transport: remote(origin, verb, name, run) -> (the URL git fetches, the configuration it adds to HARDENING)."""
 
     def __init__(self, resolve=None):
         self.resolve = resolve or socket.getaddrinfo
 
     def addresses(self, origin, verb, name, run=None):
-        """The sorted addresses origin.host resolves to, each a public one; else Refused (unreachable, or the host's form). The lookup
-        runs in a thread of its own and is given what is left of the operation's deadline (run's), at most its remote_seconds: a
-        resolver that does not answer in time is an unreachable origin (the thread is left to end on its own; it holds nothing)."""
+        """In a thread of its own, since getaddrinfo has no timeout; a resolver that does not answer in time is an unreachable origin, and the thread is left to end."""
         unreachable = Refused("origin-unreachable", [("verb", verb), ("name", name)])
         wait = REMOTE_SECONDS if run is None else min(run.limits.remote_seconds, run.left())
         got = {}
@@ -295,9 +219,7 @@ class HttpsTransport:
         return addrs
 
     def pinned(self, origin, addrs, verb, name, run):
-        """(origin.url, [the pin]) once this git is shown to pin: version PIN_VERSION or later, with its https transport (git-remote-https
-        in its exec path). A git that cannot pin would look the name up again and could connect elsewhere: OriginError, before it is
-        asked anything of the origin."""
+        """A git that cannot pin would look the name up again and could connect elsewhere: OriginError, before it is asked anything of the origin."""
         rc, out, _ = run(["version"], run.limits.local_seconds, store=False)
         text = _read(out, 200).decode("utf-8", "replace") if rc == 0 else ""
         if not version_pins(text):
@@ -311,7 +233,7 @@ class HttpsTransport:
         return origin.url, [pin_config(origin.host, origin.port, addrs)]
 
     def remote(self, origin, verb, name, run):
-        """(the URL git fetches, the configuration it adds to HARDENING): the checked addresses first, then the pin."""
+        """The checked addresses first, then the pin."""
         return self.pinned(origin, self.addresses(origin, verb, name, run), verb, name, run)
 
 
@@ -320,7 +242,7 @@ COMPATIBLE = ipaddress.ip_network("::/96")           # the IPv4-compatible form 
 
 
 def _embedded_ipv4(ip):
-    """The IPv4 address an IPv6 address carries (mapped, 6to4, Teredo server and client, NAT64, compatible), else None."""
+    """Mapped, 6to4, Teredo (the client), NAT64 or compatible; else none."""
     if ip.ipv4_mapped:
         return ip.ipv4_mapped
     if ip.sixtofour:
@@ -338,9 +260,7 @@ def _unicast_public(ip):
 
 
 def public_address(text):
-    """True only for a public unicast address: python's is_global, and none of private, reserved, loopback, link-local,
-    unspecified, multicast or site-local (fec0::/10, which python also calls global). An IPv6 address that carries an IPv4 address is
-    judged as that address too (for Teredo, the server and the client)."""
+    """python's is_global also holds for fec0::/10. An IPv6 address that carries an IPv4 address is judged as that address too."""
     try:
         ip = ipaddress.ip_address(text.split("%", 1)[0])
     except ValueError:
@@ -358,12 +278,8 @@ def public_address(text):
     return True
 
 
-# ---------------------------------------------------------------------------------------------------------------- git
-
 def trusted_git():
-    """The absolute path of git on the trusted search path (procenv.DEFAULT_PATH, the system's directories), else OriginError. The
-    caller's PATH is not read: an absolute directory on it (a checkout's bin, a tool's) is not where the git of an untrusted source comes
-    from."""
+    """The caller's PATH is not read: a directory on it may be the checkout's."""
     git = shutil.which("git", path=PE.DEFAULT_PATH)
     if not git or not os.path.isabs(git):
         raise OriginError("git is not in %s" % PE.DEFAULT_PATH)
@@ -371,8 +287,7 @@ def trusted_git():
 
 
 def git_env(home, ceiling):
-    """The environment of every git child: built from nothing (no name of the caller's environment; PATH is the trusted search path),
-    no configuration of the user or the system, no prompt, an empty HOME, no discovery above ceiling."""
+    """Built from nothing: no configuration of the user or the system, no prompt, an empty HOME, no discovery above ceiling."""
     env = PE.child_env(inherit=False)
     env.update(PATH=PE.DEFAULT_PATH, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_SYSTEM=os.devnull, GIT_CONFIG_NOSYSTEM="1", GIT_TERMINAL_PROMPT="0",
                GIT_ASKPASS="false", SSH_ASKPASS="false", HOME=home, GIT_CEILING_DIRECTORIES=ceiling, GIT_LITERAL_PATHSPECS="1",
@@ -386,7 +301,7 @@ class _Timeout(Exception):
 
 
 class _TooLarge(Exception):
-    """The store grew over its limit while git wrote it; size is what it measured."""
+    """size is what the store measured."""
 
     def __init__(self, size):
         super().__init__(size)
@@ -394,10 +309,7 @@ class _TooLarge(Exception):
 
 
 class _Git:
-    """Runs git in the private work directory: output into files there, its own process group, a file size limit, a time limit that
-    is the shorter of the step's and what is left of the operation's deadline (limits.total_seconds from the start), and, for a fetch,
-    the store measured as it grows. A git that runs too long, a store over its limit and any exception while git runs (an interrupt
-    included) kill the whole group and reap the git before anything else happens."""
+    """Any exception while git runs (a timeout, a store over its limit, an interrupt) kills its whole process group and reaps it first."""
 
     def __init__(self, work, limits):
         self.git = trusted_git()
@@ -414,18 +326,16 @@ class _Git:
         self.n = 0
 
     def left(self):
-        """The seconds left of the operation's deadline."""
         return self.end - time.monotonic()
 
     def _limit(self):
         import resource
-        # one byte over the store's limit: a file cut off at the limit makes the store measure over it, so it is refused as too large
+        # one byte over: a file cut off at the limit makes the store measure over it, so it is refused as too large
         resource.setrlimit(resource.RLIMIT_FSIZE, (self.limits.store + 1, self.limits.store + 1))
         resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
 
     def __call__(self, args, timeout, store=True, watch=None):
-        """(exit status, path of the standard output, standard error text) of git ARGS; _Timeout when it ran too long; with watch
-        (path, most), _TooLarge as soon as the files under path hold more than most bytes."""
+        """(exit status, path of the standard output, standard error text); _Timeout; with watch (path, most), _TooLarge."""
         left = min(timeout, self.left())
         if left <= 0:
             raise _Timeout()
@@ -496,9 +406,7 @@ def _size_of(top):
 
 
 def _remote_ref(run, remote, ref, timeout):
-    """(True, (full ref name, kind, commit)) of ref at the remote, (True, None) when the remote does not hold it, (False, its error)
-    when it did not answer; _Timeout when it took too long. kind: branch, tag, head or ref. The remote is asked for the exact names
-    only (a branch before a tag of the same name); a peeled tag gives its commit."""
+    """(True, (full ref name, kind, commit)), (True, None) when the remote does not hold it, (False, its error); _Timeout. A branch comes before a tag of the same name."""
     if ref == "HEAD" or ref.startswith("refs/"):
         names = [ref]
     else:
@@ -522,9 +430,7 @@ def _remote_ref(run, remote, ref, timeout):
 
 
 def ls_remote(url, ref, *, verb, name, transport=None, limits=LIMITS, work_parent=None):
-    """{ref, ref_name, ref_kind, commit} of ref (default HEAD) at the origin: ref as given, ref_name the full name the origin holds;
-    ref_name, ref_kind and commit are None when it does not hold it. Refused origin-unreachable when it does not answer. The inputs are
-    judged first, as for acquire_git."""
+    """ref_name, ref_kind and commit are None when the origin does not hold it."""
     require_lead()
     origin = check_url(url, verb)
     ref = check_ref("HEAD" if ref is None else ref, verb)
@@ -548,7 +454,7 @@ def ls_remote(url, ref, *, verb, name, transport=None, limits=LIMITS, work_paren
 
 
 def _parse_listing(data):
-    """[(mode, type, oid, size or None, path)] of `ls-tree -l -z` output."""
+    """[(mode, type, oid, size or None, path)] of `ls-tree -l -z`"""
     out = []
     for rec in data.split(b"\0"):
         if not rec:
@@ -563,7 +469,7 @@ def _parse_listing(data):
 
 
 def _judge_listing(entries, verb, limits):
-    """Refuse a listing with an entry that is not a regular file of mode 100644 or 100755, a bad name, or over the limits."""
+    """Refuses all but regular files of mode 100644 or 100755: a link, a gitlink, a bad name, too many or too large."""
     total = 0
     for mode, typ, oid, size, rel in entries:
         if mode not in MODES or typ != "blob" or size is None:
@@ -585,9 +491,7 @@ def _count_records(path):
 
 
 def acquire_git(url, *, ref=None, commit=None, path="", stage, verb, name, transport=None, limits=LIMITS, work_parent=None):
-    """Fetch ref (default HEAD) or the pinned commit of the origin into a private bare store, judge the listing of path, then write
-    its files into stage (a directory this makes; it must not exist). The result: see the module's text. Refused or OriginError
-    otherwise, with no stage left behind."""
+    """stage must not exist. Refused or OriginError leaves no stage behind."""
     require_lead()
     if ref is not None and commit is not None:
         raise ValueError("give a ref or a commit, not both")
@@ -695,7 +599,7 @@ def acquire_git(url, *, ref=None, commit=None, path="", stage, verb, name, trans
     except BaseException as e:
         if made:
             out_stage.remove()
-        if isinstance(e, _Timeout):           # a git of the store (init, rev-parse, ls-tree, cat-file) ran too long
+        if isinstance(e, _Timeout):
             raise OriginError("git did not finish in time") from None
         raise
     finally:
@@ -704,10 +608,7 @@ def acquire_git(url, *, ref=None, commit=None, path="", stage, verb, name, trans
 
 
 class _Stage:
-    """The stage, made in a private parent and held by descriptors. The parent must be a directory of this user that no one else may
-    change (not a link, mode 0700 or narrower), opened once; the stage is made in it, opened without following a link, and every
-    directory and file below is made relative to the stage's descriptor (nothing followed, nothing overwritten). remove() empties the
-    stage through its descriptor and removes its name from the parent only while that name is still the stage."""
+    """Made in a private parent and held by descriptors: nothing is followed or overwritten. remove() takes the name away only while it is still the stage."""
 
     def __init__(self, stage):
         top = os.path.abspath(stage)
@@ -739,7 +640,7 @@ class _Stage:
         self.ino = os.fstat(self.fd)[stat.ST_DEV], os.fstat(self.fd)[stat.ST_INO]
 
     def write(self, rel, data, mode):
-        """Write data at rel below the stage with mode exactly; its sha256."""
+        """Returns the sha256."""
         parts = rel.split("/")
         opened = []
         try:
@@ -768,7 +669,6 @@ class _Stage:
         return hashlib.sha256(data).hexdigest()
 
     def remove(self):
-        """Empty the stage through its descriptor, then remove its name while the name is still the stage."""
         if self.fd is None:
             return
         for n in os.listdir(self.fd):
@@ -793,8 +693,6 @@ class _Stage:
         self.fd = self.pfd = None
 
 
-# ---------------------------------------------------------------------------------------------------------------- a local directory
-
 def _entry_kind(st):
     if stat.S_ISLNK(st.st_mode):
         return "symbolic-link"
@@ -804,8 +702,7 @@ def _entry_kind(st):
 
 
 def acquire_dir(source, *, path="", stage, verb, limits=LIMITS):
-    """Judge the directory (or file) source/path as a whole, then copy its files into stage (a directory this makes; it must not
-    exist). The result: see the module's text. Refused or OriginError otherwise, with no stage left behind."""
+    """stage must not exist. The source is judged as a whole before a file is copied; Refused or OriginError leaves no stage behind."""
     require_lead()
     sub = check_path(path, verb)
     out_stage = _Stage(stage)
@@ -814,7 +711,7 @@ def acquire_dir(source, *, path="", stage, verb, limits=LIMITS):
     if not base:
         out_stage.close()
         raise OriginError("the source is a directory of its own, not /")
-    try:   # the directory that holds the source is the trusted descriptor: the source and everything below it are opened from it, nothing followed
+    try:   # the directory that holds the source is trusted: the source and all below it are opened from it, nothing followed
         fd = os.open(os.path.dirname(top), os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
     except OSError as e:
         out_stage.close()
@@ -823,7 +720,7 @@ def acquire_dir(source, *, path="", stage, verb, limits=LIMITS):
     made = False
     try:
         parts = [base] + (sub.split("/") if sub else [])
-        for i, p in enumerate(parts):              # the source, then the path in it, one component at a time, nothing followed
+        for i, p in enumerate(parts):
             if _git_name(p):                       # a repository's own directory is never what is selected
                 raise Refused("import-tree-entry", [("verb", verb), ("entry", "gitlink")])
             try:
@@ -848,11 +745,11 @@ def acquire_dir(source, *, path="", stage, verb, limits=LIMITS):
                 raise Refused("import-tree-entry", [("verb", verb), ("entry", kind)])
             check_entry(name, verb)
             plan.append((name, st.st_dev, st.st_ino, st.st_size, bool(st.st_mode & 0o100)))
-        opener = fds[-1]                           # the directory the plan's paths are relative to
+        opener = fds[-1]
         total = sum(e[3] for e in plan)
         if total > limits.bytes:                   # a source of one file: the walk judged the limits of a directory as it went
             raise _too_large(verb, "bytes", total, limits.bytes)
-        # judged as a whole: now the files are read, each only while it is still the file that was judged
+        # each only while it is still the file that was judged
         out_stage.make()
         made = True
         files, execs = {}, []
@@ -875,9 +772,7 @@ def acquire_dir(source, *, path="", stage, verb, limits=LIMITS):
 
 
 def _walk(dfd, rel, plan, skipped, verb, limits, seen):
-    """Judge every entry below the open directory dfd (rel: its path in the pack) into plan [(rel, dev, ino, size, exec)], as the
-    entries arrive: the directory is read as a stream, never listed whole, and the walk stops at the first entry over a limit (seen:
-    [entries looked at, bytes of the files so far]). A directory with nothing in it is refused, as the review refuses it."""
+    """Judged as a stream: the directory is never listed whole, and the walk stops at the first entry over a limit. seen: [entries, bytes]; plan: [(rel, dev, ino, size, exec)]."""
     empty = True
     with os.scandir(dfd) as entries:
         for entry in entries:
@@ -888,14 +783,13 @@ def _walk(dfd, rel, plan, skipped, verb, limits, seen):
 
 
 def _walk_one(dfd, n, rel, plan, skipped, verb, limits, seen):
-    """Judge the entry n of the open directory dfd (see _walk)."""
     seen[0] += 1
     if seen[0] > WALK_MAX:
         raise _too_large(verb, "files", max(len(plan), limits.files + 1), limits.files)
     r = rel + "/" + n if rel else n
     st = os.stat(n, dir_fd=dfd, follow_symlinks=False)
     if not rel and _git_name(n) and (stat.S_ISDIR(st.st_mode) or stat.S_ISREG(st.st_mode)):
-        skipped.append(n)               # the repository (or gitdir file) of a checkout the owner fetched: not in the pack, never read
+        skipped.append(n)               # the repository of a checkout the owner fetched: not in the pack, never read
         return
     kind = None if stat.S_ISDIR(st.st_mode) else _entry_kind(st)
     if kind:                            # the type first: a link named .git is a link
@@ -919,7 +813,7 @@ def _walk_one(dfd, n, rel, plan, skipped, verb, limits, seen):
 
 
 def _read_open(fd, dev, ino, size):
-    """The bytes of the open file fd when it is still the regular file of one link judged (device, inode, size)."""
+    """Only while it is still the regular file of one link that was judged."""
     st = os.fstat(fd)
     if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1 or (st.st_dev, st.st_ino, st.st_size) != (dev, ino, size):
         raise OriginError("the source changed while it was read")
@@ -937,7 +831,7 @@ def _read_open(fd, dev, ino, size):
 
 
 def _read_below(base_fd, rel, dev, ino, size):
-    """The bytes of base_fd/rel, opened component by component without following a link, when it is still the file judged."""
+    """Component by component, without following a link."""
     parts = rel.split("/")
     opened = []
     try:
@@ -958,8 +852,6 @@ def _read_below(base_fd, rel, dev, ino, size):
             os.close(d)
 
 
-# ---------------------------------------------------------------------------------------------------------------- command line
-
 USAGE = """usage: packs_origin.py acquire --verb VERB --name NAME --url URL [--ref REF | --commit SHA] [--path SUB] --stage DIR
        packs_origin.py acquire-dir --verb VERB --source DIR [--path SUB] --stage DIR
        packs_origin.py ls-remote --verb VERB --name NAME --url URL [--ref REF]"""
@@ -977,7 +869,7 @@ def _usage(msg=None):
 
 
 def _refuse(e):
-    """Print the refusal e and return its exit status. A literal refusal.refuse("CODE", ...) for each code (the catalogue's lint reads them)."""
+    """A literal refusal.refuse("CODE", ...) for each code: the catalogue's lint reads them."""
     import refusal
     if e.code == "member-lead-verb":
         return refusal.refuse("member-lead-verb", e.pairs)

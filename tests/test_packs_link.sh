@@ -1,14 +1,12 @@
 #!/usr/bin/env bash
-# qargi packs link|unlink: the checkout's .claude/skills as a symbolic link to the Claude Code render of the project's packs.
-# Offline, hermetic. Run: tests/test_packs_link.sh
+# qargi packs link|unlink; offline. Run: bash tests/test_packs_link.sh
 set -u
 cd "$(dirname "$0")/.." || exit 1
 ROOT=$PWD
 # shellcheck source=hermetic.sh
 . tests/hermetic.sh
 T=$(mktemp -d); fail=0
-# the verbs that change a checkout refuse inside a member run (a directory `qargi local prepare` made, at or above the working directory), and this
-# test may itself run in one: work from the temporary directory
+# changing verbs refuse inside a member run, and this test may run in one: work from the temporary directory
 # shellcheck source=fixtures.sh
 . tests/fixtures.sh
 cd "$T" || exit 1
@@ -30,7 +28,7 @@ ulplan() { ul | tok_of; }
 lgo() { lk --plan "$(lplan)" --approved test; }
 ulgo() { ul --plan "$(ulplan)" --approved test; }
 G="git -c user.name=t -c user.email=t@example.net"
-# a hash of everything under the given paths (names, link targets, contents), for "nothing changed"
+
 snap() { find "$@" \( -type l -printf 'L %p -> %l\n' \) -o \( -type f -printf 'F %p\n' \) -o \( -type d -printf 'D %p\n' \) 2>/dev/null | sort | sha256sum
          find "$@" -type f -print0 2>/dev/null | sort -z | xargs -0 -r sha256sum | sha256sum; }
 
@@ -40,15 +38,13 @@ $DA skill link s-all --scope project --project alpha >/dev/null
 $DA skill link s-build --scope project --project alpha >/dev/null
 git init -q -b main "$R"; echo x > "$R/README"; $G -C "$R" add -A; $G -C "$R" commit -q -m one
 
-# --- the help says what link does to the exclude file
-flat() { tr '\n' ' ' | tr -s ' '; }   # the help wraps its lines: a phrase is read across the breaks
+flat() { tr '\n' ' ' | tr -s ' '; }
 out=$($DA help packs link 2>&1 | flat)
 { ! grep -q "never edits that file" <<<"$out" && grep -q "apply edits the repository's local exclude file" <<<"$out" && grep -q "checkout-tracked-conflict" <<<"$out"; } \
   && ok "help packs link says apply writes the exclude lines" || no "help packs link: $out"
 out=$($DA help packs unlink 2>&1 | flat)
 grep -q "Takes the exclude lines of the link and the backup out" <<<"$out" && ok "help packs unlink says it takes them out" || no "help packs unlink: $out"
 
-# --- refusals before anything exists
 out=$(lk 2>&1) && no "linked without a render" || { grep -q "packs apply --target claude-code alpha first" <<<"$out" && ok "a missing render is refused and the message names the fix" || no "no-render message: $out"; }
 [ ! -e "$R/.claude" ] && ok "a refused link writes nothing" || no "wrote .claude"
 proj alpha ""; out=$(lk 2>&1) && no "linked with no checkout" || ok "a project with no checkout is refused"
@@ -58,10 +54,9 @@ mkdir -p "$R/sub"; proj alpha "$R/sub"; lk >/dev/null 2>&1 && no "linked a subdi
 proj alpha "$R"
 $DA packs link >/dev/null 2>&1 && no "link without PROJECT" || ok "link needs a PROJECT"
 
-# --- the render exists; link into a checkout without .claude
 $DA packs apply --target claude-code alpha --plan "$($DA packs apply --target claude-code alpha | tok_of)" --approved test >/dev/null
 [ -d "$D/.claude/skills/s-all" ] || no "the render was not made"
-X=$R/.git/info/exclude; printf '# mine\nbuild/\n' > "$X"     # the owner's own lines, which every link and unlink keeps
+X=$R/.git/info/exclude; printf '# mine\nbuild/\n' > "$X"
 before=$(snap "$T/c" "$D")
 out=$(lk); tok=$(tok_of <<<"$out")
 [ -n "$tok" ] && grep -q "$R/.claude/skills" <<<"$out" && grep -q "$D/.claude/skills" <<<"$out" && [ ! -e "$R/.claude" ] && ok "the plan names the link and its target, prints a token and writes nothing" || no "absent plan: $out"
@@ -76,7 +71,7 @@ tail -1 "$T/s/audit.log" | jq -e '.verb=="packs-link" and .approved=="go ahead"'
 { grep -q "^excluded: 1 line added to $X$" <<<"$out" && [ "$(cat "$X")" = "$(printf '# mine\nbuild/\n/.claude/skills')" ] && [ -z "$(git -C "$R" status --porcelain)" ]; } \
   && ok "apply adds the anchored line to the exclude file, keeps the owner's lines, and git status is clean" || no "exclude apply: $out; $(cat "$X")"
 [ "$before" = "$(snap "$T/c" "$D")" ] && ok "neither the library nor the render changed" || no "library or render changed"
-# a pack the project's provider cannot use is not in the render, so the link never reaches it; the plan says so
+
 $DA skill new s-skip --compatible elsewhere >/dev/null; sed -i "s/^description: .*/description: Use for s-skip./" "$T/c/packs/skills/s-skip/SKILL.md"; seal s-skip
 $DA skill link s-skip --scope project --project alpha >/dev/null
 out=$(lk); grep -q "^skipped skill s-skip: not compatible with claude-code (it declares elsewhere)" <<<"$out" && ok "the link plan says which pack the provider cannot use" || no "link plan skip note: $out"
@@ -86,12 +81,10 @@ out=$(lk); rc=$?
 [ "$rc" = 0 ] && grep -q "^already linked" <<<"$out" && [ -z "$(tok_of <<<"$out")" ] && ok "linking again says already linked, with no token, exit 0" || no "second link: rc=$rc $out"
 n=$(wc -l < "$T/s/audit.log"); lk --plan x --approved y >/dev/null; [ "$n" = "$(wc -l < "$T/s/audit.log")" ] && ok "already linked is not audited" || no "audit on no-op"
 
-# the check note
 $DA packs check --target claude-code alpha 2>&1 | grep -q "^note: repo .claude/skills is not linked" && no "check notes a linked checkout" || ok "check says nothing when the checkout is linked"
 out=$($DA packs check --target claude-code alpha 2>&1); rc=$?
 [ "$rc" = 0 ] && ! grep -q "shadowing" <<<"$out" && ok "a linked checkout is not shadowing its own render: check exits 0 with no shadowing" || no "linked check: rc=$rc $out"
 
-# --- unlink: only the symlink goes
 out=$(ul); tok=$(tok_of <<<"$out")
 [ -n "$tok" ] && [ -L "$R/.claude/skills" ] && ok "the unlink plan prints a token and changes nothing" || no "unlink plan: $out"
 ul --plan 000000000000 --approved x >/dev/null 2>&1 && no "unlinked with a wrong token" || ok "unlink refuses a wrong token"
@@ -106,7 +99,6 @@ $DA packs check --target claude-code alpha >/dev/null 2>&1 && ok "the note does 
 echo ".claude/skills" >> "$X"
 out=$(lk); [ -n "$(tok_of <<<"$out")" ] && grep -qx "    /.claude/skills" <<<"$out" && ok "a line of the owner's that also ignores the path is not qargi's: the plan still adds the exact one" || no "owner line: $out"
 
-# --- a symlink somewhere else is never replaced
 tok=$(lplan); [ -n "$tok" ] || no "setup: a plan before the foreign symlink appears"   # a real token, taken in this same state
 mkdir -p "$T/other/skills"; echo keep > "$T/other/skills/f"; ln -s "$T/other/skills" "$R/.claude/skills"
 out=$(lk 2>&1) && no "replaced a foreign symlink" || { grep -q "not to this project's render" <<<"$out" && ok "a symlink to somewhere else is refused" || no "foreign message: $out"; }
@@ -116,7 +108,6 @@ out=$(ul 2>&1) && no "unlink removed a foreign symlink" || { grep -q "not to thi
 rm "$R/.claude/skills"; ln -s "$T/nowhere" "$R/.claude/skills"; lk >/dev/null 2>&1 && no "replaced a dangling symlink" || ok "a dangling foreign symlink is refused too"
 rm "$R/.claude/skills"
 
-# --- a real directory: same / differs / new
 S=$R/.claude/skills
 mkdir -p "$S"; cp -r "$T/c/packs/skills/s-all" "$S/s-all"; rm -f "$S/s-all/.pack.json"
 cp -r "$T/c/packs/skills/s-build" "$S/s-build"; rm -f "$S/s-build/.pack.json"; echo "local edit" >> "$S/s-build/SKILL.md"
@@ -130,7 +121,7 @@ grep -q "qargi skill import $S/mine" <<<"$out" && grep -q "qargi skill link mine
 grep -q "$S.qargi-backup" <<<"$out" && grep -q "stop loading" <<<"$out" && grep -q "NOTES.txt" <<<"$out" && ok "the plan says where the backup goes, that unimported skills stop loading and what else moves" || no "plan text: $out"
 bk=$R/.claude/skills.qargi-backup
 [ -n "$tok" ] && [ -d "$S" ] && [ ! -L "$S" ] && [ ! -e "$bk" ] && ok "the plan changed nothing" || no "dir plan wrote"
-# the plan token covers the classification
+
 echo extra > "$R/.claude/skills/NEW.txt"; mkdir -p "$S/late"; printf -- '---\nname: late\ndescription: Use for late.\n---\n' > "$S/late/SKILL.md"
 lk --plan "$tok" --approved x >/dev/null 2>&1 && no "applied a plan that changed" || ok "a changed plan is refused at apply"
 [ -d "$S" ] && [ ! -L "$S" ] && [ ! -e "$bk" ] && ok "the refused apply changed nothing" || no "changed plan wrote"
@@ -146,7 +137,6 @@ ul --plan "$(ulplan)" --approved x 2>&1 | grep -q "restored from" && [ -d "$S" ]
 out=$(ul 2>&1) && no "unlink touched a real directory" || { grep -q "is not a symbolic link" <<<"$out" && ok "unlink refuses a real .claude/skills" || no "unlink real dir: $out"; }
 [ -d "$S" ] && diff -r "$T/snapshot" "$S" >/dev/null && ok "the real directory is untouched by the refusal" || no "real dir changed"
 
-# --- link, then something real takes the link's place
 lgo >/dev/null; rm "$S"; mkdir "$S"; echo mine > "$S/x"
 out=$(ul 2>&1) && no "unlink with a real directory in place and a backup" || ok "unlink refuses when a real .claude/skills took the symlink's place"
 [ -f "$S/x" ] && [ -d "$bk" ] && ok "nothing moved" || no "moved"
@@ -158,7 +148,6 @@ ul --plan 000000000000 --approved x >/dev/null 2>&1 && no "backup-only unlink wi
 out=$(ul --plan "$tok" --approved x 2>&1)
 [ -d "$S" ] && [ ! -L "$S" ] && [ ! -e "$bk" ] && diff -r "$T/snapshot" "$S" >/dev/null && [ -L "$S/mine/rl" ] && grep -q "restored from $bk (there was no link)" <<<"$out" && ok "the backup-only unlink moves the backup back, byte for byte" || no "backup-only apply: $out"
 
-# --- tracked files: the repository's owner decides
 tok=$(lplan); [ -n "$tok" ] || no "setup: a plan before the skills are tracked"
 git -C "$R" add -f .claude/skills; $G -C "$R" commit -q -m "track skills"
 cp "$X" "$T/x.before"
@@ -171,7 +160,6 @@ rm -r "$S"; out=$(lk 2>&1) && no "planned over tracked, deleted skills" || ok "t
 git -C "$R" checkout -q -- .claude/skills; git -C "$R" rm -q -r --cached .claude/skills; $G -C "$R" commit -q -m untrack
 rm -rf "$S"
 
-# --- a symlinked .claude
 tok=$(lplan); [ -n "$tok" ] || no "setup: a plan before .claude becomes a symbolic link"
 rm -rf "$R/.claude"; mkdir -p "$T/elsewhere"; ln -s "$T/elsewhere" "$R/.claude"
 out=$(lk 2>&1) && no "linked through a symlinked .claude" || { grep -q "is a symbolic link" <<<"$out" && ok "a symlinked .claude is refused" || no ".claude message: $out"; }
@@ -180,8 +168,6 @@ out=$(lk --plan "$tok" --approved x 2>&1); [ -z "$(ls -A "$T/elsewhere")" ] && g
 rm "$R/.claude"; printf 'file\n' > "$R/.claude"; lk >/dev/null 2>&1 && no ".claude that is a file was accepted" || ok "a .claude that is a file is refused"
 rm "$R/.claude"
 
-# --- the whole round trip writes nothing outside the checkout's .claude
-# the repository's own files: every entry of .git/info but the exclude file (checked line by line below), and the rest of .git's top level
 infos() { local e; for e in "$R"/.git/info/* "$R"/.git/info/.[!.]* "$R"/.git/HEAD "$R"/.git/config "$R"/.git/refs; do
             { [ -e "$e" ] || [ -L "$e" ]; } && [ "$e" != "$X" ] && printf '%s\n' "$e"; done; }
 mapfile -t own < <(infos)
@@ -191,17 +177,15 @@ lgo >/dev/null; ulgo >/dev/null; lgo >/dev/null
 { [ "$(grep -c -x "/.claude/skills" "$X")" = 1 ] && [ "$(grep -v -x "/.claude/skills" "$X")" = "$(cat "$T/x.before")" ]; } && ok "and change the exclude file by their one line only, written once" || no "exclude round trip: $(cat "$X")"
 [ -z "$(git -C "$R" status --porcelain)" ] && ok "git sees nothing change" || no "git status: $(git -C "$R" status --porcelain)"
 
-# --- the project's render is gone: a dangling link can still be removed
 mv "$D" "$T/render.gone"; out=$(lk 2>&1) && no "link with the render gone" || ok "link refuses when the render is gone"
 ulgo >/dev/null 2>&1; [ ! -L "$R/.claude/skills" ] && ok "a dangling link of ours can be unlinked" || no "dangling unlink"
 mv "$T/render.gone" "$D"
 
-# --- a project name that is not one
 $DA packs link '../x' >/dev/null 2>&1 && no "a bad project name was accepted" || ok "a bad project name is refused"
-# --- a stop in the middle of link or unlink says where the skills are and how to get them back (faults are injected with QARGI_TEST_FAULT)
+
 S=$R/.claude/skills; bk=$S.qargi-backup
 mkreal() { rm -rf "$S" "$bk" "$R"/.claude/.qargi-*; mkdir -p "$S"; cp -a "$T/snapshot/." "$S/"; }
-strays() { local f; for f in "$R"/.claude/.qargi-*; do [ -e "$f" ] || [ -L "$f" ] && echo "$f"; done; }   # the temporary links beside the skills directory
+strays() { local f; for f in "$R"/.claude/.qargi-*; do [ -e "$f" ] || [ -L "$f" ] && echo "$f"; done; }
 nostray() { [ -z "$(strays)" ]; }
 same_as_snapshot() { [ -d "$1" ] && [ ! -L "$1" ] && diff -r "$T/snapshot" "$1" >/dev/null && [ -L "$1/mine/rl" ]; }
 mkreal; tok=$(lplan); cp "$X" "$T/x.before"; ! grep -qx "/.claude/skills" "$X" || no "setup: the line of an unlinked checkout"
@@ -243,7 +227,6 @@ out=$(QARGI_TEST_FAULT=after-restore ul --plan "$tok" --approved x 2>&1); rc=$?
 ! grep -qx "/.claude/skills" "$X" && ok "unlink: and its line is out, as after a whole unlink" || no "unlink after-restore exclude: $(cat "$X")"
 rm -f "$R"/.claude/.qargi-unlink.*
 
-# --- the checkout changed between the plan and the act: apply works through descriptors and refuses what is no longer as planned
 held() { rm -f "$T"/hold.*; ( QARGI_TEST_HOLD=$T/hold "$@" >"$T/held.out" 2>&1; echo $? >"$T/held.rc" ) & HELD=$!; for _ in $(seq 300); do [ -e "$T/hold.reached" ] && return 0; sleep 0.1; done; return 1; }
 release() { : > "$T/hold.go"; wait "$HELD"; HRC=$(cat "$T/held.rc"); HOUT=$(cat "$T/held.out"); }
 mkreal; tok=$(lplan); mkdir -p "$T/elsewhere2"
@@ -268,21 +251,19 @@ rm "$S"; ln -s "$T/other/skills" "$S"; release
   && ok "a link swapped for a foreign one before the unlink is not removed" || no "swapped link: rc=$HRC $HOUT"
 rm "$S"; mv "$bk" "$S"; rm -rf "$R"/.claude/.qargi-*
 
-# --- names and paths that come from the repository are not trusted in the offers: unusual names get none, the rest are quoted, nothing prints a control character
 S=$R/.claude/skills; mkdir -p "$S"
 mkskilldir() { mkdir -p "$S/$1"; printf -- '---\nname: x\ndescription: Use for x.\n---\n' > "$S/$1/SKILL.md"; }
 mkskilldir fine; mkskilldir 'evil $(touch PWNED)'; mkskilldir 'bt `touch PWNED`'; mkskilldir 'semi;rm -rf x'; mkskilldir "$(printf 'nl\nline')"; mkskilldir "$(printf 'esc\033[31mred')"; mkskilldir "sp ace"
 out=$(lk 2>&1)
 [ "$(grep -c 'skipped: unusual name' <<<"$out")" = 12 ] && ok "link plan: each unusual name is marked 'skipped: unusual name' (in the plan and in the section after it)" || no "skipped count: $out"
-# the names the offers carry (the last element of the path of an import, the name after `skill link`), matched by what an unusual name adds and
-# only there: the paths of the offers come from mktemp, and any short word (nl, esc) can be in ten random characters
+# match only what an unusual name adds: any short word (nl, esc) can be in mktemp's random characters
 offered() { grep -E 'qargi skill (import|link) ' <<<"$1" | sed -E 's#.*qargi skill import (.*/)?##; s#.*qargi skill link ##'; }
 # hermetic: allow absent (offered() keeps the name after the last slash: no temporary path is left to hold a token)
 clean_offers() { ! offered "$1" | grep -qE 'PWNED|semi|nlline|esc.?\[31m|sp ace' && grep -qE "qargi skill import .*/fine'?\$" <<<"$1"; }
 clean_offers "$out" && ok "link plan: no offer for an unusual name, the offer for a usual one stays" || no "offers: $out"
 ! LC_ALL=C tr -d '\n' <<<"$out" | grep -q '[[:cntrl:]]' && ok "link plan: no control character is printed" || no "control characters in the link plan"
 [ ! -e PWNED ] && ok "(nothing was run)" || no "a name was executed"
-# the same in a checkout whose own path holds the short words: the loose test this one replaced does match them
+
 P="$T/nl-esc-bt x"; git init -q -b main "$P"; proj alpha "$P"; mkdir -p "$P/.claude/skills/fine"; printf -- '---\nname: x\ndescription: Use for x.\n---\n' > "$P/.claude/skills/fine/SKILL.md"
 out2=$(lk 2>&1)
 grep -E 'qargi skill (import|link) ' <<<"$out2" | grep -qE 'evil|PWNED|semi|nl|esc|sp ace' && ok "(the loose test does match a path with nl and esc in it)" || no "loose test on a path: $out2"
@@ -294,7 +275,6 @@ out=$(lk 2>&1); line=$(sed -n 's/^ *to keep it: qargi skill import //p' <<<"$out
 eval "set -- $line"; [ "$#" = 1 ] && [ "$1" = "$T/it's a repo with space/.claude/skills/mine" ] && ok "link plan: a path with a quote and spaces is shell-quoted in the offer" || no "path quoting: $line / $out"
 rm -rf "$T/it's a repo with space"; proj alpha "$R"
 
-# --- same and differs are decided on the whole tree: a link, an executable bit, an empty directory or a nested .pack.json make a copy differ
 S=$R/.claude/skills; mkdir -p "$S"; cp -r "$T/c/packs/skills/s-all" "$S/s-all"; rm -f "$S/s-all/.pack.json"
 kind() { lk 2>&1 | sed -n 's/^ *\(same\|differs\|new\) \+s-all .*/\1/p'; }
 [ "$(kind)" = same ] && ok "a copy of the pack without its record is 'same'" || no "plain copy: $(kind)"
@@ -307,8 +287,7 @@ rm "$S/s-all/refs/.pack.json"; echo '{}' > "$S/s-all/.pack.json"; [ "$(kind)" = 
 rm "$S/s-all/.pack.json"; [ "$(kind)" = same ] && ok "(the same again once it is gone)" || no "same again: $(kind)"
 rm -rf "$S"
 
-# --- the helper script run directly, as a member could: the gates still hold (a member run never applies; the state, the checkout and the
-# provider are the environment's and the stored answers', not the inputs file's)
+# the helper run directly, as a member could: the gates still hold
 PYL="python3 -I $ROOT/lib/packs_link.py"; DAA=$ROOT/bin/qargi
 mkdir -p "$T/run/out"; : > "$T/run/ability"; : > "$T/run/refs.before"
 LEAD=$T/leadrepo; git init -q -b main "$LEAD"; echo x > "$LEAD/README"; $G -C "$LEAD" add -A; $G -C "$LEAD" commit -q -m one
@@ -325,13 +304,9 @@ $PYL apply link "$T/in.json" "$(cat "$T/tokfile" 2>/dev/null || echo 00000000000
 mkin "$R" "$T/s"; jq '.provider = "agentx"' "$T/in.json" > "$T/in2.json"; out=$($PYL plan link "$T/in2.json" "$T/tokfile" 2>&1) && no "planned another provider than the project's" || { grep -q "not the project's" <<<"$out" && ok "the provider must be the project's own" || no "foreign provider message: $out"; }
 $PYL plan link "$T/in.json" "$T/tokfile" >/dev/null 2>&1 && [ -s "$T/tokfile" ] && ok "(inputs that agree with the stored answers still plan)" || no "plain direct plan failed"
 
-# a name with a trailing newline is not a project name, nor a skill name
 jq '.project = "alpha\n"' "$T/in.json" > "$T/in3.json"; out=$($PYL plan link "$T/in3.json" "$T/tokfile" 2>&1) && no "a project name with a trailing newline was accepted" || { grep -q "not a project name" <<<"$out" && ok "a project name with a trailing newline is refused" || no "newline project: $out"; }
 out=$($DA skill accept alpha $'mine\n' 2>&1) && no "a skill name with a trailing newline was accepted" || { grep -q "^qargi: not a skill name: mine" <<<"$out" && ok "the shell refuses a skill name with a trailing newline as 'not a skill name'" || no "newline skill (shell): $out"; }
 
-# --- a provider whose layout differs: every path comes from its descriptor, and a missing facility is a refusal (exit 3)
-# A copy of the tool holds the fake providers, so the shipped descriptors are never changed. agentx keeps its skills in .agent/skills,
-# has its own render target, and no renderer: the render is made by hand.
 TOOL=$T/tool; mkdir -p "$TOOL"
 copy_tool "$ROOT" "$TOOL"
 FX=$TOOL/bin/qargi
@@ -387,13 +362,13 @@ out=$($FX packs apply --target agentx-render beta 2>&1); rc=$?
 out=$($FX packs apply --target claude-code gamma 2>&1); rc=$?
 [ "$rc" = 3 ] && [ "$out" = "qargi: provider noskills has no project skills directory: render the project's packs for a local session" ] && ok "a provider with no project skills directory: the render is refused with exit 3 and the degrade text" || no "noskills apply: rc=$rc $out"
 out=$($DA packs check --target claude-code alpha 2>&1); [ -n "$out" ] && ok "claude keeps answering to --target claude-code" || no "claude target"
-# there is no default provider: answers without models.provider are refused with exit 2 and the fix, by every verb that needs one
+
 jq 'del(.models)' "$T/c/projects/alpha.json" > "$T/p.tmp" && mv "$T/p.tmp" "$T/c/projects/alpha.json"
 for v in "packs link alpha" "packs unlink alpha" "packs check --target claude-code alpha" "packs apply --target claude-code alpha"; do
   out=$($DA $v 2>&1); rc=$?
   [ "$rc" = 2 ] && [ "$out" = "qargi: project alpha has no provider: set one with qargi project set alpha models.provider NAME" ] && ok "no models.provider: $v is refused with exit 2" || no "no provider ($v): rc=$rc $out"
 done
-# a project that does not exist is not "a project with no provider": the fix that text names would fail for it
+
 for v in "packs link nosuchproj" "packs unlink nosuchproj" "packs check --target claude-code nosuchproj" "packs apply --target claude-code nosuchproj" "skill accept nosuchproj x"; do
   out=$($DA $v 2>&1); rc=$?
   [ "$rc" = 2 ] && [ "$out" = "qargi: no such project 'nosuchproj'" ] && ok "no such project: $v is refused with exit 2 and says so" || no "no such project ($v): rc=$rc $out"

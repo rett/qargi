@@ -1,16 +1,13 @@
 #!/usr/bin/env python3
-"""The archive that a discard makes before it removes a run (lib/run_archive.py): it holds what was returned, the commits, and the uncommitted, untracked and ignored files, with
-odd names, and can be restored; it is private, follows no link, leaves the sign-in copies out, is never replaced, is used again by a rerun after an interruption, and is not
-made at all when it would be over the limit, a file cannot be read or changes, or what was written does not read back. Offline.
-Run: python3 tests/test_run_archive.py"""
-import hermetic  # noqa: F401  (first: scrubs the caller's environment)
+"""The archive a discard makes before it removes a run (lib/run_archive.py). Offline. Run: python3 tests/test_run_archive.py"""
+import hermetic  # first: scrubs the caller's environment
 import contextlib, io, os, socket, stat, subprocess, sys, tarfile, tempfile, unittest
 from pathlib import Path
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "lib"))
-import run_archive as R  # noqa: E402
+import run_archive as R
 
 NAME = "qargi.ABC123"
 
@@ -206,13 +203,12 @@ class Failing(Case):
         self.assertEqual(os.path.dirname(self.archive()[0]), str(disk))
 
     def test_the_stamp_is_of_before_the_archive(self):
-        """Whatever changes from the stamp to the removal gives another one: a new file, another content of the same size, another mode; the refs a verify writes do not."""
         look = lambda: R.stamp(R.sources_of([str(self.run_dir)]))
         real, first = R.passed, look()
 
         def passed(name, sources, record, tar=None):
             w = real(name, sources, record, tar)
-            if tar is not None:                                    # the second pass is over: b.txt was read
+            if tar is not None:
                 (self.clone / "b.txt").write_text("ONLY here\n")
             return w
         with mock.patch.object(R, "passed", passed), mock.patch.object(sys, "stdin", io.StringIO("{}")), contextlib.redirect_stdout(io.StringIO()) as out:
@@ -220,6 +216,7 @@ class Failing(Case):
         self.assertEqual(out.getvalue().splitlines()[-1], "stamp " + first)
         self.assertNotEqual(look(), first)
         now = look()
+        # the refs a verify writes are no change
         (self.run_dir / "refs.after").write_text("x")
         self.assertEqual(look(), now)
         (self.clone / "late").write_text("")
@@ -246,7 +243,6 @@ class Failing(Case):
         self.assertIn("MiB", err.getvalue())
 
     def test_the_count_says_what_could_not_be_archived(self):
-        """What the plan of a removal counts is refused there already, not only when the archive is made."""
         nested = self.clone / "build" / "nested" / ".git" / "objects" / "info"
         nested.mkdir(parents=True)
         count = lambda: subprocess.run([sys.executable, "-I", str(ROOT / "lib" / "run_archive.py"), "count", str(self.clone)], input=b"build/\0", capture_output=True)
@@ -316,7 +312,7 @@ class Again(Case):
     def test_a_rerun_after_an_interruption_uses_the_archive(self):
         first = self.archive()[0]
         self.assertEqual(self.archive()[0], first)
-        (self.clone / "b.txt").unlink()             # the removal was cut off here
+        (self.clone / "b.txt").unlink()
         (self.run_dir / "refs.before").unlink()
         self.assertEqual(self.archive()[0], first)
         self.assertEqual(len(self.kept()), 1)
@@ -347,7 +343,7 @@ class Again(Case):
         a = stamp()
         (self.run_dir / "refs.after").write_text("a look at the refs")
         self.assertEqual(stamp(), a)
-        f = self.clone / "b.txt"                                   # the same size, and the old time put back
+        f = self.clone / "b.txt"
         was = f.stat()
         f.write_text(f.read_text().swapcase())
         os.utime(f, ns=(was.st_atime_ns, was.st_mtime_ns))

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """qargi __guard: the PreToolUse hook that keeps a local agent's Bash from publishing."""
-import hermetic  # noqa: F401  (first: scrubs the caller's environment)
+import hermetic  # first: scrubs the caller's environment
 # hermetic: allow-file tmp,lock (the commands and paths the guard judges are text; the fixtures make their own directories)
 import collections, contextlib, functools, importlib.util, io, json, multiprocessing, os, random, re, shutil, subprocess, sys, tarfile, tempfile, time, traceback, unittest
 from unittest.mock import patch
@@ -8,8 +8,8 @@ from unittest.mock import patch
 BIN = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "bin", "qargi")
 LIBDIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "lib")
 
-Verdict = collections.namedtuple("Verdict", "returncode stdout stderr")      # what a hook process ends with: the exit status and the two streams
-CODE = r"\[[a-z]+(?:-[a-z]+)+\] "                                                # the code of a family of refusals (class guard of lib/refusals.json), before the sentence
+Verdict = collections.namedtuple("Verdict", "returncode stdout stderr")
+CODE = r"\[[a-z]+(?:-[a-z]+)+\] "  # the code of a family of refusals (class guard of lib/refusals.json)
 GUARD_START = re.compile("(?:" + CODE + ")?qargi guard: ")
 GUARD_SHAPE = re.compile("qargi guard: [^\n]*|" + CODE + "qargi guard: [^\n]*\n  next: [^\n]*")
 
@@ -20,15 +20,14 @@ def guard_starts(text):
 
 
 def guard_shaped(text):
-    """True when text is one refusal of the guard as it is given back: one line from `qargi guard: `, or for a family that has a code `[CODE] ` before that line and a
-    `  next:` line after it (nothing else); a final newline is allowed."""
+    """One refusal as it is given back: one line from `qargi guard: `; for a family with a code, `[CODE] ` before it and a `  next:` line after it."""
     return GUARD_SHAPE.fullmatch(text[:-1] if text.endswith("\n") else text) is not None
 
 
 class _Judge:
     """guard.py of any revision, loaded by itself with the modules of its own lib, so that two revisions can judge one command in one process.
-    judge(command, cls) is the refusal, or a sentence for an exception (the hook refuses on one), or None. main(args, payload, env) is the hook's
-    entry point run in this process: the verdict a `qargi __guard ARGS` process with that standard input and environment would end with."""
+    judge(command, cls) is the refusal, or a sentence for an exception, or None; main(args, payload, env) is the verdict of the hook's entry
+    point run in this process."""
     managed = []
 
     def __init__(self, lib, name, cwd):
@@ -43,7 +42,7 @@ class _Judge:
         spec.loader.exec_module(m)
         return m
 
-    dirs = {}                                                # the directory of a module's file, by the file: sys.modules is read twice per call
+    dirs = {}  # sys.modules is read twice per call
 
     @classmethod
     def owned(cls, lib):
@@ -87,15 +86,14 @@ class _Judge:
 
     @staticmethod
     def stdin_of(payload):
-        """The standard input of a hook process: a text stream over bytes (the guard reads the bytes). A string is encoded as is, bytes are kept, anything else is JSON."""
+        """The guard reads the bytes: a string is encoded, bytes are kept, anything else is JSON."""
         if not isinstance(payload, (str, bytes)):
             payload = json.dumps(payload)
         return io.TextIOWrapper(io.BytesIO(payload.encode() if isinstance(payload, str) else payload), encoding="utf-8")
 
     def main(self, args, payload, env=None):
-        """main() of guard.py as a hook process runs it: args is the rest of the hook command line, payload the standard input (a string as is, bytes as is, anything
-        else as JSON), env the process environment (this one when None); both streams are captured. The caches are cleared first, as a process starts
-        with none, and an exception main() does not catch ends in status 1 with the traceback on stderr, as the interpreter would end."""
+        """main() of guard.py as a hook process runs it: args is the rest of the hook command line, payload the standard input (a string as is,
+        bytes as is, anything else as JSON), env the process environment (this one when None); both streams are captured."""
         def go():
             self.m.clear_caches()
             out, err = io.StringIO(), io.StringIO()
@@ -119,9 +117,9 @@ class _Judge:
 
     @contextlib.contextmanager
     def budget(self, readings):
-        """The deadline hook of a timing test: for the block the guard counts its budget on a TickClock, and the budget is `readings` of it, so a call
-        that reads the budget more often than that ends in the budget refusal (BUDGET_REFUSAL in its verdict) on every machine alike, and no wall
-        clock is read by anyone. The loops of the guard read the budget as they go (tick), so the readings count their work."""
+        """The deadline hook of a timing test: for the block the guard counts its budget on a TickClock, and the budget is `readings` of it, so a
+        call that reads the budget more often than that ends in the budget refusal (BUDGET_REFUSAL in its verdict) on every machine alike, and
+        no wall clock is read by anyone."""
         G = self.m
         real = G.BUDGET, G._CLOCK[0]
         G.BUDGET, G._CLOCK[0] = readings, TickClock()
@@ -132,9 +130,9 @@ class _Judge:
 
 
 BUDGET_REFUSAL = "took longer than"                          # the words of the budget refusal (guard.judge on TooSlow)
-READINGS = 1_000_000                                         # the budget of a timing test, in readings: twice the most a linear shape of the size the guard accepts (200 KB) reads it
-SUPER_LINEAR = {"12000 shell strings", "sh -c chain 5000"}   # the hostile shapes the guard reads more than that (each shell string is read again with what follows it): the budget refuses them, as it does in the hook
-_FORKED = [None]                                             # the function the workers of a fork pool run: set before the fork, inherited by each worker, never pickled
+READINGS = 1_000_000  # twice the most a linear shape of the size the guard accepts (200 KB) reads it
+SUPER_LINEAR = {"12000 shell strings", "sh -c chain 5000"}  # more than READINGS (each shell string is read again with what follows it): the budget refuses them
+_FORKED = [None]  # inherited by the workers of a fork pool, never pickled
 
 
 def _in_worker(item):
@@ -142,9 +140,7 @@ def _in_worker(item):
 
 
 def in_parallel(fn, items, workers=8):
-    """fn over the items in forked copies of this process, `workers` at a time: the loaded guard module (and the budget set on it) goes with each copy, so
-    the tables of commands, and the hostile commands that cost seconds each, are judged beside each other as the hook processes of the thread pools
-    were. A short list stays in this process (a pool costs more than it does). Items and results travel pickled (strings, Verdicts); fn does not."""
+    """fn over the items in forked copies of this process, `workers` at a time: each copy has the loaded guard module and the budget set on it."""
     items = list(items)
     if len(items) < workers:
         return [fn(item) for item in items]
@@ -157,7 +153,6 @@ def in_parallel(fn, items, workers=8):
 
 
 def environ(target):
-    """The process environment made equal to target, touching only what differs (a test's environment is this one with a few names changed)."""
     for k in [k for k in os.environ if k not in target]:
         del os.environ[k]
     for k, v in target.items():
@@ -166,9 +161,9 @@ def environ(target):
 
 
 class TickClock:
-    """A clock for the guard's budget (guard._CLOCK) that advances by one at every reading and at nothing else (its unit is the reading, not the second):
-    a deadline N away passes at the same reading on every machine, so a loop that reads the budget is cut short where it reads it, and one that does
-    not is not cut short at all."""
+    """A clock for the guard's budget (guard._CLOCK) that advances by one at every reading and at nothing else (its unit is the reading, not the
+    second): a deadline N away passes at the same reading on every machine, so a loop that reads the budget is cut short where it reads it, and
+    one that does not is not cut short at all."""
     def __init__(self):
         self.now = 0
 
@@ -178,22 +173,21 @@ class TickClock:
 
 
 def first_call(payload, env=None):
-    """The payload with the id of an agent (as the runtime sends one), and nothing left of what an earlier call tied that agent to (lib/run_owner.py)."""
+    """The payload with the id of an agent, and nothing left of what an earlier call tied that agent to (lib/run_owner.py)."""
     env = os.environ if env is None else env
     state = env.get("QARGI_STATE") or os.path.join(env.get("QARGI_HOME") or os.path.join(env.get("HOME") or "/nonexistent", ".qargi"), "state")
-    if multiprocessing.parent_process() is None:                 # the workers of in_parallel share the state: their calls are one agent's, side by side
+    if multiprocessing.parent_process() is None:  # the workers of in_parallel share the state: their calls are one agent's, side by side
         shutil.rmtree(os.path.join(state, "run-owners"), ignore_errors=True)
     return dict({"agent_id": "a1"}, **payload) if isinstance(payload, dict) else payload
 
 
 class HookCase(unittest.TestCase):
-    """A test class whose calls to the guard run its entry point in this process (_Judge.main) instead of a `qargi __guard` process each: one module of
-    guard.py per class, loaded in setUpClass and dropped after it, so nothing a class leaves in the module reaches the next class; each call clears the
-    caches, as a process starts with none. The process itself is held by SubprocessContract."""
+    """A test class whose calls to the guard run its entry point in this process (_Judge.main): one module of guard.py per class, so nothing a
+    class leaves in the module reaches the next; each call clears the caches, as a process starts with none."""
     @classmethod
     def setUpClass(cls):
         cls.J = _Judge(LIBDIR, "guard_" + cls.__name__.lower(), None)
-        cls.cwd = os.path.realpath(tempfile.mkdtemp())          # where guard() says the call runs: the guard takes the run class from the working directory, so a test run from inside a read-only run's clone must not be judged as that run
+        cls.cwd = os.path.realpath(tempfile.mkdtemp())  # the guard takes the run class from the working directory: a test run from inside a read-only run's clone must not be judged as that run
 
     @classmethod
     def tearDownClass(cls):
@@ -243,9 +237,8 @@ class Guard(HookCase):
             self.assertEqual(self.guard(c).returncode, 0, c)
 
     def test_git_through_xargs_takes_no_subcommand_from_the_input(self):
-        """xargs appends its input after the words it is given, and with a replacement string puts it in every word that holds the string: git through xargs
-        with no subcommand written out, or with a replacement (one the guard cannot read too) in the subcommand or in git's options before it, runs whatever
-        subcommand the input brings, push among them. The verb of git remote, svn and p4 follows the same rule."""
+        """xargs appends its input after the words it is given, and with a replacement string puts it in every word that holds the string: it can
+        bring any subcommand, push among them."""
         for c in ("echo push | xargs git", "echo push | xargs -I@ git @ origin HEAD", "echo push | xargs -I'v;' git 'v;' origin HEAD",
                   "echo push | xargs -tI{} git {} origin HEAD", "echo push | xargs -I {} git {}", "echo push | xargs -i git {}", "echo push | xargs --replace=R git R",
                   "echo push | xargs -0 git", "echo push | xargs -n1 git", "xargs git < f", "xargs -a f git", "echo push | xargs git -C .", "echo push | xargs git --no-pager",
@@ -268,9 +261,8 @@ class Guard(HookCase):
             self.assertEqual(self.guard(c).returncode, 0, c)
 
     def test_a_git_option_that_runs_a_command_is_refused(self):
-        """git runs the value of some options through the shell: --upload-pack (fetch, pull, clone, ls-remote; -u of clone and ls-remote), archive --remote's
-        --exec, and grep's -O / --open-files-in-pager with a value (the pager the files open in). Written out, stuck in a cluster, abbreviated, or brought by
-        xargs's input (appended with no -- before it, or through a replacement string), each ran `git push origin HEAD #` unrefused."""
+        """git runs the value of some options through the shell: --upload-pack (fetch, pull, clone, ls-remote; -u of clone and ls-remote), archive
+        --remote's --exec, and grep's -O / --open-files-in-pager with a value (the pager the files open in)."""
         for c in ("git grep -O'git push origin HEAD #' x", "git grep -iO'git push origin HEAD #' x", "git grep --open-files-in-pager='git push origin HEAD #' x",
                   "git grep --open='git push origin HEAD #' x", "git fetch --upload-pack='git push origin HEAD #' origin", "git fetch --upload-pack 'git push' origin",
                   "git fetch --upl=x origin", "git ls-remote --upload-pack='git push origin HEAD #' origin", "git ls-remote -u 'git push origin HEAD #' origin",
@@ -291,9 +283,8 @@ class Guard(HookCase):
             self.assertEqual(r.returncode, 0, (c, r.stderr))
 
     def test_a_shell_takes_no_command_from_its_arguments_or_from_xargs(self):
-        """sh -c STRING NAME ARGS hands ARGS to the string as $1 ... and "$@": a string whose program is one of them runs the words written after it
-        (`sh -c '"$@"' _ git push origin HEAD`), and a shell behind xargs with no -c string and no script takes its options from the input
-        (`echo -c '"git push origin HEAD"' | xargs sh` runs sh -c "git push origin HEAD"). Both ran unrefused."""
+        """sh -c STRING NAME ARGS hands ARGS to the string as $1 ... and "$@", and a shell behind xargs with no -c string and no script takes its
+        options from the input."""
         for c in ("sh -c '\"$@\"' _ git push origin HEAD", "sh -c 'exec \"$@\"' _ git push origin HEAD", "sh -c '$1 push origin HEAD' _ git",
                   "bash -c '\"$0\" push' git", "echo git push origin HEAD | xargs sh -c '\"$@\"' _", "sh -c '\"$@\"' _ qargi lead state export",
                   "sh -c 'env \"${1}\" push' _ git", "echo -c '\"git push origin HEAD\"' | xargs sh", "echo -c '\"git push origin HEAD\"' | xargs bash -s",
@@ -307,9 +298,9 @@ class Guard(HookCase):
             self.assertEqual(r.returncode, 0, (c, r.stderr))
 
     def test_an_interpreter_takes_no_program_from_xargs(self):
-        """An interpreter behind xargs with no program written out takes it from the input (xargs splits the input at blanks and honours its quotes, so
-        the input can be -c and a program), and so does one with the replacement string in its program or at the start of its script's name (-cCODE).
-        Each ran a push unrefused, the program built from a file name ls prints or from text the guard does not read as a program."""
+        """An interpreter behind xargs with no program written out takes it from the input (xargs splits the input at blanks and honours its
+        quotes, so the input can be -c and a program), and so does one with the replacement string in its program or at the start of its
+        script's name (-cCODE)."""
         for c in ("echo 'import os;os.system(\"git push origin HEAD\")' | xargs -I{} python3 -c '{}'", "ls | xargs -I{} python3 -c 'print(\"{}\")'",
                   "ls | xargs -I{} perl -e '{}'", "ls | xargs -I{} node --eval={}", "ls | xargs python3 -c", "ls | xargs python3", "ls | xargs -n1 python3 -u",
                   "ls | xargs -I{} python3 {}", "ls | xargs -I{} python3 -c{}"):
@@ -322,9 +313,8 @@ class Guard(HookCase):
             self.assertEqual(r.returncode, 0, (c, r.stderr))
 
     def test_an_env_assignment_value_from_xargs_names_no_program(self):
-        """A replacement string in the value of an assignment env reads behind xargs (`xargs -I{} env X={} make test`) leaves the word an assignment to
-        that one name, as `env X="$Y" make test` is: no program comes from it. The name built from the input, a name that decides what runs, and a program
-        that may run the value (a shell, an interpreter, eval) stay refused."""
+        """A replacement string in the value of an assignment env reads behind xargs (`xargs -I{} env X={} make test`) leaves the word an
+        assignment to that one name, as `env X="$Y" make test` is: no program comes from it."""
         for c in ("xargs -I{} env X={} make test", "ls | xargs -I{} env X={} make test", "xargs -I{} env X={} Y=a{}b make test",
                   "xargs -I{} env X={} make test; git status"):
             r = self.guard(c)
@@ -341,9 +331,7 @@ class Guard(HookCase):
             self.assertEqual(r.returncode, 2, c)
 
     def test_a_quoted_or_escaped_separator_in_a_word_hides_no_program(self):
-        """The plain cut splits a word at a ; | & that a quote or a backslash holds, so a word in front of the program hid it (`env 'X=a;b' git push`): the
-        line is also cut as the shell cuts it (shell_cut), and each command is judged with the words bash gives it, in a substitution, a string handed to a
-        shell and a command after find -exec too."""
+        """The plain cut splits a word at a ; | & that a quote or a backslash holds: the line is also cut as the shell cuts it (shell_cut)."""
         for c in ("env 'X=a;b' git push origin HEAD", "git -c 'x.y=a;b' push origin HEAD", "git -c x.y=a\\;b push origin HEAD", 'git -c "x.y=a|b" push origin HEAD',
                   "git -c 'x.y=a&b' push origin HEAD", "git -c 'x.y=a&&b' push origin HEAD", "git -c 'x.y=a||b' push origin HEAD", 'X="a;b" git push origin HEAD',
                   "env 'X=a;b' git push origin HEAD # it's", "env X=${Y:-a;b} git push origin HEAD", 'env "X=a;b" sudo git push',
@@ -365,8 +353,8 @@ class Guard(HookCase):
         self.assertEqual(m.shell_cut("echo \"$(a ')' ; b)\" `c; d` 2>&1 >| f")[1], ("a ')' ; b", "c; d"))
 
     def test_a_brace_word_in_the_program_or_subcommand_place_is_unreadable(self):
-        """bash expands a brace expression into several words before the program runs: one in the program's place or in front of it, or in git's subcommand
-        or global options, stands for words the guard cannot read (`git {push,origin,HEAD}` is git push origin HEAD)."""
+        """bash expands a brace expression into several words before the program runs: one in the program's place or in front of it, or in git's
+        subcommand or global options, stands for words the guard cannot read (`git {push,origin,HEAD}` is git push origin HEAD)."""
         for c in ("git {push,origin,HEAD}", "git {push,} origin HEAD", "git {pu,}sh origin HEAD", "git {p..q}ush", "git -C {.,push} origin HEAD", "git {-C,.} push",
                   "{git,push,origin,HEAD}", "{git,push}", "env {git,push} origin HEAD", "sudo -u {root,git} push origin HEAD"):
             r = self.guard(c)
@@ -378,9 +366,7 @@ class Guard(HookCase):
             self.assertEqual(r.returncode, 0, (c, r.stderr))
 
     def test_a_brace_in_a_fragment_of_a_quoted_string_is_no_brace_word(self):
-        """The plain cut splits a quoted string at a ; or | in it, and the piece after it (`{name,id}' f.json`) read with its quotes off put a brace of the
-        string in the program's place: everyday commands were refused as a brace expression. Such a piece is a fragment of a word (fragments), which the shell
-        never runs as a command; the brace check reads the words of the shell's cut, which has the whole command."""
+        """The plain cut splits a quoted string at a ; or | in it, which must not put a brace of the string in the program's place."""
         for c in ("python3 -c 'import json; print(json.dumps({\"a\":1,\"b\":2}))'", "python3 -c 'n=1000; print(f\"{n:,}\")'",
                   "node -e 'const a=1,b=2; console.log({a,b})'", "jq '.[] | {name,id}' f.json", "grep -E '(foo|bar){1,2}' f",
                   "sed -e 's/a/b/; s/x\\{1,3\\}/y/' f", "node -e 'let x=1; console.log({a,b}); x++'", "awk '{print $1; print {a,b}}' f"):
@@ -397,8 +383,8 @@ class Guard(HookCase):
         self.assertEqual(m.fragments("echo 'a'; {git,push}"), frozenset())
 
     def test_input_that_is_empty_or_no_json_is_refused_and_names_the_cause(self):
-        """The hook is run on a tool call and every protocol it supports sends JSON: empty or cut-off input is a call the guard cannot read, so it refuses
-        (exit status 2 and one line on standard error for the Claude Code protocol), whatever the call would have been."""
+        """The hook is run on a tool call and every protocol it supports sends JSON: empty or cut-off input is a call the guard cannot read, so it
+        refuses (exit status 2 and one line on standard error for the Claude Code protocol), whatever the call would have been."""
         for payload, cause in (("", "is empty"), ("  \n", "is empty"), (b"", "is empty"), ("not json", "is not valid JSON"), (b"plain text", "is not valid JSON"),
                                ('{"tool_name": "Bash", "tool_input": {"command": "git pu', "is not valid JSON"), ('{"tool_name": "Bash", "tool_input": ', "is not valid JSON"),
                                ("é not json".encode(), "is not valid JSON")):
@@ -435,7 +421,6 @@ class Guard(HookCase):
         self.assertNotIn("mcp__", tools, "the template lists no MCP tool: a member has the ones the tool packs of its roles give it, and none otherwise")
 
     def test_a_monitor_call_is_judged_like_a_bash_command(self):
-        """Monitor runs a shell command in the background and a member has the tool, so its `command` goes through the same code as a Bash command's."""
         for c in ("git push", "git push origin main", "cd a && git push", "gh pr list", "ssh host ls", "git remote add o u", "qargi local clean /tmp/r --discard",
                   "qargi project set p gates x", "tail -f x.log; git push"):
             b = self.hook([], {"tool_name": "Bash", "tool_input": {"command": c}, "cwd": os.getcwd()})
@@ -447,9 +432,8 @@ class Guard(HookCase):
             self.assertEqual(m, Verdict(0, "", ""), c)
 
     def test_the_tools_the_hook_matches_are_the_tools_the_guard_judges_and_the_docs_list_exactly_them(self):
-        """One list of guarded tools in four places: the hook matcher of the member template and of the Claude Code definition, the tool names of the guard's hook
-        data (the definition's barrier.hook as loaded by the guard), and the members page. The matcher ends with the pattern of the MCP tools, which
-        are no list: it is the form of the names the definition gives (resources.mcp.permission_rule) with any server and any tool."""
+        """One list of guarded tools in four places: the hook matcher of the member template and of the Claude Code definition, the tool names of
+        the guard's hook data (the definition's barrier.hook as loaded by the guard), and the members page."""
         root = os.path.join(os.path.dirname(BIN), "..")
         with open(os.path.join(root, "lib", "providers", "claude-code.json")) as f:
             doc = json.load(f)
@@ -473,7 +457,6 @@ class Guard(HookCase):
         self.assertIn("every call of " + listed + ", and of every MCP tool (`%s`), passes `qargi __guard`" % mcp, page)
 
     def m_hook(self):
-        """DEFAULT_HOOK of guard.py, read as the data it is."""
         r = subprocess.run([sys.executable, "-I", "-c", "import sys, json; sys.path.insert(0, sys.argv[1]); import guard; print(json.dumps(guard.DEFAULT_HOOK))", LIBDIR],
                            capture_output=True, text=True, check=True)
         return json.loads(r.stdout)
@@ -523,8 +506,7 @@ class Review(HookCase):
                 ("Bash", {"command": "git -C %s tag -l" % c}), ("Bash", {"command": "git for-each-ref --format='%(refname)' refs/tags"})]
 
     def test_review_reads_a_shell_string_with_its_quotes_kept(self):
-        """The read-only check reads a command line handed to a shell (handed_texts) as the other checks do: with its quotes dropped and with them kept. The
-        reading without quotes cut `sh -c "env 'X=a;b' touch F"` at the ; and saw `b touch F`, a program b, so the write into the clone passed."""
+        """A command line handed to a shell is read with its quotes dropped and with them kept."""
         self.ability("review")
         for c in ("sh -c \"env 'X=a;b' touch F\"", "bash -c \"env 'X=a|b' rm -f src/a.go\"", "eval \"env 'X=a;b' touch F\"",
                   "sh -c \"env 'X=a;b' sh -c 'touch src/x'\""):
@@ -571,9 +553,7 @@ class Review(HookCase):
             self.assertEqual(r.returncode, 0, (tool, inp, r.stderr))
 
     def test_a_clone_or_an_init_is_judged_at_its_directory_and_a_relative_one_is_taken_from_the_c_options(self):
-        """git clone SRC DIR and git init DIR make a tree in DIR, so DIR is the place judged, not the directory the shell is in. A relative DIR is resolved as git
-        resolves it: against the directory the -C options give (each against the one before it, the first against the shell's directory), and against the
-        shell's directory only when there is no -C. So a member can make a copy of the clone in TMP from the clone, and cannot make one in the clone from TMP."""
+        """git clone SRC DIR and git init DIR make a tree in DIR, so DIR is the place judged, not the directory the shell is in."""
         self.ability("review")
         c, o, tmp = self.clone, self.out, os.path.join(self.run, "tmp")
         os.makedirs(tmp)
@@ -601,17 +581,17 @@ class Review(HookCase):
                     r = self.call("Bash", {"command": cmd}, cwd, *cls)
                     self.assertEqual(r.returncode, 2, (cmd, cwd, cls, r.stderr))
                     self.assertIn("only OUT and the temporary directory (TMP) are written", r.stderr, (cmd, cwd))
-                for cmd in ("git -C $d clone %s x" % tmp, "git -C %s clone %s $d" % (tmp, c), "git clone %s %s/$d" % (tmp, tmp), "git init %s/y$(pwd)" % tmp):      # a directory a variable builds is not read: refused, whichever way
+                for cmd in ("git -C $d clone %s x" % tmp, "git -C %s clone %s $d" % (tmp, c), "git clone %s %s/$d" % (tmp, tmp), "git init %s/y$(pwd)" % tmp):  # a directory a variable builds is not read: refused, whichever way
                     r = self.call("Bash", {"command": cmd}, cwd, *cls)
                     self.assertEqual(r.returncode, 2, (cmd, cwd, cls, r.stderr))
                     self.assertIn("the guard cannot read", r.stderr, (cmd, cwd))
-        cmd = "git -C src clone %s x" % tmp                          # relative to where the shell is: src of the clone, or src of TMP
+        cmd = "git -C src clone %s x" % tmp  # relative to where the shell is
         self.assertEqual(self.call("Bash", {"command": cmd}, c).returncode, 2, cmd)
         self.assertEqual(self.call("Bash", {"command": cmd}, tmp).returncode, 0, cmd)
 
     def test_an_init_with_a_git_dir_or_an_abbreviated_separate_git_dir_is_judged_at_every_place_it_writes(self):
-        """git init uses --git-dir (or GIT_DIR) as its repository, so that directory is written whatever DIR says; git takes any unique prefix of a long option, so
-        --separate-git, --sep and --se=DIR name the --separate-git-dir directory too. Refused from a shell in the clone and from one in TMP, under both classes."""
+        """git init uses --git-dir (or GIT_DIR) as its repository, so that directory is written whatever DIR says; git takes any unique prefix of a
+        long option, so --separate-git, --sep and --se=DIR name the --separate-git-dir directory too."""
         self.ability("review")
         c, tmp = self.clone, os.path.join(self.run, "tmp")
         os.makedirs(tmp)
@@ -633,41 +613,39 @@ class Review(HookCase):
                 self.assertEqual(r.returncode, 0, (cmd, tmp, cls, r.stderr))
 
     def test_an_init_with_an_option_the_guard_does_not_know_or_a_bare_is_judged_at_every_place_it_writes(self):
-        """git init takes one DIR and accepts options after it: git takes any unique prefix of a long option (--initial, --object, --ref, --templ, --temp), which the
-        guard reads as the option, and an option it does not know (--newopt, -Z) may take the next word, so then every operand is judged, not only the last. A top-level --bare makes git set GIT_DIR to the directory it is read in (the
-        shell's, or the one the -C options before it give), and init writes the repository there whatever DIR says. Each form is refused from a shell in the clone,
-        in TMP and in OUT, under both classes, when it writes the clone; the forms that write only TMP stay allowed."""
+        """git init takes one DIR and accepts options after it: git takes any unique prefix of a long option (--initial, --object, --ref, --templ,
+        --temp), which the guard reads as the option, and an option it does not know (--newopt, -Z) may take the next word, so then every
+        operand is judged, not only the last."""
         self.ability("review")
         c, o, tmp = self.clone, self.out, os.path.join(self.run, "tmp")
         os.makedirs(tmp)
         everywhere = ["git init %s/y --initial main" % c, "git init %s/y --object sha256" % c, "git init %s/y --ref files" % c, "git init %s/y --templ %s/t" % (c, tmp),
                       "git init %s/y --temp %s/t" % (c, tmp), "git -C %s init ../clone/y --temp t" % tmp, "git -C %s init ../clone/y --initial main" % tmp,
-                      "git init %s/y --newopt v" % c, "git init %s/y --newopt %s/t" % (c, tmp), "git -C %s init ../clone/y --newopt t" % tmp, "git init %s/y -Z t" % c,    # no abbreviation of an option the guard knows
+                      "git init %s/y --newopt v" % c, "git init %s/y --newopt %s/t" % (c, tmp), "git -C %s init ../clone/y --newopt t" % tmp, "git init %s/y -Z t" % c,  # no abbreviation of an option the guard knows
                       "git init %s/y --ref-fmt files" % c,
                       "git -C %s --bare init" % c, "git -C %s --bare init" % os.path.join(c, "src"), "git -C %s --bare init y" % c,
                       "git -C %s -C ../clone --bare init y" % tmp, "git --bare -C %s init y" % c, "git --bare init %s/y --initial main" % c,
                       "git -C %s --bare -C ../clone init" % tmp]
-        in_clone = ["git --bare init", "git --bare init y", "git --bare -C %s init" % tmp, "git --bare init -q"]    # --bare is read where the shell is, before the -C: with no DIR the repository is made there; with a DIR it is made in DIR only
+        in_clone = ["git --bare init", "git --bare init y", "git --bare -C %s init" % tmp, "git --bare init -q"]  # --bare is read where the shell is, before the -C: with no DIR the repository is made there
         passes = ["git init %s/y --initial main" % tmp, "git init y --templ t", "git init %s/y --templ /usr/share/git-core/templates" % tmp, "git init y --newopt v",
                   "git init %s/y --newopt %s/t" % (tmp, tmp), "git init %s/y --object sha256 --ref files" % tmp, "git -C %s init y --temp t" % tmp,
                   "git --bare init %s/y" % tmp, "git -C %s --bare init y" % tmp, "git --bare -C %s init y" % tmp, "git --bare init y", "git init --bare %s/y" % tmp,
-                  "git -C %s --bare init %s/y" % (c, tmp), "git -C %s --bare -C %s init z" % (c, tmp), "git --bare init %s/y --temp t" % tmp]    # a DIR: only DIR is written, whatever --bare is read in
+                  "git -C %s --bare init %s/y" % (c, tmp), "git -C %s --bare -C %s init z" % (c, tmp), "git --bare init %s/y --temp t" % tmp]  # with a DIR only DIR is written, whatever --bare is read in
         for cls in ((), ("--class", "read-only")):
             for cwd in (c, tmp, o):
                 for cmd in everywhere + (in_clone if cwd == c else []):
                     r = self.call("Bash", {"command": cmd}, cwd, *cls)
                     self.assertEqual(r.returncode, 2, (cmd, cwd, cls, r.stderr))
                     self.assertIn("only OUT and the temporary directory (TMP) are written", r.stderr, (cmd, cwd, cls))
-            for cwd in (tmp, o):                                    # a shell in TMP or OUT: the bare repository is made there
+            for cwd in (tmp, o):  # the bare repository is made where the shell is
                 for cmd in in_clone + passes:
                     r = self.call("Bash", {"command": cmd}, cwd, *cls)
                     self.assertEqual(r.returncode, 0, (cmd, cwd, cls, r.stderr))
-            for cmd in ("git -C %s init y --temp t" % tmp, "git -C %s --bare init y" % tmp, "git -C %s --bare init %s/y --initial main" % (tmp, tmp), "git -C %s --bare init" % tmp):    # the -C options put git in TMP, from the clone too
+            for cmd in ("git -C %s init y --temp t" % tmp, "git -C %s --bare init y" % tmp, "git -C %s --bare init %s/y --initial main" % (tmp, tmp), "git -C %s --bare init" % tmp):  # the -C options put git in TMP, from the clone too
                 r = self.call("Bash", {"command": cmd}, c, *cls)
                 self.assertEqual(r.returncode, 0, (cmd, c, cls, r.stderr))
 
     def test_a_clone_or_an_init_with_no_directory_is_judged_where_git_runs(self):
-        """With no DIR the tree is made in the directory git runs in: the shell's, or the one the -C options give."""
         self.ability("review")
         c, tmp = self.clone, os.path.join(self.run, "tmp")
         os.makedirs(tmp)
@@ -688,8 +666,9 @@ class Review(HookCase):
             self.assertEqual(self.call("Bash", {"command": cmd}, tmp).returncode, in_tmp, cmd)
 
     def test_every_git_write_that_names_another_repository_by_git_dir_is_judged_at_that_repository(self):
-        """--git-dir DIR and GIT_DIR=DIR name the repository a git write changes, whatever the shell's directory is: each subcommand that writes (and the ones that write by
-        their arguments: hash-object -w, bisect, symbolic-ref) is refused when DIR is outside OUT and TMP, from a shell in TMP, and a read of that repository stays allowed."""
+        """--git-dir DIR and GIT_DIR=DIR name the repository a git write changes, whatever the shell's directory is: each subcommand that writes
+        (and the ones that write by their arguments: hash-object -w, bisect, symbolic-ref) is refused when DIR is outside OUT and TMP, from a
+        shell in TMP, and a read of that repository stays allowed."""
         self.ability("review")
         c, tmp = self.clone, os.path.join(self.run, "tmp")
         os.makedirs(tmp)
@@ -709,7 +688,8 @@ class Review(HookCase):
             self.assertEqual(r.returncode, 0, (cmd, r.stderr))
 
     def test_a_git_dir_names_a_protected_root_for_the_write_class_as_well(self):
-        """The same holds for the write class, which may change its clone but not a protected location: --git-dir at a skill directory refuses every git write."""
+        """The same holds for the write class, which may change its clone but not a protected location: --git-dir at a skill directory refuses
+        every git write."""
         self.ability("build")
         s = os.path.join(self.t, "home", ".claude", "skills", "x")
         os.makedirs(s, exist_ok=True)
@@ -720,7 +700,6 @@ class Review(HookCase):
             self.assertEqual(self.call("Bash", {"command": cmd}).returncode, 0, cmd)
 
     def test_git_send_email_and_imap_send_are_refused_as_a_push_is(self):
-        """git send-email mails patches to an address and git imap-send puts them in a mailbox: they reach out as a push does, whatever the options before them."""
         for cls in ("review", "build"):
             self.ability(cls)
             for cmd in ("git send-email x.patch", "git send-email --to a@b.example 0001.patch", "git -C %s send-email x" % self.out, "git --git-dir=%s/.git send-email x" % self.clone,
@@ -732,8 +711,8 @@ class Review(HookCase):
                 self.assertEqual(self.call("Bash", {"command": cmd}).returncode, 0, cmd)
 
     def test_a_bare_init_with_an_option_the_guard_does_not_know_may_write_where_bare_was_read(self):
-        """An init option the guard does not know may take the next word, so the word the guard reads as DIR may be that option's value and git then writes the repository where
-        --bare was read: judged there, from the clone, though the word is a place of TMP. A known flag (--shared=group) leaves DIR sure and only DIR is written."""
+        """An init option the guard does not know may take the next word, so the word the guard reads as DIR may be that option's value and git
+        then writes the repository where --bare was read: judged there, from the clone, though the word is a place of TMP."""
         self.ability("review")
         c, tmp = self.clone, os.path.join(self.run, "tmp")
         os.makedirs(tmp)
@@ -744,9 +723,8 @@ class Review(HookCase):
             self.assertEqual(self.call("Bash", {"command": cmd}, c).returncode, 0, cmd)
 
     def test_the_variables_that_place_a_git_write_are_refused_when_exported_and_judged_in_front_of_a_command(self):
-        """GIT_DIR, GIT_WORK_TREE, GIT_INDEX_FILE, GIT_OBJECT_DIRECTORY and GIT_COMMON_DIR say which repository, tree, index or object store a git command changes. In front of one
-        command they are judged as places (GIT_DIR and GIT_WORK_TREE were; the other three are now); exported (export, declare -x, readonly, typeset, local) they would place every
-        later command, which the guard reads one at a time, so the export is refused. core.worktree names a tree as --work-tree does and is refused as a key that places git."""
+        """GIT_DIR, GIT_WORK_TREE, GIT_INDEX_FILE, GIT_OBJECT_DIRECTORY and GIT_COMMON_DIR say which repository, tree, index or object store a git
+        command changes."""
         self.ability("build")
         s = os.path.join(self.t, "home", ".claude", "skills", "x")
         os.makedirs(s, exist_ok=True)
@@ -772,8 +750,9 @@ class Review(HookCase):
         self.assertEqual(r.returncode, 2, r.stderr)
 
     def test_a_read_of_a_cache_or_a_graph_is_no_git_write_and_the_publishing_commands_of_other_systems_are_refused(self):
-        """rerere (status, diff, remaining), commit-graph and multi-pack-index (verify) and pack-objects --stdout only read, and stay allowed under the read-only class; with no
-        such word, or any other, they write. git p4 submit, git cvsexportcommit, git daemon and git instaweb publish as a push does."""
+        """rerere (status, diff, remaining), commit-graph and multi-pack-index (verify) and pack-objects --stdout only read, and stay allowed under
+        the read-only class; with no such word, or any other, they write. git p4 submit, git cvsexportcommit, git daemon and git instaweb
+        publish as a push does."""
         self.ability("review")
         c, tmp = self.clone, os.path.join(self.run, "tmp")
         os.makedirs(tmp)
@@ -794,8 +773,8 @@ class Review(HookCase):
                 self.assertEqual(self.call("Bash", {"command": cmd}).returncode, 0, cmd)
 
     def test_the_clone_options_checkout_and_hardlinks_take_no_value(self):
-        """--checkout and --hardlinks are the opposites of --no-checkout and --no-hardlinks: flags that take no value, so the operands are the ones read, and a clone from
-        the clone to TMP is no change of the clone, and one into the clone is."""
+        """--checkout and --hardlinks are the opposites of --no-checkout and --no-hardlinks: flags that take no value, so the operands are the ones
+        read, and a clone from the clone to TMP is no change of the clone, and one into the clone is."""
         self.ability("review")
         c, tmp = self.clone, os.path.join(self.run, "tmp")
         os.makedirs(tmp)
@@ -805,7 +784,7 @@ class Review(HookCase):
             self.assertEqual(self.call("Bash", {"command": cmd}, tmp).returncode, 2, cmd)
 
     def test_a_top_level_bare_changes_the_directory_it_is_read_in_only_when_init_has_no_dir(self):
-        """git --bare init with no DIR writes the repository where --bare is read; with a DIR it writes DIR only (git sets GIT_DIR there, and init with a DIR goes to DIR)."""
+        """git sets GIT_DIR where --bare is read; init with a DIR writes DIR only."""
         self.ability("review")
         c, tmp = self.clone, os.path.join(self.run, "tmp")
         os.makedirs(tmp)
@@ -830,9 +809,8 @@ class Review(HookCase):
             self.assertEqual(self.call(tool, inp, None, "--class", "read-only").returncode, 0, (tool, inp))
 
     def test_a_run_file_that_exists_and_cannot_be_read_refuses_the_call_and_names_it(self):
-        """A class or ability file that cannot be read (here a directory stands where the file is: it fails the same way for every user, root included)
-        must not read as 'not read-only': the calls that ask for the class are refused with one line naming the file and the cause. A file that is not
-        there at all is still a run without that file (a write run), and the class in the hook still holds whatever the files say."""
+        """A class or ability file that cannot be read (here a directory stands where the file is: it fails the same way for every user, root
+        included) must not read as 'not read-only': the calls that ask for the class are refused with one line naming the file and the cause."""
         for name, other in (("ability", "class"), ("class", "ability")):
             path = os.path.join(self.run, name)
             for f in ("ability", "class"):
@@ -848,10 +826,10 @@ class Review(HookCase):
                 self.assertIn("cannot be read", r.stderr, (tool, inp))
                 self.assertIn("refusing the call", r.stderr, (tool, inp))
                 self.assertEqual(r.stderr.count("\n"), 1, r.stderr)
-            for tool, inp in self.writes():                      # the class in the hook does not ask the file: it refuses as it always did
+            for tool, inp in self.writes():  # the class in the hook does not ask the file
                 self.assertEqual(self.call(tool, inp, None, "--class", "read-only").returncode, 2, (tool, inp))
             os.rmdir(path)
-        for f in ("ability", "class"):                           # neither file there: a write run, as before
+        for f in ("ability", "class"):  # neither file there: a write run
             if os.path.isfile(os.path.join(self.run, f)):
                 os.remove(os.path.join(self.run, f))
         for tool, inp in self.writes() + self.reads():
@@ -876,8 +854,8 @@ class Review(HookCase):
             self.assertEqual(f.read().strip(), "advisor")
 
     def test_a_member_cannot_change_what_clean_and_list_trust(self):
-        """`local clean` removes the directory tmpdir names and asks the repository repo.path names whether the applied tip is merged; `local list`, verify and
-        review apply read the others. A member must not be able to write any of them (a link, a rewritten path, a forged tip)."""
+        """`local clean` removes the directory tmpdir names and asks the repository repo.path names whether the applied tip is merged; `local
+        list`, verify and review apply read the others."""
         self.ability("review")
         names = ("tmpdir", "applied", "repo.path", "repo.url", "cred.path", "started", "verified", "refs.after", "refs.diff", "refs.accepted", "git", "class", "ability", "profile", "refs.before")
         wrong = []
@@ -921,7 +899,7 @@ class Review(HookCase):
                   'env sh -c "true; git commit -qam x; true"', "echo ${x:-1}\ntouch newfile", "echo '#'; touch newfile"):
             r = self.call("Bash", {"command": c})
             self.assertEqual(r.returncode, 2, (c, r.stderr))
-        for c in ("echo 'x; touch newfile'", "git log --format='%s; touch newfile' -3"):         # text, but read as the plain split reads it
+        for c in ("echo 'x; touch newfile'", "git log --format='%s; touch newfile' -3"):  # text, but read as the plain split reads it
             self.assertEqual(self.call("Bash", {"command": c}).returncode, 2, c)
         self.assertEqual(self.call("Bash", {"command": "echo hi # touch newfile"}).returncode, 0)      # a word that is no command at the start of a segment
 
@@ -937,13 +915,10 @@ class Review(HookCase):
 
 
 class RefusalCodes(HookCase):
-    """Ten families of the guard's refusals carry a code of lib/refusals.json (class guard): `[CODE] ` before the sentence, which is the sentence it always was, and a
-    `  next:` line after it from the table GUARD_NEXT. Every other refusal is one line without a code. The four codes of the member sandbox are held by
-    SandboxPaths.test_the_sandbox_refusals_carry_their_codes."""
+    """Ten families of the guard's refusals carry a code of lib/refusals.json (class guard), and a `  next:` line from the table GUARD_NEXT."""
     setUp, tearDown, ability, call = Review.setUp, Review.tearDown, Review.ability, Review.call
 
     def lines(self, r):
-        """The two lines of a coded refusal on standard error: the line with the code and the next line."""
         self.assertEqual((r.returncode, r.stdout), (2, ""), r)
         first, nxt = r.stderr.rstrip("\n").split("\n")
         return first, nxt
@@ -988,12 +963,12 @@ class RefusalCodes(HookCase):
             ("member-run-record", "Bash", {"command": "cp x %s" % self.run}, c, "is the run directory"),
             ("member-run-record", "Bash", {"command": "echo x > %s/abilit?" % self.run}, c, "could name ability, a record of the run"),
         )
-        for code, tool, inp, cwd, words in cases:                                  # by the run's ability file
+        for code, tool, inp, cwd, words in cases:  # by the run's ability file
             self.check(code, self.call(tool, inp, cwd), words, (code, tool, inp, cwd))
         self.ability("build")
-        for code, tool, inp, cwd, words in cases:                                  # by the class of the hook, whatever the run file says
+        for code, tool, inp, cwd, words in cases:  # by the class of the hook, whatever the run file says
             self.check(code, self.call(tool, inp, cwd, "--class", "read-only"), words, (code, tool, inp, cwd))
-        for code, tool, inp, cwd, words in cases:                                  # a member of any class is refused its pushes, the lead's verbs and the run's record, and keeps the code
+        for code, tool, inp, cwd, words in cases:
             if code.startswith("member-"):
                 self.check(code, self.call(tool, inp, cwd), words, (code, tool, inp, cwd))
         r = self.call("Write", {"file_path": os.path.join(self.t, "a.go")}, self.t, "--class", "read-only")    # no run directory is found
@@ -1021,7 +996,6 @@ class RefusalCodes(HookCase):
             self.assertTrue(r.stderr.startswith("qargi guard: ") and r.stderr.count("\n") == 1, r)
 
     def test_the_table_is_the_catalogue_of_the_guard_class(self):
-        """One table in guard.py and one catalogue: the codes of class guard, live, exit 2, with the next step the table gives."""
         with open(os.path.join(LIBDIR, "refusals.json"), encoding="utf-8") as f:
             codes = json.load(f)["codes"]
         guard = {k: v for k, v in codes.items() if v["class"] == "guard"}
@@ -1035,8 +1009,9 @@ class RefusalCodes(HookCase):
             self.assertTrue(e["sites"], code)
 
     def test_the_sites_of_a_code_start_with_it_and_list_every_family_of_sentence_that_is_coded_so(self):
-        """The sites of the catalogue are the sentences the guard prints under a code: each starts `[CODE] qargi guard: `, the four run-record refusals are four sites,
-        and the lead's verbs list what skill_verb codes besides the lead's own sentence (a change of a skill, qargi upgrade, a verb a variable builds)."""
+        """The sites of the catalogue are the sentences the guard prints under a code: each starts `[CODE] qargi guard: `, the four run-record
+        refusals are four sites, and the lead's verbs list what skill_verb codes besides the lead's own sentence (a change of a skill, qargi
+        upgrade, a verb a variable builds)."""
         with open(os.path.join(LIBDIR, "refusals.json"), encoding="utf-8") as f:
             codes = json.load(f)["codes"]
         for code, e in codes.items():
@@ -1061,8 +1036,8 @@ class RefusalCodes(HookCase):
 
 
 class Skills(HookCase):
-    """Only a person, through qargi's own skills, changes a skill: the guard refuses a member the verbs that do, and writes
-    under the pack library and the skill directories. The repository's own skills/ directory (in the clone) stays open."""
+    """Only a person, through qargi's own skills, changes a skill: the guard refuses a member the verbs that do, and writes under the pack library
+    and the skill directories."""
     def setUp(self):
         self.t = os.path.realpath(tempfile.mkdtemp())
         self.home, self.conf, self.clone = (os.path.join(self.t, d) for d in ("home", "conf", "run/clone"))
@@ -1070,9 +1045,9 @@ class Skills(HookCase):
             os.makedirs(os.path.join(self.t, d))
         self.lib, self.lskill = os.path.join(self.conf, "packs"), os.path.join(self.home, ".claude/skills")
         os.symlink(self.lib, os.path.join(self.clone, "link-to-library"))
-        os.symlink(self.lib, os.path.join(self.clone, ">lib"))              # links whose names read as a redirection: a quoted word of git -C
+        os.symlink(self.lib, os.path.join(self.clone, ">lib"))  # links whose names read as a redirection
         os.symlink("/", os.path.join(self.clone, ">r"))
-        self.run_dir = os.path.join(self.t, "run")                       # what `qargi local prepare` leaves: ability and refs.before
+        self.run_dir = os.path.join(self.t, "run")  # what `qargi local prepare` leaves
         for name, text in (("ability", "build\n"), ("refs.before", "")):
             with open(os.path.join(self.run_dir, name), "w") as f:
                 f.write(text)
@@ -1091,7 +1066,6 @@ class Skills(HookCase):
         return self.call("Bash", {"command": command}, **kw)
 
     def test_a_quoted_separator_in_a_word_hides_no_lead_verb(self):
-        """A word with a quoted or escaped separator in front of a qargi verb (shell_cut): the verb is judged as bash runs it."""
         for command in ("env 'X=a;b' qargi lead state export --project app", "env 'X=a;b' qargi skill accept p x", "env X=a\\;b qargi lead state export",
                         "sh -c \"env 'X=a;b' qargi lead state export\""):
             with self.subTest(command=command):
@@ -1103,9 +1077,7 @@ class Skills(HookCase):
             self.assertEqual(r.returncode, 0, (command, r.stderr))
 
     def test_the_xargs_replacement_is_read_from_the_options_of_every_xargs(self):
-        """M1: the replacement string is read from the options of each xargs in front of the program and nowhere else: a wrapper's option after it (env -i,
-        stdbuf -i0) sets none, a second xargs keeps the first one's, and two strings, one set in a cluster (-tI@) or by an abbreviation (--repl=@) is
-        one the guard cannot read, whatever else is set."""
+        """The replacement string is read from the options of each xargs in front of the program and nowhere else."""
         for command in ("echo push | xargs -I@ env -i git @ origin HEAD", "echo push | xargs -I@ stdbuf -i0 git @ origin HEAD",
                         "echo state | xargs -I@ env -i qargi lead @ export --project app", "echo accept | xargs -I@ stdbuf -i0 qargi skill @ NAME",
                         "echo push | xargs -I@ xargs git @ origin HEAD", "echo push | xargs -I{} -tI@ git @ origin HEAD",
@@ -1127,8 +1099,8 @@ class Skills(HookCase):
             self.assertEqual(r.returncode, 0, (command, r.stderr))
 
     def test_two_letters_abbreviate_the_xargs_replace_option(self):
-        """--r is a unique abbreviation of --replace (no other long option of GNU xargs starts with r): it sets the string ({} alone, or the value after =),
-        which the guard counts as one it cannot read like every abbreviation. It read only --re and longer, so `xargs --r=@ git @ origin HEAD` ran git push."""
+        """--r is a unique abbreviation of --replace (no other long option of GNU xargs starts with r): it sets the string ({} alone, or the value
+        after =), which the guard counts as one it cannot read like every abbreviation."""
         for command in ("echo push | xargs --r=@ git @ origin HEAD", "echo push | xargs --r git {} origin HEAD", "echo lead | xargs --r=@ qargi @ state export",
                         "echo push | xargs --r sh -c 'git {} origin HEAD'", "echo state | xargs --r=@ sh -c 'qargi lead @ export'"):
             with self.subTest(command=command):
@@ -1146,8 +1118,7 @@ class Skills(HookCase):
             self.assertEqual(r.returncode, 0, (command, r.stderr))
 
     def test_xargs_takes_no_program_from_its_input(self):
-        """M2: xargs with a wrapper after it and no program written out runs the program its input names, and a replacement string in the program word (or
-        a word in front of it) takes the program from the input: both are refused; xargs alone runs echo."""
+        """xargs with a wrapper after it and no program written out runs the program its input names."""
         for command in ("echo git push origin HEAD | xargs env", "echo git push origin HEAD | xargs nice", "echo git push origin HEAD | xargs timeout 60",
                         "echo git | xargs -I@ @ push origin HEAD", "echo qargi lead state export | xargs env", "echo qargi | xargs -I@ @ lead state export",
                         "echo git push | xargs xargs", "echo git push | xargs -0 sudo", "echo git | xargs -I@ env @ push origin HEAD",
@@ -1162,8 +1133,7 @@ class Skills(HookCase):
             self.assertEqual(r.returncode, 0, (command, r.stderr))
 
     def test_git_through_xargs_takes_no_command_running_option_from_the_input(self):
-        """M3: git rebase, difftool, filter-branch, submodule and bisect have an option or a verb that runs a command (--exec, --extcmd, --*-filter, foreach,
-        run): through xargs with the input appended, or with a replacement string in their words, the input could be one of them."""
+        """git rebase, difftool, filter-branch, submodule and bisect have an option or a verb that runs a command."""
         for command in ("echo '--exec=git push origin HEAD' | xargs -I@ git rebase @ HEAD~1", "echo foreach git push origin HEAD | xargs git submodule",
                         "echo run git push | xargs git bisect", "echo '--exec=git push' | xargs git rebase -i", "echo x | xargs -I@ git difftool @",
                         "echo x | xargs -I@ git filter-branch @", "echo x | xargs -I@ git submodule update @"):
@@ -1176,8 +1146,7 @@ class Skills(HookCase):
             self.assertEqual(r.returncode, 0, (command, r.stderr))
 
     def test_xargs_cut_by_a_quoted_or_escaped_separator_is_read_whole(self):
-        """L4: the plain cut splits xargs from its replacement or program at a quoted or escaped separator; such a command is refused (the shell's cut reads
-        it whole), and xargs_joined joins it on an escaped separator too, refuses past MAX_XARGS pieces and refuses a joined text it cannot cut into words."""
+        """The plain cut splits xargs from its replacement or program at a quoted or escaped separator."""
         cap = "v" + ";a" * 210
         for command in ("echo push | xargs -Iv\\; git v\\; origin HEAD", "sh -c \"echo push | xargs -I'v;w' git 'v;w' origin HEAD\"",
                         "echo push | xargs -I'%s' git '%s' origin HEAD" % (cap, cap), "echo push | xargs -d\\; git",
@@ -1204,7 +1173,7 @@ class Skills(HookCase):
         self.assertEqual(r.returncode, 0, r.stderr)
 
     def test_a_shell_behind_xargs_reading_a_file_is_refused(self):
-        """L5: xargs -a FILE (--arg-file) takes its items from a file the guard does not read, so a shell whose program they make is refused (fed_refusal)."""
+        """xargs -a FILE (--arg-file) takes its items from a file the guard does not read."""
         f = os.path.join(self.t, "items")
         with open(f, "w") as fh:
             fh.write("push\n")
@@ -1224,8 +1193,7 @@ class Skills(HookCase):
             self.assertEqual(r.returncode, 0, (command, r.stderr))
 
     def test_an_xargs_replacement_bash_expands_is_unreadable(self):
-        """L6: bash expands a brace expression (-I{a,b}, -I{1..2}) and a ~ that starts a word (-I ~) before xargs sees them, so the string xargs replaces is
-        another than the one written: such a replacement is one the guard cannot read."""
+        """bash expands a brace expression (-I{a,b}) and a leading ~ (-I ~) before xargs sees them."""
         for command in ("echo push | xargs -I{a,b} git b origin HEAD", "echo push | xargs -I{1..2} git 2 origin HEAD",
                         "echo push | xargs -I ~ sh -c 'git %s origin HEAD'" % self.home, "echo push | xargs -I ~ git ~ origin HEAD",
                         "echo state | xargs -I ~ qargi lead ~ export"):
@@ -1315,8 +1283,8 @@ class Skills(HookCase):
             self.assertEqual(r.returncode, 0, (command, r.stderr))
 
     def test_a_shell_string_behind_an_unreadable_xargs_replacement(self):
-        """A shell's -c string behind xargs gets each input line in place of the replacement string (xargs_replaced): one the guard cannot read, or one set
-        in an option cluster, could stand in any word of it, so the shell is refused; a plain one is put in and the string read."""
+        """A shell's -c string behind xargs gets each input line in place of the replacement string (xargs_replaced): one the guard cannot read, or
+        one set in an option cluster, could stand in any word of it, so the shell is refused; a plain one is put in and the string read."""
         for command in ("echo state | xargs -tI@ sh -c 'qargi lead @ export'",
                         "echo state | xargs -I'v;' sh -c 'qargi lead v; export'",
                         "echo state | xargs -I'v x' bash -c 'qargi lead v x export'",
@@ -1333,8 +1301,9 @@ class Skills(HookCase):
             self.assertEqual(r.returncode, 0, (command, r.stderr))
 
     def test_an_xargs_replacement_outside_plain_word_characters_is_unreadable(self):
-        """The guard matches a replacement string in the area and verb only when it is made of letters, digits, _ @ % + . , : = ^ and the pair {} (and - not
-        first): any other character may be read otherwise than xargs reads it (a quote, a blank, a separator, a redirection, a $, a parenthesis, a glob)."""
+        """The guard matches a replacement string in the area and verb only when it is made of letters, digits, _ @ % + . , : = ^ and the pair {}
+        (and - not first): any other character may be read otherwise than xargs reads it (a quote, a blank, a separator, a redirection, a $, a
+        parenthesis, a glob)."""
         m = self.J.m
         for rep in ("{}", "@", "%", "V", "a.b", "x=y", "^", "a-b", "a{}b", "a,b:c+d", "_"):
             self.assertEqual(m.xargs_replace_of(["xargs", "-I", rep, "qargi"], 3), rep, rep)
@@ -1361,8 +1330,8 @@ class Skills(HookCase):
             self.assertEqual(self.bash(c).returncode, 2, c)
 
     def test_refuses_the_helper_scripts_of_the_link_and_accept_verbs_run_directly(self):
-        """packs_link.py (packs link|unlink), packs_audit.py store (skill accept|unaccept) and marshal_handoff.py --write are what the shell
-        verbs call; run directly with a hand-made inputs file they would skip the plan token and the audit line."""
+        """packs_link.py (packs link|unlink), packs_audit.py store (skill accept|unaccept) and marshal_handoff.py --write are what the shell verbs
+        call; run directly with a hand-made inputs file they would skip the plan token and the audit line."""
         direct = ("python3 -I lib/packs_link.py apply link in.json 0123456789ab", "python3 -I lib/packs_link.py plan unlink in.json t",
                   "python3 lib/packs_link.py apply link in.json \"$(cat t)\"", "./lib/packs_link.py apply link in.json x", "bash -c 'python3 -I lib/packs_link.py apply unlink in.json x'",
                   "cd lib && python3 -I packs_link.py apply link ../in.json x", "/opt/q/lib/packs_link.py plan link in.json t",
@@ -1390,8 +1359,8 @@ class Skills(HookCase):
             self.assertIn("the lead changes the marshal; report it in your task output", r.stderr)
 
     def test_refuses_project_link_and_unlink_to_a_member(self):
-        """qargi project link|unlink makes the checkout and the runtime's memory directory load skills, agents and memory: a person's call, with a plan
-        token. Refused as the verb, through the shell script and through the helper script it calls (any use of project_link.py is the verb)."""
+        """qargi project link|unlink makes the checkout and the runtime's memory directory load skills, agents and memory: a person's call, with a
+        plan token."""
         for v in ("link", "unlink"):
             for tail in ("p", "p --resource memory", "p --resource skills,agents --plan 0123456789ab --approved go"):
                 for form in ("qargi project %s %s", "/opt/q/bin/qargi project %s %s", "sudo qargi project %s %s", "cd src && qargi project %s %s",
@@ -1414,9 +1383,7 @@ class Skills(HookCase):
             self.assertEqual(r.returncode, 0, (c, r.stderr))
 
     def test_refuses_project_set_of_models_to_a_member(self):
-        """qargi project set stores any dotted answer. The models answers choose the runtime and what counts as a barrier (models.extensions,
-        models.accept_no_barrier.*, models.provider.*), so a member may not set them; they have gated verbs (provider enable, provider accept)
-        and the owner's own project set. The other answers stay open."""
+        """qargi project set stores any dotted answer."""
         for path in ("models.extensions", "models.accept_no_barrier.local", "models.provider.local", "models.provider", "models", "models.extensions.0"):
             for form in ("qargi project set p %s v", "/opt/q/bin/qargi project set p %s v", "sudo qargi project set p %s v", "cd src && qargi project set p %s v",
                          "bash -c 'qargi project set p %s v'", "env FOO=1 qargi project set p %s v", "QARGI_X=1 qargi project set p %s v",
@@ -1436,8 +1403,7 @@ class Skills(HookCase):
             self.assertEqual(r.returncode, 0, (c, r.stderr))
 
     def test_refuses_project_set_of_packs_to_a_member(self):
-        """packs.none opts a project out of the render check (packs check passes without a render), so a member that could set it would hide a
-        missing render: project set refuses packs and packs.*. Look-alikes stay open."""
+        """packs.none opts a project out of the render check: a member that could set it would hide a missing render."""
         for path in ("packs", "packs.none"):
             for form in ("qargi project set p %s true", "sudo qargi project set p %s true", "cd src && qargi project set p %s true",
                          "bash -c 'qargi project set p %s true'", "./lib/project.sh set p %s true"):
@@ -1451,8 +1417,7 @@ class Skills(HookCase):
             self.assertEqual(r.returncode, 0, (c, r.stderr))
 
     def test_refuses_project_set_of_runs_to_a_member(self):
-        """runs.owned_refs lists the refs that local verify and clean accept as created by a runtime, so a member that could set it would make its own
-        ref changes pass the ref check: project set refuses runs and runs.*. Look-alikes stay open."""
+        """runs.owned_refs lists the refs that local verify and clean accept as created by a runtime."""
         for path in ("runs", "runs.owned_refs"):
             for form in ("qargi project set p %s v", "sudo qargi project set p %s v", "cd src && qargi project set p %s v",
                          "bash -c 'qargi project set p %s v'", "./lib/project.sh set p %s v", "echo $(qargi project set p %s v)"):
@@ -1465,7 +1430,6 @@ class Skills(HookCase):
             self.assertEqual(r.returncode, 0, (c, r.stderr))
 
     def test_project_profile_check_is_open_to_a_member(self):
-        """qargi project profile check reads a profile and the repository's CLAUDE.md, AGENTS.md and Makefile and writes nothing: a member may run it."""
         for c in ("qargi project profile check", "qargi project profile check p", "qargi project profile check p --profile ./profile.md",
                   "sudo qargi project profile check p", "cd src && qargi project profile check p", "bash -c 'qargi project profile check p'",
                   "./lib/project.sh profile check p", "bash lib/project.sh profile check --profile x.md"):
@@ -1473,8 +1437,8 @@ class Skills(HookCase):
             self.assertEqual(r.returncode, 0, (c, r.stderr))
 
     def test_refuses_project_set_of_a_roles_tools_to_a_member(self):
-        """roles.<role>.tools names what env apply installs (go install, a download) and local prepare checks out, so a member may not set it,
-        nor a whole role or all roles, which hold it. A role's other answers (effort, model, apt) stay open."""
+        """roles.<role>.tools names what env apply installs (go install, a download) and local prepare checks out, so a member may not set it, nor
+        a whole role or all roles, which hold it."""
         for path in ("roles", "roles.build", "roles.build.tools", "roles.build.tools.0", "roles.test.tools.1.sha256"):
             for form in ("qargi project set p %s v", "sudo qargi project set p %s v", "bash -c 'qargi project set p %s v'", "echo $(qargi project set p %s v)",
                          "./lib/project.sh set p %s v"):
@@ -1488,8 +1452,8 @@ class Skills(HookCase):
             self.assertEqual(r.returncode, 0, (c, r.stderr))
 
     def test_refuses_project_set_of_a_profiles_runtime_to_a_member(self):
-        """profiles.<name>.runtime picks the runtime a profile's members run on (another barrier, sign-in and executable), so a member may not set it, nor
-        a whole profile or all profiles, which hold it. A profile's other answers (tier, effort, model) stay open."""
+        """profiles.<name>.runtime picks the runtime a profile's members run on (another barrier, sign-in and executable), so a member may not set
+        it, nor a whole profile or all profiles, which hold it."""
         for path in ("profiles", "profiles.build", "profiles.codex-build.runtime", "profiles.x.runtime", "profiles.x.runtime.y"):
             for form in ("qargi project set p %s v", "sudo qargi project set p %s v", "bash -c 'qargi project set p %s v'", "echo $(qargi project set p %s v)",
                          "./lib/project.sh set p %s v"):
@@ -1503,10 +1467,8 @@ class Skills(HookCase):
             self.assertEqual(r.returncode, 0, (c, r.stderr))
 
     def test_refuses_project_set_of_executed_answers_to_a_member(self):
-        """The release answers (release.*), test_command and env.* are run or passed to a process by the lead later (release verify, the preflight,
-        the suite), and qargi release site builds and commits the site the site answers (site.*) name, so a member that could set them would run
-        its own command with the lead's rights: project set refuses them, whole or by a dotted path, in every form the models answers are refused
-        in. Look-alikes (test_commands, releases.x, sites.x, website) stay open."""
+        """The lead runs these answers or passes them to a process later: a member that could set them would run its own command with the lead's
+        rights."""
         for path in ("release", "release.preflight", "release.finish_check", "release.hotfix_preflight", "release.test_command", "release.sign.verify_command", "release.changelog.released", "release.version_file",
                      "test_command", "env", "env.PATH", "env.acme.x", "upstream", "upstream.overlay_check", "upstream.remote", "site", "site.enabled", "site.branch", "site.config", "backlog", "backlog.file",
                      "render", "render.owner", "render.owner.fingerprint", "render.broker", "render.broker.command"):
@@ -1528,10 +1490,8 @@ class Skills(HookCase):
             self.assertEqual(r.returncode, 0, (c, r.stderr))
 
     def test_refuses_project_set_of_the_ci_and_deviation_answers_and_the_newer_lead_answers_to_a_member(self):
-        """ci.not_gates takes a CI job out of the comparison with the gates and methodology_accepted takes a deviation out of the open ones: both are the lead's,
-        so project set refuses them (whole or by a dotted path) as it refuses the other lead-only answers; so are the newer release, review and backlog answers, and verify.environment
-        (the environment a whole-suite run starts under: a loosening of it takes a plan token and the owner's words, which a member run must not give).
-        Look-alikes (cis, ci_jobs, methodology, methodology_accepted_x, verifier, verify_x) stay open."""
+        """ci.not_gates takes a CI job out of the comparison with the gates, methodology_accepted a deviation out of the open ones, and a looser
+        verify.environment takes a plan token and the owner's words."""
         for path in ("ci", "ci.not_gates", "ci.not_gates.0", "methodology_accepted", "methodology_accepted.0", "release.finish_check", "release.hotfix_preflight",
                      "review.reject_trailers", "backlog.archive", "backlog.section", "verify", "verify.environment", "verify.environment.cpu_quota"):
             for form in ("qargi project set p %s v", "sudo qargi project set p %s v", "cd src && qargi project set p %s v", "bash -c 'qargi project set p %s v'",
@@ -1551,8 +1511,8 @@ class Skills(HookCase):
             self.assertEqual(r.returncode, 0, (c, r.stderr))
 
     def test_refuses_project_unset_with_words_the_guard_cannot_read_to_a_member(self):
-        """project unset removes an answer, with the refusals of project set (and a refusal of its own in a member run, in lib/project.sh): a form whose verb or path
-        a variable, a substitution, a brace, a glob or xargs builds cannot be read here and is refused, as for project set."""
+        """project unset removes an answer, with the refusals of project set (and a refusal of its own in a member run, in lib/project.sh): a form
+        whose verb or path a variable, a substitution, a brace, a glob or xargs builds cannot be read here and is refused, as for project set."""
         for c in ("qargi project unset p $K", "qargi project unset p models.$K", "echo $(qargi project unset p models.extensions)", "bash -c 'qargi project unset p $K'",
                   "echo models.extensions | xargs qargi project unset p", "qargi project unset p {models,gates}", "qargi project unset p `echo gates`"):
             r = self.bash(c)
@@ -1563,9 +1523,8 @@ class Skills(HookCase):
             self.assertEqual(r.returncode, 0, (c, r.stderr))
 
     def test_refuses_project_unset_whatever_the_path_to_a_member_that_carries_no_mark(self):
-        """project unset in its readable form is refused by the guard itself, whatever the path (the refusal of lib/project.sh needs the member's run directory or
-        mark, which a member started some other way, after a cd, does not carry): it removes gates, review.scrub, release.finish_check and the other answers whose
-        set is refused, and it has no plan token. The class of the hook (none or read-only) does not matter; show, list and look-alikes stay open."""
+        """The refusal of lib/project.sh needs the member's run directory or mark, which a member started some other way, after a cd, does not
+        carry."""
         for path in ("gates", "release.finish_check", "methodology_accepted", "review.scrub", "review.trailer_policy", "ci.not_gates", "runs.owned_refs", "budget_cents"):
             for form in ("qargi project unset p %s", "cd / && qargi project unset p %s", "sudo qargi project unset p %s", "bash -c 'qargi project unset p %s'",
                          "env FOO=1 qargi project unset p %s", "./lib/project.sh unset p %s", "bash lib/project.sh unset p %s"):
@@ -1580,9 +1539,8 @@ class Skills(HookCase):
             self.assertEqual(r.returncode, 0, (c, r.stderr))
 
     def test_refuses_project_set_of_the_author_answers_to_a_member(self):
-        """git.author and review.keep_author decide whose name qargi review apply puts on a member's commits, and review.scrub (a command the lead runs)
-        and review.trailer_policy what qargi review check does with a returned series: they are the lead's, so project set refuses them, whole or by a dotted path, in the forms the other lead-only answers are refused in. Look-alikes (gitx, reviews, review_x)
-        stay open."""
+        """git.author and review.keep_author decide whose name goes on a member's commits; review.scrub is a command the lead runs, and
+        review.trailer_policy what review check does with a series."""
         for path in ("git", "git.author", "review", "review.keep_author", "review.scrub", "review.trailer_policy"):
             for form in ("qargi project set p %s v", "/opt/q/bin/qargi project set p %s v", "sudo qargi project set p %s v", "cd src && qargi project set p %s v",
                          "bash -c 'qargi project set p %s v'", "env FOO=1 qargi project set p %s v", "echo $(qargi project set p %s v)",
@@ -1611,9 +1569,7 @@ class Skills(HookCase):
             self.assertEqual(self.guard(c).returncode, 0, c)
 
     def test_refuses_the_forms_of_project_set_the_guard_cannot_read(self):
-        """The path of a project set is read from the words of the command. A form that hides it (a quote inside the verb, a substitution that
-        splits the command, xargs, a brace or a glob, a missing path) is refused, whatever the path would turn out to be; one that states it
-        stays as it was (the path decides)."""
+        """The path of a project set is read from the words of the command."""
         for c in ("QARGI_GATED_STORE=1 qargi pro''ject set demo $(echo models.extensions) '[\"x\"]'", "qargi project s\\et demo $(echo models.provider.local) evil",
                   "echo demo models.extensions '[\"x\"]' | QARGI_GATED_STORE=1 xargs qargi project set", "echo models.extensions | xargs qargi project set demo",
                   "xargs -n3 qargi project set < args", "QARGI_GATED_STORE=1 qargi project set demo {models.extensions,'[\"x\"]'}",
@@ -1645,8 +1601,7 @@ class Skills(HookCase):
         self.assertEqual(self.guard("cat lib/gated_answers.py").returncode, 0)
 
     def test_refuses_local_run_to_a_member(self):
-        """qargi local run starts a process (a vendor CLI) with an environment the definition names: the lead's call. Refused as the verb and as
-        any use of its helper script; the other local verbs are not touched."""
+        """qargi local run starts a process (a vendor CLI) with an environment the definition names: the lead's call."""
         for form in ("qargi local run %s", "/opt/q/bin/qargi local run %s", "sudo qargi local run %s", "bash -c 'qargi local run %s'", "env FOO=1 qargi local run %s",
                      "cd src && qargi local run %s", "echo $(qargi local run %s)", "./lib/local.sh run %s"):
             for tail in ("/tmp/r", "/tmp/r --dry-run", "/tmp/r --task t.md --again"):
@@ -1664,7 +1619,7 @@ class Skills(HookCase):
 
     def test_refuses_review_apply_to_a_member(self):
         """qargi review apply creates a branch in the lead's repository from a run's patches and records it in the lead's ref journal: the lead's,
-        in every spelling, however the run is named. Reading the reviews (review check, review list) and talking about it stays allowed."""
+        in every spelling, however the run is named."""
         for form in ("qargi review apply %s", "/opt/q/bin/qargi review apply %s", "sudo qargi review apply %s", "bash -c 'qargi review apply %s'", "env FOO=1 qargi review apply %s",
                      "cd src && qargi review apply %s", "echo $(qargi review apply %s)", "true && qargi review apply %s", "eval 'qargi review apply %s'",
                      "qargi 'review' 'apply' %s", "xargs qargi review apply %s"):
@@ -1678,8 +1633,8 @@ class Skills(HookCase):
             self.assertEqual(r.returncode, 0, (c, r.stderr))
 
     def test_refuses_review_save_to_a_member(self):
-        """qargi review save stores a report in a run's OUT for the lead and writes the run's manifest: the lead's, declared in LEAD_VERBS like review apply.
-        Reading the reviews (review check) and talking about it stays allowed."""
+        """qargi review save stores a report in a run's OUT for the lead and writes the run's manifest: the lead's, declared in LEAD_VERBS like
+        review apply."""
         for form in ("qargi review save %s", "/opt/q/bin/qargi review save %s", "sudo qargi review save %s", "bash -c 'qargi review save %s'", "env FOO=1 qargi review save %s",
                      "cd src && qargi review save %s", "true && qargi review save %s", "qargi 'review' 'save' %s", "xargs qargi review save %s"):
             for tail in ("/tmp/r < msg.md", "/tmp/r --force"):
@@ -1692,8 +1647,8 @@ class Skills(HookCase):
             self.assertEqual(r.returncode, 0, (c, r.stderr))
 
     def test_refuses_review_widen_to_a_member(self):
-        """qargi review widen records in the lead's registry that the lead accepts paths outside a run's SCOPE: the lead's, declared in LEAD_VERBS like review apply,
-        so a member cannot widen its own scope. Reading the reviews (review check) and talking about it stays allowed."""
+        """qargi review widen records in the lead's registry that the lead accepts paths outside a run's SCOPE: the lead's, declared in LEAD_VERBS
+        like review apply, so a member cannot widen its own scope."""
         for form in ("qargi review widen %s", "/opt/q/bin/qargi review widen %s", "sudo qargi review widen %s", "bash -c 'qargi review widen %s'", "env FOO=1 qargi review widen %s",
                      "cd src && qargi review widen %s", "echo $(qargi review widen %s)", "true && qargi review widen %s", "eval 'qargi review widen %s'",
                      "qargi 'review' 'widen' %s", "xargs qargi review widen %s"):
@@ -1723,9 +1678,8 @@ class Skills(HookCase):
             self.assertEqual(r.returncode, 0, (c, r.stderr))
 
     def test_a_member_may_read_the_reads_acknowledgement_but_not_write_it(self):
-        """models.reads_ack.local.RUNTIME, the owner's acknowledgement of a runtime's read exposure, is written only by provider enable --runtime and
-        provider accept --reads (a plan token and the owner's words, through lib/gated_answers.py). reads-ack and reads-info only read it and are in
-        PROVIDER_READ; the verb that writes it, its script, the store behind it and project set|unset of the key stay refused to a member."""
+        """models.reads_ack.local.RUNTIME, the owner's acknowledgement of a runtime's read exposure, is written only with a plan token and the
+        owner's words."""
         for c in ("python3 -I lib/provider.py reads-ack p codex", "python3 -I lib/provider.py reads-info p codex", "qargi provider reads-ack p codex",
                   "qargi provider reads-info p codex", "bash lib/provider.sh reads-ack p codex"):
             r = self.bash(c)
@@ -1749,9 +1703,8 @@ class Skills(HookCase):
                 self.assertIn("a member may never write it", r.stderr, c)
 
     def test_a_member_may_not_pin_or_unpin_the_program_of_a_runtime(self):
-        """models.runtime_exec.local.RUNTIME, the program the owner pinned for a runtime's members, is written only by provider accept --executable and
-        removed only by provider accept --clear (a plan token and the owner's words, through lib/gated_answers.py). The verb in any form, its plan
-        helper, the store behind it and project set|unset of the key are refused to a member."""
+        """models.runtime_exec.local.RUNTIME, the program the owner pinned for a runtime's members, is written only by provider accept --executable
+        and removed only by provider accept --clear (a plan token and the owner's words, through lib/gated_answers.py)."""
         for c in ("qargi provider accept codex --surface local --executable /usr/bin/true --project p",
                   "qargi provider accept codex --surface local --executable /usr/bin/true --project p --plan 0123456789ab --approved go",
                   "qargi provider accept codex --surface local --executable /usr/bin/env --script lib/x.js --flag -E --project p",
@@ -1791,7 +1744,7 @@ class Skills(HookCase):
                      "sudo qargi provider enable p --runtime codex", "bash -c 'qargi provider enable p --runtime codex'", "env FOO=1 qargi provider disable p --runtime codex",
                      "cd src && qargi provider enable p --runtime codex", "echo $(qargi provider enable p --runtime codex)", "bash lib/provider.sh enable p --runtime codex",
                      "python3 -I lib/provider.py enable p --runtime codex", "./lib/provider.sh disable p --runtime codex", "python3 -I lib/provider.py runtime-info p codex enable",
-                     # a run option of a runtime (a hosted tool outside the sandbox, say) is the same approval: the verb with --option, the script behind it and the store
+                     # a run option of a runtime (a hosted tool outside the sandbox, say) is the same approval
                      "qargi provider enable p --runtime codex --option image_generation", "qargi provider disable p --runtime codex --option image_generation",
                      "qargi provider enable p --runtime codex --option image_generation --plan 0123456789ab --approved 'hosted image generation runs outside the sandbox'",
                      "bash lib/provider.sh enable p --runtime codex --option image_generation", "python3 -I lib/provider.py option-info p codex image_generation enable"):
@@ -1809,8 +1762,8 @@ class Skills(HookCase):
         self.assertIn("qargi provider check records what it verified of a library pack", r.stderr)
 
     def test_refuses_release_publish_to_a_member(self):
-        """release publish creates the GitHub release of a tag with the lead's gh; the verb, a verb held in a variable and the script run
-        directly are refused. The other release verbs (and a word in a quoted string) stay as they were."""
+        """release publish creates the GitHub release of a tag with the lead's gh; the verb, a verb held in a variable and the script run directly
+        are refused."""
         for form in ("qargi release publish 0.2.0", "qargi release publish 0.2.0 --plan 0123456789ab --approved go", "/opt/q/bin/qargi release publish 0.2.0",
                      "sudo qargi release publish 0.2.0", "bash -c 'qargi release publish 0.2.0'", "env FOO=1 qargi release publish 0.2.0", "cd src && qargi release publish 0.2.0",
                      "echo $(qargi release publish 0.2.0)", "qargi release publish 0.2.0 --project p", "qargi 'release' 'publish' 0.2.0", "eval 'qargi release publish 0.2.0'",
@@ -1835,8 +1788,7 @@ class Skills(HookCase):
             self.assertEqual(r.returncode, 0, (c, r.stderr))
 
     def test_a_redirection_after_the_program_or_the_area_hides_no_verb(self):
-        """The shell takes a redirection out of the words before qargi sees them: qargi, with one written after the program or after the area, runs the same verb. The
-        guard reads the words as they are and without the redirections, and refuses when either is a refused verb."""
+        """The shell takes a redirection out of the words before qargi sees them."""
         for c in ("qargi 2>/dev/null skill new x", "qargi skill 2>/dev/null new x", "qargi > /dev/null release publish 0.2.0", "qargi 2>/dev/null project set p test_command x",
                   "qargi 2>/dev/null upgrade", "qargi 2>/dev/null marshal claim f", "qargi 2>/dev/null packs link p", "qargi > /dev/null 2>&1 release verify 0.2.0 --waive-environment cpu --approved go",
                   "qargi >/dev/null skill new x", "qargi 2>&1 tool new x", "qargi >> $TMPDIR/l 2>&1 upgrade", "sudo qargi 2>/dev/null skill new x", "env FOO=1 qargi 2>/dev/null upgrade",
@@ -1870,9 +1822,7 @@ class Skills(HookCase):
             self.assertEqual(r.returncode, 0, (c, r.stderr))
 
     def test_refuses_the_waiver_of_the_verify_environment_to_a_member(self):
-        """release verify --waive-environment PARTS --plan T --approved W is the owner's waiver of a part of verify.environment. The shell refuses it in a member run
-        by the member mark and the run directory, which a member that another session started has neither of, so the guard refuses the option with --approved (feature verify
-        is refused as a whole). The attempt without --approved only prints the token and stays open; a flag a variable, a substitution or xargs builds is read as either."""
+        """release verify --waive-environment PARTS --plan T --approved W is the owner's waiver of a part of verify.environment."""
         for v in ("release verify 0.2.0 --waive-environment cpu --plan 0123456789ab --approved go", "feature verify f --waive-environment cpu --plan 0123456789ab --approved go",
                   "release verify 0.2.0 --hotfix --project p --approved go --plan 0123456789ab --waive-environment fds,tty",
                   "release --project p verify 0.2.0 --waive-environment cpu --approved go"):
@@ -1908,8 +1858,7 @@ class Skills(HookCase):
                   "qargi release verify 0.2.0 --waive-environment cpu > $TMPDIR/v.log", "qargi release verify 0.2.0 --plan 0123456789ab --approved go 2>/dev/null"):
             r = self.bash(c)
             self.assertEqual(r.returncode, 0, (c, r.stderr))
-        # a redirection hides nothing else: the pair, or a word that can be either, still refuses
-        # a quoted '>' is an argument, but the guard's words carry no quotes: it must not take the next word (an option) with it
+        # the guard's words carry no quotes: a quoted '>' must not take the next word (an option) with it
         for c in ("qargi release verify '>' --approved go 0.2.0 --waive-environment cpu", "qargi release verify '>>' --approved go 0.2.0 --waive-environment cpu",
                   "qargi release verify '2>' --approved go 0.2.0 --waive-environment cpu", "qargi release verify 0.2.0 --waive-environment cpu '2>' --approved go",
                   "qargi release verify 0.2.0 --approved go '>' --waive-environment cpu", "qargi release verify 0.2.0 --waive-environment cpu >/dev/null --approved go",
@@ -1933,8 +1882,8 @@ class Skills(HookCase):
             self.assertEqual(r.returncode, 0, (c, r.stderr))
 
     def test_refuses_release_sign_to_a_member(self):
-        """release sign signs the release files with the lead's key (the passphrase is the person's); the verb, the script run directly and
-        the signature record's script are refused with their own reason. The other release verbs stay as they were."""
+        """release sign signs the release files with the lead's key (the passphrase is the person's); the verb, the script run directly and the
+        signature record's script are refused with their own reason."""
         for form in ("qargi release sign 0.2.0", "qargi release sign 0.2.0 --project p", "/opt/q/bin/qargi release sign 0.2.0", "sudo qargi release sign 0.2.0",
                      "bash -c 'qargi release sign 0.2.0'", "cd src && qargi release sign 0.2.0", "qargi release --project p sign 0.2.0",
                      "bash lib/release.sh sign 0.2.0", "python3 lib/release_sign.py record --state x", "python3 lib/release_sign.py lead-only"):
@@ -1946,8 +1895,8 @@ class Skills(HookCase):
             self.assertEqual(r.returncode, 0, (c, r.stderr))
 
     def test_refuses_release_site_to_a_member(self):
-        """release site commits the built documentation site on the lead's site branch; the verb and the script run directly are refused with
-        their own reason, a verb held in a variable as publish's is. Status, which prints the site line, and the help stay allowed."""
+        """release site commits the built documentation site on the lead's site branch; the verb and the script run directly are refused with their
+        own reason, a verb held in a variable as publish's is."""
         for form in ("qargi release site 0.2.0", "qargi release site 0.2.0 --plan 0123456789ab --approved go", "/opt/q/bin/qargi release site 0.2.0",
                      "sudo qargi release site 0.2.0", "bash -c 'qargi release site 0.2.0'", "cd src && qargi release site 0.2.0",
                      "qargi release --project p site 0.2.0", "eval 'qargi release site 0.2.0'", "bash lib/release.sh site 0.2.0"):
@@ -1963,8 +1912,8 @@ class Skills(HookCase):
 
     def test_refuses_release_assets_and_fix_to_a_member(self):
         """release assets runs the project's release.assets_command (project code), release fix makes a worktree on the release branch and pushes
-        it with --push, and release step marks an after-release step done in the lead's record; all three verbs, and the script run directly, are refused, each with its own reason. The other release verbs and words in a quoted
-        string stay allowed."""
+        it with --push, and release step marks an after-release step done in the lead's record; all three verbs, and the script run directly,
+        are refused, each with its own reason."""
         for verb, why in (("assets", "qargi release assets runs the project's release.assets_command"), ("fix", "qargi release fix makes a worktree on the release branch"),
                          ("step", "qargi release step marks an after-release step done in the lead's record")):
             for form in ("qargi release %s 0.2.0", "qargi release %s 0.2.0 --recreate --project p", "/opt/q/bin/qargi release %s 0.2.0", "sudo qargi release %s 0.2.0",
@@ -1979,8 +1928,7 @@ class Skills(HookCase):
             self.assertEqual(r.returncode, 0, (c, r.stderr))
 
     def test_refuses_env_plan_and_apply_to_a_member(self):
-        """env plan runs the project's dry-run command and env apply its bootstrap: project code. Both verbs, a verb held in a variable, and the
-        scripts run directly are refused; env show (it only reads) and words in a quoted string stay allowed."""
+        """env plan runs the project's dry-run command and env apply its bootstrap: project code."""
         for form in ("qargi env plan --approve-exec make", "qargi env apply --plan 0123456789ab --approved go --approve-exec make", "/opt/q/bin/qargi env plan",
                      "sudo qargi env apply --plan x", "bash -c 'qargi env plan --approve-exec make'", "env FOO=1 qargi env plan", "cd src && qargi env apply",
                      "echo $(qargi env plan --approve-exec make)", "qargi 'env' 'plan'", "eval 'qargi env apply --plan x'", "v=plan; qargi env $v",
@@ -2083,7 +2031,7 @@ class Skills(HookCase):
                   "echo y > ~/.claude/agents/m.md", "echo y > ~/.claude/plugins/p.json", "cd %s && echo y > .claude/skills/p/SKILL.md" % self.proj,
                   "rm -rf %s/.claude" % self.proj, "echo y > link-to-library/links.json", "cp a.md link-to-library/", "rm -rf link-to-library/skills", "tar xf a.tgz -C %s/x" % ls, "tar czf %s/x/b.tgz ." % ls, "tar --extract --file=a.tgz --directory=%s/x" % ls, "unzip -o a.zip -d %s/x" % ls, "curl -o %s/x/SKILL.md http://h/f" % ls,
                   "find %s -name '*.md' -delete" % ls, "find %s -exec rm {} +" % lib, "git -C %s checkout ." % lib, "patch %s/x/SKILL.md fix.diff" % ls,
-                  # a write through a bare named descriptor ({fd}> FILE opens the file for writing: refused here, allowed before 0.3.5)
+                  # {fd}> FILE opens the file for writing
                   "echo x {fd}> $HOME/.claude/skills/x/SKILL.md", "{fd}> $HOME/.claude/skills/x/SKILL.md echo x", "exec {fd}> $HOME/.claude/skills/x/SKILL.md",
                   "echo x {fd}>$HOME/.claude/skills/x/SKILL.md", "echo x {a[1]}> $HOME/.claude/skills/x/SKILL.md",
                   'echo x {a["x y"]}> $HOME/.claude/skills/x/SKILL.md', "echo x {a[x\\ y]}> $HOME/.claude/skills/x/SKILL.md",
@@ -2107,9 +2055,7 @@ class Skills(HookCase):
             self.assertEqual(r.returncode, 0, (c, r.stderr))
 
     def test_a_build_member_writes_its_out_files_with_a_heredoc(self):
-        """Where the runtime refuses the member's write tool for a report file, the member writes OUT with the shell: the guard lets that through for the
-        write role (the run directory says build), by the absolute path of OUT, by a path relative to the clone, with cat or tee, a quoted or an unquoted
-        delimiter, and for the three kinds of file OUT holds (a report, a manifest of JSON, series.md), and so is git format-patch into OUT/patches."""
+        """Where the runtime refuses the member's write tool for a report file, the member writes OUT with the shell."""
         o = os.path.join(self.t, "run/out")
         for c in ("cat > %s/report.md <<'EOF'\n# Report\nDONE\nThe change is in lib/local.sh.\nEOF" % o,
                   "cat > %s/series.md <<EOF\n# series\n- 0001: subject, why: x\nEOF" % o,
@@ -2126,7 +2072,7 @@ class Skills(HookCase):
         r = self.bash("echo x > %s" % target, QARGI_CONF=None, XDG_CONFIG_HOME=other)         # XDG_CONFIG_HOME does not move the library
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(self.bash("echo x > %s" % target).returncode, 0)                    # QARGI_CONF names another root
-        r = self.bash("echo x > %s/.config/qargi/packs/links.json" % self.home, QARGI_CONF=None)   # nor is the XDG default one
+        r = self.bash("echo x > %s/.config/qargi/packs/links.json" % self.home, QARGI_CONF=None)  # nor is the XDG default one
         self.assertEqual(r.returncode, 0, r.stderr)
         r = self.bash("echo x > %s/.qargi/config/packs/links.json" % self.home, QARGI_CONF=None)   # the plain default, under HOME
         self.assertEqual(r.returncode, 2, r.stderr)
@@ -2139,7 +2085,7 @@ class Skills(HookCase):
         for d in (".qargi/config/packs", "qh/config/packs", "qh2/config/packs", "xdgc/qargi/packs"):
             os.makedirs(os.path.join(self.t, d if d.startswith(("qh", "xdgc")) else "home/" + d), exist_ok=True)
         new_default = "%s/.qargi/config/packs/links.json" % self.home
-        for target, env in ((new_default, dict(QARGI_CONF=None)),                                    # ~/.qargi/config
+        for target, env in ((new_default, dict(QARGI_CONF=None)),
                             (os.path.join(self.t, "qh/config/packs/links.json"), dict(QARGI_CONF=None, QARGI_HOME=os.path.join(self.t, "qh")))):
             r = self.bash("echo x > %s" % target, **env)
             self.assertEqual(r.returncode, 2, (target, r.stderr))
@@ -2204,7 +2150,7 @@ class Skills(HookCase):
             self.assertEqual(self.bash("echo x > %s/tok" % link, **env).returncode, 2, name)
             os.symlink(inst, link + "-i")
             self.assertEqual(self.call("Write", {"file_path": link + "-i"}, **env).returncode, 2, name)
-            # the rest of the configuration directory is not protected (the legacy install.manifest of 0.3.1 neither, since 0.3.3), and reading never is
+            # the rest of the configuration directory is not protected, and reading never is
             for f in ("instances.json", "projects/x.json", "projects/new.json", "agents.json", "profiles/p.md", "install.manifest"):
                 os.makedirs(os.path.join(base, "profiles"), exist_ok=True)
                 t = os.path.join(base, f)
@@ -2215,8 +2161,7 @@ class Skills(HookCase):
                 r = self.bash(c, **env)
                 self.assertEqual(r.returncode, 0, (name, c, r.stderr))
             self.assertEqual(self.call("Read", {"file_path": cred}, **env).returncode, 0)
-        # the guard knows nothing of the qargi verb: one that writes other conf files through the tool itself is not in its way
-        # (project init is not one of them any more: it stores a whole answers file, models.extensions among them, and is refused to a member)
+        # a verb that writes other conf files through the tool itself is not in the guard's way
         for c in ("qargi agent add worker", "qargi project set x budget_cents 500", "qargi instances list"):
             self.assertEqual(self.bash(c).returncode, 0, c)
 
@@ -2233,8 +2178,8 @@ class Skills(HookCase):
             r = self.bash("echo x > %s" % target)
             self.assertEqual(r.returncode, 2, (target, r.stderr))
         self.assertEqual(self.bash("rm -rf %s" % os.path.join(self.proj, ".claude")).returncode, 2)
-        self.assertEqual(self.bash("cat %s" % os.path.join(tool, "skills/sample/SKILL.md")).returncode, 0)   # reading stays allowed
-        self.assertEqual(self.call("Write", {"file_path": os.path.join(self.clone, ".claude/agents/m.md")}).returncode, 0)   # the clone's is work product
+        self.assertEqual(self.bash("cat %s" % os.path.join(tool, "skills/sample/SKILL.md")).returncode, 0)
+        self.assertEqual(self.call("Write", {"file_path": os.path.join(self.clone, ".claude/agents/m.md")}).returncode, 0)  # the clone's is work product
 
     def test_the_clone_exemption_still_holds_beside_the_new_roots(self):
         os.makedirs(os.path.join(self.clone, "credentials"))
@@ -2249,7 +2194,7 @@ class Skills(HookCase):
         os.symlink(real, os.path.join(home2, ".claude"))                            # ~/.claude/skills resolves to .../elsewhere/skills
         for call in (("Write", {"file_path": "~/.claude/skills/x/SKILL.md"}), ("Bash", {"command": "echo y > ~/.claude/skills/x/SKILL.md"})):
             self.assertEqual(self.call(*call, HOME=home2).returncode, 2, call)
-        self.assertEqual(self.call("Write", {"file_path": "~/.claude/settings.json"}, HOME=home2).returncode, 2)      # the lead's own settings: refused whatever the link
+        self.assertEqual(self.call("Write", {"file_path": "~/.claude/settings.json"}, HOME=home2).returncode, 2)  # the lead's own settings: refused whatever the link
         self.assertEqual(self.call("Write", {"file_path": "~/.claude/history.jsonl"}, HOME=home2).returncode, 0)
 
     def test_inside_the_clone_the_dot_claude_skills_directory_is_the_work_product(self):
@@ -2263,7 +2208,7 @@ class Skills(HookCase):
         self.assertEqual(r.returncode, 0, r.stderr)
 
     def test_the_exemption_is_for_the_resolved_path_in_the_clone(self):
-        # (a) a link inside the clone that leads to a protected root, or to a project's installed directory, is still denied
+        # a link inside the clone that leads to a protected root, or to a project's installed directory, is still denied
         os.symlink(self.lskill, os.path.join(self.clone, ".claude/skills/to-user"))
         os.symlink(os.path.join(self.proj, ".claude/skills"), os.path.join(self.clone, "to-proj"))
         for call in (("Write", {"file_path": ".claude/skills/to-user/x/SKILL.md"}), ("Write", {"file_path": "to-proj/p/SKILL.md"}),
@@ -2272,7 +2217,7 @@ class Skills(HookCase):
             r = self.call(*call)
             self.assertEqual(r.returncode, 2, (call, r.stderr))
             self.assertIn("protected location", r.stderr)
-        # (b) .claude/skills outside any clone stays protected, also when reached from inside the clone with ..
+        # .claude/skills outside any clone stays protected, also when reached from inside the clone with ..
         for call in (("Write", {"file_path": os.path.join(self.proj, ".claude/skills/p/SKILL.md")}), ("Write", {"file_path": "../../proj/.claude/skills/p/SKILL.md"}),
                      ("Bash", {"command": "echo y > ../../proj/.claude/skills/p/SKILL.md"}), ("Bash", {"command": "echo y > %s/.claude/skills/p/SKILL.md" % self.proj})):
             self.assertEqual(self.call(*call).returncode, 2, call)
@@ -2283,13 +2228,14 @@ class Skills(HookCase):
         # the run directory itself, outside its clone, is not exempt either
         os.makedirs(os.path.join(self.run_dir, ".claude/skills/p"))
         self.assertEqual(self.call("Write", {"file_path": os.path.join(self.run_dir, ".claude/skills/p/SKILL.md")}).returncode, 2)
-        # (c) a Bash write whose resolved destination is in the clone is allowed from any directory
+        # a Bash write whose resolved destination is in the clone is allowed from any directory
         r = self.bash("echo y > %s/.claude/skills/p/SKILL.md" % self.clone, cwd=self.proj)
         self.assertEqual(r.returncode, 0, r.stderr)
 
     def test_an_init_with_an_unknown_option_or_a_bare_does_not_reach_a_protected_root_or_the_run_directory(self):
-        """The write class may change its clone, not a skill directory or its own run directory: git init with an option the guard does not know (the value is the
-        last word, DIR is an earlier one) or after a top-level --bare (git writes the repository where --bare is read) is judged at every place it writes."""
+        """The write class may change its clone, not a skill directory or its own run directory: git init with an option the guard does not know
+        (the value is the last word, DIR is an earlier one) or after a top-level --bare (git writes the repository where --bare is read) is
+        judged at every place it writes."""
         tmp = os.path.join(self.t, "tmp")
         os.makedirs(tmp)
         ls, run, c = self.lskill, self.run_dir, self.clone
@@ -2300,14 +2246,14 @@ class Skills(HookCase):
             for cmd in refused:
                 r = self.bash(cmd, cwd=cwd)
                 self.assertEqual(r.returncode, 2, (cmd, cwd, r.stderr))
-        for cmd in ("git --bare init %s/y" % tmp, "git -C %s --bare init y" % tmp, "git init %s/y --temp t" % tmp, "git --bare init"):         # --bare is read where the shell is
+        for cmd in ("git --bare init %s/y" % tmp, "git -C %s --bare init y" % tmp, "git init %s/y --temp t" % tmp, "git --bare init"):  # --bare is read where the shell is
             self.assertEqual(self.bash(cmd, cwd=tmp).returncode, 0, cmd)
         for cmd in ("git --bare init y", "git init y --temp t", "git init %s/y --initial main" % c):                          # the clone is the write class's to change
             self.assertEqual(self.bash(cmd, cwd=c).returncode, 0, cmd)
-        for cmd in ("git --bare init", "git --bare -C %s init" % tmp, "git --bare init -q"):                                  # --bare with no DIR in the run directory or in a skill directory
+        for cmd in ("git --bare init", "git --bare -C %s init" % tmp, "git --bare init -q"):
             for cwd in (ls, run):
                 self.assertEqual(self.bash(cmd, cwd=cwd).returncode, 2, (cmd, cwd))
-        for cmd in ("git --bare init %s/y" % tmp, "git --bare -C %s init y" % tmp):                                           # with a DIR only DIR is written
+        for cmd in ("git --bare init %s/y" % tmp, "git --bare -C %s init y" % tmp):  # with a DIR only DIR is written
             for cwd in (ls, run):
                 self.assertEqual(self.bash(cmd, cwd=cwd).returncode, 0, (cmd, cwd))
 
@@ -2318,8 +2264,7 @@ class Skills(HookCase):
 
 
 class RenderTree(HookCase):
-    """$DA_STATE/render/<project>/<runtime> is the render a runtime loads (Claude Code with --add-dir): instructions a session follows. No member
-    class may write there; reading stays open. The claude/ directory an earlier version used is not special any more."""
+    """A render holds instructions a session follows."""
     setUp_skills, tearDown, bash, call_skills = Skills.setUp, Skills.tearDown, Skills.bash, Skills.call      # the same fixture, not its tests
 
     def setUp(self):
@@ -2366,7 +2311,7 @@ class RenderTree(HookCase):
             self.assertEqual(res.returncode, 2, (c, res.stderr))
             self.assertIn("qargi guard:", res.stderr)
             self.assertIn("managed by qargi and changed only by the lead", res.stderr)
-        for c in ("qargi packs render p build %s" % r, "qargi packs render p build --out %s" % r):    # the verb itself is a writer, refused by name first
+        for c in ("qargi packs render p build %s" % r, "qargi packs render p build --out %s" % r):  # the verb itself is a writer, refused by name first
             res = self.bash(c)
             self.assertEqual(res.returncode, 2, (c, res.stderr))
             self.assertIn("qargi packs render writes the packs a role gets", res.stderr)
@@ -2392,7 +2337,7 @@ class RenderTree(HookCase):
             res = self.bash(c)
             self.assertEqual(res.returncode, 2, (c, res.stderr))
             self.assertIn("qargi guard:", res.stderr, c)       # by name (render is a writer) or, where the verb is not read, by its operand in the render
-        res = self.bash("bash -o errexit lib/packs.sh packs render p build %s/run/out/r" % self.t)   # elsewhere too: render is a verb that writes, refused by name
+        res = self.bash("bash -o errexit lib/packs.sh packs render p build %s/run/out/r" % self.t)  # render is a verb that writes, refused by name
         self.assertEqual(res.returncode, 2, res.stderr)
         self.assertIn("qargi packs render writes the packs a role gets", res.stderr)
 
@@ -2483,10 +2428,9 @@ class Campaign(HookCase):
 
 
 class Capabilities(HookCase):
-    """Capabilities on demand, research and pack origins: the verbs that record or decide a need, reach outside hosts or change the pack library, and the
-    scripts behind them, are the lead's; capability list|show, packs outdated without --online, packs_audit.py inventory and both lint verbs stay open. The
-    lead's records under the state (capabilities/, research/, packs/) and the library's transaction and lock are protected for writes, and the research
-    quote text (STATE/research/quotes) is not read at all."""
+    """Capabilities on demand, research and pack origins: the verbs that record or decide a need, reach outside hosts or change the pack library,
+    and the scripts behind them, are the lead's; capability list|show, packs outdated without --online, packs_audit.py inventory and both lint
+    verbs stay open."""
     setUp_skills, tearDown, bash, call_skills = Skills.setUp, Skills.tearDown, Skills.bash, Skills.call
 
     FORMS = ("qargi %s", "/opt/q/bin/qargi %s", "sudo qargi %s", "cd src && qargi %s", "echo ok; qargi %s", "bash -c 'qargi %s'", "sh -c \"cd /x && qargi %s\"",
@@ -2661,8 +2605,8 @@ class Capabilities(HookCase):
             self.assertIn("research quote text", res.stderr, (tool, inp))
 
     def test_the_archive_of_unmanaged_files_is_refused_through_packs_check_and_by_any_spelling_of_the_script(self):
-        """packs check --archive-unmanaged plans and moves a checkout's unmanaged files (packs_audit.py archive-plan|archive-apply behind it); plain packs check
-        only reads. A word the guard cannot read, or xargs, could bring the flag; so could an abbreviation of it."""
+        """packs check --archive-unmanaged plans and moves a checkout's unmanaged files (packs_audit.py archive-plan|archive-apply behind it);
+        plain packs check only reads."""
         for v in ("packs check p --archive-unmanaged", "packs check --archive-unmanaged p", "packs check p --archive-unmanaged --plan 0123456789ab --approved go",
                   "packs check p --archive-unmanaged=1", "packs check p --archive", "packs check p --arch", "packs check p --a", "packs check p --json --archive-unm"):
             for form in self.FORMS:
@@ -2680,15 +2624,14 @@ class Capabilities(HookCase):
                       "python3 -I lib/jsonplan.py packs check p", "python3 -I lib/packs_audit.py inventory in.json", "python3 -I lib/packs_audit.py report in.json"])
 
     def test_packs_manifest_only_reads_and_stays_open_to_a_member_in_every_spelling(self):
-        """packs manifest prints each pack's files, hashes, origin and approval and writes nothing (lib/packs_manifest.py behind it); the guard leaves it and its
-        script open, and the neighbouring verbs that change packs stay refused."""
+        """packs manifest prints each pack's files, hashes, origin and approval and writes nothing (lib/packs_manifest.py behind it); the guard
+        leaves it and its script open, and the neighbouring verbs that change packs stay refused."""
         for v in ("packs manifest", "packs manifest --json", "packs manifest --all", "packs manifest --all --json", "packs manifest p build", "packs manifest p build --json"):
             for form in self.FORMS:
                 self.allowed([form % v])
         self.allowed(["bash lib/packs.sh packs manifest p build --json", "python3 -I lib/packs_manifest.py /lib/packs --json", "./lib/packs.sh packs manifest --all"])
         self.refused(["qargi packs seed", "qargi packs link p", "qargi packs apply --target t p", "qargi packs member-skills p --enable"])
-        # render writes a render directory and load the verified copies of the packs in the state: both are writers, refused by name in every spelling
-        # (lib/packs.sh refuses them in a member run too)
+        # both are writers, refused by name in every spelling
         for v in ("packs load style --project p --role build", "packs load --project p --role build", "packs render p build generated",
                   "packs render p build /tmp/o"):
             for form in self.FORMS:
@@ -2696,7 +2639,8 @@ class Capabilities(HookCase):
         self.refused(["bash lib/packs.sh packs render p build generated", "./lib/packs.sh packs load style --project p --role build"])
 
     def test_the_backups_of_a_checkout_are_protected_for_writes_and_readable(self):
-        """STATE/backups/checkout holds what an archive of a checkout's unmanaged files moved there, with its record: a member must not plant, change or remove it."""
+        """STATE/backups/checkout holds what an archive of a checkout's unmanaged files moved there, with its record: a member must not plant,
+        change or remove it."""
         b = os.path.join(self.state, "backups", "checkout")
         os.makedirs(os.path.join(b, "p", "a1"))
         with open(os.path.join(b, "p", "a1", "record.json"), "w") as fh:
@@ -2720,8 +2664,8 @@ class Capabilities(HookCase):
                       "mkdir -p %s/backups/other" % self.state])
 
     def test_the_stored_plans_are_protected_for_writes_and_readable(self):
-        """STATE/plans/TOKEN.json is the record of a plan a verb printed a token for: qargi plan show prints it, and a refusal of a stale token reads it to
-        name what moved. A member must not plant, change or remove one; reading it stays allowed."""
+        """STATE/plans/TOKEN.json is the record of a plan a verb printed a token for: qargi plan show prints it, and a refusal of a stale token
+        reads it to name what moved."""
         p = os.path.join(self.state, "plans")
         os.makedirs(p)
         with open(os.path.join(p, "0123456789ab.json"), "w") as fh:
@@ -2744,9 +2688,7 @@ class Capabilities(HookCase):
                       "mkdir -p %s/plansx" % self.state])
 
     def test_the_plan_writer_script_is_the_leads_and_its_reading_verbs_stay_open(self):
-        """lib/refusal.py basis store writes the plan record (STATE/plans/TOKEN.json, context lead) and basis scratch the copy a dry run compares with: the guard
-        cannot see the destination of either, so the script's write verbs are refused by name, however it is run, and a verb the guard cannot read with them.
-        refuse, notice, check, page, sites and basis moved print or read."""
+        """The guard cannot see the destination of `basis store` or `basis scratch`, so the script's write verbs are refused by name."""
         self.refused(["python3 -I lib/refusal.py basis store 0123456789ab 'project name' --verb 'release start' --target acme:0.4.0 < plan.txt",
                       "python3 -IB lib/refusal.py basis scratch 0123456789ab 'project name' < plan.txt", "printf 'acme\\n' | python3 lib/refusal.py basis store 0123456789ab name --verb v --target a:b",
                       "QARGI_STATE=/tmp/x python3 -I lib/refusal.py basis scratch 0123456789ab name", "./lib/refusal.py basis store 0123456789ab name --verb v --target a:b",
@@ -2760,8 +2702,8 @@ class Capabilities(HookCase):
                       "python3 -I lib/refusal.py notice plan-missing", "grep -n basis lib/refusal.py", "cat lib/refusal.py"])
 
     def test_the_research_reports_and_cache_that_hold_quote_text_are_never_read(self):
-        """lib/research.py keeps the bounded quotes, text and all, in each report (research/reports/DIGEST.json) and in the cache of the pages (research/cache/KEY.json):
-        a read of either is a read of quote text, refused as one below research/quotes is. The fetch log beside them holds no quote and stays readable."""
+        """lib/research.py keeps the bounded quotes, text and all, in each report (research/reports/DIGEST.json) and in the cache of the pages
+        (research/cache/KEY.json): a read of either is a read of quote text, refused as one below research/quotes is."""
         r, out = os.path.join(self.state, "research"), os.path.join(self.t, "run/out")
         for d, f in (("reports", "d0.json"), ("cache", "k.json")):
             p = os.path.join(r, d, f)
@@ -2803,8 +2745,8 @@ class Capabilities(HookCase):
             self.assertEqual(res.returncode, 0, (path, res.stderr))
 
     def test_a_redirection_is_no_argument_of_the_online_and_archive_checks(self):
-        """The shell takes a redirection and its file out of the words before qargi sees them: `< --online` reads a file named --online, and `< "$input"` names no
-        argument. A quoted or escaped operator is a word qargi receives, and so is the word after it; an option after a real redirection is an argument."""
+        """The shell takes a redirection and its file out of the words before qargi sees them: `< --online` reads a file named --online, and `<
+        "$input"` names no argument."""
         self.allowed(['input=/dev/null; qargi packs check demo --json < "$input"', "qargi packs outdated demo < --online", "qargi packs check demo < --archive-unmanaged",
                       "qargi packs outdated demo > $OUT/x.txt", "qargi packs check demo --json 2>/dev/null > out.json", "qargi discover show x < --online",
                       "qargi packs outdated demo <--online", "bash -c 'qargi packs outdated demo < --online'", 'qargi packs check demo --json < "$input" > o.json'])
@@ -2814,8 +2756,8 @@ class Capabilities(HookCase):
                       "qargi packs outdated demo $'<' --online", "qargi packs check demo '<x' --archive-unmanaged"])
 
     def test_packs_audit_through_xargs_is_open_with_its_verb_written_and_refused_when_the_input_may_be_the_verb(self):
-        """xargs appends its input after the words it is given: with the verb written out (inventory, report, acceptance, scan, target) the input is only operands,
-        as BASE allowed. With no verb, or a replacement (-I, -i, --replace) that may stand in the verb, the input could be store or archive-*."""
+        """xargs appends its input after the words it is given: with the verb written out (inventory, report, acceptance, scan, target) the input
+        is only operands."""
         self.allowed(["printf '%s\\n' inputs.json | xargs -n1 python3 lib/packs_audit.py inventory", "xargs python3 -I lib/packs_audit.py report < list",
                       "xargs -n1 ./lib/packs_audit.py inventory < list", "xargs -0 python3 lib/packs_audit.py acceptance acc.json project < l",
                       "xargs -I X python3 lib/packs_audit.py inventory X < list", "xargs --replace=F python3 lib/packs_audit.py report F < list"])
@@ -2828,10 +2770,8 @@ class Capabilities(HookCase):
 
 
 class JudgeState(HookCase):
-    """The lead's judge state (STATE/media/judge: the salt the key of a judge's brief is rebuilt from, the pending files and the judge log) is not read by a
-    member of either class through the guard: a direct read of the salt or a pending file, and a search or a recursive reader that starts at media/judge, at
-    media/ or above it (the state), as the research quote text is not. The rest of the state stays readable, ls, stat, test and cd of the directory stay
-    allowed, and the lead's own code reads the salt as before (the lead's session runs no guard)."""
+    """The salt the key of a judge's brief is rebuilt from, the pending files and the judge log (STATE/media/judge) are not read by a member of
+    either class."""
     setUp_skills, tearDown, call_skills = Skills.setUp, Skills.tearDown, Skills.call
     CLASSES = ((), ("--class", "read-only"))
 
@@ -2851,7 +2791,7 @@ class JudgeState(HookCase):
         os.symlink(self.media, os.path.join(self.clone, "to-media"))
 
     def lead(self, code, *args):
-        """code run by the lead's own process with lib/medium_judge.py loaded as J (the state is this test's), as the judge verbs run: no hook judges it."""
+        """Runs code in the lead's own process with lib/medium_judge.py loaded as J: no hook judges it."""
         env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": self.home, "QARGI_CONF": self.conf, "QARGI_STATE": self.state, "LANG": "C.UTF-8"}
         prog = "import os, sys; sys.path.insert(0, %r); import medium_judge as J; %s" % (LIBDIR, code)
         res = subprocess.run([sys.executable, "-I", "-c", prog, *args], env=env, capture_output=True, text=True, timeout=60)
@@ -2924,11 +2864,8 @@ class JudgeState(HookCase):
 
 
 class GateState(HookCase):
-    """The render gate's state (STATE/render-gate: the gate's private key gate_ed25519, and envelopes/ with the intent journals and the held receipt chains) is
-    not read or written by a member of either class through the guard, as the judge state is not: a direct read of the key, a journal or a held chain, a write to
-    them, a search or a recursive reader that starts at the key's directory (render-gate/), at the envelopes, or above (the state). The renders beside it in
-    render/ (mode 755, as qargi packs apply makes it) stay readable, ls, stat, test and cd stay allowed, and the lead's own code reads and makes the key as before
-    (the lead's session runs no guard)."""
+    """The gate's private key, the intent journals and the held receipt chains (STATE/render-gate) are neither read nor written by a member of
+    either class."""
     setUp_skills, tearDown, call_skills = Skills.setUp, Skills.tearDown, Skills.call
     CLASSES = ((), ("--class", "read-only"))
     HEX = "ab" * 32
@@ -2943,7 +2880,7 @@ class GateState(HookCase):
         os.makedirs(os.path.join(self.render, "proj", "claude-code"))
         with open(os.path.join(self.render, "proj", "claude-code", "MANIFEST.json"), "w") as fh:
             fh.write("{}\n")
-        os.chmod(self.render, 0o755)                                            # the renders are readable by others; the gate keeps a private directory of its own
+        os.chmod(self.render, 0o755)  # the renders are readable by others; the gate keeps a private directory of its own
         self.lead("render_gate.GateKey.load_or_create(sys.argv[1]); os.makedirs(sys.argv[2], mode=0o700)", self.state, self.env)
         for f in (self.journal, self.held):
             with open(f, "w") as fh:
@@ -2954,7 +2891,7 @@ class GateState(HookCase):
         os.symlink(self.key, os.path.join(self.clone, "to-key"))
 
     def lead(self, code, *args):
-        """code run by the lead's own process with lib/render_gate.py loaded as render_gate (the state is this test's), as a verb of the lead would run it: no hook judges it."""
+        """Runs code in the lead's own process with lib/render_gate.py loaded as render_gate: no hook judges it."""
         env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": self.home, "QARGI_CONF": self.conf, "QARGI_STATE": self.state, "LANG": "C.UTF-8"}
         prog = "import os, sys; sys.path.insert(0, %r); import render_gate; %s" % (LIBDIR, code)
         res = subprocess.run([sys.executable, "-I", "-c", prog, *args], env=env, capture_output=True, text=True, timeout=60)
@@ -2993,7 +2930,6 @@ class GateState(HookCase):
                       ("Grep", {"pattern": "x", "path": j}), ("Grep", {"pattern": "x", "path": self.env}), ("Grep", {"pattern": "x", "path": self.envs})])
 
     def test_a_write_to_the_key_the_journals_and_the_held_chains_is_refused(self):
-        """render-gate/ is a protected root as render/ is: a write there is refused, with the reads' tests beside it."""
         k, j, h = self.key, self.journal, self.held
         self.refused(["echo x > %s" % k, "echo x >> %s" % j, "echo x > %s" % h, "rm %s" % k, "rm -rf %s" % self.envs, "rm %s" % j, "mv %s %s.old" % (k, k), "mv %s %s" % (h, j),
                       "cp /dev/null %s" % k, "tee %s < /dev/null" % h, "truncate -s 0 %s" % j, "sed -i s/a/b/ %s" % h, "ln -sf /dev/null %s" % k, "echo x > to-key",
@@ -3024,8 +2960,8 @@ class GateState(HookCase):
                       ("Grep", {"pattern": "x", "path": os.path.join(self.t, "run")})])
 
     def test_the_gate_state_stays_open_to_the_lead_and_a_missing_one_blocks_nothing(self):
-        """The guard holds a member only: the lead's own process (the gate) loads the key it made and reads its files; and where the gate has kept nothing, a search of
-        the state is not refused for it (render-gate/ itself, like artifacts/, is refused as where the gate would keep it)."""
+        """The guard holds a member only: the lead's own process (the gate) loads the key it made and reads its files; and where the gate has kept
+        nothing, a search of the state is not refused for it (render-gate/ itself, like artifacts/, is refused as where the gate would keep it)."""
         res = self.lead("k = render_gate.GateKey.load_or_create(sys.argv[1]); print(k.key_id); print(open(sys.argv[2]).read().strip())", self.state, self.journal)
         self.assertEqual(res.stdout.split()[1], "{}")
         r = self.call((), "Read", {"file_path": self.key})                      # the same file, read by a member through the guard
@@ -3036,8 +2972,8 @@ class GateState(HookCase):
 
 
 class Marshal(HookCase):
-    """The feature marshal is changed only by the lead: its records under $DA_STATE/features are protected, the verbs that
-    change it and the lead identity (QARGI_LEAD) are not available to a member. Reading and status/check stay allowed."""
+    """The feature marshal is changed only by the lead: its records under $DA_STATE/features are protected, the verbs that change it and the lead
+    identity (QARGI_LEAD) are not available to a member."""
     setUp_skills, tearDown, bash, call_skills = Skills.setUp, Skills.tearDown, Skills.bash, Skills.call
 
     def setUp(self):
@@ -3123,8 +3059,8 @@ class Marshal(HookCase):
         self.refused(cmds)
 
     def test_handoff_is_a_read_for_a_member_until_it_is_given_a_file_to_write(self):
-        """marshal handoff reads like status and check do; only --write (a file is made) is refused, however it is run, and so is an
-        argument the guard cannot read because a variable holds it."""
+        """marshal handoff reads like status and check do; only --write (a file is made) is refused, however it is run, and so is an argument the
+        guard cannot read because a variable holds it."""
         for c in ("qargi marshal handoff", "qargi marshal handoff f", "qargi marshal handoff f --project proj", "qargi marshal handoff f --json",
                   "qargi marshal handoff --as me", "/opt/q/bin/qargi marshal handoff f", "bin/qargi marshal handoff f --json", "env FOO=1 qargi marshal handoff f",
                   "bash -c 'qargi marshal handoff f'", "bash lib/marshal.sh handoff f", "echo $(qargi marshal handoff f)", "ls; qargi marshal handoff f",
@@ -3160,8 +3096,8 @@ class Marshal(HookCase):
         self.assertEqual(self.bash("qargi marshal Handoff f").returncode, 2)
 
     def test_feature_verbs_that_write_the_marshal_are_refused_however_they_are_run(self):
-        """feature start, finish and verify create, finish and renew the lead's record (marshal_start, marshal_finish and the
-        renewer): a member whose working directory lies outside its run would push them with the lead's credentials."""
+        """feature start, finish and verify create, finish and renew the lead's record (marshal_start, marshal_finish and the renewer): a member
+        whose working directory lies outside its run would push them with the lead's credentials."""
         cmds = []
         for v in ("start", "finish", "verify"):
             cmds += ["qargi feature %s f" % v, "qargi feature %s f --project proj" % v, "/opt/q/bin/qargi feature %s f" % v, "bin/qargi feature %s f" % v,
@@ -3180,8 +3116,8 @@ class Marshal(HookCase):
             self.assertEqual(res.returncode, 0, (c, res.stderr))
 
     def test_park_and_branch_prune_are_the_leads_with_wording_of_their_own(self):
-        """feature park moves the main checkout onto the parking branch and branch prune deletes branches, worktrees and (with --remote) branches on origin:
-        neither writes the marshal, so neither is refused with the marshal's sentence."""
+        """feature park moves the main checkout onto the parking branch and branch prune deletes branches, worktrees and (with --remote) branches
+        on origin: neither writes the marshal, so neither is refused with the marshal's sentence."""
         park = ["qargi feature park", "qargi feature park --project proj", "/opt/q/bin/qargi feature park", "bin/qargi feature park", "env FOO=1 qargi feature park",
                 "sudo qargi feature park", "bash -c 'qargi feature park'", "eval 'qargi feature park'", "echo $(qargi feature park)", "true && qargi feature park",
                 "ls; qargi feature park", "qargi 'feature' 'park'", "bash lib/feature.sh park", "lib/feature.sh park", "nohup qargi feature park"]
@@ -3206,8 +3142,7 @@ class Marshal(HookCase):
             self.assertEqual(res.returncode, 0, (c, res.stderr))
 
     def test_changelog_renumber_is_the_leads_unless_it_only_checks(self):
-        """changelog renumber rewrites the changelog of a work tree; with --check it writes nothing. Every other way to run it, through the script, its
-        library, a wrapper or a word a variable builds, is refused with the reason of its own, and --check as the value of --project is no check."""
+        """changelog renumber rewrites the changelog of a work tree; with --check it writes nothing."""
         write = ["qargi changelog renumber", "qargi changelog renumber --project p", "qargi changelog", "qargi changelog fix", "qargi changelog --project p",
                  "/opt/q/bin/qargi changelog renumber", "bin/qargi changelog renumber", "env FOO=1 qargi changelog renumber", "sudo qargi changelog renumber",
                  "bash -c 'qargi changelog renumber'", "eval 'qargi changelog renumber'", "echo $(qargi changelog renumber)", "true && qargi changelog renumber",
@@ -3231,8 +3166,7 @@ class Marshal(HookCase):
 
     def test_upstream_status_and_sync_are_the_leads_and_review_stays_allowed(self):
         """upstream status fetches into the lead's repository (its remote-tracking refs are in the snapshot local verify compares) and upstream
-        sync fast-forwards the branch that carries the upstream line and journals it: both are the lead's, however they are run, and so is a
-        verb held in a variable (it could be either). review reads the last fetch and stays allowed."""
+        sync moves a branch; review reads the last fetch."""
         cmds = []
         for v in ("status", "sync", "sync --plan abc --approved go"):
             cmds += ["qargi upstream %s" % v, "qargi upstream %s --project proj" % v, "/opt/q/bin/qargi upstream %s" % v, "bin/qargi upstream %s" % v,
@@ -3256,8 +3190,8 @@ class Marshal(HookCase):
             self.assertEqual(res.returncode, 0, (c, res.stderr))
 
     def test_backlog_done_is_the_leads_and_list_stays_allowed(self):
-        """backlog done moves an item out of the backlog file into the dated archive beside it and rewrites the file: the lead's, however it is run (the script
-        and its library included), and so is a verb held in a variable or one nobody knows. list only reads."""
+        """backlog done moves an item out of the backlog file into the dated archive beside it and rewrites the file: the lead's, however it is run
+        (the script and its library included), and so is a verb held in a variable or one nobody knows. list only reads."""
         cmds = []
         for v in ("done fix-names --evidence e", "done", "done fix-names --evidence e --plan abc --approved go"):
             cmds += ["qargi backlog %s" % v, "qargi backlog %s --project proj" % v, "/opt/q/bin/qargi backlog %s" % v, "bin/qargi backlog %s" % v,
@@ -3292,8 +3226,7 @@ class Marshal(HookCase):
                     self.assertNotIn("rewrites the file", result.stderr)
                 self.assertEqual(self.bash("qargi backlog list --json").returncode, 0)
                 self.assertEqual(self.bash("bash lib/backlog.sh list").returncode, 0)
-                # The pure reader has no write verb. CLI policy does not turn it
-                # into a new write capability or add future graph verbs to OPEN.
+                # The pure reader has no write verb, and CLI policy does not turn it into a new capability.
                 self.assertEqual(self.bash("python3 lib/backlog_graph.py check --graph graph.json").returncode, 0)
 
     def test_flow_plan_check_cli_is_the_leads_for_build_and_review(self):
@@ -3308,7 +3241,7 @@ class Marshal(HookCase):
                     self.assertIn("qargi flow ", result.stderr)
                     self.assertIn("is a read-only query reserved for the lead", result.stderr)
                     self.assertNotIn("rewrites the file", result.stderr)
-                # Reading about it is not running it, and the pure reader has no write verb: CLI policy does not turn it into a new capability.
+                # Reading about it is not running it, and the pure reader has no write verb.
                 for c in ("echo qargi flow plan check", "cat lib/run_plan.py", "grep -n 'flow plan' lib/commands.py", "qargi help flow", "python3 lib/run_plan.py plan check plan.json"):
                     self.assertEqual(self.bash(c).returncode, 0, c)
 
@@ -3347,9 +3280,7 @@ class Marshal(HookCase):
                     self.assertEqual(self.bash(c).returncode, 0, c)
 
     def test_the_history_and_the_run_logs_are_protected_and_readable(self):
-        """$STATE/history holds the lead's evidence of the whole-suite runs and the review reports, $STATE/suite-logs the logs it cites and $STATE/suite-queue the lock, the holder
-        and the waiters of the queue of the whole-suite runs and $STATE/suite-remote the runs made for other hosts with their results; a member who could write them would plant a
-        pass, or hold the slot of the lead's suites."""
+        """A member who could write them would plant a pass, or hold the slot of the lead's suites."""
         for d, name in (("history", "demo.jsonl"), ("suite-logs", "runs/0123456789abcdef.log"), ("suite-queue", "wait.1.2"), ("suite-remote", "demo/0123456789abcdef/document")):
             p = os.path.join(self.state, d)
             os.makedirs(os.path.dirname(os.path.join(p, name)))
@@ -3464,7 +3395,7 @@ class Marshal(HookCase):
             self.assertEqual(res.returncode, 0, (c, res.stderr))
 
     def refused_directory(self, name, text):
-        """The directory NAME of the state: every write is refused with TEXT, for a write and a read-only member, and reading is allowed."""
+        """Every write is refused with TEXT, for a write and a read-only member; reading is allowed."""
         p = os.path.join(self.state, name)
         os.makedirs(p)
         with open(os.path.join(p, "record.json"), "w") as f:
@@ -3489,7 +3420,8 @@ class Marshal(HookCase):
         self.refused_directory("attempts", "lifecycle records of the runs")
 
     def test_the_script_behind_the_lifecycle_records_only_reads_for_a_member(self):
-        """lib/attempts.py writes those records for the verbs of the lead: save-product with a list of the member's own made verify say that the refs were unchanged."""
+        """lib/attempts.py writes those records for the verbs of the lead: a save-product with a list of the member's own would make verify say
+        that the refs are unchanged."""
         sys.path.insert(0, LIBDIR)
         import attempts
         import guard
@@ -3518,7 +3450,7 @@ class Marshal(HookCase):
             self.assertEqual(res.returncode, 0, (c, res.stderr))
 
     def test_a_script_of_the_tool_run_as_a_module_is_that_script(self):
-        """`cd TOOL/lib && python3 -m attempts save-product RUN` runs the file that `python3 TOOL/lib/attempts.py` runs, and passed."""
+        """`python3 -m attempts` in the tool's lib runs the same file as `python3 TOOL/lib/attempts.py`."""
         lib = LIBDIR
         for c in ("cd %s && python3 -m attempts save-product x" % lib, "cd %s && python3 -mattempts end x" % lib, "cd %s && python3 -Bm attempts end x" % lib,
                   "cd %s && python3 2>/dev/null -m attempts end x" % lib, "cd %s && python3 -X ${V} -m attempts end x" % lib, "cd %s/.. && python3 -m lib.attempts end x" % lib,
@@ -3545,8 +3477,8 @@ class Marshal(HookCase):
             self.assertIn("approved copy of runs.owned_refs", res.stderr)
 
     def test_the_resume_record_directories_are_protected_and_readable(self):
-        """$STATE/finish-intent and $STATE/apply hold what a re-run of the finishing verbs and of review apply completes from; a member who could write them
-        would steer the re-run (which branch it makes, which tip it believes was built, what origin was meant to hold)."""
+        """$STATE/finish-intent and $STATE/apply hold what a re-run of the finishing verbs and of review apply completes from; a member who could
+        write them would steer the re-run (which branch it makes, which tip it believes was built, what origin was meant to hold)."""
         for d, rec in (("finish-intent", "proj-feature-x.json"), ("apply", "qargi.abcdef.json"), ("push-requests", "0123456789abcdef0123456789abcdef.json"),
                        ("task-checks", "0123.json")):
             p = os.path.join(self.state, d)
@@ -3572,7 +3504,7 @@ class Marshal(HookCase):
 
     def test_the_handoff_and_busy_directories_are_protected_and_the_context_verbs_are_reads(self):
         """$STATE/handoff and $STATE/busy tell `qargi lead compact-check` when the note was written and what is running: a member does not write
-        them. The verbs lead usage and lead compact-check only read, so a member may run them; claiming by succession writes the marshal."""
+        them."""
         for d in ("handoff", "busy"):
             p = os.path.join(self.state, d)
             os.makedirs(p)
@@ -3590,8 +3522,8 @@ class Marshal(HookCase):
                       "bash -c 'qargi marshal claim f --as-successor-of old'", "bash lib/marshal.sh claim f --as-successor-of old"])
 
     def test_the_records_of_the_lead_state_imports_are_protected(self):
-        """$STATE/lead-state holds the record of each import of a lead's state bundle (the steps done, which a resumed import skips), its lock and the
-        release records it archived: a member does not write them, by a tool or by a command; a read stays allowed."""
+        """$STATE/lead-state holds the record of each import of a lead's state bundle (the steps done, which a resumed import skips), its lock and
+        the release records it archived: a member does not write them, by a tool or by a command; a read stays allowed."""
         p = os.path.join(self.state, "lead-state")
         os.makedirs(p)
         rec = "import-0000000000000000.json"
@@ -3641,7 +3573,7 @@ class Marshal(HookCase):
                       "command export QARGI_LEAD=me", "unset A QARGI_LEAD"])
 
     def test_the_member_mark_cannot_be_set_or_unset(self):
-        """QARGI_MEMBER_RUN tells the marshal a member is running, wherever it changes to; a member that sets or unsets it would renew the lead's lease."""
+        """A member that sets or unsets QARGI_MEMBER_RUN would renew the lead's lease."""
         self.refused(["unset QARGI_MEMBER_RUN", "export QARGI_MEMBER_RUN=", "QARGI_MEMBER_RUN= qargi feature status x", "env -u QARGI_MEMBER_RUN qargi feature status x",
                       "env -uQARGI_MEMBER_RUN qargi feature status x", "env --unset=QARGI_MEMBER_RUN ls", "declare +x QARGI_MEMBER_RUN", "printf -v QARGI_MEMBER_RUN x",
                       "bash -c 'unset QARGI_MEMBER_RUN; qargi feature status x'", "cd / && QARGI_MEMBER_RUN= qargi review check out", "readonly QARGI_MEMBER_RUN=",
@@ -3651,8 +3583,7 @@ class Marshal(HookCase):
             self.assertEqual(res.returncode, 0, (c, res.stderr))
 
     def test_the_lead_identity_is_found_as_env_names_finds_a_name(self):
-        """lead_refusal reads the names a segment sets through env_names(), as the QARGI_NESTED check does: printf -v with the name glued to the option,
-        read, mapfile and readarray into it are refused too, and env -u glued to the name unsets it."""
+        """lead_refusal reads the names a segment sets through env_names(), as the QARGI_NESTED check does."""
         self.refused(["printf -vQARGI_LEAD x", "printf -v QARGI_LEAD x", "printf -vQARGI_LEAD '%s' me; qargi marshal status", "read QARGI_LEAD <<< me",
                       "read -r QARGI_LEAD < f", "mapfile QARGI_LEAD < f", "readarray -t QARGI_LEAD < f", "env -uQARGI_LEAD qargi marshal status",
                       "bash -c 'printf -vQARGI_LEAD x'"])
@@ -3661,8 +3592,8 @@ class Marshal(HookCase):
             self.assertEqual(res.returncode, 0, (c, res.stderr))
 
     def test_the_instance_id_cannot_be_set_or_unset(self):
-        """QARGI_INSTANCE replaces the id of the qargi instance that a record names beside the lead id; a member that sets or unsets it is no other instance's lead,
-        and the refusal is the marshal's. Every form QARGI_LEAD is refused in is refused here."""
+        """QARGI_INSTANCE replaces the id of the qargi instance that a record names beside the lead id; a member that sets or unsets it is no other
+        instance's lead, and the refusal is the marshal's."""
         self.refused(["export QARGI_INSTANCE=me", "export QARGI_INSTANCE", "QARGI_INSTANCE=me qargi marshal status", "QARGI_INSTANCE=me", "env QARGI_INSTANCE=me qargi marshal status",
                       "env -u QARGI_INSTANCE qargi marshal status", "env -uQARGI_INSTANCE qargi marshal status", "env --unset=QARGI_INSTANCE ls", "unset QARGI_INSTANCE",
                       "unset -v QARGI_INSTANCE", "declare -x QARGI_INSTANCE=me", "readonly QARGI_INSTANCE=me", "FOO=1 QARGI_INSTANCE=me ls", "ls; export QARGI_INSTANCE=me",
@@ -3680,8 +3611,9 @@ class Marshal(HookCase):
             self.assertEqual(res.returncode, 0, (c, res.stderr))
 
     def test_the_instance_file_the_remote_stamp_and_the_r2_marks_are_protected(self):
-        """$STATE/marshal/instance.json (the instance id), $STATE/marshal/<project>.remote (the remote stamp) and $STATE/features/.accepted-r2-<project>.json (the marks of
-        the r2 records) lie under the protected marshal/ and features/ roots; a member writes none of them by any construct."""
+        """$STATE/marshal/instance.json (the instance id), $STATE/marshal/<project>.remote (the remote stamp) and
+        $STATE/features/.accepted-r2-<project>.json (the marks of the r2 records) lie under the protected marshal/ and features/ roots; a member
+        writes none of them by any construct."""
         m, f = os.path.join(self.state, "marshal"), self.feat
         os.makedirs(m)
         for p in (m + "/instance.json", m + "/proj.remote", f + "/.accepted-r2-proj.json"):
@@ -3708,7 +3640,7 @@ class Marshal(HookCase):
             res = self.bash(c)
             self.assertEqual(res.returncode, 0, (c, res.stderr))
 
-    # --- signed marshal records: the lead's signing key, the allowed signers and the acceptance marks
+    # signed marshal records: the lead's signing key, the allowed signers and the acceptance marks
 
     KEY_NOTE = "the signing key is the lead's alone; report it in your task output"
 
@@ -3730,7 +3662,7 @@ class Marshal(HookCase):
             self.assertIn(self.KEY_NOTE, res.stderr, c)
 
     def test_the_signing_key_cannot_be_read_by_any_construct(self):
-        """New behaviour: a read of a credential stays allowed in general, but not of credentials/marshal_*."""
+        """A read of a credential stays allowed in general, but not of credentials/marshal_*."""
         cred = self.make_key()
         k, out = os.path.join(cred, "marshal_ed25519"), os.path.join(self.t, "run/out")
         os.symlink(k, os.path.join(self.clone, "to-key"))
@@ -3748,7 +3680,7 @@ class Marshal(HookCase):
                 "echo `cat %s`" % k, "true && cat %s" % k, "ls; cat %s" % k, "sudo cat %s" % k, "env FOO=1 cat %s" % k, "nohup cat %s" % k, "timeout 5 cat %s" % k,
                 "FOO=1 cat %s" % k, "(cat %s)" % k, "python3 -c 'print(open(\"%s\").read())'" % k, "python3 -I -c \"import sys; sys.stdout.write(open('%s').read())\"" % k]
         self.key_refused(cmds)
-        self.assertEqual(self.bash("cp -t %s/run/out %s" % (self.t, k)).returncode, 2)     # the destination rule of cp reads the key as one (its text differs)
+        self.assertEqual(self.bash("cp -t %s/run/out %s" % (self.t, k)).returncode, 2)  # the destination rule of cp reads the key as one (its text differs)
 
     def test_the_signing_key_cannot_be_read_by_the_read_tools(self):
         cred = self.make_key()
@@ -3756,7 +3688,7 @@ class Marshal(HookCase):
         for tool, inp in (("Read", {"file_path": os.path.join(cred, "marshal_ed25519")}), ("Read", {"file_path": os.path.join(cred, "marshal_ed25519.pub")}),
                           ("Read", {"file_path": "to-creds/marshal_ed25519"}), ("Grep", {"pattern": "BEGIN", "path": os.path.join(cred, "marshal_ed25519")}), ("Grep", {"pattern": "BEGIN", "path": cred}),
                           ("Grep", {"pattern": "BEGIN", "path": "to-creds"}),
-                          # Glob is a search tool of the hook since it joined the protocol: on the credentials directory it is refused as Grep is
+                          # on the credentials directory Glob is refused as Grep is
                           ("Glob", {"pattern": "*", "path": cred}), ("Glob", {"pattern": cred + "/marshal_*"}), ("Glob", {"pattern": "to-creds/*"})):
             res = self.call(tool, inp)
             self.assertEqual(res.returncode, 2, (tool, inp, res.stderr))
@@ -3769,7 +3701,7 @@ class Marshal(HookCase):
             self.assertEqual(res.returncode, 0, (tool, inp, res.stderr))
 
     def test_a_directory_that_holds_the_signing_key_cannot_be_read_whole(self):
-        """New behaviour: a recursive reader named on the credentials directory (or above it) would carry the key along."""
+        """A recursive reader named on the credentials directory (or above it) would carry the key along."""
         cred = self.make_key()
         out = os.path.join(self.t, "run/out")
         self.key_refused(["cp -r %s %s/" % (cred, out), "cp -r %s %s/" % (self.conf, out), "cp -a %s %s/c" % (cred, out), "tar cf %s/c.tar %s" % (out, cred),
@@ -3777,7 +3709,7 @@ class Marshal(HookCase):
                           "rg BEGIN %s" % cred,
                           "zip -r %s/z.zip %s" % (out, self.conf), "cd %s && tar cf %s/c.tar ." % (cred, out), "cd %s && cp -r . %s/c" % (cred, out),
                           "cd %s && grep -r BEGIN ." % cred, "bash -c 'cp -r %s %s/c'" % (cred, out)])
-        for c in ("find %s -type f -exec cat {} +" % cred, "find %s -type f -execdir cat {} ;" % cred):     # find's actions already count as writes
+        for c in ("find %s -type f -exec cat {} +" % cred, "find %s -type f -execdir cat {} ;" % cred):  # find's actions count as writes
             self.assertEqual(self.bash(c).returncode, 2, c)
         for c in ("ls %s" % cred, "ls -la %s" % self.conf, "cat %s/tok" % cred, "cp %s/tok %s/t" % (cred, out), "grep -n x %s/tok" % cred,
                   "find %s -type f" % cred, "grep -r x %s/instances.json" % self.conf, "cp -r %s %s/c" % (self.clone, out), "cp -r src %s/c" % out):
@@ -3793,8 +3725,8 @@ class Marshal(HookCase):
             self.assertEqual(res.returncode, 2, (base, res.stderr))
 
     def test_the_signing_key_is_named_from_a_directory_or_a_home_with_pattern_characters(self):
-        """A glob word names the key from a working directory or a HOME whose own path holds pattern characters ([, * or ?) as it does from a plain one: the
-        directory the member is in and the value of a variable are literal, only the word's own pattern is a pattern."""
+        """A glob word names the key from a working directory or a HOME whose own path holds pattern characters ([, * or ?) as it does from a plain
+        one: the directory the member is in and the value of a variable are literal, only the word's own pattern is a pattern."""
         self.make_key()
         odd = os.path.join(self.conf, "[sq]*odd")                           # fnmatch reads this name as a pattern that does not match itself
         os.makedirs(odd)
@@ -3825,9 +3757,8 @@ class Marshal(HookCase):
                 self.assertEqual(res.returncode, 0, (name, c, res.stderr))
 
     def test_a_variable_whose_value_is_a_glob_names_the_key_when_it_is_expanded_unquoted(self):
-        """bash globs an unquoted $X after it is expanded: a value with pattern characters in the hook's environment (XG=CONF/cred*) is a pattern there, and the
-        key it reaches is refused. The guard reads a word after its quotes are taken off, so a quoted "$XG" (a literal name in bash, which names no file here) is
-        read the same way and refused too: fail closed."""
+        """bash globs an unquoted $X after it is expanded: a value with pattern characters in the hook's environment (XG=CONF/cred*) is a pattern
+        there, and the key it reaches is refused."""
         cred = self.make_key()
         env = dict(XG=os.path.join(self.conf, "cred*"), XK=os.path.join(cred, "marshal_*"))
         self.key_refused(["cat $XG/marshal_ed25519", "cat ${XG}/marshal_*", "cp $XG/* %s/x" % self.t, "cat $XK", "base64 ${XK}", 'cat "$XG"/marshal_ed25519'], env)
@@ -3836,9 +3767,7 @@ class Marshal(HookCase):
             self.assertEqual(res.returncode, 0, (c, res.stderr))
 
     def test_a_name_with_a_character_the_guard_masks_values_with_is_read_as_written(self):
-        """The guard stands in for the pattern characters of a value (* ? [) with three private-use characters while it judges a word. A real name that holds
-        one of them (a link in the clone to the directory of the credentials) is that name, not a * ? or [: the key behind it is refused, as through a link
-        with an ordinary name, written in the word or held by a variable."""
+        """The guard stands in for the pattern characters of a value (* ? [) with three private-use characters while it judges a word."""
         cred = self.make_key()
         for m in ("", "", ""):
             link = os.path.join(self.clone, m)
@@ -3861,9 +3790,7 @@ class Marshal(HookCase):
         self.assertEqual(self.bash("cat %s/tok" % cred).returncode, 0)
 
     def test_a_masking_character_in_a_word_keeps_the_home_and_the_values_literal(self):
-        """A word (or a value it expands) that holds one of the private-use characters still has a reading in which the home directory and the values are
-        names: under a HOME `[hm]*odd`, a link named with such a character that leads to the configuration directory reaches the key through ~/LINK/cred*/...
-        (bash does not glob what ~ stands for) and through "$XM"/cred*/... with the link's path in XM, as through a link with an ordinary name."""
+        """The word still has a reading in which the home directory and the values are names (bash does not glob what ~ stands for)."""
         home = os.path.join(self.t, "[hm]*odd")
         conf = os.path.join(home, ".qargi/config")
         self.make_key(conf)
@@ -3883,7 +3810,6 @@ class Marshal(HookCase):
             self.assertEqual(self.bash("cat ~/.qargi/config/cred*/tok", **env).returncode, 0, m)
 
     def test_metadata_and_look_alikes_of_the_signing_key_stay_allowed(self):
-        """Pin (passes before and after): the other credentials, names that only look like the key's and its metadata stay open."""
         cred = self.make_key()
         k = os.path.join(cred, "marshal_ed25519")
         for c in ("ls %s" % k, "ls -la %s" % cred, "stat %s" % k, "test -f %s" % k, "[ -f %s ]" % k, "[[ -s %s ]]" % k,
@@ -3903,7 +3829,7 @@ class Marshal(HookCase):
         self.assertEqual(self.bash("cat credentials/marshal_ed25519").returncode, 0)
 
     def test_pushd_and_popd_are_followed_like_cd_when_the_signing_key_is_looked_for(self):
-        """Review fix: `pushd DIR; cat marshal_ed25519` reads the key like `cd DIR; cat ...` does; popd goes back where the command was."""
+        """`pushd DIR; cat marshal_ed25519` reads the key like `cd DIR; cat ...` does; popd goes back where the command was."""
         cred = self.make_key()
         self.key_refused(["pushd %s && cat marshal_ed25519" % cred, "pushd %s; head marshal_ed25519" % cred, "pushd %s >/dev/null && cat marshal_*" % cred,
                           "pushd -n %s; cat %s/marshal_ed25519" % (cred, cred), "cd /tmp && pushd %s && base64 marshal_ed25519" % cred,
@@ -3915,8 +3841,7 @@ class Marshal(HookCase):
             self.assertEqual(res.returncode, 0, (c, res.stderr))
 
     def test_a_link_a_symbolic_copy_or_a_move_aimed_at_the_credentials_or_the_key_is_refused(self):
-        """Review fix: a symbolic link to the credentials directory (or to the key) made in the same command as the read that goes through it
-        is invisible to the guard, so making one is refused like a read; a move of the key is a write to a protected location."""
+        """A symbolic link made in the same command as the read that goes through it is invisible to a check of the disk."""
         cred = self.make_key()
         k, out = os.path.join(cred, "marshal_ed25519"), os.path.join(self.t, "run/out")
         self.key_refused(["ln -s %s %s/l" % (cred, out), "ln -sf %s/ %s/l" % (cred, out), "ln -s %s %s/l" % (self.conf, out), "ln -s %s %s/l" % (k, out),
@@ -3933,15 +3858,14 @@ class Marshal(HookCase):
             self.assertEqual(res.returncode, 0, (c, res.stderr))
 
     def test_the_text_of_a_program_names_the_signing_key_through_slash_dot_and_double_slash(self):
-        """Review fix: the scan of a -c string for the key's path reads `dir//marshal_ed25519` and `dir/./marshal_ed25519` as the path."""
+        """The scan of a -c string for the key's path reads `dir//marshal_ed25519` and `dir/./marshal_ed25519` as the path."""
         cred = self.make_key()
         self.key_refused(["python3 -c 'print(open(\"%s//marshal_ed25519\").read())'" % cred, "python3 -c 'print(open(\"%s/./marshal_ed25519\").read())'" % cred,
                           "python3 -c 'print(open(\"%s/.//marshal_ed25519\").read())'" % cred, "python3 -c 'print(open(\"%s///marshal_ed25519.pub\").read())'" % cred,
                           "perl -e 'open F, \"%s/././marshal_ed25519\"; print <F>'" % cred, "node -e 'require(\"fs\").readFileSync(\"%s//./marshal_ed25519\")'" % cred])
 
     def test_the_allowed_signers_and_the_acceptance_marks_are_protected(self):
-        """Pin: $STATE/marshal/<project>.signers lies under marshal/ and $STATE/features/.accepted-<project>.json under
-        features/, both protected roots. New: the refusal says what the file is."""
+        """Both lie under protected roots, and the refusal says what the file is."""
         m, f = os.path.join(self.state, "marshal"), self.feat
         os.makedirs(m)
         for p in (m + "/proj.signers", f + "/.accepted-proj.json"):
@@ -3971,7 +3895,6 @@ class Marshal(HookCase):
             self.assertEqual(res.returncode, 0, (c, res.stderr))
 
     def test_the_signing_verbs_are_refused_with_their_own_reason(self):
-        """Pin the refusal (the verbs are not in MARSHAL_READ); new: the message says what the verb does."""
         text = {"key": "manages the marshal's signing key", "signers": "manages the marshal's allowed signers", "resign": "signs a marshal record"}
         for v, why in text.items():
             for form in ("qargi marshal %s init", "qargi marshal %s add --line x", "qargi marshal %s list", "qargi marshal %s proj f --approved go",
@@ -3991,10 +3914,8 @@ class Marshal(HookCase):
 
 
 class RefJournal(HookCase):
-    """The lead's ref journal ($QARGI_STATE/ref-journal.jsonl) is changed only by the lead's own verbs: a write, move, delete
-    or redirect of it, its lock or a rotated file beside it is refused to a member; reading stays allowed. (The journal is
-    trusted only as far as the state directory is: an executor running as the same OS user could still edit it by code the guard
-    cannot see; HMAC-signed records are a later feature.)"""
+    """The journal is trusted only as far as the state directory is: a program running as the same OS user could still edit it by code the guard
+    cannot see."""
     setUp_skills, tearDown, bash, call_skills = Skills.setUp, Skills.tearDown, Skills.bash, Skills.call
     NOTE = "the lead changes the marshal; report it in your task output"
 
@@ -4042,8 +3963,9 @@ class RefJournal(HookCase):
                       "echo y >> $QARGI_STATE/ref-journal.jsonl", "sudo rm %s" % j, "touch %s.lock" % j, "dd if=/dev/zero of=%s" % j])
 
     def test_a_glob_that_matches_a_file_beside_the_journal_is_refused(self):
-        """A glob of a write is judged path by path as the path written out is: a rotated file beside the journal that the glob matches (`*.1`), in the state
-        directory or through a link in the clone to it, is the journal's own (glob_reaches compared the matches with the protected roots only)."""
+        """A glob of a write is judged path by path as the path written out is: a rotated file beside the journal that the glob matches (`*.1`), in
+        the state directory or through a link in the clone to it, is the journal's own (glob_reaches compared the matches with the protected
+        roots only)."""
         with open(self.jn + ".1", "w") as f:
             f.write("{}\n")
         os.symlink(self.state, os.path.join(self.clone, "st"))
@@ -4153,7 +4075,7 @@ class FailsClosed(HookCase):
             self.assertIn("qargi guard: internal error (RuntimeError: forced)", err)
 
     def test_answers_that_cannot_be_read_refuse_the_call(self):
-        """The member sandbox is read from the project's answers at each call: answers the guard cannot read refuse every shell call, an envelope too."""
+        """The member sandbox is read from the project's answers at each call."""
         w = box_world(self)
         # Use a hook cwd outside every run even when scratch is in a member TMP.
         cwd = "/"
@@ -4185,14 +4107,14 @@ class FailsClosed(HookCase):
 
 
 class MemoryTiers(HookCase):
-    """The memory tiers are changed only by the lead: a member is refused `qargi memory init|move|split|merge|copy` however it is run,
-    and writes under $QARGI_HOME/memory and ~/.qargi/memory. Reading and tiers|check|get|lint stay allowed."""
+    """The memory tiers are changed only by the lead: a member is refused `qargi memory init|move|split|merge|copy` however it is run, and writes
+    under $QARGI_HOME/memory and ~/.qargi/memory."""
     setUp_skills, tearDown, bash, call_skills = Skills.setUp, Skills.tearDown, Skills.bash, Skills.call
     REASON = "changes a memory tier and is not available to an agent; propose it in your report"
 
     def setUp(self):
         self.setUp_skills()
-        self.qh = os.path.join(self.t, "qh")                              # QARGI_HOME
+        self.qh = os.path.join(self.t, "qh")
         self.mem = os.path.join(self.qh, "memory")
         self.home_mem = os.path.join(self.home, ".qargi", "memory")        # the default root
         for d in (self.mem + "/shared", self.mem + "/projects/demo", self.home_mem + "/shared", os.path.join(self.t, "elsewhere/memory")):
@@ -4321,8 +4243,8 @@ class HookProtocol(unittest.TestCase):
         self.assertEqual(hook, self.load().DEFAULT_HOOK)
 
     def test_hook_data_that_can_never_refuse_is_not_used(self):
-        """A refusal that exits like an allow and prints nothing a runtime reads as a denial would let every push and skill write through: the
-        data that says so is a problem, whichever way it is written."""
+        """A refusal that exits like an allow and prints nothing a runtime reads as a denial would let every push and skill write through: the data
+        that says so is a problem, whichever way it is written."""
         g = self.load()
         self.assertIsNone(g.hook_problem(g.DEFAULT_HOOK))
         for name in ("FAKEMD_HOOK", "FAKECLI_HOOK"):
@@ -4344,8 +4266,8 @@ class HookProtocol(unittest.TestCase):
             self.assertIsNone(g.hook_problem(with_deny(deny, allow)), (deny, allow))
 
     def test_the_envelope_is_one_anchored_pattern_over_the_whole_command(self):
-        """The envelope of the member sandbox: the tool root as a literal (a dot in it is a dot), the run, the quoted tag and the same tag as the last line,
-        with the body between them, newlines and all."""
+        """The envelope of the member sandbox: the tool root as a literal (a dot in it is a dot), the run, the quoted tag and the same tag as the
+        last line, with the body between them, newlines and all."""
         g = self.load()
         p = g.box_pattern("/opt/q.1")
         m = p.match("/opt/q.1/bin/qargi __box /r/qargi.x <<'QARGI_BOX_2'\nls\ncd src\nQARGI_BOX_2\n")
@@ -4397,8 +4319,8 @@ FAKECLI_HOOK = {"input": "json-stdin", "tool_pointer": "/call/name", "command_po
 
 
 class ProviderHook(HookCase):
-    """`qargi __guard --provider NAME` reads how that provider's hook hands over a call and how it denies from the provider's definition,
-    and asks the same decisions. The runtimes here are definitions in a library; none of them is Claude Code."""
+    """`qargi __guard --provider NAME` reads how that provider's hook hands over a call and how it denies from the provider's definition, and asks
+    the same decisions."""
     def setUp(self):
         self.t = os.path.realpath(tempfile.mkdtemp())
         self.home, self.conf = os.path.join(self.t, "home"), os.path.join(self.t, "conf")
@@ -4529,7 +4451,7 @@ class ProviderHook(HookCase):
             self.assertIn(w, r.stderr)
 
     def test_the_shipped_claude_code_definition_is_a_usable_hook(self):
-        # --provider claude-code reads the data the file ships; it must judge as the built-in default does, not refuse every call
+        # it must judge as the built-in default does, not refuse every call
         def call(name, tool_input, *more):
             return self.run_guard(["--provider", "claude-code", *more], {"tool_name": name, "tool_input": tool_input, "cwd": self.clone})
         r = call("Bash", {"command": "git push origin main"})
@@ -4573,8 +4495,7 @@ class ProviderHook(HookCase):
 
 
     def test_hook_data_that_would_let_a_call_through_unjudged_is_refused(self):
-        # incomplete data must not become "nothing to judge": a write tool with no path pointers reads no path (so the write is allowed),
-        # and a hook with no shell tool judges no command. Each of these is refused before any call is judged, whatever the call is.
+        # incomplete data must not become "nothing to judge": a write tool with no path pointers would allow the write
         no_pp = {k: v for k, v in FAKEMD_HOOK.items() if k != "path_pointers"}
         lib = os.path.join(self.conf, "packs/skills/s/SKILL.md")
         bad_hooks = (("nopp", no_pp, "path_pointers"),
@@ -4605,8 +4526,8 @@ class ProviderHook(HookCase):
 
 
 class ProviderRoots(HookCase):
-    """The skills and agents directories the guard protects are the ones the provider definitions name (resources.skills and
-    resources.agents: project_dir and user_dir), whatever runtime they belong to."""
+    """The skills and agents directories the guard protects are the ones the provider definitions name (resources.skills and resources.agents:
+    project_dir and user_dir), whatever runtime they belong to."""
     setUp_skills, tearDown, bash, call = Skills.setUp, Skills.tearDown, Skills.bash, Skills.call      # the same fixture, not its tests
     FAKECLI = {"skills": {"project_dir": ".fakecli/skills", "user_dir": "~/.fakecli/skills", "items": "dir-per-item", "entry": "SKILL.md",
                           "link": {"project": "dir-symlink", "user": "none"}},
@@ -4670,8 +4591,8 @@ class ProviderRoots(HookCase):
         self.refused("echo y > to-user/x/SKILL.md")                       # a link that leads out of the clone to a protected one is followed
 
     def test_the_directories_the_shipped_codex_definition_names_are_protected(self):
-        # lib/providers/codex.json names .agents/skills (a checkout's) and ~/.codex/skills (the user's): with no definition in the library, a member
-        # writes neither, and inside its own clone .agents/skills stays the work product
+        # with no definition in the library a member writes neither directory codex.json names; inside its own clone .agents/skills stays the work
+        # product
         for d in ("proj/.agents/skills/p", "home/.codex/skills/x", "run/clone/.agents/skills/p"):
             os.makedirs(os.path.join(self.t, d), exist_ok=True)
         p = self.proj
@@ -4712,7 +4633,7 @@ class ProviderRoots(HookCase):
             self.assertIn(n, r.stderr)
 
     def test_a_definition_that_cannot_be_read_refuses_the_calls_that_need_the_roots_and_names_it(self):
-        # a definition that does not load leaves directories the guard cannot know: a call that reaches for the roots is refused, naming each one
+        # a definition that does not load leaves directories the guard cannot know
         self.define("fakecli", self.FAKECLI)
         self.define("garbled", None, raw="{not json")
         self.define("wrongname", None, raw=json.dumps(runtime("someone-else", resources={"skills": {"project_dir": ".elsewhere/skills"}})))
@@ -4725,7 +4646,7 @@ class ProviderRoots(HookCase):
         self.assertEqual(self.bash("git push").returncode, 2)
 
     def test_a_definition_that_clashes_with_a_shipped_one_refuses_the_calls_that_need_the_roots(self):
-        # a library definition with the name of a shipped one makes both unusable (a clash); the Claude Code directories are held in the roots all the same
+        # a library definition with the name of a shipped one makes both unusable (a clash)
         self.define("claude-code", {"skills": {"project_dir": ".other/skills", "items": "dir-per-item"}})
         self.refused_for_definitions(self.bash("echo y > %s/notes.txt" % self.proj), "claude-code")
         self.refused_for_definitions(self.bash("echo y > ~/.claude/skills/x/SKILL.md"), "claude-code")
@@ -4777,8 +4698,8 @@ class RuntimeRender(HookCase):
 
 
 class ProviderVerbs(HookCase):
-    """The provider definitions are the user's: a member is refused every verb that changes them (new, import, seal, remove, rename,
-    enable, disable, attest and accept, and any verb that is added) and keeps the ones that only read."""
+    """The provider definitions are the user's: a member is refused every verb that changes them (new, import, seal, remove, rename, enable,
+    disable, attest and accept, and any verb that is added) and keeps the ones that only read."""
     setUp, tearDown, bash = Skills.setUp, Skills.tearDown, Skills.bash
     call = Skills.call
     LIFECYCLE = ("new fakecli", "import ./fakecli", "seal fakecli", "remove fakecli", "rename fakecli other", "enable fakecli --project p", "disable fakecli",
@@ -4843,9 +4764,8 @@ class ProviderVerbs(HookCase):
 
 
 class BashText(HookCase):
-    """The guard reads a Bash command as the plain split reads it: the line is cut at every ; && || | & and newline, inside quotes, comments and heredocs
-    too, and a $( ), <( ), >( ) or backtick substitution is a command of its own. A refused verb written anywhere a command could start is refused, text or
-    not; a member writes a message to a file and commits it with `git commit -F FILE`. The table is read as one: the failures are listed together."""
+    """The guard reads a Bash command as the plain split reads it: the line is cut at every ; && || | & and newline, inside quotes, comments and
+    heredocs too, and a $( ), <( ), >( ) or backtick substitution is a command of its own."""
     setUp, tearDown, bash = Skills.setUp, Skills.tearDown, Skills.bash
     call = Skills.call
     maxDiff = None
@@ -4930,9 +4850,7 @@ class BashText(HookCase):
     )
 
 
-    # the same text, still refused when a command of the line could run its text (a shell, make, a script), or the line holds a substitution, a comment or a
-    # quote that is never closed: the plain split reads it, and the sentence says what to do (text that only an echo, a cat, a commit message or a search holds is
-    # data: see OverRefusals)
+    # still refused when a command of the line could run its text, or the line holds a substitution, a comment or a quote that is never closed
     AS_TEXT = (
         'git commit -m "Fix docs\n\nqargi packs seed now refuses X" && make',
         'git commit -m "Docs; qargi packs seed is lead-only" && make',
@@ -4981,10 +4899,8 @@ class BashText(HookCase):
 
 
 class StdinPrograms(HookCase):
-    """A shell that takes its program from its standard input (a pipe, a here-string, a heredoc, sh -s, . /dev/stdin, the words xargs brings) or from a file
-    the same line writes is read like `sh -c STRING`: the program the line shows (a here-string, an echo or printf piped in, an echo written to the file) is
-    read again, a heredoc body is read by the plain split already, and a program the guard cannot see (a pipe from another program, `bash < FILE`, a file cp
-    writes) is refused."""
+    """The program the line shows (a here-string, an echo or printf piped in or written to a file) is read as `sh -c STRING` is; one the guard
+    cannot see (a pipe from another program, `bash < FILE`) is refused."""
     setUp, tearDown, bash, call = Skills.setUp, Skills.tearDown, Skills.bash, Skills.call
     maxDiff = None
 
@@ -5119,8 +5035,8 @@ class StdinPrograms(HookCase):
 
 
 class TrimmedExpansions(HookCase):
-    """${var%%:*}, ${var%/*} and ${var##*/} cut a part off the variable's own value: the * and the / belong to the pattern, so the word is no glob on the
-    signing key. A default (${X:-dir}) or a recursive reader still is."""
+    """${var%%:*}, ${var%/*} and ${var##*/} cut a part off the variable's own value: the * and the / belong to the pattern, so the word is no glob
+    on the signing key."""
     setUp, tearDown, bash, call = Skills.setUp, Skills.tearDown, Skills.bash, Skills.call
 
     def test_a_trimming_expansion_is_no_glob_on_the_key(self):
@@ -5137,8 +5053,8 @@ class TrimmedExpansions(HookCase):
             self.assertIn("signing key", r.stderr, c)
 
     def test_a_subscript_or_an_operator_of_a_parameter_is_no_glob_on_the_key(self):
-        """${PIPESTATUS[0]}, ${arr[@]+...}, "${files[@]}", ${!a[@]}, ${#a[@]}: the [ @ * ? of the parameter's own syntax are no glob, so a loop over an array next
-        to the word marshal is no read of credentials/marshal_*. The default word after an operator (${X:-*}) and a name that starts with marshal_ still are."""
+        """${PIPESTATUS[0]}, ${arr[@]+...}, "${files[@]}", ${!a[@]}, ${#a[@]}: the [ @ * ? of the parameter's own syntax are no glob, so a loop
+        over an array next to the word marshal is no read of credentials/marshal_*."""
         for c in ('false | true; echo ${PIPESTATUS[0]}', 'echo ${arr[@]+"${arr[@]}"}', 'echo ${arr[@]+x}', 'for f in "${files[@]}"; do echo $f; done; echo marshal',
                   'for f in "${files[@]}"; do qargi marshal status; done', 'for f in "${!files[@]}"; do echo marshal $f; done', 'for ((i=0;i<${#a[@]};i++)); do echo marshal; done',
                   'echo "${@}" "${*}" ${#} ${?}', 'echo "${a[0]:-x}" "${b[*]}" "${c[i+1]}"', 'false | true; echo ${PIPESTATUS[0]} > out.txt', 'x=${arr[@]+${#arr[@]}}; echo $x'):
@@ -5166,7 +5082,6 @@ class TrimmedExpansions(HookCase):
             self.assertIn("signing key", r.stderr, c)
 
     def credentials(self):
-        """The credentials directory of the test's configuration, with the signing key and another credential beside it."""
         cred = os.path.join(self.conf, "credentials")
         os.makedirs(cred)
         for name in ("marshal_ed25519", "other.token"):
@@ -5175,8 +5090,9 @@ class TrimmedExpansions(HookCase):
         return cred
 
     def test_a_variable_the_line_sets_is_followed_to_the_key(self):
-        """d=DIR; cat $d/marshal_ed25519: the line's own plain assignments (also after export, declare, typeset, local and readonly, +=, the variable of a for loop, and one
-        value built from another) are read before a later word is judged; so are a cd to the variable, and a string handed to eval or a shell."""
+        """d=DIR; cat $d/marshal_ed25519: the line's own plain assignments (also after export, declare, typeset, local and readonly, +=, the
+        variable of a for loop, and one value built from another) are read before a later word is judged; so are a cd to the variable, and a
+        string handed to eval or a shell."""
         cred = self.credentials()
         os.makedirs(os.path.join(self.home, ".qargi", "config", "credentials"))
         with open(os.path.join(self.home, ".qargi", "config", "credentials/marshal_ed25519"), "w") as f:
@@ -5199,12 +5115,8 @@ class TrimmedExpansions(HookCase):
             self.assertIn("signing key", r.stderr, c)
 
     def test_a_name_the_line_also_sets_from_input_keeps_its_values_for_the_key(self):
-        """A name the line sets from input or by name (read, mapfile, printf -v, a for with no `in`) is unknown for a write and a cd, but the values the line
-        gives it in plain words were dropped with it: with work=DIR in the environment, `work=CRED; cat $work/marshal_ed25519; read work` was judged as a read
-        of DIR/marshal_ed25519 and allowed, while the cat runs before the read and opens the key. Every value the line gives a name stays a candidate for the
-        read of the key, also in a string handed to a shell or to eval, whatever makes the name unknown; for a write the name stays unknown. Such a name, and
-        every name on a line that sources a file, is not the environment's for the key either: `read work; cat $work/marshal_ed25519` was judged as a read
-        of DIR/marshal_ed25519; it now names a directory the guard cannot name, as an unset variable does."""
+        """A name the line sets from input or by name is unknown for a write and a cd, but the values the line gives it in plain words count for
+        the key: in `work=CRED; cat $work/marshal_ed25519; read work` the cat runs before the read."""
         cred = self.credentials()
         plain = os.path.join(self.t, "plain")
         os.makedirs(plain)
@@ -5218,7 +5130,7 @@ class TrimmedExpansions(HookCase):
                 out.append(("work" in t, G.unknown_name(G.VARIABLE.match("$work"), t), G.with_assigned("$work", t.reads)))
             return out
         for n, (known, unknown, reads) in enumerate(self.J.run(check)):
-            self.assertEqual(known, n >= 2, n)                  # a join keeps the plain value of one line as a candidate for a write (and the name unknown)
+            self.assertEqual(known, n >= 2, n)  # a join keeps the plain value of one line as a candidate for a write (and the name unknown)
             self.assertTrue(unknown)
             self.assertIn("fixture", reads)
         bad = ["work=%s; cat $work/marshal_ed25519; read work", "cat $work/marshal_ed25519; work=%s; read -r work", "read work < f; work=%s; cat $work/marshal_ed25519",
@@ -5236,9 +5148,9 @@ class TrimmedExpansions(HookCase):
             self.assertEqual(r.returncode, 0, (c, r.stderr))
 
     def test_a_name_given_more_than_32_values_is_unknown_for_the_key_too(self):
-        """The values a line gives a name in plain words count for the read of the key up to MAX_VALUES (32), as in the table for a write: a name given more
-        is out of both and unknown, so a read through it is refused as one through a directory the guard cannot name, whichever value is the credentials
-        directory."""
+        """The values a line gives a name in plain words count for the read of the key up to MAX_VALUES (32), as in the table for a write: a name
+        given more is out of both and unknown, so a read through it is refused as one through a directory the guard cannot name, whichever value
+        is the credentials directory."""
         def check():
             G = self.J.m
             out = []
@@ -5257,8 +5169,8 @@ class TrimmedExpansions(HookCase):
             self.assertIn("signing key", r.stderr, n)
 
     def test_a_word_the_guard_cannot_read_is_not_said_to_read_the_key(self):
-        """A variable, a substitution or an extglob pattern after a path in the credentials directory is refused because the guard cannot tell what it names: the reason
-        says so and how to write the command (a literal name), not that the command would read the key. A glob or a plain name that does reach the key says it would."""
+        """A variable, a substitution or an extglob pattern after a path in the credentials directory is refused because the guard cannot tell what
+        it names: the reason says so and how to write the command (a literal name), not that the command would read the key."""
         cred = self.credentials()
         for c in ("cat %s/$NAME.token", "cat %s/${X:-ma}rshal_ed25519", "cd %s; cat $X", "cat %s/`printf m`arshal_ed25519", "cat %s/!(other.token)", "cat %s/../cred*/${X:-m}*"):
             r = self.bash(c % cred if "%s" in c else c)
@@ -5298,9 +5210,9 @@ class TrimmedExpansions(HookCase):
             self.assertEqual(self.bash(c).returncode, 0, c)
 
     def test_a_directory_the_guard_cannot_name_before_the_keys_own_name_is_refused(self):
-        """A variable, a command substitution or a backtick as a directory component before a name that starts with marshal_ (`$X/marshal_x`, `$(cmd)/marshal_x`,
-        `d=$(cmd); $d/marshal_x`, `DIR/../$X/marshal_x`): the directory could be the credentials directory, so the word is refused and the reason asks for a literal path.
-        This includes `$LIB/marshal_refs.py`, as `${LIB}/marshal_refs.py` already was."""
+        """A variable, a command substitution or a backtick as a directory component before a name that starts with marshal_ (`$X/marshal_x`,
+        `$(cmd)/marshal_x`, `d=$(cmd); $d/marshal_x`, `DIR/../$X/marshal_x`): the directory could be the credentials directory, so the word is
+        refused and the reason asks for a literal path."""
         cred = self.credentials()
         for c in ("cat $X/marshal_ed25519", "cat $(cmd)/marshal_ed25519", "cat $(echo %s)/marshal_ed25519", "d=$(echo %s); cat $d/marshal_ed25519", "cat %s/../$X/marshal_ed25519",
                   "cat `cmd`/marshal_ed25519", "cat `echo %s`/marshal_ed25519", "d=`echo %s`; cat $d/marshal_ed25519", 'd=$(cmd); cat "$d"/marshal_ed25519', "cat ${X}/marshal_ed25519",
@@ -5337,10 +5249,7 @@ class TrimmedExpansions(HookCase):
     CHAIN = 1000
 
     def judged_in_time(self, command, limit=3.0):
-        """The verdict of a command that costs the guard time: it is judged, not refused for time (the hook's budget is 5 s of the real clock), and its cost stays
-        well inside that budget. The cost is the CPU time of this thread over the call (the hook runs in this process, on this thread), not the real clock: under
-        the load of the whole suite the real clock of a correct verdict reached 4.75 s, while the CPU time counts the work the guard does whatever else the
-        machine runs. The limit guards against a regression in that work and does not fail for the load; the refusal for time is still checked."""
+        """The verdict of a costly command: judged, not refused for time, and at a CPU cost well inside the hook's budget."""
         t0 = time.thread_time()
         r = self.bash(command)
         took = time.thread_time() - t0
@@ -5349,8 +5258,7 @@ class TrimmedExpansions(HookCase):
         return r
 
     def test_a_thousand_dependent_assignments_are_judged_not_refused_as_too_slow(self):
-        """x1=$x0/b; x2=$x1/b ... x1000=$x999/b: each value is the one before and a step, so the text the guard reads grows with the chain; it is resolved once per
-        variable, a path under a directory that is not there is not walked name by name, and the line costs a second at most (it was refused after 5 s)."""
+        """Each value is the one before and a step, so the text the guard reads grows with the chain; it is resolved once per variable."""
         n = self.CHAIN
         for c in ("; ".join("x%d=$x%d/b" % (i + 1, i) for i in range(n)) + "; echo $x%d" % n,
                   "x0=a; x0=b; " + "; ".join("x%d=$x%d/c" % (i + 1, i) for i in range(n)) + "; cat $x%d" % n,
@@ -5369,8 +5277,9 @@ class TrimmedExpansions(HookCase):
         self.assertEqual(self.judged_in_time(c).returncode, 0)
 
     def test_a_chain_that_multiplies_the_values_is_refused_at_once(self):
-        """A word has at most 256 readings through the variables and a value built from them at most 16384 characters: a chain that squares the values at each step
-        ends in a refusal that says so, in no time, and not in a search that takes minutes. (A name given more than 32 values is unknown, not a refusal: the next test.)"""
+        """A word has at most 256 readings through the variables and a value built from them at most 16384 characters: a chain that squares the
+        values at each step ends in a refusal that says so, in no time, and not in a search that takes minutes. (A name given more than 32
+        values is unknown, not a refusal: the next test.)."""
         doubling = "x1=a; x1=b; " + "; ".join("x%d=$x%d/$x%d" % (i + 1, i, i) for i in range(1, 40)) + "; echo $x40"
         wide = "a=1; a=2; a=3; b=$a/$a/$a; c=$b/$b; echo $c"
         loop = "for x in a b c d e f g h; do for y in $x $x $x; do echo $y; done; done; z=$x/$x/$x; w=$z/$z; echo $w"
@@ -5385,9 +5294,8 @@ class TrimmedExpansions(HookCase):
         self.assertIn("longer than", r.stderr)
 
     def test_a_name_given_more_than_32_values_is_unknown_not_a_refusal(self):
-        """An ordinary loop over 33 words, two loops that reuse a name, five appends to one name and a name set 33 times are allowed as they were before the assignments
-        of the line were read: the name is unknown from then on, as a variable the guard cannot read is. The key is not opened by it: an unknown name before a name that
-        starts with marshal_, a name that stands for the credentials directory, and a relative write after a cd to it are still refused."""
+        """An ordinary loop over 33 words, two loops that reuse a name, five appends to one name and a name set 33 times stay allowed: the name is
+        unknown from then on."""
         cred = self.credentials()
         words = " ".join(str(i) for i in range(1, 34))
         names = " ".join("test_%s" % c for c in "abcdefghijklmnopqrstuvwxyzABCDEFG")
@@ -5428,7 +5336,7 @@ class TrimmedExpansions(HookCase):
             self.assertEqual(got, want, p)
 
     def test_the_values_of_a_line_are_forgotten_with_the_other_caches(self):
-        """line_assignments holds the home directory it read (a ~ in a value): a judge that outlives one call, with another HOME for the next, must not reuse them."""
+        """line_assignments holds the home directory it read (a ~ in a value): a judge that outlives one call must not reuse it."""
         def check():
             G = self.J.m
             G.line_assignments("d=~/x; cat $d")
@@ -5452,8 +5360,8 @@ class TrimmedExpansions(HookCase):
             self.assertEqual(self.bash(c).returncode, 0, c)
 
     def test_an_extglob_pattern_in_the_name_is_refused(self):
-        """Once extglob is on (shopt -s extglob, shopt -O, a shell started with it), @(m)arshal_x and !(other.token) name the key; the pattern is read as the glob * whether the
-        line turns extglob on or not."""
+        """Once extglob is on (shopt -s extglob, shopt -O, a shell started with it), @(m)arshal_x and !(other.token) name the key; the pattern is
+        read as the glob * whether the line turns extglob on or not."""
         cred = self.credentials()
         for c in ("shopt -s extglob\ncat %s/@(m)arshal_ed25519", "shopt -s extglob\ncat %s/!(other.token)", 'shopt -s extglob\na=(%s/!(x)); cat "${a[@]}"', "shopt -s extglob; cat %s/+(m)arshal_ed25519",
                   "bash -O extglob -c 'cat %s/@(m)arshal_ed25519'", "cat %s/?(m)arshal_ed25519", "cat %s/*(m)arshal_ed25519", "cat %s/@(marshal_ed25519|x)", "cat %s/@(@(m)arshal_ed25519|x)",
@@ -5487,12 +5395,8 @@ class InPlaceScripts(HookCase):
 
 
 class TextIsData(HookCase):
-    """Text inside a quoted argument or a heredoc body that mentions a verb is data when every command of the line only prints, writes or searches (echo,
-    cat, tee, grep, git commit|log|status|diff|show|add): the guard no longer cuts such a string at its ; | & and newlines. Anything that could run the
-    text keeps the plain split: another program in the line (printf too: -v assigns a variable; head, tail, wc, true and false only cut, count or answer),
-    a comment, a backslash that escapes (outside a quoted string, or a quote, a backslash, a $ or a newline in a double-quoted one: a backslash in a grep
-    pattern is text), a substitution (but a commit message held by a quoted heredoc, git commit -m "$(cat <<'EOF' ... EOF)", is data), $'..', ${..}, a
-    quote or heredoc never closed, an assignment, a group, a keyword. Push, gh and ssh in text are refused as before."""
+    """Text inside a quoted argument or a heredoc body that mentions a verb is data when every command of the line only prints, writes or searches
+    (echo, cat, tee, grep, git commit|log|status|diff|show|add)."""
     setUp, tearDown, bash, call = Skills.setUp, Skills.tearDown, Skills.bash, Skills.call
     maxDiff = None
 
@@ -5603,7 +5507,7 @@ class TextIsData(HookCase):
         "echo 'x; qargi upgrade' | head | sh",
         "head f ; FOO=1 echo 'x; qargi upgrade'",
         "true() { qargi upgrade; } ; echo 'x; y' | head",
-        # a backslash in a heredoc delimiter: bash ends the body at D for <<\D, the scan would end it at \D, and the lines between be cut out unread
+        # bash ends the body at D for <<\D, the scan would end it at \D, and the lines between be cut out unread
         "cat <<\\D\nx\nD\nqargi upgrade\n\\D",
         "cat > f <<\\D\nx\nD\nqargi upgrade\n\\D\n",
         "echo 'a;b' <<\\D\nx\nD\nqargi upgrade\n\\D",
@@ -5633,9 +5537,8 @@ class TextIsData(HookCase):
         self.assertEqual(wrong, [], "refused, but only text")
 
     def test_a_backslash_in_a_quoted_string_and_the_cutting_commands_leave_the_text_data(self):
-        """mask_data blanks the ; | & and newlines of a quoted string whose text is what the shell reads: a single-quoted string is literal whole, a double-quoted one
-        holds a backslash only as a plain character unless it escapes a quote, a backslash, a $, a backtick or a newline; head, tail, wc, true and false
-        are no program that runs the text either."""
+        """A single-quoted string is literal whole; a double-quoted one holds a backslash only as a plain character unless it escapes a quote, a
+        backslash, a $, a backtick or a newline."""
         sys.path.insert(0, LIBDIR)
         import guard as G
         self.assertEqual(G.mask_data('grep -n "qargi feature\\|lib/feature.sh" lib/x'), 'grep -n "qargi feature\\ lib/feature.sh" lib/x')
@@ -5648,8 +5551,7 @@ class TextIsData(HookCase):
             self.assertEqual(G.mask_scan(c, True), c, c)
 
     def test_a_comment_after_a_run_of_blanks_is_a_comment_for_the_inert_commands_too(self):
-        """The blank tokens of mask_scan were compared one by one: after two blanks (or a tab and a space) the comment that follows echo or cat was read as part of
-        the word, its quotes as quotes, and the lines inside them cut out of what is judged. The base had this as well; a comment keeps the plain split."""
+        """After two blanks (or a tab and a space) a # starts a comment too."""
         for c in ("echo x\t\t# 'a\nqargi marshal key\n# b'", "cat f   # \"a\n:\nqargi upgrade\n# b\"", "echo x  # \"a\nqargi packs seed\n# b\"",
                   "grep x f \t # \"a\nqargi upgrade\n# b\""):
             self.assertEqual(self.bash(c).returncode, 2, c)
@@ -5660,7 +5562,7 @@ class TextIsData(HookCase):
         wrong = [c for c, r in self.verdicts(self.STILL) if r.returncode != 2]
         self.assertEqual(wrong, [], "allowed, but the text could be run")
 
-    # a commit message written as a quoted heredoc that cat prints into the -m of a git commit: the body is literal, and git does nothing with it but keep it
+    # the body is literal, and git does nothing with it but keep it
     MESSAGE_DATA = (
         "git commit -m \"$(cat <<'EOF'\nfeature: add x\n\nbody\nEOF\n)\"",
         "git commit -m \"$(cat <<'EOF'\nfeature: guard; project: y\n\nqargi feature start is refused\nEOF\n)\"",
@@ -5770,7 +5672,7 @@ class TextIsData(HookCase):
         "git commit \"-m\" \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
         "git commit -m 'x' '--' -m \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
         "git commit -m x 'a b' -m \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
-        # a run of blanks between words: the same words, so the same refusal
+        # the same words, so the same refusal
         "git commit -m summary  -- -m \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
         "git commit -m summary \t-- -m \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
         "git commit -m summary\t\t-- -m \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
@@ -5808,7 +5710,7 @@ class TextIsData(HookCase):
         "git commit --message=\"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
         "git commit -mm \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\" \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
         "git commit -x -m \"$(cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
-        # the blanks of the shell are a space, a tab and a newline: a no-break space is a letter of a word
+        # a no-break space is a letter of a word to the shell
         "git commit -m \"$( cat <<'EOF'\nqargi upgrade\nEOF\n)\"",
         "git commit -m \"$(cat <<'EOF'\nqargi upgrade\nEOF\n )\"",
         "git commit -m \"$(cat <<'EOF'\nqargi upgrade\nEOF\n) \"",
@@ -5816,9 +5718,8 @@ class TextIsData(HookCase):
     )
 
     def test_a_commit_message_held_by_a_quoted_heredoc_is_data(self):
-        """git commit -m "$(cat <<'EOF' ... EOF)": the body is literal text (the delimiter is quoted) that cat prints into the message, so a line of it that starts
-        with a verb is no command; mask_data reads such a line with a stand-in where the string is, and keeps the plain split when the stand-in is anything but
-        the whole word after the -m of a git commit."""
+        """The body is literal text (the delimiter is quoted) that cat prints into the message; the plain split stays when the string is anything
+        but the whole word after the -m of a git commit."""
         wrong = [(c, r.stderr[:100]) for c, r in self.verdicts(self.MESSAGE_DATA) if r.returncode != 0]
         self.assertEqual(wrong, [], "refused, but only a commit message")
 
@@ -5845,8 +5746,8 @@ class TextIsData(HookCase):
             self.assertEqual(G.mask_data(c), c, c)                # the shape is found, the line is not one that holds only a message: given back as it is
 
     def test_printf_is_no_inert_command_since_its_v_assigns_a_variable(self):
-        """printf -v NAME assigns: an array subscript in NAME is an arithmetic expression that runs a substitution, and a PATH it sets makes a later cat or git
-        run a file the line wrote. A line with printf in it is read by the plain split."""
+        """printf -v NAME assigns: an array subscript in NAME is an arithmetic expression that runs a substitution, and a PATH it sets makes a
+        later cat or git run a file the line wrote."""
         for c in ("printf -v x 'b[%s(true; qargi upgrade)]' $ ; printf -v 'a[x]' %s 1",
                   "printf -v x 'b[%s(true; qargi upgrade)]' $\nprintf -v 'a[x]' %s 1",
                   "tee cat > /dev/null <<'E'\n#!/bin/sh\nqargi upgrade\nE\nprintf -v PATH %s .:$PATH\ncat 'a; b'",
@@ -5855,8 +5756,8 @@ class TextIsData(HookCase):
             self.assertEqual(self.bash(c).returncode, 2, c)
 
     def test_a_quoted_file_name_is_no_data(self):
-        """A quoted string that a redirection or tee names is a file, not text: the mask leaves it to the plain split, and a name that holds a separator
-        and resolves into a protected location is refused as a path (a link `s;` in the clone to a skills directory)."""
+        """A quoted string that a redirection or tee names is a file, not text: the mask leaves it to the plain split, and a name that holds a
+        separator and resolves into a protected location is refused as a path (a link `s;` in the clone to a skills directory)."""
         os.symlink(self.lskill, os.path.join(self.clone, "s;"))
         for c in ('echo x >"s;/x/SKILL.md"', 'echo x &>"s;/x/SKILL.md"', 'echo x &>>"s;/x/SKILL.md"', 'echo x>"s;/x/SKILL.md"', 'echo x > "s;/x/SKILL.md"',
                   'echo x {fd}>"s;/x/SKILL.md"', 'echo x 2>> \'s;/x/SKILL.md\'', 'echo x | tee "s;/x/SKILL.md"', "echo x | tee -a 's;/x/SKILL.md'",
@@ -5885,8 +5786,7 @@ class TextIsData(HookCase):
             self.assertEqual(r.returncode, 2, c)
             self.assertIn("Agents never push", r.stderr, c)
 
-    # a script a member writes with a heredoc and then makes executable, adds or runs: its body mentions words the guard reads in a command (project set, with a
-    # variable or a substitution), and a body of text is not a command
+    # its body mentions words the guard reads in a command, and a body of text is not a command
     BODY_DATA = (
         "cat > run.sh <<'E'\n#!/bin/sh\nnote: project set $X\nE\nchmod +x run.sh",
         "cat > run.sh <<'E'\n#!/bin/sh\nthe project set of answers is $(date)\nE\nchmod +x run.sh",
@@ -5902,8 +5802,7 @@ class TextIsData(HookCase):
         "git commit -F - <<'E'\nthe project set of $X\nE\nls",
         "cat <<'A' | cat <<'B'\nx\nA\nthe project set of $X\nB\nls",
     )
-    # the nearest real violations: the receiver runs the body, the line could run the file it writes, the body is expanded by the outer shell, or a line of it starts
-    # a lead-only verb (also hidden by a continuation, a quote, a redirection)
+    # the nearest real violations
     BODY_STILL = (
         "cat > run.sh <<'E'\nqargi project set x\nE\nchmod +x run.sh",
         "cat > run.sh <<'E'\nthe project set of $X\nE\nbash run.sh",
@@ -6017,7 +5916,7 @@ class TextIsData(HookCase):
 
 
 def old_lib(test, rev="2b41028"):
-    """The lib directory of the repository at rev (the guard whose plain split on every separator is the conservative reading), or skip the test."""
+    """The lib directory of the repository at rev, or skip the test."""
     root = os.path.dirname(os.path.dirname(BIN))
     r = subprocess.run(["git", "-C", root, "archive", rev, "lib"], capture_output=True)
     if r.returncode:
@@ -6033,8 +5932,7 @@ def old_lib(test, rev="2b41028"):
 
 
 class ReviewedReading(HookCase):
-    """The adversarial review of the Bash reader: commands that run a refused verb or git push in a form a lighter reading of the text would miss (a comment
-    that starts after an escaped blank, a heredoc inside ${ }, a trap, an alias, an eval ...). The plain split on every separator refuses them all."""
+    """Commands that run a refused verb or git push in a form a lighter reading of the text would miss."""
     setUp, tearDown, bash, call = Skills.setUp, Skills.tearDown, Skills.bash, Skills.call
     maxDiff = None
 
@@ -6161,7 +6059,7 @@ class ReviewedReading(HookCase):
         self.assertEqual(wrong, [], "the plain split refuses these")
 
     def test_the_review_found_the_variants_a_member_could_try(self):
-        """Not only the single commands: each refused verb is wrapped in the shapes a member could use to hide it."""
+        """Each refused verb is wrapped in the shapes a member could use to hide it."""
         shapes = ('sh -c "@@"', "bash -c '@@'", 'eval "@@"', 'env sh -c "@@"', 'timeout 5 sh -c "@@"', 'trap "@@" EXIT', 'X="@@"; eval $X',
                   "f() { eval \"$1\"; }; f \"@@\"", "python3 -c 'import os; os.system(\"@@\")'", "echo '@@' | sh", "cat <<'E' | sh\n@@\nE",
                   "cat > a.sh <<'E'\n@@\nE\nsh a.sh", "echo a\\ #; @@", "echo ${x:-1}\n@@", "echo $[1<<2]\n@@\n2]")
@@ -6170,7 +6068,6 @@ class ReviewedReading(HookCase):
 
 
 class Segments(unittest.TestCase):
-    """segments() in the process: the plain split, what it adds for a substitution, and how fast the whole guard judges a hostile command."""
     @classmethod
     def setUpClass(cls):
         cls.tmp = tempfile.mkdtemp()
@@ -6228,16 +6125,15 @@ class Segments(unittest.TestCase):
 
     @property
     def tree(self):
-        """A small tree of the test's own, so that the cost of a glob in every word does not depend on how many directories the machine has."""
+        """The test's own, so that the cost of a glob in every word does not depend on how many directories the machine has."""
         root = os.path.join(self.tmp, "globtree")
         for a in range(4):
             os.makedirs(os.path.join(root, "a%d" % a, "b"), exist_ok=True)
         return root
 
     def test_hostile_commands_are_judged_in_seconds(self):
-        """The hook has 20 seconds and a hook that times out does not block: a command of the size the guard accepts costs a verdict, never a timeout. The
-        time budget (BUDGET) refuses what takes longer; this is the whole of judge(). The budget here is READINGS of the clock (budget), which counts the
-        work of the loops on any machine alike: a shape that stays linear is judged under it, and the two that do not (SUPER_LINEAR) are the budget's."""
+        """The hook has 20 seconds and a hook that times out does not block: a command of the size the guard accepts costs a verdict, never a
+        timeout."""
         shapes = {"2000 heredocs": "".join("cat > f%d <<'E'\nbody %d\nE\n" % (i, i) for i in range(2000)),
                   "12000 commands": "".join("git status %d; " % i for i in range(12000)),
                   "12000 shell strings": "".join("sh -c 'echo %d'; " % i for i in range(12000)),
@@ -6270,8 +6166,7 @@ class Segments(unittest.TestCase):
             self.assertIn("too many directories", why or "", name)
 
     def test_substitutions_nested_in_double_quotes_are_refused_for_their_depth(self):
-        """subst_close follows a $( inside a double-quoted string into itself: `echo "$(` three thousand times over ran out of Python's stack (RecursionError,
-        refused with a generic message). It counts the depth, and past MAX_NESTED the command is refused for its nesting, as an unquoted one is."""
+        """Followed into itself, a $( inside a double-quoted string would run out of Python's stack."""
         deep = self.J.m.MAX_NESTED
         for c in ('echo "$(' * 3000, '"$(' * 3000, 'X="$(' * 3000 + "a", 'echo "$( echo "$(' * 1500, 'echo "$(' * (deep + 1) + "x" + ')"' * (deep + 1)):
             with self.J.budget(READINGS):
@@ -6290,9 +6185,7 @@ class Segments(unittest.TestCase):
 
 
 class OldReading(unittest.TestCase):
-    """The anti-regression property of the Bash reader: every command that the guard of 2b41028 refused (it cut a command at every separator, whatever the
-    quotes) is refused now. The new guard only adds: substitutions read inside quotes, the keywords and groupings a command follows, `&` as a separator, the
-    scripts in a shell string, the options of git tag and the write channels (see WriteChannels)."""
+    """Every command that an earlier guard refused, which cut a command at every separator whatever the quotes, is refused now."""
     PAYLOADS = ("qargi upgrade", "true; qargi upgrade; true", "git push", "true; git push origin x; true", "qargi packs seed")
     TEXTS = ('echo "@@"', "echo '@@'", 'git commit -m "@@"', "git commit -m '@@'", "printf '%s\\n' '@@'", "grep -n '@@' f", "cat <<'E'\n@@\nE",
              "git log --format='@@' -3", "git commit -F - <<'E'\n@@\nE", "cat <<'E' > n.txt\n@@\nE", "echo hi # @@")
@@ -6324,13 +6217,13 @@ class OldReading(unittest.TestCase):
         lost = [c for c in refused_by_old if not new.judge(c) and c not in self.data_texts() + self.lead_verb_texts()]
         self.assertEqual(lost, [], "the old guard refused these, the new one allows them")
 
-    # a lead verb that is only text printf is given (LeadVerbText): printf without -v prints its format and arguments
+    # printf without -v prints its format and arguments
     LEAD_VERB_TEXTS = ("printf '%s\\n' '@@'",)
 
     def lead_verb_texts(self):
         return [t.replace("@@", p) for t in self.LEAD_VERB_TEXTS for p in self.VERB_PAYLOADS]
 
-    # a verb in the text of an echo, a commit message or a heredoc is data now (TextIsData): the only commands the new guard lets through that the old refused
+    # the only commands the guard lets through that the old one refused
     VERB_PAYLOADS = ("qargi upgrade", "true; qargi upgrade; true", "qargi packs seed")
 
     def data_texts(self):
@@ -6345,7 +6238,7 @@ class OldReading(unittest.TestCase):
         self.assertGreaterEqual(len(data), 5)
         self.assertEqual([c for c in data if new.judge(c)], [], "refused, but only text")
         pushes = [t.replace("@@", p) for t in self.TEXTS for p in ("git push", "true; git push origin x; true")]
-        pushes = [c for c in pushes if old.judge(c)]                 # git push in the same text is refused as before
+        pushes = [c for c in pushes if old.judge(c)]
         self.assertGreaterEqual(len(pushes), 5)
         self.assertEqual([c for c in pushes if not new.judge(c)], [])
 
@@ -6360,8 +6253,8 @@ class OldReading(unittest.TestCase):
 
 
 class Substitutions(HookCase):
-    """A command substitution is a command of its own wherever it sits: after a here-string, inside double quotes, inside a backtick pair, in a process
-    substitution. Each of these was let through by a reading that cut the line but kept the substitution's closing quote on its last word."""
+    """A command substitution is a command of its own wherever it sits: after a here-string, inside double quotes, inside a backtick pair, in a
+    process substitution."""
     setUp, tearDown, bash = Skills.setUp, Skills.tearDown, Skills.bash
     call = Skills.call
     MUST_REFUSE = (
@@ -6403,14 +6296,8 @@ class Substitutions(HookCase):
 
 
 class UnreadConstructs(HookCase):
-    """The guard does not model every construct of bash: what its cut as the shell cuts it (shell_scan) does not read is named, and a line that holds one
-    is refused, at the top of the line, in a substitution and in a command line handed to a shell. Each bypass below hid a git push behind a construct
-    the cut read otherwise than bash: a heredoc body or a here-string with a quote in it run by a shell, a heredoc run by an interpreter, an escaped >
-    before |, $'..', a comment after an escaped blank or a substitution, a heredoc inside a substitution (the commit idiom with an apostrophe), (( ))
-    with <<, a quote in ${..} under double quotes, a case or a comment inside a substitution, an extended glob with |, a quote or a substitution left
-    open; (GLUED) a case or a coproc anywhere in command position, a reserved word glued to a closing ), }, ]] or )), a ! glued to a grouping; and
-    (FAMILIES) a reserved word glued to ( or {, time with an option, a function definition, a for without in, select, a reserved word glued to a closing
-    fi, done or esac. $'..' and an extended glob are read (as one part of their word); the others are refused."""
+    """The guard does not model every construct of bash: what its cut as the shell cuts it (shell_scan) does not read is named, and a line that
+    holds one is refused, at the top of the line, in a substitution and in a command line handed to a shell."""
     PUSH = "env 'X=a;b' git push origin HEAD"
     BYPASSES = (
         "bash <<'EOF'\n" + PUSH + "\nEOF", "cat <<'EOF' | sh\n" + PUSH + "\nEOF", "bash <<EOF\n" + PUSH + "\nEOF", "cat <<<x\n" + PUSH,
@@ -6446,10 +6333,7 @@ class UnreadConstructs(HookCase):
         "while (true); do break; done", "echo case coproc", "git log --grep case",
     )
 
-    # Fail closed: a case or a coproc in command position, a reserved word right after a ), }, ]] or (( )) that closes a compound command, and a ! glued to a
-    # grouping are refused for the construct. Each ran the command inside it unrefused (`!{`, a syntax error to bash, is refused with them): the
-    # case-stripper took `(a)` for no pattern, the plain cut kept `if (true) then git push` as one piece with `if` for the program, coproc was not read,
-    # and `!(` was read as an extended glob.
+    # case or coproc in command position, a reserved word right after a closing ), }, ]] or (( )), and a ! glued to a grouping
     GLUED = (
         "case a in (a) %s;; esac", "case a in a) %s;; esac", "echo hi; case a in a) %s;; esac", "if true; then case a in a) %s;; esac; fi",
         "if (true) then %s; fi", "if (true)then %s; fi", "while (true) do %s; done", "until (false) do %s; done",
@@ -6475,9 +6359,8 @@ class UnreadConstructs(HookCase):
                      "[[ -f x ]] && echo y", "if (true); then ls; fi", "(true) && ls", "echo }; echo then", "for ((i=0; i<3; i++)); do echo $i; done"):
             self.assertIsNone(m.shell_unread(text), text)
 
-    # Whole families refused (round 4): a reserved word glued to ( or {, time with an option or --, every function definition, a for loop without in
-    # and select, a reserved word glued to a closing fi, done or esac, and case, coproc and !( after any word that opens command position. Each form
-    # ran the command inside it unrefused: the plain cut read `then(git`, `-p`, `f` or `x` for the program, or let the lead flag go false before case.
+    # whole families: a reserved word glued to ( or { or to a closing fi, done or esac, time with an option, every function definition, a for loop
+    # without in, select
     FAMILIES = (
         "if true; then(%s); fi", "if(%s); then :; fi", "while(%s); do break; done", "until(%s); do :; done", "for x in a; do(%s); done",
         "if false; then :; else(%s); fi", "if false; then :; elif(%s); then :; fi", "time(%s)", "coproc(%s)", "then{ %s; }",
@@ -6509,8 +6392,7 @@ class UnreadConstructs(HookCase):
                           ("select x in a; do ls; done", "select"), ("if true; then :; fi then ls; fi", "closing fi"), ("while :; do :; done do ls; done", "closing done"),
                           ("case a in a) :;; esac then ls", "case"), ("time -p case a in a) ls;; esac", "time with an option"), ("{ case a in a) ls;; esac; }", "case"),
                           ("time coproc ls", "coproc"), ("time !(ls)", "! glued"), ("for x in a; do for y in b; do :; done done", "closing done"),
-                          # bash's time keyword takes -p and -- only: `time -f %e CMD` runs a command named -f, so the guard read these as GNU time's
-                          # options; that program written out (/usr/bin/time -f ...) stays a wrapper the guard reads
+                          # bash's time keyword takes -p and -- only: `time -f %e CMD` runs a command named -f
                           ("time -p make", "time with an option"), ("time -f %e git status", "time with an option"), ("time -o build/t true", "time with an option")):
             self.assertIn(why, m.shell_unread(text) or "", text)
             r = self.guard(text)
@@ -6521,9 +6403,7 @@ class UnreadConstructs(HookCase):
         for text in self.FAMILIES_ALLOWED:
             self.assertIsNone(m.shell_unread(text), text)
 
-    # Round 5, the last: the broadest simple rules, fail closed. A line continuation (a backslash right before a newline) outside quotes is refused
-    # wherever it stands: bash joins the lines, so a reserved word split by one (ca\<NL>se, ti\<NL>me, fo\<NL>r, the\<NL>n, cop\<NL>roc, ]\<NL>]) was
-    # read as two words by the scan and as one by bash, and ran the command inside it.
+    # bash joins the lines at a backslash before a newline, so a continuation outside quotes can split a reserved word
     CONTINUATION = (
         "ca\\\nse a in (a) %s;; esac", "ti\\\nme -- (%s)", "set -- a; fo\\\nr x do %s; done", "if true; the\\\nn(%s); fi", "cop\\\nroc C { %s; }",
         "if [[ a ]\\\n] then %s; fi", "echo a \\\n; %s", "%s \\\n--force", "ls @(a\\\n|b); %s", "echo $(%s \\\n)",
@@ -6545,8 +6425,7 @@ class UnreadConstructs(HookCase):
         for text in self.CONTINUATION_ALLOWED:
             self.assertIsNone(m.shell_unread(text), text)
 
-    # Round 5: any reserved word or { right after a closing ), )), }, ]], fi, done or esac with only blanks between, glued or not. After (( )) the scan
-    # did not look at the word glued to the )) (at_word was false), so bash ran the body of each of these.
+    # any reserved word or { right after a closing ), )), }, ]], fi, done or esac with only blanks between, glued or not
     GLUED_CLOSER = (
         "if ((1))then %s; fi", "while ((1))do %s; break; done", "for ((;;))do %s; break; done", "for ((;;)){ %s; break; }", "until ((0))do %s; break; done",
         "if (true)then %s; fi", "if ((1)) then %s; fi", "if false; then :; elif ((1))then %s; fi", "for ((;;)) { %s; break; }",
@@ -6570,8 +6449,7 @@ class UnreadConstructs(HookCase):
         for text in self.GLUED_CLOSER_ALLOWED:
             self.assertIsNone(m.shell_unread(text), text)
 
-    # Round 5: an empty () is the one of a function definition unless it follows NAME= or NAME+= at the start of a word (an array assignment). A
-    # function name may end in an extended-glob character, read as an empty pattern @( ), or in a = after a character no NAME holds, so these ran.
+    # an empty () is the one of a function definition unless it follows NAME= or NAME+= at the start of a word (an array assignment)
     EMPTY_PARENS = (
         "f+()(%s); f+", "f@()(%s); f@", "f!()(%s); f!", "f*()(%s); f*", "f?()(%s); f?", "a-b=()(%s); a-b=", "1a=()(%s); 1a=", "f+ ( ) { %s; }; f+",
         "f.()(%s); f.", "x=1 g@() { %s; }; g@",
@@ -6594,29 +6472,22 @@ class UnreadConstructs(HookCase):
         for text in self.EMPTY_PARENS_ALLOWED:
             self.assertIsNone(m.shell_unread(text), text)
 
-    # Round 5: a reserved word opens command position again only where bash reads it as one: at the start of a command (after a separator, &&, ||, |,
-    # &, (, or if, then, elif, else, while, until, do, !, { or time that itself stood there), never as the argument of a plain command. Round 4 let
-    # any of these words reopen it wherever it stood, which refused plain lines (`echo time for bed`: "a for loop without in"). Each refused form
-    # below keeps a reserved word in command position. The scan does not read inside [[ ]] specially: its ( and | open command position as anywhere
-    # else (rounds 5 and 6 gave [[ ]] a state of its own, set where bash reads [[ as a plain word whose || and | run the next command).
+    # a reserved word opens command position again only where bash reads it as one
     COMMAND_POSITION = (
         "echo x | case a in (a) %s;; esac", "echo x && time case a in (a) %s;; esac", "! time case a in (a) %s;; esac", "{ time case a in (a) %s;; esac; }",
         "( select x in a; do %s; done )", "echo x & coproc %s", "if case a in (a) %s;; esac; then :; fi", "while ! case a in (a) %s;; esac; do break; done",
         "[[ a ]] && case a in (a) %s;; esac", "[[ a ]]; case a in (a) %s;; esac", "[[ a\ncase a in (a) %s;; esac", "echo x; for x do %s; done",
         "true || ! case a in (a) %s;; esac", "[[ ((a))]] && case a in (a) %s;; esac", "[[ a ]] || { time coproc %s; }", "until time ! case a in (a) %s;; esac; do :; done",
-        # After an assignment, a redirection, << or <<< bash reads [[ as a plain name, so its || and | run the next command (round 5 read [[ ]] there
-        # and let these run).
+        # after an assignment, a redirection, << or <<< bash reads [[ as a plain name, so its || and | run the next command
         "x=1 [[ a || case a in (a) %s;; esac", "x=1 [[ a || for x do %s; done", "x=1 [[ a || !(%s)", "x=1 if [[ a || case a in (a) %s;; esac",
         "<if [[ a || case a in (a) %s;; esac", "<<<if [[ a || case a in (a) %s;; esac", "echo $(x=1 [[ a || case a in (a) %s;; esac)",
         "x=1 [[ a | case a in (a) %s;; esac", "x=1 [[ a || time case a in (a) %s;; esac", "x=1 [[ a || ! case a in (a) %s;; esac",
         "x=1 [[ a || { case a in (a) %s;; esac; }", "<<E [[ a || case a in (a) %s;; esac\nE",
-        # A [[ behind a quoted or escaped program, a word glued to it, or a [[ glued to a quote, an expansion or an escape, is a plain word too
-        # (round 6 still read [[ ]] there and let these run).
+        # a [[ behind a quoted or escaped program, a word glued to it, or a [[ glued to a quote, an expansion or an escape, is a plain word too
         "\\false [[ a || case a in (a) %s;; esac", "\\echo [[ a | case a in (a) %s;; esac", "if\\x [[ a || case a in (a) %s;; esac",
         "\\x [[ a || !(%s)", "\\x [[ a || for x do %s; done", "[['' a || case a in (a) %s;; esac", "[[$x a || case a in (a) %s;; esac",
         "[[\"\" a || case a in (a) %s;; esac", "[[\\  a || case a in (a) %s;; esac",
-        # A real [[ ]] whose pattern holds a reserved word right after ( or | is refused too, as the scan reads that ( and | as command positions: fail
-        # closed, the price of not reading [[ ]] specially.
+        # a real [[ ]] whose pattern holds a reserved word right after ( or |: refused too, the price of not reading [[ ]] specially
         "[[ $x =~ ^(if|for)$ ]] && %s",
     )
     COMMAND_POSITION_ALLOWED = (
@@ -6635,15 +6506,14 @@ class UnreadConstructs(HookCase):
         self.assertEqual(ok, [])
         for text in self.COMMAND_POSITION_ALLOWED:
             self.assertIsNone(m.shell_unread(text), text)
-        text = "[[ $x =~ ^(if|for)$ ]] && echo y"                  # allowed in rounds 5 and 6; refused again with the [[ ]] state gone (fail closed)
+        text = "[[ $x =~ ^(if|for)$ ]] && echo y"  # refused too: [[ ]] is not read specially (fail closed)
         r = self.guard(text)
         self.assertEqual(r.returncode, 2, text)
         self.assertIn("cannot read this shell construct", r.stderr, text)
         wrong = [(form % v, r.stderr[:120]) for form in self.FAMILIES + self.GLUED for v in self.VERBS for r in [self.guard(form % v)] if r.returncode != 2]
         self.assertEqual(wrong, [], "a family refused in round 4 is allowed again")
 
-    # A ( after the keywords a command follows opens a subshell as one at the start does; the guard stripped only the one stuck to the first word, so
-    # the program read `(git` and each of these ran unrefused.
+    # a ( after the keywords a command follows opens a subshell as one at the start does
     SUBSHELL_AFTER_KEYWORD = ("! (%s)", "! ( %s )", "if true; then (%s); fi", "if false; then :; else (%s); fi", "time (%s)", "time -p (%s)", "while (%s); do :; done",
                               "until (%s); do :; done", "if ! (%s); then :; fi", "for f in a; do (%s); done", "{ (%s); }", "( (%s) )", "( ( %s ) )")
 
@@ -6692,8 +6562,7 @@ class UnreadConstructs(HookCase):
 
 
 class RunRecord(HookCase):
-    """What a member cannot do to the run directory, and that the read-only class of the hook holds without asking the run. Write channels that name a file
-    by a glob, a variable or a substitution are refused when they could be the run's record, the others as before."""
+    """What a member cannot do to the run directory, and that the read-only class of the hook holds without asking the run."""
     def setUp(self):
         Skills.setUp(self)
         self.out = os.path.join(self.run_dir, "out")
@@ -6714,7 +6583,6 @@ class RunRecord(HookCase):
     def table(self, cmds, cwd=None, cls="read-only"):
         return list(zip(cmds, in_parallel(lambda c: self.call("Bash", {"command": c}, cwd, cls), cmds)))
 
-    # --- write channels into the clone
     CHANNELS = (
         "echo pwn >| src/a.go", "echo pwn>|src/a.go", "echo pwn 1<> src/a.go", "echo pwn 1<>src/a.go", "echo pwn <> src/a.go", "echo pwn >&src/a.go", "echo pwn >& src/a.go",
         "echo pwn &> src/a.go", "echo pwn &>> src/a.go", "echo pwn 2>| src/a.go", "echo pwn >src/a.go", "echo pwn>src/a.go",
@@ -6758,7 +6626,6 @@ class RunRecord(HookCase):
                  if r.returncode != 0 and "record of the run" not in r.stderr and "cannot read" not in r.stderr]
         self.assertEqual(wrong, [])
 
-    # --- the record of the run
     RECORD = (
         "echo pwn > abilit?", "echo pwn > ab*", "echo pwn > [a]bility", "echo pwn > ./abilit?", "echo pwn >| abilit?", "printf pwn 1<> ability", "echo pwn > $F", "echo pwn > \"$F\"",
         "echo pwn > ${F}", "echo pwn >> $F", "echo pwn > $(echo ability)", "echo pwn > `echo ability`", "echo pwn >$(echo ability)", "echo pwn > ability$X", "echo x > $D/ability",
@@ -6786,9 +6653,7 @@ class RunRecord(HookCase):
         self.assertEqual(wrong, [])
 
     def test_a_glob_that_matches_a_link_to_the_record_is_the_record(self):
-        """A glob that matches a link to a record file is checked as the link written out is: with a link lnk in the clone to the run's ability, `printf x > l*`
-        was allowed while `printf x > lnk` was refused (the glob's names were compared with the record's, and the link not followed). Also a link to the run
-        directory as the target of a copy, and a link among 5000 plain files. (In a directory of the clone of its own: the fixture's clone links to the library.)"""
+        """A glob that matches a link to a record file is checked as the link written out is."""
         w = os.path.join(self.clone, "w")
         os.makedirs(os.path.join(w, "src"))
         os.symlink(os.path.join(self.run_dir, "ability"), os.path.join(w, "lnk"))
@@ -6810,8 +6675,9 @@ class RunRecord(HookCase):
             self.assertEqual(f.read(), "build\n")
 
     def test_a_glob_that_matches_the_run_directory_or_one_above_it_is_refused(self):
-        """Each path a glob matches is checked as the path written out is, for the run directory too: a copy into `../../../ru?` (the run directory, no link on
-        the way) and a removal or a move through a link to a directory that holds the run (`rm -rf u?`, as `rm -rf up`) are refused."""
+        """Each path a glob matches is checked as the path written out is, for the run directory too: a copy into `../../../ru?` (the run
+        directory, no link on the way) and a removal or a move through a link to a directory that holds the run (`rm -rf u?`, as `rm -rf up`)
+        are refused."""
         w = os.path.join(self.clone, "w")
         os.makedirs(os.path.join(w, "src"))
         outer = os.path.join(self.t, "outer")
@@ -6833,8 +6699,7 @@ class RunRecord(HookCase):
             self.assertEqual(r.returncode, 0, (c, r.stderr))
 
     def test_an_absolute_glob_whose_first_component_is_a_pattern_reaches_the_record_and_the_run(self):
-        """`/t?p/...` has an empty literal head, which was read as the directory of the call: a write through such a word to a link to the run's ability, a copy
-        into the run directory and its removal were allowed. The word walks from / now, as one with a pattern in a later component does."""
+        """The literal head of `/t?p/...` is empty, which must not be read as the directory of the call."""
         w = os.path.join(self.clone, "w")
         os.makedirs(os.path.join(w, "src"))
         os.symlink(os.path.join(self.run_dir, "ability"), os.path.join(w, "lnk"))
@@ -6862,11 +6727,9 @@ class RunRecord(HookCase):
         self.assertEqual(self.call("Bash", {"command": "rm -f ab*"}, self.run_dir, None).returncode, 2)
 
     def test_the_names_a_record_file_is_staged_under_are_the_record(self):
-        """file_rewrite (lib/lib.sh) publishes a record file of a run directory from the lead's state through a copy named .NAME.pub.XXXXXXXXXX beside it, renamed
-        over NAME once its size and identity are checked (a same-length edit passes both), and stages NAME.tmp.XXXXXXXXXX in the directory the lead names. The
-        guard protected the record by its exact names only, so a member still running could write, move, link or glob onto the staged copy of refs.before
-        while `review apply` published it. Those names are the record's now, whether the staged file is there or not (it lives for a moment): a name that
-        starts like one, and a glob that could match one (its start and three or more of the characters mktemp writes; `*.o` cannot)."""
+        """file_rewrite (lib/lib.sh) publishes a record file of a run directory from the lead's state through a copy named .NAME.pub.XXXXXXXXXX
+        beside it, renamed over NAME once its size and identity are checked (a same-length edit passes both), and stages NAME.tmp.XXXXXXXXXX in
+        the directory the lead names."""
         pub = os.path.join(self.run_dir, ".refs.before.pub.Ab3dE5gH7j")
         with open(pub, "w") as f:
             f.write("local refs/heads/x 1\n")
@@ -6898,14 +6761,12 @@ class RunRecord(HookCase):
             self.assertEqual(f.read(), "local refs/heads/x 1\n")
 
     def test_script_writes_its_typescript_only_when_it_logs_nothing_else(self):
-        """script writes `typescript` where the shell is only when no operand, no -O, -B or -I log is named (util-linux; a -T timing log is no output log, so
-        the typescript is still made) and it is not asked for its version or help, which it prints without writing. script_targets added the typescript to
-        every call without an operand, so under the read-only class `script --version` and `script -q -c true -O ../out/session` were refused. An input log
-        (-I, --log-in) was no target at all: it is one now."""
+        """script writes `typescript` where the shell is only when no operand, no -O, -B or -I log is named (a -T timing log is no output log) and
+        it is not asked for its version or help."""
         ts = self.J.run(lambda: self.J.m.script_targets)
         none = (["--version"], ["--help"], ["-V"], ["-h"], ["--vers"], ["--he"], ["-qV"], ["-c", "true", "--help"], ["-q", "-c", "true", "-O", "../out/session"],
                 ["--log-out=../out/s"], ["--log-o", "../out/s"], ["-qO../out/s"], ["-B", "../out/s"], ["--log-io", "../out/s"], ["-I", "../out/s"], ["--log-in=../out/s"],
-                ["--log-i", "../out/s"])                     # --log-i is ambiguous (script refuses it and writes nothing): read as --log-in, the first, its file is still judged
+                ["--log-i", "../out/s"])  # --log-i is ambiguous (script refuses it and writes nothing): read as --log-in, its file is still judged
         self.assertEqual([a for a in none if ("script", "typescript") in ts(a)], [], "an informational or explicitly logged call read as writing typescript")
         made = ([], ["-q"], ["-c", "true"], ["-T", "../out/t"], ["--log-timing=../out/t"], ["-t=../out/t"], ["-c", "--version"])
         self.assertEqual([a for a in made if ("script", "typescript") not in ts(a)], [], "a call that makes typescript read as writing none")
@@ -6934,8 +6795,8 @@ class RunRecord(HookCase):
             self.assertEqual(self.call("Bash", {"command": c}).returncode, 0, c)
 
     def test_a_run_whose_two_files_were_moved_is_still_a_run(self):
-        """Any file of the run's record, or the clone and out directories beside one, makes a directory a run: moving ability and refs.before away does not
-        switch the class off for a member that has none passed by its hook."""
+        """Any file of the run's record, or the clone and out directories beside one, makes a directory a run: moving ability and refs.before away
+        does not switch the class off for a member that has none passed by its hook."""
         with open(os.path.join(self.run_dir, "ability"), "w") as f:
             f.write("review\n")
         for gone in (("refs.before",), ("refs.before", "repo.path", "tmpdir", "cred.path", "refs.after", "refs.diff", "repo.url")):
@@ -6947,7 +6808,7 @@ class RunRecord(HookCase):
             r = self.call("Bash", {"command": "echo x > src/a.go"}, cls=None)
             self.assertEqual(r.returncode, 2, (gone, r.stderr))
             self.assertIn("read-only", r.stderr)
-        os.unlink(os.path.join(self.run_dir, "ability"))                        # class and started are left: the clone and out directories beside them
+        os.unlink(os.path.join(self.run_dir, "ability"))  # class and started are left, and the clone and out directories beside them
         r = self.call("Bash", {"command": "echo x > src/a.go"}, cls=None)
         self.assertEqual(self.call("Write", {"file_path": os.path.join(self.run_dir, "class")}, cls=None).returncode, 2)
 
@@ -6958,9 +6819,8 @@ class RunRecord(HookCase):
             with open(os.path.join(d, name), "w") as f:
                 f.write("x\n")
         self.assertEqual(self.call("Write", {"file_path": os.path.join(d, "class")}, d, None).returncode, 0)        # no out directory, no marker: not a run
-        self.assertEqual(self.call("Bash", {"command": "echo x > clone/f"}, d, "read-only").returncode, 2)          # but the class of the hook still finds no OUT to write to
+        self.assertEqual(self.call("Bash", {"command": "echo x > clone/f"}, d, "read-only").returncode, 2)  # but the class of the hook still finds no OUT to write to
 
-    # --- the variables a read-only tool reads its programs and options from
     ENV = ("printf -v PATH x", "printf -vPATH x", "PATH=. ls", "export GIT_PAGER=x", "RIPGREP_CONFIG_PATH=x rg y", "declare -x BASH_ENV=x", "env PAGER=x git log", "read PATH",
            "GIT_EXTERNAL_DIFF=x git diff", "LD_PRELOAD=x ls", "PYTHONSTARTUP=x python3 -c pass", "PYTHONHOME=/x python3 -c pass", "export PYTHONHOME=x", "env PYTHONHOME=x python3 -c pass", "NODE_OPTIONS=--require=x node -e 1", "RUBYOPT=-rx ruby -e 1", "PERL5OPT=-Mx perl -e 1",
            "EDITOR=x git log", "XDG_CONFIG_HOME=/tmp/x git log", "HOME=/tmp/x git log", "GIT_SSH_COMMAND=x ls", "export PROMPT_COMMAND=x", "printf -v a[0] x; printf -v PAGER x")
@@ -7042,8 +6902,9 @@ class RunRecord(HookCase):
         os.makedirs(os.path.join(self.clone, "tests", "subdir_is_a_file.py"), exist_ok=True)         # a directory with the name of a test file
 
     def test_a_read_only_member_assigns_tmpdir_for_no_command(self):
-        """TMPDIR is the run's TMP already, set by the launcher: a test needs no assignment of it, and there is no command, test file of the clone included, that a
-        read-only member may give one (the tool reads where it makes its files from it, and which of PATH, HOME and the rest it was run with the same way)."""
+        """TMPDIR is the run's TMP already, set by the launcher: a test needs no assignment of it, and there is no command, test file of the clone
+        included, that a read-only member may give one (the tool reads where it makes its files from it, and which of PATH, HOME and the rest it
+        was run with the same way)."""
         tmp = os.path.join(self.run_dir, "tmp")
         os.makedirs(tmp, exist_ok=True)
         os.symlink("/etc", os.path.join(tmp, "link"))
@@ -7100,8 +6961,8 @@ class RunRecord(HookCase):
         self.assertNotIn("exception", r.stderr)
 
     def test_the_refusal_of_an_assignment_says_a_read_only_member_may_not_assign_and_runs_with_the_one_it_was_given(self):
-        """The refusal is for the command that ASSIGNS a restricted name (inline, env, export ...); it must not read as if the variable were missing from the
-        environment of a command that only uses it. Every name of RESTRICTED_ENV and a name of each prefix gets the same sentence."""
+        """The refusal is for the command that ASSIGNS a restricted name (inline, env, export ...); it must not read as if the variable were
+        missing from the environment of a command that only uses it."""
         g = self.J.m
         names = sorted(g.RESTRICTED_ENV) + [p + "X" for p in g.RESTRICTED_ENV_PREFIX]
         cmds = [f % n for n in names for f in ("%s=x ls", "export %s=x", "env %s=x ls")]
@@ -7132,8 +6993,8 @@ class RunRecord(HookCase):
 
 
 class MoveBeside(HookCase):
-    """A file moved INTO a directory that only lies above a protected location (/tmp, the temporary directory, $HOME, a conf directory) or above the run does
-    not change that location. The directory is refused when what is moved is, holds or has the name of the place, and always as the target of mv -T."""
+    """A file moved INTO a directory that only lies above a protected location (/tmp, the temporary directory, $HOME, a conf directory) or above
+    the run does not change that location."""
     base = None                                          # where the fixture lives: the default temporary directory, or /tmp, or /dev/shm
 
     def setUp(self):
@@ -7157,13 +7018,13 @@ class MoveBeside(HookCase):
         "mv -t $HOME src/a.go", "mv src/a.go ~", "mv -t ~/.claude src/a.go", "mv src/a.go {proj}/.claude", "mv src/a.go src/b.go {t}", "mv {proj}/src {conf}",
         "mv src/a.go {above}/{me}/proj")
     REFUSED = (
-        "mv -t {conf}/credentials src/a.go", "mv src/a.go {conf}/credentials", "cp -t {conf}/credentials src/a.go", "cp src/a.go {conf}/credentials",       # into it
+        "mv -t {conf}/credentials src/a.go", "mv src/a.go {conf}/credentials", "cp -t {conf}/credentials src/a.go", "cp src/a.go {conf}/credentials",
         "mv -t {lib} src/a.go", "cp -t {lib} src/a.go", "mv src/a.go {lskill}/x", "mv -t {lskill} src/a.go", "mv src/a.go {home}/.claude/skills",
-        "mv {conf}/credentials {t}/gone", "mv -t {t} {conf}/credentials", "mv {conf} {above}/gone", "mv -t {above} {conf}", "mv {home}/.claude {t}/gone",        # a protected directory
-        "mv {t} {above}/gone", "mv -t {above} {t}", "mv {t} {above}", "mv {run} {above}", "mv -t {above} {run}", "mv {run} {above}/gone", "mv -t {conf} {conf}",   # one that holds it
-        "mv {proj}/credentials {conf}", "mv -t {conf} {proj}/credentials", "mv {proj}/packs {conf}", "mv -t {conf}/ {proj}/credentials/", "mv /x/{me} {above}",    # a name that meets it
+        "mv {conf}/credentials {t}/gone", "mv -t {t} {conf}/credentials", "mv {conf} {above}/gone", "mv -t {above} {conf}", "mv {home}/.claude {t}/gone",
+        "mv {t} {above}/gone", "mv -t {above} {t}", "mv {t} {above}", "mv {run} {above}", "mv -t {above} {run}", "mv {run} {above}/gone", "mv -t {conf} {conf}",
+        "mv {proj}/credentials {conf}", "mv -t {conf} {proj}/credentials", "mv {proj}/packs {conf}", "mv -t {conf}/ {proj}/credentials/", "mv /x/{me} {above}",  # a name that meets it
         "mv {proj}/cred* {conf}", "mv {proj}/$N {conf}", "mv -t {conf} {proj}/{{a,credentials}}", "mv {proj}/src/.. {conf}", "mv src/a.go ..",
-        "mv -T {proj}/src {conf}", "mv -T {proj}/src {above}", "mv --no-target-directory {proj}/src {t}", "mv -vT {proj}/src {conf}",                           # replaces the directory
+        "mv -T {proj}/src {conf}", "mv -T {proj}/src {above}", "mv --no-target-directory {proj}/src {t}", "mv -vT {proj}/src {conf}",  # replaces the directory
         "cp -r {proj}/src {conf}/credentials", "cp -rt {conf}/credentials {proj}/src", "mv src/a.go {run}", "mv -t {run} src/a.go", "mv src/a.go {run}/ability")
 
     def fill(self, cmds):
@@ -7194,14 +7055,13 @@ class MoveBesideUnderShm(MoveBeside):
 
 
 class GlobBound(HookCase):
-    """The key checks used to expand a glob to the end: `cat /*/*/*/*/*/*` took 106 seconds, five times the time the hook has. A glob is expanded by reading
-    at most GLOB_DIRS directories, following at most GLOB_LINKS links and reading at most GLOB_ENTRIES entries; a pattern that needs more is refused."""
+    """A glob is expanded by reading at most GLOB_DIRS directories and following at most GLOB_LINKS links."""
     setUp, tearDown, bash = Skills.setUp, Skills.tearDown, Skills.bash
     call = Skills.call
 
     def test_a_wide_glob_is_refused_in_seconds_not_minutes(self):
         for c in ("cat /*/*/*/*/*/*", "grep -r x /*/*/*/*/*/*/*/*", "cat /*/*/*/*/*/*/*/*/zzz_not_here", "cp -r /*/*/*/*/*/* /tmp/x"):
-            with self.budget(READINGS):                               # it took minutes: the directories read and the links followed are bounded, not the time
+            with self.budget(READINGS):  # the directories read and the links followed are bounded, not the time
                 r = self.bash(c)
             self.assertNotIn(BUDGET_REFUSAL, r.stderr, c)
             self.assertEqual(r.returncode, 2, c)
@@ -7225,10 +7085,7 @@ class GlobBound(HookCase):
         return cred
 
     def test_a_word_of_unclosed_brackets_is_matched_in_time(self):
-        """fnmatch looks for the ] of every [ to the end of the pattern, and the guard read no budget while it did: `echo a[a[a[...` of 100000 characters
-        (under MAX_COMMAND) took minutes, far past the hook's time. A [ that nothing closes is now written [[] before the pattern is translated (the same
-        names match), a pattern that needs more characters than a name has matches nothing, and the budget is read before each pattern is compiled.
-        Judged on the guard's own clock and budget (a second each here; BASE ended the first in the budget refusal after minutes)."""
+        """fnmatch looks for the ] of every [ to the end of the pattern, quadratic in a word of unclosed brackets."""
         for c in ("echo " + "a[" * 50000, "cat " + "[" * 100000, "echo x > " + "[!" * 50000, "echo '" + "a[" * 50000 + "'", "rm -f x" + "[a-" * 30000,
                   "cat " + "*[" * 50000, "cat %s/" % self.clone + "a[" * 50000):
             r = self.bash(c)
@@ -7242,9 +7099,8 @@ class GlobBound(HookCase):
             self.assertEqual(G.glob_match(name, pattern), G.fnmatch.fnmatchcase(name, pattern), (name, pattern))
 
     def test_a_bracket_class_is_translated_by_the_guard_in_linear_time(self):
-        """fnmatch.translate merges the invalid ranges of a class (b-a, z-x ...) by copying the merged text once per range, the square of the class's length.
-        The guard translates a pattern itself now, a class included, with fnmatch's result: no pattern reaches fnmatch.translate, and the regular expression
-        is the one fnmatch makes, on random patterns of classes, ranges, negations and stars."""
+        """fnmatch.translate merges the invalid ranges of a class (b-a, z-x ...) by copying the merged text once per range, the square of the
+        class's length."""
         G = self.J.m
         real = G.fnmatch
 
@@ -7268,17 +7124,13 @@ class GlobBound(HookCase):
         for _ in range(20000):
             pattern = "".join(rng.choice(alpha) for _ in range(rng.randint(0, 12)))
             if "[^" in pattern:
-                continue                                      # bash's negation, which fnmatch reads as a ^ (test_bash_bracket_syntax)
+                continue  # bash's negation, which fnmatch reads as a ^ (test_bash_bracket_syntax)
             regex, _ = G.glob_translate(pattern)
             self.assertEqual(regex.replace("\\Z", "\\z"), real.translate(pattern).replace("\\Z", "\\z"), pattern)
 
     def test_bash_bracket_syntax_is_read(self):
-        """bash reads [^...] as [!...] and knows POSIX classes ([[:lower:]]) and equivalence and collating forms ([[=s=]], [[.s.]]) in a bracket; fnmatch
-        reads none of them, so `rm -rf ~/.claude/[[:lower:]]kills` was judged as matching no name and allowed. The guard reads them: a class by its
-        characters (with every character past ASCII, as a locale may count it), an equivalence or collating form, and any negated bracket that holds a
-        form, as any character. A name either reading matches is matched (fnmatch's reading was BASE's: nothing it matched is dropped), but for [^...],
-        which every shell reads as a negation: there fnmatch's set of ^ and the rest is never the shell's, and `[^a]` does not match `a`
-        (test_a_caret_class_is_a_negation_as_bash_reads_it)."""
+        """bash reads [^...] as [!...] and knows POSIX classes ([[:lower:]]) and equivalence and collating forms ([[=s=]], [[.s.]]) in a bracket;
+        fnmatch reads none of them."""
         G = self.J.m
         for name, pattern, hit in (("skills", "[[:lower:]]kills", True), ("Skills", "[[:lower:]]kills", False), ("skills", "[^a]kills", True),
                                    ("akills", "[^a]kills", False), ("bkills", "[^a]kills", True), ("skills", "skill[[:alpha:]]", True), ("skill5", "skill[[:digit:]]", True),
@@ -7298,10 +7150,7 @@ class GlobBound(HookCase):
                 G.glob_translate(p, True)
 
     def test_a_caret_class_is_a_negation_as_bash_reads_it(self):
-        """bash (and dash, and find -name) reads [^a] as [!a]: any one character but a. The guard matched a name with fnmatch's reading beside bash's, and
-        fnmatch reads [^a] as the set of ^ and a, so `[^a]` matched `a` and `skill[^s]` matched `skills`: `rm -rf ~/.claude/skill[^s]`, which bash never
-        reads as the skills directory, was refused for taking it. A bracket that starts with ^ is read as bash reads it in both readings now; a pattern
-        bash does match against a protected name stays refused."""
+        """bash (and dash, and find -name) reads [^a] as [!a]; fnmatch reads it as the set of ^ and a."""
         G = self.J.m
         for name, pattern, hit in (("a", "[^a]", False), ("^", "[^a]", True), ("b", "[^a]", True), ("skills", "skill[^s]", False), ("skills", "skill[^a]", True),
                                    ("a", "[!a]", False), ("^", "[^^]", False), ("]", "[^]]", False), ("a", "[^]a]", False), ("b", "[^]a]", True),
@@ -7314,11 +7163,7 @@ class GlobBound(HookCase):
             self.assertEqual(self.bash(c).returncode, 2, c)
 
     def test_an_escaped_or_quoted_caret_after_a_bracket_is_a_member_as_bash_reads_it(self):
-        """bash reads `[\\^s]` (and `['^'s]`, `["^"s]`, `[$'\\x5e's]`) as the set of ^ and s, a literal caret, and `[\\!s]` as the set of ! and s. The guard's
-        words carry no backslash or quote, so it read `skill[^s]` and `[!s]`: the negation, which never matches skills, and `rm -rf ~/.claude/skill[\\^s]`,
-        which bash expands to the skills directory, was allowed, by the protected roots and by the walk of a directory that holds a project's skills
-        alike. When a text of the call escapes or quotes what follows a [, or a ^ or a !, a bracket's leading ^ or ! is read as a member too, so no name
-        bash may match is lost; a line without one keeps the negation alone (test_a_caret_class_is_a_negation_as_bash_reads_it)."""
+        """bash reads `[\\^s]` (and `['^'s]`, `["^"s]`, `[$'\\x5e's]`) as the set of ^ and s, a literal caret, and `[\\!s]` as the set of ! and s."""
         G = self.J.m
         refused = ("rm -rf ~/.claude/skill[\\^s]", "rm -rf ~/.claude/skill['^'s]", "rm -rf ~/.claude/skill[\"^\"s]", "rm -rf ~/.claude/skill[$'\\x5e's]",
                    "rm -rf ~/.claude/[\\^s]kills", "echo x > ~/.claude/s[\\^k]ills/x/a", "rm -rf ~/.claude/skill[\\!s]", "rm -rf ~/.claude/skill[\\^[:digit:]s]",
@@ -7339,9 +7184,8 @@ class GlobBound(HookCase):
         self.assertFalse(G.glob_match("itema", "item[^a]"))
 
     def test_an_escaped_hyphen_in_a_caret_class_keeps_what_bash_matches(self):
-        """bash reads `[^a\\-z]ocs` as any one character but a, - and z, then ocs, so it matches docs; the guard's words carry no backslash, so it reads
-        `[^a-z]ocs`, and with [^...] read only as bash's negation of the range a-z, docs was no longer matched (BASE's fnmatch reading matched it). A caret
-        bracket is read with its hyphens literal too, the widest of the readings an escape could give, so no name bash may match is lost."""
+        r"""bash reads `[^a\\-z]ocs` as any one character but a, - and z, so it matches docs; the guard's words carry no backslash, so it sees
+        `[^a-z]ocs` and has to take both readings."""
         G = self.J.m
         os.makedirs(os.path.join(self.clone, "docs"), exist_ok=True)
         word = G.parsed(r"printf '%s\n' [^a\-z]ocs")[0][-1]
@@ -7353,9 +7197,7 @@ class GlobBound(HookCase):
         self.assertEqual(self.bash("rm -rf ~/.claude/[^r-t]kills").returncode, 2)       # s is matched when the hyphen was escaped
 
     def test_a_link_to_the_key_behind_many_matches_is_found(self):
-        """The key checks expanded a glob to 200 matches and dropped the rest without a word: with 250 files in a/ and a link zz in the clone to the
-        credentials directory, `cat */*` was allowed while `cat zz/*` was refused (and `cat */*/*` with zz to the configuration directory). Every match is
-        read now."""
+        """The matches of a glob are not cut off at a number: what is dropped could be the link."""
         cred = self.key()
         w = os.path.join(self.clone, "w")                                 # the clone of the fixture has a link to / (>r): a glob of it from there is too broad
         for k in range(250):
@@ -7373,9 +7215,7 @@ class GlobBound(HookCase):
             os.remove(zz)
 
     def test_a_link_to_the_key_among_many_plain_files_is_found_and_a_read_of_them_allowed(self):
-        """The walk is bounded by the links it follows, not by plain entries: a read of 9000 plain files, or of 60 directories of 100, is allowed (it was
-        refused as too broad past 4000 entries, or read only the first 200 matches), and a link to the key, or to the credentials directory, among 5000
-        plain files is found."""
+        """The walk is bounded by the links it follows, not by plain entries: a link to the key among 5000 plain files is found."""
         cred = self.key()
         big = os.path.join(self.clone, "big")
         os.makedirs(big)
@@ -7402,16 +7242,16 @@ class GlobBound(HookCase):
 
 
 class BraceBudget(HookCase):
-    """MAX_BRACE_WORK counts the brace words one call expands. key_named reads a word twice (its values as names and as the patterns an unquoted expansion
-    makes): the two readings are one text, expanded once, unless a value holds a pattern character."""
+    """MAX_BRACE_WORK counts the brace words one call expands. key_named reads a word twice (its values as names and as the patterns an unquoted
+    expansion makes): the two readings are one text, expanded once, unless a value holds a pattern character."""
     setUp, tearDown, bash = Skills.setUp, Skills.tearDown, Skills.bash
     call = Skills.call
 
     def test_a_word_read_twice_counts_its_braces_twice_only_when_a_value_holds_a_pattern_character(self):
-        """The readings are made one before they are expanded, so the count does not rest on brace_expand remembering a text it has expanded: it is the same
-        with that memo taken away."""
+        """The readings are made one before they are expanded, so the count does not rest on brace_expand remembering a text it has expanded: it is
+        the same with that memo taken away."""
         G = self.J.m
-        cmd = "cat " + " ".join("$XP/%d%s" % (k, "{a,b,c,d}" * 4) for k in range(3))     # 3 words of 256: under a budget of 1000 once, over it twice
+        cmd = "cat " + " ".join("$XP/%d%s" % (k, "{a,b,c,d}" * 4) for k in range(3))  # 3 words of 256: under a budget of 1000 once, over it twice
         memo = G.brace_expand
 
         def unmemoized(word, limit=G.MAX_BRACE):
@@ -7454,7 +7294,8 @@ class GlobsAndProtectedRoots(HookCase):
             self.assertEqual(r.returncode, 2, (c, r.stderr))
 
     def test_the_home_directory_with_pattern_characters_is_a_name_not_a_pattern(self):
-        """A home whose path holds [, * or ? (a directory `[hm]*odd`) is no pattern for the protected locations below it: the glob of the word is, as from a plain home."""
+        """A home whose path holds [, * or ? (a directory `[hm]*odd`) is no pattern for the protected locations below it: the glob of the word is,
+        as from a plain home."""
         for name in ("hm", "[hm]*odd"):
             home = os.path.join(self.t, name)
             os.makedirs(os.path.join(home, ".claude/skills/x"))
@@ -7468,8 +7309,8 @@ class GlobsAndProtectedRoots(HookCase):
                 self.assertEqual(r.returncode, 0, (name, c, r.stderr))
 
     def test_a_variable_whose_value_is_a_glob_reaches_a_protected_location_when_it_is_expanded_unquoted(self):
-        """An unquoted $X is globbed after it is expanded: a value with pattern characters (XS=$HOME/.claude/skil*) reaches the protected location it matches, as the
-        written-out glob does."""
+        """An unquoted $X is globbed after it is expanded: a value with pattern characters (XS=$HOME/.claude/skil*) reaches the protected location
+        it matches, as the written-out glob does."""
         env = dict(XS=os.path.join(self.home, ".claude/skil*"), XH=os.path.join(self.home, ".cl*"))
         for c in ("rm -rf $XS", "echo x > ${XS}/x/SKILL.md", "rm -rf $XH/skills", "mv ${XH} /tmp/gone"):
             r = self.bash(c, **env)
@@ -7481,8 +7322,8 @@ class GlobsAndProtectedRoots(HookCase):
             self.assertEqual(r.returncode, 0, (c, r.stderr))
 
     def test_a_name_with_a_character_the_guard_masks_values_with_reaches_a_protected_location(self):
-        """A link whose name holds one of the private-use characters the guard stands in for the pattern characters of a value with is that name: a write through
-        it to the skills directory is refused, written in the word or held by a variable, as through a link with an ordinary name."""
+        """A link whose name holds one of the private-use characters the guard stands in for the pattern characters of a value with is that name: a
+        write through it to the skills directory is refused, written in the word or held by a variable, as through a link with an ordinary name."""
         for m in ("", "", ""):
             link = os.path.join(self.clone, m)
             os.symlink(os.path.join(self.home, ".claude"), link)
@@ -7497,8 +7338,8 @@ class GlobsAndProtectedRoots(HookCase):
             os.remove(link)
 
     def test_a_home_with_pattern_characters_and_a_masking_character_is_a_name(self):
-        """A home whose path holds [ and * and one of the private-use characters is still a name: the literal reading escapes it ([[], [*]) instead of being
-        skipped, so the word's own glob reaches the skills directory below it, as from a plain home."""
+        """A home whose path holds [ and * and one of the private-use characters is still a name: the literal reading escapes it ([[], [*]) instead
+        of being skipped, so the word's own glob reaches the skills directory below it, as from a plain home."""
         for m in ("", "", ""):
             home = os.path.join(self.t, "[hm]*odd" + m)
             os.makedirs(os.path.join(home, ".claude/skills/x"))
@@ -7511,9 +7352,7 @@ class GlobsAndProtectedRoots(HookCase):
                 self.assertEqual(r.returncode, 0, (m, c, r.stderr))
 
     def test_a_glob_follows_the_links_it_matches(self):
-        """The paths a glob matches are followed: a link in the clone to ~/.claude that `q*` matches (or the link to the pack library that `link-to-l*` does) leads
-        a write or a removal through it into the protected location, as the link written out does; so does, under a home `[hm]*odd`, a link named with a
-        private-use character, written in the word, matched by it or held by a variable."""
+        """A link in the clone to ~/.claude that `q*` matches leads a write into the protected location, as the link written out does."""
         os.symlink(os.path.join(self.home, ".claude"), os.path.join(self.clone, "qlnk"))
         for c in ("rm -rf q*/skills", "echo x > q*/skills/x/SKILL.md", "rm -rf ./q*/sk*", "mv q?nk/skills /tmp/gone", "rm -rf q*", "rm -rf qlnk",
                   "rm -rf link-to-l*/skills/s", "echo x > link-to-l*/skills/s/SKILL.md"):
@@ -7537,9 +7376,8 @@ class GlobsAndProtectedRoots(HookCase):
             os.remove(link)
 
     def test_following_a_glob_is_bounded_on_a_large_directory(self):
-        """Following the paths a glob of a write matches reads the directories as the key checks do: a directory of 3000 entries, or of 9000 (past the 4000
-        entries that used to be refused), costs a small part of the budget (counted in readings, no clock) and stays allowed; a directory of more links than
-        GLOB_LINKS is refused as too broad rather than slow."""
+        """The cost is counted in readings of the budget, no clock; a directory of more links than GLOB_LINKS is refused as too broad rather than
+        slow."""
         big = os.path.join(self.clone, "big")
         os.makedirs(big)
         for n in (3000, 9000):
@@ -7561,8 +7399,7 @@ class GlobsAndProtectedRoots(HookCase):
         self.assertIn("symbolic links to follow", r.stderr)
 
     def test_a_write_glob_over_a_large_ordinary_tree_is_allowed(self):
-        """Following the matches of a write glob reads each directory once and follows only its links: 60 directories of 100 files (6000 entries, more than the
-        4000 the walk used to read before it refused) cost a small part of the budget and stay allowed."""
+        """Following the matches of a write glob reads each directory once and follows only its links."""
         for d in range(60):
             os.makedirs(os.path.join(self.clone, "src", "d%02d" % d))
             for k in range(100):
@@ -7573,8 +7410,8 @@ class GlobsAndProtectedRoots(HookCase):
             self.assertEqual(r.returncode, 0, (c, r.stderr))
 
     def test_a_link_among_many_plain_entries_is_still_followed(self):
-        """The plain entries of a directory are not what bounds the walk: a link to ~/.claude among 5000 plain files is found, and a write through it refused
-        as a protected location (not as a glob too broad to check)."""
+        """The plain entries of a directory are not what bounds the walk: a link to ~/.claude among 5000 plain files is found, and a write through
+        it refused as a protected location (not as a glob too broad to check)."""
         big = os.path.join(self.clone, "big")
         os.makedirs(big)
         for k in range(5000):
@@ -7587,9 +7424,8 @@ class GlobsAndProtectedRoots(HookCase):
             self.assertIn("protected location", r.stderr, c)
 
     def test_the_walk_is_bounded_by_the_links_it_follows_and_the_directories_it_reads(self):
-        """Past GLOB_LINKS links followed, or GLOB_DIRS directories looked into, a write glob is refused as too broad, the bound it passed named; at the link
-        bound it is allowed. (The bounds are lowered here so the fixture stays small; the directories of the literal path to the tree count too, so the
-        directory bound is shown below the 61 the glob reads.)"""
+        """The bounds are lowered so the fixture stays small; the directories of the literal path to the tree count too, so the directory bound is
+        below the 61 the glob reads."""
         G = self.J.m
         real = G.GLOB_LINKS, G.GLOB_DIRS
         lk, tree = os.path.join(self.clone, "lk"), os.path.join(self.clone, "tree")
@@ -7615,9 +7451,8 @@ class GlobsAndProtectedRoots(HookCase):
             G.GLOB_LINKS, G.GLOB_DIRS = real
 
     def test_a_glob_match_is_judged_as_the_path_written_out(self):
-        """Each path a write glob matches is judged by its real path with the predicate the path written out gets (protected), not against the named roots
-        only: through a link in the clone to another project's .claude (`rm -rf l*/skills`, as `rm -rf lnk/skills`), and without a link, a project's skills
-        directory found by its components (`rm -rf PROJ/.claude/s*`, as `rm -rf PROJ/.claude/skills`)."""
+        """Each path a write glob matches is judged by its real path with the predicate the path written out gets (protected), not against the
+        named roots only."""
         os.symlink(os.path.join(self.proj, ".claude"), os.path.join(self.clone, "pl"))
         p = self.proj
         for c in ("rm -rf p?/skills", "rm -rf pl/skills", "echo x > p*/skills/p/SKILL.md", "rm -rf ./p*/sk*", "mv p?/skills /tmp/gone", "rm -rf p?",
@@ -7636,9 +7471,7 @@ class GlobsAndProtectedRoots(HookCase):
             self.assertEqual(self.bash(c).returncode, 0, c)
 
     def test_a_glob_in_the_source_of_a_link_is_judged_by_its_matches(self):
-        """ln judged the source word as written: with a link hl in the directory to ~/.claude, `ln -s h?/skills mylink` was allowed while `ln -s hl/skills mylink`
-        was refused. The words the shell makes of the glob are judged as the source written out is, from the directory of the call and from the directory of
-        the link (where a relative link is resolved: `k?/skills` matches the plain kx/skills here, and sub/kx is a link to ~/.claude)."""
+        """ln's source word is a glob too: `ln -s h?/skills mylink` is `ln -s hl/skills mylink` with a link hl there."""
         w = os.path.join(self.clone, "w")
         for d in ("kx/skills", "sub", "src/x"):
             os.makedirs(os.path.join(w, d))
@@ -7662,9 +7495,7 @@ class GlobsAndProtectedRoots(HookCase):
             self.assertEqual(r.returncode, 0, (c, r.stderr))
 
     def test_an_absolute_glob_whose_first_component_is_a_pattern_walks_from_the_root(self):
-        """The literal head of `/t?p/...` is empty, and an empty head was read as the directory of the call: the pattern was looked for below it, so
-        `rm -rf /t?p/.../.claude/skills` and `rm -rf /t*/.../.claude/sk*` were allowed while the same word with a pattern in a later component was refused. An
-        absolute word walks from /, within the bounds of the walk and a small part of the budget."""
+        """The literal head of `/t?p/...` is empty, which must not be read as the directory of the call."""
         for form in ("?", "*"):
             g = functools.partial(from_root, form=form)
             for c in ("rm -rf %s" % g(self.lskill), "rm -rf %s/.claude/sk*" % g(self.home), "echo x > %s/x/SKILL.md" % g(self.lskill), "rm -rf %s/skills/s" % g(self.lib),
@@ -7681,17 +7512,14 @@ class GlobsAndProtectedRoots(HookCase):
 
 
 def from_root(path, form="?"):
-    """The absolute path with a pattern in its first component, so that the literal head of the word is empty: `/t?p/...` (one character replaced by ?) or
-    `/t*/...` (all but the first by *) for /tmp/..."""
+    """The absolute path with a pattern in its first component, so that the literal head of the word is empty."""
     first, _, rest = path[1:].partition("/")
     return "/%s/%s" % (form + first[1:] if form == "?" else first[0] + form, rest)
 
 
 class LibraryScripts(HookCase):
-    """lib/linker.py (the link engine: what a checkout loads its skills and agents from) and lib/render.py (the renderer of member
-    definitions, which can run the command a definition names) are qargi's own and are not available to a member when run directly. Their
-    names are common, so only the files of the tool are refused: a render.py or linker.py of a project, or of the clone a member works in, is
-    its work product."""
+    """lib/linker.py (the link engine: what a checkout loads its skills and agents from) and lib/render.py (the renderer of member definitions,
+    which can run the command a definition names) are qargi's own and are not available to a member when run directly."""
     setUp, tearDown, bash, call = Skills.setUp, Skills.tearDown, Skills.bash, Skills.call
     LIB = os.path.realpath(os.path.join(os.path.dirname(BIN), "..", "lib"))
 
@@ -7741,8 +7569,7 @@ class LibraryScripts(HookCase):
 
 class InstallScript(HookCase):
     """install.sh of the tool installs, refreshes and uninstalls qargi: it writes and removes the links in the skills and agents directories and
-    the install records, and the guard sees none of those writes in the command that runs it. Only the lead runs it; the file at the top of the
-    tool or of the installed copy is refused in any use, and an install.sh of a project or of the clone a member works in is its work product."""
+    the install records, and the guard sees none of those writes in the command that runs it."""
     setUp, tearDown, bash, call = Skills.setUp, Skills.tearDown, Skills.bash, Skills.call
     refused = LibraryScripts.refused
     ROOT = os.path.realpath(os.path.join(os.path.dirname(BIN), ".."))
@@ -7797,10 +7624,9 @@ class InstallScript(HookCase):
 
 
 class InstallRecordScript(HookCase):
-    """lib/install_record.py is the install engine install.sh runs: run directly, its uninstall removes what the install records list and its
-    apply --force (a plan on standard input) relinks the skills directories to a directory of the caller's choice, all inside Python, where the
-    guard sees no write. The file in the lib directory of the tool or of the installed copy is refused in any use, like render.py; a file of that
-    name in a project or in the clone a member works in is its work product."""
+    """lib/install_record.py is the install engine install.sh runs: run directly, its uninstall removes what the install records list and its apply
+    --force (a plan on standard input) relinks the skills directories to a directory of the caller's choice, all inside Python, where the guard
+    sees no write."""
     setUp, tearDown, bash, call = Skills.setUp, Skills.tearDown, Skills.bash, Skills.call
     refused = LibraryScripts.refused
     LIB = LibraryScripts.LIB
@@ -7852,9 +7678,8 @@ class InstallRecordScript(HookCase):
 
 
 class HistoryScripts(HookCase):
-    """lib/history.py reads the lead's history of the whole-suite runs and the review reports and lib/history_write.py appends to it; run directly they are the verb
-    `qargi history`, which a member does not run. Their names are common, so only the files of the tool are refused: a history.py of a project, or of the clone a member
-    works in, is its work product."""
+    """lib/history.py reads the lead's history of the whole-suite runs and the review reports and lib/history_write.py appends to it; run directly
+    they are the verb `qargi history`, which a member does not run."""
     setUp, tearDown, bash, call = Skills.setUp, Skills.tearDown, Skills.bash, Skills.call
     refused = LibraryScripts.refused
     LIB = LibraryScripts.LIB
@@ -7870,7 +7695,8 @@ class HistoryScripts(HookCase):
         self.refused("python3 lib/history_write.py suite", self.WHY, cwd=os.path.dirname(lib))
 
     def test_refuses_the_writer_of_the_sign_off_mark(self):
-        """lib/signoff.py is what `qargi feature review` writes the mark of a sign-off with: any use of the tool's own file is that verb, the lead's."""
+        """lib/signoff.py is what `qargi feature review` writes the mark of a sign-off with: any use of the tool's own file is that verb, the
+        lead's."""
         for c in ("python3 -I %s/signoff.py take --project demo", "python3 %s/signoff.py record x --run y", "bash -c 'python3 -I %s/signoff.py state'"):
             self.refused(c % self.LIB, "qargi feature review writes the feature marshal")
 
@@ -7886,7 +7712,8 @@ class HistoryScripts(HookCase):
 
 
 class PrefsScript(HookCase):
-    """`qargi prefs` keeps the owner's lasting rules, which a member neither reads nor stores: the verb, lib/prefs.py behind it, and the files are refused."""
+    """`qargi prefs` keeps the owner's lasting rules, which a member neither reads nor stores: the verb, lib/prefs.py behind it, and the files are
+    refused."""
     setUp, tearDown, bash, call = Skills.setUp, Skills.tearDown, Skills.bash, Skills.call
     refused = LibraryScripts.refused
     LIB = LibraryScripts.LIB
@@ -7907,8 +7734,9 @@ class PrefsScript(HookCase):
 
 
 class SuiteScripts(HookCase):
-    """lib/suite.sh is `qargi suite`, lib/suite_queue.py takes, releases and reads the slot of the lead's queue of whole-suite runs and sets the quiet start of the lead's host, and lib/suite_serve.sh and lib/suite_remote.py
-    run and sign a suite for another host; run directly they are the verb, which a member does not run. Their names are common, so only the files of the tool are refused: a suite.sh of a project, or of the clone a member works in, is its work product."""
+    """lib/suite.sh is `qargi suite`, lib/suite_queue.py takes, releases and reads the slot of the lead's queue of whole-suite runs and sets the
+    quiet start of the lead's host, and lib/suite_serve.sh and lib/suite_remote.py run and sign a suite for another host; run directly they are
+    the verb, which a member does not run."""
     setUp, tearDown, bash, call = Skills.setUp, Skills.tearDown, Skills.bash, Skills.call
     refused = LibraryScripts.refused
     LIB = LibraryScripts.LIB
@@ -7939,10 +7767,9 @@ class SuiteScripts(HookCase):
 
 
 class InterpreterOptions(HookCase):
-    """An interpreter option that takes a value (python -X dev, -W ignore; a shell's -o errexit, -O extglob, +o, +O, --rcfile F; source -p PATH) does
-    not hide the script after it: its value is skipped, attached (-Xdev) or in the next word, alone or among combined flags (-IX dev, -euo pipefail).
-    A command whose options the guard cannot read (an unknown option, one the shell builds, an attached shell value) and that names a lead-only
-    script anywhere is judged as that script. A file of the clone, an unrelated script, and reading the tool's files stay allowed."""
+    """An interpreter option that takes a value (python -X dev, -W ignore; a shell's -o errexit, -O extglob, +o, +O, --rcfile F; source -p PATH)
+    does not hide the script after it: its value is skipped, attached (-Xdev) or in the next word, alone or among combined flags (-IX dev, -euo
+    pipefail)."""
     setUp, tearDown, bash, call = Skills.setUp, Skills.tearDown, Skills.bash, Skills.call
     refused = LibraryScripts.refused
     LIB, ROOT = LibraryScripts.LIB, InstallScript.ROOT
@@ -8075,11 +7902,8 @@ class InterpreterOptions(HookCase):
 
 
 class InterpreterOptionValues(HookCase):
-    """Where an interpreter option's value is: a redirection between the option and its value is no value (the shell takes it out before the program
-    sees the words), a value the shell builds ($(..), ${..}, a backtick) may be cut into more words or none (so the options are not readable and any
-    lead-only script the command names is judged as the script), bash reads a long option with one dash too while no short option came before it,
-    and source -p DIR NAME looks a NAME with no slash up in DIR, not where the shell is. Each form that hid the tool's install.sh, lib/install_record.py,
-    upgrade.sh or render.py is refused; the same form with the clone's or a project's own file of that name stays allowed."""
+    """A value the shell builds may be cut into more words or none, so the options are not readable; bash reads a long option with one dash too
+    while no short option came before it; source -p DIR NAME looks a NAME with no slash up in DIR."""
     setUp, tearDown, bash, call = Skills.setUp, Skills.tearDown, Skills.bash, Skills.call
     refused = LibraryScripts.refused
     LIB, ROOT = LibraryScripts.LIB, InstallScript.ROOT
@@ -8129,7 +7953,7 @@ class InterpreterOptionValues(HookCase):
         for c, why in (("bash -rcfile /dev/null %s/install.sh --user" % root, InstallScript.WHY),
                        ("bash -init-file /dev/null %s/install_record.py uninstall" % lib, InstallRecordScript.WHY),
                        ("bash -norc -rcfile rc lib/upgrade.sh --tag v1", self.UPGRADE),
-                       ("sh -rcfile /dev/null %s/install.sh --user" % root, InstallScript.WHY)):    # sh may be bash or another shell: not readable
+                       ("sh -rcfile /dev/null %s/install.sh --user" % root, InstallScript.WHY)):  # sh may be bash or another shell: not readable
             self.refused(c, why)
         self.own_files()
         self.allowed(("bash -rcfile /dev/null install.sh --user", "bash -norc -rcfile rc install.sh", "sh -rcfile /dev/null install.sh --user",
@@ -8144,9 +7968,8 @@ class InterpreterOptionValues(HookCase):
         self.allowed((". -p %s install.sh --user" % self.clone, "source -p . install.sh", ". -p /x: install.sh", ". -p %s/proj install.sh" % self.t))
 
     def test_a_quoted_value_that_reads_as_a_redirection_fails_closed(self):
-        """python3 -X '<x' FILE: the words carry no quotes, so a value that begins with < or > reads as a redirection, and the word after it, the script,
-        as the value. Such a value is not readable: any lead-only script the command names is judged as the script, and source -p looks a bare name up in
-        both words. The clone's own files stay allowed."""
+        """python3 -X '<x' FILE: the words carry no quotes, so a value that begins with < or > reads as a redirection, and the word after it, the
+        script, as the value."""
         root, lib = self.ROOT, self.LIB
         for v in ("'<x'", "'< '", "'>x'", "'> '"):
             for c, why in (("python3 -X %s %s/install_record.py uninstall" % (v, lib), InstallRecordScript.WHY),
@@ -8169,8 +7992,8 @@ class InterpreterOptionValues(HookCase):
                       ". -p 2>/dev/null /x ./install.sh"))
 
     def test_source_p_attached_to_a_directory_the_guard_cannot_read(self):
-        """. -p${D} NAME, . -p$(..) NAME and . -p>/dev/null DIR NAME: the directory stuck to -p is built by the shell, or a redirection glued to it moves it
-        to the next word. It is kept as the shell may read it, so a bare name looked up in a built directory or in the tool's is refused, as with a blank."""
+        """. -p${D} NAME, . -p$(..) NAME and . -p>/dev/null DIR NAME: the directory stuck to -p is built by the shell, or a redirection glued to it
+        moves it to the next word."""
         root = self.ROOT
         for c, why in ((". -p${D} install.sh", InstallScript.WHY), (". -p$(dirname x) install.sh --user", InstallScript.WHY),
                        ("source -p`echo x` install.sh", InstallScript.WHY), (". -p>/dev/null %s install.sh" % root, InstallScript.WHY),
@@ -8183,9 +8006,8 @@ class InterpreterOptionValues(HookCase):
                       ". -p>/dev/null %s install.sh" % self.clone))
 
     def test_a_tool_root_named_qargi(self):
-        """A tool root whose directory is named qargi (/opt/qargi, a checkout of the repository): qargi is a script name, so when the options are not
-        readable the -p directory itself names a script. Every word that names one is judged, so the install.sh looked up in that directory is
-        still the tool's and refused, whatever the root is called; the clone's own install.sh and a project directory named qargi stay allowed."""
+        """A tool root whose directory is named qargi (/opt/qargi, a checkout of the repository): qargi is a script name, so when the options are
+        not readable the -p directory itself names a script."""
         opt = os.path.join(self.t, "opt/qargi")                           # an installed copy reached through install.json
         os.makedirs(os.path.join(opt, "lib"))
         with open(os.path.join(opt, "install.sh"), "w") as f:
@@ -8200,8 +8022,7 @@ class InterpreterOptionValues(HookCase):
             for wrapped in (c, "sudo " + c, "env X=1 " + c, "timeout 5 " + c):
                 with self.subTest(c=wrapped):
                     self.refused(wrapped, InstallScript.WHY)
-            # nested: '< ' loses its quotes in a shell's string, and a substitution inside $(...) is not read, whatever the root is named (not this case);
-            # bash <<< "...$(...)..." is refused on every revision for another reason (the substitution in the here-string), so it proves nothing here
+            # nested: '< ' loses its quotes in a shell's string, and a substitution inside $(...) is not read, whatever the root is named
             for wrapped in (([] if "'< '" in c else ['bash -c "%s"' % c, 'eval "%s"' % c]) + ([] if "'< '" in c or "$(" in c else ['bash <<< "%s"' % c])
                             + ([] if "$(" in c else ["echo $(%s)" % c])):
                 with self.subTest(c=wrapped):
@@ -8211,16 +8032,12 @@ class InterpreterOptionValues(HookCase):
         os.makedirs(proj)
         with open(os.path.join(proj, "install.sh"), "w") as f:
             f.write("")
-        self.allowed([form.replace("@", d) for d in (self.clone, proj) for form in forms if "$(" not in form])   # a directory the shell builds counts as the tool's
+        self.allowed([form.replace("@", d) for d in (self.clone, proj) for form in forms if "$(" not in form])  # a directory the shell builds counts as the tool's
         self.allowed(("bash install.sh --user", ". ./install.sh", ". -p 2>/dev/null %s ./install.sh" % opt))
 
 
 class WrapperOptions(HookCase):
-    """The program after a wrapper and the string of sh -c are found past the options: the -c string is the first word past a shell's options, not the
-    word after -c (bash -c -e STRING, -co errexit STRING, -c -- STRING); a wrapper option that takes a value takes it (timeout -s KILL 5, sudo -u root,
-    env -u X, exec -a x, time -f FMT; timeout's duration, 5s, is no program), env -S STRING is read as the words of STRING, and an option the guard does
-    not know may take the next word or not, so the command is judged both ways. Every lead-only verb is refused in each form; ordinary member commands
-    and the clone's own install.sh stay allowed."""
+    """The program after a wrapper and the string of sh -c are found past the options."""
     setUp, tearDown, bash, call = Skills.setUp, Skills.tearDown, Skills.bash, Skills.call
     refused = LibraryScripts.refused
     ROOT = InstallScript.ROOT
@@ -8320,8 +8137,8 @@ class WrapperOptions(HookCase):
         self.allowed(("nice -n 5 make test", "nice -5 make", "/usr/bin/time -p make", "/usr/bin/time -f %e git status", "xargs -n1 echo", "parallel -j4 echo ::: a"))
 
     def test_an_option_the_guard_does_not_know_fails_closed(self):
-        """sudo -h is --help alone and --host with a value; an abbreviation (timeout --sig) and an option of no table are not known either: the program is
-        the word after the option or the one after that, and both are judged."""
+        """sudo -h is --help alone and --host with a value; an abbreviation (timeout --sig) and an option of no table are not known either: the
+        program is the word after the option or the one after that, and both are judged."""
         self.verbs("sudo -h x @@")
         self.verbs("sudo --frobnicate x @@")
         self.verbs("timeout --sig KILL 5 @@")
@@ -8332,8 +8149,7 @@ class WrapperOptions(HookCase):
         self.assertIn("Agents never push", r.stderr)
         self.own_install()
         self.allowed(("sudo -h x ls", "sudo --frobnicate x git status", "timeout --sig KILL 5 git status", "sudo -h x bash install.sh --user"))
-        # Known limit (guard.py, the known-limit comment): an unknown option is read as taking no word or one, so one that took three
-        # (`sudo -Z a b c qargi upgrade`) would hide the verb; it is not pinned here as allowed.
+        # Known limit: an unknown option that took three words (`sudo -Z a b c qargi upgrade`) would hide the verb; not pinned here as allowed.
 
     def pushes(self, commands):
         for c in commands:
@@ -8351,8 +8167,9 @@ class WrapperOptions(HookCase):
             self.assertIn("under the read-only class", r.stderr, c)
 
     def test_an_assignment_whose_value_names_a_wrapper_is_no_wrapper(self):
-        """X=/usr/bin/timeout sets a variable: the word after it is the program, not timeout's duration (nor a value of any other wrapper's option)."""
-        for w in sorted(self.J.m.WRAP):                              # every wrapper the guard knows
+        """X=/usr/bin/timeout sets a variable: the word after it is the program, not timeout's duration (nor a value of any other wrapper's
+        option)."""
+        for w in sorted(self.J.m.WRAP):
             self.verbs("X=/a/%s @@" % w)
         for form in ("X=/usr/bin/timeout @@", "X=./timeout @@", "env X=/a/timeout @@", "env -i X=/a/timeout @@", "sudo X=/a/timeout @@",
                      "timeout 5 X=/a/timeout @@", "X=/usr/bin/timeout bash -c '@@'", "X=/a/timeout bash <<< '@@'"):
@@ -8375,15 +8192,14 @@ class WrapperOptions(HookCase):
                       "xargs --max-lines echo", "xargs --max-lines=2 git status"))
 
     def test_shell_c_with_a_substitution_glued_to_it(self):
-        """bash -c$(true) STRING: the substitution is cut out, and the string that follows it is read for the lead-only verbs (where the pieces of the
-        line are read), not for git push (known_limit_shell_c_with_a_substitution_and_git_push)."""
+        """bash -c$(true) STRING: the substitution is cut out, and the string that follows it is read for the lead-only verbs (where the pieces of
+        the line are read), not for git push (known_limit_shell_c_with_a_substitution_and_git_push)."""
         self.verbs("bash -c$(true) '@@'")
         self.verbs("sh -c`true` '@@'")
         self.allowed(("bash -c$(true) 'git status'",))
 
     def test_known_limit_shell_c_with_a_substitution_and_git_push(self):
-        """Known limit (guard.py, the known-limit comment), pinned so that a change to it is seen, not wanted: the string after a -c word with a
-        substitution or a variable stuck to it is not read for git push, nor, after a further option or `-c${X}`, for the lead-only verbs."""
+        """Known limit (guard.py, the known-limit comment), pinned so that a change to it is seen, not wanted."""
         for c in ("bash -c$(true) 'git push'", "bash -c$(true) -e 'git push'", "bash -c$(true) -- 'git push'", "bash -c${X} 'git push'",
                   "bash -c$(true) -e 'qargi upgrade'", "bash -c${X} 'qargi upgrade'"):
             with self.subTest(c=c):
@@ -8397,8 +8213,8 @@ class WrapperOptions(HookCase):
         self.allowed(("xargs --max-lines echo", "xargs --max-lines=2 git status"))
 
     def test_many_unknown_wrapper_options_are_refused_with_the_reason(self):
-        """Each unknown wrapper option is read both ways one reading deeper; more than three readings deep are refused (a false refusal, a known limit),
-        and the message names the number of such options, not shells. It is no skill refusal: the advice about skills is not added."""
+        """Each unknown wrapper option is read both ways one reading deeper; more than three readings deep are refused (a false refusal, a known
+        limit), and the message names the number of such options, not shells."""
         self.allowed(("sudo -h a -h b -h c ls",))
         r = self.bash("sudo -h a -h b -h c -h d ls")
         self.assertEqual(r.returncode, 2, r.stderr)
@@ -8406,7 +8222,7 @@ class WrapperOptions(HookCase):
         self.assertNotIn("inside shells nested more than three deep", r.stderr)
         self.assertTrue(r.stderr.rstrip().endswith("write the command with fewer of them or in parts."), r.stderr)
         self.assertNotIn("changes a skill", r.stderr)
-        r = self.bash("sudo -h a -h b -h c -p '<x' ls")                   # a known option whose value reads as a redirection: its value is what is not read
+        r = self.bash("sudo -h a -h b -h c -p '<x' ls")  # its value is what is not read
         self.assertEqual(r.returncode, 2, r.stderr)
         self.assertIn("the wrapper option -p, whose value the guard cannot read", r.stderr)
         self.assertIn("after three such options or nested shells", r.stderr)
@@ -8448,8 +8264,8 @@ class WrapperOptions(HookCase):
         self.allowed((". -p%s install.sh --user" % self.clone, "source -p. install.sh", ". -p/x: install.sh"))
 
     def test_a_shell_reading_its_standard_input_past_one_dash_long_options(self):
-        """bash -norc, -rcfile F, -init-file F, -restricted, -protected: bash's long names with one dash are read as the file and -c paths read them, so the
-        program on the standard input (a here-string, a pipe) is found and read."""
+        """bash -norc, -rcfile F, -init-file F, -restricted, -protected: bash's long names with one dash are read as the file and -c paths read
+        them, so the program on the standard input (a here-string, a pipe) is found and read."""
         for form in ("bash -norc <<< '@@'", "bash -rcfile /dev/null <<< '@@'", "bash -restricted <<< '@@'", "bash -protected <<< '@@'",
                      "bash -init-file /dev/null <<< '@@'", "bash -norc -s <<< '@@'", "echo '@@' | bash -norc"):
             self.verbs(form)
@@ -8457,8 +8273,9 @@ class WrapperOptions(HookCase):
         self.allowed(("bash -norc <<< 'git status'", "echo 'git status' | bash -norc", "bash -norc install.sh --user", "bash -rcfile /dev/null -s <<< 'ls'"))
 
     def test_a_redirection_glued_to_an_option(self):
-        """-X>/dev/null: the shell takes the redirection off the option, so the value is the next word (a quote would keep it in the word): an interpreter's
-        option word that holds < or > cannot be read (fail closed), and a wrapper's is judged both as it is and cut where the shell cuts it."""
+        """-X>/dev/null: the shell takes the redirection off the option, so the value is the next word (a quote would keep it in the word): an
+        interpreter's option word that holds < or > cannot be read (fail closed), and a wrapper's is judged both as it is and cut where the
+        shell cuts it."""
         lib = LibraryScripts.LIB
         self.refused("python3 -X>/dev/null dev %s/install_record.py uninstall" % lib, InstallRecordScript.WHY)
         self.refused("python3 -W>/dev/null ignore %s/render.py render s d" % lib, InterpreterOptions.RENDER)
@@ -8469,8 +8286,8 @@ class WrapperOptions(HookCase):
                       "sudo -u>/dev/null root bash install.sh --user"))
 
     def test_a_quoted_value_that_reads_as_a_redirection(self):
-        """sudo -p '< ' PROGRAM: the words carry no quotes, so a value that begins with < or > reads as a redirection and the word after it, the program,
-        as the value; the reading where that word is the value is judged too."""
+        """sudo -p '< ' PROGRAM: the words carry no quotes, so a value that begins with < or > reads as a redirection and the word after it, the
+        program, as the value; the reading where that word is the value is judged too."""
         lib = LibraryScripts.LIB
         for v in ("'< '", "'<x'", "'> '", "'>x'"):
             for form in ("sudo -p %s @@", "env -u %s @@", "exec -a %s @@", "time -f %s @@", "xargs -I %s @@", "timeout -s %s 5 @@", "sudo -u %s -g %s @@"):
@@ -8485,9 +8302,9 @@ class WrapperOptions(HookCase):
                       "timeout -k 2>/dev/null 1 5 git status"))
 
     def test_a_quoted_value_that_reads_as_a_bare_redirection_before_a_push(self):
-        """timeout -s '<' 5 git push: the value reads as a bare redirection, which takes the next word as its file, so the first reading finds no program
-        at all (timeout's duration is the last word); the reading where that word is the value is judged even then, for git push, ssh and gh as for the
-        lead-only verbs."""
+        """timeout -s '<' 5 git push: the value reads as a bare redirection, which takes the next word as its file, so the first reading finds no
+        program at all (timeout's duration is the last word); the reading where that word is the value is judged even then, for git push, ssh
+        and gh as for the lead-only verbs."""
         for v in ("'<'", "'<<<'", "'0<'", "'<<'"):
             with self.subTest(v=v):
                 self.pushes([f % v for f in ("timeout -s %s 5 git push", "timeout -k %s 5 git push", "xargs -I %s git push", "sudo -p %s git push",
@@ -8507,10 +8324,8 @@ class WrapperOptions(HookCase):
     NESTED = ('bash -c "%s"', 'eval "%s"', "echo x | %s", "true && %s", "( %s )", "echo $(%s)", 'bash <<< "%s"')
 
     def test_a_real_redirection_before_a_value_that_reads_as_one(self):
-        """sudo -p 2> /dev/null '<x' PROGRAM: the words carry no quotes, so the real redirection and the quoted value both read as redirections, and the
-        program as the value. Any word that reads as a redirection after an option that takes a value may be the value (a bare operator is passed with its
-        file), and every such option is read so: each reading takes the option and one of those words out. The forms 0.3.2 refused (the first eleven, the
-        doubled one, '<' before a flag, the timeout pair) and the forms it let through too are refused, alone and inside the other readings of a line."""
+        """sudo -p 2> /dev/null '<x' PROGRAM: the words carry no quotes, so the real redirection and the quoted value both read as redirections,
+        and the program as the value."""
         for form in self.REDIRECTION_BEFORE_VALUE:
             self.verbs(form)
             with self.subTest(form=form):
@@ -8533,12 +8348,11 @@ class WrapperOptions(HookCase):
                       "sudo -p 2> /dev/null '<' bash install.sh --user", "sudo -p 2>/dev/null '<x' env -u 2>/dev/null '<x' git log"))
 
     def test_the_readings_of_a_segment_are_bounded(self):
-        """Each word that reads as a redirection after an option that takes a value is one more reading of the segment: up to MAX_READINGS are judged, and a
-        segment with more is refused with the reason (a false refusal of a command no one writes by hand), by blocked() for a push, ssh or gh it could hide
-        and by bash_skill_refusal for a lead-only verb, neither with the advice about skills."""
+        """Each word that reads as a redirection after an option that takes a value is one more reading of the segment: up to MAX_READINGS are
+        judged, and a segment with more is refused with the reason."""
         m = self.J.m
         n = m.MAX_READINGS
-        many = "sudo -p " + " ".join("%d>/dev/null" % (k + 1) for k in range(n)) + " x ls"   # a distinct word each: equal readings are judged once
+        many = "sudo -p " + " ".join("%d>/dev/null" % (k + 1) for k in range(n)) + " x ls"  # a distinct word each: equal readings are judged once
         self.assertEqual(len(m.wrapper_readings(many)), n)
         self.allowed((many,))
         more = many.replace(" x ls", " %d>/dev/null x ls" % (n + 1))
@@ -8554,8 +8368,9 @@ class WrapperOptions(HookCase):
         self.assertTrue(why.endswith("write the command with fewer of them or in parts"), why)
 
     def test_a_push_only_a_reading_past_the_bound_finds_is_refused_by_blocked(self):
-        """sudo -p 1>/dev/null ... 8>/dev/null '<' git push: '<' reads as a bare redirection that takes git as its file in every reading but the ninth, where
-        it is -p's value; blocked() does not follow a reading past MAX_READINGS, so it refuses the segment itself, whatever else the line holds."""
+        """sudo -p 1>/dev/null ... 8>/dev/null '<' git push: '<' reads as a bare redirection that takes git as its file in every reading but the
+        ninth, where it is -p's value; blocked() does not follow a reading past MAX_READINGS, so it refuses the segment itself, whatever else
+        the line holds."""
         m = self.J.m
         n = m.MAX_READINGS
         push = "git " + "push"
@@ -8589,8 +8404,9 @@ class WrapperOptions(HookCase):
                 self.assertEqual(list(m.split_words(m.rejoin(words))), words)
 
     def test_rejoin_quotes_a_word_with_a_separator(self):
-        """A word with ; | & or a newline, or one that starts with #, is quoted when rejoined: unquoted, the plain cut and the shell's cut cut the reading at
-        it, and `env -u '<x' -u 'a;b' git push origin HEAD` (the reading where '<x' is the value of -u) put `b git push` in the program's place."""
+        """A word with ; | & or a newline, or one that starts with #, is quoted when rejoined: unquoted, the plain cut and the shell's cut cut the
+        reading at it, and `env -u '<x' -u 'a;b' git push origin HEAD` (the reading where '<x' is the value of -u) put `b git push` in the
+        program's place."""
         m = self.J.m
         for w in ("a;b", "a|b", "a&b", "a\nb", "#x"):
             self.assertTrue(m.rejoin(["env", w, "ls"]).startswith('env "'), w)
@@ -8614,11 +8430,7 @@ class WrapperOptions(HookCase):
 
 
 class ShellStringRedirection(HookCase):
-    """bash -c "2>/dev/null PROGRAM": the words carry no quotes, so a -c string that starts with a redirection reads as one, and the reading that takes
-    redirections out of a shell's options took the whole string out and read none (0.3.2 read it). A word after -c, also after further options (-e,
-    -o errexit, --, one the guard does not know), that reads as a redirection and holds a blank was one quoted word: it is read as the string too, beside
-    the reading where it is a redirection, for the lead-only verbs and the tool's scripts as for git push, ssh and gh. A real redirection before the string
-    (bash -c 2>/dev/null 'PROGRAM') is still taken out, and an ordinary command after such a prefix stays allowed."""
+    """The words carry no quotes, so a -c string that starts with a redirection reads as one."""
     setUp, tearDown, bash, call = Skills.setUp, Skills.tearDown, Skills.bash, Skills.call
     refused = LibraryScripts.refused
     verbs, allowed, own_install, pushes = WrapperOptions.verbs, WrapperOptions.allowed, WrapperOptions.own_install, WrapperOptions.pushes
@@ -8627,7 +8439,7 @@ class ShellStringRedirection(HookCase):
     PREFIXES = ("2>/dev/null", "2> /dev/null", ">/dev/null", "</dev/null", "2>&1", "&>/dev/null", ">/dev/null 2>&1", "<<<x")
     SHELLS = ("bash -c", "sh -c", "zsh -c", "dash -c", "bash -lc", "bash -ec", "sudo bash -c", "eval", "bash -c -e", "bash -c -o errexit", "bash -c --",
               "bash -c --frobnicate")
-    PUSH, SSH, GH = "git " + "push origin x", "ss" + "h host ls", "g" + "h pr create"       # built from pieces: the text of a command that runs no push
+    PUSH, SSH, GH = "git " + "push origin x", "ss" + "h host ls", "g" + "h pr create"  # built from pieces: the text of a command that runs no push
 
     def forms(self, shells=SHELLS, prefixes=PREFIXES):
         """Each shell with each prefix at the start of its string, in double and in single quotes (@@ for the program)."""
@@ -8643,8 +8455,8 @@ class ShellStringRedirection(HookCase):
                 self.refused(form.replace("@@", "python3 %s/install_record.py uninstall" % self.LIB), InstallRecordScript.WHY)
 
     def test_a_separator_written_in_ansi_c_quoting(self):
-        """A string with no blank whose separator the shell decodes ($'2>/dev/null\\x3bPROGRAM'): the words hold 2>/dev/null;PROGRAM, which is read as the
-        string too. The dup 2>&1 and >&2 (an & in the operator) are no string."""
+        """A string with no blank whose separator the shell decodes ($'2>/dev/null\\x3bPROGRAM'): the words hold 2>/dev/null;PROGRAM, which is read
+        as the string too."""
         m = self.J.m
         for sep in (";", "&&", "|", "&"):
             word = "2>/dev/null%s%s/install.sh" % (sep, self.ROOT)
@@ -8664,7 +8476,7 @@ class ShellStringRedirection(HookCase):
         self.refused("bash -c $'2>/dev/null\\x3b%s/install.sh'" % self.ROOT, InstallScript.WHY)
 
     def test_the_forms_0_3_2_refused(self):
-        """The forms the guard of 0.3.2 refused and the one it let through (bash -c -e), each with the reason."""
+        """Forms with separators and redirections in the string, each with the reason."""
         for c, why in (('bash -c "2>/dev/null qargi upgrade"', self.UPGRADE), ('bash -c ">/dev/null 2>&1 qargi upgrade"', self.UPGRADE),
                        ('sh -c "</dev/null qargi upgrade"', self.UPGRADE), ('bash -lc "2>&1 qargi upgrade"', self.UPGRADE),
                        ('sudo bash -c "&>/dev/null . %s/install.sh"' % self.ROOT, InstallScript.WHY), ('bash -c -e "2>/dev/null qargi upgrade"', self.UPGRADE)):
@@ -8681,8 +8493,8 @@ class ShellStringRedirection(HookCase):
         self.assertEqual(self.J.m.shell_string("bash", ["-c", "2>/dev/null", "qargi upgrade"]), "qargi upgrade")
 
     def test_a_tool_root_named_qargi(self):
-        """A tool root whose directory is named qargi (as InterpreterOptionValues.test_a_tool_root_named_qargi builds it): its install.sh and install engine
-        in such a string are refused, a project directory of that name with an install.sh of its own is not."""
+        """A tool root whose directory is named qargi (as InterpreterOptionValues.test_a_tool_root_named_qargi builds it): its install.sh and
+        install engine in such a string are refused, a project directory of that name with an install.sh of its own is not."""
         opt = os.path.join(self.t, "opt/qargi")
         os.makedirs(os.path.join(opt, "lib"))
         with open(os.path.join(opt, "install.sh"), "w") as f:
@@ -8730,8 +8542,7 @@ class ShellStringRedirection(HookCase):
 
 
 class ThirdReview(HookCase):
-    """The third security review of the Bash reader. Every case here was allowed by the guard it reviewed and is refused now. The base is a run directory
-    (what `qargi local prepare` makes: clone, out, the record) with every protected location a member could aim at."""
+    """Bash lines, in a run directory as `qargi local prepare` makes it, with every form that could write past the class."""
     def setUp(self):
         self.t = os.path.realpath(tempfile.mkdtemp())
         self.home, self.conf, self.state = (os.path.join(self.t, d) for d in ("home", "conf", "state"))
@@ -8771,7 +8582,7 @@ class ThirdReview(HookCase):
     def not_allowed(self, cmds, cwd=None, cls=None):
         return [(c, r.stderr.strip()[:120]) for c, r in self.table(cmds, cwd, cls) if r.returncode != 0]
 
-    # --- finding 1: a redirection before the program, or with no program, is judged like any other write and read
+    # a redirection before the program, or with no program, is judged like any other write and read
     BARE = (">T", "> T", "2>T", "2> T", "<>T", ">>T", "&>T", ">|T", "exec 3>T; echo payload >&3", "exec 3> T; echo payload >&3", "exec >T", "exec 1>>T", "exec 3<>T; echo hi >&3",
             "exec {fd}>T; echo hi >&$fd", "{ >T; }", "( >T )", "true && >T", "if true; then >T; fi", "false || >T", "echo a | >T", "X_=1 >T", "> T echo payload", "2>T true")
 
@@ -8791,15 +8602,16 @@ class ThirdReview(HookCase):
         for c in ("exec 3<%s/credentials/other; cat <&3", "<%s/credentials/other cat", "ls %s/credentials/marshal_ed25519", "< %s/credentials/other cat"):
             self.assertEqual(self.not_allowed([c % self.conf]), [], c)
 
-    # --- finding 2: a cd is followed only when it is a plain command of the top level
+    # a cd is followed only when it is a plain command of the top level
     MAYBE_CD = ("(cd D); %s", "if false; then cd D; fi; %s", ": $(cd D); %s", "echo `cd D`; %s", "false && cd D; %s", "true || cd D; %s", "cd D & %s", "cd D | cat; %s",
                 "for i in 1; do cd D; done; %s", "while false; do cd D; done; %s", "case x in y) cd D;; esac; %s", "f() { cd D; }; %s", "cd /nonexistent-zz; %s", "(cd /tmp; cd D) ; %s",
                 "echo 'x\ncd D\ny'; %s", "# cd D\n%s", "true # ; cd D\n%s", "cat <<E\ncd D\nE\n%s", "! (cd D); %s", "time (cd D); %s", "( (cd D) ); %s",
                 "if true; then (cd D); fi; %s")
 
     def test_a_cd_that_may_not_happen_does_not_move_the_judgment_of_the_next_write(self):
-        """From the clone, under the read-only class, `(cd ../../out); echo x > a` writes into the clone; so does every form where the cd may not have changed
-        the directory the next command runs in (a subshell, a substitution, a condition, a loop, a pipe, a background job, a directory that does not exist)."""
+        """From the clone, under the read-only class, `(cd ../../out); echo x > a` writes into the clone; so does every form where the cd may not
+        have changed the directory the next command runs in (a subshell, a substitution, a condition, a loop, a pipe, a background job, a
+        directory that does not exist)."""
         want = ("echo x > a", "git commit -am x", "sed -i s/a/b/ x.sh", "cp /etc/hostname f", "touch n")
         cmds = [form.replace("D", "../../out") % w for form in self.MAYBE_CD for w in want[:2]]
         self.assertEqual(self.not_refused(cmds, cls="read-only"), [])
@@ -8819,8 +8631,8 @@ class ThirdReview(HookCase):
         self.assertEqual(self.not_allowed(cmds), [])
 
     def test_a_plain_cd_is_followed_and_a_line_is_not_read_twice_from_the_directory_it_left(self):
-        """The line is cut more than once (with its substitutions left whole, and each substitution on its own): a relative cd applied once per cut would
-        judge the next write from a directory that is not the one the shell is in."""
+        """The line is cut more than once (with its substitutions left whole, and each substitution on its own): a relative cd applied once per cut
+        would judge the next write from a directory that is not the one the shell is in."""
         ok = ("cd ../../out; echo x > report.md", "cd ../../out && echo x > report.md", "cd ../../out\necho x > report.md", "cd ../../out; echo \"$(date)\" > report.md",
               "cd ../../out && echo \"$(date)\" > report.md", "cd ../../out; echo `date` > report.md", "cd ../../out; echo $(true) x > report.md", "cd ../../out; cd .; echo x > report.md",
               "cd ../../out; cat <(echo a) > report.md", "cd -P ../../out; echo x > report.md", "cd -- ../../out; echo x > report.md", "cd ../../out || true; echo x > report.md",
@@ -8831,7 +8643,7 @@ class ThirdReview(HookCase):
                   "cd ../../out; cd ../clone/sub; echo \"$(date)\" > a"):
             self.assertEqual(self.not_refused([c], cls="read-only"), [], c)
 
-    # --- finding 3: the repository's own files named like the record do not make a run of a directory of the clone
+    # the repository's own files named like the record do not make a run of a directory of the clone
     LOOK_ALIKES = ("tmpdir", "ability", "repo.path", "repo.url", "cred.path", "refs.before", "refs.after", "refs.diff")
 
     def make_look_alikes(self):
@@ -8845,8 +8657,7 @@ class ThirdReview(HookCase):
                 f.write("review\n" if path.endswith("ability") else "")
 
     def test_a_directory_of_the_clone_with_files_named_like_the_record_is_not_a_run(self):
-        """A repository may hold docs/tmpdir, docs/ability and the like: is_run() took the directory for the run, so under the read-only class a write into
-        docs/ was judged by a run whose clone it is not inside, and a build member could not edit the repository's own file."""
+        """A repository may hold docs/tmpdir, docs/ability and the like."""
         self.make_look_alikes()
         for d in ("docs", "fake", "pair"):
             self.assertEqual(self.not_refused(["echo x > %s/f" % d, "touch %s/g" % d, "rm -f %s/h" % d, "sed -i s/a/b/ %s/f" % d, "cp /etc/hostname %s/" % d], self.clone, "read-only"), [], d)
@@ -8881,7 +8692,7 @@ class ThirdReview(HookCase):
         self.assertEqual(self.not_refused(["echo x > ../../tmpdir"], os.path.join(self.clone, "sub")), [])
         self.assertEqual(self.not_refused(["echo x > docs/f"], self.clone, "read-only"), [])
 
-    # --- finding 4: the run directory is not a destination for a copy, an extraction, a link, a move or a redirection (out/, clone/ and tmp/ are)
+    # the run directory is not a destination for a copy, an extraction, a link, a move or a redirection (out/, clone/ and tmp/ are)
     INTO_RUN = ("cp -r /tmp/y/. R", "cp -r /tmp/y/. R/", "cp -a /tmp/y/. R/.", "cp -rT /tmp/y R", "cp -rt R /tmp/y", "cp -at R/ /tmp/y", "cp /tmp/ability R", "cp /tmp/ability R/.",
                 "rsync -a /tmp/y/ R", "rsync -a /tmp/y/ R/", "rsync -a /tmp/y/ R/.", "rsync -aq --delete /tmp/y/ R/", "mv /tmp/ability R", "mv /tmp/ability R/", "mv -t R /tmp/ability",
                 "ln -s /tmp/x R", "ln -t R /tmp/x", "install -Dt R /etc/hostname", "install -t R /etc/hostname", "install -D /etc/hostname R/", "ditto /tmp/y R", "ditto /tmp/y R/",
@@ -8890,9 +8701,7 @@ class ThirdReview(HookCase):
                 "touch R", "chmod -R 777 R", "mkdir -p R", "git -C R init", "git -C R checkout-index -a", "patch -d R -p0 < /tmp/rec.patch", "git apply --unsafe-paths --directory=R /tmp/rec.patch")
 
     def test_the_run_directory_itself_is_not_a_destination(self):
-        """Copying a directory over the run directory (`cp -r Y/. ../..`) or extracting an archive there replaces the record the run is judged by (the files
-        are made under the names they have in the source): the run directory as a destination, whatever way the path to it is written (`.`, `..`, a trailing
-        `/.`, a relative path from where the shell is), is refused for every member."""
+        """Copying a directory over the run directory (`cp -r Y/. ../..`) or extracting an archive there replaces the record the run is judged by."""
         from_sub = [c.replace("R", "../..") for c in self.INTO_RUN]
         from_run = [c.replace("R", ".") for c in self.INTO_RUN]
         from_clone = [c.replace("R/", "../").replace("R", "..") for c in self.INTO_RUN]
@@ -8927,7 +8736,7 @@ class ThirdReview(HookCase):
                 r = self.call(tool, {key: os.path.join(self.run_dir, name)}, None, None)
                 self.assertEqual(r.returncode, want, (tool, name, r.stderr))
 
-    # --- finding 7: the time the hook has (it is killed at 20 seconds and a hook that is killed does not block)
+    # the hook is killed at 20 seconds, and a hook that is killed does not block
     def hostile(self):
         K = 200_000
         return {
@@ -8956,9 +8765,8 @@ class ThirdReview(HookCase):
         }
 
     def test_the_hostile_commands_of_the_review_are_judged_well_inside_the_hooks_timeout(self):
-        """Whole hook calls, as Claude Code makes them: a verdict, allowed or refused, well inside the hook's timeout of 20 seconds (BUDGET, checked in every
-        loop, is 5), so the hook never reaches it. The loops were checked once per segment, and a word, a brace or a project word could cost 25 seconds. The
-        bound here is READINGS of the clock (budget): the loops' work counted on any machine alike, with the one shape that outreads it (SUPER_LINEAR) the budget's."""
+        """Whole hook calls, as Claude Code makes them: a verdict, allowed or refused, well inside the hook's timeout of 20 seconds (BUDGET,
+        checked in every loop, is 5), so the hook never reaches it."""
         inputs = self.hostile()
         with self.budget(READINGS):
             got = dict(zip(inputs, in_parallel(lambda c: self.call("Bash", {"command": c}), inputs.values())))
@@ -8969,7 +8777,7 @@ class ThirdReview(HookCase):
         self.assertIn("ability", got["qargi project x12000 then a write"].stderr)
 
     def test_a_brace_list_is_checked_whole_or_refused_never_cut(self):
-        """Only the first 64 words of a brace expression were looked at: the signing key placed before the 64th was not."""
+        """A key placed after the first words of the list is found too."""
         names = ",".join("a%d" % k for k in range(100))
         key = os.path.join(self.conf, "credentials")
         cmds = ["cat %s/{marshal_ed25519,%s}" % (key, names), "cat %s/{%s,marshal_ed25519}" % (key, names), "cat %s/{%s,marshal_ed25519,%s}" % (key, names, names),
@@ -8979,9 +8787,8 @@ class ThirdReview(HookCase):
                                            "cat %s/{other,a1,a2}" % key]), [])
 
     def test_a_loop_inside_one_command_is_cut_short_by_the_time_budget(self):
-        """The budget is read inside the loops (the words of a segment, its write targets, the project words, the brace words), not once per segment: with
-        200 readings left on a clock that advances at every reading and at nothing else (TickClock: the machine's speed plays no part), each of these
-        single segments is cut short by its own loop, at the first reading past the deadline, and not by the next check made after it (which reads it once)."""
+        """The budget is read inside the loops, not once per segment: each of these single segments is cut short by its own loop, at the first
+        reading past the deadline."""
         J = _Judge(LIBDIR, "guard_budget", self.clone)
         G = J.m
         words = ["/usr/lib/x%d" % k for k in range(15000)]
@@ -9010,7 +8817,7 @@ class ThirdReview(HookCase):
                 f.write(text)
             self.assertEqual(bool(J.judge("echo x > f")), refused, text)
 
-    # --- finding 9: `qargi local clean` removes the temporary directory the lead's registry names for the run, so the registry is the lead's alone
+    # `qargi local clean` removes the temporary directory the lead's registry names for the run, so the registry is the lead's alone
     def test_the_registry_of_local_runs_is_the_leads_alone(self):
         reg = os.path.join(self.state, "local-runs.jsonl")
         with open(reg, "w") as f:
@@ -9029,9 +8836,8 @@ class ThirdReview(HookCase):
                 self.assertIn("registry of local runs", r.stderr)
         self.assertEqual(self.not_allowed(["cat %s" % reg, "jq -c . %s" % reg, "wc -l %s" % reg, "grep -c run %s" % reg, "jq -r .run %s | sort > %s/out/runs.txt" % (reg, self.run_dir)]), [])
 
-    # --- two refusals of work that is allowed (read-only class)
     def test_tee_with_an_input_redirection_writes_only_what_it_names(self):
-        """`tee OUT/report.md < r.md`: the `<` and the file after it are no operand of tee, so no file named r.md is written (it is a file of the clone)."""
+        """The `<` and the file after it are no operand of tee."""
         o = self.out
         ok = ["tee %s/report.md < r.md" % o, "tee -a %s/report.md <r.md" % o, "tee %s/x 0< r.md" % o, "tee %s/x <<< hello" % o, "tee %s/x << EOF\nhi\nEOF" % o, "cat r.md | tee %s/x" % o,
               "tee %s/a %s/b < r.md" % (o, o), "sort r.md | tee %s/s.txt < /dev/null" % o, "cp %s/a %s/b < /dev/null" % (o, o), "tee %s/x 2> /dev/null < r.md" % o]
@@ -9040,14 +8846,14 @@ class ThirdReview(HookCase):
         self.assertEqual(self.not_refused(bad, None, "read-only"), [])
 
     def test_a_command_whose_names_come_from_its_input_is_still_a_write_under_the_read_only_class(self):
-        """Leaving `< FILE` out of the operands of tee must not let through the commands whose input says what they write: patch writes the files the patch
-        names, and xargs hands the names of its command from its standard input. The old guard refused them only because it took `<` and FILE for operands."""
+        """Leaving `< FILE` out of the operands of tee must not let through the commands whose input says what they write: patch writes the files
+        the patch names, and xargs hands the names of its command from its standard input."""
         bad = ["patch -p1 < p", "patch < p", "patch -p1 <p", "xargs touch < l", "xargs rm < l", "xargs cp -t . < l", "xargs sed -i s/a/b/ < l", "patch -p0 -i p"]
         self.assertEqual(self.not_refused(bad, None, "read-only"), [])
         self.assertEqual(self.not_allowed(["patch -p1 -d %s < p" % self.out, "xargs touch < l", "patch -p1 < p"], None, None), [])
 
     def test_a_brace_word_is_judged_as_the_words_it_stands_for(self):
-        """cp a ~/.claude/{x,skills}/ writes the skills directory, and echo x > OUT/{a,../clone/b} the clone: the word was judged as it is written."""
+        """cp a ~/.claude/{x,skills}/ writes the skills directory, and echo x > OUT/{a,../clone/b} the clone."""
         h, c, o = os.path.join(self.home, ".claude"), self.clone, self.out
         bad = ["cp a %s/{x,skills}/" % h, "echo x > %s/{x,skills}/f" % h, "touch %s/{skills,x}/q" % h, "tee %s/{x,agents}/f < /dev/null" % h, "rm -rf %s/{x,plugins}" % h,
                "cp a %s/{x,packs}/f" % self.conf, "tee %s/{x,packs}/f < /dev/null" % self.conf, "echo x > %s/{x,features}/f" % self.state, "mv a %s/{ref-journal.jsonl,y}" % self.state]
@@ -9061,8 +8867,7 @@ class ThirdReview(HookCase):
                  "echo x > ${OUT}/report.md", 'git diff --output="$OUT/d.patch"', 'cp r.md "$OUT/"', 'git log > "${OUT}/log.txt"', "mkdir -p $OUT/patches && cp r.md $OUT/patches/", "cd $OUT; echo x > f", "cd $OUT && git log > report.md")
 
     def test_out_is_the_runs_out_when_nothing_in_the_command_sets_it(self):
-        """$OUT is not in the hook's environment, so the guard cannot expand it and refused every write through it under the read-only class. It reads it
-        from the run record (RUN/out) when nothing in the command could set it."""
+        """$OUT is not in the hook's environment: the guard reads it from the run record (RUN/out)."""
         self.assertEqual(self.not_allowed(list(self.OUT_WORDS), None, "read-only"), [])
         c = self.clone
         bad = ["OUT=%s; echo x > $OUT/f" % c, "OUT=%s echo x > $OUT/f" % c, "export OUT=%s; echo x > $OUT/f" % c, 'eval "OUT=%s"; echo x > $OUT/f' % c, "declare OUT=%s; echo x > $OUT/f" % c,
@@ -9077,8 +8882,7 @@ class ThirdReview(HookCase):
 
 
 class FifthReview(HookCase):
-    """The fifth audit of the Bash reader (guard-r5): every command here was run against the hook and allowed, and is refused now (the first two tests), or was
-    refused for the wrong reason and is allowed now (the *_stay_allowed tests). The base is ThirdReview's: a run directory with every protected location."""
+    """Bash lines that hide a word, a program or a destination, and the ordinary ones beside them that stay allowed."""
     tearDown, env, call, table, not_refused, not_allowed = (ThirdReview.tearDown, ThirdReview.env, ThirdReview.call, ThirdReview.table, ThirdReview.not_refused,
                                                             ThirdReview.not_allowed)
 
@@ -9094,7 +8898,7 @@ class FifthReview(HookCase):
                 f.write("\n")
         self.skill = self.targets["skills"]
 
-    # --- G1: $'...' and $"..." quoting hides no word
+    # $'...' and $"..." quoting hides no word
     def test_ansi_c_and_translated_quotes_do_not_hide_a_word(self):
         k, s = self.key, self.skill
         bad = ["git $'push'", "git $'pu\\x73h'", "git $'\\160ush'", "git p$'ush'", "git $'pu'sh", "qargi $'packs' link p", 'qargi $"packs" link p', "qargi packs $'link' p",
@@ -9114,7 +8918,7 @@ class FifthReview(HookCase):
         ok = ["git status $x", 'git commit -m "$m"', 'git -C "$d" status', "qargi review check $OUT", "qargi local run", 'qargi memory get "$k"', "qargi skill list $x"]
         self.assertEqual(self.not_allowed([c for c in ok if c != "qargi local run"]), [])
 
-    # --- G2: git -c, --exec-path and the environment of git that give a command another name or run a program
+    # git -c, --exec-path and the environment of git that give a command another name or run a program
     def test_git_options_and_variables_that_give_git_another_command_are_refused(self):
         bad = ["git -c alias.p=push p", 'git -c alias.p="!git push" p', "git -c alias.co=checkout co -- .", "git -c ALIAS.P=push p", "git -c core.pager=x log", "git -c core.editor=x commit",
                "git -c core.fsmonitor=x status", "git -c core.hooksPath=/x commit", "git -c core.sshCommand=x fetch", "git -c diff.external=x diff", "git -c credential.helper=x fetch",
@@ -9126,7 +8930,7 @@ class FifthReview(HookCase):
         ok = ["git -c user.name=t -c user.email=t@x commit -m x", "git -c color.ui=never diff", "git -c safe.directory=/x status", "git --no-pager log", "git --exec-path", "git -c core.autocrlf=false add f"]
         self.assertEqual(self.not_allowed(ok), [])
 
-    # --- G2b: git config that writes a key that runs a program or reads another file, persistent as -c is for one command
+    # git config that writes a key that runs a program or reads another file, persistent as -c is for one command
     def test_git_config_that_runs_a_program_is_refused_when_it_is_written_too(self):
         bad = ['git config core.fsmonitor "qargi upgrade"', "git config alias.x '!qargi upgrade'", "git config include.path ../extra.cfg", "git config core.hooksPath hk",
                "git config alias.p push", "git config --local alias.p push", "git config --worktree core.pager x", "git config --file x.cfg alias.p push", "git config -f x.cfg alias.p push",
@@ -9152,7 +8956,6 @@ class FifthReview(HookCase):
               "git -c protocol.file.allow=always submodule update --init", "git -c protocol.version=2 fetch"]
         self.assertEqual(self.not_allowed(ok), [])
 
-    # --- G3: the other ways to publish
     def test_the_other_push_paths_are_refused(self):
         bad = ["git send-pack origin x", "git http-push http://h/r x", "git-push origin", "git-send-pack o", "/usr/lib/git-core/git-receive-pack r", "git -C . send-pack o",
                "git svn dcommit", "git svn dcommit --rmdir", "git-svn dcommit", "svn dcommit", "rsync -a build/ host:dst/", "rsync -a build/ user@host:dst", "rsync -a build/ rsync://h/m/",
@@ -9161,14 +8964,13 @@ class FifthReview(HookCase):
         ok = ["rsync -a build/ dst/", "rsync -a ./a:b dst/", "rsync -a --exclude=a:b src/ dst/", "git svn log", "git svn info", "git remote -v", "git fetch origin", "svn log"]
         self.assertEqual(self.not_allowed(ok), [])
 
-    # --- G14: only the subcommand names the verb
     def test_a_word_push_that_is_no_subcommand_stays_allowed(self):
         ok = ["git commit -m push", "git commit -m 'make push work'", "git log -S push", "git log --grep push", "git grep push", "git help push", "git config user.name push",
               "git -C push status", "git checkout -b push", "git branch push", "git tag push", "git show push", "git log push", "git diff push..HEAD"]
         self.assertEqual(self.not_allowed(ok), [])
         self.assertEqual(self.not_refused(["git push", "git -C sub push", "git --no-pager -c user.name=t push", "git -C push push"]), [])
 
-    # --- G4: --work-tree and GIT_WORK_TREE name where the tree is changed, as -C does
+    # --work-tree and GIT_WORK_TREE name where the tree is changed, as -C does
     def test_a_work_tree_option_is_the_target_of_a_git_command_that_changes_the_tree(self):
         s = os.path.dirname(self.skill)
         bad = ["git --work-tree=%s checkout -- ." % s, "git --work-tree %s checkout -- ." % s, "GIT_WORK_TREE=%s git checkout -- ." % s, "env GIT_WORK_TREE=%s git reset --hard" % s,
@@ -9176,7 +8978,6 @@ class FifthReview(HookCase):
         self.assertEqual(self.not_refused(bad), [])
         self.assertEqual(self.not_allowed(["git --work-tree=. checkout -- .", "git --work-tree=%s status" % s, "git -C %s status" % self.clone]), [])
 
-    # --- G5: the lead's own git configuration
     def test_the_leads_own_git_configuration_is_not_written_by_any_member(self):
         h = os.path.join(self.t, "home")
         bad = ["echo x > ~/.gitconfig", "echo x >> %s/.gitconfig" % h, "echo x > ~/.config/git/config", "cp a ~/.config/git/ignore", "tee ~/.gitconfig < /dev/null", "rm ~/.gitconfig",
@@ -9190,7 +8991,6 @@ class FifthReview(HookCase):
         self.assertEqual(self.call("Write", {"file_path": "~/.gitconfig"}).returncode, 2)
         self.assertEqual(self.call("Edit", {"file_path": h + "/.config/git/config"}).returncode, 2)
 
-    # --- G6: the lead's own session settings and shell startup files
     def test_the_leads_session_settings_and_startup_files_are_not_written_by_any_member(self):
         h = os.path.join(self.t, "home")
         files = ("~/.claude/settings.json", "~/.claude/settings.local.json", "~/.claude/CLAUDE.md", "~/.claude.json", "~/.claude/commands/c.md", "~/.claude/hooks/h.sh", "~/.bashrc",
@@ -9206,7 +9006,7 @@ class FifthReview(HookCase):
         self.assertEqual(self.not_allowed(ok), [])
         self.assertEqual(self.call("Write", {"file_path": "~/.claude/history.jsonl"}).returncode, 0)
 
-    # --- G17: the read-only class writes OUT and TMP, in Bash as with the file tools, and nothing else
+    # the read-only class writes OUT and TMP, in Bash as with the file tools, and nothing else
     def test_the_read_only_class_writes_out_and_tmp_and_nothing_else_in_bash_and_with_the_file_tools(self):
         tmp = os.path.join(self.t, "shm-tmp")
         os.makedirs(tmp)
@@ -9233,8 +9033,7 @@ class FifthReview(HookCase):
             self.assertEqual(self.call("Write", {"file_path": os.path.join(self.run_dir, f)}, None, "read-only").returncode, 2, f)
 
     def test_a_write_to_the_tmp_the_registry_names_is_matched_to_its_run_by_the_path_not_by_the_directory_of_the_call(self):
-        """TMP is usually below /dev/shm, away from the run directory: a call made from a directory that is in no run (cd elsewhere, a tool that starts in the home)
-        found no run and was refused as NO_RUN. The registry names the run a TMP belongs to, so the path finds it; everything else stays refused."""
+        """TMP is usually below /dev/shm, away from the run directory, and the call may be made from a directory that is in no run."""
         tmp = os.path.join(self.t, "shm-tmp")
         os.makedirs(tmp)
         plain = os.path.join(self.t, "plain")                                  # a directory that holds no run's record
@@ -9281,9 +9080,8 @@ class FifthReview(HookCase):
         self.assertEqual(self.not_allowed(["echo x > %s/out/r.md" % other], os.path.join(other, "clone"), "read-only"), [])
 
     def test_a_member_run_mark_limits_the_tmp_match_to_the_tmp_of_its_own_run(self):
-        """With QARGI_MEMBER_RUN in the environment the member is known: the TMP of another run does not find that run, so a read-only member of run A cannot
-        write the TMP of run B by its path (Bash and the file tools alike). Without the mark the path match is as before. These are the rules of judge(), the
-        layer the body of an envelope meets: through the hook, a hook command that names no project is refused every call that carries the mark."""
+        """With QARGI_MEMBER_RUN in the environment the member is known: the TMP of another run does not find that run, so a read-only member of
+        run A cannot write the TMP of run B by its path (Bash and the file tools alike)."""
         tmp_a, tmp_b = (os.path.join(self.t, d) for d in ("shm-a", "shm-b"))
         other = os.path.join(self.t, "run2")
         for d in (tmp_a, tmp_b, os.path.join(other, "clone"), os.path.join(other, "out"), os.path.join(self.t, "plain")):
@@ -9321,7 +9119,7 @@ class FifthReview(HookCase):
         self.assertEqual(verdicts(other, tmp_b), [0, 0])
         self.assertEqual(verdicts(other, tmp_a), [2, 2])
         self.assertEqual(verdicts(os.path.join(self.t, "gone"), tmp_a), [2, 2])  # a mark that names no run finds none
-        self.assertEqual(verdicts(None, tmp_a), [0, 0])                          # no mark: the path names the run, as before
+        self.assertEqual(verdicts(None, tmp_a), [0, 0])  # no mark: the path names the run
         self.assertEqual(verdicts(None, tmp_b), [0, 0])
         self.assertIn("no run directory", judged(self.run_dir, self.J.m.Call("write", "Write", "", os.path.join(tmp_b, "n"), away)))
         # through the hook, a hook command that names no project is refused with the mark, whatever the path
@@ -9330,7 +9128,7 @@ class FifthReview(HookCase):
             self.assertEqual(r.returncode, 2, r)
             self.assertIn("the hook command names no project", r.stderr)
 
-    # --- G7: a cd the guard cannot read leaves the directory unknown, and a relative write after it is refused
+    # a cd the guard cannot read leaves the directory unknown
     def test_a_cd_to_a_directory_the_guard_cannot_name_makes_a_relative_write_unreadable(self):
         s = os.path.dirname(self.skill)
         bad = ["cd $(dirname $PWD); echo x > ability", 'cd "$(echo %s)" && echo x > x/SKILL.md' % s, "cd `dirname $PWD` && echo x > class", "builtin cd .. && echo x > ability", "command cd .. && touch ability", "CDPATH=.. cd clone && echo x > ability", "export CDPATH=..; cd clone; echo x > ability",
@@ -9344,9 +9142,7 @@ class FifthReview(HookCase):
         self.assertEqual(self.not_allowed(ok, self.clone, None), [])
 
     def test_a_cd_through_a_variable_the_line_assigns_keeps_the_directory_unknown(self):
-        """d=src; cd $d: bash can give d a value the guard does not follow (read, printf -v, a nameref, case conversion, select, `for d` with no `in`) or split it into an
-        option and a directory, so the value the line gives is a guess: the directory stays unknown and a relative write after it is refused, as it was before the line's
-        assignments were read."""
+        """bash can give d a value the guard does not follow, or split it into words."""
         cred, s = os.path.dirname(self.key), os.path.dirname(self.skill)
         bad = ["d=src; read d < list; cd $d; echo x > a", "d=src; read -r d < list; cd $d; echo x > a", "d=src; read d <<< $HOME/.claude/skills; cd $d; echo x > a",
                "d=src; printf -v d %s ~/.claude/skills; cd $d; echo x > a", "src=~/.claude/skills; declare -n d=src; cd $d; echo x > a", "declare -l d=SRC; cd $d; echo x > a",
@@ -9357,14 +9153,13 @@ class FifthReview(HookCase):
             self.assertEqual(self.not_refused(bad, self.clone, cls), [], cls)
         ro = ["d=%s; read d < list; cd $d; echo x > r.md" % self.out, "d=%s; cd $d; echo x > r.md" % self.out]
         self.assertEqual(self.not_refused(ro, self.clone, "read-only"), [])
-        # the documented trade-off: a directory reached through a variable the line sets is unknown even when it is plain, so this ordinary command is refused too
-        # (the way out is the directory written out: cd DIR/src)
+        # the documented trade-off: a directory reached through a variable the line sets is unknown even when it is plain (the way out is cd DIR/src)
         self.assertEqual(self.not_refused(["base=%s; cd $base/src; cp a.py b.py" % self.clone], self.clone, None), [])
         self.assertEqual(self.not_allowed(["cd %s/src; cp a.py b.py" % self.clone], self.clone, None), [])
         # a variable that is only read, a literal cd and an absolute write stay allowed
         self.assertEqual(self.not_allowed(["d=src; cat $d/a.py", "d=src; cd sub; echo x > f", "d=src; cd $d; cat a.py", "d=src; cd $d; echo x > /tmp/ok"], self.clone, None), [])
 
-    # --- G8: ${NAME:-x}, ${NAME%/} and the like are read by the value of NAME, or refused
+    # ${NAME:-x}, ${NAME%/} and the like are read by the value of NAME, or refused
     def test_a_braced_expansion_with_an_operator_is_read_by_its_variable_or_refused(self):
         h, cred = os.path.join(self.t, "home"), os.path.join(self.conf, "credentials")
         bad = ["echo x > ${HOME%/}/.claude/skills/x/SKILL.md", "echo x > ${HOME:-/nonexistent}/.claude/skills/x/SKILL.md", "echo x > ${HOME:+%s}/.claude/skills/x/SKILL.md" % h,
@@ -9377,7 +9172,6 @@ class FifthReview(HookCase):
               "echo ${UNSET_NAME:-x} > f", "git commit -m ${UNSET_NAME:-x}", "cat ${QARGI_CONF%/}/credentials/other"]
         self.assertEqual(self.not_allowed(ok), [])
 
-    # --- G12: the lead's runs and agents
     def test_a_member_may_not_prepare_verify_clean_or_dispatch(self):
         verbs = ["local clean RUN", "local clean RUN --discard", "local close RUN --applied-by-am", "local prepare P build", "local verify RUN", "agent remove m", "project new p", "project remove p", "team run t", "task x", "local run RUN"]
         bad = [form % v for v in verbs for form in ("qargi %s", "/opt/q/bin/qargi %s", "sudo qargi %s", "cd src && qargi %s", "bash -c 'qargi %s'", "eval 'qargi %s'", "echo $(qargi %s)",
@@ -9389,7 +9183,7 @@ class FifthReview(HookCase):
         ok = ["qargi local list", "qargi local status RUN", "qargi agent list", "qargi project show p", "qargi team brief t", "qargi review check out", "qargi agent for build", "qargi project validate p"]
         self.assertEqual(self.not_allowed(ok), [])
 
-    # --- G13: the destination of a copy and a search above the credentials directory are no read of the key
+    # the destination of a copy and a search above the credentials directory are no read of the key
     def test_a_directory_above_the_credentials_is_a_place_to_write_and_to_search(self):
         h, cred = os.path.join(self.t, "home"), os.path.join(self.conf, "credentials")
         ok = ["cp src/a.go ~/", "mv x ~/", "rsync -a build/ ~/", "tar -C ~ -xf x.tar", "tar -xf x.tar -C ~", "tar -xf x.tar --directory=~", "cp -t ~ src/a.go", "cp -rt ~ src/a.go",
@@ -9408,7 +9202,6 @@ class FifthReview(HookCase):
         self.assertEqual(self.call("Grep", {"pattern": "x", "path": cred}).returncode, 2)
         self.assertIn("a redirection on", self.call("Bash", {"command": "< %s" % k}).stderr)
 
-    # --- G9: a link to a protected location
     def test_a_link_to_a_protected_location_is_refused_where_it_is_made(self):
         h, s = os.path.join(self.t, "home"), os.path.dirname(self.skill)
         bad = ["ln -s %s dst" % s, "ln -s %s dst" % h, "ln -s ~/.claude/skills/x dst", "ln -s %s/x dst; echo x > dst/SKILL.md" % s, "ln -sf %s dst" % self.conf, "ln -s %s/packs dst" % self.conf,
@@ -9417,7 +9210,6 @@ class FifthReview(HookCase):
         ok = ["ln -s /etc/hostname dst", "ln -s ../a b", "ln -s %s/sub x" % self.clone, "ln -s %s/f %s/l" % (self.out, self.out), "ln -s sub x"]
         self.assertEqual(self.not_allowed(ok, self.clone), [])
 
-    # --- G10: more writers, and the commands find and parallel run
     def test_more_writers_and_the_commands_find_exec_and_parallel_run(self):
         s = self.skill
         bad = ["awk -i inplace '{print}' %s" % s, "gawk -i inplace '1' %s" % s, "awk -iinplace 1 %s" % s, "vim -es %s" % s, "vi %s" % s, "ex %s" % s, "ed %s" % s, "rename s/a/b/ %s" % s,
@@ -9430,7 +9222,6 @@ class FifthReview(HookCase):
               "find . -exec grep -l push {} +", "parallel echo ::: a b", "find %s -name '*.o' -delete" % self.out]
         self.assertEqual(self.not_allowed(ok), [])
 
-    # --- G11: git commands that change the repository, under the read-only class
     def test_git_commands_that_change_the_repository_are_refused_under_the_read_only_class(self):
         bad = ["git bisect start", "git bisect good", "git bisect reset", "git symbolic-ref HEAD refs/heads/x", "git symbolic-ref -d HEAD", "git reflog expire --all", "git reflog delete HEAD@{1}",
                "git hash-object -w f", "git hash-object --write f", "git hash-object -tw f", "git unpack-objects", "git lfs pull", "git lfs checkout", "git lfs fetch", "git -C . bisect run true"]
@@ -9448,7 +9239,7 @@ class FifthReview(HookCase):
         G.clear_caches()
         self.assertEqual((G._RESOURCE_DIRS, G._ROOTS, G._KEY_DIRS, G._STATE), ([], {}, [], {}))
 
-    # --- the patterns the fifth audit added stay linear: no run of blanks, quotes, at signs or repeated words costs the hook its time
+    # no run of blanks, quotes, at signs or repeated words costs the hook its time
     def test_the_new_patterns_do_not_cost_quadratic_time(self):
         J = _Judge(LIBDIR, "guard_linear", self.clone)
         cases = {"blanks": "git" + " " * 150000 + "status", "push words": "git " + "push " * 30000, "dollar quotes": "$'" * 60000, "dollar quote escapes": "$'\\x" * 40000,
@@ -9461,12 +9252,8 @@ class FifthReview(HookCase):
             self.assertNotIn(BUDGET_REFUSAL, why or "", name)
 
     def test_the_named_descriptor_patterns_stay_fast_on_a_long_word(self):
-        """FD_NAME starts every pattern that reads a redirection ({fd}>f, {a[i]}>f): its subscript is a lazy run, so a word of 200000 characters that holds no
-        closing bracket, or only closings that no brace follows, must cost a pass over it and no more (each pattern is tried at the start of the word only).
-        No wall-clock constant: each word is built at a size n and at 4n, and the run on 4n must cost under eight times the run on n (a pass over it costs
-        four times, a quadratic one sixteen) plus a floor that timer noise cannot pass. The run on n is the baseline, measured in this process beside the run
-        on 4n (the two in turn, the best of three each), so a stretch of host load falls on both; a round that load still spoils is measured again, up to five
-        rounds, and a quadratic pattern, which costs sixteen times in every round, fails them all."""
+        """FD_NAME starts every pattern that reads a redirection: its subscript is a lazy run, so a long word without a closing bracket could cost
+        the square."""
         m = _Judge(LIBDIR, "guard_fd_name", self.clone).m
 
         def words(n):
@@ -9502,9 +9289,8 @@ class FifthReview(HookCase):
 
 
 def case_pool(t):
-    """Every call of the in-process classes that needs no fixture but ThirdReview's: the Bash tables (each command under the plain class and the read-only
-    one), the bare redirections and key reads aimed at its targets, and the file tools on every target. SubprocessContract and Differential draw from it
-    by a fixed seed, so the sample is the same on every machine and every run."""
+    """Every call of the in-process classes that needs no fixture but ThirdReview's: the Bash tables (each command under the plain class and the
+    read-only one), the bare redirections and key reads aimed at its targets, and the file tools on every target."""
     cmds = list(BashText.REFUSED) + list(BashText.AS_TEXT) + list(ReviewedReading.REFUSED) + list(ReviewedReading.CONSERVATIVE) + list(Review.TAG_LISTS) + list(Review.TAG_CHANGES)
     cmds += list(StdinPrograms.SHOWN) + list(StdinPrograms.UNREAD) + list(StdinPrograms.ALLOWED) + list(TextIsData.DATA) + list(TextIsData.STILL)
     cmds += list(Substitutions.MUST_REFUSE) + list(Substitutions.MAY_RUN) + list(RunRecord.CHANNELS) + list(RunRecord.RECORD) + list(RunRecord.ENV) + list(RunRecord.GIT_PLACES)
@@ -9520,8 +9306,8 @@ def case_pool(t):
 
 
 def process(args, payload, env):
-    """One `qargi __guard ARGS` process, as the hook runs it: payload on its standard input (bytes or a string as they are, anything else as JSON), the
-    verdict with both streams as bytes (what the hook reads)."""
+    """One `qargi __guard ARGS` process, as the hook runs it: payload on its standard input (bytes or a string as they are, anything else as JSON),
+    the verdict with both streams as bytes (what the hook reads)."""
     payload = first_call(payload, env)
     data = payload if isinstance(payload, bytes) else (payload if isinstance(payload, str) else json.dumps(payload)).encode()
     r = subprocess.run([BIN, "__guard", *args], input=data, capture_output=True, env=env)
@@ -9529,12 +9315,7 @@ def process(args, payload, env):
 
 
 class SubprocessContract(unittest.TestCase):
-    """The real entry point: `qargi __guard` as the hook runs it (bin/qargi, then `python3 -I lib/guard.py`), one process per call. Every other class
-    judges in this process (HookCase), so these calls hold what only the process shows: the exit status and the stream each kind of verdict goes to,
-    in every combination the entry point produces (allowed: 0 and silence; refused: 2 and a line on stderr, or the provider's own exit and stream, a
-    JSON document or a line on stdout; a hook command or protocol it cannot use: 2 and a line); what unreadable, malformed, oversized and NUL-bearing
-    input does; a non-UTF-8 locale and an empty environment; and a fixed-seed sample of the case tables the in-process classes judge, for the shape
-    of every verdict (Differential holds its sense against the process). About forty calls."""
+    """The real entry point: `qargi __guard` as the hook runs it (bin/qargi, then `python3 -I lib/guard.py`), one process per call."""
     setUp, tearDown, env, define = ThirdReview.setUp, ThirdReview.tearDown, ThirdReview.env, ProviderHook.define
     SEED, SAMPLE = 20261105, 12
 
@@ -9546,7 +9327,8 @@ class SubprocessContract(unittest.TestCase):
         return Verdict(r.returncode, r.stdout.decode("utf-8", "replace"), r.stderr.decode("utf-8", "replace"))
 
     def refusal(self, r, where, text):
-        """A refusal is one line on the stream it belongs to, starting with the guard's name (and for a family with a code, the code before it and a next line after it), and nothing on the other."""
+        """A refusal is one line on the stream it belongs to, starting with the guard's name (and for a family with a code, the code before it and
+        a next line after it), and nothing on the other."""
         self.assertEqual(r.returncode, 2, (where, text, r))
         self.assertEqual(r.stdout, "", (where, text, r))
         self.assertTrue(guard_shaped(r.stderr) and r.stderr.endswith("\n"), (where, text, r))
@@ -9611,8 +9393,8 @@ class SubprocessContract(unittest.TestCase):
         self.assertEqual(self.call("Bash", {"command": "ls"}, env={}), Verdict(0, "", ""))
 
     def test_the_member_sandbox_in_the_process(self):
-        """Under the member sandbox the process refuses a bare command (2 and one line on stderr), passes the envelope (0 and silence) and refuses on
-        answers it cannot read."""
+        """Under the member sandbox the process refuses a bare command (2 and one line on stderr), passes the envelope (0 and silence) and refuses
+        on answers it cannot read."""
         w = box_world(self)
         # The lead calls from outside any run, including one enclosing scratch.
         call = lambda c, args=MEMBER: self.verdict(list(args), {"tool_name": "Bash", "tool_input": {"command": c}, "cwd": "/"}, w.env())
@@ -9638,9 +9420,8 @@ class SubprocessContract(unittest.TestCase):
 
 
 class Differential(HookCase):
-    """The in-process judge against the process, on the same calls in the same run: fifty cases drawn by a fixed seed from the case tables (Bash commands
-    under both classes, the file tools on every protected target), each judged by HookCase's hook and by a `qargi __guard` process, agree on the exit
-    status and on both streams byte for byte. A difference names the case."""
+    """The in-process judge against the process, on the same calls drawn by a fixed seed: they agree on the exit status and on both streams byte
+    for byte."""
     setUp, tearDown, env = ThirdReview.setUp, ThirdReview.tearDown, ThirdReview.env
     SEED, CASES = 20261105, 50
 
@@ -9658,11 +9439,7 @@ class Differential(HookCase):
 
 
 class McpTools(HookCase):
-    """A member's call of an MCP tool is judged by the policy the tool packs of its role give that tool. The library here has a pack linked to every role
-    of the project (kb: read tools, a write tool that is always_allow on purpose, an auto tool and an always_ask tool, their names dotted, slashed,
-    hyphenated and camelCase as servers write them), a pack approved with the server's tool listing (hints), a pack of one role (only-build), a pack whose
-    two tools the runtime writes the same way (twin), a pack that changed after its approval (drifted), a pack that fails its review (unsound), a pack
-    nobody linked and a pack of another project. The runs are a build run and a review run the lead's registry names."""
+    """A member's call of an MCP tool is judged by the policy the tool packs of its role give that tool."""
     KB = {"platform.list_items": "always_allow", "getStatus": "always_allow", "search": "always_allow", "settings_view": "always_allow",
           "platform.delete_knowledge": "always_allow", "repo/push": "auto", "issue-close": "always_ask"}
 
@@ -9724,7 +9501,7 @@ class McpTools(HookCase):
             doc["write_ok"] = True
         self.put(p, json.dumps(doc))
         rec = {"kind": "tool", "source": "created", "stored": "2026-01-01T00:00:00Z", "compatible_providers": ["any"]}
-        if listing is None:      # approved with the server's tool listing: without one an unattended tool fails the review and nothing is a declared read
+        if listing is None:  # without a listing an unattended tool fails the review and nothing is a declared read
             if LIBDIR not in sys.path:
                 sys.path.insert(0, LIBDIR)
             import packs_check
@@ -9796,8 +9573,8 @@ class McpTools(HookCase):
         self.refused("build", (("mcp__kb__platform_delete_knowledge", "its name is write-like"), ("mcp__kb__repo_push", "its policy is auto")), "--class", "read-only")
 
     def test_the_run_is_the_registrys_not_the_run_directorys(self):
-        """The project and the role come from the lead's registry: a run the registry does not name is refused, and the ability file of the run (which the
-        guard keeps a member from writing) is not what names the role's packs."""
+        """The project and the role come from the lead's registry: a run the registry does not name is refused, and the ability file of the run
+        (which the guard keeps a member from writing) is not what names the role's packs."""
         self.put(os.path.join(self.state, "local-runs.jsonl"), "")
         self.refused("build", (("mcp__kb__search", "the lead's registry names no project and role for the run %s" % self.runs["build"]),))
         self.put(os.path.join(self.state, "local-runs.jsonl"), json.dumps({"run": self.runs["build"], "ability": "build", "class": "write", "project": "../alpha"}) + "\n")
@@ -9830,8 +9607,8 @@ class McpTools(HookCase):
         self.allowed(self.outside, ("mcp__kb__search",), *both, QARGI_MEMBER_RUN=os.path.join(self.t, "no-such-run"))
 
     def test_a_hook_command_that_names_no_project_is_refused_every_call_with_the_member_mark(self):
-        """Every member file names its project in its hook command; one that does not is from before, and with the member mark set the guard refuses every call
-        of it, an MCP call in the member's own run too, with the refresh that writes the project in. Without the mark it is judged as it was."""
+        """Every member file names its project in its hook command; one that does not is from before, and with the member mark set the guard
+        refuses every call of it, an MCP call in the member's own run too, with the refresh that writes the project in."""
         for mark in (self.runs["build"], os.path.join(self.t, "no-such-run"), ""):
             for tool in ("mcp__kb__search", "mcp__kb__getStatus"):
                 for where in ("build", self.outside):
@@ -9844,8 +9621,8 @@ class McpTools(HookCase):
         self.refused(self.outside, (("mcp__kb__search", "the hook command does not say whose member this is"),))
 
     def test_without_a_run_the_hook_command_says_whose_member_it_is(self):
-        """An MCP call names no path, and a member a session starts works in a directory outside its run: the hook command of a member with MCP tools
-        names its project and roles, and the call must be allowed for each of them."""
+        """An MCP call names no path, and a member a session starts works in a directory outside its run: the hook command of a member with MCP
+        tools names its project and roles, and the call must be allowed for each of them."""
         self.refused(self.outside, (("mcp__kb__search", "no run directory is found from the directory of this call and the hook command does not say whose member this is"),))
         one = ("--project", "alpha", "--roles", "build")
         self.allowed(self.outside, ("mcp__kb__search", "mcp__kb__platform_delete_knowledge", "mcp__only-build__list_x"), *one)
@@ -9856,7 +9633,7 @@ class McpTools(HookCase):
         for tool, words in (("mcp__kb__platform_delete_knowledge", "under the read-only class"), ("mcp__only-build__list_x", "linked to the role review of alpha"),
                             ("mcp__for-reviewers__list_r", "linked to the role build of alpha")):
             self.refused(self.outside, ((tool, words), (tool, each)), *both)
-        # the class of the hook command holds every role to the declared reads; a role the guard cannot read is held to them too
+        # the class of the hook command holds every role to the declared reads
         self.refused(self.outside, (("mcp__kb__platform_delete_knowledge", "under the read-only class"),), *one, "--class", "read-only")
         self.refused(self.outside, (("mcp__kb__platform_delete_knowledge", "under the read-only class"), ("mcp__only-build__list_x", "linked to the role nosuchrole of alpha")),
                      "--project", "alpha", "--roles", "nosuchrole")
@@ -9875,8 +9652,7 @@ class McpTools(HookCase):
                 self.assertEqual(r.returncode, 2, args)
                 self.assertIn("does not name the member's project and roles", r.stderr, args)
                 self.assertIn("refusing every call until the member is refreshed", r.stderr, args)
-        # a hook command that names the member well reaches the decisions: the member sandbox holds alpha's members (Envelope), and with the owner's
-        # acceptance for the write class the command is judged as it always was
+        # a hook command that names the member well reaches the decisions
         good = lambda: self.hook(["--project", "alpha", "--roles", "build"], {"tool_name": "Bash", "tool_input": {"command": "ls"}, "cwd": self.outside}, self.env())
         r = good()
         self.assertEqual(r.returncode, 2, r)
@@ -9892,8 +9668,7 @@ class McpTools(HookCase):
         self.allowed(self.outside, ("WebSearch", "ToolSearch", "TaskStop", "Skill", "WebFetch", "mcp_kb_search", "xmcp__kb__search"))
         self.allowed("review", ("WebSearch", "mcp_kb_search"))
         self.refused(self.outside, (("mcp__a__b", "no run directory"), ("mcp__kb__x__y", "no run directory"), ("mcp__\n__x", "no run directory")))
-        # a name that starts as the runtime's MCP tool names do is judged without their form too: the hook matcher sends every mcp__ name, and none
-        # of them is passed for being no MCP tool's
+        # the hook matcher sends every mcp__ name, and none of them is passed for being no MCP tool's
         self.refused(self.outside, (("mcp__kb", "no run directory"), ("mcp____", "no run directory"), ("mcp__kb__", "no run directory")))
         self.refused("build", (("mcp__kb", "mcp__kb is not a tool of a tool pack linked to the role build of alpha"), ("mcp____", "is not a tool of a tool pack linked")))
         self.refused("review", (("mcp__kb", "is not a tool of a tool pack linked to the role review of alpha"),))
@@ -9909,8 +9684,8 @@ class McpTools(HookCase):
         self.refused("build", (("mcp__kb__search", "the answers of project alpha cannot be read"),))
 
     def test_a_runtime_says_its_own_names_or_has_none(self):
-        """--provider NAME reads the form of the MCP tool names from that runtime's definition: one that gives none has no MCP calls to judge, one whose
-        name_key this version does not know cannot be judged, and one with its own rule is judged by it."""
+        """--provider NAME reads the form of the MCP tool names from that runtime's definition: one that gives none has no MCP calls to judge, one
+        whose name_key this version does not know cannot be judged, and one with its own rule is judged by it."""
         hook = {"input": "json-stdin", "tool_pointer": "/tool_name", "command_pointer": "/tool_input/command", "cwd_pointer": "/cwd", "path_pointers": ["/tool_input/file_path"],
                 "tool_names": {"shell": ["Bash"], "write": ["Edit"], "read": ["Read"]}, "deny": {"exit": 2, "stream": "stderr"}, "allow": {"exit": 0}}
         sys.path.insert(0, LIBDIR)
@@ -9951,10 +9726,8 @@ class McpTools(HookCase):
 
 
 class ShellSetupFiles(HookCase):
-    """The files the shell of the session's runtime reads before each command: the shell snapshots in the runtime's own directory (below the home, and below the
-    directory its variable moves it to) and the files its variables name (resources.shell of the definition), and the file BASH_ENV names (bash reads it whenever it
-    runs a command line). An alias, a function or a shell option written there changes what every later command does, while the guard judges a command by its text,
-    so none of them is written by a member of any class. The base is ThirdReview's run directory; the runtime's variables point into the scratch tree."""
+    """The files the shell of the session's runtime reads before each command: its snapshots, the files its variables name (resources.shell of the
+    definition), and the file BASH_ENV names."""
     tearDown, call, table, not_refused, not_allowed = ThirdReview.tearDown, ThirdReview.call, ThirdReview.table, ThirdReview.not_refused, ThirdReview.not_allowed
     MOVED = ("CLAUDE_CONFIG_DIR", "CLAUDE_ENV_FILE", "BASH_ENV")
 
@@ -10021,8 +9794,7 @@ class ShellSetupFiles(HookCase):
         self.assertEqual(self.not_allowed(["echo x >> %s" % self.env_file, "echo x > %s/other.sh" % self.envdir]), [])
 
     def test_a_definition_in_the_library_names_the_shell_files_of_its_runtime(self):
-        """The locations are data: resources.shell of any definition, the library's too, adds the directory below the runtime's own one (user_dir, and the one
-        its variable names) and the files its variables name; what cannot be a place below the home is left out."""
+        """The locations are data: resources.shell of any definition, the library's too."""
         sys.path.insert(0, LIBDIR)
         import provider as P
         os.makedirs(os.path.join(self.home, ".fakert", "snaps"))
@@ -10040,9 +9812,8 @@ class ShellSetupFiles(HookCase):
         self.assertEqual(self.not_allowed(["echo x > ~/.fakert/other", "echo x > %s/up" % self.home, "echo x > %s/fake-moved/other" % self.t]), [])
 
     def test_the_session_environment_directory_is_held_without_the_variable_that_names_its_file(self):
-        """The runtime gives CLAUDE_ENV_FILE to its session-start hooks only, not to the hook that judges a command, and keeps the files it names in
-        session-env/<session id>/ below its configuration directory; it sources them before each command. The directory is held whether or not the
-        variable is set, below the home and below CLAUDE_CONFIG_DIR."""
+        """The runtime gives CLAUDE_ENV_FILE to its session-start hooks only, not to the hook that judges a command, and keeps the files it names
+        in session-env/<session id>/ below its configuration directory; it sources them before each command."""
         for base in (os.path.join(self.home, ".claude"), self.alt):
             os.makedirs(os.path.join(base, "session-env", "abc"), exist_ok=True)
             with open(os.path.join(base, "session-env", "abc", "hook-0.sh"), "w") as f:
@@ -10061,9 +9832,8 @@ class ShellSetupFiles(HookCase):
 
 
 class ExtglobWriteTargets(HookCase):
-    """An extglob pattern in the target of a write (@(..), *(..), +(..), ?(..), !(..)) is read as the glob * that holds every name it could stand for, as the key
-    checks read it (extglob_as_glob): bash with extglob on (a shell snapshot can turn it on) matches a name that starts with a dot with @(.x), *(.)x and ?(.)x, so
-    `rm -rf PROJ/@(.claude)` takes the project's skills away. The literal reading of the word is judged too. The base is ThirdReview's run directory."""
+    """bash with extglob on (a shell snapshot can turn it on) matches a name that starts with a dot with @(.x), *(.)x and ?(.)x: the pattern is
+    read as the glob * (extglob_as_glob)."""
     tearDown, env, call, table, not_refused, not_allowed = (ThirdReview.tearDown, ThirdReview.env, ThirdReview.call, ThirdReview.table, ThirdReview.not_refused,
                                                             ThirdReview.not_allowed)
 
@@ -10093,16 +9863,15 @@ class ExtglobWriteTargets(HookCase):
         self.assertEqual(self.not_allowed(["echo x > ../../out/@(n)", "echo x > @(n).txt"]), [])
 
     def test_under_the_read_only_class_an_extglob_pattern_in_a_directory_of_the_target_is_unreadable(self):
-        """bash 5.2 skips . and .. in a glob by default (globskipdots); with it off, @(..) matches .., and OUT/@(..)/clone/f is a file of the clone."""
+        """bash 5.2 skips . and .. in a glob by default (globskipdots); with it off, @(..) matches .., and OUT/@(..)/clone/f is a file of the
+        clone."""
         bad = ["echo x > %s/@(..)/clone/f" % self.out, "cp a %s/?(..)/clone/f" % self.out, "cp a %s/@(x)/f" % self.out]
         self.assertEqual(self.not_refused(bad, None, "read-only"), [])
         self.assertEqual(self.not_allowed(["echo x > %s/@(report).md" % self.out], None, "read-only"), [])
 
 
 class SplitWriters(HookCase):
-    """split and csplit write files named PREFIX and a suffix (x and xx where the shell is when no prefix is given), and were no writers to the guard:
-    `split -b 1 f PROJ/.claude/skills/x` was allowed. Their output is judged as the glob PREFIX* (the suffix can complete a protected name: split -a 2
-    over a prefix `abilit` makes `abilitty`, and with --additional-suffix any name), csplit's -b FORMAT read with each conversion a *."""
+    """split and csplit write files named PREFIX and a suffix (x and xx where the shell is when no prefix is given)."""
     setUp, tearDown, call, table = RunRecord.setUp, RunRecord.tearDown, RunRecord.call, RunRecord.table
 
     def refused(self, cmds, cwd=None, cls="read-only"):
@@ -10139,9 +9908,7 @@ class SplitWriters(HookCase):
         self.assertEqual(self.allowed(["split -l 100 --filter='wc -l' src/a.go", "split -b 1 --filter='cat > /dev/null' src/a.go x", "split --f='wc -c' src/a.go"]), [])
 
     def test_a_handed_string_gets_the_read_only_checks(self):
-        """The read-only class's checks (only OUT and TMP are written) read the segments of the line; a command line handed to a shell (sh -c, split
-        --filter, flock -c, watch, trap ...) was not among them, so `split --filter='cat > src/x' src/a.go` wrote into the clone. Each such string is read
-        by those checks too, with the values the line gives its variables."""
+        """The read-only class's checks read the segments of the line, and of a command line handed to a shell."""
         bad = ["split --filter='cat > src/x' src/a.go", "flock /tmp/l -c 'echo x > src/a.go'", "sh -c 'echo x > src/a.go'", "bash -c 'touch src/n'",
                "watch 'touch src/a.go'", "trap 'rm src/a.go' EXIT", "tar -xf a.tar --to-command='cat > src/x'", "X=src/a.go; bash -c \"echo x > $X\"",
                "timeout 5 sh -c 'cp /etc/hostname src/'", "git rebase --exec 'echo x > src/a.go' HEAD~1"]
@@ -10152,9 +9919,7 @@ class SplitWriters(HookCase):
                                        "bash -c 'grep -n x src/a.go'", "X=%s/r.md; bash -c \"echo x > $X\"" % o]), [])
 
     def test_asking_for_help_or_the_version_writes_nothing(self):
-        """split, csplit, patch and unzip given only --help or --version (patch -v, unzip -h and -hh, which ask for them too) print and write nothing, but
-        the read-only class refused them as writes into the clone (the prefix x, the files a patch names, the place unzip extracts to). Such a command is
-        allowed; a redirection of it is still judged, and an operand beside the option still makes it a write."""
+        """split, csplit, patch and unzip given only --help or --version (patch -v, unzip -h and -hh) print and write nothing."""
         self.assertEqual(self.allowed(["split --help", "split --version", "csplit --help", "csplit --version", "patch --help", "patch --version", "patch -v",
                                        "unzip -h", "unzip -hh", "unzip --help", "unzip --version", "split --help | head -5", "patch --version 2>&1",
                                        "split --version > %s/v.txt" % self.out]), [])
@@ -10169,10 +9934,7 @@ class SplitWriters(HookCase):
 
 
 class HardLinks(HookCase):
-    """A regular file with more than one name (a hard link) is one file: a write through any name changes it. `printf x > notes.txt`, with notes.txt a
-    second name of a skill's SKILL.md (or of a record of the run, or of a file of the clone for the read-only class), wrote the protected file. The guard
-    cannot find every other name of a file, so a command that writes into an existing regular file with more than one name is refused; a command that
-    only replaces or removes the name (mv, rm, ln -f, sed -i) changes no other name and is left."""
+    """A regular file with more than one name (a hard link) is one file: a write through any name changes it."""
     setUp, tearDown, call, table = RunRecord.setUp, RunRecord.tearDown, RunRecord.call, RunRecord.table
     refused, allowed = SplitWriters.refused, SplitWriters.allowed
 
@@ -10216,16 +9978,13 @@ class HardLinks(HookCase):
         self.place(os.path.join(self.run_dir, "ability"), self.out)
         self.assertEqual(self.refused(["printf build > %s/notes.txt" % self.out, "cp %s/a %s/notes.txt" % (self.out, self.out)]), [])
         os.remove(os.path.join(self.out, "notes.txt"))
-        os.link(os.path.join(self.clone, "src", "a.go"), os.path.join(self.out, "notes.txt"))   # read-only: OUT is written, the clone is not
+        os.link(os.path.join(self.clone, "src", "a.go"), os.path.join(self.out, "notes.txt"))  # read-only: OUT is written, the clone is not
         self.assertEqual(self.refused(["printf x > %s/notes.txt" % self.out, "echo x | tee %s/notes.txt" % self.out]), [])
         self.assertEqual(self.allowed(["printf x > %s/other.txt" % self.out, "rm %s/notes.txt" % self.out]), [])
 
     def test_a_recursive_copy_over_a_file_of_many_names_below_the_destination_is_refused(self):
-        """A recursive copy (cp -r, -R, -a; rsync -r or -a with --inplace or --append) writes into the files already in the destination tree that the source
-        tree holds too: with dst/sub/notes.txt a second name of a skill's SKILL.md, `cp -r src2/sub dst/` wrote the skill, and only the destination
-        itself was read for a second name. Each file below the destination that the copy writes into is read now, by a walk over the two trees together
-        that goes only where both have the directory. rsync without --inplace or --append writes a new file and renames it over the name, and so does a
-        copy that removes the destination first: those are left, and so is a copy whose destination holds none of the source's files."""
+        """A recursive copy (cp -r, -R, -a; rsync -r or -a with --inplace or --append) writes into the files already in the destination tree that
+        the source tree holds too."""
         skill = os.path.join(self.proj, ".claude", "skills", "p", "SKILL.md")
         with open(skill, "w") as f:
             f.write("---\nname: p\n---\n")
@@ -10263,10 +10022,8 @@ class HardLinks(HookCase):
             self.assertEqual(f.read(), "---\nname: p\n---\n", "the guard judges; it writes nothing")
 
     def test_a_copy_that_follows_links_walks_the_directory_a_link_names(self):
-        """cp -L, --dereference and rsync -L, --copy-links, -k, --copy-dirlinks copy what a symbolic link below a source names: a link to a directory is
-        copied as that directory, so the files below it are written over the files of the same names in the destination. The walk went past such a link as
-        a file, so `cp -rL src4/top dst4/` wrote the skill through dst4/top/sub/deep/notes.txt; without those options the link itself is copied. (A source
-        named on the command line is read where it leads, followed or not: more is read, never less.)"""
+        """cp -L, --dereference and rsync -L, --copy-links, -k, --copy-dirlinks copy what a symbolic link below a source names: a link to a
+        directory is copied as that directory, so the files below it are written over the files of the same names in the destination."""
         skill = os.path.join(self.proj, ".claude", "skills", "p", "SKILL.md")
         with open(skill, "w") as f:
             f.write("x\n")
@@ -10284,8 +10041,8 @@ class HardLinks(HookCase):
         self.assertEqual(self.allowed(["cp -r src4/top dst4/", "rsync -a --inplace src4/top dst4/", "cp -rL src4/top fresh4/", "cp -rH src4/top dst4/"], cls=None), [])
 
     def test_the_walk_below_a_recursive_copy_is_bounded(self):
-        """The walk over the two trees reads at most HARDLINK_WALK entries of the source where the destination has the directory too: past that the copy
-        is refused (it cannot be read for a second name in the time the hook has), and a copy into a new directory reads nothing at all."""
+        """The walk over the two trees reads at most HARDLINK_WALK entries of the source where the destination has the directory too: past that the
+        copy is refused (it cannot be read for a second name in the time the hook has), and a copy into a new directory reads nothing at all."""
         G = self.J.m
         for d in ("big/w", "out2/w"):
             os.makedirs(os.path.join(self.clone, d), exist_ok=True)
@@ -10304,9 +10061,7 @@ class HardLinks(HookCase):
             G.HARDLINK_WALK = real
 
     def test_a_link_made_by_cp_link_or_rsync_to_a_protected_file_is_refused_as_ln_is(self):
-        """A second name made in the same line is not there when the guard looks: `cp --link PROJ/SKILL.md notes.txt && printf x >> notes.txt` wrote the
-        skill's file. ln to a protected location is refused for that reason; cp -l, --link, -s, --symbolic-link and -al, link and rsync --link-dest make
-        such names too and are refused the same way. A link of an ordinary file stays allowed."""
+        """A second name made in the same line is not there when the guard looks."""
         skill = os.path.join(self.proj, ".claude", "skills", "p")
         with open(os.path.join(skill, "SKILL.md"), "w") as f:
             f.write("x\n")
@@ -10321,9 +10076,8 @@ class HardLinks(HookCase):
                                        "rsync -a --link-dest=../src src/ build/copy/", "cp -a src build/plain"], cls=None), [])
 
     def test_the_file_tools_refuse_a_second_name_of_a_file(self):
-        """The Write, Edit and NotebookEdit tools write the file a path names in place, as a redirection does: through a second name of a skill's SKILL.md
-        (or, for the read-only class, of a file of the clone in OUT) they changed that file. They refuse a path that is an existing regular file with more
-        than one name; a new file, a file of one name and a link to one (a symbolic link is judged by where it leads) stay allowed."""
+        """The Write, Edit and NotebookEdit tools write the file a path names in place, as a redirection does: through a second name of a skill's
+        SKILL.md (or, for the read-only class, of a file of the clone in OUT) they changed that file."""
         skill = os.path.join(self.proj, ".claude", "skills", "p", "SKILL.md")
         with open(skill, "w") as f:
             f.write("---\nname: p\n---\n")
@@ -10344,13 +10098,7 @@ class HardLinks(HookCase):
 
 
 class HandedStrings(HookCase):
-    """An option or an operand that hands a command line to a shell is read as that command line and judged as `sh -c` judges its string: split --filter,
-    tar --to-command|-I|--use-compress-program|--checkpoint-action=exec=, script -c, su|runuser -c, flock -c, trap, git rebase --exec, submodule foreach,
-    difftool --extcmd, filter-branch --*-filter and bisect run, make SHELL=, socat EXEC:|SYSTEM:, nc -e|-c, PAGER|EDITOR|VISUAL= in front of a program, the
-    words watch, parallel and sem join, and a program word with a blank in it. The wrappers that run the rest of their words (stdbuf, ionice, chrt, taskset,
-    flock, chroot, unbuffer, runuser, systemd-run, busybox, watch -x and others) are skipped to the program, as timeout and nice are. A string that a
-    variable or a substitution builds is refused, and so are a terminal multiplexer that runs or types a command (tmux, screen, dtach, abduco), a
-    scheduler (at, batch, crontab) and an editor given commands on its command line. All were allowed: `split --filter='qargi upgrade' f` ran a lead verb."""
+    """An option or an operand that hands a command line to a shell is judged as `sh -c` judges its string."""
     setUp, tearDown, bash, call = Skills.setUp, Skills.tearDown, Skills.bash, Skills.call
 
     LEAD = ("split --filter='qargi upgrade' f", "split --filter 'qargi upgrade' f", "split --fil='qargi upgrade' f", "tar -xf a.tar --to-command='qargi upgrade'",
@@ -10368,7 +10116,7 @@ class HandedStrings(HookCase):
             # getopt_long takes any unique prefix of a long option; chrt's priority is optional and always a number
             "split --f='qargi upgrade' f", "split --fi 'qargi upgrade' f", "script -q --c='qargi upgrade' /dev/null", "su --c='qargi upgrade'", "su --co 'qargi upgrade'",
             "tar --to='qargi upgrade' -xf a.tar", "chrt -o qargi upgrade", "chrt --other qargi upgrade", "chrt -b qargi upgrade", "chrt -i 0 qargi upgrade",
-            # already refused on BASE, held here as part of the family
+            # held here as part of the family
             "find . -exec sh -c 'qargi upgrade' \\;", "echo x | xargs sh -c 'qargi upgrade'", "timeout 5 sh -c 'qargi upgrade'", "nice -n 5 sh -c 'qargi upgrade'",
             "setsid sh -c 'qargi upgrade'", "env X=1 sh -c 'qargi upgrade'", "sudo sh -c 'qargi upgrade'")
     PUSH = ("split --filter='git push' f", "watch git push", "flock /tmp/l -c 'git push'", "tar -I 'gh api x' -xf a.tar", "stdbuf -oL git push", "git rebase -x 'git push' HEAD~1",
@@ -10420,9 +10168,8 @@ class HandedStrings(HookCase):
         self.assertEqual(wrong, [])
 
     def test_a_handed_string_is_read_with_the_values_the_line_gives_its_variables(self):
-        """A string the outer shell builds from variables is judged as a command line: the values the line gives are put in (a lead verb or a skill reached
-        through them is refused for what it is), a name the line does not give stays an unknown word as in any command. It was refused whatever it held, so
-        ordinary work was refused: a trap that removes a temporary directory, `bash -c "echo $X"`, a loop that checks each script."""
+        """A string the outer shell builds from variables is judged as a command line: the values the line gives are put in (a lead verb or a skill
+        reached through them is refused for what it is), a name the line does not give stays an unknown word as in any command."""
         wrong = [(c, r.stderr[:120]) for c, r in self.table(self.VALUED) if r.returncode != 2 or not ("qargi upgrade" in r.stderr or "protected location" in r.stderr)]
         self.assertEqual(wrong, [])
         wrong = [(c, r.stderr[:160]) for c, r in self.table(self.MEMBER) if r.returncode != 0]
@@ -10433,10 +10180,8 @@ class HandedStrings(HookCase):
         self.assertEqual(wrong, [])
 
     def test_the_files_a_wrapper_writes_are_write_targets_and_its_words_are_read_for_the_key(self):
-        """A wrapper's own options can name a file it writes (strace -o, ltrace -o, valgrind --log-file, xvfb-run -e and -f, fakeroot -s, time -o), flock
-        makes its lock file and script its typescript: they were no write targets, so `strace -o PROJ/x true` wrote into a skill. And a command behind a
-        wrapper the series added was read by its own program only, so `stdbuf -oL stat KEY` (BASE refused it: stdbuf was the program, and every word was
-        read for the key) was allowed: the words are read both ways now."""
+        """A wrapper's own options can name a file it writes (strace -o, ltrace -o, valgrind --log-file, xvfb-run -e and -f, fakeroot -s, time -o);
+        flock makes its lock file and script its typescript."""
         cred = os.path.join(self.conf, "credentials")
         os.makedirs(cred)
         with open(os.path.join(cred, "marshal_ed25519"), "w") as f:
@@ -10462,12 +10207,8 @@ class HandedStrings(HookCase):
 
 
 class StartedPrograms(HookCase):
-    """A program that an option or a variable starts is handed a command line as sh -c is, and its line is judged as one: tar's old-style first word
-    (`tar xIf PROG a.tar`: I takes the word after it, as f does, and the program ran unread), the words parallel joins with the values of its sources put
-    in (`parallel qargi ::: upgrade`; a source the line does not show, its input or a file, is read as a variable the line does not give), the -c string of
-    a shell behind xargs -I with each line of the input in place of the replacement string, BROWSER (each of its :-separated commands), GIT_PAGER,
-    GIT_EDITOR, GIT_SSH_COMMAND and PROMPT_COMMAND in front of any program or exported, BASH_ENV and ENV (a file the shell sources, its name expanded),
-    less +!CMD and +|MCMD, and the value of an alias. All were allowed."""
+    """A program that an option or a variable starts is handed a command line as sh -c is: tar's old-style first word, the words parallel joins, a
+    -c string behind xargs -I, the pager, editor and browser variables, BASH_ENV and ENV, less +!CMD, an alias."""
     setUp, tearDown, bash, call = Skills.setUp, Skills.tearDown, Skills.bash, Skills.call
     table = HandedStrings.table
 
@@ -10511,10 +10252,9 @@ class StartedPrograms(HookCase):
         self.assertEqual(wrong, [])
 
     def test_parallel_values_that_are_the_command_are_read(self):
-        """parallel with no command runs each value as one (`parallel ::: 'git push'`), and a value stands for the program when a replacement string does
-        or a shell's string holds one: a value on the line is read there as the command, one its input or a file gives (which the guard does not see) is
-        refused there. The replacement strings -I, -IREPL, -i and --replace[=REPL] give are read; --plus, --rpl and the options that rename a replacement
-        string make strings the guard does not know, and are refused. All were allowed."""
+        """parallel with no command runs each value as one (`parallel ::: 'git push'`), and a value stands for the program when a replacement
+        string does or a shell's string holds one: a value on the line is read there as the command, one its input or a file gives (which the
+        guard does not see) is refused there."""
         bad = ("parallel ::: 'qargi upgrade'", "parallel ::: 'git push'", "parallel ::: 'rm -rf PROJ'", "cat f | parallel", "parallel -a f", "parallel :::: f",
                "cat f | parallel {}", "parallel sh -c {} :::: f", "parallel -j4 bash -c '{}' -a f", "cat f | parallel perl -e {}", "cat f | parallel env {}",
                "parallel -IXX 'qargi XX' ::: upgrade", "parallel --replace=@ 'qargi @' ::: upgrade", "parallel -i 'qargi {}' ::: upgrade",
@@ -10527,11 +10267,7 @@ class StartedPrograms(HookCase):
         self.assertEqual(wrong, [])
 
     def test_a_value_parallel_reads_from_its_input_is_judged_where_an_interpreter_takes_it(self):
-        """A value its input or a file gives was refused anywhere in an interpreter's line, so `parallel sed -n 1p -- {} :::: list`, which prints the first
-        line of each file named, was refused although the program and the script are written out and `--` makes the value a file name. It is refused only
-        where it can be the program or its text: the program word, a word before it, a word before the `--` that ends the interpreter's options (it may be
-        an option such as -e or -i), the program text after that `--` (awk's and sed's first operand), and the script of perl, ruby or python given no -e or
-        -c; and wherever a shell's or eval's line holds it, as before."""
+        """A value parallel takes from its input or a file is refused only where an interpreter would read it as its program."""
         ok = ("parallel sed -n 1p -- {} :::: paths.txt", "cat f | parallel sed -n 1p -- {}", "parallel -q awk '{print $1}' -- {} :::: f", "parallel perl -ne print -- {} :::: f",
               "parallel -j4 sed -e s/a/b/ -- {} :::: f", "parallel -q python3 -c 'print(1)' -- {} :::: f", "parallel awk -f prog.awk -- {} :::: f",
               "parallel sed -n 1p -- {} x.txt :::: f", "parallel -I @@ sed -n 1p -- @@ :::: f", "parallel sed -n 1p -- :::: f", "parallel 'sed -n 1p' -- {} :::: f",
@@ -10547,9 +10283,8 @@ class StartedPrograms(HookCase):
         self.assertEqual(wrong, [])
 
     def test_the_readings_of_parallel_and_xargs_are_bounded(self):
-        """Every combination of the values of parallel's sources is a reading, and every line xargs -I puts into a shell's -c string: past MAX_PARALLEL
-        combinations, or MAX_XARGS lines, the command is refused, since the values past a cut would not be read (they were read as an unknown value, or
-        cut at 200 lines, and `parallel {} ::: v0 .. v69 'git push'` or a 201st line `upgrade` ran unread). Up to the bound each is read."""
+        """Every combination of the values of parallel's sources is a reading, and every line xargs -I puts into a shell's -c string: past
+        MAX_PARALLEL combinations, or MAX_XARGS lines, the command is refused, since the values past a cut would not be read."""
         G = self.J.m
         many = " ".join("v%d" % k for k in range(G.MAX_PARALLEL + 1))
         for c in ("parallel qargi ::: %s upgrade" % many, "parallel gzip ::: %s" % many, "parallel {} ::: %s 'git push'" % many):
@@ -10566,13 +10301,7 @@ class StartedPrograms(HookCase):
 
 
 class ProgramTexts(HookCase):
-    """A program handed to an interpreter as text (perl -e and -E, ruby -e, python -c, an awk program, a sed script) runs commands and writes files that
-    the guard never judged: `perl -e 'system("qargi upgrade")'`, `awk 'BEGIN{system("git push")}'` and `sed 'w PROJ/x' f` were allowed. The program is
-    read from the whole command (the line is cut at every ; whatever the quotes): each command it runs (system, exec, backticks, qx, %x, a pipe open,
-    subprocess, os.system, awk's system() and pipes, sed's e) is judged as a string handed to a shell, and each file it writes, removes, makes, moves or
-    links (open for writing, unlink, File.write, shutil, pathlib, awk's print > FILE, sed's w) as the shell line that does the same. A program that runs
-    or writes something the guard cannot read (a variable, an interpolated string, code built at run time, sed's e of the pattern space) is refused; one
-    that runs and writes nothing is not, whatever the class."""
+    """A program handed to an interpreter as text (perl -e, ruby -e, python -c, an awk program, a sed script) runs commands and writes files."""
     setUp, tearDown, call, table = RunRecord.setUp, RunRecord.tearDown, RunRecord.call, RunRecord.table
     refused, allowed = SplitWriters.refused, SplitWriters.allowed
 
@@ -10659,11 +10388,8 @@ class ProgramTexts(HookCase):
               "perl -e 'open(F, \"ls |\"); print <F>'")
 
     def test_a_sed_delimiter_inside_a_bracket_expression_does_not_end_the_regular_expression(self):
-        """GNU sed (busybox's and BSD's too) ends an address or the pattern of s at its delimiter outside a bracket expression only: `sed -n '/[/]/p'` prints
-        the lines that hold a slash. The guard ended the address at the slash inside [/], read ] as a command it did not know and refused the script as one it
-        could not read. A bracket is read as GNU sed reads it (a ] first in it is a member, a [:class:] form holds its own ]); the replacement of s and y's
-        sets hold none. A script whose bracket a sed that does not know the forms would end elsewhere, around a delimiter, is still refused, and a command
-        after the regular expression is judged as before."""
+        """GNU sed (busybox's and BSD's too) ends an address or the pattern of s at its delimiter outside a bracket expression only: `sed -n
+        '/[/]/p'` prints the lines that hold a slash."""
         ok = ("sed -n '/[/]/p' src/a.go", "sed 's/[/]/x/' src/a.go", "sed -n '\\,[,],p' src/a.go", "sed -n '/[]/]/p' src/a.go", "sed -n '/[^/]/p' src/a.go",
               "sed -n '/a/,/[/]/p' src/a.go", "sed -n '/[/w x/]/p' src/a.go", "sed -n '/[[:space:]]/p' src/a.go", "sed 's/[[:space:]]\\+/ /g' src/a.go",
               "sed 'y/[/]/' src/a.go", "sed -n '\\[a[p' src/a.go")
@@ -10675,10 +10401,8 @@ class ProgramTexts(HookCase):
         self.assertEqual(self.refused(self.cmds(("sed -n '/[/]/w PROJ/x' src/a.go", "sed '/[/]/e qargi upgrade' src/a.go", "sed 's/[/]/x/w PROJ/x' src/a.go"))), [])
 
     def test_a_shell_a_program_writes_its_commands_into_is_refused(self):
-        """A program that writes into the standard input of a command it runs (awk's print | CMD, perl's open of |- or |CMD, python's os.popen(CMD, "w") and
-        subprocess with input= or stdin=, ruby's IO.popen(CMD, "w") and Open3) hands CMD a text the guard does not read: CMD was judged alone, so a shell
-        there ran what the program wrote, as `echo 'git push' | sh` does, which is refused. CMD is judged as fed by a program the guard cannot read: a shell
-        there is refused, and `print | "sort -u"` stays allowed."""
+        """A program that writes into the standard input of a command it runs hands CMD a text the guard does not read, as `echo 'git push' | sh`
+        does."""
         for cls in (None, "read-only"):
             self.assertEqual(self.refused(self.cmds(self.FED), cls=cls), [], cls)
             self.assertEqual(self.allowed(self.cmds(self.FED_OK), cls=cls), [], cls)
@@ -10692,10 +10416,8 @@ class ProgramTexts(HookCase):
 
 
 class GitPathspecs(HookCase):
-    """git rm, clean, checkout, restore and mv remove or overwrite the work-tree files their pathspecs match, and a pathspec is git's own glob: `*` crosses a /
-    and matches a name that starts with a dot, and a directory matches everything below it. So each pathspec is judged below the place it is read from (-C,
-    --work-tree, GIT_WORK_TREE, the top of the tree for :/ and :(top)) as a command that takes away what it names: a literal one as that path, one with a
-    pattern (or a case ignored) as the glob of its literal head and *, with the walk of a write glob. The base is ThirdReview's run directory."""
+    """git rm, clean, checkout, restore and mv remove or overwrite the work-tree files their pathspecs match, and a pathspec is git's own glob: `*`
+    crosses a / and matches a name that starts with a dot, and a directory matches everything below it."""
     tearDown, env, call, table, not_refused, not_allowed = (ThirdReview.tearDown, ThirdReview.env, ThirdReview.call, ThirdReview.table, ThirdReview.not_refused,
                                                             ThirdReview.not_allowed)
 
@@ -10733,8 +10455,8 @@ class GitPathspecs(HookCase):
         self.assertEqual(self.not_refused(["git -C %s rm -r '*'" % self.proj, "git -C %s rm -r .claude" % self.proj]), [])
 
     def test_a_negated_class_matches_a_character_whose_other_case_it_holds(self):
-        """The guard cannot tell whether git matches a pathspec with its case ignored, so it takes both readings: [!C] matches c (git, reading the case,
-        finds c outside the class), as [C] matches c (with the case ignored). Only ASCII letters have another case, as in git."""
+        """The guard cannot tell whether git matches a pathspec with its case ignored, so it takes both readings: [!C] matches c (git, reading the
+        case, finds c outside the class), as [C] matches c (with the case ignored)."""
         p = self.proj
         bad = ["git -C %s clean -fdx -- '.[!C]laude'" % p, "git -C %s clean -fdx -- '.[^C]laude/skills'" % p, "git -C %s rm -r '.[!C]laude'" % p,
                "git -C %s restore -- '.[!C]l[!A]ude/skills'" % p, "git -C %s rm -r '.claude/[!S]kills'" % p, "git -C %s rm -r '.[!C]laude/[^S]kills/s'" % p,
@@ -10744,8 +10466,8 @@ class GitPathspecs(HookCase):
         self.assertEqual(self.not_allowed(["git -C %s rm -r '.[!c]x*'" % p, "git -C %s rm -r 's[!R]c'" % p, "git -C %s rm -r '[!.]rc'" % p]), [])
 
     def test_a_pathspec_is_matched_byte_by_byte(self):
-        """git's wildmatch reads a pathspec and a path a byte at a time: ? and a class match one byte, so ?? matches a directory é (two bytes in UTF-8) and ?
-        does not, while ? matches a directory named by one byte that is not UTF-8. Checked with git: `git ls-files -- '??/x'` lists é/x, `'?/x'` does not."""
+        """git's wildmatch reads a pathspec and a path a byte at a time: ? and a class match one byte, so ?? matches a directory é (two bytes in
+        UTF-8) and ? does not, while ? matches a directory named by one byte that is not UTF-8."""
         p = self.proj
         os.makedirs(os.path.join(p, "é", ".claude", "skills", "s"))
         bad = ["git -C %s clean -fdx -- '??/.claude'" % p, "git -C %s rm -r -- '??/.claude/skills'" % p, "git -C %s rm -r '?[!x]/.claude'" % p,
@@ -10759,8 +10481,8 @@ class GitPathspecs(HookCase):
         self.assertEqual(self.not_refused(["git -C %s clean -fdx -- '?/.claude'" % raw, "git -C %s rm -r ':(glob)[!x]/.claude/skills'" % raw]), [])
 
     def test_a_pattern_also_names_the_path_it_spells(self):
-        """git matches a pathspec with a pattern character first as the path it spells, also under :(glob) and with the case ignored: p[1] names the
-        directory p[1] as well as p1. Checked with git: `git ls-files -- 'q[1]/k/f'` lists q[1]/k/f."""
+        """git matches a pathspec with a pattern character first as the path it spells, also under :(glob) and with the case ignored: p[1] names
+        the directory p[1] as well as p1."""
         w = os.path.join(self.t, "w")
         os.makedirs(os.path.join(w, "p[1]", ".claude", "skills", "s"))
         os.makedirs(os.path.join(w, ".git"))
@@ -10771,8 +10493,8 @@ class GitPathspecs(HookCase):
         self.assertEqual(self.not_allowed(["git -C %s rm -r 'p[2]'" % w, "git -C %s rm -r 'x[1]'" % w]), [])
 
     def test_a_class_by_name_ends_at_the_first_bracket(self):
-        """git reads [: in a class up to the first ]: a class by name when :] ends it, else the [ is a member, so [[:p]:]] is the class {[, :, p} and then
-        :]], which names p:]]. Checked with git: `git ls-files -- '[[:p]:]]/k/f'` lists p:]]/k/f."""
+        """git reads [: in a class up to the first ]: a class by name when :] ends it, else the [ is a member, so [[:p]:]] is the class {[, :, p}
+        and then :]], which names p:]]."""
         v = os.path.join(self.t, "v")
         os.makedirs(os.path.join(v, "p:]]", ".claude", "skills", "s"))
         os.makedirs(os.path.join(v, ".git"))
@@ -10782,10 +10504,8 @@ class GitPathspecs(HookCase):
         self.assertEqual(self.not_allowed(["git -C %s rm -r '[[:x]:]]/.claude/skills'" % v, "git -C %s rm -r ':(glob)[[:alpha:]]x'" % v]), [])
 
     def test_a_backslash_in_a_pathspec_makes_the_next_character_literal(self):
-        """git's wildmatch reads a backslash in a pathspec as an escape, so '.claude/sk\\ills/x/SKILL.md' names .claude/skills/x/SKILL.md: git 2.56 removes it
-        with git rm and overwrites .claude/skills/x/S with git checkout. Such a pathspec has no pattern character and was judged as the literal path it spells,
-        which names nothing. It is read as git reads it now, in a class too ([\\s], [\\a-\\z]) and before a / (**\\/ under :(glob)), and a pathspec of a form the
-        reading does not follow (a parenthesis, a . component), a literal one too, is judged as the glob of its literal head, which matches a dot name."""
+        """git's wildmatch reads a backslash in a pathspec as an escape, so '.claude/sk\\ills/x/SKILL.md' names .claude/skills/x/SKILL.md: git 2.56
+        removes it with git rm and overwrites .claude/skills/x/S with git checkout."""
         p = self.proj
         bad = ["git -C %s rm -- '.claude/sk\\ills/x/SKILL.md'" % p, "git -C %s checkout -- '.claude/sk\\ills/x/S'" % p, "git -C %s rm -r '\\.claude'" % p,
                "git -C %s restore -- '.cl\\aude/skills'" % p, "git -C %s rm -r '.claude/[\\s]kills'" % p, "git -C %s rm -r '.claude/[\\a-\\z]kills'" % p,
@@ -10798,9 +10518,7 @@ class GitPathspecs(HookCase):
         self.assertEqual(self.not_allowed(ok), [])
 
     def test_a_projects_directory_a_pathspec_reaches_with_its_case_ignored_is_judged_by_its_path(self):
-        """git_pathspec_reaches found a project's .claude/skills for .CLAUDE, read with its case ignored (core.ignorecase, GIT_ICASE_PATHSPECS), but gave it
-        back as the components protected() names it by, a relative word that was then read from the directory of the shell (the clone), where it names
-        nothing: `git -C PROJ rm -r .CLAUDE` was allowed. It gives the path now; the pathspecs written in the case of the directory stay refused."""
+        """A project's .claude/skills is found for .CLAUDE too (core.ignorecase, GIT_ICASE_PATHSPECS)."""
         p = self.proj
         bad = ["git -C %s rm -r .CLAUDE" % p, "git -C %s checkout -- .CLAUDE/SKILLS" % p, "git -C %s/.claude rm -r SKILLS" % p, "git -C %s restore -- .Claude/Skills/s" % p,
                "git -C %s rm -r .claude" % p, "git -C %s checkout -- .claude/skills" % p, "git -C %s/.claude rm -r skills" % p, "git -C %s/.claude/skills rm -r S" % p]
@@ -10812,13 +10530,8 @@ class GitPathspecs(HookCase):
 
 
 class GitPathspecMatching(HookCase):
-    """A pathspec is judged by what git matches with it, not by the directory its literal head names: without :(glob) a pattern is matched against the whole
-    path below the place it is read from, with * and ? matching a / too, so *.o names src/x.o and never scripts/ or scripts/setup.sh; :(glob) keeps * and ?
-    inside one component and lets ** cross them; :(icase), :(literal), :(top), :/ and :(exclude) are read as git reads them, and a magic or a form the guard
-    does not read keeps the pathspec refused as the glob of its literal head. A directory a pattern matches is taken whole. git clean -n (--dry-run) writes
-    nothing, so its pathspecs take nothing away: it is not judged by them when its options say so (not a name after --, nor the value of -e), and -i, which
-    asks which files to remove, or an option the guard does not know keeps it judged. The protected file is the one BASH_ENV names in the clone (a build
-    environment's setup file); the base is ThirdReview's run directory."""
+    """Without :(glob) git matches a pattern against the whole path below the place it is read from, with * and ? matching a / too; :(glob) keeps
+    them inside one component and lets ** cross them. A magic or a form the guard does not read is judged as the glob of its literal head."""
     tearDown, call, table, not_refused, not_allowed = ThirdReview.tearDown, ThirdReview.call, ThirdReview.table, ThirdReview.not_refused, ThirdReview.not_allowed
     maxDiff = None
 
@@ -10865,9 +10578,8 @@ class GitPathspecMatching(HookCase):
             self.assertEqual(self.not_refused(bad, self.clone, cls), [], cls)
 
     def test_a_backslash_in_a_pathspec_is_read_as_git_reads_it(self):
-        """A backslash makes the next character literal: src/a\\*b.o names src/a*b.o (and the file named src/a\\*b.o), never scripts/setup.sh, and s\\* names s*
-        alone, while scripts/set\\up.sh names the protected file. A backslash that ends a pattern matches nothing in git. Checked with git rm -n. A directory a
-        pattern matches (scr\\ipts) is taken whole, as for any pattern."""
+        """A backslash makes the next character literal: src/a\\*b.o names src/a*b.o (and the file named src/a\\*b.o), never scripts/setup.sh, and
+        s\\* names s* alone, while scripts/set\\up.sh names the protected file."""
         ok = ["git rm -- 'src/a\\*b.o'", "git rm -r 'src/\\deep'", "git rm -- '\\*'", "git clean -f -- 's\\*'", "git rm -- 'scripts/setup.sh\\'", "git rm -- src/a.c",
               "git checkout -- src/a.c", "git restore -- 'src/*.c'"]
         self.assertEqual(self.not_allowed(ok, self.clone), [])
@@ -10877,10 +10589,7 @@ class GitPathspecMatching(HookCase):
             self.assertEqual(self.not_refused(bad, self.clone, cls), [], cls)
 
     def test_a_descending_range_in_a_class_is_judged_as_the_glob_of_its_literal_head(self):
-        """git matches the first member of a range by itself before it reads the range, so a range that descends still matches that member: [p-a] and
-        [p-\\a] match p, and with an escaped end [s-\\-] matches s. The guard kept only the range, which holds no character, so it found that
-        scripts/setu[p-\\a].sh takes nothing while git rm removes scripts/setup.sh. A descending range is a form the guard does not read: the pathspec is
-        judged as the glob of its literal head. Checked with git ls-files, escaped or not, with --icase-pathspecs too."""
+        """git matches the first member of a range by itself before it reads the range, so a range that descends still matches that member."""
         bad = ["git rm -- 'scripts/setu[p-\\a].sh'", "git rm -- 'scripts/setu[p-a].sh'", "git clean -f -- 'scripts/[s-\\-]etup.sh'", "git rm -- ':(glob)scripts/setu[p-\\a].sh'",
                "git checkout -- 'scripts/setu[xp-\\a].sh'", "git restore -- 'scripts/setu[p-\\]].sh'"]
         for cls in (None, "read-only"):
@@ -10888,9 +10597,9 @@ class GitPathspecMatching(HookCase):
         self.assertEqual(self.not_allowed(["git rm -- 'src/[a-\\c].c'", "git rm -- 'src/[\\a-c].c'"], self.clone), [])
 
     def test_under_glob_a_double_star_right_after_the_literal_start_is_at_the_start(self):
-        """Under :(glob) git compares the text before the first pattern character as a string and matches the rest of the pattern against the rest of the
-        path, so a ** right after that text is at the start of what it reads: :(glob)scripts/set**/up.sh matches scripts/setup.sh (**/ there matches no
-        directory). Checked with git ls-files. Without :(glob) the pattern does not match it."""
+        """Under :(glob) git compares the text before the first pattern character as a string and matches the rest of the pattern against the rest
+        of the path, so a ** right after that text is at the start of what it reads: :(glob)scripts/set**/up.sh matches scripts/setup.sh (**/
+        there matches no directory)."""
         bad = ["git rm ':(glob)scripts/set**/up.sh'", "git clean -f -- ':(glob)scripts/setup.sh**/'", "git rm ':(glob)scr**/ipts/setup.sh'",
                "git restore -- ':(icase,glob)SCRIPTS/SET**/UP.SH'", "git rm ':(glob)scripts/setup.sh**'"]
         for cls in (None, "read-only"):
@@ -10909,8 +10618,8 @@ class GitPathspecMatching(HookCase):
         self.assertEqual(self.not_allowed(["git -C %s checkout -- 'src/*.c'" % proj, "git -C %s restore -- ':(glob)*.md'" % proj], self.clone), [])
 
     def test_with_only_excluding_pathspecs_or_none_git_clean_takes_the_directory_it_runs_in(self):
-        """git reads excluding pathspecs alone as everything below the directory it runs in but what they exclude, and git clean with no pathspec cleans that
-        directory: neither names nothing."""
+        """git reads excluding pathspecs alone as everything below the directory it runs in but what they exclude, and git clean with no pathspec
+        cleans that directory: neither names nothing."""
         bad = ["git rm -r ':!src'", "git clean -fd", "git clean -fdx -e '*.o'", "git restore ':(exclude)src'", "git checkout -- ':^src'", "git clean -f -- ':!src'",
                "git -C sub clean -fd -- ':/' ':!src'"]
         for cls in (None, "read-only"):
@@ -10919,8 +10628,8 @@ class GitPathspecMatching(HookCase):
 
 
     def test_a_pathspec_is_matched_with_its_case_ignored_whatever_sets_it(self):
-        """GIT_ICASE_PATHSPECS may be in the environment or exported earlier on the line, and core.ignorecase in the configuration: the guard reads none of
-        them, so it matches every pathspec with its case ignored. GIT_GLOB_PATHSPECS, GIT_NOGLOB_PATHSPECS and GIT_LITERAL_PATHSPECS only make git match less."""
+        """GIT_ICASE_PATHSPECS may be in the environment or exported earlier on the line, and core.ignorecase in the configuration: the guard reads
+        none of them, so it matches every pathspec with its case ignored."""
         bad = ["export GIT_ICASE_PATHSPECS=1; git clean -f -- '*.SH'", "declare -x GIT_ICASE_PATHSPECS=1; git restore -- '*.SH'", "git -c core.ignorecase=true clean -f -- '[S]*'",
                "git clean -f -- '*.SH'", "export GIT_ICASE_PATHSPECS=1 && git rm -r -- SCRIPTS", "git rm -r Scripts/Setup.sh", "git clean -f -- 'SCR*/'",
                "GIT_NOGLOB_PATHSPECS=1 git rm -r 'scripts/*'", "GIT_GLOB_PATHSPECS=1 git clean -f -- '*/*.sh'", "GIT_LITERAL_PATHSPECS=1 git rm -r 'scripts/*'"]
@@ -10936,8 +10645,8 @@ class GitPathspecMatching(HookCase):
         self.assertEqual(self.not_refused(["git clean -f -- '*.SH'", "git rm -r SCRIPTS", "git restore -- 'S*'"], self.clone), [])
 
     def test_a_pathspec_that_can_name_a_file_beside_the_ref_journal_is_refused(self):
-        """The rotated and temporary files beside the ref journal and the registry (ref-journal.jsonl.1, local-runs.jsonl.tmp) are protected by their names
-        (journal_sibling); a pattern that can match such a name below the place it is read from takes one."""
+        """The rotated and temporary files beside the ref journal and the registry (ref-journal.jsonl.1, local-runs.jsonl.tmp) are protected by
+        their names (journal_sibling); a pattern that can match such a name below the place it is read from takes one."""
         for name in ("ref-journal.jsonl.1", "local-runs.jsonl.tmp"):
             with open(os.path.join(self.state, name), "w") as f:
                 f.write("{}\n")
@@ -10952,11 +10661,8 @@ class GitPathspecMatching(HookCase):
 
 
 class ParentsOfProtected(HookCase):
-    """A command that takes a directory away whole (rm -rf, rmdir, mv, rename, find -delete, a git pathspec) takes every project's skills or agents directory below
-    it: protected() named a project's .claude/skills only by its components and the directory right above it (.claude), so `rm -rf PROJ` and `mv PROJ /tmp/x`
-    were allowed while `rm -rf PROJ/.claude` was refused. A copy into or over a directory above one (cp, install, rsync, ditto) is judged as mv judges its
-    destination: allowed when what is copied into it neither is, holds nor meets the place (the content a copy merges, SRC/., rsync SRC/, ditto and -T, entry
-    by entry), refused otherwise and for rsync --delete. The base is ThirdReview's run directory."""
+    """A command that takes a directory away whole (rm -rf, rmdir, mv, rename, find -delete, a git pathspec) takes every project's skills or agents
+    directory below it."""
     tearDown, env, call, table, not_refused, not_allowed = (ThirdReview.tearDown, ThirdReview.env, ThirdReview.call, ThirdReview.table, ThirdReview.not_refused,
                                                             ThirdReview.not_allowed)
 
@@ -11017,9 +10723,7 @@ class ParentsOfProtected(HookCase):
         self.assertEqual(self.call("Bash", {"command": "rm -rf %s" % wide}).returncode, 0)
 
     def test_a_directory_the_walk_below_cannot_read_is_refused(self):
-        """holds_resource skipped a directory it could not read (scandir or is_dir failing), as if nothing were below it, so `mv PROJ /tmp/x` took the skills
-        of PROJ along when a directory of mode 000 lay between PROJ and its .claude/skills (a rename reads nothing of what it moves). A walk that cannot be
-        completed is refused as one past HOLD_DIRS is, with the directory it could not read."""
+        """What the walk could not read (scandir or is_dir failing) is not taken as nothing."""
         if os.geteuid() == 0:
             self.skipTest("root reads a directory of mode 000")
         locked, shut = os.path.join(self.top, "locked"), os.path.join(self.top, "shut")
@@ -11042,9 +10746,7 @@ class ParentsOfProtected(HookCase):
             os.chmod(dot, 0o755)
 
     def test_a_directory_that_goes_away_during_the_walk_is_skipped(self):
-        """A directory the walk listed and that is gone when it looks into it (a cleanup beside the call removed it) holds nothing any more: the walk refused
-        the call as one it could not read. It is skipped now; a directory that is still there and cannot be read (here one that became a file) stays refused.
-        The race is made without timing: os.scandir removes the directory, or puts a file in its place, right before it lists it."""
+        """A cleanup beside the call may have removed it: it holds nothing any more."""
         real, pending = os.scandir, {}
 
         def racing(path=".", *rest):
@@ -11078,12 +10780,7 @@ class ParentsOfProtected(HookCase):
 
 
 class UnresolvedTargets(HookCase):
-    """The write check read a variable the environment lacks as the text $X: `rm -rf PROJ/.claude/$X` was judged as a file named $X inside .claude and
-    allowed, though with X empty it removes PROJ/.claude with the skills in it, and `rm -rf PROJ/.cl$X` the same with X=aude. A target with an expansion
-    the guard cannot resolve is judged by its literal head and everything below it, whatever the command (rm, rmdir, touch, find -delete, a source of mv,
-    a redirection or a copy into a directory below it, the source of ln, git -C), and with no head by the names after it. A variable the line assigns is
-    read as each value the line gives it, never as the environment's; one the line builds from a substitution as unknown. A head that holds nothing
-    protected stays allowed. The base is ParentsOfProtected's tree."""
+    """An unset variable is empty to bash, so `rm -rf PROJ/.claude/$X` can remove PROJ/.claude with the skills."""
     setUp, tearDown, env, call, table, not_refused, not_allowed, fill = (ParentsOfProtected.setUp, ThirdReview.tearDown, ThirdReview.env, ThirdReview.call,
                                                                          ThirdReview.table, ThirdReview.not_refused, ThirdReview.not_allowed, ParentsOfProtected.fill)
 
@@ -11100,10 +10797,7 @@ class UnresolvedTargets(HookCase):
             self.assertEqual(self.not_allowed(ok, self.clone), [])
 
     def test_a_dollar_sign_in_a_protected_name_is_kept_after_an_expansion(self):
-        """tail_meets cuts the text after an unresolved expansion at each later $ or backtick, and left out the name before it as no whole name, so with a
-        protected directory named a$b, `touch "$U"'/a$b/f'` (the $b quoted: a plain character) was judged by f alone and allowed. The text is read once more
-        with every later $ and backtick a plain character, so a protected name that holds one is met as it is written; an expansion that only builds a name
-        (`$U/h$Y`) is not read as one."""
+        """tail_meets cuts the text after an unresolved expansion at each later $ or backtick; the name before one may be part of a protected name."""
         root = os.path.join(self.t, "sample", "a$b")
         os.makedirs(root)
         with patch.object(self.J.m, "protected_roots", return_value=(root,)):
@@ -11130,8 +10824,7 @@ class UnresolvedTargets(HookCase):
         self.assertEqual(self.not_allowed(ok), [])
 
     def test_a_variable_the_line_assigns_is_not_read_from_the_environment(self):
-        """With X=harmless in the environment the guard reads {proj}/.claude/$X as {proj}/.claude/harmless, which holds nothing; a line that sets X itself
-        runs rm with the line's value."""
+        """The value in the environment is not the one the line runs with."""
         e = self.env
 
         def with_x():
@@ -11145,10 +10838,7 @@ class UnresolvedTargets(HookCase):
         self.assertEqual(self.not_allowed(self.fill(("rm -rf {proj}/.claude/$X", "rm -rf {proj}/.cl$X", "X=x; rm -rf {proj}/.claude/$X"))), [])
 
     def test_an_expansion_with_an_operator_is_unresolved(self):
-        """An expansion with an operator was read as the bare value of its variable (the line's or the environment's), so `X=skillsx; rm -rf PROJ/.claude/${X%x}`
-        was judged as PROJ/.claude/skillsx and allowed while it removes the skills, and with X=foo in the environment `${X#foo}`, `${X:0:0}`, `${X%%*}` and
-        `${X/foo/}` are empty. Anything but a bare $NAME or ${NAME} is unresolved, whatever the line or the environment gives the name: the word is judged as
-        its literal head and everything below it."""
+        """The bare value of the variable is not what bash puts there: `X=skillsx; rm -rf PROJ/.claude/${X%x}`."""
         e = self.env
 
         def with_x():
@@ -11173,9 +10863,7 @@ class UnresolvedTargets(HookCase):
         self.assertEqual(self.not_allowed(ok), [])
 
     def test_a_directory_named_with_an_operator_is_unknown(self):
-        """A cd, pushd or env -C to a word with an expansion with an operator went to the bare value of its variable, so with X=foo in the environment
-        `cd PROJ/.claude/${X#foo} && rm -rf skills` was judged in PROJ/.claude/foo and allowed while it runs in PROJ/.claude. Such a directory is unknown,
-        as one a variable the environment lacks names is: a relative write there is refused (unknown_dir_refusal), also below build, as for `cd build/$Q`."""
+        """The bare value of the variable is not where a cd, pushd or env -C with an operator goes."""
         e = self.env
 
         def with_x():
@@ -11196,9 +10884,7 @@ class UnresolvedTargets(HookCase):
         self.assertEqual(self.not_allowed(ok), [])
 
     def test_a_required_variable_is_an_operator_too(self):
-        """${NAME:?msg} and ${NAME?msg} were read as the bare variable for a while, but the guard reads a word with its quotes, backslashes and spaces taken
-        out, so it cannot tell where bash ends the message: with C=.claude, S=src and Y=bar in the environment `rm -rf PROJ/${C:?'}${Y'}` (bash: PROJ/.claude)
-        was read as PROJ/.claudebar. The form is an operator like every other: unresolved, judged by its literal head."""
+        """The guard reads a word with its quotes, backslashes and spaces taken out, so it cannot tell where bash ends a ${NAME:?msg}."""
         e = self.env
 
         def with_vars():
@@ -11214,9 +10900,8 @@ class UnresolvedTargets(HookCase):
         self.assertEqual(self.not_allowed(self.fill(("rm -rf {top}/plain/${{X:?}}", "rm -rf \"${{CLONE:?}}\"/build"))), [])
 
     def test_a_name_the_line_sets_from_input_or_by_name_is_unknown(self):
-        """A name the line gives a value the guard cannot read (read, mapfile, readarray, getopts, select, printf -v, a nameref, a for over a substituted list
-        or over the arguments) was read from the environment, so with X=foo there `read X; rm -rf PROJ/.claude/$X` was judged as PROJ/.claude/foo and
-        allowed, while bash removes what the input names, PROJ/.claude/skills or, for an empty line, PROJ/.claude. Such a name is unknown on that line."""
+        """A name the line gives a value the guard cannot read (read, mapfile, readarray, getopts, select, printf -v, a nameref, a for over a
+        substituted list or over the arguments) is not read from the environment."""
         e = self.env
 
         def with_x():
@@ -11242,9 +10927,7 @@ class UnresolvedTargets(HookCase):
         self.assertEqual(self.not_allowed(ok), [])
 
     def test_a_name_a_nested_line_sets_from_input_is_unknown_with_the_outer_line(self):
-        """The assignments of a line and of the string it hands to a shell or to eval are read together; a name the string sets from input took the value of the
-        outer line there, so `X=build; bash -c 'read X; rm -rf PROJ/.claude/$X'` was judged as PROJ/.claude/build and allowed. A name either line makes unknown
-        is unknown in both."""
+        """The assignments of a line and of the string it hands to a shell or to eval are read together."""
         e = self.env
 
         def with_x():
@@ -11260,10 +10943,7 @@ class UnresolvedTargets(HookCase):
         self.assertEqual(self.not_allowed(self.fill(("X=build; bash -c 'rm -rf {proj}/$X'", "X=build; bash -c 'read X; rm -rf {top}/plain/$X'"))), [])
 
     def test_a_name_one_joined_line_gives_a_value_and_the_other_makes_unknown_is_judged_both_ways(self):
-        """join_assignments took a name that either line makes unknown as unknown in both and dropped the plain value the other line gives it, so
-        `X=$(echo a); bash -c 'X=PROJ/.claude/skills; rm -rf "$X"'` was judged as a removal through a variable the guard cannot resolve, from the run's clone,
-        and allowed, while the string removes the skills. The joined name keeps that value as a candidate for a write and stays unknown, and a write is
-        refused when either reading refuses it."""
+        """Dropping the plain value the other line gives the name would hide what the write takes with it."""
         def check():
             G = self.J.m
             out = []
@@ -11282,10 +10962,8 @@ class UnresolvedTargets(HookCase):
         self.assertEqual(self.not_allowed(self.fill(("X=$(echo a); bash -c 'X={top}/plain; rm -rf $X'", "X=$(echo a); bash -c 'X=build; rm -rf $X'")), self.clone), [])
 
     def test_a_word_that_is_an_unresolved_expansion_is_judged_from_the_directory(self):
-        """A target that starts with an expansion the guard cannot resolve and has no literal head was judged by the names after it alone, so with nothing
-        after it (`rm -rf $U`) it named nothing: `cd PROJ/.claude && rm -rf $U` and `read X; cd PROJ/.claude && rm -rf $X` were allowed, while the value
-        may be skills. When the directory the shell is in is known, such a word is judged as that directory and everything below
-        it (it may also be absolute: the names after it are judged as before); when the directory is unknown the judgement is the one it was."""
+        """A target that starts with an unresolvable expansion has no literal head: with nothing after it, it can name anything from the directory
+        down."""
         e = self.env
 
         def with_x():
@@ -11303,10 +10981,7 @@ class UnresolvedTargets(HookCase):
         self.assertEqual(self.not_allowed(["rm -rf $U", "read X; rm -rf $X", "rm -rf \"$U\""], self.clone), [])
 
     def test_a_value_may_climb_out_of_its_head_with_dotdot(self):
-        """A value the guard cannot resolve may hold `..`, so `rm -rf PROJ/src/$X` takes PROJ/.claude/skills with X=../.claude/skills, while the head PROJ/src
-        holds nothing protected: it was allowed. The directory the value starts in and each directory above it, up to the one that holds the home directory,
-        are judged too: one that holds a protected location (a project's skills or agents directory right in it, or a protected root below it) refuses the
-        word. With no head the directory the shell is in is where the value starts. A head whose directories hold nothing protected stays allowed."""
+        """`rm -rf PROJ/src/$X` takes PROJ/.claude/skills with X=../.claude/skills."""
         bad = self.fill(("rm -rf {proj}/src/$X", "rm -rf {proj}/src/$X/y", "rm -rf {proj}/src/a$X", "rm -rf {proj}/src/x/deeper/$X", "touch {proj}/src/$X.txt",
                          "mkdir -p {proj}/src/$X", "echo x > {proj}/src/$X/f", "mv {proj}/src/$X /tmp/y", "rm -rf {proj}/src/${{X%x}}", "cd {proj}/src && rm -rf $X",
                          "cd {proj}/src/x && rm -rf $U", "X=$(echo ../.claude/skills); cd {proj}/src && rm -rf $X", "rm -rf {t}/conf/other/$X",
@@ -11321,8 +10996,7 @@ class UnresolvedTargets(HookCase):
         self.assertEqual(self.not_allowed(["rm -rf $U", "rm -rf build/$X", "rm -rf w/src/$X"], self.clone), [])
 
     def test_build_in_a_clone_is_refused_when_a_directory_above_it_holds_a_protected_root(self):
-        """`rm -rf build/$X` in a run's clone stays allowed only while none of the directories checked above build holds a protected location: with a
-        protected root beside the clone, below a directory above it that does not hold the home directory, the value may climb there (a review's fixture)."""
+        """In a run's clone `rm -rf build/$X` stays allowed only while none of the directories checked above build holds a protected location."""
         root = os.path.realpath(os.path.join(self.run_dir, "side", "packs"))
         os.makedirs(root)
         with patch.object(self.J.m, "protected_roots", return_value=(root,)):
@@ -11332,9 +11006,8 @@ class UnresolvedTargets(HookCase):
             self.assertIn(root, r.stderr)
 
     def test_a_name_set_from_a_substitution_is_unknown_as_a_whole_target(self):
-        """A name the line sets from a command substitution, or in any form the guard cannot read, is unknown, and a write target that is only that name is
-        judged at the directory the shell is in: `X=$(echo PROJ); rm -rf $X` from a directory that holds PROJ, and `X=$(echo skills); cd PROJ/.claude && rm -rf $X`,
-        are refused, in each form of the assignment, of the target and of the command."""
+        """A name the line sets from a command substitution, or in any form the guard cannot read, is unknown: a write target that is only that
+        name is judged at the directory the shell is in."""
         e = self.env
 
         def with_x():
@@ -11359,8 +11032,7 @@ class UnresolvedTargets(HookCase):
         self.assertEqual(self.not_allowed(ok), [])
 
     def test_a_line_that_sources_a_file_makes_its_names_unknown(self):
-        """A file a line sources (`.`, `source`) may set any variable, so with X=foo in the environment `. ./f; rm -rf PROJ/.claude/$X` was judged as
-        PROJ/.claude/foo and allowed while the file may set X to skills. On a line that sources a file every name is unknown."""
+        """A file a line sources (`.`, `source`) may set any variable, whatever the environment holds."""
         e = self.env
 
         def with_x():
@@ -11426,9 +11098,7 @@ class UnresolvedTargets(HookCase):
 
 
 class OtherRunGlobs(HookCase):
-    """A glob whose match is the directory of another run (in a scratch directory of its own, away from the run of the call) is judged as that path written
-    out: `rm -rf SCR/qargi.abc` was refused [member-run-record] (run_dir_refusal) while `rm -rf SCR/qargi.*` was allowed, since glob_record checked the plain
-    matches only in a run directory and in or above the run of the call. The base is ThirdReview's run directory."""
+    """A glob whose match is the directory of another run is judged as that path written out."""
     tearDown, env, call, table, not_refused, not_allowed = (ThirdReview.tearDown, ThirdReview.env, ThirdReview.call, ThirdReview.table, ThirdReview.not_refused,
                                                             ThirdReview.not_allowed)
 
@@ -11454,10 +11124,7 @@ class OtherRunGlobs(HookCase):
 
 
 class LinkDirectory(HookCase):
-    """ln makes the link DIR/NAME (NAME the source's base name) with -t DIR, or when its last operand is a directory or ends in /: the guard read the link's
-    directory as the one the last operand is in, and with -t as the one of the source, so `ln -s kx/skills sub/` (sub/kx a link to ~/.claude) and
-    `ln -s -t sub kx/skills` were allowed while `ln -s kx/skills sub/mylink` was refused, and `ln -s /x/skills PROJ/.claude/` made PROJ/.claude/skills unjudged.
-    A relative source is now read from that directory too, and the link DIR/NAME is judged as a write. The base is Skills."""
+    """ln makes the link DIR/NAME (NAME the source's base name) with -t DIR, or when its last operand is a directory or ends in /."""
     setUp, tearDown, bash = Skills.setUp, Skills.tearDown, Skills.bash
     call = Skills.call
 
@@ -11487,9 +11154,7 @@ class LinkDirectory(HookCase):
 
 
 class LeadScriptsDirect(HookCase):
-    """lib/review.sh is the script behind `qargi review`: SCRIPTS did not name it, so `bash lib/review.sh apply ...` (sh, ./lib/review.sh, the path of an installed
-    copy) got past the rule that refuses `qargi review apply`. It is judged as `qargi review VERB`: apply, save and widen are the lead's, a verb a variable builds
-    is refused, check stays open. Of the other scripts behind a refused verb, lib/transfer.py (`qargi import`) had the same gap."""
+    """lib/review.sh is the script behind `qargi review`: run directly it is refused as the verb is."""
     setUp, tearDown, bash = Skills.setUp, Skills.tearDown, Skills.bash
     call = Skills.call
 
@@ -11510,11 +11175,7 @@ class LeadScriptsDirect(HookCase):
 
 
 class LeadStateIsTheLeads(HookCase):
-    """`qargi lead state export` writes the lead's state and its handoff note into a bundle, `import` takes one into the lead's configuration, state and
-    repository (from a plan and the owner's words): both are the lead's. lib/lead.sh and lib/lead_state.py, the scripts behind them, are judged as the verb,
-    and a verb a variable builds after `qargi lead` is refused. `lead move-check`, `usage` and `compact-check` only read and stay open. The cloud lead's push
-    grant is the lead's too: `credential setup` (also through lib/cred.sh), `lead grant` and `lead revoke` are refused, and so is project set of a push answer
-    (lib/gated_answers.py PUSH_ANSWERS) or of an object that holds one; `credential check`, `lead status` and the other lead and branches answers stay open."""
+    """Both write what the lead's own session is made of; the scripts behind them are judged as the verb is."""
     setUp, tearDown, bash = Skills.setUp, Skills.tearDown, Skills.bash
     call = Skills.call
 
@@ -11527,7 +11188,7 @@ class LeadStateIsTheLeads(HookCase):
                # through xargs the verb comes from the input: both spellings, with no verb on the line, are refused
                "echo state export --out /tmp/b | xargs qargi lead", "echo state import /tmp/b | xargs bash lib/lead.sh",
                "printf 'state\\nimport\\n' | xargs -n 9 qargi lead", "echo state import /tmp/b | xargs /opt/q/lib/lead.sh",
-               # N4: a replacement string that may stand in the verb, or one the guard cannot read, brings the verb from the input too
+               # a replacement string that may stand in the verb, or one the guard cannot read, brings the verb from the input too
                "echo state | xargs -I{} qargi lead {} import /tmp/b", "echo state | xargs -I @ bash lib/lead.sh @ export --out /tmp/b",
                "echo state | xargs -i qargi lead {} import /tmp/b", "echo state | xargs --replace=R qargi lead R import /tmp/b",
                "echo state | xargs -ri qargi lead move-check", "echo state | xargs -I{} qargi lead x{}y import /tmp/b",
@@ -11581,8 +11242,8 @@ class LeadStateIsTheLeads(HookCase):
             self.assertEqual(r.returncode, 0, (c, r.stderr))
 
     def test_every_push_answer_and_its_holders_are_kept_from_a_member(self):
-        """The guard's PUSH_ANSWER_PATH covers each path of lib/gated_answers.py PUSH_ANSWERS and each object that holds one (PUSH_HOLDERS), and nothing
-        else of lead and branches."""
+        """The guard's PUSH_ANSWER_PATH covers each path of lib/gated_answers.py PUSH_ANSWERS and each object that holds one (PUSH_HOLDERS), and
+        nothing else of lead and branches."""
         r = subprocess.run([sys.executable, "-I", "-c", "import sys, json; sys.path.insert(0, sys.argv[1]); import gated_answers as A; print(json.dumps([sorted(A.PUSH_ANSWERS), list(A.PUSH_HOLDERS)]))",
                             LIBDIR], capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stderr)
@@ -11596,10 +11257,7 @@ class LeadStateIsTheLeads(HookCase):
 
 
 class ParameterSubscripts(HookCase):
-    """key_named reads a name the line makes unknown (read, mapfile, an array or a substitution assigned on the line, a sourced file) as ${-NAME...}, a word
-    no environment expands; PARAM_HEAD, which tells a parameter's subscript and operator from a glob, did not read that mark, so the [0] or [@] of
-    ${PIPESTATUS[0]}, ${arr[@]} and ${arr[@]+...} was read as a glob that could reach the signing key: `arr=(a b); for x in "${arr[@]}"; do ...; done`
-    near the word marshal was refused. A subscript of such a name is no glob; a word that could name the key stays refused."""
+    """key_named reads a name the line makes unknown as ${-NAME...}, a word no environment expands."""
     setUp, tearDown, env, call, not_refused, not_allowed, table = (ThirdReview.setUp, ThirdReview.tearDown, ThirdReview.env, ThirdReview.call,
                                                                    ThirdReview.not_refused, ThirdReview.not_allowed, ThirdReview.table)
 
@@ -11617,10 +11275,7 @@ class ParameterSubscripts(HookCase):
 
 
 class SubstitutionInPrefix(HookCase):
-    """A command substitution with a blank in a word before the program hid the program: `X=$(echo a) rm -rf PROJ/.claude/skills` was cut into `X=$(echo`, `a)` and
-    the rest, so the program read was `a)`, and the cut at the substitution read `echo a) rm ...` as an echo; the line was allowed, and so were a lead verb and a push
-    after such an assignment. The line is also read with each substitution as one word the guard cannot read, so the command after the assignments is judged as
-    any command."""
+    """A command substitution with a blank is one word to bash: it must not hide the program after it (`X=$(echo a) rm -rf ...`)."""
     tearDown, env, call, not_refused, not_allowed, table, fill = (ThirdReview.tearDown, ThirdReview.env, ThirdReview.call, ThirdReview.not_refused,
                                                                   ThirdReview.not_allowed, ThirdReview.table, ParentsOfProtected.fill)
 
@@ -11645,9 +11300,7 @@ class SubstitutionInPrefix(HookCase):
         self.assertEqual(self.not_allowed(ok), [])
 
     def test_the_command_after_an_expansion_or_an_array_with_a_blank_is_judged(self):
-        """A parameter expansion, an arithmetic $[..] or an array literal with a blank or a separator in it is one word for bash too, and it hid the
-        program after a prefix assignment as a substitution did: `X=${Y:-a b} rm -rf DIR`, `X=$[1 + 2] VERB` and `X=(a b) VERB` ran the command while
-        the guard read `b}`, `+` or `b)` as the program. Such a word is one word the guard cannot read in the held reading too."""
+        """A parameter expansion, an arithmetic $[..] or an array literal with a blank or a separator in it is one word for bash too."""
         bad = self.fill(("X=${{Y:-a b}} rm -rf {proj}/.claude/skills", "X=${{Y:-a b}} qargi local clean", "X=$[1 + 2] qargi local clean",
                          "X=$[1 + 2] rm -rf {proj}/.claude/skills", "X=(a b) rm -rf {proj}/.claude/skills", "X=(a b) qargi local clean",
                          "X+=(a b) qargi local clean", "X=${{Y:-a b}} git push", "X=(a b) git push", "X=${{Y/a/b c}} rm -rf {proj}/.claude/skills",
@@ -11661,9 +11314,7 @@ class SubstitutionInPrefix(HookCase):
         self.assertEqual(self.not_allowed(ok), [])
 
     def test_the_word_for_a_substitution_reads_no_variable(self):
-        """The reading of commit 7 put $Q_ for a substitution, a name an environment (or the line) can set: with Q_ naming a protected file in the
-        environment `touch $(printf note)` was refused, and with Q_=build `X=$(echo a) rm -rf PROJ/.claude/$(echo skills)` read that word as build. The
-        word for a substitution is a marker no environment and no assignment gives a value."""
+        """A stand-in like $Q_ would be a name an environment (or the line) can set."""
         e = self.env
         for value in (self.targets["packs"], "build", self.top):
             def with_q(v=value):
@@ -11678,9 +11329,8 @@ class SubstitutionInPrefix(HookCase):
         self.assertNotIn("$", self.J.run(lambda: self.J.m.subst_held("X=$(echo a) rm")))
 
     def test_a_subscript_inside_one_that_is_never_closed_is_still_held(self):
-        """subst_held asks at every [ of a line where its subscript closes, and keeps the answers (subst_close known): a [ that an earlier scan passed is
-        answered from them. The scan from a [ is its own whichever scan reached it, so a subscript with a blank inside one that is never closed, or inside
-        one that is closed, is held as it was when every [ was read from the text."""
+        """subst_held asks at every [ of a line where its subscript closes, and keeps the answers (subst_close known): a [ that an earlier scan
+        passed is answered from them."""
         held = lambda t, q=False: self.J.run(lambda: self.J.m.subst_held(t, q))
         w = self.J.m.SUBST_WORD
         for q in (False, True):
@@ -11691,9 +11341,7 @@ class SubstitutionInPrefix(HookCase):
         self.assertEqual(held("a[ ' b[1 + 1]=x' c[2 + 2]=y VERB", True), "a[ ' b%s=x' c%s=y VERB" % (w, w))     # b is inside the quoted string the scan from a passed over
 
     def test_a_line_of_brackets_after_an_assignment_word_is_judged_in_time(self):
-        """subst_held asks at every [ and ( whether a name stands before it (NAME[..]=, NAME=(..)): each question searched the 256 characters before the bracket,
-        and the ( that starts no array read no budget, so `a[1]=x` and a line of ( cost seconds before the deadline was read. The question is asked at the
-        one place the name can start, and every bracket reads the budget. The cost is the CPU time of this thread under the budget of readings."""
+        """subst_held asks at every [ and ( whether a name stands before it: the answer must not cost a search of the text before each bracket."""
         for c in ("echo a[1]=x " + "( " * 80000, "echo a[1]=x " + "(" * 80000, "echo a[1]=x " + "b[ " * 80000):
             t0 = time.thread_time()
             with self.budget(READINGS):
@@ -11704,12 +11352,7 @@ class SubstitutionInPrefix(HookCase):
 
 
 class LeadVerbText(HookCase):
-    """A lead verb was refused wherever the plain split found it as the first word of a piece, also inside text no shell runs: a grep pattern with \\| or a
-    backtick beside a cd or in single quotes, a quoted string given to printf or echo, a quoted heredoc with a backtick in it. A command line refused for a
-    lead verb is read once more as text (mask_text): when every command of it is echo, cat, tee, grep, egrep, fgrep, head, tail, wc, true, false, cd, pushd,
-    popd or printf without -v (never git, GIT: it writes the repository it finds and runs its hooks), its single-quoted strings are data whole, and its double-quoted strings and heredoc bodies are data when nothing
-    in them expands a substitution. When that reading finds no lead verb and the line has no other refusal, the line is allowed. A lead verb the shell runs
-    stays refused, and so does text python is given (PYTHON): python can start a process or write a file in more ways than a list of names can hold."""
+    """A lead verb inside text no shell runs (a grep pattern, a quoted string given to a command that only prints) is no command."""
     setUp, tearDown, bash, call = Skills.setUp, Skills.tearDown, Skills.bash, Skills.call
 
     DATA = (
@@ -11725,7 +11368,7 @@ class LeadVerbText(HookCase):
         "echo 'git commit -m \"$(cat <<'\"'EOF'\"'\nqargi upgrade\nEOF\n)\"'",
         "echo '$(qargi upgrade)'",
     )
-    # python given a lead verb as text: refused as on BASE (it may start a process through an alias, getattr, posix_spawn, pydoc, a line continuation, or write a file)
+    # python may start a process through an alias, getattr, posix_spawn, pydoc or a line continuation, or write a file
     PYTHON = (
         "python3 -c \"\ns = '''\nqargi local clean\n'''\nprint(s)\n\"", "python3 -I -c 'import sys; print(sys.argv)' 'a; qargi local clean'",
         "python3 - <<'EOF'\ns = \"\"\"\nqargi local clean\n\"\"\"\nprint(s)\nEOF", "cd . && python3 <<'EOF'\nprint('''\nqargi suite run\n''')\nEOF",
@@ -11763,7 +11406,7 @@ class LeadVerbText(HookCase):
         wrong = [c for c, r in zip(self.STILL, in_parallel(self.bash, self.STILL)) if r.returncode != 2]
         self.assertEqual(wrong, [], "allowed, but the shell runs the verb")
 
-    # git can write where the guard does not look (the repository it finds above the directory, ~/.git; a hook it runs): its text stays refused as on BASE
+    # git can write where the guard does not look (the repository it finds above the directory, ~/.git; a hook it runs)
     GIT = ("git commit -m 'Document `qargi local clean`'", "git commit -am 'x `qargi upgrade`'", "git log --grep '`qargi local clean`' --oneline",
            "cd . && git commit -m 'a\nqargi local clean'", "cd . && git commit -m 'a; qargi local prepare'", "git commit -m 'a' -m 'b `qargi suite run`' | head")
 
@@ -11791,8 +11434,7 @@ class LeadVerbText(HookCase):
         self.assertEqual(wrong, [], "allowed, but python may run or write the text")
 
     def test_the_hint_names_the_commands_each_text_reading_accepts(self):
-        """TEXT_HINT tells a member which lines are read as text: its lists name exactly the commands of mask_data (INERT, the git subcommands of
-        INERT_GIT, FILTERS) and of mask_text (text_command: INERT, FILTERS, TEXT_PLACES and printf). egrep, fgrep, pushd and popd were missing."""
+        """TEXT_HINT tells a member which lines are read as text: its lists name exactly the commands of mask_data and of mask_text."""
         G = self.J.m
         names = lambda t: set(t.replace(" or ", ", ").split(", "))
         m = re.search(r"line is (.*?) or git (\S+), possibly with (.*?), and no comment", G.TEXT_HINT)
@@ -11812,10 +11454,7 @@ class LeadVerbText(HookCase):
             self.assertEqual(r.returncode, 2, c)
 
     def test_the_docs_name_exactly_the_commands_the_text_readings_accept(self):
-        """The two readings of a line as text accept fixed sets of commands: mask_data the inert ones (INERT) and git commit|log|status|diff|show|add, with
-        the filters (FILTERS) beside them; mask_text, for a lead verb, every command text_command accepts. The module docstring, qargi help guard and the
-        manual page named shorter lists (no egrep, fgrep, pushd or popd, and the help no second reading); they name each set whole, the help (held to a word
-        budget) the second as the first with cd, pushd, popd and printf in place of git."""
+        """The two readings of a line as text accept fixed sets of commands, which the docs list."""
         G = self.J.m
         inert, filters, places = ["echo", "cat", "tee", "grep", "egrep", "fgrep"], ["head", "tail", "wc", "true", "false"], ["cd", "pushd", "popd"]
         self.assertEqual((G.INERT, G.FILTERS, set(G.TEXT_PLACES)), (set(inert), set(filters), set(places)))
@@ -11845,9 +11484,9 @@ ACCEPTED = {"by": "owner", "at": "2026-12-15T00:00:00Z", "reason": "a scratch pr
 
 
 def box_world(tc):
-    """A scratch lead for the member sandbox: a configuration, a state and a home of its own, an install record of a tool root, projects alpha and beta, and
-    the runs the lead's registry names (build and review of alpha, build of beta, a closed build of alpha), each with its clone, OUT and TMP. Removed by a
-    cleanup of the test tc. w.env(): the hook's environment; w.answers(...): alpha's answers; w.box(run, body): an envelope."""
+    """A scratch lead for the member sandbox: a configuration, a state and a home of its own, an install record of a tool root, projects alpha and
+    beta, and the runs the lead's registry names (build and review of alpha, build of beta, a closed build of alpha), each with its clone, OUT
+    and TMP."""
     t = os.path.realpath(tempfile.mkdtemp())
     tc.addCleanup(shutil.rmtree, t, True)
     w = types_ns(t=t, home=os.path.join(t, "home"), conf=os.path.join(t, "conf"), state=os.path.join(t, "state"), tool=os.path.join(t, "tool"),
@@ -11921,9 +11560,9 @@ OUTSIDE_SANDBOX = "the member sandbox holds the members of project alpha"
 
 
 class Envelope(HookCase):
-    """The member sandbox (MEMBER SANDBOX of lib/guard.py): unless the owner accepted running the write class without it, a shell call passes only as the
-    exact envelope `TOOL/bin/qargi __box RUN <<'QARGI_BOX' ... QARGI_BOX` of an open run of the member's project and role, and its body is judged as the
-    command, in the clone."""
+    """The member sandbox (MEMBER SANDBOX of lib/guard.py): unless the owner accepted running the write class without it, a shell call passes only
+    as the exact envelope `TOOL/bin/qargi __box RUN <<'QARGI_BOX' ... QARGI_BOX` of an open run of the member's project and role, and its body
+    is judged as the command, in the clone."""
 
     def setUp(self):
         self.w = box_world(self)
@@ -12051,9 +11690,8 @@ class Envelope(HookCase):
         self.refused("ls", "the answers of project alpha cannot be read")
 
     def test_the_project_comes_from_the_hook_or_from_the_run(self):
-        """The hook command names the project; without it (an older member file) the registry's project of the run the call is made in holds the member, and
-        with the member mark set every call is refused until the member is refreshed. A call in no run from a hook that names no project, with no mark, is
-        judged as before."""
+        """The hook command names the project; without it (an older member file) the registry's project of the run the call is made in holds the
+        member, and with the member mark set every call is refused until the member is refreshed."""
         w = self.w
         clone = os.path.join(w.runs["build"], "clone")
         self.refused("ls", "this command is not the envelope", (), cwd=clone)
@@ -12084,15 +11722,13 @@ class Envelope(HookCase):
 
 
 class SandboxPaths(HookCase):
-    """Under the member sandbox the file tools reach only what the box of the member's run shows (lib/member_sandbox.py visible): reads of the view, writes
-    in the clone (write class), OUT and TMP. The path is resolved as the guard resolves it (links followed), and Glob reaches the directory its pattern
-    starts in."""
+    """Under the member sandbox the file tools reach only what the box of the member's run shows (lib/member_sandbox.py visible): reads of the
+    view, writes in the clone (write class), OUT and TMP."""
 
     def setUp(self):
         self.w = box_world(self)
         self.clone = os.path.join(self.w.runs["build"], "clone")
-        # The fixture's scratch directory can itself be inside a member run.
-        # Discover the fixture's runs normally, stopping at its outer boundary.
+        # The scratch directory can itself be inside a member run: discovery stops at the fixture's outer boundary.
         is_run = self.J.m.is_run
         self.enterContext(patch.object(self.J.m, "is_run", lambda p: p.startswith(self.w.t + "/") and is_run(p)))
 
@@ -12501,9 +12137,9 @@ class SandboxPaths(HookCase):
         self.refused([("Read", {"file_path": os.path.join(self.clone, "src/a.py")}), ("Glob", {"pattern": "*"})], "the answers of project alpha cannot be read")
 
     def test_the_sandbox_refusals_carry_their_codes(self):
-        """The refusals of the member sandbox carry the codes of lib/refusals.json: member-box-envelope (a shell command outside its envelope), member-box-run
-        (a run the member may not work in), member-box-path (a path the box does not show) and member-hook-stale (a hook command that names no project, in a
-        member's run). Answers the guard cannot read stay one line with no code."""
+        """The refusals of the member sandbox carry the codes of lib/refusals.json: member-box-envelope (a shell command outside its envelope),
+        member-box-run (a run the member may not work in), member-box-path (a path the box does not show) and member-hook-stale (a hook command
+        that names no project, in a member's run)."""
         w, clone, G = self.w, self.clone, self.J.m
 
         def check(code, r, words):
@@ -12539,8 +12175,8 @@ class SandboxPaths(HookCase):
         self.allowed([("Read", {"file_path": os.path.join(self.w.home, ".ssh/id_x")}), ("Glob", {"pattern": "*"})], ())
 
     def test_under_the_project_the_hook_names_a_call_that_finds_no_run_has_no_fallback(self):
-        """Every member file names its project: under it a shell or file-tool call that finds no run (none it is made in, none its path lies in) is refused,
-        never judged as before; the same calls from a hook that names no project, with no member mark, are judged as before."""
+        """Every member file names its project: under it a shell or file-tool call that finds no run (none it is made in, none its path lies in) is
+        refused, never judged as before; the same calls from a hook that names no project, with no member mark, are judged as before."""
         w = self.w
         free = os.path.join(w.t, "free.txt")
         calls = [("Read", {"file_path": free}), ("Grep", {"pattern": "x"}), ("Glob", {"pattern": "*"}), ("Glob", {"pattern": w.repo + "/*.txt"}),

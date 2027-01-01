@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """qargi export / import: offline, with a fake ant, real gpg in a throwaway home and scripted terminal answers."""
-import hermetic  # noqa: F401  (first: scrubs the caller's environment)
+import hermetic  # first: scrubs the caller's environment
 import fcntl, hashlib, io, json, os, re, shutil, stat, subprocess, sys, tarfile, tempfile, unittest
 from unittest import mock
 
@@ -22,6 +22,7 @@ if cmd == "beta:memory-stores:memories":
     verb, s = a[1], opt("--memory-store-id")
     d = store(s)
     if verb == "list":
+        if os.path.exists(os.path.join(fake, "list-fails")): sys.exit(1)
         for fn in sorted(os.listdir(d)):
             print(json.dumps(json.load(open(os.path.join(d, fn))), indent=2))
     elif verb in ("create", "update"):
@@ -162,7 +163,7 @@ class Export(Env):
         self.assertNotIn(b"SECRETAGENT", blob)
         self.assertNotIn(b"SECRETDEPLOY", blob)
         self.assertIn(b"<removed>", blob)
-        self.assertIn(b"https://example.net/r", blob)   # the rest stays
+        self.assertIn(b"https://example.net/r", blob)
 
     def test_one_project_only(self):
         m = self.members(self.export(extra=["--project", "beta"]))
@@ -170,9 +171,7 @@ class Export(Env):
         self.assertFalse(any("alpha" in k for k in m))
 
     def test_a_profile_is_the_project_s_by_the_name_prepare_looks_it_up_by(self):
-        """A profile belongs to the project whose repository name (lib/project_profile.py repo_name: repo.path's directory, else repo.url's last
-        part, else the project's name) is its stem, as qargi local prepare names it: the case is kept, and the project's own name is not a
-        second name when repo.path names another directory."""
+        """The stem is the repository name of lib/project_profile.py repo_name, as qargi local prepare looks it up."""
         self.write(os.path.join(self.conf, "projects", "gamma.json"), json.dumps({"project": "gamma", "repo": {"path": "/x/Widget"}, "memory": {}}))
         self.write(os.path.join(self.conf, "projects", "delta.json"), json.dumps({"project": "delta", "repo": {"url": "https://example.invalid/o/Tool.git"}, "memory": {}}))
         for name in ("Widget.md", "widget.md", "gamma.md", "Tool.md", "delta.md"):
@@ -210,8 +209,8 @@ class Export(Env):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("encrypted", r.stdout)
         said = rd(os.path.join(self.t, "out"))
-        self.assertIn("credentials", said)           # the list of parts was shown
-        self.assertNotIn("right", said)              # the password is never echoed
+        self.assertIn("credentials", said)
+        self.assertNotIn("right", said)
         self.assertIn("did not match", r.stderr)
         r = self.qargi(["import", out, "--dry-run", "--password-file", self._pw("right")])
         self.assertEqual(r.returncode, 0, r.stderr)
@@ -347,7 +346,7 @@ class Rules(Env):
 
 
 class OptionValue(Env):
-    """An option that takes a value, given last with none, is a usage error (exit 2) of export and import, never a traceback."""
+    """A usage error (exit 2), never a traceback."""
     def test_an_option_given_last_without_its_value_is_a_usage_error(self):
         calls = [["export", o] for o in ("--project", "--only", "--out", "--password-file")]
         calls += [["import", os.path.join(self.t, "a.tar.gz"), o] for o in ("--only", "--project", "--mode", "--password-file")]
@@ -393,7 +392,7 @@ class Import(Env):
     def test_merge_into_an_empty_machine_with_a_confirmation(self):
         a = self.export()
         t, conf, state, fake = self.target()
-        # parts: config, definitions, memories (by name); projects: alpha; modes: Enter (merge) for each; confirm
+        # parts: config, definitions, memories; projects: alpha; modes: Enter (merge) for each; confirm
         r = self.run_import(a, ["config,memories", "alpha", "", "", "y"], env=t)
         self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
         inst = jd(os.path.join(conf, "instances.json"))
@@ -417,7 +416,7 @@ class Import(Env):
         self.assertTrue(any(rd(b) == "my own profile" for b in backups), backups)
 
     def test_the_plan_names_a_change_of_owned_refs(self):
-        """Which changed refs verify and clean accept is an answer of the lead's: the plan says so in every mode that changes it, and the state gets no approval."""
+        """And the state gets no approval."""
         src = os.path.join(self.conf, "projects", "alpha.json")
         doc = jd(src)
         doc["runs"] = {"owned_refs": ["refs/tool/check-*"]}
@@ -431,7 +430,7 @@ class Import(Env):
         r = self.qargi(["import", a, "--dry-run"], env=t)
         self.assertIn(line % "none", r.stdout, r.stderr)
         self.write(dst, json.dumps(dict(doc, runs={"owned_refs": ["refs/other/abc*"]})))
-        r = self.qargi(["import", a, "--only", "config", "--dry-run"], env=t)   # merge keeps the stored answers
+        r = self.qargi(["import", a, "--only", "config", "--dry-run"], env=t)  # merge keeps the stored answers
         self.assertNotIn("runs.owned_refs of project", r.stdout, r.stderr)
         r = self.run_import(a, ["config", "alpha", "2", "y"], env=t)
         self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
@@ -439,11 +438,10 @@ class Import(Env):
         self.assertIn("an import approves none, and one that changes the answer removes the approved copy", r.stdout)
         self.assertEqual(jd(dst)["runs"], doc["runs"])
         self.assertFalse(os.path.exists(os.path.join(state, "approved")))
-        r = self.qargi(["import", a, "--only", "config", "--mode", "overwrite", "--dry-run"], env=t)   # the same answer: nothing to name
+        r = self.qargi(["import", a, "--only", "config", "--mode", "overwrite", "--dry-run"], env=t)  # the same answer: nothing to name
         self.assertNotIn("runs.owned_refs of project", r.stdout, r.stderr)
 
     def test_the_archive_cannot_add_or_change_the_gated_answers(self):
-        # Provider answers need approval on this machine. An archive may only keep or drop entries.
         src = os.path.join(self.conf, "projects", "alpha.json")
         doc = jd(src)
         rec = {"by": "owner", "at": "2026-12-12T12:00:00Z", "reason": "local build"}
@@ -452,14 +450,14 @@ class Import(Env):
         self.write(src, json.dumps(doc))
         a = self.export()
         t, conf, state, fake = self.target()
-        # a machine that stores none: the gated keys are left out, the rest of the answers comes in (overwrite replaces the stored file)
+        # a machine that stores none: the gated keys are left out, the rest of the answers comes in
         r = self.run_import(a, ["config", "alpha", "2", "y"], env=t)
         self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
         got = jd(os.path.join(conf, "projects", "alpha.json"))
         self.assertEqual(got["models"], {"provider": "claude-code"})
         self.assertIn("models.extensions, models.accept_no_barrier, models.accept_no_sandbox", r.stderr)
         self.assertEqual(got["repo"], {"path": "/x/alpha"})
-        # a machine that stores kept-ext: the archive may drop bad-ext (it only narrows) but not add it
+        # the archive may drop bad-ext but not add it
         own = {"project": "alpha", "models": {"provider": "claude-code", "extensions": ["kept-ext", "other"], "accept_no_barrier": {"local": {"by": "x", "at": "d", "reason": "r"}}},
                "memory": {"memory_store": "memstore_A", "reference_store": "memstore_B"}}
         own["models"]["accept_no_sandbox"] = {"local": {"codex": dict(rec, reason="different approval")}}
@@ -471,7 +469,7 @@ class Import(Env):
         self.assertEqual(got["models"]["accept_no_barrier"], own["models"]["accept_no_barrier"])
         self.assertEqual(got["models"]["accept_no_sandbox"], own["models"]["accept_no_sandbox"])
         self.assertIn("would add or change models.extensions, models.accept_no_sandbox", r.stderr)
-        # the same acceptance as stored needs no note; dropping an entry is allowed
+        # dropping an entry is allowed
         doc["models"] = {"provider": "claude-code", "extensions": ["kept-ext"]}
         self.write(src, json.dumps(doc))
         a2 = self.export("b.tar.gz")
@@ -481,27 +479,25 @@ class Import(Env):
         self.assertEqual(jd(os.path.join(conf, "projects", "alpha.json"))["models"], {"provider": "claude-code", "extensions": ["kept-ext"]})
 
     def test_the_archive_cannot_add_an_extra_runtime(self):
-        # models.extra_runtimes is stored by qargi provider enable|disable only (a plan, a token, the reads phrase, an audit line); an archive is untrusted data
         src = os.path.join(self.conf, "projects", "alpha.json")
         doc = jd(src)
         doc["models"] = {"provider": "claude-code", "extra_runtimes": {"local": ["fakecx", "other"]}}
         self.write(src, json.dumps(doc))
         a = self.export()
         t, conf, state, fake = self.target()
-        # a machine that stores none: the key is left out, the rest of the answers comes in
+        # a machine that stores none
         r = self.run_import(a, ["config", "alpha", "2", "y"], env=t)
         self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
         self.assertEqual(jd(os.path.join(conf, "projects", "alpha.json"))["models"], {"provider": "claude-code"})
         self.assertIn("models.extra_runtimes", r.stderr)
         self.assertIn("qargi provider enable|disable|accept", r.stderr)
-        # a machine that stores one runtime: another is not added, the stored list stays
+        # another runtime is not added, the stored list stays
         own = {"project": "alpha", "models": {"provider": "claude-code", "extra_runtimes": {"local": ["fakecx"]}}, "memory": {"memory_store": "memstore_A", "reference_store": "memstore_B"}}
         self.write(os.path.join(conf, "projects", "alpha.json"), json.dumps(own))
         r = self.run_import(a, ["config", "alpha", "2", "y"], env=t)
         self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
         self.assertEqual(jd(os.path.join(conf, "projects", "alpha.json"))["models"]["extra_runtimes"], {"local": ["fakecx"]})
         self.assertIn("models.extra_runtimes", r.stderr)
-        # the same list needs no note; dropping an entry is allowed
         own["models"]["extra_runtimes"] = {"local": ["fakecx", "other"]}
         self.write(os.path.join(conf, "projects", "alpha.json"), json.dumps(own))
         r = self.run_import(a, ["config", "alpha", "2", "y"], env=t)
@@ -516,28 +512,26 @@ class Import(Env):
         self.assertEqual(jd(os.path.join(conf, "projects", "alpha.json"))["models"]["extra_runtimes"], {"local": ["fakecx"]})
 
     def test_the_archive_cannot_add_a_run_option(self):
-        # models.run_options.local.RUNTIME is stored by qargi provider enable|disable --runtime NAME --option OPT only (a plan, a token, the option's phrase, an audit line);
-        # an archive is untrusted data: it may keep or drop an option of a runtime, never add one
+        # an archive may keep or drop an option of a runtime, never add one
         src = os.path.join(self.conf, "projects", "alpha.json")
         doc = jd(src)
         doc["models"] = {"provider": "claude-code", "run_options": {"local": {"fakecx": ["image_generation", "other_option"], "fakecy": ["image_generation"]}}}
         self.write(src, json.dumps(doc))
         a = self.export()
         t, conf, state, fake = self.target()
-        # a machine that stores none: the key is left out, the rest of the answers comes in
+        # a machine that stores none
         r = self.run_import(a, ["config", "alpha", "2", "y"], env=t)
         self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
         self.assertEqual(jd(os.path.join(conf, "projects", "alpha.json"))["models"], {"provider": "claude-code"})
         self.assertIn("models.run_options", r.stderr)
         self.assertIn("qargi provider enable|disable|accept", r.stderr)
-        # a machine that stores one option of one runtime: another option, and another runtime, are not added; the stored value stays
+        # neither another option nor another runtime is added
         own = {"project": "alpha", "models": {"provider": "claude-code", "run_options": {"local": {"fakecx": ["image_generation"]}}}, "memory": {"memory_store": "memstore_A", "reference_store": "memstore_B"}}
         self.write(os.path.join(conf, "projects", "alpha.json"), json.dumps(own))
         r = self.run_import(a, ["config", "alpha", "2", "y"], env=t)
         self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
         self.assertEqual(jd(os.path.join(conf, "projects", "alpha.json"))["models"]["run_options"], {"local": {"fakecx": ["image_generation"]}})
         self.assertIn("models.run_options", r.stderr)
-        # the same options need no note; dropping one is allowed
         own["models"]["run_options"] = {"local": {"fakecx": ["image_generation", "other_option"], "fakecy": ["image_generation"]}}
         self.write(os.path.join(conf, "projects", "alpha.json"), json.dumps(own))
         r = self.run_import(a, ["config", "alpha", "2", "y"], env=t)
@@ -553,7 +547,7 @@ class Import(Env):
         self.assertEqual(jd(os.path.join(conf, "projects", "alpha.json"))["models"]["run_options"], {"local": {"fakecx": ["image_generation"]}})
 
     def test_the_archive_cannot_add_the_digest_of_an_approved_option(self):
-        # models.run_options.declared.RUNTIME.OPTION is the digest of the declaration the owner approved: an archive may keep it or drop an entry, never add or change one
+        # the digest of the declaration the owner approved: an archive never adds or changes one
         src = os.path.join(self.conf, "projects", "alpha.json")
         doc = jd(src)
         d1, d2 = "a" * 64, "b" * 64
@@ -564,20 +558,19 @@ class Import(Env):
         stored = os.path.join(conf, "projects", "alpha.json")
         own = {"project": "alpha", "models": {"provider": "claude-code", "run_options": {"local": {"fakecx": ["image_generation"]}, "declared": {"fakecx": {"image_generation": d2}}}},
                "memory": {"memory_store": "memstore_A", "reference_store": "memstore_B"}}
-        # another digest stored: the stored one stays, whatever the archive says
+        # the stored one stays, whatever the archive says
         self.write(stored, json.dumps(own))
         r = self.run_import(a, ["config", "alpha", "2", "y"], env=t)
         self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
         self.assertEqual(jd(stored)["models"]["run_options"], own["models"]["run_options"])
         self.assertIn("models.run_options", r.stderr)
-        # the same digest needs no note
         own["models"]["run_options"]["declared"]["fakecx"]["image_generation"] = d1
         self.write(stored, json.dumps(own))
         r = self.run_import(a, ["config", "alpha", "2", "y"], env=t)
         self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
         self.assertNotIn("would add or change", r.stderr)
         self.assertEqual(jd(stored)["models"]["run_options"], own["models"]["run_options"])
-        # an archive that dropped an option of a runtime (and its digest) only narrows what is stored
+        # an archive that dropped an option (and its digest) only narrows what is stored
         own["models"]["run_options"] = {"local": {"fakecx": ["image_generation", "other_option"]}, "declared": {"fakecx": {"image_generation": d1, "other_option": d2}}}
         self.write(stored, json.dumps(own))
         r = self.run_import(a, ["config", "alpha", "2", "y"], env=t)
@@ -586,7 +579,7 @@ class Import(Env):
         self.assertEqual(jd(stored)["models"]["run_options"], doc["models"]["run_options"])
 
     def test_the_archive_cannot_set_the_answers_a_member_may_not_set(self):
-        # ci.not_gates, methodology_accepted, review.reject_trailers, backlog.archive and backlog.section are refused to a member by the guard; an archive is untrusted data too
+        # what a member's project set is refused, an archive cannot change either
         src = os.path.join(self.conf, "projects", "alpha.json")
         doc = jd(src)
         accepted = [{"gap": "file: X", "reason": "r", "date": "2026-01-01"}]
@@ -595,7 +588,7 @@ class Import(Env):
         self.write(src, json.dumps(doc))
         a = self.export()
         t, conf, state, fake = self.target()
-        # a machine that stores none: those keys are left out, the rest of the answers comes in
+        # a machine that stores none
         r = self.run_import(a, ["config", "alpha", "2", "y"], env=t)
         self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
         got = jd(os.path.join(conf, "projects", "alpha.json"))
@@ -606,7 +599,7 @@ class Import(Env):
         for k in ("ci.not_gates", "methodology_accepted", "review.reject_trailers", "backlog.archive", "backlog.section"):
             self.assertIn(k, r.stderr)
         self.assertEqual(got["repo"], {"path": "/x/alpha"})
-        # a machine that stores its own: they stay, the archive's are not added (a list may lose entries, as here methodology_accepted, none gains one)
+        # a list may lose entries, none gains one
         own = {"project": "alpha", "ci": {"not_gates": ["publish", "other"]}, "methodology_accepted": accepted + [{"gap": "file: Y", "reason": "r", "date": "2026-01-02"}],
                "review": {"reject_trailers": ["Reviewed-by"]}, "backlog": {"archive": "mine", "section": "Mine"}}
         self.write(os.path.join(conf, "projects", "alpha.json"), json.dumps(own))
@@ -614,10 +607,9 @@ class Import(Env):
         self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
         got = jd(os.path.join(conf, "projects", "alpha.json"))
         self.assertEqual(got["ci"], own["ci"])
-        self.assertEqual(got["methodology_accepted"], accepted)               # only drops an entry of the stored list
+        self.assertEqual(got["methodology_accepted"], accepted)
         self.assertEqual(got["review"]["reject_trailers"], ["Reviewed-by"])
         self.assertEqual((got["backlog"]["archive"], got["backlog"]["section"]), ("mine", "Mine"))
-        # the same values as stored need no note, and narrowing is allowed
         doc.update({"ci": {"not_gates": ["publish"]}, "methodology_accepted": accepted[:0], "review": {"reject_trailers": ["Reviewed-by"]}, "backlog": {"archive": "mine"}})
         self.write(src, json.dumps(doc))
         a2 = self.export("b.tar.gz")
@@ -629,8 +621,7 @@ class Import(Env):
         self.assertEqual(got["backlog"], {"archive": "mine"})
 
     def test_the_archive_cannot_weaken_the_attribution_rule(self):
-        # review.trailer_policy reject and the answers it is read with (lib/gated_answers.py TRAILER_ANSWERS): weakening the rule while it is on takes a plan token
-        # and the owner's words in project set, so an archive leaves them as stored; a machine whose rule is off takes the archive's
+        # while the stored rule is on an archive leaves it as it is; a machine whose rule is off takes the archive's
         src = os.path.join(self.conf, "projects", "alpha.json")
         base = jd(src)
         t, conf, state, fake = self.target()
@@ -657,7 +648,7 @@ class Import(Env):
         self.assertEqual(got["repo"], {"path": "/x/alpha", "long_lived": ["master", "develop"]})
         self.assertNotIn("upstream", got)
         self.assertIn("would change review.trailer_policy, review.reject_trailers, repo.long_lived, upstream, " + note, err)
-        # an archive that lacks them drops none, and one that names another list does not change it, longer or shorter
+        # an archive that lacks the answers drops none, and one with another list changes none
         got, err = imported({}, {"review": on}, "b.tar.gz")
         self.assertEqual(got["review"], on)
         self.assertIn("would change review.trailer_policy, review.reject_trailers, " + note, err)
@@ -665,11 +656,11 @@ class Import(Env):
             got, err = imported({"review": {"trailer_policy": "reject", "reject_trailers": keys}}, {"review": on}, "c%d.tar.gz" % n)
             self.assertEqual(got["review"], on)
             self.assertIn("would change review.reject_trailers, " + note, err)
-        # what does not weaken the rule comes in: fewer long-lived branches, and an upstream line that is one of those the rule does not read already
+        # what does not weaken the rule comes in
         got, err = imported({"review": on, "repo": {"long_lived": ["master"]}, "upstream": {"remote": "up", "branch": "main", "into": "develop"}}, {"review": on}, "d.tar.gz")
         self.assertEqual((got["repo"]["long_lived"], got["upstream"]["into"]), (["master"], "develop"))
         self.assertNotIn("attribution rule", err)
-        # the rule off here, or nothing stored: the archive's rule, branches and upstream are taken; its list is a lead's answer, held as before
+        # the rule off here, or nothing stored: only the list of rejected trailers is held
         for n, mine in enumerate((None, {"review": {"trailer_policy": "none"}})):
             got, err = imported(dict(wide, review=on), mine, "e%d.tar.gz" % n)
             self.assertEqual((got["review"], got["repo"], got["upstream"]), ({"trailer_policy": "reject"}, wide["repo"], wide["upstream"]))
@@ -677,8 +668,7 @@ class Import(Env):
             self.assertIn("would add or change review.reject_trailers, which are the lead's own answers", err)
 
     def test_the_archive_cannot_plant_a_reads_acknowledgement(self):
-        # models.reads_ack.local.RUNTIME is the owner's acknowledgement that a runtime's sandbox does not confine reads: only qargi provider accept --reads
-        # and provider enable --runtime store it (lib/gated_answers.py, a plan token and words that carry the phrase); an archive is untrusted data
+        # the owner's acknowledgement, which only words with the phrase store
         rec = {"by": "someone", "at": "2026-01-01T00:00:00Z"}
         src = os.path.join(self.conf, "projects", "alpha.json")
         doc = jd(src)
@@ -688,7 +678,7 @@ class Import(Env):
         t, conf, state, fake = self.target()
         stored = os.path.join(conf, "projects", "alpha.json")
         base = {"project": "alpha", "memory": {"memory_store": "memstore_A", "reference_store": "memstore_B"}}
-        # a machine that stores none: the acknowledgement is left out, the rest of the answers comes in, and a note names the verbs that store it
+        # a machine that stores none
         self.write(stored, json.dumps(base))
         r = self.run_import(a, ["config", "alpha", "2", "y"], env=t)
         self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
@@ -696,14 +686,12 @@ class Import(Env):
         self.assertEqual(got["models"], {"provider": "claude-code"})
         self.assertIn("would add or change models.reads_ack, which only qargi provider enable|disable|accept store", r.stderr)
         self.assertEqual(got["repo"], {"path": "/x/alpha"})
-        # a machine that stores another record for the runtime, or one for another runtime only: the stored value stays, none is added
         for own in ({"codex": {"by": "owner", "at": "2026-02-02T00:00:00Z"}}, {"other": rec}):
             self.write(stored, json.dumps(dict(base, models={"provider": "claude-code", "reads_ack": {"local": own}})))
             r = self.run_import(a, ["config", "alpha", "2", "y"], env=t)
             self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
             self.assertEqual(jd(stored)["models"]["reads_ack"], {"local": own}, own)
             self.assertIn("would add or change models.reads_ack", r.stderr, own)
-        # a machine that stores the same record: nothing to hold back, no note
         self.write(stored, json.dumps(dict(base, models={"provider": "claude-code", "reads_ack": {"local": {"codex": rec, "other": rec}}})))
         r = self.run_import(a, ["config", "alpha", "2", "y"], env=t)
         self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
@@ -711,8 +699,7 @@ class Import(Env):
         self.assertEqual(jd(stored)["models"]["reads_ack"], {"local": {"codex": rec}}, "dropping an acknowledgement only narrows")
 
     def test_the_archive_cannot_add_change_or_drop_a_pinned_program(self):
-        # models.runtime_exec.local.RUNTIME is the program (and script) the owner pinned for a runtime's members: only qargi provider accept --executable
-        # stores it and --clear removes it (a plan token and an approval). It is compared whole: dropping it sends the launch back to PATH, which is wider
+        # compared whole: dropping the pin sends the launch back to PATH, which is wider
         rec = {"program": "/opt/client/bin/codex", "sha256": "a" * 64, "by": "someone", "at": "2026-01-01T00:00:00Z"}
         own = {"program": "/usr/lib/client/codex", "sha256": "b" * 64, "script": {"path": "/usr/lib/client/run.js", "sha256": "c" * 64},
                "by": "owner", "at": "2026-02-02T00:00:00Z"}
@@ -725,7 +712,7 @@ class Import(Env):
         stored = os.path.join(conf, "projects", "alpha.json")
         base = {"project": "alpha", "memory": {"memory_store": "memstore_A", "reference_store": "memstore_B"}}
         note = "the programs the owner pinned for the members of a runtime, which only qargi provider accept NAME --surface local --executable PATH or --clear changes"
-        # a machine that stores none: the pin is left out, the rest of the answers comes in, and a note names the verb that stores it
+        # a machine that stores none
         self.write(stored, json.dumps(base))
         r = self.run_import(a, ["config", "alpha", "2", "y"], env=t)
         self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
@@ -733,14 +720,12 @@ class Import(Env):
         self.assertEqual(got["models"], {"provider": "claude-code"})
         self.assertIn("would add, change or remove models.runtime_exec, " + note, r.stderr)
         self.assertEqual(got["repo"], {"path": "/x/alpha"})
-        # a machine that pins another program for the runtime, or one for another runtime, or that pins one and a second: the stored value stays
         for held in ({"codex": own}, {"other": rec}, {"codex": rec, "other": own}):
             self.write(stored, json.dumps(dict(base, models={"provider": "claude-code", "runtime_exec": {"local": held}})))
             r = self.run_import(a, ["config", "alpha", "2", "y"], env=t)
             self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
             self.assertEqual(jd(stored)["models"]["runtime_exec"], {"local": held}, held)
             self.assertIn("would add, change or remove models.runtime_exec", r.stderr, held)
-        # a machine that stores the same pin: nothing to hold back, no note
         self.write(stored, json.dumps(dict(base, models={"provider": "claude-code", "runtime_exec": {"local": {"codex": rec}}})))
         r = self.run_import(a, ["config", "alpha", "2", "y"], env=t)
         self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
@@ -762,7 +747,6 @@ class Import(Env):
             self.assertIn("would add, change or remove models.runtime_exec, " + note, r.stderr, models)
 
     def test_the_archive_cannot_turn_member_skills_on(self):
-        # packs.member_skills is stored only by qargi packs member-skills (lib/gated_answers.py, a plan token and an approval); project set refuses it
         src = os.path.join(self.conf, "projects", "alpha.json")
         doc = jd(src)
         doc["packs"] = {"none": True, "member_skills": True}
@@ -770,7 +754,7 @@ class Import(Env):
         a = self.export()
         t, conf, state, fake = self.target()
         stored = os.path.join(conf, "projects", "alpha.json")
-        # a machine that stores none, or stores it off: it stays as stored, the rest of the answers (packs.none too) comes in, and a note names the verb
+        # none stored, or stored off: it stays so, and packs.none comes in
         for own in (None, False):
             base = {"project": "alpha", "memory": {"memory_store": "memstore_A", "reference_store": "memstore_B"}}
             if own is not None:
@@ -782,13 +766,12 @@ class Import(Env):
             self.assertEqual(got["packs"], {"none": True} if own is None else {"none": True, "member_skills": False}, own)
             self.assertIn("would add or change packs.member_skills, which only qargi packs member-skills PROJECT --enable|--disable stores", r.stderr)
             self.assertEqual(got["repo"], {"path": "/x/alpha"})
-        # a machine that stores it on: the same value needs no note
         self.write(stored, json.dumps({"project": "alpha", "packs": {"member_skills": True}}))
         r = self.run_import(a, ["config", "alpha", "2", "y"], env=t)
         self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
         self.assertNotIn("would add or change", r.stderr)
         self.assertIs(jd(stored)["packs"]["member_skills"], True)
-        # turning it off only narrows: an archive that holds it off comes in as it is, with no note
+        # turning it off only narrows
         doc["packs"] = {"member_skills": False}
         self.write(src, json.dumps(doc))
         r = self.run_import(self.export("b.tar.gz"), ["config", "alpha", "2", "y"], env=t)
@@ -797,8 +780,7 @@ class Import(Env):
         self.assertIs(jd(stored)["packs"]["member_skills"], False)
 
     def test_the_archive_cannot_change_or_remove_the_owner_answers(self):
-        # owner, grants and release.tag_sign take a plan token and the owner's words in project set and unset (lib/gated_answers.py OWNER_ANSWERS): an archive
-        # neither adds, changes nor removes them, and an absent or false release.tag_sign (an unsigned release tag) is no narrowing it may bring
+        # an absent or false release.tag_sign is no narrowing: it means unsigned release tags
         src = os.path.join(self.conf, "projects", "alpha.json")
         base = jd(src)
         t, conf, state, fake = self.target()
@@ -816,39 +798,36 @@ class Import(Env):
             self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
             return jd(stored), r.stderr
 
-        cases = (   # what the archive holds, and the keys the note names
+        cases = (  # what the archive holds, and the keys the note names
             ({"owner": {"principal": "someone@example.org", "application": "ssh:example-other"}, "grants": {"enabled": False},
-              "release": {"tag_sign": False, "finish_check": ["make", "check"]}}, "owner, grants, release.tag_sign"),        # each changed
-            ({"release": {"finish_check": ["make", "check"]}}, "owner, grants, release.tag_sign"),                          # each removed
+              "release": {"tag_sign": False, "finish_check": ["make", "check"]}}, "owner, grants, release.tag_sign"),  # each changed
+            ({"release": {"finish_check": ["make", "check"]}}, "owner, grants, release.tag_sign"),  # each removed
             ({"owner": held["owner"], "grants": held["grants"], "release": {"tag_sign": 1, "finish_check": ["make", "check"]}}, "release.tag_sign"),  # 1 is not true
             ({"owner": held["owner"], "grants": dict(held["grants"], epoch=0), "release": {"tag_sign": True, "finish_check": ["make", "check"]}}, "grants"))
         for i, (theirs, keys) in enumerate(cases):
             got, err = imported(dict(base, **theirs), "c%d.tar.gz" % i)
             self.assertEqual({k: got.get(k) for k in ("owner", "grants")}, held, theirs)
-            self.assertEqual(got["release"], {"tag_sign": True, "finish_check": ["make", "check"]}, theirs)    # the rest of release comes in
+            self.assertEqual(got["release"], {"tag_sign": True, "finish_check": ["make", "check"]}, theirs)  # the rest of release comes in
             self.assertIn("would add, change or remove %s, %s" % (keys, note), err)
             self.assertEqual(got["repo"], {"path": "/x/alpha"})
-        # an archive with no release object at all: release.tag_sign is kept in an object of its own
+        # kept in an object of its own
         got, err = imported(dict(base, **held), "d.tar.gz")
         self.assertEqual(got["release"], {"tag_sign": True})
         self.assertIn("would add, change or remove release.tag_sign, " + note, err)
-        # a machine that stores none: the archive's owner answers are left out, the rest comes in
+        # a machine that stores none
         own = {"project": "alpha", "memory": {"memory_store": "memstore_A", "reference_store": "memstore_B"}}
         got, err = imported(dict(base, **cases[0][0]), "e.tar.gz")
         self.assertNotIn("owner", got)
         self.assertNotIn("grants", got)
         self.assertEqual(got["release"], {"finish_check": ["make", "check"]})
         self.assertIn("would add, change or remove owner, grants, release.tag_sign, " + note, err)
-        # the same answers as stored need no note
         own = dict(own, release={"tag_sign": True}, **held)
         got, err = imported(dict(base, release={"tag_sign": True}, **held), "f.tar.gz")
         self.assertNotIn("would add", err)
         self.assertEqual({k: got[k] for k in ("owner", "grants", "release")}, {k: own[k] for k in ("owner", "grants", "release")})
 
     def test_the_archive_cannot_add_change_or_drop_the_push_answers(self):
-        # lead.push (local, cloud, branch_pattern, merge, release, and the credential file and vault of the cloud grant), branches.push_features and
-        # branches.push_develop say what is pushed to origin without the owner being asked: only project set and unset change them, a widening with a plan
-        # token and the owner's words (lib/gated_answers.py PUSH_ANSWERS). An archive neither brings a grant nor drops one: an absent push_develop is true
+        # what is pushed to origin without the owner being asked: an archive neither widens nor removes a grant
         src = os.path.join(self.conf, "projects", "alpha.json")
         base = jd(src)
         t, conf, state, fake = self.target()
@@ -863,31 +842,30 @@ class Import(Env):
             r = self.run_import(self.export(name), ["config", "alpha", "2", "y"], env=t)
             self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
             got = jd(stored)
-            self.assertEqual(got["repo"], {"path": "/x/alpha"})       # the rest of the answers comes in
+            self.assertEqual(got["repo"], {"path": "/x/alpha"})
             return got, r.stderr
 
         wide = {"lead": {"model": "m1", "push": grant}, "branches": {"push_features": "always", "delete_merged": "local"}}
-        # a machine that stores none: no grant is taken, the other lead and branches answers come in
+        # no grant is taken, the other lead and branches answers come in
         got, err = imported(wide, {}, "a.tar.gz")
         self.assertEqual((got["lead"], got["branches"]), ({"model": "m1"}, {"delete_merged": "local"}))
         self.assertIn("would add, change or remove lead.push, branches.push_features, " + note, err)
         self.assertNotIn("the lead's own answers", err)
-        # a machine that stores push_develop false and a narrower grant: both stay, also where the archive holds them wider or lacks them
+        # both stay, also where the archive holds them wider or lacks them
         own = {"lead": {"push": {"local": False}}, "branches": {"push_develop": False}}
         got, err = imported(wide, own, "b.tar.gz")
         self.assertEqual((got["lead"], got["branches"]), ({"model": "m1", "push": {"local": False}}, {"delete_merged": "local", "push_develop": False}))
         self.assertIn("would add, change or remove lead.push, branches.push_features, branches.push_develop, " + note, err)
-        got, err = imported({}, own, "c.tar.gz")                    # no lead and no branches object in the archive at all
+        got, err = imported({}, own, "c.tar.gz")
         self.assertEqual((got["lead"], got["branches"]), (own["lead"], own["branches"]))
         self.assertIn("would add, change or remove lead.push, branches.push_develop, " + note, err)
-        # a machine that stores the grant: an archive without it removes nothing; the same push answers as stored need no note
         got, err = imported({"lead": {"model": "m2"}}, {"lead": {"push": grant}}, "d.tar.gz")
         self.assertEqual(got["lead"], {"model": "m2", "push": grant})
         self.assertIn("would add, change or remove lead.push, " + note, err)
         got, err = imported(wide, {"lead": {"push": grant}, "branches": {"push_features": "always"}}, "e.tar.gz")
         self.assertEqual((got["lead"], got["branches"]), (wide["lead"], wide["branches"]))
         self.assertNotIn("the push answers", err)
-        # the set-up answer branches.develop_deploys: no archive brings a no, and none takes the yes of this machine away
+        # no archive brings a no, and none takes the yes of this machine away
         got, err = imported({"branches": {"develop_deploys": False}}, {}, "f.tar.gz")
         self.assertEqual(got.get("branches", {}), {})
         self.assertIn("would add, change or remove branches.develop_deploys, " + note, err)
@@ -917,7 +895,6 @@ class Import(Env):
                     (self.assertNotIn if sent == here else self.assertIn)(note, r.stderr)
 
     def test_the_archive_cannot_change_the_checks_of_a_project_stored_here(self):
-        # test_command, gates and release.test_command are what a pass of the whole suite means: only project set and unset change them, with a plan token and the owner's words
         src = os.path.join(self.conf, "projects", "alpha.json")
         base = jd(src)
         t, conf, state, fake = self.target()
@@ -940,22 +917,22 @@ class Import(Env):
             return jd(stored), r.stderr
 
         own = {"test_command": "make check", "gates": gate * 1 + [dict(gate[0], name="unit")], "release": {"test_command": "make all"}, "task_check": {"sandbox": "default"}}
-        got, err = imported(theirs, own, "a.tar.gz")                     # each changed
+        got, err = imported(theirs, own, "a.tar.gz")
         self.assertEqual(read(got), read(own))
         self.assertEqual((got["lint_command"], got["release"]["after_steps"]), ("make lint", ["publish"]))
         self.assertIn("would add, change or remove test_command, gates, release.test_command, task_check, " + note, err)
-        got, err = imported({}, own, "b.tar.gz")                         # each absent in the archive
+        got, err = imported({}, own, "b.tar.gz")
         self.assertEqual(read(got), read(own))
-        got, err = imported(theirs, {}, "c.tar.gz")                      # none stored in a project that is stored: none is added
+        got, err = imported(theirs, {}, "c.tar.gz")  # none stored in a project that is stored: none is added
         self.assertEqual(read(got), (None, None, None, None))
         got, err = imported(own, own, "d.tar.gz")
         self.assertNotIn(note, err)
-        got, err = imported(theirs, None, "e.tar.gz")                    # a project not stored here: its first set-up
+        got, err = imported(theirs, None, "e.tar.gz")  # a project not stored here: its first set-up
         self.assertEqual(read(got), read(theirs))
         self.assertNotIn(note, err)
 
     def test_the_archive_cannot_set_the_render_answers(self):
-        # render.owner is the key whose envelopes authorize spend and render.broker the command the lead's render gate runs: an archive never adds or changes them
+        # the key whose envelopes authorize spend, and the command the lead's render gate runs
         keys = jd(os.path.join(ROOT, "tests", "fixtures", "render-broker", "vectors", "common", "keys.json"))
         sigs = jd(os.path.join(ROOT, "tests", "fixtures", "render-broker", "vectors", "common", "signatures.json"))
         owner = {"principal": sigs["owner_pin"]["principal"], "fingerprint": sigs["owner_pin"]["key_id"]}
@@ -970,21 +947,19 @@ class Import(Env):
         self.write(src, json.dumps(doc))
         a = self.export()
         t, conf, state, fake = self.target()
-        # a machine that stores none: the render answers are left out, the rest of the answers comes in, and a note names the key
+        # a machine that stores none
         r = self.run_import(a, ["config", "alpha", "2", "y"], env=t)
         self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
         got = jd(os.path.join(conf, "projects", "alpha.json"))
         self.assertNotIn("render", got)
         self.assertIn("render", r.stderr)
         self.assertEqual(got["repo"], {"path": "/x/alpha"})
-        # a machine that stores its own: they stay as stored, whatever the archive says
         own = {"project": "alpha", "render": {"owner": owner, "broker": {"key": line, "command": ["/usr/local/bin/render-client"], "timeout_seconds": 30}}}
         self.write(os.path.join(conf, "projects", "alpha.json"), json.dumps(own))
         r = self.run_import(a, ["config", "alpha", "2", "y"], env=t)
         self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
         self.assertEqual(jd(os.path.join(conf, "projects", "alpha.json"))["render"], own["render"])
         self.assertIn("would add or change", r.stderr)
-        # the same answers as stored need no note
         doc["render"] = own["render"]
         self.write(src, json.dumps(doc))
         r = self.run_import(self.export("b.tar.gz"), ["config", "alpha", "2", "y"], env=t)
@@ -999,7 +974,7 @@ class Import(Env):
         self.put_store(fake, "memstore_A", {"/stale.md": "stale", "/README.md": "other"})
         r = self.run_import(a, ["config,memories", "alpha", "3", "3", "no", "y"], env=t)
         self.assertNotEqual(r.returncode, 0)
-        self.assertIn("alpha-old", jd(os.path.join(conf, "instances.json")))   # nothing removed
+        self.assertIn("alpha-old", jd(os.path.join(conf, "instances.json")))
         self.assertIn("/stale.md", self.store_notes_at(fake, "memstore_A"))
         r = self.run_import(a, ["config,memories", "alpha", "3", "3", "replace", "y"], env=t)
         self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
@@ -1010,6 +985,17 @@ class Import(Env):
         self.assertEqual(notes["/README.md"], "memory readme")
         backups = "".join(rd(os.path.join(dp, f)) for dp, _, fs in os.walk(os.path.join(state, "backups")) for f in fs)
         self.assertIn("stale", backups)
+
+    def test_a_store_that_cannot_be_listed_is_not_an_empty_one(self):
+        a = self.export()
+        t, _, _, fake = self.target()
+        self.put_store(fake, "memstore_A", {"/README.md": "other"})
+        self.write(os.path.join(fake, "list-fails"), "")
+        r = self.run_import(a, ["memories", "alpha", "", "y"], env=t)
+        self.assertEqual(r.returncode, 1, r.stderr + r.stdout)
+        self.assertIn("could not read the store memstore_A", r.stderr)
+        self.assertNotIn(" create ", rd(os.path.join(fake, "ant.log")))
+        self.assertEqual(self.store_notes_at(fake, "memstore_A"), {"/README.md": "other"})
 
     def test_password_is_asked_for_and_retried(self):
         self.write(os.path.join(self.t, "pw"), "s3cret\n")
@@ -1061,8 +1047,7 @@ ID_A, ID_B, ID_C = "00112233445566778899aabbccddeeff", "ffeeddccbbaa998877665544
 
 
 class ProjectId(Env):
-    """The project id (qargi project id NAME) is made once and no route changes it: an import keeps the stored id in every mode, keeps the archive's id
-    where none is stored, and refuses an id that another stored project holds."""
+    """An import keeps the stored id in every mode, takes the archive's where none is stored, and refuses one that another project holds."""
 
     def setUp(self):
         super().setUp()
@@ -1079,7 +1064,7 @@ class ProjectId(Env):
 
     def machine(self, stored=None, others=()):
         """A fresh machine whose alpha is stored with the id `stored` (none: stored without one); `others` are (name, id) of other stored projects."""
-        for d in ("c2", "s2", "fake2"):      # a test asks for several machines one after the other
+        for d in ("c2", "s2", "fake2"):  # a test asks for several machines one after the other
             shutil.rmtree(os.path.join(self.t, d), ignore_errors=True)
         t, conf, state, fake = self.fresh_target()
         self.put_store(fake, "memstore_A", {})
@@ -1090,7 +1075,7 @@ class ProjectId(Env):
         return t, conf
 
     def run_import(self, archive, env, mode="overwrite", extra=()):
-        # config only, project alpha: the refusals come before the plan, so the mode is only asked of an import that goes on
+        # the refusals come before the plan, so the mode is only asked of an import that goes on
         return self.qargi(["import", archive, "--only", "config", "--project", "alpha", "--mode", mode] + list(extra), answers=["y"], env=env)
 
     def test_an_archive_with_another_id_is_refused_in_every_mode_and_nothing_changes(self):
@@ -1198,11 +1183,11 @@ class ProjectId(Env):
                 self.assertNotIn("id", jd(os.path.join(conf, "projects", "alpha.json")))
 
     def test_the_apply_looks_again_under_the_lock_and_waits_for_it(self):
-        # a project id made on the machine after the archive was read, while the apply waits for the lock of the answers, is the stored one
+        # an id made after the archive was read, while the apply waits for the lock, is the stored one
         a = self.export()
         t, conf = self.machine(stored=None)
         lock = os.path.join(conf, "projects", ".alpha.lock")
-        held = os.open(lock, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)       # the test holds the lock of the answers itself, as project id does
+        held = os.open(lock, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)  # the test holds the lock itself, as project id does
         fcntl.flock(held, fcntl.LOCK_EX)
         try:
             proc = subprocess.Popen([BIN, "import", a, "--only", "config", "--project", "alpha", "--mode", "overwrite"],
@@ -1211,7 +1196,7 @@ class ProjectId(Env):
             self.write(os.path.join(self.t, "in"), "y\n")
             open(os.path.join(self.t, "out"), "w").close()
             self.assertTrue(hermetic.wait_lock_waiters(lock, 1, [proc]), "the import waits for the lock of the answers")
-            self.set_id(conf, "alpha", ID_B)       # made while the import waits, under the lock the test holds
+            self.set_id(conf, "alpha", ID_B)
         finally:
             os.close(held)
         out, err = proc.communicate(timeout=30)
@@ -1220,13 +1205,13 @@ class ProjectId(Env):
         self.assertEqual(jd(os.path.join(conf, "projects", "alpha.json"))["id"], ID_B)
 
     def hold(self, path):
-        """The test holds the lock file at path itself (made if need be), as the lock of another writer; the descriptor, which closes the hold."""
+        """Returns the descriptor, which closes the hold."""
         fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
         fcntl.flock(fd, fcntl.LOCK_EX)
         return fd
 
     def start_import(self, archive, t, project, tag):
-        """An import of config of one project, confirmed in advance, running in the background with its own scripted terminal."""
+        """Runs in the background with its own scripted terminal."""
         tin, tout = os.path.join(self.t, "in-" + tag), os.path.join(self.t, "out-" + tag)
         self.write(tin, "y\n")
         open(tout, "w").close()
@@ -1235,7 +1220,7 @@ class ProjectId(Env):
                                 env=dict(self.env, **t, QARGI_TTY_IN=tin, QARGI_TTY_OUT=tout))
 
     def test_two_imports_of_one_id_under_two_names_never_both_store_it(self):
-        # neither name is stored, so each import's check finds no holder: only a lock that covers both names keeps the second from storing the id too
+        # neither name is stored, so each import's check finds no holder: only a lock that covers both keeps the second from storing the id too
         a1 = self.export("one.tar.gz", extra=["--project", "alpha"])
         self.set_id(self.conf, "beta", ID_A)
         a2 = self.export("two.tar.gz", extra=["--project", "beta"])
@@ -1258,7 +1243,7 @@ class ProjectId(Env):
             stored = {n: jd(os.path.join(conf, "projects", n + ".json")).get("id") for n in ("alpha", "beta") if os.path.exists(os.path.join(conf, "projects", n + ".json"))}
             self.assertEqual(list(stored.values()), [ID_A], "one stored project holds the id, the other was not stored: %r" % stored)
         finally:
-            for p in procs:         # a failed assertion or a timeout leaves the imports running or unreaped: end them, reap them, close their pipes
+            for p in procs:  # a failed assertion or a timeout leaves the imports running: end them, reap them, close their pipes
                 if p.poll() is None:
                     p.kill()
                 p.wait()
@@ -1267,8 +1252,7 @@ class ProjectId(Env):
                         f.close()
 
     def test_an_import_planned_before_a_removal_does_not_bring_the_old_id_back(self):
-        # the plan was made while alpha was stored with an id (the archive's file has none, so the check wrote the stored one into its copy); alpha is removed while
-        # the apply waits for the lock of its answers: the archive's own bytes are checked again, so alpha comes back as the archive has it, without an id
+        # alpha is removed while the apply waits: the archive's own bytes are checked again, not the copy that the first check wrote the stored id into
         self.set_id(self.conf, "alpha", None)
         a = self.export()
         t, conf = self.machine(stored=ID_B)
@@ -1279,7 +1263,7 @@ class ProjectId(Env):
         try:
             procs = [self.start_import(a, t, "alpha", "one")]
             self.assertTrue(hermetic.wait_lock_waiters(lock, 1, procs), "the import waits for the lock of the answers")
-            os.remove(path)        # project remove, under the lock the test holds
+            os.remove(path)
         finally:
             os.close(held)
         out, err = procs[0].communicate(timeout=60)
@@ -1289,9 +1273,8 @@ class ProjectId(Env):
         self.assertEqual(got["repo"], {"path": "/x/alpha"}, "the archive's answers came in")
 
     def test_a_gated_answer_changed_after_the_plan_refuses_the_import(self):
-        # the plan was made while this machine stored the gated answer as the archive holds it (nothing to hold back); packs member-skills alpha --disable,
-        # or provider disable, stores it off while the apply waits for the lock of the answers: the gate runs again under the lock, and since what it would
-        # write is no longer what the plan used, the import is refused with nothing written. Run again, it plans with the stored value and holds the key
+        # the gated answer is stored off while the apply waits: the gate runs again under the lock and stops the import, which was confirmed against the
+        # older value
         for key, on, off in (("packs.member_skills", True, False), ("models.extensions", ["ext-a"], [])):
             outer, inner = key.split(".")
             src = os.path.join(self.conf, "projects", "alpha.json")
@@ -1311,7 +1294,7 @@ class ProjectId(Env):
                 procs = [self.start_import(a, t, "alpha", key)]
                 self.assertTrue(hermetic.wait_lock_waiters(lock, 1, procs), "the import waits for the lock of the answers")
                 mine[outer] = {inner: off}
-                self.write(path, json.dumps(mine))       # the verb of the key, under the lock the test holds
+                self.write(path, json.dumps(mine))
             finally:
                 os.close(held)
             out, err = procs[0].communicate(timeout=60)
@@ -1321,7 +1304,7 @@ class ProjectId(Env):
             self.assertIn("run the import again", err)
             self.assertEqual(jd(path), mine, key + ": nothing was written")
             self.assertFalse(os.path.isdir(os.path.join(t["QARGI_STATE"], "backups")), key + ": the apply did not start")
-            # run again: the plan sees the stored value, the gate holds the key and the rest of the answers comes in
+            # run again: the plan sees the stored value, the gate holds the key and the rest comes in
             r = self.run_import(a, t)
             self.assertEqual(r.returncode, 0, key + r.stdout + r.stderr)
             self.assertIn("would add or change " + key, r.stderr)
@@ -1336,7 +1319,7 @@ class ProjectId(Env):
 
 
 class RoundTrip(Env):
-    """What export writes, import must accept: a library with a skill pack and a tool pack moves to a fresh home as it is."""
+    """What export writes, import must accept."""
 
     LIB = {
         "packs/skills/example-skill/SKILL.md": "# example skill\n",
@@ -1444,9 +1427,8 @@ class RoundTrip(Env):
         self.assertEqual(os.stat(script).st_mode & 0o777, 0o700)
 
     def test_an_imported_pack_origin_is_marked_restored_and_contacted_by_nothing(self):
-        """A pack record that comes back through import keeps its origin as written, marked restored (spec 3.1), and loses its approval; the same
-        archive again is no change. Approved here (seal), update refuses it with origin-unconfirmed and outdated calls it restored, before
-        anything is fetched."""
+        """An imported record keeps its origin marked restored and loses its approval; update asks nothing of such an origin until the owner sets
+        one."""
         skill = os.path.join(self.conf, "packs/skills/example-skill")
         self.write(os.path.join(skill, "SKILL.md"), "---\nname: example-skill\ndescription: Use when testing an archive.\n---\n\n# example skill\n")
         origin = {"type": "git", "url": "https://forge.example/acme/skills.git", "ref": "main", "ref_kind": "branch", "commit": "c" * 40,
@@ -1478,7 +1460,7 @@ class RoundTrip(Env):
         self.assertIn("[origin-unconfirmed] skill update: the origin of pack example-skill is restored", r.stderr + r.stdout)
 
     def seal(self, kind, name, env):
-        """KIND seal NAME on the machine of ENV: the plan, then its token with the owner's words. Returns the output of the apply."""
+        """The plan, then its token with the owner's words. Returns the output of the apply."""
         r = self.qargi([kind, "seal", name], env=env)
         self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
         token = re.search(r"plan token: ([0-9a-f]{12})", r.stdout).group(1)
@@ -1487,13 +1469,12 @@ class RoundTrip(Env):
         return r
 
     def snapshot(self, kind, name, conf, state):
-        """The verified generation provisioning, packs load and the cloud render deliver a pack from (lib/packs_txn.py snapshot)."""
+        """The verified generation that provisioning, packs load and the cloud render deliver."""
         return subprocess.run([sys.executable, "-I", os.path.join(ROOT, "lib", "packs_txn.py"), "snapshot", kind, name, "--packs", os.path.join(conf, "packs"),
                                "--state", state, "--conf", conf, "--verb", "packs render"], capture_output=True, text=True, env=dict(self.env, QARGI_CONF=conf, QARGI_STATE=state),
                               cwd=self.t)
 
     def approved_pack(self, conf, kind, name):
-        """A skill (a directory) or a tool (a file) in the library of CONF with a record that approves its content; returns the record."""
         if kind == "skill":
             p = os.path.join(conf, "packs/skills", name)
             self.write(os.path.join(p, "SKILL.md"), "---\nname: %s\ndescription: Use when testing what an import approves.\n---\n\n# %s\n" % (name, name))
@@ -1511,13 +1492,12 @@ class RoundTrip(Env):
         return rec
 
     def test_an_imported_skill_or_tool_is_unapproved_until_the_owner_seals_it_here(self):
-        """The approval a skill or tool record carries in an archive was made elsewhere: import takes it out, so check and provisioning refuse the
-        pack (library-unapproved) on the target until a seal there, with its plan token and the owner's words, approves the content again."""
+        """The approval in an archive was made elsewhere: check and provisioning refuse the pack until a seal here."""
         for kind, name in (("skill", "carried-skill"), ("tool", "carried-tool")):
             self.approved_pack(self.conf, kind, name)
             s = self.snapshot(kind, name, self.conf, self.state)
             self.assertEqual(s.returncode, 0, s.stderr + s.stdout)
-            r = self.qargi([kind, "link", name, "--scope", "project", "--project", "alpha"])     # the links travel with the library
+            r = self.qargi([kind, "link", name, "--scope", "project", "--project", "alpha"])
             self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
         arc = os.path.join(self.t, "a.tar.gz")
         self.assertEqual(self.qargi(["export", "--only", "config", "--no-encrypt", "--out", arc]).returncode, 0)
@@ -1551,14 +1531,13 @@ class RoundTrip(Env):
             self.assertEqual(s.returncode, 0, s.stderr + s.stdout)
 
     def test_an_approval_this_machine_holds_for_the_same_content_is_kept(self):
-        """Restoring a copy of this machine's own library: a record whose approval is the one the stored record of the pack carries keeps it (the
-        content it covers was approved here), and one whose approval differs from the stored one loses it."""
+        """A copy of this machine's own library: kept where the stored record carries the same approval, withheld where it differs."""
         rec = self.approved_pack(self.conf, "skill", "own-skill")
         other = self.approved_pack(self.conf, "skill", "edited-skill")
         arc = os.path.join(self.t, "own.tar.gz")
         self.assertEqual(self.qargi(["export", "--only", "config", "--no-encrypt", "--out", arc]).returncode, 0)
         recfile = os.path.join(self.conf, "packs/skills/edited-skill/.pack.json")
-        self.write(recfile, json.dumps(dict(other, sha256="0" * 16)))     # the stored approval of edited-skill is another one now
+        self.write(recfile, json.dumps(dict(other, sha256="0" * 16)))  # the stored approval is another one now
         r = self.qargi(["import", arc, "--only", "config", "--project", "alpha", "--mode", "overwrite"], answers=["y"])
         self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
         self.assertEqual(jd(os.path.join(self.conf, "packs/skills/own-skill/.pack.json"))["sha256"], rec["sha256"])
@@ -1567,8 +1546,7 @@ class RoundTrip(Env):
         self.assertIn("1 pack(s) came without their approval", r.stdout)
 
     def test_a_pack_record_that_is_not_one_json_object_refuses_the_archive(self):
-        """The library reads a record that python's parser refuses with jq (lib/packs_check.py approved_from), so a record the import cannot read
-        could carry an approval past it: such an archive is refused whole, and nothing is written."""
+        """The library reads such a record with a second parser, so it could carry an approval past the import."""
         arc = os.path.join(self.t, "r.tar.gz")
         self.assertEqual(self.qargi(["export", "--only", "config", "--no-encrypt", "--out", arc]).returncode, 0)
         for bad in (b'{"kind": "skill", "sha256": "0123456789abcdef"} {}', b'["not", "an", "object"]', b'\xff{}'):
@@ -1582,19 +1560,16 @@ class RoundTrip(Env):
 
     @staticmethod
     def acceptance(sha, path="/x/alpha/.claude/skills/s", words="the owner read it"):
-        """A record of accepted.json as lib/packs_audit.py store writes it."""
         return {"sha256": sha, "path": path, "approved": words, "at": "2026-12-01T00:00:00Z", "resource": "skills", "provider": "claude-code"}
 
     def acceptance_of(self, conf, scope, name):
-        """lib/packs_audit.py acceptance: the stored acceptance of NAME (user, or project alpha) in the library of CONF; (exit status, output)."""
+        """(exit status, output)."""
         r = subprocess.run([sys.executable, "-I", os.path.join(ROOT, "lib", "packs_audit.py"), "acceptance", os.path.join(conf, "packs", "accepted.json"), scope, "alpha", name],
                            capture_output=True, text=True, env=dict(self.env, QARGI_CONF=conf), cwd=self.t)
         return r.returncode, r.stdout + r.stderr
 
     def test_an_imported_skill_acceptance_counts_only_when_this_machine_holds_it(self):
-        """accepted.json holds the owner's acceptances of skills qargi does not manage (qargi skill accept, a plan token and the owner's words),
-        each bound to a content hash. One in an archive was made elsewhere: import keeps only the ones this machine holds already (the same table,
-        key, resource, provider and hash), writes this machine's record for them, and counts the rest in a note."""
+        """One in an archive was made elsewhere: import keeps only what this machine holds for the same content."""
         own = self.acceptance("1" * 64, path="/here/own", words="accepted on this machine")
         carried = {"user": {"foreign-skill": self.acceptance("a" * 64), "own-skill": dict(own, path="/there/own", approved="words from elsewhere")},
                    "projects": {"alpha": {"proj-skill": self.acceptance("c" * 64), "moved-skill": self.acceptance("d" * 64)}}}
@@ -1611,18 +1586,17 @@ class RoundTrip(Env):
             r = self.qargi(["import", arc, "--only", "config", "--project", "alpha", "--mode", mode], answers=["y"], env=t)
             self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
             got = jd(os.path.join(conf, "packs/accepted.json"))
-            if mode == "merge":                 # the stored file differs: merge keeps it as it is
+            if mode == "merge":  # the stored file differs: merge keeps it as it is
                 self.assertEqual(got, mine)
                 self.assertNotIn("skill acceptance(s) of the archive were left out", r.stdout)
                 continue
-            self.assertEqual(got, {"user": {"own-skill": own}, "projects": {}}, mode)     # this machine's own record, not the archive's
+            self.assertEqual(got, {"user": {"own-skill": own}, "projects": {}}, mode)  # this machine's own record, not the archive's
             self.assertIn("3 skill acceptance(s) of the archive were left out", r.stdout, mode)
             self.assertEqual(self.acceptance_of(conf, "user", "own-skill")[0], 0, mode)
             for scope, name in (("user", "foreign-skill"), ("project", "proj-skill"), ("project", "moved-skill")):
                 rc, out = self.acceptance_of(conf, scope, name)
                 self.assertEqual(rc, 1, (mode, name, out))
                 self.assertIn("is not accepted", out)
-        # a machine that holds none: every acceptance is withheld, whatever the mode
         t, conf, state, fake = self.new_target()
         r = self.qargi(["import", arc, "--only", "config", "--project", "alpha", "--mode", "merge"], answers=["y"], env=t)
         self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
@@ -1637,8 +1611,7 @@ class RoundTrip(Env):
         self.assertEqual(rd(os.path.join(self.conf, "packs/accepted.json")), before)
 
     def test_an_accepted_json_the_import_cannot_read_refuses_the_archive(self):
-        """accepted.json that is not one JSON object holding a user and a projects object refuses the archive, with nothing written: the import
-        could not tell which acceptances it carries."""
+        """The import could not tell which acceptances it carries."""
         arc = os.path.join(self.t, "r.tar.gz")
         self.assertEqual(self.qargi(["export", "--only", "config", "--no-encrypt", "--out", arc]).returncode, 0)
         for bad in (b'{"user": {}} {"user": {"s": {"sha256": "0"}}}', b'["user"]', b'{"user": [], "projects": {}}', b'{"projects": "alpha"}'):
@@ -1652,7 +1625,7 @@ class RoundTrip(Env):
             self.assertFalse(os.path.exists(os.path.join(conf, "packs")), bad)
 
     def provider_step(self, args, env=None):
-        """qargi provider ARGS: the plan, then its token with the owner's words. Returns the output of the apply."""
+        """The plan, then its token with the owner's words. Returns the output of the apply."""
         r = self.qargi(["provider"] + args, env=env)
         self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
         token = re.search(r"plan token: ([0-9a-f]{12})", r.stdout).group(1)
@@ -1661,17 +1634,12 @@ class RoundTrip(Env):
         return r
 
     def test_an_imported_provider_pack_is_never_sealed_or_verified_until_approved_here(self):
-        """A provider pack (packs/providers/NAME) travels in the config part with its record. The seal in that record (sealed, sha256, the approval's
-        words, the hashes of its executables) was made elsewhere, and lib/provider.py uses a library pack, runs its executables and counts its
-        verification only while it is sealed: import writes the record unsealed, so the pack is not used until `provider seal` with its plan token
-        and the owner's words. Its verification records (STATE/providers/NAME/verified.json) never travel: the state part holds the sessions and
-        the audit log only, and the reader refuses any other file there. (Its enablement for a project, models.extensions, is an answer the archive
-        cannot add: test_the_archive_cannot_add_or_change_the_gated_answers.)"""
+        """Its seal was made elsewhere and would put the pack in use on arrival; the record comes in unsealed."""
         self.provider_step(["new", "carriedrt", "--from", "minimal"])
         self.provider_step(["seal", "carriedrt"])
         r = self.qargi(["provider", "show", "carriedrt"])
         self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
-        # a verification record of the source (what provider check or attest write), bound to the pack as it is sealed there
+        # what provider check or attest write, bound to the pack as it is sealed there
         self.write(os.path.join(self.state, "providers", "carriedrt", "verified.json"), json.dumps({"skills": {"hash": "0" * 64, "by": "attest", "at": "2026-12-01T00:00:00Z", "note": "x"}}))
         arc = os.path.join(self.t, "p.tar.gz")
         self.assertEqual(self.qargi(["export", "--only", "config,state", "--no-encrypt", "--out", arc]).returncode, 0)
@@ -1700,7 +1668,7 @@ class RoundTrip(Env):
         self.provider_step(["seal", "carriedrt"], env=t)
         r = self.qargi(["provider", "show", "carriedrt"], env=t)
         self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
-        # a seal this machine made for the same content is kept, with its own words: restoring a copy of the library seals nothing new
+        # a seal this machine made for the same content is kept, with its own words
         mine = jd(os.path.join(conf, "packs/providers/carriedrt/.pack.json"))
         self.assertEqual(mine["sha256"], rec["sha256"])
         r = self.qargi(["import", arc, "--only", "config", "--project", "alpha", "--mode", "overwrite"], answers=["y"], env=t)
@@ -1708,14 +1676,12 @@ class RoundTrip(Env):
         self.assertNotIn("carry a seal", r.stderr)
         self.assertEqual({k: v for k, v in jd(os.path.join(conf, "packs/providers/carriedrt/.pack.json")).items() if k in ("sealed", "sha256", "approved", "executables")},
                          {k: v for k, v in mine.items() if k in ("sealed", "sha256", "approved", "executables")})
-        # a verification record in an archive is refused before anything is read
         old = self.with_files(arc, {"state/providers/carriedrt/verified.json": b'{"skills": {"hash": "0", "by": "attest"}}'})
         r = self.qargi(["import", old, "--dry-run"], env=t)
         self.assertEqual(r.returncode, 1, r.stderr + r.stdout)
         self.assertIn("not valid for its folder", r.stderr)
 
     def files_under(self, base):
-        """{relative path: bytes} of every file under BASE (nothing when it does not exist)."""
         out = {}
         for dp, _, fs in os.walk(base):
             for f in fs:
@@ -1724,12 +1690,10 @@ class RoundTrip(Env):
         return out
 
     def test_a_pack_name_another_kind_holds_refuses_the_import_and_stores_nothing(self):
-        """A pack name is unique across skills, tools, media and generators (lib/packs_txn.py taken). An archive whose skill or tool has the name of
-        a pack of another kind in the target library, or that holds one name under two kinds itself, is refused in every mode, the dry run too,
-        naming the clash, and nothing is stored: no file of the configuration or the state, no backup, no audit line."""
+        """A pack name is unique across skills, tools, media and generators, also inside one archive."""
         arc = os.path.join(self.t, "n.tar.gz")
         self.assertEqual(self.qargi(["export", "--only", "config,state", "--no-encrypt", "--out", arc]).returncode, 0)
-        cases = [  # (what the target holds, the archive to import, the clash named)
+        cases = [  # what the target holds, the archive to import, the clash named
             ("packs/tools/example-skill.json", arc, "the archive's skill example-skill and the tool example-skill of this library"),
             ("packs/media/example-skill/medium.json", arc, "the archive's skill example-skill and the medium example-skill of this library"),
             ("packs/generators/example-tool/generator.json", arc, "the archive's tool example-tool and the generator example-tool of this library"),
@@ -1752,17 +1716,15 @@ class RoundTrip(Env):
                 self.assertIn(clash, r.stderr, (held, mode))
                 self.assertIn("Nothing was imported", r.stderr, (held, mode))
                 self.assertEqual((self.files_under(conf), self.files_under(state)), before, (held, mode))
-        # without the clash the same archive imports (the part left out with --only is not looked at)
+        # the part left out with --only is not looked at
         t, conf, state, fake = self.new_target()
         self.write(os.path.join(conf, "packs/tools/example-skill.json"), "{}")
         r = self.qargi(["import", arc, "--only", "state", "--project", "alpha", "--mode", "merge"], answers=["y"], env=t)
         self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
 
     def test_an_export_after_an_interrupted_import_restores_no_intent_and_only_marked_records(self):
-        """An import killed after its intent and its staged generation were written (lib/packs_txn.py, point staged) leaves .txn/ with an unmarked
-        staged record. The export reads the library under its lock, so that transaction is completed first and only published generations go
-        into the archive: no .txn/ and no .lock. Restored, every record with an origin is marked restored, and a later verb that takes the lock
-        (whose recovery would publish a staged record) finds no transaction to publish."""
+        """An import killed after its staged generation was written leaves .txn/ with an unmarked record; the export settles it under the library's
+        lock."""
         src = os.path.join(self.t, "src", "demo")
         self.write(os.path.join(src, "SKILL.md"), "---\nname: demo\ndescription: Use when testing an export taken after an interrupted import.\n---\n\n# demo\n")
         pk = os.path.join(self.conf, "packs")
@@ -1805,11 +1767,10 @@ class RoundTrip(Env):
             self.assertEqual(recs["packs/skills/demo/.pack.json"]["origin"]["restored"], True)
             self.assertEqual({k: v["origin"].get("restored") for k, v in recs.items() if isinstance(v.get("origin"), dict)},
                              {k: True for k, v in recs.items() if isinstance(v.get("origin"), dict)})
-            r = self.qargi(["packs", "outdated"], env=t)   # takes the library lock: a recovery would publish here
+            r = self.qargi(["packs", "outdated"], env=t)  # takes the library lock: a recovery would publish here
             self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
 
     def approve(self, conf, sub, name, kind):
-        """The shipped pack packs/SUB/NAME in the library of CONF, with a record that approves its content."""
         d = os.path.join(conf, "packs", sub, name)
         shutil.copytree(os.path.join(ROOT, "packs", sub, name), d)
         rec = {"kind": kind, "compatible_providers": ["any"]}
@@ -1826,7 +1787,7 @@ class RoundTrip(Env):
         return r.returncode, lines[0].split(" (")[0] if lines else None, r.stderr
 
     def with_files(self, arc, extra):
-        """The archive ARC rewritten with the files EXTRA {name: bytes} added, as an export made before media were left out would hold them."""
+        """As an export made before media were left out would hold them."""
         files = self.members(arc)
         manifest = json.loads(files.pop("manifest.json"))
         files.update(extra)
@@ -1840,7 +1801,6 @@ class RoundTrip(Env):
         return out
 
     def library_files(self, conf, sub):
-        """{archive path: bytes} of every file under CONF/packs/SUB."""
         base, out = os.path.join(conf, "packs"), {}
         for dp, _, fs in os.walk(os.path.join(base, sub)):
             for f in fs:
@@ -1854,9 +1814,7 @@ class RoundTrip(Env):
         return self.fresh_target()
 
     def test_an_approved_medium_or_generator_never_travels_in_an_archive(self):
-        """A medium or a generator enters a library only through packs seed (media.md, generators.md). The export leaves the library's media and
-        generators out with a note; an archive that still carries them, with records that approve them, restores neither in any mode, and
-        replace neither changes nor removes the target's own: no medium or generator the archive approved is approved in the target library."""
+        """They enter a library only through packs seed: the export leaves them out with a note, and an import writes none."""
         for kind, sub, name in (("medium", "media", "storybook"), ("generator", "generators", "flux-3-1")):
             self.approve(self.conf, sub, name, kind)
             self.assertEqual(self.approval(kind, name)[:2], (0, "approval: approved"), kind)
@@ -1867,14 +1825,14 @@ class RoundTrip(Env):
         names = self.members(arc)
         self.assertEqual([n for n in names if n.startswith(("config/packs/media", "config/packs/generators"))], [], sorted(names))
         self.assertIn("config/packs/skills/example-skill/.pack.json", names)
-        # an archive that carries them anyway, approved: an export made before they were left out, or one made by hand
+        # an archive that carries them anyway, approved
         carried = dict(self.library_files(self.conf, "media"), **self.library_files(self.conf, "generators"))
         self.assertIn("config/packs/media/storybook/.pack.json", carried)
         self.assertIn("config/packs/generators/flux-3-1/.pack.json", carried)
         old = self.with_files(arc, carried)
         for mode in ("merge", "overwrite", "replace"):
             t, conf, state, fake = self.new_target()
-            self.write(os.path.join(conf, "packs/skills/local-only/SKILL.md"), "# a skill of the target alone\n")   # replace removes it
+            self.write(os.path.join(conf, "packs/skills/local-only/SKILL.md"), "# a skill of the target alone\n")  # replace removes it
             r = self.qargi(["import", old, "--only", "config", "--project", "alpha", "--mode", mode, "--dry-run"], env=t)
             self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
             self.assertNotIn("config/packs/media", r.stdout, mode)
@@ -1891,7 +1849,7 @@ class RoundTrip(Env):
                 rc, line, err = self.approval(kind, name, env=t)
                 self.assertEqual((rc, line), (1, None), (mode, kind))
                 self.assertIn("no %s %s in the library" % (kind, name), err, (mode, kind))
-        # the target's own generator (seeded there) stays as it is: an archive's other copy, approved, neither changes nor removes it, even with replace
+        # the target's own generator stays, even with replace
         t, conf, state, fake = self.new_target()
         self.approve(conf, "generators", "flux-3-1", "generator")
         self.write(os.path.join(conf, "packs/skills/local-only/SKILL.md"), "# a skill of the target alone\n")
@@ -1983,8 +1941,7 @@ class Hostile(Env):
             self.assertIn("not valid for its folder", r.stderr, "a lock file is not an item of an archive")
 
     def test_the_transaction_of_the_pack_library_in_an_archive_is_left_out(self):
-        """An archive that carries the library's lock, an intent of .txn/ and a record staged there (an export made before they were left out)
-        restores only the published pack: the others are named in a note and never written."""
+        """Only the published pack is restored; the rest is named in a note."""
         intent = json.dumps({"schema": 1, "id": "0123456789abcdef", "kind": "skill", "name": "demo", "new": "0" * 16}).encode()
         p = self.archive([("config/packs/.lock", b""), ("config/packs/.txn/0123456789abcdef.json", intent),
                           ("config/packs/.txn/0123456789abcdef/demo/.pack.json", b'{"origin": {"type": "dir"}}'),
@@ -2004,8 +1961,7 @@ class Hostile(Env):
 
 
 class WriteFile(unittest.TestCase):
-    """transfer.write_file, the writer of every file an import stores: synced before the rename, and a write that fails leaves the file as it was and no
-    temporary file."""
+    """A write that fails leaves the file as it was and no temporary file."""
 
     @classmethod
     def setUpClass(cls):
@@ -2031,7 +1987,7 @@ class WriteFile(unittest.TestCase):
     def test_a_write_that_fails_leaves_the_file_as_it_was_and_no_temporary_file(self):
         import resource
         soft, hard = resource.getrlimit(resource.RLIMIT_FSIZE)
-        resource.setrlimit(resource.RLIMIT_FSIZE, (1024, hard))   # python ignores SIGXFSZ: the write past the limit fails with EFBIG
+        resource.setrlimit(resource.RLIMIT_FSIZE, (1024, hard))  # python ignores SIGXFSZ: the write past the limit fails with EFBIG
         try:
             with self.assertRaises(OSError):
                 self.X.write_file(self.f, b"x" * 4096)

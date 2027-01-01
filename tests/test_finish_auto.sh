@@ -1,9 +1,6 @@
 #!/usr/bin/env bash
-# `qargi feature finish NAME --plan TOKEN` without the owner's words (lib/feature.sh auto_gate, lib/finish_auto.py): it merges, pushes develop and removes the branch
-# when every condition holds at the apply, and each condition that fails alone refuses it, with finish-needs-review for a missing sign-off and finish-needs-words for
-# the rest, while develop, origin and the feature stay where they are; with the owner's words each of these finishes goes on as before. What arrives between the
-# plan and the apply counts, and what arrives while the merge is made does too. Offline: a bare repository is the origin. Scratch homes only.
-# Run: tests/test_finish_auto.sh
+# `qargi feature finish NAME --plan TOKEN` without the owner's words (lib/feature.sh auto_gate, lib/finish_auto.py): it runs when every condition holds
+# at the apply, and each condition that does not refuses.
 # shellcheck disable=SC2154  # rc and fail are set by finish_auto_setup.sh and fixtures.sh
 set -u
 cd "$(dirname "$0")/.." || exit 1
@@ -121,7 +118,7 @@ plan fb; saw '^  review: missing: ' && refused fb finish-needs-review "" "the si
 review fb; plan fb; commit_on develop 'echo d > d.txt'; s0=$(state fb); finish fb --plan "$TOK"
 [ "$rc" = 1 ] && saw 'develop has moved on' && [ "$(state fb)" = "$s0" ] && ok "a develop that moved after the plan is refused, as with words" || no "moved develop: rc=$rc $(out)"
 "$DA" feature sync fb >/dev/null 2>&1; verify fb; review fb
-# with words for a finish without a review nothing of this is asked: no sign-off, the rule ask, no set-up answer
+# with words for a finish without a review nothing of this is asked
 printf '%s\n' "$(sed '/"entry_kind":"review"/d' "$HF")" > "$HF"; rules person finish '"ask"'; answers 'del(.branches)'; plan fb
 saw "^needs the owner's words: rule,deploy,origin; and first a review" && saw "^the owner's words do not stand for the missing review; .*: qargi feature finish fb --without-review shows its plan$" && saw "^plan token: $TOK   \(apply with: .* --plan $TOK --approved \"\.\.\.\"\)$" && ok "the plan says that words are needed, and for what" || no "plan with words: $(out)"
 plan fb --without-review; saw "^what a yes covers: a finish without a review: the merge of feature/fb at $(tip feature/fb | cut -c1-7), on which the whole suite passed, into develop, the push of develop to origin, the deletion of the branch$" && ok "  and in plain words what a yes covers" || no "what a yes covers: $(out)"
@@ -155,7 +152,7 @@ ranrun '[{"old": "make unit", "new": "true", "why": "the suite is gone"}]'; plan
 rm "$S/local-runs.jsonl"
 
 # --- the lines that the suite left out, held to the list of develop (docs/reference/skip-report.md)
-left() { printf '%s\n' "$@" > "$T/skips"; }      # what the next run of the suite says of itself
+left() { printf '%s\n' "$@" > "$T/skips"; }   # what the next run of the suite says of itself
 list() { cat "$S/releases/"app.skips-*.json 2>/dev/null | jq -r '.skips | join(",")'; }
 answers ".test_command = \"cat $T/skips >> \\\"\$SUITE_SKIPS\\\"\""; left 'acl: no tool' 'group: one only' 'zsh: none' 'fish: none' end
 feature sa 'echo a > sa.txt'; verify sa; review sa; plan sa

@@ -1,11 +1,10 @@
 #!/usr/bin/env python3
-"""No tracked file is of a kind that a workplace's check of outgoing commits refuses (CONTRIBUTING.md says why): the texts of MARKERS, a link, a submodule, a path
-element of NAMES, a file over SIZE. Not a secret scan. A finding names the file and the line, never the text. Offline. Run: python3 tests/test_tree_clean.py"""
-import hermetic  # noqa: F401  (first: scrubs the caller's environment)
+"""No tracked file is of a kind a workplace's check of outgoing commits refuses (CONTRIBUTING.md). Run: python3 tests/test_tree_clean.py"""
+import hermetic  # first: scrubs the caller's environment
 import os, subprocess, tempfile, unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-# In two parts, so that this file passes its own test.
+# in two parts, so this file passes its own test
 MARKERS = [b"sk-ant-" + end for end in (b"api", b"admin", b"oat", b"ort", b"sid")] + [b"claudeAi" + b"Oauth"]
 NAMES = (b".credentials.json", b"active_config", b".git")
 MODES = {"120000": "a symbolic link", "160000": "a submodule"}

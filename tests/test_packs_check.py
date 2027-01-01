@@ -1,27 +1,14 @@
 #!/usr/bin/env python3
-"""lib/packs_check.py: the per-pack work of `skill check`, `tool check`, `packs check` and `skill|tool list` in one process.
-
-The expected values were produced by the shell code this script replaced (content_hash, compat_of, review and the loops of lib/packs.sh at
-version 0.2.8, run in the locale of the hermetic environment, C.UTF-8): the approval hash of a library pack is stored with it, so it may not
-change by a bit, and the lines of the verbs are what people and scripts read. The packs are the awkward ones: names with a newline, a
-backslash or a tab, a link, a hard link, a pipe, an empty directory, a nested record, a case and punctuation mix whose order depends on the
-locale, a tool pack whose JSON is not what the review expects. The last test counts processes: a check of 3 packs and of 12 start the
-same number of jq, find, sort, xargs, sha256sum and python3 (the shell started about 70 per pack).
-The findings about a tool pack's document are no longer the shell's: lib/packs_check.py holds the one definition of them (tool_msgs: which tool names
-write, which names a tools map may hold) and the shell review asks it. ToolNames below is its table; the lines of t-array, t-keynl and t-toolsarr in
-GOLD_TOOL_CHECK are what that definition says (a file that is not an object, or a tools map that is not one, fails; the shell's jq program ended in an
-error on them and said nothing).
-The review is the canonical one now (ReviewParity): GOLD_SKILL_CHECK also holds what the strict reader of the front matter (lib/skill_meta.py) says
-of the awkward packs, whose SKILL.md names the skill x, the line [library-unapproved] of the pack with no record and the NOTE exec-unbound.
-Run: python3 tests/test_packs_check.py"""
-import hermetic  # noqa: F401  (first: scrubs the caller's environment)
+"""lib/packs_check.py, expected values from the shell code it replaced: approval hashes are stored with library packs
+and may not change by a bit. Run: python3 tests/test_packs_check.py"""
+import hermetic  # first: scrubs the caller's environment
 import hashlib, json, locale, os, shutil, stat, subprocess, sys, tempfile, unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, ".."))
-os.chdir(tempfile.gettempdir())   # not below the checkout: when that is a member's run directory, the verbs that are the lead's refuse
+os.chdir(tempfile.gettempdir())  # not below the checkout: in a member's run directory the lead's verbs refuse
 sys.path.insert(0, os.path.join(ROOT, "lib"))
-import packs_check as C  # noqa: E402
+import packs_check as C
 
 GOOD = "---\nname: x\ndescription: Use for x.\n---\nbody\n"
 TOOL = {"name": "t-ok", "url": "https://example.net/mcp", "tools": {"read_x": "always_allow", "create_y": "always_ask"}}
@@ -57,7 +44,6 @@ def skill(lib, name, files=None, compat='["any"]', approved=WRONG, md=GOOD, reco
 
 
 def tool(lib, name, doc=None, raw=None, compat='["any"]', approved=WRONG, origin=None):
-    """A tool pack and its record; ORIGIN is the origin type the record names (none by default: such a pack's unattended tools need a listing)."""
     put(os.path.join(lib, "tools", name + ".json"), raw if raw is not None else json.dumps(doc))
     rec = {"kind": "tool", "source": "created", "sha256": approved, "stored": "2026-01-01T00:00:00Z", "compatible_providers": json.loads(compat)}
     if origin is not None:
@@ -66,7 +52,6 @@ def tool(lib, name, doc=None, raw=None, compat='["any"]', approved=WRONG, origin
 
 
 def awkward(lib):
-    """The awkward packs. Returns the names in the order of the library."""
     skill(lib, "plain")
     skill(lib, "nested", {"b/c.md": "c", "A/d.md": "d", "z.txt": "z", "a_b": "1", "a-b": "2", "a.b": "3", "Ab": "4", "ab": "5"})
     skill(lib, "oddnames", {"new\nline": "n", "back\\slash": "b", "tab\tname": "t", "é.md": "e", "日本.md": "j"})
@@ -144,7 +129,6 @@ class Fixture:
         shutil.rmtree(self.dir, ignore_errors=True)
 
 
-# the content hash the shell function made of each awkward pack (hermetic locale C.UTF-8)
 GOLD_HASH = {
     "skill:badcompat": "aea1a26d3f964d4d",
     "skill:binary": "54a2008e4ddfc11b",
@@ -173,7 +157,6 @@ GOLD_HASH = {
     "tool:t-vault.json": "0c0d0e8787765544",
     "tool:t-write.json": "3de85985a8c5e279"
 }
-# what the verbs printed, and their exit status
 GOLD_SKILL_CHECK = ((
     'skip skill badcompat: not compatible with claude-code, claude-platform (it declares a)\n'
     'skip skill other: not compatible with claude-code, claude-platform (it declares other-provider)\n'
@@ -317,13 +300,13 @@ class Hashes(unittest.TestCase):
             put(rec, json.dumps({"kind": "skill", "compatible_providers": ["claude-code"]}))
             one = C.content_hash(d)
             self.assertNotEqual(one, before)
-            put(rec, json.dumps({"kind": "skill", "compatible_providers": ["claude-code", "claude-code"]}))   # unique: the same declaration
+            put(rec, json.dumps({"kind": "skill", "compatible_providers": ["claude-code", "claude-code"]}))
             self.assertEqual(C.content_hash(d), one)
         finally:
             fx.close()
 
     def test_the_order_is_the_order_of_sort_in_the_locale(self):
-        """The names are put in the order `sort -z` puts them in: the approval hash depends on it."""
+        """The names in `sort -z` order: the approval hash depends on it."""
         names = [b"./a_b", b"./a-b", b"./a.b", b"./Ab", b"./ab", b"./A/d", b"./b/c", b"./z", b"./Z", b"./\xc3\xa9", b"./e", b"./E", b"./a b"]
         tried = 0
         saved = locale.setlocale(locale.LC_ALL)
@@ -346,11 +329,11 @@ class Verbs(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.fx = Fixture()
-        # approve what the shell approved: the hash of the library (the shell's), except for the packs that drift on purpose
+        # approve with the shell's hashes, except for the packs that drift on purpose
         for key, h in GOLD_HASH.items():
             kind, n = key.split(":", 1)
             if n in ("secret", "t-secret", "controls", "recnest"):
-                continue                                   # these keep the wrong approval: drift lines
+                continue
             p = os.path.join(cls.fx.lib, "skills" if kind == "skill" else "tools", n)
             rec = os.path.join(p, ".pack.json") if kind == "skill" else p[:-5] + ".pack.json"
             try:
@@ -396,7 +379,6 @@ class Verbs(unittest.TestCase):
 
 
 def library_state(lib):
-    """{path: (mode, bytes or None)} of everything under LIB: what a verb that only reads leaves as it was."""
     got = {}
     for dp, dns, fns in os.walk(lib):
         for f in dns + fns:
@@ -410,7 +392,6 @@ def library_state(lib):
 
 
 def approve(path):
-    """Set the approval of the pack at PATH (a skill directory or a tool file) to its content hash."""
     rec = C.record_of(path)
     d = jload(rec)
     d["sha256"] = C.content_hash(path)
@@ -418,9 +399,6 @@ def approve(path):
 
 
 class Approval(unittest.TestCase):
-    """`skill|tool check` needs a present approval that matches the content: a record with no sha256, an empty one or false is no approval
-    ([library-unapproved]), for a skill and for a tool pack alike. The check only reads: the library is the same, bytes and modes, after it failed."""
-
     def test_an_absent_approval_fails_check(self):
         def packs(lib):
             for n, a in (("s-none", None), ("s-empty", ""), ("s-false", False), ("s-ok", "")):
@@ -451,8 +429,6 @@ class Approval(unittest.TestCase):
             fx.close()
 
     def test_ok_only_when_the_approval_and_the_review_pass_and_fields_stay_on_their_line(self):
-        """A pack that drifted gets no ok line even when its content passes the review; the record's claimed digest, a file name, an endpoint and a
-        tool key are escaped before a label is put in front of them, so no field makes a line of its own (a forged ok, FAIL or token line)."""
         def packs(lib):
             skill(lib, "s-drift", md="---\nname: s-drift\ndescription: Use for x.\n---\n")
             skill(lib, "s-name", {"a\nok   skill:forged": "x\n", "b\nplan token: 012345012345": "x\n"}, md="---\nname: s-name\ndescription: Use for x.\n---\n")
@@ -481,9 +457,6 @@ class Approval(unittest.TestCase):
 
 
 class ExecBit(unittest.TestCase):
-    """A record with `exec` binds which files are executable: the content hash covers the list of the executable files, an empty one included, so a
-    mode-only change is drift and so is a record that loses the field. A record without it hashes the files alone, as before, and check says
-    exec-unbound once."""
     MD = "---\nname: %s\ndescription: Use for x.\n---\n"
 
     def packs(self, lib):
@@ -522,7 +495,7 @@ class ExecBit(unittest.TestCase):
             self.assertEqual(rc, 1, out)
             for n in ("bound", "noexec"):
                 self.assertIn("FAIL skill:%s: content changed since it was approved (drift: %s -> %s)" % (n, before[n], C.content_hash(d[n])), out)
-            self.assertIn("ok   skill:legacy\n", out)         # the bytes alone were approved: a mode change is no drift, as before
+            self.assertIn("ok   skill:legacy\n", out)
             os.chmod(os.path.join(d["bound"], "bin", "tool"), 0o644)
             os.chmod(os.path.join(d["bound"], "run.sh"), 0o755)
             self.assertEqual(C.content_hash(d["bound"]), before["bound"], "the mode put back is the approved content again")
@@ -530,8 +503,6 @@ class ExecBit(unittest.TestCase):
             fx.close()
 
     def test_a_record_that_loses_its_exec_field_is_drift_not_the_note(self):
-        """An approval recorded with exec: [] stays bound: when the field goes and a file becomes executable, the approval no longer matches (drift),
-        and check prints neither ok nor the exec-unbound note of a record that never had the field."""
         fx = Fixture(extra=self.packs)
         try:
             d = os.path.join(fx.lib, "skills", "noexec")
@@ -551,22 +522,17 @@ class ExecBit(unittest.TestCase):
             fx.close()
 
 
-# The names of tools as MCP servers write them, and whether the name says the tool writes (C.write_like). The rule: a name is cut into words at every
-# character that is not a letter and at a camelCase boundary; a word that starts with a write word counts, a write word inside or at the end of a
-# word does not, and the READ_ALIKE words (settings, address, postal ...) do not.
 WRITES = ("create_issue", "platform.delete_knowledge", "repo/push", "issue-close", "deleteItem", "updateRecord", "HTTPPost", "bulk.remove", "files/write",
           "send-message", "branch.merge", "setValue", "add_label", "editPage", "post_comment", "items.v2.delete", "DELETE_ITEM", "api/v1/users/create",
           "x__update", "comment", "getOrCreate", "iOSUpdate", "DELETEitem", "SENDmail",
-          "deleteall", "sendmail", "postmessage",                    # no separator: the word starts with a write word
-          "created_at_list", "list_comments", "setup_hook", "sender.lookup")   # not on the read-alike list: taken for a write, so asked about
+          "deleteall", "sendmail", "postmessage",
+          "created_at_list", "list_comments", "setup_hook", "sender.lookup")
 READS = ("platform.list_items", "getStatus", "search", "get_item", "listIssues", "repo/read", "fetch-page", "items.v2.list", "GET_ITEM", "query",
-         "settings_view", "address_list", "postal_code_lookup", "getSettings", "user.address", "closest_store", "additional_info", "postcode/find",   # look-alikes: READ_ALIKE
-         "offset_page", "dataset.query", "preset_list", "asset/get", "list_assets", "subset_view", "getDataset")   # a write word inside or at the end of a word
+         "settings_view", "address_list", "postal_code_lookup", "getSettings", "user.address", "closest_store", "additional_info", "postcode/find",
+         "offset_page", "dataset.query", "preset_list", "asset/get", "list_assets", "subset_view", "getDataset")
 
 
 class ToolNames(unittest.TestCase):
-    """The one definition of a write-like tool name and of a name a tools map may hold, and that the shell review says what it says."""
-
     def test_a_write_word_counts_however_the_name_is_spelled(self):
         self.assertGreaterEqual(len(WRITES) + len(READS), 40)
         self.assertEqual([n for n in WRITES if not C.write_like(n)], [], "names that write and were taken for a read")
@@ -575,7 +541,7 @@ class ToolNames(unittest.TestCase):
     def test_the_words_of_a_name(self):
         for name, words in (("platform.delete_knowledge", ["platform", "delete", "knowledge"]), ("repo/push", ["repo", "push"]), ("issue-close", ["issue", "close"]),
                             ("deleteItem", ["delete", "item"]), ("HTTPPost", ["http", "post", "httpp"]), ("getHTTPStatus", ["get", "http", "status", "https"]),
-                            ("DELETEitem", ["delet", "eitem", "delete"]),      # a run of capitals before lower-case letters is read both ways
+                            ("DELETEitem", ["delet", "eitem", "delete"]),
                             ("items.v2.delete", ["items", "v", "delete"]), ("DELETE_ITEM", ["delete", "item"]), ("settings_view", ["settings", "view"]), ("", [])):
             self.assertEqual(C.name_words(name), words, name)
         for odd in (None, 7, ["delete"]):
@@ -593,7 +559,6 @@ class ToolNames(unittest.TestCase):
             self.assertTrue(got[0].startswith("FAIL: tools.") and got[0].endswith(": not a tool name (letters, digits, _ . - /, at most 128 characters, no blank)"), got)
             self.assertNotIn("\n", got[0])
             self.assertTrue(got[0].isascii() and got[0].isprintable(), got)
-        # the name of the pack keeps its own rule: lower-case letters, digits and -
         for n in ("t-ok", "a", "0x", "a" * 41):
             self.assertEqual(C.tool_msgs(dict(TOOL, name=n)), [], n)
         for n in ("T", "a.b", "a/b", "a_b", "-a", "", "a" * 42, "t-ok\n", 7, None):
@@ -620,10 +585,7 @@ class ToolNames(unittest.TestCase):
                          ["FAIL: tools.read_x: policy must be always_allow, always_ask or auto", "FAIL: tools.list_y: policy must be always_allow, always_ask or auto"])
 
     def test_the_shell_review_says_what_the_definition_says(self):
-        """`tool check` (this file's review) and `tool show` (the review of lib/packs.sh) print the same findings for names in every spelling, and the
-        write words are written down in one place."""
         def packs(lib):
-            # made by the owner (origin created): the listing rule, which the shell review does not hold, is no part of what the two compare
             tool(lib, "t-spell", dict(TOOL, name="t-spell", tools={n: "always_allow" for n in WRITES[:8] + READS[:14]}), origin="created")
             tool(lib, "t-reads", dict(TOOL, name="t-reads", tools={n: "always_allow" for n in READS}), origin="created")
             tool(lib, "t-meant", dict(TOOL, name="t-meant", write_ok=True, tools={n: "auto" for n in WRITES}), origin="created")
@@ -659,8 +621,6 @@ class ToolNames(unittest.TestCase):
         self.assertEqual(held, [], "the write words are in lib/packs_check.py (WRITE_WORDS) and nowhere as a second pattern")
 
 
-# The server's own tool listing: an MCP tools/list result. Of the pack's tools it marks two read-only, leaves one unmarked, marks one destructive and
-# does not name one; it names a tool the pack does not allow (extra), which is nobody's business here.
 LISTING = {"tools": [{"name": "platform.list_items", "description": "x", "inputSchema": {"type": "object"}, "annotations": {"readOnlyHint": True}},
                      {"name": "getStatus", "annotations": {"readOnlyHint": True, "destructiveHint": False}},
                      {"name": "fetch_all"},
@@ -674,8 +634,6 @@ NOT_READ_ONLY = ("FAIL: tools.%s: the server's tool listing does not mark it rea
 
 
 class ToolListing(unittest.TestCase):
-    """`tool import|seal --tool-list FILE`: the server's own tool listing, read from a file, is judged in the review, kept in the record and covered by the hash."""
-
     def setUp(self):
         self.dir = tempfile.mkdtemp(prefix="tl.")
         self.conf, self.home = os.path.join(self.dir, "conf"), os.path.join(self.dir, "home")
@@ -701,13 +659,11 @@ class ToolListing(unittest.TestCase):
         tl, notes = C.read_listing(self.listing, self.pack)
         self.assertEqual((tl, notes), ({"sha256": self.sha(self.listing), "tools": HINTS}, []))
         self.assertIsNone(C.listing_problem(tl))
-        # the JSON-RPC response that holds the result, and one page of several
         put(self.listing, json.dumps({"jsonrpc": "2.0", "id": 1, "result": dict(LISTING, nextCursor="abc")}))
         tl, notes = C.read_listing(self.listing, self.pack)
         self.assertEqual(tl["tools"], HINTS)
         self.assertEqual(len(notes), 1)
         self.assertIn("nextCursor", notes[0])
-        # only the JSON true is a hint, and destructive wins over read-only
         put(self.listing, json.dumps({"tools": [{"name": "getStatus", "annotations": {"readOnlyHint": "true"}}, {"name": "fetch_all", "annotations": {"readOnlyHint": 1}},
                                                 {"name": "platform.list_items", "annotations": {"readOnlyHint": True, "destructiveHint": True}},
                                                 {"name": "unlisted", "annotations": ["readOnlyHint"]}]}))
@@ -740,7 +696,6 @@ class ToolListing(unittest.TestCase):
                 self.assertEqual(C.tool_msgs(doc, tl), [NOT_READ_ONLY % name] + notes, (name, pol))
                 self.assertEqual(C.tool_msgs(dict(doc, write_ok=True), tl), notes, "write_ok on the pack, on purpose")
                 self.assertEqual(C.tool_msgs(doc), [], "the name of %s is no write: without a listing it passes" % name)
-        # the name check still applies, and a tool it failed is not failed twice
         doc = dict(LISTED, tools={"delete_item": "always_allow", "list_items": "always_allow"})
         tl2 = {"sha256": "cd" * 32, "tools": {"delete_item": "read-only", "list_items": "read-only"}}
         self.assertEqual(C.tool_msgs(doc, tl2), ["FAIL: tools.delete_item: a write-like tool may not run unattended (use always_ask) unless write_ok is true on the pack, on purpose",
@@ -764,12 +719,10 @@ class ToolListing(unittest.TestCase):
     def test_import_and_seal_judge_keep_and_hash_the_listing(self):
         lib = os.path.join(self.conf, "packs")
         stored, rec = os.path.join(lib, "tools", "t-listed.json"), os.path.join(lib, "tools", "t-listed.pack.json")
-        # imported from a directory (origin dir), a tool that runs unattended needs a recorded listing: refused without one
         plain, rc = qargi(self.env, "tool", "import", self.pack, "--compatible", "any")
         self.assertEqual(rc, 1, plain)
         self.assertIn("[tool-unlisted-unattended] tools.platform.list_items", plain)
         self.assertNotIn("plan token", plain)
-        # a tool the listing does not mark read-only, unattended: refused with the listing too
         put(self.pack, json.dumps(dict(LISTED, tools=dict(LISTED["tools"], fetch_all="always_allow"))))
         self.assertEqual(qargi(self.env, "tool", "import", self.pack, "--compatible", "any")[1], 1)
         out, rc = qargi(self.env, "tool", "import", self.pack, "--compatible", "any", "--tool-list", self.listing)
@@ -784,7 +737,6 @@ class ToolListing(unittest.TestCase):
                      "NOTE: tool listing %s: it marks 2 of the pack's 5 tools read-only" % self.sha(self.listing)[:16]):
             self.assertIn(line + "\n", out)
         tok = self.token(out)
-        # the same pack with another listing (one more tool of the server's, none of the pack's hints changed): another token
         other = os.path.join(self.dir, "listing-more.json")
         put(other, json.dumps(dict(LISTING, tools=LISTING["tools"] + [{"name": "server_only_tool"}])))
         out2, rc = qargi(self.env, "tool", "import", self.pack, "--compatible", "any", "--tool-list", other)
@@ -796,14 +748,13 @@ class ToolListing(unittest.TestCase):
         r = jload(rec)
         self.assertEqual(r["tool_list"], {"sha256": self.sha(self.listing), "tools": HINTS})
         self.assertEqual(r["sha256"], C.content_hash(stored), "the transaction and this file hash the pack with its tool_list alike")
-        self.assertRegex(tok, r"\A[0-9a-f]{12}\Z")      # the token is the plan record's, no longer the content hash
+        self.assertRegex(tok, r"\A[0-9a-f]{12}\Z")
         self.assertEqual(C.tool_list_of(stored), r["tool_list"])
         put(os.path.join(lib, "links.json"), json.dumps({"links": [{"pack": "tool:t-listed", "scope": "project", "project": "alpha"}]}))
         self.assertEqual(qargi(self.env, "tool", "check", "alpha", "build"), ("ok   tool:t-listed\n", 0))
         shown, _ = qargi(self.env, "tool", "show", "t-listed")
         self.assertIn("NOTE: tool listing %s: it marks 2 of the pack's 5 tools read-only\n" % self.sha(self.listing)[:16], shown)
         self.assertIn('"tool_list"', shown)
-        # what the record keeps of the listing is approved: a hint changed by hand is drift
         put(rec, json.dumps(dict(r, tool_list={"sha256": r["tool_list"]["sha256"], "tools": dict(HINTS, fetch_all="read-only")})))
         out, rc = qargi(self.env, "tool", "check", "alpha", "build")
         self.assertEqual(rc, 1, out)
@@ -813,12 +764,10 @@ class ToolListing(unittest.TestCase):
         self.assertEqual(rc, 1, out)
         self.assertIn("tool:t-listed: FAIL: tool_list: what the pack's record keeps of the server's tool listing is not what qargi wrote", out)
         put(rec, json.dumps(r))
-        # an edit that lets an unmarked tool run unattended: seal keeps the record's listing and refuses
         put(stored, json.dumps(dict(LISTED, tools=dict(LISTED["tools"], unlisted="auto"))))
         out, rc = qargi(self.env, "tool", "seal", "t-listed")
         self.assertEqual(rc, 1, out)
         self.assertIn(NOT_READ_ONLY % "unlisted" + "\n", out)
-        # the server's new listing marks it read-only: seal --tool-list replaces what the record keeps
         new = os.path.join(self.dir, "listing2.json")
         put(new, json.dumps({"tools": LISTING["tools"] + [{"name": "unlisted", "annotations": {"readOnlyHint": True}}]}))
         out, rc = qargi(self.env, "tool", "seal", "t-listed", "--tool-list", new)
@@ -829,10 +778,8 @@ class ToolListing(unittest.TestCase):
         r2 = jload(rec)
         self.assertEqual(r2["tool_list"], {"sha256": self.sha(new), "tools": dict(HINTS, unlisted="read-only")})
         self.assertEqual(r2["sha256"], C.content_hash(stored))
-        # a later seal without the option keeps it
         out, rc = qargi(self.env, "tool", "seal", "t-listed")
         self.assertEqual(rc, 0, out)
-        # the plan's new content is the approved hash (the listing kept), and the plan names that listing
         self.assertIn("  new-content: %s\n" % r2["sha256"], out)
         self.assertIn("  tool-listing: %s\n" % self.sha(new)[:16], out)
         self.assertEqual(qargi(self.env, "tool", "check", "alpha", "build"), ("ok   tool:t-listed\n", 0))
@@ -893,8 +840,6 @@ class Processes(unittest.TestCase):
 
 
 class SkillFields(unittest.TestCase):
-    """The name and the description of a skill as the cloud skills API takes them: an XML-like tag in either, and the reserved words in the name, are
-    findings that fail the review (the API refuses them with a 400, after the plan was approved). packs/skill-rules.json holds them."""
     TAG = "FAIL: SKILL.md %s holds an XML-like tag, which the cloud skills API refuses (the upload would fail with a 400)"
     WORD = 'FAIL: SKILL.md name holds a reserved word (claude or anthropic), which the cloud skills API refuses (the upload would fail with a 400)'
 
@@ -924,8 +869,8 @@ class SkillFields(unittest.TestCase):
     def test_a_value_over_several_lines_and_a_block_value(self):
         self.assertEqual(self.msgs(desc=">\n  first line\n  then <slug> here\n"), [self.TAG % "description"])
         self.assertEqual(self.msgs(extra="description: second key, ignored <b>\n"), [])
-        self.assertEqual(C.skill_field_msgs("name: x\ndescription: <b>\n"), [])         # no front matter: the review says that itself
-        self.assertEqual(C.skill_field_msgs("---\nname: x\ndescription: a <b>\n"), [self.TAG % "description"])   # never closed: still read
+        self.assertEqual(C.skill_field_msgs("name: x\ndescription: <b>\n"), [])
+        self.assertEqual(C.skill_field_msgs("---\nname: x\ndescription: a <b>\n"), [self.TAG % "description"])
 
     def test_the_review_fails_and_check_and_show_say_the_same(self):
         def packs(lib):
@@ -944,7 +889,6 @@ class SkillFields(unittest.TestCase):
             self.assertEqual((out, rc), ("skill:t-claude: " + self.WORD + "\nskill:t-claude: " + strict % (2, "name", "a reserved word (claude or anthropic)")
                                          + "\nok   skill:t-fine\nskill:t-tag: " + self.TAG % "description" + "\nskill:t-tag: "
                                          + strict % (3, "description", "an XML-like tag") + "\n", 1))
-            # show prints the canonical review too, the strict reader's line included: the same FAIL lines as check
             for n, want in (("t-tag", [self.TAG % "description", strict % (3, "description", "an XML-like tag")]),
                             ("t-claude", [self.WORD, strict % (2, "name", "a reserved word (claude or anthropic)")]), ("t-fine", [])):
                 shown, _ = qargi(fx.env, "skill", "show", n)
@@ -962,7 +906,6 @@ class SkillFields(unittest.TestCase):
             self.assertIn(self.TAG % "description", out)
             self.assertIn("refused: fix the source first", out)
             self.assertEqual(os.listdir(os.path.join(fx.lib, "skills")), [])
-            # a copy in the library, as an older version left it: sealing is refused, and so is a link
             skill(fx.lib, "old", md="---\nname: old\ndescription: Work on agent/<slug> here.\n---\n")
             out, rc = qargi(fx.env, "skill", "seal", "old")
             self.assertEqual(rc, 1, out)
@@ -974,12 +917,11 @@ class SkillFields(unittest.TestCase):
             fx.close()
 
     def test_the_render_for_a_cloud_agent_refuses_before_any_upload(self):
-        """`packs apply INSTANCE` and the provisioning verbs render the packs first and stop when a pack fails its review: no call reaches the API."""
         fx = Fixture(extra=lambda lib: skill(lib, "old", md="---\nname: old\ndescription: Work on agent/<slug> here.\n---\n"))
         try:
             p = os.path.join(fx.lib, "skills", "old")
             rec = jload(os.path.join(p, ".pack.json"))
-            rec["sha256"] = C.content_hash(p)          # approved as it stands: the review is what refuses it
+            rec["sha256"] = C.content_hash(p)
             put(os.path.join(p, ".pack.json"), json.dumps(rec))
             out, rc = qargi(fx.env, "packs", "render", "alpha", "build", os.path.join(fx.dir, "out"))
             self.assertNotEqual(rc, 0, out)
@@ -1012,8 +954,6 @@ class SkillFields(unittest.TestCase):
         self.assertEqual(held, [], "the words are in packs/skill-rules.json and in no program")
 
     def test_a_rule_broken_only_by_the_decoded_value_fails_the_review(self):
-        """An escape in a double-quoted scalar decodes to a tag: the raw text has none, the strict reader reads the value and fails it, and the
-        canonical review keeps that finding."""
         d = tempfile.mkdtemp(prefix="pc.")
         try:
             p = os.path.join(d, "esc-tag")
@@ -1048,8 +988,6 @@ class SkillFields(unittest.TestCase):
 
 
 class StaleCopies(unittest.TestCase):
-    """`skill check` reports, after its own lines, each skill of the library that qargi ships (packs/baseline.json) and whose copy differs from the shipped
-    one, naming the pack and the command that takes the shipped text. It only reads: the library is as it was, and the exit status is the check's."""
     SHIPPED = os.path.join(ROOT, "packs")
 
     def seal(self, lib, name, source, shipped=True):
@@ -1101,7 +1039,7 @@ class StaleCopies(unittest.TestCase):
         try:
             out, rc = qargi(fx.env, "skill", "check", "alpha", "build")
             got = self.lines(out)
-            self.assertEqual(sorted(ln.split(":")[0] for ln in got), ["stale skill gitflow-member", "stale skill shellcheck-gate"], out)   # in the order of the manifest, which is not sorted
+            self.assertEqual(sorted(ln.split(":")[0] for ln in got), ["stale skill gitflow-member", "stale skill shellcheck-gate"], out)
             for n in ("gitflow-member", "shellcheck-gate"):
                 ln = [x for x in got if x.startswith("stale skill %s:" % n)][0]
                 self.assertTrue(ln.endswith("it was edited, or the name is your own pack; to take the shipped text instead: qargi skill unlink %s (at each scope it is linked), "
@@ -1140,7 +1078,6 @@ class StaleCopies(unittest.TestCase):
             fx.close()
 
     def test_a_copy_whose_record_binds_the_executable_bit_is_compared_as_it_is_hashed(self):
-        """The shipped pack is hashed as the copy's record hashes it: a copy with exec and the shipped files and modes is not stale, a chmod is."""
         d = tempfile.mkdtemp(prefix="pc.")
         try:
             lib, ship = os.path.join(d, "lib"), os.path.join(d, "ship")
@@ -1163,7 +1100,7 @@ class StaleCopies(unittest.TestCase):
             lib, ship = os.path.join(d, "lib"), os.path.join(d, "ship")
             skill(lib, "a-pack", md="---\nname: a-pack\ndescription: Library text.\n---\n")
             self.seal(lib, "a-pack", "qargi-baseline 0.0.1")
-            self.assertEqual(C.stale(ship, lib), [])                                       # no baseline
+            self.assertEqual(C.stale(ship, lib), [])
             put(os.path.join(ship, "baseline.json"), "not json")
             self.assertEqual(C.stale(ship, lib), [])
             put(os.path.join(ship, "baseline.json"), json.dumps({"schema": 1, "packs": [
@@ -1171,21 +1108,15 @@ class StaleCopies(unittest.TestCase):
                 {"kind": "skill", "name": "a-pack", "compatible_providers": "any"}, {"kind": "skill", "name": "no-copy", "compatible_providers": ["any"]},
                 {"kind": "skill", "name": "a-pack", "compatible_providers": ["any"]}]}))
             put(os.path.join(ship, "skills", "no-copy", "SKILL.md"), GOOD)
-            self.assertEqual(C.stale(ship, lib), [])                                       # a-pack has no shipped directory
+            self.assertEqual(C.stale(ship, lib), [])
             put(os.path.join(ship, "skills", "a-pack", "SKILL.md"), "---\nname: a-pack\ndescription: Shipped text.\n---\n")
             self.assertEqual(len(C.stale(ship, lib)), 1)
-            put(os.path.join(lib, "tools", "a-pack.json"), "{}")                           # the name belongs to a tool pack
+            put(os.path.join(lib, "tools", "a-pack.json"), "{}")
             self.assertEqual(C.stale(ship, lib), [])
         finally:
             shutil.rmtree(d, ignore_errors=True)
 
 
-# --- one canonical review: tests/fixtures/review-parity holds packs (skills/, tools/) and, in golden/, what the review of lib/packs.sh printed for
-# each of them at the base the canonical review replaced (tests/fixtures/review-parity/make-golden.sh made the files, each with a last line
-# `exit N`). Both reviews are given the pack by its path relative to the library (skills/NAME, tools/NAME.json), so a line that names a file
-# (`PATH:LINE:text`, cut at 150 characters) is the same line in both and the golden is compared as it is. The library is the fixtures plus what
-# no file in the repository should hold (a credential, bytes that are not UTF-8), the records with their origin and tool listing, and approvals of
-# the content.
 PARITY = os.path.join(HERE, "fixtures", "review-parity")
 PARITY_ORIGIN = {"tool-external": {"type": "git"}, "tool-listed": {"type": "git"}, "tool-created": {"type": "created"}}
 PARITY_LISTED = {"tool-listed": {"sha256": "ab" * 32, "tools": {"get_item": "read-only", "search": "read-only"}}}
@@ -1215,9 +1146,6 @@ def parity_library(lib):
 
 
 class ReviewParity(unittest.TestCase):
-    """The canonical review (packs_check.review) holds every line the shell review printed of each fixture, fails each fixture the shell review
-    failed, and fails more where the stricter rules say so; check, the render inputs and the review verb say what it says."""
-
     @classmethod
     def setUpClass(cls):
         cls.fx = Fixture(extra=parity_library)
@@ -1278,7 +1206,6 @@ class ReviewParity(unittest.TestCase):
         got = lines("tool", "tool-external")
         self.assertEqual([ln for ln in got if ln.startswith(("endpoint:", "vault bindings:", "tool listing:"))],
                          ["endpoint: https://mcp.example.net/external", "vault bindings: vlt_one, vlt_two", "tool listing: none recorded"])
-        # a binding that is no vault id may be a credential in the wrong field: named by its index, its value never printed
         got = lines("tool", "tool-badvault")
         self.assertIn("vault bindings: #1 (not a vault id; its value is not shown)", got)
         self.assertFalse([ln for ln in got if "notavault" in ln], got)
@@ -1292,13 +1219,12 @@ class ReviewParity(unittest.TestCase):
                           "FAIL: [tool-unlisted-unattended] tools.search: its policy is always_allow"])
         self.assertIn("tool listing: recorded (%s, 2 tools)" % ("ab" * 8), lines("tool", "tool-listed"))
         self.assertEqual([ln for ln in lines("tool", "tool-created") + lines("tool", "tool-listed") if "unlisted" in ln or ln.startswith("FAIL")], [])
-        got = lines("tool", "tool-plain")                # a record that names no origin is no exception: only created is
+        got = lines("tool", "tool-plain")
         self.assertEqual([ln.split(",")[0] for ln in got if ln.startswith(("NOTE", "FAIL"))],
                          ["FAIL: [tool-unlisted-unattended] tools.list_items: its policy is always_allow"])
         self.assertIn("the pack's origin is not recorded", [ln for ln in got if ln.startswith("FAIL")][0])
         plain = os.path.join(lib, "tools", "tool-plain.json")
         self.assertEqual((C.review("tool", plain, origin="registry")[1], C.review("tool", plain, origin="created")[1]), (1, 0))
-        # a created origin that came back through qargi import (marked restored) was confirmed by nobody here: it earns no exception
         back = os.path.join(self.fx.dir, "restored", "tools")
         os.makedirs(back, exist_ok=True)
         shutil.copy(os.path.join(lib, "tools", "tool-created.json"), os.path.join(back, "tool-created.json"))
@@ -1307,7 +1233,6 @@ class ReviewParity(unittest.TestCase):
         text, rc = C.review("tool", os.path.join(back, "tool-created.json"))
         self.assertEqual((C.origin_of(os.path.join(back, "tool-created.json")), rc), ("restored", 1), text)
         self.assertIn("the pack's origin is restored and no tool listing is recorded", text)
-        # an import stages the pack under another directory name: the name of the pack is given
         stage = os.path.join(self.fx.dir, "stage")
         shutil.copytree(os.path.join(lib, "skills", "plain-skill"), stage)
         self.assertEqual((C.review("skill", stage)[1], C.review("skill", stage, name="plain-skill")[1]), (1, 0))
@@ -1315,7 +1240,7 @@ class ReviewParity(unittest.TestCase):
         self.assertEqual(subprocess.run(py + ["skill", stage, "--name", "plain-skill", "--compat", '["any"]']).returncode, 0)
         self.assertEqual(subprocess.run(py + ["tool", plain, "--origin", "git"], stdout=subprocess.DEVNULL).returncode, 1)
         self.assertEqual(subprocess.run(py + ["tool", plain, "--origin", "git", "--tool-list", json.dumps(PARITY_LISTED["tool-listed"])],
-                                        stdout=subprocess.DEVNULL).returncode, 1)          # the listing does not name list_items: not read-only
+                                        stdout=subprocess.DEVNULL).returncode, 1)
         self.assertEqual(subprocess.run(py + ["tool", plain, "--bogus", "x"], stderr=subprocess.DEVNULL).returncode, 2)
 
     def test_check_the_render_inputs_and_the_review_verb_say_what_the_review_says(self):

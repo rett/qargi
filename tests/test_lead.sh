@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
-# The guided lead flow: qargi lead grant | status | revoke; and the lead's context: usage, compact-check and the stage lines.
-# Offline (fake curl, git, ant with state; fixture transcripts).
-# Run: tests/test_lead.sh
+# qargi lead grant | status | revoke, and the lead's context: usage, compact-check and the stage lines. Offline (fake curl, git, ant with state; fixture
+# transcripts).
 set -u
 cd "$(dirname "$0")/.." || exit 1
 ROOT=$PWD
@@ -38,18 +37,19 @@ case $1 in
   auth) [ ! -f "$FAKE/noauth" ];;
   beta:agents)
     case $2 in
-      retrieve) if [ "$(arg --agent-id "$@")" = agent_D ]; then jq -nc --argjson v "$(cat "$FAKE/dver" 2>/dev/null || echo 1)" '{id:"agent_D",version:$v}'; exit 0; fi
+      retrieve) if [ "$(arg --agent-id "$@")" = agent_D ]; then [ ! -e "$FAKE/member-fails" ] || exit 1; jq -nc --argjson v "$(cat "$FAKE/dver" 2>/dev/null || echo 1)" '{id:"agent_D",version:$v}'; exit 0; fi
+        [ ! -e "$FAKE/agent-fails" ] || exit 1
         jq -nc --argjson t "$([ -f "$FAKE/agent_tool" ] && echo true || echo false)" --argjson p "$([ -f "$FAKE/agent_push" ] && echo true || echo false)" \
         '{id:"agent_L",version:1,system:("Lead contract"+(if $p then "\n# Push\nYou may create branches named agent/*" else "" end)),mcp_servers:(if $t then [{name:"github",url:"u"}] else [] end),tools:[{type:"agent_toolset_20260401"}],multiagent:{type:"coordinator",agents:[{id:"agent_D",version:1}]}}';;
       update) if has --mcp-server "$@"; then touch "$FAKE/agent_tool"; else touch "$FAKE/agent_push"; fi; has --multiagent "$@" && arg --multiagent "$@" > "$FAKE/multiagent"; echo '{}';;
     esac;;
   beta:deployments)
     case $2 in
-      retrieve) jq -nc --slurpfile v <(cat "$FAKE/dep_vaults" 2>/dev/null || echo '[]') '{id:"depl_L",vault_ids:$v[0],agent:{id:"agent_L",version:1}}';;
+      retrieve) [ ! -e "$FAKE/dep-fails" ] || exit 1; jq -nc --slurpfile v <(cat "$FAKE/dep_vaults" 2>/dev/null || echo '[]') '{id:"depl_L",vault_ids:$v[0],agent:{id:"agent_L",version:1}}';;
       update) if has --vault-id "$@"; then arg --vault-id "$@" > "$FAKE/dep_vaults"; fi; echo "$*" >> "$FAKE/dep-update"; echo '{}';;
     esac;;
-  beta:vaults) case $2 in list) [ -f "$FAKE/vault" ] && echo '{"id":"vlt_NEW","display_name":"alpha-vault-lead"}';; create) touch "$FAKE/vault"; echo '{"id":"vlt_NEW"}';; esac;;
-  beta:vaults:credentials) case $2 in list) [ -f "$FAKE/cred" ] && echo '{"id":"vcrd_1"}';; create) cat > /dev/null; touch "$FAKE/cred";; archive) rm -f "$FAKE/cred";; esac;;
+  beta:vaults) case $2 in list) [ ! -f "$FAKE/vault" ] || echo '{"id":"vlt_NEW","display_name":"alpha-vault-lead"}';; create) touch "$FAKE/vault"; echo '{"id":"vlt_NEW"}';; esac;;
+  beta:vaults:credentials) case $2 in list) [ ! -e "$FAKE/cred-list-fails" ] || exit 1; [ ! -f "$FAKE/cred" ] || echo '{"id":"vcrd_1"}';; create) cat > /dev/null; touch "$FAKE/cred";; archive) [ ! -e "$FAKE/cred-archive-fails" ] || exit 1; rm -f "$FAKE/cred";; esac;;
   *) echo "{}";;
 esac
 EOS
@@ -60,7 +60,7 @@ jq -n '{schema:1,project:"alpha",repo:{url:"https://github.com/example/x",path:"
   lead:{model:"claude-opus-5-5",effort:"high",push:{local:true}},
   teams:{t:{members:["build","write"]}},memory:{memory_store:"",reference_store:""},budget_cents:500}' > "$T/c/projects/alpha.json"
 jq -n '{"alpha-lead":{location:"cloud",deployment_id:"depl_L",environment_id:"env_1",agent:{id:"agent_L",version:1,version_pinned:1}}}' > "$T/c/instances.json"
-# the terminal: each prompt reads the first line, y; the first step of grant reads the line after the y in the same opening, the owner's words
+# each prompt reads the first line, y; the first step of grant reads the line after it in the same opening, the owner's words
 WORDS="yes, the cloud lead may push agent branches"
 printf '%s' "$TOK" > "$T/tokfile"; printf 'y\n%s\n' "$WORDS" > "$T/yes"; : > "$T/out"
 export QARGI_TTY_IN=$T/yes QARGI_TTY_OUT=$T/out
@@ -68,8 +68,7 @@ export QARGI_TTY_IN=$T/yes QARGI_TTY_OUT=$T/out
 # status before anything
 out=$($DA lead status alpha 2>&1)
 echo "$out" | grep -qF "may push agent branches and open pull requests; merges and releases need your explicit word (the pattern is an instruction: only branch protection on origin enforces it)" && echo "$out" | grep -q "cloud lead.*no grant" && ok "status before a grant shows this session's grant and no cloud grant" || no "status: $out"
-# with no cloud grant the status asks no cloud: it reads without a login. The flow line says what the flow pushes by itself; the words line, for a
-# grant wider than the defaults, says what the audit log holds of it, and that the log is a record to read and not an approval
+# with no cloud grant the status asks no cloud: it reads without a login
 CAVEAT="The log is a record to read, not an approval: whoever writes it, or imports an archive, can add a line"
 touch "$FAKE/noauth"; : > "$FAKE/ant.log"
 out=$($DA lead status alpha 2>&1); rc=$?
@@ -92,7 +91,7 @@ grep -qF "  flow      feature branches: pushed by start, merge and sync when ori
 # the flow needs a terminal
 QARGI_TTY_IN=/nonexistent $DA lead grant alpha --from-file "$T/tokfile" >/dev/null 2>&1 && no "grant ran without a terminal" || ok "grant refuses to run without a terminal"
 
-# a member run is refused first: before the terminal test and before the cloud is asked, and nothing changes
+# refused before the terminal test and before the cloud is asked
 cp "$T/c/projects/alpha.json" "$T/alpha.before"
 for v in grant revoke; do
   : > "$FAKE/ant.log"
@@ -101,13 +100,16 @@ for v in grant revoke; do
     && [ ! -s "$FAKE/ant.log" ] && cmp -s "$T/alpha.before" "$T/c/projects/alpha.json" && ok "lead $v in a member run is refused (member-lead-verb, exit 2) before the terminal or the cloud is asked" || no "member $v: rc=$rc $out"
 done
 
-# a step reads its plan token from the call's --json output: the plan is shown without the token line, the answer no applies nothing,
-# and a plan that fails stops the flow with the call's own message
+touch "$FAKE/agent-fails"
+out=$($DA lead grant alpha --from-file "$T/tokfile" 2>&1); rc=$?
+[ $rc = 1 ] && grep -qF "could not read the lead's agent agent_L; nothing was changed" <<<"$out" && ! grep -q "== 1/3" <<<"$out" && cmp -s "$T/alpha.before" "$T/c/projects/alpha.json" \
+  && ok "grant stops before its first step when the lead's agent cannot be read" || no "grant, agent read fails: rc=$rc $out"
+mv "$FAKE/agent-fails" "$T/agent-fails"
 echo n > "$T/no0"
 out=$(QARGI_TTY_IN=$T/no0 $DA lead grant alpha --from-file "$T/tokfile" 2>&1); rc=$?
 [ $rc != 0 ] && echo "$out" | grep -q "== 1/3" && echo "$out" | grep -q "skipped: 1/3" && ! echo "$out" | grep -q "plan token:" && ok "a step shows its plan without the token line, and no applies nothing" || no "step no: rc=$rc $out"
 jq -e '.lead.push.cloud != "branches"' "$T/c/projects/alpha.json" >/dev/null && [ ! -f "$FAKE/agent_tool" ] && ok "answering no to the first step records no grant" || no "step no changed something"
-# a yes with no words: the first step is skipped and nothing changes (no token file, no vault, no grant)
+# a yes with no words: the first step is skipped and nothing changes
 printf 'y\n\n' > "$T/nowords"; : > "$T/out"
 out=$(QARGI_TTY_IN=$T/nowords $DA lead grant alpha --from-file "$T/tokfile" 2>&1); rc=$?
 [ $rc != 0 ] && grep -q "skipped: 1/3" <<<"$out" && grep -qF "Your words for this grant (they are recorded as the approval):" "$T/out" && cmp -s "$T/alpha.before" "$T/c/projects/alpha.json" \
@@ -125,7 +127,7 @@ jq -e '.lead.push.cloud == "branches" and .lead.push.vault_id == "vlt_NEW" and .
 grep -q "$TOK" "$FAKE/ant.log" && no "the token appeared in an ant argument" || ok "the token is in no ant argument"
 [ -f "$FAKE/agent_tool" ] && [ -f "$FAKE/agent_push" ] && ok "the lead got the GitHub tool and its Push rules" || no "agent state"
 grep -q '"approved":"interactive: confirmed at the terminal' "$T/s/audit.log" && ok "the audit log records approval at the terminal" || no "audit: $(tail -3 "$T/s/audit.log")"
-# the grant's approval is the owner's typed words, never the sentence qargi writes: the lines of the grant hold them, the later steps the confirmation
+# the grant's approval is the owner's typed words, never the sentence qargi writes
 jq -e --arg w "$WORDS" 'select(.verb == "project:push-grant") | .approved == $w and (.detail | contains("lead.push.cloud \"none\" -> \"branches\""))' "$T/s/audit.log" >/dev/null \
   && [ "$(jq -c --arg w "$WORDS" 'select((.verb == "credential-setup" or .verb == "project:push-grant" or (.verb == "project:set" and (.detail | startswith("alpha lead.push ")))) and .approved != $w)' "$T/s/audit.log" | grep -c .)" = 0 ] \
   && [ "$(jq -c 'select(.verb == "credential-setup" or .verb == "project:push-grant")' "$T/s/audit.log" | grep -c .)" = 2 ] \
@@ -144,6 +146,18 @@ n1=$(grep -c "beta:agents update" "$FAKE/ant.log"); out=$($DA lead grant alpha -
 # status flags a missing token file
 mv "$T/c/credentials/alpha-lead-push" "$T/gone"; $DA lead status alpha 2>&1 | grep -q "token file.*MISSING" && ok "status reports a missing token file" || no "status missing file"; mv "$T/gone" "$T/c/credentials/alpha-lead-push"
 
+# a cloud read that fails is not an answer
+while IFS='|' read -r f want never; do
+  touch "$FAKE/$f"; out=$($DA lead status alpha 2>&1); rc=$?; mv "$FAKE/$f" "$T/$f"
+  [ $rc = 1 ] && grep -qF "$want" <<<"$out" && ! grep -qF "$never" <<<"$out" && ok "status with $f: not known, and exit 1" || no "status with $f: rc=$rc $out"
+done <<'EOS'
+cred-list-fails|NOT KNOWN: the credentials of vlt_NEW could not be read|NO active credential
+dep-fails|NOT KNOWN: the lead's deployment depl_L could not be read|NOT attached
+agent-fails|NOT KNOWN: the lead's agent agent_L could not be read|GitHub tool
+member-fails|agent_D: its current version could not be read|all pinned
+EOS
+$DA lead status alpha >/dev/null 2>&1 && ok "status with every read answered exits 0" || no "status exit"
+
 # a newer member version: status says so, refresh-prompt plans it and points the lead at it
 echo 2 > "$FAKE/dver"
 $DA lead status alpha 2>&1 | grep -q "pinned at v1, current v2: re-point the lead" && ok "status reports a member that has a newer version" || no "status member: $($DA lead status alpha 2>&1 | tail -3)"
@@ -156,6 +170,16 @@ jq -e '.type == "coordinator" and .agents == [{"type":"agent","id":"agent_D","ve
 
 # revoke
 echo n > "$T/no"; QARGI_TTY_IN=$T/no $DA lead revoke alpha >/dev/null 2>&1; jq -e '.lead.push.cloud == "branches"' "$T/c/projects/alpha.json" >/dev/null && ok "answering no to revoke changes nothing" || no "revoke no"
+# it is said, not passed over (then everything is put back for the revoke below)
+touch "$FAKE/cred"; cp -r "$T/c" "$T/c.keep"; cp -r "$FAKE" "$T/fake.keep"; cp "$T/s/audit.log" "$T/audit.keep"; touch "$FAKE/cred-list-fails"
+out=$($DA lead revoke alpha 2>&1); rc=$?
+[ $rc = 1 ] && grep -qF "could not list the credentials of the vault vlt_NEW: archive them by hand" <<<"$out" && [ -f "$FAKE/cred" ] && ok "revoke says so when it could not list the credentials to archive" || no "revoke, failed list: $out"
+rm -rf "$T/c" "$FAKE"; mv "$T/c.keep" "$T/c"; mv "$T/fake.keep" "$FAKE"; mv "$T/audit.keep" "$T/s/audit.log"
+# nor is a credential that could not be archived
+cp -r "$T/c" "$T/c.keep"; cp -r "$FAKE" "$T/fake.keep"; cp "$T/s/audit.log" "$T/audit.keep"; touch "$FAKE/cred-archive-fails"
+out=$($DA lead revoke alpha 2>&1); rc=$?
+[ $rc = 1 ] && grep -qF "could not archive the credential vcrd_1 of the vault vlt_NEW: archive it by hand" <<<"$out" && ok "revoke names a credential it could not archive, and exits 1" || no "revoke, failed archive: rc=$rc $out"
+mv "$T/c" "$T/c.used"; mv "$FAKE" "$T/fake.used"; mv "$T/c.keep" "$T/c"; mv "$T/fake.keep" "$FAKE"; mv "$T/audit.keep" "$T/s/audit.log"
 g0=$(jq -c 'select(.verb == "project:push-grant")' "$T/s/audit.log" | grep -c .)
 out=$($DA lead revoke alpha 2>&1)
 jq -e '.lead.push.cloud == "none" and (.lead.push | has("vault_id") | not) and .lead.push.local == true' "$T/c/projects/alpha.json" >/dev/null && ok "revoke sets the cloud grant to none and keeps the local one" || no "revoke answers: $out"
@@ -168,9 +192,7 @@ out=$($DA lead status alpha 2>&1)
 grep -qxF "  words     the stored grant is not the one of the newest project:push-grant line of the audit log ($(jq -r 'select(.verb == "project:push-grant") | .ts' "$T/s/audit.log" | tail -1)): it was changed since, outside qargi project set or by a narrowing. $CAVEAT" <<<"$out" \
   && ok "after revoke narrowed the grant, the words line says the stored grant is not the one recorded" || no "words after revoke: $out"
 
-# the words line reads a scratch audit log: only the newest project:push-grant line of this project counts (not one of a project whose name it
-# starts with, not a line that is no JSON), its policy against the stored one; a line added by hand with the right policy is printed with the same
-# caveat and approves nothing (the status changes nothing and exits 0); a character a line never shows is printed as ?
+# only the newest project:push-grant line of this project counts, its policy against the stored one
 S2=$T/s2; mkdir -p "$S2"
 jq -n '{schema:1,project:"gamma",repo:{url:"https://github.com/example/x",path:"",long_lived:["main"]},branches:{push_features:"always",push_develop:false}}' > "$T/c/projects/gamma.json"
 pol=$(python3 -I "$ROOT/lib/gated_answers.py" push-policy "$T/c/projects/gamma.json"); psha=$(printf '%s' "$pol" | sha256sum | cut -c1-12)
@@ -195,7 +217,7 @@ else [ $rc = 0 ] && grep -qxF "  words     the audit log $S2/audit.log could not
   && ok "an audit log that cannot be read is named as such, never as a matching or missing line" || no "unreadable log: rc=$rc $out"; fi
 chmod 600 "$S2/audit.log"
 
-# --- the lead's context: qargi lead usage | compact-check, the stage lines, the markers the verbs keep (fixture transcripts under the fresh HOME)
+# --- the lead's context: usage, compact-check, the stage lines, the markers the verbs keep
 RB=$T/beta; S=$QARGI_STATE; export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.net GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.net
 git init -q -b master "$RB"; echo 0.1.0 > "$RB/VERSION"; printf '# Changelog\n\n## [Unreleased]\n\n- a change\n' > "$RB/CHANGELOG.md"
 git -C "$RB" add -A && git -C "$RB" commit -q -m one && git -C "$RB" branch develop && git -C "$RB" checkout -q -b parked
@@ -206,7 +228,7 @@ jq -n --arg p "$RB" --arg tc "test -f \"$S/busy/beta.verify.lc.pid\" && (cd \"$R
 TD=$HOME/.claude/projects/$(printf '%s' "$(readlink -f "$RB")" | sed 's/[^A-Za-z0-9]/-/g'); mkdir -p "$TD"
 printf '%s\n' '{"type":"assistant","isSidechain":false,"message":{"model":"m","usage":{"input_tokens":1,"cache_read_input_tokens":99999,"cache_creation_input_tokens":0}}}' > "$TD/sess1.jsonl"
 B() { ( cd "$RB" && "$DA" "$@" ); }
-# the fixture's model is not in the runtime's table, so its window is only assumed: tokens, "window unknown", no percentage and no advice to compact
+# the fixture's model is not in the runtime's table: no percentage and no advice to compact
 [ "$(B lead usage --project beta 2>&1 | head -1)" = "context: 100,000 tokens in use; window unknown; set lead.context_window" ] && ok "lead usage reads the fixture transcript of the checkout and, on an assumed window, shows no percentage" || no "usage: $(B lead usage --project beta 2>&1)"
 B lead compact-check --project beta >/dev/null 2>&1 && ok "compact-check: nothing open is safe (exit 0)" || no "compact-check clean"
 B feature start lc --project beta >/dev/null 2>&1

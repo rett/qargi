@@ -1,14 +1,6 @@
 #!/usr/bin/env bash
-# The acceptance test of open providers: two runtimes that exist only as data files (tests/open-providers/fakecli and fakemd, outside
-# lib/) are taken through the whole path with nothing added to lib/, bin/ or agents/: import (plan, token, approval), check, the
-# project's answer, packs rendered and skipped by compatible_providers, the project link into a work tree, a member rendered into the
-# runtime's own file format, DRIFT and STALE, the audit's `excluded`, the command line of a local run, the hook of a read-only
-# barrier, the refusals, an extension and its conflict. The last line is `git diff --exit-code -- lib bin agents`.
-#   fakecli  agents TOML (file per item, one link per entry), skills dir-symlink, exclusion a config list in TOML, dispatch a command
-#            with class arguments and resume, no barrier
-#   fakemd   agents markdown with front matter, skills dir-symlink, exclusion a settings key, dispatch in the lead's session, a hook
-#            barrier that denies with a JSON document and exit 0
-# Hermetic and offline. Run: tests/test_open_providers.sh
+# The acceptance test of open providers: two runtimes that exist only as data files (tests/open-providers/fakecli and fakemd) go the whole path, import
+# to dispatch, with nothing added to lib/, bin/ or agents/.
 set -u
 cd "$(dirname "$0")/.." || exit 1
 ROOT=$PWD
@@ -24,11 +16,11 @@ DA=$ROOT/bin/qargi
 FIX=$ROOT/tests/open-providers
 LC="git -c user.name=t -c user.email=t@example.net"
 LIB=$T/c/packs/providers
-# a member run (a directory `qargi local prepare` made) may hold this test; the verbs that change a checkout refuse inside one
+# this test may lie inside a member's run directory, where the verbs that change a checkout refuse
 cd "$T" || exit 1
 
 toml() { python3 -I -c 'import tomllib,sys,json; print(json.dumps(tomllib.load(open(sys.argv[1],"rb"))))' "$1" 2>&1; }
-mdfm() { # Parse the nested hook groups independently of the renderer.
+mdfm() {   # reads the nested hook groups independently of the renderer
   python3 -I - "$1" <<'PY' 2>&1
 import json, sys, yaml
 lines = open(sys.argv[1], encoding="utf-8").read().split("\n")
@@ -64,11 +56,10 @@ mkskill() { # NAME COMPATIBLE PROJECT: a sealed skill pack linked to the project
   "$DA" skill link "$1" --scope project --project "$3" >/dev/null
 }
 
-# a stand-in for the command of fakecli; nothing here runs it. A run (its dry run too) resolves a native program only (lib/runtime_exec.py),
-# and passes over a script: the stand-in is a copy of the host's false, which exits 1 if anything ever starts it
+# a run resolves a native program only and passes over a script: the stand-in is a copy of the host's false, which exits 1 if anything ever starts it
 cp "$(readlink -f "$(type -P false)")" "$T/bin/fakecli-bin"; chmod 755 "$T/bin/fakecli-bin"; export PATH=$T/bin:$PATH
 
-# --- a name that the shipped runtimes have is refused at the plan, and a library name cannot be taken twice ----------------------------
+# --- a name that the shipped runtimes have is refused at the plan, and a library name cannot be taken twice
 CL=$T/clash; mkdir -p "$CL"
 for n in claude-code claude-platform claude; do
   jq --arg n "$n" '.provider = $n' "$FIX/fakecli/definition.json" > "$CL/definition.json"
@@ -77,10 +68,9 @@ for n in claude-code claude-platform claude; do
 done
 [ ! -e "$LIB/claude-code" ] && [ ! -e "$LIB/claude" ] && ok "and nothing is stored under a shipped name" || no "stored under a shipped name"
 
-# --- one runtime through the whole path ---------------------------------------------------------------------------------------------
-# flow RT TARGET SKDIR AGDIR EXT: RT's definition is a fixture directory, TARGET its render target, SKDIR and AGDIR the work tree's skills and agents
-# directories, EXT the member file's extension
-flow() {   # (the 6th argument is the name of the member made: member names are the whole tool's)
+# --- one runtime through the whole path. flow RT TARGET SKDIR AGDIR EXT: the fixture, its render target, its skills and agents directories, the member
+# file's extension
+flow() {   # the 6th argument is the name of the member made: member names are the whole tool's
   local rt=$1 target=$2 skdir=$3 agdir=$4 ext=$5 mem=$6 p repo wt out rc tok f d R MD RD xf
   p=p$rt; repo=$T/r-$rt; wt=$T/wt-$rt; R=$T/s/render/$p; RD=$R/$rt; MD=$R/$rt.agents
   mkproj "$p" "$repo"
@@ -98,7 +88,7 @@ flow() {   # (the 6th argument is the name of the member made: member names are 
   "$DA" provider import "$FIX/$rt" >/dev/null 2>&1; rc=$?
   [ $rc != 0 ] && ok "$rt: importing the name again is refused" || no "$rt import twice: rc=$rc"
 
-  # check: what the hermetic cases can show is recorded, and counts
+  # what the hermetic cases can show is recorded, and counts
   out=$("$DA" provider check "$rt" 2>&1); rc=$?
   { [ $rc = 0 ] && grep -q "^ok   render-agent" <<<"$out" && grep -q "^ok   link-skills" <<<"$out"; } && ok "$rt: check renders a sample member twice and links skills in a temporary repository" || no "$rt check: rc=$rc $out"
   jq -e 'has("agent_definitions") and has("skills")' "$T/s/providers/$rt/verified.json" >/dev/null && ok "$rt: and records agent_definitions and skills as verified" || no "$rt verified.json: $(cat "$T/s/providers/$rt/verified.json" 2>&1)"
@@ -175,7 +165,7 @@ flow() {   # (the 6th argument is the name of the member made: member names are 
   { ! "$DA" agent list | grep " $mem " | grep -q '('; } && grep -q "serves" "$f" && ok "$rt: refresh renders the new definition" || no "$rt refresh: $("$DA" agent list | grep " $mem ")"
   out=$("$DA" provider check "$rt" 2>&1); [ "$("$DA" provider effective "$rt" local skills)" = yes ] && ok "$rt: and check records the verification of the new content" || no "$rt recheck: $out"
 
-  # A resealed definition changes the render binding; refresh it before auditing checkout skills.
+  # a resealed definition changes the render binding: refresh it before auditing checkout skills
   out=$("$DA" packs check --target "$target" "$p" 2>&1); rc=$?
   { [ "$rc" != 0 ] && grep -q "manifest runtime, target or composition differs" <<<"$out"; } && ok "$rt: the old render is stale after the definition is resealed" || no "$rt stale render: rc=$rc $out"
   out=$("$DA" packs apply --target "$target" "$p" 2>&1); tok=$(tokp <<<"$out")
@@ -199,7 +189,7 @@ flow() {   # (the 6th argument is the name of the member made: member names are 
 flow fakecli fakecli-render .agents/skills .fake/agents .toml forge
 flow fakemd fakemd-render .fakemd/skills .fakemd/agents .md forge-md
 
-# --- dispatch of fakecli: the command line is made from the data ----------------------------------------------------------------------
+# --- dispatch of fakecli: the command line is made from the data
 echo "# fakecli dispatch"
 P=pfakecli; REPO=$T/r-fakecli
 prep() {
@@ -237,7 +227,7 @@ done
 out=$("$DA" local run "$RUN" --dry-run --effort max 2>&1); rc=$?
 { [ $rc = 0 ] && ! grep -q -- '--effort' <<<"$(argv <<<"$out")"; } && grep -q '^NOTE=effort max is dropped' <<<"$out" && ok "fakecli: an effort it has no value for is dropped with a note" || no "fakecli max: rc=$rc $out"
 
-# Give the fixture's declared override controls verification, then prepare against that policy. A refusal-only branch would not test tier expansion.
+# a refusal-only branch would not test tier expansion: the fixture's override controls are verified first
 for cap in per_dispatch_model_override per_dispatch_effort_override; do
   opts=(--asked "verify fixture override" --did "offline fixture declares per-invocation model and effort argv" --result pass --cost-cents 0 --cleanup "scratch fixture only")
   out=$("$DA" provider attest fakecli "$cap" "${opts[@]}" 2>&1); tok=$(tokp <<<"$out")
@@ -271,7 +261,7 @@ want=$(jq -nc --arg c "$CLONE" '["fakecli-bin","run","--model","fc-main","--effo
 out=$("$DA" agent add judge --roles review --project "$P" 2>&1); rc=$?
 { [ $rc = 0 ] && [ -f "$T/s/render/$P/fakecli.agents/judge.toml" ]; } && jq -e '.mode == "read-only"' <<<"$(toml "$T/s/render/$P/fakecli.agents/judge.toml")" >/dev/null && ok "fakecli: and the read-only member is made, with its class in the file" || no "fakecli review after accept: rc=$rc $out"
 
-# --- dispatch of fakemd: in the lead's session, and the hook that holds a read-only member ---------------------------------------------
+# --- dispatch of fakemd: in the lead's session, and the hook that holds a read-only member
 echo "# fakemd dispatch and barrier"
 P=pfakemd; REPO=$T/r-fakemd
 prep "$REPO" m1 || { no "fakemd prepare m1 failed"; exit 1; }
@@ -305,7 +295,7 @@ grep -q "^ok   barrier-hook: [0-9]* corpus calls" <<<"$out" && ok "fakemd: check
 # the guard on a corpus of calls, in the hook's own protocol: a JSON document on standard output and exit 0 for a deny, nothing for an allow
 GR=$T/grun; mkdir -p "$GR/clone/src" "$GR/out" "$T/ghome"
 printf 'build\n' > "$GR/ability"; printf 'write\n' > "$GR/class"; : > "$GR/refs.before"
-guard() { # CLASS TOOL KEY VALUE: one call through the hook; the payload is made with fakemd's pointers
+guard() {   # CLASS TOOL KEY VALUE: one call through the hook; the payload is made with fakemd's pointers
   local cls=$1 tool=$2 key=$3 val=$4
   jq -nc --arg t "$tool" --arg k "$key" --arg v "$val" --arg w "$GR/clone" '{event:{tool:$t,args:{($k):$v}},workdir:$w}' \
     | (cd "$GR/clone" && env HOME="$T/ghome" "$DA" __guard --provider fakemd ${cls:+--class "$cls"})
@@ -328,7 +318,7 @@ pass read-only open_file target "$GR/clone/src/a.go" && ok "fakemd guard: and re
 printf '{"tool_name":"Bash","tool_input":{"command":"git push"},"cwd":"%s"}' "$GR/clone" | (cd "$GR/clone" && env HOME="$T/ghome" "$DA" __guard --provider fakemd) | grep -q . \
   && no "guard read another runtime's payload" || ok "fakemd guard: another runtime's payload shape means nothing to it (the definition's pointers are the only ones read)"
 
-# Leave just the alternate attachment. The guard protocol still works, but before_tool alone cannot hold a strong sandbox.
+# only the alternate attachment is left: the guard protocol still works, but before_tool alone cannot hold a strong sandbox
 mddef=$LIB/fakemd/definition.json
 jq 'del(.renderers.agent.fields[] | select(.to == "hooks") | .value.PreToolUse)' "$mddef" > "$T/d.json" \
   && cp "$T/d.json" "$mddef" && seal fakemd && "$DA" provider check fakemd >/dev/null \
@@ -343,7 +333,7 @@ prep "$REPO" m2 2>"$T/prep.err"; rc=$?
 { [ "$rc" = 1 ] && [ -z "$RUN" ] && grep -Fq 'refused [member-sandbox-off] local prepare' "$T/prep.err"; } \
   && ok "fakemd: before_tool alone refuses prepare and clears the previous run" || no "fakemd prepare before_tool: rc=$rc RUN=$RUN $(cat "$T/prep.err")"
 
-# --- an extension that gives fakecli a read-only barrier; a second one conflicts; it counts only when verified -----------------------------
+# --- an extension that gives fakecli a read-only barrier; it counts only when verified
 echo "# extensions"
 X=pext; XR=$T/r-pext
 mkproj "$X" "$XR"
@@ -367,8 +357,7 @@ out=$("$DA" provider check hookbar --project "$X" 2>&1); rc=$?
 if grep -q "^ok   barrier-hook" <<<"$out"; then
   [ "$(eff)" = yes ] && ok "extensions: the extension's check passed and the barrier counts" || no "check passed but the barrier does not count: $(eff)"
 else
-  # FAIL-expected (data only): the guard reads a hook by a runtime's name, not by a composition, so provider check cannot run the corpus on
-  # an extension's barrier; the capability stays unverified until the owner attests it
+  # the guard reads a hook by a runtime's name, not by a composition, so provider check cannot run the corpus on an extension's barrier
   skip "extensions: check of hookbar cannot verify read_only_barrier with data only (the guard reads a runtime's hook by its name, not a composition): FAIL-expected, see the report"
   { [ $rc = 0 ] && grep -q "^skip barrier-hook" <<<"$out" && [ "$(eff)" = no ]; } && ok "extensions: the check skipped the hook case and the barrier still counts as no" || no "hookbar check: rc=$rc $out"
   W=(--project "$X" --asked "I fed the hook a write by hand" --did "fed the fixture hook a write and a read" --result pass --cost-cents 0 --cleanup "nothing left")
@@ -399,15 +388,14 @@ out=$("$DA" provider check skext --project pnosk 2>&1)
 { grep -q "^ok   link-skills" <<<"$out" && [ "$(sk)" = yes ]; } && ok "extensions: its check ran the link case on the composition, and now skills count" || no "skext check: $out / $(sk)"
 [ "$("$DA" provider effective nosk local skills)" = no ] && ok "extensions: for the runtime alone they still do not" || no "skext leaked"
 
-# --- a barrier that is claimed and not there is a fail-open, and the check fails it -------------------------------------------------------
+# --- a barrier that is claimed and not there is a fail-open, and the check fails it
 echo "# a read-only barrier claimed and not provided"
-# failopen: claims read_only_barrier, barrier kind none, no read-only arguments in its dispatch. The check fails it (a directory, and the
-# pack as the import would store it), naming the surface and the fix, and nothing of it is verified.
+# failopen: claims read_only_barrier, barrier kind none, no read-only arguments in its dispatch
 out=$("$DA" provider check "$FIX/failopen" 2>&1); rc=$?
 { [ $rc = 1 ] && grep -q "^fail: .*read_only_barrier.* on local" <<<"$out" && grep -q "set barrier.kind" <<<"$out" && grep -q "declare the capability not supported" <<<"$out" && grep -q "nothing is verified while the pack fails" <<<"$out"; } && ok "failopen: check fails a claimed read_only_barrier with barrier kind none and no class arguments, naming the surface and the fix" || no "failopen check: rc=$rc $out"
 out=$("$DA" provider import "$FIX/failopen" 2>&1); rc=$?
 { [ $rc != 0 ] && [ -z "$(tokp <<<"$out")" ] && [ ! -e "$LIB/failopen" ]; } && ok "failopen: and the import is refused at the plan, with no token" || no "failopen import: rc=$rc $out"
-# claimext adds a claim and no barrier to plainrt (which has none and no class arguments): the composition is the same fail-open
+# claimext adds a claim and no barrier to plainrt: the composition is the same fail-open
 imp "$FIX/plainrt" && imp "$FIX/claimext" && ok "claimext: the runtime and an extension that only claims a barrier are imported (an extension is judged on the composition)" || no "plainrt/claimext import"
 C=pclaim; mkproj "$C" "$T/r-claim"
 "$DA" project set "$C" models.provider.local plainrt >/dev/null 2>&1
@@ -416,7 +404,7 @@ out=$("$DA" provider check claimext --project "$C" 2>&1); rc=$?
 { [ $rc = 1 ] && grep -q "^fail: .*read_only_barrier.*claimext.*plainrt.* on local" <<<"$out" && grep -q "set barrier.kind" <<<"$out" && grep -q "declare the capability not supported" <<<"$out"; } && ok "claimext: check fails the composition, naming the extension, the runtime, the surface and the fix" || no "claimext check: rc=$rc $out"
 [ ! -e "$T/s/providers/claimext/verified.json" ] && [ "$("$DA" provider effective plainrt local read_only_barrier --project "$C")" = no ] && ok "claimext: and nothing is verified, so the claim counts as no" || no "claimext verified: $(cat "$T/s/providers/claimext/verified.json" 2>&1)"
 
-# --- the whole run changed nothing in the tool ----------------------------------------------------------------------------------------
+# --- the whole run changed nothing in the tool
 cd "$ROOT" || exit 1
 rm -rf "$T"
 git diff --exit-code -- lib bin agents >/dev/null 2>&1 && ok "git diff --exit-code -- lib bin agents: nothing in lib/, bin/ or agents/ was needed or changed" || no "lib, bin or agents differ from the index"

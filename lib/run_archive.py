@@ -1,29 +1,9 @@
 #!/usr/bin/env python3
-"""The archive that `qargi local clean RUN --discard` and `--orphans` make before they remove what nobody merged, and `qargi branch prune` of the files git does not keep.
-
-  run_archive.py run STATE NAME [LIVE] [--gen LABEL OUT]...   archives what is left of the run NAME (qargi.XXXXXX): LIVE, its directory where cleanup has put it (left out when it is
-                                                   gone), without OMIT below, and each further copy of its output (--gen: the saved copy, a retained or a staged one). LIVE/clone holds the commits
-                                                   and the uncommitted, untracked and ignored files as they are on disk: no git runs in it. The run's registry line comes on standard input
-  run_archive.py path STATE NAME PATH              archives one directory or file that no run accounts for
-  run_archive.py files STATE NAME DIR              archives the files of the directory DIR that standard input names (relative, each ended by a NUL byte; a directory: all of it)
-  run_archive.py stamp [LIVE] [--gen LABEL OUT]... a sha256 over the names, modes, sizes and times (of the content and of the entry) of what `run` would archive; `stamp --path PATH`: of what `path` would
-  run_archive.py count DIR                         "FILES BYTES STAMP" of what `files` would archive, with the same standard input; exit 1 with the reason when
-                                                   they could not be archived: over the limit, one that cannot be read, a repository with a part elsewhere
-
-`run`, `path` and `files` write STATE/runs-archive/NAME-DIGEST.tar.gz (DIGEST: 12 hex digits of the sha256 of its list of entries) and print
-"archive PATH BYTES ENTRIES", then "left out: N ..." for sockets, pipes and devices, which hold no work. They print "nothing" when there is nothing to archive. The last line is
-"stamp HEX", taken before anything was read: the caller takes the stamp again directly before the removal, and removes nothing when it is another one, so what was written while
-or after the archive was made is not lost. Exit 1, with the reason on standard error, when no archive that can be relied on is there; the caller then removes nothing.
-
-What makes it one that can be relied on: it is written beside its name, read back in full (lib/legacy_runs.py contents: the gzip checksum, each entry, the sha256 of each file), compared
-with the list that was made from the files before they were packed, flushed to disk, and only then renamed. An archive is never replaced. A rerun after an interruption finds the
-archive of the first call and uses it when it holds everything that is still there, so a clean that was cut off half way goes on.
-
-A clone whose git directory names objects outside the run (alternates, a link, a git directory elsewhere) is not archived, nor is anything that holds a repository with
-alternates, a nested one or a submodule: the commits would not come back.
-
-What it never does: follow a link (each name is opened below its open directory, O_NOFOLLOW; a link is packed as a link), or leave the file system a directory is on. The archive
-has mode 600 and its directory 700, and its entries carry the owner's permissions only. It writes nothing but the archive. python3 -I, standard library only."""
+"""The archive `qargi local clean RUN --discard`, `--orphans` and `qargi branch prune` make before they remove what nobody merged.
+run_archive.py run STATE NAME [LIVE] [--gen LABEL OUT]... | path STATE NAME PATH | files STATE NAME DIR | stamp [LIVE] [--gen LABEL OUT]... | stamp --path PATH | count DIR
+Exit 1: no archive that can be relied on is there, and the caller removes nothing. The last line, "stamp HEX", is taken before anything was read: the caller takes it again
+directly before the removal and removes nothing when it differs. An archive is read back in full before it is renamed into place, and never replaced; a rerun uses it.
+A repository with objects elsewhere (alternates, a link) is refused, since its commits would not come back. No link is followed, no git runs in the clone."""
 import hashlib
 import io
 import json
@@ -35,25 +15,23 @@ import tarfile
 from collections import namedtuple
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import legacy_runs as L  # noqa: E402
+import legacy_runs as L
 
-# The largest archive that is made without asking: the bytes of the files, and one tar header for each entry. 512 MiB is the bound up to which the clone of a run is inspected at all
-# (lib/local_run.py INSPECTION_BYTES_MAX), and a pass over that much takes seconds, not minutes; what is larger is mostly build output, and packing it unasked could fill the disk that
-# holds the lead's records. Above it nothing is archived, and the removal takes a plan token and the owner's words.
+# the bound up to which the clone of a run is inspected (lib/local_run.py INSPECTION_BYTES_MAX); more is mostly build output and could fill the disk of the lead's records
 LIMIT = 512 << 20
 HEADER = 512
-# what of a run's directory is not packed: the home, which holds copies of sign-ins; the bare copy of the lead's repository, which is there; the credential's path
+# not packed: the home holds copies of sign-ins, the bare copy is the lead's own repository, and the credential's path
 OMIT = ("home", "bare.git", "cred.path")
 # rewritten by each look at the refs, so no part of a stamp
 DIAGNOSTICS = ("refs.after", "refs.accepted", "refs.diff")
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,150}\Z")
 CHUNK = 1 << 20
-# one thing to archive: PATH, as ARC below the archive's name; without the names OMIT at its top; ONLY (tree_of) names what is taken, None: everything
+# PATH, as ARC below the archive's name; OMIT: names left out at its top; ONLY (tree_of): what is taken, None for everything
 Source = namedtuple("Source", "arc path omit only", defaults=((), None))
 
 
 class Walk:
-    """One pass over the sources: rows, the list of entries [(arcname, kind, size, link target, sha256)]; with a tar, each entry is packed as it is read."""
+    """rows: [(arcname, kind, size, link target, sha256)]; with a tar, each entry is packed as it is read."""
 
     def __init__(self, tar=None):
         self.rows, self.tar, self.total, self.left = [], tar, 0, 0
@@ -84,7 +62,6 @@ class Walk:
         self.rows.append((arc, kind, ti.size, link, sha))
 
     def add(self, arc, dirfd, name, omit=(), dev=None, only=None):
-        """The entry NAME of the open directory DIRFD, and what is below it (ONLY: of that, what the tree names)."""
         st = os.stat(name, dir_fd=dirfd, follow_symlinks=False)
         if stat.S_ISLNK(st.st_mode):
             return self.put(arc, "link", st, os.readlink(name, dir_fd=dirfd))
@@ -108,7 +85,7 @@ class Walk:
             os.close(fd)
 
     def top(self, arc, path, omit=(), only=None):
-        """The source at PATH: its directory is resolved, PATH itself is not followed. Nothing when it is not there."""
+        """The directory of PATH is resolved, PATH itself is not followed."""
         up = os.open(os.path.dirname(path) or ".", os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
         try:
             try:
@@ -121,7 +98,7 @@ class Walk:
 
 
 class Reader:
-    """Exactly SIZE bytes of the open file FD, hashed as they are read; a file that is shorter, or longer at the end, changed."""
+    """Exactly SIZE bytes: a file that is shorter, or longer at the end, changed."""
 
     def __init__(self, fd, size, arc):
         self.fd, self.left, self.arc, self.sha = fd, size, arc, hashlib.sha256()
@@ -179,8 +156,7 @@ def private_dir(state):
 
 
 def holds(dest, rows, name):
-    """None when the archive DEST reads back in full and holds every entry of ROWS as it is (it may hold more: what was removed since); else the reason. The registry
-    line is left out of the comparison: a clean that was cut off may have changed it."""
+    """The reason, or None. It may hold more (what was removed since); the registry line is not compared, as a clean that was cut off may have changed it."""
     st = os.lstat(dest)
     if not stat.S_ISREG(st.st_mode) or st.st_uid != os.getuid():
         return "it is no file of this user"
@@ -193,8 +169,7 @@ def holds(dest, rows, name):
 
 
 def elsewhere(name, rows):
-    """The first entry that says a part of a repository lies outside what is archived, so that its commits would not come back; None: it is whole. In the clone's git
-    directory a link says so (one under hooks holds no commits); alternates do in any repository, also in a nested one or a submodule's."""
+    """The first entry that says a part of a repository lies outside the archive, or None. Alternates count in any repository, a nested one or a submodule's too."""
     git = name + "/clone/.git"
     for arc, kind, *_ in rows:
         if (arc == git and kind != "dir") or (kind == "link" and arc.startswith(git + "/") and not arc.startswith(git + "/hooks/")) or \
@@ -204,7 +179,7 @@ def elsewhere(name, rows):
 
 
 def archive(state, name, sources, record):
-    """(path, bytes, entries, left out) of the archive that holds the sources, or None when there is nothing to archive."""
+    """(path, bytes, entries, left out), or None when there is nothing to archive."""
     if not NAME.match(name):
         raise OSError("%s is no name for an archive" % ascii(name))
     first = passed(name, sources, record)
@@ -255,7 +230,7 @@ def archive(state, name, sources, record):
 
 
 def tree_of(data):
-    """The NUL separated relative paths DATA as nested {name: tree}, None for a path itself: everything below it."""
+    """Nested {name: tree}, None for a path itself: everything below it."""
     top = {}
     for path in os.fsdecode(data).split("\0"):
         parts = path.rstrip("/").split("/")
@@ -274,7 +249,6 @@ def tree_of(data):
 
 
 def chosen(path, only):
-    """The paths ONLY names below PATH."""
     for n in sorted(only):
         if only[n] is None:
             yield os.path.join(path, n)
@@ -283,8 +257,7 @@ def chosen(path, only):
 
 
 def stamp(sources, seen=None):
-    """The digest of what the sources look like. The time of the entry (ctime) shows a file that was rewritten with its size and its old time put back.
-    SEEN, a list, takes (name, mode, size, whether it can be read) of each entry."""
+    """The ctime shows a file that was rewritten with its size and its old time put back. SEEN, a list, takes (name, mode, size, whether it can be read)."""
     h = hashlib.sha256()
 
     def line(p, rel):
@@ -313,7 +286,7 @@ def stamp(sources, seen=None):
 
 
 def sources_of(args):
-    """[LIVE] [--gen LABEL OUT]... or --path PATH -> the sources; the generation `live` is part of LIVE."""
+    """The generation `live` is part of LIVE."""
     live, gens = None, []
     args = list(args)
     if len(args) == 2 and args[0] == "--path":

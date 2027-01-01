@@ -1,10 +1,7 @@
 #!/usr/bin/env python3
-"""The role cards (lib/rolecard.py): what a role is held to, said before the guard or a verb refuses it. The golden cards; the word and character
-ceilings; both directions against the guard (each command a card calls lawful is let through under the class, each one it calls refused is refused,
-from a shell in the clone and from one in TMP); every command a card shows is one the card has been checked on, and every `qargi X Y` it shows is
-a command of lib/commands.py; the lead card's tail from the stored member states. Offline; a scratch home. Run: python3 tests/test_rolecard.py
-UPDATE_GOLDEN=1 python3 tests/test_rolecard.py rewrites tests/golden/rolecard/* (read the diff before committing it)."""
-import hermetic  # noqa: F401  (first: scrubs the caller's environment)
+"""lib/rolecard.py: golden cards, ceilings, both directions against the guard. Run: python3 tests/test_rolecard.py
+(UPDATE_GOLDEN=1 rewrites tests/golden/rolecard/*; read the diff before committing it)."""
+import hermetic  # first: scrubs the caller's environment
 import json, os, re, shutil, subprocess, sys, tempfile, unittest
 from unittest import mock
 
@@ -13,16 +10,16 @@ ROOT = os.path.dirname(TESTS)
 LIB = os.path.join(ROOT, "lib")
 BIN = os.path.join(ROOT, "bin", "qargi")
 GOLD = os.path.join(TESTS, "golden", "rolecard")
-FINAL_GOLD = os.path.join(TESTS, "fixtures", "rolecard")                     # the golden card of a read-only run on a runtime that publishes the final message
+FINAL_GOLD = os.path.join(TESTS, "fixtures", "rolecard")
 sys.path.insert(0, LIB)
 sys.path.insert(0, TESTS)
-import rolecard as RC  # noqa: E402
-import commands as C  # noqa: E402
-import test_guard as TG  # noqa: E402  (its in-process judge: the guard of any revision in this process)
-os.chdir(tempfile.gettempdir())   # not below the checkout: when that is a member's run directory, the verbs that are the lead's refuse
+import rolecard as RC
+import commands as C
+import test_guard as TG
+os.chdir(tempfile.gettempdir())  # not below the checkout: in a member's run directory the lead's verbs refuse
 
 PY = [sys.executable, "-B", "-I"]
-SCOPE_LINE = re.compile(r"(?m)^[ \t]*(?:[-*][ \t]+)?SCOPE:[ \t]*(.*)$")        # the line review check reads as the limit of a run (lib/review_check.py)
+SCOPE_LINE = re.compile(r"(?m)^[ \t]*(?:[-*][ \t]+)?SCOPE:[ \t]*(.*)$")
 TB_LINE = re.compile(r"^(ROLE|ABILITY|TASK|DONE|PROFILE|BASE|BASE_SHA|SCOPE|RUN_DIR|CLONE|OUT|TMP|GIT|CONTRACT|CARD|SUBMODULES):")
 
 
@@ -46,7 +43,6 @@ def golden(case, name, text, gold=GOLD):
 
 
 def live_root():
-    """A root whose catalogue has the two seat codes the lead card waits for (the approval refusal, the dispatch refusal) live."""
     d = tempfile.mkdtemp(prefix="cardroot.")
     os.makedirs(os.path.join(d, "lib"))
     with open(os.path.join(LIB, "refusals.json"), encoding="utf-8") as f:
@@ -72,7 +68,6 @@ class Cards(unittest.TestCase):
     def test_the_golden_cards(self):
         golden(self, "write.txt", RC.card("build")["card"])
         golden(self, "read-only.txt", RC.card("review")["card"])
-        # The base fixture describes the lead card before either seat code is live.
         codes = RC.catalogue()
         codes["member-sandbox-off"]["status"] = "planned"
         with mock.patch.object(RC, "catalogue", return_value=codes):
@@ -88,8 +83,6 @@ class Cards(unittest.TestCase):
         golden(self, "write-final.txt", RC.card("build", runtime="codex")["card"], FINAL_GOLD)
 
     def test_a_read_only_run_whose_runtime_publishes_the_final_message_is_told_so_and_to_write_nothing(self):
-        """The shipped command runtime returns a read-only member's report as its final message, and its read-only member may write nothing (lib/local_run.py,
-        its contract addendum): a card that tells it to write OUT/report.md, to use `qargi local report` or to copy into TMP tells it what cannot be done."""
         text = RC.card("review", runtime="codex")["card"]
         for need in ("Your final message is the report, published as OUT/report.md", "write nothing, not even in OUT or TMP", "qargi writes OUT/report.md and OUT/manifest.json",
                      "A check that writes files, or a DONE that reads OUT, is not run", "not run", "git show BASE_SHA:PATH", "git diff BASE_SHA", "ending with its verdict line"):
@@ -107,8 +100,6 @@ class Cards(unittest.TestCase):
         self.assertEqual(RC.card("lead", runtime="codex")["card"], RC.card("lead")["card"], "the lead card has no runtime")
 
     def test_a_write_run_whose_runtime_publishes_the_final_message_is_told_its_final_message_is_the_report(self):
-        """qargi local run publishes the final message as OUT/report.md over any report.md there, for a write run too: the card says the final message is the
-        report and keeps patches and manifest in OUT; every other line of the write card, and the commands it stands on, stay as they are."""
         text = RC.card("build", runtime="codex")["card"]
         self.assertIn("Work in CLONE; patches and manifest go in OUT, scratch files in TMP.", text)
         self.assertIn("Your final message is the report: qargi publishes it as OUT/report.md when the run ends, over any report.md there", text)
@@ -147,7 +138,6 @@ class Cards(unittest.TestCase):
             self.assertFalse(RC.final_report(json.load(f), "read-only"), "the runtime held by the guard's hook does not")
 
     def test_the_definition_is_the_one_the_project_composes(self):
-        """The card reads the runtime through provider.compose with the project, including any enabled extension."""
         seen = []
 
         def compose(name, surface, project=None, **kw):
@@ -268,7 +258,7 @@ class Cards(unittest.TestCase):
         root = live_root()
         self.addCleanup(shutil.rmtree, root, True)
         state = os.path.join(self.t, "state")
-        long = lambda i: ("m%02d" % i).ljust(41, "x")                       # a member name at the longest the form allows
+        long = lambda i: ("m%02d" % i).ljust(41, "x")
         write_states(state, "acme", "2026-11-21T10:00:00Z", {long(i): ["STALE", "DRIFT"] for i in range(40)})
         c = RC.card("lead", project="acme", root=root, state=state)
         self.assertLessEqual(c["chars"], RC.LEAD_CHARS)
@@ -334,8 +324,6 @@ class Cards(unittest.TestCase):
 
 
 class RoleText(unittest.TestCase):
-    """What the card says, the role text and the member body no longer do: one place for what the guard holds a role to."""
-
     def read(self, rel):
         with open(os.path.join(ROOT, rel), encoding="utf-8") as f:
             return f.read()
@@ -359,8 +347,6 @@ class RoleText(unittest.TestCase):
             self.assertNotIn("refuses the usual ways", text)
 
     def test_the_member_texts_leave_where_to_write_and_report_to_the_card(self):
-        """The card of a read-only run whose runtime publishes the final message says: write nothing, OUT included, the final message is the report. A member
-        text that says to write outputs to OUT, or that the card lists the guard's limits (no guard runs there), would contradict it."""
         self.assertIn("write nothing, not even in OUT or TMP", RC.card("review", runtime="codex")["card"])
         for rel in ("agents/member.body.md", "agents/member.md"):
             text = self.read(rel)
@@ -370,7 +356,6 @@ class RoleText(unittest.TestCase):
             self.assertNotIn("Read-only members are instructed to write reports only to OUT", f.read())
 
     def test_the_member_texts_name_the_heading_the_task_block_has(self):
-        """The task block carries the role's text under ABILITY: (taskblock_write in lib/local.sh); a member told to look for ROLE_TEXT looks for a heading that is not there."""
         with open(os.path.join(LIB, "local.sh"), encoding="utf-8") as f:
             self.assertRegex(f.read(), r"printf '(\\n)?ROLE: %s \(class %s\)\\n\\nABILITY:\\n'", "the heading the task block writes")
         for rel in ("agents/member.body.md", "agents/member.md"):
@@ -383,8 +368,6 @@ class RoleText(unittest.TestCase):
 
 
 class Commands(unittest.TestCase):
-    """Every command a card shows is one it has been checked on, and every qargi command is one the tool has."""
-
     def spans(self, text):
         return re.findall(r"`([^`\n]+)`", text)
 
@@ -396,7 +379,7 @@ class Commands(unittest.TestCase):
             for span in self.spans(card):
                 if not span.startswith(("git ", "cp ")):
                     continue
-                if span == "git worktree add":                        # a form, not a command: its probes are `git -C CLONE worktree add ...`
+                if span == "git worktree add":
                     self.assertTrue(any("worktree add" in c for c in p["refused"]))
                     continue
                 self.assertIn(span.replace("BASE_SHA", "abc123"), known, "%s: `%s` is on the card and has no probe" % (role, span))
@@ -426,8 +409,6 @@ class Commands(unittest.TestCase):
 
 
 class GuardBothWays(unittest.TestCase):
-    """L7: what a card calls lawful the guard lets through, what it calls refused the guard refuses, from the clone and from TMP, under the class."""
-
     @classmethod
     def setUpClass(cls):
         cls.J = TG._Judge(TG.LIBDIR, "guard_rolecard", None)
@@ -437,8 +418,7 @@ class GuardBothWays(unittest.TestCase):
         del cls.J
 
     def test_the_hermetic_environment_drops_the_runtime_shell_variables_of_the_caller(self):
-        """The guard judges a probe with the runtime's shell directories, below the directory a variable names when the environment sets it: a test run inside
-        a session that sets one would read the real directory. tests/hermetic.py clears them, as it clears ANTHROPIC_* and QARGI_*."""
+        """The guard reads the runtime's shell directories from the environment when set; tests/hermetic.py clears them."""
         names = ("CLAUDE_CONFIG_DIR", "CLAUDE_CODE_SHELL", "CLAUDE_ENV_FILE", "CLAUDE_CODE_SHELL_PREFIX")
         env = dict(os.environ, **{n: os.path.join(ROOT, "nowhere") for n in names})
         r = run(PY + ["-c", "import sys, os; sys.path.insert(0, sys.argv[1]); import hermetic; print(' '.join(sorted(set(sys.argv[2:]) & set(os.environ))))", TESTS] + list(names),
@@ -446,8 +426,6 @@ class GuardBothWays(unittest.TestCase):
         self.assertEqual((r.returncode, r.stdout.strip()), (0, ""), r.stderr)
 
     def fixture(self, ability, cls):
-        """A run as the lead prepares it when the system has a shared-memory directory: the run directory with its record, and TMP away from it, found only through the lead's
-        registry (STATE/local-runs.jsonl), as a real review-only member finds it (tmp_run in lib/guard.py). The class file says what the run is held to."""
         t = tempfile.mkdtemp(prefix="guardcard.")
         self.addCleanup(shutil.rmtree, t, True)
         self.run_dir = os.path.join(t, "qargi.x")
@@ -474,8 +452,6 @@ class GuardBothWays(unittest.TestCase):
         return self.J.judge(cmd, under)
 
     def both_ways(self, ability, cls, judged):
-        """judged: (where the shell is, what the guard is started with): "clone" or "tmp", and its --class. Started with no class, the guard finds the run from the
-        directory the shell is in, so TMP (away from the run) is judged under the class alone, as the hook starts a read-only member."""
         p = self.fixture(ability, cls)
         probes = RC.probes(cls, p)
         self.assertGreater(len(probes["allowed"]), 3)
@@ -496,7 +472,6 @@ class GuardBothWays(unittest.TestCase):
         self.both_ways("build", "write", (("clone", ""), ("tmp", "")))
 
     def test_the_final_card_shows_only_reads_that_the_guard_lets_through_too(self):
-        """The final card is held by its runtime, not by the guard: it calls nothing refused, and the reads it shows are lawful under the guard's read-only class as well."""
         p = self.fixture("review", "read-only")
         probes = RC.probes("final", p)
         self.assertEqual(probes["refused"], [])
@@ -505,8 +480,6 @@ class GuardBothWays(unittest.TestCase):
             self.assertIsNone(self.judge(cmd, p["clone"], "read-only"), cmd)
 
     def test_every_variable_the_read_only_card_names_is_one_the_guard_refuses_to_assign(self):
-        """The card names PATH, HOME, TMPDIR, GIT_*, LD_*, BASH_*, PYTHONPATH and NODE_OPTIONS: the guard's own table (RESTRICTED_ENV and its prefixes) holds each, so the
-        card says nothing the guard does not hold to; a target platform, which it allows, is in neither."""
         G = self.J.m
         card = RC.card("review")["card"]
         names = re.search(r"\(([^()]*), \.\.\.;", card).group(1).split(", ")
@@ -518,7 +491,6 @@ class GuardBothWays(unittest.TestCase):
             self.assertFalse(G.restricted_name(name), name)
 
     def test_the_skills_directory_of_the_runtime_is_one_of_the_lead_directories_the_write_card_names(self):
-        """The card says `skills`; the directory is the runtime's (its definition names it), so the module cannot probe it by name: this does, under both classes."""
         dirs = run(PY + [os.path.join(LIB, "provider.py"), "skills-dirs"]).stdout.split()
         self.assertTrue(dirs)
         for ability in ("build", "review"):
@@ -529,7 +501,6 @@ class GuardBothWays(unittest.TestCase):
                     self.assertTrue(got and "qargi guard:" in got, (ability, d, cwd, got))
 
     def test_the_card_commands_with_the_words_for_the_paths_are_judged_alike(self):
-        """The probes of a card made with no run are the words CLONE, OUT, TMP and RUN: still commands, and the lists are as long as with real paths."""
         for cls in ("read-only", "write"):
             self.assertEqual(len(RC.probes(cls)["allowed"]), len(RC.probes(cls, self.fixture("review" if cls == "read-only" else "build", cls))["allowed"]))
 
@@ -576,25 +547,21 @@ class LeadTail(unittest.TestCase):
                 f.write(doc)
             self.assertEqual(self.tail()[1], [], doc)
         os.remove(path)
-        os.mkdir(path)                                           # a directory where the file is: unreadable, not an error
+        os.mkdir(path)
         self.assertEqual(self.tail()[1], [])
 
 
 class LeadTailFile(unittest.TestCase):
-    """The stored reading is data: a thing that is not a regular file of a size qargi writes is no reading, and is not waited for."""
-
     def setUp(self):
         self.t = tempfile.mkdtemp(prefix="tailfile.")
         self.addCleanup(shutil.rmtree, self.t, True)
         self.path = os.path.join(self.t, "agent-states.json")
 
     def card_fast(self):
-        """The card is made in a process of its own, as the hook makes it, under a timeout: a read that waits on the file (a pipe) or fills memory (a link to a device)
-        does not come back, and the card is the one without the tail."""
         r = run(PY + [os.path.join(LIB, "rolecard.py"), "card", "lead", "--project", "acme"], env=dict(os.environ, QARGI_STATE=self.t), timeout=30)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertNotIn("Members STALE or DRIFT", r.stdout)
-        rules, _, card = r.stdout.partition("\n\n")                 # the owner's rules come first (tests/test_prefs.py)
+        rules, _, card = r.stdout.partition("\n\n")
         self.assertTrue(rules.startswith("The owner's rules"), rules)
         self.assertEqual(card, RC.card("lead")["card"] + "\n", "the card without the tail")
         self.assertIsNone(RC.stale_members("acme", self.t))
@@ -664,7 +631,6 @@ class Cli(unittest.TestCase):
             self.assertIn(words, r.stderr, args)
 
     def test_run_card_is_the_card_of_the_run_on_its_runtime(self):
-        """run-card ROLE RUN [RUNTIME [PROJECT]], prepare's call: the card with the run's paths, chosen by the runtime; an empty RUNTIME or PROJECT is none."""
         t = tempfile.mkdtemp(prefix="runcard.")
         self.addCleanup(shutil.rmtree, t, True)
         run_dir = os.path.join(t, "qargi.abc123")
@@ -704,8 +670,6 @@ class Cli(unittest.TestCase):
 
 
 class Fixture(unittest.TestCase):
-    """A repository and a project that `qargi local prepare` and `qargi agent` work on, in the scratch home."""
-
     def setUp(self):
         self.t = tempfile.mkdtemp(prefix="cardfix.")
         self.addCleanup(shutil.rmtree, self.t, True)
@@ -804,7 +768,7 @@ class AgentStates(Fixture):
         self.assertEqual(doc["projects"]["fixproj"]["members"], {"forge": []})
         self.assertEqual(oct(os.stat(self.states).st_mode & 0o777), "0o600")
         self.assertIsNone(RC.stale_members("fixproj", self.state), "a current member is no line")
-        with open(os.path.join(self.agents, "forge.md"), "a") as f:                 # edited by hand: DRIFT
+        with open(os.path.join(self.agents, "forge.md"), "a") as f:
             f.write("a hand edit\n")
         listing = self.qargi("agent", "list", "--project", "fixproj")
         self.assertIn("DRIFT", listing.stdout)
@@ -838,20 +802,18 @@ class AgentStates(Fixture):
         doc = self.stored()
         self.assertEqual(doc["projects"]["elsewhere"]["members"], {"old": ["STALE"]})
         self.assertEqual(doc["projects"]["fixproj"]["members"], {"forge": []})
-        self.qargi("agent", "list")                                                  # every project: the reading is replaced, no project of the file survives that has no member
+        self.qargi("agent", "list")
         self.assertEqual(sorted(self.stored()["projects"]), ["fixproj"])
 
     def test_a_list_that_cannot_store_still_lists(self):
         self.qargi("agent", "add", "forge", "--project", "fixproj")
-        os.mkdir(self.states)                                                        # a directory where the file goes
+        os.mkdir(self.states)
         r = self.qargi("agent", "list", "--project", "fixproj")
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("forge", r.stdout)
 
 
 class Hook(Fixture):
-    """lib/hook.sh session-start puts the lead card into the context: 1600 characters at most, two seconds, left out when it fails."""
-
     def setUp(self):
         super().setUp()
         with open(os.path.join(self.conf, "projects", "fixproj.json"), "w") as f:

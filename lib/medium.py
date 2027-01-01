@@ -1,41 +1,10 @@
 #!/usr/bin/env python3
-"""Medium packs: one kind of output beside code (a storybook's text and spec today), described as data. The read-only verbs of `qargi medium`
-and the one validator of the format. Standard library only.
+"""Medium packs: one kind of output beside code, described as data; the verbs of `qargi medium` and the one validator of the format
+(docs/skills-tools-and-memory/media.md).
 
-  medium.py list                         the medium packs of the library (QARGI_CONF/packs/media/NAME/): name, version, mode, approval, description;
-                                         for a pack that breaks a rule its approval and its count of findings, and none of its fields
-  medium.py show NAME                    one medium pack: what it produces, its checks, its judges (data only in this stage), review, acceptance,
-                                         egress and rights, its approval; when it breaks a rule its approval and the findings of the validator,
-                                         and none of its fields (exit 1)
-  medium.py check NAME SPEC_FILE [--json]
-                                         the spec file against the medium's spec.schema.json, then the medium's mechanical checks in their order:
-                                         a check is built in (named in medium.json) or an executable of the pack's checks/ directory that the
-                                         pack's approval names, which is not run in this stage (no runner gives it only the approved inputs, a
-                                         scratch of its own and no file or socket of the host), so its spec is not checked. Exit 0 when the spec is checked
-                                         (every gating check passed), 1 when it is not, 2 on a usage error. --json prints the document of kind
-                                         qargi-medium-check and nothing else on standard output
-  medium.py lint DIR [--name NAME]       the validator on one pack directory (a draft, or a pack before it is shipped): exit 0 when it breaks no
-                                         rule, 1 when it does (the refusal medium-invalid for the first finding), 2 on a usage error
-
-  medium.py judge | judge-record | judged  the judge of a medium (lib/medium_judge.py): the lead prepares a read-only review run that scores a spec
-                                         against a rubric, records its answer in the lead's judge log, and lists the records
-
-The states an item of a medium reaches are three and never merged (docs/skills-tools-and-memory/media.md): checked (a mechanical check ran and its
-exit status decided), judged (a pinned judge scored it against a pinned rubric; it may block an item, never accept it) and accepted (the owner's
-own decision). `check` decides checked alone, so its document says judged false and accepted false; a judge's record is kept apart (medium_judge.py),
-and no verb records an acceptance yet. The word that the lead's re-run of a code check earns is not used for a medium.
-
-The verbs list, show, check and lint read and write nothing of the library, the state or a project: `check` copies the pack into a private temporary directory, binds the
-copy to the pack's approval (the content hash lib/packs_check.py computes, the executable files included), runs the checks from the copy and
-removes it. A pack that is not approved, or whose content moved from its approval, is refused (medium-unapproved) before anything runs. A medium
-pack enters the library through `qargi packs seed` (the shipped ones); import, seal and link of a medium are a later stage.
-
-A medium pack is a directory: medium.json (lib/medium-schema.json), spec.schema.json (the shape of the production spec a member writes, in the
-schema subset below), rubrics/ID/{rubric.md, judge-prompt.md, anchors/*.json}, checks/ (optional executables, each a declared check) and
-review/template. Anything else in it is refused. The schema subset (for medium.json and for spec.schema.json): type, enum, const, pattern,
-required, properties, additionalProperties (false or a schema), items, minItems, maxItems, uniqueItems, minLength, maxLength, minimum, maximum,
-a local $ref to #/$defs (beside which only $defs and annotations may stand), and the annotations $schema, $id, title, description and
-$comment; any other keyword is refused, so a schema never says more than this validator reads."""
+  medium.py list | show NAME | check NAME SPEC_FILE [--json] | lint DIR [--name NAME] | judge | judge-record | judged
+Exit status: 0; 1 when a spec is not checked or a pack breaks a rule; 2 usage. `check` decides `checked` alone, never `judged` or `accepted`.
+A keyword outside the schema subset is refused, so a schema never says more than this validator reads."""
 import hashlib
 import json
 import os
@@ -52,20 +21,17 @@ import unicodedata
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-import packs_check as C  # noqa: E402  (the content hash, the record, the review's escaping and secret patterns)
+import packs_check as C
 
 SCHEMA_FILE = os.path.join(HERE, "medium-schema.json")
 SLUG = re.compile(r"[a-z0-9][a-z0-9-]{0,40}\Z")
 PATH_RE = re.compile(r"[a-z_][a-z0-9_]*(\[\])?(\.[a-z_][a-z0-9_]*(\[\])?)*\Z")
 MAX_FILES, MAX_BYTES, MAX_JSON, MAX_SPEC = 200, 2000000, 262144, 1 << 20
-MAX_FINDINGS = 20                     # findings kept per check
-EXEC_SECONDS = 60                     # an executable check that runs longer is stopped, with its whole process group, and fails
-SYSTEM_PATH = "/usr/bin:/bin"         # where a helper of an executable check (unshare) is looked for; the caller's PATH never counts
-EXEC_TAIL = 4096                     # the bytes of an executable check's output that are kept (its last ones); the rest is read and dropped
-# Why an executable check is not run. A user and network namespace (no_network) takes the network away, but the check would still read and write
-# with the caller's permissions: every file of the host (the lead's state, the pack library, sign-in files), the host's sockets, and the copy of
-# the pack and the spec it is checked from. An executable check runs only under a runner that gives it the approved inputs read only, a writable
-# scratch of its own and nothing else of the host; until there is one, exec_runner gives none and every executable check is not-run.
+MAX_FINDINGS = 20                     # per check
+EXEC_SECONDS = 60
+SYSTEM_PATH = "/usr/bin:/bin"
+EXEC_TAIL = 4096                     # the last bytes of its output
+# a network namespace alone is not enough: the check would still read and write the host with the caller's permissions, its own pack and spec included
 NO_RUNNER = ("no runner here gives an executable check only the approved inputs, read only, a writable scratch of its own and no file or socket "
              "of the host, so executable checks are not run in this stage")
 TOP = {"medium.json", "spec.schema.json", "rubrics", "checks", "review", ".pack.json"}
@@ -75,16 +41,13 @@ SCHEMA_KEYS = {"type", "enum", "const", "pattern", "required", "properties", "ad
 SCHEMA_NOTES = {"$schema", "$id", "title", "description", "$comment"}
 TYPES = ("object", "array", "string", "integer", "number", "boolean", "null")
 
-# A key anywhere in medium.json or spec.schema.json that names a credential, a spending cap or an acceptance the pack would give itself. The schema
-# refuses unknown keys anyway; these rules come first, so the finding says what the key is and why no pack may hold it.
+# the schema refuses unknown keys anyway; these come first, so that the finding says why no pack may hold the key
 CREDENTIAL_KEY = re.compile(r"(^|[_-])(api[_-]?keys?|apikeys?|tokens?|secrets?|passwords?|passwd|credentials?|vault[_-]?ids?|auth|authorization|bearer|cookies?|"
                             r"private[_-]?keys?|access[_-]?keys?)([_-]|$)", re.I)
 CAP_KEY = re.compile(r"(^|[_-])(cap|caps|budget|budgets|spend|spending|cents|cost|costs|price|prices)([_-]|$)|^max[_-]?units$", re.I)
 ACCEPT_KEY = re.compile(r"(^|[_-])(auto[_-]?accept\w*|self[_-]?accept\w*|accept(s|ed)?[_-](above|below|at|if|when|by))([_-]|$)", re.I)
-SECRET_TEXT = re.compile(C.SECRET_SKILL.decode("ascii") + r"|Bearer [A-Za-z0-9._-]{20,}|\bvlt_[A-Za-z0-9]{8,}")   # the review's patterns of a skill, a bearer token and a vault id
-# The characters that can change what a reader sees, by Unicode category: control (Cc: escape, tab, carriage return, newline), format (Cf: the
-# bidi controls, zero width and invisible characters, soft hyphen, byte order mark), surrogate (Cs) and line or paragraph separator (Zl, Zp).
-# Refused in every text of a pack and, by the plain-text check, in each key and value of a spec (a newline only where the check allows it).
+SECRET_TEXT = re.compile(C.SECRET_SKILL.decode("ascii") + r"|Bearer [A-Za-z0-9._-]{20,}|\bvlt_[A-Za-z0-9]{8,}")
+# characters that can change what a reader sees: control, format (bidi, zero width), surrogate, line and paragraph separators
 BAD_CATEGORIES = frozenset(("Cc", "Cf", "Cs", "Zl", "Zp"))
 WORD = re.compile(r"[^\W_]+(?:['’][^\W_]+)*")
 TAG = re.compile(r"<[A-Za-z/!?]")
@@ -96,7 +59,6 @@ class Usage(Exception):
 
 
 def esc(text):
-    """Untrusted text as one printed line: control, escape and bidi characters written out."""
     return C.esc(text if isinstance(text, str) else str(text))
 
 
@@ -105,17 +67,14 @@ def finding(rule, file, text):
 
 
 def bad_char(text, newline=False):
-    """The first character of text of a category in BAD_CATEGORIES, or None; a newline counts only when NEWLINE is false."""
     for ch in text:
         if unicodedata.category(ch) in BAD_CATEGORIES and not (newline and ch == "\n"):
             return ch
     return None
 
 
-# ---------------------------------------------------------------------------------------------------------------------------- JSON and the schema
-
 def load_json(raw, what):
-    """(document, problem): raw bytes as one strict JSON document (UTF-8, no duplicate key, no NaN or Infinity)."""
+    """(document, problem); no duplicate key, no NaN or Infinity."""
     def pairs(items):
         d = {}
         for k, v in items:
@@ -137,7 +96,7 @@ def load_json(raw, what):
 
 
 def resolve(node, root):
-    """The schema node with a local $ref followed (at most 32 times); None when the reference does not resolve."""
+    """None when the reference does not resolve, or not within 33 steps."""
     seen = 0
     while isinstance(node, dict) and "$ref" in node:
         ref = node["$ref"]
@@ -152,7 +111,6 @@ def resolve(node, root):
 
 
 def schema_problems(s, root, where="", depth=0):
-    """What makes s no schema of the subset this file reads: an unknown keyword, a keyword of the wrong type, a $ref that does not resolve."""
     out = []
     if depth > 48:
         return ["%s: the schema nests too deep" % (where or "the schema")]
@@ -223,7 +181,7 @@ def type_ok(v, t):
 
 
 def shown(v):
-    """A value as a finding quotes it: at most 60 characters, and never a value the secret scan flags (judged whole, before it is shortened)."""
+    """Never a value the secret scan flags, judged before it is shortened."""
     if SECRET_TEXT.search(json.dumps(v, ensure_ascii=False)):
         return "(a value that looks like a credential)"
     t = json.dumps(v, ensure_ascii=True)
@@ -231,7 +189,7 @@ def shown(v):
 
 
 def validate(v, s, root, path, out):
-    """Append (path, message) to out for each place where v breaks the schema node s (of the subset above)."""
+    """Appends (path, message) to out."""
     s = resolve(s, root)
     if s is None:
         out.append((path, "the schema does not resolve here"))
@@ -286,7 +244,7 @@ def validate(v, s, root, path, out):
 
 
 def schema_at(root, path):
-    """The schema node of the spec field PATH (pages[].text), $ref followed; None when the spec schema has no such field."""
+    """None when the spec schema has no such field."""
     node = resolve(root, root)
     for part in path.split("."):
         many = part.endswith("[]")
@@ -310,7 +268,7 @@ def node_types(node):
 
 
 def path_values(doc, path):
-    """[(where, value)] of the spec field PATH in doc: pages[].text gives one value per page (pages[0].text, ...)."""
+    """pages[].text gives one value per page."""
     cur = [("", doc)]
     for part in path.split("."):
         many = part.endswith("[]")
@@ -330,7 +288,6 @@ def path_values(doc, path):
 
 
 def key_findings(doc, file):
-    """The keys of a parsed document that name a credential, a cap or an acceptance a pack would give itself, and secret-looking values."""
     out = []
 
     def walk(x, path):
@@ -354,21 +311,14 @@ def key_findings(doc, file):
     return out
 
 
-# ---------------------------------------------------------------------------------------------------------------------------- the pack
-
 READ_WHY = {"changed": "changed while it was read", "unreadable": "cannot be read", "not-regular": "is not a regular file, which a pack may not hold",
             "hard-link": "has a second name (a hard link), which a pack may not hold"}
-MAX_DEPTH = 8                         # directories below a pack's own; the layout needs three
+MAX_DEPTH = 8                         # directories below a pack's own
 
 
 class Tree:
-    """The pack directory ROOT read once, through descriptors (lib/packs_manifest.py read_at): the directory is opened without following a link,
-    and every entry below it from the directory above it, by lstat first; a regular file is read through a descriptor that must still be the
-    entry lstat judged, unchanged by the read, of one name, and within what is left of the pack's size. Nothing is opened again by its path.
-    files {relative path: (bytes, executable)}, dirs [relative paths], record (the bytes of the top-level .pack.json, the library's record, or
-    None) and findings (rule entry or size): a link, a special file, a file with a second name, a name that is not UTF-8 or holds a control
-    character, an empty directory, a directory too deep, an entry that changed while it was read, and the first file past MAX_FILES or
-    MAX_BYTES, after which nothing more is read."""
+    """A pack directory read once, through descriptors and without following a link; nothing is opened again by its path. What is refused becomes a finding, and
+after the first file past MAX_FILES or MAX_BYTES nothing more is read."""
 
     def __init__(self, root):
         import packs_manifest as PM
@@ -459,13 +409,12 @@ class Tree:
 
 
 def read_tree(root):
-    """({relative path: (bytes, executable)} of the regular files, [findings]) of the pack directory root (Tree); its record is left out."""
+    """(files, findings), without the library's record."""
     t = Tree(root)
     return t.files, t.findings
 
 
 def text_of(files, rel, out, rule="layout"):
-    """The UTF-8 text of a file of the pack, or None (with a finding) when it is missing, empty, not UTF-8 or holds a control or bidi character."""
     if rel not in files:
         out.append(finding(rule, rel, "is missing"))
         return None
@@ -482,7 +431,6 @@ def text_of(files, rel, out, rule="layout"):
 
 
 def check_params(c, spec_root):
-    """The findings about the params of one declared built-in check, against the spec schema (each path a field of the right type)."""
     b, p = c["builtin"], c.get("params") or {}
     out = []
     allowed = {"count": {"path", "min", "max"}, "words": {"path", "min", "max"}, "derived-text": {"items", "field", "from", "rule"},
@@ -548,16 +496,14 @@ def check_params(c, spec_root):
     return out
 
 
-REQUEST_FIELD = re.compile(r"[a-z][a-z0-9_]{0,40}\Z")      # a field name of a generator's request (lib/generator.py FIELD_NAME)
+REQUEST_FIELD = re.compile(r"[a-z][a-z0-9_]{0,40}\Z")      # lib/generator.py FIELD_NAME
 
 
 def under(path, allowed):
-    """True when the spec field PATH is one of ALLOWED or lies below one (pages[].brief is below pages, pages[] and pages[].brief)."""
     return any(path == a or path.startswith(a + ".") or path.startswith(a + "[]") for a in allowed)
 
 
 def scalar_field(node):
-    """True when the spec schema node NODE holds a string or an integer and nothing else: its type, or an enum or a const of them."""
     ts = node_types(node)
     if ts:
         return ts <= {"string", "integer"}
@@ -566,11 +512,7 @@ def scalar_field(node):
 
 
 def render_findings(medium, spec_root):
-    """What the schema cannot say of a render section (the request a render builds from one item of a spec): the items are an array field of the
-    spec; request maps at least one field, each named as a generator names a request field, each either from a spec field or a const; a from path
-    lies within egress.allowed (render-egress), is a string or integer field of the spec, and goes through an array only as items[]; a const for a
-    field named in generator_needs.constraints is an integer within its bounds. SPEC_ROOT None (a spec schema that could not be read) skips the
-    checks against the spec."""
+    """What the schema cannot say of a render section. spec_root None skips the checks against the spec."""
     out = []
     r = medium["render"]
     items, req = r["items"], r["request"]
@@ -615,7 +557,7 @@ def render_findings(medium, spec_root):
 
 
 def lint(root, name=None):
-    """(findings, pack): the validator. pack is {medium, spec_root, files} when medium.json and spec.schema.json could be read, else None."""
+    """(findings, pack): None when the directory or medium.json cannot be used; its spec_root is None when spec.schema.json cannot."""
     out = []
     files, tree = read_tree(root)
     out += tree
@@ -623,7 +565,6 @@ def lint(root, name=None):
         return out, None
     if name is None:
         name = os.path.basename(os.path.abspath(root))
-    # the layout: what may be in a pack, and where
     for rel in sorted(files):
         parts = rel.split("/")
         ok = ((len(parts) == 1 and parts[0] in ("medium.json", "spec.schema.json"))
@@ -636,7 +577,6 @@ def lint(root, name=None):
                                               "checks/NAME, review/template)"))
         if files[rel][1] and parts[0] != "checks":
             out.append(finding("undeclared-exec", rel, "is executable outside checks/: only a declared check may be"))
-    # the texts: UTF-8, no control, bidi or invisible formatting character (bad_char), no secret
     for rel in sorted(files):
         raw = files[rel][0]
         if files[rel][1]:
@@ -656,7 +596,6 @@ def lint(root, name=None):
                 break
         if SECRET_TEXT.search(text):
             out.append(finding("credential-field", rel, "holds text that looks like a credential"))
-    # medium.json
     if "medium.json" not in files:
         out.append(finding("layout", "medium.json", "is missing"))
         return out, None
@@ -687,7 +626,7 @@ def lint(root, name=None):
                                                                  "or with a render section that says how the lead renders the items of the spec"))
     if "render" in medium and "generator_needs" not in medium:
         out.append(finding("render-needs-generator", "medium.json", "a render section needs generator_needs: what the trusted side's generator must offer"))
-    renders = "render" in medium or mode == "render"          # media_types is the spec's; what a medium renders is named apart, and only by one that renders
+    renders = "render" in medium or mode == "render"
     if renders and "output_media_types" not in medium["produce"]:
         out.append(finding("render-output-types", "medium.json", "a medium that renders (a render section, or mode render) names the media types of what it renders in "
                                                                  "produce.output_media_types (image/png); media_types is the spec's"))
@@ -697,7 +636,6 @@ def lint(root, name=None):
     for k, b in sorted(((medium.get("generator_needs") or {}).get("constraints") or {}).items()):     # the bounds qargi artifact check --medium reads
         if b["min"] > b["max"]:
             out.append(finding("schema", "medium.json", "generator_needs.constraints.%s: min %d is above max %d" % (k, b["min"], b["max"])))
-    # spec.schema.json
     spec_root = None
     if "spec.schema.json" not in files:
         out.append(finding("spec-schema", "spec.schema.json", "is missing"))
@@ -717,7 +655,6 @@ def lint(root, name=None):
                 out.append(finding("spec-schema", "spec.schema.json", p))
             if probs:
                 spec_root = None
-    # the paths the pack names
     if spec_root is not None:
         for where, paths in (("egress.allowed", medium["egress"]["allowed"]), ("egress.judge", medium["egress"].get("judge", [])), ("review.fields", medium["review"]["fields"]),
                              ("evidence.previews", [p["from"] for p in medium["evidence"]["previews"]])):
@@ -726,7 +663,6 @@ def lint(root, name=None):
                     out.append(finding("spec-path", "medium.json", "%s names %s, which is not a field of spec.schema.json" % (where, esc(p))))
     if "render" in medium:
         out += render_findings(medium, spec_root)
-    # the checks
     names, runs = set(), set()
     for i, c in enumerate(medium["evidence"]["checks"]):
         where = "evidence.checks[%d] (%s)" % (i, esc(c["name"]))
@@ -752,7 +688,6 @@ def lint(root, name=None):
     for rel in sorted(files):
         if rel.startswith("checks/") and rel not in runs:
             out.append(finding("undeclared-exec", rel, "no check of medium.json runs it: every file of checks/ is a declared check, approved by its name"))
-    # the judges: a rubric, a prompt and anchors of both verdicts that the spec schema accepts
     rubrics = sorted({rel.split("/")[1] for rel in files if rel.startswith("rubrics/") and len(rel.split("/")) >= 3})
     judged = set()
     for i, j in enumerate(medium["evidence"]["judges"]):
@@ -791,7 +726,6 @@ def lint(root, name=None):
     for rid in rubrics:
         if rid not in judged:
             out.append(finding("judge-rubric", "rubrics/%s/" % rid, "no judge of medium.json names this rubric"))
-    # the review template: plain text whose placeholders name fields of the spec; no markup, no address
     t = text_of(files, "review/template", out, "review-template")
     if t is not None:
         if TAG.search(t):
@@ -804,8 +738,6 @@ def lint(root, name=None):
                 out.append(finding("review-template", "review/template", "the placeholder {{%s}} is not a field of spec.schema.json" % esc(p)))
     return out, {"medium": medium, "spec_root": spec_root, "files": files}
 
-
-# ---------------------------------------------------------------------------------------------------------------------------- the built-in checks
 
 def words(text):
     return WORD.findall(unicodedata.normalize("NFKC", text))
@@ -830,7 +762,7 @@ def sentences(text):
 
 
 def distance(a, b, limit):
-    """The edit distance of a and b, or limit + 1 when it is more than limit."""
+    """limit + 1 when it is more than limit."""
     if abs(len(a) - len(b)) > limit:
         return limit + 1
     prev = list(range(len(b) + 1))
@@ -845,11 +777,11 @@ def distance(a, b, limit):
 
 
 def run_builtin(c, spec):
-    """(result, measure, findings) of one built-in check on a spec that matched its schema."""
+    """The spec must have matched its schema."""
     b, p = c["builtin"], c.get("params") or {}
     f = []
     if b == "count":
-        for where, v in path_values(spec, p["path"]) or [(p["path"], [])]:   # every array the path selects; none selected counts as no items
+        for where, v in path_values(spec, p["path"]) or [(p["path"], [])]:   # a path that selects no array counts as no items
             n = len(v) if isinstance(v, list) else 0
             if not p["min"] <= n <= p["max"]:
                 f.append({"where": where, "text": "%d items, outside %d to %d" % (n, p["min"], p["max"])})
@@ -952,12 +884,8 @@ def run_builtin(c, spec):
     raise ValueError(b)
 
 
-# ---------------------------------------------------------------------------------------------------------------------------- the executable checks
-
 def no_network():
-    """(the argv prefix that runs a command in a network namespace of its own, None) or (None, why it cannot be made). It takes the network away
-    and nothing else: the part of a runner that exec_runner will need, never a runner on its own (NO_RUNNER). unshare and the probe it runs come
-    from the system's directories (SYSTEM_PATH) with a minimal environment, never from the caller's PATH: the probe's exit is the evidence."""
+    """(argv prefix, None) or (None, why). Not a runner on its own (NO_RUNNER). unshare never comes from the caller's PATH: the probe's exit is the evidence."""
     u, true = shutil.which("unshare", path=SYSTEM_PATH), shutil.which("true", path=SYSTEM_PATH)
     if not u or not true:
         return None, "unshare or true is not in %s" % SYSTEM_PATH
@@ -978,7 +906,6 @@ def no_network():
 
 
 def exec_runner():
-    """(the argv prefix of the runner an executable check runs under, None) or (None, why there is none). There is none in this stage (NO_RUNNER)."""
     return None, NO_RUNNER
 
 
@@ -990,9 +917,7 @@ def kill_group(pgid):
 
 
 def run_exec(c, copy, spec_file, work, prefix):
-    """(result, findings) of an executable check under the runner PREFIX (exec_runner): run from the verified copy, the spec file its one argument,
-    in a process group of its own. Only the last EXEC_TAIL bytes of its output are kept. When EXEC_SECONDS have passed the whole group is killed,
-    as is what is left of it when the check exits. With no runner (PREFIX None) the check is not run."""
+    """In a process group of its own, which is killed as a whole when the time is up and after the check exits."""
     if prefix is None:
         return "not-run", []
     env = {"PATH": SYSTEM_PATH, "LANG": "C.UTF-8", "HOME": work, "TMPDIR": work}
@@ -1004,7 +929,7 @@ def run_exec(c, copy, spec_file, work, prefix):
     deadline, tail, late = time.monotonic() + EXEC_SECONDS, b"", False
     try:
         fd = proc.stdout.fileno()
-        while True:                               # read until the output ends (every writer closed it) or the time is up
+        while True:
             left = deadline - time.monotonic()
             if left <= 0:
                 late = True
@@ -1021,7 +946,7 @@ def run_exec(c, copy, spec_file, work, prefix):
             except subprocess.TimeoutExpired:
                 late = True
     finally:
-        kill_group(proc.pid)                      # the whole group when the time is up; else whatever the check left running
+        kill_group(proc.pid)                      # whatever the check left running too
         proc.stdout.close()
         proc.wait()
     if late:
@@ -1032,22 +957,17 @@ def run_exec(c, copy, spec_file, work, prefix):
     return "fail", [{"where": c["run"], "text": "exit %d" % proc.returncode}] + [{"where": c["run"], "text": esc(ln)} for ln in lines]
 
 
-# ---------------------------------------------------------------------------------------------------------------------------- the library
-
 def media_dir():
     import paths
     return os.path.join(paths.conf(), "packs", "media")
 
 
 def member_run():
-    """True in a member's run (QARGI_MEMBER_RUN, else a working directory in a run directory); a test that cannot be made counts as one. A member's
-    run reads the library of the configuration it names (QARGI_CONF, QARGI_HOME, or the home of its run when it names none), which the member can
-    choose and fill: the record that approves a pack there vouches for itself. So `check` refuses it any medium with an executable check
-    (medium-member-exec), whatever configuration it names; a built-in check reads the spec and runs no code of the pack."""
+    """A member's run can name a library it filled itself, whose approval record vouches for itself: so `check` refuses it any medium with an executable check."""
     try:
         import marshal_refs
         return marshal_refs.in_member_run()
-    except Exception:  # noqa: BLE001  a test that cannot be made counts as a member's run
+    except Exception:  # a test that cannot be made counts as a member's run
         return True
 
 
@@ -1061,7 +981,7 @@ def library_names():
 
 
 def approval(p):
-    """(state, approved hash, content hash): approved, drift (the content is not the approved content) or unapproved (no approval recorded)."""
+    """(state, approved hash, content hash)."""
     want, have = C.approved_of(p), C.content_hash(p)
     return ("unapproved" if not want else "approved" if want == have else "drift"), want, have
 
@@ -1076,8 +996,7 @@ def record(p):
 
 
 def copy_pack(src, dst):
-    """Copy the pack (its directories, its regular files with their executable bit, and its record), read once by descriptor and bounded (Tree),
-    into the new directory dst. The first finding of the read when it has one, and then nothing is written."""
+    """Read once by descriptor; nothing is written when the read has a finding."""
     t = Tree(src)
     if t.findings:
         return t.findings[0]
@@ -1103,7 +1022,7 @@ def refuse_invalid(verb, name, f):
 
 
 def pack_of(verb, name):
-    """The library path of the medium NAME, or an exit status after the message."""
+    """The path, or None after the message."""
     if not SLUG.match(name):
         raise Usage("%s: %s is not a pack name" % (verb, esc(name)))
     p = os.path.join(media_dir(), name)
@@ -1117,8 +1036,6 @@ def pack_of(verb, name):
         return None
     return p
 
-
-# ---------------------------------------------------------------------------------------------------------------------------- the verbs
 
 def cmd_list(args):
     if args:
@@ -1140,8 +1057,7 @@ def cmd_list(args):
 
 
 def finding_line(head, f):
-    """One printed line of a validator finding: HEAD FILE [RULE] text, escaped; a finding whose file or text the secret scan flags (a key or
-    a name it quotes) is printed without them."""
+    """Without the file and text when the secret scan flags them."""
     line = "%s %s [%s] %s" % (head, f["file"], f["rule"], f["text"])
     if SECRET_TEXT.search(line):
         line = "%s (a file name) [%s] (a finding that quotes text that looks like a credential)" % (head, f["rule"])
@@ -1189,8 +1105,8 @@ def cmd_show(args):
         print("medium %s" % args[0])
     print("approval: %s (content %s%s%s)" % (state, have, ", approved %s" % want if want and want != have else "",
                                                "; origin %s" % esc(origin.get("type")) + (" %s" % esc(origin.get("version")) if origin.get("version") else "") if origin.get("type") else ""))
-    if found:                                     # the findings, and no field of the pack: its declaration is not the format, and may hold what the
-        for f in found:                           # secret scan flags
+    if found:                                     # no field of the pack: it may hold what the secret scan flags
+        for f in found:
             print(finding_line("invalid:", f))
         return 1
     if m:
@@ -1270,10 +1186,7 @@ def cmd_lint(args):
 
 
 def read_spec(path):
-    """The bytes of the spec file PATH, read once by descriptor, or OSError with the reason. Each part of the path is opened from the one before
-    (from / for an absolute path, else from the current directory) without following a link, so a symbolic link anywhere in it is refused; the
-    file must be a regular file of one name, at most MAX_SPEC bytes, and the descriptor read must still be the entry lstat judged, unchanged by
-    the read (lib/packs_manifest.py read_at). A pipe or a device is never opened for reading."""
+    """No part of the path may be a link; a pipe or a device is never opened. OSError with the reason."""
     import packs_manifest as PM
     parts = [x for x in path.split("/") if x not in ("", ".")]
     if not parts:
@@ -1334,9 +1247,7 @@ def cmd_check(args):
 
 
 def check_copy(verb, name, copy, raw, spec_file, as_json=False):
-    """The checks of the spec bytes raw (named spec_file in the output) from copy, a private copy of the pack (copy_pack) in a directory of its own,
-    which also takes the spec's copy: the copy's approval, its lint, then the schema and each declared check, all read from that copy and never
-    from the library again. Prints the result and returns the exit status of `medium check`."""
+    """Everything is read from copy, a private copy of the pack, never from the library again. Returns the exit status of `medium check`."""
     import refusal
     work = os.path.dirname(copy)
     want, have = C.approved_of(copy), C.content_hash(copy)
@@ -1380,7 +1291,7 @@ def check_copy(verb, name, copy, raw, spec_file, as_json=False):
         else:
             row["result"], row["measure"], row["findings"] = run_builtin(c, spec)
         if not row["gate"] and row["result"] == "fail":
-            row["result"] = "report"                  # a check that does not gate reports what it found and decides nothing
+            row["result"] = "report"                  # a check that does not gate decides nothing
         results.append(row)
     checked = all(r["result"] in ("pass", "report") for r in results)
     doc = {"schema": 1, "kind": "qargi-medium-check",
@@ -1413,7 +1324,7 @@ def c_formula(m, name):
 
 
 VERBS = {"list": cmd_list, "show": cmd_show, "check": cmd_check, "lint": cmd_lint}
-JUDGE_VERBS = ("judge", "judge-record", "judged")      # lib/medium_judge.py
+JUDGE_VERBS = ("judge", "judge-record", "judged")
 
 
 def main(argv=None):

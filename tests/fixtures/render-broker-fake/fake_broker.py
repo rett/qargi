@@ -36,8 +36,8 @@ import zlib
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(HERE)))
 sys.path.insert(0, os.path.join(ROOT, "lib"))
-import render_codec as C  # noqa: E402
-import render_gate as G  # noqa: E402
+import render_codec as C
+import render_gate as G
 
 with open(os.path.join(ROOT, "tests", "fixtures", "render-broker", "vectors", "common", "keys.json")) as _f:
     BROKER_SEED = bytes.fromhex(json.load(_f)["ed25519"]["keys"]["broker"]["seed_hex"])

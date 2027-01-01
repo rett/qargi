@@ -1,9 +1,6 @@
 #!/usr/bin/env bash
-# Download a cloud session's captured outputs into a fresh directory.
-# Everything downloaded is untrusted data: never execute it. The file listing
-# carries base names only, so the result is a flat directory (patches, manifest.json, log.txt);
-# a team's role-prefixed files are split into one directory per member.
-# Usage: collect.sh SID DIR      (DIR must not exist or be empty)
+# Download a cloud session's outputs into a fresh directory: collect.sh SID DIR (DIR absent or empty).
+# All of it is untrusted data: never execute it.
 . "$(dirname "$0")/lib.sh"
 
 sid=${1:-}; dir=${2:-}
@@ -11,16 +8,17 @@ sid=${1:-}; dir=${2:-}
 mkdir -p "$dir"
 [ -z "$(ls -A "$dir")" ] || die "$dir is not empty; use a fresh directory"
 
-list=
+list='' unread=''
 for _ in 1 2 3; do
-  list=$(ant beta:files list --scope-id "$sid" --beta "$BETA" --max-items -1 2>/dev/null | jq -c 'select(.id != null)')
+  unread=''
+  list=$(ant beta:files list --scope-id "$sid" --beta "$BETA" --max-items -1 2>/dev/null) && list=$(jq -c 'select(.id != null)' <<<"$list") || { list='' unread=1; }
   [ -n "$list" ] && break
   sleep 10   # outputs appear a few seconds after the session goes idle
 done
+[ -z "$unread" ] || fail "could not list the output files of $sid, so whether there are any is not known; nothing was collected: run it again"
 [ -n "$list" ] || die "no output files found for $sid"
 
-# a listed name may carry the directory the session writes to; that is the cloud runtime's to say (notes of its definition), and the project is the
-# one in the name of the session's instance
+# a listed name may start with the directory the session writes to, which the cloud runtime's notes name
 inst=$(jq -r --arg s "$sid" '.[$s].instance // empty' "$TRK" 2>/dev/null || true)
 outd=''
 [ -z "$inst" ] || outd=$(cloud_note "${inst%%-*}" output-dir 2>/dev/null) || outd=''
@@ -31,7 +29,7 @@ while read -r f; do
   id=$(jq -r .id <<<"$f")
   name=$(jq -r '.filename // .name // .id' <<<"$f")
   [ -z "$outd" ] || name=${name#"$outd"/}
-  case $name in /*) name=${name##*/};; esac   # an absolute name that is not under the session's output directory: its base name only
+  case $name in /*) name=${name##*/};; esac
   case $name in *..*) die "refusing unsafe file name: $name";; esac
   mkdir -p "$dir/$(dirname "$name")"
   [ ! -e "$dir/$name" ] || die "two output files share the name $name; the file listing carries base names only"
@@ -40,9 +38,7 @@ while read -r f; do
   n=$((n+1))
 done <<<"$list"
 
-# A team's members share one outputs directory and the listing carries base names only, so each
-# member prefixes its files with its role (build--manifest.json). Split them back into one
-# directory per member, patches under patches/.
+# a team's members share one outputs directory, so each prefixes its files with its role (build--manifest.json)
 for f in "$dir"/*--*; do
   [ -f "$f" ] || continue
   b=$(basename "$f"); r=${b%%--*}; rest=${b#*--}

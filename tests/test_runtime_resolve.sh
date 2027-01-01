@@ -1,11 +1,6 @@
 #!/usr/bin/env bash
-# Which runtime a request is resolved in (the second task of the runtime-per-profile design): the order is the task's --runtime, then the runtime a
-# profile names (profiles.NAME.runtime), then the project's own; the runtime must be enabled for the project (models.extra_runtimes.local); the
-# profile is resolved in that runtime, its tier through the catalog and its effort through the levels of that runtime; qargi agent for and
-# qargi agent models name the runtime when the project has extras, and say nothing new when it has none; a prepared request binds the runtime and
-# keeps the digests it had for the project's own runtime. Hermetic and offline: a copy of the tool holds the fake runtimes (tests/fakeprov.sh).
-# The commands of a group are started together (job) and read afterwards (res), so the step takes what its longest command takes.
-# Run: tests/test_runtime_resolve.sh
+# Which runtime a request resolves in (--runtime, then the profile's, then the project's) with fake runtimes; offline. Run: tests/test_runtime_resolve.sh
+# The commands of a group are started together (job) and read afterwards (res).
 set -u
 cd "$(dirname "$0")/.." || exit 1
 # shellcheck source=hermetic.sh
@@ -25,32 +20,30 @@ no_managed_settings "$TOOL"
 DA=$TOOL/bin/qargi
 NX=$SRC/tests/fixtures/runtime-no-extras
 
-job() { # ID COMMAND...: run it in the background (eight at a time); its output (standard error too) and exit status are read with res and rc_of
+job() { # job ID COMMAND...: in the background, eight at a time; read with res and rc_of
   local id=$1; shift
   [ "$(jobs -rp | wc -l)" -lt 8 ] || wait -n
   ( "$@" > "$T/jobs/$id.out" 2>&1; echo $? > "$T/jobs/$id.rc" ) &
 }
 res() { cat "$T/jobs/$1.out"; }
 rc_of() { cat "$T/jobs/$1.rc"; }
-AFJ() { local id=$1; shift; job "$id" "$DA" agent for "$@"; }          # AFJ ID ROLE ARGS...
-AMJ() { local id=$1; shift; job "$id" "$DA" agent models "$@"; }       # AMJ ID ARGS...
+AFJ() { local id=$1; shift; job "$id" "$DA" agent for "$@"; }
+AMJ() { local id=$1; shift; job "$id" "$DA" agent models "$@"; }
 PRQ() { python3 -I "$TOOL/lib/prepared_request.py" "$@"; }
-PRQJ() { local id=$1; shift; job "$id" PRQ "$@"; }                     # PRQJ ID PROJECT RUNTIME ROLE CLASS [PROFILE]
+PRQJ() { local id=$1; shift; job "$id" PRQ "$@"; }
 
-# --- a project without extras: what the verbs answered before the design is on record (tests/fixtures/runtime-no-extras, recorded from the head
-# before the change): agent for (the line and the JSON, in session and as a command), agent models, and the prepared request of a command run. The
-# digests of the runtime, the catalog and the composition belong to the shipped definitions and are masked; the others are the ones that must not move.
-nx_project() { # NAME FIXTURE: the stored answers of a fixture project, with a repository of its own
+# digests of the shipped definitions are masked; the others must not move
+nx_project() {
   mkdir -p "$T/repo-$1"; git init -q "$T/repo-$1"
   jq --arg p "$T/repo-$1" --arg n "$1" '.repo.path = $p | .project = $n' "$NX/$2.json" > "$T/c/projects/$1.json"
 }
-nx_launch() { # PREFIX PROJECT: agent for (two roles, two profiles) and agent models, started together
+nx_launch() {
   AFJ "$1-1" build --project "$2"; AFJ "$1-2" build --project "$2" --json
   AFJ "$1-3" review --project "$2"; AFJ "$1-4" review --project "$2" --json
   AFJ "$1-5" build --profile worker-fast --project "$2"; AFJ "$1-6" review --profile reviewer-deep --project "$2"
   AMJ "$1-7" --project "$2"; AMJ "$1-8" --project "$2" --json
 }
-nx_collect() { # PREFIX: what nx_launch started, each with the exit status of its command
+nx_collect() {
   local i label
   i=0
   for label in "agent for build" "agent for build --json" "agent for review" "agent for review --json" "agent for --profile worker-fast" "agent for --profile reviewer-deep" \
@@ -58,7 +51,7 @@ nx_collect() { # PREFIX: what nx_launch started, each with the exit status of it
     i=$((i + 1)); echo "--- $label"; res "$1-$i"; echo "exit $(rc_of "$1-$i")"
   done | sed '/[ |]$/s/$/|/'  # preserve padding visibly in the golden files, escaping a literal final bar too
 }
-nx_request() { # PROJECT RUNTIME: the prepared request of a build and of a review run, the digests of the shipped definitions masked
+nx_request() {
   local pair
   for pair in build:write review:read-only; do
     echo "--- request ${pair%%:*}"
@@ -69,21 +62,20 @@ nx_project nxsession project
 nx_project nxcommand project-command
 "$DA" agent add worker --roles build,write,test --project nxsession >/dev/null 2>&1
 "$DA" agent add reviewer --roles review --project nxsession >/dev/null 2>&1
-if [ -n "${NX_RECORD:-}" ]; then    # the head before the change is run once with NX_RECORD=DIR, and the fixture is what it printed
+if [ -n "${NX_RECORD:-}" ]; then    # NX_RECORD=DIR run on the head before a change writes the fixture
   nx_launch s nxsession; nx_launch c nxcommand; wait
   nx_collect s > "$NX_RECORD/agent-session.golden"
   nx_collect c > "$NX_RECORD/agent-command.golden"
   nx_request nxcommand codex > "$NX_RECORD/request-command.golden"
   exit 0
 fi
-# --- the runtimes: the project's own, two extra ones that can be used and one that cannot (it is not started by a command)
 # shellcheck source=fakeprov.sh
 . tests/fakeprov.sh
 fake_command_runtime "$SRC" "$TOOL" fakecx
 fake_command_runtime "$SRC" "$TOOL" fakeown
 fake_command_runtime "$SRC" "$TOOL" fakeins '.dispatch.mode = "in-session"'
 for r in fakecx fakeown; do mkdir -p "$HOME/.$r-members"; echo '{}' > "$HOME/.$r-members/auth.json"; done
-mkproj() { # NAME PROVIDER-JSON EXTRAS-JSON PROFILES-JSON: stored answers with a repository of their own (and a worker when the project's own runtime works in the session)
+mkproj() {
   local repo=$T/repo-$1
   mkdir -p "$repo"; git init -q "$repo"
   jq -n --arg n "$1" --arg p "$repo" --argjson prov "$2" --argjson ex "${3:-null}" --argjson pr "${4:-null}" '{schema:1,project:$n,repo:{url:("https://github.com/example/" + $n),path:$p,long_lived:["main"]},
@@ -110,7 +102,6 @@ mkproj mixed '{"local":"claude-code","cloud":"fakecloud"}' '["fakecx"]' '{"pin":
 jq '.roles.build += {model:"fake-cloud-m",effort:"low"} | .roles.review.effort = "high"' "$T/c/projects/mixed.json" > "$T/mixed.json" \
   && mv "$T/mixed.json" "$T/c/projects/mixed.json"
 
-# the commands of the next groups, started together
 nx_launch s nxsession; nx_launch c nxcommand
 nx_request nxcommand codex > "$T/request.out" 2>&1 &
 AFJ own build --project two
@@ -159,9 +150,9 @@ AFJ mixedpin build --project mixed --profile pin --json
 AMJ mmixed --project mixed --json
 wait
 
-ok() { echo "ok $1"; }            # the named cases below print `ok NAME`
+ok() { echo "ok $1"; }
 refusal_code() { sed -n 's/^qargi-refusal\/1 .*"code":"\([a-z-]*\)".*/\1/p' <<<"$1"; }
-S=$'\nSANDBOX=strong'   # agent for answers with the member box it probed for the answer, on a line after it
+S=$'\nSANDBOX=strong'
 
 for pair in session:s command:c; do
   out=$(nx_collect "${pair##*:}" 2>&1)
@@ -172,7 +163,6 @@ out=$(cat "$T/request.out")
 [ "$out" = "$(cat "$NX/request-command.golden")" ] && echo "ok   no extras: the prepared request of the command fixture project is as recorded" \
   || { echo "FAIL no extras: the prepared request changed:"; diff <(echo "$out") "$NX/request-command.golden" | head -10; fail=1; }
 
-# --- the order: the task's --runtime, then the profile's runtime, then the project's own
 out=$(res own)
 [ "$out" = "worker sonnet high build claude-code$S" ] && ok resolve-own-runtime || no "own runtime: $out"
 out=$(res prof)
@@ -183,20 +173,18 @@ out=$(res optown)
 [ "$out" = "worker gpt-6.1-terra high build fakecx$S" ] && ok resolve-option-over-own || no "option over own: $out"
 out=$(res revopt); out2=$(res revprof)
 { [ "$out" = "reviewer gpt-6.2-sol high review fakecx$S" ] && [ "$out2" = "reviewer gpt-6.2-sol medium cx-review fakecx$S" ]; } && ok resolve-read-only-role || no "review: $out | $out2"
-# the profile is resolved in the runtime that serves it: the same tier is another model there, and the effort the profile names is kept
+
 out=$(res fast); out2=$(res fastcx)
 { [ "$out" = "worker haiku low cc-fast claude-code$S" ] && [ "$out2" = "worker gpt-6-luna low cc-fast fakecx$S" ]; } && ok resolve-tier-in-runtime || no "tier in runtime: $out | $out2"
 out=$(res ccown)
 [ "$out" = "worker haiku medium cc-own claude-code$S" ] && ok resolve-profile-names-own || no "profile names the own runtime: $out"
 
-# --- with extras every answer names its runtime: a fifth word, and a key of the JSON; `mode` stays where it was
 out=$(res jsonin)
 jq -e '.runtime == "claude-code" and (has("mode") | not) and .member == "worker" and .model == "sonnet"' <<<"$out" >/dev/null && ok resolve-json-runtime-insession || no "json in session: $out"
 out=$(res jsoncmd)
 jq -e '.runtime == "fakecx" and .mode == "command" and .model_id == "gpt-6.1-terra"' <<<"$out" >/dev/null && ok resolve-json-runtime-command || no "json command: $out"
 [ "$(jq -r 'keys_unsorted[-1]' <<<"$out")" = runtime ] && ok resolve-json-runtime-last || no "json order: $out"
 
-# --- a project without extras sees no new word
 out=$(res plain); out2=$(res plainjson)
 { [ "$out" = "worker sonnet high build$S" ] && ! jq -e 'has("runtime")' <<<"$out2" >/dev/null; } && ok resolve-no-extras-no-word || no "no extras: $out | $out2"
 out=$(res plainown)
@@ -209,7 +197,6 @@ out=$(res plaincx); rc=$(rc_of plaincx)
 out=$(res plainprofcx); rc=$(rc_of plainprofcx)
 { [ "$rc" = 1 ] && [ "$(refusal_code "$out")" = runtime-not-enabled ]; } && ok resolve-no-extras-profile-not-enabled || no "no extras, profile runtime: rc=$rc $out"
 
-# --- the runtime must be enabled, and an extra must still be usable
 out=$(res nosuch); rc=$(rc_of nosuch)
 { [ "$rc" = 1 ] && [ "$(refusal_code "$out")" = runtime-not-enabled ] && grep -q '"detail":"name=nosuch"' <<<"$out"; } && ok resolve-not-enabled-option || no "not enabled, option: rc=$rc $out"
 out=$(res gone); rc=$(rc_of gone)
@@ -222,7 +209,6 @@ out=$(res badname); rc=$(rc_of badname)
 { [ "$(rc_of cloud)" = 2 ] && grep -q -- '--runtime is for the local surface' "$T/jobs/cloud.out"; } && ok resolve-option-not-for-cloud || no "cloud: $(rc_of cloud) $(res cloud)"
 { [ "$(rc_of list)" = 2 ] && grep -q 'only qargi agent for takes it' "$T/jobs/list.out"; } && ok resolve-option-only-for || no "agent list --runtime: $(rc_of list) $(res list)"
 
-# --- a profile's own model belongs to the runtime it is resolved in
 out=$(res cxpin); rc=$(rc_of cxpin)
 { [ "$rc" = 1 ] && [ "$(refusal_code "$out")" = runtime-profile-model ] && grep -q 'name=fakecx profile=cx-pin' <<<"$out"; } && ok resolve-profile-model-command || no "model in command runtime: rc=$rc $out"
 out=$(res pingpt); rc=$(rc_of pingpt)
@@ -235,7 +221,6 @@ out=$(res cmdpin); rc=$(rc_of cmdpin)
 { [ "$rc" = 2 ] && ! grep -q 'qargi-refusal/1' <<<"$out" && grep -q 'the pin profile is refused on fakeown: model claude-haiku-5-5 is not in the catalog of fakeown' <<<"$out"; } \
   && ok resolve-no-extras-profile-model-message-kept || no "no extras, a model of a command runtime: rc=$rc $out"
 
-# --- a project whose own runtime is a command runtime: the same order, and the answer names the own runtime when there are extras
 out=$(res oldsol); out2=$(res oldastra)
 { [ "$(rc_of oldsol)" = 0 ] && [ "$(rc_of oldastra)" = 0 ] && [ "$out" = "reviewer gpt-6.1-sol medium sol$S" ] && [ "$out2" = "reviewer gpt-6-astra medium astra$S" ]; } \
   && ok resolve-previous-codex-ids || no "pinned Codex profiles: $out | $out2"
@@ -245,7 +230,6 @@ out=$(res cmdtwo1); out2=$(res cmdtwo2); out3=$(res cmdtwo3)
 { [ "$out" = "worker gpt-6.1-terra high build fakeown$S" ] && [ "$out2" = "worker gpt-6.1-terra high cx-build fakeown$S" ] && [ "$out3" = "worker gpt-6.1-terra high cx-build fakecx$S" ]; } \
   && ok resolve-command-own-with-extras || no "command own, extras: $out | $out2 | $out3"
 
-# --- agent models: a RUNTIME column and each profile resolved in its own runtime, on the same condition
 out=$(res mtwo)
 { grep -q "^runtimes: claude-code (the project's own), fakecx, fakeins\$" <<<"$out" \
   && grep -E '^ *build ' <<<"$out" | grep -q 'claude-code *balanced -> sonnet -> claude-sonnet-5-6' \
@@ -277,9 +261,7 @@ out=$(res mcmdtwo)
 out=$(res mplain)
 { ! grep -q 'runtime' <<<"$out" && ! jq -e 'has("runtimes") or ([.profiles[] | has("runtime")] | any)' "$T/jobs/mplainjson.out" >/dev/null; } && ok models-no-extras-no-column || no "models, no extras: $out"
 
-# --- the prepared request: the profile is resolved in the run's runtime; the request of the project's own runtime is the request it was without extras
-CURRENT() { # PROJECT RUNTIME CLASS REQUEST-JSON: prepared_request.current(), whose drift is an Invalid, checked as local run checks it in its own
-  # process (as_run of tests/attempt_fixture.py: this one is python3 -I -c, whose agent for lookups would answer with the member box)
+CURRENT() { # as local run checks it, in its own process: this one is python3 -I -c, whose agent for lookups would answer with the member box
   python3 -I -c 'import json, sys
 sys.path.insert(0, sys.argv[1] + "/lib")
 import prepared_request as PR

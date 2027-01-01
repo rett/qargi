@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
-# qargi project new: plan first, then the directory, the repository, the branches and the generic files.
-# Run: tests/test_new.sh
+# qargi project new: plan first, then directory, repository, branches and files. Run: tests/test_new.sh
 set -u
 cd "$(dirname "$0")/.." || exit 1
 ROOT=$PWD
@@ -9,7 +8,7 @@ ROOT=$PWD
 T=$(mktemp -d); fail=0; DA=$PWD/bin/qargi
 # shellcheck source=fixtures.sh
 . tests/fixtures.sh
-cd "$T" || exit 1   # not below the checkout: when that is a member's run directory, the verbs that are the lead's refuse
+cd "$T" || exit 1  # not below the checkout: in a member's run directory the lead's verbs refuse
 export HOME=$T/home QARGI_CONF=$T/c QARGI_STATE=$T/s GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.net GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.net
 unset QARGI_PROJECT
 mkdir -p "$HOME" "$T/c"
@@ -29,7 +28,7 @@ out=$($DA project new acme --dir "$D" --param test_command="make check" --deploy
 [ "$(git -C "$D" branch --show-current)" = develop ] && git -C "$D" rev-parse -q --verify master >/dev/null && ok "master and develop exist and work starts on develop" || no "branches: $(git -C "$D" branch -a)"
 [ "$(git -C "$D" log --oneline | wc -l)" = 1 ] && [ -z "$(git -C "$D" status --porcelain)" ] && ok "one first commit and a clean tree" || no "history"
 grep -q 'run: make check' "$D/.github/workflows/test.yml" && grep -qx '0.1.0' "$D/VERSION" && ok "the parameters are filled in" || no "params"
-# the one mention: the two lines of the CI workflow that the release check of a GitHub repository reads
+
 grep -rhiE '(^|[^[:alnum:]])qargi([^[:alnum:]]|$)' "$D" --exclude-dir=.git | grep -vE '^(# qargi-release-checks: \["test"\]|run-name: .*qargi release PR \{0\} into \{1\} at \{2\})' | grep -q . && no "the project mentions qargi" || ok "nothing in the project mentions qargi but the two lines of the release check"
 [ "$(grep -c '^# qargi-release-checks: ' "$D/.github/workflows/test.yml")" = 1 ] && [ "$(grep -c '^run-name: ' "$D/.github/workflows/test.yml")" = 1 ] && grep -qxF "$(python3 -I "$ROOT/lib/release_pr.py" run-name)" "$D/.github/workflows/test.yml" \
   && ok "the new project's workflow has the release-checks line and the run-name line that a release on GitHub reads" || no "release lines: $(grep -n 'qargi\|run-name' "$D/.github/workflows/test.yml")"
@@ -47,12 +46,11 @@ mkdir "$T/empty"; $DA project new e1 --dir "$T/empty" >/dev/null 2>&1 && ok "an 
 $DA project new Bad >/dev/null 2>&1 && no "a bad name was accepted" || ok "a malformed name is refused"
 $DA project new zz --dir "$T/zz" --deployment nosuch >/dev/null 2>&1 && no "an unknown deployment option was accepted" || ok "an unknown deployment option is refused"
 
-# with a URL the answers are stored too, and they validate
 out=$($DA project new widget --dir "$T/widget" --url https://github.com/acme/widget 2>&1); tok=$(sed -n 's/^plan token: \([0-9a-f]*\).*/\1/p' <<<"$out")
 $DA project new widget --dir "$T/widget" --url https://github.com/acme/widget --plan "$tok" --approved go >"$T/widget.out" 2>&1 \
   && jq -e '.project == "widget" and .repo.url == "https://github.com/acme/widget" and (.repo.long_lived | index("develop"))' "$T/c/projects/widget.json" >/dev/null \
   && $DA project validate widget >/dev/null 2>&1 && ok "with --url the answers are stored and validate" || no "url store"
-# the set-up question: does a push to develop deploy or publish something. The plan and the end ask it until --develop-deploys answers it
+
 q="does a push to the develop branch of widget deploy or publish anything"
 grep -q 'question for the owner, once: does a push to develop deploy or publish anything? answer it with --develop-deploys yes|no' <<<"$out" && grep -q "$q" "$T/widget.out" \
   && grep -qxF "  no:  qargi project set widget branches.develop_deploys false   (prints a plan, which the owner's words apply)" "$T/widget.out" \
@@ -80,7 +78,6 @@ jq '.project = "inq" | del(.id, .branches)' "$T/c/projects/ddyes.json" > "$T/inq
 out=$($DA project init inq --answers "$T/inq.json" 2>&1) && grep -q 'does a push to the develop branch of inq deploy' <<<"$out" && ok "project init asks when the file does not answer" || no "init question: $out"
 jq -e 'has("gates") | not' "$T/c/projects/widget.json" >/dev/null && ok "without --param gates no gates are stored" || no "gates stored without being given"
 
-# --param gates=JSON: the files name the gates, so the stored answers declare them too (feature verify and the CI scan read the answers)
 GJ='[{"name":"lint","command":"make lint","tier":"feature"},{"name":"pack","command":["make","pack it"],"tier":"release"}]'
 out=$($DA project new gw --dir "$T/gw" --url https://github.com/acme/gw --param "gates=$GJ" 2>&1); tok=$(sed -n 's/^plan token: \([0-9a-f]*\).*/\1/p' <<<"$out")
 $DA project new gw --dir "$T/gw" --url https://github.com/acme/gw --param "gates=$GJ" --plan "$tok" --approved go >/dev/null 2>&1 \

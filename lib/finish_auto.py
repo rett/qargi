@@ -1,12 +1,6 @@
 #!/usr/bin/env python3
-"""Does `qargi feature finish` need the owner's words (docs/flow/git-flow.md, Without your words). Reads only.
-
-  finish_auto.py --project P --repo DIR --branch feature/NAME --head SHA --develop SHA [--member feature/M:SHA]... [--stray TEXT]
-                 --record FILE --skips FILE [--push TIP [--landed SHA] | --request TIP] [--delete] < ADDRESSES
-
---record: the branch's last whole-suite run. --skips: the skip reference. --push: develop goes to origin, whose develop is TIP: a commit, `absent`, or why it is
-not known. --landed: origin has SHA. --request: a program outside pushes it, from TIP. --delete: a branch goes on origin. Input: origin's push addresses.
-Prints `run<TAB>ID`, `entry<TAB>ID...`, `ID<TAB>ok|no<TAB>TEXT` for each of CHECKS in that order, and `end`. Else no answer."""
+"""Does `qargi feature finish` need the owner's words (docs/flow/git-flow.md, Without your words). Reads only. Input: origin's push addresses.
+Prints `run<TAB>ID`, `entry<TAB>ID...`, `ID<TAB>ok|no<TAB>TEXT` for each of CHECKS in that order, and `end`; anything else is no answer."""
 import argparse
 import fnmatch
 import json
@@ -17,20 +11,20 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-import gated_answers  # noqa: E402
-import history as H  # noqa: E402
-import paths  # noqa: E402
-import prefs  # noqa: E402
-import signoff as S  # noqa: E402
-import suite_remote as R  # noqa: E402
+import gated_answers
+import history as H
+import paths
+import prefs
+import signoff as S
+import suite_remote as R
 
 CHECKS = ("review", "suite", "skips", "tasks", "paths", "rule", "seat", "checks", "deploy", "origin", "data", "tool")
-SHOWN = 5                                      # the most paths, runs or projects that one text names
-FAILED_RUNS = 1                                # the most runs of the head that did not pass
+SHOWN = 5
+FAILED_RUNS = 1
 ADDRESS = re.compile(r"(?:(?P<scheme>https|ssh)://(?:[\w.~+:=!$&-]*@)?(?P<host>\w(?:[\w.-]*\w)?)(?::(?P<port>[0-9]{1,5}))?/|(?:[\w.~+-]+@)?(?P<scp>\w(?:[\w.-]*\w)?):(?!:|//))"
                      r"(?P<path>(?:(?![?#%\\])[!-~])+)", re.ASCII)
 ELSEWHERE = ("GIT_DIR", "GIT_COMMON_DIR", "GIT_WORK_TREE", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_NAMESPACE", "GIT_REPLACE_REF_BASE",
-             "GIT_GRAFT_FILE", "GIT_SHALLOW_FILE")            # the gates of feature.sh ask git with these, this file without them
+             "GIT_GRAFT_FILE", "GIT_SHALLOW_FILE")  # the gates of feature.sh ask git with these, this file without them
 
 
 def some(items):
@@ -38,15 +32,14 @@ def some(items):
 
 
 def leaf(doc, path):
-    """The value at the dotted PATH of the answers; None for none, and for an empty one."""
     for key in path.split("."):
         doc = doc.get(key) if isinstance(doc, dict) else None
     return doc if doc not in (None, "", [], {}) else None
 
 
 def touches(pattern, path):
-    """Does the owner's pattern (ask_paths) name the path: it, a directory above it, or for a pattern without a slash its last part. * stands for any text, a slash too,
-    ? for one character and [ab] for one of those in it; a pattern that is the path as it is written names it as well."""
+    """A pattern names the path, a directory above it or, without a slash, its last part. * and ? match a slash too; a pattern written like the
+    path names it as well."""
     p = pattern.lstrip("/")
     p = (p[2:] if p.startswith("./") else p).rstrip("/")
     parts = path.split("/")
@@ -55,15 +48,15 @@ def touches(pattern, path):
 
 
 def shown(url):
-    """An address for the eye, with no credential: the user part of a URL and its query are left out (a token can be either), and what follows them."""
+    """A token can stand in the user part or the query of a URL."""
     m = re.match(r"([A-Za-z][A-Za-z0-9+.-]*://)([^/?#]*)([^?#]*)(.*)", url, re.S)
     text = m[1] + m[2].rsplit("@", 1)[-1] + m[3] + ("?REDACTED" if m[4].startswith("?") else "") if m else url
     return H.vis(text)[:200]
 
 
 def place(url):
-    """(host, port when it is not the scheme's own, path) of an https, ssh or scp-like address, None for any other. Only plain forms are read: git, ssh and the library that
-    speaks https each have their own reading of a second @, an escape, `?`, `#`, a backslash or a dot at the end of the host, so an address with one of them is None."""
+    """None unless the address is in plain form: git, ssh and an https library each read a second @, an escape, `?`, `#`, a backslash or a dot at
+    the end of the host in their own way."""
     m = ADDRESS.fullmatch(url)
     if not m:
         return None
@@ -76,7 +69,6 @@ def place(url):
 
 
 def same_repository(url, to):
-    """Is the push address TO the repository that repo.url names? It is when it is written alike, or when both have a place and it is the same one."""
     if not isinstance(url, str) or not url or not to:
         return False
     return url == to or place(url) is not None and place(url) == place(to)
@@ -87,12 +79,12 @@ class Finish:
         self.a, self.run, self.entries = a, "", []
         r = subprocess.run(["git", "rev-parse", "--local-env-vars"], stdin=subprocess.DEVNULL, capture_output=True, text=True, check=True)
         self.env = [n for n in ELSEWHERE if n in os.environ]
-        for name in r.stdout.split():                                # GIT_DIR and the like win over -C
+        for name in r.stdout.split():  # GIT_DIR and the like win over -C
             os.environ.pop(name, None)
         os.chdir(a.repo)                                             # the rules are those a session in the repository reads (prefs.holding, prefs.lost)
         self.common = prefs.git_dir(a.repo)
         self.stored = prefs.stored()
-        self.unread, self.here = [], []                              # the stored projects that cannot be read; those that hold this repository, this one first
+        self.unread, self.here = [], []
         for name, (doc, path) in self.stored.items():
             if doc is None:
                 self.unread.append(name)
@@ -101,7 +93,7 @@ class Finish:
         self.here.insert(0, a.project)
 
     def holds(self, path):
-        """Is PATH in this repository, or in a work tree of it? A place with a .git that git cannot read counts as one that is."""
+        """A place with a .git that git cannot read counts as one that is."""
         got = prefs.git_dir(path) if path and os.path.isdir(path) else None
         return got == self.common if got else bool(path) and (os.path.realpath(path) == os.path.realpath(self.a.repo) or os.path.lexists(os.path.join(path, ".git")))
 
@@ -121,9 +113,8 @@ class Finish:
         return True, text[0]
 
     def suite(self):
-        """The runs of exactly this head, of every project of the repository, whatever command they ran. A run that was cut off is no pass, so it counts with the failed
-        ones; a line that cannot be read counts as a run of this head unless it says otherwise. A pass of another host (it has a `host`) is what that host says of itself,
-        so a finish that has no other goes with the owner's words, as docs/reference/suite-serve.md says."""
+        """What cannot be read counts against the finish: a run that was cut off is a failed one, an unreadable line a run of this head. A pass of
+        another host is what that host says of itself, so alone it needs the owner's words."""
         passed, bad, torn = [], [], []
         for name in self.here:
             data = H.data(name)
@@ -155,7 +146,7 @@ class Finish:
         return got["ok"], got["text"]
 
     def tasks(self):
-        """A check that the lead put in the place of the one a task was given is a weaker check, which the owner is asked about."""
+        """A check that the lead put in the place of the first one is a weaker check."""
         import gate
         import task_check as T
         box = T.Box(gated_answers.sandbox_spec(self.answers(self.a.project).get("task_check")))
@@ -165,7 +156,6 @@ class Finish:
         return (False, some(said[False] + said[True])) if said[False] else (True, some(said[True]) if said[True] else "no task check was replaced by the lead")
 
     def elsewhere(self, line):
-        """Does a line that cannot be read say that it is of another head, or no whole-suite run?"""
         kinds = re.findall(rb'"entry_kind":"([a-z]+)"', line)
         if len(kinds) == 1 and kinds[0] != b"suite" and line.count(b'"entry_kind"') == 1:
             return True
@@ -173,7 +163,7 @@ class Finish:
         return len(heads) == 1 and heads[0].decode() != self.a.head and line.count(b'"entry_kind"') <= 1
 
     def paths(self):
-        """What the feature changes from the commit it parted from develop at to its head: a path that was changed and changed back is not in it."""
+        """A path that was changed and changed back is not in it."""
         a = self.a
         base = S.text_of(a.repo, "merge-base", a.develop, a.head)
         raw = S.git(a.repo, "diff", *S.DIFF, "--raw", "-z", base, a.head, "--").stdout.decode("utf-8", "surrogateescape").split("\0")
@@ -217,7 +207,7 @@ class Finish:
             (True, "no other stored project of this repository has other checks")
 
     def deploy(self):
-        """The set-up answer branches.develop_deploys: only a stored no lets a finish push without asking."""
+        """Only a stored no lets a finish push without asking."""
         yes = [n for n in self.here if leaf(self.answers(n), "branches.develop_deploys") is True]
         if yes:
             return False, "a push to develop deploys or publishes something (branches.develop_deploys of %s)" % ", ".join(yes)
@@ -227,8 +217,6 @@ class Finish:
         return True, "a push to develop deploys and publishes nothing (branches.develop_deploys)"
 
     def origin(self):
-        """Origin gets what the sign-off and the suite covered, and the merge, and nothing else: its develop is where the feature was merged into, asked live, and the
-        push goes to the repository that the project names."""
         a, why = self.a, []
         if a.request:
             return (True, "the program outside is asked to push the merge and nothing else: it was made on the commit where origin's develop is known to be, and that program compares again") if a.request == a.develop \
@@ -285,13 +273,13 @@ def main(argv):
         a = p.parse_args(argv)
         a.addresses = [x for x in sys.stdin.read().split("\n") if x] if a.push or a.delete else []
         fin, out = Finish(a), []
-    except Exception as e:  # noqa: BLE001  nothing can be told: the caller asks
+    except Exception as e:  # nothing can be told: the caller asks
         print("qargi: the conditions of a finish without the owner's words cannot be read (%s: %s)" % (type(e).__name__, H.vis(str(e))[:200]), file=sys.stderr)
         return 1
     for check in CHECKS:
         try:
             ok, text = getattr(fin, check)()
-        except Exception as e:  # noqa: BLE001  what cannot be told is not so
+        except Exception as e:  # what cannot be told is not so
             ok, text = False, "this condition cannot be checked (%s: %s)" % (type(e).__name__, H.vis(str(e))[:200])
         out.append((check, "ok" if ok is True else "no", text))
     line("run", fin.run)

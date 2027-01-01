@@ -1,14 +1,13 @@
 #!/usr/bin/env python3
-"""Reconciler tests on synthetic stores (no API, no private data).
-Run: python3 tests/test_canon.py"""
-import hermetic  # noqa: F401  (first: scrubs the caller's environment)
+"""Reconciler tests on synthetic stores, no API. Run: python3 tests/test_canon.py"""
+import hermetic  # first: scrubs the caller's environment
 import datetime, json, os, subprocess, sys, tempfile, unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 LIB = os.path.join(HERE, "..", "lib")
 SEED = os.path.join(HERE, "..", "provision", "canon-seed")
 sys.path.insert(0, LIB)
-import canon as C  # noqa: E402
+import canon as C
 
 TODAY = "2026-10-27"
 GOOD = "Kind: sandbox\nApplies to: any\nSources: test run\nCheck: true\nVerified: %s by test\n" % datetime.date.today().isoformat()
@@ -68,8 +67,6 @@ class Canon(unittest.TestCase):
             self.assertConverges(kind, {})
 
     def test_a_store_that_cannot_be_read_is_unreachable_not_empty(self):
-        """detect(None) is "unreachable"; check and plan on a listing file that is missing or not a listing say so, advise no
-        `canon plan` and plan nothing."""
         self.assertEqual(C.detect("memory", None)[0], "unreachable")
         self.assertNotIn(C.detect("memory", {})[0], ("unreachable",))
         d = tempfile.TemporaryDirectory()
@@ -89,8 +86,6 @@ class Canon(unittest.TestCase):
             self.assertTrue(r.stderr.startswith("unreachable: "), r.stderr)
 
     def test_empty_store_plans_the_full_seed_and_the_marker(self):
-        """The set-up of an empty store: the seed's own files, nothing moved, the marker last. Tier init (`memory init`) and
-        a new project's stores both start here."""
         roles = ["build", "write"]
         subs = {"{{PROJECT}}": "demo", "{{ROLES}}": C.role_lines(roles), "{{ROLE_LIST}}": "build write"}
         for kind in ("memory", "reference"):
@@ -110,14 +105,11 @@ class Canon(unittest.TestCase):
             self.assertEqual((m["canon"], m["kind"], m["project"], m["roles"]), (str(C.LATEST), kind, "demo", "build write"))
 
     def test_interrupted_setup_resumes(self):
-        """The set-up writes its files in order and the marker last, so a run that stops part-way leaves a store with
-        set-up files and no marker. That store is still empty for the canon: a rerun creates what is missing, leaves
-        what is there as it is, and writes the marker last."""
         for kind in ("memory", "reference"):
             full = plan(kind, {})["ops"]
             order = [o["path"] for o in full if o["op"] == "create"]
             self.assertEqual(order[0], "/shared/INDEX.md")
-            for k in range(1, len(order)):               # every point the run could have stopped at
+            for k in range(1, len(order)):
                 done = {o["path"]: "edited " + o["path"] for o in full[:k]}
                 p = plan(kind, done)
                 what = "%s, %d of %d files written" % (kind, k, len(order))
@@ -130,7 +122,6 @@ class Canon(unittest.TestCase):
                 self.assertEqual(sorted(after), sorted(order + ["/CANON.md"]), what)
 
     def test_setup_files_that_do_not_follow_the_setup_order_are_unknown(self):
-        """Only what an interrupted set-up leaves counts as empty; a hand-made or older store without a marker does not."""
         for kind in ("memory", "reference"):
             for what, files in {"a note beside the set-up files": {"/shared/INDEX.md": "i", "/shared/a.md": "# a\n"},
                                 "set-up files that skip the shared index": {"/roles/build/INDEX.md": "i"},
@@ -143,8 +134,6 @@ class Canon(unittest.TestCase):
         self.assertEqual(plan("memory", {"/stuff/x.md": "x"})["from_version"], "unknown")
 
     def test_layouts_older_than_canon_2_are_unknown(self):
-        """The chains from the layouts before the canon, the draft marker and canon 1 are gone: such a store is
-        reported as unknown and nothing is planned (a hand-made layout is the owner's to move or import)."""
         old = {"before the canon, memory": ("memory", {"/README.md": "# old\n", "/sandbox/a.md": "# a\n", "/repos/demo/INDEX.md": "x"}),
                "before the canon, reference": ("reference", {"/README.md": "# idx\n", "/01-rules/rules.md": "# R\n"}),
                "a half-moved store": ("memory", {"/README.md": "r", "/_template.md": "t", "/shared/sandbox/a.md": "# a\n"}),
@@ -169,7 +158,7 @@ class Canon(unittest.TestCase):
         self.assertIn("/CANON.md", paths)
         after2 = apply_plan(after, p)
         self.assertEqual(run("check", "memory", after2, "build,write").returncode, 0)
-        self.assertIn("roles/write/INDEX.md", after2["/README.md"])      # the README's role list follows
+        self.assertIn("roles/write/INDEX.md", after2["/README.md"])
 
     def test_dropped_role_is_reported_not_removed(self):
         _, after = self.assertConverges("memory", {}, roles="build,write")
@@ -187,13 +176,13 @@ class Canon(unittest.TestCase):
         self.assertEqual(r.returncode, 1)
         for want in ("x.md: no Applies to", "x.md: no Sources", "x.md: no Check", "x.md: no Verified", "y.md: looks like a secret"):
             self.assertIn(want, r.stdout)
-        self.assertNotIn("FAIL /shared/sandbox/z.md", r.stdout)   # prose about tokens is not a secret
+        self.assertNotIn("FAIL /shared/sandbox/z.md", r.stdout)
 
     def test_kind_must_match_store_and_folder(self):
         _, after = self.assertConverges("memory", {})
         after["/shared/repos/demo/INDEX.md"] = "| Path | Purpose | Load |\n|---|---|---|\n| pitfalls/a.md | a | x |\n"
         after["/shared/INDEX.md"] += "| repos/demo/INDEX.md | demo | x |\n"
-        after["/shared/repos/demo/pitfalls/a.md"] = "# a\n" + GOOD.replace("sandbox", "setup")   # Kind: setup in pitfalls/
+        after["/shared/repos/demo/pitfalls/a.md"] = "# a\n" + GOOD.replace("sandbox", "setup")
         after["/shared/sandbox/b.md"] = "# b\n" + GOOD.replace("sandbox", "rule")
         r = run("check", "memory", after)
         self.assertIn("a.md: Kind is setup, this folder holds pitfall", r.stdout)
@@ -210,7 +199,7 @@ class Canon(unittest.TestCase):
         self.assertIn("src.md: Sources: origin not recorded", r.stdout)
 
     def test_verified_date_is_judged_in_utc(self):
-        """The cloud agents date their notes in UTC; a machine west of it must not call today's note a future one."""
+        """The cloud agents date notes in UTC: a machine west of it must not call today's note a future one."""
         _, after = self.assertConverges("memory", {})
         utc = datetime.datetime.now(datetime.timezone.utc).date().isoformat()
         after["/shared/sandbox/today.md"] = "# t\n" + GOOD.replace(datetime.date.today().isoformat(), utc)
@@ -227,7 +216,7 @@ class Canon(unittest.TestCase):
         after["/shared/INDEX.md"] += "| rules/r.md | r | always |\n"
         after["/shared/rules/r.md"] = "# r\n\nKind: rule\nApplies to: demo\nSources: docs/x.md@abc1234\n\n## Contents\n\nbe nice\n"
         self.assertEqual(run("check", "reference", after).returncode, 0)
-        after["/shared/rules/q.md"] = "# q\n\nKind: setup\nApplies to: demo\nSources: x\n"      # a memory kind
+        after["/shared/rules/q.md"] = "# q\n\nKind: setup\nApplies to: demo\nSources: x\n"
         self.assertIn("q.md: Kind is setup, this store's kinds are", run("check", "reference", after).stdout)
 
     def test_tools_and_indexes_are_not_notes(self):
@@ -290,11 +279,11 @@ class Canon(unittest.TestCase):
         self.assertIn("Load of rules/b.md is 'when unsure what is wanted'", out)
         self.assertIn("Load of rules/c.md is 'working on x'", out)
         self.assertNotIn("Load of rules/d.md", out)
-        self.assertNotIn("always-loaded set", out)          # 6 KB is inside the budget
+        self.assertNotIn("always-loaded set", out)
         after["/shared/rules/a.md"] = after["/shared/rules/a.md"] + "y" * 4000
         out = run("check", "reference", after).stdout
         self.assertIn("always-loaded set of the build role", out)
-        self.assertIn("chars; split it", out)               # and the note itself is over 10000
+        self.assertIn("chars; split it", out)
 
     def test_cross_role_folder_for_unused_role_fails(self):
         _, after = self.assertConverges("memory", {})
@@ -303,7 +292,7 @@ class Canon(unittest.TestCase):
 
     def test_seed_readme_keeps_shared_curated(self):
         text = slurp(os.path.join(SEED, "README.memory.md"))
-        plain = text.replace("`", "")                  # the seed writes paths in code spans
+        plain = text.replace("`", "")
         self.assertIn("Write only under roles/<your role>/", plain)
         self.assertIn("shared/ is curated", plain)
         self.assertNotIn("Write only under shared/", plain)

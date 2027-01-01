@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# A verb that cannot store what it says it stored ends non-zero, names the file and leaves nothing half done: members, packs and cloud verbs with a
-# configuration that cannot be written, in several ways. Offline, a fake ant. Run: tests/test_store_fails.sh
+# A verb that cannot store what it says it stored ends non-zero, names the file and leaves nothing half done. Offline, a fake ant.
+# Run: tests/test_store_fails.sh
 set -u
 cd "$(dirname "$0")/.." || exit 1
 ROOT=$PWD
@@ -19,6 +19,9 @@ printf '%s\n' "$*" >> "$FAKE/ant.log"
 case "$1 ${2:-}" in
   "beta:sessions retrieve") jq -nc '{id: "sesn_a", status: "idle", updated_at: "t", budget: {max_list_cost: {amount: "3000"}}, usage: {list_cost: {amount: "1"}}}';;
   "beta:deployments retrieve") jq -nc '{id: "depl_B", resources: [], agent: {id: "agent_B", version: 2}}';;
+  "beta:files list") n=$(cat "$FAKE/files-fail" 2>/dev/null || echo 0); [ "$n" = 0 ] || { echo $((n - 1)) > "$FAKE/files-fail"; exit 1; }
+    [ ! -e "$FAKE/files" ] || echo '{"id":"file_1","filename":"manifest.json"}';;
+  "beta:files download") while [ $# -gt 1 ]; do [ "$1" != --output ] || echo '{}' > "$2"; shift; done;;
   "beta:memory-stores create") echo '{"id": "memstore_new"}';;
   *) echo '{}';;
 esac
@@ -53,6 +56,9 @@ cases() { # HOW
   refuses "$1" '^renamed' agent rename worker carrier --project alpha
   refuses "$1" '^member ' agent add newone --project alpha
   refuses "$1" '^refreshed' agent refresh drifted --project alpha
+  cp "$R/.git/info/exclude" "$T/exclude"; grep -vx /.claude/agents/drifted.md "$T/exclude" > "$R/.git/info/exclude"
+  refuses "$1, no line in the exclude file" '^refreshed' agent refresh drifted --project alpha
+  cat "$T/exclude" > "$R/.git/info/exclude"
   refuses "$1" 'packs_off:' skill disable alpha build style
   refuses "$1" 'packs_off:' skill enable alpha build off1
   refuses "$1" 'packs_off:' tool disable alpha build style
@@ -81,10 +87,45 @@ if unshare -rm true 2>/dev/null; then
   rm -rf "$T/c.full"
 else skip "a read-only mount and a full file system: this system lets no unprivileged user namespace mount one"; fi
 
+cat > "$T/files.json" <<'EOS'
+{"name":"files","url":"https://files.example/","tools":{"read_file":"always_ask"}}
+EOS
+$DA tool import "$T/files.json" --compatible any > "$T/o" 2>&1; k=$(tok < "$T/o"); $DA tool import "$T/files.json" --compatible any --plan "$k" --approved test > "$T/o" 2>&1 || no "(setup) tool import: $(cat "$T/o")"
+AL=$T/s/audit.log
+# stays HOW KIND NAME LINES: the entry stays, and the log has LINES lines more, the last one no removal
+stays() {
+  local how=$1 kind=$2 name=$3 more=$4 out rc=0 n; shift 4
+  snap > "$T/before"; n=$(stored)
+  out=$("$DA" "$kind" remove "$name" 2>&1) || rc=$?
+  { [ "$rc" != 0 ] && grep -qF "$kind $name was not removed" <<<"$out" && ! grep -q '^removed' <<<"$out" && snap | cmp -s "$T/before" - && [ "$(stored)" = $((n + more)) ] \
+    && { [ "$more" = 0 ] || tail -n 1 "$AL" | grep -qF "$name was not removed"; } && "$DA" "$kind" list 2>/dev/null | grep -q "^$name "; } \
+    && ok "$how: $kind remove leaves the entry in its place and says so" || no "$how: $kind remove $name: rc=$rc $out; $(snap | diff "$T/before" - | head -12)"
+}
+mv "$AL.lock" "$T/lock.keep" 2>/dev/null; mkdir "$AL.lock"
+stays "an audit log that cannot be locked" skill other 0; stays "an audit log that cannot be locked" tool files 0
+rmdir "$AL.lock"; mv "$T/lock.keep" "$AL.lock" 2>/dev/null
+if [ "$(id -u)" = 0 ]; then skip "an audit log without write permission: root writes anyway"
+else chmod 400 "$AL"; stays "an audit log without write permission" skill other 0; stays "an audit log without write permission" tool files 0; chmod 600 "$AL"; fi
+printf '#!/usr/bin/env bash\nfor a; do [ "$a" != "$(cat %q)" ] || exit 1; done\nexec %q "$@"\n' "$T/nomove" "$(command -v mv)" > "$T/bin/mv"; chmod 755 "$T/bin/mv"
+echo "$T/c/packs/skills/other" > "$T/nomove"; stays "an entry that cannot be moved" skill other 2
+echo "$T/c/packs/tools/files.pack.json" > "$T/nomove"; stays "a record that cannot be moved" tool files 2
+rm "$T/bin/mv"; hash -r
+$DA tool remove files > "$T/o" 2>&1 && [ ! -e "$T/c/packs/tools/files.json" ] && [ ! -e "$T/c/packs/tools/files.pack.json" ] || no "tool remove: $(cat "$T/o")"
+
 { $DA agent rename worker carrier --project alpha && $DA agent refresh drifted --project alpha && $DA agent remove carrier --project alpha && $DA skill disable alpha build style \
   && $DA skill remove other; } > "$T/o" 2>&1; rc=$?
 { [ $rc = 0 ] && [ "$(find "$A" "$T/c/agents" -type f -printf '%f ' )" = "drifted.md drifted.md " ] && [ ! -e "$T/c/packs/skills/other" ] && [ -z "$(find "$T/c" "$R" -name '*.qargi-undo.*' -o -name '*.removed.*')" ] \
   && ! grep -qx /.claude/agents/carrier.md "$R/.git/info/exclude"; } && ok "writable again: rename, refresh, remove, disable and skill remove work and leave no file set aside" || no "writable again: rc=$rc $(cat "$T/o"); $(find "$A" "$T/c" -name '.*')"
+
+# a list of the output files that failed is not an empty one
+mkdir "$T/nap"; printf '#!/bin/sh\n' > "$T/nap/sleep"; chmod 755 "$T/nap/sleep"
+collect() { rc=0; out=$(PATH=$T/nap:$PATH "$DA" collect sesn_a "$T/got" 2>&1) || rc=$?; }
+echo 3 > "$FAKE/files-fail"; collect
+{ [ "$rc" = 1 ] && grep -qF "could not list the output files of sesn_a, so whether there are any is not known" <<<"$out" && ! grep -q "no output files" <<<"$out"; } \
+  && ok "collect: a list that fails is an error" || no "collect, failed list: rc=$rc $out"
+collect; { [ "$rc" = 1 ] && grep -qF "no output files found for sesn_a" <<<"$out"; } && ok "collect: an empty list says so" || no "collect, empty list: rc=$rc $out"
+echo 1 > "$FAKE/files-fail"; touch "$FAKE/files"; echo '{"sesn_a":{"instance":"alpha-build"}}' > "$T/s/sessions.json"; collect
+grep -qF "collected 1 file(s) into $T/got" <<<"$out" && [ -f "$T/got/manifest.json" ] && ok "collect: a list that fails once is asked again" || no "collect, second try: rc=$rc $out"
 
 # cloud verbs: what is done in the cloud stays done, so the verb says so
 if [ "$(id -u)" = 0 ]; then skip "the cloud verbs with a folder without write permission: root writes anyway"; exit "$fail"; fi

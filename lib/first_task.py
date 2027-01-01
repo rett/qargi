@@ -1,6 +1,4 @@
-"""`qargi try`: the first task with the prepared stand-in (lib/first-task), in a throwaway directory with a data directory of its own.
-
-It supplies the words of two approvals itself, so what it runs must never reach a person's data: every command runs with an environment built from the few names
+"""`qargi try`. It supplies the words of two approvals itself, so what it runs must never reach a person's data: every command gets only the names
 of KEPT, HOME and QARGI_HOME are in the directory just made, and no option or variable names another place. Do not add one."""
 import contextlib
 import errno
@@ -58,7 +56,8 @@ class Place:
         return "~" + path[len(self.home):] if below(path, self.home) else path
 
     def open(self, make=False):
-        """A descriptor of the directory; None when it is not there, never with make: what is in it is named through that, so a link put in the way later is not followed."""
+        """None when it is not there, never with make. What is in it is named through the descriptor, so a link put in the way later is not
+        followed."""
         up = os.path.dirname(self.top)
         while True:
             with contextlib.suppress(FileNotFoundError):
@@ -96,8 +95,8 @@ def below(path, root):
 
 @contextlib.contextmanager
 def locked(place, make=False):
-    """The descriptor of the directory, with its lock held, or None when it is not there. A --clean that had the lock before may have removed both, so a lock
-    counts only while the name is still that of its file (NFS keeps the link count of a removed file that is open)."""
+    """None when it is not there. A --clean that had the lock before may have removed both, so a lock counts only while the name is still that of
+    its file (NFS keeps the link count of a removed open file)."""
     while True:
         top = place.open(make)
         if top is None:
@@ -144,7 +143,7 @@ def write_index(top, made):
 
 
 def is_made(top, m):
-    """Whether the entry is still the directory that was made: no link, the same inode, and the id in its own record."""
+    """No link, the same inode, and the id in its own record."""
     try:
         fd = os.open(m["name"], os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=top)
     except OSError:
@@ -159,7 +158,7 @@ def is_made(top, m):
 
 
 def find_python(home):
-    """The interpreter to pin: a native program that is no link and is outside the home directory, which the sandbox hides. None when there is none."""
+    """A native program, no link, outside the home directory, which the sandbox hides; else None."""
     for d in os.environ.get("PATH", "").split(os.pathsep) + ["/usr/bin"]:
         real = os.path.realpath(os.path.join(d, "python3"))
         with contextlib.suppress(OSError):
@@ -170,11 +169,10 @@ def find_python(home):
 
 
 def preflight(place):
-    """The rows of qargi doctor that stop the first task on this machine, and the module that prints them. Nothing is made before there is none."""
     import doctor as D
     import gate_sandbox as GS
     import member_sandbox as MS
-    fault = GS.path_fault(os.environ.get("PATH"))        # first, since the checks below start programs from there
+    fault = GS.path_fault(os.environ.get("PATH"))  # first, since the checks below start programs from there
     if fault:
         return [D.check("path", "fail", "the PATH entry %s: the tree under test could supply the shell or a tool" % fault,
                         ["fix: start qargi try with a PATH without it (`env PATH=... qargi try`)"])], D
@@ -224,7 +222,7 @@ class Try:
             self.write("id", ident)
             write_index(top, made + [{"name": str(n), "id": ident, "inode": os.stat(self.dir).st_ino}])
             self.write(BUSY, "")
-            self.busy = open(self.path(BUSY))          # held until this process and every command it started have ended (run): --clean leaves a directory in use alone
+            self.busy = open(self.path(BUSY))  # held until this process and every command it started have ended: --clean leaves a directory in use alone
             fcntl.flock(self.busy, fcntl.LOCK_EX)
         for d in ("home", "user", "repo/.check-record", "runs", "records", "log", "tmp", "key"):
             os.makedirs(self.path(d), 0o700)
@@ -271,7 +269,6 @@ class Try:
 
     @contextlib.contextmanager
     def reading(self, what):
-        """Around the reads of what the last command left: an answer of another form is an unexpected one, like another exit status."""
         try:
             yield
         except (OSError, ValueError, LookupError, TypeError, AttributeError) as e:
@@ -287,7 +284,7 @@ class Try:
         return subprocess.run(["git", "-C", self.path("repo"), *args], env=self.env, check=True, pass_fds=(self.busy.fileno(),), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, text=True).stdout.strip()
 
     def approve(self, name, line, **values):
-        """The plan of a verb and then the verb with its token. The words are qargi's own: only for the project in the directory made here."""
+        """The words are qargi's own: only for the project in the directory made here."""
         self.run(name + "-plan", line, **values)
         token = self.find(r"^plan token: ([0-9a-f]+)", "no plan token")
         self.run(name, line + " --plan {token} --approved {words}", token=token, words=WORDS, **values)
@@ -380,7 +377,6 @@ class Try:
         return found[0]
 
     def show_failure(self):
-        """The exit status, and what the check said: the lines of its log without the frames of python's traceback."""
         status = self.find(r"^task check: FAIL \((exit [0-9]+), ", "no fail of the task check")
         row("qargi runs the task's check itself, on that commit", "FAIL  " + status)
         with open(self.find(r"^  log: (.+)$", "the task check names no log"), encoding="utf-8", errors="replace") as f:
@@ -499,7 +495,7 @@ def clean(place):
             os.unlink(LOCK, dir_fd=top)
             try:
                 os.rmdir(place.top)
-            except OSError as e:       # from the unlink on, another call may use the directory, or remove it itself
+            except OSError as e:  # from the unlink on, another call may use the directory or remove it
                 if e.errno not in (errno.ENOTEMPTY, errno.EEXIST, errno.ENOENT):
                     raise
     return 1 if left else 0
@@ -515,7 +511,7 @@ def main(argv):
     place = Place(os.environ)
     kept = {k: os.environ[k] for k in KEPT if k in os.environ}
     os.environ.clear()
-    # for the checks made in this process: a data directory that is not there, so no project of the person is read
+    # no project of the person is read by the checks made in this process
     os.environ.update(kept, HOME=place.home, QARGI_HOME=os.path.join(place.top, "none"), LANG="C.UTF-8")
     try:
         return options[argv[0]](place) if argv else first_task(place)

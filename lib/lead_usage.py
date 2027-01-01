@@ -1,44 +1,18 @@
 #!/usr/bin/env python3
-"""The lead session's context: how much of it is in use, and whether it is safe to compact.
+"""The lead session's context: how much of it is in use, and whether it is safe to compact. Read only; python3 -I.
 
-  lead_usage.py usage         [--project P] [--session ID | --transcript FILE] [--json]
-  lead_usage.py compact-check [--project P] [--advise] [--json]
-  lead_usage.py advice        [--project P] [--feature NAME]        (the one line the stage verbs print)
-  lead_usage.py open-runs     [--project P] --feature NAME          (the open runs of feature/NAME, one per line: run, slug, role, state, advice; exit 1 when there are some)
-
-The lead's own context is the cost the owner cares about most, so qargi measures it and says when a compact (the owner's /compact; no
-hook can run it) is safe. Where the transcripts are and how to read the context in use from one come from the project's local runtime
-(resources.transcripts of lib/providers/NAME.json, lib/provider.py): a directory of JSON-line files named for the session id, and
-JSON pointers that pick the last assistant turn and add up its input, cache-read and cache-creation tokens. The window is the answer
-lead.context_window, else the one the runtime's definition (resources.transcripts.windows) gives for the model id of that turn, else the
-definition's single window, which is only assumed. An assumed window is a guess, so no line shows a percentage of it and none advises a
-compact: each prints the tokens in use and says "window unknown; set lead.context_window" (when the tokens exceed the guess it adds that
-they do, since the real window is larger). A window a model id gave is taken for an assumed one as soon as the tokens exceed it: the table is
-wrong for that id, so it is no more than a guess. --json says which window in window_source: "answer", "model" or "assumed"; while it is assumed
-percent is null (the window is the guess, kept for reference) and window_exceeded says whether the tokens are beyond it (only the answer is
-never doubted). Nothing is written;
-a transcript that cannot be found or read is "unknown" (exit 0).
-
-compact-check exits 0 when a compact is safe and 1 when it is not, naming every reason (the runs as lib/run_state.py reads them): a local run prepared and not verified, a run
-verified and not applied (or applied and not merged: lib/merged.py, the test local list and local clean use, so a tip rewritten with a recorded rewrite counts by its new commit), a merge waiting in the conflicts directory (a parked worktree, or the .done mark of a resolved one; the .master bookkeeping file of a release finish is not a merge), a whole-suite run in progress
-(a live pid file in $STATE/busy, which feature verify and release verify keep), a handoff note (the file `marshal handoff --write` records
-in $STATE/handoff/PROJECT.json) older than the last merge of the ref journal, and a release or hotfix branch that is open. Either way it
-prints the restart block: what the lead reads again after the compact to resume from stored state. --advise adds the verdict on the
-context: "compact advised" from 50% and "compact strongly advised" from 70% (when safe; when not, it says what to clear first); with
-an assumed window it gives no verdict, only the tokens and the way to set the window, so it never says to compact.
-
-advice prints one line when the context is at or above the answer lead.compact_advice_pct (default 40; 0 disables; with an assumed window the
-guess only decides when to speak): that a compact is safe now, or why not; with an assumed window only the tokens and that the window is unknown. With --feature NAME it prints only when no open run of feature/NAME is left. It never fails.
-
-Environment: QARGI_LEAD (the session id, which names the transcript), QARGI_LEAD_NOW (epoch seconds; tests). Run through lib/lead.sh;
-python3 -I, standard library only."""
+lead_usage.py usage         [--project P] [--session ID | --transcript FILE] [--json]     an unreadable transcript is "unknown", exit 0
+lead_usage.py compact-check [--project P] [--advise] [--json]                             exit 0 when safe, 1 when not
+lead_usage.py advice        [--project P] [--feature NAME]                                one line or nothing; never fails
+lead_usage.py open-runs     [--project P] --feature NAME                                  exit 1 when there are some
+An assumed window is a guess: no line shows a percentage of it and none advises a compact."""
 import argparse, importlib.util, json, os, re, sys, time
 
 HERE = os.path.dirname(os.path.realpath(__file__))
 SESSION_RE = re.compile(r"^[A-Za-z0-9._-]{1,128}$")
-ADVISED, STRONG = 50, 70          # percent of the window: compact advised, strongly advised
-DEFAULT_PCT = 40                  # lead.compact_advice_pct
-SCAN_MAX = 64 * 1024 * 1024       # bytes of a transcript read from the end while looking for the last assistant turn
+ADVISED, STRONG = 50, 70
+DEFAULT_PCT = 40
+SCAN_MAX = 64 * 1024 * 1024
 BLOCK = 1024 * 1024
 MERGE_VERBS = (":merge", ":sync", ":finish")
 
@@ -55,7 +29,7 @@ def load(name):
     return mod
 
 
-RS = sys.modules.get("run_state") or load("run_state")    # the reader of the local runs (lib/run_state.py): the registry, the open runs and their closing advice
+RS = sys.modules.get("run_state") or load("run_state")
 clean, git = RS.clean, RS.git
 
 
@@ -77,7 +51,6 @@ def answers_of(conf, project):
 
 
 def lead_answer(answers, key, default, low):
-    """lead.KEY of the answers as an integer of at least low, else the default."""
     v = (answers.get("lead") or {}).get(key) if isinstance(answers.get("lead"), dict) else None
     return v if isinstance(v, int) and not isinstance(v, bool) and v >= low else default
 
@@ -87,10 +60,7 @@ def repo_of(answers):
     return os.path.expanduser(r) if isinstance(r, str) else ""
 
 
-# ---- the transcript ------------------------------------------------------------------------------------------------
-
 def pointer(rec, ptr):
-    """The value at the JSON pointer in rec, or None."""
     node = rec
     for part in ptr.split("/")[1:]:
         part = part.replace("~1", "/").replace("~0", "~")
@@ -104,7 +74,6 @@ def pointer(rec, ptr):
 
 
 def turn_of(line, rule):
-    """(tokens, model) when the line is a turn the rule picks and that used tokens, else None."""
     try:
         rec = json.loads(line)
     except (ValueError, RecursionError):                 # not JSON, or nested deeper than the parser goes: not a turn
@@ -130,7 +99,6 @@ def turn_of(line, rule):
 
 
 def last_turn(path, rule):
-    """(tokens, model) of the last turn the rule picks, reading the file from its end; None when there is none."""
     with open(path, "rb") as f:
         size = f.seek(0, os.SEEK_END)
         pos, tail, scanned = size, b"", 0
@@ -151,7 +119,6 @@ def last_turn(path, rule):
 
 
 def checkouts(a, answers):
-    """The directories a session of this lead may have been started in: here, the work tree around here, the repository."""
     cwd = os.path.realpath(a.cwd or os.getcwd())
     out = [cwd]
     top = git(cwd, "rev-parse", '--show-toplevel')
@@ -164,7 +131,6 @@ def checkouts(a, answers):
 
 
 def find_transcript(a, answers, tr_for):
-    """-> (path, session id, why not): the transcript to read."""
     if a.transcript:
         p = os.path.abspath(a.transcript)
         return (p, os.path.basename(p).rsplit(".", 1)[0], "") if os.path.isfile(p) else (None, "", "no such file %s" % clean(a.transcript))
@@ -195,7 +161,6 @@ def find_transcript(a, answers, tr_for):
 
 
 def measure(a, conf):
-    """-> the usage as a dict; known is False with why when it cannot be read."""
     out = {"known": False, "tokens": None, "window": None, "window_source": "", "window_exceeded": False, "percent": None, "model": "", "session": "", "transcript": "", "bytes": None, "why": ""}
     try:
         project = a.project
@@ -207,7 +172,7 @@ def measure(a, conf):
         P = load("provider")
         try:
             prov = P.provider_of(answers, "local", project)
-            tr_for = lambda co: P.transcripts(prov, co, conf=conf)             # noqa: E731
+            tr_for = lambda co: P.transcripts(prov, co, conf=conf)
             tr0 = tr_for(os.getcwd())
         except P.ProviderError as e:
             raise Soft(clean(str(e)))
@@ -226,9 +191,9 @@ def measure(a, conf):
         if not out["window"]:
             out["window"], out["window_source"] = P.transcript_window(tr0, out["model"])
         if out["window_source"] == "model" and t[0] > out["window"]:
-            out["window_source"] = "assumed"                              # tokens beyond the window a model id gave: the table is wrong for this id, so it is a guess too
+            out["window_source"] = "assumed"                              # tokens beyond the window a model id gave: the table is wrong for this id
         out["window_exceeded"] = out["window_source"] == "assumed" and t[0] > out["window"]
-        out["percent"] = None if out["window_source"] == "assumed" else round(t[0] * 100.0 / out["window"], 1)     # a share of a guess is not a fact
+        out["percent"] = None if out["window_source"] == "assumed" else round(t[0] * 100.0 / out["window"], 1)
         out["known"] = True
     except Soft as e:
         out["why"] = str(e)
@@ -245,13 +210,10 @@ def human_bytes(n):
 
 
 def unknown_note(u):
-    """What stands for a percentage while the window is only assumed: the window is unknown and the answer that sets it (more when the tokens in
-    use are beyond the guess: the real window is larger)."""
     return "window unknown%s; set lead.context_window" % (" (tokens exceed the assumed %s)" % format(u["window"], ",") if u.get("window_exceeded") else "")
 
 
 def short(n):
-    """A token count in a few characters: 950, 180k, 1.2M."""
     if n >= 1000000:
         return ("%.1f" % (n / 1e6)).rstrip("0").rstrip(".") + "M"
     return "%dk" % round(n / 1000.0) if n >= 1000 else str(n)
@@ -272,8 +234,6 @@ def show_usage(u):
         print("model: %s" % u["model"])
 
 
-# ---- is it safe to compact -----------------------------------------------------------------------------------------
-
 def live(pid):
     try:
         os.kill(pid, 0)
@@ -285,7 +245,6 @@ def live(pid):
 
 
 def busy(state, project):
-    """The whole-suite runs in progress: pid files $STATE/busy/PROJECT.KIND.NAME.pid whose process is alive."""
     d, out = os.path.join(state, "busy"), []
     try:
         names = sorted(os.listdir(d))
@@ -303,20 +262,16 @@ def busy(state, project):
     return out
 
 
-MERGE_KINDS = ("feature", "detached", "release", "hotfix")   # the KIND of an entry PROJECT-KIND-... that lib/gitflow.sh merge_step parks (feature.sh and release.sh build the keys)
+MERGE_KINDS = ("feature", "detached", "release", "hotfix")   # the KINDs that lib/gitflow.sh merge_step parks
 
 
 def mine(name, project):
-    """True when the entry NAME of the conflicts directory is a merge of PROJECT: PROJECT-KIND-... with a KIND that qargi parks. The prefix PROJECT- alone would also take the
-    merges of a project whose name continues after a hyphen (app-web for app)."""
+    """Is NAME a merge of PROJECT? The prefix PROJECT- alone would also take those of app-web for app."""
     return name.startswith(project + "-") and name[len(project) + 1:].split("-", 1)[0] in MERGE_KINDS
 
 
 def conflicts(state, project):
-    """The merges of the project that wait: a parked worktree (a directory under STATE/conflicts, PROJECT-KIND-NAME: see mine) or the mark of one that was resolved and is not applied
-    yet (PROJECT-KEY.done). The other files there are bookkeeping, not a merge: the .master file of a release finish (the master merge commit its second merge takes, kept
-    beside the worktree when that merge conflicts, and left by a finish that stopped after it), so it is not listed; nor is anything outside this directory, such as the
-    records of finish-intent/."""
+    """The merges that wait: a parked worktree or the .done mark of a resolved one. The other files there (.master of a release finish) are no merge."""
     d = os.path.join(state, "conflicts")
     try:
         return sorted(n for n in os.listdir(d) if mine(n, project) and (n.endswith(".done") or os.path.isdir(os.path.join(d, n))))
@@ -325,7 +280,6 @@ def conflicts(state, project):
 
 
 def last_merge(state, project):
-    """The epoch of the last merge the ref journal records for the project (0 when none)."""
     best = 0
     try:
         with open(os.path.join(state, "ref-journal.jsonl"), errors="replace") as f:
@@ -360,7 +314,7 @@ def release_branches(repo, answers):
         M = load("methodology")
         b = M.load(answers.get("methodology") or "gitflow")[2]["branches"]
         pats = [b.get("release", pats[0]), b.get("hotfix", pats[1])]
-    except (Exception, SystemExit):                   # noqa: BLE001  (a missing methodology is not a reason to fail the check)
+    except (Exception, SystemExit):                   # a missing methodology is no reason to fail the check
         pass
     refs = []
     for p in pats:
@@ -374,7 +328,6 @@ def features_of(repo):
 
 
 def check(a, conf, state):
-    """-> {safe, reasons, restart: [lines], open_runs, features}"""
     project = a.project
     answers = answers_of(conf, project)
     repo = repo_of(answers)
@@ -433,7 +386,6 @@ def check(a, conf, state):
 
 
 def verdict(u, safe, pct_advised=ADVISED, pct_strong=STRONG):
-    """The advice on the context (a string), from the usage and whether a compact is safe. An assumed window gives no advice: it is a guess."""
     if not u["known"]:
         return "context unknown (%s): no advice on compacting" % u["why"]
     if u["window_source"] == "assumed":
@@ -484,7 +436,7 @@ def cmd_check(a, conf, state):
 
 
 def cmd_open_runs(a, conf, state):
-    """The open runs of feature/NAME, which finishing the feature refuses on: "RUN<TAB>SLUG<TAB>ROLE<TAB>STATE<TAB>ADVICE" each; exit 1 when there are some."""
+    """Prints "RUN<TAB>SLUG<TAB>ROLE<TAB>STATE<TAB>ADVICE" each; exit 1 when there are some."""
     try:
         if not a.project or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", a.project):
             raise RS.OpenRunsError("open-run project identity is unknown")
@@ -511,7 +463,6 @@ def cmd_open_runs(a, conf, state):
 
 
 def cmd_advice(a, conf, state):
-    """The one line of a stage verb. Never fails, prints nothing when there is nothing to say."""
     try:
         answers = answers_of(conf, a.project or "")
         pct = lead_answer(answers, "compact_advice_pct", DEFAULT_PCT, 0)
@@ -526,11 +477,11 @@ def cmd_advice(a, conf, state):
         u = measure(ns, conf)
         if not u["known"]:
             return 0
-        share = u["percent"] if u["percent"] is not None else u["tokens"] * 100.0 / u["window"]     # the rounded percent on a known window; an assumed one only decides when to speak, by the raw ratio
+        share = u["percent"] if u["percent"] is not None else u["tokens"] * 100.0 / u["window"]
         if share < pct:
             return 0
         if u["window_source"] == "assumed":
-            print("lead: %s tokens of context, %s" % (short(u["tokens"]), unknown_note(u)))     # no percentage, no word of compacting
+            print("lead: %s tokens of context, %s" % (short(u["tokens"]), unknown_note(u)))
             return 0
         c = check(ns, conf, state)
         p = "%.0f%%, %s tokens of context" % (u["percent"], short(u["tokens"]))
@@ -538,14 +489,13 @@ def cmd_advice(a, conf, state):
             print("lead: %s; compact is safe now: compact the session" % p)
         else:
             print("lead: %s; compact is not safe yet: %s (qargi lead compact-check)" % (p, c["reasons"][0].split(":")[0]))
-    except Exception:                                # noqa: BLE001  (an advice line never blocks a verb)
+    except Exception:                                # an advice line never blocks a verb
         pass
     return 0
 
 
 def main(argv):
-    # flags are single-quoted: tests/test_help.py treats a double-quoted option string as a user-facing option that commands.py must
-    # describe; --state, --conf, --cwd and --feature are only passed by lib/lead.sh and the stage verbs
+    # single-quoted flags: tests/test_help.py takes a double-quoted option string for a user-facing option that commands.py must describe
     p = argparse.ArgumentParser(prog="lead_usage.py", allow_abbrev=False)
     p.add_argument("verb", choices=["usage", "compact-check", "advice", "open-runs"])
     p.add_argument('--state', required=True)

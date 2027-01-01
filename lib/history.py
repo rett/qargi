@@ -1,40 +1,9 @@
 #!/usr/bin/env python3
-"""The history of the whole-suite runs, of the checks and hand runs of the suite queue and of the review reports of one project: one append-only file of JSON lines, kept as evidence.
+"""The history of one project's suite runs, checks, hand runs and review reports: $QARGI_STATE/history/PROJECT.jsonl (docs/reference/history.md).
 
-  $QARGI_STATE/history/PROJECT.jsonl    one JSON object per line (kind qargi-history-entry, lib/kinds/qargi-history-entry.json)
-  $QARGI_STATE/suite-logs/runs/ID.log   the log of one suite run or check, the newest KEEP_LOGS runs and the newest KEEP_LOGS checks of each project (and the latest pass of each branch)
-
-The file is evidence and no gate: no verb decides anything from it. The mark `signoff` of a review entry says that `qargi feature review` took the review in as
-the sign-off of exactly that head (lib/signoff.py, its one writer and reader); it is shown, and a finish without the owner's words needs it. An entry of kind check (`qargi suite run --at REV`) or hand (a plain `qargi suite run`) is
-evidence of a run outside feature verify and release verify, and no verb accepts it as a verdict. `verified()` and the per-branch record of lib/gitflow.sh decide what a
-verify means; an entry only says that a run happened, on which commit and tree, with which command, and how it ended. A line is written once, by
-one write(2) of one buffer on a descriptor opened with O_APPEND, under an flock on the file itself, and fsynced; no entry is ever rewritten, and nothing
-else in the file is touched but by `qargi history repair`, which blanks out the lines that are no entry once they are kept elsewhere (a line a crash left without its newline gets the newline first, as the start of the next line). The reader skips a
-line it cannot read and says so on standard error; it never fails because of one. The directory has mode 700 and the file and the logs mode 600.
-
-As a library (import history; standard library and lib/jsonkind.py only, no recursion):
-  history_path(project, state=None)     the file of a project
-  append(project, entry, state=None, prepare=None)
-                                        validates entry against its registry file and appends it; prepare(earlier, entry) may complete the entry
-                                        (the attempt number) from the entries read under the same lock
-  read(project, state=None, warn=True)  (entries, skipped): the readable entries in file order, and the number of lines that were not
-  select(entries, kind=None, head=None) the entries of an entry_kind, and of a head (a hex prefix; a review entry's base sha counts)
-  attempt_number(entries, head, tree, command, env_id)
-                                        1 and the number of earlier suite entries of the same head, tree and command identity
-  keep_logs(project, state=None, keep=KEEP_LOGS)
-                                        removes the logs the cap leaves out, never the log of the latest pass of a branch
-  figures(entries, since=None)          the figures of `stats`, one dict of the kind qargi-history-stats, worked out from the entries alone
-  expected(entries, command, env_id)    (seconds, approximate): how long the next run of this command identity is expected to take here (the queue of the whole-suite
-                                        runs shows it, lib/suite_queue.py), from the runs of this host only; (None, False) when no pass says
-
-Command line: `qargi history` is lib/history.py (read: the list and show); lib/history_write.py is what the verbs of lib/gitflow.sh and lib/review.sh call to append.
-  history.py [--project P] [--kind suite|review|check|hand] [--head SHA] [--limit N] [--json]
-  history.py show ID [--project P] [--json]
-  history.py stats [--project P] [--since DATE] [--json]
-                                        the figures of the suite entries (read only: no record, cache, ref or lock file is written); see "the figures"
-  history.py repair [--project P]       moves the lines that cannot be read to STATE/history/repaired (repair()); the lead's, logged in the audit log
-Exit status: 0, 1 for an ID that no entry has or a history that cannot be read, 2 a wrong call, 70 a document that fails its registry file (a defect, nothing printed).
-"""
+Evidence and no gate, but for the `signoff` mark of a review entry (lib/signoff.py). An entry is appended to an O_APPEND descriptor under a flock on the
+file, fsynced, and never rewritten; only repair() blanks lines. Readers skip a line they cannot read. Exit status: 0, 1 no such entry or unreadable, 2 usage,
+70 a document that fails its registry file."""
 import argparse
 import errno
 import fcntl
@@ -49,19 +18,19 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))   # -I does not put the script's directory on sys.path
-import jsonkind as K  # noqa: E402
+import jsonkind as K
 
 ENTRY_KIND = "qargi-history-entry"
 LIST_KIND = "qargi-history"
 STATS_KIND = "qargi-history-stats"
 SCHEMA = 1
-KEEP_LOGS = 20                        # the newest logs kept for each project, of its runs and apart of its checks
-MAX_FAILING = 200                     # failing test names kept in an entry
-MAX_NAME = 300                        # characters of one stored name
+KEEP_LOGS = 20                        # for each project, of its runs and apart of its checks
+MAX_FAILING = 200
+MAX_NAME = 300
 MAX_LIMIT = 1000
 DEFAULT_LIMIT = 20
 ENTRY_KINDS = ("suite", "review", "check", "hand")
-EVIDENCE_KINDS = ("check", "hand")    # the runs of `qargi suite run`: evidence, never a verdict (no verb reads them; `stats` counts them apart)
+EVIDENCE_KINDS = ("check", "hand")    # evidence, never a verdict
 RESULTS = ("pass", "fail", "interrupted")
 VERBS = ("feature verify", "release verify")
 PROJECT_RE = re.compile(r"^[a-z][a-z0-9]{0,23}$")
@@ -71,18 +40,18 @@ SHA_RE = re.compile(r"^[0-9a-f]{40}([0-9a-f]{24})?$")
 LOAD_RE = re.compile(r"^[0-9]+\.[0-9]+$")
 HOST_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+@-]{0,127}")     # a principal, as lib/marshal_sign.py has it
 TIME_RE = re.compile(r"^([0-9]{4})-([0-9]{2})-([0-9]{2})(?:T([0-9]{2}):([0-9]{2}):([0-9]{2})Z)?$")
-EXPECT_PASSES = 3                     # the passes whose median is the expected length of a run
-TEXT_NAMES = 10                       # the names `stats` prints in text (all of them in JSON)
-TEXT_HEADS = 10                       # the heads with several interruptions `stats` prints in text
-TEXT_COMMAND = 60                     # the characters of a command `stats` prints in text (the whole command is in JSON)
+EXPECT_PASSES = 3
+TEXT_NAMES = 10
+TEXT_HEADS = 10
+TEXT_COMMAND = 60
 
 
 class HistoryError(Exception):
-    """Something the history cannot do (a bad project name, a file that is a link, a file that cannot be written)."""
+    pass
 
 
 class Defect(HistoryError):
-    """A document of qargi that fails the registry file of its own kind: a defect of qargi, never of the history."""
+    """A defect of qargi, never of the history."""
 
 
 def now():
@@ -113,7 +82,7 @@ def runs_dir(state=None):
 
 
 def load_average():
-    """The first field of /proc/loadavg as the text it has ("0.52"), or None when it cannot be read. A document holds integers only, so it stays text."""
+    """Text, since a document holds integers only."""
     try:
         with open("/proc/loadavg") as f:
             word = f.read().split()[0]
@@ -123,14 +92,12 @@ def load_average():
 
 
 def vis(text):
-    """text with every control character written as \\xNN (a command or a test name is printed to a terminal)."""
+    """A command or a test name is printed to a terminal."""
     return "".join(c if c >= " " and c != "\x7f" and not "\x80" <= c <= "\x9f" else "\\x%02x" % ord(c) for c in str(text))
 
 
-# ---- the file ---------------------------------------------------------------------------------------------------------------
-
 def make_dir(path):
-    """The directory with mode 700: made when it is missing, set to 700 when group or others may use it. A link in its place is refused."""
+    """A link in its place is refused."""
     if os.path.islink(path):
         raise HistoryError("%s is a link" % path)
     try:
@@ -158,8 +125,7 @@ def read_all(fd):
 
 
 def parse(data):
-    """(entries, skipped) of the bytes of a history file: every line that is a JSON object of the entry kind is an entry, every other
-    non-empty line is skipped (a torn last line is the one to expect)."""
+    """(entries, skipped)."""
     entries, skipped = [], 0
     for raw in data.split(b"\n"):
         if not raw.strip():
@@ -177,8 +143,7 @@ def parse(data):
 
 
 def other_kind(line):
-    """True when the readable start of a line says that it is no review: an object whose entry_kind is suite, check or hand, and no other one after it (two lines
-    that ran into each other)."""
+    """True when the readable start of a line says that it is no review; a second entry_kind means two lines that ran into each other."""
     if line.count(b'"entry_kind"') != 1:
         return False
     text, dec = line.decode("utf-8", "replace"), json.JSONDecoder()
@@ -198,7 +163,7 @@ def other_kind(line):
 
 
 def unreadable(data):
-    """[(number, offset, line, may be a review)] of the lines that are no entry, and of the review entries without a verdict."""
+    """[(number, offset, line, may be a review)], review entries without a verdict included."""
     out, at = [], 0
     for n, line in enumerate(data.split(b"\n"), 1):
         entries, skipped = parse(line)
@@ -211,7 +176,7 @@ def unreadable(data):
 
 
 def data(project, state=None):
-    """The bytes of the history of a project; no file is none."""
+    """No file is no bytes."""
     path = history_path(project, state)
     try:
         fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
@@ -226,8 +191,7 @@ def data(project, state=None):
 
 
 def read(project, state=None, warn=True):
-    """(entries, skipped) of the history of a project, in file order; no file is no entry. A line that cannot be read is skipped with a warning
-    on standard error (warn), never an error."""
+    """(entries, skipped) in file order; an unreadable line is a warning, never an error."""
     entries, skipped = parse(data(project, state))
     if skipped and warn:
         print("qargi: warning: history: skipped %d line(s) of %s that cannot be read (a line cut off by a crash is skipped); qargi history repair moves them out"
@@ -240,7 +204,6 @@ def dumps(entry):
 
 
 def check_entry(entry):
-    """The text of the entry, checked against the registry file of its kind: a document that fails it is not written (HistoryError)."""
     try:
         text = dumps(entry)
     except (ValueError, TypeError) as e:
@@ -261,9 +224,7 @@ def write_all(fd, data):
 
 
 def append(project, entry, state=None, prepare=None):
-    """Appends the entry (a dict of the kind qargi-history-entry) to the history of the project and returns it. The file is made with mode 600 in a
-    directory of mode 700; the append is one write on a descriptor opened with O_APPEND, under an flock on the file, and is fsynced. prepare, when
-    given, is called under the lock with the entries already there and the entry, and may complete it."""
+    """prepare(earlier, entry) is called under the lock and may complete the entry."""
     path = history_path(project, state)
     check_entry(entry)                    # nothing is made for an entry that cannot be written
     make_dir(os.path.dirname(path))
@@ -303,17 +264,16 @@ def repaired_dir(state=None):
 
 
 def repair(project, state=None):
-    """Moves what cannot be read out of the history: the lines unreadable() names, and the records beside it (signoff.beside). Returns None when there is nothing,
-    else {path, lines: [(number, bytes, may be a review)], moved: [paths], void}. Under the file's lock the lines are first written to repaired/PROJECT-TIME-ID.lines, with a record
-    beside it, and only then overwritten with blanks of the same length, which no reader counts: the file is never replaced or cut, so an entry that another
-    verb appends meanwhile is not lost, and a repair that is cut off is done again. When one of them may have been a review, `void` of the record lists the
-    entries that hold the mark of a sign-off now: that review may have said revise of their head, so they count no more (lib/signoff.py known)."""
+    """Move the unreadable lines, and the unreadable files beside the history, to repaired/; None when there are none. The lines are
+    written there first and only then overwritten with blanks of the same length:
+the file is never replaced or cut, so a concurrent append is not lost and a repair that is cut off can run again. When a line may have been a review,
+`void` lists the sign-offs it may have contradicted: they count no more (lib/signoff.py known)."""
     import signoff
     path = history_path(project, state)
     fd = None
     try:
         try:
-            fd = os.open(path, os.O_RDWR | os.O_NOFOLLOW | os.O_CLOEXEC)       # without O_APPEND, with which a write at an offset goes to the end
+            fd = os.open(path, os.O_RDWR | os.O_NOFOLLOW | os.O_CLOEXEC)       # no O_APPEND: with it a write at an offset goes to the end
             fcntl.flock(fd, fcntl.LOCK_EX)
             now_there = read_all(fd)
         except FileNotFoundError:
@@ -345,8 +305,7 @@ def repair(project, state=None):
 
 
 def select(entries, kind=None, head=None, base=None):
-    """The entries of the entry_kind, of the head (a hex prefix of an entry's head, or of a review entry's base_sha) and of the base (a review entry's base
-    branch, the whole name)."""
+    """head: a hex prefix, which may also match a review entry's base_sha; base: the whole branch name."""
     out = []
     for e in entries:
         if kind is not None and e.get("entry_kind") != kind:
@@ -360,15 +319,12 @@ def select(entries, kind=None, head=None, base=None):
 
 
 def attempt_number(entries, head, tree, command, env_id):
-    """1 + the number of earlier suite entries with this head, tree and command identity (the command and the id of verify.environment)."""
     return 1 + sum(1 for e in entries if e.get("entry_kind") == "suite" and e.get("head") == head and e.get("tree") == tree
                    and e.get("command") == command and e.get("environment_id") == env_id)
 
 
-# ---- the logs -----------------------------------------------------------------------------------------------------------------
-
 def keep_log(entry_id, source, state=None):
-    """Copies the log of a run to suite-logs/runs/ID.log (mode 600, never over a file) and returns its path, or None when the log cannot be read or kept."""
+    """The kept path, or None; never written over a file."""
     if not source:
         return None
     dest_dir = runs_dir(state)
@@ -393,10 +349,7 @@ def keep_log(entry_id, source, state=None):
 
 
 def keep_logs(project, state=None, keep=KEEP_LOGS):
-    """Removes the logs of the project that the cap leaves out: of its suite entries that have a log the newest `keep` stay, and so do the newest `keep`
-    of its check entries, a cap of their own, so that checks never push out the log of a failed run; the log of the latest pass of each branch stays too (the
-    evidence a branch's last good run stands on; a check has no branch). Returns the ids whose log was removed. Best effort: a log that cannot be removed
-    stays."""
+    """The ids whose log was removed. Checks have a cap of their own, so they never push out a failed run's log, and the log of each branch's latest pass stays."""
     entries, _ = read(project, state, warn=False)
     logged = []
     for kind in ("suite", "check"):
@@ -422,10 +375,7 @@ def keep_logs(project, state=None, keep=KEEP_LOGS):
     return removed
 
 
-# ---- the entries --------------------------------------------------------------------------------------------------------------
-
 def read_lines(path):
-    """The non-empty lines of a file, or of standard input when the path is `-`; none when there is no file."""
     if not path:
         return []
     try:
@@ -452,11 +402,10 @@ def gates_of(path):
 
 
 def suite_entry(project, a, state=None):
-    """The entry of a suite run from the arguments of `write suite` (namespace a): the gates and the failing names are read from their files here."""
     host = getattr(a, "host", "")
     if host and not HOST_RE.fullmatch(host):
         raise HistoryError("%r is not the principal of a host" % (host,))
-    over = getattr(a, "ended", "")                          # when a run of another host ended: the entry is written when its result is taken here
+    over = getattr(a, "ended", "")                          # a run of another host is entered when its result is taken here
     if over and (not host or time_of(over, False) is None):
         raise HistoryError("%r is not the time a run of another host ended" % (over,))
     names = [n[:MAX_NAME] for n in read_lines(a.names)]
@@ -469,7 +418,7 @@ def suite_entry(project, a, state=None):
              "load_start": a.load_start if a.load_start and LOAD_RE.match(a.load_start) else None, "load_end": None if host else load_average(),
              "attempt": 1, "log": keep_log(eid, a.log, state)}
     if host:
-        entry["host"] = host                               # only for a run of another host: an entry without it is a run of this one
+        entry["host"] = host                               # an entry without it is a run of this host
 
     def number(earlier, e):
         e["attempt"] = attempt_number(earlier, e["head"], e["tree"], e["command"], e["environment_id"])
@@ -477,8 +426,7 @@ def suite_entry(project, a, state=None):
 
 
 def evidence_entry(project, a, kind, state=None):
-    """The entry of a run of `qargi suite run` (kind check: with --at, on the tree of a commit; hand: without it) from the arguments of `write check` or `write hand`.
-    It has no verb, branch, gates or attempt: it is no run of a verify, and nothing counts it as one."""
+    """No verb, branch, gates or attempt: nothing may count it as a run of a verify."""
     eid = secrets.token_hex(8)
     ended = now()
     status = None if a.result == "interrupted" or a.status == "" else int(a.status)
@@ -492,7 +440,6 @@ def evidence_entry(project, a, kind, state=None):
 
 
 def vendor_of(runtime):
-    """The family name of the runtime's descriptor (its `family` field), or None when there is no such runtime or the descriptor has no family."""
     if not runtime:
         return None
     try:
@@ -504,7 +451,6 @@ def vendor_of(runtime):
 
 
 def tests_of(value):
-    """The tests_run of a report's manifest as an entry holds it: a list of strings, a count, or None."""
     if isinstance(value, bool):
         return None
     if isinstance(value, int):
@@ -514,14 +460,12 @@ def tests_of(value):
     return None
 
 
-UNKNOWN = "unknown"                                 # what an entry says of a profile, runtime or model the lead's registry does not record
+UNKNOWN = "unknown"
 REQUESTED = ("profile", "runtime", "model")
 
 
 def review_entry(project, a, signoff=None):
-    """The entry of a review report from the facts review_check.py wrote (the verdict word, the sha256 of the report and tests_run) and what the lead's registry records of the run.
-    The profile, the runtime and the model asked for are always written, as `unknown` when the registry records none. signoff is the mark of the sign-off of a
-    feature, which lib/signoff.py alone gives ({head, tree, base, ci_files}); an entry that does not accept exactly that head cannot carry it."""
+    """signoff: the mark, which lib/signoff.py alone gives; only an entry that accepts exactly that head can carry it."""
     try:
         with open(a.facts) as f:
             facts = json.load(f)
@@ -542,9 +486,7 @@ def review_entry(project, a, signoff=None):
     return entry
 
 
-# ---- the figures --------------------------------------------------------------------------------------------------------------
-# `stats` reads the suite entries and, counted apart in `evidence`, the check and hand entries, and writes nothing. It is arithmetic on the entries, no verdict: a figure says what the history
-# holds, not what was merged or what to do. An entry that lacks the field a figure needs is left out of that figure and counted in `without`.
+# an entry that lacks the field a figure needs is left out of that figure and counted in `without`
 
 WITHOUT = ("started", "seconds", "queue_wait_s", "result", "names", "superseded", "reruns_head", "reruns_tree", "interruptions", "commands",
            "gates", "gate_rows", "gate_seconds")
@@ -555,7 +497,7 @@ def whole(v):
 
 
 def time_of(text, date_ok=True):
-    """The seconds since the epoch of a UTC time (YYYY-MM-DDTHH:MM:SSZ) or, with date_ok, of a UTC date (YYYY-MM-DD, its midnight); None for any other text."""
+    """Seconds since the epoch, or None."""
     m = TIME_RE.match(text) if isinstance(text, str) else None
     if not m or (m.group(4) is None and not date_ok):
         return None
@@ -573,8 +515,7 @@ def time_text(seconds):
 
 
 def rank(values, pct):
-    """The nearest-rank percentile: the value at the 1-based position ceil(pct * n / 100) of the sorted values (so the median of an even number of
-    values is the lower of the middle two, and every figure is one of the values); None for no value."""
+    """Nearest rank, so every figure is one of the values."""
     if not values:
         return None
     s = sorted(values)
@@ -587,10 +528,7 @@ def seconds_of(e):
 
 
 def expected(entries, command, env_id):
-    """(seconds, approximate) of the next run of this command and environment id (None or empty: verify.environment is off): the median of the seconds of the last
-    EXPECT_PASSES passes with that identity; with fewer of them the median of the last passes of the project under any identity, as many as there are up to
-    EXPECT_PASSES, and approximate is True. (None, False) when the project has no pass with whole seconds. Each id counts once, as in the figures. An entry with
-    `host` ran on another host and says nothing of the length of a run here: it is left out of both."""
+    """(seconds, approximate), from runs of this host only; approximate when passes of other commands had to stand in; (None, False) without a pass."""
     passes, seen = [], set()
     for e in entries:
         if e.get("entry_kind") != "suite" or "host" in e or e["id"] in seen:
@@ -604,7 +542,7 @@ def expected(entries, command, env_id):
 
 
 def key_of(e, fields):
-    """The tuple of the fields of the entry, or None when one is absent or not text (environment_id may be null when it is there: the setting was off)."""
+    """None when a field is absent or not text; environment_id may be null (the setting was off)."""
     key = []
     for f in fields:
         v = e.get(f)
@@ -627,8 +565,7 @@ def by_result(rows):
 
 
 def evidence_figures(entries, since=None):
-    """The runs, hours and median seconds by result of the check and hand entries (each id once; with since, those whose `started` is at or after it, and the
-    number left out because their start cannot be read): counted apart from the suite entries, since none of them is a verdict."""
+    """Counted apart from the suite entries: none of them is a verdict."""
     out, seen, unplaced = {}, set(), 0
     rows = {k: [] for k in EVIDENCE_KINDS}
     for e in entries:
@@ -651,8 +588,7 @@ def evidence_figures(entries, since=None):
 
 
 def figures(entries, since=None):
-    """The figures of the suite entries among `entries` (each id once, in file order) whose `started` is at or after `since` (seconds since the
-    epoch; None: all), one dict of the kind qargi-history-stats without its project and skipped. See docs/reference/history.md for what each one is."""
+    """since: seconds since the epoch. docs/reference/history.md says what each figure is."""
     without = dict.fromkeys(WITHOUT, 0)
     suite, seen, duplicates = [], set(), 0
     for e in entries:
@@ -668,7 +604,7 @@ def figures(entries, since=None):
         for e in suite:
             t = time_of(e.get("started"), False)
             if t is None:
-                without["started"] += 1                    # its start is not known: it cannot be placed against the date
+                without["started"] += 1                    # it cannot be placed against the date
             elif t >= since:
                 kept.append(e)
         suite = kept
@@ -703,7 +639,7 @@ def figures(entries, since=None):
             continue
         passes_of.setdefault(k[:2], []).append(e)
     for passes in passes_of.values():
-        later = set()                                      # the heads of the later passes of this name
+        later = set()
         for e in reversed(passes):
             if later - {e["head"]}:
                 superseded["passes"] += 1
@@ -752,13 +688,13 @@ def figures(entries, since=None):
         if not isinstance(rows, list):
             without["gates"] += 1
             continue
-        spent, slowest = 0, None                           # the seconds of the gates of this run that ended before, and the longest of them
+        spent, slowest = 0, None
         for g in rows:
             if not isinstance(g, dict) or not isinstance(g.get("name"), str) or not isinstance(g.get("result"), str):
                 without["gate_rows"] += 1
                 continue
             if g["result"] not in ("pass", "fail"):
-                continue                                   # a gate that did not run, or that another one covers, has no figure of its own
+                continue                                   # a gate that did not run, or that another one covers
             row = by_gate.setdefault(g["name"], {"name": g["name"], "passes": 0, "fails": 0, "late_fails": 0, "late_seconds_before": 0, "seconds": []})
             row["passes" if g["result"] == "pass" else "fails"] += 1
             s = g.get("seconds") if whole(g.get("seconds")) else None
@@ -804,7 +740,6 @@ def number(v):
 
 
 def stats_text(project, doc):
-    """The text of the figures: hours with one decimal (the document has the seconds), at most TEXT_NAMES names, the commands cut at TEXT_COMMAND."""
     if not doc["suite_entries"]:
         return "no suite entries of %s%s\n" % (project, "" if doc["since"] is None else " since " + doc["since"]) + evidence_text(doc["evidence"])
     r = doc["results"]
@@ -845,7 +780,6 @@ def stats_text(project, doc):
 
 
 def evidence_text(ev, before=""):
-    """The lines of the check and hand runs (qargi suite run), none when there was none: their runs and hours by result. They are evidence, no verdict."""
     if not any(ev[k]["total"]["runs"] for k in EVIDENCE_KINDS) and not ev["unplaced"]:
         return ""
     out = ["runs of qargi suite run (evidence, no verdict: not in the figures above):"]
@@ -856,8 +790,6 @@ def evidence_text(ev, before=""):
         out.append("  %d left out: their start cannot be placed against --since" % ev["unplaced"])
     return before + "\n".join(out) + "\n"
 
-
-# ---- the read command ---------------------------------------------------------------------------------------------------------
 
 def short(sha):
     return sha[:8] if isinstance(sha, str) and sha else "-"
@@ -870,7 +802,7 @@ def cell(v):
 def table(entries):
     rows = [("TIME", "KIND", "NAME", "HEAD", "TREE", "RESULT", "SECONDS", "ATTEMPT", "ID")]
     for e in entries:
-        suite = e.get("entry_kind") in ("suite",) + EVIDENCE_KINDS     # a run: its name, head and result (a hand run has no head)
+        suite = e.get("entry_kind") in ("suite",) + EVIDENCE_KINDS     # a hand run has no head
         rows.append((cell(e.get("time")), cell(e.get("entry_kind")), cell(e.get("name") if suite else e.get("slug")),
                      short(e.get("head") if suite else e.get("base_sha")), short(e.get("tree")),
                      cell(e.get("result") if suite else e.get("verdict")) + (" (sign-off)" if isinstance(e.get("signoff"), dict) else ""), cell(e.get("seconds")), cell(e.get("attempt")), cell(e.get("id"))))
@@ -884,12 +816,10 @@ SHOW_ORDER = ("id", "entry_kind", "project", "time", "verb", "name", "branch", "
 
 
 def log_note(path):
-    """What `show` adds to the log line: a pruned log is said to be gone (the entry keeps its path)."""
     return "" if not isinstance(path, str) or os.path.isfile(path) else " (the file is gone)"
 
 
 def show_text(e):
-    """The text of an entry. A review entry that lacks one of the REQUESTED fields, or has null in it, is shown with `unknown` there; --json prints it as stored."""
     if e.get("entry_kind") == "review":
         e = dict(e, **{k: UNKNOWN for k in REQUESTED if e.get(k) is None})
     lines = []
@@ -912,7 +842,7 @@ def show_text(e):
 
 
 def document(kind, doc):
-    """The text of a document of a kind, checked against its registry file before it is printed (R-J9)."""
+    """Checked against its registry file before it is printed."""
     try:
         text = json.dumps(doc, sort_keys=True, ensure_ascii=True, indent=1, allow_nan=False) + "\n"
     except (ValueError, TypeError) as e:
@@ -1012,7 +942,7 @@ def read_main(argv):
                 return 1
             return emit(document(ENTRY_KIND, found[0]) if a.json else show_text(found[0]))
         chosen = select(entries, a.kind, a.head, a.base)
-        chosen.reverse()                                   # newest first
+        chosen.reverse()
         limit = a.limit or DEFAULT_LIMIT
         shown = chosen[:limit]
         if a.json:

@@ -28,7 +28,6 @@ STRING = r'"""(?:\\.|[^\\])*?"""|\'\'\'(?:\\.|[^\\])*?\'\'\'|"(?:\\.|[^"\\\n])*"
 PY = re.compile(r"(?P<s>%s)|(?P<c>#[^\n]*)|\b(?P<d>def|class)[ \t]+\w+[ \t]*[(:\[]" % STRING, re.S)
 PY_HEAD = re.compile(r"(?:%s)|#[^\n]*|[()\[\]{}:]" % STRING, re.S)
 DOC = re.compile(r"(?:\s|#[^\n]*\n)*[rRuU]?(?P<s>%s)[ \t]*(?=[;#\n]|\Z)" % STRING, re.S)
-# Text passed over in one step: outside double quotes, the same up to a line's end (a here-document waits), inside them.
 PLAIN, LINE = (re.compile(r"""(?:[^\\'"$()<#%s]|\\.|'[^']*'|\$'(?:\\.|[^'\\])*'|\$(?!['(])|<<<|<(?!<)|(?<=[^\s;|&()`])#)*+""" % x, re.S) for x in ("", "\n"))
 QUOTED = re.compile(r'(?:[^\\"$]|\\.|\$(?!\())*+', re.S)
 HEREDOC = re.compile(r"<<(-?)[ \t]*(?:'([^'\n]+)'|\"([^\"\n]+)\"|\\?([A-Za-z_]\w*))")

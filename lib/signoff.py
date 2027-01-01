@@ -1,38 +1,9 @@
 #!/usr/bin/env python3
-"""The sign-off of a feature: the brief of its review, the check of the report, the one writer of the mark `signoff` and the one reader of it.
-`qargi feature review` (lib/feature_review.sh) calls the first three; `feature status`, `feature verify` and the plan of `feature finish` print what `note` says.
-
-  signoff.py base --repo R --head H     the commit the feature parted from develop at: the review covers BASE..HEAD
-  signoff.py brief --project P --repo R --head H --base BASE --branch B [--commands TEXT] [--verdicts TEXT] [--member NAME:SHA]...
-                                        the task text of the review, on standard output, made from git and the values given
-  signoff.py record FILE --head H --tree T --base BASE --run RUN     writes the record of an open review (mode 600)
-  signoff.py take --project P --repo R --branch B --record FILE --facts FILE --base-sha S --report DEST
-                                        checks the report of the run the record names and writes its history entry, with the mark when it is a sign-off;
-                                        prints one JSON object {verdict, signoff, problems, report}; exit 1 with a line on standard error when nothing was written
-  signoff.py keep --project P --branch B --record FILE
-                                        before a run is dropped: is what its reviewer wrote in the history, for this head? If not, the text and the verdict are
-                                        kept here. Prints {held, recorded, verdict, report}, and failed for a reviewer that failed without a verdict; exit 1 when that could not be done, and then nothing may be dropped
-  signoff.py ended --run RUN            how the reviewer of a run that qargi started ended, by the lifecycle record: {ok, failed, text}, text when it left any
-  signoff.py guard --run RUN [--keep]   what qargi local clean asks before it removes a run (lib/local.sh signoff_run_guard): prints the feature whose open
-                                        review the run is, not taken in yet, or nothing. With --keep what its reviewer wrote is kept first, as keep does
-  signoff.py state --project P --repo R --branch B --head H [--member NAME:SHA]... [--stray TEXT]
-                                        what the history says of the head, as JSON (state())
-  signoff.py note  (the same options)   the same as lines of text; it always exits 0
-
-What a sign-off is: a review entry of the history (lib/history.py) with the verdict accept and the object `signoff` {head, tree, base, ci_files}, written by take()
-for the run that feature review recorded, when
-  - the head and the tree of the branch are still the ones the run was prepared at, and develop still holds the base the review began at,
-  - the registry of the lead names the run as a read-only review on the advisor profile, based on this feature, and a run that `qargi local run` starts ended well,
-  - the report accepts, and its section `# Check definitions` names and accepts every changed CI definition (judge()), compared with the list git gives.
-A review of the same head that says revise is never outweighed by an accept (the state `disputed`): only a new commit settles it. A kept report whose verdict
-cannot be read counts as such a review, unless its reviewer failed (failed_run()): that one judged nothing, so an accept later than it counts. A mark that was there when `qargi history repair` moved a line that may have been a review counts no more (known()).
-lib/history_write.py has no option for the mark, so review check never writes it, and an import of a lead-state bundle takes it off (lib/lead_state.py). The history
-is a file of the lead's own user: who can write that file can write a mark. The mark keeps a lead from a mistake, and a member from the lead's records; it is no signature.
-
-judge() can tell that a report was not made from the names of the brief alone: each file needs one changed line of that file, which the brief does not hold, and
-words of its own. It cannot tell a careless reader from a careful one.
-
-Standard library, lib/history.py and lib/reports.py only. git() says how git is kept from hiding a change by an attribute, a setting or a graft."""
+"""The sign-off of a feature: the brief of its review, the check of the report, and the one writer and reader of the history mark `signoff` {head,
+tree, base, ci_files}. signoff.py base|brief|record|take|keep|ended|guard|state|note, called by feature_review.sh, feature.sh and local.sh. A
+failed keep or guard --keep (exit 1) means nothing may be dropped; note always exits 0. take() alone writes the mark, history_write.py has no
+option for it, and an import of a lead-state bundle takes it off. It keeps a lead from a mistake and a member from the lead's records; it is no
+signature. judge() can tell a report made from the names of the brief alone, not a careless reader."""
 import argparse
 import json
 import os
@@ -42,48 +13,48 @@ import subprocess
 import sys
 import tempfile
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))   # -I does not put the script's directory on sys.path
-import history as H  # noqa: E402
-import reports  # noqa: E402
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # -I does not put the script's directory on sys.path
+import history as H
+import reports
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SECTION = "Check definitions"
-MIN_WORDS = 5                         # words of its own the report writes for each CI definition
-MIN_QUOTE = 4                         # letters and digits a quoted line has, when the file has a changed line with that many
-SHOWN = 100                           # paths of one list the brief prints, except the CI definitions, which it prints all
+MIN_WORDS = 5  # words of its own the report writes for each CI definition
+MIN_QUOTE = 4  # letters and digits a quoted line has, when the file has a changed line with that many
+SHOWN = 100  # paths of one list in the brief; the CI definitions are all printed
 PROFILE = "advisor"
-KEPT = ".kept.json"                   # the end of the name of the record of a report that is not in the history
-MAX_KEPT = 1 << 20                    # bytes of one file of a dropped run that are kept
-# In qargi's own repository (own_repo()): the files that decide what is asked, a change of which takes the owner's words at the finish (lib/finish_auto.py), and the
-# others that decide what is asked or finished, which most features change: those are named to the reviewer instead (brief()).
+KEPT = ".kept.json"  # the record of a report that is not in the history
+MAX_KEPT = 1 << 20
+# In qargi's own repository: a change of the first takes the owner's words at the finish (lib/finish_auto.py); most features change one of the others,
+# so those are named to the reviewer instead.
 ASKS = ("lib/approvals.json", "lib/approvals.py", "lib/preferences.json", "lib/prefs.py", "lib/finish_auto.py", "lib/always_ask.py", "lib/signoff.py", "lib/gated_answers.py")
 FINISHES = ("bin/qargi", "lib/feature.sh", "lib/feature_review.sh", "lib/gitflow.sh", "lib/lib.sh", "lib/history.py", "lib/history_write.py", "lib/check-files.json", "lib/help.py",
             "lib/upgrade.sh", "lib/upgrade_auto.py", "lib/project.sh", "lib/refusals.json", "lib/guard.py", "lib/managed_member.py", "lib/run_owner.py", "lib/shell_vars.py", "lib/finish_request.sh", "lib/finish_request.py",
             "lib/suite_remote.py", "lib/push_request.py", "lib/push_request.sh", "lib/push-request.json", "lib/task_check.py")
-EARLIER = 3                           # the earlier reviews that say revise the brief quotes
-MAX_EARLIER = 200                     # lines of each that it quotes
+EARLIER = 3
+MAX_EARLIER = 200
 
 
 class Problem(Exception):
-    """Something that keeps a sign-off from being told or written; its text is for the lead."""
+    pass
 
 
-# Every diff read here says what git holds, whatever an attribute (-diff, binary, a textconv or an external driver), .gitmodules (ignore) or a setting (diff.renames,
-# diff.relative, diff.orderFile, diff.submodule, diff.ignoreSubmodules, diff.algorithm, diff.interHunkContext) would make of it.
+# Every diff read here says what git holds, whatever an attribute, .gitmodules or a setting (diff.renames, diff.relative, diff.orderFile,
+# diff.submodule, ...) would make of it.
 DIFF = ("--no-ext-diff", "--no-textconv", "--text", "--no-color", "--no-renames", "--no-relative", "--ignore-submodules=none", "--submodule=short", "-O/dev/null",
         "--diff-algorithm=myers", "--inter-hunk-context=0")
-READER_DIFF = "git diff --text --no-ext-diff --no-textconv --no-renames --ignore-submodules=none --submodule=short"     # the one the brief gives the reviewer
-# What a merge is made with when it is made again (unclean()): git's own defaults, so that a setting cannot make a changed merge look like git's.
+READER_DIFF = "git diff --text --no-ext-diff --no-textconv --no-renames --ignore-submodules=none --submodule=short"  # the one the brief gives the reviewer
+# a merge is made again with git's own defaults, so that a setting cannot make a changed merge look like git's
 PINNED = ("core.quotePath=false", "core.commitGraph=false", "log.showSignature=false", "merge.renames=true", "merge.directoryRenames=conflict", "merge.renormalize=false",
           "merge.default=text", "core.attributesFile=/dev/null", "advice.graftFileDeprecated=false")
-# What a line of .git/info/attributes may set without a word on how a merge is made (unclean()).
+# what a line of .git/info/attributes may set without changing how a merge is made
 NO_MERGE = ("text", "eol", "crlf", "ident", "filter", "diff", "whitespace", "encoding", "working-tree-encoding", "delta", "export-ignore", "export-subst")
 KEPT_ENV = ("GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM", "GIT_CONFIG_NOSYSTEM", "GIT_ATTR_NOSYSTEM", "GIT_EXEC_PATH")
 
 
 def git(repo, *args, ok=(0,), pins=(), attrs=None):
-    """git without replace objects and grafts, without what the caller's environment says to git (a directory, a diff program, settings), and with PINNED.
-    attrs is the commit whose .gitattributes count, in place of what is checked out."""
+    """Without replace objects, grafts and the caller's GIT_* variables. attrs: the commit whose .gitattributes count, in place of what is checked
+    out."""
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_") or k in KEPT_ENV}
     env.update(GIT_NO_REPLACE_OBJECTS="1", GIT_GRAFT_FILE="/dev/null", LC_ALL="C")
     if attrs:
@@ -105,17 +76,16 @@ def tree_of(repo, commit):
 
 
 def base_of(repo, head):
-    """The commit the feature parted from develop at: the diff of the feature starts there."""
     return text_of(repo, "merge-base", "refs/heads/develop", head)
 
 
 def holds(repo, commit, inside):
-    """True when `commit` is `inside` or an ancestor of it; False too for a commit git no longer has."""
+    """False too for a commit git no longer has."""
     return git(repo, "merge-base", "--is-ancestor", commit, inside, ok=(0, 1, 128)).returncode == 0
 
 
 def changed(repo, base, head):
-    """Every path the range changes, sorted. A moved file is a removed and an added path (--no-renames), so both its names are here."""
+    """--no-renames: a moved file is here under both names."""
     raw = git(repo, "diff", *DIFF, "--name-only", "-z", base, head, "--").stdout
     return sorted(p.decode("utf-8", "surrogateescape") for p in raw.split(b"\0") if p)
 
@@ -135,17 +105,15 @@ def ci_files(repo, head, base=None):
 
 
 def held(repo, head, path):
-    """The mode and the object the commit has at the path, or "" for none."""
     return text_of(repo, "--literal-pathspecs", "ls-tree", "-z", "--format=%(objectmode) %(objectname)", head, "--", path)
 
 
 def own_repo(repo, *commits):
-    """Is it qargi's own repository, by a file that one of the commits has?"""
     return any(held(repo, c, f) for c in commits for f in ("lib/approvals.py", "bin/qargi"))
 
 
 def name(path):
-    """The path as the brief writes it and the report has to: as it is, or as a JSON string when it has a character that does not print or a backtick."""
+    """A JSON string when it has a character that does not print or a backtick."""
     return path if path.isprintable() and "`" not in path and path == path.strip() else json.dumps(path)
 
 
@@ -158,11 +126,11 @@ def weight(text):
 
 
 def changed_lines(repo, base, head, path):
-    """The lines the range adds to or removes from the file, white space squeezed; empty for a change of mode alone or an empty file."""
+    """White space squeezed; empty for a change of mode alone."""
     raw = git(repo, "--literal-pathspecs", "diff", *DIFF, "-U0", base, head, "--", path).stdout
     out, inside = set(), False
     for line in raw.decode("utf-8", "surrogateescape").split("\n"):
-        if line.startswith("diff --git "):     # a file that becomes a link is two diffs
+        if line.startswith("diff --git "):  # a file that becomes a link is two diffs
             inside = False
         elif line.startswith("@@"):
             inside = True
@@ -171,8 +139,6 @@ def changed_lines(repo, base, head, path):
     out.discard("")
     return {l for l in out if weight(l) >= MIN_QUOTE} or out
 
-
-# ---- the brief ----------------------------------------------------------------------------------------------------------------
 
 CI_RULE = """This change touches {n} file(s) that define what the hosting service runs. Your report needs a section for them, after `# Findings`, with every file of the
 list above under its exact name. For each: one line that the diff adds or removes in that file, copied after `> `, and then in your own words (at least
@@ -188,12 +154,10 @@ Your own words."""
 
 
 def earlier(project, repo, branch, head, base, hidden):
-    """The lines on the reviews of the branch that say revise, or whose verdict cannot be read, newest first, and what their reports say, quoted, when they were
-    kept. The part on the CI definitions stays out, and so does each of `hidden` (their changed lines) wherever it stands: a copied line has to come from the
-    diff. A review of a commit that develop held already was one of an earlier branch of this name. Each reviewer that failed at this very head is named, however many
-    there are: an accept of this review outweighs them."""
+    """The part on the CI definitions and every line of `hidden` stay out: a copied line has to come from the diff. A review of a commit that
+    develop held already was one of an earlier branch of this name."""
     entries, _ = known(project)
-    here = lambda e: failed(e) and e.get("base_sha") == head     # noqa: E731
+    here = lambda e: failed(e) and e.get("base_sha") == head
     old = [e for e in entries if e.get("entry_kind") == "review" and e.get("verdict") in ("revise", "unknown")
            and (here(e) or e.get("base") == branch and not holds(repo, str(e.get("base_sha")), base))]
     old.sort(key=lambda e: str(e.get("time")), reverse=True)
@@ -267,12 +231,9 @@ def brief(project, repo, head, base, branch, commands, verdicts, members):
     return "\n".join(out) + "\n"
 
 
-# ---- the check of a report ----------------------------------------------------------------------------------------------------
-
 def sections(text):
-    """{name as written: [word, quotes, own words]} of the section on the CI definitions, and what is wrong with its form, one line each. A line inside a code
-    fence is no part of it. Any other heading in the section, and a line of the reader's own that begins with `revise`, is a problem: it may say of a file what the
-    form does not."""
+    """Any other heading in the section, and a line of the reader's own that begins with `revise`, is a problem: it may say of a file what the form
+    does not."""
     out, bad, inside, cur, fence = {}, [], False, None, ""
     for line in text.splitlines():
         f = re.match(r" {0,3}(`{3,}|~{3,})(.*)$", line)
@@ -307,7 +268,6 @@ def sections(text):
 
 
 def judge(repo, base, head, text):
-    """What keeps an accepting report from being a sign-off, one line each: the CI definitions of the range against the section of the report."""
     files = ci_files(repo, head, base)
     have, bad = sections(text)
     said = {}
@@ -336,10 +296,8 @@ def judge(repo, base, head, text):
     return files, bad
 
 
-# ---- the record and the entry ------------------------------------------------------------------------------------------------
-
 def put(path, data):
-    """data in path, mode 600, whole or not at all."""
+    """Mode 600, whole or not at all."""
     os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".put.")
     try:
@@ -370,7 +328,7 @@ def take(a):
             raise Problem("the registry names %s %r for the run, not %r" % (k, row.get(k), v))
     if a.base_sha != head:
         raise Problem("the run was prepared at %s, not at %s" % (a.base_sha[:12] or "no commit", head[:12]))
-    if row.get("command_request") == 1:                   # the runtime was to be started by qargi local run: the report is its own only when that start ended well
+    if row.get("command_request") == 1:  # the report of a runtime that qargi started is its own only when that start ended well
         from attempts import Store
         last = Store(run).show()["attempts"][-1]["dispatch"]
         if not last or last.get("outcome") != "ok":
@@ -404,8 +362,6 @@ def take(a):
     return {"verdict": facts["verdict"], "signoff": mark is not None, "problems": problems, "report": kept_at}
 
 
-# ---- what a reviewer wrote that is not in the history ---------------------------------------------------------------------------
-
 def signoff_dir():
     return os.path.join(H.state_dir(), "history", "signoff")
 
@@ -415,7 +371,6 @@ def stem_of(project, branch, run):
 
 
 def kept_texts(stem):
-    """The paths of the reports kept of one run, in the order they were kept: STEM.report.md, STEM.2.report.md, ..."""
     out = []
     while os.path.lexists(stem + (".%d" % (len(out) + 1) if out else "") + ".report.md"):
         out.append(stem + (".%d" % (len(out) + 1) if out else "") + ".report.md")
@@ -423,7 +378,7 @@ def kept_texts(stem):
 
 
 def keep_text(stem, raw):
-    """raw in a file of its own beside what was kept of the run before, never over it; returns the path."""
+    """Never over what was kept of the run before."""
     have = kept_texts(stem)
     for p in have:
         with open(p, "rb") as f:
@@ -435,7 +390,7 @@ def keep_text(stem, raw):
 
 
 def report_of(project, branch, e):
-    """(path, text) of the kept report of an entry, the text None when it was not kept: the one a kept record names, else the one with the entry's sha256."""
+    """The text is None when it was not kept."""
     import hashlib
     paths = [e["report"]] if isinstance(e.get("report"), str) else kept_texts(stem_of(project, branch, str(e.get("run"))))
     for p in paths:
@@ -449,8 +404,7 @@ def report_of(project, branch, e):
 
 
 def written(run):
-    """[(path, bytes or None)] of what the reviewer of the run left as a report: each report of OUT, or of the lead's saved copy when OUT is gone, and the last
-    message of a runtime that ended badly (RUN/final.*/message.md). None for one, or for a whole directory, that cannot be read. Nothing is chosen or checked here."""
+    """None for one, or for a whole directory, that cannot be read. The lead's saved copy stands in when OUT is gone."""
     found, seen = [], set()
     places = [os.path.join(run, "out"), os.path.join(H.state_dir(), "runs", os.path.basename(run), "out")]
     try:
@@ -487,8 +441,7 @@ SAYS_REVISE = re.compile(r"(?i)\bverdict\b\W*(?:is\W+)?(?:revise|request(?:s|ed|
 
 
 def verdict_in(texts):
-    """What the reports say together. The last line of a report is its verdict (`verdict: accept` or `verdict: revise`); one that does not end so says revise when a
-    line of it does in any form (or asks for changes). One that says revise is enough; accept needs all of them; the rest is unknown."""
+    """One report that says revise is enough; accept needs all of them. A last line that is no verdict says revise when any line does in any form."""
     said = set()
     for t in texts:
         s = (t or b"").decode("utf-8", "replace").rstrip()
@@ -498,8 +451,8 @@ def verdict_in(texts):
 
 
 def ended(run):
-    """How each start of the run's reviewer ended, by the lifecycle record that `qargi local run` keeps in the lead's state: "ok", "failed", "cancelled", "lost",
-    "not-started" or None for one that has not ended. Empty when no such record tells it, as for a member of the lead's own session."""
+    """One of "ok", "failed", "cancelled", "lost", "not-started" or None for each start; empty when no lifecycle record tells it, as for a member
+    of the lead's own session."""
     from attempts import Refuse, Store
     try:
         if reports.registry_line(os.path.join(run, "out")).get("command_request") != 1:
@@ -510,14 +463,13 @@ def ended(run):
 
 
 def failed_run(run, texts):
-    """True when the run ended in failure, so that a text of it without a verdict is no review that was finished: some start of it failed and none ended in another
-    way (one that the lead stopped is no failure), and everything it left can be shown to the next reviewer."""
+    """Some start failed and none ended in another way (one that the lead stopped is no failure), so a text without a verdict is no finished
+    review."""
     how = set(ended(run))
     return "failed" in how and how <= {"failed", "not-started"} and all(t is not None and len(t) <= MAX_KEPT for t in texts)
 
 
 def failed(e):
-    """True for a kept report of a reviewer that failed before it gave a verdict (keep())."""
     return e.get("recorded") is False and e.get("verdict") == "unknown" and e.get("failed") is True
 
 
@@ -531,7 +483,7 @@ def keep(a):
     found = written(run)
     stem = stem_of(a.project, a.branch, run)
     entries, _ = known(a.project)
-    if not found:                                         # the run is gone: an earlier call, one that was cut off included, may have kept what was in it
+    if not found:  # the run is gone: an earlier call, one that was cut off included, may have kept what was in it
         old = [e for e in entries if e.get("entry_kind") == "review" and e.get("run") == os.path.basename(run) and e.get("base_sha") == head]
         if not old:
             return {"held": False, "recorded": False, "verdict": None, "report": None}
@@ -548,7 +500,7 @@ def keep(a):
             if (e.get("entry_kind") == "review" and e.get("run") == os.path.basename(run) and e.get("base_sha") == head and e.get("report_sha256") == digest
                     and e.get("verdict") == word):
                 return {"held": True, "recorded": True, "verdict": word, "report": path, "failed": False}
-    for e in entries:                                     # kept before, when the lifecycle record of the run was still whole: that record stays as it is
+    for e in entries:  # kept while the lifecycle record of the run was still whole: that record stays
         if e.get("recorded") is False and (e.get("report"), e.get("base_sha"), e.get("verdict")) == (path, head, word):
             return {"held": True, "recorded": False, "verdict": word, "report": path, "failed": failed(e)}
     bad = word == "unknown" and failed_run(run, texts)
@@ -558,7 +510,7 @@ def keep(a):
 
 
 def not_carried(path):
-    """Why a bundle of the lead's state leaves this file out, with what is lost by it: the record of an open review, or a kept report the history does not hold."""
+    """Why a bundle of the lead's state leaves this file out, with what is lost by it."""
     try:
         doc = json.loads(reports.read(path, 1 << 16))
         at, word = str(doc.get("base_sha") or doc["head"])[:12], str(doc.get("verdict"))
@@ -570,7 +522,7 @@ def not_carried(path):
 
 
 def guard(a):
-    """The feature whose open review the run is, or None: a record that names it and is not `taken`. One that names it and cannot be read counts too."""
+    """A record that names the run and cannot be read counts too."""
     try:
         names = sorted(os.listdir(signoff_dir()))
     except FileNotFoundError:
@@ -598,11 +550,8 @@ def guard(a):
     return None
 
 
-# ---- the reader --------------------------------------------------------------------------------------------------------------
-
 def beside(project):
-    """[(path, the document or None)] of what is kept beside the history of the project: the records of kept reports and those of `qargi history repair`. None
-    for one that cannot be read."""
+    """None for a document that cannot be read."""
     out = []
     for d, end in ((signoff_dir(), KEPT), (H.repaired_dir(), ".json")):
         try:
@@ -624,8 +573,8 @@ def beside(project):
 
 
 def known(project):
-    """(entries, damaged): the entries of the history, with the reports that were kept beside it, and one line for each thing that could not be read and so may
-    be a review that says revise. An entry whose mark a repair made void (H.repair) comes without the mark, and with `voided`."""
+    """(entries, damaged): each of damaged may be a review that says revise. An entry whose mark a repair made void comes without it, and with
+    `voided`."""
     data = H.data(project)
     entries, _ = H.parse(data)
     damaged = ["line %d of %s" % (n, H.history_path(project)) for n, _, _, review in H.unreadable(data) if review]
@@ -645,8 +594,7 @@ def known(project):
 
 
 def open_reviews(project, branch, head):
-    """The reviews of the head that are open and not taken in, the one of the branch first: a branch of another name at the same commit has the same head. Each is
-    {feature, run, verdict, failed}, the verdict null before it has a report."""
+    """A branch of another name at the same commit has the same head."""
     mine, out = "%s-%s.json" % (project, branch[len("feature/"):]), []
     try:
         names = sorted(os.listdir(signoff_dir()), key=lambda n: (n != mine, n))
@@ -672,16 +620,14 @@ def open_reviews(project, branch, head):
 
 
 def marked(entry, head, tree):
-    """True for an entry that signs off exactly this head and tree and says where the review began."""
     s = entry.get("signoff")
     return (entry.get("entry_kind") == "review" and entry.get("verdict") == "accept" and isinstance(s, dict) and s.get("head") == head and s.get("tree") == tree
             and entry.get("base_sha") == head and isinstance(s.get("ci_files"), list) and isinstance(s.get("base"), str) and bool(H.SHA_RE.match(s["base"])))
 
 
 def own(project, repo, entries, branch, head):
-    """(the newest sign-off of the head or None, the reviews that say revise at it, the ones whose verdict cannot be read, the ones whose reviewer failed before it
-    gave one, why a marked entry does not count). An accept outweighs a failed reviewer only when it is later. A review is counted by its commit, whatever branch,
-    run or lead it came from, and so is the report of an open review that nobody took in yet."""
+    """An accept outweighs a failed reviewer only when it is later, and never one that says revise. A review is counted by its commit, whatever
+    branch, run or lead it came from, also when nobody took it in yet."""
     tree = tree_of(repo, head)
     found, why = None, ""
     here = [e for e in entries if e.get("entry_kind") == "review" and e.get("base_sha") == head]
@@ -689,7 +635,7 @@ def own(project, repo, entries, branch, head):
     unread = [e for e in here if e.get("verdict") == "unknown" and not failed(e)]
     revise = [e for e in here if e.get("verdict") == "revise"]
     waiting = open_reviews(project, branch, head)
-    entry_of = lambda w: {"entry_kind": "review", "recorded": False, "verdict": w["verdict"], "base": "feature/" + w["feature"], "base_sha": head,     # noqa: E731
+    entry_of = lambda w: {"entry_kind": "review", "recorded": False, "verdict": w["verdict"], "base": "feature/" + w["feature"], "base_sha": head,
                           "run": os.path.basename(w["run"]), "slug": "the open review", "time": "not taken in yet", "failed": w["failed"]}
     if any(e.get("voided") for e in here):
         why = "the one there is older than a qargi history repair, which moved a line that may have been a review"
@@ -709,14 +655,14 @@ def own(project, repo, entries, branch, head):
                 found = e
     broken += [entry_of(w) for w in waiting if w["failed"]]
     revise += [entry_of(w) for w in waiting if w["verdict"] == "revise"]
-    unread += [entry_of(w) for w in waiting if w["verdict"] == "unknown" and not w["failed"] and found]     # with no accept it is only a review that is under way
-    if broken and not found and not why:                  # a join is not covered by its members then
+    unread += [entry_of(w) for w in waiting if w["verdict"] == "unknown" and not w["failed"] and found]  # with no accept it is only a review that is under way
+    if broken and not found and not why:  # a join is not covered by its members then
         why = "the reviewer of this head failed before it gave a verdict"
     return found, revise, unread, broken, "" if found else why
 
 
 def merge_drivers(repo):
-    """Settings that take each merge program of the configuration out: a merge that needs one is not one that git makes without help."""
+    """A merge that needs a program of the configuration is not one that git makes without help."""
     raw = git(repo, "config", "-z", "--name-only", "--get-regexp", r"^merge\..*\.driver$", ok=(0, 1)).stdout.decode("utf-8", "surrogateescape")
     keys = [k for k in raw.split("\0") if k]
     if any("=" in k for k in keys):
@@ -725,7 +671,7 @@ def merge_drivers(repo):
 
 
 def merge_attributes(repo):
-    """True when .git/info/attributes, which counts above every commit, sets something that may change how a merge is made (or a macro, which may stand for that)."""
+    """.git/info/attributes counts above every commit; a macro there may stand for anything."""
     path = os.path.join(repo, text_of(repo, "rev-parse", "--git-path", "info/attributes"))
     try:
         with open(path, encoding="utf-8", errors="replace") as f:
@@ -741,9 +687,8 @@ def merge_attributes(repo):
 
 
 def unclean(repo, head, members):
-    """Why a join is more than its members' work, or "" for a clean one: each commit of its first-parent line since develop is a merge of two parents, of a
-    member as it was merged or of develop, and git makes the same merge without help (an empty remerge diff), with the attributes that the merge itself holds and
-    never those of what is checked out."""
+    """"" for a clean join: each first-parent commit since develop merges a member as it was merged, or develop, and git makes the same merge
+    without help (an empty remerge diff), with the attributes of the merge itself, never those checked out."""
     lines = text_of(repo, "rev-list", "--first-parent", "--parents", "refs/heads/develop..%s" % head).split("\n")
     pins = merge_drivers(repo)
     if merge_attributes(repo):
@@ -760,8 +705,7 @@ def unclean(repo, head, members):
 
 
 def unread_ci(repo, head, doc):
-    """Why a CI definition of a clean join is one that no member's review read, or "": each has to be, byte for byte, the file of every member that names it. It is
-    another when two members changed it in two ways, or develop changed it too."""
+    """Each has to be, byte for byte, the file of every member that names it; it is not when two members, or develop too, changed it."""
     by = {}
     for n, e in doc["members"]:
         for p in e["signoff"]["ci_files"]:
@@ -780,15 +724,9 @@ def unread_ci(repo, head, doc):
 
 
 def state(project, repo, branch, head, members=(), stray=""):
-    """What the history says of the head of the branch: {state, entry, revise, unread, failed, why, members, skipped, damaged, open}. state is
-      accept    a sign-off of exactly this head
-      covered   a clean join whose members each have one at the head that was merged, and no CI definition that a merge put together
-      disputed  one of these, and a review of the same head (for covered: of the join's or a member's) that says revise: an accept does not outweigh it;
-                or, with an accept or without one, a kept report on this head whose verdict cannot be read (unread lists it): it may say revise
-      damaged   one of these, and something that cannot be read and may be such a review (skipped counts it, damaged names it)
-      none
-    revise lists each review that says revise, whoever ran it and whenever, one kept beside the history or not taken in yet included. failed lists the
-    reviews whose reviewer failed before it gave a verdict: an accept counts only when it is later than each. open is a review of the head that nobody took in yet. stray is the caller's reason why a join holds more than its members."""
+    """state: accept, covered (a clean join whose members are signed off), disputed (a review of the head says revise or cannot be read), damaged
+    (something unreadable may be one) or none. An accept counts only when it is later than each of failed. stray: why a join holds more than its
+    members."""
     entries, damaged = known(project)
     found, revise, unread, broken, why = own(project, repo, entries, branch, head)
     doc = {"state": "accept" if found else "none", "entry": found, "revise": revise, "unread": unread, "failed": broken, "why": why, "members": [], "skipped": len(damaged), "damaged": damaged,

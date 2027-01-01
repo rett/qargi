@@ -1,22 +1,17 @@
-"""The class table of the verbs that ask the owner (lib/approvals.json), read for the help topic `approvals` (lib/commands.py) and for what the start of a lead
-session prints (lib/prefs.py). Standard library only; it is imported and has no command line.
-
-The table says what the code does today; tests/test_approvals.py compares it with the command description, verb by verb. A verb in no part of the table, one it
-lists as unclassed, a class it does not define and a table that cannot be read all mean ask: load() answers None for the last one, and every function below takes
-that None and names nothing that runs by itself."""
+"""The class table of the verbs that ask the owner (lib/approvals.json). A verb, class or table that is missing or unreadable means ask."""
 import json
 import os
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 CLASSES = ("go", "ask", "terminal", "lead")
-ORDER = ("terminal", "ask", "lead", "go")                            # from the class that asks most; the verb of a lead row asks nothing, the lead does
+ORDER = ("terminal", "ask", "lead", "go")                            # from the class that asks most
 KEYS = {"schema", "about", "always", "verbs", "reads", "unclassed"}
 SAID = ("say", "go", "lead", "tty_in", "group", "token", "part")
 ROW_KEYS = {"class", "group", "why", "undo", "say", "go", "lead", "tty_in", "token", "checks", "part"}
 
 
 def load(root=None):
-    """The table, or None when it cannot be read or is not of its form."""
+    """The table, or None when it cannot be read or is not of its form. Every function below that takes DOC takes that None; looser and added need two tables."""
     try:
         with open(os.path.join(root or HERE, "approvals.json"), "rb") as f:
             return parse(f.read())
@@ -25,7 +20,6 @@ def load(root=None):
 
 
 def parse(data):
-    """The table in the bytes DATA, or None when they are not of its form."""
     try:
         doc = json.loads(data.decode("utf-8"))
         ids = [g["id"] for g in doc["always"]]
@@ -39,7 +33,6 @@ def parse(data):
 
 
 def class_of(doc, verb):
-    """go, ask, terminal or lead; ask for whatever the table does not say."""
     if verb in (doc or {}).get("reads", ()):
         return "go"
     c = ((doc or {}).get("verbs", {}).get(verb) or {}).get("class")
@@ -47,9 +40,7 @@ def class_of(doc, verb):
 
 
 def looser(old, new):
-    """What the table NEW asks less than the table OLD, one text each; for qargi upgrade, which reads NEW as data. In a row that both have, every difference of what
-    qargi says or does with it (SAID) counts, but a move to a stricter class and an added check. What cannot be compared counts too: a class or a key this version
-    does not know, another text of what is always asked."""
+    """What the table NEW asks less than OLD, one text each. What cannot be compared counts too."""
     if set(new) - KEYS or any(set(r) - ROW_KEYS or r.get("class") not in CLASSES for r in new["verbs"].values()):
         return ["it has a class or a key that this version does not know"]
     rows, places = new["verbs"], set(new["verbs"]) | set(new["reads"]) | set(new["unclassed"])
@@ -72,7 +63,6 @@ def looser(old, new):
 
 
 def added(old, new):
-    """The verbs that only NEW has and that run without words, in whole or in a form, each with what it says of itself."""
     have = set(old["verbs"]) | set(old["reads"]) | set(old["unclassed"])
     out = []
     for v, r in new["verbs"].items():
@@ -92,22 +82,18 @@ def _says(doc, pick):
 
 
 def runs(doc):
-    """What needs no words of the owner today: the verbs that only print, the go verbs, and the forms of an ask verb that ask nothing."""
     return (["reading and checking"] if doc and doc["reads"] else []) + _says(doc, lambda c, r: r.get("say") if c == "go" else r.get("go"))
 
 
 def lead_asks(doc):
-    """What is on the list of what is always asked although its verb does not ask yet: the lead asks before it runs one."""
     return _says(doc, lambda c, r: r.get("lead"))
 
 
 def at_terminal(doc):
-    """The verbs of the person's own terminal."""
     return [v for v in (doc or {}).get("verbs", {}) if class_of(doc, v) == "terminal"]
 
 
 def still_asked(doc):
-    """What its verb asks for today although it is not on the list of what is always asked."""
     return _says(doc, lambda c, r: r.get("say") if c == "ask" and not r.get("group") else None)
 
 
@@ -116,7 +102,6 @@ def always(doc):
 
 
 def topic(doc):
-    """The paragraphs of `qargi help approvals` that come from the table."""
     if doc is None:
         return ["The class table (lib/approvals.json) could not be read: every verb that takes a plan is asked."]
     rows = doc["verbs"]

@@ -1,39 +1,14 @@
 #!/usr/bin/env bash
-# qargi provider accept: record that you accept a provider surface that has no read-only barrier, and qargi provider enable|disable PROJECT
-# --runtime NAME: allow or stop an extra runtime for a project (lib/provider.py runs this for the two verbs; the other provider verbs are Python).
-#
-#   provider.sh enable|disable PROJECT --runtime NAME [--asked "<your words>"]                      plan: what the runtime is, what it reads, what it needs, a token
-#   provider.sh enable|disable PROJECT --runtime NAME [--asked W] --plan TOKEN --approved "<the owner's go-ahead>"
-#
-# Applied, an enable writes models.extra_runtimes.local of the project's stored answers (lib/gated_answers.py) and one line to the audit log. The plan
-# comes from lib/provider.py (runtime-info). A runtime that does not confine reads (dispatch.reads of its definition) is approved only by words that
-# contain "reads are not confined", as words (letter case and runs of blanks ignored; runtime-reads-unacknowledged otherwise, and the token stays good); disable asks for no phrase.
-# Such an enable also stores the owner's acknowledgement of the exposure, models.reads_ack.local.NAME = {by, at}; the project's own runtime is acknowledged with:
-#
-#   provider.sh accept NAME --surface local --reads --asked "<your words>" [--project P]          plan: the statement, what would be recorded, and a token
-#   provider.sh accept NAME --surface local --reads --asked "<your words>" [--project P] --plan TOKEN --approved "<words that carry the phrase>"
-#   provider.sh accept NAME --surface local --no-sandbox --asked "<reason>" [--project P] [--plan TOKEN --approved "<words that carry the phrase>"]
-#   provider.sh accept NAME --surface local --executable PATH [--script PATH [--flag -X]...] [--project P] [--plan TOKEN --approved "<the owner's words>"]
-#   provider.sh accept NAME --surface local --clear [--project P] [--plan TOKEN --approved "<the owner's words>"]
-#                                                   pin (or unpin) the program a member of NAME is started with: models.runtime_exec.local.NAME (exec_accept)
-#
-#   provider.sh accept NAME --surface S --no-barrier --asked "<your words>" [--project P]       plan: what would be recorded, and a token
-#   provider.sh accept NAME --surface S --no-barrier --asked "<your words>" [--project P] --plan TOKEN --approved "<your go-ahead>"
-#
-# Applied, it writes models.accept_no_barrier.S = {by, at, reason} to the project's stored answers (lib/gated_answers.py, which
-# validates them; qargi project set refuses the key) and one line to the audit log. The reason is the --asked words. The enforcement points (qargi agent add for a
-# member that only reviews, provision for a read-only role, session start, local prepare) refuse a read-only role on a surface
-# whose barrier is not supported until this is recorded. Members and agents cannot use it (the guard refuses the verb).
+# qargi provider accept, enable and disable: the owner's words for a runtime (lib/provider.py runs this; usage: lib/commands.py). Without --plan each prints a
+# plan and a token; applied, it stores the answer through lib/gated_answers.py with one audit line. An approval without the phrase the plan names is
+# refused and the token stays good. Members and agents cannot use these verbs (the guard refuses them).
 . "$(dirname "$0")/lib.sh"
 
 here=$(dirname "$(readlink -f "$0")")
 usage='usage: qargi provider accept NAME --surface local|cloud --no-barrier|--reads|--no-sandbox --asked "<your words>" [--project P] [--plan TOKEN --approved "<your go-ahead>"]
        qargi provider accept NAME --surface local --executable PATH [--script PATH [--flag -X]...] | --clear [--asked "<your words>"] [--project P] [--plan TOKEN --approved "<your go-ahead>"]'
 verb=${1:-}; shift || true
-# option_verb: the gate of a run option of a runtime the project has enabled (provider enable|disable PROJECT --runtime NAME --option OPT), called by runtime_verb with
-# its variables. The plan names what the option adds to the run's configuration file, that it runs outside the sandbox and may spend, and the words the owner's approval
-# must contain (the phrase of the option's definition, as words); an approval without them is runtime-option-unacknowledged and the token stays good. A disable asks for no
-# phrase and is refused while a profile selects the option. Stored at models.run_options.local.NAME through lib/gated_answers.py, with one audit line.
+# option_verb: enable|disable --option OPT, called by runtime_verb with its variables. A disable is refused while a profile selects the option.
 option_verb() {
   local digests
   printf '%s' "$OPT" | grep -Eq '^[a-z][a-z0-9_]{0,40}$' || usage_die "--option needs an option name of the runtime's definition (lower-case letters, digits and _): $rusage"
@@ -58,14 +33,14 @@ option_verb() {
     phrase_in "$(jq -r .phrase <<<"$info")" "$APPROVED" || refuse runtime-option-unacknowledged name="$NAME" option="$OPT"
   fi
   audit_log "provider:$v-option" "$PROJ runtime $NAME option $OPT $token"
-  # the list is stored first (a profile that selects the option is valid only once it is listed), then the digest of the declaration the owner approved: an option
-  # listed with no digest is refused when a run is prepared, so a failure of the second store is safe, and the message says what is left
+  # the list first, since a profile that selects the option is valid only once it is listed, then the digest of the approved declaration: an option listed with
+  # no digest is refused at prepare, so a failure of the second store is safe
   python3 -I "$here/gated_answers.py" store "$PROJ" "models.run_options.local.$NAME" "$new" --conf "$DA_CONF" >/dev/null || fail "could not record it in the answers of $PROJ; nothing changed"
   python3 -I "$here/gated_answers.py" store "$PROJ" "models.run_options.declared.$NAME" "$digests" --conf "$DA_CONF" >/dev/null \
     || fail "recorded the list of $NAME but not the digest of its declaration (models.run_options.declared.$NAME): disable the option and enable it again; an option with no digest is refused when a run is prepared"
   echo "${v}d run option $OPT of runtime $NAME for project $PROJ (approved: $APPROVED)"
 }
-runtime_verb() { # enable|disable PROJECT --runtime NAME [--asked W] [--plan T --approved W]: the gate of an extra runtime
+runtime_verb() { # enable|disable PROJECT --runtime NAME [--asked W] [--plan T --approved W]
   local v=$1 PROJ='' NAME='' OPT='' ASKED='' APPROVED='' PLAN_ARG='' rusage info nothing verdict plan refusal new token
   rusage="usage: qargi provider $v PROJECT --runtime NAME [--option OPTION] [--asked \"<your words>\"] [--plan TOKEN --approved \"<the owner's go-ahead>\"]"
   shift
@@ -104,12 +79,12 @@ runtime_verb() { # enable|disable PROJECT --runtime NAME [--asked W] [--plan T -
   fi
   need_plan "$token"
   if [ "$(jq -r .needs_phrase <<<"$info")" = true ]; then
-    phrase_in "$(jq -r .phrase <<<"$info")" "$APPROVED" || refuse runtime-reads-unacknowledged name="$NAME"       # as words: "threads are not confined" does not carry "reads are not confined"
+    phrase_in "$(jq -r .phrase <<<"$info")" "$APPROVED" || refuse runtime-reads-unacknowledged name="$NAME" # as words: "threads are not confined" does not carry "reads are not confined"
   fi
   audit_log "provider:$v" "$PROJ runtime $NAME $token$([ "$v" = enable ] && [ "$(jq -r .needs_phrase <<<"$info")" = true ] && echo ' reads-acknowledged')"
   python3 -I "$here/gated_answers.py" store "$PROJ" models.extra_runtimes.local "$new" --conf "$DA_CONF" >/dev/null || fail "could not record it in the answers of $PROJ; nothing changed"
   echo "${v}d runtime $NAME for project $PROJ (approved: $APPROVED)"
-  # the words that carried the phrase are the owner's acknowledgement of the exposure: kept as models.reads_ack.local.NAME, once per project and runtime
+  # the words that carried the phrase are the owner's acknowledgement of the exposure
   if [ "$v" = enable ] && [ "$(jq -r .needs_phrase <<<"$info")" = true ]; then
     rec=$(jq -nc --arg b "$(id -un)" --arg t "$(now)" '{by: $b, at: $t}')
     python3 -I "$here/gated_answers.py" store "$PROJ" "models.reads_ack.local.$NAME" "$rec" --conf "$DA_CONF" >/dev/null \
@@ -117,10 +92,8 @@ runtime_verb() { # enable|disable PROJECT --runtime NAME [--asked W] [--plan T -
     echo "recorded the acknowledgement of read exposure for $NAME (models.reads_ack.local.$NAME)"
   fi
 }
-# reads_accept: provider accept NAME --surface local --reads: the owner's acknowledgement that members on a command runtime whose sandbox does not confine reads can
-# read what the account can read (models.reads_ack.local.RUNTIME = {by, at}), for the project's own runtime or one of its extras. The statement is the line of the
-# extra-runtime plan (reads_warning), and the approval words must carry the phrase it names (runtime-reads-unacknowledged otherwise, and the token stays good).
-# The enable of an extra runtime that does not confine reads records the same acknowledgement. Called with the variables of the accept verb.
+# reads_accept: accept NAME --surface local --reads, called with the variables of the accept verb. Enabling an extra runtime that
+# does not confine reads records the same acknowledgement.
 reads_accept() {
   local info rt why statement phrase rec token
   info=$(pymod provider reads-info "$PROJ" "$NAME" </dev/null) || exit $?
@@ -178,10 +151,8 @@ sandbox_accept() {
   python3 -I "$here/gated_answers.py" store "$PROJ" "$path" "$rec" --conf "$DA_CONF" >/dev/null || fail "could not record $path for $PROJ"
   echo "project $PROJ accepts $rt without a member sandbox for the $classes class only"
 }
-# exec_accept: provider accept NAME --surface local --executable PATH [--script PATH [--flag -X]...] | --clear: the owner pins the program a member of the
-# runtime NAME (the project's own or an enabled extra one) is started with, models.runtime_exec.local.NAME = {program, sha256, script?: {path, sha256, flags?},
-# by, at}. The plan (lib/provider.py exec_info) shows the path, the sha256, the owner uid and the mode of each file and the record; the token is made of
-# those lines, so a file that changes between the plan and the apply makes the token stale. Called with the variables of the accept verb.
+# exec_accept: accept NAME --surface local --executable PATH ... | --clear, called with the variables of the accept verb. The token covers each file's sha256,
+# owner and mode, so a file that changes between the plan and the apply makes it stale.
 exec_accept() {
   local info rt path nothing new token rec f args=()
   if [ "$ACCEPT" = --clear ]; then args=(--clear); else args=(--executable "$EXE"); fi
@@ -258,7 +229,7 @@ if [ "$ACCEPT" != --no-barrier ]; then
   esac
   exit 0
 fi
-# the barrier of the project's runtime as composed with the extensions the project enabled: one an extension provides and has verified counts
+# as composed with the project's enabled extensions: a barrier one provides and has verified counts
 state=$(pymod provider effective "$NAME" "$SURFACE" read_only_barrier ${PROJ:+--project "$PROJ"}) || exit 1
 [ -n "$PROJ" ] || usage_die "no project: give --project P (the project whose answers record the acceptance)"
 valid_project "$PROJ" && [ -f "$DA_CONF/projects/$PROJ.json" ] || die "no stored answers for project '$PROJ' (qargi project list)"

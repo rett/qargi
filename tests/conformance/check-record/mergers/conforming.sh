@@ -1,6 +1,5 @@
 #!/bin/bash
-# The conforming merger of spec section 12 (step 6): it builds nothing. It moves the target from the expected base to the tested commit
-# with a compare-and-swap. Options: see common.sh.
+# It builds nothing: it moves the target from the expected base to the tested commit with a compare-and-swap.
 # shellcheck source=common.sh
 . "$(dirname "${BASH_SOURCE[0]}")/common.sh"
 mg_parse "$@"

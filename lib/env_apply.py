@@ -1,35 +1,8 @@
 #!/usr/bin/env python3
-"""qargi env plan and qargi env apply: look at, then run, a project's bootstrap. The lead's verbs; the member guard refuses both.
-A library for lib/env.py, which hands the verbs to this module. It does nothing when run.
+"""qargi env plan and qargi env apply, the lead's verbs (a library for lib/env.py).
 
-  plan   run the dry-run command (make -n bootstrap, ...), show its output, print a plan token
-  apply  with that token and your words, run the bootstrap command once
-
-A dry run is not harmless. `make -n` still expands $(shell ...) and runs recipe lines marked + or holding $(MAKE), and the dry-run
-forms of the other runners evaluate project code in the same way. So the plan runs project code too, and is refused unless
---approve-exec names the dry-run command's executable. Read the project's files first; qargi cannot judge them.
-
-Both commands run as an argument vector, never through a shell, in the repository, with standard input from /dev/null (plan) and a
-minimal environment: PATH (absolute entries only), HOME, USER, LOGNAME, LANG, LC_ALL, LC_CTYPE, TERM, TZ and TMPDIR, nothing else (no token,
-no ssh agent, no MAKEFLAGS). The dry run has a time limit (QARGI_ENV_TIMEOUT seconds, default 120) and its output is capped at 1 MB.
-
-The plan token is a hash over the dry-run output, the dry-run and bootstrap commands, the repository and its HEAD, and the host name.
-Apply runs the dry run again and refuses when the token is no longer the plan's. The lines and the executables the plan lists are read
-from the text of the output (best effort): a recipe can run more than its dry run shows, and a script it calls can call sudo.
-
-The tools the roles declare (roles.<role>.tools, lib/tools.py) are part of the plan: each go tool and binary is listed with its state here
-(ok, missing, wrong, or installed in a directory PATH lacks), the submodules with theirs (qargi local prepare checks those out in a member's
-clone; apply does nothing with them), and the token covers the list. After a bootstrap that exits 0, apply installs what is missing or wrong:
-`go install NAME@VERSION` for a go tool (go must then be named in --approve-exec), and for a binary the file at its URL, downloaded to a
-temporary name, kept only when its sha256 is the declared one, made executable and moved to ~/.local/bin/NAME. A tool that fails leaves the
-others alone and the verb exits 1 after naming it.
-
-Apply needs --plan, --approved, and --approve-exec naming the executables of the dry-run and the bootstrap commands (it may also name
-others the plan listed; a name that is none of them is refused). It refuses privileged lines (sudo, doas, pkexec, su, run0 in a command of
-the line) without --allow-root. The bootstrap command runs once with standard input, output and error inherited, so sudo can ask on your terminal;
-no password is read or kept. Apply leaves two lines in the audit log (start and result) and the record `env/NAME.json` in the state
-directory (mode 600). QARGI_DRY_RUN stops it before the bootstrap runs.
-"""
+A dry run runs project code too: `make -n` expands $(shell ...) and runs lines marked + or holding $(MAKE). So plan needs --approve-exec as well.
+Commands run without a shell and with a minimal environment: no token, no ssh agent. The executables a plan lists are best effort."""
 import hashlib
 import json
 import os
@@ -46,10 +19,10 @@ import time
 HERE = os.path.dirname(os.path.realpath(__file__))
 if HERE not in sys.path:
     sys.path.insert(0, HERE)
-import env as E  # noqa: E402
-import paths as P  # noqa: E402
-import procenv as PE  # noqa: E402
-import tools as T  # noqa: E402
+import env as E
+import paths as P
+import procenv as PE
+import tools as T
 
 CAP = 1024 * 1024
 TIMEOUT = 120
@@ -68,7 +41,7 @@ OPTS = {"plan": ((("--project", "--repo", "--approve-exec")), ()),
 
 
 class Stop(Exception):
-    """The verb ends here with this exit status (2: refused or wrong arguments, 1: it could not go on) and this message."""
+    """code 2: refused or wrong arguments, 1: it could not go on."""
 
     def __init__(self, msg, code=1):
         super().__init__(msg)
@@ -76,12 +49,12 @@ class Stop(Exception):
 
 
 def vis(s):
-    """s with every character that is not printable written out (\\x1b, \\u202e), so a line from a project cannot hide or reorder what is shown."""
+    """So a line from a project cannot hide or reorder what is shown."""
     return "".join(c if c.isprintable() else (c.encode("unicode_escape").decode("ascii") if c != "\t" else "\\t") for c in s)
 
 
 def library():
-    from conformance import library as L          # the existing helpers of the approvals: exec_names, Failure
+    from conformance import library as L
     return L
 
 
@@ -100,7 +73,7 @@ def child_env():
 
 
 def argv_of(cmd, what):
-    """The words of a command line, for running without a shell; a line that needs a shell is refused."""
+    """A line that needs a shell is refused."""
     try:
         argv = shlex.split(cmd)
     except ValueError as e:
@@ -113,7 +86,6 @@ def argv_of(cmd, what):
 
 
 def which(argv0, env, repo):
-    """The file argv0 names for a command run in repo with env's PATH, else None (a name with a slash is relative to repo)."""
     if "/" in argv0:
         full = argv0 if os.path.isabs(argv0) else os.path.join(repo, argv0)
         return full if os.path.isfile(full) and os.access(full, os.X_OK) else None
@@ -129,8 +101,7 @@ def head_of(repo, env):
 
 
 def dry_run(argv, repo, env):
-    """(output text, seconds): the dry-run command run in repo, stdin from /dev/null, standard error folded into the output. A non-zero
-    exit status, a time out and an output over the cap are Stops."""
+    """(output with stderr, seconds). A non-zero exit, a time out and an output over the cap are Stops."""
     t0, limit = time.time(), timeout()
     with tempfile.TemporaryFile() as out:
         try:
@@ -155,7 +126,7 @@ def dry_run(argv, repo, env):
 
 
 def words_of(line):
-    """The words of one output line with the shell's operators as words of their own; falls back to blanks when a quote is open."""
+    """The shell's operators are words of their own."""
     lx = shlex.shlex(line, posix=True, punctuation_chars=True)
     lx.whitespace_split = True
     try:
@@ -165,8 +136,7 @@ def words_of(line):
 
 
 def scan(line, depth=0):
-    """(names, privileged) for one line of dry-run output: the commands in it, read as text. A command after && || ; | ( ) is a command; a
-    redirection's target is not; a wrapper (sudo, env, time ...) is listed and the command it runs too; sh -c STRING is read again."""
+    """(names, privileged) of one line, read as text: a wrapper (sudo, env) and the command it runs are both listed, and sh -c STRING is read again."""
     names, priv, seg, skip = [], False, [], False
     toks = words_of(line) + [";"]
     for t in toks:
@@ -193,7 +163,7 @@ def command(words, depth):
     while words and words[0]:
         name = words[0]
         if name.endswith(":") and not names:
-            break                                           # "make: Nothing to be done": a label, not a command
+            break                                           # "make: Nothing to be done" is a label, not a command
         if name in PRIVILEGED:
             priv = True
         if name not in BUILTINS:
@@ -210,7 +180,6 @@ def command(words, depth):
 
 
 def analyse(text):
-    """{lines: [(number, line, privileged)], executables: sorted names} for a dry-run output."""
     lines, exes = [], set()
     for i, ln in enumerate(text.splitlines(), 1):
         names, priv = scan(ln)
@@ -225,12 +194,10 @@ def token_of(text, ctx):
 
 
 def tool_rows(ctx):
-    """[(entry, state, text)] for the tools the roles declare, each looked at here once (go version -m runs for a go tool that is there)."""
     return [(t,) + T.status(t, ctx["repo"]) for t in ctx["tools"]]
 
 
 def pending(rows):
-    """The go tools and binaries apply would install: missing, or there but not what is declared."""
     return [t for t, state, _ in rows if t["kind"] in ("go", "binary") and state in ("missing", "wrong")]
 
 
@@ -259,7 +226,6 @@ def parse(verb, argv):
 
 
 def context(verb, opts):
-    """The project, repository and commands this run is about."""
     try:
         project, answers, repo = E.resolve(opts.get("--project"), opts.get("--repo"))
     except E.Problem as e:
@@ -323,12 +289,11 @@ def plan(argv):
 
 
 def exec_for(todo):
-    """The executables the tool installs run: go, for a go tool (a binary is downloaded and run by nothing)."""
     return {"go"} if any(t["kind"] == "go" for t in todo) else set()
 
 
 def install(todo, ctx):
-    """Install the pending tools in order; [(entry, exit status, text)]. go is looked up on the PATH of the child environment now, after the bootstrap."""
+    """go is looked up now, after the bootstrap may have installed it."""
     out = []
     go = which("go", ctx["env"], ctx["repo"])
     for t in todo:
@@ -355,7 +320,6 @@ def record_name(ctx):
 
 
 def write_record(ctx, entry):
-    """env/NAME.json in the state directory (mode 600): the object read again, "apply" set to entry, written through a temporary file."""
     d = os.path.join(P.state(), "env")
     os.makedirs(d, mode=0o700, exist_ok=True)
     f = os.path.join(d, record_name(ctx) + ".json")
@@ -377,7 +341,6 @@ def write_record(ctx, entry):
 
 
 def check_after(ctx):
-    """Run `env check` (the project's doctor, so project code, as the bootstrap was) and return its exit status."""
     cmd = [sys.executable, "-I"] + (["-B"] if sys.dont_write_bytecode else []) + [os.path.join(HERE, "env.py"), "check", "--repo", ctx["repo"]] + (["--project", ctx["project"]] if ctx["project"] else [])
     print("running: qargi env check", flush=True)
     return subprocess.run(cmd, cwd=ctx["repo"], env=dict(os.environ)).returncode

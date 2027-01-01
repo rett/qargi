@@ -1,13 +1,7 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2154  # af and REPO come from gitflow.sh (project_load)
-# The numbered items of a project's changelog (the opt-in answer release.changelog.numbered; lib/changelog_numbers.py holds the format).
-#
-#   changelog.sh renumber [--project P] [--check]
-#       Finds the duplicate item numbers under the unreleased heading of CHANGELOG.md (the answer release.changelog.unreleased, default
-#       '## [Unreleased]') in the work tree around the current directory, which must be a work tree of the project (the feature's worktree, not the
-#       main checkout while it rests on the parking branch). An item is a line that starts 'N. ' or '- N. '. Without --check the items are numbered
-#       again in file order and the '(item N)' cross-references follow; the file is rewritten and left uncommitted. With --check nothing is written
-#       and the exit status is 1 when a number is duplicated. feature sync and feature finish run the check when the answer is true.
+# changelog.sh renumber [--project P] [--check]: number the unreleased items again in the current work tree, left uncommitted (lib/changelog_numbers.py).
+# --check writes nothing and exits 1 when a number is duplicated.
 . "$(dirname "$0")/lib.sh"
 
 USAGE="usage: qargi changelog renumber [--project P] [--check]"

@@ -1,22 +1,6 @@
+# Group R: run semantics (spec 6.1 to 6.3). A fixture that names no sandbox runs under the harness profile fix.
+# r_bg NAME ARGS... starts a call with exactly ARGS and the environment pairs of the array R_ENV, which the caller sets.
 # shellcheck shell=bash source=../lib.sh
-# Group R of the check-record/1 conformance suite: run semantics (spec 6.1 to 6.3; fixtures-plan section 5, 23 fixtures; R22 to R24, R26 and R27 are ERRATA.md E4,
-# condition 9, and R25 is E5, condition 1).
-#
-# Every fixture runs the implementation through gate/gate_raw of lib.sh, so it holds for any implementation of the verbs of spec
-# section 13. Nothing here reads qargi's own code: the expected behaviour is the spec's.
-# A fixture that does not name a sandbox runs under the harness profile fix (a sandboxed profile, section 6.4).
-#
-# R07 relies on the cap of section 6.4: the harness profile fix passes exactly 16 names.
-#
-# Helpers (the file defines nothing else but the fixtures; every helper name starts with "r_"):
-#   r_lines LINE...         write the checks file, one LINE per line, no escape processing (the plan's "\n" is a new argument)
-#   r_key                   set D (the digest, by digest.py), K (the key directory of S1 under B0, env none) and KR (K below the ledger)
-#   r_jeq FILE PTR WANT     one field of a record file against its wanted value
-#   r_records               the record files in the ledger (the .sig files are not listed)
-#   r_expect_fail STEP WHY  the call ended in a fail record: status, ledger, failed_step and reason
-#   r_expect_pass           the call ended in a pass record
-#   r_after WORD EXIT       a `check` with the same inputs
-#   r_bg NAME ARGS...       a call in the background with exactly ARGS and the environment pairs of the array R_ENV (set by the caller)
 
 r_lines() { CHECKS=$W/checks; printf '%s\n' "$@" > "$CHECKS"; }
 r_key() {
@@ -52,7 +36,7 @@ r_after() {
   gate check --commit "$S1" --checks "$CHECKS"
   expect_status "$2" "$1"
 }
-# r_names [NAME...]: the names a step may see (spec 6.3) plus NAME..., bytewise sorted, each followed by a space.
+# the names a step may see, sorted bytewise
 r_names() {
   printf '%s\n' PATH HOME TMPDIR GATE_COMMIT GATE_TREE GATE_BASE GATE_FROM GATE_PINS GATE_ENV GATE_STEP "$@" | LC_ALL=C sort | tr '\n' ' '
 }
@@ -64,14 +48,14 @@ r_bg() {
   BG_PID=$!
   echo "$BG_PID" > "$FX/bg.$name.pid"
 }
-# r_refs: the subject refs of the real repository, one "REFNAME OID" per line.
+
 r_refs() { cr_git -C "$REPO" for-each-ref --format='%(refname) %(objectname)' refs/check-record/subject/; }
-# r_has_clone DIR: a git directory exists below DIR (the private clone, while a run is going on).
+
 r_has_clone() { [ -n "$(find "$1" -maxdepth 4 -name .git 2>/dev/null | head -n 1)" ]; }
-# r_subdirs DIR: the directories directly in DIR.
+
 r_subdirs() { find "$1" -mindepth 1 -maxdepth 1 -type d | LC_ALL=C sort; }
 
-# The first failure stops the run: the failing step is recorded, the steps after it are not-run and their output is not in the log.
+# the steps after a failing one are not-run and leave no output in the log
 fx_R01() {
   mkfixrepo
   r_lines 'a false' 'b echo ran-b'
@@ -86,7 +70,7 @@ fx_R01() {
   r_after fail 1
 }
 
-# errexit (spec 4.3): the shell runs with -e, so a failing command ends the step before the next one.
+# errexit
 fx_R02() {
   mkfixrepo
   r_lines 'a false; true'
@@ -96,7 +80,7 @@ fx_R02() {
   r_after fail 1
 }
 
-# pipefail (spec 4.3): with bash, a failing stage of a pipeline fails the step.
+# pipefail
 fx_R03() {
   need_cmds bash
   mkfixrepo
@@ -108,7 +92,6 @@ fx_R03() {
   r_after fail 1
 }
 
-# The shell that ran the steps is recorded (spec 4.3, 8): bash when it is on PATH, else sh.
 fx_R04() {
   local shell='sh -e -c'
   command -v bash >/dev/null 2>&1 && shell='bash -e -o pipefail -c'
@@ -122,7 +105,6 @@ fx_R04() {
   r_after pass 0
 }
 
-# The clone is a fresh, detached checkout of the subject (spec 6.2, 6.5).
 fx_R05() {
   mkfixrepo
   r_lines 'd test -z "$(git symbolic-ref -q HEAD)" && test "$(git rev-parse HEAD)" = "$GATE_COMMIT" && test "$(git rev-parse HEAD^{tree})" = "$GATE_TREE" && test -f s1.txt'
@@ -132,7 +114,6 @@ fx_R05() {
   r_after pass 0
 }
 
-# stdin is /dev/null (spec 6.3).
 fx_R06() {
   mkfixrepo
   r_lines 'i test ! -t 0 && test "$(cat)" = ""'
@@ -142,9 +123,7 @@ fx_R06() {
   r_after pass 0
 }
 
-# The step's environment is an allowlist (spec 6.3): PATH, the private HOME and TMPDIR, the seven GATE_* variables and the profile's
-# env. The caller's other variables (GIT_*, GATE_LEDGER, SSH_AUTH_SOCK, LD_PRELOAD, LANG, XDG_RUNTIME_DIR, ...) never reach a step.
-# Under fix the profile passes the 16 FIX_* names, so the step sees those as well.
+# GIT_*, GATE_LEDGER, SSH_AUTH_SOCK, LD_PRELOAD and the other variables of the caller never reach a step
 fx_R07() {
   local names
   need_ns
@@ -161,7 +140,6 @@ fx_R07() {
   r_after pass 0
 }
 
-# The same under the profile none (empty env): exactly PATH, HOME, TMPDIR and the seven GATE_* variables.
 fx_R07b() {
   local names
   fx_unsandboxed
@@ -178,7 +156,7 @@ fx_R07b() {
   r_after pass 0
 }
 
-# The seven GATE_* variables (spec 6.3). S1 has one parent, so GATE_FROM is set and empty.
+# S1 has one parent, so GATE_FROM is set and empty
 fx_R08() {
   mkfixrepo
   r_lines "v test \"\$GATE_COMMIT\" = $S1 && test \"\$GATE_TREE\" = $TREE_S1 && test \"\$GATE_BASE\" = $B0 && test \"\${GATE_FROM-unset}\" = '' && test \"\$GATE_ENV\" = none && test \"\$GATE_STEP\" = v && case \"\$GATE_PINS\" in /?*) true;; *) false;; esac"
@@ -188,8 +166,7 @@ fx_R08() {
   r_after pass 0
 }
 
-# Hooks are off (spec 6.2): a hook of the real repository does not run for the gate's git commands, the subject ref's creation
-# (reference-transaction) and the clone (post-checkout) included.
+# no hook of the real repository runs, for the subject ref (reference-transaction) and the clone (post-checkout) included
 fx_R09() {
   local h
   mkfixrepo
@@ -206,7 +183,7 @@ fx_R09() {
   r_after pass 0
 }
 
-# One clone serves every step (spec 6.2): an ignored file under a declared path carries over from step to step.
+# one clone serves every step: an ignored file under a declared path carries over
 fx_R10() {
   local sha
   mkfixrepo
@@ -219,7 +196,6 @@ fx_R10() {
   r_after pass 0
 }
 
-# A step runs in its own pid namespace (spec 6.4): the harness's pid is not visible in /proc.
 fx_R11() {
   [ "$FIX_HARNESS_PID" -gt 100 ] || skip "the harness pid $FIX_HARNESS_PID is not above 100, so it could be a pid inside the namespace"
   mkfixrepo
@@ -230,7 +206,7 @@ fx_R11() {
   r_after pass 0
 }
 
-# Under none a step runs in its own session (spec 6.3): not the session of the harness, and the shell leads it (or its parent does).
+# the shell leads the session, or its parent does
 fx_R11b() {
   local sid
   fx_unsandboxed
@@ -245,8 +221,7 @@ fx_R11b() {
   r_after pass 0
 }
 
-# After the run nothing of it is left (spec 6.1 step 13): the private root is empty, the real repository has no extra worktree and
-# no subject ref.
+# the private root is empty, and the real repository has no extra worktree and no subject ref
 fx_R12() {
   mkfixrepo
   r_lines 'a true'
@@ -259,7 +234,7 @@ fx_R12() {
   r_after pass 0
 }
 
-# The clone is a private clone with its own .git directory, never a worktree of the real repository (spec 6.2).
+# a clone with its own .git directory, never a worktree of the real repository
 fx_R13() {
   mkfixrepo
   r_lines 'r test -d .git && test ! -f .git && test "$(git rev-parse --git-common-dir)" = .git'
@@ -269,7 +244,6 @@ fx_R13() {
   r_after pass 0
 }
 
-# The subject stays reachable in the clone from refs/check-record/subject (spec 6.2).
 fx_R14() {
   mkfixrepo
   r_lines 'r test "$(git rev-parse refs/check-record/subject)" = "$GATE_COMMIT"'
@@ -279,8 +253,7 @@ fx_R14() {
   r_after pass 0
 }
 
-# The clone runs no filter driver (spec 6.2, 14). The filter of the real repository would write $FIX_HOME/smudged; first the fixture
-# proves that it does run when git checks the file out in the real repository.
+# first the fixture proves that the filter does run in the real repository
 fx_R15() {
   mkfixrepo
   mkdir -p "$REPO/.git/info"
@@ -298,8 +271,7 @@ fx_R15() {
   r_after pass 0
 }
 
-# The run holds a subject ref in the real repository from before the pending record until its last record (spec 6.2): exactly one,
-# named with the run id (32 lowercase hex), pointing at the subject, while the step runs; none after the call.
+# one subject ref from before the pending record until the last record, so that a prune cannot take the subject
 fx_R16() {
   local refs name
   mkfixrepo
@@ -320,7 +292,7 @@ fx_R16() {
   r_after pass 0
 }
 
-# A prune in the real repository during the run does not take the subject (spec 6.2). The subject U is on no ref, and its blob is new.
+# the subject U is on no ref, and its blob is new
 fx_R17() {
   local u tree_u
   mkfixrepo
@@ -342,8 +314,7 @@ fx_R17() {
   expect_status 0 pass
 }
 
-# A run that aborts before the first step leaves no subject ref behind (spec 6.9). N04's setup: a loose blob of S1 is removed from the
-# real repository, so the checkout fails. The records are group N's business; here the ref, the word and the verdict after.
+# a loose blob of S1 is gone, so the checkout fails before the first step
 fx_R18() {
   local blob
   mkfixrepo
@@ -358,8 +329,7 @@ fx_R18() {
   r_after none 1
 }
 
-# Refs of the gate in the real repository never fail or change a run (spec 6.2): the gate ignores refs/check-record/** there and
-# leaves refs it did not make alone.
+# the gate ignores refs/check-record/** and leaves the refs it did not make alone
 fx_R19() {
   local other=0123456789abcdef0123456789abcdef
   mkfixrepo
@@ -378,8 +348,7 @@ fx_R19() {
   r_after pass 0
 }
 
-# The private root by option (spec 5): the private directory (mode 0700, holding the clone) is made in PR2, nowhere else, and is gone
-# after the call. CHECK_RECORD_TMP names another directory, as a decoy: the option wins ("--private-root DIR, or else CHECK_RECORD_TMP").
+# CHECK_RECORD_TMP names a decoy: the option wins
 fx_R20() {
   local pr2=$FX/pr2 pr3=$FX/pr3 before d
   local -a R_ENV=("CHECK_RECORD_TMP=$FX/pr3")
@@ -404,7 +373,6 @@ fx_R20() {
   r_after pass 0
 }
 
-# The private root from the environment (spec 5): CHECK_RECORD_TMP with no --private-root, as R20.
 fx_R21() {
   local pr2=$FX/pr2 before d
   local -a R_ENV=("CHECK_RECORD_TMP=$FX/pr2")
@@ -427,15 +395,14 @@ fx_R21() {
   r_after pass 0
 }
 
-# r_entry_named ENTRY: the last call named this entry of PATH on stderr, in whatever words; an empty entry has no name, so there stderr only says something.
+# the last call named this entry of PATH on stderr, in whatever words; an empty one has no name
 r_entry_named() {
   local re
   re=$(printf '%s' "$1" | sed 's/[][\\.*^$+?(){}|]/\\&/g')
   { [ -s "$ERR" ] && { [ -z "$1" ] || grep -qE "(^|[^[:alnum:]_./-])$re([^[:alnum:]_./-]|\\.?\$|\\.[[:space:]])" "$ERR"; }; } || fail "stderr does not name the PATH entry '$1': $(cr_tail "$ERR")"
 }
 
-# ERRATA.md E4 condition 9: an empty or relative entry of the step's PATH, or one below /proc, lets the tree supply bash (S2 holds an
-# executable `bash` that exits 0). run and merge exit 2 and name the entry; nothing is written and no step runs.
+# S2 holds an executable `bash` that exits 0: such an entry of PATH would let the tree supply the shell (E4 condition 9)
 fx_R22() {
   local e s2 blob t impl=$GATE_IMPL idx=$W/r22.idx
   mkfixrepo
@@ -469,9 +436,7 @@ fx_R22() {
   expect_status 1 fail
 }
 
-# ERRATA.md E4 condition 9: an entry of PATH that ends up in a working tree of the repository, in its git directory or in the directory of
-# the step is refused, also through a link. S2 holds a `cmp` that exits 0, and a linked worktree has S2 checked out: with it the failing
-# check would pass. A link that leads somewhere else is no reason to refuse.
+# S2 holds a `cmp` that exits 0: reached through a worktree, the git directory or a link, the failing check would pass (E4 condition 9)
 fx_R23() {
   local e s2 impl=$GATE_IMPL wt=$W/r23-wt
   mkfixrepo
@@ -495,8 +460,7 @@ fx_R23() {
   expect_status 1 fail
 }
 
-# ERRATA.md E4 condition 9: what a step writes into an overlay bind is there for the next step, so an entry of PATH that is, contains or lies
-# in one is refused: step a would leave the `cmp` of step b there. An entry of the profile counts like the caller's.
+# what a step writes into an overlay bind is there for the next step: step a would leave the `cmp` of step b on PATH (E4 condition 9)
 fx_R24() {
   local e bz sz sha dir=$FIX_CACHE/bin impl=$GATE_IMPL
   need_ns
@@ -523,8 +487,7 @@ fx_R24() {
   expect_status 1 fail
 }
 
-# ERRATA.md E5 condition 1: the attributes file of the machine does not count in the private clone. The implementation runs in a mount
-# namespace where that file says `eol=crlf` for every path; with it the step would find a CR in tracked.txt.
+# the call runs in a mount namespace whose machine-wide attributes file says `eol=crlf`: the step would find a CR (E5 condition 1)
 fx_R25() {
   local sys dir e
   local -a view=()
@@ -546,8 +509,7 @@ fx_R25() {
   expect_status 0 pass
 }
 
-# ERRATA.md E4 condition 9: an entry that is empty, relative or below /proc is refused before git or ssh-keygen is looked up there. The working
-# directory of the call holds a git and an ssh-keygen that leave a mark and then do their work.
+# the working directory holds a git and an ssh-keygen that leave a mark: such an entry is refused before either is looked up (E4 condition 9)
 fx_R26() {
   local e f v impl=$GATE_IMPL
   mkfixrepo
@@ -570,7 +532,7 @@ fx_R26() {
   done
 }
 
-# ERRATA.md E4 condition 9: an entry of PATH that lies in the private clone of another run is refused. That run goes on in the same private root.
+# the entry lies in the private clone of another run, which goes on in the same private root (E4 condition 9)
 fx_R27() {
   local dur clone impl=$GATE_IMPL
   dur=$(cr_dur 30)

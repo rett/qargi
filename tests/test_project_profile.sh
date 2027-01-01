@@ -1,7 +1,5 @@
 #!/usr/bin/env bash
-# `qargi project profile check [NAME] [--profile FILE]`: the profile of a repository still carries the shipped template header (exit 1), a gate command
-# the repository does not know is a warning (exit 0), and `project validate` prints the header finding as a WARN line; and lib/project_profile.py resolve,
-# the one resolver of the profile a run of qargi local prepare gets. Offline, hermetic.
+# `project profile check`, `project validate` and lib/project_profile.py resolve. Offline.
 # Run: tests/test_project_profile.sh
 set -u
 cd "$(dirname "$0")/.." || exit 1
@@ -23,11 +21,9 @@ printf 'lint:\n\techo lint\ntest build:\n\techo t\n.PHONY: lint test build\n' > 
 printf '# acme\n\nRun the suite with `bash tests/run.sh`.\n' > "$R/CLAUDE.md"
 snap() { find "$@" -type f -print0 2>/dev/null | sort -z | xargs -0 -r sha256sum | sha256sum; }
 
-# --- no profile is fine
 out=$($DA project profile check acme 2>&1); rc=$?
 { [ "$rc" = 0 ] && grep -q "^no profile at $PF" <<<"$out"; } && ok "no profile: said, exit 0" || no "no profile (rc=$rc): $out"
 
-# --- the shipped example, copied and not adapted
 cp examples/myproject/profile.md "$PF"
 before=$(snap "$T/c" "$R")
 out=$($DA project profile check acme 2>&1); rc=$?
@@ -38,7 +34,6 @@ out=$($DA project validate acme 2>&1); rc=$?
 { [ "$rc" = 0 ] && grep -q "^WARN: the profile $PF still carries the shipped template header" <<<"$out"; } && ok "project validate prints the header finding as a warning (exit 0)" || no "validate (rc=$rc): $out"
 out=$($DA project validate "$T/c/projects/acme.json" 2>&1); grep -q "^WARN: the profile .* template header" <<<"$out" && ok "and for an answers file" || no "validate file: $out"
 
-# --- the same profile with the header replaced: its gates are looked up
 sed '1,3d' examples/myproject/profile.md | sed '1i # Profile: acme' > "$PF"
 out=$($DA project profile check acme 2>&1); rc=$?
 { [ "$rc" = 0 ] && ! grep -q "^FAIL" <<<"$out"; } && ok "an adapted profile has no header finding, exit 0" || no "adapted (rc=$rc): $out"
@@ -49,7 +44,6 @@ grep -q "internal/\*\*\|README.md\|gate \`docs/\`" <<<"$out" && no "a path was t
 grep -qE "^[0-9]+ warnings" <<<"$out" && ok "the warnings are counted" || no "count: $out"
 out=$($DA project validate acme 2>&1); ! grep -q "^WARN: the profile" <<<"$out" && ok "validate prints no header warning for an adapted profile" || no "validate adapted: $out"
 
-# --- a profile whose gates all exist
 cat > "$PF" <<'EOF'
 # Profile: acme
 
@@ -66,14 +60,13 @@ cat > "$PF" <<'EOF'
 EOF
 out=$($DA project profile check acme 2>&1); rc=$?
 { [ "$rc" = 0 ] && grep -q "^ok   3 gate commands" <<<"$out" && ! grep -q "^WARN" <<<"$out"; } && ok "gates found in the Makefile targets and in CLAUDE.md pass, and only the Gates section is read" || no "all found (rc=$rc): $out"
-# a script of the repository counts, and a command in AGENTS.md
+
 mkdir -p "$R/tests/tools"; : > "$R/tests/tools/scrub.sh"
 printf '## Gates\n- `tests/tools/scrub.sh` and `gofmt -l .` and `go vet ./...`\n' > "$PF"
 printf 'Run `gofmt -l .` before you commit.\n' > "$R/AGENTS.md"
 out=$($DA project profile check acme 2>&1); rc=$?
 { [ "$rc" = 0 ] && grep -q 'gate `go vet ./...` is not in' <<<"$out" && ! grep -qE 'scrub\.sh|(^|[^[:alnum:]])gofmt([^[:alnum:]]|$)' <<<"$out"; } && ok "a script that exists and a command in AGENTS.md are found; an unknown one is a warning, exit 0" || no "script/agents (rc=$rc): $out"
 
-# --- --profile FILE, the project from the current directory, no project at all
 cp examples/myproject/profile.md "$T/other.md"
 out=$($DA project profile check acme --profile "$T/other.md" 2>&1); rc=$?
 { [ "$rc" = 1 ] && grep -q "^profile: $T/other.md" <<<"$out"; } && ok "--profile reads the file given" || no "--profile (rc=$rc): $out"
@@ -85,15 +78,11 @@ out=$(cd "$R" && $DA project profile check 2>&1); rc=$?
 git init -q -b main "$T/bare-repo"; printf '## Gates\n- `make lint`\n' > "$T/p2.md"; printf 'lint:\n\techo\n' > "$T/bare-repo/Makefile"
 out=$(cd "$T/bare-repo" && $DA project profile check --profile "$T/p2.md" 2>&1); rc=$?
 { [ "$rc" = 0 ] && grep -q "^ok   1 gate commands" <<<"$out"; } && ok "with no project, the repository of the current directory is used" || no "no project (rc=$rc): $out"
-# Keep a public invocation from the scratch directory independently of ancestor markers.
-# The exact missing-repository semantics are checked by the controlled case below.
+
 out=$(cd "$T" && $DA project profile check --profile "$T/p2.md" 2>&1); rc=$?
 { [ "$rc" = 0 ] && head -n 1 <<<"$out" | grep -Fq "profile: $T/p2.md"; } \
   && ok "public profile check loads the explicit profile from scratch ancestry" || no "scratch ancestry (rc=$rc): $out"
-# Model NO-MARKERS independently of host ancestor markers. Only exists() calls for .git
-# on the real cwd ancestry are mocked; profile reads and all other filesystem calls are real.
-# repo_dir, check and main remain real. The CLI cases above still cover stored/inferred
-# projects and an unregistered Git repo; the CLI usage cases below remain public invocations.
+# only exists() calls for .git on the cwd's ancestry are mocked, so host markers do not matter
 out=$(cd "$T" && python3 -I - "$ROOT/lib" "$QARGI_CONF" "$T/p2.md" 2>&1 <<'PY'
 import os
 import sys
@@ -130,8 +119,6 @@ PY
   && grep -q '^1 warning (gates are only looked for in those files;' <<<"$out"; } \
   && ok "outside any repository the gates are not checked, said as a warning" || no "no repo (rc=$rc): $out"
 
-# --- resolve: the one resolver of the profile a run gets (qargi local prepare). With the answers of a project the name is its repository's
-# (repo.path's directory, else repo.url's last part, else the project's name); without, the directory of --repo or the last part of --repo-url
 RC=$T/rc; mkdir -p "$RC/profiles"
 res() { python3 -I lib/project_profile.py resolve "$RC" "$@"; }
 pj() { jq -n --arg n "$1" --argjson repo "$2" '{schema:1,project:$n,repo:$repo}' > "$T/$1.json"; }
@@ -189,7 +176,6 @@ sys.exit(0 if (R.PROFILE_FILE.pattern, R.PROFILE_WHY.pattern) == (A.PROFILE_FILE
 PY
 python3 -I lib/project_profile.py resolve "$RC" "" >/dev/null 2>&1; [ $? = 2 ] && ok "resolve with an argument missing is a usage error" || no "resolve usage"
 
-# --- usage errors
 $DA project profile >/dev/null 2>&1; [ $? = 2 ] && ok "profile without a verb is a usage error" || no "profile alone"
 $DA project profile frob >/dev/null 2>&1; [ $? = 2 ] && ok "an unknown profile verb is a usage error" || no "profile frob"
 $DA project profile check --profile >/dev/null 2>&1; [ $? = 2 ] && ok "--profile without a value is a usage error" || no "--profile alone"

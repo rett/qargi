@@ -1,18 +1,15 @@
 #!/usr/bin/env python3
-"""lib/gate_sandbox.py: the step sandbox of check-record/1 (spec 6.3, 6.4). Unit tests of the profiles (the built-in sha256 values and the
-spec's `build` example, every refusal rule), the step environment, the bwrap command line of the view, the probes' switches, and the `none`
-runner. Live tests run steps under bwrap and look from inside: they skip, saying why, when this host cannot set the sandbox up.
-Run: python3 tests/test_gate_sandbox.py"""
+"""lib/gate_sandbox.py: the step sandbox of check-record/1. The live tests need bwrap and user namespaces."""
 import os
 # hermetic removes QARGI_*, this test-only switch included.
 REQUIRE = os.environ.get("QARGI_TEST_REQUIRE_SANDBOX") == "1"
-import hermetic  # noqa: E402,F401  (before anything else: scrubs the caller's environment)
+import hermetic  # before anything else: scrubs the caller's environment
 import ctypes, fcntl, io, json, pty, re, select, shutil, signal, socket, subprocess, sys, tempfile, threading, time, unittest, uuid
 from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "lib"))
-import gate_sandbox as G  # noqa: E402
+import gate_sandbox as G
 
 NONE_SHA = "e0f4ffffdc359d08112fb67a09518d70567589025308356e9b83ab89fbc5c9fe"
 DEFAULT_SHA = "aa0e0418cd815b7c944d3867bbac32955381b8f62da30f0f14046e976fc8afac"
@@ -28,8 +25,8 @@ SYS_PATH = "/usr/bin:/bin"
 RUN, VAR_RUN, TMP = "/run", "/var/run", "/tmp"
 # How the helper reads a wait status, for a test that replaces its os module.
 WAIT_STATUS = {n: getattr(os, n) for n in ("WIFEXITED", "WEXITSTATUS", "WIFSTOPPED", "WSTOPSIG", "WTERMSIG")}
-# Shell text for a live sandbox, also of tests/test_member_sandbox.py. ENDED_ORPHAN exits 9 when an orphan that ended stays there while the
-# call runs. MANY_ORPHANS does so for 200 of them, then starts 100 that end around the time the script does.
+# Shell text, also of tests/test_member_sandbox.py. ENDED_ORPHAN exits 9 when an orphan that ended stays there while the call runs; MANY_ORPHANS does so
+# for 200 of them, then starts 100 that end around the time the script does.
 ENDED_ORPHAN = """pid=$( (sleep 0.2 >/dev/null 2>&1 & echo $!) )
 n=0; while test -e "/proc/$pid"; do n=$((n + 1)); test $n -lt 100 || exit 9; sleep 0.05; done
 """
@@ -41,13 +38,12 @@ for i in $(seq 100); do (sleep 0.0$((i % 10)) >/dev/null 2>&1 &); done
 
 class Held(threading.Thread):
     """Holds a process that a sandboxed command left behind on its way out, as a debugger on the host can: killed, but with its files and locks
-    still open. script(d) is the command: it takes the lock d/lock, leaves a process that holds it, and ends when that one is traced. The process
-    is let go secs seconds after the kill, or by let_go(). Also of tests/test_member_sandbox.py."""
+    still open. script(d) is the command: it takes the lock d/lock, leaves a process that holds it, and ends when that one is traced."""
 
     def __init__(self, d, secs=None):
         super().__init__(daemon=True)
         self.d, self.secs, self.go, self.error = str(d), secs, threading.Event(), None
-        self.nap = "4300.%d" % int.from_bytes(os.urandom(4), "big")                                # this test's own among all of the host
+        self.nap = "4300.%d" % int.from_bytes(os.urandom(4), "big")  # this test's own among all of the host
         self.script = ('exec 9>"%s/lock"; flock 9 || exit 1; sleep %s </dev/null >/dev/null 2>&1 &\n'
                        'n=0; while test ! -e "%s/traced"; do n=$((n + 1)); test $n -lt 600 || exit 1; sleep 0.05; done') % (self.d, self.nap, self.d)
         self.start()
@@ -162,7 +158,7 @@ class Builtins(unittest.TestCase):
             self.assertEqual(G.profile_bytes(obj), data)
         self.assertEqual(prof(expose=[]), prof())
         with_expose = prof(expose=[RUN + "/a", TMP + "/b"])
-        self.assertIn(('"expose":["%s/a","%s/b"],"id":' % (RUN, TMP)).encode(), with_expose)        # in the canonical form, sorted with the keys
+        self.assertIn(('"expose":["%s/a","%s/b"],"id":' % (RUN, TMP)).encode(), with_expose)
         self.assertEqual(G.MS.canonical_json(G.parse_profile(with_expose)), with_expose)
         self.assertNotEqual(G.sha256(with_expose), G.sha256(prof()))                               # and covered by the sha256
         self.assertNotEqual(G.sha256(with_expose), G.sha256(prof(expose=[RUN + "/a"])))
@@ -205,23 +201,23 @@ class Refusals(unittest.TestCase):
         self.refused(prof(), "q", why="file name")
 
     def test_unshare(self):
-        self.refused(prof(unshare=("ipc", "net")), why="pid")                          # T12
+        self.refused(prof(unshare=("ipc", "net")), why="pid")
         self.refused(prof(unshare=("net", "ipc", "pid")), why="sorted")
         self.refused(prof(unshare=("ipc", "ipc", "net", "pid")), why="distinct")
         self.refused(prof(unshare=("mnt", "net", "pid")), why="names")
-        self.refused(prof(unshare=("ipc", "pid")), why="loopback")                     # T13
+        self.refused(prof(unshare=("ipc", "pid")), why="loopback")
         self.refused(prof(network="host"), why="host network")
-        self.refused(prof(network="host", unshare=("pid",)), why="host network")      # no sandboxed profile has the host network
+        self.refused(prof(network="host", unshare=("pid",)), why="host network")
         self.refused(prof(network="host", unshare=("ipc", "pid"), pid="default"), "default", why="host network")
         G.parse_profile(prof(unshare=("cgroup", "ipc", "net", "pid", "uts")))
-        G.parse_profile(G.NONE_BYTES)                                                  # none runs no sandbox: it keeps host
+        G.parse_profile(G.NONE_BYTES)  # none runs no sandbox: it keeps host
 
     def test_expose(self):
         a, b = RUN + "/a", RUN + "/b"
         G.parse_profile(prof(expose=[a]))
-        G.parse_profile(prof(expose=[a, a + "b", TMP + "/x", VAR_RUN + "/y"]))         # a prefix is not a parent
-        G.parse_profile(prof(expose=[RUN + "/user/1000/sock"]))                       # whether the runtime directory is a root is the run's to say
-        self.refused(prof().replace(b'"id":', b'"expose":[],"id":'), why="canonical")   # an empty expose is left out, never written
+        G.parse_profile(prof(expose=[a, a + "b", TMP + "/x", VAR_RUN + "/y"]))  # a prefix is not a parent
+        G.parse_profile(prof(expose=[RUN + "/user/1000/sock"]))  # whether the runtime directory is a root is the run's to say
+        self.refused(prof().replace(b'"id":', b'"expose":[],"id":'), why="canonical")  # an empty expose is left out, never written
         self.refused(prof(expose=[b, a]), why="sorted")
         self.refused(prof(expose=[a, a]), why="nested")
         self.refused(prof(expose=[a, a + "/b"]), why="nested")
@@ -255,7 +251,7 @@ class Refusals(unittest.TestCase):
         self.refused(prof(sets=[("X", "\u00e9")]), why="0x20")
         self.refused(prof(sets=[("X", "a" * 4097)]), why="4096")
         G.parse_profile(prof(sets=[("X", "a" * 4096)]))
-        self.refused(prof(passed=["A%02d" % i for i in range(17)]), why="16")                  # T23
+        self.refused(prof(passed=["A%02d" % i for i in range(17)]), why="16")
         G.parse_profile(prof(passed=["A%02d" % i for i in range(16)]))
         self.refused(prof(passed=["A", "A"]), why="twice")
         self.refused(prof(passed=["A"], sets=[("A", "1")]), why="both")
@@ -263,13 +259,13 @@ class Refusals(unittest.TestCase):
         self.refused(prof(passed=["B", "A"]), why="sorted")
         self.refused(prof(sets=[("B", "1"), ("A", "2")]), why="sorted")
         # hermetic: allow lock (variable names a profile may not name, no path is used)
-        for bad in ("HOME", "TMPDIR", "GATE_LEDGER", "SSH_AUTH_SOCK", "XDG_RUNTIME_DIR", "GATE_X", "GIT_DIR", "CHECK_RECORD_KEY"):   # T22
+        for bad in ("HOME", "TMPDIR", "GATE_LEDGER", "SSH_AUTH_SOCK", "XDG_RUNTIME_DIR", "GATE_X", "GIT_DIR", "CHECK_RECORD_KEY"):
             self.refused(prof(passed=[bad]), why="forbidden")
             self.refused(prof(sets=[(bad, "1")]), why="forbidden")
         self.refused(prof(passed=["PATH"]), why="PATH")
         G.parse_profile(prof(sets=[("PATH", "/usr/bin:/bin")]))
 
-    def test_env_is_covered_by_the_sha256(self):                                                   # T21
+    def test_env_is_covered_by_the_sha256(self):
         self.assertNotEqual(G.sha256(prof(sets=[("X", "1")])), G.sha256(prof(sets=[("X", "2")])))
 
 
@@ -287,7 +283,7 @@ class Load(unittest.TestCase):
     def test_none_is_built_in_and_its_file_is_refused(self):
         p, data, sha = G.load_profile("none", self.d)
         self.assertEqual((p["id"], data, sha), ("none", G.NONE_BYTES, NONE_SHA))
-        self.put("none.json", G.NONE_BYTES)                                                       # T16
+        self.put("none.json", G.NONE_BYTES)
         with self.assertRaises(G.Refused):
             G.load_profile("none", self.d)
 
@@ -302,14 +298,14 @@ class Load(unittest.TestCase):
         self.assertEqual(G.load_profile("default", None)[2], DEFAULT_SHA)
         data = prof(binds=[("ro", "/opt/x")], pid="default")
         self.put("default.json", data)
-        self.assertEqual(G.load_profile("default", self.d)[2], G.sha256(data))                    # T02: the file replaces the built-in
+        self.assertEqual(G.load_profile("default", self.d)[2], G.sha256(data))  # the file replaces the built-in
 
     def test_unknown_mismatched_and_bad_files(self):
         with self.assertRaises(G.Refused):
-            G.load_profile("nosuch", self.d)                                                       # T18: never another profile
+            G.load_profile("nosuch", self.d)  # never another profile
         self.put("a.json", prof(pid="b"))
         with self.assertRaises(G.Refused):
-            G.load_profile("a", self.d)                                                            # T17
+            G.load_profile("a", self.d)
         os.mkdir(os.path.join(self.d, "dir.json"))
         with self.assertRaises(G.Refused):
             G.load_profile("dir", self.d)
@@ -340,7 +336,7 @@ class RunChecks(unittest.TestCase):
                 self.check(p)
         self.check(os.path.join(self.home, "tool"))                                               # Z03 binds a directory inside $HOME
 
-    def test_protected_paths(self):                                                                # T14
+    def test_protected_paths(self):
         prot = G.protected_paths(key_file=os.path.join(self.d, "keys", "k"), ledger=self.ledger)
         self.assertEqual(prot, [os.path.join(self.d, "keys"), self.ledger])
         for p in (self.ledger, os.path.join(self.ledger, "x"), os.path.join(self.d, "keys")):
@@ -360,7 +356,7 @@ class RunChecks(unittest.TestCase):
             self.check(os.path.join(self.d, "opt", "up"))                                          # an ancestor of $HOME through a link
 
     def test_expose_paths_need_the_run(self):
-        # The test's own runtime directory is the only root: the test directory may lie under a fixed root (where TMPDIR is) as well.
+        # the test directory may lie under a fixed root (where TMPDIR is) as well
         with mock.patch.object(G, "EXPOSE_ROOTS", ()):
             self.expose_paths_need_the_run()
         for root in (RUN, VAR_RUN, TMP):                                                           # the fixed roots, with no runtime directory
@@ -381,16 +377,16 @@ class RunChecks(unittest.TestCase):
             with self.assertRaises(G.Refused) as c:
                 check(path, **kw)
             self.assertIn(why, str(c.exception))
-        check(os.path.join(xdg, "sock"))                                                           # inside the runtime directory: allowed
-        check(os.path.join(xdg, "home", "x"), home=os.path.join(xdg, "home"))                     # inside $HOME, as for a bind
-        refused(xdg, "does not lie under")                                                         # the runtime directory itself
-        refused(self.d, "does not lie under")                                                      # and what contains it
+        check(os.path.join(xdg, "sock"))
+        check(os.path.join(xdg, "home", "x"), home=os.path.join(xdg, "home"))  # inside $HOME, as for a bind
+        refused(xdg, "does not lie under")
+        refused(self.d, "does not lie under")
         refused(os.path.join(xdg, "ledger"), "protected")
         refused(os.path.join(xdg, "ledger", "x"), "protected")
         refused(os.path.join(xdg, "led"), "protected")                                             # a link to a protected path
         refused(os.path.join(xdg, "out"), "does not lie under")                                    # a link out of the roots
         refused(os.path.join(xdg, "home"), "$HOME", home=os.path.join(xdg, "home"))
-        refused(os.path.join(xdg, "sock"), "does not lie under", xdg_dir="")                       # no runtime directory: no such root
+        refused(os.path.join(xdg, "sock"), "does not lie under", xdg_dir="")  # no runtime directory: no such root
         for outside in ("/var/tmp/x", "/srv/x", "/etc/x"):
             refused(outside, "does not lie under")
         inner = TMP + "/qargi-gate-test-absent/xdg"                                                # a runtime directory under another root
@@ -408,12 +404,12 @@ class RunChecks(unittest.TestCase):
         sock.bind(os.path.join(xdg, "sock"))
         os.symlink(os.path.join(xdg, "gone"), os.path.join(xdg, "dangling"))
         os.makedirs(os.path.join(xdg, "dir"))
-        G.check_binds_exist(G.parse_profile(prof(expose=[os.path.join(xdg, "dir"), os.path.join(xdg, "sock")])))   # a directory, a socket
+        G.check_binds_exist(G.parse_profile(prof(expose=[os.path.join(xdg, "dir"), os.path.join(xdg, "sock")])))
         for bad in ("gone", "dangling"):
             with self.assertRaises(G.Refused):
                 G.check_binds_exist(G.parse_profile(prof(expose=[os.path.join(xdg, bad)])))
 
-    def test_binds_exist(self):                                                                    # T26
+    def test_binds_exist(self):
         G.check_binds_exist(G.parse_profile(prof(binds=[("ro", os.path.join(self.d, "opt"))])))
         with self.assertRaises(G.Refused):
             G.check_binds_exist(G.parse_profile(prof(binds=[("ro", os.path.join(self.d, "gone"))])))
@@ -421,7 +417,7 @@ class RunChecks(unittest.TestCase):
         with self.assertRaises(G.Refused):
             G.check_binds_exist(G.parse_profile(prof(binds=[("ro", os.path.join(self.d, "file"))])))
 
-    def test_uid_0_is_refused_under_a_sandbox_only(self):                                          # T24
+    def test_uid_0_is_refused_under_a_sandbox_only(self):
         with mock.patch.object(G.os, "getuid", return_value=0):
             with self.assertRaises(G.Refused):
                 G.refuse_root(G.parse_profile(G.DEFAULT_BYTES))
@@ -443,7 +439,7 @@ class RunChecks(unittest.TestCase):
             with mock.patch.object(G, "probe_namespaces", return_value=(True, "")):
                 G.check_available(G.parse_profile(prof(binds=[("ro", os.path.join(self.d, "opt"))])), self.d)   # no overlay, no overlay probe
 
-    def test_no_bwrap_is_refused_and_none_needs_nothing(self):                                     # T19, the qargi way
+    def test_no_bwrap_is_refused_and_none_needs_nothing(self):
         with mock.patch.dict(os.environ, {"QARGI_BWRAP": os.path.join(self.d, "no-bwrap")}):
             self.assertIsNone(G.find_bwrap())
             with self.assertRaises(G.Refused):
@@ -472,8 +468,7 @@ class RunChecks(unittest.TestCase):
 
 
 class LinkedWorktree(unittest.TestCase):
-    """--repo a linked worktree (L6): the main working tree beside the common git directory is a protected path, hidden in the view by a
-    tmpfs of its own wherever it lies, and no bind may lie inside it. gate.Repo finds it with git worktree list; a bare main has none."""
+    """The main working tree beside the common git directory is a protected path, hidden in the view by a tmpfs of its own wherever it lies."""
 
     def setUp(self):
         self.d = os.path.realpath(tempfile.mkdtemp())
@@ -520,8 +515,7 @@ class LinkedWorktree(unittest.TestCase):
         self.assertIn(self.wt, G.protected_paths(repo_worktree=self.main, worktrees=self.gate.Repo(self.main).worktrees))
 
     def test_the_view_hides_it_wherever_it_lies(self):
-        """With no shared area and no home above it (mocked: where the test directory lies would otherwise hide it), the main working
-        tree gets a tmpfs of its own; without main_worktree it would stay visible."""
+        """Mocked: where the test directory lies would otherwise hide it."""
         if G.inside(self.d, "/dev"):
             self.skipTest("the temporary directory is below /dev, which the view replaces as a whole")
         priv = os.path.join(self.d, "priv")
@@ -581,7 +575,7 @@ class Environment(unittest.TestCase):
 
 class GateGolden(unittest.TestCase):
     def invocation(self, data):
-        """Capture the actual bwrap argv and memfd bytes without starting bwrap. Fix host inputs and descriptor numbers."""
+        """The bwrap argv and memfd bytes, without starting bwrap; host inputs and descriptor numbers are fixed."""
         profile = G.parse_profile(data)
         view = G.View("/work/clone", "/work/home", "/work/temp", "/work/pins", objects=["/repo/objects"],
                       protected=["/work", "/repo"], home="/caller", xdg_runtime_dir="/runtime",
@@ -688,7 +682,7 @@ class EngineModes(unittest.TestCase):
         source = G.helper_command("python3")[-1]
         run = source[source.index("code = 0\nif spec"):source.index("left = []")]
         for status, code in ((0, 0), (7 << 8, 7), (signal.SIGKILL, 137), (signal.SIGTERM, 143),
-                             (signal.SIGUSR1 << 8 | 0x7f, 138)):   # the last: stopped under a trace
+                             (signal.SIGUSR1 << 8 | 0x7f, 138)):  # the last: stopped under a trace
             fake = mock.Mock(**WAIT_STATUS)
             fake.wait.side_effect = [(50, signal.SIGSEGV), (51, 3 << 8), (52, 0), (42, int(status))]
             scope = {"os": fake, "spec": {"argv": ["cmd"], "env": {}}}
@@ -701,7 +695,7 @@ class EngineModes(unittest.TestCase):
         source = G.helper_command("python3")[-1]
         wait = source[source.index("signal.pthread_sigmask"):source.index('say({"phase": "done"')]
         for ends, naps in (([ChildProcessError], 0), ([(50, 9), (51, 9), ChildProcessError], 0), ([(50, 9), (0, 0), (51, 9), (0, 0), ChildProcessError], 2),
-                           (None, 300)):                                                          # None: a child that never ends
+                           (None, 300)):  # None: a child that never ends
             fake, clock = mock.Mock(), [100.0]
             fake._exit.side_effect = SystemExit
             fake.waitpid.side_effect = ends
@@ -751,9 +745,9 @@ class ViewArgv(unittest.TestCase):
                     "--cap-drop ALL", "--clearenv", "--uid %d" % os.getuid(), "--gid %d" % os.getgid()):
             self.assertIn(" %s " % opt, s)
         self.assertEqual(a[-2:], ["--", "cmd"])
-        self.assertNotIn("--dev ", s)                                      # no devpts: the one user namespace maps uid to uid
+        self.assertNotIn("--dev ", s)  # no devpts: the one user namespace maps uid to uid
         self.assertNotIn("/dev/tty", s)
-        pos = lambda *w: next(i for i in range(len(a)) if a[i:i + len(w)] == list(w))  # noqa: E731
+        pos = lambda *w: next(i for i in range(len(a)) if a[i:i + len(w)] == list(w))
         priv = os.path.join(self.d, "priv")
         tmpfs = [(i, a[i + 1]) for i in range(len(a)) if a[i] == "--tmpfs"]
         for p in (os.path.join(self.d, "home"), priv, os.path.join(self.d, "xdg"), os.path.join(self.d, "repo"), os.path.join(self.d, "repo/.git"),
@@ -783,7 +777,7 @@ class ViewArgv(unittest.TestCase):
         self.assertEqual(plain[:j] + plain[k:], own[:i] + own[i + 4:])
 
     def test_every_step_gets_a_network_namespace(self):
-        """Even a profile object that never went through parse_profile (host network, net not unshared) gets a new network namespace."""
+        """Even a profile object that never went through parse_profile gets a new network namespace."""
         p = dict(G.parse_profile(prof()), network="host", unshare=["pid"])
         priv = os.path.join(self.d, "priv")
         a = G.bwrap_argv("/usr/bin/bwrap", p, G.View(os.path.join(priv, "clone"), os.path.join(priv, "home"), os.path.join(priv, "tmp"),
@@ -791,7 +785,7 @@ class ViewArgv(unittest.TestCase):
         self.assertEqual((a.count("--unshare-net"), a.count("--unshare-pid")), (1, 1))
         self.assertNotIn("--unshare-ipc", a)
         self.assertEqual(self.argv(prof()).count("--unshare-net"), 1)
-        self.assertIn("net", G._ns_of_gate(p))                                                    # the helper compares it with the gate's
+        self.assertIn("net", G._ns_of_gate(p))  # the helper compares it with the gate's
 
     def test_runtime_dirs_are_hidden_and_expose_paths_bound_on_top(self):
         xdg = os.path.join(self.d, "xdg")
@@ -804,11 +798,11 @@ class ViewArgv(unittest.TestCase):
             if os.path.isdir(root):
                 real = os.path.realpath(root)
                 self.assertTrue(any(real == t or G.inside(real, t) for t in targets), "%s is not hidden: %s" % (root, s))
-        self.assertEqual(len(targets), len(set(targets)), targets)                                 # a root that links to another (most hosts) once
+        self.assertEqual(len(targets), len(set(targets)), targets)  # a root that links to another (most hosts) once
         i = a.index(os.path.join(xdg, "sock-dir"))
         self.assertEqual(a[i - 1:i + 2], ["--ro-bind", os.path.join(xdg, "sock-dir"), os.path.join(xdg, "sock-dir")])
         self.assertGreater(i, max(j for j, _ in tmpfs))                                            # over the tmpfs that hides it
-        self.assertLess(i, a.index(os.path.join(self.d, "repo/.git/objects")))                     # before item 4
+        self.assertLess(i, a.index(os.path.join(self.d, "repo/.git/objects")))  # before the objects of the repository
         exp = G.expect(G.parse_profile(prof(expose=[os.path.join(xdg, "sock-dir")])), G.View("/", "/", "/", "/", xdg_runtime_dir=xdg))
         self.assertEqual(exp["expose"], [os.path.join(xdg, "sock-dir")])
         self.assertNotIn(os.path.join(xdg, "sock-dir"), exp["writable"])
@@ -855,9 +849,9 @@ def table(*rows):
 
 
 class MountTable(unittest.TestCase):
-    """The helper's reading of /proc/self/mountinfo and its check of the read-write mounts, on made-up tables. Needs no namespaces."""
+    """The helper's reading of /proc/self/mountinfo, on made-up tables. Needs no namespaces."""
 
-    # The view of bubblewrap 0.9.0 on a host with systemd: the host's /proc and the mounts on it came with /, and the view's own /proc lies on top.
+    # bubblewrap 0.9.0 on a host with systemd: the host's /proc and the mounts on it came with /, and the view's own /proc lies on top
     STACK = ["1 0 / ro master:1", "2 1 /proc ro master:5", "3 2 /proc/sys/fs/binfmt_misc rw master:13", "4 3 /proc/sys/fs/binfmt_misc ro master:15"]
     VIEW = STACK + ["5 2 /proc rw"]
 
@@ -866,7 +860,7 @@ class MountTable(unittest.TestCase):
         exec(G._MOUNT_TABLE, self.scope)
 
     def hidden(self, *rows, new=None):
-        """What the table hides. Without new, every place is one where the view makes a mount of its own (and the host has the device 8:1)."""
+        """Without new, every place is one where the view makes a mount of its own."""
         return self.scope["mount_table"](table(*rows), dict.fromkeys((r.split()[2] for r in rows), ("tmpfs", "8:1")) if new is None else new)[1]
 
     def test_mounts_under_a_mount_of_the_view_are_hidden(self):
@@ -886,14 +880,14 @@ class MountTable(unittest.TestCase):
         self.assertEqual(self.scope["mount_table"](table("1 0 /a\\040b\\134 ro"), {})[0][0][0], "/a b\\")
 
     def test_a_mount_that_came_from_the_host_hides_nothing(self):
-        # An unmount on the host takes the upper mount 3 away in the view too when 2 is a slave of the host's, although 3 has no propagation.
+        # an unmount on the host takes the upper mount 3 away in the view too when 2 is a slave of the host's, although 3 has no propagation
         stack = ["1 0 / ro master:1", "2 1 /a rw master:2", "3 2 /a ro", "4 2 /a/b rw master:4"]
         self.assertEqual(self.hidden(*stack, new={"/a": ("tmpfs", "8:1")}), {2, 4})
         for name, new in (("a place where the view makes no mount", {"/proc": ("proc", "8:1"), "/a/b": ("tmpfs", "8:1")}),
                           ("the device of the host", {"/a": ("tmpfs", "0:3")}), ("another type", {"/a": ("proc", "8:1")})):
             with self.subTest(name):
                 self.assertEqual(self.hidden(*stack, new=new), set())
-        # The view's own mount 5 hides the copy 3 under it, but 2 is covered by the copy only.
+        # the view's own mount 5 hides the copy 3 under it, but 2 is covered by the copy only
         self.assertEqual(self.hidden(*stack, "5 3 /a rw", new={"/a": ("tmpfs", "0:3")}), {3})
 
     def test_nothing_else_hides_a_mount(self):
@@ -995,17 +989,17 @@ class MountTable(unittest.TestCase):
             self.assertEqual(self.check(gone, new=[d])[0],
                              d + "/gone (tmpfs) is mounted read-write under another mount and a process of the view holds a file under that mount")
         free = table(root + " 0 / ro", "%s %s /nonexistent rw" % (low, root), "%s %s /nonexistent ro" % (cover, low))
-        self.assertEqual(self.check(free)[0], "/nonexistent (tmpfs)" + self.SAID)                # the same stack, but none of it is the view's
+        self.assertEqual(self.check(free)[0], "/nonexistent (tmpfs)" + self.SAID)  # the same stack, but none of it is the view's
         with mock.patch.object(os, "listdir", lambda path: [me] if path == "/proc" else real(path)):
             self.assertEqual(self.check(free, new=["/nonexistent"]), (None, ["/nonexistent (tmpfs)"]))
-        for listing in ([], [me]):                                                                # the helper is not there, or its list is not readable
+        for listing in ([], [me]):  # the helper is not there, or its list is not readable
             with mock.patch.object(os, "listdir", side_effect=[listing, PermissionError(13, "no")]):
                 self.assertEqual(self.check(free, new=["/nonexistent"])[0], "the open files of the helper cannot be listed")
 
     def test_a_mount_id_that_cannot_be_read_is_refused(self):
         d, me, other, real = os.path.realpath(self.enterContext(tempfile.TemporaryDirectory())), str(os.getpid()), "99999999", os.listdir
         no_id, no_list = "the mount of an open file cannot be read", "the open files of the helper cannot be listed"
-        # Ids that no mount has. The place opens, or does not: then the scan of the open files is the first to read an id.
+        # ids that no mount has: when the place does not open, the scan of the open files is the first to read an id
         opens, shut = (table("1 0 / ro", "4000000001 1 %s rw" % place, "4000000002 4000000001 %s ro" % place) for place in (d, "/nonexistent"))
         bad = [("no id", "pos:\t0\n"), ("two ids", "mnt_id:\t7\nmnt_id:\t8\n"), ("an empty id", "mnt_id:\n"), ("an id that is no number", "mnt_id:\tx\n")]
         listing = {"/proc": [me, other], "/proc/%s/fdinfo" % other: ["3"]}
@@ -1035,7 +1029,7 @@ class MountTable(unittest.TestCase):
                 self.assertEqual(self.check(shut, new=["/nonexistent"]), (no_list, None))
 
 
-# Runs as root of a user namespace of its own, with its own mounts and /proc: makes one layout in the directory D, then runs the helper's check.
+# runs as root of a user namespace of its own, with its own mounts and /proc
 HOLDERS = r"""
 import json, os, re, shutil, signal, subprocess, sys
 source, D, case = sys.argv[1:]
@@ -1114,8 +1108,8 @@ finally:
 """
 
 
-# Plays the host, as root of a user namespace: a shared mount H with a read-write mount E on it, and a private mount U on H's root. While one step
-# of the real sandbox waits, the host unmounts U; the step then writes to E's place.
+# plays the host: a shared mount H with a read-write mount E on it, and a private mount U on H's root; while one step waits, the host unmounts U and the
+# step writes to E's place
 GATE_SIDE = r"""
 import json, os, sys
 sys.path.insert(0, sys.argv[1])
@@ -1189,8 +1183,8 @@ class MountHolders(unittest.TestCase):
                 self.assertEqual(said, d + place + " (tmpfs) is mounted read-write under another mount and a process of the view holds a file under that mount")
 
     def test_a_mount_that_a_path_can_lead_to_is_refused(self):
-        # rename: the cover lies on a directory, and a rename through the second mount would move the read-write mount out from under it.
-        # host: the cover is private, but the view did not make it.
+        # rename: a rename through the second mount would move the read-write mount out from under its cover. host: the cover is private, but the view
+        # did not make it
         for name, place in (("bind", "/other"), ("shared", "/low"), ("rename", "/low/a/b/e"), ("host", "/low")):
             with self.subTest(name):
                 d, said, _ = self.case(name)
@@ -1210,7 +1204,7 @@ class MountHolders(unittest.TestCase):
                     continue
                 self.assertEqual(r["step"]["reason"], "no-containment", r)
                 self.assertIn(" is mounted read-write and is not a writable part of the view", r["step"]["detail"])
-                # Which name comes first depends on what the host has at /mnt.
+                # which name comes first depends on what the host has at /mnt
                 for name in ["/mnt/low (tmpfs)", "/mnt/low/sub (tmpfs)"] + (["/mnt (tmpfs)"] if at_mnt == "disk" else []):
                     self.assertIn(name, r["step"]["detail"])
 
@@ -1297,10 +1291,10 @@ class NoneRunner(StepBase):
                 self.assertEqual(self.logtext, "".join("%d\n" % n for n in range(1, 200001)))
 
     def test_a_writer_that_escaped_the_session_holds_nothing_up(self):
-        word = "endless-" + uuid.uuid4().hex   # wait_gone reads the command lines of the whole machine
+        word = "endless-" + uuid.uuid4().hex  # wait_gone reads the command lines of the whole machine
         r = self.step("setsid sh -c 'while echo %s; do :; done' & sleep 0.3" % word, G.parse_profile(G.NONE_BYTES))
         self.assertIn(r["reason"], (None, "left-processes"))
-        self.assertTrue(wait_gone(word))   # its pipe has no reader any more; a gate that waited for it would never come here
+        self.assertTrue(wait_gone(word))  # its pipe has no reader any more: a gate that waited for it would never come here
 
     def test_a_log_that_takes_no_more_fails_the_step(self):
         if not os.path.exists("/dev/full"):
@@ -1325,7 +1319,7 @@ class NoneRunner(StepBase):
         r = self.step("(sleep 4102.5 </dev/null >/dev/null 2>&1 &)", none)                      # double fork, same session
         self.assertEqual(r["reason"], "left-processes")
         self.assertTrue(wait_gone("sleep 4102.5"))
-        r = self.step("set -m; sleep 4103.5 </dev/null >/dev/null 2>&1 & exit 4", none)        # another process group; exit decides the reason
+        r = self.step("set -m; sleep 4103.5 </dev/null >/dev/null 2>&1 & exit 4", none)  # another process group; exit decides the reason
         self.assertEqual((r["reason"], r["exit"], r["left"]), ("exit", 4, True))
         self.assertTrue(wait_gone("sleep 4103.5"))
 
@@ -1346,8 +1340,7 @@ class NoneRunner(StepBase):
 
 
 def runtime_dir():
-    """The caller's runtime directory when it is set to a writable directory, else "". The live tests that need it make a directory of their
-    own in it and remove it at the end: a step must not reach a socket there."""
+    """The caller's runtime directory when it is set to a writable directory, else ""."""
     # hermetic: allow lock (read only here; the tests make their own directory under it and remove it)
     d = os.environ.get("XDG_RUNTIME_DIR") or ""
     return d if d and os.path.isdir(d) and os.access(d, os.W_OK | os.X_OK) else ""
@@ -1378,7 +1371,7 @@ class Live(StepBase):
         r = self.step("kill -9 $$")
         self.assertEqual((r["reason"], r["exit"]), ("exit", 137))
 
-    def test_a_file_in_home_is_unreadable(self):                                                  # Z01, Z02
+    def test_a_file_in_home_is_unreadable(self):
         r = self.step('cat "%s"' % self.secret)
         self.assertEqual(r["reason"], "exit")
         self.assertNotIn("the-secret-content", self.logtext)
@@ -1386,17 +1379,17 @@ class Live(StepBase):
                       % (self.secret, os.environ["HOME"], os.environ["HOME"]))
         self.assertEqual(r["reason"], None, self.logtext)
 
-    def test_no_capability_and_no_new_privs(self):                                                # Z23
+    def test_no_capability_and_no_new_privs(self):
         r = self.step('grep -q "^NoNewPrivs:[[:space:]]*1$" /proc/self/status && '
                       'for c in CapInh CapPrm CapEff CapBnd CapAmb; do grep -q "^$c:[[:space:]]*0*$" /proc/self/status || exit 1; done')
         self.assertEqual(r["reason"], None, self.logtext)
 
-    def test_own_ids_only(self):                                                                  # Z21
+    def test_own_ids_only(self):
         r = self.step('test "$(id -u)" = %d && test "$(id -g)" = %d && test "$(wc -l < /proc/self/uid_map)" -eq 1 && grep -q deny /proc/self/setgroups '
                       '&& test "$(tr -s " " < /proc/self/uid_map | sed "s/^ //")" = "%d %d 1"' % (os.getuid(), os.getgid(), os.getuid(), os.getuid()))
         self.assertEqual(r["reason"], None, self.logtext)
 
-    def test_mount_and_chown_fail_and_no_nested_user_namespace(self):                             # Z22, with what Linux gives for chown
+    def test_mount_and_chown_fail_and_no_nested_user_namespace(self):
         code = ("import ctypes, errno, os\nlibc = ctypes.CDLL(None, use_errno=True)\nos.mkdir(os.environ['TMPDIR'] + '/m')\n"
                 "r = libc.mount(b'tmpfs', (os.environ['TMPDIR'] + '/m').encode(), b'tmpfs', 0, None)\n"
                 "assert r != 0 and ctypes.get_errno() == errno.EPERM, ('mount', r, ctypes.get_errno())\n"
@@ -1409,7 +1402,7 @@ class Live(StepBase):
         r = self.step('python3 "$GATE_PINS/perm.py"')
         self.assertEqual(r["reason"], None, self.logtext)
 
-    def test_setsid_and_double_fork_escapes_are_left_processes(self):                             # Z11, Z12
+    def test_setsid_and_double_fork_escapes_are_left_processes(self):
         for cmd, marker in (("setsid -f sleep 4201.5 </dev/null >/dev/null 2>&1", "sleep 4201.5"),
                             ("(sleep 4202.5 </dev/null >/dev/null 2>&1 &)", "sleep 4202.5"),
                             ("setsid sh -c '(sleep 4203.5 </dev/null >/dev/null 2>&1 &)'", "sleep 4203.5")):
@@ -1448,7 +1441,7 @@ class Live(StepBase):
         for name, code in (
                 ("stopped", "os.write(w, b'x')\nos.kill(os.getpid(), signal.SIGSTOP)\n"),
                 ("forks", "os.write(w, b'x')\nwhile True:\n    if os.fork():\n        os._exit(0)\n"),
-                # A clone that sends its parent no signal at its end; the raw system call, as fork() always asks for SIGCHLD.
+                # a clone that sends its parent no signal at its end; the raw system call, as fork() always asks for SIGCHLD
                 ("no signal", "if libc.syscall(%d, 0, 0, 0, 0, 0):\n    os._exit(0)\nos.write(w, b'x')\ntime.sleep(4206.5)\n" % clone),
                 ("zombies", "for _ in range(50):\n    os.fork() or os._exit(0)\nos.write(w, b'x')\ntime.sleep(4207.5)\n"),
                 ("leader gone", "threading.Thread(target=lambda: (time.sleep(0.2), os.write(w, b'x'), time.sleep(4208.5))).start()\n"
@@ -1462,12 +1455,12 @@ class Live(StepBase):
 
     def test_an_orphan_that_ended_is_gone_while_the_step_runs(self):
         self.assertEqual(self.step(ENDED_ORPHAN), {"reason": None, "exit": 0, "left": False, "detail": ""})
-        r = self.step(ENDED_ORPHAN + "(sleep 4205.5 </dev/null >/dev/null 2>&1 &)")                # one that still runs is left behind as before
+        r = self.step(ENDED_ORPHAN + "(sleep 4205.5 </dev/null >/dev/null 2>&1 &)")  # one that still runs is left behind
         self.assertEqual((r["reason"], r["exit"], r["left"]), ("left-processes", 0, True))
         self.assertFalse(alive("sleep 4205.5"))
 
     def test_a_traced_main_process_that_a_signal_stops_is_a_failure_with_that_signal(self):
-        # A step inherits what the caller of the suite does with the signal, and a blocked one stops nothing.
+        # a step inherits what the caller of the suite does with the signal, and a blocked one stops nothing
         r = self.step("exec python3 -c 'import ctypes, os, signal; signal.signal(10, signal.SIG_DFL); signal.pthread_sigmask(signal.SIG_UNBLOCK, {10}); "
                       "ctypes.CDLL(None).ptrace(0, 0, 0, 0); os.kill(os.getpid(), 10)'")
         self.assertEqual(r["exit"], 138)
@@ -1479,7 +1472,7 @@ class Live(StepBase):
                 r = self.step(MANY_ORPHANS + end)
                 self.assertEqual((r["reason"], r["exit"]), ("exit", code))
 
-    def test_loopback_is_up_and_a_host_listener_is_unreachable(self):                             # Z13, Z14
+    def test_loopback_is_up_and_a_host_listener_is_unreachable(self):
         srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         srv.bind(("127.0.0.1", 0))
         srv.listen(1)
@@ -1501,7 +1494,7 @@ class Live(StepBase):
         with self.assertRaises(BlockingIOError):
             srv.accept()
 
-    def test_host_network_is_no_choice(self):                                                     # Z15
+    def test_host_network_is_no_choice(self):
         """A profile asking for the host network is refused; a profile object that bypassed the parser still gets loopback only."""
         with self.assertRaises(G.Refused):
             G.parse_profile(prof(network="host", unshare=("pid",)))
@@ -1543,7 +1536,7 @@ class Live(StepBase):
         with self.assertRaises(BlockingIOError):
             srv.accept()
 
-    def test_a_unix_socket_under_run_is_unreachable(self):                                        # group Z
+    def test_a_unix_socket_under_run_is_unreachable(self):
         xdg = runtime_dir()
         where = None
         if os.path.isdir(RUN):
@@ -1561,7 +1554,7 @@ class Live(StepBase):
         path = os.path.join(d, "s")
         self.unix_unreachable(path, self.unix_listener(path))
 
-    def test_a_unix_socket_under_xdg_runtime_dir_is_unreachable(self):                            # group Z
+    def test_a_unix_socket_under_xdg_runtime_dir_is_unreachable(self):
         xdg = runtime_dir()
         if not xdg:
             self.skipTest("the caller's runtime directory is not set to a writable directory here")
@@ -1570,14 +1563,13 @@ class Live(StepBase):
         path = os.path.join(d, "s")
         self.unix_unreachable(path, self.unix_listener(path))
 
-    def test_an_abstract_unix_socket_of_the_host_is_unreachable(self):                            # group Z
+    def test_an_abstract_unix_socket_of_the_host_is_unreachable(self):
         name = ("\0qargi-gate-test-%d-%s" % (os.getpid(), os.urandom(6).hex())).encode()
         self.unix_unreachable(name, self.unix_listener(name))
 
-    def test_an_expose_path_is_visible_read_only(self):                                           # group Z
+    def test_an_expose_path_is_visible_read_only(self):
         """A directory named in expose, with a file and a listening unix socket in it, is seen read-only through the tmpfs over its root; a
-        directory beside it is not. Made under the test directory when that lies under an expose root (TMPDIR in the shared temporary
-        directory), else under the caller's runtime directory."""
+        directory beside it is not."""
         xdg = runtime_dir()
         roots = [os.path.realpath(r) for r in (RUN, VAR_RUN, TMP) if os.path.isdir(r)]
         if any(G.inside(self.d, r) for r in roots):
@@ -1613,7 +1605,7 @@ class Live(StepBase):
         srv.settimeout(5)
         srv.accept()[0].close()                                                                    # the step's connection, through the read-only bind
 
-    def test_the_clone_git_is_read_only_the_repository_hidden_its_objects_readable(self):         # Z07, Z08
+    def test_the_clone_git_is_read_only_the_repository_hidden_its_objects_readable(self):
         self.assertEqual(self.step("git config --local x.y 1")["reason"], "exit")
         self.assertEqual(self.step("git update-ref refs/heads/evil HEAD")["reason"], "exit")
         r = self.step('echo new > tracked.txt && test "$(cat tracked.txt)" = new && '
@@ -1621,13 +1613,11 @@ class Live(StepBase):
                       % (self.repo, self.repo, self.commit))
         self.assertEqual(r["reason"], None, self.logtext)
 
-    def test_protected_and_shared_areas_are_hidden_private_ones_are_bound(self):                  # Z06, Z10, Z17
+    def test_protected_and_shared_areas_are_hidden_private_ones_are_bound(self):
         outside = os.path.join(self.d, "beside.txt")
         with open(outside, "w") as f:
             f.write("x\n")
-        # A file beside the scratch, in the test's temporary directory and in no protected path: hidden when that directory lies in a shared
-        # area (/tmp, /var/tmp, /dev/shm: how the suite runs), visible otherwise. The private HOME, TMPDIR and clone below the same area are
-        # bound back after the hiding tmpfs, so they stay writable wherever TMPDIR is (the area holds their mount points, so it is not empty).
+        # hidden when the test's temporary directory lies in a shared area (/tmp, /var/tmp, /dev/shm), visible otherwise
         fd, shared = tempfile.mkstemp(prefix="shared.", dir=os.path.dirname(self.d))
         os.close(fd)
         self.addCleanup(os.remove, shared)
@@ -1642,14 +1632,14 @@ class Live(StepBase):
         self.assertTrue(os.path.isfile(os.path.join(self.priv, "tmp", "t")))
         self.assertFalse(os.path.exists(os.path.join(self.pins, "w")))
 
-    def test_the_environment_is_the_allowlist(self):                                              # Z19, Z20
+    def test_the_environment_is_the_allowlist(self):
         p = G.parse_profile(prof(passed=["Y", "Z"], sets=[("LANG", "C"), ("X", "1")]))
         r = self.step('test "$X" = 1 && test "$Y" = 3 && test -z "${Z+x}" && test "$LANG" = C && test -z "${SECRET_VAR+x}" && echo "PATH=$PATH"',
                       profile=p, caller={"PATH": SYS_PATH, "X": "2", "Y": "3", "SECRET_VAR": "s"})
         self.assertEqual(r["reason"], None, self.logtext)
         self.assertIn("PATH=%s" % SYS_PATH, self.logtext)
 
-    def test_ro_and_overlay_binds(self):                                                          # Z04, Z05
+    def test_ro_and_overlay_binds(self):
         cache = os.path.join(self.d, "cache")
         os.makedirs(cache)
         with open(os.path.join(cache, "old"), "w") as f:
@@ -1668,7 +1658,7 @@ class Live(StepBase):
             self.assertEqual(f.read(), "old\n")
         self.assertFalse(os.path.exists(os.path.join(self.priv, "overlay")))
 
-    def test_a_bind_gone_after_the_check_is_no_containment(self):                                 # Z24, without the timing
+    def test_a_bind_gone_after_the_check_is_no_containment(self):
         gone = os.path.join(self.d, "gone")
         os.makedirs(gone)
         p = G.parse_profile(prof(binds=[("ro", gone)]))
@@ -1678,7 +1668,7 @@ class Live(StepBase):
         self.assertEqual((r["reason"], r["exit"]), ("no-containment", None), r)
 
     def test_the_helper_refuses_a_view_it_cannot_prove(self):
-        """The helper's own checks have teeth: an expectation the sandbox does not meet is no-containment, and the step never runs."""
+        """An expectation the sandbox does not meet is no-containment, and the step never runs."""
         real = G.expect
         marker = os.path.join(self.priv, "home", "ran")
         for key, bad, said in (("writable", [], "read-write"), ("tmpfs", ["/usr"], "not hidden"), ("uid", os.getuid() + 1, "ids"),
@@ -1717,7 +1707,7 @@ class Live(StepBase):
         q, area, real, marker = TMP + "/q", os.path.realpath(TMP), G.view_base, os.path.join(self.priv, "home", "ran")
         low, cover = ["--tmpfs", q], ["--tmpfs", q, "--remount-ro", q]
         said = " (tmpfs) is mounted read-write and is not a writable part of the view"
-        # under: mounts made before the view's own /proc and the tmpfs of the hidden areas, which then lie over them.
+        # under: mounts made before the view's own /proc and the tmpfs of the hidden areas, which then lie over them
         for under, over, refused in (
                 (["--tmpfs", area, "--tmpfs", area + "/low"], [], None), (["--tmpfs", "/proc/tty"], [], None),
                 ([], low, q + said), ([], low + cover, q + said),                                     # a cover that is not one of the view's hidden areas
@@ -1725,7 +1715,7 @@ class Live(StepBase):
                 ([], low + ["--tmpfs", q + "2"], q + said + "; the same holds for " + q + "2 (tmpfs)")):
             def base(v, p, under=under, over=over):
                 argv = real(v, p)
-                return argv[:3] + under + argv[3:] + over                                         # the first three bind /
+                return argv[:3] + under + argv[3:] + over  # the first three bind /
 
             with self.subTest(" ".join(under + over)), mock.patch.object(G, "view_base", base):
                 r = self.step('touch "%s"' % marker)
@@ -1830,7 +1820,7 @@ print('terminal ok')
                       % (os.getuid(), os.getgid(), self.secret), profile=p)
         self.assertEqual(r["reason"], None, self.logtext)
 
-    def test_the_sandbox_dies_with_the_gate(self):                                                # Z16
+    def test_the_sandbox_dies_with_the_gate(self):
         script = os.path.join(self.d, "gate.py")
         with open(script, "w") as f:
             f.write("import sys, os\nsys.path.insert(0, %r)\nimport gate_sandbox as G\np = G.parse_profile(G.DEFAULT_BYTES)\n"

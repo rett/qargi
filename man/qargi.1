@@ -7,9 +7,11 @@ qargi \- A gathering place for agent work: dispatch, review, remember
 [\fIverb\fR] [\fIarguments\fR]
 .br
 .B qargi help
-[\fIcommand\fR|\fItopic\fR]
+[\fBall\fR|\fIcommand\fR|\fItopic\fR]
 .SH DESCRIPTION
-qargi dispatches one\-off, task\-scoped development tasks to agents and takes the work back as reviewable patches. An agent is a member on this machine (local, the default) or a cloud agent (only when you ask for it in that request). Members are instructed to work in their own clone and return patches without pushing. Lead push grants are separate (qargi help push). A team adds a lead that coordinates members for build, write and review on one task. User installations default to ~/.qargi for configuration and state. Paths are configurable, and development mode uses checkout\-local .qargi (qargi help dev). Inside a project's repository you can leave out its name.
+You describe one development task and the check that says when it is done. An agent works on it in its own copy of your repository and returns its changes as patches. You look at them, run your checks, and merge what passes. Such an agent is called a member when it runs on this computer; one in the cloud is used only when you ask for it. Members are instructed not to push. qargi keeps its settings and records in ~/.qargi, and inside your repository you can leave out the project's name. qargi help concepts explains the words, qargi help push says who may push, and qargi help dev how to run a checkout of qargi itself.
+.PP
+qargi help shows the core commands: try, setup, project, agent, local, review, gate, feature, release and help. Every other command is an extra: it works the same way, and qargi help all lists it.
 .PP
 Every command takes \fB\-\-help\fR. Request, plan and approval requirements are command\-specific. See each command's help and qargi help approvals.
 .SH GLOBAL OPTIONS
@@ -5105,7 +5107,7 @@ print the record as it was stored, with "state": "valid", as one JSON object.
 .B qargi watch
 Wait for a cloud session to stop; prints one line when it does.
 .PP
-Run it in the background. The line is QARGI WATCH <sid> idle|terminated|budget_reached|budget_tight|timeout|auth|error. budget_tight ends it early, with the cost and the ceiling in cents, so you can raise the ceiling (qargi instances budget NAME CENTS \-\-session SID) and watch again.
+Run it in the background. The line is QARGI WATCH <sid> idle|terminated|budget_reached|budget_tight|timeout|auth. budget_tight ends it early, with the cost and the ceiling in cents, so you can raise the ceiling (qargi instances budget NAME CENTS \-\-session SID) and watch again.
 .RS
 .nf
 qargi watch SID [MAX_SECONDS]
@@ -6714,10 +6716,10 @@ your go\-ahead for exactly that plan, in your words.
 .B qargi help
 Show help.
 .PP
-qargi help shows the commands; qargi help COMMAND the verbs and options of one; qargi help TOPIC explains an idea, and qargi help TOPIC SUBTOPIC one part of it that the topic lists (qargi help guard barriers). Every command also takes \-\-help.
+qargi help shows the commands to start with; qargi help all every command, the extras included; qargi help COMMAND the verbs and options of one; qargi help TOPIC explains an idea, and qargi help TOPIC SUBTOPIC one part of it that the topic lists (qargi help guard barriers). Every command also takes \-\-help.
 .RS
 .nf
-qargi help [COMMAND|TOPIC]
+qargi help [all|COMMAND|TOPIC]
 .fi
 .RE
 .RS

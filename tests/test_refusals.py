@@ -1,15 +1,13 @@
 #!/usr/bin/env python3
-"""The catalogue of refusals (lib/refusals.json) and lib/refusal.py: the schema and its lint, the renderer (the contract line, the human lines, a
-digest for what a lead chose, a list as three and +N, `notice`), the codes a source file raises against the catalogue, the seat codes against the
-contract page (skipped, with a line saying so, when the page is absent), the generated page and the ratchet of unclassified `die` calls.
-Offline; a scratch home; no project. Run: python3 tests/test_refusals.py"""
-import hermetic  # noqa: F401  (first: scrubs the caller's environment)
+"""The catalogue of refusals (lib/refusals.json) and lib/refusal.py: the schema and its lint, the renderer, the codes a source file uses, the
+generated page, the plan tokens and their record."""
+import hermetic  # first: scrubs the caller's environment
 import hashlib, json, os, re, shutil, subprocess, sys, tempfile, time, unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LIB = os.path.join(ROOT, "lib")
 sys.path.insert(0, LIB)
-import refusal as R  # noqa: E402
+import refusal as R
 
 PY = [sys.executable, "-B", "-I"]
 
@@ -76,8 +74,7 @@ class TheCatalogue(unittest.TestCase):
             self.assertIn(c, codes)
         self.assertTrue(any(e["class"] in R.SEAT_CLASSES for e in codes.values()))
 
-    # The codes of the capability, research, import, library, run draft and checkout rules, by class: catalogued before the verbs that raise
-    # them, so each of those verbs raises a code that is already here. None starts with the reserved pack- and none exits 3 (only marshal-remote does).
+    # catalogued before the verbs that raise them, by class
     CAPABILITY_RULES = {
         "capability": ("capability-unknown", "capability-state", "capability-action", "capability-not-met"),
         "research": ("research-online-needed", "research-host-not-listed", "research-address-refused", "research-budget", "research-source-unreachable",
@@ -126,7 +123,7 @@ class TheCatalogue(unittest.TestCase):
                 self.assertEqual((e["class"], e["exit"], e["status"]), ("lead-state", 1, "live"))
                 self.assertIn('refusal.refuse("%s"' % code, src, "lib/lead_state.py raises it")
                 self.assertEqual(e["fields"].get("verb"), "verb")
-        # the conflict names the path it would not write over; the path is lead-chosen, so detail holds its digest and the message the path
+        # the path is lead-chosen, so detail holds its digest and the message the path
         text, rc = R.render(real(), "lead-state-conflict", [("verb", "lead state import"), ("path", "/seat/conf/projects/app.json")])
         self.assertEqual(rc, 1)
         self.assertIn("qargi: refused [lead-state-conflict] lead state import: /seat/conf/projects/app.json is there and differs", text)
@@ -157,7 +154,7 @@ class TheCatalogue(unittest.TestCase):
         self.assertEqual(verbs, {"project set", "project unset", "project init", "project new", "project attach"})
         with open(os.path.join(LIB, "project.sh"), encoding="utf-8") as f:
             self.assertIn("qargi: owner-answer-unapproved:", f.read(), "lib/project.sh prints the code the catalogue lists")
-        # the codes of the owner signatures (lib/owner_sig.py) are tested against the module in tests/test_owner_sig.py (class Catalogue)
+        # the codes of the owner signatures are tested against the module in tests/test_owner_sig.py (class Catalogue)
         self.assertTrue(any(c["class"] == "owner-signature" for c in real()["codes"].values()))
 
     def test_it_holds_the_project_id_codes_as_live_codes_that_say_what_the_id_is_for(self):
@@ -180,8 +177,7 @@ class TheCatalogue(unittest.TestCase):
             R.render(real(), "project-id-change", [("name", "acme"), ("why", "somewhere-else")])
 
     def test_it_holds_the_two_codes_of_a_push_request_as_planned_codes_of_rule_R107(self):
-        """lead-seat R107: a refused push request is push-refused (a door refusal, exit 1, a row of R70); one whose remote the relay could not
-        ask is push-remote-unreachable, exit 3, a refusal a retry may cure, in a class of its own so that the door's codes stay the rows of R70."""
+        """push-refused is a door refusal (exit 1); push-remote-unreachable is for a remote that the relay could not ask."""
         codes = real()["codes"]
         self.assertEqual({c: (codes[c]["class"], codes[c]["exit"], codes[c]["status"]) for c in ("push-refused", "push-remote-unreachable")},
                          {"push-refused": ("seat-door", 1, "planned"), "push-remote-unreachable": ("seat-push", 3, "planned")})
@@ -199,8 +195,7 @@ class TheCatalogue(unittest.TestCase):
         self.assertEqual(R.CLASS_EXITS["seat-push"], 3)
 
     def test_the_two_release_pr_codes_refuse_a_phase_outside_their_lists(self):
-        """The catalogue lists the phases of release-pr-identity and release-pr-checks as enums; a phase outside the list is a defect of the caller
-        (renderer and command line), never a refusal that names a phase no verb has. The state of the checks is a label, a form and no list."""
+        """A phase outside the catalogue's enum is a defect of the caller, never a refusal."""
         codes = real()["codes"]
         listed = {"release-pr-identity": ["before-push", "after-push", "plan", "apply", "resume", "final"],
                   "release-pr-checks": ["plan", "apply", "resume", "final"]}
@@ -250,7 +245,7 @@ class TheCatalogue(unittest.TestCase):
         self.assertEqual((relay[0], intake[0]), ("enum", "enum"))
         self.assertCountEqual(intake[1], ["null", "content-too-large", "content-invalid"])
         self.assertTrue(set(relay[1]).isdisjoint(intake[1]))
-        # Exercise the renderer with this planned entry in a private test catalogue.
+        # a planned entry is rendered from a private catalogue where it is live
         push["status"] = "live"
         for code, detail, check in (("seat-moved", "null", "seat"), ("intake-refused", "content-invalid", "seat"),
                                     ("intake-refused", "content-too-large", "seat"),
@@ -404,7 +399,7 @@ class Rendering(unittest.TestCase):
         text, rc = R.render(cat, "feature-runs-open", pairs)
         self.assertEqual(rc, 1)
         self.assertNotRegex(text, r"patches|verify|merge|discard|drop|close|clean|take .* in|review apply")
-        # No context field on this refusal. Both templates must give the rendered advice.
+        # without a context field both templates must give the rendered advice
         for who in ("lead", "host"):
             advice = R.fill(entry["next"][who], entry["fields"], dict(pairs), entry["fields"])
             self.assertIn("  next: " + advice + "\n", text)
@@ -477,9 +472,8 @@ class Rendering(unittest.TestCase):
 
 
 def sh(script, **env):
-    """Runs a bash script that has sourced lib/lib.sh, in the scratch home of the test and from the scratch temporary directory (never the
-    checkout, which may lie inside a member's run directory: a plan record is refused there, member-lead-verb); (status, standard output,
-    standard error)."""
+    """The scratch temporary directory is the working directory: the checkout may lie inside a member's run directory, where a plan record is
+    refused."""
     e = dict(os.environ, **env)
     r = subprocess.run(["bash", "-c", 'set -u; . "$1/lib.sh"; shift; ' + script, "bash", LIB], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                        universal_newlines=True, env=e, cwd=tempfile.gettempdir())
@@ -589,8 +583,7 @@ class TheShellHelpers(unittest.TestCase):
                     self.assertIn("updated PR #7", out)
 
     def test_hosted_ref_status_pairs(self):
-        # Exercise the pipeline with errexit enabled. A failed producer
-        # takes precedence, including SIGPIPE and simultaneous failures.
+        # errexit is on: a failed producer takes precedence, including SIGPIPE and simultaneous failures
         rc, out, err = self.release_helper('''
             ghq() { return "$producer"; }
             python3() { return "$decoder"; }
@@ -663,8 +656,7 @@ class TheShellHelpers(unittest.TestCase):
                     self.assertEqual((obj["code"], obj["detail"]), ("release-pr-identity", "phase=final"))
 
     def test_ci_api_and_decoder_errors_are_not_rejected_evidence(self):
-        # Every producer prints the same data even when it fails. A decoder
-        # may also fail after writing its full result.
+        # every producer prints the same data even when it fails; a decoder may also fail after writing its full result
         script = r'''
             verb=finish
             pr_find() { PR_STATE=found PR_WHY='' PR_NUM=1; }
@@ -780,7 +772,7 @@ class TheShellHelpers(unittest.TestCase):
                     # The local pass: none, a failed one, and one of another commit.
                     for record in ("", head + " fail", "b" * 40 + " pass"):
                         refused(run(phase, state, why=why, record=record), phase, state, "run qargi release verify 1.0.0")
-                    # A pass of the released head made on another host (the member `remote`) serves feature finish only.
+                    # a pass of the released head made on another host (the member `remote`) serves feature finish only
                     refused(run(phase, state, why=why, recfile=remote), phase, state,
                             f"the passing run of the whole suite at {head[:12]} was made on another host (qargi-b, by qargi feature verify --on), "
                             "and such a run serves feature finish only, never a release: run the whole suite on this host (qargi release verify 1.0.0)")
@@ -792,7 +784,7 @@ class TheShellHelpers(unittest.TestCase):
                         refused(run(phase, state, why=why, seen="pass"), phase, state, "in another state (pass)")
                     refused(run(phase, state, why=why, tree="tree-of-master"), phase, state, "the merge into master has another tree")
                     self.assertEqual(run(phase, state, why=why, tree="tree-of-head")[0], 0)
-        # A release may drop workflow files of master, and says so: a line for each, and in the reason that the token and the audit line carry.
+        # a release may drop workflow files of master, and says so in the reason that the token and the audit line carry
         w = ".github/workflows/"
         master, files = f"{w}README.md\n{w}ci.yml\n{w}kept.yaml\n{w}lint.YAML", f"{w}kept.yaml\n{w}new.yml"
         lines = [f"warning: master has the workflow {w}{name}, and the released head {head[:12]} does not" for name in ("ci.yml", "lint.YAML")]
@@ -807,7 +799,7 @@ class TheShellHelpers(unittest.TestCase):
                     self.assertIn(f"for={line}\n", out)
                     if phase != "plan":
                         self.assertIn(f"(reason: {line}; whole suite passed at {head})", out)
-                        # Words given before the release lacked the files do not cover it.
+                        # words given before the release lacked the files do not cover it
                         rc, out, err = run(phase, state, why=why, master=master, files=files)
                         self.assertEqual((rc, contract(err)["code"]), (1, "release-pr-checks"), out)
             with self.subTest(phase=phase, state="pass", gone=True):
@@ -899,7 +891,7 @@ class TheShellHelpers(unittest.TestCase):
         git("add", "-A")
         git("commit", "-q", "--no-gpg-sign", "-m", "a link to a directory")
         linked = git("rev-parse", "HEAD")
-        # The commit that is released decides, never one that a replace ref puts in its place.
+        # the commit that is released decides, never one that a replace ref puts in its place
         git("replace", workflow, bare)
 
         def state(head, body, status="0", api="0", decoder="", op="outside", checks=2, results=(), combined="0"):
@@ -932,7 +924,7 @@ class TheShellHelpers(unittest.TestCase):
         for code in ("1", "2", "127"):
             self.assertEqual(state(bare, one, decoder=code), "rejected", "a decoder that fails is no pass")
             self.assertEqual(state(bare, one, decoder=code, op="combined"), "rejected" if code == "1" else "unreadable", "nor is one of the combined state")
-        # The list has one passed row for a name, and the combined state counts another check of that name.
+        # the list has one passed row for a name, and the combined state counts another check of that name
         for hidden, want in (("FAILURE", "failing"), ("IN_PROGRESS", "pending"), ("SKIPPED", "rejected")):
             with self.subTest(hidden=hidden):
                 self.assertEqual(state(bare, one, results=("SUCCESS", hidden)), want)
@@ -1030,9 +1022,9 @@ class TheShellHelpers(unittest.TestCase):
         git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
             "commit", "-q", "--no-gpg-sign", "--allow-empty", "-m", "fixture")
         head = git("rev-parse", "HEAD")
-        git("branch", "master")   # checks_decide compares its workflow files with the head's
+        git("branch", "master")  # checks_decide compares its workflow files with the head's
         ref = "refs/heads/release/1.0.0"
-        # Revision lookup can fall back to this tag when the branch is missing.
+        # revision lookup can fall back to this tag when the branch is missing
         git("update-ref", "refs/tags/" + ref, head)
         script = '''
             verb=finish IGNORE_CHECKS=override h=$HEAD_OID
@@ -1104,8 +1096,7 @@ class TheShellHelpers(unittest.TestCase):
         self.assertNotIn("qargi-refusal/1 ", err)
 
     def test_a_failed_second_lookup_after_the_push_is_a_plain_error_that_says_what_was_pushed(self):
-        # pr_after_push looks the pull request up again once the branch is on origin. A lookup that fails then is no refusal of the catalogue
-        # (no contract line, exit 1): the push happened, and the line says so and what to do about the pull request.
+        # pr_after_push looks the pull request up again: a lookup that fails then is no refusal of the catalogue, since the push happened
         script = '''
             verb=push VER=1.0.0 HOTFIX='' CUT='' GH=${GHPATH:-true} PR_STATE=nopr PR_TARGET="$PR_REPO $PR_BASE $BR"
             pr_target() { :; }
@@ -1126,8 +1117,7 @@ class TheShellHelpers(unittest.TestCase):
                 self.assertNotIn("qargi-refusal/1 ", err)
 
     def test_a_pull_request_that_changed_during_the_finish_says_nothing_was_pushed_and_never_the_owners_words(self):
-        # The owner's words (--approved) are what the plan was approved in, kept in the record of the finish. A refusal of the finish names the phase and
-        # the evidence, not the words, in the contract line and in the human lines. (--ignore-checks has its own text, which an override echoes.)
+        # a refusal of the finish names the phase and the evidence, never the owner's words
         words = "the owner approved this in these words 7f3a"
         script = '''
             verb=finish IGNORE_CHECKS='' PR_SCOPE=confirmed APPROVED=$WORDS
@@ -1316,7 +1306,7 @@ def stored(token):
 class ThePlanBasis(unittest.TestCase):
     PLAN = "head abc\nbase def\nfiles a b\n"
 
-    WHO = ' --verb "feature finish" --target acme:demo'     # what a call site says: the verb and the project and object it acts on
+    WHO = ' --verb "feature finish" --target acme:demo'  # what a call site says: the verb and the project and object it acts on
 
     def token(self, text, labels=None, **env):
         """plan_token (with --basis LABELS when given) on the text: (status, token, standard error)."""
@@ -1383,7 +1373,7 @@ class ThePlanBasis(unittest.TestCase):
         self.addCleanup(shutil.rmtree, d, True)
         state = os.path.join(d, "state")
         os.makedirs(state)
-        with open(os.path.join(state, "plans"), "w") as f:      # a regular file where the directory of the plans belongs
+        with open(os.path.join(state, "plans"), "w") as f:  # a regular file where the directory of the plans belongs
             f.write("in the way\n")
         rc, tok, err = self.token(self.PLAN, "head base files", QARGI_STATE=state, QARGI_CONF=os.path.join(d, "conf"))
         self.assertEqual(rc, 0, err)
@@ -1421,7 +1411,7 @@ class ThePlanBasis(unittest.TestCase):
         self.assertTrue(os.path.exists(other), "only plan files are pruned")
 
     def test_a_state_directory_with_pattern_characters_prunes_its_plans_as_well(self):
-        # glob.glob(os.path.join(plans, "*.json")) took the "[sq]*odd" of the state path for a pattern and pruned nothing
+        # "[sq]*odd" in the state path is a name, not a pattern
         state = os.path.join(tempfile.mkdtemp(prefix="refstate."), "[sq]*odd")
         self.addCleanup(shutil.rmtree, os.path.dirname(state), True)
         plans = os.path.join(state, "plans")
@@ -1466,7 +1456,7 @@ class TheDryStops(unittest.TestCase):
         self.file = os.path.join(self.dir, "data.json")
         with open(self.file, "w") as f:
             f.write('{"n":1}\n')
-        self.run_sh("true")             # the first load makes the state and the configuration: what a dry run must not add is what comes after
+        self.run_sh("true")  # the first load makes the state and the configuration: what a dry run must not add is what comes after
 
     def run_sh(self, script, **env):
         return sh(script, QARGI_STATE=self.state, QARGI_CONF=os.path.join(self.dir, "conf"), DATA=self.file, **env)

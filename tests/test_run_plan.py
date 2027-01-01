@@ -1,8 +1,6 @@
 #!/usr/bin/env python3
-"""The run plan checker (lib/run_plan.py): the format of a plan, every finding code, the order of the nodes in waves, the overlap of scopes, the
-documents against their registry files, the exit statuses, and the guarantees (no state, no recursion, the same bytes give the same report).
-The fixture plans are in tests/fixtures/run-plan/. Run: python3 tests/test_run_plan.py"""
-import hermetic  # noqa: F401  (first: scrubs the caller's environment)
+"""The run plan checker (lib/run_plan.py); fixtures in tests/fixtures/run-plan/. Run: python3 tests/test_run_plan.py"""
+import hermetic  # first: scrubs the caller's environment
 import ast
 import copy
 import itertools
@@ -21,10 +19,10 @@ LIB = os.path.join(ROOT, "lib")
 SCRIPT = os.path.join(LIB, "run_plan.py")
 BIN = os.path.join(ROOT, "bin", "qargi")
 sys.path.insert(0, LIB)
-import done_words as D  # noqa: E402
-import jsonkind as K  # noqa: E402
-import run_plan as RP  # noqa: E402
-import scope_match as SM  # noqa: E402
+import done_words as D
+import jsonkind as K
+import run_plan as RP
+import scope_match as SM
 
 
 def slurp(path, mode="rb"):
@@ -103,7 +101,7 @@ class Valid(unittest.TestCase):
             with self.subTest(name=name):
                 with open(os.path.join(FIX, name), "rb") as f:
                     found = K.validate(K.registry_path("qargi-run-plan"), f.read())
-                # the checker refuses more than the shape says (an unknown key, a role): a valid plan is never a finding of the shape
+                # the checker refuses more than the shape says: a valid plan is never a shape finding
                 if name.startswith("valid-"):
                     self.assertEqual([x.line() for x in found], [])
 
@@ -273,7 +271,6 @@ class Overlap(unittest.TestCase):
         self.assertTrue(RP.check_bytes(dump(direct))["valid"])
         long = make(node("a", scope=["lib/"]), node("b", scope=["docs"], after=["a"]), node("c", scope=["tests"], after=["b"]), node("d", scope=["lib/x.py"], after=["c"]))
         self.assertTrue(RP.check_bytes(dump(long))["valid"])
-        # a node that is a sibling of the chain is not ordered with it
         side = make(node("a", scope=["lib/"]), node("b", scope=["docs"], after=["a"]), node("s", scope=["lib/y.py"]))
         self.assertEqual(finding(RP.check_bytes(dump(side)), "scope-overlap-unordered")["nodes"], ["a", "s"])
 
@@ -298,12 +295,11 @@ class Overlap(unittest.TestCase):
         yes = [("lib", "lib/a.py"), ("lib/a.py", "lib/a.py"), ("lib/*.py", "lib/a.py"), ("lib/a*.py", "lib/*b.py"), ("**", "x/y"), ("docs/**/*.md", "docs/ref/a.md"),
                ("docs/**/*.md", "docs/a.md"), ("tests/**", "tests"), (".", "lib/a.py"), ("./lib/", "lib/a.py"), ("a/*/c", "a/b/c"), ("lib/[ab].py", "lib/a.py"),
                ("lib/a.py/", "lib/a.py/x"), ("a/b", "a"), ("*/x", "y/x"), ("*", "lib"), ("**/*.py", "lib/x.sh"), ("lib/a?c.py", "lib/a*.py"),
-               # the matcher of review check reads a glob over the whole path: a `*`, a `?` and a negated class match a `/` as well
+               # review check's matcher: `*`, `?` and a negated class match `/` too
                ("lib/*.py", "lib/sub/a.py"), ("lib/*.py", "lib/sub"), ("lib/*.py", "lib/sub/*.py"), ("lib/*.py", "lib/*/deep/a*.py"), ("lib/*.py", "lib/x.sh/y.py"), ("a/*/c", "a/b/d"),
                ("lib/*.py", "lib/run.sh"), ("lib?a.py", "lib/a.py"), ("lib[!x]a.py", "lib/a.py"), ("*.md", "docs/ref/a.md"), ("lib/{a}.py", "lib/{a}.py"), ("lib/[^a].py", "lib/a.py")]
         no = [("lib/a.py", "lib/b.py"), ("lib/*.py", "lib/*.sh"), ("lib", "docs"), ("lib/[ab].py", "lib/c.py"), ("lib/[!a].py", "lib/a.py"), ("docs/**/*.md", "tests/x.md"),
               ("x*", "y*"), ("lib/a?.py", "lib/b?.py"), ("a/b/c", "a/b/d/e"), ("lib/x", "lib/xy"), ("*.py", "*.sh"), ("a*", "b*/x"), ("lib/*.py", "lib/sub/*.sh"),
-              # what the matcher has no special meaning for is decided as it decides it
               ("lib/{a}.py", "lib/c.py"), ("lib/\\*.py", "lib/x.py"), ("lib/[!a].py", "lib/{x}.py"), ("lib/[^a].py", "lib/b.py"), ("lib/[[:alpha:]].py", "lib/b.py")]
         for a, b in yes:
             with self.subTest(a=a, b=b):
@@ -329,7 +325,7 @@ class Overlap(unittest.TestCase):
         self.assertTrue(plan_of("lib/*.py", "lib/sub/*.sh")["valid"])
 
     def test_the_plan_never_calls_two_entries_disjoint_that_the_matcher_lets_meet(self):
-        # every entry of up to three parts against every path of up to six characters: the answer is the matcher's, both ways
+        # exhaustive over short entries and paths: the answer is the matcher's both ways
         parts = ("a", "b", "/", "*", "?", "[ab]")
         entries = ["".join(p) for n in (1, 2, 3) for p in itertools.product(parts, repeat=n)]
         entries = [e for e in entries if not e.startswith("/") and not e.endswith("/") and "//" not in e]
@@ -384,7 +380,7 @@ class Done(unittest.TestCase):
 
     def test_the_scanner_is_the_one_of_the_prepare_check(self):
         self.assertEqual(D.command_words("FOO=1 a b && c | d; (e)"), ["a", "c", "d", "e"])
-        self.assertEqual(D.command_words("f() { g; }; f"), ["}"])        # the name the line defines is no command word; the closing brace is a keyword
+        self.assertEqual(D.command_words("f() { g; }; f"), ["}"])        # the defined name is no command word; the closing brace is a keyword
         self.assertEqual(D.command_words("case x in a) b;; esac"), ["case"])
         self.assertEqual(D.command_words("echo 'a b' \"c d\" `e` 2>/dev/null"), ["echo"])
         self.assertEqual(D.command_words("cmd1; (cmd2; cmd3)"), ["cmd1", "cmd2", "cmd3"])
@@ -456,7 +452,6 @@ class Documents(unittest.TestCase):
                 self.assertEqual((code, err), (rc, ""))
                 self.assertEqual([x.line() for x in K.validate(K.registry_path(RP.CHECK_KIND), out)], [])
                 self.assertEqual(json.loads(out)["valid"], rc == 0)
-        # a plan that breaks the shape of the kind is a plan with findings, not a defect
         code, out, err = run("plan", "check", "--json", os.path.join(FIX, "unknown-key.json"))
         self.assertEqual(code, 1)
         self.assertEqual(json.loads(out)["valid"], False)
@@ -484,7 +479,7 @@ class Documents(unittest.TestCase):
     def test_every_code_the_checker_raises_is_listed_in_the_registry_file_and_has_a_case(self):
         reg = json.loads(slurp(K.registry_path(RP.CHECK_KIND)))
         listed = reg["document"]["$defs"]["finding"]["properties"]["code"]["description"]
-        raised = {"invalid-json", "duplicate-json-key"}                 # of lib/backlog_graph.py's JSON reader
+        raised = {"invalid-json", "duplicate-json-key"}
         for call in ast.walk(ast.parse(slurp(SCRIPT, "r"))):
             if isinstance(call, ast.Call):
                 name = getattr(call.func, "attr", getattr(call.func, "id", ""))
@@ -494,7 +489,7 @@ class Documents(unittest.TestCase):
         self.assertGreaterEqual(len(raised), 20)
         for code in sorted(raised):
             self.assertIn(code, listed)
-        for word in re.findall(r"[a-z]+(?:-[a-z]+)+", listed.split(":", 1)[1].split(".")[0]):     # and no word of the list is a code that is not raised
+        for word in re.findall(r"[a-z]+(?:-[a-z]+)+", listed.split(":", 1)[1].split(".")[0]):
             self.assertIn(word, raised)
 
 
@@ -529,7 +524,7 @@ class Command(unittest.TestCase):
                 first, second = RP.check_bytes(raw(name[:-5])), RP.check_bytes(raw(name[:-5]))
                 self.assertEqual(RP.json_document(first), RP.json_document(second))
                 self.assertEqual(RP.text_report(first), RP.text_report(second))
-        for name in ("valid-waves", "overlap-glob"):                    # and the command, as a process of its own, twice
+        for name in ("valid-waves", "overlap-glob"):
             for extra in ((), ("--json",)):
                 with self.subTest(name=name, extra=extra):
                     args = ("plan", "check", os.path.join(FIX, name + ".json")) + extra

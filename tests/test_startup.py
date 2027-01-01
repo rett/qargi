@@ -12,7 +12,7 @@ its value at the merge base with origin/develop needs a `# raised: reason` comme
 Run: python3 tests/test_startup.py
      python3 tests/test_startup.py --dump BIN     the goldens as BIN (a bin/qargi) prints them, as JSON: regenerate the fixture
                                                   with the repository's own, or compare two checkouts"""
-import hermetic  # noqa: F401  (first: scrubs the caller's environment)
+import hermetic  # first: scrubs the caller's environment
 import copy, json, os, re, shutil, stat, subprocess, sys, tempfile, time, unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -21,14 +21,13 @@ LIB = os.path.join(ROOT, "lib")
 BUDGET = os.path.join(ROOT, "tests", "startup-budget.txt")
 GOLDENS = os.path.join(ROOT, "tests", "fixtures", "startup-goldens.json")
 RUNS = 20
-VERBS = ("agent for build", "marshal status --brief --no-fetch")      # the verbs with a ceiling in tests/startup-budget.txt besides role list and the guard
+VERBS = ("agent for build", "marshal status --brief --no-fetch")
 WS = "wrkspc_01QargiQargiQargi"
 sys.path.insert(0, LIB)
-import commands as C  # noqa: E402
-import help as H  # noqa: E402
+import commands as C
+import help as H
 
-# the goldens: (name, setup, env, argv); setup is none (no project), project (alpha, its repository a plain directory,
-# the current directory outside it), inside (the same, run inside that directory) or binding (alpha with a cloud binding)
+# goldens: (name, setup, env, argv); setup: none, project (run outside its repository), inside, or binding (a cloud binding)
 CASES = [
     ("unknown command", "none", {}, ["nosuch"]),
     ("unknown verb", "none", {}, ["role", "nosuchverb"]),
@@ -40,7 +39,6 @@ CASES = [
     ("bad cloud binding", "binding", {"ANTHROPIC_PROFILE": "other"}, ["project", "show", "alpha"]),
     ("qargi cloud is exempt from the binding", "binding", {"ANTHROPIC_PROFILE": "other"}, ["cloud", "show", "alpha"]),
 ]
-# the dispatcher's usage (exit 2, the overview on stderr): compared with what help.py show prints, as the overview changes with the table
 USAGE = [[], ["review", "frob"]]
 
 
@@ -52,7 +50,6 @@ def base_env():
 
 
 class Home:
-    """A fresh home with qargi's config and state inside, and the setup a case asks for."""
 
     def __init__(self, setup="none"):
         self.t = tempfile.mkdtemp(prefix="startup.")
@@ -83,11 +80,10 @@ class Home:
 
 
 def help_pages():
-    """Every help page the dispatcher serves: (argv, what help.py show gets)."""
     out = [(["help"], []), (["--help"], []), (["-h"], []), (["help", "--help"], []), (["help", "-h"], []), (["role", "-h"], ["role"]), (["role", "list", "-h"], ["role", "list"])]
     for area in sorted(C.COMMANDS):
         out.append((["help", area], [area]))
-        if area not in ("help", "version"):           # `qargi help --help` is the overview, `qargi version --help` the version
+        if area not in ("help", "version"):
             out.append(([area, "--help"], [area]))
         for v in (H.verbs_of(area) or {}):
             out += [(["help", area, v], [area, v]), ([area, v, "--help"], [area, v])]
@@ -97,7 +93,6 @@ def help_pages():
 
 
 def dump(bin_):
-    """The goldens as BIN prints them: the cases and the help pages, with rc, stdout and stderr."""
     out = {"cases": [], "help": []}
     for name, setup, env, argv in CASES:
         h = Home(setup)
@@ -117,7 +112,6 @@ def dump(bin_):
 
 
 def read_budget(text):
-    """{command: (ceiling, comment)} from `COMMAND MAX_MS [# comment]` lines; a malformed line raises ValueError."""
     out = {}
     for line in text.split("\n"):
         body = line.split("#", 1)[0].strip()
@@ -131,12 +125,10 @@ def read_budget(text):
 
 
 def raised_without_reason(old, new):
-    """The commands whose ceiling in NEW is above the one in OLD without a `# raised: reason` comment."""
     return sorted(c for c, (ms, cmt) in new.items() if c in old and ms > old[c][0] and not re.match(r"\s*raised:\s*\S", cmt))
 
 
 class Goldens(unittest.TestCase):
-    """The dispatcher's own output, byte for byte: the fixture holds what it printed before the preamble became one process."""
 
     def test_the_cases_match_the_fixture(self):
         with open(GOLDENS) as f:
@@ -153,11 +145,9 @@ class Goldens(unittest.TestCase):
             self.assertNotIn("/home/", c["stdout"] + c["stderr"], "a host path in the fixture")
 
     def test_every_help_page_is_what_help_py_prints(self):
-        """`qargi help AREA [VERB]`, `qargi AREA [VERB] --help` and `-h`, for every area, verb and topic of lib/commands.py:
-        exit 0, nothing on stderr, and on stdout what lib/help.py show prints for the same words (so every verb's help loads)."""
         import contextlib, io
 
-        def shown(words):                      # help.py show in this process, as a pipe sees it: no bold, the fallback width
+        def shown(words):
             old = H.BOLD, H.width
             H.BOLD, H.width = False, lambda: 100
             try:
@@ -168,14 +158,14 @@ class Goldens(unittest.TestCase):
             return out.getvalue()
         h = Home()
         try:
-            self.assertEqual(shown(["role", "list"]), h.run(["help", "role", "list"]).stdout)   # the in-process copy is the real thing
+            self.assertEqual(shown(["role", "list"]), h.run(["help", "role", "list"]).stdout)
             for argv, words in help_pages():
                 r = h.run(argv)
                 self.assertEqual((r.returncode, r.stderr), (0, ""), argv)
                 self.assertEqual(r.stdout, shown(words), argv)
                 self.assertGreater(len(r.stdout), 20, argv)
             overview = shown([])
-            for argv in USAGE:                                                       # the dispatcher's usage: exit 2, the overview on stderr
+            for argv in USAGE:
                 r = h.run(argv)
                 self.assertEqual((r.returncode, r.stdout, r.stderr), (2, "", overview), argv)
         finally:
@@ -183,16 +173,12 @@ class Goldens(unittest.TestCase):
 
 
 class Imports(unittest.TestCase):
-    """Imports moved to where they are used, so a missing one would show on the first use of a rare verb: every module imports
-    and every lazily imported part runs."""
 
     def test_every_module_under_lib_imports(self):
-        """Every lib/*.py imports with nothing on stderr, apart from a plain script (review_check.py, which runs at import) that
-        must then stop at its usage, exit 2."""
         names = sorted(n[:-3] for n in os.listdir(LIB) if n.endswith(".py"))
         self.assertGreater(len(names), 20)
         scripts = []
-        for n in names:                                                              # --nope: the script stops at its usage
+        for n in names:
             r = subprocess.run([sys.executable, "-I", "-c", "import os, sys; sys.path.insert(0, os.environ['QARGI_TEST_LIB']); import %s" % n, "--nope"],
                                capture_output=True, text=True, stdin=subprocess.DEVNULL, env=dict(base_env(), QARGI_TEST_LIB=LIB))
             if r.returncode == 2 and "usage" in (r.stdout + r.stderr).lower():
@@ -203,26 +189,25 @@ class Imports(unittest.TestCase):
 
     def test_the_lazy_parts_of_help_and_cloud_run(self):
         import cloud
-        self.assertGreaterEqual(H.width(), 60)                                   # shutil
-        self.assertEqual(H.wrap("a b", 2), "  a b")                              # textwrap
-        self.assertEqual(H.th_date('.TH QARGI 1 "2026-01-01" "qargi 1"'), "2026-01-01")   # re
-        self.assertIsInstance(H.kept_date(), str)                                 # subprocess (git show)
+        self.assertGreaterEqual(H.width(), 60)
+        self.assertEqual(H.wrap("a b", 2), "  a b")
+        self.assertEqual(H.th_date('.TH QARGI 1 "2026-01-01" "qargi 1"'), "2026-01-01")
+        self.assertIsInstance(H.kept_date(), str)
         self.assertTrue(H.man().startswith(".TH QARGI 1 "))
-        self.assertEqual(H.by_type("pack", []), [])                               # glob
-        self.assertIsInstance(H.branches([]), list)                               # subprocess (git for-each-ref)
+        self.assertEqual(H.by_type("pack", []), [])
+        self.assertIsInstance(H.branches([]), list)
         self.assertEqual(H.field_values("effort"), C.EFFORTS)
-        self.assertGreater(len(H.field_values("model")), 0)                       # C.MODELS, read from the runtime descriptors on demand
+        self.assertGreater(len(H.field_values("model")), 0)
         self.assertEqual(H.field_values("model"), C.MODELS)
         self.assertIn(C.MODELS[0], [m for m, _ in H.models()])
         self.assertEqual(H.values(["project", "set", "alpha", "lead.model"]), [(m, "") for m in C.MODELS])
         self.assertEqual(cloud.projects(), [])
-        self.assertIsNone(cloud.profiles())                                       # subprocess: the hermetic ant stub fails
+        self.assertIsNone(cloud.profiles())
         with self.assertRaises(AttributeError):
             C.NOPE
 
 
 class Processes(unittest.TestCase):
-    """A python3 shim first on PATH records every python3 the dispatcher starts."""
 
     def setUp(self):
         self.h = Home("binding")
@@ -253,21 +238,21 @@ class Processes(unittest.TestCase):
             return r, f.read().splitlines()
 
     def test_exactly_one_python_process_before_the_verb(self):
-        for argv in (("role", "list"), ("role", "show", "build")):                 # the verb is one python process of its own (lib/role.py), after the preamble
+        for argv in (("role", "list"), ("role", "show", "build")):
             r, py = self.starts(*argv)
             self.assertEqual(r.returncode, 0, argv)
             self.assertEqual(len(py), 2, (argv, py))
             self.assertIn("preamble", py[0])
-            self.assertIn("import role;", py[1])                                     # imported, as the guard is, so its bytecode is cached
+            self.assertIn("import role;", py[1])
             self.assertNotIn("preamble", py[1])
-        for argv in (("nosuch",), ("lead", "status")):                             # the dispatcher's errors: the preamble, nothing else
+        for argv in (("nosuch",), ("lead", "status")):
             r, py = self.starts(*argv, cwd=self.h.t)
             self.assertEqual(r.returncode, 2, argv)
             self.assertEqual(len(py), 1, (argv, py))
-        r, py = self.starts("role", "nosuchverb", cwd=self.h.t)                    # the verb's own usage error: the preamble, then role.py
+        r, py = self.starts("role", "nosuchverb", cwd=self.h.t)
         self.assertEqual((r.returncode, len(py)), (2, 2), py)
         self.assertEqual(r.stderr, "qargi: usage: qargi role list|show|prompt|check ...\n")
-        r, py = self.starts("project", "show", "alpha", cwd=self.h.repo)          # a verb that runs python of its own: the preamble is first and once
+        r, py = self.starts("project", "show", "alpha", cwd=self.h.repo)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("preamble", py[0])
         self.assertEqual(sum("preamble" in l for l in py), 1, py)
@@ -286,11 +271,9 @@ class Processes(unittest.TestCase):
         for argv in (("version",), ("--version",)):
             r = h.run(argv)
             self.assertEqual((r.returncode, r.stdout, r.stderr), (0, want, ""), argv)
-        self.assertEqual(sorted(os.listdir(h.t)), before)            # no conf, state or cache directory was made
+        self.assertEqual(sorted(os.listdir(h.t)), before)
 
     def test_the_large_modules_are_imported_not_run(self):
-        """provider, marshal_store, help, gates and lead_usage start through the one form (bin/qargi, and pymod in lib/lib.sh): python3 -I -c SRC LIB MODULE
-        ARGS, so their bytecode is cached. No call starts one of them as a script (`python3 -I lib/provider.py ...`, which compiles it on every run)."""
         script = re.compile(r"^(-B )?-I \S*/(provider|marshal_store|help|gates|lead_usage)\.py( |$)")
         ran = {}
         for argv in (("provider", "list"), ("help", "role"), ("__complete", "role", ""), ("lead", "usage"), ("marshal", "status", "--brief", "--no-fetch")):
@@ -308,14 +291,14 @@ class Processes(unittest.TestCase):
     def test_the_binding_is_exported_to_the_verb_and_the_arguments_resolved(self):
         self.write_shim('#!/bin/sh\nprintf \'%%s|%%s|%%s|%%s\\n\' "$*" "${ANTHROPIC_PROFILE-unset}" "${QARGI_CLOUD_WORKSPACE-unset}" "${QARGI_CLOUD_PROJECT-unset}" >> "$QARGI_TEST_PYLOG"\nexec "%s" "$@"\n'
                         % self.real)
-        r, py = self.starts("provider", "disable", "nothing", cwd=self.h.repo)     # provider is python: the shim sees the verb's environment
-        self.assertTrue(py[0].endswith("|unset|unset|unset"), py[0])                # the preamble runs in the caller's environment
+        r, py = self.starts("provider", "disable", "nothing", cwd=self.h.repo)
+        self.assertTrue(py[0].endswith("|unset|unset|unset"), py[0])
         self.assertEqual(len(py), 2, py)
-        self.assertTrue(py[1].endswith("|qargi|%s|alpha" % WS), py[1])              # the verb gets the binding
-        self.assertIn(" provider disable alpha nothing|", py[1])                    # with the project filled in where it belongs (argv order); the module is imported (pymod)
-        r, py = self.starts("provider", "disable", "alpha", "nothing", cwd=self.h.t)  # named outside the repository: the binding still
+        self.assertTrue(py[1].endswith("|qargi|%s|alpha" % WS), py[1])
+        self.assertIn(" provider disable alpha nothing|", py[1])
+        r, py = self.starts("provider", "disable", "alpha", "nothing", cwd=self.h.t)
         self.assertTrue(py[1].endswith(" provider disable alpha nothing|qargi|%s|alpha" % WS), py[1])
-        r, py = self.starts("noticed", "list", cwd=self.h.t)                        # about no project: no binding
+        r, py = self.starts("noticed", "list", cwd=self.h.t)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertTrue(py[1].endswith("noticed.py list|unset|unset|unset"), py[1])
 
@@ -324,13 +307,12 @@ class Processes(unittest.TestCase):
         r, py = self.starts("role", "list")
         self.assertEqual((r.returncode, r.stdout, r.stderr), (2, "", ""))
         self.assertEqual(py, ["shim"])
-        self.write_shim('#!/bin/sh\nprintf \'half\\0\' ; exit 0\n')                  # too few fields: the same
+        self.write_shim('#!/bin/sh\nprintf \'half\\0\' ; exit 0\n')
         r, py = self.starts("role", "list")
         self.assertEqual((r.returncode, r.stdout, r.stderr), (2, "", ""))
 
 
 class Preamble(unittest.TestCase):
-    """lib/help.py preamble itself: what it prints, in which order, and what it leaves alone."""
 
     def test_it_prints_the_binding_and_the_resolved_arguments(self):
         h = Home("binding")
@@ -347,13 +329,13 @@ class Preamble(unittest.TestCase):
                 self.assertEqual(fields[:3], ["", "", ""] if argv[0] == "cloud" else ["alpha", "qargi", WS], argv)
                 ref = subprocess.run([sys.executable, "-I", os.path.join(LIB, "help.py"), "resolve", *argv], capture_output=True, text=True,
                                      stdin=subprocess.DEVNULL, cwd=h.cwd, env=h.env)
-                self.assertEqual(r.stdout[len("\0".join(fields[:3])) + 1:], ref.stdout, argv)   # the same words in the same order as resolve
+                self.assertEqual(r.stdout[len("\0".join(fields[:3])) + 1:], ref.stdout, argv)
             self.assertEqual(h.preamble(["lead", "status"]).stdout.split("\0")[3:], ["lead", "status", "alpha", ""])
             h.cwd = h.t
             r = h.preamble(["lead", "status"])
             self.assertEqual((r.returncode, r.stdout), (2, ""))
             self.assertTrue(r.stderr.startswith("qargi: which project? "), r.stderr)
-            self.assertEqual(h.preamble(["project", "show", "alpha"]).stdout.split("\0")[:3], ["alpha", "qargi", WS])   # named, not inferred
+            self.assertEqual(h.preamble(["project", "show", "alpha"]).stdout.split("\0")[:3], ["alpha", "qargi", WS])
         finally:
             h.close()
 
@@ -369,26 +351,23 @@ class Preamble(unittest.TestCase):
             self.assertFalse(os.path.exists(h.state), "the preamble created the state directory")
             self.assertEqual(sorted(os.listdir(h.t)), ["conf", "repo"])
             self.assertEqual((os.listdir(h.conf), os.listdir(os.path.join(h.conf, "projects")), os.listdir(h.repo)), (["projects"], ["alpha.json"], []))
-            r = h.run(["nosuch"])                                                    # the dispatcher's error path creates nothing either
+            r = h.run(["nosuch"])
             self.assertEqual(r.returncode, 2)
             self.assertFalse(os.path.exists(h.state))
             self.assertEqual((sorted(os.listdir(h.t)), os.listdir(h.conf), os.listdir(h.repo)), (["conf", "repo"], ["projects"], []))
-            # a verb runs in the caller's directory: lib.sh's QARGI_TOOL and the project inferred from here agree with the resolve above
             r = h.run(["project", "show"])
             self.assertEqual(r.returncode, 0, r.stderr)
             self.assertIn('"path": ', r.stdout)
-            self.assertEqual(stat.S_IMODE(os.stat(h.conf).st_mode), 0o700)           # what lib.sh does on its own, unchanged
+            self.assertEqual(stat.S_IMODE(os.stat(h.conf).st_mode), 0o700)
         finally:
             h.close()
 
 
 def call(command, tool="Bash"):
-    """One tool call as the hook protocol delivers it (JSON on standard input)."""
     return json.dumps({"tool_name": tool, "tool_input": {"command": command}, "cwd": "/"})
 
 
 class GuardTool:
-    """A copy of bin/ and lib/ in a fresh directory, without bytecode: the tool as a checkout installed with sudo is, until it is compiled."""
 
     def __init__(self):
         self.t = tempfile.mkdtemp(prefix="guardtool.")
@@ -400,7 +379,6 @@ class GuardTool:
         self.lib = os.path.join(self.t, "lib")
 
     def env(self, **more):
-        """What a hook has: little more than a PATH (python3 is found on it)."""
         path = os.pathsep.join(d for d in os.environ["PATH"].split(os.pathsep) if d != os.path.join(hermetic.ROOT, "bin"))  # the hermetic python3 wrapper adds -B
         return dict({"PATH": path, "HOME": self.home}, **more)
 
@@ -408,7 +386,6 @@ class GuardTool:
         return subprocess.run([self.bin, "__guard", *args], input=stdin, capture_output=True, text=True, env=self.env() if env is None else env)
 
     def script(self, stdin, *args, env=None):
-        """The guard the way bin/qargi ran it before: guard.py as a script."""
         return subprocess.run([sys.executable, "-I", os.path.join(self.lib, "guard.py"), *args], input=stdin, capture_output=True, text=True,
                               env=self.env() if env is None else env)
 
@@ -417,7 +394,6 @@ class GuardTool:
         return sorted(n for n in (os.listdir(d) if os.path.isdir(d) else []) if n.startswith("guard.") and n.endswith(".pyc"))
 
     def compile(self):
-        """What install.sh --user and qargi upgrade do."""
         subprocess.run([sys.executable, "-I", "-m", "compileall", "-q", self.lib], check=True)
 
     def close(self):
@@ -429,8 +405,6 @@ class GuardTool:
 
 
 class Guard(unittest.TestCase):
-    """bin/qargi runs the guard as an imported module (python compiles a script on every run and caches only what it imports: the 235 KB
-    guard.py took more than half of the 100 ms of every tool call), and everything the script did is what it still does."""
 
     def setUp(self):
         self.tool = GuardTool()
@@ -442,8 +416,6 @@ class Guard(unittest.TestCase):
              ("empty input", ""), ("not JSON", "{"), ("not UTF-8 text", "\xff"), ("JSON that is no call", "[1, 2]")]
 
     def test_it_answers_as_the_script_did(self):
-        """The same exit status, standard output and standard error as `python3 -I lib/guard.py`, for the options too (a class, a provider that is not
-        there, a class that is not one, an option without its value) and the stdin of a hook."""
         for opts in ((), ("--class", "read-only"), ("--class", "write"), ("--class", "nosuch"), ("--class",), ("--provider", "nosuch"), ("--provider",)):
             for what, stdin in self.CALLS:
                 a, b = self.tool.guard(stdin, *opts), self.tool.script(stdin, *opts)
@@ -573,8 +545,7 @@ class Guard(unittest.TestCase):
         valid_copy = copy.deepcopy(dict(doc, provider="hook-copy"))
         install(valid_copy)
         check(explicit, 2)
-        # This provider reads exit 2 as permission, even when the shipped
-        # defaults are completely unavailable.
+        # This provider reads exit 2 as permission, even when the shipped defaults are completely unavailable.
         path = os.path.join(providers, "codex.json")
         os.rename(path, path + ".saved")
         try:
@@ -586,15 +557,13 @@ class Guard(unittest.TestCase):
         check(explicit, 3, "invalid MCP naming rule")
         install(doc)
         check((), 3, "cannot read the shipped member policy")
-        # A broken default still blocks a copy whose protocol differs from the default's.
         original["resources"]["mcp"]["permission_rule"] = None
         install(original)
         install(valid_copy)
         check(explicit, 3, "cannot read the shipped member policy")
 
     def test_the_arguments_after_the_guard_reach_it(self):
-        """sys.argv of the module is what the script had (the lib directory the dispatcher passes is taken off): a read-only member may not write."""
-        # Give the scratch home its own run. An enclosing member's TMP is writable even for read-only calls.
+        # an enclosing member's TMP is writable even for read-only calls, so the scratch home has its own run
         for marker in ("ability", "refs.before"):
             with open(os.path.join(self.tool.t, marker), "w") as f:
                 f.write("build\n")
@@ -606,7 +575,6 @@ class Guard(unittest.TestCase):
         self.assertEqual(self.tool.guard(call("true"), "--class", "nosuch").returncode, 2)
 
     def test_it_is_imported_so_its_bytecode_is_cached(self):
-        """Run with bytecode allowed, the dispatcher leaves guard's compiled form next to the source (a script never gets one)."""
         self.assertEqual(self.tool.pyc(), [])
         self.assertEqual(self.tool.script(call("true"), env=self.tool.env()).returncode, 0)
         self.assertEqual(self.tool.pyc(), [], "python cached a script")
@@ -614,21 +582,19 @@ class Guard(unittest.TestCase):
         self.assertEqual(len(self.tool.pyc()), 1, "the guard was not imported: its bytecode was not cached")
 
     def test_compiled_by_the_installer_it_runs_from_the_bytecode(self):
-        """install.sh --user and qargi upgrade compile lib/ (compileall); the guard then loads that bytecode and does not compile again."""
         self.tool.compile()
         before = {n: os.stat(os.path.join(self.tool.lib, "__pycache__", n)).st_mtime_ns for n in self.tool.pyc()}
         self.assertEqual(len(before), 1)
         self.assertEqual(self.tool.guard(call("true")).returncode, 0)
         self.assertEqual(self.tool.guard(call("git push origin HEAD")).returncode, 2)
         self.assertEqual({n: os.stat(os.path.join(self.tool.lib, "__pycache__", n)).st_mtime_ns for n in self.tool.pyc()}, before)
-        with open(os.path.join(self.tool.lib, "guard.py"), "a") as f:   # a source that changed is compiled again, not run from stale bytecode
+        with open(os.path.join(self.tool.lib, "guard.py"), "a") as f:
             f.write("\nSTALE_CHECK = True\n")
         r = subprocess.run([self.tool.bin, "__guard"], input=call("true"), capture_output=True, text=True, env=self.tool.env())
         self.assertEqual(r.returncode, 0, r.stderr)
 
     @unittest.skipIf(hasattr(os, "geteuid") and os.geteuid() == 0, "root writes anywhere")
     def test_a_read_only_tool_still_answers_and_stays_untouched(self):
-        """The tool as sudo installs it: nothing can be written next to the source, there is no bytecode, and the guard answers all the same."""
         for d, dirs, files in os.walk(self.tool.t):
             if os.path.abspath(d) == self.tool.home:
                 dirs[:] = []
@@ -646,7 +612,6 @@ class Guard(unittest.TestCase):
         self.assertFalse(os.path.exists(os.path.join(self.tool.lib, "__pycache__")))
 
     def test_a_missing_or_broken_module_refuses_as_a_script_that_cannot_run_does(self):
-        """A guard that cannot be loaded is no allow: the exit status is not 0 (the hook then blocks), as it was for a script that did not parse."""
         with open(os.path.join(self.tool.lib, "guard.py"), "w") as f:
             f.write("def main(:\n")
         r = self.tool.guard(call("true"))
@@ -660,7 +625,6 @@ class Guard(unittest.TestCase):
 
 
 def enforced(comment):
-    """True for a budget line whose comment says `enforced`: its ceiling fails the test, it does not only warn."""
     return re.search(r"\benforced\b", comment) is not None
 
 
@@ -705,7 +669,7 @@ class Budget(unittest.TestCase):
         self.assertEqual(raised, [], "ceiling raised without a '# raised: why' comment in tests/startup-budget.txt: %s" % raised)
 
     def test_role_list_against_its_ceiling(self):
-        """The median of RUNS runs; over the ceiling it warns (a loaded machine), it does not fail: the process count is the gate."""
+        """over the ceiling it warns (a loaded machine) and does not fail: the process count is the gate"""
         with open(BUDGET) as f:
             ceiling = read_budget(f.read())["role list"][0]
         h = Home()
@@ -724,10 +688,7 @@ class Budget(unittest.TestCase):
               "\nWARNING: over the ceiling of tests/startup-budget.txt (a loaded machine, or startup got slower: measure it again alone)"), file=sys.stderr)
 
     def test_the_guard_against_its_ceiling(self):
-        """`qargi __guard` answering a harmless call, from a tool whose lib/ is compiled (what install.sh --user and qargi upgrade leave): the median of
-        RUNS runs against its ceiling, which is about twice the median on the development host. Unlike the others this one fails: a hook runs the
-        guard before every tool call of every member, so the cost is paid hundreds of times a task. It fails only when the median is over in three
-        measurements in a row, so a machine under load does not (the best of them is compared)."""
+        """fails, unlike the others: a hook runs the guard before every tool call; three measurements, so that load alone does not fail it"""
         with open(BUDGET) as f:
             ceiling, comment = read_budget(f.read())["__guard"]
         self.assertTrue(enforced(comment))

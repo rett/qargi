@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
-# The feature checkpoint reads: why `feature status` calls the whole-suite result stale, what a failed `feature verify` prints last, what the
-# `feature finish` plan says about pushing develop, and the warning of `feature verify` and `release verify` when another suite may be running.
-# Run: tests/test_fverify.sh
+# The feature checkpoint reads: why `feature status` calls the result stale, what a failed `feature verify` prints last, what the finish plan says about
+# pushing develop, and the queue of the whole-suite runs.
 set -u
 cd "$(dirname "$0")/.." || exit 1
 ROOT=$PWD
@@ -37,7 +36,7 @@ devcommit() { # name: a commit on develop
 }
 setcmd() { jq --arg c "$1" '.test_command = $c' "$T/c/projects/app.json" > "$T/c/projects/app.new" && mv "$T/c/projects/app.new" "$T/c/projects/app.json"; }   # the project's test command
 
-# --- 1. status says why the result is stale, and what to do
+# --- status says why the result is stale, and what to do
 $F start why >/dev/null 2>&1
 out=$($F status why 2>&1)
 grep -q "full suite: not run on this branch" <<<"$out" && grep -q "next: qargi feature verify why" <<<"$out" && ok "status of a feature never verified names the next step" || no "never verified: $out"
@@ -61,7 +60,7 @@ git -C "$R" update-ref refs/heads/feature/why "$(git -C "$R" rev-parse develop)"
 out=$($F status why 2>&1)
 grep -q "why: the run's commit is not in the history of feature/why" <<<"$out" && ok "a branch reset since the run is told so" || no "reset: $out"
 
-# --- 2. a failed verify ends with the failing steps and tests, and the log
+# --- a failed verify ends with the failing steps and tests, and the log
 REL="$DA release"
 setcmd 'bash tests/run.sh -j 2'
 $F start bad >/dev/null 2>&1; task c1; $F merge bad agent/c1 >/dev/null 2>&1
@@ -74,7 +73,7 @@ grep -qx 'failing steps:' "$T/last" && grep -qx '  sh tests/test_bad.sh' "$T/las
 [ "$(tail -n 1 <<<"$out")" = "log of the whole run: $lg" ] && [ -f "$lg" ] && grep -q '^total: .*FAILED' "$lg" && [ "$(stat -c %a "$lg")" = 600 ] && ok "the last line is the log of the run, which holds the whole report (mode 600)" || no "log line: $(tail -n 1 <<<"$out")"
 grep -q '^logs of the failed steps: ' <<<"$out" && ok "the runner's own step logs are named too" || no "step logs: $out"
 $F status bad 2>&1 | grep -q 'full suite: fail at this head' && ok "status says fail at this head" || no "status after failed verify"
-# the history of the runs ($STATE/history/PROJECT.jsonl, lib/history.py): one entry for each run, evidence and no gate
+# one entry for each run ($STATE/history/PROJECT.jsonl, lib/history.py), evidence and no gate
 HF=$T/s/history/app.jsonl
 hq() { jq -rs "$1" "$HF"; }   # a jq program over the entries of the history
 { [ "$(hq '[.[] | select(.name == "why")] | map(.result) | join(",")')" = pass,pass,pass ] && [ "$(hq '[.[] | select(.name == "bad")] | length')" = 1 ] && [ "$(hq 'length')" = 4 ]; } \
@@ -93,11 +92,11 @@ setcmd 'echo some output; exit 3'
 out=$($F verify bad 2>&1); rc=$?
 [ $rc = 1 ] && grep -qx 'no failing test name in the output; its last lines:' <<<"$out" && grep -qx '  some output' <<<"$out" && [ "$(tail -n 1 <<<"$out")" = "log of the whole run: $lg" ] \
   && ok "a test command that is no runner: its last lines stand in, then the log" || no "plain command: $out"
-# the failure-line patterns any gate may print: ^FAIL( |:), ^FAILED: , ^logs of the failed steps: and the ^--- FAIL: of a Go test run
+# the failure-line patterns any gate may print, that of a Go test run among them
 out=$($F verify bad 2>&1)
 { [ "$(hq '[.[] | select(.name == "bad" and .command == "echo some output; exit 3")] | map("\(.attempt):\(.failing_total)") | join(",")')" = 1:0,2:0 ] && cmp -s -n "$(stat -c %s "$T/h0")" "$T/h0" "$HF"; } \
   && ok "a second run of the same head, tree and command is attempt 2, and what was written before is unchanged" || no "attempts: $(cat "$HF")"
-# a verb that is killed after its suite ran leaves an entry too: the suite command kills the verb (its pid is written by the shell that becomes the verb)
+# a verb that is killed after its suite ran leaves an entry too: the suite command kills the verb
 cp "$T/s/releases/app-feature_bad.json" "$T/rec0"
 setcmd "kill -TERM \$(cat '$T/vp'); exit 1"
 out=$(bash -c 'echo $$ > "$1"; shift; exec "$@"' _ "$T/vp" $DA feature verify bad 2>&1); rc=$?
@@ -121,7 +120,7 @@ jq -e --arg h "$(git -C "$R" rev-parse develop)" '.entry_kind == "suite" and .ve
   && ok "release verify leaves its entry too (the version as the name, develop as the branch it ran on)" || no "release entry: $(cat "$T/hrel.json")"
 setcmd 'exit 0'
 
-# --- 3. the finish plan says whether develop is pushed, by the answer branches.push_develop
+# --- the finish plan says whether develop is pushed, by the answer branches.push_develop
 feat() { $F start "$1" >/dev/null 2>&1; task "$2"; $F merge "$1" "agent/$2" >/dev/null 2>&1; $F verify "$1" >/dev/null 2>&1; }
 feat pd1 e1
 out=$($F finish --without-review pd1 2>&1); t_true=$(tok <<<"$out")
@@ -137,7 +136,7 @@ $F finish --without-review pd1 --plan "$t_true" --approved go >/dev/null 2>&1 &&
 out=$($F finish --without-review pd1 --plan "$t_false" --approved go 2>&1); rc=$?
 [ $rc = 0 ] && [ "$(git -C "$R" rev-parse develop)" != "$d0" ] && [ "$(git -C "$T/origin.git" rev-parse develop)" = "$od0" ] && grep -q 'develop was not pushed (branches.push_develop is false)' <<<"$out" && ! grep -qx 'pushed develop' <<<"$out" \
   && ok "finish merges locally and leaves origin's develop alone" || no "local finish rc=$rc: $out"
-# back to true: a widening of a push answer, so it takes the plan token of project set and the owner's words
+# a widening of a push answer takes the plan token of project set and the owner's words
 t=$($DA project set app branches.push_develop true 2>/dev/null | tok)
 out=$($DA project set app branches.push_develop true --plan "$t" --approved "the owner agreed" 2>&1) && [ "$(jq -r '.branches.push_develop' "$T/c/projects/app.json")" = true ] \
   && ok "project set takes branches.push_develop back to true with the plan token and the owner's words" || no "project set true: $out"
@@ -151,7 +150,7 @@ feat pd3 e3
 out=$($F finish --without-review pd3 2>&1)
 [ "$(head -n 1 <<<"$out")" = "push: no, develop stays local (the repository has no origin)" ] && ok "a repository with no origin: local only, whatever the answer" || no "no origin plan: $out"
 
-# --- 4. verify warns, and goes on, when another suite may be running
+# --- verify warns, and goes on, when another suite may be running
 $F start wn >/dev/null 2>&1; task g1; $F merge wn agent/g1 >/dev/null 2>&1
 warns() { grep -c '^qargi: warning: \(another whole-suite run\|the local run\|tests/run.sh is running\)' <<<"$1" || true; }
 out=$($F verify wn 2>&1); rc=$?
@@ -165,8 +164,7 @@ kill "$spid" 2>/dev/null; wait "$spid" 2>/dev/null
 out=$($F verify wn 2>&1)
 [ "$(warns "$out")" = 0 ] && ok "a pid file whose process is gone is ignored" || no "dead pid: $out"
 rm -f "$T/s/busy/app.verify.other.pid"
-# a local run of this repository with recent activity (a registry line of the warning alone, which the reader of the open runs cannot read: feature finish would
-# refuse, so each verify here is a deliberate checkpoint)
+# the reader of the open runs cannot read this registry line and finish would refuse, so each verify here is a deliberate checkpoint
 RUN=$T/run1; mkdir -p "$RUN/clone/.git" "$RUN/out"; echo x > "$RUN/started"; echo y > "$RUN/clone/.git/index"
 jq -nc --arg r "$RUN" --arg p "$R" '{run:$r, slug:"x", repo:$p}' > "$T/s/local-runs.jsonl"
 out=$($F verify wn --checkpoint 2>&1)
@@ -202,18 +200,15 @@ if [ -d /proc/$$ ]; then
   kill "$opid" "$rpid" 2>/dev/null; wait "$opid" "$rpid" 2>/dev/null
   out=$($F verify wn 2>&1)
   [ "$(warns "$out")" = 0 ] && ok "and nothing once it has ended" || no "after: $out"
-  # a process that exits between the listing and the read: the function says no and prints nothing (the shell opens a redirection before
-  # a 2>/dev/null written after it applies, so the "no such file" of the open has to be silenced by a group)
+  # a process that exits between the listing and the read: the shell opens a redirection before a later 2>/dev/null applies, so the error of the open
+  # has to be silenced
   gone=4194305   # above the largest pid_max of Linux, so no such process
   bash -c '. "$1/lib/gitflow.sh"; suite_cmdline "$2"' _ "${DA%/bin/qargi}" "$gone" 2>"$T/gone.err"; rc=$?
   [ $rc = 1 ] && [ ! -s "$T/gone.err" ] && ok "suite_cmdline of a pid that is gone: status 1, nothing on standard error" || no "gone pid rc=$rc: $(cat "$T/gone.err")"
 fi
 
-# --- 5. the queue of the whole-suite runs: one slot for each user, first in, first out (lib/suite_queue.py)
-# A tiny fake suite: it says it started (its pid, one line of FAKE_STARTS), then waits, bounded, for the file FAKE_GO. No fixed sleep decides what the test sees: it polls for
-# the lines and the files the runs write.
-# QW: the bound, in seconds, of every wait of this part (the polls, reap and the fake suites, which also end once the test's directory is gone). A loaded host can take
-# long to start a verb, so the bound is generous; only a failure waits that long.
+# --- the queue: one slot for each user, first in, first out (lib/suite_queue.py). The fake suite writes its pid, then waits, bounded, for the file
+# FAKE_GO
 QW=300
 SQ="python3 -I ${DA%/bin/qargi}/lib/suite_queue.py"
 printf '#!/bin/bash\necho "$$" >> "$FAKE_STARTS"\nend=$((SECONDS + %s))\nwhile [ ! -e "$FAKE_GO" ] && [ -d "${FAKE_GO%%/*}" ] && [ "$SECONDS" -lt "$end" ]; do sleep 0.02; done\n' "$QW" > "$T/fake.sh"
@@ -221,7 +216,7 @@ setcmd "bash $T/fake.sh"
 nstarts() { if [ -f "$T/starts" ]; then wc -l < "$T/starts"; else echo 0; fi; }
 started() { [ "$(nstarts)" -ge "$1" ]; }
 qstatus() { $SQ status --state "$T/s" --json; }
-waited_for() { qstatus | jq -e --argjson n "$1" '.waiting[0].waiting_seconds >= $n' >/dev/null 2>&1; }       # the first waiter has waited N seconds, by the queue's own clock
+waited_for() { qstatus | jq -e --argjson n "$1" '.waiting[0].waiting_seconds >= $n' >/dev/null 2>&1; }   # the first waiter has waited N seconds, by the queue's own clock
 no_waiters() { [ "$(qstatus | jq '.waiting | length')" = 0 ]; }
 reap() { # PID: waits, bounded, for a background verb; its status in rc_ (KILLED when it had to be stopped)
   local end=$((SECONDS + QW))
@@ -235,7 +230,7 @@ wait_until 'started 1' "$QW" && ok "the first verify's suite is running" || no "
 FAKE_STARTS=$T/starts FAKE_GO=$T/go $F verify qb > "$T/qb.out" 2>&1 & pb=$!
 on_line() { grep -q '^qargi: suite queue: position 1, holder is app feature verify qa (running ' "$T/qb.out"; }
 wait_until on_line "$QW" && ok "a second verify, started while the first's suite runs, waits and prints the holder and its place" || no "no queue line: $(cat "$T/qb.out")"
-# no run of this command has passed yet, and others of the project have: the length is a guess, and so is every time that builds on it (lib/history.py expected)
+# no run of this command has passed yet, and others of the project have: the length is a guess, and so is every time that builds on it
 { grep -Eq '^expected length: ~[0-9]+ min \(approximate: the last passes of app under any command\)$' "$T/qa.out" && grep -Eq '\(running [^)]*\), starts about ~[0-2][0-9]:[0-5][0-9]$' "$T/qb.out" \
     && qstatus | jq -e '(.holder.expected_seconds | type) == "number" and .holder.expected_approximate and (.holder.ends_at | type) == "string" and .waiting[0].starts_approximate and (.waiting[0].starts_at | type) == "string"' >/dev/null; } \
   && ok "the holder says its expected length when it has the slot, the waiting run its expected start, and the status has both, marked approximate" || no "expected times: $(cat "$T/qa.out" "$T/qb.out") $(qstatus)"
@@ -281,7 +276,7 @@ touch "$T/go"; reap "$pc"
 out=$($F verify qd 2>&1)
 grep -Eq '^expected length: [0-9]+ min \(the median of the last three passes of this command\)$' <<<"$out" && ok "after three passes of the command its expected length is their median, not marked" || no "expected length after three passes: $out"
 [ "$(hq '[.[] | select(.name == "qd")] | map(.attempt) | join(",")')" = 1 ] && ok "the refused run counted no attempt: the one that ran is attempt 1" || no "attempts of qd: $(hq '[.[] | select(.name == "qd")]')"
-# a waiter that is killed leaves nothing in the way; a holder that is killed leaves no stale lock, but its suite is still running, so the slot stays taken until that suite ends
+# a holder that is killed leaves no stale lock, but its suite is still running, so the slot stays taken until that suite ends
 rm -f "$T/starts" "$T/go"
 FAKE_STARTS=$T/starts FAKE_GO=$T/go $F verify qa > "$T/qa.out" 2>&1 & pa=$!
 wait_until 'started 1' "$QW" || no "the holder did not start: $(cat "$T/qa.out")"
@@ -299,9 +294,7 @@ touch "$T/go"; reap "$pc"
 { [ "$rc_" = 0 ] && [ "$(nstarts)" = 2 ] && grep -q '^full suite: pass' "$T/qc.out"; } && ok "the slot is free when the orphaned suite has ended, and the waiter then runs and passes" || no "qc rc=$rc_ starts=$(nstarts): $(cat "$T/qc.out")"
 fake_alive() { local p; while read -r p; do kill -0 "$p" 2>/dev/null && return 0; done < "$T/starts"; return 1; }
 wait_until '! fake_alive' "$QW" && ok "no fake suite is left running" || no "a fake suite is still running"
-# two verifies of one name: the second waits for the slot, and the first has read the log, the gate list and the reports of its suite (history entry, record of the branch) before the
-# slot is let go, because the second rewrites them as soon as it holds it. The suite of the second says, when it starts, what it finds: the entries of the history of this name, and
-# whether the record of the branch is there.
+# two verifies of one name: the first has read what its suite left before the slot is let go, because the second rewrites it
 $F start qe >/dev/null 2>&1; task iqe; $F merge qe agent/iqe >/dev/null 2>&1
 {
   echo '#!/bin/bash'
@@ -328,7 +321,7 @@ unset FAKE_STARTS FAKE_GO FAKE_HIST FAKE_SEEN FAKE_REC
 grep -q 'the check of qe' "$T/qe1.out" && grep -q '^failing tests:' "$T/qe1.out" && ok "and the first's report of its failure names its test" || no "report of the first: $(cat "$T/qe1.out")"
 { [ "$(hq '[.[] | select(.name == "qe")] | length')" = 2 ] && [ ! -e "$T/s/busy/app.verify.qe.pid" ]; } && ok "both are in the history, and no busy mark is left" || no "after the two: $(hq '[.[] | select(.name == "qe")] | length') $(ls "$T/s/busy")"
 setcmd "bash $T/fake.sh"
-# a tests/run.sh below a run of the queue (qargi suite run -- ...) is named by the queue, not warned about as another suite in the repository (the one that no queue holds is, above)
+# a tests/run.sh below a run of the queue is named by the queue, not warned about as another suite
 if [ -d /proc/$$ ]; then
   mkdir -p "$R/sleeper2/tests"
   printf '#!/bin/bash\nend=$((SECONDS + %s))\nwhile [ ! -e "%s" ] && [ -d "%s" ] && [ "$SECONDS" -lt "$end" ]; do sleep 0.02; done\n' "$QW" "$T/stop2" "$T" > "$R/sleeper2/tests/run.sh"
