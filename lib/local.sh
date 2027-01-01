@@ -3020,7 +3020,7 @@ print(*result)' "$(dirname "$0")" "$RUN/clone" </dev/null); then
       done
       # the runs whose directory is gone: their record (and a saved copy whose work is applied and merged, or none) is dropped; a saved copy whose work
       # was never applied is kept and named, since it is the only place that work is left
-      reg_load   # child clean commands updated rows; do not revisit the runs just cleaned as gone legacy runs
+      REG_BULK=1 reg_load   # child clean commands updated rows; do not revisit the runs just cleaned as gone legacy runs
       gl=$(gone_runs "$scr") || fail "could not read the runs of $scr in the lead's registry: cleaned $done_n, kept $kept_n so far"
       while IFS= read -r d; do
         [ -n "$d" ] || continue

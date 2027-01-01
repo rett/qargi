@@ -127,6 +127,14 @@ jq -r '"/x/qargi.\(.slug[1:]) " + tojson' "$RB/local-runs.jsonl" > "$T/regbig.wa
 ncall=$(wc -l < "$T/log/readlink"); rm -f "$T/shim/readlink"
 { cmp -s "$T/regbig.out" "$T/regbig.want" && [ "$ncall" = 3 ]; } && ok "a registry of 12001 rows is resolved in order by three readlinks" || no "large registry: $ncall readlinks, $(diff "$T/regbig.out" "$T/regbig.want" | head -5)"
 
+# clean --stale over runs whose directory is gone: the fields of their rows come from the one read of the registry
+RG=$T/regg; mkdir -p "$RG/s" "$RG/scr"
+jq -nc --arg d "$RG/scr" 'range(40) | {run: "\($d)/qargi.\(100000 + .)", slug: "g\(.)", started: "2000-01-01T00:00:00Z"}' > "$RG/s/local-runs.jsonl"; chmod 600 "$RG/s/local-runs.jsonl"
+printf '#!/bin/sh\necho call >> "%s/log/jq"\nexec "%s" "$@"\n' "$T" "$(command -v jq)" > "$T/shim/jq"; chmod 755 "$T/shim/jq"; : > "$T/log/jq"
+out=$(PATH="$T/shim:$PATH" QARGI_STATE=$RG/s $DA local clean --stale 1 --scratch "$RG/scr" 2>&1); rc=$?
+njq=$(wc -l < "$T/log/jq"); rm -f "$T/shim/jq"
+{ [ $rc = 0 ] && [ "$(grep -c '^would drop the record of ' <<<"$out")" = 40 ] && [ "$njq" -lt 20 ]; } && ok "clean --stale plans 40 runs whose directory is gone with $njq jq" || no "clean --stale, gone runs (rc=$rc, $njq jq): $out"
+
 # A later run reused agent/x. Its merged tip cannot vouch for LU1.
 jq -nc --arg repo "$(git -C "$REPO" rev-parse --path-format=absolute --git-common-dir)" --arg tip "$sha_m" \
   '{repo:$repo,ref:"refs/heads/agent/x",verb:"review:apply",new:$tip}' >> "$S/ref-journal.jsonl"
