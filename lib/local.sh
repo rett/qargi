@@ -1040,8 +1040,12 @@ print(*counts)' "$(dirname "$0")" "$live/clone" "$RUN" </dev/null) && [[ $counts
 # gone PATH...: 0 when no name of PATH is there any more. A removal is recorded, or the directory around it removed, on this answer and not on the status of rm
 # alone: another rm on PATH may answer 0 for what it left, and bash takes 0 for a child whose end it could not read.
 gone() { local p; for p; do [ ! -e "$p" ] && [ ! -L "$p" ] || return 1; done; }
-# A read-only directory is made writable first: rm cannot empty it.
-remove_tree() { find -P "$1" -xdev -type d ! -perm -u=rwx -exec chmod u+rwx -- {} \; 2>/dev/null || true; rm -rf --one-file-system -- "$1" && gone "$1"; }
+# A read-only directory is made writable first: rm cannot empty it. open_dirs changes no directory of another filesystem and follows no link.
+remove_tree() {
+  [ -z "$(find -P "$1" -xdev -type d ! -perm -u=rwx -print -quit 2>/dev/null)" ] \
+    || python3 -I -c 'import os, sys; sys.path.insert(0, sys.argv[1]); from attempts import open_dirs; open_dirs(None, os.path.abspath(sys.argv[2]))' "$QARGI_TOOL/lib" "$1" </dev/null || true
+  rm -rf --one-file-system -- "$1" && gone "$1"
+}
 # guard_gone OWNER REMOVE PATH...: guard_removal, and 0 only when every PATH is gone. The guard is a child of this shell too, so the paths are looked at here again.
 guard_gone() { guard_removal "$@" && gone "${@:3}"; }
 
@@ -1289,7 +1293,7 @@ sys.exit(1)' "$1"
 # run without a lifecycle record: only a real directory (never a link) of this user whose real path is directly under the real runs/ of the state and that holds no mount
 # point (tree_has_mount: a bind mount of the same file system too), made writable first and removed on its own file system. A saved OUT may hold read-only directories
 # and files, which the copy keeps: only its directories are given write permission back (an unlink needs the write of the directory, never of the file, so a file the
-# copy shares with a hard link outside it keeps its mode); find -P -xdev follows no link and crosses no file system. Returns 1 for anything else, and when DIR is not
+# copy shares with a hard link outside it keeps its mode). Returns 1 for anything else, and when DIR is not
 # all removed.
 saved_stray_rm() {
   local d=$1 rp sr
