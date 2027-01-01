@@ -47,9 +47,9 @@ Report a security problem in private, not in an issue: [SECURITY.md](SECURITY.md
 
 | Class | What it is | Before `develop` |
 |---|---|---|
-| light | documentation, the changelog, the manual page, tests, a change of comments alone | the quick tests and a short review, or it rides along with the next feature |
+| light | documentation, the changelog, the manual page, tests, a change proven to touch comments alone | the quick tests and a short review, or it rides along with the next feature |
 | normal | everything else, agent instructions and `test.yml` too | the quick tests and one review of the finished feature |
-| core | more than 20 changed lines in code that approves, finishes, gates, guards, sandboxes, signs or scans for secrets, or in the scripts of `.github/` | as normal, with a review that attacks the change, at most three rounds of review, and a green CI run of all tests at the head |
+| core | more than 20 changed lines in files that approve, finish, gate, guard, sandbox, sign or scan for secrets (their tables, such as `lib/approvals.json`, too), or in the scripts of `.github/` | as normal, with a review that attacks the change, at most three rounds of review, and a green CI run of all tests at the head |
 | release | a release or hotfix branch | the whole suite (`release.test_command`) and the owner's words, as described above |
 
 - The quick tests are `bash tests/run.sh --tier fast`, the `test_command` of this
@@ -58,7 +58,7 @@ Report a security problem in private, not in an issue: [SECURITY.md](SECURITY.md
   core and release wait for that result.
 - A feature gets one review, `qargi feature review <name>` at its finished head, and
   that is the final one. After a rejection, fix what it found; the next review looks
-  at the fix and at nothing else. A core change that three rounds did not settle is
+  at the fix, as its brief says, and its verdict counts for the whole change. A core change that three rounds did not settle is
   cut smaller or designed again.
 - Accepted means it lands. Small findings on an accepted feature go into the next one.
 - A red check is never waived. A red `develop` is repaired before any other merge,
@@ -68,6 +68,7 @@ Report a security problem in private, not in an issue: [SECURITY.md](SECURITY.md
   that decides what qargi asks needs no words when the review says that, with it, qargi
   asks no less and accepts no more.
 - The secret scan passes before every push, whatever the class.
+- At most two features and three builders at once, and at most one upgrade a day.
 
 ## Layout
 
