@@ -22,14 +22,19 @@ git clone https://github.com/rett/qargi && ./qargi/install.sh --user
 The installer writes below your home directory and in the clone, and never calls `sudo` itself. To see first what it
 would write, run `./qargi/install.sh --user --dry-run`. Keep the `qargi` directory: the command runs from it.
 
-The installer ends with what to type next. A fresh machine may need a second round:
+The installer ends with what to type next. A fresh machine may need more than one round. Each round is the same: type the
+lines that the installer printed, then run `./qargi/install.sh --user` again.
 
-1. A tool marked `missing` is one that qargi needs and did not find. For Arch, Debian, Ubuntu and Fedora the installer prints
-   one line that installs the missing packages. You run that line yourself.
-2. Debian and Ubuntu ship a `gitleaks` that is too old, so there the installer also prints two lines that download a release,
-   check its checksum and put it into `~/.local/bin`, without root. You run them yourself.
-3. Run `./qargi/install.sh --user` again. It names what is still missing.
-4. If it says that your `PATH` lacks `~/.local/bin`, type the `export` line it shows.
+1. First the packages. A tool marked `missing` is one that qargi needs and did not find. For Arch, Debian, Ubuntu and Fedora the
+   installer prints one line that installs them.
+2. Then `gitleaks`, on Debian and Ubuntu only. Their package is too old, so the installer prints two lines that download a
+   release, check its checksum and put it into `~/.local/bin`, without root. It needs `python3` to print them, so on a machine
+   that had none they come in the second round.
+3. If it says that your `PATH` lacks `~/.local/bin`, type the `export` line it shows, and add it to the start file of your shell,
+   `~/.bashrc` for bash. Without that it holds for one terminal only.
+4. If it says that this machine does not let qargi set up its sandbox, do what it says under `to do`. Ubuntu and most
+   containers restrict the namespaces that the sandbox needs
+   ([what to do there](../install-and-upgrade/README.md#when-the-sandbox-cannot-be-set-up)).
 
 The next step needs `gitleaks`, which looks for secrets in what an agent returns, and `bwrap`, which closes the agent off
 from most of your machine. [Install and upgrade](../install-and-upgrade/README.md) has the details.

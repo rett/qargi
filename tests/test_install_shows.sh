@@ -84,16 +84,28 @@ H=$T/home2; mkdir -p "$H"
 PATH=$NONE; out=$(inst --user 2>&1); rc=$?; PATH=$ALL
 R=$H/.qargi/config/install.d
 { [ "$rc" = 0 ] && [ -L "$H/.local/bin/qargi" ] && [ "$(ls "$R")" = shared.manifest ] && [ ! -e "$H/.claude" ] && [ ! -e "$H/.codex" ] \
-  && grep -q "no agent program found on PATH (looked for claude, codex)" <<<"$out" && grep -q "install.sh --user --runtime NAME" <<<"$out" && grep -q "^next: qargi try " <<<"$out"; } \
+  && grep -q "no agent program found on PATH (looked for claude, codex)" <<<"$out" && grep -q "install.sh --user --runtime NAME" <<<"$out" && { ! python3 -I -B "$TL/lib/sandbox_help.py" >/dev/null || grep -q "^next: qargi try " <<<"$out"; }; } \
   && ok "with no agent program: the command, man page and completions, no skills directory, and qargi try as the next step" || no "command only (rc=$rc): $out $(ls -A "$H" "$R" 2>&1)"
 out=$(inst --user 2>&1); rc=$?
 { [ "$rc" = 0 ] && [ "$(ls "$R")" = shared.manifest ] && [ ! -e "$H/.claude" ]; } && ok "a later bare run, the programs on PATH now, adds no runtime" || no "rerun added a runtime (rc=$rc): $(ls "$R")"
 out=$(inst --user --uninstall 2>&1); rc=$?
 { [ "$rc" = 0 ] && [ ! -e "$H/.local/bin" ] && [ ! -e "$R" ] && [ ! -e "$H/.qargi/config/install.json" ]; } && ok "uninstall from the command-only state removes what was recorded" || no "uninstall command only (rc=$rc): $out"
+H=$T/home7; mkdir -p "$H"; BOXED=$(python3 -I -B "$TL/lib/sandbox_help.py" >/dev/null && echo 1)
+printf '#!/bin/sh\n[ "$1" != --version ] || { echo bubblewrap 0.9.0; exit 0; }\necho "bwrap: setting up uid map: Permission denied" >&2\nexit 1\n' > "$T/nobox"; chmod 755 "$T/nobox"
+PATH=$NONE; out=$(QARGI_BWRAP=$T/nobox inst --user 2>&1); rc=$?; PATH=$ALL
+{ [ "$rc" = 0 ] && grep -q "^this machine does not let qargi set up its sandbox, so no task can be checked or merged here yet" <<<"$out" && grep -q "^  to do " <<<"$out" \
+  && [ "$(grep '^next: ' <<<"$out")" = "next: let the sandbox work (\"to do\" above), then run this again: $TL/install.sh --user" ]; } \
+  && ok "where the sandbox fails the install ends well, says so, and does not name qargi try" || no "no sandbox (rc=$rc): $out"
+mkdir -p "$H/.qargi/config/projects" "$H/.cache/qargi-try"; echo '{}' > "$H/.qargi/config/projects/x.json"; before=$(find "$TL" -name '*.pyc' | wc -l)
+echo mine > "$TL/lib/__pycache__/mine.cpython-1.pyc"; out=$(inst --user --uninstall 2>&1); rc=$?
+{ [ "$rc" = 0 ] && [ "$before" -gt 100 ] && [ "$(find "$TL" -name '*.pyc')" = "$TL/lib/__pycache__/mine.cpython-1.pyc" ]; } && ok "the uninstall removes the compiled files of the install, and no other" || no "compiled files (rc=$rc, $before): $(find "$TL" -name '*.pyc' | head -3)"
+{ grep -q "^kept, because" <<<"$out" && grep -q "^  $H/.qargi    your data" <<<"$out" && grep -q "qargi setup wrote in your repositories" <<<"$out" && grep -q "qargi try --clean" <<<"$out" && grep -q "^  $TL    the files qargi" <<<"$out"; } \
+  && ok "and it names what stays, and why" || no "kept: $out"
+rm -r "$TL/lib/__pycache__"
 H=$T/home3; mkdir -p "$H"
 PATH=$(python3 -I tests/hermetic.py hide "$T/nocodex" codex); out=$(inst --user 2>&1); rc=$?; PATH=$ALL
 { [ "$rc" = 0 ] && [ -L "$H/.claude/skills/qargi-task" ] && [ ! -e "$H/.codex" ] && grep -q "agent programs found on PATH: claude -> claude-code$" <<<"$out" \
-  && grep -q "^next: cd your-repository && qargi setup " <<<"$out" && ! grep -q "qargi agent add" <<<"$out"; } \
+  && { [ -z "$BOXED" ] || grep -q "^next: cd your-repository && qargi setup " <<<"$out"; } && ! grep -q "qargi agent add" <<<"$out"; } \
   && ok "with one program on PATH only that runtime's skills" || no "claude only (rc=$rc): $out"
 out=$(inst --user 2>&1); rc=$?
 { [ "$rc" = 0 ] && [ ! -e "$H/.codex" ]; } && ok "and a later bare run keeps to the recorded runtime" || no "rerun added codex (rc=$rc): $out"
@@ -137,9 +149,9 @@ out=$(rows "$T/oldgl:$H/.local/bin:$PATH")
 echo 'ID=debian' > "$T/os-release"; H=$T/home6; mkdir -p "$H"
 FRESH=$(python3 -I tests/hermetic.py hide "$T/fresh" claude codex bwrap gitleaks) || exit 1
 PATH=$FRESH; out=$(inst --user 2>&1); rc=$?; PATH=$ALL
-{ [ "$rc" = 0 ] && [ "$(wc -l <<<"$out")" -le 12 ] && [ "$(grep -A1 'does not have ~/.local/bin' <<<"$out" | tail -n 1)" = '    export PATH="$HOME/.local/bin:$PATH"' ] \
+{ [ "$rc" = 0 ] && [ "$(wc -l <<<"$out")" -le 12 ] && [ "$(grep '^next: ' <<<"$out")" = "next: install what is missing (above), then run this again: $TL/install.sh --user" ] && [ "$(grep -A1 'does not have ~/.local/bin' <<<"$out" | tail -n 1)" = '    export PATH="$HOME/.local/bin:$PATH"' ] \
   && [ "$(grep -n 'export PATH=' <<<"$out" | cut -d: -f1)" -lt "$(grep -n '^next: ' <<<"$out" | head -n 1 | cut -d: -f1)" ] && ! grep -q "installed the command at\|^note:" <<<"$out"; } \
-  && ok "a fresh --user install: at most 12 lines, the PATH line before the next command" || no "fresh install (rc=$rc, $(wc -l <<<"$out") lines): $out"
+  && ok "a fresh --user install: at most 12 lines, the PATH line before the next command, which is the installer again while a tool is missing" || no "fresh install (rc=$rc, $(wc -l <<<"$out") lines): $out"
 out=$(inst --user --verbose 2>&1); rc=$?
 { [ "$rc" = 0 ] && grep -q "installed the command at " <<<"$out" && grep -q "^checking this machine" <<<"$out"; } && ok "--verbose names every part and the tools found" || no "verbose (rc=$rc): $out"
 out=$(PATH=$H/.local/bin:$PATH; inst --user 2>&1); ! grep -q "export PATH" <<<"$out" && ok "with ~/.local/bin on PATH there is no PATH line" || no "PATH line: $out"

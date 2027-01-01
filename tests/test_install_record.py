@@ -574,6 +574,35 @@ class Edited(Base):
                 self.assertIn(part, msg)
         self.assertEqual(self.snapshot(self.home, self.conf), snap)
 
+    def test_the_compiled_files_of_an_install_go_and_no_others(self):
+        tool = os.path.join(self.t, "tool")
+        cache = os.path.join(tool, "lib", "__pycache__")
+        at = lambda n: os.path.join(cache, "%s.%s.pyc" % (n, sys.implementation.cache_tag))
+        for n in "abcde":
+            spit(os.path.join(tool, "lib", n + ".py"), "x = 1\n")
+        spit(at("a"), "there before\n")
+        os.makedirs(R.records_dir(self.conf))
+        self.assertTrue(R.compile_tool(self.conf, tool, True))
+        self.assertEqual(sorted(R.compiled_record(self.conf)), [at(n) for n in "bcde"])
+        self.assertTrue(R.compile_tool(self.conf, tool, True))     # a second install has nothing to compile and forgets nothing
+        self.assertEqual(len(R.compiled_record(self.conf)), 4)
+        spit(at("b"), "changed\n")
+        os.utime(os.path.join(tool, "lib", "c.py"), (1, 1))        # its source moved on: still what the install wrote
+        os.unlink(at("d"))
+        os.symlink(at("a"), at("d"))
+        R.remove_compiled(self.conf)
+        self.assertEqual(sorted(os.listdir(cache)), [os.path.basename(at(n)) for n in "abd"])
+        self.assertFalse(os.path.exists(os.path.join(R.records_dir(self.conf), ".compiled")))
+
+    def test_a_broken_line_of_the_compiled_files_names_no_other_file(self):
+        mine = os.path.join(self.t, "mine.txt")
+        spit(mine, "mine\n")
+        os.makedirs(R.records_dir(self.conf))
+        spit(os.path.join(R.records_dir(self.conf), ".compiled"), "%s\t%s\nnot a line\n%s\t../x.pyc\n" % (R.digest(mine), mine, R.digest(mine)))
+        self.assertEqual(R.compiled_record(self.conf), {})
+        R.remove_compiled(self.conf)
+        self.assertTrue(os.path.exists(mine))
+
     def test_a_refusal_that_cannot_be_printed_ends_with_1(self):
         r, w = os.pipe()
         os.close(r)

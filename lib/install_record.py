@@ -4,7 +4,8 @@ A manifest is a header "#qargi-manifest", "2", KEY=VALUE..., then a tab-separate
 (a copied file, f or C, has the digest of what was written as a third field; in the record of an older version it has none),
 P a directory the install made, c the configuration directory or a parent. One bad line refuses the whole manifest.
 The complete manifest is written before anything changes, so an interrupted run lists more than is there, never less; an uninstall removes the manifest last.
-Verbs: state, apply, programs, uninstall, excludes, record; status 1 is a refusal, its reason on stderr.
+CONF/install.d/.compiled has the bytecode that an install wrote beside its sources, DIGEST<TAB>PATH; the last uninstall removes what is still bytecode of them.
+Verbs: state, apply, programs, compile, uninstall, excludes, record; status 1 is a refusal, its reason on stderr.
 PLAN on standard input, tab-separated: "M FILE KEY=VALUE..." starts a part; "D DIR"; "L PATH TARGET"; "C PATH SRC [NAME...]"; "c DIR"."""
 import contextlib, hashlib, importlib.util, json, os, re, shutil, struct, subprocess, sys, tempfile, time
 
@@ -869,6 +870,44 @@ def compiled(source, pyc):
         return False
 
 
+def compiled_record(conf):
+    """{path: digest}; a line that is not one of a .pyc file in a __pycache__ is passed over, so a broken record removes nothing else."""
+    try:
+        with open(os.path.join(records_dir(conf), ".compiled"), encoding="utf-8", errors="surrogateescape") as f:
+            lines = [x.rstrip("\n").split("\t") for x in f]
+    except OSError:
+        return {}
+    return {x[1]: x[0] for x in lines if len(x) == 2 and DIGEST.match(x[0]) and clean(x[1]) and x[1].endswith(".pyc") and os.path.basename(os.path.dirname(x[1])) == "__pycache__"}
+
+
+def compile_tool(conf, tool, keep):
+    """False when it could not be compiled. With KEEP only what this run writes is added to the record: what was there before is not the installer's."""
+    have = compiled_record(conf)
+    due = [p for p in would_compile(tool, tool) if p.endswith(".pyc") and p.isprintable() and (p in have or not os.path.lexists(p))]
+    # in a python of its own: the tests keep the bytecode of any other out of the checkout
+    done = subprocess.run(["python3", "-I", "-m", "compileall", "-q", os.path.join(tool, "lib")], stdin=subprocess.DEVNULL, capture_output=True).returncode == 0
+    wrote = {p: digest(p) for p in due if os.path.isfile(p) and compiled(source_of(p), p)} if keep else {}
+    if wrote:
+        have = {p: d for p, d in {**have, **wrote}.items() if os.path.lexists(p)}
+        write_whole(os.path.join(records_dir(conf), ".compiled"), "".join("%s\t%s\n" % (have[p], p) for p in sorted(have)))
+    return done
+
+
+def source_of(pyc):
+    return os.path.join(os.path.dirname(os.path.dirname(pyc)), os.path.basename(pyc).split(".")[0] + ".py")
+
+
+def remove_compiled(conf):
+    """What the installer wrote, or python wrote again at the same path from the same source."""
+    for p, d in compiled_record(conf).items():
+        with contextlib.suppress(OSError):
+            if not os.path.islink(os.path.dirname(p)) and not os.path.islink(p) and (digest(p) == d or compiled(source_of(p), p)):
+                os.unlink(p)
+                os.rmdir(os.path.dirname(p))
+    with contextlib.suppress(FileNotFoundError):
+        os.unlink(os.path.join(records_dir(conf), ".compiled"))
+
+
 def would_compile(src, dest):
     out = []
     for dp, dns, fns in os.walk(os.path.join(src, "lib")):
@@ -876,7 +915,7 @@ def would_compile(src, dest):
         there = os.path.join(dest, os.path.relpath(dp, src))
         for n in sorted(fns):
             if n.endswith(".py"):
-                pyc = importlib.util.cache_from_source(os.path.join(there, n))
+                pyc = os.path.join(there, "__pycache__", "%s.%s.pyc" % (n[:-3], sys.implementation.cache_tag))
                 if src != dest or not compiled(os.path.join(dp, n), pyc):     # a copy run replaces the sources and their bytecode
                     out += [os.path.dirname(pyc), pyc]
     return out
@@ -998,6 +1037,7 @@ def uninstall(conf, files, drop_record, say, kept):
         for n in os.listdir(records):
             if n.startswith(".") and n.endswith(".tmp"):
                 os.unlink(os.path.join(records, n))
+        remove_compiled(conf)
         try:
             os.rmdir(records)
             lock = os.path.join(conf, "install.lock")
@@ -1055,6 +1095,10 @@ def main(argv):
     a.add_argument("--state", help="with --dry-run of a user install: the state directory qargi uses")
     g = sub.add_parser("programs")
     g.add_argument("--definitions", required=True)
+    b = sub.add_parser("compile")
+    b.add_argument("--conf", required=True)
+    b.add_argument("--tool", required=True)
+    b.add_argument("--record", action="store_true", help="keep in CONF which files this run wrote")
     u = sub.add_parser("uninstall")
     u.add_argument("--conf", required=True)
     u.add_argument("--kept", required=True, help="as for apply")
@@ -1077,6 +1121,8 @@ def main(argv):
             listed = []
             apply(conf, sys.stdin.read(), o.force, norm(os.path.abspath(o.kept)), listed.append)
             more = would_compile(o.here, o.tool)
+            if more and o.here == o.tool:
+                more.append(os.path.join(records_dir(conf), ".compiled"))
             if o.state:                                # a project install records no tool and seeds no packs
                 more += [os.path.join(conf, "install.json")] + would_seed(os.path.join(o.here, "packs"), conf, norm(os.path.abspath(o.state)))
             lines = unique(listed + ["would write " + p for p in more])
@@ -1087,6 +1133,8 @@ def main(argv):
         elif o.verb == "programs":
             for name, program, found in programs(o.definitions):
                 print("%s\t%s\t%s" % (name, program, "yes" if found else "no"))
+        elif o.verb == "compile":
+            return 0 if compile_tool(conf, o.tool, o.record) else 1
         elif o.verb == "uninstall":
             uninstall(conf, o.files, o.drop_record, told, norm(os.path.abspath(o.kept)))
         elif o.verb == "excludes":

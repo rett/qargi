@@ -53,7 +53,12 @@ for p in "$PATH:" "bin:$PATH" "/proc/self/cwd:$PATH"; do
   out=$(PATH=$p "$DA" try 2>&1); rc=$?; nothing "a PATH that the gate refuses (${p//"$PATH"/...})" '^fail  path: the PATH entry .*the tree under test could supply the shell or a tool'
   grep -qF 'fix: start qargi try with a PATH without it' <<<"$out" || no "no remedy for the PATH: $out"
 done
-out=$(QARGI_BWRAP=$T/none "$DA" try 2>&1); rc=$?; nothing "without bwrap" '^warn  bwrap: .*is not installed'
+out=$(QARGI_BWRAP=$T/none "$DA" try 2>&1); rc=$?; nothing "without bwrap" '^  missing  QARGI_BWRAP names '
+printf '#!/bin/sh\n[ "$1" != --version ] || { echo bubblewrap 0.9.0; exit 0; }\necho "bwrap: setting up uid map: Permission denied" >&2\nexit 1\n' > "$T/nobox"; chmod 755 "$T/nobox"
+cp -a "$TOOL" "$T/ubuntu"; mkdir -p "$T/sys/kernel"; echo 1 > "$T/sys/kernel/apparmor_restrict_unprivileged_userns"; sed -i "s#proc_sys=\"/proc/sys\"#proc_sys=\"$T/sys\"#" "$T/ubuntu/lib/sandbox_help.py"
+out=$(QARGI_BWRAP=$T/nobox "$T/ubuntu/bin/qargi" try 2>&1); rc=$?; nothing "without namespaces" '^           \(kernel.apparmor_restrict_unprivileged_userns is 1\)|apparmor_restrict_unprivileged_userns is 1'
+{ grep -q "^This machine does not let qargi set up its sandbox" <<<"$out" && grep -q "sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0" <<<"$out" && grep -q "^  more     https://.*#when-the-sandbox-cannot-be-set-up$" <<<"$out" \
+  && ! grep -qiE "expected|qargi gate|profile" <<<"$out"; } && ok "it says in plain words what is missing, the cause, what to do and where to read on" || no "explanation: $out"
 out=$(XDG_CACHE_HOME=$HOME/.qargi "$DA" try 2>&1); rc=$?; nothing "a cache directory in the data directory" '^fail  place: .*inside a data directory'
 out=$(env "QARGI_MEMBER_""RUN=1" "$DA" try 2>&1); rc=$?
 [ $rc = 2 ] && grep -qF "[member-lead-verb]" <<<"$out" && [ ! -e "$C" ] && ok "a member run is refused" || no "member run: rc=$rc $out"

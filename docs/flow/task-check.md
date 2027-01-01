@@ -193,5 +193,6 @@ can verify use [the exact-tree gate](gate.md).
 - The check says that the command passes on this commit, on this machine. A branch that moved on meanwhile is covered by the whole-suite run before
   `feature finish`, not by this check.
 - A machine without a working sandbox gives no verdict, and there no task is merged, and no release or hotfix is finished that holds a task without a
-  pass. The row `task-check` of `qargi doctor PROJECT` says what is missing.
+  pass. The row `task-check` of `qargi doctor PROJECT` says what is missing, and
+  [Install and upgrade](../install-and-upgrade/README.md#when-the-sandbox-cannot-be-set-up) what to do.
 - The logs are kept until you remove them.
