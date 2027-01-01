@@ -161,6 +161,7 @@ out_has_report() {
 # and where it came from: its directory, slug, base, temporary directory and the repository (repo: a real path; or url and cred: a repository URL and the path
 # of its credential file, never a token). The run directory is a member's to write, so nothing in it that says the same is believed (see run_record).
 #   reg_load            fills LRUNS (real path of each run directory the registry names -> its last line) and LRUNS_ORDER (those paths, first seen first)
+#   reg_where VAR FILTER, reg_column VAR FIELD, reg_prefetch DIR...   for many runs with one process
 #   reg_has DIR         0 when the registry names the directory DIR (compared by real path)
 #   reg_get DIR FIELD   the text of FIELD in the registry's line for DIR (empty when absent or not a string)
 #   reg_json DIR FILTER the compact JSON a jq FILTER makes of the registry's line for DIR (nothing when the run is not in it); 1, with the reason on stderr, when
@@ -183,7 +184,7 @@ _US=$'\x1f'
 _REG_SIG=''
 _REG_FIELDS='. as $o | [keys_unsorted[] | select((($o[.] | type) == "string") and ((contains("=") or contains("\t") or startswith("!") or startswith("#")) | not))
     | if ($o[.] | (contains("\\") or contains("\t") or contains("\n") or contains("\r"))) then "!" + . else . + "=" + $o[.] end]
-  + (if has("lifecycle") then ["#lifecycle"] else [] end) + (if has("model_confirmed") then ["#extras"] else [] end)
+  + (if has("lifecycle") then ["#lifecycle"] else [] end) + (if has("model_confirmed") then ["#extras"] else [] end) + (if .model_confirmed == true then ["#confirmed"] else [] end)
   + (if ($o.answers | type) == "object" then (($o.answers | tojson) as $a | if ($a | (contains("\\") or contains("\t") or contains("\n") or contains("\r"))) then ["!@answers"] else ["@answers=" + $a] end) else [] end)'
 reg_load() { _reg_read || fail "could not read the lead's registry of runs $DA_STATE/local-runs.jsonl: nothing was changed"; }
 # reg_preload: reg_load in the shell of a verb whose next readers each load in a $(...) of their own. A failure is silent: the next reg_load reads again and says it.
@@ -203,8 +204,8 @@ _readlinks() {
   return $rc
 }
 _reg_read() {
-  local f=$DA_STATE/local-runs.jsonl r line rr i prog sig=''
-  local -a PATHS=() ROWS=() RES=() LENS=()
+  local f=$DA_STATE/local-runs.jsonl r line rr i n prog sig=''
+  local -a PATHS=() ROWS=() RES=()
   local LC_ALL=C   # the text is split by bytes: in a multibyte locale each step counts characters, for every line of the registry
   # a registry that is the same file as when this process last read it (the same device, inode, size and modification time to the nanosecond: every writer renames a new file
   # over it or appends) is not read again; where each path resolves (RLC) is asked again, as it was for every call
@@ -214,38 +215,35 @@ _reg_read() {
   LRUNS=(); LRUNS_ORDER=(); LRF=(); LRX=(); LRRAW=(); LRFILL=(); RLC=()
   [ -f "$f" ] || return 0
   _REG_SIG="$sig:${REG_BULK:-}"
-  # @tsv doubles every backslash and leaves no other escape in a compact line; undo that one. A caller that will ask for the fields of most runs sets REG_BULK: the same jq then
-  # adds, after the run and the line, KEY=VALUE for each string field with no "=", tab or line break in its name and no backslash, tab or line break in its value, and !KEY for
-  # a field that has (it is read with jq when asked for), and the lines are split by the shell itself, a tab the only separator and no pattern expanded. Without it the fields
-  # of a run are read with one jq the first time one of them is asked for (_reg_fill).
-  prog='fromjson? | select(type == "object" and (.run | type) == "string" and (.run | length) > 0) | '
-  # @tsv changes only what a compact line writes with a backslash: a line without one is joined, which is faster
-  if [ -n "${REG_BULK:-}" ]; then prog+="[.run, tojson] + ($_REG_FIELDS) | @tsv"
-  else prog+='tojson as $line | if $line | contains("\\") then [.run, $line] | @tsv else .run + "\t" + $line end'; fi
+  # the runs come first, a row each, then the lines in the same order, so that no line is searched for its run. @tsv doubles every backslash; that is undone.
+  # REG_BULK, set by a caller that will ask for the fields of most runs, adds the fields to each line (_REG_FIELDS: KEY=VALUE, or !KEY for one to read with jq),
+  # split by tab without a process; else a run's fields are read when one is first asked for (_reg_fill).
+  prog='[inputs | fromjson? | select(type == "object" and (.run | type) == "string" and (.run | length) > 0)] | (.[] | [.run] | @tsv), (.[] | '
+  if [ -n "${REG_BULK:-}" ]; then prog+="[tojson] + ($_REG_FIELDS) | @tsv)"; else prog+='tojson)'; fi
   # a command substitution, split in memory: mapfile reads a pipe a byte at a time, three times slower, and a here-string as long as the registry is written to a
   # temporary file first, whose write can fail (a full file system, the file size limit) and left no row. A read that fails ends the verb: a registry that
   # cannot be read is never taken for one with no run in it (a run not found, a run not closed, no scrub declared), and nothing is changed on such a read.
-  r=$(jq -Rr "$prog" "$f" 2>/dev/null) || { _REG_SIG=''; return 1; }
+  r=$(jq -nRr "$prog" "$f" 2>/dev/null) || { _REG_SIG=''; return 1; }
   [ -n "$r" ] || return 0
   local IFS=$'\n' -
   set -f
   # shellcheck disable=SC2206  # the split is the point: a line break is the only separator (IFS) and no pattern is expanded (set -f); no row is empty
   ROWS=($r)
-  for i in "${!ROWS[@]}"; do
-    r=${ROWS[i]%%$'\t'*}; LENS[i]=$((${#r} + 1)); PATHS[i]=${r//\\\\/\\}
-  done
+  n=$((${#ROWS[@]} / 2)); PATHS=("${ROWS[@]:0:n}")
+  if [[ "${PATHS[*]}" == *\\* ]]; then PATHS=("${PATHS[@]//\\\\/\\}"); fi
   # a path that cannot be placed is passed over
   _readlinks RES "${PATHS[@]}" || true
   if [ "${#RES[@]}" != "${#PATHS[@]}" ]; then
     RES=(); for i in "${!PATHS[@]}"; do RES[i]=$(readlink -m -- "${PATHS[i]}" 2>/dev/null) || RES[i]=''; done
   fi
-  for i in "${!ROWS[@]}"; do
-    rr=${RES[i]:-}
-    [ -n "$rr" ] || continue
-    r=${ROWS[i]:LENS[i]}; line=$r
-    if [ -n "${REG_BULK:-}" ]; then line=${r%%$'\t'*}; LRRAW[$rr]=${r:${#line}+1}; fi
-    [[ $line != *\\* ]] || line=${line//\\\\/\\}
-    [ -n "${LRUNS[$rr]+x}" ] || LRUNS_ORDER+=("$rr")   # a later line of the same run replaces the earlier one
+  for ((i = 0; i < n; i++)); do
+    rr=${RES[i]:-} line=${ROWS[n + i]}
+    [[ -n $rr ]] || continue
+    if [ -n "${REG_BULK:-}" ]; then
+      r=$line; line=${r%%$'\t'*}; LRRAW[$rr]=${r:${#line}+1}
+      [[ $line != *\\* ]] || line=${line//\\\\/\\}
+    fi
+    [[ -n ${LRUNS[$rr]+x} ]] || LRUNS_ORDER+=("$rr")   # a later line of the same run replaces the earlier one
     LRUNS[$rr]=$line
   done
 }
@@ -309,6 +307,59 @@ _reg_row() {   # GIVEN FIELD, with _v and _rr of reg_val or reg_row
   _v=$(set -o pipefail; printf '%s\n' "${LRUNS[$_rr]}" | jq -r --arg k "$2" 'if (.[$k] | type) == "string" then .[$k] else "" end' 2>/dev/null) \
     || fail "could not read $2 of $1 in the lead's registry of runs: nothing was changed"
 }
+# _reg_rows: the lines of LRUNS in the order of LRUNS_ORDER, in one write
+_reg_rows() {
+  local d IFS=$'\n'
+  local -a l=()
+  for d in "${LRUNS_ORDER[@]}"; do l+=("${LRUNS[$d]}"); done
+  printf '%s\n' "${l[*]}"
+}
+# reg_where VAR FILTER [JQ ARGS...]: VAR becomes the array of the KEYs of LRUNS, in order, whose line the jq FILTER says true of, asked of one jq for all lines. A
+# line FILTER fails on is none of them. 1, and VAR is empty, when jq fails.
+reg_where() {
+  local -n _w=$1
+  local filter=$2 out i
+  local IFS=$'\n'
+  _w=(); shift 2
+  [ "${#LRUNS_ORDER[@]}" -gt 0 ] || return 0
+  out=$(set -o pipefail; _reg_rows | jq -nr "$@" "foreach inputs as \$row (-1; . + 1; if (try (\$row | $filter) catch false) == true then . else empty end)" 2>/dev/null) || return 1
+  for i in $out; do _w+=("${LRUNS_ORDER[i]}"); done
+}
+# reg_column VAR FIELD: VAR becomes an array with what reg_row gives of FIELD for each of LRUNS_ORDER, in order, asked of one jq. A value that is not one line of
+# text, and every value when that jq fails, is read by itself (reg_row, which ends the verb on a read that fails).
+reg_column() {
+  local -n _c=$1
+  local out i d IFS=$'\n' -
+  _c=()
+  [ "${#LRUNS_ORDER[@]}" -gt 0 ] || return 0
+  set -f
+  if out=$(set -o pipefail; _reg_rows \
+      | jq -r --arg k "$2" '.[$k] | if type != "string" then "=" elif contains("\n") or (tojson | contains("\\u0000")) then "!" else "=" + . end' 2>/dev/null); then
+    # shellcheck disable=SC2206  # the split is the point: a line break is the only separator (IFS) and no pattern is expanded (set -f); no row is empty
+    _c=($out)
+  fi
+  [ "${#_c[@]}" = "${#LRUNS_ORDER[@]}" ] || { _c=("${LRUNS_ORDER[@]}"); _c=("${_c[@]/*/!}"); }
+  for i in "${!_c[@]}"; do
+    if [[ ${_c[i]} = =* ]]; then _c[i]=${_c[i]#=}; else reg_row d "${LRUNS_ORDER[i]}" "$2"; _c[i]=$d; fi
+  done
+}
+# reg_prefetch PATH...: where each PATH resolves and the fields of its line, asked once for all, for the readers below. Whatever this cannot answer they read themselves.
+reg_prefetch() {
+  local i rr out IFS=$'\n' -
+  local -a res=() keys=() rows=()
+  [ $# -gt 0 ] && _readlinks res "$@" && [ "${#res[@]}" = $# ] || return 0
+  for ((i = 1; i <= $#; i++)); do
+    rr=${res[i - 1]}; RLC[${!i}]=$rr
+    [ -z "${LRUNS[$rr]+x}" ] || [ -n "${LRFILL[$rr]+x}${LRRAW[$rr]+x}" ] || keys+=("$rr")
+  done
+  [ "${#keys[@]}" -gt 0 ] || return 0
+  out=$(set -o pipefail; for rr in "${keys[@]}"; do printf '%s\n' "${LRUNS[$rr]}"; done | jq -r "($_REG_FIELDS) | @tsv" 2>/dev/null) || return 0
+  set -f
+  # shellcheck disable=SC2206  # as in _reg_read; every line has at least its run, so no row is empty
+  rows=($out)
+  [ "${#rows[@]}" = "${#keys[@]}" ] || return 0
+  for i in "${!keys[@]}"; do LRRAW[${keys[i]}]=${rows[i]}; done
+}
 reg_get() {
   local _rg
   reg_val _rg "$1" "$2"
@@ -340,6 +391,14 @@ reg_extras() {
   [ -n "${LRUNS[$rr]+x}" ] || return 1
   _reg_fill "$rr"
   [ -n "${LRF[$rr$_US#extras]+x}" ]
+}
+# reg_confirmed DIR: reg_is DIR .model_confirmed, with no process when the fields of the line are read
+reg_confirmed() {
+  local rr
+  reg_rp rr "$1" || return 1
+  [ -n "${LRUNS[$rr]+x}" ] || return 1
+  _reg_fill "$rr"
+  [ -n "${LRF[$rr$_US#confirmed]+x}" ]
 }
 # reg_mark DIR KEY VALUE -> sets KEY to VALUE (a string) in the registry's line for the run DIR, in place, under the registry's lock (the one
 # prepare appends under), mode 600 kept; a run the registry does not name is left alone, and a failure is not the caller's (the mark is a
@@ -513,7 +572,7 @@ saved_aside() {
   done
   return 1
 }
-# reg_rewrite [--hit] FN [ARGS...] -> the lead's registry rewritten under its lock (file_rewrite): FN ARGS... is called for each line with `line` set to it, and
+# reg_rewrite [--hit] [--text TEXT]... FN [ARGS...] -> the lead's registry rewritten under its lock (file_rewrite): FN ARGS... is called for each line with `line` set to it, and
 # the line written is `line` as FN leaves it, none when FN sets drop=1; FN sets hit=1 on a line it changed. A non-zero status of FN, a read of the registry
 # that fails, or with --hit no line hit, leaves the registry as it was (non-zero). The caller sees that the registry exists: a missing one is a failure here.
 reg_rewrite() {
@@ -523,10 +582,12 @@ reg_rewrite_locked() { # same arguments, already under reg_lock
   local f=$DA_STATE/local-runs.jsonl
   file_rewrite "$f" "$DA_STATE" _reg_lines "$f" "$@"
 }
-_reg_lines() { # FILE [--hit] FN [ARGS...]
-  local f=$1 need=0 hits=0 line drop hit regtext reglines=() regi regruns='' regreals='' regout=() LC_ALL=C; shift
+_reg_lines() { # FILE [--hit] [--text TEXT]... FN [ARGS...]
+  local f=$1 need=0 hits=0 line drop hit regtext reglines=() regi regruns='' regreals='' LC_ALL=C; shift
   local -a regrun=() regreal=()   # what _reg_line_run and _reg_line_real have read, for this rewrite only
+  local -a texts=() asked=() regnew=() dropped=()
   if [ "$1" = --hit ]; then need=1; shift; fi
+  while [ "$1" = --text ]; do texts+=("$2"); shift 2; done
   # read takes a read error for the end of the file, so the whole registry comes from cat, whose status is checked before FN sees a line: a registry read only
   # in part is never written back as the whole of it. No reader is left to wait for after the lines: bash can lose the status of a process substitution that
   # ends early (its wait then fails with "not a child of this shell"), and FN may start or reap processes of its own
@@ -534,15 +595,36 @@ _reg_lines() { # FILE [--hit] FN [ARGS...]
   regtext=${regtext%.}
   # the lines as read gives them: none for an empty file, and a last line without a line break is a line
   [ -z "$regtext" ] || mapfile -t reglines <<<"${regtext%$'\n'}" || return 1
-  for regi in "${!reglines[@]}"; do
+  _reg_asked
+  for regi in ${asked[@]+"${asked[@]}"}; do
     line=${reglines[regi]}
     drop=0 hit=0
     "$@" || return 1
     hits=$((hits + hit))
-    [ "$drop" = 1 ] || regout+=("$line")
+    if [ "$drop" = 1 ]; then dropped+=("$regi"); else regnew[regi]=$line; fi
   done
-  [ "${#regout[@]}" = 0 ] || { local IFS=$'\n'; fw_line "${regout[*]}"; }
+  # only now: FN may ask for the runs of all the lines as they were (_reg_line_run)
+  for regi in ${regnew[@]+"${!regnew[@]}"}; do reglines[regi]=${regnew[regi]}; done
+  for regi in ${dropped[@]+"${dropped[@]}"}; do unset "reglines[regi]"; done
+  [ "${#reglines[@]}" = 0 ] || { local IFS=$'\n'; fw_line "${reglines[*]}"; }
   [ "$need" = 0 ] || [ "$hits" -gt 0 ]
+}
+# --text TEXT (repeatable): the caller's word that FN leaves a line with no TEXT and no backslash (an escape could spell one) alone.
+# _reg_asked -> asked, the numbers of the lines FN is called for: those with one of texts or a backslash in them. All of them when there are no texts, when one
+# cannot stand in a line as it is (a quote, a backslash, a control character), and when grep fails.
+_reg_asked() {
+  local t n rc=0 IFS=$'\n'
+  local -a find=(-e '\')
+  asked=("${!reglines[@]}")
+  [ "${#texts[@]}" != 0 ] && [ "${#reglines[@]}" != 0 ] || return 0
+  for t in "${texts[@]}"; do
+    if [ -z "$t" ] || [[ $t == *[\"\\[:cntrl:]]* ]]; then return 0; fi
+    find+=(-e "$t")
+  done
+  n=$(set -o pipefail; printf '%s\n' "${regtext%$'\n'}" | LC_ALL=C grep -anF "${find[@]}" 2>/dev/null | cut -d: -f1) || rc=$?
+  case $rc in 0|1) ;; *) return 0;; esac
+  asked=()
+  for t in $n; do asked+=("$((t - 1))"); done
 }
 # _reg_run_of -> the run a registry line names (a string), or nothing (a line that is no JSON object, or has no run)
 _reg_run_of() { jq -r 'if type == "object" and (.run | type) == "string" then .run else empty end' <<<"$line" 2>/dev/null || true; }
@@ -553,7 +635,8 @@ _reg_line_run() {
   local out IFS=$'\n' -
   if [ -z "$regruns" ]; then
     regruns=1
-    if out=$(set -o pipefail; printf '%s\n' "${reglines[@]}" | jq -Rr '(try fromjson catch null) as $o
+    # for a few lines, each by itself is the cheaper way
+    if [ "${#asked[@]}" -gt 8 ] && out=$(set -o pipefail; printf '%s\n' "${reglines[@]}" | jq -Rr '(try fromjson catch null) as $o
         | if ($o | type) == "object" and ($o.run | type) == "string" and $o.run != "" and ($o.run | tojson | (contains("\\n") or contains("\\u0000")) | not) then "=" + $o.run else "!" end' 2>/dev/null); then
       set -f
       # shellcheck disable=SC2206  # the split is the point: a line break is the only separator (IFS) and no pattern is expanded (set -f); no row is empty
@@ -583,13 +666,11 @@ reg_mark() {
   local f=$DA_STATE/local-runs.jsonl rr
   rr=$(readlink -f -- "$1" 2>/dev/null) || rr=$1
   [ -f "$f" ] || return 0
-  reg_rewrite _reg_mark_line "$rr" "$1" "$2" "$3" 2>/dev/null || true
+  reg_rewrite --text "$rr" --text "$1" _reg_mark_line "$rr" "$1" "$2" "$3" 2>/dev/null || true
 }
 _reg_mark_line() { # RR GIVEN KEY VALUE: the line whose run is RR or GIVEN gets KEY = VALUE
   local r
-  # a line with neither path in it (and no escape that could spell one) is not the run's: no process for it
-  if [[ $line != *\\* && $1$2 != *[\"\\[:cntrl:]]* && $line != *"$1"* && ( $1 = "$2" || $line != *"$2"* ) ]]; then return 0; fi
-  r=$(_reg_run_of)
+  _reg_line_run r
   [ -n "$r" ] && { [ "$r" = "$1" ] || [ "$r" = "$2" ]; } || return 0
   line=$(jq -c --arg k "$3" --arg v "$4" '.[$k] = $v' <<<"$line") && hit=1
 }
@@ -703,7 +784,9 @@ reg_edit() {
   if [ -e "$DA_STATE/run-owners" ] || [ -L "$DA_STATE/run-owners" ]; then
     QARGI_STATE=$DA_STATE python3 -I "$QARGI_TOOL/lib/run_owner.py" forget "$rr" || return 1
   fi
-  reg_rewrite _reg_edit_line "$rr" "$2" "${3:-}" "$(now)"
+  local -a only=()
+  [ "${3:-}" != exact ] || only=(--text "$rr")
+  reg_rewrite ${only[@]+"${only[@]}"} _reg_edit_line "$rr" "$2" "${3:-}" "$(now)"
 }
 # a line is the run's when its run, resolved as far as it exists (as it is written: exact), is the same path; any other line, a malformed one too, is kept as it is
 _reg_edit_line() { # RR drop|cleaned [exact] TIME

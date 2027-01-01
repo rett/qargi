@@ -533,7 +533,7 @@ save_run() {
       # that pin even if interrupted here. On write failure restore the whole
       # previous copy, including its verified snapshot and side files.
       if [ -n "$pin" ]; then
-        reg_rewrite_locked --hit _reg_mark_line "$rr" "$run" report_scan_sha256 "$pin" || {
+        reg_rewrite_locked --hit --text "$rr" --text "$run" _reg_mark_line "$rr" "$run" report_scan_sha256 "$pin" || {
           save_rollback "$d" "$tmp" "$old" ||
             echo "qargi: could not undo the save in $d${old:+, previous copy in $old}" >&2
           echo "qargi: legacy report generation was not recorded, verify the live run again" >&2
@@ -1429,7 +1429,7 @@ owned_bases() {
   [ "${#LRUNS_ORDER[@]}" -gt 0 ] || return 0
   # the fields as reg_get gives them: a string, without the line breaks at its end
   ( set -o pipefail
-    for d in "${LRUNS_ORDER[@]}"; do printf '%s\n' "${LRUNS[$d]}"; done \
+    _reg_rows \
       | jq -r 'def text($k): .[$k] | if type == "string" then sub("\n+\\z"; "") else "" end;
           select(text("cleaned") == "" and text("closed") == "") | text("base") | select(. != "") | "--base\n" + .' ) 2>/dev/null \
     || { echo "qargi: could not read the bases of the runs in the lead's registry of runs $DA_STATE/local-runs.jsonl: nothing was changed" >&2; return 3; }
@@ -3439,7 +3439,7 @@ $vout}"
     close_tip "$RUN" "$AT" || fail "$AT is no branch or commit of the repository of $RUN with work after its base: nothing was closed"
     reg_mark "$RUN" closed "$(now)"; reg_mark "$RUN" closed_by "$HOW"
     if [ -n "$CT_TIP" ]; then
-      reg_rewrite --hit applied_line "$RUN" "$CT_BRANCH" "$CT_BASE" "$CT_TIP" || fail "could not record in the lead's registry where $RUN was applied; it is marked closed"
+      reg_rewrite --hit --text "${RUN##*/}" applied_line "$RUN" "$CT_BRANCH" "$CT_BASE" "$CT_TIP" || fail "could not record in the lead's registry where $RUN was applied; it is marked closed"
     fi
     reg_load; [ -n "$(reg_get "$RUN" closed)" ] || die "could not mark $RUN closed in $DA_STATE/local-runs.jsonl"
     audit_log "local:close" "$HOW $RUN"
