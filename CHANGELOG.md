@@ -10,7 +10,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Verifying, listing and closing a run take seconds instead of minutes when the registry holds thousands of runs.
 
 ### Fixed
-- `qargi review check` also keeps the text of a report, on this machine only, so that a later finish can read what it says. In qargi's own repository a finish therefore asks the owner less: a plain review no longer makes every finish ask, as long as its kept text can be read and has no `looser` in the section for it.
+- `qargi review check` also keeps the text of a report, on this machine only, so that a later finish can read what it says. In qargi's own repository a finish therefore asks the owner less: a plain review no longer makes every finish ask, as long as its kept text can be read and has no `looser` in the section for it. `qargi lead state export` names the texts it leaves behind.
 - An install or uninstall that is interrupted leaves no compiled Python files that no uninstall removes.
 - The installer names the lines for the sandbox of Ubuntu 24.04 together with the packages, and its explanation of that sandbox fits 80 columns.
 
