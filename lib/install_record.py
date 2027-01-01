@@ -1095,10 +1095,10 @@ def main(argv):
         elif o.verb == "record":
             record(conf, o.tool_root, o.version, o.source)
     except Refused as e:
-        print("qargi: %s" % e, file=sys.stderr)
+        warn(str(e))
         return 1
     except OSError as e:
-        print("qargi: install record: %s" % e, file=sys.stderr)
+        warn("install record: %s" % e)
         return 1
     return 0
 

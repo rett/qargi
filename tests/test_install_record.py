@@ -574,6 +574,15 @@ class Edited(Base):
                 self.assertIn(part, msg)
         self.assertEqual(self.snapshot(self.home, self.conf), snap)
 
+    def test_a_refusal_that_cannot_be_printed_ends_with_1(self):
+        r, w = os.pipe()
+        os.close(r)
+        try:
+            p = subprocess.run([sys.executable, "-I", "-B", R.__file__, "apply", "--conf", self.conf, "--kept", self.kept], input=b"no plan\n", stdout=w, stderr=w)
+        finally:
+            os.close(w)
+        self.assertEqual(p.returncode, 1)
+
     def fails_to_print(self, err=OSError(32, "Broken pipe")):
         """A standard output and error that take nothing."""
         class Shut(io.StringIO):
