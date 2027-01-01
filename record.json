@@ -4,19 +4,14 @@
  "goal": "The same tests in less time: prepared fixtures, a faster manifest and a shared bytecode cache",
  "plan": "",
  "note": "",
- "status": "active",
- "lead": {
-  "id": "a7bf2a62-2df1-5135-b8d3-b051b6556e4d",
-  "instance": "d58d54383df2ace617bc21e9ee9b73f8",
-  "since": "2027-01-01T01:59:38Z",
-  "worktree": "2cdb56d93550c225"
- },
+ "status": "finished",
+ "lead": null,
  "renewed_at": "2027-01-01T02:40:17Z",
- "finished_at": null,
+ "finished_at": "2027-01-01T03:09:31Z",
  "updated_by": "a7bf2a62-2df1-5135-b8d3-b051b6556e4d",
  "record": 2,
- "rev": 5,
- "updated_at": "2027-01-01T02:40:17Z",
+ "rev": 6,
+ "updated_at": "2027-01-01T03:09:31Z",
  "feature": "faster-tests",
  "project": "qargi"
 }
