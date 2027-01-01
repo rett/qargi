@@ -1,0 +1,22 @@
+{
+ "purpose": "First steps on a fresh machine: what the sandbox needs, the Ubuntu remedy, a short changelog",
+ "started": "2027-01-01T03:39:44Z",
+ "goal": "First steps on a fresh machine: what the sandbox needs, the Ubuntu remedy, a short changelog",
+ "plan": "",
+ "note": "",
+ "status": "active",
+ "lead": {
+  "id": "a7bf2a62-2df1-5135-b8d3-b051b6556e4d",
+  "instance": "d58d54383df2ace617bc21e9ee9b73f8",
+  "since": "2027-01-01T03:39:44Z",
+  "worktree": "2cdb56d93550c225"
+ },
+ "renewed_at": "2027-01-01T03:39:44Z",
+ "finished_at": null,
+ "updated_by": "a7bf2a62-2df1-5135-b8d3-b051b6556e4d",
+ "record": 2,
+ "rev": 1,
+ "updated_at": "2027-01-01T03:39:44Z",
+ "feature": "newcomer-fixes",
+ "project": "qargi"
+}
