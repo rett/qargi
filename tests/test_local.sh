@@ -139,6 +139,14 @@ echo '{}' > "$C2/out/p--manifest.json"; touch "$TM2/leftover"
 mkdir -p "$TM2/ro/in" "$T/outside-ro"; touch "$TM2/ro/in/f"; ln -s "$T/outside-ro" "$TM2/ro/link"; chmod 500 "$TM2/ro/in" "$TM2/ro" "$T/outside-ro"
 "$ROOT/bin/qargi" local clean "$C2" >/dev/null 2>&1 && [ ! -e "$C2" ] && [ ! -e "$TM2" ] && [ "$(stat -c %a "$T/outside-ro")" = 500 ] \
   && ok "clean removes the run and its temporary directory, with read-only directories in it, and changes nothing behind a link" || no "clean: $C2 $TM2"; chmod 700 "$T/outside-ro"
+# in a user namespace, where this user may mount: the root of another filesystem in the tree keeps its mode, and what lies beside it goes
+mkdir -p "$T/mnt/tree/ro" "$T/mnt/tree/m"; touch "$T/mnt/tree/ro/f"; chmod 500 "$T/mnt/tree/ro"
+sed -n '/^gone() {/p; /^remove_tree() {/,/^}/p' "$ROOT/lib/local.sh" > "$T/mnt/fn.sh"
+if unshare -rm true 2>/dev/null; then
+  out=$(QARGI_TOOL=$ROOT unshare -rm bash -c 'mount -t tmpfs -o mode=0555 none "$1/tree/m" || exit 9; . "$1/fn.sh"; remove_tree "$1/tree"; stat -c %a "$1/tree/m"; ls "$1/tree"' _ "$T/mnt" 2>&1)
+  { grep -qx 555 <<<"$out" && [ "$(tail -n 1 <<<"$out")" = m ] && ! grep -qx ro <<<"$out"; } && ok "a removal changes no mode on a filesystem mounted in the tree" || no "mounted filesystem: $out"
+else echo "skip: this user may not mount in a namespace here, so the mounted filesystem is not tested"; fi
+chmod -R u+rwx "$T/mnt"; rm -r "${T:?}/mnt"
 [ -d "$TM" ] && ok "another run's temporary directory is untouched" || no "touched another run's tmp"
 # the registry (one line per run) records the clean: the line stays, marked cleaned, so a cleaned run is never listed as an open task
 fi

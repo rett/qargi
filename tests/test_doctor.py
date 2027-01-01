@@ -977,6 +977,7 @@ class Gitleaks(Base):
         self.assertIn("gitleaks is not on PATH", line)
         self.assertIn("failed check", line)
         self.assertIn("install it with your package manager", out)
+        self.assertRegex(out, r"(?m)^ +curl ", "a command to copy has no word before it")
         self.assertEqual(rc, 1, "a missing gitleaks fails the doctor")
         self.assertEqual(self.run_doctor(("gitleaks",), "--strict")[0], 1)
         rc, out = self.run_doctor(("gitleaks",), "--json")

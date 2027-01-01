@@ -445,7 +445,7 @@ def check_gitleaks():
     return check(name, "fail", "%s: the secret scan (qargi secret-scan) cannot run, and a scan that cannot run counts as a failed check, never a "
                  "pass or a skip" % clean(why, 300),
                  ["fix: install it with your package manager where that has %s or newer; elsewhere these lines fetch a release, with no root:" % GL.MINIMUM]
-                 + ["fix:   " + line for line in GL.lines()])
+                 + ["  " + line for line in GL.lines()])
 
 
 def check_owner_sk():
@@ -494,7 +494,7 @@ def check_sandbox():
     if not ok:
         hint = "; " + "; ".join(rep["hints"]) if rep["hints"] else ""
         out.append(check("sandbox", "expected", "bwrap cannot set up the step sandbox here (probe: %s)%s: qargi gate refuses every profile but none (exit 2)"
-                         % (clean(why, 1024), hint), ["fix: " + x.removeprefix("$ ") for x in SH.explain(why, rep["bwrap"])[2]] + ["fix: more: " + SH.page(SH.PAGE)]))
+                         % (clean(why, 1024), hint), ["  " + x[2:] if x.startswith("$ ") else "fix: " + x for x in SH.explain(why, rep["bwrap"])[2]] + ["fix: more: " + SH.page(SH.PAGE)]))
         out.append(check("sandbox-overlay", "unknown", "not probed: the sandbox cannot be set up"))
         return out
     out.append(check("sandbox", "ok", "bwrap sets up the step sandbox (user, mount, pid, net and ipc namespaces; no capability, no_new_privs, only "

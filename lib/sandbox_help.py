@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """What is missing for the sandbox here and what to do, for a person who does not know qargi. The remedies stand here and, longer, on PAGE.
-usage: sandbox_help.py   exits 0 when the sandbox works, else prints the explanation and exits 1."""
+usage: sandbox_help.py [--ahead]   exits 0 when the sandbox works, else prints the explanation and exits 1; --ahead: prints ahead()"""
 import os
 import shutil
 import sys
@@ -13,12 +13,14 @@ if HERE not in sys.path:
 import gate_sandbox as GS
 
 PAGE = "docs/install-and-upgrade/README.md#when-the-sandbox-cannot-be-set-up"
+WIDTH = 79
 WEB = "https://github.com/rett/qargi/blob/master/"
 NEEDED = ("A sandbox: a closed-off view of the system. In it qargi runs what an agent wrote, which then sees neither your files nor the network. "
           "qargi makes it with bubblewrap (the program bwrap) and the user namespaces of Linux, without root.")
 REFUSED = "This system does not let an ordinary user make the namespaces that the sandbox needs."
 UNTIL = "That holds until the machine starts again. The page below says how to keep it."
 IN_CONTAINER = ("run/.containerenv", ".dockerenv", "run/systemd/container")
+UBUNTU_RULE = "etc/apparmor.d/bwrap-userns-restrict"
 UBUNTU_24_04 = (
     "Ubuntu 24.04 has a rule that lets bwrap make them, and does not load it. These lines fetch it from Ubuntu's package and load it, also for later starts. "
     "Other programs stay limited. The page below says what it opens and how to undo it.",
@@ -34,8 +36,11 @@ SETTINGS = (
 
 
 def page(rel):
-    """A copied installation has no docs directory."""
-    return os.path.join(ROOT, rel) if os.path.exists(os.path.join(ROOT, rel.split("#")[0])) else WEB + rel
+    """A copied installation has no docs directory. A terminal opens no file by a name with an anchor, so the part is named beside it."""
+    path, _, part = rel.partition("#")
+    if not os.path.exists(os.path.join(ROOT, path)):
+        return WEB + rel
+    return os.path.join(ROOT, path) + (" (%s)" % part.replace("-", " ").capitalize() if part else "")
 
 
 def ubuntu_24_04(root):
@@ -85,12 +90,24 @@ def explain(why, bwrap="/usr/bin/bwrap", proc_sys="/proc/sys", root="/"):
     return said % REFUSED, causes, to_do
 
 
+def ahead(proc_sys="/proc/sys", root="/"):
+    """What stops the sandbox here also once bwrap is installed, as far as a setting shows it; [] when nothing is known."""
+    missing, causes, to_do = explain("", proc_sys=proc_sys, root=root)
+    if not any(x.startswith("$ ") for x in to_do) or any(os.path.lexists(os.path.join(root, f)) for f in (*IN_CONTAINER, UBUNTU_RULE)):
+        return []
+    return rows((("cause", causes), ("to do", to_do))) + ["  more     " + page(PAGE)]
+
+
 def block(missing, causes, to_do):
+    return rows((("needed", [NEEDED]), ("missing", [missing]), ("cause", causes), ("to do", to_do))) + ["  more     " + page(PAGE)]
+
+
+def rows(parts):
     out = []
-    for label, texts in (("needed", [NEEDED]), ("missing", [missing]), ("cause", causes), ("to do", to_do)):
-        lines = [x for t in texts for x in (["  " + t[2:]] if t.startswith("$ ") else textwrap.wrap(t, 96, break_long_words=False, break_on_hyphens=False))]
+    for label, texts in parts:
+        lines = [x for t in texts for x in (["  " + t[2:]] if t.startswith("$ ") else textwrap.wrap(t, WIDTH - 11, break_long_words=False, break_on_hyphens=False))]
         out += ["  %-9s%s" % ("" if i else label, x) for i, x in enumerate(lines)]
-    return out + ["  more     " + page(PAGE)]
+    return out
 
 
 def problem():
@@ -101,8 +118,11 @@ def problem():
 
 
 def main(argv):
+    if argv == ["--ahead"]:
+        print("".join(x + "\n" for x in ahead()), end="")
+        return 0
     if argv:
-        print("usage: sandbox_help.py", file=sys.stderr)
+        print("usage: sandbox_help.py [--ahead]", file=sys.stderr)
         return 2
     lines = problem()
     print("\n".join(lines or []), end="\n" if lines else "")

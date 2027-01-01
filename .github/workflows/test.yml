@@ -59,7 +59,8 @@ concurrency:
 # runs its steps in parallel, so this is a ceiling. With six shards balanced by the budgets in tests/suite.txt, the heaviest
 # plans 3736 s of budgets. That gives 1.5 x 3736 s + 600 s = 6204 s = 103.4 min, so pr needs at least 104 min.
 # That is only the lower bound: pr runs the fast tier and every step covering a changed file in one job, which can exceed one shard.
-# The widest pull requests need an estimated 91 to 110 min, so pr has 115 min.
+# By that sum the widest pull requests are over the 115 min of pr (a change of lib/gitflow.sh: about 245 min), and they fit because the
+# steps run in parallel; a run that does not fit fails.
 # CI balances the six suite shards by measured durations in tests/durations.txt. The commands in the heaviest
 # shard by budget add up to 4517 s, so 1.5 x 4517 s + 600 s = 7375.5 s = 122.9 min; suite has 125 min.
 # Running all steps in sequence at the slow threshold would take over nine hours before setup

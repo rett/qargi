@@ -46,6 +46,8 @@ jq -e --arg id "${R1##*/}" --arg h "$(sha256sum "$R1/out/report.md" | cut -d' ' 
    and .base == "develop" and .base_sha == $b and .role == "review" and .class == "read-only" and .profile == "review" and .runtime == "claude-code" and .model == "unknown" and .vendor == "claude" and .tests_run == null and (.id | test("^[0-9a-f]{16}$"))' "$HF" >/dev/null \
   && [ "$(wc -l < "$HF")" = 1 ] && ! grep -q 'if n > 0' "$HF" && [ "$(stat -c %a "$HF")" = 600 ] \
   && ok "review check leaves a review entry: the verdict, the sha256 of the report, the run, role, class and base from the registry, and no report text" || no "review entry: $(cat "$HF" 2>&1)"
+KT=$T/s/history/signoff/app-develop.${R1##*/}.report.md
+{ cmp -s "$MSG" "$KT" && [ "$(stat -c %a "$KT")" = 600 ]; } && ok "the text is kept beside the history, for its owner alone" || no "kept text: $(ls -l "$T/s/history/signoff" 2>&1)"
 printf '# Findings\n\nnone\n\nverdict: revise\n' | $DA local report "$R1" --force >/dev/null 2>&1
 $DA review check "$R1/out" >/dev/null 2>&1; rc=$?; $DA review check "$R1/out" --lead >/dev/null 2>&1; rc2=$?
 { [ $rc = 1 ] && [ $rc2 = 0 ] && [ "$(jq -rs 'map(.verdict) | join(",")' "$HF")" = accept,revise,revise ]; } && ok "a revise verdict is recorded each time it is checked (exit 1 without --lead, 0 with it)" || no "revise entries: rc=$rc rc2=$rc2 $(jq -c .verdict "$HF")"

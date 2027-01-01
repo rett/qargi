@@ -395,7 +395,7 @@
                     }
                   }
                 },
-                "x-when": "in qargi's own repository, when there is such an answer",
+                "x-when": "in qargi's own repository; empty when there is no such answer",
                 "description": "What the report says of each changed file that decides what qargi asks, and of any other that it calls looser. Anything but same makes the finish take the owner's words."
               }
             },

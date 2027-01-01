@@ -33,7 +33,8 @@ lines that the installer printed, then run `./qargi/install.sh --user` again.
 3. If it says that your `PATH` lacks `~/.local/bin`, type the `export` line it shows, and add it to the start file of your shell,
    `~/.bashrc` for bash. Without that it holds for one terminal only.
 4. If it says that this machine does not let qargi set up its sandbox, do what it says under `to do`. Ubuntu 24.04 and
-   most containers restrict the namespaces that the sandbox needs
+   most containers restrict the namespaces that the sandbox needs. On Ubuntu 24.04 these lines come with the packages, in the
+   first round
    ([what to do there](../install-and-upgrade/README.md#when-the-sandbox-cannot-be-set-up)).
 
 The next step needs `gitleaks`, which looks for secrets in what an agent returns, and `bwrap`, which closes the agent off
@@ -47,6 +48,7 @@ qargi try
 
 ```text
 qargi try: a first task with a prepared stand-in in place of an agent. No account, no network.
+It takes a minute or two.
 Made in ~/.cache/qargi-try/1, with its own data directory: nothing is written to your ~/.qargi.
 In a project of yours, two steps of this set-up wait for your approval. Here qargi approves them itself, for this throwaway project only.
 

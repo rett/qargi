@@ -2,7 +2,7 @@
 """history_write.py suite|check|hand|review OPTIONS: append one entry to the history (lib/history.py); called by lib/gitflow.sh, lib/suite.sh and lib/review.sh.
 
 --status is empty for a run that was interrupted. --host names another host that the run was made on, --ended its end there (without it: now). --gates and
---facts are files, --names a file or - for standard input. An option whose value may start with a hyphen is written with `=`. Exit 1 with a line on stderr when nothing could be written: the caller goes on, the history
+--facts are files, --out the OUT of the run, whose report is kept for lib/signoff.py, --names a file or - for standard input. An option whose value may start with a hyphen is written with `=`. Exit 1 with a line on stderr when nothing could be written: the caller goes on, the history
 is no gate."""
 import argparse
 import os
@@ -17,6 +17,14 @@ def exit_status(v):
     if v == "" or (v.isdigit() and len(v) <= 3 and int(v) <= 255):
         return v
     raise argparse.ArgumentTypeError("%r is not an exit status (0 to 255, or empty)" % v)
+
+
+def keep_report(project, a, digest):
+    import signoff
+    try:
+        signoff.keep_report(project, a.base, a.run, a.out, digest)
+    except (signoff.Problem, OSError, ValueError) as e:
+        print("qargi: warning: history: the text of the report was not kept: %s" % e, file=sys.stderr)
 
 
 def write_main(argv):
@@ -63,6 +71,7 @@ def write_main(argv):
     r.add_argument("--run", required=True)
     r.add_argument("--slug", required=True)
     r.add_argument("--facts", required=True)
+    r.add_argument("--out", default="")
     r.add_argument("--base", default="")
     r.add_argument("--base-sha", default="")
     r.add_argument("--role", default="")
@@ -81,7 +90,10 @@ def write_main(argv):
             H.append(project, H.evidence_entry(project, a, a.what))
             H.keep_logs(project)
         else:
-            H.append(project, H.review_entry(project, a))
+            entry = H.review_entry(project, a)
+            if a.out and a.base:
+                keep_report(project, a, entry["report_sha256"])
+            H.append(project, entry)
     except H.HistoryError as e:
         print("qargi: warning: history: %s; no entry was written" % e, file=sys.stderr)
         return 1

@@ -59,6 +59,6 @@ measure many
 for v in verify list clean "clean of a legacy run"; do
   few=${N["$v few"]:-0} many=${N["$v many"]:-0}
   # an open run whose directory is gone costs list a few, and there are three of them
-  if [ "$few" -gt 20 ] && [ $((many - few)) -lt 60 ]; then ok "$v starts no more processes for $ROWS rows more ($few, then $many)"; else no "$v: $few processes, and $many with $ROWS rows more"; fi
+  if [ "$few" -gt 20 ] && [ "$many" -gt 20 ] && [ $((many - few)) -lt 60 ]; then ok "$v starts no more processes for $ROWS rows more ($few, then $many)"; else no "$v: $few processes, and $many with $ROWS rows more"; fi
 done
 exit $fail
