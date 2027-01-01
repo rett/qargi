@@ -1431,8 +1431,8 @@ owned_bases() {
   ( set -o pipefail
     for d in "${LRUNS_ORDER[@]}"; do printf '%s\n' "${LRUNS[$d]}"; done \
       | jq -r 'def text($k): .[$k] | if type == "string" then sub("\n+\\z"; "") else "" end;
-          select(text("cleaned") == "" and text("closed") == "") | text("base") | select(. != "") | "--base\n" + .' 2>/dev/null ) \
-    || { echo "qargi: could not read the lead's registry of runs $DA_STATE/local-runs.jsonl: nothing was changed" >&2; return 3; }
+          select(text("cleaned") == "" and text("closed") == "") | text("base") | select(. != "") | "--base\n" + .' ) 2>/dev/null \
+    || { echo "qargi: could not read the bases of the runs in the lead's registry of runs $DA_STATE/local-runs.jsonl: nothing was changed" >&2; return 3; }
 }
 
 # The answer runs.owned_refs of today, for a plain clean of a finished run (check_run sets LIVE_PJ, the run's project in the registry, and LIVE_NO, why this run may
