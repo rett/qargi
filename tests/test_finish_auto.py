@@ -277,6 +277,69 @@ class Asks(Base):
         self.replace(e, signoff=dict(e["signoff"], asks=[{"path": "x", "blob": S.held(self.repo, "HEAD", "x"), "answer": "unclear"}]))
         self.assertIn("it changes x (its review is not clear", self.paths()[1])
 
+    def test_a_merge_takes_no_looser_back(self):
+        """A merge makes a third version of the file, and no review need say a word of it."""
+        lines, sh = ["%d\n" % i for i in range(20)], "lib/feature.sh"
+        top, end, both = ("".join(x) for x in (["weak\n"] + lines[1:], lines[:-1] + ["y\n"], ["weak\n"] + lines[1:-1] + ["y\n"]))
+        self.git("checkout", "-q", "develop")
+        start = self.commit("long", {sh: "".join(lines)})
+        says = "## looser `lib/feature.sh`\n"
+
+        def member(how, name):
+            one = self.feature(name, {sh: top, "t": "1\n"})
+            if how == "revise":
+                self.report(one, says, verdict="revise")
+            else:                                                           # an accept, then another review of the same head
+                e = self.entry(one, name, sign=False)
+                base = S.base_of(self.repo, one)
+                self.replace(e, signoff={"head": one, "tree": S.tree_of(self.repo, one), "base": base, "ci_files": [], "asks": S.asks_judge(self.repo, base, one, "# What qargi asks\n\n" + says)[0]})
+            head = one if how == "again" else self.commit("fix t", {"t": "2\n"})
+            self.signed(head, name)
+            return head
+
+        def merge(into, *names, at="develop"):
+            self.git("checkout", "-q", "-f", "-B", "feature/" + into, at)
+            for n in names:
+                self.git("merge", "-q", "--no-ff", "-m", "Merge branch 'feature/%s' into feature/%s" % (n, into), n if n == "develop" else "feature/" + n)
+            self.assertEqual(self.git("show", "HEAD:" + sh) + "\n", both)
+            return self.git("rev-parse", "HEAD")
+
+        def asks(branch, *members):
+            self.assertIn("it changes lib/feature.sh (a review says that qargi would ask less or accept more", self.rows(branch, *members)["paths"][1])
+
+        for how in ("revise", "accept", "again"):
+            with self.subTest(how):
+                if os.path.exists(H.history_path("app")):
+                    os.unlink(H.history_path("app"))
+                self.git("checkout", "-q", "-f", "-B", "develop", start)
+                a, b = member(how, "a"), self.feature("b", {sh: end})
+                self.signed(b, "b")
+                merge("j", "a", "b")
+                m = ["--member", "feature/a:" + a, "--member", "feature/b:" + b]
+                self.assertEqual(self.rows("j", *m)["review"][0], "ok")
+                asks("j", *m)
+                self.git("checkout", "-q", "-f", "develop")
+                self.commit("develop changes the other end", {sh: end})
+                merge("k", "a")
+                asks("k", *m[:2])
+                self.signed(merge("s", "develop", at="feature/a"), "s")     # a sync inside the feature, then a silent review
+                asks("s")
+                self.signed(self.commit("y", {"y": "1\n"}), "s")
+                asks("s")
+                self.git("checkout", "-q", "-f", "-b", "agent/t%s" % how, "feature/s")
+                self.commit("settled by a task", {sh: "settled\n"})
+                self.git("checkout", "-q", "-f", "feature/s")
+                self.git("merge", "-q", "--no-ff", "-m", "task", "agent/t%s" % how)
+                self.signed(self.commit("x", {"x": "1\n"}), "s")
+                self.free("s")
+
+    def test_a_looser_in_a_line_of_a_revise_holds_too(self):
+        for n, line in enumerate(("- looser `lib/prefs.py`: one question less\n", "looser: `lib/prefs.py`\n")):
+            branch = "f%d" % n
+            self.report(self.feature(branch, {self.P1: "c%d\n" % n, "x": "1\n"}), line, "qargi.v%d" % n, verdict="revise")
+            self.signed(self.commit("fix x", {"x": "2\n"}), branch)
+            self.words("a review says that qargi would ask less or accept more", branch)
+
     def test_a_package_that_shadows_a_file_of_the_list(self):
         h = self.feature("f", {"lib/prefs/__init__.py": "x\n"})
         self.report(h, "## looser `lib/prefs/__init__.py`\n", verdict="revise")
