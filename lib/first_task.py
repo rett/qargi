@@ -192,7 +192,7 @@ def preflight(place):
         for kind, runtime in (("per_call", None), ("process", shape)):
             ok, why = MS.probe(kind, runtime)
             if not ok:
-                boxed = SH.block(*SH.explain(why))
+                boxed = SH.block(*SH.explain(why, GS.find_bwrap()))
                 break
     masks = [os.path.realpath(p) for p in MS.allocation_roots()]
     for what, path in (("your home directory", place.home), ("the place of the throwaway directory", place.top)):

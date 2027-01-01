@@ -111,11 +111,29 @@ qargi runs what an agent wrote, and the check of each task, in a sandbox: a clos
 | bwrap is not installed | Install the package `bubblewrap`. qargi looks for `bwrap` in `/usr/bin` and `/bin` only; `QARGI_BWRAP` names another place |
 | bubblewrap is too old | Use 0.8.0 or newer. With an older one than 0.13, or Linux before 5.12, some mounts of a system cannot be made read-only, and the message then says that one `is mounted read-write` |
 | a container | Most containers hide a part of `/proc`, so no new one can be mounted inside. For podman, start the container with `--security-opt unmask=/proc/*`; that was enough for rootless podman. Other container programs need the same, and some forbid namespaces as well. Or use qargi outside of the container |
-| `kernel.apparmor_restrict_unprivileged_userns` is 1 | Ubuntu sets this from 23.10 on. `sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0` lifts it, for every program |
+| `kernel.apparmor_restrict_unprivileged_userns` is 1 | AppArmor lets only the programs it has a rule for make namespaces. On Ubuntu 24.04, load Ubuntu's own rule for bwrap ([below](#ubuntu-2404)). On another system, its documentation says how to add such a rule |
 | `kernel.unprivileged_userns_clone` is 0 | `sudo sysctl -w kernel.unprivileged_userns_clone=1` |
 | `user.max_user_namespaces` is 0 | `sudo sysctl -w user.max_user_namespaces=15000` |
 
 A setting changed with `sysctl -w` holds until the machine starts again. To keep it, write it as a line `NAME = VALUE` into a file such as `/etc/sysctl.d/60-namespaces.conf`. Such a setting was made to protect the system: on a machine that others look after, ask them first. In a container the settings are those of the machine it runs on.
+
+#### Ubuntu 24.04
+
+Ubuntu 24.04 has a rule (an AppArmor profile) that lets bwrap make namespaces, and does not load it. These lines take that one file out of Ubuntu's package `apparmor-profiles` and load it, also for later starts of the machine. qargi prints them and never runs them, since they need `sudo`:
+
+```sh
+cd "$(mktemp -d)" && apt-get download apparmor-profiles
+dpkg-deb --fsys-tarfile apparmor-profiles_*.deb | tar -xO ./usr/share/apparmor/extra-profiles/bwrap-userns-restrict | sudo tee /etc/apparmor.d/bwrap-userns-restrict >/dev/null
+sudo apparmor_parser -r /etc/apparmor.d/bwrap-userns-restrict
+```
+
+What it opens: `/usr/bin/bwrap` may make namespaces, for every user of the machine. What runs under bwrap gets no further ones, so a program that makes namespaces inside of bwrap no longer can. All other programs stay as limited as before. The copied file gets no updates from the package. To undo it:
+
+```sh
+sudo apparmor_parser -R /etc/apparmor.d/bwrap-userns-restrict && sudo rm /etc/apparmor.d/bwrap-userns-restrict
+```
+
+This was tested on the server images of Ubuntu 24.04, 26.04 and 26.10. The two newer ones load the rule themselves, so the sandbox works there although the setting is 1. Desktop images and systems made from Ubuntu were not tested.
 
 ### gitleaks
 

@@ -19,10 +19,16 @@ NEEDED = ("A sandbox: a closed-off view of the system. In it qargi runs what an 
 REFUSED = "This system does not let an ordinary user make the namespaces that the sandbox needs."
 UNTIL = "That holds until the machine starts again. The page below says how to keep it."
 IN_CONTAINER = ("run/.containerenv", ".dockerenv", "run/systemd/container")
+UBUNTU_24_04 = (
+    "Ubuntu 24.04 has a rule that lets bwrap make them, and does not load it. These lines fetch it from Ubuntu's package and load it, also for later starts. "
+    "Other programs stay limited. The page below says what it opens and how to undo it.",
+    '$ cd "$(mktemp -d)" && apt-get download apparmor-profiles',
+    "$ dpkg-deb --fsys-tarfile apparmor-profiles_*.deb | tar -xO ./usr/share/apparmor/extra-profiles/bwrap-userns-restrict | sudo tee /etc/apparmor.d/bwrap-userns-restrict >/dev/null",
+    "$ sudo apparmor_parser -r /etc/apparmor.d/bwrap-userns-restrict")
 # key, the value that stops the sandbox, cause, what to do ("$ " starts a command)
 SETTINGS = (
     ("kernel.apparmor_restrict_unprivileged_userns", "1", "AppArmor, which limits what programs may do, lets only the programs it has a rule for make them",
-     ("$ sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0", "This lifts that limit for every program.")),
+     ("Let bwrap make them, by a rule (an AppArmor profile) for /usr/bin/bwrap. The documentation of your system says how, or whoever looks after this machine.",)),
     ("kernel.unprivileged_userns_clone", "0", "A setting of the kernel keeps them from ordinary users", ("$ sudo sysctl -w kernel.unprivileged_userns_clone=1",)),
     ("user.max_user_namespaces", "0", "A setting of the kernel allows none at all", ("$ sudo sysctl -w user.max_user_namespaces=15000",)))
 
@@ -32,7 +38,16 @@ def page(rel):
     return os.path.join(ROOT, rel) if os.path.exists(os.path.join(ROOT, rel.split("#")[0])) else WEB + rel
 
 
-def explain(why, bwrap="bwrap", proc_sys="/proc/sys", root="/"):
+def ubuntu_24_04(root):
+    try:
+        with open(os.path.join(root, "etc/os-release"), encoding="utf-8") as f:
+            has = {x.strip().replace('"', "") for x in f}
+    except (OSError, ValueError):
+        return False
+    return {"ID=ubuntu", "VERSION_ID=24.04"} <= has
+
+
+def explain(why, bwrap="/usr/bin/bwrap", proc_sys="/proc/sys", root="/"):
     """(what is missing, [cause], [what to do])"""
     said = "%s The answer was: %s" % ("%s", "".join(c if c.isprintable() else "?" for c in why)[:400])
     if os.getuid() == 0:
@@ -60,9 +75,11 @@ def explain(why, bwrap="bwrap", proc_sys="/proc/sys", root="/"):
             found = False
         if found:
             causes.append("%s (%s is %s)." % (cause, key, bad))
+            if key.startswith("kernel.apparmor") and not to_do and bwrap in ("/usr/bin/bwrap", "/bin/bwrap") and ubuntu_24_04(root):
+                lines = UBUNTU_24_04
             host += lines
     if host:
-        to_do += (["On the machine that the container runs on:"] if to_do else []) + host + [UNTIL]
+        to_do += (["On the machine that the container runs on:"] if to_do else []) + host + ([UNTIL] if any("sysctl -w" in x for x in host) else [])
     if not causes:
         return said % "bwrap could not set it up.", ["Not known to qargi. Often it is a security setting of the system, or a container."], ["Read the page below: it has the causes that are known, and what to do for each."]
     return said % REFUSED, causes, to_do

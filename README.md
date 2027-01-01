@@ -8,8 +8,8 @@ A further step is a [signed record](docs/flow/gate.md) of the result, whose sign
 
 ## Try it first, without any account
 
-You need Linux and git, on a system that lets ordinary users make the namespaces of a sandbox. Ubuntu and most containers
-restrict that: [what to do](docs/install-and-upgrade/README.md#when-the-sandbox-cannot-be-set-up).
+You need git, and a Linux that lets ordinary users make the namespaces a sandbox needs. Ubuntu 24.04 and most
+containers do not: [what to do](docs/install-and-upgrade/README.md#when-the-sandbox-cannot-be-set-up).
 
 ```sh
 git clone https://github.com/rett/qargi

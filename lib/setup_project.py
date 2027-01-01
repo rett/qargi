@@ -290,7 +290,7 @@ class Setup:
         if boxed:
             say("before the first task: %s\n  what to do: %s" % (NO_BOX[0].lower() + NO_BOX[1:], sandbox_help.page(sandbox_help.PAGE)))
         if not self.runtime:
-            say("no agent program yet: install Claude Code or Codex as its own instructions say. Once %s answers in this terminal, run qargi setup again%s" % (
+            say("no agent program yet: qargi found no command %s. Install one as its maker's instructions say.\nOnce it answers in this terminal, run qargi setup again%s" % (
                 self.looked.replace(", ", " or "), "" if boxed else ".\nqargi try shows a first task without one"))
             return
         doc = PV.definition(self.runtime, "local")

@@ -32,13 +32,13 @@ class Causes(unittest.TestCase):
     def said(self, why, bwrap="/usr/bin/bwrap"):
         lines = S.block(*S.explain(why, bwrap, proc_sys=os.path.join(self.t, "sys"), root=self.t))
         text = "\n".join(lines)
-        self.assertIsNone(INTERNAL.search(text.split("\n  more ")[0].replace(why, "")), text)
-        self.assertLess(max(len(x) for x in lines[:-1]), 110)
+        self.assertIsNone(INTERNAL.search(text.split("\n  more ")[0].replace(why, "").replace("AppArmor profile", "")), text)
+        self.assertLess(max(len(x) for x in lines[:-1] if x[11:13] != "  "), 110)
         self.assertEqual(lines[-1], "  more     " + os.path.join(ROOT, S.PAGE))
         return " ".join(text.split()), lines
 
     def test_each_setting_is_named_with_its_command(self):
-        for key, bad, good in (("kernel.apparmor_restrict_unprivileged_userns", "1", "0"), ("kernel.unprivileged_userns_clone", "0", "1"), ("user.max_user_namespaces", "0", "15000")):
+        for key, bad, good in (("kernel.unprivileged_userns_clone", "0", "1"), ("user.max_user_namespaces", "0", "15000")):
             with self.subTest(key):
                 path = self.put("sys/" + key.replace(".", "/", 1), good + "\n")
                 self.assertNotIn(key, self.said(DENIED)[0])
@@ -50,6 +50,36 @@ class Causes(unittest.TestCase):
                 self.assertTrue(any(x.endswith("  sudo sysctl -w %s=%s" % (key, good)) for x in lines), lines)
                 self.assertIn("holds until the machine starts again", text)
                 os.unlink(path)
+
+    def test_the_apparmor_limit_has_the_lines_of_ubuntu_24_04_only_there(self):
+        self.put("sys/kernel/apparmor_restrict_unprivileged_userns", "1\n")
+        ubuntu = 'PRETTY_NAME="Ubuntu 24.04.5 LTS"\nNAME="Ubuntu"\nVERSION_ID="24.04"\nID=ubuntu\nID_LIKE=debian\n'
+        self.put("etc/os-release", ubuntu)
+        text, lines = self.said(DENIED)
+        self.assertIn("(kernel.apparmor_restrict_unprivileged_userns is 1)", text)
+        commands = [x[2:] for x in S.UBUNTU_24_04 if x.startswith("$ ")]
+        self.assertEqual([x[13:] for x in lines if x[11:13] == "  "], commands)
+        self.assertNotIn("starts again", text)
+        elsewhere = (("26.04", ubuntu.replace("24.04", "26.04"), "/usr/bin/bwrap"), ("a system made from it", ubuntu.replace("ID=ubuntu", "ID=other").replace("=debian", "=ubuntu"), "/usr/bin/bwrap"),
+                     ("no os-release", "", "/usr/bin/bwrap"), ("another bwrap", ubuntu, "/opt/bwrap"))
+        for name, release, bwrap in elsewhere:
+            with self.subTest(name):
+                self.put("etc/os-release", release)
+                self.general(self.said(DENIED, bwrap)[0])
+        self.put("etc/os-release", ubuntu)
+        self.put("run/.containerenv")
+        self.general(self.said(DENIED)[0])
+
+    def general(self, text):
+        self.assertIn("a rule (an AppArmor profile) for /usr/bin/bwrap", text)
+        for word in ("Ubuntu", "sudo", "apt-get", "sysctl"):
+            self.assertNotIn(word, text)
+
+    def test_a_working_sandbox_is_no_problem_whatever_the_setting(self):
+        self.put("sys/kernel/apparmor_restrict_unprivileged_userns", "1\n")
+        with mock.patch.object(S.GS, "find_bwrap", return_value="/usr/bin/bwrap"), mock.patch.object(S.GS, "probe_namespaces", return_value=(True, "")), \
+                mock.patch.object(S, "explain", side_effect=AssertionError("asked for a cause")):
+            self.assertIsNone(S.problem())
 
     def test_a_container(self):
         self.put("run/.containerenv")
@@ -92,7 +122,7 @@ class Causes(unittest.TestCase):
         self.assertEqual(anchor, "when-the-sandbox-cannot-be-set-up")
         for key, _, _, lines in S.SETTINGS:
             self.assertIn("`%s`" % key, part)
-            for x in lines:
+            for x in (*lines, *S.UBUNTU_24_04):
                 if x.startswith("$ "):
                     self.assertIn(x[2:], part)
         self.assertIn("--security-opt unmask=/proc/*", part)

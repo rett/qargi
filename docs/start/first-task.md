@@ -32,8 +32,8 @@ lines that the installer printed, then run `./qargi/install.sh --user` again.
    that had none they come in the second round.
 3. If it says that your `PATH` lacks `~/.local/bin`, type the `export` line it shows, and add it to the start file of your shell,
    `~/.bashrc` for bash. Without that it holds for one terminal only.
-4. If it says that this machine does not let qargi set up its sandbox, do what it says under `to do`. Ubuntu and most
-   containers restrict the namespaces that the sandbox needs
+4. If it says that this machine does not let qargi set up its sandbox, do what it says under `to do`. Ubuntu 24.04 and
+   most containers restrict the namespaces that the sandbox needs
    ([what to do there](../install-and-upgrade/README.md#when-the-sandbox-cannot-be-set-up)).
 
 The next step needs `gitleaks`, which looks for secrets in what an agent returns, and `bwrap`, which closes the agent off
