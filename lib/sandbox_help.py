@@ -22,8 +22,8 @@ IN_CONTAINER = ("run/.containerenv", ".dockerenv", "run/systemd/container")
 UBUNTU_24_04 = (
     "Ubuntu 24.04 has a rule that lets bwrap make them, and does not load it. These lines fetch it from Ubuntu's package and load it, also for later starts. "
     "Other programs stay limited. The page below says what it opens and how to undo it.",
-    '$ cd "$(mktemp -d)" && apt-get download apparmor-profiles',
-    "$ dpkg-deb --fsys-tarfile apparmor-profiles_*.deb | tar -xO ./usr/share/apparmor/extra-profiles/bwrap-userns-restrict | sudo tee /etc/apparmor.d/bwrap-userns-restrict >/dev/null",
+    '$ d=$(mktemp -d) && (cd "$d" && apt-get download apparmor-profiles)',
+    '$ dpkg-deb --fsys-tarfile "$d"/apparmor-profiles_*.deb | tar -xO ./usr/share/apparmor/extra-profiles/bwrap-userns-restrict | sudo tee /etc/apparmor.d/bwrap-userns-restrict >/dev/null',
     "$ sudo apparmor_parser -r /etc/apparmor.d/bwrap-userns-restrict")
 # key, the value that stops the sandbox, cause, what to do ("$ " starts a command)
 SETTINGS = (
@@ -49,7 +49,7 @@ def ubuntu_24_04(root):
 
 def explain(why, bwrap="/usr/bin/bwrap", proc_sys="/proc/sys", root="/"):
     """(what is missing, [cause], [what to do])"""
-    said = "%s The answer was: %s" % ("%s", "".join(c if c.isprintable() else "?" for c in why)[:400])
+    said = "%s The answer was: " + "".join(c if c.isprintable() else "?" for c in why)[:400].replace("%", "%%")
     if os.getuid() == 0:
         return "The sandbox is for an ordinary user, and you are root.", [], ["Run qargi as an ordinary user."]
     if not bwrap:

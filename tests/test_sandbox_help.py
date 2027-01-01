@@ -108,6 +108,11 @@ class Causes(unittest.TestCase):
         self.assertIn("The answer was: odd ?[2K answer", text)
         self.assertIn("Read the page below", text)
 
+    def test_a_percent_sign_in_the_answer_is_shown_as_it_is(self):
+        for why in ("bwrap: Can't find source path /srv/a%b%s: No such file", "bwrap: Unknown option 100%", "x% mounted read-write"):
+            with self.subTest(why=why):
+                self.assertIn(why, S.explain(why, "/usr/bin/bwrap", proc_sys=os.path.join(self.t, "sys"), root=self.t)[0])
+
     def test_root_is_told_to_be_a_user(self):
         self.user.stop()
         with mock.patch.object(os, "getuid", return_value=0):

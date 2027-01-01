@@ -122,8 +122,8 @@ A setting changed with `sysctl -w` holds until the machine starts again. To keep
 Ubuntu 24.04 has a rule (an AppArmor profile) that lets bwrap make namespaces, and does not load it. These lines take that one file out of Ubuntu's package `apparmor-profiles` and load it, also for later starts of the machine. qargi prints them and never runs them, since they need `sudo`:
 
 ```sh
-cd "$(mktemp -d)" && apt-get download apparmor-profiles
-dpkg-deb --fsys-tarfile apparmor-profiles_*.deb | tar -xO ./usr/share/apparmor/extra-profiles/bwrap-userns-restrict | sudo tee /etc/apparmor.d/bwrap-userns-restrict >/dev/null
+d=$(mktemp -d) && (cd "$d" && apt-get download apparmor-profiles)
+dpkg-deb --fsys-tarfile "$d"/apparmor-profiles_*.deb | tar -xO ./usr/share/apparmor/extra-profiles/bwrap-userns-restrict | sudo tee /etc/apparmor.d/bwrap-userns-restrict >/dev/null
 sudo apparmor_parser -r /etc/apparmor.d/bwrap-userns-restrict
 ```
 
