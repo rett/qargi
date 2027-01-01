@@ -382,11 +382,11 @@
                     "path": {
                       "type": "string",
                       "x-text": true,
-                      "description": "A changed file."
+                      "description": "A changed file; empty for a line with the word looser that is not in the form asked for, which is unclear."
                     },
                     "blob": {
                       "type": "string",
-                      "description": "Its mode and object id in that commit; empty when the change removes it."
+                      "description": "Its mode and object id in that commit; empty when there is no such changed file or the change removes it."
                     },
                     "answer": {
                       "type": "string",

@@ -157,7 +157,7 @@ class Asks(Base):
         """The sign-off whose report gives ANSWER for each file, or BUT[path]."""
         asks = [{"path": S.name(p), "blob": S.held(self.repo, head, p), "answer": (but or {}).get(p, answer)} for p in S.asks_files(self.repo, S.base_of(self.repo, head), head)]
         e = self.entry(head, branch, sign=False)
-        self.replace(e, signoff={"head": head, "tree": S.tree_of(self.repo, head), "base": S.base_of(self.repo, head), "ci_files": [], "asks": asks}, **over)
+        self.replace(e, signoff={"head": head, "tree": S.tree_of(self.repo, head), "base": S.base_of(self.repo, head), "ci_files": [], **({"asks": asks} if asks else {})}, **over)
         return asks
 
     def replace(self, e, **over):
@@ -186,7 +186,8 @@ class Asks(Base):
 
     def test_any_other_answer_needs_them(self):
         h = self.feature("f", {self.P1: "c\n", self.P2: "[]\n"})
-        for word, why in (("unclear", "gives no clear answer"), ("", "gives no clear answer"), ("Same", "gives no clear answer"), ("looser", "a review says that qargi would ask less or accept more")):
+        for word, why in (("unclear", "gives no clear answer"), ("", "gives no clear answer"), ("Same", "gives no clear answer"), ("looser", "its sign-off says looser")):
+            os.path.exists(H.history_path("app")) and os.unlink(H.history_path("app"))
             self.signed(h, "f", but={self.P2: word})
             self.words(why)
             self.assertNotIn(self.P1, self.paths()[1])
@@ -210,160 +211,257 @@ class Asks(Base):
         self.commit("later", {"x": "1\n"})
         self.words("no sign-off says yet")
 
-    def test_a_looser_is_not_outvoted(self):
-        self.signed(self.feature("f", {self.P1: "c\n"}), "f", "looser")
-        self.signed(self.git("rev-parse", "HEAD"), "f")
-        self.words("a review says that qargi would ask less or accept more: s1, ")
-        self.signed(self.commit("more", {"x": "1\n"}), "f")                 # the file as it was
-        self.words("a review says")
-        self.signed(self.feature("g", {self.P1: "c\n"}), "g")               # and on a branch of another name
-        self.words("a review says", "g")
-        self.signed(self.git("rev-parse", "feature/f"), "f")
-        self.git("checkout", "-q", "-f", "feature/f")
-        self.signed(self.commit("settled", {self.P1: "d\n"}), "f")
-        self.free()
+    SH, LOOSE = "lib/feature.sh", "## looser `lib/feature.sh`\nOne question less.\n"
 
-    def test_a_looser_in_a_report_without_a_mark_counts(self):
-        h = self.feature("f", {self.P1: "c\n"})
-        d = os.path.join(self.home, ".qargi", "state", "history", "signoff")
-        os.makedirs(d)
-        self.signed(h, "f")
-        self.free()
-        for n, (text, want) in enumerate((("## looser `lib/prefs.py`\n", True), ("## not looser\n", True), ("## looser `lib/feature.sh`\n", True), ("## same `lib/prefs.py`\n", False), ("", False))):
-            with self.subTest(text):
-                body = ("# Findings\n\nlooser\n\n# What qargi asks\n\n%s\nverdict: accept\n" % text).encode()
-                for x in os.listdir(d):
-                    os.unlink(os.path.join(d, x))
-                S.put(os.path.join(d, "app-f.qargi.u%d.report.md" % n), body)
-                e = self.entry(h, "f", sign=False, run="qargi.u%d" % n, report_sha256=hashlib.sha256(body).hexdigest())
-                self.words("a review says") if want else self.free()
-                self.replace(e, verdict="revise", base_sha="1" * 40)
-        run = os.path.join(self.dir, "qargi.open")                           # an open review that nobody took in yet
-        S.put(os.path.join(run, "out", "report.md"), b"# What qargi asks\n\n## looser `lib/prefs.py`\n\nverdict: accept\n")
-        S.put(os.path.join(d, "app-f.json"), json.dumps({"run": run, "head": h}).encode())
-        self.words("a review says that qargi would ask less or accept more: the open review of f")
+    def asked(self, why, branch="f", members=()):
+        """It asks because of a review, and of no file."""
+        got = self.rows(branch, *members)
+        self.assertEqual((got["review"][0], got["paths"][0]), ("ok", "no"), got)
+        self.assertNotIn("it changes", got["paths"][1])
+        self.assertRegex(got["paths"][1], why)
 
-    def report(self, head, text, run="qargi.u1", **over):
+    def report(self, head, text, run="qargi.u1", branch="f", **over):
         """A review without a mark whose kept report has TEXT as its section."""
         body = ("# Findings\n\nx is wrong\n\n# What qargi asks\n\n%s\nverdict: %s\n" % (text, over.get("verdict", "accept"))).encode()
-        S.put(os.path.join(self.home, ".qargi", "state", "history", "signoff", "app-f.%s.report.md" % run), body)
-        return self.entry(head, "f", sign=False, run=run, report_sha256=hashlib.sha256(body).hexdigest(), **over)
+        S.put(os.path.join(self.home, ".qargi", "state", "history", "signoff", "app-%s.%s.report.md" % (branch, run)), body)
+        return self.entry(head, branch, sign=False, run=run, report_sha256=hashlib.sha256(body).hexdigest(), **over)
 
-    def test_a_looser_in_a_revise_holds_until_the_file_changes(self):
-        for n, verdict in enumerate(("revise", "accept")):       # the accept: its mark was refused
-            with self.subTest(verdict):
-                branch = "f%d" % n
-                one = self.feature(branch, {self.P1: "c%d\n" % n, "x": "1\n"})
-                self.report(one, "## looser `lib/prefs.py`\n", "qargi.v%d" % n, verdict=verdict)
-                self.signed(self.commit("fix x", {"x": "2\n"}), branch)
-                self.words("a review says that qargi would ask less or accept more", branch)
-                self.signed(self.commit("settled", {self.P1: "d\n"}), branch)
-                self.free(branch)
+    def marked(self, head, branch, text):
+        """A sign-off with what take() keeps of TEXT; its report is gone."""
+        base = S.base_of(self.repo, head)
+        e = self.entry(head, branch, sign=False)
+        self.replace(e, signoff={"head": head, "tree": S.tree_of(self.repo, head), "base": base, "ci_files": [], "asks": S.asks_judge(self.repo, base, head, "# What qargi asks\n\n" + text)[0]})
 
-    def test_a_looser_of_a_file_off_the_list(self):
-        h = self.feature("f", {"lib/feature.sh": "weaker\n", "x": "1\n"})
-        self.signed(h, "f")
-        self.free()
-        e = self.entry(h, "f", sign=False)
-        mark = {"head": h, "tree": S.tree_of(self.repo, h), "base": S.base_of(self.repo, h), "ci_files": []}
-        text = "# What qargi asks\n\n## looser `lib/feature.sh`\nOne question less.\n"
-        self.replace(e, signoff=dict(mark, asks=S.asks_judge(self.repo, mark["base"], h, text)[0]))
-        self.assertRegex(self.paths()[1], r"^it changes lib/feature.sh \(a review says that qargi would ask less or accept more: s\d, [^)]*\)$")
-        self.signed(self.commit("more", {"x": "2\n"}), "f")
-        self.assertIn("it changes lib/feature.sh (a review says", self.paths()[1])
-        self.signed(self.commit("settled", {"lib/feature.sh": "as strict\n"}), "f")
-        self.free()
-        e = self.entry(self.git("rev-parse", "HEAD"), "f")
-        self.replace(e, signoff=dict(e["signoff"], asks=[{"path": "x", "blob": S.held(self.repo, "HEAD", "x"), "answer": "unclear"}]))
-        self.assertIn("it changes x (its review is not clear", self.paths()[1])
+    def judged(self, name="a", how="revise", **files):
+        """A feature with a LOOSER at its first commit and a silent accept at its second."""
+        one = self.feature(name, files or {self.SH: "weak\n", "t": "1\n"})
+        self.report(one, self.LOOSE, "qargi.%s" % name, name, verdict="revise") if how == "revise" else self.marked(one, name, self.LOOSE)
+        two = one if how == "again" else self.commit("fix t", {"t": "2\n"})
+        self.signed(two, name)
+        return one, two
 
-    def test_a_merge_takes_no_looser_back(self):
-        """A merge makes a third version of the file, and no review need say a word of it."""
-        lines, sh = ["%d\n" % i for i in range(20)], "lib/feature.sh"
-        top, end, both = ("".join(x) for x in (["weak\n"] + lines[1:], lines[:-1] + ["y\n"], ["weak\n"] + lines[1:-1] + ["y\n"]))
-        self.git("checkout", "-q", "develop")
-        start = self.commit("long", {sh: "".join(lines)})
-        says = "## looser `lib/feature.sh`\n"
+    def merge(self, into, *names, at="develop"):
+        self.git("checkout", "-q", "-f", "-B", "feature/" + into, at)
+        for n in names:
+            self.git("merge", "-q", "--no-ff", "-m", "Merge branch 'feature/%s' into feature/%s" % (n, into), n if n == "develop" else "feature/" + n)
+        return self.git("rev-parse", "HEAD")
 
-        def member(how, name):
-            one = self.feature(name, {sh: top, "t": "1\n"})
-            if how == "revise":
-                self.report(one, says, verdict="revise")
-            else:                                                           # an accept, then another review of the same head
-                e = self.entry(one, name, sign=False)
-                base = S.base_of(self.repo, one)
-                self.replace(e, signoff={"head": one, "tree": S.tree_of(self.repo, one), "base": base, "ci_files": [], "asks": S.asks_judge(self.repo, base, one, "# What qargi asks\n\n" + says)[0]})
-            head = one if how == "again" else self.commit("fix t", {"t": "2\n"})
-            self.signed(head, name)
-            return head
+    def members(self, *names):
+        return [x for n in names for x in ("--member", "feature/%s:%s" % (n, self.git("rev-parse", "feature/" + n)))]
 
-        def merge(into, *names, at="develop"):
-            self.git("checkout", "-q", "-f", "-B", "feature/" + into, at)
-            for n in names:
-                self.git("merge", "-q", "--no-ff", "-m", "Merge branch 'feature/%s' into feature/%s" % (n, into), n if n == "develop" else "feature/" + n)
-            self.assertEqual(self.git("show", "HEAD:" + sh) + "\n", both)
-            return self.git("rev-parse", "HEAD")
+    def finished(self, name):
+        self.git("checkout", "-q", "-f", "develop")
+        self.git("merge", "-q", "--no-ff", "-m", "Merge branch 'feature/%s' into develop" % name, "feature/" + name)
+        self.git("branch", "-D", "feature/" + name)
 
-        def asks(branch, *members):
-            self.assertIn("it changes lib/feature.sh (a review says that qargi would ask less or accept more", self.rows(branch, *members)["paths"][1])
+    SAYS = r"(^|; )the review at %s \(%s, 2026-[^)]*\) says looser of lib/feature.sh \(%s\)"
 
+    def test_nothing_later_takes_a_looser_back(self):
         for how in ("revise", "accept", "again"):
             with self.subTest(how):
-                if os.path.exists(H.history_path("app")):
-                    os.unlink(H.history_path("app"))
-                self.git("checkout", "-q", "-f", "-B", "develop", start)
-                a, b = member(how, "a"), self.feature("b", {sh: end})
-                self.signed(b, "b")
-                merge("j", "a", "b")
-                m = ["--member", "feature/a:" + a, "--member", "feature/b:" + b]
-                self.assertEqual(self.rows("j", *m)["review"][0], "ok")
-                asks("j", *m)
-                self.git("checkout", "-q", "-f", "develop")
-                self.commit("develop changes the other end", {sh: end})
-                merge("k", "a")
-                asks("k", *m[:2])
-                self.signed(merge("s", "develop", at="feature/a"), "s")     # a sync inside the feature, then a silent review
-                asks("s")
-                self.signed(self.commit("y", {"y": "1\n"}), "s")
-                asks("s")
-                self.git("checkout", "-q", "-f", "-b", "agent/t%s" % how, "feature/s")
-                self.commit("settled by a task", {sh: "settled\n"})
-                self.git("checkout", "-q", "-f", "feature/s")
-                self.git("merge", "-q", "--no-ff", "-m", "task", "agent/t%s" % how)
-                self.signed(self.commit("x", {"x": "1\n"}), "s")
-                self.free("s")
+                one, two = self.judged("a" + how, how)
+                self.asked(self.SAYS % (one[:12], r"s\d+", "not changed since"), "a" + how)
+                self.signed(self.commit("other", {self.SH: "as strict\n"}), "a" + how)
+                self.asked(self.SAYS % (one[:12], r"s\d+", "changed since"), "a" + how)
+        self.signed(self.feature("f", {self.P1: "c\n"}), "f", "looser")
+        self.signed(self.git("rev-parse", "HEAD"), "f")                     # `same` of the same head, then of a version of its own
+        self.asked("says looser of lib/prefs.py .not changed since")
+        self.signed(self.commit("settled", {self.P1: "d\n"}), "f")
+        self.asked("says looser of lib/prefs.py .changed since")
+        self.assertNotIn("whether it has", self.paths()[1])
 
-    def test_a_looser_in_a_line_of_a_revise_holds_too(self):
-        for n, line in enumerate(("- looser `lib/prefs.py`: one question less\n", "looser: `lib/prefs.py`\n")):
-            branch = "f%d" % n
-            self.report(self.feature(branch, {self.P1: "c%d\n" % n, "x": "1\n"}), line, "qargi.v%d" % n, verdict="revise")
-            self.signed(self.commit("fix x", {"x": "2\n"}), branch)
-            self.words("a review says that qargi would ask less or accept more", branch)
+    def test_a_commit_that_was_rewritten(self):
+        one, _ = self.judged("f")
+        self.git("checkout", "-q", "-B", "feature/f", "develop")
+        self.signed(self.commit("amended", {self.SH: "weaker\n"}), "f")
+        self.asked(self.SAYS % (one[:12], r"s\d+", "changed since"))
+        self.report(one, self.LOOSE, "qargi.gone", verdict="revise", base_sha="1" * 40)    # git no longer has the commit
+        self.asked(self.SAYS % ("1" * 12, r"s\d+", "whether it has changed since cannot be told"))
+        self.signed(self.feature("g", {"x": "1\n"}), "g")
+        self.free("g")                                                      # neither is of this feature
+        self.merge("j", "f", "g")
+        self.asked(self.SAYS % (one[:12], r"s\d+", "changed since"), "j", self.members("f", "g"))
+
+    def test_a_branch_of_another_name_over_a_judged_commit(self):
+        one, two = self.judged()
+        for n, at in (("renamed", two), ("stacked", one)):
+            self.git("checkout", "-q", "-f", "-B", "feature/" + n, at)
+            self.signed(self.commit(n, {self.SH: "%s\n" % n}), n)
+            self.asked(self.SAYS % (one[:12], r"s\d+", "changed since"), n)
+
+    def test_a_join_and_a_sync_take_no_looser_back(self):
+        lines = ["%d\n" % i for i in range(20)]
+        weak, end, both = ("".join(x) for x in (["weak\n"] + lines[1:], lines[:-1] + ["y\n"], ["weak\n"] + lines[1:-1] + ["y\n"]))
+        self.git("checkout", "-q", "develop")
+        start = self.commit("long", {self.SH: "".join(lines)})
+        one, two = self.judged("a", **{self.SH: weak})
+
+        def joined(why=self.SAYS % (one[:12], r"s\d+", "(not )?changed since")):
+            self.signed(self.git("rev-parse", "feature/b"), "b")
+            self.free("b") if not S.holds(self.repo, one, "feature/b") else self.asked(why, "b")
+            for names in ("ab", "ba"):
+                self.merge("j", *names)
+                self.asked(why, "j", self.members("a", "b"))
+
+        self.feature("b", {self.SH: end})
+        joined()
+        self.git("checkout", "-q", "-f", "-B", "feature/b", "develop")        # b holds the same line by a commit of its own
+        self.git("cherry-pick", one)
+        self.commit("end", {self.SH: both})
+        joined()
+        self.feature("b", {self.SH: None, "lib/feature_main.sh": "".join(lines)})
+        joined()
+        self.git("checkout", "-q", "-f", "-B", "feature/b", one)
+        self.commit("end", {self.SH: both})
+        joined()
+        self.git("checkout", "-q", "-f", "develop")
+        self.commit("develop changes the other end", {self.SH: end})
+        self.merge("k", "a")
+        self.asked("says looser", "k", self.members("a"))
+        self.signed(self.merge("s", "develop", at="feature/a"), "s")
+        self.asked("says looser", "s")
+        self.signed(self.merge("o", "develop", at="feature/a"), "o")
+        self.git("checkout", "-q", "-f", "-B", "feature/o", start)
+        self.git("merge", "-q", "-s", "ours", "-m", "m", "feature/a")          # its content is gone, and the owner is told
+        self.signed(self.git("rev-parse", "HEAD"), "o")
+        self.asked("says looser", "o")
+
+    def test_features_without_a_looser_are_free(self):
+        for files in ({self.SH: "x\n", "x": "1\n"}, {self.P1: "c\nb\n", "x": "1\n"}):
+            with self.subTest(files):
+                one = self.feature("a", files)
+                good = "## same `lib/prefs.py`\n> c\nThe rule only gets another name here.\n" if self.P1 in files else ""
+                self.report(one, good, "qargi.a%d" % self.ids, "a", verdict="revise", slug="signoff-a")
+                self.signed(self.commit("fix", {"x": "2\n"}), "a")
+                self.free("a")
+                self.signed(self.feature("b", {"b": "1\n"}), "b")
+                self.merge("j", "a", "b")
+                self.free("j", self.members("a", "b"))
+                self.git("checkout", "-q", "-f", "develop")
+                self.commit("d", {"d": "%d\n" % self.ids})
+                self.signed(self.merge("a", "develop", at="feature/a"), "a")
+                self.free("a")
+
+    def test_an_earlier_feature_of_the_name_is_over(self):
+        self.judged("f")
+        self.git("checkout", "-q", "-B", "feature/f", "develop")              # its judged commit never came into develop
+        self.signed(self.commit("amended", {self.SH: "x\n"}), "f")
+        self.asked("says looser")
+        self.finished("f")
+        self.signed(self.feature("f", {self.SH: "y\n"}), "f")
+        self.free()
+        self.judged("a")
+        self.signed(self.feature("b", {"b": "1\n"}), "b")
+        self.merge("j", "a", "b")
+        self.finished("j")
+        for n in "ab":                                                      # a member is over with its join
+            self.signed(self.feature(n, {self.SH: n}), n)
+            self.free(n)
+
+    def test_a_feature_goes_on_when_develop_got_its_commits_by_another(self):
+        one, _ = self.judged("f")
+        self.git("checkout", "-q", "-B", "feature/f", "develop")
+        self.signed(self.commit("amended", {self.SH: "x\n"}), "f")
+        self.git("checkout", "-q", "-b", "feature/g")
+        self.commit("stacked", {"g": "1\n"})
+        self.finished("g")
+        self.git("checkout", "-q", "-f", "feature/f")
+        self.signed(self.commit("on", {"x": "1\n"}), "f")
+        self.asked(self.SAYS % (one[:12], r"s\d+", "changed since"))
+
+    def test_what_is_not_in_the_form_is_unclear_and_not_looser(self):
+        for n, line in enumerate(("- looser `lib/prefs.py`: one question less\n", "looser: `lib/prefs.py`\n", "## looser: lib/prefs.py\n", "## not looser\n")):
+            for how in ("revise", "accept", "mark"):
+                with self.subTest(line=line, how=how):
+                    branch = "f%d%s" % (n, how)
+                    h = self.feature(branch, {"lib/feature.sh": "c%s\n" % branch, "x": "1\n"})
+                    self.marked(h, branch, line) if how == "mark" else self.report(h, line, "qargi.v%d" % n, branch, verdict=how)
+                    self.signed(self.commit("fix x", {"x": "2\n"}), branch)
+                    self.asked("the review at %s .s[^)]*. is not clear whether qargi asks less: " % h[:12], branch)
+                    self.assertNotIn("says looser", self.paths(branch)[1])
+
+    def test_an_answer_that_was_due(self):
+        h = self.feature("f", {self.P1: "c\n", "x": "1\n"})
+        self.signed(h, "f", "unclear")                                     # the last accept counts, when the word is not in it
+        self.words("gives no clear answer")
+        self.signed(h, "f")
+        self.free()
+        for verdict, slug, want in (("accept", "signoff-f", False), ("revise", "by-hand", False), ("revise", "signoff-f", True)):
+            with self.subTest(verdict + slug):
+                self.report(h, "", "qargi.%s%s" % (verdict, slug), verdict=verdict, slug=slug)
+                self.signed(self.commit("fix x", {"x": str(self.ids)}), "f")
+                self.asked("gives no clear answer on lib/prefs.py .not changed since") if want else self.free()
+        self.report(h, "", "qargi.gone", branch="g", verdict="revise", slug="signoff-g", base_sha="1" * 40)
+        self.signed(self.feature("g", {self.P1: "c\n"}), "g")
+        self.asked("which files it had to answer for cannot be told: git merge-base failed", "g")
+
+    def test_a_reviewer_that_failed_owed_no_answer(self):
+        h = self.feature("f", {self.P1: "c\n", "x": "1\n"})
+        stem = os.path.join(self.home, ".qargi", "state", "history", "signoff", "app-f.qargi.u1")
+        doc = {"entry_kind": "review", "recorded": False, "project": "app", "base": "feature/f", "base_sha": h, "run": "qargi.u1", "slug": "signoff-f", "verdict": "unknown", "time": "2026-01-01T00:00:00Z",
+               "report": stem + ".report.md", "failed": True}
+        S.put(stem + ".report.md", b"cut off")
+        S.put(stem + S.KEPT, json.dumps(doc).encode())
+        self.signed(self.commit("more", {"x": "2\n"}), "f")
+        self.free()
+        S.put(stem + S.KEPT, json.dumps(dict(doc, failed=False)).encode())
+        self.asked("gives no clear answer on lib/prefs.py")
+        S.put(stem + S.KEPT, json.dumps(doc).encode())
+        S.put(stem + ".report.md", b"# What qargi asks\n\n## looser `lib/prefs.py`\ncut off")
+        self.asked("says looser of lib/prefs.py")
+
+    def test_an_open_review(self):
+        h = self.feature("f", {self.P1: "c\n"})
+        self.signed(h, "f")
+        self.signed(self.commit("more", {"x": "1\n"}), "f")
+        self.free()
+        d, run = os.path.join(self.home, ".qargi", "state", "history", "signoff"), os.path.join(self.dir, "qargi.open")
+        for at, feature, body, want in ((h, "f", self.LOOSE, True), (h, "g", self.LOOSE, True), ("1" * 40, "f", self.LOOSE, True), ("1" * 40, "g", self.LOOSE, False), (h, "f", "", False)):
+            with self.subTest(at=at, feature=feature, body=body):
+                S.put(os.path.join(run, "out", "report.md"), ("# What qargi asks\n\n%s\nverdict: accept\n" % body).encode())
+                S.put(os.path.join(d, "app-%s.json" % feature), json.dumps({"run": run, "head": at}).encode())
+                self.asked("the review at %s .the open review of %s, not taken in yet. says looser" % (at[:12], feature)) if want else self.free()
+                os.unlink(os.path.join(d, "app-%s.json" % feature))
+        S.put(os.path.join(d, "app-f.json"), json.dumps({"run": run, "head": h}).encode())
+        os.unlink(os.path.join(run, "out", "report.md"))
+        os.symlink("nowhere", os.path.join(run, "out", "report.md"))
+        self.asked("not clear whether qargi asks less: the text of its report cannot be read")
+
+    def test_what_cannot_be_read_asks(self):
+        h = self.feature("f", {"x": "1\n"})
+        e = self.report(h, "", verdict="revise")
+        self.signed(self.commit("more", {"x": "2\n"}), "f")
+        self.free()
+        path = os.path.join(self.home, ".qargi", "state", "history", "signoff", "app-f.%s.report.md" % e["run"])
+        S.put(path, b"another text")
+        self.asked("the review at %s .*the text of its report cannot be read or was not kept" % h[:12])
+        os.unlink(path)
+        self.asked("the text of its report cannot be read or was not kept")
+
+    def test_a_shallow_cut_hides_no_review(self):
+        one, two = self.judged()
+        self.git("checkout", "-q", "-f", "-B", "feature/r", two)
+        self.signed(self.commit("more", {"x": "1\n"}), "r")
+        for at in (one, two):
+            with open(os.path.join(self.repo, ".git", "shallow"), "w") as f:
+                f.write(at + "\n")
+            self.assertEqual(self.paths("r")[0], "no")
+            self.asked("says looser", "r")
 
     def test_a_package_that_shadows_a_file_of_the_list(self):
         h = self.feature("f", {"lib/prefs/__init__.py": "x\n"})
         self.report(h, "## looser `lib/prefs/__init__.py`\n", verdict="revise")
         self.signed(self.commit("more", {"x": "1\n"}), "f")
-        self.assertIn("it changes lib/prefs/__init__.py (a review says", self.paths()[1])
+        self.asked("says looser of lib/prefs/__init__.py .not changed since")
 
     def test_a_rule_that_left_the_list_is_caught_when_it_gets_weaker(self):
         self.signed(self.feature("f", {self.P1: "from rules2 import rule\n", "lib/rules2.py": "rule = 1\n"}), "f")
         self.git("checkout", "-q", "develop")
         self.git("merge", "-q", "--no-ff", "-m", "m", "feature/f")
         h = self.feature("g", {"lib/rules2.py": "rule = 0\n"})
-        self.report(h, "## looser `lib/rules2.py`\n")
+        self.report(h, "## looser `lib/rules2.py`\n", branch="g")
         self.signed(h, "g")
-        self.assertIn("it changes lib/rules2.py (a review says", self.paths("g")[1])
-
-    def test_a_review_whose_text_was_not_kept(self):
-        h = self.feature("f", {self.P1: "c\n"})
-        self.signed(h, "f")
-        self.entry(h, "f", sign=False, run="qargi.hand", report_sha256="0" * 64)
-        self.words("the text of another review of this commit was not kept: s2, ")
-        g = self.feature("g", {"x": "1\n"})
-        self.signed(g, "g")
-        self.entry(g, "g", sign=False, run="qargi.hand", report_sha256="0" * 64)
-        self.free("g")
+        self.asked("says looser of lib/rules2.py", "g")
 
     def test_a_file_that_is_removed_moved_or_a_link_needs_words_whatever_is_said(self):
         for n, files in (("f", {self.P1: None}), ("g", {self.P1: None, "lib/rules.py": "a\nb\n"}), ("h", {self.P1: ("link", "../x")}), ("i", {self.LIST: None})):
@@ -403,7 +501,7 @@ class Asks(Base):
 
     def test_a_join_goes_by_its_members(self):
         self.free("j", self.joined({"x": "c\n"}, {self.P2: "[]\n"}))
-        for sb, why in (("looser", "a review says"), ("unclear", "gives no clear answer"), (None, "does not say whether")):
+        for sb, why in (("looser", "its sign-off says looser"), ("unclear", "gives no clear answer"), (None, "does not say whether")):
             with self.subTest(sb):
                 os.unlink(H.history_path("app"))
                 self.words(why, "j", self.joined({"x": "c\n"}, {self.P2: "[]\n"}, sb=sb))
@@ -420,7 +518,7 @@ class Asks(Base):
     def test_a_join_does_not_outvote_a_member(self):
         m = self.joined({self.P1: "c\n"}, {self.P2: "[]\n"}, sa="looser")
         self.signed(self.commit("work of the join", {"x": "1\n"}), "j")
-        self.words("a review says", "j", m)
+        self.asked("says looser of lib/prefs.py .not changed since", "j", m)
 
     def test_a_file_that_two_members_changed(self):
         self.git("checkout", "-q", "develop")
